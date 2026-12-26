@@ -136,3 +136,92 @@ func TestStartupAccountsForAllServingDirectories(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectionIndexUsesOnlyStartupIdentities(t *testing.T) {
+	for _, variant := range []string{"detached", "replaced", "unreadable"} {
+		t.Run(variant, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			root := interruptedCopy(t, f, "interrupted")
+			testutil.FailErr(t, "seed interrupted folder", os.MkdirAll(root, 0o750))
+			runtimeDir := filepath.Join(f.engine.BranchRoot, ".adapter", "project", "older")
+			rec := adapter.RecordedConnection{
+				AdapterID: adapter.AdapterFUSELinux, ViewID: "older", RootID: fixtureRootID, MountPath: root,
+				FSName: "older", DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			}
+			testutil.FailErr(t, "record older connection", adapter.WriteRecordedConnection(runtimeDir, rec))
+			m := f.engine.Workspace
+			destroy := func() error {
+				return m.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: "interrupted", Root: root})
+			}
+			if err := destroy(); err == nil || len(f.script.calls()) != 0 {
+				t.Fatalf("used connection before discovery: %v calls=%v", err, f.script.calls())
+			}
+			f.script.set(adapter.ConnectionServerAlive)
+			testutil.FailErr(t, "discover serving connection", f.engine.RecoverWorkerViews(ctx))
+			if len(f.script.calls()) != 1 {
+				t.Fatalf("startup connections=%v", f.script.calls())
+			}
+			fresh, err := m.CreateWorkerWorkspace(ctx, f.project, "unrelated")
+			testutil.FailErr(t, "create elsewhere", err)
+			t.Cleanup(func() { _ = m.DestroyWorkerWorkspace(t.Context(), fresh) })
+			live := rec
+			live.ViewID, live.MountPath = "own", fresh.Root
+			testutil.FailErr(t, "record later connection", adapter.WriteRecordedConnection(filepath.Join(filepath.Dir(runtimeDir), live.ViewID), live))
+			f.script.set(adapter.ConnectionDetached)
+			switch variant {
+			case "replaced":
+				rec.Server.Started++
+				testutil.FailErr(t, "replace original", adapter.WriteRecordedConnection(runtimeDir, rec))
+				if err := destroy(); err == nil || len(f.script.calls()) != 1 {
+					t.Fatalf("used replacement: %v calls=%v", err, f.script.calls())
+				}
+				return
+			case "unreadable":
+				testutil.FailErr(t, "move directory", os.Rename(runtimeDir, runtimeDir+".held"))
+				testutil.FailErr(t, "block reread", os.WriteFile(runtimeDir, []byte("x"), 0o600))
+				if err := destroy(); err == nil {
+					t.Fatal("removed with unreadable connection")
+				}
+				testutil.FailErr(t, "unblock", os.Remove(runtimeDir))
+				testutil.FailErr(t, "restore record", os.Rename(runtimeDir+".held", runtimeDir))
+			}
+			testutil.FailErr(t, "release after detach", destroy())
+			if got := f.script.calls(); len(got) != 2 || got[1] != "older" {
+				t.Fatalf("settlement called for %v", got)
+			}
+		})
+	}
+}
+
+func TestFailedDiscoveryBlocksUseUntilItCanReadAgain(t *testing.T) {
+	ctx := t.Context()
+	f := newEngineFixture(t)
+	m := f.engine.Workspace
+	root := interruptedCopy(t, f, "waiting")
+	dir := filepath.Join(f.engine.BranchRoot, ".adapter")
+	if _, err := os.Stat(dir); err == nil {
+		testutil.FailErr(t, "move runtime root", os.Rename(dir, dir+".held"))
+	}
+	testutil.FailErr(t, "block discovery", os.WriteFile(dir, []byte("busy"), 0o600))
+	if _, err := m.RecoverWorkerViews(ctx); err == nil {
+		t.Fatal("discovery succeeded with inaccessible runtime root")
+	}
+	destroy := func() error {
+		return m.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: "waiting", Root: root})
+	}
+	if err := destroy(); err == nil {
+		t.Fatal("removed during failed discovery")
+	}
+	if _, err := m.CreateWorkerWorkspace(ctx, f.project, "new"); err == nil {
+		t.Fatal("created during failed discovery")
+	}
+	testutil.FailErr(t, "unblock discovery", os.Remove(dir))
+	if _, err := os.Stat(dir + ".held"); err == nil {
+		testutil.FailErr(t, "restore runtime root", os.Rename(dir+".held", dir))
+	}
+	testutil.FailErr(t, "release after repair", destroy())
+	b, err := m.CreateWorkerWorkspace(ctx, f.project, "new")
+	testutil.FailErr(t, "create after repair", err)
+	testutil.FailErr(t, "release new", m.DestroyWorkerWorkspace(ctx, b))
+}
