@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -131,17 +132,20 @@ func admitRoundRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 }
 
 // StartWorkerRound atomically creates a new worker (when existingWorkerID is
-// empty), inserts its held job row via insertJob, and admits the worker's
-// round in a single SQLite transaction so a broken-off start leaves no orphan
-// worker or held job behind.
+// empty), inserts its held job row via insertJob, admits the worker's round,
+// and—for a review—accounts for the reviewed result in a single SQLite
+// transaction so a broken-off start leaves no orphan worker, held job, or
+// unaccounted review source behind.
 func (s *Store) StartWorkerRound(
 	ctx context.Context,
 	actor Actor,
 	workerOp Op,
 	roundOp Op,
+	reviewOp Op,
 	existingWorkerID string,
 	workerSpec WorkerSpec,
 	roundSpec RoundSpec,
+	reviewSubject *ReviewSubject,
 	insertJob func(ctx context.Context, tx *sql.Tx) error,
 ) (WorkerReceipt, RoundReceipt, error) {
 	if existingWorkerID == "" {
@@ -188,6 +192,13 @@ func (s *Store) StartWorkerRound(
 	})
 	if err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
+	}
+	if reviewSubject != nil {
+		if _, err := runInTx(ctx, q, now, actor, reviewOp, "account_result", reviewSubject.ResultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+			return accountResultRow(ctx, q, now, actor, reviewOp, reviewSubject.ResultID)
+		}); err != nil && !errors.Is(err, ErrAlreadyAccounted) {
+			return WorkerReceipt{}, RoundReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
