@@ -78,9 +78,9 @@ func (f *failNthStartChild) StartChild(ctx context.Context, parent, child *api.W
 func TestPhaseBCoordinatorChildDoesNotInheritPhaseACompleteOnPauseResume(t *testing.T) {
 	ctx := t.Context()
 	parentManifest := workflowdef.Manifest{
-		ID:      "parent-ab-coord",
-		Version: "1.0.0",
-		Name:    "Parent AB Coordinator",
+		ID:       "parent-ab-coord",
+		Version:  "1.0.0",
+		Name:     "Parent AB Coordinator",
 		Phases:   []string{"phase_a", "phase_b", "done"},
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
@@ -150,9 +150,9 @@ func TestPhaseBCoordinatorChildDoesNotInheritPhaseACompleteOnPauseResume(t *test
 func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 	ctx := t.Context()
 	parentManifest := workflowdef.Manifest{
-		ID:      "parent-ab-onenter",
-		Version: "1.0.0",
-		Name:    "Parent AB OnEnter",
+		ID:       "parent-ab-onenter",
+		Version:  "1.0.0",
+		Name:     "Parent AB OnEnter",
 		Phases:   []string{"phase_a", "phase_b", "done"},
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
@@ -212,9 +212,9 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) {
 	ctx := t.Context()
 	parentManifest := workflowdef.Manifest{
-		ID:      "parent-reenter-child",
-		Version: "1.0.0",
-		Name:    "Parent Reenter Child",
+		ID:       "parent-reenter-child",
+		Version:  "1.0.0",
+		Name:     "Parent Reenter Child",
 		Phases:   []string{"execute", "review", "done"},
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
@@ -232,6 +232,7 @@ func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) 
 			{
 				ID:            "review",
 				ActivityLabel: "Review",
+				CompleteWhen:  "var_truthy:review_done",
 				Transitions: []workflowdef.PhaseTransitionDef{{
 					ID: "rework", Label: "Rework", To: "execute", Actors: []string{workflowdef.TransitionActorHuman},
 				}},
@@ -241,10 +242,11 @@ func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) 
 		},
 	}
 	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
+	startErr := errors.New("second execute child start failed")
 	f.mgr.Children.Starts = &failNthStartChild{
 		StartsRepository: f.mgr.Children.Starts,
 		failOn:           2,
-		err:              errors.New("second execute child start failed"),
+		err:              startErr,
 	}
 
 	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
@@ -258,8 +260,8 @@ func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) 
 
 	// Re-enter execute; second StartChild fails.
 	_, err = f.mgr.Phases.FireTransition(ctx, parent.ID, "rework", workflowdef.TransitionActorHuman)
-	if err == nil {
-		t.Fatal("expected rework entry to surface second StartChild error")
+	if !errors.Is(err, startErr) {
+		t.Fatalf("rework entry err = %v, want %v", err, startErr)
 	}
 	if _, err := f.mgr.Phases.Advance(ctx, parent.ID); err == nil {
 		t.Fatal("re-entered execute advanced on first visit's completed child")
@@ -333,9 +335,9 @@ func TestFailedChildInPhaseADoesNotFailPhaseB(t *testing.T) {
 func TestRecoverTerminalChildrenTakesOverLegacy102PausedParentWithoutChildID(t *testing.T) {
 	ctx := t.Context()
 	parentManifest := workflowdef.Manifest{
-		ID:      "parent-legacy-102",
-		Version: "1.0.0",
-		Name:    "Parent Legacy 102",
+		ID:       "parent-legacy-102",
+		Version:  "1.0.0",
+		Name:     "Parent Legacy 102",
 		Phases:   []string{"execute", "done"},
 		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
