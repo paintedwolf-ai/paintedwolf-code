@@ -239,30 +239,36 @@ def is_capture_operation(entry):
     return entry.get("locks") == ["snapshot"] or entry.get("name") == "Source capture"
 
 
-def entry_build_caches(entry):
-    """Return the tuple of declared compiler caches for `entry` (validated at plan load)."""
+def resolve_build_cache_paths(caches, *, repo_root=None, environment=None):
+    """Resolve plan compiler-cache names once into canonical folder paths for this checkout and environment."""
+    if not isinstance(caches, (list, tuple)):
+        return []
+    return sorted({
+        str(compiler_cache_path(cache, repo_root, environment=environment))
+        for cache in caches
+    })
+
+
+def entry_build_cache_paths(entry):
+    """Return the tuple of resolved compiler-cache folder paths carried by `entry`."""
     if not isinstance(entry, dict):
         return ()
-    raw = entry.get("build_caches")
-    return tuple(raw) if isinstance(raw, list) else ()
+    raw = entry.get("build_cache_paths")
+    return tuple(p for p in raw if isinstance(p, str) and p) if isinstance(raw, list) else ()
 
 
 def is_build_operation(entry):
-    """Return True when the plan declares one or more build caches for this operation."""
-    return bool(entry_build_caches(entry))
+    """Return True when `entry` carries one or more resolved compiler-cache folders."""
+    return bool(entry_build_cache_paths(entry))
 
 
-def build_keys_for(entry, *, platform_name=None):
-    """Return canonical local warm-build keys (one per declared cache part) for a build operation."""
-    caches = entry_build_caches(entry)
-    if not caches:
-        return ()
-    platform = sys.platform if platform_name is None else platform_name
-    return tuple(f"{cache}|{platform}" for cache in caches)
+def build_keys_for(entry):
+    """Return canonical warm-build keys (one per resolved cache folder) for a build operation."""
+    return entry_build_cache_paths(entry)
 
 
 def read_warm_builds(queue):
-    """Return the set of locally observed successful build keys."""
+    """Return the set of locally observed successful build cache folders."""
     raw = read_state(warm_builds_path(queue))
     keys = raw.get("keys") if isinstance(raw, dict) else None
     if not isinstance(keys, dict):
@@ -271,7 +277,7 @@ def read_warm_builds(queue):
 
 
 def record_warm_build(queue, key, *, now=None):
-    """Persist one successful local build key under the queue lock."""
+    """Persist one successful local build cache folder under the queue lock."""
     if not isinstance(key, str) or not key.strip():
         return
     at = time.time() if now is None else float(now)
@@ -286,9 +292,9 @@ def record_warm_build(queue, key, *, now=None):
         write_json(path, {"keys": keys, "updated_at": at})
 
 
-def record_warm_builds(queue, entry, *, platform_name=None, now=None):
-    """Persist warm-build keys for every build cache part declared by `entry`."""
-    for key in build_keys_for(entry, platform_name=platform_name):
+def record_warm_builds(queue, entry, *, now=None):
+    """Persist warm-build keys for every resolved cache folder carried by `entry`."""
+    for key in build_keys_for(entry):
         record_warm_build(queue, key, now=now)
 
 
@@ -299,40 +305,34 @@ def _non_empty_dir(path):
         return False
 
 
-def cache_present_for(entry, *, environment=None, repo_root=None):
-    """Return True when every declared local build cache directory exists and is non-empty."""
-    caches = entry_build_caches(entry)
-    if not caches:
+def cache_present_for(entry):
+    """Return True when every resolved build cache folder exists and is non-empty."""
+    paths = entry_build_cache_paths(entry)
+    if not paths:
         return True
-    return all(
-        _non_empty_dir(compiler_cache_path(cache, repo_root, environment=environment))
-        for cache in caches
-    )
+    return all(_non_empty_dir(path) for path in paths)
 
 
-def is_cold_build(entry, *, warm_builds=None, cache_present=None, platform_name=None,
-                  environment=None, repo_root=None, trust_recorded=False):
-    """Return True when any build cache part of `entry` is cold (absent folder or unobserved locally)."""
+def is_cold_build(entry, *, warm_builds=None, cache_present=None, trust_recorded=False):
+    """Return True when any resolved build cache folder of `entry` is cold (absent or unobserved)."""
     if not is_build_operation(entry):
         return False
     if trust_recorded and isinstance(entry.get("cold_build"), bool):
         return entry["cold_build"]
     if cache_present is False:
         return True
-    if cache_present is None and not cache_present_for(entry, environment=environment, repo_root=repo_root):
+    if cache_present is None and not cache_present_for(entry):
         return True
-    keys = build_keys_for(entry, platform_name=platform_name)
+    keys = build_keys_for(entry)
     if not keys or warm_builds is None:
         return True
     return any(key not in warm_builds for key in keys)
 
 
-def is_disk_heavy(entry, *, warm_builds=None, cache_present=None, platform_name=None,
-                  environment=None, repo_root=None, trust_recorded=False):
+def is_disk_heavy(entry, *, warm_builds=None, cache_present=None, trust_recorded=False):
     """Return True for source captures and cold builds that contend heavily on disk IO."""
     if not isinstance(entry, dict):
         return False
     return is_capture_operation(entry) or is_cold_build(
-        entry, warm_builds=warm_builds, cache_present=cache_present, platform_name=platform_name,
-        environment=environment, repo_root=repo_root, trust_recorded=trust_recorded,
+        entry, warm_builds=warm_builds, cache_present=cache_present, trust_recorded=trust_recorded,
     )

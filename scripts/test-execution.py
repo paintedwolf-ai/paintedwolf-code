@@ -515,7 +515,7 @@ def _assert_within_parent(name, spec, parent_admission):
         )
 
 
-def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None):
+def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinmint_plan=None, repo_root=None):
     """Run outside a shared batch, holding `spec` for the whole command; nested requests inherit it.
     `record` keeps the duration of a passing run under `name`."""
     from verification_lifecycle.thinmint import admission_ceiling, lock_source, prepare_execution, scheduler_revision
@@ -550,7 +550,8 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
         metadata["lock_source"] = source
     with Lease(queue, name, ceiling, metadata) as lease, \
             Reservation(queue, lock_file, lease.entry["ticket"], name, spec, ceiling,
-                        order_of(lease.entry), metadata=metadata) as reservation, \
+                        order_of(lease.entry), metadata=metadata,
+                        repo_root=repo_root or Path.cwd(), environment=os.environ) as reservation, \
             (operation_temp("run") if os.name != "nt" else contextlib.nullcontext((None, None))) as (temp, temp_lease):
         workers = reservation.entry["workers"]
         with queue.locked():
@@ -785,7 +786,8 @@ def main():
         parser.error("a command is required after --")
     if task_request:
         # A selection measures part of a target, so only a whole-target run joins its history.
-        return reported_run(queue, args.name, command, spec, record="--" not in task_request[2])
+        return reported_run(queue, args.name, command, spec, record="--" not in task_request[2],
+                            repo_root=task_request[0])
     thinmint_plan = None
     if args.action == "run" and args.name == "thinmint":
         from verification_lifecycle.thinmint import validate_command
@@ -793,12 +795,12 @@ def main():
     return run(queue, args.name, command, spec, label=args.label, thinmint_plan=thinmint_plan)
 
 
-def reported_run(queue, name, command, spec, record):
+def reported_run(queue, name, command, spec, record, *, repo_root=None):
     """A requested target outside a shared batch ends with the same block; a nested one execs away in run."""
     from verification_lifecycle.digest import deliver, invocation_digest
     from verification_plan import EXIT_UNVERIFIED, outcome_exit
     try:
-        code = run(queue, name, command, spec, record)
+        code = run(queue, name, command, spec, record, repo_root=repo_root)
     except KeyboardInterrupt:
         deliver(invocation_digest(name, 130, status="unverified", reason="Interrupted before a result"))
         raise

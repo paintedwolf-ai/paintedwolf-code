@@ -297,12 +297,16 @@ class BatchAdmissionIoTests(unittest.TestCase):
         )
         self.assertTrue(pressured["io_pressured"])
 
-        # Cold build classification: missing cache or unobserved build key -> cold; warm key + cache -> warm.
+        # Cold build classification: missing cache or unobserved folder -> cold; warm folder + cache -> warm.
+        warm_cache_dir = self.root / "warm-go-cache"
+        warm_cache_dir.mkdir()
+        (warm_cache_dir / "entry").write_text("ok", encoding="utf-8")
+        go_cache_path = str(warm_cache_dir.resolve())
         go_op = {"ticket": "q-go", "name": "test:digest", "state": "queued", "workers": 2,
-                 "locks": ["go"], "shared_locks": ["go"], "build_caches": ["go"], "order": 2}
+                 "locks": ["go"], "shared_locks": ["go"], "build_cache_paths": [go_cache_path], "order": 2}
         self.assertTrue(io_pressure.is_cold_build(go_op, warm_builds=set(), cache_present=True))
         keys = io_pressure.build_keys_for(go_op)
-        self.assertEqual(keys, (f"go|{sys.platform}",))
+        self.assertEqual(keys, (go_cache_path,))
         io_pressure.record_warm_builds(self.queue, go_op)
         warm_keys = io_pressure.read_warm_builds(self.queue)
         self.assertIn(keys[0], warm_keys)
@@ -312,12 +316,12 @@ class BatchAdmissionIoTests(unittest.TestCase):
         # Running cold build blocks a second cold build and a new capture under IO pressure.
         running_cold = [{
             "ticket": "r-cold", "name": "test:digest", "state": "running", "workers": 2,
-            "locks": ["go"], "shared_locks": ["go"], "build_caches": ["go"],
+            "locks": ["go"], "shared_locks": ["go"], "build_cache_paths": [go_cache_path],
             "memory_mib": 4096, "order": 1,
         }]
         second_cold = {
             "ticket": "q-cold2", "name": "lint:full", "state": "queued", "workers": 2,
-            "locks": ["lint"], "shared_locks": [], "build_caches": ["go"], "order": 2,
+            "locks": ["lint"], "shared_locks": [], "build_cache_paths": [go_cache_path], "order": 2,
         }
         blocked_cold = decide_operation(
             second_cold, running_cold, capacity_limit=12, memory=mem_64,
@@ -345,23 +349,18 @@ class BatchAdmissionIoTests(unittest.TestCase):
         )
         self.assertEqual(admitted_light["admission_state"], "admissible")
 
-        import os
-        warm_cache_dir = self.root / "warm-go-cache"
-        warm_cache_dir.mkdir()
-        (warm_cache_dir / "entry").write_text("ok", encoding="utf-8")
         running_cap = [{
             "ticket": "r-cap", "name": "Source capture", "state": "running", "workers": 1,
             "locks": ["snapshot"], "shared_locks": [], "memory_mib": 2048, "order": 1,
         }]
         warm_stage = {
             "ticket": "q-warm", "name": "test:digest", "state": "queued", "workers": 2,
-            "locks": ["go"], "shared_locks": ["go"], "build_caches": ["go"], "order": 4,
+            "locks": ["go"], "shared_locks": ["go"], "build_cache_paths": [go_cache_path], "order": 4,
         }
-        with patch.dict(os.environ, {"GOCACHE": str(warm_cache_dir)}):
-            admitted_warm = decide_operation(
-                warm_stage, running_cap, capacity_limit=12, memory=mem_64,
-                io_state=pressured, warm_builds=warm_keys, dedicated=False, platform_name="linux", now=10.0,
-            )
+        admitted_warm = decide_operation(
+            warm_stage, running_cap, capacity_limit=12, memory=mem_64,
+            io_state=pressured, warm_builds=warm_keys, dedicated=False, platform_name="linux", now=10.0,
+        )
         self.assertEqual(admitted_warm["admission_state"], "admissible")
 
         # Once the running cold build finishes and leaves the running set, waiting cold work starts.
@@ -638,6 +637,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
         pressured = _eval_samples(
             [{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux",
         )
+        from artifact_paths import compiler_cache_path
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
             # Running cold build derived from the real plan ("build").
             build_stage = expand(["build"])[0]
@@ -647,7 +647,8 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 "ticket": "r-build", "name": "build", "state": "running", "order": 1,
                 "memory_mib": 4096,
             }
-            self.assertEqual(running_build["build_caches"], ["go"])
+            self.assertEqual(running_build["build_cache_paths"], [str(compiler_cache_path("go"))])
+            self.assertNotIn("build_caches", running_build)
 
             # Real-plan build:cross (["go"]), den:test:rust (["den"]), and codegen:den-types:check (["go"])
             # must all be throttled as cold builds under IO pressure.
@@ -663,7 +664,11 @@ class BatchAdmissionIoTests(unittest.TestCase):
                         **allocated_resources(spec, workers=demand(spec, 12)),
                         "ticket": f"q-{name}", "name": name, "state": "queued", "order": 2,
                     }
-                    self.assertEqual(cand["build_caches"], expected_caches)
+                    self.assertEqual(
+                        cand["build_cache_paths"],
+                        [str(compiler_cache_path(c)) for c in expected_caches],
+                    )
+                    self.assertNotIn("build_caches", cand)
                     self.assertTrue(io_pressure.is_build_operation(cand))
                     dec = decide_operation(
                         cand, [running_build], capacity_limit=12, memory=mem_64,
@@ -679,7 +684,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 **allocated_resources(trim_spec, workers=demand(trim_spec, 12)),
                 "ticket": "q-trim", "name": "gocache:trim", "state": "queued", "order": 3,
             }
-            self.assertNotIn("build_caches", trim_cand)
+            self.assertNotIn("build_cache_paths", trim_cand)
             self.assertFalse(io_pressure.is_build_operation(trim_cand))
             trim_dec = decide_operation(
                 trim_cand, [running_build], capacity_limit=12, memory=mem_64,
@@ -718,13 +723,15 @@ class BatchAdmissionIoTests(unittest.TestCase):
             # Combined call with one warm part (go) and one cold part (document-core) counts as cold.
             combined_spec = combine([data["resources"]["build"], data["resources"]["build:document-core"]])
             self.assertEqual(combined_spec["build_caches"], ["document-core", "go"])
+            combined_entry = allocated_resources(combined_spec, workers=demand(combined_spec, 12))
+            go_path = str(io_pressure.compiler_cache_path("go"))
             self.assertTrue(io_pressure.is_cold_build(
-                combined_spec, warm_builds={f"go|{sys.platform}"}, cache_present=True,
+                combined_entry, warm_builds={go_path}, cache_present=True,
             ))
-            # Recording warm builds for the combined entry records every part so both become warm.
-            io_pressure.record_warm_builds(self.queue, combined_spec)
+            # Recording warm builds for the combined entry records every resolved folder so both become warm.
+            io_pressure.record_warm_builds(self.queue, combined_entry)
             warm = io_pressure.read_warm_builds(self.queue)
-            self.assertFalse(io_pressure.is_cold_build(combined_spec, warm_builds=warm, cache_present=True))
+            self.assertFalse(io_pressure.is_cold_build(combined_entry, warm_builds=warm, cache_present=True))
 
             # Unknown field on a resource profile fails explicitly instead of being silently dropped.
             with self.assertRaises(ValueError):
@@ -735,6 +742,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
         import shutil
         from artifact_paths import compiler_cache_path
         from verification_plan import catalog
+        from verification_resources import allocated_resources
 
         data = catalog()
         decide_spec = dict(data["resources"]["decide:test"], name="decide:test")
@@ -747,12 +755,12 @@ class BatchAdmissionIoTests(unittest.TestCase):
 
         env_no_cargo = {"PW_COMPILER_CACHE_DIR": str(cache_root)}
         self.assertEqual(compiler_cache_path("decide", environment=env_no_cargo), decide_dir.resolve())
-        io_pressure.record_warm_builds(self.queue, decide_spec)
+        decide_entry = allocated_resources(decide_spec, workers=1, environment=env_no_cargo)
+        self.assertEqual(decide_entry["build_cache_paths"], [str(decide_dir.resolve())])
+        io_pressure.record_warm_builds(self.queue, decide_entry)
         warm = io_pressure.read_warm_builds(self.queue)
         # After a successful run, decide:test is NOT cold even without CARGO_TARGET_DIR set.
-        self.assertFalse(io_pressure.is_cold_build(
-            decide_spec, warm_builds=warm, environment=env_no_cargo,
-        ))
+        self.assertFalse(io_pressure.is_cold_build(decide_entry, warm_builds=warm))
 
         # After clearing its decide folder, it IS cold even when a foreign CARGO_TARGET_DIR is populated.
         shutil.rmtree(decide_dir)
@@ -760,9 +768,9 @@ class BatchAdmissionIoTests(unittest.TestCase):
         foreign.mkdir()
         (foreign / "artifact").write_text("foreign", encoding="utf-8")
         env_foreign = {"PW_COMPILER_CACHE_DIR": str(cache_root), "CARGO_TARGET_DIR": str(foreign)}
-        self.assertTrue(io_pressure.is_cold_build(
-            decide_spec, warm_builds=warm, environment=env_foreign,
-        ))
+        decide_foreign_entry = allocated_resources(decide_spec, workers=1, environment=env_foreign)
+        self.assertEqual(decide_foreign_entry["build_cache_paths"], [str(decide_dir.resolve())])
+        self.assertTrue(io_pressure.is_cold_build(decide_foreign_entry, warm_builds=warm))
 
     def test_launcher_cache_folders_match_artifact_paths_for_every_cache_name(self):
         import os
@@ -855,9 +863,14 @@ class BatchAdmissionIoTests(unittest.TestCase):
                     adms = batch.request_admissions(self.queue, plan, 12, {})
                     self.assertEqual(len(adms), 1)
                     self.assertNotIn("cold_build", adms[0])
-                    self.assertEqual(adms[0].get("build_caches"), expected)
+                    self.assertNotIn("build_caches", adms[0])
+                    expected_paths = (
+                        io_pressure.resolve_build_cache_paths(expected, environment={})
+                        if expected is not None else None
+                    )
+                    self.assertEqual(adms[0].get("build_cache_paths"), expected_paths)
                     norm = normalize_admission(adms[0])
-                    self.assertEqual(norm.get("build_caches"), expected)
+                    self.assertEqual(norm.get("build_cache_paths"), expected_paths)
 
                     req_entry = {
                         "ticket": f"{idx:020d}-req", "kind": "request", "state": "queued",
@@ -876,12 +889,12 @@ class BatchAdmissionIoTests(unittest.TestCase):
                         "locks": norm["locks"], "shared_locks": norm["shared_locks"],
                         "order": idx, "started_at": 2.0, "memory_mib": norm["memory_mib"],
                         "memory_source": norm["memory_source"],
-                        **({"build_caches": list(expected)} if expected is not None else {}),
+                        **({"build_cache_paths": list(expected_paths)} if expected_paths is not None else {}),
                     }
                     projected_req = queue_trace.project(req_entry, record_cold=True)
                     projected_stage = queue_trace.project(stage_entry, record_cold=True)
-                    self.assertEqual(projected_req["admissions"][0].get("build_caches"), expected)
-                    self.assertEqual(projected_stage.get("build_caches"), expected)
+                    self.assertEqual(projected_req["admissions"][0].get("build_cache_paths"), expected_paths)
+                    self.assertEqual(projected_stage.get("build_cache_paths"), expected_paths)
                     lines = [
                         json.dumps({"version": 1, "capacity": 12, "batch_limit": 8,
                                     "platform": "linux", "dedicated": False,
@@ -902,8 +915,8 @@ class BatchAdmissionIoTests(unittest.TestCase):
                     _, _, _, events, _ = queue_trace.read_trace_full(lines)
                     reloaded_req = events[f"{req_entry['ticket']}.lease"][0][1]
                     reloaded_stage = events[f"{stage_entry['ticket']}.resource"][0][1]
-                    self.assertEqual(reloaded_req["admissions"][0].get("build_caches"), expected)
-                    self.assertEqual(reloaded_stage.get("build_caches"), expected)
+                    self.assertEqual(reloaded_req["admissions"][0].get("build_cache_paths"), expected_paths)
+                    self.assertEqual(reloaded_stage.get("build_cache_paths"), expected_paths)
                     rows = replay(lines)
                     self.assertIn(req_entry["ticket"], rows)
 
@@ -917,17 +930,14 @@ class BatchAdmissionIoTests(unittest.TestCase):
         go_cache = self.root / "dynamic-gocache"
         go_cache.mkdir()
         (go_cache / "obj").write_text("warm", encoding="utf-8")
+        go_cache_str = str(go_cache.resolve())
         plan = {"names": ["build"], "stages": expand(["build"])}
-        running_cap = [{
-            "ticket": "r-cap", "name": "Source capture", "state": "running", "workers": 1,
-            "locks": ["snapshot"], "shared_locks": [], "memory_mib": 2048, "order": 1,
-        }]
 
         with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared",
-                                     "GOCACHE": str(go_cache)}):
+                                     "GOCACHE": go_cache_str}):
             from verification_lifecycle.admission import admission_block
             # Case 1: warm when request is created, then cache cleared before admission/start -> BOTH say cold (blocked).
-            io_pressure.record_warm_builds(self.queue, {"build_caches": ["go"]})
+            io_pressure.record_warm_builds(self.queue, {"build_cache_paths": [go_cache_str]})
             warm_before = io_pressure.read_warm_builds(self.queue)
             adms = batch.request_admissions(self.queue, plan, 12, os.environ)
             self.assertNotIn("cold_build", adms[0])
@@ -939,7 +949,9 @@ class BatchAdmissionIoTests(unittest.TestCase):
             stage_cand = {**adms[0], "ticket": "q-build", "state": "queued", "order": 10}
             running_cold_rust = [{
                 "ticket": "r-rust", "name": "build:decide", "state": "running", "workers": 1,
-                "locks": ["rust"], "shared_locks": [], "build_caches": ["decide"], "memory_mib": 2048, "order": 1,
+                "locks": ["rust"], "shared_locks": [],
+                "build_cache_paths": [str((self.root / "cold-decide").resolve())],
+                "memory_mib": 2048, "order": 1,
             }]
             # Clear the cache after request creation.
             shutil.rmtree(go_cache)
@@ -961,7 +973,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
             self.assertNotIn("cold_build", adms2[0])
             go_cache.mkdir()
             (go_cache / "obj").write_text("warmed", encoding="utf-8")
-            io_pressure.record_warm_builds(q2, {"build_caches": ["go"]})
+            io_pressure.record_warm_builds(q2, {"build_cache_paths": [go_cache_str]})
             warm_after = io_pressure.read_warm_builds(q2)
             req_entry2 = {**req_entry, "admissions": adms2, "admission": adms2[0]}
             stage_cand2 = {**adms2[0], "ticket": "q-build-2", "state": "queued", "order": 11}
@@ -1004,6 +1016,187 @@ class BatchAdmissionIoTests(unittest.TestCase):
         self.assertTrue(jumped_view["fresh"])
         self.assertTrue(jumped_view["io_pressured"])
         self.assertFalse(jumped_view["expansion_allowed"])
+
+    def test_two_checkouts_on_one_queue_resolve_per_checkout_caches_and_share_go_cache(self):
+        import os
+        from verification_lifecycle import queue_trace
+        from verification_plan import expand
+
+        mem_64 = _mem(64, 60)
+        pressured = _eval_samples([{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux")
+        checkout_a = self.root / "checkout-a"
+        checkout_b = self.root / "checkout-b"
+        checkout_a.mkdir()
+        checkout_b.mkdir()
+        go_cache = self.root / "shared-gocache"
+        go_cache.mkdir()
+        (go_cache / "obj").write_text("ok", encoding="utf-8")
+        art_root = self.root / "xdg-cache"
+        env_shared = {
+            "PW_TEST_CAPACITY": "12",
+            "PW_TEST_HOST": "shared",
+            "XDG_CACHE_HOME": str(art_root),
+            "GOCACHE": str(go_cache),
+        }
+        den_plan = {"names": ["den:test:rust"], "stages": expand(["den:test:rust"])}
+        go_plan = {"names": ["build"], "stages": expand(["build"])}
+
+        with patch.dict(os.environ, env_shared):
+            adm_den_a = batch.request_admissions(self.queue, den_plan, 12, env_shared, repo_root=checkout_a)[0]
+            adm_den_b = batch.request_admissions(self.queue, den_plan, 12, env_shared, repo_root=checkout_b)[0]
+            adm_go_a = batch.request_admissions(self.queue, go_plan, 12, env_shared, repo_root=checkout_a)[0]
+            adm_go_b = batch.request_admissions(self.queue, go_plan, 12, env_shared, repo_root=checkout_b)[0]
+
+            # Per-checkout Rust caches resolve to distinct folders; Go's shared cache is identical for both.
+            self.assertNotEqual(adm_den_a["build_cache_paths"], adm_den_b["build_cache_paths"])
+            self.assertEqual(adm_go_a["build_cache_paths"], adm_go_b["build_cache_paths"])
+            self.assertEqual(adm_go_a["build_cache_paths"], [str(go_cache.resolve())])
+
+            # Warm checkout A's den cache and add a legacy non-folder key ("den|linux") which must not warm B.
+            den_a_dir = Path(adm_den_a["build_cache_paths"][0])
+            den_a_dir.mkdir(parents=True, exist_ok=True)
+            (den_a_dir / "crate").write_text("warm", encoding="utf-8")
+            io_pressure.record_warm_builds(self.queue, adm_den_a)
+            io_pressure.record_warm_build(self.queue, f"den|{sys.platform}")
+            io_pressure.record_warm_builds(self.queue, adm_go_a)
+            warm = io_pressure.read_warm_builds(self.queue)
+
+            self.assertFalse(io_pressure.is_cold_build(adm_den_a, warm_builds=warm))
+            self.assertTrue(io_pressure.is_cold_build(adm_den_b, warm_builds=warm))
+            self.assertFalse(io_pressure.is_cold_build(adm_go_a, warm_builds=warm))
+            self.assertFalse(io_pressure.is_cold_build(adm_go_b, warm_builds=warm))
+
+            running_den_a = {**adm_den_a, "ticket": "r-den-a", "state": "running", "order": 1, "memory_mib": 2048}
+            running_den_b = {**adm_den_b, "ticket": "r-den-b", "state": "running", "order": 1, "memory_mib": 2048}
+            running_cap = {
+                "ticket": "r-cap", "name": "Source capture", "state": "running", "workers": 1,
+                "locks": ["snapshot"], "shared_locks": [], "memory_mib": 2048, "order": 1,
+            }
+            cand_cap_a = {
+                "ticket": "q-cap-a", "name": "Source capture", "state": "queued", "workers": 1,
+                "locks": ["snapshot"], "shared_locks": [], "order": 2,
+            }
+            cand_cap_b = {**cand_cap_a, "ticket": "q-cap-b"}
+            cand_den_a = {**adm_den_a, "ticket": "q-den-a", "state": "queued", "order": 2}
+            cand_den_b = {**adm_den_b, "ticket": "q-den-b", "state": "queued", "order": 2}
+
+            # 1. Running cold B blocks A's capture; running warm A allows B's capture.
+            dec_cap_a_vs_b = decide_operation(
+                cand_cap_a, [running_den_b], capacity_limit=12, memory=mem_64,
+                io_state=pressured, warm_builds=warm, dedicated=False, platform_name="linux", now=10.0,
+            )
+            self.assertEqual(dec_cap_a_vs_b["admission_state"], "blocked")
+            self.assertEqual(dec_cap_a_vs_b["first_blocker"]["kind"], "io_pressure")
+
+            dec_cap_b_vs_a = decide_operation(
+                cand_cap_b, [running_den_a], capacity_limit=12, memory=mem_64,
+                io_state=pressured, warm_builds=warm, dedicated=False, platform_name="linux", now=10.0,
+            )
+            self.assertEqual(dec_cap_b_vs_a["admission_state"], "admissible")
+
+            # 2. Swapped: beside a running capture, warm A is admissible while cold B is blocked.
+            dec_den_a_vs_cap = decide_operation(
+                cand_den_a, [running_cap], capacity_limit=12, memory=mem_64,
+                io_state=pressured, warm_builds=warm, dedicated=False, platform_name="linux", now=10.0,
+            )
+            self.assertEqual(dec_den_a_vs_cap["admission_state"], "admissible")
+
+            dec_den_b_vs_cap = decide_operation(
+                cand_den_b, [running_cap], capacity_limit=12, memory=mem_64,
+                io_state=pressured, warm_builds=warm, dedicated=False, platform_name="linux", now=10.0,
+            )
+            self.assertEqual(dec_den_b_vs_cap["admission_state"], "blocked")
+            self.assertEqual(dec_den_b_vs_cap["first_blocker"]["kind"], "io_pressure")
+
+            # 3. Status and replay agree with admission for both running-cold-B and running-warm-A.
+            req_cap_a = {
+                "ticket": "00000000000000000002-req-a", "kind": "request", "state": "queued",
+                "name": "comments:check", "compatibility": "c-a", "queued_at": 10.0, "order": 2,
+                "workers": 1, "admissions": [{"locks": ["docs"], "shared_locks": ["docs"], "workers": 1}],
+                "plan": {"names": ["comments:check"], "stages": [{"kind": "task", "name": "comments:check"}]},
+            }
+            req_cap_b = {**req_cap_a, "ticket": "00000000000000000002-req-b", "compatibility": "c-b"}
+            with patch.object(batch, "read_io_state", return_value=pressured), \
+                    patch.object(batch, "memory_context", return_value={"enforced": False, "total_mib": 64 * MIB_PER_GIB}):
+                with patch.object(self.queue, "status", return_value={
+                    "paused": None, "capacity": {"workers": 12},
+                    "runs": [req_cap_a], "operations": [running_den_b],
+                }):
+                    status_blocked = batch.status_details(self.queue)
+                self.assertEqual(status_blocked["runs"][0]["admission_state"], "blocked")
+                self.assertEqual(status_blocked["runs"][0]["first_blocker"]["kind"], "io_pressure")
+
+                with patch.object(self.queue, "status", return_value={
+                    "paused": None, "capacity": {"workers": 12},
+                    "runs": [req_cap_b], "operations": [running_den_a],
+                }):
+                    status_allowed = batch.status_details(self.queue)
+                self.assertEqual(status_allowed["runs"][0]["admission_state"], "admissible")
+
+            # Replay: recorded trace of cold B running blocks capture until B finishes (dt=5s);
+            # recorded trace of warm A running lets capture start immediately (0s io wait).
+            def _replay_capture_wait(running_stage, req):
+                batch_entry = {
+                    "ticket": "00000000000000000001-batch", "kind": "batch", "state": "running",
+                    "phase": "execution", "name": "verification batch", "members": ["00000000000000000001-req"],
+                    "queued_at": 5.0, "started_at": 5.0, "workers": 2,
+                }
+                req_running = {
+                    "ticket": "00000000000000000001-req", "kind": "request", "state": "sharing",
+                    "name": "den:test:rust", "compatibility": "c-r", "queued_at": 5.0, "workers": 2,
+                    "admissions": [running_stage], "plan": den_plan,
+                }
+                cap_batch = {
+                    "ticket": "00000000000000000002-batch", "kind": "batch", "state": "running",
+                    "phase": "capture", "name": "verification batch", "members": [req["ticket"]],
+                    "queued_at": 10.0, "started_at": 10.0, "workers": 1,
+                }
+                cap_res = {
+                    "ticket": "00000000000000000002-cap", "batch": cap_batch["ticket"],
+                    "name": "Source capture", "state": "running", "workers": 1,
+                    "locks": ["snapshot"], "shared_locks": [], "order": 2, "started_at": 10.0,
+                }
+                header = {
+                    "version": 1, "capacity": 12, "batch_limit": 8,
+                    "platform": "linux", "dedicated": False, "memory_total_mib": 64 * MIB_PER_GIB,
+                    "io_pressure": {"pressured": True, "expanded": False, "healthy_since": None,
+                                    "last_at": 10.0, "last_avg60": 14.0},
+                }
+                stage_row = queue_trace.project(
+                    {**running_stage, "batch": batch_entry["ticket"], "started_at": 5.0},
+                    warm_builds=warm, record_cold=True,
+                )
+                lines = [
+                    json.dumps(header),
+                    json.dumps({"at": 5.0, "monotonic_delta": 0.0, "changes": {
+                        f"{req_running['ticket']}.lease": queue_trace.project(req_running, warm_builds=warm, record_cold=True),
+                        f"{batch_entry['ticket']}.lease": queue_trace.project(batch_entry),
+                        f"{running_stage['ticket']}.resource": stage_row,
+                    }}),
+                    json.dumps({"at": 10.0, "monotonic_delta": 5.0, "changes": {
+                        f"{req['ticket']}.lease": queue_trace.project(req, warm_builds=warm, record_cold=True),
+                        f"{cap_batch['ticket']}.lease": queue_trace.project(cap_batch),
+                        f"{cap_res['ticket']}.resource": queue_trace.project(cap_res),
+                    }}),
+                    json.dumps({"at": 15.0, "monotonic_delta": 10.0, "changes": {
+                        f"{running_stage['ticket']}.resource": None,
+                        f"{batch_entry['ticket']}.lease": None,
+                        f"{req_running['ticket']}.lease": None,
+                    }}),
+                    json.dumps({"at": 16.0, "monotonic_delta": 11.0, "changes": {
+                        f"{cap_res['ticket']}.resource": None,
+                        f"{cap_batch['ticket']}.lease": None,
+                        f"{req['ticket']}.lease": None,
+                    }}),
+                ]
+                return replay(lines)[req["ticket"]]
+
+            replay_blocked = _replay_capture_wait(running_den_b, req_cap_a)
+            replay_allowed = _replay_capture_wait(running_den_a, req_cap_b)
+            self.assertEqual(replay_blocked["first_blocker"]["kind"], "io_pressure")
+            self.assertGreaterEqual(replay_blocked["wait"], 5.0)
+            self.assertIsNone(replay_allowed["first_blocker"])
+            self.assertEqual(replay_allowed["wait"], 0.0)
 
 
 if __name__ == "__main__":

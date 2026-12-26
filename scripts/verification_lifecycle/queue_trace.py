@@ -24,7 +24,7 @@ from verification_resources import capacity, dedicated_host
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
           "requested_max", "effective_min", "memory_mib", "memory_source", "memory_floor_mib",
-          "admitted_memory_mib", "build_caches", "cold_build", "scheduler_revision", "lock_source",
+          "admitted_memory_mib", "build_cache_paths", "cold_build", "scheduler_revision", "lock_source",
           "blocked_on", "stage_id")
 
 
@@ -188,10 +188,10 @@ def validate(row, *, admission=False):
     for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id", "memory_source"):
         if field in row and row[field] is not None and not isinstance(row[field], str):
             raise ValueError(f"invalid {field}")
-    for key in ("locks", "shared_locks", "members", "stages", "admissions", "build_caches"):
+    for key in ("locks", "shared_locks", "members", "stages", "admissions", "build_cache_paths"):
         if key in row and not isinstance(row[key], list):
             raise ValueError(f"expected list for {key}")
-    for key in ("locks", "shared_locks", "members", "stages", "build_caches"):
+    for key in ("locks", "shared_locks", "members", "stages", "build_cache_paths"):
         if any(not isinstance(item, str) for item in row.get(key, [])):
             raise ValueError(f"expected strings for {key}")
     if admission:

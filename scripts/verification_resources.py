@@ -14,6 +14,7 @@ from verification_lifecycle.grants import allocation, minimum, phase_spec
 from verification_lifecycle.io_pressure import (
     read_warm_builds,
     record_io_sample,
+    resolve_build_cache_paths,
 )
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, package_durations, read_history, read_memory_peaks
@@ -121,14 +122,18 @@ def bounded_environment(environment, workers):
 EXCLUSIVE = allocation(["*"], "all")
 
 
-def allocated_resources(entry, *, workers=None):
+def allocated_resources(entry, *, workers=None, repo_root=None, environment=None):
     """Project the grant without scheduling hints or custody metadata."""
     actual_workers = entry["workers"] if workers is None else workers
     projected = allocation(entry["locks"], actual_workers, entry.get("shared_locks", ()))
     if entry.get("memory_floor_mib") is not None:
         projected["memory_floor_mib"] = entry["memory_floor_mib"]
-    if entry.get("build_caches"):
-        projected["build_caches"] = list(entry["build_caches"])
+    if entry.get("build_cache_paths"):
+        projected["build_cache_paths"] = list(entry["build_cache_paths"])
+    elif entry.get("build_caches"):
+        projected["build_cache_paths"] = resolve_build_cache_paths(
+            entry["build_caches"], repo_root=repo_root, environment=environment,
+        )
     if workers is None or workers == entry.get("workers"):
         if entry.get("memory_mib") is not None:
             projected["memory_mib"] = entry["memory_mib"]
@@ -354,7 +359,7 @@ def _entry_lock_source(entry):
 
 class Reservation:
     def __init__(self, queue, lock_file, batch, name, spec, requested, order=None, *,
-                 flexible=False, metadata=None):
+                 flexible=False, metadata=None, repo_root=None, environment=None):
         """`order` is the arrival of the request this work serves; it defaults to now."""
         from verification_lifecycle.memory import host_memory_mib, operation_floor_mib, operation_memory_charge
         self.queue = queue
@@ -363,7 +368,8 @@ class Reservation:
         profile_demand = demand(spec, requested)
         self.entry = {"ticket": f"{created:020d}-{uuid.uuid4().hex}",
                       "order": created if order is None else order, "batch": batch,
-                      "name": name, **allocated_resources(spec, workers=profile_demand),
+                      "name": name,
+                      **allocated_resources(spec, workers=profile_demand, repo_root=repo_root, environment=environment),
                       "requested_max": profile_demand,
                       "estimate": None if name == "thinmint" else estimate(read_history(queue), name),
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}

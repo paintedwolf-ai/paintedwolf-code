@@ -366,7 +366,7 @@ def launch(queue, members, environment, lock_file):
     return child
 
 
-def request_admissions(queue, plan, requested, environment=None):
+def request_admissions(queue, plan, requested, environment=None, *, repo_root=None):
     """One admission per distinct stage declaration, with the shortest estimate among the stages sharing it."""
     from verification_plan import catalog
     from verification_resources import admission_identity, allocated_resources, demand, stage_profile
@@ -374,11 +374,12 @@ def request_admissions(queue, plan, requested, environment=None):
     history = read_history(queue)
     memory_history = read_memory_peaks(queue)
     total_mib = host_memory_mib().get("total_mib")
+    env = environment or {}
     found = {}
     for stage in plan["stages"]:
-        spec = stage_profile(queue, stage, data, requested, environment or {})
+        spec = stage_profile(queue, stage, data, requested, env)
         workers = demand(spec, requested)
-        admission = allocated_resources(spec, workers=workers)
+        admission = allocated_resources(spec, workers=workers, repo_root=repo_root, environment=env)
         admission["name"] = stage["name"]
         admission["estimate"] = estimate(history, stage["name"])
         if "floor" in spec:
@@ -401,7 +402,7 @@ def request_admissions(queue, plan, requested, environment=None):
 
 def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, environment):
     requested = int(environment["PW_TEST_WORKERS"])
-    admissions = request_admissions(queue, plan, requested, environment)
+    admissions = request_admissions(queue, plan, requested, environment, repo_root=root)
     name = ", ".join(plan["names"])
     for spec in admissions:
         permanent = check_schedulable(spec)

@@ -476,7 +476,8 @@ class Executor:
         spec = stage_profile(self.queue, stage, self.catalog, requested, os.environ, packages)
         workers = demand(spec, requested)
         return {"ticket": "~", "name": stage["name"], "state": "queued",
-                **allocated_resources(spec, workers=workers),
+                **allocated_resources(spec, workers=workers, repo_root=self.plan["batch"].get("source"),
+                                      environment=os.environ),
                 "estimate": estimate(self.history, stage["name"]),
                 "floor": spec.get("floor", workers), "order": order_of(request)}
 
@@ -542,7 +543,8 @@ class Executor:
         queued_at = time.time()
         reservation = Reservation(self.queue, self.queue.lock_file, self.plan["batch"]["ticket"],
                                   ", ".join(names), spec, self.plan["batch"]["workers"],
-                                  self.arrival(consumers), flexible=True)
+                                  self.arrival(consumers), flexible=True,
+                                  repo_root=self.plan["batch"].get("source"), environment=env)
         reservation.__enter__()
         if active_reservations is not None:
             active_reservations.add(reservation)
