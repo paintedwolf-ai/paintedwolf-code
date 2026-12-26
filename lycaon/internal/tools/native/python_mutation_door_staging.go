@@ -102,6 +102,7 @@ func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythond
 			AfterSHA256:  after.sha256,
 			AfterSize:    after.size,
 			IsDir:        after.isDir,
+			BeforeIsDir:  before.isDir,
 		}
 		if err := reviewAgentMutation(ctx, d.tctx, mutation, pairTo.Location, pairFrom.Location, false); err != nil {
 			return pythondocuments.PublishResult{}, err
@@ -149,6 +150,7 @@ func renameAgentEntryWithLogicalSource(ctx context.Context, tctx tools.ToolConte
 		AfterSHA256:  after.sha256,
 		AfterSize:    after.size,
 		IsDir:        after.isDir,
+		BeforeIsDir:  before.isDir,
 	}
 	reportMutationIntent(tctx, mutation, to.Location, logicalFrom.Location, api.AgentIntentOperationMove)
 	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false); err != nil {

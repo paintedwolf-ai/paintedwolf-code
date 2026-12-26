@@ -451,7 +451,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
-		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir}
+		After: after.content, AfterSHA256: after.sha256, AfterSize: after.size, IsDir: after.isDir, BeforeIsDir: before.isDir}
 	reportMutationIntent(tctx, mutation, to.Location, from.Location, api.AgentIntentOperationMove)
 	if err := reviewAgentMutation(ctx, tctx, mutation, to.Location, from.Location, false); err != nil {
 		return err

@@ -203,6 +203,9 @@ func buildDirCycleSteps(
 	return out
 }
 
+// allocStagingTarget picks an unused .pw-settle-N path; on mid-step failure
+// the staging entry intentionally remains (never swept) because it may hold
+// the only copy of an entry's content.
 func allocStagingTarget(
 	ctx context.Context,
 	near CanonicalKey,
