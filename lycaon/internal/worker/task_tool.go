@@ -54,9 +54,13 @@ type ReviewBinder interface {
 	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
 }
 
-// IdentityResolver supplies the same plan source to task admission and execution.
+// IdentityResolver reads the same sources at admission and again at execution.
 func (d TaskToolDeps) IdentityResolver() workeradmission.TaskIdentityResolver {
-	return workeradmission.TaskIdentityResolver{WorkflowWork: d.resolveWorkflowWork}
+	return workeradmission.TaskIdentityResolver{
+		WorkflowWork: d.resolveWorkflowWork,
+		Result:       d.WorkerRecords.Result,
+		ReadTask:     d.Queue.ReadTask,
+	}
 }
 
 func (d TaskToolDeps) resolveWorkflowWork(ctx context.Context, sessionID, workID string) (spawn.WorkflowWork, bool, error) {
@@ -111,22 +115,24 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		}
 		prompt := spawn.FormatCharter(brief)
 		files := parseTaskFilesArg(args)
-		normalizedScope := identity.Scope
-		scopePtr := &normalizedScope
 		name, err := workerNameArg(args)
 		if err != nil {
 			return "", err
 		}
 		projScope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
-		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, scopePtr, files, after)
+		plannedWorker, after, files, err := applyPlannedWorkerTask(ctx, deps, tctx, projScope.ProjectID, identity.WorkflowWorkID, name, &identity.Scope, files, after)
 		if err != nil {
 			return "", err
 		}
-		subject, err := bindReviewSubject(ctx, deps, tctx, args, identity.WorkflowWorkID, after, normalizedScope)
+		subject, err := bindReviewSubject(ctx, deps, tctx, args, identity.WorkflowWorkID, after, identity.Scope)
 		if err != nil {
 			return "", err
 		}
-		if after, err = resolveTaskAddresses(ctx, deps, tctx, after, scopePtr); err != nil {
+		jobScope, rejection := identity.JobScope(tctx.Identity.SessionID)
+		if rejection != nil {
+			return "", rejection
+		}
+		if after, err = resolveTaskPrerequisites(ctx, deps, tctx, after); err != nil {
 			return "", err
 		}
 		jobID := uuid.NewString()
@@ -149,7 +155,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			AgentType:       agentType,
 			Prompt:          prompt,
 			Brief:           brief.Goal,
-			Scope:           scopePtr,
+			Scope:           &jobScope,
 			Files:           files,
 			ProjectID:       projScope.ProjectID,
 			WorkspaceRootID: projScope.WorkspaceRootID,
