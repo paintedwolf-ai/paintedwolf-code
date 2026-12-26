@@ -319,7 +319,7 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 		"disposition", report.Disposition, "reason", report.Reason, "err", report.Err)
 }
 
-// markBranchNeedsRebuild records that a mounted tree's content left with its mount.
+// Settlement ends custody of a mount or an interrupted preparation.
 func markBranchNeedsRebuild(root string) error {
 	metaDir := enginepaths.MetaDirForBranchRoot(root)
 	meta, err := LoadJobMeta(metaDir)

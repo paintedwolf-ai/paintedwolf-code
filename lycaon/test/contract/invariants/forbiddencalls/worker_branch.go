@@ -9,17 +9,19 @@ import (
 
 var workerBranchOwnership = []invariants.Invariant{{
 	Name:  "worker-folder-ownership",
-	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them after the last user settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries.",
+	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them after the last user settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries. JobMeta classifies folder readiness and settlement.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
 		invariants.Func("internal/workerrecords", "Store.ReferencedBranchNames"),
 		invariants.Func("internal/workerrecords", "ReleaseBranchReference"),
 		invariants.Func("internal/workspace", "InspectBranch"),
+		invariants.Func("internal/workspace", "JobMeta.folderState"),
 		invariants.Func("internal/workspace", "Manager.DestroyWorkerWorkspace"),
 		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/workspace/evict.go:removeEvictedTree:Evicted", Reason: "records clearing only after successful removal"},
 		{Key: "internal/workspace/evict_checkpoint.go:RebuildWorkerWorkspaceFromCheckpoint:RecoverWorkerView", Reason: "rebuilds the leased branch"},
 		{Key: "internal/layeredfs/recovery/recover.go:RecoverWorkerView:recoverWorkerView", Reason: "runs the journal and ownership checks"},
 		{Key: "internal/layeredfs/recovery/recover.go:recoverWorkerView:reconstructViewFromManifest", Reason: "uses the verified checkpoint"},
@@ -56,6 +58,28 @@ var workerBranchOwnership = []invariants.Invariant{{
 	},
 	Check: checkBranchOwnership,
 }}
+
+func folderStateFlag(obj types.Object) bool {
+	field, ok := obj.(*types.Var)
+	if !ok || !field.IsField() || field.Pkg() == nil || field.Pkg().Path() != internalPath+"workspace" {
+		return false
+	}
+	var owner string
+	switch field.Name() {
+	case "SnapshotComplete", "Settled":
+		owner = "JobMeta"
+	case "Evicted":
+		owner = "folderRelease"
+	default:
+		return false
+	}
+	decl := field.Pkg().Scope().Lookup(owner)
+	if decl == nil {
+		return false
+	}
+	want, _, _ := types.LookupFieldOrMethod(decl.Type(), false, field.Pkg(), field.Name())
+	return want == field
+}
 
 func checkBranchOwnership(r *invariants.Run) {
 	const workspace = internalPath + "workspace"
@@ -96,6 +120,15 @@ func checkBranchOwnership(r *invariants.Run) {
 		}
 		for _, f := range pkg.Files {
 			file := f.Syntax()
+			if f.Rel != "internal/workspace/folder_state.go" {
+				ast.Inspect(file, func(n ast.Node) bool {
+					sel, ok := n.(*ast.SelectorExpr)
+					if ok && folderStateFlag(pkg.Info.Uses[sel.Sel]) {
+						r.ReportAt(sel.Pos(), f.Site(sel.Pos())+":"+sel.Sel.Name, "read folder readiness through JobMeta.folderState")
+					}
+					return true
+				})
+			}
 			r.RefsTo(f, file, func(ref invariants.Reference) {
 				r.ReportAt(ref.Pos, f.Site(ref.Pos)+":"+ref.Object.Name, "uses %s outside branch ownership", ref.Object)
 			}, doors...)

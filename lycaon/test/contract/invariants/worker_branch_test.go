@@ -77,13 +77,16 @@ func (s SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBr
 `,
 	}
 	for name, body := range map[string]string{
+		"folder_state": `type JobMeta struct{ SnapshotComplete, Settled bool }
+type folderRelease struct{ Evicted bool }
+func (m JobMeta) folderState() bool { return m.SnapshotComplete || m.Settled }`,
 		"branch_release": `import "os"
 func removeVerifiedTree() { _ = os.RemoveAll("tree") }
 func removeBranchMetadata() { _ = os.RemoveAll("metadata") }
 func removeReleasedTree() { removeVerifiedTree() }`,
 		"evict": `import "os"
 func evictTree() { removeEvictedTree() }
-func removeEvictedTree() { removeVerifiedTree(); _ = os.RemoveAll("base") }
+func removeEvictedTree() { removeVerifiedTree(); _ = os.RemoveAll("base"); new(folderRelease).Evicted = true }
 func RebuildWorkerWorkspace() { removeReleasedTree() }`,
 		"reconcile": `import "os"
 func reconcileStaleSandboxCandidate() { removeJobSandboxTreeAndMeta() }
@@ -142,8 +145,20 @@ func read(c Coordinator) {
 	applySingleEntryToView()
 }
 `
+	const state = "internal/workspace/bypass.go"
+	files["lycaon/"+state] = `package workspace
+type other struct{ Settled bool }
+func guess(m JobMeta, p folderRelease, o other) bool {
+	if m.SnapshotComplete || o.Settled { return true }
+	if p.Evicted { return true }
+	return m.Settled
+}
+`
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 14)
+	invariantstest.Expect(t, result, invariantstest.Violates, 17)
+	invariantstest.ExpectSite(t, result.Violations, state, 4, state+":guess:SnapshotComplete")
+	invariantstest.ExpectSite(t, result.Violations, state, 5, state+":guess:Evicted")
+	invariantstest.ExpectSite(t, result.Violations, state, 6, state+":guess:Settled")
 	invariantstest.ExpectSite(t, result.Violations, caller, 23, caller+":release:releaseVerifiedBranch")
 	invariantstest.ExpectSite(t, result.Violations, replay, 3, replay+":read:RecoverWorkerView")
 	invariantstest.ExpectSite(t, result.Violations, replay, 5, replay+":read:ApplyCheckpointToView")
