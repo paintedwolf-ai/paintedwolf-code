@@ -216,7 +216,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "offline"} {
+	for _, mode := range []string{"copy", "mount", "settled", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -310,6 +310,10 @@ func checkLaneResult(t *testing.T, mode string) {
 			_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = ? WHERE id = ?", api.WorkerMergeStatusRejected, r1.ID)
 		case "unreadable":
 			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"change_report":{"workspace_dirty":1}}' WHERE id = ?`, r1.ID)
+		case "null":
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"change_report":{"workspace_dirty":null},"status":"complete"}' WHERE id = ?`, r1.ID)
+		case "duplicate":
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"change_report":{"workspace_dirty":true,"workspace_dirty":false},"status":"complete"}' WHERE id = ?`, r1.ID)
 		case "missing":
 			_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET result_json = '{}' WHERE id = ?", r1.ID)
 		}
@@ -337,7 +341,7 @@ func checkLaneResult(t *testing.T, mode string) {
 			var held bool
 			err := sqlDB.QueryRowContext(ctx, "SELECT workspace_relpath IS NOT NULL FROM worker_jobs WHERE id = ?", task.ID).Scan(&held)
 			testutil.FailErr(t, "read ownership", err)
-			want := task == r1 && (mode == "failed-first" || mode == "unreadable" || mode == "missing") || task == r2 && mode == "failed-last"
+			want := task == r1 && (mode == "failed-first" || mode == "unreadable" || mode == "missing" || mode == "null" || mode == "duplicate") || task == r2 && mode == "failed-last"
 			if held != want {
 				t.Errorf("%s held=%v want %v", task.ID, held, want)
 			}

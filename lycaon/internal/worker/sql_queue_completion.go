@@ -28,7 +28,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if _, declared := result.DeclaredStatus(); !declared {
 		result = undeclaredStatusResult(result)
 	}
-	prepared, err := q.Branches.prepareCompletion(ctx, claimed, result)
+	prepared, err := q.Branches.prepareCompletion(ctx, claimed, &result)
 	if err != nil {
 		return false, err
 	}

@@ -68,6 +68,15 @@ func cleanRound(row db.WorkerJobs) (bool, error) {
 	if err := db.UnmarshalJSON(row.ResultJson, &result); err != nil {
 		return false, err
 	}
+	if status, ok := result.DeclaredStatus(); !ok || status != api.WorkerSummaryStatusComplete {
+		return false, nil
+	}
+	// Decoding alone silently discards duplicate, null and unknown fields.
+	// Only a lossless read of the host-written result can authorize release.
+	stored, err := db.MarshalJSON(result)
+	if err != nil || stored != row.ResultJson {
+		return false, err
+	}
 	r := result.ChangeReport
 	return r != nil && !r.WorkspaceDirty && len(r.ChangedPaths) == 0 &&
 		len(r.DiffStat) == 0 && (r.Changed == nil || r.Changed.Empty()), nil
