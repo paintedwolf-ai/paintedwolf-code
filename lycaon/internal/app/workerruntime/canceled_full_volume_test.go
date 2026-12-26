@@ -53,7 +53,8 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		assertCanceledAndRetained(t, f, claimAndFill(t, f, volume), volume)
 	})
 	t.Run("placed_worker", func(t *testing.T) {
-		volume := t.TempDir()
+		volume, err := filepath.EvalSymlinks(t.TempDir())
+		testutil.FailErr(t, "resolve mount point", err)
 		mountSmallVolume(t, volume)
 		project := filepath.Join(volume, "project")
 		testutil.FailErr(t, "create project", os.Mkdir(project, 0o700))
