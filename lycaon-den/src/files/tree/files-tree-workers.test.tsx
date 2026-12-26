@@ -216,8 +216,13 @@ describe("FilesTree Workers section UI", () => {
     clearWorkerWorkspacesForTests();
   });
 
-  it("keeps painted rows visible without carrying their facts across a jobless refresh", async () => {
-    const first = workerDescriptor({ binding_job_id: undefined });
+  it.each([
+    { change: "jobless replacement", update: { preparation: 2, incarnation: "replacement" }, keep: false },
+    { change: "changed summary", update: { change_summary: { changed: 0, deleted: 0 } }, keep: false },
+    { change: "unavailable changes", update: { changes_unavailable: true }, keep: false },
+    { change: "joining job", update: { binding_job_id: "joined" }, keep: true },
+  ])("checks painted rows and cached file facts across a $change", async ({ update, keep }) => {
+    const first = workerDescriptor({ binding_job_id: undefined, change_summary: { changed: 1, deleted: 0 } });
     const file = { workspace_key: first.workspace_key, root_id: "r1", path: "edit.ts" };
     const rows: SourceTreeRow[] = [
       { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
@@ -245,19 +250,28 @@ describe("FilesTree Workers section UI", () => {
       await gate;
       return load(...args);
     };
-    const replacement = { ...first, preparation: 2, incarnation: "replacement" };
-    fixture.replace(replacement, [rows[0]!, { ...rows[1]!, incarnation: replacement.incarnation }]);
+    const replacement = { ...first, ...update };
+    fixture.replace(replacement, keep ? rows : [rows[0]!, { ...rows[1]!, incarnation: replacement.incarnation }]);
     try {
       await waitFor(() => expect(workerWorkspaceDescriptor("p1", first.workspace_key)).toEqual(replacement));
       expect(screen.getByTestId("files-tree-file")).toBe(button);
-      expect(byPath().workerChangeKnown).toBeUndefined();
+      expect.soft(byPath().workerChangeKnown).toBe(keep ? true : undefined);
       fireEvent.click(button);
-      expect(onOpenFile).toHaveBeenCalledOnce();
+      expect.soft(onOpenFile).toHaveBeenCalledOnce();
     } finally {
       release();
     }
-    await waitFor(() => expect(screen.queryByTestId("files-tree-file")).toBeNull());
-    expect(byPath().workerChangeKnown).toBeUndefined();
+    if (keep) {
+      await waitFor(() => {
+        onOpenFile.mockClear();
+        fireEvent.click(screen.getByTestId("files-tree-file"));
+        expect(onOpenFile).toHaveBeenCalledWith(expect.objectContaining({ workerId: "joined", workerChange: "renamed" }), "permanent");
+      });
+      expect(byPath().workerRenamedFrom).toBe("old.ts");
+    } else {
+      await waitFor(() => expect(screen.queryByTestId("files-tree-file")).toBeNull());
+      expect(byPath().workerChangeKnown).toBeUndefined();
+    }
   });
 
   it("renders Workers section, lifecycle states, change marks, and runs Restore flow", async () => {
