@@ -3000,6 +3000,36 @@ func TestRenamedFolderModifiedChildCases(t *testing.T) {
 			t.Fatalf("dir1/a.txt = %q, want %q", got, "fresh-under-old\n")
 		}
 	})
+
+	t.Run("swap_inside_renamed_dir_with_existing_staging_file", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(dir, "old"), 0o755))
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "old", "a.txt"), []byte("alpha\n"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "old", "b.txt"), []byte("beta\n"), 0o644))
+		testutil.FailErr(t, "seed staging", os.WriteFile(filepath.Join(dir, "old", ".pw-settle-1"), []byte("keep-staging\n"), 0o644))
+
+		ov := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := ov.Rename(ctx, "old", "new"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename old->new: %v", errno)
+		}
+		for _, pair := range [][2]string{{"new/a.txt", "new/tmp.txt"}, {"new/b.txt", "new/a.txt"}, {"new/tmp.txt", "new/b.txt"}} {
+			if errno := ov.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+		if _, err := ov.Settle(ctx, true); err != nil {
+			t.Fatalf("Settle failed: %v", err)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "new", "a.txt")); got != "beta\n" {
+			t.Fatalf("new/a.txt = %q, want beta", got)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "new", "b.txt")); got != "alpha\n" {
+			t.Fatalf("new/b.txt = %q, want alpha", got)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "new", ".pw-settle-1")); got != "keep-staging\n" {
+			t.Fatalf("new/.pw-settle-1 = %q, want keep-staging", got)
+		}
+	})
 }
 
 func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
@@ -3012,6 +3042,9 @@ func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
 		for _, d := range []string{refDir, ovDir} {
 			testutil.FailErr(t, "seed d1", os.MkdirAll(filepath.Join(d, "d1"), 0o755))
 			testutil.FailErr(t, "seed d1/a", os.WriteFile(filepath.Join(d, "d1", "a"), []byte("init-d1-a\n"), 0o644))
+			testutil.FailErr(t, "seed d1/b", os.WriteFile(filepath.Join(d, "d1", "b"), []byte("init-d1-b\n"), 0o644))
+			testutil.FailErr(t, "seed d1/.pw-settle-1", os.WriteFile(filepath.Join(d, "d1", ".pw-settle-1"), []byte("pre-d1-stage\n"), 0o644))
+			testutil.FailErr(t, "seed .pw-settle-1", os.WriteFile(filepath.Join(d, ".pw-settle-1"), []byte("pre-root-stage\n"), 0o644))
 			testutil.FailErr(t, "seed top", os.WriteFile(filepath.Join(d, "top"), []byte("init-top\n"), 0o644))
 		}
 		ov := newTestPythonOverlay(t, ovDir, provenanceCtx(ovDir, &fakeSourceLedger{}))

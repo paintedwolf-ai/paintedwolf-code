@@ -244,15 +244,28 @@ func allocStagingTarget(
 		if _, pinned := pins.Get(cand); pinned {
 			continue
 		}
-		if store != nil {
-			_, errno := store.StatDocument(ctx, cand)
-			switch errno {
-			case pythonruntime.ErrnoENOENT:
-				// Free slot.
-			case pythonruntime.ErrnoSuccess:
-				continue
-			default:
-				return pythonruntime.CanonicalTarget{}, fmt.Errorf("stat settlement staging path %s: %w", cand.RelPath, errno)
+		// Check where the parent folder's content comes from on disk so a
+		// pre-existing staging file inside a renamed parent folder is avoided.
+		if diskCand, hasDiskOrigin := hostOriginFromEndStateAncestors(st, cand, keyFn); hasDiskOrigin {
+			dk := keyFn(diskCand)
+			if dk != k {
+				if _, isDel := st.deletes[dk]; isDel {
+					continue
+				}
+				if _, pinned := pins.Get(diskCand); pinned {
+					continue
+				}
+			}
+			if store != nil {
+				_, errno := store.StatDocument(ctx, diskCand)
+				switch errno {
+				case pythonruntime.ErrnoENOENT:
+					// Free slot.
+				case pythonruntime.ErrnoSuccess:
+					continue
+				default:
+					return pythonruntime.CanonicalTarget{}, fmt.Errorf("stat settlement staging path %s: %w", diskCand.RelPath, errno)
+				}
 			}
 		}
 		used[k] = true
