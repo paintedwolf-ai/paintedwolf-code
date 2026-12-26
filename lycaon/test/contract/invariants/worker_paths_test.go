@@ -30,10 +30,12 @@ type HeldEdit struct { Path string }
 type PathRef struct { Path string }
 type PromotedDocumentSync struct { Path string }
 `,
-			"lycaon/internal/reader/file.go": `package reader
+			"lycaon/pkg/pathglob/path.go": "package pathglob\nfunc NormalizeRel(value string) string { return value }\n",
+			"lycaon/internal/worker/file.go": `package worker
 
 import (
 	names "strings"
+	"github.com/lycaon/lycaon/pkg/pathglob"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
 	fs "github.com/lycaon/lycaon/internal/layeredfs"
@@ -44,19 +46,22 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
-func use(report repochange.WorktreeChange, row coordinationrecords.OverlayPathEntry, q *fs.QualifiedPath, s sandbox.SurveyEntry, entry sourcecatalog.Entry, c *sourcefeed.Change, in sourceledger.RecordInput, t sourceledger.TrackInput, h sourceledger.HeldEdit, ref editordoc.PathRef, sync editordoc.PromotedDocumentSync, other struct{ Rel, Path string }) string {
-	return ` + expr + `
+type promoteMutation struct { path string }
+
+func use(plan promoteMutation, report repochange.WorktreeChange, row coordinationrecords.OverlayPathEntry, q *fs.QualifiedPath, s sandbox.SurveyEntry, entry sourcecatalog.Entry, c *sourcefeed.Change, in sourceledger.RecordInput, t sourceledger.TrackInput, h sourceledger.HeldEdit, ref editordoc.PathRef, sync editordoc.PromotedDocumentSync, other struct{ Rel, Path string }) string {
+	return names.TrimSpace(other.Rel) + pathglob.NormalizeRel(other.Rel) + ` + expr + `
 }
 `,
 		})
 		result := invariants.Evaluate(fixture, rule)
 		invariantstest.Expect(t, result, want, len(fields))
 		for _, field := range fields {
-			const file = "internal/reader/file.go"
-			invariantstest.ExpectSite(t, result.Violations, file, 16, file+":use:"+field)
+			const file = "internal/worker/file.go"
+			invariantstest.ExpectSite(t, result.Violations, file, 19, file+":use:"+field)
 		}
 	}
 	check("names.TrimSpace(q.RootID) + names.TrimSpace(other.Rel) + q.Rel", invariantstest.Passes)
+	check("pathglob.NormalizeRel(plan.path)", invariantstest.Violates, "path")
 	check("names.TrimSpace(report.Path)", invariantstest.Violates, "Path")
 	check("names.TrimSpace(row.Path)", invariantstest.Violates, "Path")
 	check("names.TrimSpace(s.Rel)", invariantstest.Violates, "Rel")

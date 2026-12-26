@@ -99,7 +99,6 @@ func summarizeChangedPaths(paths []string) api.ChangedPathSummary {
 }
 
 func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
-	folderPrefix = cleanChangedPath(folderPrefix)
 	if len(cleaned) == 0 {
 		return api.ChangedPathSummary{}
 	}
@@ -265,45 +264,33 @@ func cleanChangedEntries(entries []ChangedEntry) ([]ChangedEntry, error) {
 	seen := make(map[string]struct{}, len(entries))
 	out := make([]ChangedEntry, 0, len(entries))
 	for _, e := range entries {
-		p := cleanChangedPath(e.Path)
-		if p == "" {
+		if !e.hasPath() {
 			continue
 		}
-		if _, dup := seen[p]; dup {
+		if _, dup := seen[e.Path]; dup {
 			continue
 		}
-		seen[p] = struct{}{}
-		kind, err := ParseChangedEntryKind(string(e.Kind))
-		if err != nil {
-			return nil, fmt.Errorf("changed path %q: %w", p, err)
+		seen[e.Path] = struct{}{}
+		if _, err := ParseChangedEntryKind(string(e.Kind)); err != nil {
+			return nil, fmt.Errorf("changed path %q: %w", e.Path, err)
 		}
-		out = append(out, ChangedEntry{
-			Path:    p,
-			Kind:    kind,
-			Deleted: e.Deleted,
-		})
+		out = append(out, e)
 	}
 	return out, nil
 }
 
-func cleanChangedPath(raw string) string {
-	p := strings.TrimSpace(raw)
-	for strings.HasPrefix(p, "./") {
-		p = strings.TrimPrefix(p, "./")
-	}
-	p = strings.TrimRight(p, "/")
-	if p == "" || p == "." {
-		return ""
-	}
-	return p
+func (e ChangedEntry) hasPath() bool {
+	return e.Path != "" && e.Path != "."
 }
 
 func firstPathSegment(p string) string {
-	if i := strings.IndexByte(p, '/'); i >= 0 {
-		if i == 0 {
-			return "."
-		}
-		return p[:i]
+	// The display prefix in ./@docs/a distinguishes a literal folder from an attached root.
+	start := 0
+	if strings.HasPrefix(p, "./") {
+		start = len("./")
+	}
+	if i := strings.IndexByte(p[start:], '/'); i > 0 {
+		return p[:start+i]
 	}
 	return "."
 }
@@ -343,8 +330,8 @@ func BuildWorkerCompletionProofWithEntries(
 	if len(entries) > 0 {
 		paths = make([]string, 0, len(entries))
 		for _, e := range entries {
-			if p := cleanChangedPath(e.Path); p != "" {
-				paths = append(paths, p)
+			if e.hasPath() {
+				paths = append(paths, e.Path)
 			}
 		}
 	}

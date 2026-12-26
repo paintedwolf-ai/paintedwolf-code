@@ -40,6 +40,7 @@ type GateExpectation struct {
 	InventoryRevision     string
 	ExpectedRootResults   map[string]string
 	ExpectedRootRevisions map[string]string
+	AllowPartialCoverage  bool
 }
 
 // GateProofError describes why a set of per-root proofs does not satisfy a
@@ -116,7 +117,11 @@ func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExp
 	if strings.TrimSpace(pass.PassID) == "" || len(pass.RequiredRoots) == 0 {
 		return &GateProofError{Reason: "no_required_roots"}
 	}
-	if !pass.Complete {
+	if expected.AllowPartialCoverage {
+		if pass.State != PassStateSettled {
+			return &GateProofError{Reason: "pass_incomplete"}
+		}
+	} else if !pass.Complete {
 		return &GateProofError{Reason: "pass_incomplete"}
 	}
 	if strings.TrimSpace(expected.Operation) == "" {
@@ -182,7 +187,7 @@ func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExp
 		if p.Withheld {
 			return &GateProofError{Reason: "withheld_scope", RootID: p.RootID}
 		}
-		if !p.ScopeComplete || p.IsSubtotal {
+		if !expected.AllowPartialCoverage && (!p.ScopeComplete || p.IsSubtotal) {
 			return &GateProofError{Reason: "partial_scope", RootID: p.RootID}
 		}
 		byRoot[p.RootID] = p

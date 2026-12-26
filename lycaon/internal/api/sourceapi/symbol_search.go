@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
-	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
@@ -392,8 +390,7 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				return nil, false, err
 			}
 			if res.Incomplete {
-				// Scanning again helps neither a running scan nor an unproven folder.
-				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming) && !slices.Contains(res.IncompleteReasons, declindex.ReasonUnproven) {
+				if onColdRoot != nil && res.ScanCouldHelp() {
 					onColdRoot(catRoot)
 				}
 				return nil, false, nil

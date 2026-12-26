@@ -3,6 +3,7 @@ package declindex
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,6 +29,13 @@ func discoveryReason(err error) IncompleteReason {
 		return ReasonPermissionDenied
 	}
 	return ReasonDiscoveryError
+}
+
+// isIndexableFile reports whether info describes a regular, non-symlink file
+// that belongs in the declaration index. Both discovery and tombstoning ask
+// this same predicate so non-indexable replacements never leave stale entries.
+func isIndexableFile(info os.FileInfo) bool {
+	return info != nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
 }
 
 // discoverFilesFromRoot walks the held os.Root within the caller's admitted
@@ -62,11 +70,10 @@ func discoverFilesFromRoot(
 		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []IncompleteReason{discoveryReason(err)}, false, nil
 	}
 	if !info.IsDir() {
-		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-			rel := normalizeRelPath(startRel)
-			if rel != "" && callerAdmitsFile(rel, scope, boundary, admits, admitsDir, pathAllowed) {
+		if isIndexableFile(info) {
+			if startRel != "." && fs.ValidPath(startRel) && callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
 				return []DiscoveredFile{{
-					Path:        rel,
+					Path:        startRel,
 					RevisionKey: FormatRevisionKey(info, stampOf(info)),
 				}}, nil, false, nil, false, nil
 			}
@@ -158,7 +165,7 @@ func discoverFilesFromRoot(
 				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
 				continue
 			}
-			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			if !isIndexableFile(fi) {
 				continue
 			}
 			out = append(out, DiscoveredFile{
