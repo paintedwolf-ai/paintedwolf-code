@@ -40,11 +40,6 @@ func TestRetainedReleaseArchiveCanStage(t *testing.T) {
 				ConfigDir: root, DBPath: path, SQLDB: store, SchemaVersion: db.SchemaVersion, ArchivePath: archive,
 			})
 			testutil.FailErr(t, "stage retained release archive without changing its bytes", err)
-			recovery, err := os.ReadFile(filepath.Join(result.RecoveryCopyPath, "command-programs.yaml"))
-			testutil.FailErr(t, "read configured program pre-image", err)
-			if string(recovery) != "current programs\n" {
-				t.Fatal("restore lost the current configured programs before applying")
-			}
 			reader, err := zip.OpenReader(archive)
 			testutil.FailErr(t, "read frozen archive", err)
 			manifestFile, err := reader.Open("manifest.json")
@@ -56,10 +51,23 @@ func TestRetainedReleaseArchiveCanStage(t *testing.T) {
 			if manifest.SchemaUserVersion != fixture.schema {
 				t.Fatalf("frozen archive schema = %d, want route %d", manifest.SchemaUserVersion, fixture.schema)
 			}
+			// An archive that could not hold the file leaves the device's own in place.
+			held := slices.Contains(manifest.ReplaceRelPaths, "command-programs.yaml")
 			absent := !slices.ContainsFunc(manifest.Files, func(file backup.FileEntry) bool { return file.RelPath == "command-programs.yaml" })
 			marker := readMarker(t, root)
-			if slices.Contains(marker.DeleteRelPaths, "command-programs.yaml") != absent {
-				t.Fatal("restore transaction must preserve the archived presence or absence of configured programs")
+			if slices.Contains(marker.DeleteRelPaths, "command-programs.yaml") != (held && absent) {
+				t.Fatal("restore must remove configured programs only when the archive records their absence")
+			}
+			recovery, err := os.ReadFile(filepath.Join(result.RecoveryCopyPath, "command-programs.yaml"))
+			if !held {
+				if !os.IsNotExist(err) {
+					t.Fatalf("a restore that leaves configured programs alone displaced them: %q, %v", recovery, err)
+				}
+				return
+			}
+			testutil.FailErr(t, "read configured program pre-image", err)
+			if string(recovery) != "current programs\n" {
+				t.Fatal("restore lost the current configured programs before applying")
 			}
 		})
 	}

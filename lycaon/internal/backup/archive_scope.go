@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/localdata"
 )
 
 // Version 1 shipped before configured command programs and worker recovery joined the backup set.
@@ -38,21 +38,26 @@ func archiveScope(version int, currentFiles, currentDirectories []string) ([]str
 	}
 }
 
-// An earlier snapshot lacks the paths later formats added. Restoring it replaces them too, so their
-// absence is restored and any live content stays in the transaction's pre-image.
+// An earlier format could not hold every path of the current one. Its silence says nothing about the
+// device's own files, so those stay. State bound to the replaced store is replaced with it; the live
+// content stays in the transaction's pre-image.
 func upgradeArchiveScope(manifest Manifest) Manifest {
 	if manifest.FormatVersion >= FormatVersion {
 		return manifest
 	}
-	manifest.ReplaceRelPaths = append([]string(nil), manifest.ReplaceRelPaths...)
-	manifest.ReplaceRelDirs = append([]string(nil), manifest.ReplaceRelDirs...)
-	if manifest.FormatVersion == 1 && !slices.Contains(manifest.ReplaceRelPaths, "command-programs.yaml") {
-		manifest.ReplaceRelPaths = append(manifest.ReplaceRelPaths, "command-programs.yaml")
-	}
-	if !slices.Contains(manifest.ReplaceRelDirs, enginepaths.WorkerRecoveryDirName) {
-		manifest.ReplaceRelDirs = append(manifest.ReplaceRelDirs, enginepaths.WorkerRecoveryDirName)
-		slices.Sort(manifest.ReplaceRelDirs)
-	}
+	manifest.ReplaceRelPaths = addStoreCoupled(manifest.ReplaceRelPaths, localdata.BackupRelPaths())
+	manifest.ReplaceRelDirs = addStoreCoupled(manifest.ReplaceRelDirs, localdata.BackupRelDirs())
 	manifest.FormatVersion = FormatVersion
 	return manifest
+}
+
+func addStoreCoupled(archived, current []string) []string {
+	scope := slices.Clone(archived)
+	for _, name := range current {
+		if entry, ok := localdata.LookupConfigRootEntry(name); ok && entry.StoreCoupled && !slices.Contains(scope, name) {
+			scope = append(scope, name)
+		}
+	}
+	slices.Sort(scope)
+	return scope
 }
