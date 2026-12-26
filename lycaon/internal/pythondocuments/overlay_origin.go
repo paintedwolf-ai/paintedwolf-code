@@ -12,6 +12,17 @@ func (a *OverlayAdapter) hostOriginForTargetLocked(target pythonruntime.Canonica
 	return hostOriginForOverlay(a.overlay, a.canonicalKey, target)
 }
 
+func (a *OverlayAdapter) hostSlotOriginLocked(target pythonruntime.CanonicalTarget) (pythonruntime.CanonicalTarget, bool) {
+	if target.Namespace != pythonruntime.NamespaceWorkspace {
+		return target, true
+	}
+	rel := cleanRelPath(target.RelPath)
+	if rel == "" {
+		return target, true
+	}
+	return hostOriginFromOverlayAncestors(a.overlay, a.canonicalKey, target, rel)
+}
+
 // hostOriginForOverlay answers where a workspace target currently comes from on
 // disk given the overlay's active directory renames, new directories, and
 // tombstones. It returns (zero, false) when the path or an ancestor was created

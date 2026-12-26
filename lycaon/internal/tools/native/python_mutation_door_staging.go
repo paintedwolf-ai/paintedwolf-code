@@ -38,7 +38,7 @@ func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfi
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
-	defer func() { _ = replacement.Close() }()
+	defer replacement.Close()
 	if _, err := replacement.Commit(); err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
@@ -62,11 +62,7 @@ func (d *PythonMutationDoor) removeStagingPath(root pythondocuments.HostRootConf
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	identity, err := fspath.EntryIdentity(target.Abs)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	if err := fseffect.RemoveGuarded(target.Location, identity); err != nil {
+	if err := fseffect.Remove(fseffect.RemoveRequest{Location: target.Location}); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{

@@ -466,10 +466,10 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	hostOrig, hasHostOrig := a.hostOriginForTargetLocked(target)
+	hostOrig, hasHostOrig := a.hostSlotOriginLocked(target)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if hasHostOrig && a.existedInHostLocked(ctx, target) {
-		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
+		_, _ = a.pinHostStateLocked(ctx, hostOrig, PinOriginBlindWrite)
 		orig := hostOrig
 		a.overlay[k] = &overlayNode{
 			kind:         nodeTombstone,
@@ -521,10 +521,10 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	hostOrig, hasHostOrig := a.hostOriginForTargetLocked(target)
+	hostOrig, hasHostOrig := a.hostSlotOriginLocked(target)
 	markKeyUnlinked(a.readObjects, a.overlay, k)
 	if hasHostOrig && a.existedInHostLocked(ctx, target) {
-		_, _ = a.pinHostStateLocked(ctx, target, PinOriginBlindWrite)
+		_, _ = a.pinHostStateLocked(ctx, hostOrig, PinOriginBlindWrite)
 		orig := hostOrig
 		a.overlay[k] = &overlayNode{
 			kind:         nodeTombstone,
@@ -654,7 +654,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 			oldNode.originTarget = &orig
 		}
 	}
-	oldHostOrig, hasOldHostOrig := a.hostOriginForTargetLocked(oldTarget)
+	oldHostOrig, hasOldHostOrig := a.hostSlotOriginLocked(oldTarget)
 	existedOld := hasOldHostOrig && a.existedInHostLocked(ctx, oldTarget)
 	if oldNode.kind == nodeDir {
 		carryOverlayDescendants(a.overlay, a.readObjects, a.dirModTime, a.canonicalKey, oldKey, newTarget)
