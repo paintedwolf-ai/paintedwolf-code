@@ -205,12 +205,12 @@ func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, wo
 	var found, retained bool
 	for _, tree := range trees {
 		if tree.Root == healthy {
-			found = tree.Present && !tree.Unavailable
+			found = tree.Presence == workspace.TreePresent
 		}
 		if tree.Root == foreign {
 			// The kernel may answer a later stat from its cache. Neither
 			// that mount nor a failed stat gives an age or a usable size.
-			retained = tree.Present != tree.Unavailable && tree.LastUsed.IsZero() && tree.AllocatedBytes == 0
+			retained = (tree.Presence == workspace.TreePresent || tree.Presence == workspace.TreeUnanswered) && tree.LastUsed.IsZero() && tree.AllocatedBytes == 0
 		}
 	}
 	if !found || !retained {

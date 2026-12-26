@@ -124,13 +124,26 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 // RecoverWorkerViews settles earlier runtimes before workers start.
 // A connection with an unknown target can hold every earlier worker.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
-	m.connections.mu.Lock()
-	defer m.connections.mu.Unlock()
-	return m.recoverWorkerViews(ctx)
+	return m.connections.start(ctx, m, false)
 }
 
-func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.WorkerRuntimeReport, err error) {
-	defer func() { m.connections.failed = err != nil }()
+func (c *startupConnections) start(ctx context.Context, m *Manager, retry bool) (reports []recovery.WorkerRuntimeReport, err error) {
+	c.mu.Lock()
+	if c.loading || len(c.checks) != 0 {
+		c.mu.Unlock()
+		return nil, ErrBranchRetained
+	}
+	if retry && !c.failed {
+		c.mu.Unlock()
+		return nil, nil
+	}
+	c.loading = true
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.failed, c.loading = err != nil, false
+		c.mu.Unlock()
+	}()
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if coord == nil {
 		return nil, errNoRecoveryCoordinator
@@ -139,7 +152,7 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 	if err != nil {
 		return nil, err
 	}
-	discovered, reports, err := m.connections.discover(ctx, m.branchRoot, coord, workerIDs)
+	discovered, reports, err := c.discover(ctx, m.branchRoot, coord, workerIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +174,7 @@ func (m *Manager) recoverWorkerViews(ctx context.Context) (reports []recovery.Wo
 		}
 		var report recovery.WorkerRuntimeReport
 		if found, ok := byWorker[workerID]; ok {
-			report = m.connections.recoverFolder(ctx, m.stateRoot, coord, found)
+			report = c.recoverFolder(ctx, m.stateRoot, coord, found)
 		} else {
 			report = coord.RecoverWorkerRuntime(ctx, workerID)
 		}
@@ -183,6 +196,13 @@ func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string
 	}
 	report := coord.RecoverWorkerRuntime(ctx, v.WorkerID)
 	if report.Deletable() {
+		if !found.materialized {
+			if err := markBranchNeedsRebuild(stateRoot, found.root); err != nil {
+				report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
+				return report
+			}
+		}
+		c.mu.Lock()
 		for _, set := range c.index.dirs {
 			for rec, state := range set.states {
 				if state.owner == found.root {
@@ -190,15 +210,8 @@ func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string
 				}
 			}
 		}
-		if found.materialized {
-			delete(c.pending, filepath.Clean(found.root))
-			return report
-		}
-		if err := markBranchNeedsRebuild(stateRoot, found.root); err != nil {
-			report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
-		} else {
-			delete(c.pending, filepath.Clean(found.root))
-		}
+		delete(c.pending, filepath.Clean(found.root))
+		c.mu.Unlock()
 	}
 	return report
 }

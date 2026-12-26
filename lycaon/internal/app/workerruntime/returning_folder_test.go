@@ -7,10 +7,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -125,4 +127,62 @@ func TestFailedPublicationKeepsPlacedProof(t *testing.T) {
 	claimed, err := f.boot().Queue.Branches.ClaimWorkerBranch(ctx, task.ID)
 	testutil.FailErr(t, "claim after publication failure", err)
 	assertBranchBytes(t, claimed.WorkspaceRoot, "next")
+}
+
+type waitingForFolder struct {
+	context.Context
+	once    sync.Once
+	waiting chan struct{}
+}
+
+func (w *waitingForFolder) Done() <-chan struct{} {
+	w.once.Do(func() { close(w.waiting) })
+	return w.Context.Done()
+}
+
+func checkIndependentSettlement(t *testing.T, f *engineFixture, id, root, peer string) {
+	t.Helper()
+	ctx := t.Context()
+	started, finish := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(finish) })
+	defer release()
+	f.script.onSettle = func(adapter.RecordedConnection) {
+		close(started)
+		<-finish
+	}
+	lease := func(job string) error {
+		_, held, _, err := f.engine.Queue.Branches.EnsureWorkerBranch(ctx, job)
+		if held != nil {
+			held.Release()
+		}
+		return err
+	}
+	first := make(chan error, 1)
+	go func() { first <- lease(id) }()
+	select {
+	case <-started:
+	case err := <-first:
+		t.Fatalf("lease returned before settlement: %v", err)
+	}
+	second := make(chan error, 1)
+	wait := &waitingForFolder{Context: ctx, waiting: make(chan struct{})}
+	go func() { second <- f.engine.Workspace.CheckFolder(wait, root) }()
+	select {
+	case <-wait.waiting:
+	case err := <-second:
+		t.Fatalf("second use bypassed settlement: %v", err)
+	}
+	testutil.FailErr(t, "lease unrelated worker", lease(peer))
+	service := workerworkspace.New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
+		return checkedFolder(path), nil
+	})
+	defer service.Close()
+	service.SetTasks(f.engine.Tasks)
+	service.SetBranches(f.engine.Queue.Branches)
+	call, err := service.EnsureBranch(ctx, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: peer}})
+	testutil.FailErr(t, "bind unrelated worker", err)
+	testutil.FailErr(t, "use unrelated worker", tools.ValidateWorkerBranch(ctx, call))
+	release()
+	testutil.FailErr(t, "returning lease", <-first)
+	testutil.FailErr(t, "second use", <-second)
 }

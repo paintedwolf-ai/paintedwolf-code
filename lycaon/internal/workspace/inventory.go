@@ -43,7 +43,7 @@ func BuildLocalDataInventory(
 		return recovery.LocalDataInventory{}, err
 	}
 	for _, t := range trees {
-		if !t.Present {
+		if t.Presence != TreePresent {
 			continue
 		}
 		inv.Entries = append(inv.Entries, recovery.InventoryEntry{
@@ -58,16 +58,24 @@ func BuildLocalDataInventory(
 	return inv, nil
 }
 
+// TreePresence distinguishes a missing disk from a mount that does not
+// answer stat. Its journal and layout can still be read in the latter case.
+type TreePresence uint8
+
+const (
+	TreeAbsent TreePresence = iota
+	TreePresent
+	TreeUnanswered
+	VolumeUnavailable
+)
+
 // JobTree is one worker branch under the engine's branch root, present on
 // disk or evicted down to its .meta record.
 type JobTree struct {
 	ProjectKey string
 	JobID      string
 	Root       string
-	Present    bool
-	// Unavailable marks a recorded branch whose volume is absent. Nothing is
-	// known about its tree, and nothing acts on it until the volume returns.
-	Unavailable bool
+	Presence   TreePresence
 	// AllocatedBytes is the allocated on-disk size of a present tree, not its
 	// logical size.
 	AllocatedBytes int64
@@ -104,7 +112,7 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 	byBranch := map[string]JobTree{}
 	for _, branch := range volumes.PlacedBranches() {
 		if !branch.Available && validBranchName(branch.JobID) {
-			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Unavailable: true}, false)
+			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Presence: VolumeUnavailable}, false)
 		}
 	}
 	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
@@ -140,7 +148,7 @@ func mergeJobTree(byBranch map[string]JobTree, tree JobTree, inState bool) {
 	if existing, ok := byBranch[key]; ok && existing.Present && !inState {
 		return
 	}
-	if _, ok := byBranch[key]; ok && inState && !tree.Present {
+	if _, ok := byBranch[key]; ok && inState && tree.Presence != TreePresent {
 		return
 	}
 	byBranch[key] = tree
@@ -200,7 +208,10 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 			continue
 		}
 		job := tree(name)
-		job.Present, job.Unavailable = !entry.unavailable, entry.unavailable
+		job.Presence = TreePresent
+		if entry.unavailable {
+			job.Presence = TreeUnanswered
+		}
 	}
 	out := make([]JobTree, 0, len(byJob))
 	for _, t := range byJob {
@@ -212,7 +223,7 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 		}
 		err := inspectJobTree(ctx, project, t)
 		if errors.Is(err, ErrBranchVolumeUnavailable) || checkProject(project) != nil {
-			*t = JobTree{ProjectKey: projectKey, JobID: t.JobID, Root: t.Root, Unavailable: true}
+			*t = JobTree{ProjectKey: projectKey, JobID: t.JobID, Root: t.Root, Presence: VolumeUnavailable}
 		} else if err != nil {
 			return nil, err
 		}
@@ -235,7 +246,7 @@ func inspectJobTree(ctx context.Context, project *os.Root, tree *JobTree) error 
 		}
 	}
 	// A mount's bytes are not the tree's, and a dead one fails every stat beneath it.
-	if !tree.Present {
+	if tree.Presence != TreePresent {
 		return nil
 	}
 	tree.LastUsed, err = branchStamp(meta)

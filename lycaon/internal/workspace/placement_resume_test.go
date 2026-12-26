@@ -90,7 +90,7 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	testutil.FailErr(t, "unrelated tree", os.Mkdir(old.Root, 0o700))
 	trees, err := ListJobTrees(t.Context(), f.mgr.branchRoot)
 	testutil.FailErr(t, "list both disks", err)
-	if len(trees) != 2 || trees[0].Root != old.Root || !trees[0].Unavailable || trees[1].Root != next.Root || !trees[1].Present {
+	if len(trees) != 2 || trees[0].Root != old.Root || trees[0].Presence != VolumeUnavailable || trees[1].Root != next.Root || trees[1].Presence != TreePresent {
 		t.Errorf("wrong placement inventory: %+v", trees)
 	}
 	testutil.FailErr(t, "remove unrelated tree", os.Remove(old.Root))

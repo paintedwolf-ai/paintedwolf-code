@@ -291,7 +291,7 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		return err
 	}
 	for _, tree := range trees {
-		if !tree.Present || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
+		if tree.Presence != TreePresent || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
 			continue
 		}
 		clean := filepath.Clean(tree.Root)

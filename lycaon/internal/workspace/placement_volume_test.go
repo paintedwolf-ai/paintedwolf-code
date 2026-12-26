@@ -436,7 +436,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	}
 	trees, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory while ejected", err)
-	if len(trees) != 1 || !trees[0].Unavailable || trees[0].Present || trees[0].Root != binding.Root {
+	if len(trees) != 1 || trees[0].Presence != VolumeUnavailable || trees[0].Root != binding.Root {
 		t.Fatalf("trees = %+v", trees)
 	}
 	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchVolumeUnavailable) {
@@ -483,7 +483,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	release()
 	trees, err = ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory after remount", err)
-	if len(trees) != 1 || trees[0].Unavailable || !trees[0].Present || trees[0].Root != binding.Root {
+	if len(trees) != 1 || trees[0].Presence != TreePresent || trees[0].Root != binding.Root {
 		t.Fatalf("trees after remount = %+v", trees)
 	}
 	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
@@ -514,7 +514,7 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 
 	trees, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory", err)
-	if len(trees) != 1 || trees[0].Root != binding.Root || !trees[0].Present || trees[0].AllocatedBytes <= 0 {
+	if len(trees) != 1 || trees[0].Root != binding.Root || trees[0].Presence != TreePresent || trees[0].AllocatedBytes <= 0 {
 		t.Fatalf("trees = %+v", trees)
 	}
 	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), fixture.state, binding.Root, nil))

@@ -148,19 +148,15 @@ func checkOfflineWorker(t *testing.T, volume, otherDisk *testvolume.Volume, name
 		replacement := before[0]
 		replacement.Server.Started++
 		testutil.FailErr(t, "replace registration", adapter.WriteRecordedConnection(dir, replacement))
-	}
-	_, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
-	if changed {
+		_, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
 		if lease != nil || !errors.Is(err, workspace.ErrBranchRetained) || len(f.script.calls()) != 0 {
 			t.Fatalf("changed registration: lease=%v err=%v settled=%v", lease, err, f.script.calls())
 		}
 		return
 	}
-	if lease != nil {
-		lease.Release()
-	}
-	if err != nil || !reflect.DeepEqual(f.script.calls(), []string{journal.ViewID}) {
-		t.Errorf("returning worker lease: %v, connections settled %v", err, f.script.calls())
+	checkIndependentSettlement(t, f, task.ID, task.WorkspaceRoot, peer.ID)
+	if !reflect.DeepEqual(f.script.calls(), []string{journal.ViewID}) {
+		t.Errorf("connections settled %v", f.script.calls())
 	}
 }
 

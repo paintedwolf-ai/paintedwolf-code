@@ -26,19 +26,22 @@ type connectionSet struct {
 	records []adapter.RecordedConnection
 	states  map[adapter.RecordedConnection]connectionState
 	err     error
-	changed error
 }
 
 type connectionState struct {
-	owner   string
-	settled bool
-	waiting map[string]bool
+	owner    string
+	settled  bool
+	settling bool
+	waiting  map[string]bool
 }
 
 func (idx *connectionInventory) load(dir string) ([]adapter.RecordedConnection, error) {
 	dir = filepath.Clean(dir)
 	set, ok := idx.dirs[dir]
 	if !ok {
+		if idx.prior != nil {
+			return nil, fmt.Errorf("no startup connection inventory for %s", dir)
+		}
 		set.records, set.err = adapter.LoadRecordedConnections(dir)
 		set.states = make(map[adapter.RecordedConnection]connectionState)
 		idx.dirs[dir] = set
@@ -91,7 +94,9 @@ type startupConnections struct {
 	mu      sync.Mutex
 	index   *connectionInventory
 	failed  bool
+	loading bool
 	pending map[string]discoveredView
+	checks  map[string]*folderCheck
 }
 
 // Only the registered worker can settle its own assigned connections.
@@ -101,9 +106,6 @@ func (idx *connectionInventory) held(root string) error {
 	for dir, set := range idx.dirs {
 		if set.err != nil && idx.existed(root) {
 			errs = append(errs, fmt.Errorf("unknown connection target under %s: %w", dir, set.err))
-		}
-		if set.changed != nil && set.affects(idx, root) {
-			errs = append(errs, set.changed)
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
@@ -145,38 +147,48 @@ func (set connectionSet) affects(idx *connectionInventory, root string) bool {
 	})
 }
 
-func (idx *connectionInventory) settle(ctx context.Context, coord *recovery.Coordinator, root string) {
+// Directory membership and records are frozen after scanning. Only the
+// disposition of an individual record changes while workers are running.
+func (c *startupConnections) settle(ctx context.Context, coord *recovery.Coordinator, root string) error {
+	idx := c.index
 	for dir, set := range idx.dirs {
 		if root != "" {
-			if !set.affects(idx, root) {
+			c.mu.Lock()
+			affected := set.affects(idx, root)
+			c.mu.Unlock()
+			if !affected {
 				continue
 			}
 			if set.err == nil {
-				set.changed = set.recheck(dir)
-				idx.dirs[dir] = set
-				if set.changed != nil {
-					continue
+				if err := set.recheck(dir); err != nil {
+					return errors.Join(ErrBranchRetained, err)
 				}
 			}
 		}
 		for _, rec := range set.records {
-			state := set.states[rec]
-			if state.settled || len(state.waiting) != 0 || state.owner != "" || !filepath.IsAbs(rec.MountPath) {
+			if !filepath.IsAbs(rec.MountPath) || root != "" && !idx.touches(root, rec.MountPath) {
 				continue
 			}
-			if root != "" {
-				if !idx.touches(root, rec.MountPath) {
-					continue
-				}
-				if set.err != nil && adapter.RecheckConnection(dir, rec) != nil {
-					continue
-				}
+			if root != "" && set.err != nil && adapter.RecheckConnection(dir, rec) != nil {
+				continue
 			}
-			if coord.SettleUnassignedConnection(ctx, rec) == nil {
-				set.confirm(rec)
+			c.mu.Lock()
+			state := set.states[rec]
+			if state.settled || state.settling || len(state.waiting) != 0 || state.owner != "" {
+				c.mu.Unlock()
+				continue
 			}
+			state.settling = true
+			set.states[rec] = state
+			c.mu.Unlock()
+			err := coord.SettleUnassignedConnection(ctx, rec)
+			c.mu.Lock()
+			state.settling, state.settled = false, err == nil
+			set.states[rec] = state
+			c.mu.Unlock()
 		}
 	}
+	return nil
 }
 
 func matchesView(targets map[string]string, rec adapter.RecordedConnection, view string, id adapter.AdapterID) bool {
@@ -299,8 +311,10 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 			views = append(views, discoveredView{view: view, root: tree.Root})
 		}
 	}
-	idx.settle(ctx, coord, "")
 	c.index = idx
+	if err := c.settle(ctx, coord, ""); err != nil {
+		return nil, nil, err
+	}
 	c.pending = make(map[string]discoveredView)
 	for _, found := range views {
 		c.pending[filepath.Clean(found.root)] = found
