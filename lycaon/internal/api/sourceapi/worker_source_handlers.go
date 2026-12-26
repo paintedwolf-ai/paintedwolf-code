@@ -88,7 +88,7 @@ func (s *Workspace) handleGetWorkerSourceRaw(
 ) {
 	q := r.URL.Query()
 	req := projectsource.SourceReadRequest{
-		Path:   strings.TrimSpace(q.Get("path")),
+		Path:   q.Get("path"),
 		RootID: strings.TrimSpace(q.Get("root_id")),
 	}
 	scope, err := workersource.Open(r.Context(), s.WorkerWorkspaces, requestscope.Caller(r), p,

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"sort"
 	"strings"
 	"time"
 
@@ -110,7 +109,6 @@ func agentBatchKeys(inputs []AgentEdit) ([]string, error) {
 		ids[in.DocumentID], operations[in.OperationID] = true, true
 		keys = append(keys, in.DocumentID)
 	}
-	sort.Strings(keys)
 	return keys, nil
 }
 

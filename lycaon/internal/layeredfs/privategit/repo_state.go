@@ -91,7 +91,7 @@ func validateDurableRepoRecord(mgr *Manager, view *managedView, viewID, expected
 	if rec.FormatVersion != durableRepoFormatVersion {
 		return fmt.Errorf("%w: %w: unsupported format_version %d", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, rec.FormatVersion)
 	}
-	if strings.TrimSpace(rec.RepoRel) == "" || cleanSlashRel(rec.RepoRel) != expectedRepoRel {
+	if rec.RepoRel == "" || cleanSlashRel(rec.RepoRel) != expectedRepoRel {
 		return fmt.Errorf("%w: %w: repo_rel %q does not match expected %q", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, rec.RepoRel, expectedRepoRel)
 	}
 	switch rec.Status {

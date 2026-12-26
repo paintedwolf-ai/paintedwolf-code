@@ -203,7 +203,7 @@ func ComputeWorkerTreeChanges(ctx context.Context, branchRoot string, roots []pr
 }
 
 func cleanWorkerRel(raw string) string {
-	trimmed := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(raw)), "/")
+	trimmed := strings.TrimPrefix(filepath.ToSlash(raw), "/")
 	if trimmed == "" {
 		return ""
 	}
