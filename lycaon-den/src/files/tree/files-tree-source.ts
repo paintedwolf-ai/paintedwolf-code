@@ -105,12 +105,13 @@ export function createFilesTreeSource(props: SourceProps, deps: {
     });
   };
 
-  // A painted page can outlive its view or folder. Keep it visible, but only
-  // use observations that still belong to the selected chat and open folder.
+  // A painted page can stay visible after its projection is replaced.
+  // Only current rows can supply file facts or open a worker file.
   function currentWorkerRow(page: TreePresentation | undefined, key: string, incarnation?: string) {
     const owner = page?.state;
     const current = state();
     if (!owner || !current || owner.id !== current.id || owner.workspace_id !== props.workspaceId ||
+        owner.intent_revision !== current.intent_revision || owner.projection_revision !== current.projection_revision ||
         owner.intent.chat_id !== props.chatId || current.intent.chat_id !== props.chatId) return false;
     const painted = owner.worker_workspaces?.find(ws => ws.workspace_key === key);
     const latest = workerWorkspaceDescriptor(props.projectId, key);
