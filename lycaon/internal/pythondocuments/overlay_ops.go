@@ -554,7 +554,7 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 	if a.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
-	info, stErrno := a.statTargetLocked(ctx, target)
+	info, fromHost, stErrno := a.statTargetWithHostLocked(ctx, target)
 	if stErrno != pythonruntime.ErrnoSuccess {
 		return stErrno
 	}
@@ -567,7 +567,14 @@ func (a *OverlayAdapter) Unlink(ctx context.Context, rawPath string) pythonrunti
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	existed := a.existedInHostLocked(ctx, target)
+	existed := fromHost
+	if !existed {
+		var exErrno pythonruntime.Errno
+		existed, exErrno = a.hostExistenceLocked(ctx, target)
+		if exErrno != pythonruntime.ErrnoSuccess {
+			return exErrno
+		}
+	}
 	if existed {
 		if errno := a.pinHostRevisionLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
 			return errno
@@ -607,7 +614,7 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 	if a.isTargetReadOnly(target) {
 		return pythonruntime.ErrnoEROFS
 	}
-	info, stErrno := a.statTargetLocked(ctx, target)
+	info, fromHost, stErrno := a.statTargetWithHostLocked(ctx, target)
 	if stErrno != pythonruntime.ErrnoSuccess {
 		return stErrno
 	}
@@ -627,7 +634,14 @@ func (a *OverlayAdapter) Rmdir(ctx context.Context, rawPath string) pythonruntim
 		return pythonruntime.ErrnoSuccess
 	}
 	parentOpID := pythonruntime.ParentOperationID(ctx)
-	existed := a.existedInHostLocked(ctx, target)
+	existed := fromHost
+	if !existed {
+		var exErrno pythonruntime.Errno
+		existed, exErrno = a.hostExistenceLocked(ctx, target)
+		if exErrno != pythonruntime.ErrnoSuccess {
+			return exErrno
+		}
+	}
 	if existed {
 		if errno := a.pinHostRevisionLocked(ctx, target); errno != pythonruntime.ErrnoSuccess {
 			return errno
@@ -728,6 +742,14 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		return pythonruntime.ErrnoSuccess
 	}
 
+	oldExisted := !inOverlay
+	if inOverlay {
+		var exErrno pythonruntime.Errno
+		oldExisted, exErrno = a.hostExistenceLocked(ctx, oldTarget)
+		if exErrno != pythonruntime.ErrnoSuccess {
+			return exErrno
+		}
+	}
 	if errno := a.pinHostRevisionLocked(ctx, newTarget); errno != pythonruntime.ErrnoSuccess {
 		if !inOverlay {
 			_ = snap.Text.Close()
@@ -771,7 +793,7 @@ func (a *OverlayAdapter) renameWorkspaceLocked(ctx context.Context, parentOpID s
 		orig := oldTarget
 		oldNode.originTarget = &orig
 	}
-	if a.existedInHostLocked(ctx, oldTarget) {
+	if oldExisted {
 		a.overlay[oldKey] = &overlayNode{
 			kind:        nodeTombstone,
 			target:      oldTarget,

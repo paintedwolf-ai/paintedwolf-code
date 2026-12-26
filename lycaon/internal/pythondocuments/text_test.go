@@ -717,24 +717,6 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 		}
 	})
 
-	t.Run("regular file growing past initial size returns ErrTextChanged", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "grow.bin")
-		testutil.FailErr(t, "write grown", os.WriteFile(path, []byte("0123456789abcdefEXTRA"), 0o600))
-		f, err := os.Open(path)
-		testutil.FailErr(t, "open", err)
-
-		text, _, readErr := readFileTextBounded(t.Context(), f, f, nil, 16, true)
-		if !errors.Is(readErr, ErrTextChanged) {
-			t.Fatalf("readFileTextBounded err = %v, want ErrTextChanged", readErr)
-		}
-		if text != nil {
-			t.Fatalf("expected nil Text on growth, got %+v", text)
-		}
-		if _, err := f.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
-			t.Fatalf("expected file closed on ErrTextChanged, got %v", err)
-		}
-	})
-
 	t.Run("regular file shrinking at block boundary returns ErrTextChanged", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "shrink-boundary.bin")
 		testutil.FailErr(t, "write 1 block", os.WriteFile(path, bytes.Repeat([]byte("a"), textBlockBytes), 0o600))
@@ -1111,10 +1093,10 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 			activeRefs = 0
 			checkInvariants("final-close")
 
-			// First-reading consistency: in-place same-size overwrite between
-			// two blocks must return ErrTextChanged (no retry).
+			// First-reading consistency: changed handle stamp triggers block
+			// verification (growing/chmod succeed with initial bytes; overwrites fail).
 			if size > textBlockBytes {
-				verifySameSizeEditBetweenFirstReadBlocks(t, root, size)
+				verifyFirstReadStampChanges(t, root, size)
 			}
 		})
 	}
@@ -1155,36 +1137,185 @@ func (m *midFirstReadMutatingReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func verifySameSizeEditBetweenFirstReadBlocks(t *testing.T, dir string, sz int) {
+func verifyFirstReadStampChanges(t *testing.T, dir string, sz int) {
 	t.Helper()
-	name := fmt.Sprintf("first-read-race-%d.bin", sz)
-	path := filepath.Join(dir, name)
-	orig := make([]byte, sz)
-	for i := range orig {
-		orig[i] = byte((i*13 + 7) & 0xff)
-	}
-	testutil.FailErr(t, "write first-read-race", os.WriteFile(path, orig, 0o600))
-	reopen := func() (*os.File, error) {
-		return fseffect.OpenRead(fseffect.Location{Root: dir, Rel: name})
-	}
-	f, err := reopen()
-	testutil.FailErr(t, "open first-read-race", err)
-	mr := &midFirstReadMutatingReader{
-		r:       f,
-		trigger: textBlockBytes,
-		mutate: func() {
-			wf, werr := os.OpenFile(path, os.O_WRONLY, 0)
-			if werr != nil {
-				return
-			}
-			_, _ = wf.WriteAt([]byte{orig[0] ^ 0xff}, 0)
-			_ = wf.Close()
-			later := time.Now().Add(2 * time.Second)
-			_ = os.Chtimes(path, later, later)
+	cases := []struct {
+		name    string
+		wantErr error
+		mutate  func(path string, orig []byte)
+	}{
+		{
+			name:    "appended",
+			wantErr: nil,
+			mutate: func(path string, _ []byte) {
+				wf, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+				if err != nil {
+					return
+				}
+				_, _ = wf.Write([]byte("appended-log-line\n"))
+				_ = wf.Close()
+			},
+		},
+		{
+			name:    "chmod",
+			wantErr: nil,
+			mutate: func(path string, _ []byte) {
+				_ = os.Chmod(path, 0o640)
+			},
+		},
+		{
+			name:    "same_size_overwrite",
+			wantErr: ErrTextChanged,
+			mutate: func(path string, orig []byte) {
+				wf, err := os.OpenFile(path, os.O_WRONLY, 0)
+				if err != nil {
+					return
+				}
+				_, _ = wf.WriteAt([]byte{orig[0] ^ 0xff}, 0)
+				_ = wf.Close()
+				later := time.Now().Add(2 * time.Second)
+				_ = os.Chtimes(path, later, later)
+			},
+		},
+		{
+			name:    "appended_and_overwritten",
+			wantErr: ErrTextChanged,
+			mutate: func(path string, orig []byte) {
+				wf, err := os.OpenFile(path, os.O_WRONLY, 0)
+				if err != nil {
+					return
+				}
+				_, _ = wf.WriteAt([]byte{orig[0] ^ 0xff}, 0)
+				_, _ = wf.WriteAt([]byte("appended-tail\n"), int64(len(orig)))
+				_ = wf.Close()
+			},
 		},
 	}
-	if _, _, rerr := readFileTextBounded(t.Context(), mr, f, reopen, int64(sz), true); !errors.Is(rerr, ErrTextChanged) {
-		t.Fatalf("same-size in-place edit between first-read blocks = %v, want ErrTextChanged", rerr)
+	for _, tc := range cases {
+		name := fmt.Sprintf("first-read-%s-%d.bin", tc.name, sz)
+		path := filepath.Join(dir, name)
+		orig := make([]byte, sz)
+		for i := range orig {
+			orig[i] = byte((i*13 + 7) & 0xff)
+		}
+		testutil.FailErr(t, "write "+name, os.WriteFile(path, orig, 0o600))
+		reopen := func() (*os.File, error) {
+			return fseffect.OpenRead(fseffect.Location{Root: dir, Rel: name})
+		}
+		f, err := reopen()
+		testutil.FailErr(t, "open "+name, err)
+		mr := &midFirstReadMutatingReader{
+			r:       f,
+			trigger: textBlockBytes,
+			mutate:  func() { tc.mutate(path, orig) },
+		}
+		txt, sum, rerr := readFileTextBounded(t.Context(), mr, f, reopen, int64(sz), true)
+		if tc.wantErr != nil {
+			if !errors.Is(rerr, tc.wantErr) {
+				t.Fatalf("%s: err = %v, want %v", tc.name, rerr, tc.wantErr)
+			}
+			continue
+		}
+		testutil.FailErr(t, tc.name+" readFileTextBounded", rerr)
+		if txt.Size() != int64(sz) || sum != SHA256Hex(orig) {
+			t.Fatalf("%s: size=%d sum=%s, want size=%d sum=%s", tc.name, txt.Size(), sum, sz, SHA256Hex(orig))
+		}
+		got, berr := txt.Bytes()
+		testutil.FailErr(t, tc.name+" Bytes", berr)
+		if !bytes.Equal(got, orig) {
+			t.Fatalf("%s: content differs from initial bytes", tc.name)
+		}
+		testutil.FailErr(t, tc.name+" close", txt.Close())
+	}
+}
+
+type nthReadFailStore struct {
+	DocumentStore
+	failAt int
+	reads  int
+}
+
+func (s *nthReadFailStore) nextRead() pythonruntime.Errno {
+	s.reads++
+	if s.reads == s.failAt {
+		return pythonruntime.ErrnoEIO
+	}
+	return pythonruntime.ErrnoSuccess
+}
+
+func (s *nthReadFailStore) ReadDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	if errno := s.nextRead(); errno != pythonruntime.ErrnoSuccess {
+		return DocumentSnapshot{Target: target}, errno
+	}
+	return s.DocumentStore.ReadDocument(ctx, target)
+}
+
+func (s *nthReadFailStore) StatDocument(ctx context.Context, target pythonruntime.CanonicalTarget) (DocumentSnapshot, pythonruntime.Errno) {
+	if errno := s.nextRead(); errno != pythonruntime.ErrnoSuccess {
+		return DocumentSnapshot{Target: target}, errno
+	}
+	return s.DocumentStore.StatDocument(ctx, target)
+}
+
+func TestOverlayNthReadFailureLeavesStateUnchangedOrRecordsDeletion(t *testing.T) {
+	ctx := t.Context()
+	ops := []struct {
+		name    string
+		run     func(ov *OverlayAdapter) pythonruntime.Errno
+		delPath string
+	}{
+		{
+			name:    "unlink_file",
+			run:     func(ov *OverlayAdapter) pythonruntime.Errno { return ov.Unlink(ctx, "/work/a.txt") },
+			delPath: "a.txt",
+		},
+		{
+			name:    "rmdir_folder",
+			run:     func(ov *OverlayAdapter) pythonruntime.Errno { return ov.Rmdir(ctx, "/work/empty") },
+			delPath: "empty",
+		},
+		{
+			name:    "rename_host_source",
+			run:     func(ov *OverlayAdapter) pythonruntime.Errno { return ov.Rename(ctx, "/work/a.txt", "/work/new.txt") },
+			delPath: "a.txt",
+		},
+		{
+			name:    "rename_onto_host_target",
+			run:     func(ov *OverlayAdapter) pythonruntime.Errno { return ov.Rename(ctx, "/work/a.txt", "/work/b.txt") },
+			delPath: "a.txt",
+		},
+	}
+	for _, op := range ops {
+		for failAt := 1; failAt <= 8; failAt++ {
+			t.Run(fmt.Sprintf("%s/fail_read_%d", op.name, failAt), func(t *testing.T) {
+				mem := NewMemoryDocumentStore()
+				mem.SetSaved("r1", "", "a.txt", []byte("alpha\n"), 0o644)
+				mem.SetSaved("r1", "", "b.txt", []byte("beta\n"), 0o644)
+				mem.SetDir("r1", "", "empty", 0o755)
+				fsStore := &nthReadFailStore{DocumentStore: mem, failAt: failAt}
+				ov := NewOverlayAdapter(OverlayConfig{
+					ExecutionID: "exec-nth-fail",
+					Store:       fsStore,
+					Roots:       []RootSpec{{ID: "r1", GuestPath: "/work", Default: true}},
+				})
+				errno := op.run(ov)
+				delTarget := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: op.delPath}
+				delKey := CanonicalKeyOf(delTarget)
+				if errno != pythonruntime.ErrnoSuccess {
+					if len(ov.overlay) != 0 {
+						t.Fatalf("failed %s (errno=%v) mutated overlay: %+v", op.name, errno, ov.overlay)
+					}
+					return
+				}
+				node, ok := ov.overlay[delKey]
+				if !ok || node.kind != nodeTombstone {
+					t.Fatalf("succeeded %s without recording tombstone for %s: node=%+v", op.name, op.delPath, node)
+				}
+				if _, pinned := ov.pins.Get(delTarget); !pinned {
+					t.Fatalf("succeeded %s without pinning %s", op.name, op.delPath)
+				}
+			})
+		}
 	}
 }
 

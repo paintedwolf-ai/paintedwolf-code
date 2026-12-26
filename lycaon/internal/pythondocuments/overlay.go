@@ -365,16 +365,22 @@ func (a *OverlayAdapter) dropTextLocked(ctx context.Context, target pythonruntim
 	return pythonruntime.ErrnoSuccess
 }
 
-func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) bool {
+func (a *OverlayAdapter) hostExistenceLocked(ctx context.Context, target pythonruntime.CanonicalTarget) (bool, pythonruntime.Errno) {
 	if target.Namespace != pythonruntime.NamespaceWorkspace {
-		return false
+		return false, pythonruntime.ErrnoSuccess
 	}
 	if pin, ok := a.pins.Get(target); ok {
-		return !pin.BaseRevision.Absent
+		return !pin.BaseRevision.Absent, pythonruntime.ErrnoSuccess
 	}
 	if a.store == nil {
-		return false
+		return false, pythonruntime.ErrnoSuccess
 	}
 	_, errno := a.store.StatDocument(ctx, target)
-	return errno == pythonruntime.ErrnoSuccess
+	if errno == pythonruntime.ErrnoSuccess {
+		return true, pythonruntime.ErrnoSuccess
+	}
+	if errno == pythonruntime.ErrnoENOENT {
+		return false, pythonruntime.ErrnoSuccess
+	}
+	return false, errno
 }

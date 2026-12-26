@@ -143,14 +143,6 @@ func readFileTextBoundedWithInfo(ctx context.Context, r io.Reader, f *os.File, r
 		}
 		want := textBlockCap(limit-t.size, bounded)
 		if bounded && want == 0 {
-			var extra [1]byte
-			n, err := r.Read(extra[:])
-			if n > 0 {
-				return nil, "", errors.Join(ErrTextChanged, closeFile())
-			}
-			if err != nil && !errors.Is(err, io.EOF) {
-				return nil, "", errors.Join(err, closeFile())
-			}
 			break
 		}
 		n, err := io.ReadFull(r, block[:want])
@@ -176,13 +168,31 @@ func readFileTextBoundedWithInfo(ctx context.Context, r io.Reader, f *os.File, r
 			return nil, "", errors.Join(err, closeFile())
 		}
 		if captureFileHandleStamp(afterInfo) != beforeStamp {
-			return nil, "", errors.Join(ErrTextChanged, closeFile())
+			// A changed stamp (e.g. a growing log file or chmod) is a reason to
+			// verify, not a verdict: re-read each block of the initial size once
+			// and compare with its hash.
+			if err := t.verifyInitialBlocksLocked(ctx); err != nil {
+				return nil, "", errors.Join(err, closeFile())
+			}
 		}
 	}
 	if !bounded && cap(t.block) > len(t.block) {
 		t.block = bytes.Clone(t.block)
 	}
 	return t, hex.EncodeToString(whole.Sum(nil)), nil
+}
+
+func (t *Text) verifyInitialBlocksLocked(ctx context.Context) error {
+	t.block, t.at = nil, -1
+	for i := int64(0); i < int64(len(t.blocks)); i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := t.loadLocked(i); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Size is the length of the text.
