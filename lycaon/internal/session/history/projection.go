@@ -188,6 +188,9 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 		if canonical, ok := byID[msg.ID]; ok {
 			// Canonical rows restore fields excluded from prompt projections.
 			msg = api.RehydrateTranscriptProjectionFields(msg, canonical)
+			if msg.CompactedChunk == nil && canonical.ToolResult != nil && canonical.Content == "" && msg.Content == canonical.ToolResult.Content {
+				msg.Content = ""
+			}
 		}
 		if msg.Ord > 0 && msg.CompactedChunk != nil {
 			shortenedOrds = append(shortenedOrds, msg.Ord)
