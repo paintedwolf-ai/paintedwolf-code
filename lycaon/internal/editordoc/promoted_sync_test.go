@@ -373,12 +373,13 @@ func checkEditorLandingOrder(t *testing.T, name, order string) {
 }
 
 func TestPromotionReleaseObservesOnlyTheSelectedName(t *testing.T) {
-	f := newExternalFixture(t, map[string]string{"z": "first\n", " z": "second\n"})
+	selected := " z"
+	f := newExternalFixture(t, map[string]string{"z": "first\n", selected: "second\n"})
 	first := f.open(t, "z")
-	second := f.open(t, " z")
-	hold := holdPromoted(t, f, " z")
+	second := f.open(t, selected)
+	hold := holdPromoted(t, f, selected)
 	f.write(t, "z", "unselected\n")
-	f.write(t, " z", "selected\n")
+	f.write(t, selected, "selected\n")
 	hold.Release(t.Context(), false)
 	for id, want := range map[string]string{first.ID: "first\n", second.ID: "selected\n"} {
 		got, err := f.store.Get(t.Context(), id)
@@ -391,18 +392,19 @@ func TestPromotionReleaseObservesOnlyTheSelectedName(t *testing.T) {
 
 func TestWorkerLandingAfterRelativeOpen(t *testing.T) {
 	ctx := t.Context()
-	f := newExternalFixture(t, map[string]string{" z": "selected\n", "z": "other\n"})
+	selected := " z"
+	f := newExternalFixture(t, map[string]string{selected: "selected\n", "z": "other\n"})
 	doc := f.open(t, "./ z")
-	if doc.Path != " z" || doc.Draft != "selected\n" {
+	if doc.Path != selected || doc.Draft != "selected\n" {
 		t.Fatalf("open returned path %q bytes %q", doc.Path, doc.Draft)
 	}
-	hold := holdPromoted(t, f, " z")
+	hold := holdPromoted(t, f, selected)
 	defer hold.Release(ctx, false)
-	f.write(t, " z", "landed\n")
-	results := promote(t, f, hold, promotedSync(f, " z", 2))
+	f.write(t, selected, "landed\n")
+	results := promote(t, f, hold, promotedSync(f, selected, 2))
 	got, err := f.store.Get(ctx, doc.ID)
 	testutil.FailErr(t, "read promoted document", err)
-	if got.Path != " z" || got.Draft != "landed\n" {
+	if got.Path != selected || got.Draft != "landed\n" {
 		t.Fatalf("promoted path %q bytes %q, results %+v", got.Path, got.Draft, results)
 	}
 }
