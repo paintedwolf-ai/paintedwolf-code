@@ -26,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -34,6 +35,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -97,6 +100,7 @@ func (p *workerPair) admitRound(t *testing.T, workerID, jobID string) {
 // without. The first worker's checkpoint is readable and the second's is not.
 type overlayFixture struct {
 	*workerPair
+	sqlDB       *db.Store
 	tasks       *worker.TaskReads
 	checkpoints stubCheckpointLoader
 }
@@ -104,7 +108,7 @@ type overlayFixture struct {
 func newOverlayFixture(t *testing.T) *overlayFixture {
 	t.Helper()
 	sqlDB := testdbfixture.Open(t, "overlay-adapter.db")
-	f := &overlayFixture{workerPair: newWorkerPair(t, sqlDB)}
+	f := &overlayFixture{workerPair: newWorkerPair(t, sqlDB), sqlDB: sqlDB}
 	for _, job := range []struct {
 		id, workerID, child, overlayID, checkpointID string
 		hasResult                                    bool
@@ -161,8 +165,8 @@ func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, plan ...api.O
 		tasks:       f.tasks,
 		records:     f.records,
 		checkpoints: f.checkpoints,
-		mergePlan: func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}
+		mergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return &api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}, nil
 		},
 	}
 	deps := coordinationrecords.Deps{SessionID: "sess-coord", VisibleRoots: map[string]bool{"root-vis": true}}
@@ -661,4 +665,102 @@ func TestLongWorkerConversationKeepsItsFirstMessage(t *testing.T) {
 	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one of job-1" {
 		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)
 	}
+}
+
+func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("session_without_results_is_empty_without_error", func(t *testing.T) {
+		sqlDB := testdbfixture.Open(t, "overlay-empty.db")
+		testdbseed.InsertSession(t, sqlDB, "sess-empty", testdbseed.DefaultProjectID)
+		recStore := workerrecords.New(sqlDB)
+		roster := workerroster.Source{Reader: workerstate.Reader{Records: recStore}}
+		promo := promotionstate.New()
+		promo.SetLatestResults(roster.LatestResults)
+
+		source := appOverlaySource{
+			projectID: testdbseed.DefaultProjectID,
+			tasks:     worker.NewTaskReads(sqlDB),
+			records:   recStore,
+			mergePlan: promo.MergePlan(),
+		}
+		deps := coordinationrecords.Deps{
+			SessionID:    "sess-empty",
+			VisibleRoots: map[string]bool{"root-vis": true},
+			Overlays:     source,
+		}
+		readers := &recordrelations.Readers{}
+		coordinationrecords.Bind(readers, deps)
+
+		rows, _, err := readers.OverlayPaths(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "empty session overlay_paths", err)
+		if len(rows) != 0 {
+			t.Fatalf("empty session overlay_paths = %+v, want empty", rows)
+		}
+	})
+
+	t.Run("roster_read_failure_returns_error_not_empty", func(t *testing.T) {
+		f := newOverlayFixture(t)
+		roster := workerroster.Source{Reader: workerstate.Reader{Records: f.records}}
+		promo := promotionstate.New()
+		promo.SetLatestResults(roster.LatestResults)
+
+		// Break worker_rounds so the roster read fails while worker_tasks still reads.
+		_, err := f.sqlDB.ExecContext(ctx, `DROP TABLE worker_rounds`)
+		testutil.FailErr(t, "drop worker_rounds", err)
+
+		source := appOverlaySource{
+			projectID:   testdbseed.DefaultProjectID,
+			tasks:       f.tasks,
+			records:     f.records,
+			checkpoints: f.checkpoints,
+			mergePlan:   promo.MergePlan(),
+		}
+		deps := coordinationrecords.Deps{
+			SessionID:    "sess-coord",
+			VisibleRoots: map[string]bool{"root-vis": true},
+			Overlays:     source,
+		}
+		readers := &recordrelations.Readers{}
+		coordinationrecords.Bind(readers, deps)
+
+		_, _, err = readers.OverlayPaths(ctx, recordrelations.Request{})
+		var unavail *coordinationrecords.OverlayDataUnavailableError
+		if !errors.As(err, &unavail) || unavail.Stage != "merge_plan" {
+			t.Fatalf("err = %v, want OverlayDataUnavailableError(stage=merge_plan)", err)
+		}
+	})
+
+	t.Run("unwired_merge_plan_and_unwired_latest_results_return_error", func(t *testing.T) {
+		f := newOverlayFixture(t)
+		for _, tc := range []struct {
+			name      string
+			mergePlan func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error)
+		}{
+			{name: "nil_merge_plan", mergePlan: nil},
+			{name: "unwired_latest_results", mergePlan: promotionstate.New().MergePlan()},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				source := appOverlaySource{
+					projectID: testdbseed.DefaultProjectID,
+					tasks:     f.tasks,
+					records:   f.records,
+					mergePlan: tc.mergePlan,
+				}
+				deps := coordinationrecords.Deps{
+					SessionID:    "sess-coord",
+					VisibleRoots: map[string]bool{"root-vis": true},
+					Overlays:     source,
+				}
+				readers := &recordrelations.Readers{}
+				coordinationrecords.Bind(readers, deps)
+
+				_, _, err := readers.OverlayPaths(ctx, recordrelations.Request{})
+				var unavail *coordinationrecords.OverlayDataUnavailableError
+				if !errors.As(err, &unavail) || unavail.Stage != "merge_plan" {
+					t.Fatalf("err = %v, want OverlayDataUnavailableError(stage=merge_plan)", err)
+				}
+			})
+		}
+	})
 }
