@@ -292,7 +292,8 @@ func adoptMaterializedRepos(
 			if grant.IsPrimary {
 				gitView.BranchDir = branchRoot
 			} else {
-				gitView.ViewID, gitView.WorkerID, gitView.CoreViewID = workerID+"-"+grant.RootID, workerID+"-"+grant.RootID, workerID
+				secondary := privategit.SecondaryViewID(workerID, grant.RootID)
+				gitView.ViewID, gitView.WorkerID, gitView.CoreViewID = secondary, secondary, workerID
 			}
 		}
 		repos := make([]privategit.SeededRepo, 0, len(view.SeededGitRepos))

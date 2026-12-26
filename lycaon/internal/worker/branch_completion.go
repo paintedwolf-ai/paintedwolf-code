@@ -7,30 +7,36 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, task *api.WorkerTask, result api.WorkerResult) (api.WorkerMergeStatus, bool) {
-	if !task.EffectiveScope().IsWrite() {
-		return "", false
+func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, task *api.WorkerTask, result api.WorkerResult) (api.WorkerMergeStatus, bool, error) {
+	if !task.EffectiveScope().IsWrite() || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
+		return "", false, nil
 	}
-	layeredDiverges, layeredHandled := hasLayeredOverlayDivergence(ctx, task)
+	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
+		paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, root)
+		if err != nil {
+			return "", false, fmt.Errorf("worker %s: inspect changes: %w", task.ID, err)
+		}
+		if handled {
+			if len(paths) > 0 {
+				return api.WorkerMergeStatusPending, false, nil
+			}
+			return api.WorkerMergeStatusAborted, true, nil
+		}
+	}
 	switch {
-	case api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision:
-		return "", false
-	case layeredHandled && layeredDiverges:
-		return api.WorkerMergeStatusPending, false
-	case layeredHandled:
-		return api.WorkerMergeStatusAborted, true
 	case session.OverlayAwaitingPromote(ctx, task):
-		return api.WorkerMergeStatusPending, false
+		return api.WorkerMergeStatusPending, false, nil
 	case b.overlayDivergesFromProject(ctx, task):
 		workerWorkspaceLog.Warn("write overlay retained despite empty baseline diff",
 			"job_id", task.ID, "branch_root", strings.TrimSpace(task.WorkspaceRoot))
-		return api.WorkerMergeStatusPending, false
+		return api.WorkerMergeStatusPending, false, nil
 	default:
-		return api.WorkerMergeStatusAborted, true
+		return api.WorkerMergeStatusAborted, true, nil
 	}
 }
 
@@ -47,7 +53,10 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if err != nil {
 		return branchCompletion{}, err
 	}
-	mergeStatus, teardown := b.resolveWriteCompletionTarget(ctx, task, result)
+	mergeStatus, teardown, err := b.resolveWriteCompletionTarget(ctx, task, result)
+	if err != nil {
+		return branchCompletion{}, err
+	}
 	if teardown && b.keepWorkspace(ctx, task) {
 		teardown = false
 	}
