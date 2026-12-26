@@ -658,18 +658,20 @@ func TestMergePlanPreservesSharedFileAcrossClearAndRebuild(t *testing.T) {
 	testutil.FailErr(t, "seed b.go", os.WriteFile(filepath.Join(project, "b.go"), []byte("package p\nconst B = 0\n"), 0o600))
 
 	sqlDB := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertSessionWithRoot(t, sqlDB, "parent-clear", testdbseed.DefaultProjectID, project)
+	testdbseed.InsertSession(t, sqlDB, "parent-clear", testdbseed.DefaultProjectID)
+	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", project)
 	dataDir := testbaseline.DataDir(t, sqlDB)
 	qServices := NewSQLServices(sqlDB, 8)
 	q := qServices.Queue
-	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"))
-	q.Branches.SetWorkerWorkspace(mgr)
-	merge := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: dataDir, Workspace: mgr}
+	mgr := workspace.NewManager(filepath.Join(dataDir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	q.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{mgr})
+	merge := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, DataDir: dataDir, Workspace: earlierFormatBranches{mgr}}
 
 	runWorker := func(file, content, shared string) (*api.WorkerTask, string) {
 		t.Helper()
 		id, err := q.Enqueue(ctx, api.WorkerTask{
-			ParentSessionID: "parent-clear", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project,
+			ParentSessionID: "parent-clear", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id",
 			Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 			AgentType: "implementer", Prompt: "edit", Brief: "edit",
 		})
