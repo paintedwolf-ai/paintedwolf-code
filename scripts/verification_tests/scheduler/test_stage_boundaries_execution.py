@@ -42,23 +42,25 @@ class LintFullGrantAndConcurrencyTests(unittest.TestCase):
             self.assertEqual(spec["locks"], ["lint"])
 
             # 9 of 12 workers held by a running test stage -> 3 free: lint:full waits for its full 6-worker share.
+            from verification_lifecycle.admission import memory_context
+            mem_off = memory_context(dedicated=True)
             busy = [{"ticket": "busy-1", "name": "test:short", "state": "running", "order": 1,
                      "locks": ["go"], "shared_locks": ["go"], "workers": 9}]
             lint_cand = {"ticket": "lint-1", "name": "lint:full", "state": "queued", "order": 2,
                          "locks": ["lint"], "shared_locks": [], "workers": 6, "estimate": 600.0}
-            decision = decide_operation(lint_cand, busy, capacity_limit=12)
+            decision = decide_operation(lint_cand, busy, capacity_limit=12, mem_ctx=mem_off)
             self.assertEqual(decision["admission_state"], "blocked")
             self.assertEqual(decision["first_blocker"]["kind"], "capacity")
 
             # Once 6 workers are free, lint:full admits at its full 6-worker share and holds the exclusive lint lock.
             busy6 = [{**busy[0], "workers": 6}]
-            admit = decide_operation(lint_cand, busy6, capacity_limit=12)
+            admit = decide_operation(lint_cand, busy6, capacity_limit=12, mem_ctx=mem_off)
             self.assertEqual(admit["admission_state"], "admissible")
             self.assertEqual(admit["planned_grant"], 6)
 
             running_lint = {**lint_cand, "state": "running", "workers": 6}
             second_lint = {**lint_cand, "ticket": "lint-2", "order": 3}
-            second_dec = decide_operation(second_lint, [running_lint], capacity_limit=12)
+            second_dec = decide_operation(second_lint, [running_lint], capacity_limit=12, mem_ctx=mem_off)
             self.assertEqual(second_dec["admission_state"], "blocked")
             self.assertEqual(second_dec["first_blocker"]["kind"], "lock")
             self.assertEqual(second_dec["first_blocker"]["relevant_lock"], "lint")
@@ -425,8 +427,10 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
              "order": 2, "locks": ["go"], "shared_locks": ["go"], "workers": 1},
         ]
         # Old fixed lint:full (needs 6, only 4 free) is blocked by capacity; new flexible entry respects FIFO behind old.
-        old_dec = decide_request(old_req, [old_req, new_req], ops, capacity_limit=12, now=100.0)
-        new_dec = decide_request(new_req, [old_req, new_req], ops, capacity_limit=12, now=100.0)
+        from verification_lifecycle.admission import memory_context
+        mem_off = memory_context(dedicated=True)
+        old_dec = decide_request(old_req, [old_req, new_req], ops, capacity_limit=12, mem_ctx=mem_off, now=100.0)
+        new_dec = decide_request(new_req, [old_req, new_req], ops, capacity_limit=12, mem_ctx=mem_off, now=100.0)
         self.assertEqual(old_dec["admission_state"], "blocked")
         self.assertEqual(old_dec["first_blocker"]["kind"], "capacity")
         self.assertEqual(new_dec["admission_state"], "blocked")
@@ -434,7 +438,7 @@ class MixedVersionAndCrashRecoveryTests(TerminalFixture):
         self.assertEqual(new_dec["first_blocker"]["blocking_ticket"], old_req["ticket"])
 
         # When only new flexible coverage:changes is queued with 4 free, it is admissible at 4 workers.
-        solo_new = decide_request(new_req, [new_req], ops, capacity_limit=12, now=100.0)
+        solo_new = decide_request(new_req, [new_req], ops, capacity_limit=12, mem_ctx=mem_off, now=100.0)
         self.assertEqual(solo_new["admission_state"], "admissible")
         self.assertIsNone(solo_new["first_blocker"])
 

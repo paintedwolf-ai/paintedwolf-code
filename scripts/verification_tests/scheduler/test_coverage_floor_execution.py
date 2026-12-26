@@ -357,7 +357,7 @@ class CoverageFloorBatchTests(BatchFixture):
             self.env.pop(key, None)
         self.env.update(PW_TEST_WORKERS="5", PW_TEST_CAPACITY="5", PW_TEST_HOST="shared")
         live = plan.catalog()
-        self.catalog["resources"]["coverage:changes"] = {**live["resources"]["coverage:changes"], "workers": 4}
+        self.catalog["resources"]["coverage:changes"] = live["resources"]["coverage:changes"]
         self.catalog["resources"]["busy"] = {"workers": 3, "locks": ["busy-lock"]}
         self.catalog["tasks"]["coverage:changes"] = ["coverage:changes"]
         self.catalog["tasks"]["busy"] = ["busy"]
