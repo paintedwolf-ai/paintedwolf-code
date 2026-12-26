@@ -45,6 +45,7 @@ var repositoryFiles = []invariants.Invariant{{
 	Claim:   "Readers use gitrepo to open files controlled by a repository.",
 	Anchors: []invariants.Anchor{invariants.Func("internal/gitrepo", "OpenFileIn")},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/git/local_store.go:ReadDir", Reason: "opens a repository directory with DirectoryOpenFlags"},
 		{Key: "internal/gitexec/env.go:firstReadableFile", Reason: "probes system CA bundle files, not repository files"},
 		{Key: "internal/gitexec/hostconfig.go:fileFingerprint", Reason: "hashes the user's host Git configuration, not a repository file"},
 		{Key: "internal/gitrepo/repository_file.go:Open", Reason: "the safe repository-file reader itself"},
@@ -54,9 +55,9 @@ var repositoryFiles = []invariants.Invariant{{
 		{Key: "internal/layeredfs/privategit/store_gc.go:syncStoreDirectory", Reason: "a folder of the retained store, opened to sync it"},
 		{Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
 		{Key: "internal/layeredfs/privategit/worker_objects.go:requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
-		{Key: "internal/repochange/credential_consumer.go:openAnchoredDir", Reason: "opens a directory handle with DirectoryOpenFlags"},
+		{Key: "internal/repochange/repochangetest/settle.go:Settle", Reason: "test helper settling its own fixture folder"},
 		{Key: "internal/repochange/watcher.go:watchMountPoint", Reason: "opens a mount root directory with DirectoryOpenFlags"},
-		{Key: "internal/repochange/watcher_adopt.go:adoptCreatedTreeInternal", Reason: "opens a watched directory with DirectoryOpenFlags"},
+		{Key: "internal/repochange/watcher_adopt.go:adoptCreatedTreeMeasured", Reason: "opens a watched directory with DirectoryOpenFlags"},
 	},
 	Check: func(r *invariants.Run) {
 		eachUse(r, repositoryReaders, func(f *invariants.GoFile, call *ast.CallExpr, ident *ast.Ident, name string, info *types.Info) {
@@ -97,6 +98,8 @@ var repositoryFiles = []invariants.Invariant{{
 		{Key: "internal/workspace/reconcile.go:RefuseMountedBranch", Reason: "the parent of a branch, to check for mounted folders"},
 		{Key: "internal/workspace/exact_tree.go:CopyTreeExact", Reason: "a whole tree, copied or hashed without reading a repository"},
 		{Key: "internal/workspace/exact_tree.go:TreeSHA256", Reason: "a whole tree, copied or hashed without reading a repository"},
+		{Key: "internal/workspace/exact_tree.go:PlanTreeExact", Reason: "a whole tree, copied or hashed without reading a repository"},
+		{Key: "internal/workspace/exact_tree.go:FlushTree", Reason: "a whole tree, copied or hashed without reading a repository"},
 		{Key: "internal/workspace/overlay_survey.go:OverlaySurveyReadDir", Reason: "a worker's folder, to list it"},
 	},
 	Check: func(r *invariants.Run) {
