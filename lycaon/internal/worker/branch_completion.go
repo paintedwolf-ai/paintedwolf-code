@@ -48,7 +48,7 @@ type branchCompletion struct {
 	checkpointID string
 }
 
-func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (branchCompletion, error) {
+func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.WorkerTask, result *api.WorkerResult) (branchCompletion, error) {
 	task, err := b.settlementTask(ctx, claimed)
 	if err != nil {
 		return branchCompletion{}, err
@@ -61,6 +61,11 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 		return branchCompletion{}, fmt.Errorf("worker %s: inspect changes: %w", task.ID, changes.Err)
 	}
 	if len(changes.Paths) == 0 {
+		// Record the empty survey now. Once a lane is reused its files
+		// cannot answer whether this round left work behind.
+		if task.WorkspaceRoot != "" && result.ChangeReport == nil {
+			result.ChangeReport = &api.WorkerChangeReport{}
+		}
 		return branchCompletion{
 			task: task, changes: changes, mergeStatus: api.WorkerMergeStatusAborted,
 			teardown: !b.keepWorkspace(ctx, task),
