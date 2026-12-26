@@ -22,7 +22,7 @@ func ResolveAbsentSourcePath(p ProjectSource, rootID, path string) (string, erro
 		if root.ID != rootID {
 			continue
 		}
-		abs, canonicalPath, ok := evidence.ResolveCitationAbs(root.Path, rel)
+		abs, canonicalPath, ok := evidence.ResolveRecordedAbs(root.Path, rel)
 		if !ok {
 			return "", ErrSourcePathDenied
 		}

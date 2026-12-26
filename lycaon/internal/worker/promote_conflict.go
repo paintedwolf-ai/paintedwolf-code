@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -92,7 +91,7 @@ func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]stri
 	seen := map[string]struct{}{}
 	var files []string
 	add := func(rel string) {
-		rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+		rel = filepath.ToSlash(filepath.Clean(rel))
 		rel = projectroot.BaselineDisplayPath(promote.Roots, promote.singleRootID(), rel)
 		if rel == "" || rel == "." || sandbox.HasParentTraversal(rel) {
 			return
@@ -104,7 +103,6 @@ func expandOverlayPromoteFilesFlat(promote PromoteRoots, roots []string) ([]stri
 		files = append(files, rel)
 	}
 	for _, raw := range roots {
-		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}
@@ -146,7 +144,7 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 	seen := map[string]struct{}{}
 	var files []string
 	add := func(qualified string) {
-		qualified = filepath.ToSlash(strings.TrimSpace(qualified))
+		qualified = filepath.ToSlash(qualified)
 		if qualified == "" || qualified == "." || sandbox.HasParentTraversal(qualified) {
 			return
 		}
@@ -157,7 +155,6 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 		files = append(files, qualified)
 	}
 	for _, raw := range roots {
-		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
 		}

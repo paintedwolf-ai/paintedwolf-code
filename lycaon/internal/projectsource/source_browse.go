@@ -45,7 +45,7 @@ func resolveSourceBrowseRoot(p ProjectSource, rootID string) (sourceBrowseRoot, 
 	if err != nil {
 		return sourceBrowseRoot{}, err
 	}
-	rootPath := strings.TrimSpace(root.Path)
+	rootPath := root.Path
 	if rootPath == "" {
 		return sourceBrowseRoot{}, ErrSourceNoRoot
 	}
@@ -118,11 +118,10 @@ func sourceListingEntries(children []sandbox.SurveyEntry) []SourceDirEntry {
 }
 
 func normalizeSourceBrowseDir(dir string) (string, error) {
-	trimmed := strings.TrimSpace(dir)
-	if strings.HasPrefix(filepath.ToSlash(trimmed), "/") || sandbox.HasParentTraversal(trimmed) {
+	if strings.HasPrefix(filepath.ToSlash(dir), "/") || sandbox.HasParentTraversal(dir) {
 		return "", ErrSourcePathDenied
 	}
-	return normalizeSourceDir(trimmed), nil
+	return normalizeSourceDir(dir), nil
 }
 
 // selectSingleSourceRoot returns one explicit or primary destination.
@@ -145,7 +144,7 @@ func selectSingleSourceRoot(p ProjectSource, rootID string) (projectroot.RootRef
 
 // normalizeSourceDir maps empty paths to the root folder.
 func normalizeSourceDir(dir string) string {
-	rel := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(strings.TrimSpace(dir))), "/")
+	rel := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(dir)), "/")
 	if rel == "" {
 		return "."
 	}

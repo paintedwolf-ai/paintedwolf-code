@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
 // Limits for reading a repository's own files whole.
@@ -57,6 +59,16 @@ func ReadFileIn(root *os.Root, name string, limit int64) ([]byte, error) {
 // that stay inside; a caller that allows none checks the name first.
 func OpenFileIn(root *os.Root, name string) (*os.File, error) {
 	return ordinary(root.OpenFile(name, fileOpenFlags, 0))
+}
+
+// OpenDirectFileIn opens only a direct entry of root. Neither a path nor a
+// link to another entry can substitute for the named file.
+func OpenDirectFileIn(root *os.Root, name string) (*os.File, error) {
+	file, err := fseffect.OpenReadChild(root, name)
+	if errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, fseffect.ErrInvalidPath) {
+		return nil, fmt.Errorf("%w: %w", ErrNotAFile, err)
+	}
+	return ordinary(file, err)
 }
 
 func ordinary(file *os.File, err error) (*os.File, error) {
