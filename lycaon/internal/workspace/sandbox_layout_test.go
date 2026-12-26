@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -61,7 +62,7 @@ func TestCreateWorkerBranchMultiRoot(t *testing.T) {
 	}
 }
 
-func TestConcurrentClaimsReuseOneCompleteBranch(t *testing.T) {
+func TestConcurrentCreationDoesNotAdoptAnotherPreparation(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "project")
 	testutil.FailErr(t, "mkdir project", os.MkdirAll(primary, 0o755))
@@ -85,10 +86,12 @@ func TestConcurrentClaimsReuseOneCompleteBranch(t *testing.T) {
 	}
 	start.Done()
 	first, second := <-results, <-results
-	testutil.FailErr(t, "first concurrent claim", first.err)
-	testutil.FailErr(t, "second concurrent claim", second.err)
-	if first.binding.Root != second.binding.Root {
-		t.Fatalf("branch roots differ: %q %q", first.binding.Root, second.binding.Root)
+	if first.err != nil {
+		first, second = second, first
+	}
+	testutil.FailErr(t, "create branch", first.err)
+	if !errors.Is(second.err, workspace.ErrBranchInUse) || second.binding != nil {
+		t.Fatalf("second creation returned %+v, %v", second.binding, second.err)
 	}
 	if body, err := os.ReadFile(filepath.Join(first.binding.Root, "main.go")); err != nil || string(body) != "package main\n" {
 		t.Fatalf("shared branch body = %q err=%v", body, err)

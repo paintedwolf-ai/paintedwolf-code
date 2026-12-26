@@ -88,7 +88,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	})
 	testutil.FailErr(t, "admit sibling", err)
 	t.Cleanup(func() {
-		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: laneViewID(sibling.WorkerID, siblingBinding.Generation), Root: siblingBinding.Root})
+		_ = mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: filepath.Base(siblingBinding.Root), Root: siblingBinding.Root})
 	})
 
 	// Create the target worker whose preparation will race with reconcile.
@@ -140,15 +140,12 @@ func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[st
 // and still cleans up a genuinely stale candidate.
 func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
 	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
-		if viewID == wantViewID {
-			inCreate <- binding.Root
-			<-releaseCreate
-		}
+		inCreate <- binding.Root
+		<-releaseCreate
 		return nil
 	}
 
@@ -164,6 +161,7 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 	}()
 
 	createdRoot := <-inCreate
+	wantViewID := filepath.Base(createdRoot)
 	t.Cleanup(func() {
 		_ = f.mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: wantViewID, Root: createdRoot})
 	})
@@ -246,15 +244,12 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 // commits, and preserves the new lane while cleaning the stale candidate.
 func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
 
 	inInterval := make(chan string, 1)
 	releaseInterval := make(chan struct{})
 	f.lanes.afterBranchCreated = func(viewID, root string) {
-		if viewID == wantViewID {
-			inInterval <- root
-			<-releaseInterval
-		}
+		inInterval <- root
+		<-releaseInterval
 	}
 
 	admitDone := make(chan struct{})
@@ -269,6 +264,7 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 	}()
 
 	createdRoot := <-inInterval
+	wantViewID := filepath.Base(createdRoot)
 	t.Cleanup(func() {
 		_ = f.mgr.DestroyWorkerWorkspace(context.Background(), &workspace.Binding{ID: wantViewID, Root: createdRoot})
 	})
@@ -357,17 +353,13 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 // both the orphaned tree and its metadata while preserving live siblings.
 func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 	f := newRealReconcileFixture(t)
-	wantViewID := laneViewID(f.workerID, 1)
 
 	inCreate := make(chan string, 1)
 	releaseCreate := make(chan struct{})
 	f.ws.onCreated = func(viewID string, binding *workspace.Binding) error {
-		if viewID == wantViewID {
-			inCreate <- binding.Root
-			<-releaseCreate
-			return errors.New("interrupted preparation")
-		}
-		return nil
+		inCreate <- binding.Root
+		<-releaseCreate
+		return errors.New("interrupted preparation")
 	}
 
 	admitDone := make(chan error, 1)
