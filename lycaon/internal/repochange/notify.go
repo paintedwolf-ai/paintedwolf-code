@@ -302,16 +302,16 @@ func mergeWorktreeChangeKind(left, right WorktreeChangeKind) WorktreeChangeKind 
 
 // CurrentEpoch returns the current generation, initializing a clean root at one.
 func CurrentEpoch(root string) Epoch {
-	return CurrentEpochByKey(physicalDir(root))
+	return CurrentEpochByKey(PhysicalKey(physicalDir(root)))
 }
 
 // CurrentEpochByKey returns the current generation for a pre-resolved physical
 // key without performing filesystem canonicalization.
-func CurrentEpochByKey(key string) Epoch { return sharedBus.epochs.current(key) }
+func CurrentEpochByKey(key PhysicalKey) Epoch { return sharedBus.epochs.current(string(key)) }
 
 // EpochCurrent reports whether root still has the supplied generation.
 func EpochCurrent(root string, epoch Epoch) bool { return CurrentEpoch(root) == epoch }
 
 // EpochCurrentByKey reports whether a pre-resolved physical key still has the
 // supplied generation without touching the filesystem.
-func EpochCurrentByKey(key string, epoch Epoch) bool { return CurrentEpochByKey(key) == epoch }
+func EpochCurrentByKey(key PhysicalKey, epoch Epoch) bool { return CurrentEpochByKey(key) == epoch }

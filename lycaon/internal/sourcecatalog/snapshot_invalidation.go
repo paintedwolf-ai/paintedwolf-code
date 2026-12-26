@@ -85,8 +85,8 @@ func (c *Catalog) adoptEpoch(rootPhys string) {
 // observeRecords marks rootPhys's current epoch classified. A generation with
 // nothing pending adopts it, so a change that left the tree alone costs no walk.
 func (c *Catalog) observeRecords(rootPhys string) {
-	epoch := repochange.CurrentEpochByKey(rootPhys)
-	if repochange.DeliveringByKey(rootPhys, rootPhys) {
+	epoch := repochange.CurrentEpochByKey(repochange.PhysicalKey(rootPhys))
+	if repochange.DeliveringByKey(repochange.PhysicalKey(rootPhys), repochange.PhysicalKey(rootPhys)) {
 		return
 	}
 	c.mu.Lock()

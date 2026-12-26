@@ -167,12 +167,20 @@ func (s *storeCore) refreshingLocked() bool {
 	return s.full || len(s.dirty) > 0 || s.publishingLocked()
 }
 
-func (s *storeCore) rootKey() string {
-	return s.places.key(s.root.Path)
+func (s *storeCore) rootKey() repochange.PhysicalKey {
+	return s.places.physicalKey(s.root.Path)
 }
 
-func (s *storeCore) watchKey() string {
-	return s.places.key(s.root.watchRoot())
+func (s *storeCore) watchKey() repochange.PhysicalKey {
+	return s.places.watchPhysicalKey(s.root)
+}
+
+func (s *storeCore) watchRegKey() repochange.WatchKey {
+	return s.places.watchRegistrationKey(s.root)
+}
+
+func (s *storeCore) watchComplete() bool {
+	return repochange.CoverageByKey(s.watchRegKey()).CompleteFor(s.watchKey())
 }
 
 // awaitingLocked reports whether a change that may touch the store is on its
@@ -183,7 +191,7 @@ func (s *storeCore) awaitingLocked() bool {
 		return false
 	}
 	// A subtree's own epoch does not count changes reported at the watched root.
-	if !s.root.Scoped() && s.sweptThrough(s.rootKey(), repochange.CurrentEpochByKey(s.rootKey())) {
+	if !s.root.Scoped() && s.sweptThrough(string(s.rootKey()), repochange.CurrentEpochByKey(s.rootKey())) {
 		return false
 	}
 	s.told = true
@@ -209,7 +217,8 @@ func (s *storeCore) releaseReadableLocked() {
 func (s *storeCore) takeWork(epoch repochange.Epoch) (bool, []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	full := s.full
+	currentPlace := s.places.rootStamp(s.root)
+	full := s.full || !currentPlace.valid() || s.place != currentPlace
 	if full {
 		s.swept = epoch
 	}
@@ -373,11 +382,11 @@ func openStore(ctx context.Context, s projectionStore, wait time.Duration, trees
 	// A settled pass still running its tail picks up the request before it exits.
 	// While a change is on its way its paths are not known here yet; its delivery
 	// brings them, so the whole tree is not read for it.
-	if !core.publishingLocked() && core.status.State == StateReady && (!repochange.EpochCurrentByKey(core.rootKey(), core.epoch) || core.place != core.places.rootMoveCounts(core.root)) && len(core.dirty) == 0 && !core.awaitingLocked() {
+	if !core.publishingLocked() && core.status.State == StateReady && (!repochange.EpochCurrentByKey(core.rootKey(), core.epoch) || !core.place.valid() || core.place != core.places.rootStamp(core.root)) && len(core.dirty) == 0 && !core.awaitingLocked() {
 		core.full = true
 	}
 	// Incomplete watcher coverage requires periodic reconciliation.
-	if !core.publishingLocked() && core.status.State == StateReady && !repochange.CoverageByKey(core.watchKey()).Complete &&
+	if !core.publishingLocked() && core.status.State == StateReady && !core.watchComplete() &&
 		time.Since(core.status.ValidatedAt) > repochange.CoverageRevalidationInterval {
 		core.full = true
 	}
@@ -496,12 +505,12 @@ func refreshStore(ctx context.Context, s projectionStore, trees *TreeStores, epo
 				core.mu.Unlock()
 				index.stores.notifyCoverage(start)
 			}
-			place := trees.places.rootMoveCounts(core.root)
+			place := trees.places.rootStamp(core.root)
 			err = s.reconcile(ctx, epoch)
 			if err == nil {
 				core.mu.Lock()
 				core.place = place
-				if place != trees.places.rootMoveCounts(core.root) {
+				if !place.valid() || place != trees.places.rootStamp(core.root) {
 					core.full = true
 				}
 				core.mu.Unlock()
@@ -565,7 +574,7 @@ func (s *storeCore) sweptThrough(rootPath string, through repochange.Epoch) bool
 		return false
 	}
 	evClean := cleanAbs(rootPath)
-	return evClean == s.rootKey() || evClean == cleanAbs(s.root.Path)
+	return evClean == string(s.rootKey()) || evClean == cleanAbs(s.root.Path)
 }
 
 // onTreePlaceMoved invalidates every tree and declaration store for rootPath

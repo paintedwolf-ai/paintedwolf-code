@@ -526,31 +526,29 @@ type coverageProof struct {
 	watch              WatchProof
 	catalog            bool
 	instance, revision uint64
-	placeKnown         bool
-	placeMoves         uint64
+	placeStamp         uint64
 }
 
 func (m *Manager) currentProof(ctx context.Context, req Query, idx CleanIndex) coverageProof {
-	placeKnown := true
-	var placeMoves uint64
+	var placeStamp uint64 = 1
 	if m != nil && m.host.RootPlace != nil {
-		placeKnown, placeMoves = m.host.RootPlace(req.RootPath)
-		if !placeKnown {
+		placeStamp = m.host.RootPlace(req.RootPath)
+		if placeStamp == 0 {
 			return coverageProof{}
 		}
 	}
 	if idx != nil {
 		instance, revision, ok := idx.ValidateCoverage(ctx)
 		if ok && instance == idx.Instance() && revision == idx.Revision() {
-			return coverageProof{boundary: req.Boundary.Identity, catalog: true, instance: instance, revision: revision, placeKnown: placeKnown, placeMoves: placeMoves}
+			return coverageProof{boundary: req.Boundary.Identity, catalog: true, instance: instance, revision: revision, placeStamp: placeStamp}
 		}
 	} else if req.WatchState != nil {
-		return coverageProof{boundary: req.Boundary.Identity, watch: req.WatchState(ctx), placeKnown: placeKnown, placeMoves: placeMoves}
+		return coverageProof{boundary: req.Boundary.Identity, watch: req.WatchState(ctx), placeStamp: placeStamp}
 	}
 	return coverageProof{}
 }
 
-func (p coverageProof) valid() bool { return p.placeKnown && (p.catalog || p.watch.Valid) }
+func (p coverageProof) valid() bool { return p.placeStamp != 0 && (p.catalog || p.watch.Valid) }
 
 type coverageSnapshot struct {
 	proof         coverageProof

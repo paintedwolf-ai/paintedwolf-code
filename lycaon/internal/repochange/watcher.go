@@ -33,8 +33,9 @@ type watchCapacity struct {
 }
 
 type worktreeWatcher struct {
-	root    string
-	watcher PlatformWatcher
+	root         string
+	physicalRoot PhysicalKey
+	watcher      PlatformWatcher
 	budget  *descriptors.WatchRegistrations
 	maxDirs int
 	// Recursive coverage comes from the root registration.
@@ -92,9 +93,10 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 	}
 	rootInfo, _ := os.Stat(root)
 	w := &worktreeWatcher{
-		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
-		root:        root,
-		watcher:     fw,
+		scope:        sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
+		root:         root,
+		physicalRoot: PhysicalKey(physicalRoot),
+		watcher:      fw,
 		budget:      budget,
 		maxDirs:     maxDirs,
 		recursive:   descriptors.RecursiveWatch,
@@ -469,7 +471,7 @@ func (w *worktreeWatcher) isStarting() bool {
 
 func (w *worktreeWatcher) coverageLocked() WatchCoverage {
 	return WatchCoverage{
-		Root: w.root, Watching: true, Watched: len(w.watched),
+		Root: w.root, PhysicalRoot: w.physicalRoot, Watching: true, Watched: len(w.watched),
 		Truncated: w.truncated, PolicyUnwatched: w.policyUnwatched,
 		Complete:  w.truncated == 0 && !w.startup.starting && !w.startup.openingPending && !w.faulted && !w.overflow.open,
 		Recursive: w.recursive, Faulted: w.faulted, Overflows: w.overflow.count, WatchLimit: w.watchLimit.reached,

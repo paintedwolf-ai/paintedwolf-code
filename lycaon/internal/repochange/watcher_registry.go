@@ -112,11 +112,20 @@ func SeedExistingWatch(ctx context.Context, root string, directories []WatchDire
 // shares this one interval.
 const CoverageRevalidationInterval = 15 * time.Minute
 
+// WatchKey is a cleaned watch registration path (without symlink resolution)
+// used to query watcher registration coverage.
+type WatchKey string
+
+// PhysicalKey is a resolved real directory path used to query epochs and
+// in-flight change delivery.
+type PhysicalKey string
+
 // WatchCoverage describes watcher completeness for one root.
 // Epoch equality is reliable only when Complete is true.
 type WatchCoverage struct {
-	Root     string
-	Watching bool
+	Root         string
+	PhysicalRoot PhysicalKey
+	Watching     bool
 	Watched  int
 	// Truncated counts unregistered directories.
 	Truncated int
@@ -142,12 +151,25 @@ type WatchCoverage struct {
 	Opened Epoch
 }
 
+// CompleteFor reports whether the watch is complete and bound to phys (when
+// phys is non-empty), preventing a watch opened on a symlink's old target from
+// counting as complete for a new physical directory.
+func (c WatchCoverage) CompleteFor(phys PhysicalKey) bool {
+	if !c.Complete {
+		return false
+	}
+	if phys != "" && c.PhysicalRoot != "" && c.PhysicalRoot != phys {
+		return false
+	}
+	return true
+}
+
 // Coverage reports one root's watch registration state.
 func Coverage(root string) WatchCoverage { return processWatchers().Coverage(root) }
 
-// CoverageByKey reports watch registration state for a pre-resolved physical
-// directory key without touching the filesystem.
-func CoverageByKey(key string) WatchCoverage { return processWatchers().coverageByKey(key) }
+// CoverageByKey reports watch registration state for a cleaned registration
+// key (WatchKey) without touching the filesystem.
+func CoverageByKey(key WatchKey) WatchCoverage { return processWatchers().coverageByKey(key) }
 
 // NotifyCoverageResync tells observers whose state predates root's watch that
 // they may have missed changes. A healthy watch stamps the resync with its
@@ -177,16 +199,16 @@ func (r *watcherRegistry) NotifyCoverageResync(ctx context.Context, root string)
 
 // Coverage reports one root's watch registration state.
 func (r *watcherRegistry) Coverage(root string) WatchCoverage {
-	return r.coverageByKey(canonicalDir(root))
+	return r.coverageByKey(WatchKey(canonicalDir(root)))
 }
 
-func (r *watcherRegistry) coverageByKey(key string) WatchCoverage {
-	out := WatchCoverage{Root: key}
+func (r *watcherRegistry) coverageByKey(key WatchKey) WatchCoverage {
+	out := WatchCoverage{Root: string(key)}
 	if r == nil || key == "" {
 		return out
 	}
 	r.mu.Lock()
-	w := r.byDir[key]
+	w := r.byDir[string(key)]
 	r.mu.Unlock()
 	if w == nil {
 		return out

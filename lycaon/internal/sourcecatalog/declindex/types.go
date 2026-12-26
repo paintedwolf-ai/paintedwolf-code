@@ -182,7 +182,7 @@ type Host struct {
 	AdmitBackground   func(ctx context.Context, projectID, rootID, rootPath string) (context.Context, func(), error)
 	NextMetadataEntry func(ctx context.Context, path string) error
 	ResolveRoot       func(rootPath string)
-	RootPlace         func(rootPath string) (known bool, moves uint64)
+	RootPlace         func(rootPath string) uint64
 	StampOf           func(os.FileInfo) FileStamp
 	PathAllowed       func(rel string, scope Scope) bool
 	MaxOpenStores     int

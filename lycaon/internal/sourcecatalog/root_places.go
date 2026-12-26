@@ -28,14 +28,17 @@ type placeStamp struct {
 	watch uint64
 }
 
+func (s placeStamp) valid() bool { return s.root != 0 && s.watch != 0 }
+
 // rootPlaces is the single in-memory owner of each root path's resolved
 // physical directory. It never performs filesystem access.
 type rootPlaces struct {
-	mu       sync.RWMutex
-	gen      uint64
-	byRoot   map[string]PhysicalDir
-	moves    map[string]uint64
-	checking map[string]*placeCheck
+	mu        sync.RWMutex
+	gen       uint64
+	nextStamp uint64
+	byRoot    map[string]PhysicalDir
+	stamps    map[string]uint64
+	checking  map[string]*placeCheck
 }
 
 func (p *rootPlaces) known(rootPath string) PhysicalDir {
@@ -63,19 +66,17 @@ func (p *rootPlaces) recordLocked(rootKey string, physKey PhysicalDir) (Physical
 	if p.byRoot == nil {
 		p.byRoot = make(map[string]PhysicalDir)
 	}
+	if p.stamps == nil {
+		p.stamps = make(map[string]uint64)
+	}
 	old := p.byRoot[rootKey]
 	if old == physKey {
 		return old, false
 	}
 	p.byRoot[rootKey] = physKey
-	if old != "" {
-		if p.moves == nil {
-			p.moves = make(map[string]uint64)
-		}
-		p.moves[rootKey]++
-		return old, true
-	}
-	return old, false
+	p.nextStamp++
+	p.stamps[rootKey] = p.nextStamp
+	return old, old != ""
 }
 
 func (p *rootPlaces) record(rootPath string, phys PhysicalDir) (PhysicalDir, bool) {
@@ -93,7 +94,7 @@ func (p *rootPlaces) record(rootPath string, phys PhysicalDir) (PhysicalDir, boo
 	return old, moved
 }
 
-func (p *rootPlaces) moveCount(rootPath string) uint64 {
+func (p *rootPlaces) stamp(rootPath string) uint64 {
 	if p == nil {
 		return 0
 	}
@@ -102,34 +103,19 @@ func (p *rootPlaces) moveCount(rootPath string) uint64 {
 		return 0
 	}
 	p.mu.RLock()
-	count := p.moves[cleaned]
+	st := p.stamps[cleaned]
 	p.mu.RUnlock()
-	return count
+	return st
 }
 
-func (p *rootPlaces) rootMoveCounts(root Root) placeStamp {
+func (p *rootPlaces) rootStamp(root Root) placeStamp {
 	if p == nil {
 		return placeStamp{}
 	}
 	return placeStamp{
-		root:  p.moveCount(root.Path),
-		watch: p.moveCount(root.watchRoot()),
+		root:  p.stamp(root.Path),
+		watch: p.stamp(root.watchRoot()),
 	}
-}
-
-func (p *rootPlaces) placeState(rootPath string) (bool, uint64) {
-	if p == nil {
-		return false, 0
-	}
-	cleaned := cleanAbs(rootPath)
-	if cleaned == "" {
-		return false, 0
-	}
-	p.mu.RLock()
-	known := p.byRoot[cleaned] != ""
-	moves := p.moves[cleaned]
-	p.mu.RUnlock()
-	return known, moves
 }
 
 func (p *rootPlaces) forget(rootPath string) {
@@ -142,7 +128,7 @@ func (p *rootPlaces) forget(rootPath string) {
 	}
 	p.mu.Lock()
 	delete(p.byRoot, cleaned)
-	delete(p.moves, cleaned)
+	delete(p.stamps, cleaned)
 	active := p.checking[cleaned]
 	delete(p.checking, cleaned)
 	p.mu.Unlock()
@@ -177,6 +163,9 @@ func (c *TreeStores) forgetUnusedPlaces(paths []string) {
 		if c.decl != nil && c.decl.HasRootPath(cleaned) {
 			continue
 		}
+		if c.hasLiteralCacheRoot != nil && c.hasLiteralCacheRoot(cleaned) {
+			continue
+		}
 		c.places.forget(cleaned)
 	}
 }
@@ -189,7 +178,7 @@ func (p *rootPlaces) clear() {
 	p.gen++
 	oldChecking := p.checking
 	p.byRoot = nil
-	p.moves = nil
+	p.stamps = nil
 	p.checking = nil
 	p.mu.Unlock()
 	for _, active := range oldChecking {
@@ -309,8 +298,16 @@ func (p *rootPlaces) runCheck(
 	}
 }
 
-func (p *rootPlaces) watchKey(root Root) string {
-	return p.key(root.watchRoot())
+func (p *rootPlaces) physicalKey(rootPath string) repochange.PhysicalKey {
+	return repochange.PhysicalKey(p.key(rootPath))
+}
+
+func (p *rootPlaces) watchPhysicalKey(root Root) repochange.PhysicalKey {
+	return p.physicalKey(root.watchRoot())
+}
+
+func (p *rootPlaces) watchRegistrationKey(root Root) repochange.WatchKey {
+	return repochange.WatchKey(cleanAbs(root.watchRoot()))
 }
 
 // needsLinkCheck reports whether root (or its watch root) sits behind an

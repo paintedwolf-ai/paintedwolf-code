@@ -148,24 +148,31 @@ type treeStoreIOHit struct {
 }
 
 var treeStoreForbiddenFuncs = map[string]bool{
-	"path/filepath.EvalSymlinks": true,
-	"path/filepath.Walk":         true,
-	"path/filepath.WalkDir":      true,
-	"os.Lstat":                   true,
-	"os.Mkdir":                   true,
-	"os.MkdirAll":                true,
-	"os.Open":                    true,
-	"os.OpenFile":                true,
-	"os.OpenRoot":                true,
-	"os.ReadDir":                 true,
-	"os.ReadFile":                true,
-	"os.Readlink":                true,
-	"os.Remove":                  true,
-	"os.RemoveAll":               true,
-	"os.Rename":                  true,
-	"os.Stat":                    true,
-	"os.WriteFile":               true,
+	"path/filepath.EvalSymlinks":                         true,
+	"path/filepath.Walk":                                 true,
+	"path/filepath.WalkDir":                              true,
 	lycaonModulePrefix + "internal/fspath.CanonicalPath": true,
+}
+
+// osSafeFuncs are pure/process/env os package functions that take a string
+// argument without performing filesystem I/O. Every other path-taking os.*
+// function is treated as forbidden under TreeStores.mu.
+var osSafeFuncs = map[string]bool{
+	"Getenv":          true,
+	"LookupEnv":       true,
+	"ExpandEnv":       true,
+	"Setenv":          true,
+	"Unsetenv":        true,
+	"Expand":          true,
+	"NewSyscallError": true,
+}
+
+// osHandleSafeMethods are the pure metadata accessors on *os.Root and *os.File
+// that do not perform filesystem I/O. Every other method on both types is
+// forbidden under TreeStores.mu.
+var osHandleSafeMethods = map[string]bool{
+	"Name": true,
+	"Fd":   true,
 }
 
 type funcBody struct {
@@ -278,23 +285,38 @@ func forbiddenIOFuncName(fn *types.Func) (string, bool) {
 	if full := funcFullName(fn); treeStoreForbiddenFuncs[full] {
 		return full, true
 	}
-	if fn.Pkg() == nil || fn.Pkg().Path() != "os" || fn.Name() != "Close" {
+	if fn.Pkg() == nil || fn.Pkg().Path() != "os" {
 		return "", false
 	}
 	sig, ok := fn.Type().(*types.Signature)
-	if !ok || sig.Recv() == nil {
+	if !ok {
 		return "", false
 	}
-	recvType := sig.Recv().Type()
-	if ptr, ok := recvType.(*types.Pointer); ok {
-		recvType = ptr.Elem()
+	if sig.Recv() != nil {
+		if osHandleSafeMethods[fn.Name()] {
+			return "", false
+		}
+		recvType := sig.Recv().Type()
+		if ptr, ok := recvType.(*types.Pointer); ok {
+			recvType = ptr.Elem()
+		}
+		if named, ok := recvType.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "os" {
+			switch named.Obj().Name() {
+			case "Root":
+				return "(*os.Root)." + fn.Name(), true
+			case "File":
+				return "(*os.File)." + fn.Name(), true
+			}
+		}
+		return "", false
 	}
-	if named, ok := recvType.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "os" {
-		switch named.Obj().Name() {
-		case "Root":
-			return "(*os.Root).Close", true
-		case "File":
-			return "(*os.File).Close", true
+	if osSafeFuncs[fn.Name()] {
+		return "", false
+	}
+	params := sig.Params()
+	for i := range params.Len() {
+		if basic, ok := params.At(i).Type().Underlying().(*types.Basic); ok && basic.Kind() == types.String {
+			return "os." + fn.Name(), true
 		}
 	}
 	return "", false

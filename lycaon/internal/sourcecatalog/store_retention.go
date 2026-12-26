@@ -220,6 +220,9 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
 	c.places.forget(rootPath)
+	if c.onRootReleased != nil {
+		c.onRootReleased(rootPath)
+	}
 	c.releaseDeclarationRoot(ctx, rootPath)
 	return retirement.finish(ctx)
 }
@@ -572,8 +575,10 @@ type TreeStores struct {
 	// openRoot overrides os.OpenRoot in tests; nil uses os.OpenRoot.
 	openRoot func(string) (*os.Root, error)
 	// places is the single owner of each root path's resolved physical directory.
-	places          rootPlaces
-	onPlaceMoved    func(rootPath string, oldPhys, newPhys PhysicalDir)
+	places              rootPlaces
+	onPlaceMoved        func(rootPath string, oldPhys, newPhys PhysicalDir)
+	onRootReleased      func(rootPath string)
+	hasLiteralCacheRoot func(rootPath string) bool
 	Directories     *Directories
 	scopesMu        sync.RWMutex
 	scopes          ScopeProvider

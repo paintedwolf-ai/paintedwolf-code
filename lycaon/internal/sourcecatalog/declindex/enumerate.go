@@ -102,7 +102,7 @@ func (m *Manager) checkWarmOnlyEarly(store *Store, req Query, parserVersion stri
 		}, true
 	}
 	if m != nil && m.host.RootPlace != nil {
-		if known, _ := m.host.RootPlace(store.rootPath); !known {
+		if m.host.RootPlace(store.rootPath) == 0 {
 			return DeclarationResult{
 				Rows:              []DeclarationRow{},
 				Incomplete:        true,

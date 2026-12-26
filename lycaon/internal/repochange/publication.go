@@ -19,21 +19,21 @@ func Delivering(root, tree string) bool { return Delivery(root, tree) != nil }
 
 // DeliveringByKey reports Delivering for pre-resolved physical directory keys
 // without touching the filesystem.
-func DeliveringByKey(rootKey, treeKey string) bool { return DeliveryByKey(rootKey, treeKey) != nil }
+func DeliveringByKey(rootKey, treeKey PhysicalKey) bool { return DeliveryByKey(rootKey, treeKey) != nil }
 
 // Delivery returns the end of one change that Delivering counts, or nil.
 func Delivery(root, tree string) <-chan struct{} {
-	return DeliveryByKey(physicalDir(root), physicalDir(tree))
+	return DeliveryByKey(PhysicalKey(physicalDir(root)), PhysicalKey(physicalDir(tree)))
 }
 
 // DeliveryByKey returns Delivery for pre-resolved physical directory keys
 // without touching the filesystem.
-func DeliveryByKey(rootKey, treeKey string) <-chan struct{} {
-	rel, ok := relWithinRoot(rootKey, treeKey)
+func DeliveryByKey(rootKey, treeKey PhysicalKey) <-chan struct{} {
+	rel, ok := relWithinRoot(string(rootKey), string(treeKey))
 	if !ok {
 		rel = "."
 	}
-	return processWatchers().debounce.delivery(rootKey, rel)
+	return processWatchers().debounce.delivery(string(rootKey), rel)
 }
 
 func logPublicationEvent(ctx context.Context, ev Event, pubSeq uint64, started time.Time) {

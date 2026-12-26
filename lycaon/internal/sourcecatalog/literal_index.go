@@ -90,6 +90,24 @@ func (c *literalIndexCache) knownRootPlace(rootPath string) PhysicalDir {
 	return c.knownPlace(rootPath)
 }
 
+func (c *literalIndexCache) hasRoot(rootPath string) bool {
+	if c == nil {
+		return false
+	}
+	cleaned := cleanAbs(rootPath)
+	if cleaned == "" {
+		return false
+	}
+	c.fileMu.Lock()
+	defer c.fileMu.Unlock()
+	for r := range c.files.roots {
+		if cleanAbs(r) == cleaned {
+			return true
+		}
+	}
+	return false
+}
+
 // invalidateByRoot drops all cached blooms and fences active captures for
 // rootPath when its resolved physical directory changes.
 func (c *literalIndexCache) invalidateByRoot(rootPath string) {

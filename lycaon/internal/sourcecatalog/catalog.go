@@ -149,6 +149,8 @@ func New() *Catalog {
 	catalog.Trees = &TreeStores{broker: backgroundwork.Process(), limit: defaultRootRecordLimit + defaultScopedRecordLimit}
 	catalog.Trees.onPlaceMoved = catalog.onRootMoved
 	catalog.Literals.cache.knownPlace = catalog.Trees.places.known
+	catalog.Trees.hasLiteralCacheRoot = catalog.Literals.cache.hasRoot
+	catalog.Trees.onRootReleased = catalog.onRootReleased
 	catalog.Literals.cache.resolveRoot = func(path string) (PhysicalDir, bool) {
 		return catalog.Trees.resolveAndNotePhysicalDir(path)
 	}
@@ -199,7 +201,8 @@ func (c *Catalog) observeRepoChange(_ context.Context, event repochange.Event) {
 	case repochange.WorktreeChanged:
 		c.invalidateRootChangeResolved(rootPhys, event.Paths, repochange.StructuralPaths(event)) //nolint:contextcheck // Catalog refresh outlives event delivery.
 	case repochange.HeadMoved:
-		if !repochange.CoverageByKey(rootPhys).Complete {
+		watchKey := repochange.WatchKey(cleanAbs(event.ProjectDir))
+		if !repochange.CoverageByKey(watchKey).CompleteFor(repochange.PhysicalKey(rootPhys)) {
 			c.invalidateRootResolved(rootPhys) //nolint:contextcheck // Catalog refresh outlives event delivery.
 		}
 		// Complete watcher coverage supplies the worktree events for a ref move.
@@ -218,6 +221,24 @@ func (c *Catalog) onRootMoved(rootPath string, oldPhys, newPhys PhysicalDir) {
 	c.Trees.onTreePlaceMoved(rootPath, oldPhys, newPhys)
 	c.onRecordRootMoved(rootPath)
 	c.Literals.cache.invalidateByRoot(rootPath)
+}
+
+func (c *Catalog) onRootReleased(rootPath string) {
+	if c == nil || rootPath == "" {
+		return
+	}
+	cleaned := cleanAbs(rootPath)
+	c.mu.Lock()
+	for k, rec := range c.records {
+		for _, r := range rec.roots {
+			if cleanAbs(r.Path) == cleaned || cleanAbs(r.watchRoot()) == cleaned {
+				delete(c.records, k)
+				break
+			}
+		}
+	}
+	c.mu.Unlock()
+	c.Literals.cache.invalidateByRoot(cleaned)
 }
 
 // OpenDependencyIndex builds a fresh request-owned index without expanding the eager catalog.
@@ -352,8 +373,8 @@ func (c *TreeStores) declManager() *declindex.Manager {
 					_, _ = c.resolveAndNotePhysicalDir(rootPath)
 				}
 			},
-			RootPlace: func(rootPath string) (bool, uint64) {
-				return c.places.placeState(rootPath)
+			RootPlace: func(rootPath string) uint64 {
+				return c.places.stamp(rootPath)
 			},
 			StampOf: func(info os.FileInfo) declindex.FileStamp {
 				stamp := directoryStampOf(info)

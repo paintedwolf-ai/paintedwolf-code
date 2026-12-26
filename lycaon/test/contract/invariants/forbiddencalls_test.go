@@ -195,20 +195,35 @@ func (n *navigationResources) BadAfterEarlyUnlock(p string, skip bool) {
 	n.mu.Unlock()
 }
 
-func (n *navigationResources) Good(p string, r *os.Root) {
+func (n *navigationResources) BadHandleAndCreate(p string, r *os.Root, f *os.File) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	_, _ = r.Open(p)
+	_, _ = f.Stat()
+	_, _ = os.Create(p)
+}
+
+func (n *navigationResources) Good(p string, r *os.Root, f *os.File) {
 	_, _ = os.OpenRoot(p)
 	n.mu.Lock()
+	_ = r.Name()
+	_ = f.Name()
+	_ = f.Fd()
+	_ = os.Getenv("HOME")
 	n.mu.Unlock()
 	_ = r.Close()
 }
 `,
 	}
 	res := invariants.Evaluate(invariantstest.Fixture(t, files), invariantstest.Rule(t, forbiddencalls.Family, "navigation-resources-mu-forbids-file-io"))
-	invariantstest.Expect(t, res, invariantstest.Violates, 4)
+	invariantstest.Expect(t, res, invariantstest.Violates, 7)
 	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 13, "internal/sourcecatalog/nav.go:Bad:os.OpenRoot")
 	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 19, "internal/sourcecatalog/nav.go:BadClose:(*os.Root).Close")
 	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 20, "internal/sourcecatalog/nav.go:BadClose:(*os.File).Close")
 	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 29, "internal/sourcecatalog/nav.go:BadAfterEarlyUnlock:os.Stat")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 36, "internal/sourcecatalog/nav.go:BadHandleAndCreate:(*os.Root).Open")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 37, "internal/sourcecatalog/nav.go:BadHandleAndCreate:(*os.File).Stat")
+	invariantstest.ExpectSite(t, res.Violations, "internal/sourcecatalog/nav.go", 38, "internal/sourcecatalog/nav.go:BadHandleAndCreate:os.Create")
 }
 
 // PhysicalDir may be stored only inside rootPlaces; struct fields, maps, or

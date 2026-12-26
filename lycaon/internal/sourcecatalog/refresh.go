@@ -67,8 +67,8 @@ func (c *Catalog) runRootBuild(ctx context.Context, projectID string, root Root,
 	if watchRoot := root.watchRoot(); watchRoot != root.Path {
 		_, _ = c.Trees.resolveAndNotePhysicalDir(watchRoot)
 	}
-	place := c.Trees.places.rootMoveCounts(root)
-	snapshot, buildErr := c.buildRoot(ctx, projectID, root, &build.readers)
+	place := c.Trees.places.rootStamp(root)
+	snapshot, buildErr := c.buildRoot(ctx, projectID, root, place, &build.readers)
 	if buildErr != nil {
 		slog.WarnContext(ctx, "source catalog root walk failed",
 			"root", root.Path, "duration_ms", time.Since(started).Milliseconds(), "err", buildErr)
@@ -89,6 +89,7 @@ func (c *Catalog) buildRoot(
 	ctx context.Context,
 	projectID string,
 	root Root,
+	place placeStamp,
 	readers *backgroundwork.PriorityGroup,
 ) (Snapshot, error) {
 	// The record admits one build at a time and the walk reads its epoch after
@@ -104,7 +105,7 @@ func (c *Catalog) buildRoot(
 	}
 	defer release()
 	epoch := repochange.CurrentEpoch(root.Path)
-	snapshot, err := c.reconcile(ctx, projectID, root)
+	snapshot, err := c.reconcile(ctx, projectID, root, place)
 	if err != nil || snapshot.Moving {
 		return snapshot, err
 	}
@@ -132,8 +133,8 @@ func (c *Catalog) observedEpoch(key string) repochange.Epoch {
 	return repochange.Epoch{}
 }
 
-func (c *Catalog) recordPhysicalKeys(_ string, root Root) (string, string) {
-	return c.Trees.places.key(root.Path), c.Trees.places.watchKey(root)
+func (c *Catalog) recordPhysicalKeys(_ string, root Root) (repochange.PhysicalKey, repochange.PhysicalKey) {
+	return c.Trees.places.physicalKey(root.Path), c.Trees.places.watchPhysicalKey(root)
 }
 
 func (c *Catalog) claim(ctx context.Context, key, projectID string, roots []Root) claimResult {
@@ -170,7 +171,7 @@ func (c *Catalog) publish(key string, root Root, snapshot Snapshot, place placeS
 		c.mu.Unlock()
 		return snapshot
 	}
-	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0 || place != c.Trees.places.rootMoveCounts(root)) {
+	if buildErr == nil && (rec.fullReconcile || len(rec.dirtyPaths) > 0 || !place.valid() || place != c.Trees.places.rootStamp(root)) {
 		snapshot.Moving = true
 	}
 	if buildErr == nil && snapshot.Moving {
@@ -373,9 +374,9 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 			}
 		}
 		rKey, wKey = c.recordPhysicalKeys(projectID, root)
-		complete := repochange.CoverageByKey(wKey).Complete
+		complete := repochange.CoverageByKey(c.Trees.places.watchRegistrationKey(root)).CompleteFor(wKey)
 		epoch, ok := part.Epochs[root.ID]
-		placeMoved := place != c.Trees.places.rootMoveCounts(root)
+		placeMoved := !place.valid() || place != c.Trees.places.rootStamp(root)
 		if delivering || !ok || !repochange.EpochCurrentByKey(rKey, epoch) || placeMoved {
 			// With complete coverage the watcher has delivered, or is delivering,
 			// every change behind the advance; they decide what is reconciled.
@@ -397,12 +398,12 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 // reconcile brings root's generation up to the changes delivered so far. It is
 // moving when a known change was still on its way as those were taken; a full
 // walk reads that change from the disk.
-func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (Snapshot, error) {
+func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root, place placeStamp) (Snapshot, error) {
 	delivering := repochange.Delivering(root.watchRoot(), root.Path)
 	c.mu.Lock()
 	rec := c.records[rootKey(projectID, root)]
 	base := rec.snapshot
-	full := rec.fullReconcile || base.State != StateReady
+	full := rec.fullReconcile || base.State != StateReady || !place.valid() || rec.place != place
 	paths := make([]string, 0, len(rec.dirtyPaths))
 	for p := range rec.dirtyPaths {
 		paths = append(paths, p)
@@ -411,7 +412,8 @@ func (c *Catalog) reconcile(ctx context.Context, projectID string, root Root) (S
 	rec.fullReconcile = false
 	c.mu.Unlock()
 	policy := c.Trees.policyFor(ctx, root.Path).forRoot(root)
-	if full || !repochange.Coverage(root.watchRoot()).Complete {
+	complete := repochange.CoverageByKey(c.Trees.places.watchRegistrationKey(root)).CompleteFor(c.Trees.places.watchPhysicalKey(root))
+	if full || !complete {
 		return c.build(ctx, []Root{root}, policy)
 	}
 	snapshot := base
