@@ -266,6 +266,9 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bo
 // leaves a begun phase that recovery treats as interrupted, and only a committed transition names
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
 func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView) error {
+	if err := checkMaterializedRepositories(branchRoot, view); err != nil {
+		return err
+	}
 	checkpointID := fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8])
 	coordinator := view.services.recovery
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
