@@ -21,7 +21,7 @@ type WorkingProof struct {
 	removing   bool
 }
 
-func inspectWorkingStorage(backing string, manifest checkpoint.Manifest) (*WorkingProof, error) {
+func (c *Coordinator) inspectWorkingStorage(ctx context.Context, viewID, backing string, manifest checkpoint.Manifest) (*WorkingProof, error) {
 	if backing == "" {
 		// Materialized views have no separate working storage.
 		return &WorkingProof{checkpoint: manifest.CheckpointID}, nil
@@ -37,6 +37,13 @@ func inspectWorkingStorage(backing string, manifest checkpoint.Manifest) (*Worki
 	if err != nil {
 		return nil, err
 	}
+	changes, err = c.accountMountedGit(ctx, viewID, manifest, changes)
+	if errors.Is(err, ErrEvictUnsealedWorkRefused) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	delta, err := manifest.Differences(changes)
 	if err != nil || len(delta) != 0 {
 		return nil, err
@@ -46,7 +53,7 @@ func inspectWorkingStorage(backing string, manifest checkpoint.Manifest) (*Worki
 
 // ProveWorkerRelease is called under exclusive use, after disconnect and
 // before dropping ownership. Only a materialized child can lack a journal.
-func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string) (*WorkingProof, error) {
+func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, roots []layeredfs.RootSpec) (*WorkingProof, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -79,7 +86,10 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string) (
 	if err != nil {
 		return nil, err
 	}
-	proof, err := inspectWorkingStorage(j.BackingDir, m)
+	if len(roots) != 0 {
+		m.SelectedRoots = roots
+	}
+	proof, err := c.inspectWorkingStorage(ctx, j.ViewID, j.BackingDir, m)
 	if err != nil {
 		return nil, err
 	}

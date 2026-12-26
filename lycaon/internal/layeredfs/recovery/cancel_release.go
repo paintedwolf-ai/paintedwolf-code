@@ -163,7 +163,7 @@ func captureOrPreserveBeforeRelease(
 			return nil, nil, err
 		}
 	}
-	proof, err := inspectWorkingStorage(backingDir, lastManifest)
+	proof, err := c.inspectWorkingStorage(ctx, viewID, backingDir, lastManifest)
 	if err != nil {
 		return nil, nil, err
 	}

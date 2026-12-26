@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
@@ -46,37 +47,12 @@ func repositoryEvidence(ctx context.Context, root string, roots []projectroot.Ro
 				if err != nil {
 					return nil, err
 				}
-				if err := accountRepository(ctx, root, source, repo.RepoRel, state, manifest); err != nil {
-					return nil, fmt.Errorf("keep repository %s: %w", dir, err)
+				if err := recovery.CheckRepository(ctx, source, repo.RepoRel, state, manifest, BranchGitObjectStores(root)); err != nil {
+					return nil, fmt.Errorf("%w: keep repository %s: %w", ErrBranchRetained, dir, err)
 				}
 			}
 			states[filepath.ToSlash(rel)] = state.Digest()
 		}
 	}
 	return states, nil
-}
-
-func accountRepository(ctx context.Context, root string, source projectroot.RootRef, rel string, state privategit.RepositoryState, m *checkpoint.Manifest) error {
-	if m != nil && rel == "." {
-		saved := m.PrivateGit.Roots[source.ID]
-		if source.IsPrimary {
-			saved = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}
-		}
-		ok, err := state.RebuildsFrom(ctx, saved.HeadRef, saved.Refs, BranchGitObjectStores(root))
-		if err != nil || ok {
-			return err
-		}
-	}
-	dir, common, err := checkpoint.ResolveGitDirs(filepath.Join(source.Path, filepath.FromSlash(rel)), source.Path)
-	if err != nil {
-		return err
-	}
-	current, err := privategit.ReadRepositoryState(ctx, dir, common, true)
-	if err != nil {
-		return err
-	}
-	if current.Digest() != state.Digest() {
-		return ErrBranchRetained
-	}
-	return nil
 }

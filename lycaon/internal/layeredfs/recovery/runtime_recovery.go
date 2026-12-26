@@ -223,7 +223,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 		}
 	}
 	manifest, checkpointErr := c.validatedLastCheckpoint(ctx, j)
-	interrupted, err := salvageIfInterruptedOrUnsealed(c, &j, j.ViewID, backing, manifest)
+	interrupted, err := salvageIfInterruptedOrUnsealed(ctx, c, &j, j.ViewID, backing, manifest)
 	if err != nil {
 		report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
 		return report

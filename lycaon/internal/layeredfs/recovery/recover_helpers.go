@@ -62,12 +62,13 @@ func noteUnreleasedRuntime(c *Coordinator, j *WorkerLifecycleJournal) error {
 }
 
 func salvageIfInterruptedOrUnsealed(
+	ctx context.Context,
 	c *Coordinator,
 	j *WorkerLifecycleJournal,
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	proof, inspectionErr := inspectWorkingStorage(prevBacking, manifest)
+	proof, inspectionErr := c.inspectWorkingStorage(ctx, prevViewID, prevBacking, manifest)
 	hasUnsealed := proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {

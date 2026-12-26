@@ -70,7 +70,8 @@ func refreshMutableGitNodeLocked(c *Core, qpath QualifiedPath, node *privateNode
 	return true
 }
 
-func matchRepoGitMetadataRel(rel, repoRel string) (subRel string, isRepoRoot, ok bool) {
+// MatchRepoGitMetadataRel identifies metadata belonging to one repository.
+func MatchRepoGitMetadataRel(rel, repoRel string) (subRel string, isRepoRoot, ok bool) {
 	rel = cleanRelPath(rel)
 	repoRel = cleanRelPath(repoRel)
 	gitPrefix := ".git"
@@ -106,13 +107,13 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 		if h == nil || h.closed || h.file == nil {
 			continue
 		}
-		if _, _, ok := matchRepoGitMetadataRel(h.qpath.Rel, repoRel); h.qpath.RootID == rootID && ok {
+		if _, _, ok := MatchRepoGitMetadataRel(h.qpath.Rel, repoRel); h.qpath.RootID == rootID && ok {
 			_ = syncFD(int(h.file.Fd()))
 		}
 	}
 
 	for qp := range c.state.deletedPaths {
-		subRel, isRepoRoot, ok := matchRepoGitMetadataRel(qp.Rel, repoRel)
+		subRel, isRepoRoot, ok := MatchRepoGitMetadataRel(qp.Rel, repoRel)
 		if qp.RootID != rootID || !ok {
 			continue
 		}
@@ -132,7 +133,7 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 
 	var items []gitOverlayItem
 	for qp, nid := range c.state.pathIndex {
-		if _, _, ok := matchRepoGitMetadataRel(qp.Rel, repoRel); qp.RootID != rootID || !ok {
+		if _, _, ok := MatchRepoGitMetadataRel(qp.Rel, repoRel); qp.RootID != rootID || !ok {
 			continue
 		}
 		items = append(items, gitOverlayItem{
@@ -154,7 +155,7 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 			c.state.dropPrivatePath(qp)
 			continue
 		}
-		subRel, isRepoRoot, _ := matchRepoGitMetadataRel(qp.Rel, repoRel)
+		subRel, isRepoRoot, _ := MatchRepoGitMetadataRel(qp.Rel, repoRel)
 		if isRepoRoot {
 			c.state.dropPrivatePath(qp)
 			delete(c.state.transient, qp)

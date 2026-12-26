@@ -65,7 +65,13 @@ func (c *Core) checkWorkingFiles() error {
 		if _, ok := node.paths[path]; !ok {
 			return fmt.Errorf("%w: inconsistent path %s", ErrWorkingStateUnusable, path.Rel)
 		}
-		if seen[id] || node.kind != EntryRegular || node.flags.gitHostPath != "" {
+		if node.flags.gitHostPath != "" {
+			if node.flags.backingName != "" || !IsGitMetadataPath(path.Rel) {
+				return ErrWorkingStateUnusable
+			}
+			continue
+		}
+		if seen[id] || node.kind != EntryRegular {
 			continue
 		}
 		seen[id] = true

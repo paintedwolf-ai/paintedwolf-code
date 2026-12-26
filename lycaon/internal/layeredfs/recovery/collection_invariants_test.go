@@ -22,7 +22,7 @@ import (
 
 func releaseWorker(t *testing.T, c *recovery.Coordinator, worker string) error {
 	t.Helper()
-	proof, err := c.ProveWorkerRelease(t.Context(), worker)
+	proof, err := c.ProveWorkerRelease(t.Context(), worker, nil)
 	if err != nil {
 		return err
 	}
@@ -495,7 +495,10 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 
 	testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
 	staged := filepath.Join(filepath.Dir(backingDir), "removing", filepath.Base(backingDir))
-	t.Cleanup(func() { _ = os.Chmod(staged, 0o700) })
+	t.Cleanup(func() {
+		_ = os.Chmod(staged, 0o700)
+		_ = os.Chmod(backingDir, 0o700)
+	})
 	if err := releaseWorker(t, fx.coord, "w-git-backing"); err == nil {
 		t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
 	}
@@ -513,7 +516,12 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 		}
 	}
 
-	testutil.FailErr(t, "restore backing permissions", os.Chmod(staged, 0o700))
+	// A read-only directory may refuse the rename itself.
+	if _, err := os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
+		testutil.FailErr(t, "restore live permissions", os.Chmod(backingDir, 0o700))
+	} else {
+		testutil.FailErr(t, "restore removal permissions", os.Chmod(staged, 0o700))
+	}
 	testutil.FailErr(t, "release after restore", releaseWorker(t, coord2, "w-git-backing"))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
