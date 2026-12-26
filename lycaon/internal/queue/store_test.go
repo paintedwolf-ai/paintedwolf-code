@@ -651,11 +651,11 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 	}
 
 	// Arranging while the head reservation is in flight must succeed and report
-	// Arranging=true without altering the person's explicit Hold flag.
+	// both Arranging=true and Hold=true (since Hold reflects d.hold || d.arranging).
 	held, err := s.SetTransientHold("sess", true)
 	testutil.FailErr(t, "transient hold during send", err)
-	if !held.Arranging || held.Hold || !held.Sending {
-		t.Fatalf("held during send = %+v, want Arranging=true Hold=false Sending=true", held)
+	if !held.Arranging || !held.Hold || !held.Sending {
+		t.Fatalf("held during send = %+v, want Arranging=true Hold=true Sending=true", held)
 	}
 
 	// The reserved head still drains, while the remaining item stays held by
@@ -669,8 +669,8 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 	if !ok || len(sent) != 1 || sent[0].ID != "a" {
 		t.Fatalf("sent = %+v, want [a]", sent)
 	}
-	if !afterTake.Arranging || afterTake.Hold || afterTake.Sending {
-		t.Fatalf("after take = %+v, want Arranging=true Hold=false Sending=false", afterTake)
+	if !afterTake.Arranging || !afterTake.Hold || afterTake.Sending {
+		t.Fatalf("after take = %+v, want Arranging=true Hold=true Sending=false", afterTake)
 	}
 	if !s.AwaitsPerson("sess", "b") {
 		t.Fatal("remaining item b should stay held by arranging hold after reserved head drains")

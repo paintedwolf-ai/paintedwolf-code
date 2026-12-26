@@ -825,6 +825,37 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     expect(host.takeNextTurn()).toBeNull();
 
     view.unmount();
+    await flushPromises();
+  });
+
+  it("does not release another window's arranging hold when this window is idle", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    appStore.actions.setCurrentSession(makeSession("chat-idle"));
+    appStore.actions.setQueueDraft("chat-idle", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const view = mountChatQueue(appStore, "chat-idle");
+    await flushPromises();
+
+    // Window 2 starts arranging on the host; its updated draft arrives in idle Window 1.
+    const heldByOther = await host.client.request<QueueDraft>("POST", "/v1/sessions/chat-idle/queue", {
+      op: "hold",
+      hold: true,
+      transient: true,
+    });
+    expect(host.isHeld()).toBe(true);
+    flush(() => appStore.actions.setQueueDraft("chat-idle", appStore.state.sessionViewEpoch, heldByOther));
+    await flushPromises();
+    await flushPromises();
+
+    // Idle Window 1 must NOT release Window 2's arranging hold.
+    expect(host.isHeld()).toBe(true);
+    expect(host.takeNextTurn()).toBeNull();
+
+    view.unmount();
+    await flushPromises();
   });
 
   it("never lets a turn take an older text than the user last saw across random action sequences", async () => {

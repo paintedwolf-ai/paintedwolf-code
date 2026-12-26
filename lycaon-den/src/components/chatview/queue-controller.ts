@@ -179,8 +179,10 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const draft = draftFor(targetId, draftOverride);
     pruneMatchedItems(targetId, draft);
     const hold = getHold(targetId);
+    const prevDesired = hold.desired;
     const wantHold = arrangeDepth > 0 || savingCount > 0 || failedHold || hasPendingItems(targetId, draft);
     hold.desired = wantHold;
+    if (!wantHold && !prevDesired) return;
     const hostHeld = draft ? Boolean(draft.arranging) : arrangeSessionId === targetId;
     if (wantHold === (hold.inFlight ?? hostHeld)) return;
 
@@ -325,8 +327,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
 
   createEffect(
     () => [deps.sessionId(), deps.appStore.state.queueDraft, deps.appStore.state.sidecarStatus] as const,
-    ([sid, draft, status], prev) => {
-      if (prev === undefined) return;
+    ([sid, draft, status]) => {
       if (status === "connected" || status === undefined) untrack(() => reconcile(false, sid, draft));
     },
   );
