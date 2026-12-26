@@ -225,19 +225,6 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	}
 }
 
-// Listing children runs with the claim held, before the final inspection.
-type promotionChildren struct {
-	onClaim func()
-}
-
-func (p promotionChildren) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return nil, nil
-}
-func (p promotionChildren) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
-	p.onClaim()
-	return nil, nil
-}
-
 func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
 	for _, when := range []string{"plan", "finish", "empty"} {
 		t.Run(when, func(t *testing.T) {
@@ -270,7 +257,7 @@ func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
 			if when == "plan" {
 				fail()
 			} else {
-				result.service.Sessions = promotionChildren{onClaim: fail}
+				result.service.Sessions = interruptAfterWrite{MergeSessionLister: result.queue, interrupt: func(context.Context) { fail() }}
 			}
 			out, err := result.service.PromoteOverlay(t.Context(), "parent", result.jobID, api.PromoteOverlayInput{})
 			if !broken || err == nil || out.Status == api.WorkerMergeStatusMerged || out.OverlayPromotion != nil {
@@ -371,7 +358,11 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 	const valid = "package app\nfunc Ready() {}\n"
 	const broken = "package app\nfunc Ready( {\n"
 	for _, source := range []string{"live", "sealed"} {
-		for _, syntax := range []string{"valid", "broken"} {
+		cases := []string{"valid", "broken"}
+		if source == "sealed" {
+			cases = append(cases, "superseded")
+		}
+		for _, syntax := range cases {
 			t.Run(source+"/"+syntax, func(t *testing.T) {
 				ctx := t.Context()
 				content, other := valid, broken
@@ -394,11 +385,23 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 					_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "sealed", Trigger: checkpoint.TriggerWorkerCompletion})
 					testutil.FailErr(t, "publish", err)
 					bindRecoveryCheckpoint(t, branch, f.primary, store, "sealed")
+					if syntax == "superseded" {
+						_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte("package app\nfunc Later() {}\n"), 0644)
+						testutil.FailErr(t, "later work", err)
+						_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "new-result", Trigger: checkpoint.TriggerWorkerCompletion})
+						testutil.FailErr(t, "publish later result", err)
+						f.merge.Sessions = interruptAfterWrite{MergeSessionLister: f.svcs.Queue, interrupt: func(context.Context) { bindRecoveryCheckpoint(t, branch, f.primary, store, "new-result") }}
+					}
 					testutil.FailErr(t, "change live file", os.WriteFile(filepath.Join(branch, path), []byte(other), 0644))
 				}
 				out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: path, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
 				want := valid
-				if syntax == "broken" {
+				if syntax == "superseded" {
+					want = original
+					if !errors.Is(err, checkpoint.ErrStalePreviewCheckpointChanged) {
+						t.Fatalf("superseded result returned %v, status %s", err, out.Status)
+					}
+				} else if syntax == "broken" {
 					want = original
 					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.OverlayPromoteSyntaxUnhealthy {
 						t.Fatalf("invalid source returned %v, status %s", err, out.Status)
