@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   x-paintedwolf-tools:
     - {argument: overlay_id}
-requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.overlay_id, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
+requires_facts: [paintedwolf.later_round_unsettled, paintedwolf.next_steps, paintedwolf.operation, paintedwolf.promotion_in_flight, paintedwolf.rejection_code, paintedwolf.result_change, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "RESULT_CHANGES_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
@@ -85,6 +85,5 @@ x-paintedwolf-scenarios:
       operation: promote_overlay
       state: closed
       result_change: landed
-      overlay_id: ov-1
       later_round_unsettled: false
       promotion_in_flight: false

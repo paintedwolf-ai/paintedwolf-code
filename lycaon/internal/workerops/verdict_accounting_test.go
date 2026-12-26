@@ -101,8 +101,13 @@ func TestVerdictAccountsClosedJobsWithoutReopeningWork(t *testing.T) {
 		got[1].ResultID != "result-last" || got[1].AccountedAt == "" {
 		t.Fatalf("closed worker accounting = %+v", got)
 	}
-	_, err = f.records.SetChange(ctx, f.coord, op("change"), "result-last", workerrecords.Change{State: workerrecords.ChangeRejected})
+	disp, err := f.records.SetChange(ctx, f.coord, op("change"), "result-last", workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "change on closed worker", err)
+	if disp.ChangeState != workerrecords.ChangeRejected {
+		t.Fatalf("closed worker change_state = %q, want %q", disp.ChangeState, workerrecords.ChangeRejected)
+	}
+	_, err = f.records.AdmitRound(ctx, f.coord, op("admit-closed"), f.workerID, workerrecords.RoundSpec{JobID: "after-close", ExecutionTarget: "local"})
 	if !errors.Is(err, workerrecords.ErrWorkerClosed) {
-		t.Fatalf("change on closed worker = %v", err)
+		t.Fatalf("admit round on closed worker = %v, want ErrWorkerClosed", err)
 	}
 }

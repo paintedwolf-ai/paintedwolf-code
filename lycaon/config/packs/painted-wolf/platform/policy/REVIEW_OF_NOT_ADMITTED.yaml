@@ -5,7 +5,7 @@ on: tool.rejected
 selector:
   tools:
     - task
-requires_facts: [paintedwolf.merge_status, paintedwolf.next_steps, paintedwolf.overlay_id, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker]
+requires_facts: [paintedwolf.merge_status, paintedwolf.next_steps, paintedwolf.rejection_code, paintedwolf.state, paintedwolf.worker]
 when: paintedwolf.rejection_code == "REVIEW_OF_NOT_ADMITTED"
 effect: block
 x-paintedwolf-category: recoverable
