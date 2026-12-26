@@ -152,13 +152,19 @@ func reconcileStaleSandboxCandidate(
 }
 
 func sweepFolder(ctx context.Context, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
-	return releaseFolder(ctx, settle, &Binding{
+	result, err := releaseFolder(ctx, settle, &Binding{
 		Root: root,
 		ID:   jobIDForBranch(root),
 		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
 			return eligible()
 		},
 	})
+	// A published copy stays by policy. Read failures and incomplete
+	// releases still need attention from the owner of the sweep.
+	if errors.Is(err, errPublishedCopy) {
+		return metadataUnchanged, nil
+	}
+	return result, err
 }
 
 // ErrBranchMounted refuses to delete through a filesystem still mounted in a branch tree.

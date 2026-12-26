@@ -90,6 +90,8 @@ func finishTreeRemoval(root string, storage *recovery.WorkingProof) error {
 	return adapter.RemoveAllForceWritable(tree)
 }
 
+var errPublishedCopy = fmt.Errorf("%w: published working copy", ErrBranchRetained)
+
 // A publication describes captured changes, never the entire physical copy.
 // Disconnected mounts instead require a separate working storage proof.
 func (meta JobMeta) permitsCopyRemoval(evidence BranchEvidence) bool {
@@ -126,7 +128,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 	}
 	evidence := BranchEvidence{Storage: storage}
 	if !meta.permitsCopyRemoval(evidence) {
-		return ErrBranchRetained
+		return errPublishedCopy
 	}
 	identity, err := fspath.EntryIdentity(root)
 	if err != nil {

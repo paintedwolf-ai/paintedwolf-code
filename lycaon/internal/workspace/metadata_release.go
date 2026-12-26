@@ -31,7 +31,7 @@ type metadataResult uint8
 const (
 	metadataGone metadataResult = iota
 	metadataKept
-	metadataAlreadyReported
+	metadataUnchanged
 )
 
 func reportMetadataOnce(ctx context.Context, dir string, err error) metadataResult {
@@ -39,7 +39,7 @@ func reportMetadataOnce(ctx context.Context, dir string, err error) metadataResu
 		slog.WarnContext(ctx, "retaining worker metadata", "path", dir, "error", err)
 		return metadataKept
 	}
-	return metadataAlreadyReported
+	return metadataUnchanged
 }
 
 // Inspect the whole directory before releasing the journal or its backing.
