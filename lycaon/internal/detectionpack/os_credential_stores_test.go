@@ -67,6 +67,12 @@ func TestFloorWriteRulesIgnoreReadsMatchWritesAndPreserveLegacyTargetFileOverlay
 	testutil.FailErr(t, "write overlay pack.yaml", os.WriteFile(filepath.Join(packDir, "pack.yaml"), []byte("id: credential-stores\nlabel: Credential Stores Overlay\ndescription: Custom credential store paths.\n"), 0o644))
 	legacyRule := `title: Custom CLI store
 id: 11111111-2222-4333-8444-555555555555
+description: Custom CLI credential store overlay using legacy TargetFile.
+references:
+  - https://example.test/custom-cli
+author: Test Author
+date: '2026-08-10'
+modified: '2026-08-11'
 status: stable
 logsource: {product: lycaon, service: tool_exec}
 detection:
