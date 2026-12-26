@@ -1450,10 +1450,7 @@ func TestPythonMutationDoorRenameValidationAndUnreadableDir(t *testing.T) {
 		testutil.FailErr(t, "mkdir locked", os.MkdirAll(filepath.Join(dir, "locked"), 0o755))
 		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
 		door := NewPythonMutationDoor(provenanceCtx(dir, &fakeSourceLedger{}), roots)
-		baseStore := pythondocuments.NewHostDocumentStore(pythondocuments.HostStoreConfig{
-			Roots: roots,
-			Door:  door,
-		})
+		baseStore := pythondocuments.NewHostDocumentStore(roots, nil, door)
 		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
 			ExecutionID: "exec-unreadable-dir",
 			Store:       &failingListDirStore{DocumentStore: baseStore, failRel: "locked", errno: pythonruntime.ErrnoEACCES},
@@ -2381,6 +2378,35 @@ func TestPythonMutationDoorRingFailureMatrixPreservesAllContent(t *testing.T) {
 	if got := mustReadFile(t, filepath.Join(dir, ".pw-settle-1")); got != "sole-copy" {
 		t.Fatalf("original staging file was modified/removed: %q", got)
 	}
+}
+
+func overlayReadAll(t *testing.T, ctx context.Context, overlay *pythondocuments.OverlayAdapter, rel string) []byte {
+	t.Helper()
+	f, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: rel, Flags: pythonruntime.OpenRead})
+	if errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("overlay open read %s: %v", rel, errno)
+	}
+	defer func() { _ = f.Close() }()
+	var out []byte
+	buf := make([]byte, 4096)
+	for {
+		n, rerrno := f.Read(buf)
+		if rerrno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("overlay read %s: %v", rel, rerrno)
+		}
+		if n == 0 {
+			break
+		}
+		out = append(out, buf[:n]...)
+	}
+	return out
+}
+
+func mustReadFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	testutil.FailErr(t, "read "+path, err)
+	return string(b)
 }
 
 func TestPythonMutationDoorPreSettleChecksEveryVersionBeforeFirstWrite(t *testing.T) {

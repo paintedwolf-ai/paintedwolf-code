@@ -333,23 +333,6 @@ func checkHeldTargetRevision(
 				}
 			}
 		}
-		if base.EntryIdentity != "" {
-			actualEntry, err := fspath.EntryIdentity(abs)
-			if err != nil {
-				return &pythonruntime.RevisionConflict{
-					Target:           target,
-					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
-					ActualRevision:   "entry=unavailable",
-				}
-			}
-			if actualEntry != base.EntryIdentity {
-				return &pythonruntime.RevisionConflict{
-					Target:           target,
-					ExpectedRevision: base.Identity() + "|entry=" + base.EntryIdentity,
-					ActualRevision:   "entry=" + actualEntry,
-				}
-			}
-		}
 		return nil
 	}
 	if base.DiskSHA256 == "" {
