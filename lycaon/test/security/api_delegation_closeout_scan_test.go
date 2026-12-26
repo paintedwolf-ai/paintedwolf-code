@@ -83,7 +83,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 	planDeps.Security = checker
 	planDeps.HostDataDir = func(context.Context, string) (string, error) { return projectDir, nil }
 	planSvc := plantest.New(t, planDeps)
-	verdict, err := planSvc.CheckSessionCloseout(ctx, "sess-closeout", projectDir)
+	verdict, err := planSvc.CheckSessionCloseout(ctx, "sess-closeout")
 	testutil.FailErr(t, "CheckSessionCloseout", err)
 	if verdict.OK || verdict.Gap != workerplan.GapScanPending {
 		t.Fatalf("expected a pending scan gate without evidence, got %+v", verdict)
@@ -91,7 +91,7 @@ func TestDelegationCloseoutWithoutSecurityEvidenceGatePending(t *testing.T) {
 
 	completeSecurityLanding(t, store, evidenceStore, projectDir, obligation)
 
-	verdict, err = planSvc.CheckSessionCloseout(ctx, "sess-closeout", projectDir)
+	verdict, err = planSvc.CheckSessionCloseout(ctx, "sess-closeout")
 	testutil.FailErr(t, "CheckSessionCloseout after ingest", err)
 	if !verdict.OK {
 		t.Fatalf("expected closeout pass after ingested evidence: %+v", verdict)

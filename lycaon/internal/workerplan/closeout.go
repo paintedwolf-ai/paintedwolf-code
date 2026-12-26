@@ -62,15 +62,14 @@ func unsettled(w workerrecords.Worker, gap Gap) CloseoutVerdict {
 
 // CheckSessionCloseout reports the first gap among the session's open planned
 // or criteria-bearing workers, then the scan gate of its latest landed change.
-// workspacePath is where file criteria read diffs.
-func (s *Service) CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (CloseoutVerdict, error) {
+func (s *Service) CheckSessionCloseout(ctx context.Context, sessionID string) (CloseoutVerdict, error) {
 	actor := coordinator(sessionID)
 	planned, err := s.plannedWorkers(ctx, actor)
 	if err != nil || len(planned) == 0 {
 		return settled(), err
 	}
 	for _, w := range planned {
-		verdict, err := s.checkWorkerCloseout(ctx, actor, w, workspacePath)
+		verdict, err := s.checkWorkerCloseout(ctx, actor, w)
 		if err != nil || !verdict.OK {
 			return verdict, err
 		}
@@ -111,7 +110,7 @@ func (s *Service) plannedWorkers(ctx context.Context, actor workerrecords.Actor)
 	return planned, nil
 }
 
-func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, workspacePath string) (CloseoutVerdict, error) {
+func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker) (CloseoutVerdict, error) {
 	rounds, err := s.records.Rounds(ctx, actor, w.ID)
 	if err != nil {
 		return CloseoutVerdict{}, err
@@ -125,7 +124,10 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	}
 	verdict := unsettled(w, "")
 	verdict.ResultID = last.ResultID
-	job, ok := s.jobs.Get(last.JobID)
+	job, ok, err := s.jobs.ReadTask(ctx, last.JobID)
+	if err != nil {
+		return CloseoutVerdict{}, err
+	}
 	if !ok || job.Status != api.WorkerStatusComplete {
 		verdict.Code, verdict.Gap = policycode.CoordinatorUngroundedClaim.String(), GapRoundIncomplete
 		return verdict, nil
@@ -138,7 +140,7 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	// worker had criteria is evaluated now.
 	outcomes := disp.CriteriaOutcomes
 	if len(outcomes) == 0 {
-		in := DeliveryInput{Worker: w, ChildSessionID: w.ChildSessionID, ProjectDir: workspacePath, JobComplete: true}
+		in := DeliveryInput{Worker: w, ChildSessionID: w.ChildSessionID, ProjectDir: CriteriaDirectory(job), JobComplete: true}
 		if job.Result != nil {
 			in.Summary = job.Result.Summary
 			in.ChangeReport = job.Result.ChangeReport
@@ -191,7 +193,7 @@ func (s *Service) resultDisposition(ctx context.Context, actor workerrecords.Act
 // SettledWorkflowRunID returns the workflow run of the session's planned
 // workers once all of them are settled, and "" until then.
 func (s *Service) SettledWorkflowRunID(ctx context.Context, sessionID string) (string, error) {
-	verdict, err := s.CheckSessionCloseout(ctx, sessionID, "")
+	verdict, err := s.CheckSessionCloseout(ctx, sessionID)
 	if err != nil || !verdict.OK {
 		return "", err
 	}
@@ -210,7 +212,7 @@ func (s *Service) SettledWorkflowRunID(ctx context.Context, sessionID string) (s
 // CloseoutComplete reports whether the session's planned workers are settled.
 // A session with none is complete.
 func (s *Service) CloseoutComplete(ctx context.Context, sessionID string) (bool, error) {
-	verdict, err := s.CheckSessionCloseout(ctx, sessionID, "")
+	verdict, err := s.CheckSessionCloseout(ctx, sessionID)
 	return verdict.OK, err
 }
 
