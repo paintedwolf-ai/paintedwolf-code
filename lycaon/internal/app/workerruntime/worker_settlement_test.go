@@ -35,17 +35,18 @@ func TestWorkerFolderSettlement(t *testing.T) {
 							testutil.FailErr(t, "edit copy", os.WriteFile(filepath.Join(root, "app.txt"), []byte("worker change\n"), 0o644))
 						}
 					}
-					if end == "complete" {
+					switch end {
+					case "complete":
 						won, err := f.engine.Queue.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 						if err != nil || !won {
 							t.Fatalf("complete worker: won=%v err=%v", won, err)
 						}
-					} else if end == "fail" {
+					case "fail":
 						won, err := f.engine.Queue.Fail(ctx, task, os.ErrInvalid)
 						if err != nil || !won {
 							t.Fatalf("fail worker: won=%v err=%v", won, err)
 						}
-					} else {
+					case "stop":
 						testutil.FailErr(t, "stop worker", f.engine.Queue.Cancel(ctx, task.ID, nil))
 					}
 					got, ok, err := f.engine.Tasks.ReadTask(ctx, task.ID)
