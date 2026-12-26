@@ -397,8 +397,12 @@ func mountFellBack(original, underlying, current string) bool {
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
+func openWatchDirectory(root string) (*os.File, error) {
+	return os.OpenFile(root, fspath.DirectoryOpenFlags, 0)
+}
+
 func watchMountPoint(physicalRoot string) string {
-	file, err := os.OpenFile(physicalRoot, fspath.DirectoryOpenFlags, 0)
+	file, err := openWatchDirectory(physicalRoot)
 	if err != nil {
 		return ""
 	}
