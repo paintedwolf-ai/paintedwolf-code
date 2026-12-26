@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -165,14 +167,65 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		if err := os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical)); err != nil {
-			return err
+		if err := removeLayoutMirror(stateRoot, branchRoot, logical); err != nil {
+			slog.WarnContext(ctx, "retaining worker metadata", "path", enginepaths.MetaDirForBranchRoot(logical), "error", err)
 		}
 		removeBranchLocks(logical)
 	} else if err != nil {
 		return err
 	}
 	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
+}
+
+// Placement writes only a layout here. It has no authority over a
+// restored checkpoint, another worker's record or additional files.
+func removeLayoutMirror(stateRoot, physical, logical string) error {
+	dir := enginepaths.MetaDirForBranchRoot(logical)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return ErrBranchRetained
+	}
+	path := jobMetaPath(dir)
+	info, err = os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return os.Remove(dir)
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return ErrBranchRetained
+	}
+	key, job := branchIdentity(logical)
+	root, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, key, job)
+	if err != nil {
+		return err
+	}
+	if !placed || root != physical {
+		return ErrBranchRetained
+	}
+	meta, err := readJobRecord(dir)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(meta, JobMeta{FormatVersion: JobMetaFormatV1, Roots: meta.Roots}) {
+		return ErrBranchRetained
+	}
+	for _, source := range meta.Roots {
+		if enginepaths.ProjectKey(source.Path) == key {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+			return os.Remove(dir)
+		}
+	}
+	return ErrBranchRetained
 }
 
 // placedTreeSuperseded reports a placed tree that restore replaced with one in

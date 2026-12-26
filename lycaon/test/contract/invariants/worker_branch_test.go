@@ -105,9 +105,8 @@ func (m Manager) DestroyWorkerWorkspace() { m.settleBranchRuntime(); removeRelea
 func (m Manager) releaseBranchRuntime() {}`,
 		"reconcile_views": `func (m Manager) SettleBranchRuntime() { m.settleBranchRuntime() }
 func (m Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
-		"placement": `import "os"
-import "github.com/lycaon/lycaon/internal/workerplacement"
-func forgetPlacedBranch() { _ = os.RemoveAll("record"); workerplacement.ForgetBranch() }`,
+		"placement": `import "github.com/lycaon/lycaon/internal/workerplacement"
+func forgetPlacedBranch() { workerplacement.ForgetBranch() }`,
 		"materialized_branch": `import "os"
 func (Manager) settleEvictedMaterializedView() { _ = os.RemoveAll("backing") }
 func reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,

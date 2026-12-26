@@ -120,9 +120,8 @@ func (m *Manager) recoveryCoordinatorForJob(jobID string) (*recovery.Coordinator
 	return services.recovery, empty, errNoWorkerJournal
 }
 
-// RecoverWorkerViews runs once at engine startup, before any worker can run: it settles every
-// recorded mount and writer left by an earlier process, preserves interrupted work and marks
-// each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine.
+// RecoverWorkerViews settles earlier runtimes before workers start.
+// A connection with an unknown target can hold every earlier worker.
 func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
 	m.connections.mu.Lock()
 	defer m.connections.mu.Unlock()
