@@ -230,38 +230,28 @@ func (c *Controller) returnLocked(class Class, n int) {
 }
 
 // waitLocked gives the notification the lifetime of the callers waiting for it.
+// When timeout > 0, it also wakes after timeout so callers can re-sample OS state.
 // It returns with the controller lock reacquired.
-func (c *Controller) waitLocked(ctx context.Context) {
+func (c *Controller) waitLocked(ctx context.Context, timeout time.Duration) {
 	if c.changed == nil {
 		c.changed = make(chan struct{})
 	}
 	changed := c.changed
 	c.blocked++
 	c.mu.Unlock()
-	timer := time.NewTimer(sampleInterval)
+	var timer *time.Timer
+	var tick <-chan time.Time
+	if timeout > 0 {
+		timer = time.NewTimer(timeout)
+		tick = timer.C
+	}
 	select {
 	case <-ctx.Done():
 	case <-changed:
-	case <-timer.C:
+	case <-tick:
 	}
-	timer.Stop()
-	c.mu.Lock()
-	c.blocked--
-	if c.blocked == 0 {
-		c.changed = nil
-	}
-}
-
-func (c *Controller) waitReleaseLocked(ctx context.Context) {
-	if c.changed == nil {
-		c.changed = make(chan struct{})
-	}
-	changed := c.changed
-	c.blocked++
-	c.mu.Unlock()
-	select {
-	case <-ctx.Done():
-	case <-changed:
+	if timer != nil {
+		timer.Stop()
 	}
 	c.mu.Lock()
 	c.blocked--
@@ -282,7 +272,7 @@ func (c *Controller) WaitUntilReturned(ctx context.Context, baseline Snapshot) (
 		if err := ctx.Err(); err != nil {
 			return c.state, err
 		}
-		c.waitReleaseLocked(ctx)
+		c.waitLocked(ctx, 0)
 	}
 }
 
@@ -319,7 +309,7 @@ func (c *Controller) Acquire(ctx context.Context, class Class, slots int) (*Leas
 		if lease, ok := c.tryLocked(class, slots); ok {
 			return lease, nil
 		}
-		c.waitLocked(ctx)
+		c.waitLocked(ctx, sampleInterval)
 	}
 }
 
