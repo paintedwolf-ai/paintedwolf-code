@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -875,4 +876,117 @@ func TestInterruptedLeaseStagingDoesNotBlockGCAndNextLeaseTakesNumber(t *testing
 	if _, statErr := os.Stat(stagedPath); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("expected abandoned staging file to be removed, stat err = %v", statErr)
 	}
+}
+
+func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	seedLegacyMultiRepoStore := func(t *testing.T) (string, string, string, string, string, string) {
+		t.Helper()
+		tmp := t.TempDir()
+		storeRoot := filepath.Join(tmp, "retained-store")
+		initStore, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "init store", err)
+
+		buildPackedRepo := func(name, content string) (string, string) {
+			dir := filepath.Join(tmp, name)
+			testutil.FailErr(t, "mkdir "+name, os.MkdirAll(dir, 0o755))
+			gittest.Init(t, dir)
+			gittest.Run(t, dir, "checkout", "-b", "main")
+			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(dir, name+".txt"), []byte(content), 0o644))
+			gittest.CommitAll(t, dir, "commit "+name)
+			oid := strings.TrimSpace(gittest.Run(t, dir, "rev-parse", "HEAD"))
+			gittest.Run(t, dir, "repack", "-a", "-d")
+			objDir := filepath.Join(dir, ".git", "objects")
+			_, _, impErr := initStore.ImportRepositoryObjects(ctx, []string{objDir}, []string{oid})
+			testutil.FailErr(t, "import "+name, impErr)
+			entries, rErr := os.ReadDir(filepath.Join(objDir, "pack"))
+			testutil.FailErr(t, "readdir pack "+name, rErr)
+			for _, e := range entries {
+				if strings.HasSuffix(e.Name(), ".pack") {
+					return oid, strings.TrimSuffix(e.Name(), ".pack")
+				}
+			}
+			t.Fatalf("no .pack found for %s", name)
+			return "", ""
+		}
+
+		oidRepo1, pack1 := buildPackedRepo("repo1", "repo1-payload\n")
+		oidRepo2, pack2 := buildPackedRepo("repo2", "repo2-payload\n")
+		oidUnref := "cccccccccccccccccccccccccccccccccccccccc"
+		objPath := filepath.Join(storeRoot, "objects", oidUnref[:2], oidUnref[2:])
+		testutil.FailErr(t, "mkdir unref dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+		testutil.FailErr(t, "write unref object", os.WriteFile(objPath, []byte("obj-"+oidUnref), 0o644))
+
+		// Write 3 separate leases for the same checkpoint ID as main did for a 2-repo checkpoint:
+		// lease 1 holds repo 1, lease 2 holds repo 2, lease 3 holds both OIDs.
+		leasesDir := filepath.Join(storeRoot, "leases")
+		writeLease := func(id, body string) {
+			testutil.FailErr(t, "write "+id, os.WriteFile(filepath.Join(leasesDir, id+".json"), []byte(body), 0o600))
+		}
+		writeLease("lease-checkpoint-000001", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000001","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":[%q]}`, oidRepo1, pack1))
+		writeLease("lease-checkpoint-000002", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000002","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":[%q]}`, oidRepo2, pack2))
+		writeLease("lease-checkpoint-000003", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000003","kind":"checkpoint","holder":"cp-multi","oids":[%q,%q]}`, oidRepo1, oidRepo2))
+		return storeRoot, oidRepo1, oidRepo2, pack1, pack2, oidUnref
+	}
+
+	t.Run("merges_objects_and_packs_of_all_leases_before_gc", func(t *testing.T) {
+		t.Parallel()
+		storeRoot, oidRepo1, oidRepo2, pack1, pack2, oidUnref := seedLegacyMultiRepoStore(t)
+
+		store, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "open store", err)
+		testutil.FailErr(t, "reconcile", store.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
+			return cpID == "cp-multi", nil
+		}))
+		if got := store.ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after consolidation = %d, want 1", got)
+		}
+		_, err = store.CollectGarbage(ctx)
+		testutil.FailErr(t, "CollectGarbage", err)
+		if !store.HasObject(oidRepo1) || !store.HasObject(oidRepo2) {
+			t.Fatalf("expected both repo objects retained: repo1=%v repo2=%v", store.HasObject(oidRepo1), store.HasObject(oidRepo2))
+		}
+		if !store.HasObject("pack:"+pack1) || !store.HasObject("pack:"+pack2) {
+			t.Fatalf("expected both repo packs retained: pack1=%v pack2=%v", store.HasObject("pack:"+pack1), store.HasObject("pack:"+pack2))
+		}
+		if store.HasObject(oidUnref) {
+			t.Fatalf("expected unreferenced object %s to be collected", oidUnref)
+		}
+	})
+
+	t.Run("stop_between_persisting_merged_lease_and_releasing_extras_finishes_on_reopen", func(t *testing.T) {
+		t.Parallel()
+		storeRoot, oidRepo1, oidRepo2, pack1, pack2, _ := seedLegacyMultiRepoStore(t)
+
+		store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "open store1", err)
+		store1.mu.Lock()
+		store1.removeLeaseRecordFn = func(_ string) error {
+			return errors.New("simulated stop before extra lease removal")
+		}
+		store1.mu.Unlock()
+
+		if err := store1.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
+			return cpID == "cp-multi", nil
+		}); err == nil {
+			t.Fatal("expected error when releasing extra leases is blocked")
+		}
+
+		// Reopen anew and run cleanup again: merged lease 1 already persisted, extras are released cleanly.
+		store2, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "reopen store2", err)
+		testutil.FailErr(t, "reconcile on reopen", store2.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
+			return cpID == "cp-multi", nil
+		}))
+		if got := store2.ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after reopen reconcile = %d, want 1", got)
+		}
+		_, err = store2.CollectGarbage(ctx)
+		testutil.FailErr(t, "CollectGarbage after reopen", err)
+		if !store2.HasObject(oidRepo1) || !store2.HasObject(oidRepo2) || !store2.HasObject("pack:"+pack1) || !store2.HasObject("pack:"+pack2) {
+			t.Fatalf("expected all merged repo objects and packs retained after reopen")
+		}
+	})
 }
