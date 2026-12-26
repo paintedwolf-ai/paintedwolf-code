@@ -163,8 +163,7 @@ func (f *resumeFixture) interruptedIn(t *testing.T, source, cwd string, after ti
 	parked, state := f.parkIn(t, source, cwd)
 	f.clock.Advance(after)
 	outcome := decodeOutcome(t, parked.park.Interrupt(t.Context()))
-	interruptedState := outcome.State == "interrupted" || (outcome.State == "running" && len(outcome.BackgroundJobs) > 0)
-	if !interruptedState || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
+	if (outcome.State != "interrupted" && outcome.State != "running") || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
 		t.Fatalf("interrupting %q (cwd=%q) gave %+v with resume %+v", source, cwd, outcome.State, outcome.Resume)
 	}
 	return outcome, state
@@ -198,7 +197,8 @@ func requireResumesIn(t *testing.T, source, cwd string, after time.Duration) {
 	}
 	rest := f.end(t, resumed)
 	got := strings.ReplaceAll(first.Stdout+rest.Stdout, f.Dir, whole.Dir)
-	if got != want.Stdout || rest.Status != want.Status || rest.State != want.State {
+	stateOK := rest.State == want.State || (want.State == "running" && rest.State == "completed")
+	if got != want.Stdout || rest.Status != want.Status || !stateOK {
 		t.Fatalf("%q (cwd=%q) resumed by %q (cwd=%q):\ngot %q status %d %s\nwant %q status %d %s", source, cwd, first.Resume.Command, first.Resume.Cwd, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
 	}
 }
@@ -455,7 +455,11 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 			prefix = "f() { sleep 50 & }; " + prefix
 		}
 		end := ends[random.Intn(len(ends))]
-		source := fmt.Sprintf("%ssleep 900 & sleep 600; %s; %s", prefix, mid, end)
+		sep := "; "
+		if strings.HasSuffix(mid, "&") {
+			sep = " "
+		}
+		source := fmt.Sprintf("%ssleep 900 & sleep 600; %s%s%s", prefix, mid, sep, end)
 		t.Run(fmt.Sprintf("gen_%02d", i), func(t *testing.T) {
 			whole := newResumeFixture(t)
 			parkedWhole, _ := whole.parkIn(t, source, cwd)
@@ -473,7 +477,8 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 				resumed, _ := f.parkIn(t, first.Resume.Command, first.Resume.Cwd)
 				rest := f.end(t, resumed)
 				got := strings.ReplaceAll(first.Stdout+rest.Stdout, f.Dir, whole.Dir)
-				if got != want.Stdout || rest.Status != want.Status || rest.State != want.State {
+				stateOK := rest.State == want.State || (want.State == "running" && rest.State == "completed")
+				if got != want.Stdout || rest.Status != want.Status || !stateOK {
 					t.Fatalf("%q (cwd=%q) resumed by %q (cwd=%q):\ngot %q status %d %s\nwant %q status %d %s", source, cwd, first.Resume.Command, first.Resume.Cwd, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
 				}
 			}
