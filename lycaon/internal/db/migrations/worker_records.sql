@@ -82,10 +82,12 @@ CREATE TABLE worker_rounds (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     settled_at TEXT,
-    -- The checkpoint the round published at settlement; '' when it changed nothing.
-    checkpoint_id TEXT NOT NULL DEFAULT '',
+    checkpoint_id TEXT CHECK (checkpoint_id IS NULL OR checkpoint_id != ''),
+    -- Capture sole use at upgrade, before a second job can release its reference.
+    legacy_folder_owners INTEGER CHECK (legacy_folder_owners >= 0),
     PRIMARY KEY (worker_id, ordinal),
-    CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
+    CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_owners IS NULL)),
+    CHECK (checkpoint_id IS NULL OR legacy_folder_owners IS NULL),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
     CHECK (instruction_first_seq IS NULL OR (instruction_first_seq > 0 AND instruction_last_seq >= instruction_first_seq))
 ) STRICT, WITHOUT ROWID;
