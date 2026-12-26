@@ -229,7 +229,7 @@ func retainAdoptedMaterializedRepo(ctx context.Context, m *Manager, view *manage
 		return "", "", nil, err
 	}
 	defer opened.close()
-	tipOIDs, initialRefs, err := opened.tips(ctx, m.store)
+	tipOIDs, initialRefs, err := opened.tips(ctx, m.store.ObjectsDir())
 	if err != nil {
 		return "", "", nil, err
 	}
