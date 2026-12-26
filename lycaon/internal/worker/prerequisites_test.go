@@ -284,10 +284,17 @@ func TestUnreadableDependencyDoesNotBlockAnotherSession(t *testing.T) {
 			}
 			_, err = q.db.ExecContext(ctx, "UPDATE worker_jobs SET "+damage+" WHERE id = ?", id)
 			testutil.FailErr(t, "damage producer", err)
-			task, err := q.store.ClaimNext(ctx, ClaimRequest{ClaimedBy: "fixture"}, 4, distinctAdmissions{})
+			q.SetEventOutbox(eventoutbox.New(q.db, nil))
+			admissions := distinctAdmissions{}
+			task, err := q.store.ClaimNext(ctx, ClaimRequest{ClaimedBy: "fixture"}, 4, admissions)
 			testutil.FailErr(t, "claim in another session", err)
-			if task.ID != "independent" {
-				t.Fatalf("claimed %s before repair", task.ID)
+			if task.ID != "independent" || !admissions["parent"] {
+				t.Fatalf("claimed %s before repair, admissions %v", task.ID, admissions)
+			}
+			var facet string
+			testutil.FailErr(t, "inspect claim event", q.db.QueryRowContext(ctx, `SELECT group_concat(facet) FROM event_outbox WHERE topic='worker'`).Scan(&facet))
+			if facet != task.ID {
+				t.Fatalf("claim events for %q, want only %s", facet, task.ID)
 			}
 			var attempts int
 			testutil.FailErr(t, "count attempts", q.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_attempts WHERE worker_job_id = 'dependent'`).Scan(&attempts))

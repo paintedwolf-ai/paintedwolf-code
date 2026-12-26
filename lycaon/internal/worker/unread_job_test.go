@@ -809,85 +809,6 @@ func TestListSessionPageSkipsDamagedJobAndReturnsOthers(t *testing.T) {
 	})
 }
 
-// A producer with damaged scope_json and unlanded changes does not satisfy a
-// dependent; once its scope is repaired and its changes land, the dependent
-// starts.
-func TestDependentStaysPendingWhenProducerScopeIsDamaged(t *testing.T) {
-	for _, tc := range []struct {
-		name        string
-		badScope    string
-		bypassCheck bool
-	}{
-		{name: "non_object_json", badScope: `[]`, bypassCheck: false},
-		{name: "invalid_json", badScope: `{not-json`, bypassCheck: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			database := testdbfixture.Open(t, "dep_damaged_scope_"+tc.name+".db")
-			rootDir := t.TempDir()
-			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
-			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
-			q := NewSQLServices(database, 4).Queue
-			producerID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: rootDir,
-				AgentType: "implementer", Prompt: "write", Brief: "Write",
-				ExecutionTarget: api.ExecutionTargetLocal,
-				Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
-			})
-			testutil.FailErr(t, "enqueue producer", err)
-			claimed, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-			testutil.FailErr(t, "claim producer", err)
-			won, err := q.Complete(t.Context(), claimed, api.WorkerResult{Status: "complete", Summary: "wrote changes"})
-			if err != nil || !won {
-				t.Fatalf("complete producer: won=%v err=%v", won, err)
-			}
-			// Mark producer's write changes as unlanded (pending merge) and damage scope_json.
-			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'pending' WHERE id = ?`, producerID)
-			testutil.FailErr(t, "mark merge pending", err)
-			depID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
-				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: rootDir,
-				AgentType: "implementer", Prompt: "after write", Brief: "After write",
-				ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producerID},
-			})
-			testutil.FailErr(t, "enqueue dependent", err)
-
-			tx, err := database.BeginTx(t.Context(), nil)
-			testutil.FailErr(t, "begin damage scope", err)
-			if tc.bypassCheck {
-				_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = ON`)
-				testutil.FailErr(t, "enable ignore_check_constraints", err)
-			}
-			_, err = tx.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = ? WHERE id = ?`, tc.badScope, producerID)
-			testutil.FailErr(t, "damage producer scope_json", err)
-			if tc.bypassCheck {
-				_, err = tx.ExecContext(t.Context(), `PRAGMA ignore_check_constraints = OFF`)
-				testutil.FailErr(t, "disable ignore_check_constraints", err)
-			}
-			testutil.FailErr(t, "commit damage scope", tx.Commit())
-
-			// Dependent must NOT start while producer scope_json is damaged.
-			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
-				t.Fatalf("claimed=%+v err=%v, want ErrNoPendingJobs while producer scope_json is damaged", got, err)
-			}
-
-			// Repair scope_json while merge is still pending: dependent still stays pending.
-			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{"mode":"write","paths":["a.go"]}' WHERE id = ?`, producerID)
-			testutil.FailErr(t, "repair scope_json", err)
-			if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
-				t.Fatalf("claimed=%+v err=%v, want ErrNoPendingJobs while merge is still pending", got, err)
-			}
-
-			// Land changes (merge_status = 'merged'): dependent now starts.
-			_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'merged' WHERE id = ?`, producerID)
-			testutil.FailErr(t, "mark merged", err)
-			got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
-			testutil.FailErr(t, "claim dependent after repair and landing", err)
-			if got.ID != depID {
-				t.Fatalf("claimed=%s, want dependent %s", got.ID, depID)
-			}
-		})
-	}
-}
-
 // A producer with damaged result_json is not reported as rejected; it is named
 // as damaged instead.
 func TestDamagedProducerResultEmitsNoRejectionNotice(t *testing.T) {
@@ -1042,11 +963,24 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 		name      string
 		damageSQL string
 		repairSQL string
+		write     bool
 	}{
 		{
 			name:      "scope_invalid_json",
 			damageSQL: `UPDATE worker_jobs SET scope_json = '{not-json' WHERE id = ?`,
 			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"read"}' WHERE id = ?`,
+		},
+		{
+			name:      "write_scope_invalid_json",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '{not-json', merge_status = 'pending' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"write","paths":["a.go"]}' WHERE id = ?`,
+			write:     true,
+		},
+		{
+			name:      "write_scope_wrong_shape",
+			damageSQL: `UPDATE worker_jobs SET scope_json = '[]', merge_status = 'pending' WHERE id = ?`,
+			repairSQL: `UPDATE worker_jobs SET scope_json = '{"mode":"write","paths":["a.go"]}' WHERE id = ?`,
+			write:     true,
 		},
 		{
 			name:      "scope_unknown_mode",
@@ -1069,9 +1003,15 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 			testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
 			q := NewSQLServices(database, 4).Queue
 
+			var scope *api.TaskScope
+			root := t.TempDir()
+			if tc.write {
+				testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, root)
+				scope = &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}}
+			}
 			producerID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-				AgentType: "implementer", Prompt: "produce", Brief: "Produce",
+				AgentType: "implementer", Prompt: "produce", Brief: "Produce", Scope: scope, WorkspacePath: root,
 				ExecutionTarget: api.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "enqueue producer", err)
@@ -1084,7 +1024,7 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 
 			depID, err := q.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{
 				ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID,
-				AgentType: "implementer", Prompt: "consume", Brief: "Consume",
+				AgentType: "implementer", Prompt: "consume", Brief: "Consume", WorkspacePath: root,
 				ExecutionTarget: api.ExecutionTargetLocal, AfterWorkers: []string{producerID},
 			})
 			testutil.FailErr(t, "enqueue dependent", err)
@@ -1099,7 +1039,6 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 			testutil.FailErr(t, "re-enable checks", err)
 			testutil.FailErr(t, "commit damage", tx.Commit())
 
-			// B stays readable and listable with A marked unreadable.
 			depTask, found, err := q.ReadTask(t.Context(), depID)
 			testutil.FailErr(t, "ReadTask(B) while A damaged", err)
 			if !found || depTask == nil {
@@ -1118,9 +1057,15 @@ func TestDamagedPrerequisiteKeepsDependentReadableAndBlocksStart(t *testing.T) {
 				t.Fatalf("ClaimNext while A damaged = (%+v, %v), want ErrNoPendingJobs", got, err)
 			}
 
-			// After repairing A, reader and query agree B can start, and ClaimNext starts B.
 			_, err = database.ExecContext(t.Context(), tc.repairSQL, producerID)
 			testutil.FailErr(t, "repair producer", err)
+			if tc.write {
+				if got, err := q.ClaimNext(t.Context(), ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal}); !errors.Is(err, ErrNoPendingJobs) {
+					t.Fatalf("claim with unlanded changes = %+v, %v", got, err)
+				}
+				_, err = database.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = 'merged' WHERE id = ?`, producerID)
+				testutil.FailErr(t, "land repaired output", err)
+			}
 			depTask, _, err = q.ReadTask(t.Context(), depID)
 			testutil.FailErr(t, "ReadTask(B) after A repaired", err)
 			if !jobstate.PrerequisitesReady(depTask) {
