@@ -154,14 +154,14 @@ func finishRecovery(
 		return nil, err
 	}
 	return &RecoveryResult{
-		WorkerID:             req.WorkerID,
-		ViewID:               view.ViewID,
-		ParentCheckpointIDs:  j.ParentCheckpointIDs,
-		CurrentCheckpointID:  j.LastPublishedCheckpointID,
-		Manifest:             manifest,
-		PreparedView:         view,
-		QuarantinedWork:      quarantined,
-		SettledProcesses:     procReceipt,
-		SettledMount:         mountReceipt,
+		WorkerID:            req.WorkerID,
+		ViewID:              view.ViewID,
+		ParentCheckpointIDs: j.ParentCheckpointIDs,
+		CurrentCheckpointID: j.LastPublishedCheckpointID,
+		Manifest:            manifest,
+		PreparedView:        view,
+		QuarantinedWork:     quarantined,
+		SettledProcesses:    procReceipt,
+		SettledMount:        mountReceipt,
 	}, nil
 }
