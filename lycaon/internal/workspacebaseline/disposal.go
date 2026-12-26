@@ -207,6 +207,27 @@ func repositoryEntry(path string, repositories map[string]string) bool {
 	case "HEAD", "packed-refs", "config", "index", "COMMIT_EDITMSG", "objects/info/alternates":
 		return true
 	}
-	return strings.HasPrefix(rel, "refs/") || strings.HasPrefix(rel, "logs/") ||
-		strings.HasPrefix(rel, "objects/") || strings.HasPrefix(rel, "sharedindex.")
+	if strings.HasPrefix(rel, "refs/") || strings.HasPrefix(rel, "logs/") {
+		return true
+	}
+	if id, ok := strings.CutPrefix(rel, "sharedindex."); ok {
+		return gitObjectID(id)
+	}
+	if name, ok := strings.CutPrefix(rel, "objects/pack/pack-"); ok {
+		id, suffix, _ := strings.Cut(name, ".")
+		return gitObjectID(id) && (suffix == "pack" || suffix == "idx" || suffix == "rev")
+	}
+	if name, ok := strings.CutPrefix(rel, "objects/"); ok {
+		shard, id, ok := strings.Cut(name, "/")
+		return ok && len(shard) == 2 && gitObjectID(shard+id)
+	}
+	return false
+}
+
+func gitObjectID(id string) bool {
+	if len(id) != 40 {
+		return false
+	}
+	_, err := hex.DecodeString(id)
+	return err == nil
 }

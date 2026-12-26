@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -34,7 +35,7 @@ func (s RepositoryState) Digest() string {
 
 // ReadRepositoryState runs Git only on a private scratch copy. In particular
 // neither the repository's config nor its alternates select code or objects.
-func ReadRepositoryState(ctx context.Context, dir, common string) (RepositoryState, error) {
+func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects bool) (RepositoryState, error) {
 	tmp, err := os.MkdirTemp("", "repository-state-")
 	if err != nil {
 		return RepositoryState{}, err
@@ -55,8 +56,13 @@ func ReadRepositoryState(ctx context.Context, dir, common string) (RepositorySta
 	if err != nil {
 		return RepositoryState{}, err
 	}
-	_, refs, err := collectCapturedRefAndIndexOIDs(ctx, tmp)
+	tips, refs, err := collectCapturedRefAndIndexOIDs(ctx, tmp)
 	if err != nil {
+		return RepositoryState{}, err
+	}
+	// The capture reader resolves only direct refs. Do not silently lose
+	// a symbolic alias or accept a partial packed listing on disposal.
+	if err := checkCapturedRefs(tmp, refs); err != nil {
 		return RepositoryState{}, err
 	}
 	state := RepositoryState{Head: head, Refs: refs}
@@ -69,8 +75,80 @@ func ReadRepositoryState(ctx context.Context, dir, common string) (RepositorySta
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return RepositoryState{}, err
 	}
+	if requireObjects {
+		if state.Stash != "" {
+			return RepositoryState{}, fmt.Errorf("stash history requires a retained folder")
+		}
+		if err := checkProjectObjects(ctx, tmp, common, tips); err != nil {
+			return RepositoryState{}, err
+		}
+	}
 	state.Index, err = indexState(ctx, tmp)
 	return state, err
+}
+
+func checkCapturedRefs(tmp string, refs map[string]string) error {
+	raw, err := os.ReadFile(filepath.Join(tmp, "packed-refs"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if peeled, ok := strings.CutPrefix(line, "^"); ok && len(peeled) == 40 && isHexString(peeled) {
+			continue
+		}
+		oid, name, ok := strings.Cut(line, " ")
+		if !ok || len(oid) != 40 || !isHexString(oid) || !isValidGitRefName(name) || refs[name] == "" {
+			return ErrCorruptObjectStore
+		}
+	}
+	return filepath.WalkDir(filepath.Join(tmp, "refs"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(tmp, path)
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		ref := filepath.ToSlash(rel)
+		if target, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "ref:"); ok {
+			target = strings.TrimSpace(target)
+			if !isValidGitRefName(target) {
+				return ErrCorruptObjectStore
+			}
+			refs[ref] = "ref: " + target
+		}
+		return nil
+	})
+}
+
+// Matching names are insufficient if only the worker still has an object.
+func checkProjectObjects(ctx context.Context, tmp, common string, tips []string) error {
+	objects := filepath.Join(common, "objects")
+	if !filepath.IsAbs(objects) || strings.ContainsAny(objects, "\r\n") {
+		return ErrUnauthorizedGitTarget
+	}
+	if _, err := os.Lstat(filepath.Join(objects, "info", "alternates")); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(ErrUnauthorizedGitTarget, err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "objects", "info"), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(tmp, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+		return err
+	}
+	_, code, err := gitexec.RunTo(ctx, tmp, []string{"--git-dir=" + tmp, "rev-list", "--objects", "--no-object-names", "--stdin"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true, Input: []byte(strings.Join(tips, "\n"))}, io.Discard)
+	if err != nil || code != 0 {
+		return errors.Join(err, fmt.Errorf("verify project objects (exit %d)", code))
+	}
+	return nil
 }
 
 func indexState(ctx context.Context, dir string) (string, error) {
