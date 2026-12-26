@@ -22,9 +22,9 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	if first.JobID == first.ResultID || first.JobID == "" {
 		t.Fatalf("expected distinct job and result handles, got %+v", first)
 	}
-	stack := func(handle string) (map[string]any, error) {
+	stack := func(name, handle string) (map[string]any, error) {
 		args := wiring.TaskToolArgs("implementer", "Copy the source.", "copy.txt")
-		args["name"] = "consumer"
+		args["name"] = name
 		args["scope"].(map[string]any)["base_overlay_id"] = handle
 		_, blocked, err := f.h.Sessions.Manager.Coordinator.Guards.BeforeTool(f.ctx, f.sess, nil, "task", args)
 		if blocked && err == nil {
@@ -32,11 +32,11 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 		}
 		return args, err
 	}
-	_, err := stack(first.JobID)
+	_, err := stack("consumer", first.JobID)
 	if rej := toolrejection.AsToolReject(err); rej == nil || rej.Code != policycode.ResultHandleUnknown {
 		t.Errorf("job used as result: got %v, want unknown result", err)
 	}
-	args, err := stack(first.ResultID)
+	args, err := stack("consumer", first.ResultID)
 	testutil.FailErr(t, "admit consumer on pending result", err)
 
 	copySource := api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat source.txt > copy.txt"}}
@@ -46,7 +46,14 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	second := f.result("consumer", 1)
 	f.account("Copied the source.")
 	f.wantPrimary("source.txt", "original\n")
+	// A base can land between the guard and execution of another call.
+	stale, err := stack("late", first.ResultID)
+	testutil.FailErr(t, "admit before landing", err)
 	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
+	rej := f.refused("task", stale, policycode.OverlayBaseNotPending.String())
+	if rej.Data["base_overlay_id"] != first.ResultID || f.workerCount() != 2 {
+		t.Fatalf("late task rejection = %+v, workers = %d", rej, f.workerCount())
+	}
 	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
 	f.wantPrimary("copy.txt", "pending\n")
 }
