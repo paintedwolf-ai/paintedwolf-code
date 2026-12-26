@@ -724,11 +724,11 @@ type unreadableHold struct {
 	broken bool
 }
 
-func (u *unreadableHold) QueueHeld(ctx context.Context, sessionID string) (bool, error) {
+func (u *unreadableHold) QueueHold(ctx context.Context, sessionID string) (store.QueueHoldState, error) {
 	if u.broken {
-		return false, errors.New("the hold cannot be read")
+		return store.QueueHoldState{}, errors.New("the hold cannot be read")
 	}
-	return u.SubmissionRepository.QueueHeld(ctx, sessionID)
+	return u.SubmissionRepository.QueueHold(ctx, sessionID)
 }
 
 // A queue whose hold cannot be read waits and says so; once it can be read, it
@@ -949,9 +949,9 @@ func TestFailedSendLeavesPauseAndContinuationUnchanged(t *testing.T) {
 				t.Fatalf("Send succeeded despite %s", tc.name)
 			}
 
-			held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+			held, err := repos.Submissions.QueueHold(ctx, sess.ID)
 			testutil.FailErr(t, "read stored hold", err)
-			if !held {
+			if !held.Held() {
 				t.Fatal("failed Send released stored pause")
 			}
 			after := mgr.Chats.Drafts.Snapshot(sess.ID)
@@ -969,10 +969,11 @@ func TestFailedSendLeavesPauseAndContinuationUnchanged(t *testing.T) {
 	}
 }
 
-// Arranging holds the queue in memory only: if the host restarts while
-// arranging, an unpaused queue starts running again, while an explicit pause
-// made before arranging stays paused.
-func TestArrangeHoldEndsOnRestartWhilePreservingPause(t *testing.T) {
+// Arranging is stored beside the pause in queue_holds: if the host restarts
+// while arranging (even for a chat no client has open), no turn starts until
+// the hold is ended, while an explicit pause made before arranging stays paused
+// when arranging ends.
+func TestArrangeHoldSurvivesRestartAndPreservesPause(t *testing.T) {
 	for _, paused := range []bool{false, true} {
 		t.Run(fmt.Sprintf("paused=%v", paused), func(t *testing.T) {
 			ctx := t.Context()
@@ -989,9 +990,13 @@ func TestArrangeHoldEndsOnRestartWhilePreservingPause(t *testing.T) {
 
 			draft, err := mgr.Chats.Drafts.SetTransientHold(ctx, sess.ID, true)
 			testutil.FailErr(t, "begin arrange hold", err)
-			if !draft.Hold {
-				t.Fatal("arrange hold did not mark draft held")
+			if !draft.Hold || !draft.Arranging {
+				t.Fatalf("arrange hold = %+v, want Hold=true Arranging=true", draft)
 			}
+
+			// Edit the waiting message before the host restarts.
+			draft, err = mgr.Chats.Drafts.UpdateText(ctx, sess.ID, draft.Revision, row.ID, "Read main.go carefully.")
+			testutil.FailErr(t, "update queued prompt text", err)
 
 			// While arranging in the same process, nothing drains either way.
 			testutil.FailErr(t, "drain while arranging", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
@@ -999,24 +1004,46 @@ func TestArrangeHoldEndsOnRestartWhilePreservingPause(t *testing.T) {
 				t.Fatalf("prompt ran while arranging: %q", asked)
 			}
 
-			// Restart without endArrange.
+			// Restart without endArrange (simulating both open and unopened chats).
 			after := newTestManagerWithStore(t, repos)
 			_, err = after.Submissions.RecoverPromptSubmissions(ctx)
 			testutil.FailErr(t, "recover prompts after restart", err)
 			testutil.FailErr(t, "drain after restart", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
 
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("prompt ran after restart while arranging hold persisted: %q", asked)
+			}
+			afterDraft := after.Chats.Drafts.Snapshot(sess.ID)
+			if !afterDraft.Hold || !afterDraft.Arranging || len(afterDraft.QueueItems) != 1 {
+				t.Fatalf("draft after restart = %+v, want Hold=true Arranging=true with 1 item", afterDraft)
+			}
+
+			// End the arranging hold after restart.
+			released, err := after.Chats.Drafts.SetTransientHold(ctx, sess.ID, false)
+			testutil.FailErr(t, "end arrange hold after restart", err)
+			testutil.FailErr(t, "drain after ending arrange hold", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
 			if !paused {
-				if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go."}) {
-					t.Fatalf("unpaused prompt after restart during arrange = %q, want it to run", asked)
+				if released.Hold || released.Arranging {
+					t.Fatalf("draft after ending arrange hold = %+v, want unheld", released)
+				}
+				if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go carefully."}) {
+					t.Fatalf("prompt after ending arrange hold = %q, want last saved text", asked)
 				}
 				return
 			}
-			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
-				t.Fatalf("paused prompt ran after restart during arrange: %q", asked)
+			if !released.Hold || released.Arranging {
+				t.Fatalf("paused draft after ending arrange hold = %+v, want Hold=true Arranging=false", released)
 			}
-			afterDraft := after.Chats.Drafts.Snapshot(sess.ID)
-			if !afterDraft.Hold || len(afterDraft.QueueItems) != 1 {
-				t.Fatalf("draft after restart = %+v, want paused with 1 item", afterDraft)
+			if asked := userTexts(t, repos, sess.ID); len(asked) != 0 {
+				t.Fatalf("explicitly paused prompt ran after ending arrange hold: %q", asked)
+			}
+			// Explicit resume clears the remaining pause and runs the last saved message.
+			_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, released.Revision, false)
+			testutil.FailErr(t, "resume paused queue after restart", err)
+			testutil.FailErr(t, "drain after resume", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			if asked := userTexts(t, repos, sess.ID); !slices.Equal(asked, []string{"Read main.go carefully."}) {
+				t.Fatalf("prompt after resume = %q, want last saved text", asked)
 			}
 		})
 	}
@@ -1047,9 +1074,9 @@ func TestRemovingLastQueuedPromptReleasesPauseAcrossRestart(t *testing.T) {
 	if !draft.Hold {
 		t.Fatal("removing one of two prompts cleared the pause")
 	}
-	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	held, err := repos.Submissions.QueueHold(ctx, sess.ID)
 	testutil.FailErr(t, "check stored hold after partial remove", err)
-	if !held {
+	if !held.Held() {
 		t.Fatal("stored hold cleared while a prompt still waited")
 	}
 
@@ -1059,9 +1086,9 @@ func TestRemovingLastQueuedPromptReleasesPauseAcrossRestart(t *testing.T) {
 	if draft.Hold || len(draft.QueueItems) != 0 {
 		t.Fatalf("draft after emptying = %+v, want empty and unheld", draft)
 	}
-	held, err = repos.Submissions.QueueHeld(ctx, sess.ID)
+	held, err = repos.Submissions.QueueHold(ctx, sess.ID)
 	testutil.FailErr(t, "check stored hold after emptying", err)
-	if held {
+	if held.Held() {
 		t.Fatal("stored hold survived removing the last waiting prompt")
 	}
 
@@ -1137,9 +1164,9 @@ func TestStopDoesNotRestorePauseEndedBeforeTakeBack(t *testing.T) {
 	if draft := mgr.Chats.Drafts.Snapshot(sess.ID); draft.Hold {
 		t.Fatalf("TakeBack restored ended pause in memory: %+v", draft)
 	}
-	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	held, err := repos.Submissions.QueueHold(ctx, sess.ID)
 	testutil.FailErr(t, "read stored hold", err)
-	if held {
+	if held.Held() {
 		t.Fatal("stored hold unexpectedly true after person ended it")
 	}
 }
@@ -1195,9 +1222,9 @@ func TestRemovingLastVisiblePromptKeepsPauseWhenAnotherWaitsOnDisk(t *testing.T)
 	if !afterRemove.Hold {
 		t.Fatalf("removing B cleared hold while A still waited: %+v", afterRemove)
 	}
-	held, err := repos.Submissions.QueueHeld(ctx, sess.ID)
+	held, err := repos.Submissions.QueueHold(ctx, sess.ID)
 	testutil.FailErr(t, "read stored hold after removing B", err)
-	if !held {
+	if !held.Held() {
 		t.Fatal("stored hold cleared while A still waited on disk")
 	}
 

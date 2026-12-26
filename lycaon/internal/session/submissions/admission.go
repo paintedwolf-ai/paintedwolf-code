@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -340,7 +341,10 @@ func (m *Service) queueHeld(ctx context.Context, sessionID string) bool {
 	if m.queue == nil {
 		return false
 	}
-	held, err := m.queue.Held(sessionID, func() (bool, error) { return m.submissionStore.QueueHeld(ctx, sessionID) })
+	held, err := m.queue.Held(sessionID, func() (queue.HoldState, error) {
+		state, readErr := m.submissionStore.QueueHold(ctx, sessionID)
+		return queue.HoldState{Paused: state.Paused, Arranging: state.Arranging}, readErr
+	})
 	if err != nil {
 		slog.ErrorContext(ctx, "the stored hold of a queue is unreadable; the queue waits", "session_id", sessionID, "error", err)
 	}

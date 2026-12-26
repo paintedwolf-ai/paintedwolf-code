@@ -273,7 +273,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   };
 
   const sendItemGoal = (sid: string, itemId: string, goal: ItemGoal): Promise<boolean> => {
-    const normalized: ItemGoal = goal.kind === "text" ? { kind: "text", text: goal.text.trim() } : goal;
+    const normalized: ItemGoal = goal.kind === "text" ? { kind: "text", text: goal.text.trim() } : { kind: "removed" };
     const cur = memory.items.get(sid)?.get(itemId);
     const confirmed = confirmedGoal(sid, itemId);
     if (goalsEqual(normalized, cur?.inFlight ?? confirmed)) {
@@ -292,14 +292,14 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       onSuccess: (draft) => {
         const latest = memory.items.get(sid)?.get(itemId);
         if (!latest) return;
-        const inFlight = goalsEqual(latest.inFlight, normalized) ? undefined : latest.inFlight;
+        const inFlight = latest.inFlight === normalized ? undefined : latest.inFlight;
         const desired = !inFlight && goalsEqual(latest.desired, normalized) ? undefined : latest.desired;
         setItem(sid, itemId, { desired, inFlight });
         if (draft) pruneMatchedItems(sid, draft);
       },
     }).finally(() => {
       const latest = memory.items.get(sid)?.get(itemId);
-      if (!latest || !goalsEqual(latest.inFlight, normalized)) return;
+      if (!latest || latest.inFlight !== normalized) return;
       const desired = goalsEqual(latest.desired, confirmedGoal(sid, itemId)) ? undefined : latest.desired;
       setItem(sid, itemId, { desired, inFlight: undefined });
     });

@@ -608,14 +608,14 @@ func TestTakeBackAppliesStoredHoldWithoutRebuiltItems(t *testing.T) {
 	draft, err := s.TakeBack("sess", []string{"missing"}, func([]api.QueueItem) error {
 		t.Fatal("commit should not run when no draft items are present")
 		return nil
-	}, func() (bool, error) { return true, nil })
+	}, func() (HoldState, error) { return HoldState{Paused: true}, nil })
 	testutil.FailErr(t, "take back held without items", err)
 	if !draft.Hold {
 		t.Fatalf("draft after held TakeBack = %+v, want Hold=true", draft)
 	}
-	held, err := s.Held("sess", func() (bool, error) {
+	held, err := s.Held("sess", func() (HoldState, error) {
 		t.Fatal("Held should not re-read store after TakeBack refreshed committed hold")
-		return false, nil
+		return HoldState{}, nil
 	})
 	testutil.FailErr(t, "read held", err)
 	if !held {
@@ -629,9 +629,9 @@ func TestCancelAllClearsCachedHoldRead(t *testing.T) {
 	testutil.FailErr(t, "hold", err)
 	s.CancelAll("sess")
 	reads := 0
-	held, err := s.Held("sess", func() (bool, error) {
+	held, err := s.Held("sess", func() (HoldState, error) {
 		reads++
-		return true, nil
+		return HoldState{Paused: true}, nil
 	})
 	testutil.FailErr(t, "read held after CancelAll", err)
 	if reads != 1 || !held {
@@ -652,7 +652,7 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 
 	// Arranging while the head reservation is in flight must succeed and report
 	// both Arranging=true and Hold=true (since Hold reflects d.hold || d.arranging).
-	held, err := s.SetTransientHold("sess", true)
+	held, err := s.SetTransientHold("sess", true, nil)
 	testutil.FailErr(t, "transient hold during send", err)
 	if !held.Arranging || !held.Hold || !held.Sending {
 		t.Fatalf("held during send = %+v, want Arranging=true Hold=true Sending=true", held)
@@ -678,7 +678,7 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 	}
 
 	// Ending the arranging hold clears Arranging and releases b.
-	released, err := s.SetTransientHold("sess", false)
+	released, err := s.SetTransientHold("sess", false, nil)
 	testutil.FailErr(t, "release transient hold", err)
 	if released.Arranging || released.Hold {
 		t.Fatalf("released = %+v, want Arranging=false Hold=false", released)

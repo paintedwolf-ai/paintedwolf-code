@@ -23,12 +23,18 @@ type Store struct {
 	awaiting sync.Map // session ID -> map[item ID]struct{}
 }
 
+// HoldState is the stored queue hold for one session: an explicit pause, an
+// arranging hold, or both.
+type HoldState struct {
+	Paused    bool
+	Arranging bool
+}
+
 type draft struct {
 	items        []api.QueueItem
 	admissionSeq map[string]int64
-	// hold projects the stored hold; holdRead reports that it was read or
-	// written since the app started. arranging is an in-memory-only hold while
-	// the user rearranges the draft and ends with the host.
+	// hold and arranging project the stored pause and arranging hold; holdRead
+	// reports that both were read or cleared since the app started.
 	hold, holdRead, arranging bool
 	sending                   []string
 	revision                  uint64
@@ -366,39 +372,49 @@ func (s *Store) MoveFront(sessionID string, expectedRevision uint64, ids []strin
 }
 
 // SetHold toggles the stored drain-hold flag, suppressing round-end draining
-// across restarts. Ending the pause clears any in-memory arrange hold as well
-// so resume always unblocks the queue. commit stores the change first.
+// across restarts. Ending the pause clears any arranging hold as well so
+// resume always unblocks the queue. commit stores the change first.
 func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, commit func() error) (api.QueueDraft, error) {
 	return s.mutateCommitted(sessionID, expectedRevision, true, func(d *draft) error {
 		if err := d.requireEditable(); err != nil {
 			return err
 		}
-		d.hold, d.holdRead = hold, true
+		d.hold = hold
 		if !hold {
-			d.arranging = false
+			d.holdRead, d.arranging = true, false
 		}
 		return nil
 	}, commit)
 }
 
-// SetTransientHold toggles the in-memory arrange hold without touching the
-// stored pause or checking the caller's list revision. Allowed while a head
+// SetTransientHold toggles the stored arranging hold without touching the
+// explicit pause or checking the caller's list revision. Allowed while a head
 // reservation is in flight so remaining waiting items stay held when the turn
-// ends.
-func (s *Store) SetTransientHold(sessionID string, hold bool) (api.QueueDraft, error) {
+// ends. commit stores the change first.
+func (s *Store) SetTransientHold(sessionID string, hold bool, commit func() error) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
-	if d.arranging == hold {
+	if d.arranging == hold && d.holdRead {
 		return d.snapshot(), nil
 	}
+	if commit != nil {
+		if err := commit(); err != nil {
+			return d.snapshot(), err
+		}
+	}
+	changed := d.arranging != hold
 	d.arranging = hold
+	if !changed {
+		return d.snapshot(), nil
+	}
 	return d.bump(), nil
 }
 
 // Held reports whether the queue waits for the person. The first call after the
-// app started reads the stored hold; while that fails, the queue counts as held.
-func (s *Store) Held(sessionID string, read func() (bool, error)) (bool, error) {
+// app started reads both stored hold flags; while that fails, the queue counts
+// as held.
+func (s *Store) Held(sessionID string, read func() (HoldState, error)) (bool, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
@@ -412,13 +428,14 @@ func (s *Store) Held(sessionID string, read func() (bool, error)) (bool, error) 
 	return d.held(), err
 }
 
-func (d *draft) syncHold(read func() (bool, error)) (bool, error) {
-	hold, err := read()
+func (d *draft) syncHold(read func() (HoldState, error)) (bool, error) {
+	state, err := read()
 	if err != nil {
-		hold = true
+		state.Paused = true
 	}
-	changed := d.hold != hold
-	d.hold = hold
+	changed := d.hold != state.Paused || d.arranging != state.Arranging
+	d.hold = state.Paused
+	d.arranging = state.Arranging
 	d.holdRead = err == nil
 	return changed, err
 }
@@ -426,7 +443,7 @@ func (d *draft) syncHold(read func() (bool, error)) (bool, error) {
 // TakeBack ends what a stopped session had begun with its draft. The reserved
 // prompts are editable again. Those of a turn that never opened are back at the
 // front, as one turn in the order it was taken in. readHold refreshes the
-// stored pause under the same lock so TakeBack neither misses a pause stored
+// stored holds under the same lock so TakeBack neither misses a pause stored
 // by Stop nor restores one the person ended in between; if readHold fails, the
 // queue counts as held. commit records that none of the present drafts belongs
 // to the stopped turn any more; its error leaves the draft taken back.
@@ -434,7 +451,7 @@ func (s *Store) TakeBack(
 	sessionID string,
 	unopened []string,
 	commit func([]api.QueueItem) error,
-	readHold func() (bool, error),
+	readHold func() (HoldState, error),
 ) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)

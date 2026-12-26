@@ -5,6 +5,15 @@ import (
 	"database/sql"
 )
 
+// QueueHoldState is the stored pause and arranging state for a session's queue.
+type QueueHoldState struct {
+	Paused    bool
+	Arranging bool
+}
+
+// Held reports whether either stored hold suppresses draining.
+func (h QueueHoldState) Held() bool { return h.Paused || h.Arranging }
+
 // SubmissionRepository persists admitted prompt receipts and claims.
 type SubmissionRepository interface {
 	CancelQueuedPromptSubmissions(ctx context.Context, ids []string) error
@@ -20,9 +29,10 @@ type SubmissionRepository interface {
 	ListUnsettledUserPromptSubmissionIDs(ctx context.Context, sessionID string) ([]string, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
 	PutPromptSubmission(ctx context.Context, in PromptSubmission) (*PromptSubmission, bool, error)
-	QueueHeld(ctx context.Context, sessionID string) (bool, error)
+	QueueHold(ctx context.Context, sessionID string) (QueueHoldState, error)
 	ReleaseQueueForSend(ctx context.Context, sessionID string, updates []PromptSubmissionInputUpdate) (bool, error)
 	ReturnStoppedPromptSubmissions(ctx context.Context, sessionID string, holds func(inputJSON string) bool) ([]string, error)
+	SetQueueArranging(ctx context.Context, sessionID string, arranging bool) error
 	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
 	SettleSentPromptsTx(ctx context.Context, tx *sql.Tx, ids []string) error
 	RecoverPromptSubmissions(ctx context.Context) ([]string, error)

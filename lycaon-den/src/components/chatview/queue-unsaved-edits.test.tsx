@@ -49,6 +49,7 @@ function makeStatefulHost(initialItems: QueueItem[]) {
   const deferredUpdates: DeferredUpdate[] = [];
   const sentTexts: string[] = [];
   let holdFirstUpdate = false;
+  let holdAllUpdates = false;
   let holdFirstRemove = false;
   let holdFirstSend = false;
   let failNextTransientHold = false;
@@ -107,8 +108,8 @@ function makeStatefulHost(initialItems: QueueItem[]) {
         revision += 1;
         return snapshot();
       }
-      if ((body.op === "update" && holdFirstUpdate) || (body.op === "remove" && holdFirstRemove) || (body.op === "send" && holdFirstSend)) {
-        if (body.op === "update") holdFirstUpdate = false;
+      if ((body.op === "update" && (holdFirstUpdate || holdAllUpdates)) || (body.op === "remove" && holdFirstRemove) || (body.op === "send" && holdFirstSend)) {
+        if (body.op === "update" && holdFirstUpdate) holdFirstUpdate = false;
         if (body.op === "remove") holdFirstRemove = false;
         if (body.op === "send") holdFirstSend = false;
         return await new Promise<QueueDraft>((resolve, reject) => {
@@ -137,6 +138,9 @@ function makeStatefulHost(initialItems: QueueItem[]) {
     deferNextUpdate: () => {
       holdFirstUpdate = true;
     },
+    deferAllUpdates: () => {
+      holdAllUpdates = true;
+    },
     deferNextRemove: () => {
       holdFirstRemove = true;
     },
@@ -146,9 +150,8 @@ function makeStatefulHost(initialItems: QueueItem[]) {
     failNextHold: () => {
       failNextTransientHold = true;
     },
-    /** Simulates a host restart with the same durable rows and cleared in-memory arrange hold. */
+    /** Simulates a host restart with the same durable rows and stored hold state. */
     restartHost: () => {
-      arranging = false;
       revision += 1;
       return snapshot();
     },
@@ -792,21 +795,21 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     await flushPromises();
     expect(host.isHeld()).toBe(true);
 
-    // 1. Host restarts with same stored rows (arranging cleared): draft arrives WITHOUT typing -> Den re-holds.
+    // 1. Host restarts with same stored rows and stored arranging hold -> stays held without typing.
     const restarted = host.restartHost();
-    expect(host.isHeld()).toBe(false);
+    expect(host.isHeld()).toBe(true);
     flush(() => appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, restarted));
     await flushPromises();
     await flushPromises();
     expect(host.isHeld()).toBe(true);
     expect(host.takeNextTurn()).toBeNull();
 
-    // 2. Host restarts while offline, draft arrives, then connection returns and user types on -> Den re-holds.
+    // 2. Host restarts while offline, draft arrives, then connection returns and user types on -> stays held.
     activeClient = null;
     const restarted2 = host.restartHost();
     flush(() => appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, restarted2));
     await flushPromises();
-    expect(host.isHeld()).toBe(false);
+    expect(host.isHeld()).toBe(true);
     activeClient = host.client;
     const inputA2 = screen.getByTestId("queue-edit-input") as HTMLTextAreaElement;
     inputA2.value = "A-unsaved-2";
@@ -821,6 +824,56 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     flush(() => appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, ended));
     await flushPromises();
     await flushPromises();
+    expect(host.isHeld()).toBe(true);
+    expect(host.takeNextTurn()).toBeNull();
+
+    view.unmount();
+    await flushPromises();
+  });
+
+  it("keeps the latest B edit when B -> A -> B runs with answers held back and the third B fails", async () => {
+    const host = makeStatefulHost(initialItems());
+    activeClient = host.client;
+    const appStore = createAppStore();
+    appStore.actions.setSidecarStatus("connected");
+    appStore.actions.setCurrentSession(makeSession("chat-bab"));
+    appStore.actions.setQueueDraft("chat-bab", appStore.state.sessionViewEpoch, host.snapshot());
+
+    const [sessionId] = createSignal("chat-bab");
+    let ctrl!: ReturnType<typeof createQueueController>;
+    const view = render(() => {
+      ctrl = createQueueController({ appStore, sessionId });
+      return null;
+    });
+    await flushPromises();
+
+    // Hold back every update answer so B (1st), A (2nd), and B (3rd) are all queued in order.
+    host.deferAllUpdates();
+    const p1 = ctrl.update("a", "B");
+    const p2 = ctrl.update("a", "A");
+    const p3 = ctrl.update("a", "B");
+    await flushPromises();
+
+    // 1st B resolves -> must NOT clear the 3rd B's in-flight/desired record.
+    expect(host.deferredUpdates.length).toBe(1);
+    at(host.deferredUpdates, 0).resolve();
+    await p1;
+    await flushPromises();
+
+    // 2nd A resolves -> host now holds "A", while 3rd B is still in flight.
+    expect(host.deferredUpdates.length).toBe(2);
+    at(host.deferredUpdates, 1).resolve();
+    await p2;
+    await flushPromises();
+    expect(host.storedText("a")).toBe("A");
+
+    // 3rd B is refused -> "B" must still be kept as unsaved text and the queue must stay held.
+    expect(host.deferredUpdates.length).toBe(3);
+    at(host.deferredUpdates, 2).failConflict();
+    await p3;
+    await flushPromises();
+
+    expect(ctrl.unsavedText("a")).toBe("B");
     expect(host.isHeld()).toBe(true);
     expect(host.takeNextTurn()).toBeNull();
 

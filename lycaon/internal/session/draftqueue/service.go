@@ -21,12 +21,13 @@ type Submissions interface {
 	CancelQueuedPromptSubmissionsInSession(ctx context.Context, sessionID string, ids []string) (bool, error)
 	GetPromptSubmission(ctx context.Context, id string) (*store.PromptSubmission, error)
 	OpenedReceipts(ctx context.Context, sessionID, submissionID string) ([]string, error)
-	QueueHeld(ctx context.Context, sessionID string) (bool, error)
+	QueueHold(ctx context.Context, sessionID string) (store.QueueHoldState, error)
 	ReleaseQueueForSend(
 		ctx context.Context,
 		sessionID string,
 		updates []store.PromptSubmissionInputUpdate,
 	) (bool, error)
+	SetQueueArranging(ctx context.Context, sessionID string, arranging bool) error
 	SetQueueHold(ctx context.Context, sessionID string, hold bool) error
 	UpdateQueuedPromptSubmissionInputs(
 		ctx context.Context,
@@ -172,9 +173,11 @@ func (m *Service) SetHold(ctx context.Context, id string, expectedRevision uint6
 	return draft, err
 }
 
-// SetTransientHold toggles the in-memory arrange hold without storing a pause.
+// SetTransientHold toggles the stored arranging hold without touching an explicit pause.
 func (m *Service) SetTransientHold(ctx context.Context, id string, hold bool) (api.QueueDraft, error) {
-	draft, err := m.queue.SetTransientHold(id, hold)
+	draft, err := m.queue.SetTransientHold(id, hold, func() error {
+		return m.submissionStore.SetQueueArranging(context.WithoutCancel(ctx), id, hold)
+	})
 	if err == nil {
 		m.Publish(ctx, id, draft.Revision)
 		m.publishState(context.WithoutCancel(ctx), id)
@@ -243,8 +246,9 @@ func (m *Service) TakeBack(ctx context.Context, id string, unopened []string) er
 	bgCtx := context.WithoutCancel(ctx)
 	draft, err := m.queue.TakeBack(id, unopened, func(begun []api.QueueItem) error {
 		return m.setContinuation(bgCtx, begun, false)
-	}, func() (bool, error) {
-		return m.submissionStore.QueueHeld(bgCtx, id)
+	}, func() (queue.HoldState, error) {
+		state, err := m.submissionStore.QueueHold(bgCtx, id)
+		return queue.HoldState{Paused: state.Paused, Arranging: state.Arranging}, err
 	})
 	m.Publish(ctx, id, draft.Revision)
 	return err

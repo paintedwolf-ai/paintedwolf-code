@@ -9,9 +9,27 @@ import (
 	"context"
 )
 
+const clearPausedSessionQueueArranging = `-- name: ClearPausedSessionQueueArranging :exec
+UPDATE queue_holds SET arranging = 0 WHERE session_id = ? AND paused = 1
+`
+
+func (q *Queries) ClearPausedSessionQueueArranging(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, clearPausedSessionQueueArranging, sessionID)
+	return err
+}
+
+const deleteUnpausedSessionQueueHold = `-- name: DeleteUnpausedSessionQueueHold :exec
+DELETE FROM queue_holds WHERE session_id = ? AND paused = 0
+`
+
+func (q *Queries) DeleteUnpausedSessionQueueHold(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, deleteUnpausedSessionQueueHold, sessionID)
+	return err
+}
+
 const holdSessionQueue = `-- name: HoldSessionQueue :exec
-INSERT INTO queue_holds (session_id) VALUES (?)
-ON CONFLICT(session_id) DO NOTHING
+INSERT INTO queue_holds (session_id, paused, arranging) VALUES (?, 1, 0)
+ON CONFLICT(session_id) DO UPDATE SET paused = 1
 `
 
 func (q *Queries) HoldSessionQueue(ctx context.Context, sessionID string) error {
@@ -28,13 +46,28 @@ func (q *Queries) ReleaseSessionQueue(ctx context.Context, sessionID string) err
 	return err
 }
 
-const sessionQueueHeld = `-- name: SessionQueueHeld :one
-SELECT EXISTS (SELECT 1 FROM queue_holds WHERE session_id = ?)
+const sessionQueueHold = `-- name: SessionQueueHold :one
+SELECT paused, arranging FROM queue_holds WHERE session_id = ?
 `
 
-func (q *Queries) SessionQueueHeld(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, sessionQueueHeld, sessionID)
-	var column_1 int64
-	err := row.Scan(&column_1)
-	return column_1, err
+type SessionQueueHoldRow struct {
+	Paused    int64 `json:"paused"`
+	Arranging int64 `json:"arranging"`
+}
+
+func (q *Queries) SessionQueueHold(ctx context.Context, sessionID string) (SessionQueueHoldRow, error) {
+	row := q.db.QueryRowContext(ctx, sessionQueueHold, sessionID)
+	var i SessionQueueHoldRow
+	err := row.Scan(&i.Paused, &i.Arranging)
+	return i, err
+}
+
+const setSessionQueueArranging = `-- name: SetSessionQueueArranging :exec
+INSERT INTO queue_holds (session_id, paused, arranging) VALUES (?, 0, 1)
+ON CONFLICT(session_id) DO UPDATE SET arranging = 1
+`
+
+func (q *Queries) SetSessionQueueArranging(ctx context.Context, sessionID string) error {
+	_, err := q.db.ExecContext(ctx, setSessionQueueArranging, sessionID)
+	return err
 }

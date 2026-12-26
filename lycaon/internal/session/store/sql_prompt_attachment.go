@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -202,13 +204,16 @@ func (sub *sqlSubmissions) ReturnStoppedPromptSubmissions(ctx context.Context, s
 	return unopened, nil
 }
 
-// QueueHeld reports whether the session's queue waits for the person.
-func (sub *sqlSubmissions) QueueHeld(ctx context.Context, sessionID string) (bool, error) {
-	held, err := sub.core.queries.SessionQueueHeld(ctx, sessionID)
+// QueueHold reports the stored pause and arranging state for the session's queue.
+func (sub *sqlSubmissions) QueueHold(ctx context.Context, sessionID string) (QueueHoldState, error) {
+	row, err := sub.core.queries.SessionQueueHold(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("read whether the queue is held: %w", err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return QueueHoldState{}, nil
+		}
+		return QueueHoldState{}, fmt.Errorf("read whether the queue is held: %w", err)
 	}
-	return held != 0, nil
+	return QueueHoldState{Paused: row.Paused != 0, Arranging: row.Arranging != 0}, nil
 }
 
 // SetQueueHold stores that the person holds the session's queue or lets it go.
@@ -221,6 +226,32 @@ func (sub *sqlSubmissions) SetQueueHold(ctx context.Context, sessionID string, h
 	}
 	if err != nil {
 		return fmt.Errorf("store the hold of the queue: %w", err)
+	}
+	return nil
+}
+
+// SetQueueArranging stores or clears the arranging hold without changing any explicit pause.
+func (sub *sqlSubmissions) SetQueueArranging(ctx context.Context, sessionID string, arranging bool) error {
+	if arranging {
+		if err := sub.core.queries.SetSessionQueueArranging(ctx, sessionID); err != nil {
+			return fmt.Errorf("store the arranging hold of the queue: %w", err)
+		}
+		return nil
+	}
+	tx, err := sub.core.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin clearing the arranging hold of the queue: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	queries := sub.core.queries.WithTx(tx)
+	if err := queries.DeleteUnpausedSessionQueueHold(ctx, sessionID); err != nil {
+		return fmt.Errorf("clear unpaused arranging hold of the queue: %w", err)
+	}
+	if err := queries.ClearPausedSessionQueueArranging(ctx, sessionID); err != nil {
+		return fmt.Errorf("clear arranging hold of paused queue: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit clearing the arranging hold of the queue: %w", err)
 	}
 	return nil
 }
