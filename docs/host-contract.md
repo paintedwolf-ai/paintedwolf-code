@@ -64,7 +64,7 @@ The closed topic vocabulary is `docs/openapi/vocab/EventTopic.yaml`. A resource 
 
 ### Heartbeat and reconnect
 
-Heartbeat detects a dead stream without changing product state. Once a window has admitted a workspace, losing reachability keeps it in place; only explicit host or store failures, or an engine the shell stopped restarting ([Supervision](#supervision)), block use. A replay boundary older than retention triggers full reconciliation before live delivery resumes.
+Heartbeat detects a dead stream without changing product state. Once a window has admitted a workspace, losing reachability keeps it in place; only explicit host or store failures, or an engine the shell stopped restarting ([Supervision](#supervision)), block use. Den follows a visible message on its live stream until the host says it is done: an end without that is an interruption, and the return of the connection starts every open read again. A replay boundary older than retention triggers full reconciliation before live delivery resumes.
 
 ### Cache invalidation pattern
 

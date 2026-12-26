@@ -28,10 +28,19 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
     { equals: samePaintedLiveTargets },
   );
 
+  const connection = createMemo<{ open: boolean; opened: number }>((previous) => {
+    const open = opts.appStore.state.sidecarStatus === "connected";
+    if (previous && open === previous.open) return previous;
+    return { open, opened: (previous?.opened ?? 0) + (open ? 1 : 0) };
+  });
+  // A read whose connection died may never end, so each return of the app's connection starts every read again.
+  const connectionsOpened = createMemo(() => connection().opened);
+
   createEffect(() => {
     const client = opts.client();
     if (!client) return;
     const currentTargets = targets();
+    connectionsOpened();
     if (currentTargets.length) return { client, targets: currentTargets };
   }, request => untrack(() => {
     if (!request) return;
@@ -42,7 +51,7 @@ export function bindPaintInterestLiveStreams(opts: PaintInterestOpts): void {
         appStore: opts.appStore,
         target,
         signal: ac.signal,
-      }).catch(() => undefined);
+      });
     }
     return () => ac.abort();
   }, false));
