@@ -45,7 +45,7 @@ components:
       x-go-generate: true
       type: object
       additionalProperties: false
-      required: [workspace_key, label, state, roots]
+      required: [workspace_key, preparation, label, state, roots]
       description: Summary of one worker's own copy of the project in a session family.
       properties:
         workspace_key:
@@ -58,6 +58,11 @@ components:
         worker_record_id:
           type: string
           format: uuid
+        preparation:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Preparation number within this workspace (zero if unrecorded), stable across restores while incarnation identifies the open folder.
         binding_job_id:
           description: Job bound to this preparation. Absent when no job has used it.
           type: string
