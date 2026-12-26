@@ -2,6 +2,7 @@ package pythondocuments
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -88,7 +89,8 @@ func CheckMovePreconditions(
 	}
 
 	if err := verifyMoveTarget(ctx, dstRootDir, req, editor, &plan); err != nil {
-		if rce, ok := err.(*RevisionConflictError); ok {
+		var rce *RevisionConflictError
+		if errors.As(err, &rce) {
 			c := rce.Conflict
 			return plan, &c, err
 		}

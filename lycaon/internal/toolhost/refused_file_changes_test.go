@@ -49,16 +49,16 @@ import (
 // invariant review-file-changes-callers-covered-by-refusal-table discovers
 // callers by type and fails if a new caller is missing from this map.
 var noChangesNothingReviewCallers = map[string]string{
-	"internal/toolhost/editor_bridge.go:ReviewOpenMove":       "python_move",
-	"internal/toolhost/editor_bridge.go:applyReviewed":        "python_write",
-	"internal/tools/native/batch_review.go:ReviewBatch":       "native_rm",
-	"internal/tools/native/batch_review.go:ReviewCoupledBatch": "native_gzip",
-	"internal/tools/native/editor_document.go:landEditedText": "document_edit",
-	"internal/tools/native/git_restore_review.go:reviewGitFiles": "git_checkout_paths",
-	"internal/tools/native/gitcmd/file_mutation.go:reviewContext": "git_rm",
-	"internal/tools/native/source_approval.go:reviewAgentMutation": "native_mv",
+	"internal/toolhost/editor_bridge.go:ReviewOpenMove":                "python_move",
+	"internal/toolhost/editor_bridge.go:applyReviewed":                 "python_write",
+	"internal/tools/native/batch_review.go:ReviewBatch":                "native_rm",
+	"internal/tools/native/batch_review.go:ReviewCoupledBatch":         "native_gzip",
+	"internal/tools/native/editor_document.go:landEditedText":          "document_edit",
+	"internal/tools/native/git_restore_review.go:reviewGitFiles":       "git_checkout_paths",
+	"internal/tools/native/gitcmd/file_mutation.go:reviewContext":      "git_rm",
+	"internal/tools/native/source_approval.go:reviewAgentMutation":     "native_mv",
 	"internal/tools/native/source_approval.go:reviewHeldAgentMutation": "python_write",
-	"internal/tools/native/write_pinned.go:landPinnedText":    "document_edit_pinned",
+	"internal/tools/native/write_pinned.go:landPinnedText":             "document_edit_pinned",
 }
 
 type noChangeFixture struct {
@@ -374,12 +374,14 @@ func (f *noChangeFixture) runGitCmd(argv ...string) error {
 	return nil
 }
 
-func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
-	producers := []struct {
-		name      string
-		extraPath string
-		run       func(f *noChangeFixture, openDoc *editordoc.Document) error
-	}{
+type refusalProducer struct {
+	name      string
+	extraPath string
+	run       func(f *noChangeFixture, openDoc *editordoc.Document) error
+}
+
+func refusalProducers() []refusalProducer {
+	return []refusalProducer{
 		{
 			name: "python_write",
 			run: func(f *noChangeFixture, openDoc *editordoc.Document) error {
@@ -490,6 +492,10 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 			},
 		},
 	}
+}
+
+func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
+	producers := refusalProducers()
 
 	// Verify every producer referenced in noChangesNothingReviewCallers exists in this table.
 	byName := make(map[string]bool, len(producers))
