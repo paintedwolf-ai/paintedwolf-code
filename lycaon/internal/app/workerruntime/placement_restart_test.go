@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -76,6 +77,13 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	testutil.FailErr(t, "identities before startup", err)
 	metadata, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
 	testutil.FailErr(t, "metadata before startup", err)
+	peer := f.claimJob()
+	local := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, peer.ID)
+	testutil.FailErr(t, "create peer", os.MkdirAll(local, 0o700))
+	testutil.FailErr(t, "record peer", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(local), workspace.JobMeta{
+		Roots: metadata.Roots, SnapshotComplete: true,
+	}))
+	workertest.BindBranch(t, f.database, peer.ID, local)
 	fseffect.ReleaseCachedParents(volume.Root)
 	volume.Eject(t)
 	next := f.boot()
@@ -83,6 +91,11 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	volume.Remount(t)
 	row, err := db.New(f.database).GetWorkerJob(t.Context(), task.ID)
 	testutil.FailErr(t, "worker after restart", err)
+	other, err := db.New(f.database).GetWorkerJob(t.Context(), peer.ID)
+	testutil.FailErr(t, "local peer after restart", err)
+	if other.CancelRequestedAt.Valid || other.Status != string(peer.Status) {
+		t.Errorf("peer status=%s cancellation=%v", other.Status, other.CancelRequestedAt.Valid)
+	}
 	if row.CancelRequestedAt.Valid || row.Status != string(task.Status) || len(f.script.calls()) != 0 {
 		t.Errorf("offline worker status=%s cancellation=%v settlements=%v", row.Status, row.CancelRequestedAt.Valid, f.script.calls())
 	}
@@ -99,6 +112,13 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	got, err := next.Recovery.LoadWorkerJournal(task.ID)
 	if err != nil || !reflect.DeepEqual(got, journal) || !reflect.DeepEqual(before, after) {
 		t.Fatalf("offline custody changed: journal=%+v err=%v connections=%+v", got, err, after)
+	}
+	_, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(t.Context(), task.ID)
+	if lease != nil {
+		lease.Release()
+	}
+	if err != nil || !reflect.DeepEqual(f.script.calls(), []string{journal.ViewID}) {
+		t.Errorf("returning worker lease: %v, connections settled %v", err, f.script.calls())
 	}
 }
 
