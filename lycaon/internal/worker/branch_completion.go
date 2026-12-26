@@ -159,13 +159,9 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 }
 
 func publishRound(ctx context.Context, task *api.WorkerTask) (string, error) {
-	published, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
-	if err != nil || !published {
+	id, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	if err != nil || id == "" {
 		return "", err
-	}
-	_, id, ok := workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok {
-		return "", fmt.Errorf("worker %s: published checkpoint unavailable", task.ID)
 	}
 	if err := session.MarkWorkspaceAtCheckpoint(ctx, task, id); err != nil {
 		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", id, "error", err)

@@ -232,7 +232,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 
 	// 2. Evict worker tree with a retained checkpoint (cleared). Single-reference activation
 	// revalidates without persisting and reports workspace_cleared with zero rebuilds.
-	testutil.FailErr(t, "evict worker tree", workspace.EvictJobTree(t.Context(), branch))
+	testutil.FailErr(t, "evict worker tree", os.RemoveAll(branch))
 	testutil.FailErr(t, "write cleared checkpoint meta", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{
 		Roots:                     []workspace.JobMetaRoot{{ID: rootID, Label: proj.Roots[0].Label, Path: primary, IsPrimary: true}},
 		SnapshotComplete:          false,
@@ -257,7 +257,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	}
 
 	// 3. Evicted unrecoverable workspace reports workspace_gone without falling back to project.
-	testutil.FailErr(t, "evict gone tree", workspace.EvictJobTree(t.Context(), goneBranch))
+	testutil.FailErr(t, "evict gone tree", os.RemoveAll(goneBranch))
 	p, err := srv.Sources.Workspace.ProjectRegistry.Get(t.Context(), proj.ID)
 	testutil.FailErr(t, "get project", err)
 	owner := people.Person{ID: sess.OwnerPersonID}

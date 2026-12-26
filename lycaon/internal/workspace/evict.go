@@ -10,11 +10,16 @@ import (
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
+// SavedBranch identifies the durable records available for rebuilding an earlier branch.
+type SavedBranch struct {
+	Baseline, Overlay string
+}
+
 // EvictJobTree removes a branch tree while keeping its .meta sibling, so the
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
 // while any reader holds the branch. The meta is marked incomplete before the
 // first byte is removed, so an interrupted eviction reads as an evicted tree.
-func EvictJobTree(ctx context.Context, branchRoot string) error {
+func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return err
@@ -27,7 +32,10 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 		if err != nil {
 			return err
 		}
-		if err := workspacebaseline.VerifyDisposal(ctx, roots, branchRoot, "", "", nil); err != nil {
+		if saved == nil {
+			saved = &SavedBranch{}
+		}
+		if err := workspacebaseline.VerifyDisposal(ctx, roots, branchRoot, saved.Baseline, saved.Overlay, nil); err != nil {
 			return err
 		}
 		return removeEvictedTree(ctx, branchRoot)

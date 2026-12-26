@@ -43,7 +43,7 @@ func TestEvictionNeedsAReadOfEveryApplicableJournalAndProofOfTheFiles(t *testing
 			}
 			path := filepath.Join(root, "file")
 			testutil.FailErr(t, "worker file", os.WriteFile(path, []byte(body), 0o600))
-			err := m.EvictWorkerBranch(ctx, root)
+			err := m.EvictWorkerBranch(ctx, root, nil)
 			got, readErr := os.ReadFile(path)
 			if fault == "matching" {
 				if err != nil || !errors.Is(readErr, os.ErrNotExist) {

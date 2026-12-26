@@ -88,12 +88,21 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	if evictor, ok := ws.(interface {
-		EvictWorkerBranch(context.Context, string) error
+		EvictWorkerBranch(context.Context, string, *workspace.SavedBranch) error
 	}); ok {
+		task, found, err := b.store.readTask(ctx, branchName(branchRoot))
+		if err != nil {
+			return err
+		}
+		if !found || task.WorkspaceRoot != branchRoot || !branchJobSealed(task.Status, task.MergeStatus, task.WorkspaceOverlayPath, branchRoot) {
+			return workspace.ErrBranchRetained
+		}
 		if err := session.ClearWorkspaceCheckpointMarkForRoot(branchRoot); err != nil {
 			return err
 		}
-		return evictor.EvictWorkerBranch(ctx, branchRoot)
+		return evictor.EvictWorkerBranch(ctx, branchRoot, &workspace.SavedBranch{
+			Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath,
+		})
 	}
 	return fmt.Errorf("worker workspace eviction unavailable")
 }
