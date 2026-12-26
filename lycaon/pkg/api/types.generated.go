@@ -3788,7 +3788,7 @@ type DatabasePlan struct {
 	MessageID string `json:"message_id,omitempty"`
 	// Tool call of the command that asked.
 	ToolCallID string `json:"tool_call_id,omitempty"`
-	// SQL statement to review when it is not visible in the command itself.
+	// SQL statement under review, with placeholders for bound parameters.
 	Statement string           `json:"statement,omitempty"`
 	Impacts   []DatabaseImpact `json:"impacts"`
 }

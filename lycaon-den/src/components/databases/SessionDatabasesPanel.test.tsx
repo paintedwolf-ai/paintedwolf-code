@@ -470,13 +470,14 @@ it("marks incomplete generations in the list, archive review, worker offer, and 
   });
 });
 
-it("links each SQL write challenge to its command and shows SQL only when not in the visible command", async () => {
+it("shows each pending statement alongside its own command and authorizes only the selected change", async () => {
   const sink = vi.fn();
   onTestFinished(registerApprovalRevealSink(sink));
   const first: DatabasePlan = {
     proposal_id: "1".repeat(64), digest: "a".repeat(64), operation: "sql", state: "awaiting_approval",
     files: 0, generation: row.generation, parameter_count: 1,
     session_id: sessionId, message_id: "msg-1", tool_call_id: "call-1",
+    statement: "DELETE FROM work WHERE id = 1",
     impacts: [{ table: "work", effect: "delete_filtered", existing_rows: 10 }],
     allowed_actions: ["authorize", "decline"],
   };
@@ -503,8 +504,8 @@ it("links each SQL write challenge to its command and shows SQL only when not in
   fireEvent.click(showButtons[1]!);
   expect(sink).toHaveBeenNthCalledWith(2, { toolCallId: "call-2", sessionId: "worker-session-1" });
 
-  expect(screen.getByText("DELETE FROM work WHERE id = 2")).toBeTruthy();
-  expect(screen.queryByText(/id = 1/)).toBeNull();
+  const statements = screen.getAllByRole("region", { name: "SQL statement" });
+  expect(statements.map((region) => region.textContent)).toEqual([first.statement, second.statement]);
 
   const authorizeButtons = screen.getAllByRole("button", { name: "Authorize one retry" });
   fireEvent.click(authorizeButtons[0]!);
