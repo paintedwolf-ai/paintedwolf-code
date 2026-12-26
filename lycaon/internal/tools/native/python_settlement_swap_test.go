@@ -1232,9 +1232,10 @@ func TestPythonMutationDoorStagingNamedOnMidStepFailureOnly(t *testing.T) {
 		tctx := provenanceCtx(dir, recLedger.fakeSourceLedger)
 		tctx.Source.SourceLedger = recLedger
 
-		// Fail on step 2 (after dirA -> .pw-settle-1 has succeeded, while .pw-settle-1 holds dirB's content).
+		// Fail on step 3 (after dirA -> .pw-settle-1 and dirB -> dirA have succeeded,
+		// so .pw-settle-1 holds the sole copy of dirB's content and must remain and be named).
 		overlay := newTestPythonOverlayWithDeps(t, dir, tctx, nil, func(inner pythondocuments.MutationDoor) pythondocuments.MutationDoor {
-			return &failOnStepDoor{inner: inner, failAtCall: 2}
+			return &failOnStepDoor{inner: inner, failAtCall: 3}
 		})
 		ctx := context.Background()
 		for _, pair := range [][2]string{{"dirA", "tmpDir"}, {"dirB", "dirA"}, {"tmpDir", "dirB"}} {
@@ -2229,4 +2230,155 @@ func TestPythonMutationDoorSwapOpenFilesPreCheckAndReplacedFolder(t *testing.T) 
 			t.Fatalf("expected replaced folder gone to remain untouched: %v", err)
 		}
 	})
+}
+
+func TestPythonMutationDoorRingFailureMatrixPreservesAllContent(t *testing.T) {
+	ctx := context.Background()
+	type ringItem struct {
+		name string
+		kind string // "file", "dir", "symlink"
+		body string
+	}
+	rings := []struct {
+		name    string
+		items   []ringItem
+		unsaved bool
+	}{
+		{"2_file_file", []ringItem{{"e0", "file", "F0\n"}, {"e1", "file", "F1\n"}}, false},
+		{"2_file_file_unsaved", []ringItem{{"e0", "file", "F0\n"}, {"e1", "file", "F1\n"}}, true},
+		{"2_file_dir", []ringItem{{"e0", "file", "F0\n"}, {"e1", "dir", "D1\n"}}, false},
+		{"2_dir_file", []ringItem{{"e0", "dir", "D0\n"}, {"e1", "file", "F1\n"}}, false},
+		{"2_dir_dir", []ringItem{{"e0", "dir", "D0\n"}, {"e1", "dir", "D1\n"}}, false},
+		{"2_link_file", []ringItem{{"e0", "symlink", "target-0"}, {"e1", "file", "F1\n"}}, false},
+		{"2_file_link", []ringItem{{"e0", "file", "F0\n"}, {"e1", "symlink", "target-1"}}, false},
+		{"2_link_dir", []ringItem{{"e0", "symlink", "target-0"}, {"e1", "dir", "D1\n"}}, false},
+		{"3_file_dir_link", []ringItem{{"e0", "file", "F0\n"}, {"e1", "dir", "D1\n"}, {"e2", "symlink", "target-2"}}, false},
+		{"3_dir_link_file", []ringItem{{"e0", "dir", "D0\n"}, {"e1", "symlink", "target-1"}, {"e2", "file", "F2\n"}}, false},
+		{"3_link_file_dir", []ringItem{{"e0", "symlink", "target-0"}, {"e1", "file", "F1\n"}, {"e2", "dir", "D2\n"}}, false},
+		{"3_file_file_file_unsaved", []ringItem{{"e0", "file", "F0\n"}, {"e1", "file", "F1\n"}, {"e2", "file", "F2\n"}}, true},
+	}
+
+	readContent := func(root, name, kind string) (string, bool) {
+		abs := filepath.Join(root, name)
+		switch kind {
+		case "file":
+			b, err := os.ReadFile(abs)
+			return string(b), err == nil
+		case "dir":
+			b, err := os.ReadFile(filepath.Join(abs, "inside.txt"))
+			return string(b), err == nil
+		case "symlink":
+			tgt, err := os.Readlink(abs)
+			return tgt, err == nil
+		}
+		return "", false
+	}
+
+	for _, ring := range rings {
+		for failAt := 1; failAt <= len(ring.items)+2; failAt++ {
+			t.Run(fmt.Sprintf("%s_fail_at_%d", ring.name, failAt), func(t *testing.T) {
+				dir := t.TempDir()
+				drafts := map[string]pythondocuments.EditorDraftSnapshot{}
+				for _, it := range ring.items {
+					abs := filepath.Join(dir, it.name)
+					switch it.kind {
+					case "file":
+						testutil.FailErr(t, "seed file", os.WriteFile(abs, []byte(it.body), 0o644))
+						if ring.unsaved {
+							drafts[it.name] = pythondocuments.EditorDraftSnapshot{
+								DocumentID: "doc-" + it.name,
+								Revision:   "rev-1",
+								Bytes:      []byte("unsaved-" + it.body),
+								Unsaved:    true,
+							}
+						}
+					case "dir":
+						testutil.FailErr(t, "seed dir", os.MkdirAll(abs, 0o755))
+						testutil.FailErr(t, "seed inside", os.WriteFile(filepath.Join(abs, "inside.txt"), []byte(it.body), 0o644))
+					case "symlink":
+						testutil.FailErr(t, "seed link", os.Symlink(it.body, abs))
+					}
+				}
+				var editor pythondocuments.EditorBridge
+				var fakeEd *fakeEditorBridge
+				if len(drafts) > 0 {
+					fakeEd = newFakeEditorBridge(drafts)
+					editor = fakeEd
+				}
+				overlay := newTestPythonOverlayWithDeps(t, dir, provenanceCtx(dir, &fakeSourceLedger{}), editor, func(inner pythondocuments.MutationDoor) pythondocuments.MutationDoor {
+					return &failOnStepDoor{inner: inner, failAtCall: failAt}
+				})
+
+				// Rotate ring: e0 -> tmp, e1 -> e0, ..., e_{n-1} -> e_{n-2}, tmp -> e_{n-1}.
+				if errno := overlay.Rename(ctx, ring.items[0].name, "tmp-rot"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("rename %s->tmp-rot: %v", ring.items[0].name, errno)
+				}
+				for i := 1; i < len(ring.items); i++ {
+					if errno := overlay.Rename(ctx, ring.items[i].name, ring.items[i-1].name); errno != pythonruntime.ErrnoSuccess {
+						t.Fatalf("rename %s->%s: %v", ring.items[i].name, ring.items[i-1].name, errno)
+					}
+				}
+				if errno := overlay.Rename(ctx, "tmp-rot", ring.items[len(ring.items)-1].name); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("rename tmp-rot->%s: %v", ring.items[len(ring.items)-1].name, errno)
+				}
+
+				report, err := overlay.Settle(ctx, true)
+				// Collect every surviving content across all ring names, editor drafts, and any named staging path.
+				found := make(map[string]bool)
+				checkAt := func(name string) {
+					for _, kind := range []string{"file", "dir", "symlink"} {
+						if body, ok := readContent(dir, name, kind); ok {
+							found[body] = true
+						}
+					}
+				}
+				for _, it := range ring.items {
+					checkAt(it.name)
+				}
+				if fakeEd != nil {
+					fakeEd.mu.Lock()
+					for _, d := range fakeEd.drafts {
+						found[string(d.Bytes)] = true
+					}
+					fakeEd.mu.Unlock()
+				}
+				if err != nil {
+					for _, pub := range report.Published {
+						if strings.HasPrefix(filepath.Base(pub.Target.RelPath), ".pw-settle-") {
+							checkAt(pub.Target.RelPath)
+						}
+					}
+					if strings.Contains(err.Error(), ".pw-settle-1") {
+						checkAt(".pw-settle-1")
+					}
+				}
+
+				for _, it := range ring.items {
+					want := it.body
+					if ring.unsaved && it.kind == "file" {
+						want = "unsaved-" + it.body
+					}
+					if !found[want] {
+						t.Fatalf("lost content %q for %s (err=%v, published=%+v, found=%v)", want, it.name, err, report.Published, found)
+					}
+				}
+			})
+		}
+	}
+
+	// removeStagingPath must refuse StagingOriginal even if called directly.
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed orig", os.WriteFile(filepath.Join(dir, ".pw-settle-1"), []byte("sole-copy"), 0o644))
+	door := NewPythonMutationDoor(provenanceCtx(dir, &fakeSourceLedger{}), []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}})
+	if _, err := door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
+		Target:          pythonruntime.CanonicalTarget{RootID: "r1", RelPath: ".pw-settle-1"},
+		BaseRevision:    pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("sole-copy"))},
+		InternalStaging: true,
+		StagingKind:     pythondocuments.StagingOriginal,
+	}); err == nil {
+		t.Fatal("expected removeStagingPath to refuse StagingOriginal")
+	}
+	if got := mustReadFile(t, filepath.Join(dir, ".pw-settle-1")); got != "sole-copy" {
+		t.Fatalf("original staging file was modified/removed: %q", got)
+	}
 }

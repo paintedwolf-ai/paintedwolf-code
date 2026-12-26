@@ -176,6 +176,16 @@ type PublishWriteRequest struct {
 	PreChecks       []PublishTargetCheck
 }
 
+// StagingKind declares whether an internal staging entry is a disposable copy
+// or the sole original moved aside during a cyclic relocation.
+type StagingKind uint8
+
+const (
+	StagingNone StagingKind = iota
+	StagingCopy
+	StagingOriginal
+)
+
 // PublishDeleteRequest removes an existing file or directory through the host
 // write door against its canonical earliest-base revision.
 type PublishDeleteRequest struct {
@@ -183,6 +193,7 @@ type PublishDeleteRequest struct {
 	BaseRevision    DocumentRevision
 	IsDir           bool
 	InternalStaging bool
+	StagingKind     StagingKind
 }
 
 // PublishMovePair names one logical source-to-target move in a cyclic

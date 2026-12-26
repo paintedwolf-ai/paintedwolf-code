@@ -76,6 +76,7 @@ func buildFileCycleSteps(
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
+		stagingKind:        StagingCopy,
 		stagingFor:         &heldFor,
 		preChecks:          preChecks,
 	})
@@ -116,6 +117,7 @@ func buildFileCycleSteps(
 		targetBaseFromStep: 0,
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
+		stagingKind:        StagingCopy,
 	})
 	return out
 }
@@ -156,6 +158,7 @@ func buildDirCycleSteps(
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
+		stagingKind:        StagingOriginal,
 		stagingFor:         &heldFor,
 		cycleReviewMoves:   reviewMoves,
 	})

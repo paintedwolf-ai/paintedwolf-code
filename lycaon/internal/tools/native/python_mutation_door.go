@@ -258,7 +258,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	} else if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return movedPublishResult(req.Target, to)
+	return movedPublishResult(req.Target, to, req.SourceBaseRevision.DiskSHA256)
 }
 
 // MkdirPath creates a directory through mkdirAgentPath.

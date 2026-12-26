@@ -54,6 +54,9 @@ func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfi
 }
 
 func (d *PythonMutationDoor) removeStagingPath(root pythondocuments.HostRootConfig, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
+	if req.StagingKind == pythondocuments.StagingOriginal {
+		return pythondocuments.PublishResult{}, fmt.Errorf("refusing to remove original staging entry %s", req.Target.RelPath)
+	}
 	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
@@ -121,7 +124,7 @@ func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythond
 	if err := fseffect.RelocateGuarded(from.Location, to.Location, identity); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return movedPublishResult(req.Target, to)
+	return movedPublishResult(req.Target, to, req.SourceBaseRevision.DiskSHA256)
 }
 
 func renameAgentEntryWithLogicalSource(ctx context.Context, tctx tools.ToolContext, from, to, logicalFrom mutationTarget, expectedIdentity string) error {
@@ -197,10 +200,10 @@ func checkSymlinkLocationRevision(
 	return nil
 }
 
-func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget) (pythondocuments.PublishResult, error) {
+func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget, fallbackSHA string) (pythondocuments.PublishResult, error) {
+	backingID, modNano, hasMod := observeBackingMeta(to.Abs)
+	entryID, _ := fspath.EntryIdentity(to.Abs)
 	if info, statErr := os.Lstat(to.Abs); statErr == nil {
-		backingID, modNano, hasMod := observeBackingMeta(to.Abs)
-		entryID, _ := fspath.EntryIdentity(to.Abs)
 		if info.IsDir() {
 			return pythondocuments.PublishResult{
 				CommittedRevision: pythondocuments.DocumentRevision{
@@ -216,11 +219,10 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 			}, nil
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			linkTarget, err := os.Readlink(to.Abs)
-			if err != nil {
-				return pythondocuments.PublishResult{}, err
+			sha := fallbackSHA
+			if linkTarget, err := os.Readlink(to.Abs); err == nil {
+				sha = pythondocuments.SHA256Hex([]byte(linkTarget))
 			}
-			sha := pythondocuments.SHA256Hex([]byte(linkTarget))
 			return pythondocuments.PublishResult{
 				CommittedRevision: pythondocuments.DocumentRevision{
 					RootID:           target.RootID,
@@ -236,16 +238,15 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 			}, nil
 		}
 	}
-	f, err := fseffect.OpenRead(to.Location)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
+	// The move has already landed on disk; post-rename reading is an optional
+	// addition and never turns a landed move into a failure without a revision.
+	sha := fallbackSHA
+	if f, err := fseffect.OpenRead(to.Location); err == nil {
+		if data, readErr := io.ReadAll(f); readErr == nil {
+			sha = pythondocuments.SHA256Hex(data)
+		}
+		_ = f.Close()
 	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return pythondocuments.PublishResult{}, err
-	}
-	sha := pythondocuments.SHA256Hex(data)
 	return pythondocuments.PublishResult{
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           target.RootID,
@@ -253,7 +254,11 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget)
 			DocumentID:       target.DocumentID,
 			DocumentRevision: "disk:" + sha,
 			DiskSHA256:       sha,
+			BackingIdentity:  backingID,
+			EntryIdentity:    entryID,
+			ModTimeUnixNano:  modNano,
+			HasModTime:       hasMod,
 		},
-		BytesWritten: int64(len(data)),
+		BytesWritten: 0,
 	}, nil
 }
