@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/gitengine"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
@@ -150,6 +151,12 @@ func contextFromPromptErrorFixtures() map[string]map[string]any {
 		),
 		"provider_request_rejected": usernotice.ContextFromPromptError(
 			&providerretry.ProviderRequestRejectedError{ProviderID: "cloudflare-workers-ai-1", Model: "@cf/zai-org/glm-5.3-flash", Status: 403, Reason: providerretry.RejectionCloudflareWorkersPaidRequired},
+		),
+		"endpoint_redirected": usernotice.ContextFromPromptError(
+			&providerretry.ProviderRequestRejectedError{
+				ProviderID: "models-1", Model: "example-model", Status: 308,
+				Cause: &httpclient.RedirectRefusedError{Status: 308, Address: "https://models.example.com"},
+			},
 		),
 		"thinking_override_unavailable": usernotice.ContextFromPromptError(
 			&llm.ThinkingOverrideError{ProviderID: "fixture", Model: "model", Reason: "effort is not supported"},

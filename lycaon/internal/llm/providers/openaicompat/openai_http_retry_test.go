@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/llm/modelinfo"
@@ -114,6 +115,32 @@ func TestOpenAICompleteTransientServerErrorExhausted(t *testing.T) {
 	}
 	if hits.Load() != 3 {
 		t.Fatalf("hits = %d want 3 (1 + 2 retries)", hits.Load())
+	}
+}
+
+func TestARedirectToAnotherAddressIsNamedAndNotRetried(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		http.Redirect(w, r, "https://models.example/v1/chat/completions?key=secret", http.StatusPermanentRedirect)
+	}))
+	defer srv.Close()
+
+	p := newFixtureProvider(t, "test", srv.URL, "key", []modelinfo.Entry{{ID: "m", ThinkStyle: "none"}}).WithHTTPRetry(testRetryPolicy())
+	_, err := p.Complete(context.Background(), modelcall.CompletionRequest{
+		Model:    "m",
+		Messages: []api.Message{{Role: api.MessageRoleUser, Content: "hi"}},
+	})
+	rejected, ok := providerretry.AsProviderRequestRejected(err)
+	if !ok || rejected.NoticeCode() != api.NoticeCodeEndpointRedirected || rejected.Status != http.StatusPermanentRedirect {
+		t.Fatalf("err = %v, want the refused redirect", err)
+	}
+	refused, _ := httpclient.AsRedirectRefused(err)
+	if refused == nil || refused.Address != "https://models.example" {
+		t.Fatalf("refused = %+v, want the address it redirects to", refused)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("hits = %d, want 1", hits.Load())
 	}
 }
 

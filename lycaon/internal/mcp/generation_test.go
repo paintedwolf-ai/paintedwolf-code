@@ -70,7 +70,7 @@ func TestGenerationRevisionIsDeterministicAndStateSensitive(t *testing.T) {
 	}
 
 	reg.Tools.mu.Lock()
-	reg.Tools.syncErrors = map[string]string{"tracker": CodeSyncFailed}
+	reg.Tools.syncErrors = map[string]*AdminError{"tracker": AdminErr(CodeSyncFailed)}
 	reg.Tools.syncOK = map[string]bool{}
 	reg.Tools.mu.Unlock()
 	third := reg.Catalog.CurrentGeneration(context.Background(), CallScope{})

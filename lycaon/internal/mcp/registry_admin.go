@@ -629,6 +629,13 @@ func (r *ProviderAdministration) ListDiscoveredTools(ctx context.Context, scope 
 	return out, nil
 }
 
+func failedCheckRow(providerID string, failed *AdminError) api.McpCheckRow {
+	return api.McpCheckRow{
+		ProviderID: providerID, Status: api.McpCheckRowStatusError,
+		Code: failed.Code, FailureAddress: failed.Address,
+	}
+}
+
 // Check verifies each catalog provider for a scope and surfaces rejected trust rows.
 func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []api.McpCheckRow {
 	view := r.Catalog.projectView(ctx, scope.ProjectDir)
@@ -649,16 +656,12 @@ func (r *ProviderAdministration) Check(ctx context.Context, scope CallScope) []a
 		}
 		sess, err := r.Connections.ensureSession(ctx, scope, s.MCPProviderEntry)
 		if err != nil {
-			row.Status = api.McpCheckRowStatusError
-			row.Code = string(SyncFailureCode(err))
-			out = append(out, row)
+			out = append(out, failedCheckRow(s.ID, SyncFailure(err)))
 			continue
 		}
 		if _, err := sess.ListTools(ctx); err != nil {
 			r.Connections.evictDeadSession(scope, s.ID, err)
-			row.Status = api.McpCheckRowStatusError
-			row.Code = string(SyncFailureCode(err))
-			out = append(out, row)
+			out = append(out, failedCheckRow(s.ID, SyncFailure(err)))
 			continue
 		}
 		row.Status = api.McpCheckRowStatusHealthy

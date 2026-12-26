@@ -264,6 +264,7 @@ export const API_ERROR_CODE_GROUPS = {
   provider_server_error: ["provider_transient"],
   thinking_override_unavailable: [],
   provider_request_rejected: [],
+  endpoint_redirected: [],
   provider_unreachable: ["provider_transient"],
   provider_silent: ["provider_transient"],
   model_refused: [],

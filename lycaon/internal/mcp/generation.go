@@ -77,8 +77,8 @@ func (r *ProviderCatalog) CurrentGeneration(ctx context.Context, scope CallScope
 
 	r.mu.RLock()
 	syncErrors := make(map[string]string, len(r.Tools.syncErrors))
-	for id, msg := range r.Tools.syncErrors {
-		syncErrors[id] = msg
+	for id, failed := range r.Tools.syncErrors {
+		syncErrors[id] = failed.Code
 	}
 	syncOK := make(map[string]bool, len(r.Tools.syncOK))
 	for id, ok := range r.Tools.syncOK {

@@ -4,10 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"net"
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/egress"
 )
 
 // DestinationKey binds a release grant to the resolved transport facts.
@@ -27,35 +28,13 @@ func DestinationKey(id string, transportFacts ...string) string {
 	return id + "@" + hex.EncodeToString(sum[:8])
 }
 
-// HTTPOrigin includes scheme, host, and effective port in destination identity.
-func HTTPOrigin(u *url.URL) string {
-	if u == nil {
-		return ""
-	}
-	scheme := strings.ToLower(strings.TrimSpace(u.Scheme))
-	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
-	port := strings.TrimSpace(u.Port())
-	if port == "" {
-		switch scheme {
-		case "http":
-			port = "80"
-		case "https":
-			port = "443"
-		}
-	}
-	if port == "" {
-		return scheme + "://" + host
-	}
-	return scheme + "://" + net.JoinHostPort(host, port)
-}
-
 // HTTPDestination returns the grant identity and the presentation label for a
 // resolved HTTP destination. The label is presentation only.
 func HTTPDestination(u *url.URL) (id, label string) {
 	if u == nil {
 		return "", ""
 	}
-	origin := HTTPOrigin(u)
+	origin := egress.HTTPOrigin(u)
 	return DestinationKey(strings.ToLower(strings.TrimSpace(u.Hostname())), origin), origin
 }
 

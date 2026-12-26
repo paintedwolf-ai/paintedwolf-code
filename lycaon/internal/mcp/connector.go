@@ -82,15 +82,15 @@ func (c SDKConnector) connectHTTP(ctx context.Context, entry MCPProviderEntry, o
 	if headers.Get("Authorization") == "" && c.AccessToken != nil {
 		oauthBearer = strings.TrimSpace(c.AccessToken(entry.ID))
 	}
-	authHost := ""
-	if u, err := url.Parse(strings.TrimSpace(entry.URL)); err == nil {
-		authHost = u.Hostname()
+	endpoint, err := url.Parse(strings.TrimSpace(entry.URL))
+	if err != nil {
+		return nil, fmt.Errorf("mcp provider %q: %w", entry.ID, errInvalidURL)
 	}
-	client := httpClientWithAuth(c.HTTPClient, headers, oauthBearer, authHost, opts.OnHTTPStatus)
+	client := httpClientWithAuth(c.HTTPClient, headers, oauthBearer, endpoint, opts.OnHTTPStatus)
 	sdkClient := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "lycaon", Version: version.Version}, clientOptions(opts))
 	advertiseRoots(sdkClient, opts.Roots)
 	transport := &sdkmcp.StreamableClientTransport{
-		Endpoint:   strings.TrimSpace(entry.URL),
+		Endpoint:   endpoint.String(),
 		HTTPClient: client,
 	}
 	session, err := sdkClient.Connect(ctx, transport, nil)

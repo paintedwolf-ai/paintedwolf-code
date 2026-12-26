@@ -978,6 +978,11 @@ values:
     status: 502
     comment: >-
       provider returned a terminal HTTP request rejection (SSE host_error)
+  - id: endpoint_redirected
+    status: 502
+    comment: >-
+      a provider address answered with a redirect that would take the request
+      and its credentials elsewhere
   - id: provider_unreachable
     groups: [provider_transient]
     status: 502
