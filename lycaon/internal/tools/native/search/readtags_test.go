@@ -788,7 +788,7 @@ func TestReadtagsSpillSortPreservesNonUTF8Bytes(t *testing.T) {
 		suf := suffixes[i%len(suffixes)]
 		fmt.Fprintf(&buf, "sym_%s_%02d\tfile_%s.go\t/^func %02d$/;\t\"\tf\text:val_%s_%02d\n", suf, i, suf, i, suf, i)
 	}
-	h := newSearchHarness(t, map[string]string{"tags": buf.String()})
+	h := newHarness(t, map[string]string{"tags": buf.String()})
 
 	inMem := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
 	if inMem.err != nil || inMem.result.Status != 0 {

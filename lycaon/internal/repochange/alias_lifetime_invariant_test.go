@@ -548,15 +548,14 @@ func TestSharedWatchRebindsAfterFirstAliasRemovedAndFolderReturns(t *testing.T) 
 
 			var mu sync.Mutex
 			var delivered []Event
-			unsub := Subscribe(func(_ context.Context, ev Event) {
+			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
 				if rootKey(ev.ProjectDir) != key || ev.Kind != WorktreeChanged {
 					return
 				}
 				mu.Lock()
 				delivered = append(delivered, ev)
 				mu.Unlock()
-			})
-			defer unsub()
+			}))
 
 			rebound.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(rebound.root, "after-return.go"), Op: fsnotify.Write})
 			reg.debounce.flush(t.Context())
