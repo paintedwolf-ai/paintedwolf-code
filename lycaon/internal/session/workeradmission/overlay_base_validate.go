@@ -57,18 +57,18 @@ func (id TaskIdentity) JobScope(parentSessionID string) (api.TaskScope, *toolrej
 		data["reason"] = "wrong_parent_session"
 	case !job.EffectiveScope().IsWrite():
 		data["reason"] = "base_is_read_scope"
+	case job.MergeStatus.IsInFlight():
+		scope.BaseOverlayID = job.ID
+		return scope, nil
 	default:
 		code = policycode.OverlayBaseNotPending
 		data["merge_status"] = string(job.MergeStatus)
-		switch job.MergeStatus {
-		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
-			scope.BaseOverlayID = job.ID
-			return scope, nil
-		case "":
+		switch {
+		case job.MergeStatus == "":
 			data["merge_status"], data["reason"] = "running", "base_still_running"
-		case api.WorkerMergeStatusMerged:
+		case job.MergeStatus == api.WorkerMergeStatusMerged:
 			data["reason"] = "already_promoted"
-		case api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted:
+		case job.MergeStatus.IsUnlanded():
 			data["reason"] = "base_closed"
 		}
 	}
