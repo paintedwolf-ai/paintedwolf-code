@@ -73,3 +73,63 @@ func TestWorkerMetadataSurvivesEveryInterruptedRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestDeferredDisposalKeepsOnlyItsOwnJournal(t *testing.T) {
+	ctx := t.Context()
+	source := materializedSource(t)
+	branches := enginepaths.WorkerBranchesRootUnder(t.TempDir())
+	m := newMaterializedManager(t, branches, HostSelector(), nil)
+	b, err := m.CreateWorkerWorkspace(ctx, source, "prior")
+	testutil.FailErr(t, "prepare prior worker", err)
+	id, err := PublishBranchCheckpoint(ctx, b.Root)
+	testutil.FailErr(t, "publish prior worker", err)
+	dir := enginepaths.MetaDirForBranchRoot(b.Root)
+	saved := filepath.Join(dir, "saved")
+	testutil.FailErr(t, "add unrecognized file", os.WriteFile(saved, []byte("saved"), 0o600))
+	testutil.FailErr(t, "release worker", m.DestroyWorkerWorkspace(ctx, b))
+	check := func() {
+		t.Helper()
+		j, err := m.recovery.LoadWorkerJournal("prior")
+		if id == "" || err != nil || j.LastPublishedCheckpointID != id {
+			t.Fatalf("publication %q, retained checkpoint %q, journal error %v", id, j.LastPublishedCheckpointID, err)
+		}
+	}
+	check()
+	testutil.FailErr(t, "resolve retained file", os.Remove(saved))
+	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
+	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.SettleBranchRuntime, none)
+	testutil.FailErr(t, "clear resolved metadata", err)
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("resolved directory: %v", err)
+	}
+	m = newMaterializedManager(t, branches, HostSelector(), nil)
+	_, err = m.RecoverWorkerViews(ctx)
+	testutil.FailErr(t, "restart with prior publication", err)
+	check()
+	next, err := m.CreateWorkerWorkspace(ctx, source, "next")
+	testutil.FailErr(t, "prepare next worker", err)
+	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.SettleBranchRuntime, none)
+	testutil.FailErr(t, "sweep next worker", err)
+	if _, err := os.Lstat(next.Root); !os.IsNotExist(err) {
+		t.Fatalf("next worker remained: %v", err)
+	}
+	check()
+}
+
+func TestSweepsResolveInterruptedFirstMetadataWrites(t *testing.T) {
+	ctx := t.Context()
+	branches := enginepaths.WorkerBranchesRootUnder(t.TempDir())
+	source := t.TempDir()
+	root := enginepaths.JobBranchDir(branches, source, "interrupted")
+	dir := enginepaths.MetaDirForBranchRoot(root)
+	TouchBranchUse(root)
+	name := "." + enginepaths.WorkerRecord.Name() + ".0123456789abcdef01234567.tmp"
+	testutil.FailErr(t, "leave interrupted write", os.WriteFile(filepath.Join(dir, name), []byte("{"), 0o600))
+	m := NewManager(branches, HostSelector(), Filesystem{})
+	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
+	_, err := ReconcileStaleSandboxes(ctx, branches, source, m.SettleBranchRuntime, none)
+	testutil.FailErr(t, "sweep interrupted first write", err)
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		t.Fatalf("interrupted write remained: %v", err)
+	}
+}
