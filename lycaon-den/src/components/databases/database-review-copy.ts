@@ -2,6 +2,11 @@ import type {
   DatabaseFileResult, DatabasePlan, DatabaseReviewOperation, DatabaseReviewReason, DatabaseReviewState, DatabaseWriteEffect,
 } from "../../api/types.ts";
 
+/** Fact label placed beside a generation whose inputs were incomplete. */
+export function incompleteInputsFact(partial?: boolean): string {
+  return partial ? " · Incomplete inputs" : "";
+}
+
 /** What a proposal would do. */
 export const databaseReviewOperationCopy: Record<DatabaseReviewOperation, string> = {
   rename: "Rename a definition",
