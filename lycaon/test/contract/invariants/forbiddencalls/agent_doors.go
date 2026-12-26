@@ -80,6 +80,13 @@ var rawFilesystemTargets = []invariants.Identity{
 }
 
 var agentDoors = []invariants.Invariant{{
+	Name: "worker-mutation-targets-require-admission",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/tools/native", "admitMutation"),
+		invariants.Decl("internal/tools/native", "admittedTarget"),
+	},
+	Check: checkMutationTargets,
+}, {
 	// Agent code launches through confined launch plans, reaches the network
 	// through outboundhttp and holds credentials only through scoped services.
 	Name: "agent-effects-through-their-doors",
@@ -381,4 +388,53 @@ func isReachMark(r *invariants.Run, f *invariants.GoFile, expr ast.Expr) bool {
 	}
 	id, ok := expr.(*ast.Ident)
 	return ok && slices.Contains(reachMarks, id.Name)
+}
+
+// A planned location can be copied freely. Only the admission check can
+// construct the value accepted by a file effect, including through an alias.
+func checkMutationTargets(r *invariants.Run) {
+	const dir = "internal/tools/native"
+	pkg := r.Types().Packages[r.Go().Module+"/"+dir]
+	scope := pkg.Types.Scope()
+	target := scope.Lookup("admittedTarget").Type()
+	owner := scope.Lookup("admitMutation")
+	created := 0
+	for _, f := range pkg.Syntax() {
+		for _, decl := range f.Decls {
+			fn, isFunc := decl.(*ast.FuncDecl)
+			inside := isFunc && pkg.Info.Defs[fn.Name] == owner
+			ast.Inspect(decl, func(n ast.Node) bool {
+				var value types.Type
+				switch x := n.(type) {
+				case *ast.CompositeLit:
+					value = pkg.Info.TypeOf(x)
+				case *ast.CallExpr:
+					if pkg.Info.Types[x.Fun].IsType() {
+						value = pkg.Info.TypeOf(x)
+					} else if id, ok := x.Fun.(*ast.Ident); ok && pkg.Info.Uses[id] == types.Universe.Lookup("new") {
+						value = pkg.Info.TypeOf(x)
+					}
+				case *ast.ValueSpec:
+					if len(x.Values) == 0 && x.Type != nil && types.Identical(pkg.Info.TypeOf(x.Type), target) {
+						value = target
+					}
+				}
+				if value == nil {
+					return true
+				}
+				if ptr, ok := types.Unalias(value).(*types.Pointer); ok {
+					value = ptr.Elem()
+				}
+				if types.Identical(value, target) {
+					if inside {
+						created++
+					} else {
+						r.ReportAt(n.Pos(), "constructs a write target outside admitMutation")
+					}
+				}
+				return true
+			})
+		}
+	}
+	r.Expect(created, "construction in admitMutation")
 }

@@ -791,3 +791,34 @@ func TestRestrictedFunctionValueUsesAreReported(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerMutationAdmission(t *testing.T) {
+	const source = `package native
+type admittedTarget struct{ path string }
+func admitMutation(s string) *admittedTarget { return &admittedTarget{s} }
+type target = admittedTarget
+`
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "worker-mutation-targets-require-admission")
+	const path = "internal/tools/native/write.go"
+	for _, tt := range []struct {
+		name string
+		code string
+		want invariantstest.Outcome
+	}{
+		{"use", "func publish() *target { return admitMutation(\"x\") }", invariantstest.Passes},
+		{"literal", "var bypass = &target{\"x\"}", invariantstest.Violates},
+		{"elided", "var bypass = []*target{{\"x\"}}", invariantstest.Violates},
+		{"conversion", "var bypass = target(struct{ path string }{})", invariantstest.Violates},
+		{"allocation", "var bypass = new(target)", invariantstest.Violates},
+		{"zero", "var bypass target", invariantstest.Violates},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tree := invariantstest.Fixture(t, map[string]string{"lycaon/" + path: source + tt.code})
+			result := invariants.Evaluate(tree, rule)
+			invariantstest.Expect(t, result, tt.want, 1)
+			if tt.want == invariantstest.Violates {
+				invariantstest.ExpectSite(t, result.Violations, path, 5, "")
+			}
+		})
+	}
+}
