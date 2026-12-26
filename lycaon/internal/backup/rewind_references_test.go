@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/backup"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourcerewind"
@@ -93,4 +94,30 @@ func TestBackupRefusesMissingOrMismatchedRewindJournal(t *testing.T) {
 	if _, err := os.Stat(backup.PendingMarkerPath(config)); !os.IsNotExist(err) {
 		t.Fatalf("invalid restore published: %v", err)
 	}
+}
+
+func TestBackupAcceptsEarlierVersionRewindJournalAfterLinkMove(t *testing.T) {
+	t.Parallel()
+	source, realDir := t.TempDir(), t.TempDir()
+	link := filepath.Join(t.TempDir(), "linked-project")
+	testutil.FailErr(t, "link project", os.Symlink(realDir, link))
+	database := testdbfixture.OpenPath(t, filepath.Join(source, "store.db"))
+	testdbseed.InsertSessionWithRoot(t, database, "review-session", testdbseed.DefaultProjectID, link)
+	repository := store.NewSQL(database)
+	cp := sessioncheckpoint.New(source, link, repository.Checkpoints)
+	journal, err := sessioncheckpoint.NewJournal(cp, &sessioncheckpoint.Manifest{SessionID: "review-session", AnchorMessageID: "anchor", ProjectDir: link}, "legacy-rewind", "review-session", &sourcerewind.Operation{})
+	testutil.FailErr(t, "create journal", err)
+	testutil.FailErr(t, "write journal", journal.Write())
+	trees := enginepaths.SessionCheckpointsRootUnder(source)
+	testutil.FailErr(t, "move journal under prior key", os.Rename(
+		filepath.Join(trees, enginepaths.SavedRootKey(link)),
+		filepath.Join(trees, enginepaths.ProjectKey(link)),
+	))
+	testutil.FailErr(t, "prepare receipt", repository.Rewind.PrepareRewind(t.Context(), store.RewindOperation{ID: "legacy-rewind", SessionID: "review-session", AnchorMessageID: "anchor", InputDigest: "probe", ProjectDir: link}))
+	archive, _, err := createArchive(t, t.Context(), backup.CreateOpts{ConfigDir: source, DBPath: filepath.Join(source, "store.db"), SQLDB: database, SchemaUserVersion: db.SchemaVersion, AppVersion: "test"})
+	testutil.FailErr(t, "export earlier-version pending rewind", err)
+	target := t.TempDir()
+	targetDB := testdbfixture.OpenPath(t, filepath.Join(target, "store.db"))
+	_, err = backup.Stage(t.Context(), backup.StageOpts{ConfigDir: target, DBPath: filepath.Join(target, "store.db"), SQLDB: targetDB, ArchivePath: archivePath(t, archive), SchemaVersion: db.SchemaVersion})
+	testutil.FailErr(t, "stage earlier-version pending rewind", err)
 }

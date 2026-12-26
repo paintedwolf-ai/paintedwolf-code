@@ -22,12 +22,21 @@ func validateRewindJournals(ctx context.Context, snapshot db.DBTX, files map[str
 		if err := rows.Scan(&op.ID, &op.SessionID, &op.AnchorMessageID, &op.ProjectDir); err != nil {
 			return err
 		}
-		rel, err := checkpoint.JournalRelPath(op.ProjectDir, op.ID)
+		rels, err := checkpoint.JournalRelPaths(op.ProjectDir, op.ID)
 		if err != nil {
 			return &InvalidError{Detail: err.Error()}
 		}
-		file, ok := files[filepath.ToSlash(rel)]
-		if !ok || file.kind != fileKindRegular {
+		var (
+			file archiveSource
+			ok   bool
+		)
+		for _, rel := range rels {
+			if candidate, found := files[filepath.ToSlash(rel)]; found && candidate.kind == fileKindRegular {
+				file, ok = candidate, true
+				break
+			}
+		}
+		if !ok {
 			return &InvalidError{Detail: "rewind journal is missing: " + op.ID}
 		}
 		journal, err := checkpoint.LoadJournal(file.path)
