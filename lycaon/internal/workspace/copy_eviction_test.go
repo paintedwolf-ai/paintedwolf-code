@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -178,4 +179,20 @@ func TestReleaseRequiresEveryEntryInAPreparedRoot(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Start recovery after the old tree has gone but before the journal
+// and the preparation files have been retired.
+func preparePreviouslyEvictedCopy(t *testing.T, mgr *Manager, root string) {
+	t.Helper()
+	testutil.FailErr(t, "disconnect copy", mgr.SettleBranchRuntime(t.Context(), root, nil))
+	dir := enginepaths.MetaDirForBranchRoot(root)
+	meta, err := LoadJobMeta(dir)
+	testutil.FailErr(t, "read copy", err)
+	id, err := fspath.EntryIdentity(root)
+	testutil.FailErr(t, "read identity", err)
+	meta.markSettled()
+	meta.Release = &folderRelease{Identity: id, Digest: "previously-verified"}
+	testutil.FailErr(t, "record interrupted eviction", WriteJobMeta(dir, meta))
+	testutil.FailErr(t, "remove fixture tree", os.RemoveAll(root))
 }

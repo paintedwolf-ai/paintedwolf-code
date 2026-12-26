@@ -116,7 +116,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	}
 }
 
-func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testing.T) {
+func TestEvictVerifiedCheckpointBranchKeepsPhysicalCopyInInventory(t *testing.T) {
 	branches := t.TempDir()
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	project, root := createBranch(t, mgr, "job-cp-evict")
@@ -190,23 +190,25 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	}
 	testutil.FailErr(t, "withdraw late edit", os.Remove(late))
 
-	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); err != nil {
-		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
+	for _, body := range []string{"package main\n", "package main // unsealed\n"} {
+		file := filepath.Join(root, "main.go")
+		testutil.FailErr(t, "set physical file", os.WriteFile(file, []byte(body), 0o644))
+		if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+			t.Fatalf("eviction with %q: %v", body, err)
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != body {
+			t.Fatalf("physical file after refusal: %q, %v", got, err)
+		}
 	}
-	recRes, _, err := mgr.RebuildWorkerWorkspaceFromCheckpoint(t.Context(), root, coord, recovery.RecoverRequest{
-		WorkerID:   "job-cp-evict",
-		NewViewID:  "view-cp-rebuilt",
-		Adapter:    adp,
-		PrepareReq: adapter.PrepareRequest{ViewID: "view-cp-rebuilt", BackingDir: t.TempDir(), RuntimeDir: t.TempDir(), Grants: prepReq.Grants},
-	})
-	testutil.FailErr(t, "RebuildWorkerWorkspaceFromCheckpoint", err)
-	defer func() { _, _ = adp.Release(t.Context(), recRes.ViewID) }()
 
 	inv, err := workspace.BuildLocalDataInventory(t.Context(), branches, coord)
 	testutil.FailErr(t, "BuildLocalDataInventory", err)
-	if len(inv.Entries) == 0 {
-		t.Fatal("expected inventory entries")
+	for _, entry := range inv.Entries {
+		if entry.WorkerID == "job-cp-evict" && entry.Path == root && entry.Bytes > 0 {
+			return
+		}
 	}
+	t.Fatalf("missing worker copy: %+v", inv.Entries)
 }
 
 func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
