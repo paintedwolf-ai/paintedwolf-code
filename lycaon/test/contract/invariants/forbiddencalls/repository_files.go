@@ -72,6 +72,7 @@ var repositoryFiles = []invariants.Invariant{{
 	Anchors: []invariants.Anchor{invariants.Func("internal/layeredfs/privategit", "openPrivateRepo"), invariants.Func("internal/layeredfs/privategit", "openFolderIn")},
 	Exempt: []invariants.Exemption{
 		{Key: "internal/layeredfs/privategit/private_repo.go:openPrivateRepo", Reason: "the reader: opens the trusted folder above the repository and walks down from it"},
+		{Key: "internal/layeredfs/privategit/project_folder.go:openResolvedFolder", Reason: "the person's own project, opened via DirectoryRootPath and verified against replaced ancestors"},
 		{Key: "internal/layeredfs/privategit/discovery.go:resolveSourceRepoLayout", Reason: "the person's own project"},
 		{Key: "internal/layeredfs/privategit/discovery.go:statVerifiedObjectDir", Reason: "the person's own project"},
 		{Key: "internal/layeredfs/privategit/discovery.go:collectAuthorizedObjectDirs", Reason: "the person's own project"},
