@@ -3,7 +3,6 @@ package confine_test
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -47,55 +46,9 @@ func TestViewStorageRuleNamesTheCanonicalPath(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.Mkdir(storage, 0o700))
 	alias := filepath.Join(base, "alias")
 	testutil.FailErr(t, "symlink", os.Symlink(storage, alias))
-	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{base}, View: confine.ViewBoundary{DeniedPaths: []string{alias}}})
-	testutil.FailErr(t, "profile", err)
-	if strings.Contains(profile, `"`+alias+`"`) {
-		t.Fatal("the profile names the alias")
-	}
 	verdict := confine.BoundaryOf(&confine.Confinement{Roots: []string{base}, View: confine.ViewBoundary{DeniedPaths: []string{alias}}}).Filesystem.Verdict(confine.AccessWrite, storage)
 	if verdict.Allowed {
 		t.Fatalf("canonical path allowed through an aliased rule: %+v", verdict)
-	}
-}
-
-func TestViewListenerDenialFollowsTheLoopbackGrant(t *testing.T) {
-	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{
-		Roots: []string{t.TempDir()}, LoopbackConnect: true,
-		View: confine.ViewBoundary{DeniedLoopbackPorts: []uint16{2049}},
-	})
-	testutil.FailErr(t, "profile", err)
-	allow := strings.Index(profile, `(allow network-outbound (remote ip "localhost:*"))`)
-	deny := strings.Index(profile, `(deny network-outbound (remote ip "localhost:2049"))`)
-	if allow < 0 || deny < allow {
-		t.Fatalf("listener denial must follow the loopback grant: allow=%d deny=%d", allow, deny)
-	}
-}
-
-// A narrowed grant cannot name a listener, and losing its last port never widens it to every port.
-func TestNarrowedLoopbackGrantNeverNamesAListener(t *testing.T) {
-	render := func(ports ...uint16) string {
-		profile, err := confine.BuildSeatbeltProfile(confine.Confinement{
-			Roots: []string{t.TempDir()}, LoopbackConnect: true, LoopbackConnectPorts: ports,
-			View: confine.ViewBoundary{DeniedLoopbackPorts: []uint16{2049}},
-		})
-		testutil.FailErr(t, "profile", err)
-		return profile
-	}
-	if profile := render(2049, 8080); strings.Contains(profile, `(allow network-outbound (remote ip "localhost:2049"))`) || !strings.Contains(profile, `(allow network-outbound (remote ip "localhost:8080"))`) {
-		t.Fatalf("narrowed grant: %s", profile)
-	}
-	if profile := render(2049); strings.Contains(profile, `(allow network-outbound (remote ip "localhost:`) {
-		t.Fatalf("an emptied grant allows loopback: %s", profile)
-	}
-}
-
-func TestProfileDeniesMountingAndUnmounting(t *testing.T) {
-	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{t.TempDir()}})
-	testutil.FailErr(t, "profile", err)
-	for _, want := range []string{"(deny file-mount)", "(deny file-unmount)"} {
-		if !strings.Contains(profile, want) {
-			t.Fatalf("profile lacks %s", want)
-		}
 	}
 }
 

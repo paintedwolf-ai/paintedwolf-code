@@ -347,6 +347,12 @@ func isBenignRuntimeProbe(operation, target string) bool {
 	return false
 }
 
+// systemResolverSocketPaths includes both canonical resolver aliases.
+var systemResolverSocketPaths = []string{
+	"/var/run/mDNSResponder",
+	"/private/var/run/mDNSResponder",
+}
+
 // isBenignSocketProbe identifies local sockets that confined processes probe
 // opportunistically (system DNS/NSS resolvers and Git's fsmonitor daemon) and
 // that cannot be opened via socket_paths.

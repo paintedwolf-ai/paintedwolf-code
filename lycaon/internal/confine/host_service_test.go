@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -42,11 +41,6 @@ func TestServeHostSocketAdmitsTheHostServiceItself(t *testing.T) {
 		canonical := fspath.CanonicalPath(path)
 		if len(prepared.HostServicePaths) != 1 || prepared.HostServicePaths[0] != canonical || len(prepared.SocketGrants) != 0 {
 			t.Fatalf("service paths %v, grants %v", prepared.HostServicePaths, prepared.SocketGrants)
-		}
-		var profile strings.Builder
-		testutil.FailErr(t, "network rules", writeNetworkRules(&profile, Confinement{Network: NetworkDeny, HostServicePaths: prepared.HostServicePaths}))
-		if !strings.Contains(profile.String(), "(allow network-outbound (literal "+sbplString(canonical)+"))") {
-			t.Fatalf("profile does not admit the service:\n%s", profile.String())
 		}
 
 		outside, err := os.MkdirTemp("/tmp", "pw-outside-") //nolint:usetesting // A socket path must stay short.

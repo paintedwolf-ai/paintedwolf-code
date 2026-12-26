@@ -184,6 +184,207 @@ func (u *Unsupported) Error() string {
 	return "linux sandbox cannot express this boundary: " + u.Code + ": " + u.Detail
 }
 
+// RawPath carries a filesystem path or name across a JSON boundary as raw
+// bytes (base64) so non-UTF-8 bytes survive unchanged instead of turning into
+// U+FFFD.
+type RawPath string
+
+func (p RawPath) MarshalJSON() ([]byte, error) {
+	return json.Marshal([]byte(p))
+}
+
+func (p *RawPath) UnmarshalJSON(data []byte) error {
+	var b []byte
+	if err := json.Unmarshal(data, &b); err != nil {
+		return err
+	}
+	*p = RawPath(b)
+	return nil
+}
+
+// RawPaths converts path strings into their byte-preserving wire form.
+func RawPaths(in []string) []RawPath {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]RawPath, len(in))
+	for i, s := range in {
+		out[i] = RawPath(s)
+	}
+	return out
+}
+
+// PlainPaths converts byte-preserving wire paths back into strings.
+func PlainPaths(in []RawPath) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, p := range in {
+		out[i] = string(p)
+	}
+	return out
+}
+
+type filesystemWire struct {
+	WriteRoots             []RawPath        `json:"write_roots"`
+	WriteFiles             []RawPath        `json:"write_files"`
+	ControlPlaneWriteFiles []RawPath        `json:"control_plane_write_files,omitempty"`
+	WriteOnlyFiles         []RawPath        `json:"write_only_files,omitempty"`
+	ReadOnly               []RawPath        `json:"read_only"`
+	Hidden                 []RawPath        `json:"hidden"`
+	Restored               []RawPath        `json:"restored"`
+	ReadOnlyNames          []namedFloorWire `json:"read_only_names,omitempty"`
+	PinnedAncestors        []RawPath        `json:"pinned_ancestors,omitempty"`
+}
+
+type namedFloorWire struct {
+	Below RawPath `json:"below"`
+	Name  RawPath `json:"name"`
+}
+
+func (f Filesystem) MarshalJSON() ([]byte, error) {
+	var named []namedFloorWire
+	if len(f.ReadOnlyNames) > 0 {
+		named = make([]namedFloorWire, len(f.ReadOnlyNames))
+		for i, n := range f.ReadOnlyNames {
+			named[i] = namedFloorWire{Below: RawPath(n.Below), Name: RawPath(n.Name)}
+		}
+	}
+	return json.Marshal(filesystemWire{
+		WriteRoots:             RawPaths(f.WriteRoots),
+		WriteFiles:             RawPaths(f.WriteFiles),
+		ControlPlaneWriteFiles: RawPaths(f.ControlPlaneWriteFiles),
+		WriteOnlyFiles:         RawPaths(f.WriteOnlyFiles),
+		ReadOnly:               RawPaths(f.ReadOnly),
+		Hidden:                 RawPaths(f.Hidden),
+		Restored:               RawPaths(f.Restored),
+		ReadOnlyNames:          named,
+		PinnedAncestors:        RawPaths(f.PinnedAncestors),
+	})
+}
+
+func (f *Filesystem) UnmarshalJSON(data []byte) error {
+	var w filesystemWire
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return err
+	}
+	var named []NamedFloor
+	if len(w.ReadOnlyNames) > 0 {
+		named = make([]NamedFloor, len(w.ReadOnlyNames))
+		for i, n := range w.ReadOnlyNames {
+			named[i] = NamedFloor{Below: string(n.Below), Name: string(n.Name)}
+		}
+	}
+	*f = Filesystem{
+		WriteRoots:             PlainPaths(w.WriteRoots),
+		WriteFiles:             PlainPaths(w.WriteFiles),
+		ControlPlaneWriteFiles: PlainPaths(w.ControlPlaneWriteFiles),
+		WriteOnlyFiles:         PlainPaths(w.WriteOnlyFiles),
+		ReadOnly:               PlainPaths(w.ReadOnly),
+		Hidden:                 PlainPaths(w.Hidden),
+		Restored:               PlainPaths(w.Restored),
+		ReadOnlyNames:          named,
+		PinnedAncestors:        PlainPaths(w.PinnedAncestors),
+	}
+	return nil
+}
+
+type networkWire struct {
+	SessionSocketRoot    RawPath                        `json:"session_socket_root,omitempty"`
+	ReviewedSocketRoots  []RawPath                      `json:"reviewed_socket_roots,omitempty"`
+	Mode                 string                         `json:"mode"`
+	LoopbackConnect      bool                           `json:"loopback_connect,omitempty"`
+	LoopbackConnectPorts []uint16                       `json:"loopback_connect_ports,omitempty"`
+	Listen               bool                           `json:"listen,omitempty"`
+	ListenPorts          []uint16                       `json:"listen_ports,omitempty"`
+	ProxyAddr            string                         `json:"proxy_addr,omitempty"`
+	SocksProxyAddr       string                         `json:"socks_proxy_addr,omitempty"`
+	DirectIPPermits      []DirectIPPermit               `json:"direct_ip_permits,omitempty"`
+	SocketGrants         []socketGrantWire              `json:"socket_grants,omitempty"`
+	CredentialReadPolicy *linuxbus.CredentialReadPolicy `json:"credential_read_policy,omitempty"`
+	Resolvers            []string                       `json:"resolvers,omitempty"`
+	Browser              bool                           `json:"browser,omitempty"`
+}
+
+type socketGrantWire struct {
+	Path           RawPath          `json:"path"`
+	FD             int              `json:"fd"`
+	CredentialRead bool             `json:"credential_read,omitempty"`
+	Delegated      DelegatedService `json:"delegated,omitempty"`
+}
+
+func (n Network) MarshalJSON() ([]byte, error) {
+	var grants []socketGrantWire
+	if len(n.SocketGrants) > 0 {
+		grants = make([]socketGrantWire, len(n.SocketGrants))
+		for i, g := range n.SocketGrants {
+			grants[i] = socketGrantWire{
+				Path:           RawPath(g.Path),
+				FD:             g.FD,
+				CredentialRead: g.CredentialRead,
+				Delegated:      g.Delegated,
+			}
+		}
+	}
+	return json.Marshal(networkWire{
+		SessionSocketRoot:    RawPath(n.SessionSocketRoot),
+		ReviewedSocketRoots:  RawPaths(n.ReviewedSocketRoots),
+		Mode:                 n.Mode,
+		LoopbackConnect:      n.LoopbackConnect,
+		LoopbackConnectPorts: n.LoopbackConnectPorts,
+		Listen:               n.Listen,
+		ListenPorts:          n.ListenPorts,
+		ProxyAddr:            n.ProxyAddr,
+		SocksProxyAddr:       n.SocksProxyAddr,
+		DirectIPPermits:      n.DirectIPPermits,
+		SocketGrants:         grants,
+		CredentialReadPolicy: n.CredentialReadPolicy,
+		Resolvers:            n.Resolvers,
+		Browser:              n.Browser,
+	})
+}
+
+func (n *Network) UnmarshalJSON(data []byte) error {
+	var w networkWire
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&w); err != nil {
+		return err
+	}
+	var grants []SocketGrant
+	if len(w.SocketGrants) > 0 {
+		grants = make([]SocketGrant, len(w.SocketGrants))
+		for i, g := range w.SocketGrants {
+			grants[i] = SocketGrant{
+				Path:           string(g.Path),
+				FD:             g.FD,
+				CredentialRead: g.CredentialRead,
+				Delegated:      g.Delegated,
+			}
+		}
+	}
+	*n = Network{
+		SessionSocketRoot:    string(w.SessionSocketRoot),
+		ReviewedSocketRoots:  PlainPaths(w.ReviewedSocketRoots),
+		Mode:                 w.Mode,
+		LoopbackConnect:      w.LoopbackConnect,
+		LoopbackConnectPorts: w.LoopbackConnectPorts,
+		Listen:               w.Listen,
+		ListenPorts:          w.ListenPorts,
+		ProxyAddr:            w.ProxyAddr,
+		SocksProxyAddr:       w.SocksProxyAddr,
+		DirectIPPermits:      w.DirectIPPermits,
+		SocketGrants:         grants,
+		CredentialReadPolicy: w.CredentialReadPolicy,
+		Resolvers:            w.Resolvers,
+		Browser:              w.Browser,
+	}
+	return nil
+}
+
 // Encode renders the plan for the inherited pipe.
 func (p Plan) Encode() ([]byte, error) {
 	p.Filesystem = p.Filesystem.sorted()

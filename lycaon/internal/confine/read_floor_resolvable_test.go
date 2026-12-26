@@ -80,7 +80,8 @@ func TestReadDenyOptOutStillRequiresKeyMaterialFloor(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", "")
 	t.Setenv("HOME", "")
 
-	if p, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{"/proj"}}); err == nil {
-		t.Fatalf("opt-out skipped the key-material precondition and built a profile:\n%s", p)
+	c := confine.Confinement{Roots: []string{"/proj"}}
+	if b := confine.BoundaryOf(&c); b.Applied {
+		t.Fatalf("opt-out skipped the key-material precondition and projected an applied boundary: %+v", b)
 	}
 }
