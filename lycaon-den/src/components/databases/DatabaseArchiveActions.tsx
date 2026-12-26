@@ -1,62 +1,94 @@
-import { createEffect, createSignal, Show, untrack } from "solid-js";
+import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import { SCHEMA_BOUNDS } from "../../api/schema-bounds.generated.ts";
 import type { DatabaseArchiveRequest, DatabaseArchiveResult, SessionDatabase } from "../../api/types.ts";
 import { base64FromBytes, bytesFromBase64 } from "../../files/documents/document-outbox.ts";
-import { pickNativeAttachmentFiles } from "../../platform/files/native-file-attachments.ts";
+import { NativeFileReadError, pickNativeAttachmentFiles } from "../../platform/files/native-file-attachments.ts";
 import { downloadExport } from "../../platform/files/save-file.ts";
 import { isTauriRuntime } from "../../platform/runtime.ts";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { DenInput } from "../primitives/DenInput.tsx";
-import { databaseFailureCopy, nothingSaved } from "./database-failure-copy.ts";
+import { databaseFailureCopy, databaseTransferReasonCopy, nothingSaved } from "./database-failure-copy.ts";
 import { type PendingRequest, PendingRequests } from "./pending-requests.ts";
 
 // A review stays bound to the database it showed. Once submitted, only its
 // receipt can be checked, whatever the database has become.
-type ArchiveOperation = { request: DatabaseArchiveRequest; name: string; result?: DatabaseArchiveResult };
+type ArchiveOperation = {
+  request: DatabaseArchiveRequest;
+  name: string;
+  result?: DatabaseArchiveResult;
+  abort?: AbortController;
+  exportAttempt?: symbol;
+};
 type PendingArchive = PendingRequest<ArchiveOperation>;
 export const archives = new PendingRequests<ArchiveOperation>();
 
 type Props = { requestKey: string; client: LycaonClient; sessionId: string; row: SessionDatabase };
 const running = { export: "Exporting…", import: "Importing…", restore: "Restoring…" } satisfies Record<DatabaseArchiveRequest["action"], string>;
 const changedSinceReview = "The database changed after this review. Review it again before continuing.";
-// The wire bound counts base64 characters, four for every three bytes.
-const imageLimit = (SCHEMA_BOUNDS.DatabaseArchiveRequest.image.maxLength / 4) * 3;
+// The byte limit comes directly from the OpenAPI contract.
+const imageLimit = SCHEMA_BOUNDS.DatabaseArchiveRequest.image.maxBytes;
 
 /** Opens the chosen table, file or checkpoint for review. */
 async function inspect(operation: PendingArchive, work: ArchiveOperation, client: LycaonClient, sessionId: string, file?: File) {
-  try {
-    let { request } = work;
-    if (request.action === "import") {
+  const signal = work.abort?.signal;
+  let { request } = work;
+  if (request.action === "import") {
+    try {
       if (isTauriRuntime()) {
         file = (await pickNativeAttachmentFiles({ title: "Import SQLite table", multiple: false, maxBytes: imageLimit }))?.[0];
-        if (!file) return operation.remove();
+        if (!file || signal?.aborted) {
+          operation.update({ state: "ended" });
+          return operation.remove();
+        }
       }
-      if (!file || file.size > imageLimit || file.size === 0) throw new Error("Invalid size");
+      if (!file || file.size === 0) {
+        operation.update({ state: "ended", message: databaseTransferReasonCopy.invalid_file() });
+        return;
+      }
+      if (file.size > imageLimit) {
+        operation.update({ state: "ended", message: databaseTransferReasonCopy.too_large(imageLimit) });
+        return;
+      }
       const image = base64FromBytes(new Uint8Array(await file.arrayBuffer()));
+      if (signal?.aborted) { operation.update({ state: "ended" }); return operation.remove(); }
       request = { ...request, image };
+    } catch (error) {
+      if (signal?.aborted) { operation.update({ state: "ended" }); return operation.remove(); }
+      operation.update({
+        state: "ended",
+        message: error instanceof NativeFileReadError && error.code === "too_large"
+          ? databaseTransferReasonCopy.too_large(error.limitBytes ?? imageLimit)
+          : "Could not read the chosen file. Choose another SQLite file and try again.",
+      });
+      return;
     }
-    const result = await client.reviewSessionDatabaseArchive(sessionId, request);
+  }
+  try {
+    const result = await client.reviewSessionDatabaseArchive(sessionId, request, signal);
+    if (signal?.aborted) { operation.update({ state: "ended" }); return operation.remove(); }
     if (result.generation !== request.generation || !result.digest || !result.tables.length || result.image) throw new Error("Invalid review");
-    operation.update({ state: "reviewed", work: { ...work, request, result } });
+    operation.update({ state: "reviewed", work: { name: work.name, request, result } });
   } catch (error) {
+    if (signal?.aborted) { operation.update({ state: "ended" }); return operation.remove(); }
     operation.update({
       state: "ended",
-      message: databaseFailureCopy(error, "Review unavailable. Check the table name, file and database generation."),
+      message: databaseFailureCopy(error, "Could not reach the host to review this transfer. Try again."),
     });
   }
 }
 
 /** Carries out what the person approved, or asks for the receipt of a commit whose answer was lost. */
 async function submit(operation: PendingArchive, client: LycaonClient, sessionId: string) {
-  const { state, work } = operation.value;
+  const { work } = operation.value;
   if (!work?.result) return;
   const { request, result: reviewed } = work;
-  const checking = state !== "reviewed";
+  const checking = operation.open;
+  const exportAttempt = request.action === "export" ? Symbol("export") : undefined;
   operation.update({
     state: checking ? "checking" : request.action === "export" ? "exporting" : "committing",
     running: checking ? "Checking…" : running[request.action],
-    message: "", sender: client, work: { ...work, request: { ...request, image: "" } },
+    message: "", sender: client, work: { ...work, exportAttempt, request: { ...request, image: "" } },
   });
   const send = async () => {
     const result = await client.reviewSessionDatabaseArchive(sessionId, {
@@ -66,15 +98,18 @@ async function submit(operation: PendingArchive, client: LycaonClient, sessionId
     return result;
   };
   if (request.action === "export") {
+    const stillOwns = () => operation.value.work?.exportAttempt === exportAttempt;
     try {
       const download = await downloadExport(async () => {
         const { image } = await send();
         if (!image) throw new Error("Missing SQLite file");
         return new Blob([Uint8Array.from(bytesFromBase64(image))], { type: "application/vnd.sqlite3" });
       }, "investigation.sqlite");
+      if (!stillOwns()) return;
       if (download.kind === "cancelled") operation.update({ state: "reviewed" });
       else operation.update({ state: "ended", message: "SQLite file sent to the chosen destination." });
     } catch (error) {
+      if (!stillOwns()) return;
       operation.update({ state: "reviewed", message: databaseFailureCopy(error, "Export not confirmed.") });
     }
     return;
@@ -123,11 +158,22 @@ export function DatabaseArchiveActions(props: Props) {
   };
   let importInput: HTMLInputElement | undefined;
 
+  function cancelReview(current: PendingArchive | undefined) {
+    if (current?.value.state !== "reviewing") return;
+    current.value.work?.abort?.abort();
+    current.update({ state: "ended" });
+    current.remove();
+  }
+
+  onCleanup(() => cancelReview(operation()));
+
   function review(action: DatabaseArchiveRequest["action"], file?: File) {
     if (busy()) return;
     const { client, row } = props;
-    const work = {
+    const abort = new AbortController();
+    const work: ArchiveOperation = {
       name: row.name,
+      abort,
       request: {
         action, mode: "inspect", operation_id: crypto.randomUUID(), root_id: row.root_id, generation: row.generation,
         digest: "", table: action === "export" ? table() : "", image: "",
@@ -139,7 +185,11 @@ export function DatabaseArchiveActions(props: Props) {
 
   return <>
     <DenButton compact variant="secondary" disabled={busy() && operation()?.value.state !== "reviewing"} onClick={() => {
-      if (open() && !operation()?.open) operation()?.remove();
+      const current = operation();
+      if (open() && !current?.open) {
+        cancelReview(current);
+        current?.remove();
+      }
       setOpen(!open());
     }}>
       Files and recovery

@@ -3,8 +3,13 @@ package shell
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"modernc.org/sqlite"
+	lib "modernc.org/sqlite/lib"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -175,5 +180,56 @@ func TestCheckpointIdentity(t *testing.T) {
 			t.Fatalf("restore %+v %v", r, err)
 		}
 		invoke(t, h, "values", 0, "7|text|1|-1.5\n40|null||2.0\n", mainPath, "SELECT rowid,typeof(v),v,score FROM q INDEXED BY by_value ORDER BY rowid")
+	}
+}
+
+// TestImportIntoFullDestinationReportsDatabaseLimitNotImageTooLarge verifies
+// that SQLITE_FULL while writing into a full destination database reports
+// BudgetExceeded without ErrImageTooLarge, while exporting >8 MiB keeps
+// ErrImageTooLarge.
+func TestImportIntoFullDestinationReportsDatabaseLimitNotImageTooLarge(t *testing.T) {
+	h := graphHost(t)
+	ctx := t.Context()
+	key := [32]byte{9, 8, 7}
+
+	// Small table (~3 MiB) well under the 8 MiB transfer image limit.
+	invoke(t, h, "seed-small", 0, "", mainPath, `
+ BEGIN;
+ CREATE TABLE small_pack(id INTEGER PRIMARY KEY, data BLOB);
+ INSERT INTO small_pack(data) VALUES (zeroblob(1048576)), (zeroblob(1048576)), (zeroblob(1048576));
+ COMMIT;`)
+	var small bytes.Buffer
+	if _, err := Export(ctx, transferOwner(h, "export-small", mainPath), "small_pack", &small, key); err != nil {
+		testutil.FailErr(t, "export small", err)
+	}
+
+	// Oversized table (>8 MiB) must still report ErrImageTooLarge on export.
+	invoke(t, h, "seed-huge", 0, "", mainPath, `CREATE TABLE huge_pack AS SELECT zeroblob(8388609) AS v`)
+	var huge bytes.Buffer
+	if _, err := Export(ctx, transferOwner(h, "export-huge", mainPath), "huge_pack", &huge, key); !errors.Is(err, ErrImageTooLarge) {
+		t.Fatalf("oversized export err = %v, want ErrImageTooLarge", err)
+	}
+
+	// Fill destination peer near its 64 MiB RootBytes page ceiling.
+	var fill strings.Builder
+	fill.WriteString("BEGIN; CREATE TABLE filler(id INTEGER PRIMARY KEY, data BLOB);")
+	for range 62 {
+		fill.WriteString(" INSERT INTO filler(data) VALUES(zeroblob(1048576));")
+	}
+	fill.WriteString(" COMMIT;")
+	invoke(t, h, "fill-peer", 0, "", peer, fill.String())
+
+	// Importing the 3 MiB image hits the destination's page limit, not the
+	// transfer image limit.
+	r, err := Import(ctx, transferOwner(h, "import-full", peer), bytes.NewReader(small.Bytes()), key, 1)
+	var sqErr *sqlite.Error
+	if err == nil || len(r.Commits) != 0 {
+		t.Fatalf("import into full destination succeeded: result=%+v err=%v", r, err)
+	}
+	if errors.Is(err, ErrImageTooLarge) {
+		t.Fatalf("full destination import misclassified as ErrImageTooLarge: %v", err)
+	}
+	if Kind(err) != BudgetExceeded || !errors.As(err, &sqErr) || sqErr.Code()&0xff != lib.SQLITE_FULL {
+		t.Fatalf("full destination import err = %v (kind=%q), want BudgetExceeded/SQLITE_FULL (sqlite=%v)", err, Kind(err), fmt.Sprint(sqErr))
 	}
 }

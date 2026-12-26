@@ -56,6 +56,9 @@ func (s *Lifecycle) HandleUpdateSession(w http.ResponseWriter, r *http.Request) 
 		sess, err = s.Sessions.Chats.Naming.SetTitle(r.Context(), id, *req.Title)
 	case req.Archived != nil:
 		sess, err = s.Sessions.Chats.SetArchived(r.Context(), id, *req.Archived)
+		if err == nil && *req.Archived {
+			s.clearSessionDatabaseOperations(id)
+		}
 	case req.Pinned != nil:
 		sess, err = s.Sessions.Chats.SetPinned(r.Context(), id, *req.Pinned)
 	case req.PinPosition != nil:
@@ -81,6 +84,7 @@ func (s *Lifecycle) HandleDeleteSession(w http.ResponseWriter, r *http.Request) 
 		s.writeSessionLifecycleError(w, r, err)
 		return
 	}
+	s.clearSessionDatabaseOperations(id)
 	w.WriteHeader(http.StatusNoContent)
 }
 

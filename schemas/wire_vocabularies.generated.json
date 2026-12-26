@@ -474,6 +474,7 @@
         "database_damaged",
         "database_commit_unconfirmed",
         "database_source_refused",
+        "database_transfer_refused",
         "database_unreadable",
         "watch_capacity_reached"
       ],
@@ -496,6 +497,7 @@
           "database_damaged",
           "database_commit_unconfirmed",
           "database_source_refused",
+          "database_transfer_refused",
           "database_unreadable"
         ],
         "database_receipt_refusal": [
@@ -1558,6 +1560,19 @@
           "unconfirmed"
         ]
       }
+    },
+    "DatabaseTransferReason": {
+      "values": [
+        "too_large",
+        "table_not_found",
+        "table_exists",
+        "protected_table",
+        "changed",
+        "invalid_file",
+        "nothing_to_transfer",
+        "read_only",
+        "unavailable"
+      ]
     },
     "DatabaseWriteEffect": {
       "values": [

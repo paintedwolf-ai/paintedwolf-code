@@ -77,21 +77,22 @@ func RestoreDirectory(ctx context.Context, dir, project, session string) (string
 // that holds its database may ask the ledger, and nothing that holds the
 // ledger waits for a database.
 type Directory struct {
-	turn         sync.Mutex // one ledger operation of this engine at a time
-	images       map[string]os.FileInfo
-	writes       writeQueue
-	deciding     sync.Map
-	publishMu    sync.Mutex
-	usage        diskUsage
-	mu           sync.Mutex
-	dir          string
-	create       func() error
-	info, stored os.FileInfo
-	ledger       *Ledger
-	syntax       *graph.Cache
-	holds        int
-	closed       bool
-	releaseErr   error
+	turn              sync.Mutex // one ledger operation of this engine at a time
+	images            map[string]os.FileInfo
+	writes            writeQueue
+	deciding          sync.Map
+	publishMu         sync.Mutex
+	usage             diskUsage
+	afterTransferCopy func()
+	mu                sync.Mutex
+	dir               string
+	create            func() error
+	info, stored      os.FileInfo
+	ledger            *Ledger
+	syntax            *graph.Cache
+	holds             int
+	closed            bool
+	releaseErr        error
 }
 
 func NewDirectory(dir string, create func() error) *Directory {
@@ -130,6 +131,7 @@ func (d *Directory) open(ctx context.Context) error {
 	}
 	saved := false
 	if info != nil {
+		d.sweepOrphanTransferCopies()
 		if err := d.inTurn(ctx, "ro", func() (err error) { saved, err = savedLedger(ctx, d.dir, false); return err }); err != nil {
 			return err
 		}

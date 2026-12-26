@@ -87,6 +87,24 @@ func (s *Lifecycle) beginDatabaseCheck(w http.ResponseWriter, session, id string
 	return true
 }
 
+// clearDatabaseChecked removes a checked marker once a stored receipt speaks
+// for the operation, while leaving running operations untouched.
+func (s *Lifecycle) clearDatabaseChecked(session, id string) {
+	s.databaseOperations.CompareAndDelete(databaseOperation{session: session, id: id}, operationChecked)
+}
+
+// clearSessionDatabaseOperations removes checked operation markers for a chat
+// when it closes.
+func (s *Lifecycle) clearSessionDatabaseOperations(session string) {
+	s.databaseOperations.Range(func(k, v any) bool {
+		op, ok := k.(databaseOperation)
+		if ok && op.session == session && v == operationChecked {
+			s.databaseOperations.CompareAndDelete(op, operationChecked)
+		}
+		return true
+	})
+}
+
 func (s *Lifecycle) commitUnconfirmed(w http.ResponseWriter) {
 	s.responses.Fail(w, wire.ApiErrorCodeDatabaseCommitUnconfirmed, "the change may still be saved; check it before starting another one")
 }

@@ -1,0 +1,10 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: session }
+title: Database transfer refused
+message: The database transfer could not be completed.
+suggested_action: Review the reason and try again.
+context_schema:
+  optional: [reason, limit_bytes]
+scenarios:
+  - id: default
+    vars: {}

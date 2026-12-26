@@ -91,6 +91,7 @@ import type {
   DatabaseReviewOperation,
   DatabaseReviewReason,
   DatabaseReviewState,
+  DatabaseTransferReason,
   DatabaseWriteEffect,
   DetectionPackRejectCode,
   DraftStatus,
@@ -833,6 +834,7 @@ export const API_ERROR_CODE = {
   DATABASE_DAMAGED: "database_damaged",
   DATABASE_COMMIT_UNCONFIRMED: "database_commit_unconfirmed",
   DATABASE_SOURCE_REFUSED: "database_source_refused",
+  DATABASE_TRANSFER_REFUSED: "database_transfer_refused",
   DATABASE_UNREADABLE: "database_unreadable",
   WATCH_CAPACITY_REACHED: "watch_capacity_reached",
 } as const satisfies Record<string, ApiErrorCode>;
@@ -1470,6 +1472,18 @@ export const DATABASE_REVIEW_STATE = {
   AUTHORIZED: "authorized",
   DECLINED: "declined",
 } as const satisfies Record<string, DatabaseReviewState>;
+
+export const DATABASE_TRANSFER_REASON = {
+  TOO_LARGE: "too_large",
+  TABLE_NOT_FOUND: "table_not_found",
+  TABLE_EXISTS: "table_exists",
+  PROTECTED_TABLE: "protected_table",
+  CHANGED: "changed",
+  INVALID_FILE: "invalid_file",
+  NOTHING_TO_TRANSFER: "nothing_to_transfer",
+  READ_ONLY: "read_only",
+  UNAVAILABLE: "unavailable",
+} as const satisfies Record<string, DatabaseTransferReason>;
 
 export const DATABASE_WRITE_EFFECT = {
   DROP_TABLE: "drop_table",

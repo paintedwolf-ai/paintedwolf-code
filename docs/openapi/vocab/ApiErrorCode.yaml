@@ -1698,6 +1698,11 @@ values:
     status: 409
     comment: >-
       A source file in the proposal cannot be changed or checked as it is; details.reason is the DatabaseReviewReason. The proposal stays open.
+  - id: database_transfer_refused
+    groups: [database_failure]
+    status: 409
+    comment: >-
+      The database export, import, or restore was refused; details.reason is the DatabaseTransferReason and details.limit_bytes gives the size limit when reason is too_large. Nothing was saved.
   - id: database_unreadable
     groups: [database_failure]
     status: 503

@@ -1391,6 +1391,8 @@ components:
       $ref: components/schemas/database-review-operation.generated.yaml#/components/schemas/DatabaseReviewOperation
     DatabaseReviewReason:
       $ref: components/schemas/database-review-reason.generated.yaml#/components/schemas/DatabaseReviewReason
+    DatabaseTransferReason:
+      $ref: components/schemas/database-transfer-reason.generated.yaml#/components/schemas/DatabaseTransferReason
     DatabaseReviewState:
       $ref: components/schemas/database-review-state.generated.yaml#/components/schemas/DatabaseReviewState
     DatabaseWriteEffect:

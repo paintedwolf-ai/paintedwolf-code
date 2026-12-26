@@ -16,6 +16,9 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
 
+// ErrTableExists reports an import whose table name already exists in the destination.
+var ErrTableExists = errors.New("transfer destination occupied")
+
 // Transfer describes an exported table. Digest identifies its image.
 type Transfer struct {
 	Sources       []Source
@@ -63,7 +66,7 @@ func sealTransfer(t *Transfer, image []byte, key [32]byte) ([]byte, error) {
 	}
 	sealed := seal.Seal(nil, nil, description, bound)
 	if len(description) > maxTransfer || len(image)+len(sealed)+4 > ImageBytes {
-		return nil, fail(BudgetExceeded, "transfer quota")
+		return nil, ErrImageTooLarge
 	}
 	// #nosec G115 -- len(sealed) is bounded below ImageBytes by the check above.
 	return binary.BigEndian.AppendUint32(append(image, sealed...), uint32(len(sealed))), nil
@@ -204,7 +207,7 @@ func Import(ctx context.Context, in Invocation, input io.Reader, key [32]byte, e
 					return err
 				}
 				if collision {
-					return fail(Admission, "transfer destination occupied")
+					return classify(Admission, ErrTableExists)
 				}
 				if err := s.admitWrite(ctx, p, deps, own); err != nil {
 					return err

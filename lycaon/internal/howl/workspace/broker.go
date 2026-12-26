@@ -28,6 +28,7 @@ type broker struct {
 	disk    bool
 	reach   *recordrelations.Reach
 	readers func(Entry) *recordrelations.Readers
+	copyOf  map[string]string
 }
 
 // BindRecords returns the stored broker with reach and record readers on every
@@ -245,12 +246,6 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 			l.Memory, l.New = true, true
 			return func() {}, nil
 		}
-		if err := d.useLedger(ctx, "rw", func(db *sql.DB) error {
-			_, err := db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
-			return err
-		}); err != nil {
-			return nil, err
-		}
 	}
 	l.Path = path
 	if !missing {
@@ -262,10 +257,51 @@ func (b *broker) activate(ctx context.Context, l *shell.Lease) (func(), error) {
 		if missing {
 			return nil, corrupt("missing database")
 		}
+		if copyPath := b.copyOf[key]; copyPath != "" {
+			l.Path = copyPath
+		}
 		return func() {}, nil
 	}
 	if _, busy := initializing.LoadOrStore(path, true); busy {
 		return nil, ErrBusy
+	}
+	if !known {
+		if err := d.useLedger(ctx, "rw", func(db *sql.DB) error {
+			var existing bool
+			err := db.QueryRowContext(ctx, "SELECT ready FROM activations WHERE owner=?", key).Scan(&existing)
+			if err == nil {
+				known, ready = true, existing
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			_, err = db.ExecContext(ctx, "INSERT INTO activations VALUES(?,0)", key)
+			return err
+		}); err != nil {
+			initializing.Delete(path)
+			return nil, err
+		}
+		if ready {
+			initializing.Delete(path)
+			info, statErr := os.Lstat(path)
+			if statErr != nil {
+				if errors.Is(statErr, os.ErrNotExist) {
+					return nil, corrupt("missing database")
+				}
+				return nil, Unreadable(statErr)
+			}
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				return nil, corrupt("empty database")
+			}
+			if err := b.frame.area.directory.observeImage(key, info); err != nil {
+				return nil, err
+			}
+			if copyPath := b.copyOf[key]; copyPath != "" {
+				l.Path = copyPath
+			}
+			return func() {}, nil
+		}
 	}
 	l.New = true
 	l.Initialized = func(ctx context.Context) error {

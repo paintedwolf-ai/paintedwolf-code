@@ -97,6 +97,10 @@ func (f *Frame) archiveKey(ctx context.Context, keys []string, create bool) ([32
 // different request binding.
 var ErrConflict = errors.New("operation identity conflict")
 
+// ErrNothingToTransfer reports an export or restore on a database with no saved
+// tables or checkpoint yet.
+var ErrNothingToTransfer = shell.Classify(shell.UnknownObject, errors.New("nothing to transfer"))
+
 // committedArchive finds the result of an operation that already committed.
 func committedArchive(ctx context.Context, in shell.Invocation, digest string) (ArchiveReview, bool, error) {
 	commits, err := shell.Receipt(ctx, in)
@@ -134,7 +138,13 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	if req.Mode == "check" {
 		return out, ErrNoReceipt
 	}
-	if (req.Action == "import") != (len(req.Image) > 0) || len(req.Image) > shell.ImageBytes || (req.Action == "export") != (req.Table != "") {
+	if len(req.Image) > shell.ImageBytes {
+		return out, shell.ErrImageTooLarge
+	}
+	if req.Action == "import" && len(req.Image) == 0 {
+		return out, shell.Classify(shell.Unsupported, errors.New("empty import file"))
+	}
+	if (req.Action == "import") != (len(req.Image) > 0) || (req.Action == "export") != (req.Table != "") {
 		return out, ErrUnavailable
 	}
 	meta, err := shell.Inspect(ctx, in)
@@ -171,19 +181,8 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 	switch req.Action {
 	case "export", "import":
 		if req.Action == "export" {
-			if meta.Generation == 0 {
-				return out, ErrUnavailable
-			}
-			if secret, err = f.archiveKey(ctx, out.Roots, req.Mode == "apply"); err != nil {
-				return ArchiveReview{}, err
-			}
-			if secret == [32]byte{} {
-				// A review describes the table. Its file is never released.
-				if _, err := rand.Read(secret[:]); err != nil {
-					return ArchiveReview{}, err
-				}
-			}
-			release, err := budget.Reserve(ctx, e.Key, shell.ImageBytes)
+			var release func()
+			transfer, image, release, err = f.exportTableFromCopy(ctx, e, budget, in, req, meta.Generation, out.Roots)
 			if err != nil {
 				return ArchiveReview{}, err
 			}
@@ -193,25 +192,13 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 				}
 			}()
 			retain = release
-			buf := bytes.NewBuffer(make([]byte, 0, shell.ImageBytes))
-			in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
-				if w.RootID != e.Key || w.Generation != req.Generation || !slices.Equal(w.Objects, []string{req.Table}) {
-					return ErrStale
-				}
-				return ctx.Err()
-			}
-			transfer, err = shell.Export(ctx, in, req.Table, buf, secret)
-			if err != nil {
-				return ArchiveReview{}, err
-			}
-			image = buf.Bytes()
 		} else {
 			image = req.Image
 			if secret, err = f.archiveKey(ctx, out.Roots, false); err != nil {
 				return ArchiveReview{}, err
 			}
 			if transfer, _, err = shell.OpenTransfer(image, secret); err != nil {
-				return ArchiveReview{}, ErrUnavailable
+				return ArchiveReview{}, err
 			}
 		}
 		out.Tables = []string{transfer.Table}
@@ -236,7 +223,7 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		}
 	case "restore":
 		if req.Generation == 0 {
-			return ArchiveReview{}, ErrUnavailable
+			return ArchiveReview{}, ErrNothingToTransfer
 		}
 		stop := errors.New("inspection complete")
 		in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
@@ -276,4 +263,48 @@ func (f *Frame) Archive(ctx context.Context, e Entry, budget relation.Budget, re
 		out.release = retain
 	}
 	return out, nil
+}
+
+func (f *Frame) exportTableFromCopy(ctx context.Context, e Entry, budget relation.Budget, in shell.Invocation, req ArchiveRequest, generation int64, roots []string) (shell.Transfer, []byte, func(), error) {
+	if generation == 0 {
+		return shell.Transfer{}, nil, nil, ErrNothingToTransfer
+	}
+	secret, err := f.archiveKey(ctx, roots, req.Mode == "apply")
+	if err != nil {
+		return shell.Transfer{}, nil, nil, err
+	}
+	if secret == [32]byte{} {
+		// A review describes the table. Its file is never released.
+		if _, err := rand.Read(secret[:]); err != nil {
+			return shell.Transfer{}, nil, nil, err
+		}
+	}
+	release, err := budget.Reserve(ctx, e.Key, shell.ImageBytes)
+	if err != nil {
+		return shell.Transfer{}, nil, nil, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			release()
+		}
+	}()
+	buf := bytes.NewBuffer(make([]byte, 0, shell.ImageBytes))
+	in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
+		if w.RootID != e.Key || w.Generation != req.Generation || !slices.Equal(w.Objects, []string{req.Table}) {
+			return ErrStale
+		}
+		return ctx.Err()
+	}
+	exportIn, cleanupCopy, err := f.area.directory.exportInvocation(ctx, e.Key, in)
+	if err != nil {
+		return shell.Transfer{}, nil, nil, err
+	}
+	defer cleanupCopy()
+	transfer, err := shell.Export(ctx, exportIn, req.Table, buf, secret)
+	if err != nil {
+		return shell.Transfer{}, nil, nil, err
+	}
+	keep = true
+	return transfer, buf.Bytes(), release, nil
 }

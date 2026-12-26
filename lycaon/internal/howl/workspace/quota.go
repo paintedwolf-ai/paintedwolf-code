@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 )
 
@@ -20,7 +21,20 @@ const SessionBytes int64 = 256 << 20
 type diskUsage struct {
 	files           map[string]int64
 	writers         map[string]bool
+	copies          map[string]int64
 	total, reserved int64
+}
+
+func transferCopyBase(name string) (string, bool) {
+	if !strings.HasPrefix(name, ".transfer-copy-") {
+		return "", false
+	}
+	for _, suffix := range enginepaths.SQLiteSidecarSuffixes() {
+		if base, ok := strings.CutSuffix(name, suffix); ok {
+			return base, true
+		}
+	}
+	return name, true
 }
 
 func (d *Directory) audit(ctx context.Context) error {
@@ -41,6 +55,27 @@ func (d *Directory) audit(ctx context.Context) error {
 		}
 		for _, e := range entries {
 			name := e.Name()
+			if base, ok := transferCopyBase(name); ok {
+				if d.usage.copies[base] > 0 {
+					continue
+				}
+				full := filepath.Join(d.dir, name)
+				if remErr := os.Remove(full); remErr == nil || errors.Is(remErr, os.ErrNotExist) {
+					continue
+				}
+				info, statErr := os.Lstat(full)
+				if errors.Is(statErr, os.ErrNotExist) {
+					continue
+				}
+				if statErr != nil {
+					return Unreadable(statErr)
+				}
+				if info.Size() > SessionBytes-total {
+					return shell.ErrQuota
+				}
+				total += info.Size()
+				continue
+			}
 			if name == ledgerName || !strings.HasSuffix(name, ".sqlite") {
 				continue
 			}

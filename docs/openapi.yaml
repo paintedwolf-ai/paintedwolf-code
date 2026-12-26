@@ -1467,7 +1467,22 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          description: The transfer was refused, conflicted with current database state, or remained unconfirmed.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Error'
+                  - type: object
+                    properties:
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            $ref: '#/components/schemas/DatabaseTransferReason'
+                          limit_bytes:
+                            type: integer
+                            format: int64
         '413':
           $ref: '#/components/responses/ContentTooLarge'
         '415':
@@ -17240,6 +17255,7 @@ components:
         image:
           type: string
           maxLength: 11184812
+          x-max-bytes: 8388608
           description: Base64 of the approved SQLite file for import
     DatabaseArchiveResult:
       type: object
@@ -25834,6 +25850,19 @@ components:
         - source_changed
         - no_publication
         - inspect_source_ledger
+    DatabaseTransferReason:
+      type: string
+      description: Why a database table export, import, or checkpoint restore was refused.
+      enum:
+        - too_large
+        - table_not_found
+        - table_exists
+        - protected_table
+        - changed
+        - invalid_file
+        - nothing_to_transfer
+        - read_only
+        - unavailable
     DatabaseReviewState:
       type: string
       description: How far a proposal has come.
@@ -32465,6 +32494,7 @@ components:
         - database_damaged
         - database_commit_unconfirmed
         - database_source_refused
+        - database_transfer_refused
         - database_unreadable
         - watch_capacity_reached
       x-error-recovery:

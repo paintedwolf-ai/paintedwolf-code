@@ -28,10 +28,10 @@ func (s *workspaceStore) renamedLayout(ctx context.Context, old, target, stamp s
 		policy := s.policy
 		policy.ReadOnly = false
 		if _, err := createTable(ctx, c, old, policy, ddl); err != nil {
-			return err
+			return imageFull(err)
 		}
 		if _, err := c.ExecContext(ctx, "ALTER TABLE main."+quote(old)+" RENAME TO "+quote(target)); err != nil {
-			return err
+			return imageFull(err)
 		}
 		var err error
 		ddl, err = declarations(ctx, c, target)

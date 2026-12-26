@@ -1,0 +1,28 @@
+# DatabaseTransferReason: why a database archive export, import, or restore
+# review or transfer was refused. Carried in details.reason on
+# ApiErrorCode.database_transfer_refused.
+name: DatabaseTransferReason
+go_package: lycaon/pkg/api
+openapi: true
+go_type: DatabaseTransferReason
+go_const_prefix: DatabaseTransferReason
+description: Why a database table export, import, or checkpoint restore was refused.
+values:
+  - id: too_large
+    comment: is a table or file larger than the host's transfer size limit (details.limit_bytes).
+  - id: table_not_found
+    comment: is an export naming a table that does not exist in this database.
+  - id: table_exists
+    comment: is an import whose table name already exists in this database.
+  - id: protected_table
+    comment: is a transfer naming a host-reserved or invalid table name.
+  - id: changed
+    comment: is a database whose generation changed since the list or review.
+  - id: invalid_file
+    comment: is an import file that is empty, corrupt, or not exported from this chat.
+  - id: nothing_to_transfer
+    comment: is an export or restore on a database with no saved tables or checkpoint yet.
+  - id: read_only
+    comment: is a transfer refused because the chat is in Ask mode or the database is read-only.
+  - id: unavailable
+    comment: is a database that is no longer available in this chat.

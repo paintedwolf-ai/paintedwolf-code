@@ -1079,6 +1079,11 @@ const (
 	// changed or checked as it is; details.reason is the DatabaseReviewReason. The
 	// proposal stays open.
 	ApiErrorCodeDatabaseSourceRefused ApiErrorCode = "database_source_refused"
+	// ApiErrorCodeDatabaseTransferRefused The database export, import, or restore
+	// was refused; details.reason is the DatabaseTransferReason and
+	// details.limit_bytes gives the size limit when reason is too_large. Nothing
+	// was saved.
+	ApiErrorCodeDatabaseTransferRefused ApiErrorCode = "database_transfer_refused"
 	// ApiErrorCodeDatabaseUnreadable The host could not read the chat database;
 	// nothing was changed.
 	ApiErrorCodeDatabaseUnreadable ApiErrorCode = "database_unreadable"
@@ -1474,6 +1479,7 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeDatabaseDamaged,
 	ApiErrorCodeDatabaseCommitUnconfirmed,
 	ApiErrorCodeDatabaseSourceRefused,
+	ApiErrorCodeDatabaseTransferRefused,
 	ApiErrorCodeDatabaseUnreadable,
 	ApiErrorCodeWatchCapacityReached,
 }
@@ -1518,7 +1524,7 @@ func ApiErrorCodeDatabaseCommitUnsettledValues() []ApiErrorCode {
 // group: Why the host could not complete a chat database request.
 func (v ApiErrorCode) IsDatabaseFailure() bool {
 	switch v {
-	case ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseSourceRefused, ApiErrorCodeDatabaseUnreadable:
+	case ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseSourceRefused, ApiErrorCodeDatabaseTransferRefused, ApiErrorCodeDatabaseUnreadable:
 		return true
 	}
 	return false
@@ -1526,7 +1532,7 @@ func (v ApiErrorCode) IsDatabaseFailure() bool {
 
 // ApiErrorCodeDatabaseFailureValues returns the database_failure group in vocab order.
 func ApiErrorCodeDatabaseFailureValues() []ApiErrorCode {
-	return []ApiErrorCode{ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseSourceRefused, ApiErrorCodeDatabaseUnreadable}
+	return []ApiErrorCode{ApiErrorCodeDatabaseAccessChanged, ApiErrorCodeDatabaseBusy, ApiErrorCodeDatabaseLimitReached, ApiErrorCodeDatabaseDamaged, ApiErrorCodeDatabaseCommitUnconfirmed, ApiErrorCodeDatabaseSourceRefused, ApiErrorCodeDatabaseTransferRefused, ApiErrorCodeDatabaseUnreadable}
 }
 
 // IsDatabaseReceiptRefusal reports whether the value is in the
@@ -2270,6 +2276,7 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeDatabaseDamaged,
 		ApiErrorCodeDatabaseCommitUnconfirmed,
 		ApiErrorCodeDatabaseSourceRefused,
+		ApiErrorCodeDatabaseTransferRefused,
 		ApiErrorCodeWatchCapacityReached:
 		return 409
 	case ApiErrorCodeArtifactUnavailable,

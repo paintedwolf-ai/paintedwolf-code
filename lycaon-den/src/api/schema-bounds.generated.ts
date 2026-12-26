@@ -9,7 +9,7 @@ export const SCHEMA_BOUNDS = {
   DatabaseArchiveRequest: {
     table: { maxLength: 256 },
     digest: { maxLength: 64 },
-    image: { maxLength: 11184812 },
+    image: { maxLength: 11184812, maxBytes: 8388608 },
   },
   WatchCalendarSchedule: {
     days: { minItems: 1, maxItems: 7 },

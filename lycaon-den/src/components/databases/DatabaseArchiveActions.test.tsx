@@ -1,10 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
-import type { DatabaseArchiveRequest, SessionDatabase } from "../../api/types.ts";
+import type { DatabaseArchiveRequest, DatabaseTransferReason, SessionDatabase } from "../../api/types.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { DatabaseArchiveActions } from "./DatabaseArchiveActions.tsx";
+import { databaseTransferReasonCopy } from "./database-failure-copy.ts";
 import { requestKey } from "./pending-requests.ts";
 import { noteHostInfo } from "../../platform/connection/host-identity.ts";
 import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
@@ -153,7 +154,7 @@ it("opens the hidden browser picker and reviews selected bytes before import", a
     expect(review).toHaveBeenCalledOnce();
     expect(review).toHaveBeenCalledWith(session, expect.objectContaining({
       action: "import", mode: "inspect", image: "eA==", root_id: row.root_id, generation: row.generation,
-    }));
+    }), expect.any(AbortSignal));
   } finally {
     nativeRuntime.mockReturnValue(true);
   }
@@ -177,4 +178,141 @@ it.each(["revoked", "mismatched"])("releases an accepted grant without writing a
   await waitFor(() => expect(invoke).toHaveBeenLastCalledWith("discard_save_grant", { grant: "unused" }));
   expect(invoke.mock.calls.some(([method]) => method === "save_bytes")).toBe(false);
   expect(review).toHaveBeenCalledTimes(2);
+});
+
+it("shows the host's typed refusal reason and size limit when a review fails", async () => {
+  const cases: Array<[DatabaseTransferReason, number | undefined, string]> = [
+    ["too_large", 8 * 1024 * 1024, "8 MiB"],
+    ["table_not_found", undefined, databaseTransferReasonCopy.table_not_found()],
+    ["table_exists", undefined, databaseTransferReasonCopy.table_exists()],
+    ["protected_table", undefined, databaseTransferReasonCopy.protected_table()],
+    ["changed", undefined, databaseTransferReasonCopy.changed()],
+    ["invalid_file", undefined, databaseTransferReasonCopy.invalid_file()],
+    ["nothing_to_transfer", undefined, databaseTransferReasonCopy.nothing_to_transfer()],
+    ["read_only", undefined, databaseTransferReasonCopy.read_only()],
+    ["unavailable", undefined, databaseTransferReasonCopy.unavailable()],
+  ];
+  for (const [reason, limitBytes, want] of cases) {
+    cleanup();
+    const review = mount();
+    const details: Record<string, unknown> = { reason };
+    if (limitBytes !== undefined) details.limit_bytes = limitBytes;
+    review.mockRejectedValueOnce(new LycaonApiError("the database transfer was refused", 409, "database_transfer_refused", { details }));
+    fireEvent.input(screen.getByRole("textbox"), { target: { value: "big" } });
+    flush();
+    await click("Review export");
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain(want));
+  }
+});
+
+it.each(["toggle", "unmount"])("cancels an in-flight review when closing the panel via %s", async (mode) => {
+  let seenSignal: AbortSignal | undefined;
+  const review = vi.fn((_session: string, _req: DatabaseArchiveRequest, signal?: AbortSignal) => {
+    seenSignal = signal;
+    return new Promise<never>(() => {});
+  });
+  const client = stubClient({ reviewSessionDatabaseArchive: review });
+  noteHostInfo(testHostInfo(), client);
+  const key = requestKey(client, crypto.randomUUID(), session, row.root_id)!;
+  const { unmount } = render(() => (
+    <DatabaseArchiveActions requestKey={key} client={client} sessionId={session} row={row} />
+  ));
+  await click("Files and recovery");
+  fireEvent.input(screen.getByRole("textbox"), { target: { value: "notes" } });
+  flush();
+  await click("Review export");
+  await waitFor(() => expect(seenSignal).toBeDefined());
+  expect(seenSignal?.aborted).toBe(false);
+  if (mode === "toggle") {
+    fireEvent.click(screen.getByRole("button", { name: "Files and recovery" }));
+    flush();
+  } else {
+    unmount();
+  }
+  expect(seenSignal?.aborted).toBe(true);
+});
+
+it("re-approves an export after reconnect with apply mode and ignores a late first dialog", async () => {
+  invoke.mockReset();
+  nativeRuntime.mockReturnValue(true);
+  const inspected = { generation: row.generation, source_generation: row.generation, digest: "d".repeat(64), tables: ["notes"], sources: [], partial: false, replaced_rows: 0, image: "" };
+  const applied = { ...inspected, image: "AAH/" };
+  let rejectFirstApply!: (err: Error) => void;
+  const review1 = vi.fn()
+    .mockResolvedValueOnce(inspected)
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirstApply = reject; }));
+  const client1 = stubClient({ reviewSessionDatabaseArchive: review1 });
+  noteHostInfo(testHostInfo(), client1);
+  const key = requestKey(client1, crypto.randomUUID(), session, row.root_id)!;
+
+  invoke.mockResolvedValueOnce({ path: "/chosen-1", grant: "first-grant" });
+
+  const firstView = render(() => (
+    <DatabaseArchiveActions requestKey={key} client={client1} sessionId={session} row={row} />
+  ));
+  await click("Files and recovery");
+  fireEvent.input(screen.getByRole("textbox"), { target: { value: "notes" } });
+  flush();
+  await click("Review export");
+  await screen.findByRole("button", { name: "Approve export" });
+  await click("Approve export");
+  await waitFor(() => expect(review1).toHaveBeenCalledTimes(2));
+
+  // Reconnect with a new client while the first export request is still in flight.
+  firstView.unmount();
+  const review2 = vi.fn().mockResolvedValueOnce(applied);
+  const client2 = stubClient({ reviewSessionDatabaseArchive: review2 });
+  noteHostInfo(testHostInfo(), client2);
+  render(() => (
+    <DatabaseArchiveActions requestKey={key} client={client2} sessionId={session} row={row} />
+  ));
+
+  const approveAgain = await screen.findByRole("button", { name: "Approve export" });
+  expect(approveAgain.hasAttribute("disabled")).toBe(false);
+
+  const original = Blob.prototype.arrayBuffer;
+  Blob.prototype.arrayBuffer = async () => new Uint8Array([0, 1, 255]).buffer;
+  try {
+    invoke
+      .mockResolvedValueOnce({ path: "/chosen-2", grant: "second-only" })
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined);
+    fireEvent.click(approveAgain);
+    await waitFor(() => expect(review2).toHaveBeenCalledTimes(1));
+    expect(review2).toHaveBeenCalledWith(session, expect.objectContaining({
+      action: "export", mode: "apply", digest: "d".repeat(64),
+    }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("SQLite file sent to the chosen destination."));
+
+    // A late-ending first export must not overwrite the second export's state.
+    rejectFirstApply(new Error("old connection closed"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(screen.getByRole("status").textContent).toBe("SQLite file sent to the chosen destination.");
+  } finally {
+    Blob.prototype.arrayBuffer = original;
+  }
+});
+
+it("reports local native picker refusals without claiming the host could not be reached", async () => {
+  invoke.mockReset();
+  nativeRuntime.mockReturnValue(true);
+  const review = mount();
+  // First: native reader returns structured too_large error.
+  invoke
+    .mockResolvedValueOnce({ path: "/tmp/huge.sqlite", grant: "g-large" })
+    .mockRejectedValueOnce({ code: "too_large", message: "Selected file exceeds the 8388608 byte limit", limit_bytes: 8388608 });
+  await click("Review import");
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("8 MiB"));
+  expect(screen.getByRole("status").textContent).not.toContain("Could not reach the host");
+  expect(review).not.toHaveBeenCalled();
+
+  // Second: native reader fails locally for another reason.
+  invoke
+    .mockResolvedValueOnce({ path: "/tmp/unreadable.sqlite", grant: "g-bad" })
+    .mockRejectedValueOnce({ code: "read_failed", message: "Could not open selected file: EACCES" });
+  await click("Review import");
+  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("Could not read the chosen file"));
+  expect(screen.getByRole("status").textContent).not.toContain("Could not reach the host");
+  expect(review).not.toHaveBeenCalled();
 });
