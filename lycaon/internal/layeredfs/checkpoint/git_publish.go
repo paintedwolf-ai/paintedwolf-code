@@ -84,11 +84,6 @@ func publishGitObjects(ctx context.Context, pub gitPublication) (GitPublishStats
 
 // destinationTips is the destination's boundary: every ref tip and a detached HEAD whose object it holds.
 func destinationTips(ctx context.Context, repoRoot, commonGitDir string) ([]string, error) {
-	out, code, err := gitexec.Run(ctx, repoRoot, []string{"--git-dir=" + commonGitDir, "for-each-ref", "--format=%(objectname)"},
-		gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
-		return nil, errors.Join(err, fmt.Errorf("checkpoint: list destination refs (exit %d): %s", code, strings.TrimSpace(string(out))))
-	}
 	seen := map[string]bool{}
 	var tips []string
 	add := func(oid string) {
@@ -97,8 +92,13 @@ func destinationTips(ctx context.Context, repoRoot, commonGitDir string) ([]stri
 			tips = append(tips, oid)
 		}
 	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		add(line)
+	diag, code, err := gitexec.RunLines(ctx, repoRoot, []string{"--git-dir=" + commonGitDir, "for-each-ref", "--format=%(objectname)"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(line []byte) error {
+			add(string(line))
+			return nil
+		})
+	if err != nil || code != 0 {
+		return nil, errors.Join(err, fmt.Errorf("checkpoint: list destination refs (exit %d): %s", code, strings.TrimSpace(string(diag))))
 	}
 	if head, code, err := gitexec.Run(ctx, repoRoot, []string{"--git-dir=" + commonGitDir, "rev-parse", "--verify", "--quiet", "HEAD"},
 		gitexec.Opts{Profile: gitexec.ProfileHermetic}); err == nil && code == 0 {
@@ -113,20 +113,23 @@ func presentObjects(ctx context.Context, repoRoot, commonGitDir string, oids []s
 	if len(oids) == 0 {
 		return nil, nil
 	}
-	var query, answer bytes.Buffer
+	var query bytes.Buffer
 	for _, oid := range oids {
 		query.WriteString(oid + "\n")
 	}
-	diag, code, err := gitexec.RunTo(ctx, repoRoot, []string{"--git-dir=" + commonGitDir, "cat-file", "--batch-check=%(objectname)"},
-		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, &answer)
+	var present []string
+	diag, code, err := gitexec.RunLines(ctx, repoRoot, []string{"--git-dir=" + commonGitDir, "cat-file", "--batch-check=%(objectname)"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Input: query.Bytes()}, func(line []byte) error {
+			if fields := bytes.Fields(line); len(fields) == 1 {
+				oid := string(fields[0])
+				if isHexOID(oid) {
+					present = append(present, oid)
+				}
+			}
+			return nil
+		})
 	if err != nil || code != 0 {
 		return nil, errors.Join(err, fmt.Errorf("checkpoint: check destination tips (exit %d): %s", code, strings.TrimSpace(string(diag))))
-	}
-	var present []string
-	for line := range strings.SplitSeq(answer.String(), "\n") {
-		if fields := strings.Fields(line); len(fields) == 1 && isHexOID(fields[0]) {
-			present = append(present, fields[0])
-		}
 	}
 	return present, nil
 }
