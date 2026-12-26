@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -231,11 +232,11 @@ func (s *Service) Stats() Stats {
 type laneBinding struct {
 	descriptor  Descriptor
 	bindingTask *wire.WorkerTask
+	members     []wire.WorkerTask
 }
 
 // Descriptors returns the session family's worker workspaces grouped by
-// worker record. It uses database facts and at most one volume stat per
-// distinct volume, taking no lease and performing no rebuild.
+// worker record, inspecting the folders without leasing or rebuilding them.
 func (s *Service) Descriptors(ctx context.Context, person people.Person, projectID, sessionID string) ([]Descriptor, error) {
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
@@ -463,16 +464,20 @@ func (s *Service) buildLaneBinding(
 			prepRoot := strings.TrimSpace(prep.PreparationRef)
 			branchRoot = prepRoot
 			laneGen = prep.BindingGeneration
-			cleanPrep := filepath.Clean(prepRoot)
 			preparation = prep.Generation
 			bindingTask = nil
-			for i := len(tasks) - 1; i >= 0; i-- {
-				if strings.TrimSpace(tasks[i].WorkspaceRoot) != "" && filepath.Clean(tasks[i].WorkspaceRoot) == cleanPrep {
-					bindingTask = &tasks[i]
-					break
-				}
-			}
 		}
+	}
+
+	// A worker key survives a refresh. Only rounds bound to the selected
+	// branch belong to this preparation, including its earlier rounds.
+	root := filepath.Clean(branchRoot)
+	members := slices.DeleteFunc(tasks, func(task wire.WorkerTask) bool {
+		path := strings.TrimSpace(task.WorkspaceRoot)
+		return path == "" || filepath.Clean(path) != root
+	})
+	if len(members) != 0 {
+		bindingTask = &members[len(members)-1]
 	}
 
 	state, incarnation := s.classifyLaneState(&latest, bindingTask, branchRoot, laneGen, volumePresent)
@@ -495,7 +500,7 @@ func (s *Service) buildLaneBinding(
 	if bindingTask != nil {
 		desc.BindingJobID = bindingTask.ID
 	}
-	return laneBinding{descriptor: desc, bindingTask: bindingTask}, nil
+	return laneBinding{descriptor: desc, bindingTask: bindingTask, members: members}, nil
 }
 
 func (s *Service) classifyLaneState(

@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/worker"
-	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -343,50 +342,41 @@ func (s *Service) runRestoreFlight(flightCtx context.Context, key restoreKey, f 
 	}
 }
 
-// ResolveForJob resolves a specific job's worker workspace if it is a
-// member of the session family. Used by navigation resolution.
+// ResolveForJob leases the current folder only if it contains this job's work.
 func (s *Service) ResolveForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*Resolved, *wire.WorkerTask, error) {
-	key, task, err := s.jobWorkspaceKey(ctx, projectID, jobID)
+	binding, task, err := s.bindingForJob(ctx, person, projectID, sessionID, jobID)
 	if err != nil {
 		return nil, nil, err
 	}
-	resolved, err := s.Resolve(ctx, person, projectID, sessionID, key, "", IntentLive)
+	resolved, err := s.resolveLive(ctx, binding, "")
 	return resolved, task, err
 }
 
-// jobWorkspaceKey names the workspace key of jobID's worker record.
-func (s *Service) jobWorkspaceKey(ctx context.Context, projectID, jobID string) (string, *wire.WorkerTask, error) {
-	jobID = strings.TrimSpace(jobID)
-	if jobID == "" || s == nil || s.tasks == nil {
-		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
-	}
-	task, ok, err := s.tasks.ReadTask(ctx, jobID)
-	if err != nil {
-		return "", nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
-	}
-	if !ok || task == nil {
-		return "", nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
-	}
-	return workeridentity.WorkspaceKey(projectID, task.WorkerRecordID, task.ID), task, nil
-}
-
-// DescriptorForJob returns the worker workspace that holds jobID's writes in
-// the session family, from database facts only: no lease and no rebuild. A
-// job without its own workspace (shared scope or review) is FaultNotFound.
+// DescriptorForJob inspects the current folder without leasing or rebuilding it.
+// Shared, review and superseded jobs have no current private workspace.
 func (s *Service) DescriptorForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (Descriptor, error) {
-	key, _, err := s.jobWorkspaceKey(ctx, projectID, jobID)
+	binding, _, err := s.bindingForJob(ctx, person, projectID, sessionID, jobID)
 	if err != nil {
 		return Descriptor{}, err
 	}
+	return binding.descriptor, nil
+}
+
+func (s *Service) bindingForJob(ctx context.Context, person people.Person, projectID, sessionID, jobID string) (*laneBinding, *wire.WorkerTask, error) {
+	jobID = strings.TrimSpace(jobID)
 	bindings, err := s.familyBindings(ctx, person, projectID, sessionID)
 	if err != nil {
-		return Descriptor{}, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
+		return nil, nil, &Fault{Kind: FaultUnavailable, Message: "worker workspace unavailable", Cause: err}
 	}
-	matched := bindingForKey(bindings, key)
-	if matched == nil {
-		return Descriptor{}, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
+	for i := range bindings {
+		binding := &bindings[i]
+		for j := range binding.members {
+			if binding.members[j].ID == jobID {
+				return binding, &binding.members[j], nil
+			}
+		}
 	}
-	return matched.descriptor, nil
+	return nil, nil, &Fault{Kind: FaultNotFound, Message: "worker workspace not found"}
 }
 
 func bindingForKey(bindings []laneBinding, workspaceKey string) *laneBinding {

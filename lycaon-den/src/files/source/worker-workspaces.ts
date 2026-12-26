@@ -157,7 +157,7 @@ function clearWorkspaceFileChanges(state: ProjectWorkerState, workspaceKey: stri
   return removed;
 }
 
-function samePreparation(a: WorkerWorkspaceDescriptor, b: WorkerWorkspaceDescriptor): boolean {
+export function sameWorkerPreparation(a: WorkerWorkspaceDescriptor, b: WorkerWorkspaceDescriptor): boolean {
   return a.preparation === b.preparation;
 }
 
@@ -176,7 +176,7 @@ export function recordWorkerWorkspaces(
     const ws = workspaces[i]!;
     nextOrder.push(ws.workspace_key);
     const prev = state.descriptors.get(ws.workspace_key);
-    const replaced = !prev || !samePreparation(prev, ws);
+    const replaced = !prev || !sameWorkerPreparation(prev, ws);
     if (
       state.order[i] !== ws.workspace_key ||
       replaced ||
@@ -191,17 +191,17 @@ export function recordWorkerWorkspaces(
     ) {
       changed = true;
     }
-    if (replaced) {
-      state.restore.delete(ws.workspace_key);
+    if (replaced || prev.incarnation !== ws.incarnation) {
+      const report = state.restore.get(ws.workspace_key)?.report;
+      if (!replaced && report) state.restore.set(ws.workspace_key, { restoring: false, error: null, report });
+      else state.restore.delete(ws.workspace_key);
       state.inFlightRestore.delete(ws.workspace_key);
       clearWorkspaceFileChanges(state, ws.workspace_key);
     } else if (
       ws.state !== WORKER_WORKSPACE_STATE.READY ||
-      (prev &&
-        (prev.incarnation !== ws.incarnation ||
-          prev.changes_unavailable !== ws.changes_unavailable ||
-          prev.change_summary?.changed !== ws.change_summary?.changed ||
-          prev.change_summary?.deleted !== ws.change_summary?.deleted))
+      prev.changes_unavailable !== ws.changes_unavailable ||
+      prev.change_summary?.changed !== ws.change_summary?.changed ||
+      prev.change_summary?.deleted !== ws.change_summary?.deleted
     ) {
       if (clearWorkspaceFileChanges(state, ws.workspace_key)) changed = true;
     }
@@ -406,13 +406,13 @@ export function restoreWorkerWorkspace(
         throw new DOMException("Workspace changed", "AbortError");
       }
       const restored = response.descriptor;
-      if (restored.workspace_key !== workspaceKey || (requested && !samePreparation(requested, restored))) {
+      if (restored.workspace_key !== workspaceKey || (requested && !sameWorkerPreparation(requested, restored))) {
         state.restore.delete(workspaceKey);
         bump();
         requestWorkerWorkspacesRefresh();
         throw new DOMException("Workspace changed", "AbortError");
       }
-      // A job may have joined this preparation while the folder was opening.
+      // The folder is still current. Keep any newer job and summary from the tree.
       const latest = state.descriptors.get(workspaceKey);
       state.descriptors.set(workspaceKey, latest && latest !== requested
         ? { ...latest, state: restored.state, incarnation: restored.incarnation, roots: restored.roots }
@@ -432,7 +432,7 @@ export function restoreWorkerWorkspace(
       requestWorkerWorkspacesRefresh();
       return response;
     } catch (error: unknown) {
-      if (state.restore.get(workspaceKey) !== pending) throw error;
+      if (state.restore.get(workspaceKey) !== pending) throw new DOMException("Workspace changed", "AbortError");
       const message =
         error instanceof Error && error.message.trim()
           ? error.message.trim()

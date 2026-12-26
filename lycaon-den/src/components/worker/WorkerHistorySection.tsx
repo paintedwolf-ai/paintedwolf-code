@@ -98,7 +98,18 @@ export function WorkerHistorySection(props: {
 
   let appliedTarget = "";
   let appliedRevision: number | undefined;
-  let appliedRounds = false;
+  // Each disconnected run keeps the server's cursor until an older page
+  // reaches the round just before it. Requests may settle in either order.
+  const roundCursors = new Set<number>();
+  function acceptRounds(incoming: WorkerHistoryRound[], before?: number, requested?: number) {
+    const next = mergeWorkerHistoryRounds(rounds(), incoming);
+    if (requested) roundCursors.delete(requested);
+    if (before) roundCursors.add(before);
+    for (const round of next) roundCursors.delete(round.ordinal + 1);
+    setBeforeRound(roundCursors.size ? Math.max(...roundCursors) : undefined);
+    setRounds(next);
+    props.onRoundsChange?.(next);
+  }
   // Fetch when the request's facts change, not when the roster delivers a new row object.
   const historyRequest = createMemo(() => {
     const pid = projectId();
@@ -116,7 +127,7 @@ export function WorkerHistorySection(props: {
     if (switchedWorker) {
       appliedTarget = targetKey;
       appliedRevision = undefined;
-      appliedRounds = false;
+      roundCursors.clear();
       setEarlier(undefined);
       setLatestFailed(false);
       setRounds([]);
@@ -139,27 +150,18 @@ export function WorkerHistorySection(props: {
       .then((page) => {
         if (controller.signal.aborted || targetKey !== appliedTarget) return;
         const resetMessages = appliedRevision === undefined || revision !== appliedRevision;
-        const resetRounds = !appliedRounds;
         if (resetMessages) {
           // A message revision invalidates only the message cursor, even on a combined page.
           setEarlier((prev) => prev?.beforeRound ? { ...prev, before: undefined } : undefined);
         }
         appliedRevision = revision;
-        appliedRounds = true;
         props.onBriefChange?.(page.brief);
-        setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(resetRounds ? [] : prev, page.rounds ?? []);
-          props.onRoundsChange?.(next);
-          return next;
-        });
+        acceptRounds(page.rounds ?? [], page.before_round);
         setMessages((prev) =>
           mergeWorkerHistoryMessages(resetMessages ? [] : prev, page.messages ?? []),
         );
         if (resetMessages) {
           setBefore(page.before);
-        }
-        if (resetRounds) {
-          setBeforeRound(page.before_round);
         }
       })
       .catch(() => {
@@ -199,12 +201,7 @@ export function WorkerHistorySection(props: {
       const current = earlier();
       if (current?.id !== id) return;
       if (current.beforeRound !== undefined) {
-        setRounds((prev) => {
-          const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
-          props.onRoundsChange?.(next);
-          return next;
-        });
-        setBeforeRound(page.before_round);
+        acceptRounds(page.rounds ?? [], page.before_round, current.beforeRound);
       }
       if (current.before !== undefined) {
         setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));

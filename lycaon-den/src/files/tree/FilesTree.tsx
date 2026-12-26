@@ -207,6 +207,7 @@ export function FilesTree(props: FilesTreeProps) {
     selection: FilesTreeSelection,
     intent: "transient" | "permanent",
   ) => {
+    if (selection.workspaceKey && !treeSource.canOpenWorkerFile(selection.workspaceKey, selection.incarnation)) return;
     props.onSelectEntry({
       rootId: selection.rootId,
       path: selection.path,
