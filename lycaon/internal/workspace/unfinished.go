@@ -27,24 +27,31 @@ func requireAbsentTree(root string) error {
 	return nil
 }
 
-func (m *Manager) requireVacantBranch(logicalRoot string) error {
+func (m *Manager) occupiedBranch(logicalRoot string) (string, error) {
 	key, id := branchIdentity(logicalRoot)
 	physical, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, id)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if !placed {
-		if err := requireAbsentTree(logicalRoot); !errors.Is(err, ErrBranchInUse) {
-			return err
-		}
-	} else if err := branchVolumeAvailable(physical); err != nil {
+	if placed {
+		return physical, branchVolumeAvailable(physical)
+	}
+	if err := requireAbsentTree(logicalRoot); !errors.Is(err, ErrBranchInUse) {
+		return "", err
+	}
+	return logicalRoot, nil
+}
+
+func (m *Manager) requireVacantBranch(logicalRoot string) error {
+	root, err := m.occupiedBranch(logicalRoot)
+	if err != nil || root == "" {
 		return err
 	}
 	services, err := m.layered()
 	if err != nil {
 		return err
 	}
-	if services.coordinator.SettlementUnresolved(id) {
+	if services.coordinator.SettlementUnresolved(jobIDForBranch(root)) {
 		return claim.ErrSettlementUnresolved
 	}
 	return ErrBranchInUse
@@ -60,22 +67,14 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	if err != nil {
 		return err
 	}
-	release, err := AcquireBranchPreparation(ctx, jobID)
+	release, err := acquireBranchReconcile(ctx, jobID)
 	if err != nil {
 		return err
 	}
 	defer release()
-	logical := m.jobRoot(keyPath, jobID)
-	key, _ := branchIdentity(logical)
-	root, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
-	if err != nil {
+	root, err := m.occupiedBranch(m.jobRoot(keyPath, jobID))
+	if err != nil || root == "" {
 		return err
-	}
-	if !placed {
-		root = logical
-		if err := requireAbsentTree(root); !errors.Is(err, ErrBranchInUse) {
-			return err
-		}
 	}
 	if err := workerplacement.AssertOutsideRoots(root, placementRoots(layout.Roots, sources.Roots)); err != nil {
 		return err
