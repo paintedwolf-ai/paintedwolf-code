@@ -17,7 +17,7 @@ import (
 func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *testing.T) {
 	ctx := t.Context()
 	dir := t.TempDir()
-	sqlDB := taskStore(t, dir)
+	sqlDB := taskStore(t, dir, "parent-1")
 	records := workerrecords.New(sqlDB)
 	coord := workerrecords.Actor{SessionID: "parent-1", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-1"}
 
