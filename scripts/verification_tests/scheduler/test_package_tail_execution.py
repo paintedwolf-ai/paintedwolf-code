@@ -5,7 +5,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
-from verification_execute import Executor, StageEvents
+from verification_execute import Executor
+from verification_lifecycle.stage_events import StageEvents
 from verification_lifecycle.package_workers import PackageTail
 from verification_resources import Reservation
 from verification_tests.scheduler.test_terminal_settlement_execution import TerminalFixture

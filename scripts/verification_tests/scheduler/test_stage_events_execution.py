@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from ci_policy import resources
-from verification_execute import StageEvents, read_events
+from verification_lifecycle.stage_events import StageEvents, read_events
 from verification_history import package_durations, record_package_durations
 from verification_lifecycle import backstop, custody
 
