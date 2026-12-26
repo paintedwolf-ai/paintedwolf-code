@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// UnsavedEditorText selects the editor documents whose text no file holds: typed
+// text, and an agent edit held for a path whose file is gone.
+const UnsavedEditorText = `(dirty=1 OR (absent=1 AND held_agent_version_id<>''))`
+
 // RetargetEditorDocument follows the moving file without displacing an open destination draft.
 func RetargetEditorDocument(ctx context.Context, q *Queries, projectID, branchID, fileID, fromRootID, fromPath, toRootID, toPath string, at time.Time) error {
 	_, err := q.db.ExecContext(ctx, `

@@ -65,14 +65,18 @@ type EditorDocumentText struct {
 	// Text is the LF-normalized draft.
 	Text string
 	// SHA256 identifies the bytes a save of this draft writes; for a clean
-	// document it is the saved file's hash.
+	// document it is the saved file's hash. Only an opened or previewed
+	// document has it.
 	SHA256 string
 	// BaseSHA256 is the published file the document sits on; empty when absent.
 	BaseSHA256 string
 	// Encoding and EOL are the recorded representation a save writes.
 	Encoding, EOL string
-	Dirty         bool
-	Diverged      bool
+	// IsItsFile says the text is the file on disk as saved; otherwise the
+	// document's file is what a save would write.
+	IsItsFile bool
+	// Diverged says the file changed outside in a way the text could not take in.
+	Diverged bool
 	// Absent says the path has no file on disk; the document holds a draft
 	// for it, and a write recreates the file.
 	Absent bool
@@ -120,11 +124,15 @@ type EditorDocumentEdit struct {
 	ExpectedRevision int64
 	ReviewedRevision int64
 	Content          string
-	OperationID      string
-	SessionID        string
-	Turn             int
-	ToolCallID       string
-	ToolName         string
+	// Encoding makes Content the finished text of the file: it lands in this
+	// encoding with its own line endings, and the document takes over both.
+	// Empty keeps the document's.
+	Encoding    string
+	OperationID string
+	SessionID   string
+	Turn        int
+	ToolCallID  string
+	ToolName    string
 	// Pin admits a program edit only at its captured state: no read basis,
 	// anchoring or retry. ExpectedRevision equals Pin.Revision.
 	Pin *EditorDocumentPin
@@ -155,6 +163,14 @@ type EditorDocumentPreview struct {
 	BeforeBytes, AfterBytes int64
 }
 
+// EditorDraftFile is a document with the file a save of it writes. Content is
+// the text of Bytes, line endings included.
+type EditorDraftFile struct {
+	Document EditorDocumentText
+	Content  string
+	Bytes    []byte
+}
+
 type EditorDocumentPublicationCandidate struct {
 	DraftBytes, BaseBytes int64
 	Load                  func(context.Context) (EditorDocumentPublication, error)
@@ -181,6 +197,10 @@ type EditorDocuments interface {
 	// OpenDocument opens existing supported text, including files without a UI tab.
 	// Missing and unsupported files return ok false.
 	OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (doc EditorDocumentText, ok bool, err error)
+	// DraftFile returns a document with the file a save of it writes, read
+	// together. Revision zero is the present one; any other is retained, and
+	// returns ErrEditorDocumentMoved once it is gone.
+	DraftFile(ctx context.Context, projectID, documentID string, revision int64) (EditorDraftFile, error)
 	// VisitUnsavedDocuments streams accepted metadata for an exact path or subtree.
 	// Empty path selects the root; no document is opened or reconciled.
 	VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, descendants bool, visit func(EditorDocumentState) error) error

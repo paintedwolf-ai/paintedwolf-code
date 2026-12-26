@@ -44,13 +44,13 @@ func (s *Service) ResolveSourceSnapshot(ctx context.Context, p *project.Project,
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
-		if err == nil && d.Dirty {
+		if err == nil && d.holdsUnsavedText() {
 			// Zero chooses the current accepted revision under the document lock.
 			pinned, pinErr := s.Pin(ctx, p.ID, d.ID, 0)
 			if pinErr != nil {
 				return nil, pinErr
 			}
-			if pinned.Dirty {
+			if pinned.holdsUnsavedText() {
 				return &SourceSnapshot{Document: pinned}, nil
 			}
 		}

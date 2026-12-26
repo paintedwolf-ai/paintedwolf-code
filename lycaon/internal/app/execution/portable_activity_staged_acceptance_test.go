@@ -219,7 +219,6 @@ func runStagedA14(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 				Path:     "z_conflict.txt",
 				Revision: 3,
 				Text:     "editor-v3\n",
-				Dirty:    true,
 			},
 		},
 	}
@@ -260,7 +259,6 @@ func runStagedA15(t *testing.T, ctx context.Context, rt execution.Runtime, sessi
 				Path:     "open.txt",
 				Revision: 4,
 				Text:     "unsaved-draft-before\n",
-				Dirty:    true,
 			},
 		},
 	}
@@ -337,7 +335,6 @@ func runStagedA16Core(t *testing.T, ctx context.Context, rt execution.Runtime, s
 				Path:     "conflict.txt",
 				Revision: 2,
 				Text:     "editor-v2\n",
-				Dirty:    true,
 			},
 		},
 	}
@@ -456,6 +453,10 @@ type bumpingConflictEditor struct {
 
 func (b *bumpingConflictEditor) OpenDocument(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath string) (tools.EditorDocumentText, bool, error) {
 	return b.inner.OpenDocument(ctx, projectID, branch, rootID, relPath)
+}
+
+func (b *bumpingConflictEditor) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	return b.inner.DraftFile(ctx, projectID, documentID, revision)
 }
 
 func (b *bumpingConflictEditor) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {

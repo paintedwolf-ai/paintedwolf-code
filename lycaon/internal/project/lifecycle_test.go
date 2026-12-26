@@ -166,7 +166,18 @@ func TestSQLLifecycleMutationsRefuseBusyProjectInsideTransaction(t *testing.T) {
 	}
 }
 
-func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
+func TestSQLLifecycleMutationsProtectUnsavedEditorText(t *testing.T) {
+	for name, unsaved := range map[string]func(*editordoc.Document){
+		"typed text": func(d *editordoc.Document) { d.Draft, d.Dirty = "unsaved", true },
+		// The text equals the last saved one, and no file holds it.
+		"an agent edit held for a deleted file": func(d *editordoc.Document) { d.Absent, d.HeldAgentVersionID = true, "held" },
+	} {
+		t.Run(name, func(t *testing.T) { protectsUnsavedEditorText(t, unsaved) })
+	}
+}
+
+func protectsUnsavedEditorText(t *testing.T, unsaved func(*editordoc.Document)) {
+	t.Helper()
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "dirty-document.db")
 	reg := project.NewSQLRegistry(sqlDB)
@@ -182,7 +193,7 @@ func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
 	document := &editordoc.Document{
 		ID: "document-1", ProjectID: p.ID, FileID: fileID,
 		RootID: root.ID, Path: "notes.txt",
-		Draft: "unsaved", Revision: 1, Dirty: true,
+		Draft: "saved", Revision: 1,
 		DocumentBase: editordoc.DocumentBase{
 			BaseContent: "saved", BaseSHA256: "base", Encoding: "utf-8",
 			SizeBytes: 5, EOL: "lf", BaseEOL: "lf",
@@ -190,7 +201,8 @@ func TestSQLLifecycleMutationsProtectDirtyEditorDocuments(t *testing.T) {
 			DocumentState: editordoc.DocumentState{UpdatedAt: now},
 		},
 	}
-	testutil.FailErr(t, "insert dirty document", editordoctest.NewStore(sqlDB).Insert(ctx, document))
+	unsaved(document)
+	testutil.FailErr(t, "insert unsaved document", editordoctest.NewStore(sqlDB).Insert(ctx, document))
 
 	_, err = reg.DetachRoot(ctx, p.ID, root.ID)
 	if !errors.Is(err, project.ErrRootBusy) {

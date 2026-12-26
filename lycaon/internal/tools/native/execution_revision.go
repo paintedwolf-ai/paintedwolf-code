@@ -224,40 +224,48 @@ func rejectReadOnlyDestination(resolved projectpaths.Resolved) error {
 }
 
 func captureDestinationRevision(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, error) {
+	st, revision, _, err := captureDestination(ctx, tctx, resolved)
+	return st, revision, err
+}
+
+// captureDestination captures a destination with, for unsaved text, the file
+// its save writes.
+func captureDestination(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved) (sourceview.Text, toolcontract.ExecutionRevision, []byte, error) {
 	if err := rejectReadOnlyDestination(resolved); err != nil {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, err
 	}
 	root, rel := revisionLocation(resolved)
 	revision := toolcontract.ExecutionRevision{Role: toolcontract.DestinationRevision, Basis: toolcontract.CapturedRevision, RootID: root, Path: rel}
 	if resolved.Root.Path != "" {
 		if link, linked, err := linkRevision(resolved, revision); err != nil || linked {
-			return sourceview.Text{}, link, err
+			return sourceview.Text{}, link, nil, err
 		}
 	}
-	st, err := sourceview.LoadPinnedDestination(ctx, tctx, resolved)
+	st, draft, err := sourceview.LoadPinnedDestination(ctx, tctx, resolved)
 	if rawDestination(err) {
-		return captureRawRevision(resolved, revision)
+		st, revision, err := captureRawRevision(resolved, revision)
+		return st, revision, nil, err
 	}
 	if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
 		revision.Mode = toolcontract.AbsentRevision
-		return sourceview.Text{}, revision, nil
+		return sourceview.Text{}, revision, nil, nil
 	}
 	if err != nil {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, err
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, err
 	}
 	if st.Editor != nil && st.Editor.Diverged {
-		return sourceview.Text{}, toolcontract.ExecutionRevision{}, divergedConflict(resolved, revision, st.Editor)
+		return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, divergedConflict(resolved, revision, st.Editor)
 	}
 	revision = textDestinationRevision(resolved, st, true)
 	if st.Editor != nil {
 		// Retaining the anchor lets later typing merge with the edit.
 		if documents, _, ok := sourceview.DocumentsFor(tctx, resolved); ok {
 			if err := documents.RetainRevision(ctx, tctx.Identity.ProjectID, st.Editor.ID, st.Editor.Revision); err != nil {
-				return sourceview.Text{}, toolcontract.ExecutionRevision{}, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: revision, Cause: err}
+				return sourceview.Text{}, toolcontract.ExecutionRevision{}, nil, &ExecutionRevisionConflict{Path: resolved.DisplayPath, Pinned: revision, Cause: err}
 			}
 		}
 	}
-	return st, revision, revision.Validate()
+	return st, revision, draft, revision.Validate()
 }
 
 func textDestinationRevision(resolved projectpaths.Resolved, st sourceview.Text, exists bool) toolcontract.ExecutionRevision {
@@ -361,10 +369,17 @@ func captureRawRevision(resolved projectpaths.Resolved, revision toolcontract.Ex
 // captureDestinationBytes captures a destination for an exact write and
 // returns its current raw bytes, which an append stages ahead of the output.
 func (e ExecutionRevisions) captureDestinationBytes(ctx context.Context, tctx tools.ToolContext, resolved projectpaths.Resolved, appendExisting bool) (sourceview.Text, toolcontract.ExecutionRevision, []byte, func(), error) {
-	st, revision, err := captureDestinationRevision(ctx, tctx, resolved)
+	st, revision, draft, err := captureDestination(ctx, tctx, resolved)
 	empty := func() {}
-	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || st.Editor != nil || st.Disk == nil {
+	if err != nil || !appendExisting || revision.Mode == toolcontract.AbsentRevision || (st.Editor == nil && st.Disk == nil) {
 		return st, revision, nil, empty, err
+	}
+	if doc := st.Editor; doc != nil && !doc.IsItsFile {
+		release, err := e.reserveWorking(ctx, 4*int64(len(doc.Text)))
+		if err != nil {
+			return st, revision, nil, empty, err
+		}
+		return st, revision, draft, release, nil
 	}
 	raw, release, err := e.readCapturedBytes(ctx, tctx, resolved, sourceview.AccessCommand.MaxBytes())
 	if err != nil {

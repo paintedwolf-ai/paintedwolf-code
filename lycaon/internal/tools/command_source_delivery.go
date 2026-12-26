@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
 // RememberCommandSourceDelivery credits exact delivered lines and whole documents
@@ -36,19 +35,12 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		return
 	}
 	defer release()
-	doc, ok := commandSourceDocument(ctx, tc, documents, mapping.Source)
+	file, ok := commandSourceDocument(ctx, tc, documents, mapping.Source)
 	if !ok {
 		return
 	}
-	content := doc.Text
-	if doc.EOL == "crlf" {
-		content = strings.ReplaceAll(content, "\n", "\r\n")
-	}
+	doc, raw := file.Document, file.Bytes
 	if mapping.Source.Representation == toolcontract.OriginalEncodedBytes && doc.Encoding != textfile.UTF8 && doc.Encoding != textfile.UTF8BOM {
-		return
-	}
-	raw, err := textfile.EncodeBounded(content, doc.Encoding, textfile.LimitsForRaw(max(int64(len(content))*4+4, 1)))
-	if err != nil {
 		return
 	}
 	if mapping.Source.Representation == toolcontract.LogicalUTF8LF {
@@ -56,7 +48,7 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	}
 	if mapping.Source.Representation == toolcontract.UTF8SourceBytes {
 		// Text captures remove a BOM while preserving the source's line endings.
-		raw = []byte(content)
+		raw = []byte(file.Content)
 	}
 	if textfile.SHA256(raw) != mapping.Source.SHA256 {
 		return
@@ -86,7 +78,7 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 		first += int64(n + 1)
 	}
 	last := end
-	if last < int64(len(raw)) && raw[last-1] != '\n' && raw[last] != '\n' && !(raw[last] == '\r' && last+1 < int64(len(raw)) && raw[last+1] == '\n' && doc.EOL == "crlf") {
+	if last < int64(len(raw)) && raw[last-1] != '\n' && raw[last] != '\n' && !(raw[last] == '\r' && last+1 < int64(len(raw)) && raw[last+1] == '\n') {
 		n := bytes.LastIndexByte(raw[first:last], '\n')
 		if n < 0 {
 			return
@@ -101,30 +93,30 @@ func RememberCommandSourceDelivery(ctx context.Context, tc ToolContext, memory *
 	documents.RememberAgentReadSpans(tc.Identity.ProjectID, tc.Identity.SessionID, doc, []documentcore.LineSpan{{StartLine: line, EndLine: endLine}})
 }
 
-type pinnedCommandDocumentReader interface {
-	ReadPinnedDocument(context.Context, string, string, int64) (EditorDocumentText, error)
-}
-
-func commandSourceDocument(ctx context.Context, tc ToolContext, documents EditorDocuments, source toolcontract.SourcePin) (EditorDocumentText, bool) {
+func commandSourceDocument(ctx context.Context, tc ToolContext, documents EditorDocuments, source toolcontract.SourcePin) (EditorDraftFile, bool) {
 	if id, pinned := strings.CutPrefix(source.SourceID, "document:"); pinned {
-		reader, ok := documents.(pinnedCommandDocumentReader)
 		revision, err := strconv.ParseInt(source.Revision, 10, 64)
-		if !ok || id == "" || err != nil || revision <= 0 {
-			return EditorDocumentText{}, false
+		if id == "" || err != nil || revision <= 0 {
+			return EditorDraftFile{}, false
 		}
-		doc, err := reader.ReadPinnedDocument(ctx, tc.Identity.ProjectID, id, revision)
-		return doc, err == nil && doc.ID == id && doc.Revision == revision && !doc.Diverged
+		file, err := documents.DraftFile(ctx, tc.Identity.ProjectID, id, revision)
+		return file, err == nil && file.Document.ID == id && file.Document.Revision == revision && !file.Document.Diverged
 	}
 	rootID, path, ok := commandReadDocumentLocation(tc, source.SourceID)
 	if !ok {
-		return EditorDocumentText{}, false
+		return EditorDraftFile{}, false
 	}
 	branch, err := tc.SourceBranch(rootID)
 	if err != nil {
-		return EditorDocumentText{}, false
+		return EditorDraftFile{}, false
 	}
-	doc, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, path)
-	return doc, err == nil && open && !doc.Dirty && !doc.Diverged && !doc.Absent && source.Revision == "sha256:"+doc.BaseSHA256
+	opened, open, err := documents.OpenDocument(ctx, tc.Identity.ProjectID, branch, rootID, path)
+	if err != nil || !open {
+		return EditorDraftFile{}, false
+	}
+	file, err := documents.DraftFile(ctx, tc.Identity.ProjectID, opened.ID, 0)
+	doc := file.Document
+	return file, err == nil && doc.IsItsFile && source.Revision == "sha256:"+doc.BaseSHA256
 }
 
 // commandReadDocumentLocation resolves locations from the recorded stream
@@ -184,8 +176,7 @@ func RememberCommandDocumentWindow(ctx context.Context, tc ToolContext, window P
 	if doc.ID != window.DocumentID || doc.Revision != window.DocumentRevision {
 		return
 	}
-	lines := toolkit.SplitLines(doc.Text)
-	if !MatchesWholeDocumentWindow(doc, lines, window.StartLine, window.EndLine, window.Body) {
+	if !MatchesWholeDocumentWindow(ctx, documents, tc.Identity.ProjectID, doc, window.StartLine, window.EndLine, window.Body) {
 		return
 	}
 	documents.RememberAgentRead(tc.Identity.ProjectID, tc.Identity.SessionID, doc)

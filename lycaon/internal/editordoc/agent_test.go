@@ -3,6 +3,7 @@ package editordoc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,10 +12,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -392,5 +395,182 @@ func TestAgentPublicationFailureIsAResultNotARefusal(t *testing.T) {
 	}
 	if again != nil && again.Document.Draft != "agent\n" {
 		t.Fatalf("retry changed the document: %+v", again.Document)
+	}
+}
+
+// Text typed before the save of a finished file is done joins that file: it has
+// the file's encoding and line endings, unless the person chose others.
+func TestTextTypedDuringASaveJoinsTheFileThatWasWritten(t *testing.T) {
+	for name, tc := range map[string]struct{ written, chosen, want string }{
+		"crlf":              {"ONE\r\ntwo\r\n", "", "ONE\r\ntwo\r\nmine\r\n"},
+		"mixed":             {"ONE\r\ntwo\n", "", "ONE\r\ntwo\nmine\n"},
+		"the person's crlf": {"ONE\ntwo\n", "crlf", "ONE\r\ntwo\r\nmine\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "one\ntwo\n"})
+			edit := agentEdit(f.open(t, "a.txt"), tc.written)
+			edit.Encoding = textfile.UTF16LEBOM
+			f.recorder.err = errors.New("held before the save is recorded")
+			result, err := f.service.ApplyAgentEdit(t.Context(), edit)
+			testutil.FailErr(t, "write the file", err)
+			if result.PublicationError == nil {
+				t.Fatal("the save was not held")
+			}
+			held := result.Document
+			eol := held.EOL
+			if tc.chosen != "" {
+				eol = tc.chosen
+			}
+			_, err = f.service.ReplaceSnapshot(t.Context(), held.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: held.Revision},
+				Content:         "ONE\ntwo\nmine\n", EOL: eol, MixedEOL: held.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			f.recorder.err = nil
+			testutil.FailErr(t, "finish the save", f.service.Recover(t.Context()))
+			typed, err := f.store.Get(t.Context(), held.ID)
+			testutil.FailErr(t, "read the document", err)
+			_, err = f.service.Save(t.Context(), f.project, typed.ID, "window", uuid.NewString(), "", 0, typed.Revision)
+			testutil.FailErr(t, "save the typed text", err)
+			if got, want := f.disk(t, "a.txt"), string(testutil.EncodeTextFixture(t, tc.want, textfile.UTF16LEBOM)); got != want {
+				t.Fatalf("file holds %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// A rewrite too large to align still reads, and saves, as a file.
+func TestLargeRewriteOfMixedEndingsStaysReadable(t *testing.T) {
+	var before, draft strings.Builder
+	for i := range 700 {
+		fmt.Fprintf(&before, "old %d\r\nkept\n", i)
+		fmt.Fprintf(&draft, "kept\nnew %d\nkept\n", i)
+	}
+	f := newAgentFixture(t, map[string]string{"a.txt": before.String()})
+	d := f.open(t, "a.txt")
+	d, err := f.service.ReplaceSnapshot(t.Context(), d.ID, f.project.ID, SnapshotReplacement{
+		DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: d.Revision},
+		Content:         draft.String(), EOL: d.EOL, MixedEOL: d.MixedEOL})
+	testutil.FailErr(t, "rewrite", err)
+	file, err := f.service.DraftFile(t.Context(), f.project.ID, d.ID, d.Revision)
+	testutil.FailErr(t, "read the rewrite", err)
+	_, err = f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+	testutil.FailErr(t, "save the rewrite", err)
+	if f.disk(t, "a.txt") != string(file.Bytes) || strings.ReplaceAll(string(file.Bytes), "\r\n", "\n") != draft.String() {
+		t.Fatal("the rewrite was read as another file than its save wrote")
+	}
+}
+
+// The line endings of a mixed file are only in the file, so an earlier revision
+// has no file of its own once a save replaced that one.
+func TestRetainedRevisionHasNoOtherFileThanItsSaveWrote(t *testing.T) {
+	for name, content := range map[string]string{"lf": "one\ntwo\n", "crlf": "one\r\ntwo\r\n", "mixed": "one\r\ntwo\n"} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": content})
+			opened := f.open(t, "a.txt")
+			d, err := f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+				Content:         "one\nTWO\n", EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			_, err = f.service.Pin(t.Context(), f.project.ID, d.ID, d.Revision)
+			testutil.FailErr(t, "retain", err)
+			_, err = f.service.Save(t.Context(), f.project, d.ID, "window", uuid.NewString(), "", 0, d.Revision)
+			testutil.FailErr(t, "save", err)
+			file, err := f.service.DraftFile(t.Context(), f.project.ID, d.ID, d.Revision)
+			if name == "mixed" {
+				if !errors.Is(err, ErrRevisionConflict) {
+					t.Fatalf("the revision before the save: %v", err)
+				}
+				return
+			}
+			testutil.FailErr(t, "the revision before the save", err)
+			if string(file.Bytes) != f.disk(t, "a.txt") {
+				t.Fatalf("read as %q", file.Bytes)
+			}
+		})
+	}
+}
+
+// Unsaved text stays readable, with one line ending, whatever became of the
+// file that held its mixed ones.
+func TestUnsavedTextHasAFileWhenItsOwnIsGoneOrTooLarge(t *testing.T) {
+	for name, replace := range map[string]func(path string) error{
+		"gone":      os.Remove,
+		"too large": func(path string) error { return os.Truncate(path, projectsource.SourceWriteMaxBytes+1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newAgentFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
+			opened := f.open(t, "a.txt")
+			_, err := f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+				Content:         "one\nTWO\nthree\n", EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+			testutil.FailErr(t, "type", err)
+			testutil.FailErr(t, "replace the file", replace(filepath.Join(f.root, "a.txt")))
+			testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+			file, err := f.service.DraftFile(t.Context(), f.project.ID, opened.ID, 0)
+			testutil.FailErr(t, "read the text", err)
+			if !(file.Document.Absent || file.Document.Diverged) || string(file.Bytes) != textfile.SerializeEOL("one\nTWO\nthree\n", opened.EOL) {
+				t.Fatalf("read %q of %+v", file.Bytes, file.Document)
+			}
+		})
+	}
+}
+
+// Text whose file was deleted lands as the file a command read, so a save, an
+// edit and an append all recreate it from the same bytes.
+func TestTextOfADeletedFileLandsAsItWasRead(t *testing.T) {
+	const typed = "one\nTWO\nthree\n"
+	for name, land := range map[string]func(f agentFixture, file *DraftFile) (want string, err error){
+		"save": func(f agentFixture, file *DraftFile) (string, error) {
+			_, err := f.service.Save(t.Context(), f.project, file.Document.ID, "window", uuid.NewString(), "", 0, file.Document.Revision)
+			return string(file.Bytes), err
+		},
+		"edit": func(f agentFixture, file *DraftFile) (string, error) {
+			_, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(file.Document, typed+"four\n"))
+			return string(file.Bytes) + textfile.SerializeEOL("four\n", file.Document.EOL), err
+		},
+		"back to the saved text": func(f agentFixture, file *DraftFile) (string, error) {
+			result, err := f.service.ApplyAgentEdit(t.Context(), agentEdit(file.Document, "one\ntwo\nthree\n"))
+			if err == nil && !result.Saved {
+				err = errors.New("the text was not saved")
+			}
+			return textfile.SerializeEOL("one\ntwo\nthree\n", file.Document.EOL), err
+		},
+		"append": func(f agentFixture, file *DraftFile) (string, error) {
+			edit := agentEdit(file.Document, string(file.Bytes)+"four\n")
+			edit.Encoding = file.Document.Encoding
+			if _, err := f.service.PreviewAgentEdits(t.Context(), []AgentEdit{edit}); err != nil {
+				return "", err
+			}
+			_, err := f.service.ApplyAgentEdit(t.Context(), edit)
+			return edit.Content, err
+		},
+	} {
+		for _, replaced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, replaced first %t", name, replaced), func(t *testing.T) {
+				f := newAgentFixture(t, map[string]string{"a.txt": "one\r\ntwo\nthree\r\n"})
+				opened := f.open(t, "a.txt")
+				_, err := f.service.ReplaceSnapshot(t.Context(), opened.ID, f.project.ID, SnapshotReplacement{
+					DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
+					Content:         typed, EOL: opened.EOL, MixedEOL: opened.MixedEOL})
+				testutil.FailErr(t, "type", err)
+				if replaced {
+					f.write(t, "a.txt", "binary\x00")
+					testutil.FailErr(t, "observe the other file", f.service.ObserveExternal(t.Context(), f.project, nil))
+				}
+				testutil.FailErr(t, "delete the file", os.Remove(filepath.Join(f.root, "a.txt")))
+				testutil.FailErr(t, "observe the file", f.service.ObserveExternal(t.Context(), f.project, nil))
+				file, err := f.service.DraftFile(t.Context(), f.project.ID, opened.ID, 0)
+				testutil.FailErr(t, "read the text", err)
+				want, err := land(f, file)
+				testutil.FailErr(t, "land the text", err)
+				if got := f.disk(t, "a.txt"); got != want {
+					t.Fatalf("landed %q, want %q", got, want)
+				}
+				saved := f.open(t, "a.txt")
+				if saved.Dirty || saved.Absent {
+					t.Fatalf("saved document = %+v", saved)
+				}
+			})
+		}
 	}
 }

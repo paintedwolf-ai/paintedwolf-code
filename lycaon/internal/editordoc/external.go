@@ -114,13 +114,14 @@ func (r externalReconciler) reconcileDocumentDisk(ctx context.Context, p *projec
 }
 
 // markAbsent records that the path has no file; the draft and saved base stay.
+// Without a file there is none left to diverge from.
 func (r externalReconciler) markAbsent(ctx context.Context, d *Document) error {
 	s := r.s
-	if d.Absent {
+	if d.Absent && !d.Diverged {
 		return nil
 	}
 	previous := d.Revision
-	d.Absent = true
+	d.Absent, d.Diverged = true, false
 	d.Revision++
 	d.UpdatedAt = time.Now().UTC()
 	if err := s.store.UpdateCAS(ctx, d, previous); err != nil {

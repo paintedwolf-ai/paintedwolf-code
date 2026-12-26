@@ -83,7 +83,7 @@ func (d *draftTestDocuments) OpenDocument(_ context.Context, _ string, _ sourceb
 }
 func (d *draftTestDocuments) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, rootID, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	for key, doc := range d.docs {
-		if !doc.Dirty {
+		if doc.IsItsFile {
 			continue
 		}
 		prefix := rootID + "/"
@@ -106,6 +106,14 @@ func (d *draftTestDocuments) VisitUnsavedDocuments(_ context.Context, _ string, 
 func (d *draftTestDocuments) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (d *draftTestDocuments) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
+}
+func (d *draftTestDocuments) DraftFile(_ context.Context, _, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	for _, doc := range d.docs {
+		if doc.ID == documentID && (revision == 0 || doc.Revision == revision) {
+			return tools.EditorDraftFile{Document: doc, Content: doc.Text, Bytes: []byte(doc.Text)}, nil
+		}
+	}
+	return tools.EditorDraftFile{}, tools.ErrEditorDocumentMoved
 }
 func (d *draftTestDocuments) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
@@ -279,7 +287,6 @@ func TestWorktreeLiteralRevisionCorrectnessAndEditorDrafts(t *testing.T) {
 				SHA256:   textfile.StringSHA256(editText),
 				Encoding: textfile.UTF8,
 				EOL:      "lf",
-				Dirty:    true,
 			},
 		},
 	}

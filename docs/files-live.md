@@ -100,6 +100,9 @@ A file the person has open is its editor document, for the agent as for the pers
 
 - **Acceptance and publication are separate.** A publication that fails after the document accepted an edit leaves the edit in the document and retained as a version, and the receipt says the file was not written.
 - **Writes apply to what the chat read.** An edit rebases from the last read delivered to that chat; an overlap with newer text asks the agent to read again.
+- **Command output is the finished file.** What a command or a Python program writes lands byte for byte, as in a file nobody has open, and the document takes over its text, encoding and line endings. Applying the document's encoding again would damage the file and undo a conversion. Bytes that are not text are refused while the document is open, and so is UTF-16 without a byte order mark, which nothing in the bytes identifies.
+- **Unsaved text is read as its file.** A command or a Python program that reads an open document gets the bytes a save would write, not the text the editor shows. What it shows counts as read, so the chat may edit the file next. A search is the exception: it matches the text, whatever the encoding and line endings.
+- **An undo gives back the encoding of the file and the ending of each line.** What an undone change chose goes back, unless a later one that stays chose again; every other line keeps its ending. A line that a staying change adds with the one ending the whole file has made no choice, so it follows the file when the undo turns that back. Where the history does not show an earlier ending or encoding, the undo is refused and says so. A save writes the file's commonest ending there, because refusing would leave the text unsavable.
 - **Agent action saves the person's draft first.** A command that changes a path, or launches a program, first publishes the person's drafts with their authorship. A draft that cannot be saved is reported, never a reason to refuse the launch.
 - **Chat diffs come from the write record**, so the transcript shows exactly what the document accepted.
 - **A worker on its private branch never sees documents.**
@@ -108,7 +111,7 @@ Tool contract: [tools.md § The open document is the file](tools.md#the-open-doc
 
 ### Live buffers
 
-There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
+There is one document per branch path. An outside change becomes edits against the document's saved checkpoint and merges with unsaved typing, without asking the person to manage a second draft. A file deleted underneath keeps its document as **absent**, and a save recreates it; a rename underneath is followed. An agent finds an absent document's text at the path only while no file holds it: unsaved typing, or an agent edit that could not be saved. An append then adds to that text. Otherwise the path has no file for the agent, and an append makes a new one. Every window joins the same document through its own replica, so a second window never forks a draft and peers never move each other's selection or undo.
 
 ### Document residency and recovery
 

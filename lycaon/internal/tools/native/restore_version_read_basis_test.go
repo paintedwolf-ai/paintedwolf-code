@@ -38,7 +38,7 @@ func TestRestoreVersionEnforcesConversationalReadBasisAndPreservesPositivePath(t
 
 	docs := &fakeEditorDocuments{
 		docs: map[string]*tools.EditorDocumentText{
-			"r1/main.go": {ID: "doc-main", Path: "main.go", Revision: 1, Text: v2Content, ReadWhole: true},
+			"r1/main.go": {ID: "doc-main", Path: "main.go", Revision: 1, Text: v2Content, IsItsFile: true, ReadWhole: true},
 		},
 	}
 	tool := &RestoreVersionTool{Boundary: nativefixture.Boundary(t)}

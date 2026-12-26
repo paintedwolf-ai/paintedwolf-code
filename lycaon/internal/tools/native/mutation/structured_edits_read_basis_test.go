@@ -40,14 +40,10 @@ func (a testEditorAdapter) OpenDocument(ctx context.Context, projectID string, b
 	if err != nil || !ok {
 		return tools.EditorDocumentText{}, false, err
 	}
-	sha, err := d.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentText{}, false, err
-	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent, ReadWhole: true,
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
+		Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(), ReadWhole: true,
 	}, true, nil
 }
 
@@ -94,14 +90,10 @@ func (a testEditorAdapter) AgentReadBase(ctx context.Context, projectID, session
 	if err != nil {
 		return tools.EditorDocumentText{}, err
 	}
-	sha, err := d.DraftSHA256()
-	if err != nil {
-		return tools.EditorDocumentText{}, err
-	}
 	return tools.EditorDocumentText{
 		ID: d.ID, FileID: d.FileID, RootID: d.RootID, Path: d.Path,
-		Revision: d.Revision, Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
-		Encoding: d.Encoding, EOL: d.EOL, Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent,
+		Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256,
+		Encoding: d.Encoding, EOL: d.EOL, Diverged: d.Diverged, Absent: d.Absent, IsItsFile: d.IsItsFile(),
 		ReadWhole: d.ReadWhole, ReadSpans: append([]documentcore.LineSpan(nil), d.ReadSpans...),
 	}, nil
 }
@@ -120,9 +112,8 @@ func (a testEditorAdapter) PreviewAgentEdits(ctx context.Context, projectID stri
 	}
 	out := make([]tools.EditorDocumentPreview, len(previews))
 	for i, p := range previews {
-		sha, _ := p.Before.DraftSHA256()
 		out[i] = tools.EditorDocumentPreview{
-			Before:      tools.EditorDocumentText{ID: p.Before.ID, Revision: p.Before.Revision, Text: p.Before.Draft, SHA256: sha},
+			Before:      tools.EditorDocumentText{ID: p.Before.ID, Revision: p.Before.Revision, Text: p.Before.Draft, SHA256: p.BeforeSHA256},
 			After:       p.After,
 			AfterSHA256: p.AfterSHA256,
 			BeforeBytes: p.BeforeBytes,
@@ -144,13 +135,12 @@ func (a testEditorAdapter) ApplyAgentEdit(ctx context.Context, projectID string,
 		}
 		return tools.EditorDocumentApplied{}, err
 	}
-	sha, _ := res.Document.DraftSHA256()
 	return tools.EditorDocumentApplied{
 		Saved: res.Saved, HeldVersionID: res.HeldVersionID, PublicationError: res.PublicationError,
 		Document: tools.EditorDocumentText{
 			ID: res.Document.ID, FileID: res.Document.FileID, RootID: res.Document.RootID, Path: res.Document.Path,
-			Revision: res.Document.Revision, Text: res.Document.Draft, SHA256: sha, BaseSHA256: res.Document.BaseSHA256,
-			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Dirty: res.Document.Dirty, Diverged: res.Document.Diverged, Absent: res.Document.Absent,
+			Revision: res.Document.Revision, Text: res.Document.Draft, BaseSHA256: res.Document.BaseSHA256,
+			Encoding: res.Document.Encoding, EOL: res.Document.EOL, Diverged: res.Document.Diverged, Absent: res.Document.Absent, IsItsFile: res.Document.IsItsFile(),
 		},
 	}, nil
 }
@@ -164,6 +154,14 @@ func (a testEditorAdapter) VisitUnsavedDocuments(context.Context, string, source
 func (a testEditorAdapter) RetainRevision(context.Context, string, string, int64) error { return nil }
 func (a testEditorAdapter) SaveForAgentOperation(context.Context, string, sourcebranch.ID, string, string, bool, tools.EditorAgentCall) error {
 	return nil
+}
+func (a testEditorAdapter) DraftFile(ctx context.Context, projectID, documentID string, revision int64) (tools.EditorDraftFile, error) {
+	file, err := a.service.DraftFile(ctx, projectID, documentID, revision)
+	if err != nil {
+		return tools.EditorDraftFile{}, err
+	}
+	d := file.Document
+	return tools.EditorDraftFile{Document: tools.EditorDocumentText{ID: d.ID, Revision: d.Revision, Text: d.Draft, BaseSHA256: d.BaseSHA256, IsItsFile: d.IsItsFile()}, Content: file.Content, Bytes: file.Bytes}, nil
 }
 func (a testEditorAdapter) SaveForAgentLaunch(context.Context, string, sourcebranch.ID, tools.EditorAgentCall, func(string, int64) bool) (tools.EditorLaunchSave, error) {
 	return tools.EditorLaunchSave{}, nil
