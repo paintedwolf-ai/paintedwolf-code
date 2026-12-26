@@ -76,6 +76,7 @@ func (p *WorkingProof) MoveToRemoving() error {
 			return errors.Join(ErrUnresolvedSettlement, err)
 		}
 		name := filepath.Base(p.backing)
+		defer fseffect.ReleaseCachedParents(filepath.Dir(p.backing))
 		if err := fseffect.RenameGuarded(filepath.Dir(p.backing), name, filepath.Join(enginepaths.WorkerRemoving.Name(), name), identity); err != nil {
 			return err
 		}

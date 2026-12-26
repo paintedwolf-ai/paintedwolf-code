@@ -378,8 +378,13 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if idents, err := f.engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 0 {
 		t.Fatalf("identity after release: %+v err=%v", idents, err)
 	}
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
+		t.Fatalf("sealed work duplicated after cancellation: %+v err=%v", records, err)
+	}
+	_, id, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	testutil.FailErr(t, "read stopped publication", err)
+	if _, err := f.engine.Recovery.VerifyCheckpointReconstructible(t.Context(), id); err != nil {
+		t.Fatalf("stopped publication %q: %v", id, err)
 	}
 }
 
@@ -619,8 +624,8 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatal("rebuilt view has no consumer engine")
 	}
 	rebuilt := f.liveView(root)
-	if rebuilt.ViewID == view.ViewID {
-		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
+	if rebuilt.Core == view.Core || rebuilt.Resumed == nil || rebuilt.ViewID != view.ViewID {
+		t.Fatalf("working storage of %s was not resumed by a fresh core: %s", view.ViewID, rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
 	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), root)
@@ -648,7 +653,7 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.ID, task.WorkspaceRoot))
+	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot, nil))
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}

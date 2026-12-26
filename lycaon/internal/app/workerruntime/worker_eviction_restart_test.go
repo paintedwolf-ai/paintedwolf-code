@@ -51,7 +51,7 @@ func checkEvictionRestart(t *testing.T, kind, stop, action string) {
 	root := task.WorkspaceRoot
 	cp, err := workspace.PublishBranchCheckpoint(ctx, root)
 	testutil.FailErr(t, "publish", err)
-	testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, task.ID, root))
+	testutil.FailErr(t, "disconnect", f.engine.Workspace.SettleBranchRuntime(ctx, root, nil))
 	meta := enginepaths.MetaDirForBranchRoot(root)
 	removing := filepath.Join(meta, enginepaths.WorkerRemoving.Name())
 	if err := f.engine.Workspace.EvictWorkerBranch(ctx, root, nil); !errors.Is(err, errSimulatedCrash) {

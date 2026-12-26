@@ -74,7 +74,7 @@ func TestWorkerMetadataSurvivesEveryInterruptedRemoval(t *testing.T) {
 	}
 }
 
-func TestDeferredDisposalKeepsOnlyItsOwnJournal(t *testing.T) {
+func TestDeferredDisposalReleasesItsJournalWithTheMetadata(t *testing.T) {
 	ctx := t.Context()
 	source := materializedSource(t)
 	branches := enginepaths.WorkerBranchesRootUnder(t.TempDir())
@@ -105,7 +105,13 @@ func TestDeferredDisposalKeepsOnlyItsOwnJournal(t *testing.T) {
 	m = newMaterializedManager(t, branches, HostSelector(), nil)
 	_, err = m.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "restart with prior publication", err)
-	check()
+	checkReleased := func() {
+		t.Helper()
+		if _, err := m.recovery.LoadWorkerJournal("prior"); !os.IsNotExist(err) {
+			t.Fatalf("resolved journal: %v", err)
+		}
+	}
+	checkReleased()
 	next, err := m.CreateWorkerWorkspace(ctx, source, "next")
 	testutil.FailErr(t, "prepare next worker", err)
 	_, err = ReconcileStaleSandboxes(ctx, branches, source, m.PrepareFolderRelease, none)
@@ -113,7 +119,7 @@ func TestDeferredDisposalKeepsOnlyItsOwnJournal(t *testing.T) {
 	if _, err := os.Lstat(next.Root); !os.IsNotExist(err) {
 		t.Fatalf("next worker remained: %v", err)
 	}
-	check()
+	checkReleased()
 }
 
 func TestSweepsResolveInterruptedFirstMetadataWrites(t *testing.T) {
