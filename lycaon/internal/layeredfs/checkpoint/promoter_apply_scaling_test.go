@@ -151,7 +151,9 @@ func TestCaptureTargetSinglePassPreservesHeldIdentityLinksXattrsAndOriginals(t *
 	if imgA.identity != imgB.identity || imgA.HardLinkGroup != imgB.HardLinkGroup || imgA.SHA256 != imgB.SHA256 {
 		t.Fatalf("hardlink peers diverged: a=%+v b=%+v", imgA, imgB)
 	}
-	origBytes, err := txn.readOriginal(imgA.SHA256)
+	origPath, err := txn.originalPath(imgA.SHA256)
+	testutil.FailErr(t, "locate retained original", err)
+	origBytes, err := os.ReadFile(origPath)
 	testutil.FailErr(t, "read retained original bytes", err)
 	if string(origBytes) != "hello-single-pass\n" {
 		t.Fatalf("retained original = %q", origBytes)
