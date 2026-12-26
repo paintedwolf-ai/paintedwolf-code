@@ -66,7 +66,7 @@ func preserveInQuarantine(c *Coordinator, rec InterruptedWorkingRecord, fill fun
 func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fill func(staging string) (salvagedWork, error)) (*InterruptedWorkingRecord, error) {
 	// One record per view makes a retried salvage find its finished work. The record lands
 	// last, so a partial quarantine is never reported as preserved.
-	id := fmt.Sprintf("intr-%s-%s", rec.WorkerID, rec.ViewID)
+	id := fmt.Sprintf("intr-%s-%s", escapeInterruptedSegment(rec.WorkerID), escapeInterruptedSegment(rec.ViewID))
 	if existing, ok, err := loadInterruptedRecordLocked(c, WorkspaceID(rec.WorkerID), rec.RoundID, id); err != nil || ok {
 		return existing, err
 	}
