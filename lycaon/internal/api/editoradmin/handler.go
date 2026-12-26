@@ -42,11 +42,11 @@ type Handler struct {
 	SourceLedger     *sourceledger.Store
 	OnDocumentOpened func(context.Context, *project.Project)
 	// OnViewReplaced runs after a window reports what it shows.
-	OnViewReplaced func(context.Context)
-	editorScreens  editorScreenMemo
+	OnViewReplaced    func(context.Context)
+	editorScreens     editorScreenMemo
 	documentPublishes documentPublishLocks
-	background     *taskgroup.Group
-	responses      *httpio.Responder
+	background        *taskgroup.Group
+	responses         *httpio.Responder
 }
 
 func New(responses *httpio.Responder, background *taskgroup.Group, deps Dependencies) *Handler {

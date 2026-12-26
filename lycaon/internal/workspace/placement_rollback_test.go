@@ -65,13 +65,14 @@ func TestPlacementRefusesToReplaceAnOccupiedBranch(t *testing.T) {
 		}
 	}
 	testutil.FailErr(t, "restore layout", os.Rename(meta+".good", meta))
-	reused, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, binding.ID)
-	testutil.FailErr(t, "find original worker", err)
-	data, err := os.ReadFile(filepath.Join(reused.Root, "file"))
-	if err != nil || reused.Root != binding.Root || string(data) != "worker edit" {
-		t.Fatalf("wrong worker after retry: %s data=%q err=%v", reused.Root, data, err)
+	if _, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, binding.ID); !errors.Is(err, ErrBranchInUse) {
+		t.Fatalf("a complete layout alone authorized another claim: %v", err)
 	}
-	testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), reused))
+	data, err := os.ReadFile(filepath.Join(binding.Root, "file"))
+	if err != nil || string(data) != "worker edit" {
+		t.Fatalf("original worker after refused claim: data=%q err=%v", data, err)
+	}
+	testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 }
 
 func TestPlacementRollbackAfterSkeletonCreation(t *testing.T) {

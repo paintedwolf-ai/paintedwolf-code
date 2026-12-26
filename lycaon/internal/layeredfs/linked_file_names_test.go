@@ -123,7 +123,7 @@ func TestAStopBeforeTheRecordLeavesTheFolderBeforeOrAfterTheStep(t *testing.T) {
 			return err
 		},
 		"truncate": func(c *Core, folder string) error {
-			_, err := c.Truncate(primary(folder+"/first"), 1)
+			_, err := c.SetAttr(primary(folder+"/first"), SetAttrRequest{Size: new(int64(1))})
 			return err
 		},
 		"rename folder": func(c *Core, folder string) error {
