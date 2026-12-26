@@ -359,28 +359,20 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 	if err != nil || meta.LastPublishedCheckpointID == "" {
 		return err
 	}
-	if storeDir, cid, ok := BranchCheckpoint(branchRoot); ok && checkpointManifestExists(storeDir, cid) {
-		store, err := checkpoint.NewStore(storeDir)
-		if err != nil {
-			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
-		}
-		if _, err := store.LoadManifest(cid); err != nil {
-			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
-		}
-		if storeDir != meta.CheckpointStoreDir {
-			meta.CheckpointStoreDir = storeDir
-			if err := WriteJobMeta(metaDir, meta); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	owner := filepath.Join(enginepaths.WorkerRecoveryRootUnder(m.stateRoot), "checkpoints")
 	if m.recovery != nil && m.recovery.CheckpointStore() != nil {
-		if _, err := m.recovery.CheckpointStore().LoadManifest(meta.LastPublishedCheckpointID); err == nil {
+		owner = m.recovery.CheckpointStore().RootDir()
+	}
+	storeDir, err := locatePublication(meta, owner)
+	if err != nil {
+		return err
+	}
+	if storeDir != "" {
+		if storeDir == meta.CheckpointStoreDir {
 			return nil
-		} else if !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
-			return fmt.Errorf("%w: %w", recovery.ErrIncompleteCheckpoint, err)
 		}
+		meta.CheckpointStoreDir = storeDir
+		return WriteJobMeta(metaDir, meta)
 	}
 	_, err = PublishBranchCheckpoint(ctx, branchRoot)
 	return err

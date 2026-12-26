@@ -14,6 +14,14 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+// LoadStoredManifest checks a publication without initializing a missing store.
+func LoadStoredManifest(dir, id string) (Manifest, error) {
+	if dir == "" {
+		return Manifest{}, ErrCheckpointNotFound
+	}
+	return storeAt(dir).LoadManifest(id)
+}
+
 // LoadManifest reads, parses, and validates a published checkpoint manifest and its blobs.
 func (s *Store) LoadManifest(checkpointID string) (Manifest, error) {
 	m, err := s.ReadManifest(checkpointID)
@@ -35,11 +43,18 @@ func (s *Store) ReadManifest(checkpointID string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
 	}
 	manifestPath := filepath.Join(s.checkpointsDir, checkpointID, "manifest.json")
+	info, err := os.Lstat(manifestPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Manifest{}, ErrCheckpointNotFound
+	}
+	if err != nil {
+		return Manifest{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return Manifest{}, fmt.Errorf("%w: checkpoint manifest %q is not a file", ErrInvalidManifest, manifestPath)
+	}
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return Manifest{}, ErrCheckpointNotFound
-		}
 		return Manifest{}, err
 	}
 	var m Manifest
