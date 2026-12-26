@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -373,5 +374,123 @@ func TestGzipAndGunzipPreserveUnsavedEditorText(t *testing.T) {
 	testutil.FailErr(t, "read restored a.txt", err)
 	if string(restored) != unsavedText {
 		t.Fatalf("restored a.txt = %q, want %q", string(restored), unsavedText)
+	}
+}
+
+func TestGzipAndGunzipSymlinks(t *testing.T) {
+	for _, op := range []struct {
+		name      string
+		cmd       string
+		linkName  string
+		linkOut   string
+		otherName string
+		otherOut  string
+		seed      func(*testing.T, []byte) []byte
+		checkOut  func(*testing.T, []byte, string)
+	}{
+		{
+			name:      "gzip",
+			cmd:       "gzip",
+			linkName:  "link.txt",
+			linkOut:   "link.txt.gz",
+			otherName: "other.txt",
+			otherOut:  "other.txt.gz",
+			seed:      func(_ *testing.T, b []byte) []byte { return b },
+			checkOut: func(t *testing.T, got []byte, want string) {
+				t.Helper()
+				if s := gunzipString(t, got); s != want {
+					t.Fatalf("decoded = %q, want %q", s, want)
+				}
+			},
+		},
+		{
+			name:      "gunzip",
+			cmd:       "gunzip",
+			linkName:  "link.txt.gz",
+			linkOut:   "link.txt",
+			otherName: "other.txt.gz",
+			otherOut:  "other.txt",
+			seed:      func(t *testing.T, b []byte) []byte { return gzipBytes(t, b) },
+			checkOut: func(t *testing.T, got []byte, want string) {
+				t.Helper()
+				if string(got) != want {
+					t.Fatalf("decoded = %q, want %q", string(got), want)
+				}
+			},
+		},
+	} {
+		t.Run(op.name, func(t *testing.T) {
+			for _, kind := range []string{"inside_project", "outside_project", "dangling"} {
+				for _, force := range []bool{false, true} {
+					sub := kind + "_no_force"
+					if force {
+						sub = kind + "_force"
+					}
+					t.Run(sub, func(t *testing.T) {
+						h := newHarness(t, nil)
+						testutil.FailErr(t, "seed other", os.WriteFile(h.path(op.otherName), op.seed(t, []byte("other\n")), 0o644))
+
+						var targetAbs string
+						switch kind {
+						case "inside_project":
+							targetAbs = h.path("target.data")
+							testutil.FailErr(t, "seed inside target", os.WriteFile(targetAbs, op.seed(t, []byte("linked\n")), 0o644))
+						case "outside_project":
+							outsideDir := t.TempDir()
+							targetAbs = filepath.Join(outsideDir, "outside.data")
+							testutil.FailErr(t, "seed outside target", os.WriteFile(targetAbs, op.seed(t, []byte("linked\n")), 0o644))
+							h.tc.Files.ApprovedFileAccess = append(h.tc.Files.ApprovedFileAccess, pathgrant.Path{Path: outsideDir, Access: pathgrant.AccessRead, Tree: true})
+						case "dangling":
+							targetAbs = h.path("missing.data")
+						}
+						testutil.FailErr(t, "create symlink", os.Symlink(targetAbs, h.path(op.linkName)))
+
+						args := []string{op.cmd}
+						if force {
+							args = append(args, "-f")
+						}
+						args = append(args, op.linkName, op.otherName)
+						r := h.run("", args...)
+
+						// The second ordinary operand must always be processed.
+						if !h.absent(op.otherName) {
+							t.Fatalf("%v did not remove second operand %q (err=%v stderr=%q)", args, op.otherName, r.err, r.stderr)
+						}
+						otherOutBytes, err := os.ReadFile(h.path(op.otherOut))
+						testutil.FailErr(t, "read second operand output", err)
+						op.checkOut(t, otherOutBytes, "other\n")
+
+						if !force || kind == "dangling" {
+							if r.result.Status == 0 {
+								t.Fatalf("%v succeeded unexpectedly for %s; stderr=%q", args, sub, r.stderr)
+							}
+							if !h.absent(op.linkOut) {
+								t.Fatalf("%v published %q for %s", args, op.linkOut, sub)
+							}
+							if _, lerr := os.Lstat(h.path(op.linkName)); lerr != nil {
+								t.Fatalf("%v removed symlink %q on refusal: %v", args, op.linkName, lerr)
+							}
+							if !force && !strings.Contains(r.stderr, "symbolic link") {
+								t.Fatalf("%v stderr = %q, want symbolic link message", args, r.stderr)
+							}
+							return
+						}
+
+						if r.err != nil || r.result.Status != 0 {
+							t.Fatalf("%v failed for %s: status=%d err=%v stderr=%q", args, sub, r.result.Status, r.err, r.stderr)
+						}
+						if _, lerr := os.Lstat(h.path(op.linkName)); !os.IsNotExist(lerr) {
+							t.Fatalf("%v left symlink %q behind: lstat err=%v", args, op.linkName, lerr)
+						}
+						linkOutBytes, err := os.ReadFile(h.path(op.linkOut))
+						testutil.FailErr(t, "read link output", err)
+						op.checkOut(t, linkOutBytes, "linked\n")
+						if _, serr := os.Stat(targetAbs); serr != nil {
+							t.Fatalf("%v removed symlink target %q: %v", args, targetAbs, serr)
+						}
+					})
+				}
+			}
+		})
 	}
 }

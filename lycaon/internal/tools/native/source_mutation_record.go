@@ -112,6 +112,8 @@ type agentMutation struct {
 	AfterSHA256     string
 	BeforeSize      int64
 	AfterSize       int64
+	BeforeFromDraft bool
+	AfterFromDraft  bool
 	IsDir           bool
 	IsLink          bool
 	Recursive       bool

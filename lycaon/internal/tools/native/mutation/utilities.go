@@ -77,11 +77,8 @@ func runRm(inv *invocation) error {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
 	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
-		bound, err := inv.bind(operand, true)
+		bound, err := inv.bindPath(operand, true)
 		if err != nil {
-			return 0, err
-		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
 			return 0, err
 		}
 		dirs, err := inv.directoriesUnder(bound.Resolved.Abs)
@@ -112,16 +109,13 @@ func runRmdir(inv *invocation) error {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
 	return inv.eachReviewed(inv.operands(), func(inv *invocation, operand string) (int, error) {
-		bound, err := inv.bind(operand, true)
+		bound, err := inv.bindPath(operand, true)
 		if err != nil {
 			return 0, err
 		}
 		if info, err := os.Lstat(bound.Resolved.Abs); err == nil && !info.IsDir() {
 			inv.fail(operand, projectpaths.UtilityMessage(syscall.ENOTDIR))
 			return 0, nil
-		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, bound.Resolved.Abs, true); err != nil {
-			return 0, err
 		}
 		result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{Memory: inv.owners.Revisions.Memory, Paths: []string{bound.Resolved.Abs}}, inv.tc)
 		return len(result.Deleted), err
@@ -144,14 +138,11 @@ func runMv(inv *invocation) error {
 	}
 	noClobber := inv.flag("-n")
 	return inv.each(sources, func(operand string) (int, error) {
-		source, err := inv.bind(operand, true)
+		source, err := inv.bindPath(operand, true)
 		if err != nil {
 			return 0, err
 		}
-		if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, source.Resolved.Abs, true); err != nil {
-			return 0, err
-		}
-		to, err := inv.destinationEntry(dest, source.Resolved.Abs, len(sources) > 1)
+		to, err := inv.destinationPath(dest, source.Resolved.Abs, len(sources) > 1)
 		if err != nil {
 			return 0, err
 		}

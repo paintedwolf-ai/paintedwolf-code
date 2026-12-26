@@ -134,10 +134,6 @@ func (b *editorDocumentsBridge) PublishDraft(
 		}
 		return pythondocuments.DocumentRevision{}, true, err
 	}
-	if res.PublicationError != nil {
-		return pythondocuments.DocumentRevision{}, true, res.PublicationError
-	}
-
 	if _, ok := native.DecodeEditableText(data); ok {
 		var before *string
 		if !beforeDoc.Absent || beforeDoc.Text != "" {
@@ -147,7 +143,11 @@ func (b *editorDocumentsBridge) PublishDraft(
 		native.RecordFileEdit(b.tc, rootID, relPath, before, res.Document.Text, false)
 	}
 
-	return pythondocuments.RevisionFromEditorDraft(rootID, branch, editorDraftFromDocument(res.Document)), true, nil
+	rev := pythondocuments.RevisionFromEditorDraft(rootID, branch, editorDraftFromDocument(res.Document))
+	if res.PublicationError != nil {
+		return rev, true, res.PublicationError
+	}
+	return rev, true, nil
 }
 
 // applyReviewed puts an edit through the review every other write to an open

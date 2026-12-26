@@ -128,6 +128,19 @@ func (inv *invocation) bindStructured(operand string) (projectpaths.BoundPath, e
 	return bound, nil
 }
 
+// bindPath resolves one operand without saving open editor drafts to disk,
+// so operations that review before writing/removing can ask first.
+func (inv *invocation) bindPath(operand string, write bool) (projectpaths.BoundPath, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, write)
+	if err != nil {
+		return projectpaths.BoundPath{}, err
+	}
+	if bound.Null {
+		return projectpaths.BoundPath{}, inv.usage(operand, "a filesystem path, not the null device")
+	}
+	return bound, nil
+}
+
 // bind resolves one operand through the invocation cwd under mutation or
 // read scope and returns the absolute address the owner re-resolves.
 func (inv *invocation) bind(operand string, write bool) (projectpaths.BoundPath, error) {
@@ -258,6 +271,21 @@ func (inv *invocation) destinationDisplay(dest, to string) string {
 		return to
 	}
 	return destinationDisplay(dest, bound.Resolved.Abs, to)
+}
+
+func (inv *invocation) destinationPath(dest string, source string, many bool) (string, error) {
+	bound, err := inv.bindPath(dest, true)
+	if err != nil {
+		return "", err
+	}
+	info, statErr := os.Stat(bound.Resolved.Abs)
+	if statErr == nil && info.IsDir() {
+		return filepath.Join(bound.Resolved.Abs, filepath.Base(source)), nil
+	}
+	if many {
+		return "", inv.usage(dest, "an existing directory for several sources")
+	}
+	return bound.Resolved.Abs, nil
 }
 
 func (inv *invocation) destinationEntry(dest string, source string, many bool) (string, error) {

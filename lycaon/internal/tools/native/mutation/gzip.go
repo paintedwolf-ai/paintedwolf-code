@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -276,11 +275,18 @@ func (inv *invocation) captureGzipInput(operand string, maximum int64, limit str
 	}
 	defer captured.Close()
 	data := append([]byte(nil), captured.Bytes...)
-	var modified time.Time
-	if info, statErr := os.Stat(bound.Resolved.Abs); statErr == nil {
-		modified = info.ModTime()
+	return data, captured.ModTime, captured.Revision, bound.Resolved.Abs, nil
+}
+
+func (inv *invocation) inspectReplaceLink(operand string) (toolcontract.ExecutionRevision, bool, error) {
+	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
 	}
-	return data, modified, captured.Revision, bound.Resolved.Abs, nil
+	if bound.Null {
+		return toolcontract.ExecutionRevision{}, false, nil
+	}
+	return inv.owners.Revisions.CaptureLinkRevision(inv.ctx, inv.tc, bound.Resolved.Abs)
 }
 
 func (inv *invocation) gunzipFile(operand string) ([]byte, toolcontract.ExecutionRevision, string, error) {
@@ -330,41 +336,56 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	type preparedEntry struct {
 		replacement
 		pin     toolcontract.ExecutionRevision
+		linkPin toolcontract.ExecutionRevision
+		isLink  bool
 		absPath string
 		ready   bool
 	}
 	prepared := make([]preparedEntry, len(operands))
 	publishes := false
-	inv.tc = native.ReviewBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+	reviewedTC, reviewErr := native.ReviewCoupledBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
 		preparing := inv.preparing(tc)
 		if next.removes {
 			if !publishes {
 				return nil
 			}
-			_, _, err := preparing.removeReplaced(next.operand, nil)
+			_, _, err := preparing.removeReplaced(next.operand, nil, false)
 			return stopping(err)
 		}
 		publishes = false
+		linkPin, isLink, err := preparing.inspectReplaceLink(next.operand)
+		if err != nil {
+			return stopping(err)
+		}
+		if isLink && !inv.flag("-f") {
+			return nil
+		}
 		made, pin, absPath, err := convert(preparing, next.operand)
 		if err != nil || made.output == "" {
 			return stopping(err)
 		}
-		prepared[next.index] = preparedEntry{replacement: made, pin: pin, absPath: absPath, ready: true}
+		prepared[next.index] = preparedEntry{replacement: made, pin: pin, linkPin: linkPin, isLink: isLink, absPath: absPath, ready: true}
 		_, err = preparing.publishCreated(made.output, made.data, !inv.flag("-f"))
 		err = stopping(err)
 		// Preparing stops at the review of a file that would be published.
 		publishes = err != nil
 		return err
 	})
+	if reviewErr != nil {
+		return reviewErr
+	}
+	inv.tc = reviewedTC
 	removedPaths := make(map[string]bool)
 	for i, operand := range operands {
 		if err := inv.ctx.Err(); err != nil {
 			return err
 		}
 		var (
-			made replacement
-			pin  toolcontract.ExecutionRevision
-			err  error
+			made    replacement
+			pin     toolcontract.ExecutionRevision
+			linkPin toolcontract.ExecutionRevision
+			isLink  bool
+			err     error
 		)
 		if entry := prepared[i]; entry.ready {
 			if verifyErr := inv.owners.Revisions.Verify(inv.ctx, inv.tc, entry.pin); verifyErr != nil {
@@ -379,8 +400,20 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 				}
 				return verifyErr
 			}
-			made, pin = entry.replacement, entry.pin
+			made, pin, linkPin, isLink = entry.replacement, entry.pin, entry.linkPin, entry.isLink
 		} else {
+			linkPin, isLink, err = inv.inspectReplaceLink(operand)
+			if err != nil {
+				if reason, ok := ordinary(err); ok {
+					inv.fail(operand, reason)
+					continue
+				}
+				return err
+			}
+			if isLink && !inv.flag("-f") {
+				inv.fail(operand, "is a symbolic link -- ignored")
+				continue
+			}
 			made, pin, _, err = convert(inv, operand)
 			if err != nil {
 				if reason, ok := ordinary(err); ok {
@@ -404,7 +437,11 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 		if !published || keep {
 			continue
 		}
-		removed, absPath, err := inv.removeReplaced(operand, &pin)
+		deletePin := pin
+		if isLink {
+			deletePin = linkPin
+		}
+		removed, absPath, err := inv.removeReplaced(operand, &deletePin, isLink)
 		inv.effects += removed
 		if err != nil {
 			if reason, ok := ordinary(err); ok {
@@ -420,7 +457,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	return nil
 }
 
-func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision) (int, string, error) {
+func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision, expectedLink bool) (int, string, error) {
 	bound, err := inv.paths.Bind(inv.ctx, operand, true)
 	if err != nil {
 		return 0, "", err
@@ -431,6 +468,7 @@ func (inv *invocation) removeReplaced(operand string, expected *toolcontract.Exe
 	result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{
 		Memory:           inv.owners.Revisions.Memory,
 		ExpectedRevision: expected,
+		ExpectedLink:     expectedLink,
 		Paths:            []string{bound.Resolved.Abs},
 		FilesOnly:        true,
 	}, inv.tc)

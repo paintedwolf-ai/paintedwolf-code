@@ -41,10 +41,12 @@ func reviewAgentMutation(ctx context.Context, tc tools.ToolContext, m agentMutat
 		// A removed or replaced entry is the entry itself, never a link's target.
 		verifyTarget = verifyEntrySnapshot
 	}
-	if err := verifyTarget(ctx, target, m.BeforeSHA256, m.IsDir); err != nil {
-		return err
+	if !m.BeforeFromDraft {
+		if err := verifyTarget(ctx, target, m.BeforeSHA256, m.IsDir); err != nil {
+			return err
+		}
 	}
-	if m.FromAbsPath != "" {
+	if m.FromAbsPath != "" && !m.AfterFromDraft {
 		return verifyMutationSnapshot(ctx, from, m.AfterSHA256, m.IsDir)
 	}
 	return nil

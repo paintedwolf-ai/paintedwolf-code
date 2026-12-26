@@ -673,10 +673,15 @@ func (e *Executor) bindPreflightStageOperation(evalTool string, command toolcont
 	} else {
 		return nil
 	}
+	readOnly := evalTC.Source.ReadOnly || evalTC.Source.AskMode
 	mode := ""
 	for _, form := range def.Facts().Commands {
 		if form.Name == opCommand && len(form.Effects) > 0 {
-			mode = form.Effects[0].Mode
+			if selected, ok := form.SelectMode(toolcontract.ModeFacts{ReadOnlyAuthority: readOnly}); ok {
+				mode = selected
+			} else {
+				mode = form.Effects[0].Mode
+			}
 			break
 		}
 	}

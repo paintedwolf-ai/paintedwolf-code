@@ -52,6 +52,7 @@ type deleteResponse struct {
 type DeleteInput struct {
 	Memory           *toolcontract.ProgramMemory     `json:"-"`
 	ExpectedRevision *toolcontract.ExecutionRevision `json:"-"`
+	ExpectedLink     bool                            `json:"-"`
 	Paths            []string
 	FilesOnly        bool
 	Recursive        bool
@@ -126,41 +127,89 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if err != nil {
 		return err
 	}
-	if in.ExpectedRevision != nil {
-		unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
-		if unsavedErr != nil {
-			return unsavedErr
+	revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
+	unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
+	if unsavedErr != nil {
+		return unsavedErr
+	}
+	if in.ExpectedRevision != nil && (in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision || unsaved) {
+		if err := revisions.Verify(ctx, tctx, *in.ExpectedRevision); err != nil {
+			return err
 		}
-		if in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision || unsaved {
-			revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
-			if err := revisions.Verify(ctx, tctx, *in.ExpectedRevision); err != nil {
-				return err
+	}
+	var (
+		draftEvidence *agentFileEvidence
+		beforeRemove  func() (agentFileEvidence, error)
+	)
+	if unsaved {
+		draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, resolved, 0)
+		if draftErr != nil {
+			return draftErr
+		}
+		if ok {
+			defer draftRelease()
+			draftEvidence = &agentFileEvidence{
+				exists:  true,
+				content: draftBytes,
+				sha256:  draftRev.ContentSHA256,
+				size:    draftRev.ContentBytes,
 			}
-			if in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision {
-				if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
-					return err
+			pin := draftRev
+			if in.ExpectedRevision != nil {
+				pin = *in.ExpectedRevision
+			}
+			beforeRemove = func() (agentFileEvidence, error) {
+				if err := revisions.Verify(ctx, tctx, pin); err != nil {
+					return agentFileEvidence{}, err
 				}
+				if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
+					return agentFileEvidence{}, err
+				}
+				saved, err := captureRemovedEntry(ctx, resolved.EffectLocation(), in.Memory, true)
+				if err != nil {
+					return agentFileEvidence{}, err
+				}
+				if saved.isDir || saved.isLink != in.ExpectedLink || saved.sha256 != pin.ContentSHA256 || saved.size != pin.ContentBytes {
+					if saved.release != nil {
+						saved.release()
+					}
+					display := resolved.DisplayPath
+					if display == "" {
+						display = relSlash
+					}
+					return agentFileEvidence{}, &ExecutionRevisionConflict{
+						Path:    display,
+						Pinned:  pin,
+						Current: currentDiskRevision(pin.Role, pin.RootID, pin.Path, saved.sha256, saved.size),
+					}
+				}
+				return saved, nil
 			}
 		}
 	}
 	info, err := os.Lstat(resolved.Abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if in.ExpectedRevision != nil {
-				display := resolved.DisplayPath
-				if display == "" {
-					display = relSlash
+			if draftEvidence != nil {
+				info = nil
+			} else {
+				if in.ExpectedRevision != nil {
+					display := resolved.DisplayPath
+					if display == "" {
+						display = relSlash
+					}
+					return &ExecutionRevisionConflict{Path: display, Pinned: *in.ExpectedRevision, Cause: err}
 				}
-				return &ExecutionRevisionConflict{Path: display, Pinned: *in.ExpectedRevision, Cause: err}
+				if in.Force {
+					return nil
+				}
+				return &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
 			}
-			if in.Force {
-				return nil
-			}
-			return &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
+		} else {
+			return fmt.Errorf("delete %s: %w", path, err)
 		}
-		return fmt.Errorf("delete %s: %w", path, err)
 	}
-	if info.IsDir() {
+	if info != nil && info.IsDir() {
 		if in.FilesOnly {
 			return &toolrejection.ToolReject{Code: policycode.DeleteIsDirectory, Data: map[string]any{"path": relSlash}}
 		}
@@ -185,16 +234,19 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 				displayPath = filepath.ToSlash(resolved.ScopeRel)
 			}
 			if err := removeAgentTree(ctx, tctx, resolvedMutationTarget(resolved), displayPath, summary.bytes, in.Memory, func() ([]sourceeffect.ReviewedFile, error) {
-				if len(summary.policyTargets) == 0 {
-					return nil, nil
-				}
-				reviewed := make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
-				for _, target := range summary.policyTargets {
-					item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
-					if err != nil {
-						return nil, err
+				var reviewed []sourceeffect.ReviewedFile
+				if len(summary.policyTargets) > 0 {
+					reviewed = make([]sourceeffect.ReviewedFile, 0, len(summary.policyTargets))
+					for _, target := range summary.policyTargets {
+						item, err := reviewAgentTreePolicyRemoval(ctx, tctx, target, in.Memory)
+						if err != nil {
+							return nil, err
+						}
+						reviewed = append(reviewed, item)
 					}
-					reviewed = append(reviewed, item)
+				}
+				if err := SaveResolvedDrafts(ctx, tctx, resolved, true); err != nil {
+					return nil, err
 				}
 				return reviewed, nil
 			}); err != nil {
@@ -206,8 +258,14 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 			return nil
 		}
 	}
-	removed := removedText(ctx, tctx, resolved, info)
-	if err := removeAgentPathExpected(ctx, tctx, resolvedMutationTarget(resolved), in.Memory, in.ExpectedRevision); err != nil {
+	var removed *string
+	if draftEvidence != nil {
+		s := string(draftEvidence.content)
+		removed = &s
+	} else {
+		removed = removedText(ctx, tctx, resolved, info)
+	}
+	if err := removeAgentPathDraft(ctx, tctx, resolvedMutationTarget(resolved), in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove); err != nil {
 		var conflict *ExecutionRevisionConflict
 		if errors.As(err, &conflict) {
 			return conflict

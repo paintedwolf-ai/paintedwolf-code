@@ -401,6 +401,12 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 				c := conflictErr.Conflict
 				return PublishResult{Conflict: &c}, err
 			}
+			if handled && rev.HasIdentity() {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(req.Bytes)),
+				}, err
+			}
 			return PublishResult{}, err
 		}
 		if handled {
@@ -462,6 +468,39 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 	}
 	if s.door == nil {
 		return PublishResult{}, ErrMutationDoorUnavailable
+	}
+	if s.editor != nil && req.HasModifiedBytes {
+		rel := cleanRelPath(req.Target.RelPath)
+		rev, handled, err := s.editor.PublishDraft(ctx, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, req.Bytes)
+		if err != nil {
+			var conflictErr *RevisionConflictError
+			if errors.As(err, &conflictErr) {
+				c := conflictErr.Conflict
+				return PublishResult{Conflict: &c}, err
+			}
+			if handled && rev.HasIdentity() {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(req.Bytes)),
+				}, err
+			}
+			return PublishResult{}, err
+		}
+		if handled {
+			if _, rmErr := s.door.RemovePath(ctx, PublishDeleteRequest{
+				Target:       req.Source,
+				BaseRevision: req.SourceBaseRevision,
+			}); rmErr != nil {
+				return PublishResult{
+					CommittedRevision: rev,
+					BytesWritten:      int64(len(req.Bytes)),
+				}, rmErr
+			}
+			return PublishResult{
+				CommittedRevision: rev,
+				BytesWritten:      int64(len(req.Bytes)),
+			}, nil
+		}
 	}
 	return s.door.RenamePath(ctx, req)
 }
