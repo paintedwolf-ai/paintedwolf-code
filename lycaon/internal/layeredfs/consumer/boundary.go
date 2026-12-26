@@ -170,7 +170,7 @@ func (e *Engine) VisibilityFacts() observation.VisibilityFacts {
 // GuardLiveConsumerPath enforces the structural contract that live consumers must read
 // through the mounted workspace view and never bypass it via BackingDir or raw lower paths.
 func (e *Engine) GuardLiveConsumerPath(rootID, candidateAbsPath string) error {
-	cleanCandidate := filepath.Clean(strings.TrimSpace(candidateAbsPath))
+	cleanCandidate := filepath.Clean(candidateAbsPath)
 	if cleanCandidate == "" || !filepath.IsAbs(cleanCandidate) {
 		return fmt.Errorf("%w: non-absolute path %q", ErrDirectBackingAccessForbidden, candidateAbsPath)
 	}
@@ -215,7 +215,7 @@ func (e *Engine) ResolveMountedPath(qpath layeredfs.QualifiedPath) (string, erro
 
 // IsInternalStoragePath reports whether rel is an internal storage or VCS metadata path.
 func IsInternalStoragePath(rel string) bool {
-	cleaned := path.Clean(strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(rel)), "/"))
+	cleaned := path.Clean(strings.TrimPrefix(filepath.ToSlash(rel), "/"))
 	if cleaned == "." || cleaned == "" {
 		return false
 	}
@@ -233,13 +233,9 @@ func normalizeQualifiedPath(qpath layeredfs.QualifiedPath) (layeredfs.QualifiedP
 	if rootID == "" {
 		return layeredfs.QualifiedPath{}, ErrUnknownRoot
 	}
-	rawRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(qpath.Rel)), "/")
-	if rawRel == "" {
-		rawRel = "."
-	}
-	cleaned := path.Clean(rawRel)
-	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return layeredfs.QualifiedPath{}, fmt.Errorf("%w: %q", ErrPathEscape, qpath.Rel)
+	cleaned, err := layeredfs.SanitizeRelPath(qpath.Rel)
+	if err != nil {
+		return layeredfs.QualifiedPath{}, fmt.Errorf("%w: %w", ErrPathEscape, err)
 	}
 	return layeredfs.QualifiedPath{RootID: rootID, Rel: cleaned}, nil
 }

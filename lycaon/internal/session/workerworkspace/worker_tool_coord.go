@@ -214,7 +214,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 
 // AfterWorkerWrite refreshes the board so pulse lines show live touches.
 func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) {
-	if m != nil && strings.TrimSpace(relPath) != "" {
+	if m != nil && relPath != "" {
 		m.RecordUpperWrite(tctx.Identity.WorkerJobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
 	}
 	if m == nil || m.events == nil || strings.TrimSpace(tctx.Identity.ProjectID) == "" {

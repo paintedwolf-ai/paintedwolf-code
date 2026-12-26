@@ -171,10 +171,11 @@ func readObservationNodes(root *os.Root, directory *observationDirectory, dir st
 }
 
 func validateObservationDirectory(root Root, dir string) error {
-	if root.Only != "" && normalizeDir(dir) != "." || root.hidden(dir) {
+	dir = normalizeDir(dir)
+	if filepath.IsAbs(dir) || sandbox.HasParentTraversal(dir) || filepath.ToSlash(filepath.Clean(dir)) != dir {
 		return os.ErrPermission
 	}
-	if filepath.IsAbs(dir) || sandbox.HasParentTraversal(dir) {
+	if root.Only != "" && dir != "." || root.hidden(dir) {
 		return os.ErrPermission
 	}
 	absolute := filepath.Join(root.Path, filepath.FromSlash(dir))

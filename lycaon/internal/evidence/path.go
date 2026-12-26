@@ -41,12 +41,16 @@ func NormalizeCitationPath(projectDir, token string) (string, bool) {
 
 // ResolveCitationAbs resolves a citation inside the project boundary.
 func ResolveCitationAbs(projectDir, token string) (absPath, relPath string, ok bool) {
-	token = NormalizeLedgerPath(token)
-	if token == "" || sandbox.HasParentTraversal(token) {
+	return ResolveRecordedAbs(strings.TrimSpace(projectDir), NormalizeLedgerPath(token))
+}
+
+// ResolveRecordedAbs checks an existing file address or a proposed destination
+// inside the same boundary without rewriting its name as a citation.
+func ResolveRecordedAbs(projectDir, token string) (absPath, relPath string, ok bool) {
+	if token == "" || strings.ContainsRune(token, 0) || sandbox.HasParentTraversal(token) {
 		return "", "", false
 	}
 
-	projectDir = strings.TrimSpace(projectDir)
 	if projectDir == "" {
 		return "", "", false
 	}

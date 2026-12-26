@@ -55,7 +55,7 @@ func (e *Engine) SurveyBranch(ctx context.Context, opts SurveyOptions) (SurveyRe
 	if err != nil {
 		return SurveyResult{}, err
 	}
-	prefix := strings.Trim(strings.TrimSpace(opts.PathPrefix), "/")
+	prefix := strings.Trim(opts.PathPrefix, "/")
 	if prefix == "." {
 		prefix = ""
 	}
