@@ -100,6 +100,8 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
   let chainCount = 0;
   let chainFailed = false;
   let chainRevision: number | undefined;
+  const inFlightDrafts = new Map<string, string>();
+  const draftKey = (sessionId: string, itemId: string) => `${sessionId}\0${itemId}`;
 
   const hasUnsavedEdits = (sessionId: string) => {
     const sessionDrafts = memory.currentDrafts[sessionId];
@@ -282,6 +284,22 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     syncArrangeHold(false, targetId);
   });
 
+  const queueDraftUpdate = (sid: string, itemId: string, text: string): Promise<boolean> => {
+    const trimmed = text.trim();
+    const key = draftKey(sid, itemId);
+    inFlightDrafts.set(key, trimmed);
+    return runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, itemId, trimmed, rev), {
+      targetSessionId: sid,
+      arrangeMutation: true,
+      dependsOnChain: true,
+      onSuccess: () => clearDraftIfMatches(sid, itemId, trimmed),
+    }).finally(() => {
+      if (inFlightDrafts.get(key) === trimmed) {
+        inFlightDrafts.delete(key);
+      }
+    });
+  };
+
   const flushSessionDrafts = (sid: string, onlyItemId?: string): { removedTarget: boolean } => {
     const sessionDrafts = memory.currentDrafts[sid];
     if (!sessionDrafts) return { removedTarget: false };
@@ -303,12 +321,10 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         });
         continue;
       }
-      void runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, itemId, trimmed, rev), {
-        targetSessionId: sid,
-        arrangeMutation: true,
-        dependsOnChain: true,
-        onSuccess: () => clearDraftIfMatches(sid, itemId, trimmed),
-      });
+      if (inFlightDrafts.get(draftKey(sid, itemId)) === trimmed) {
+        continue;
+      }
+      void queueDraftUpdate(sid, itemId, trimmed);
     }
     return { removedTarget };
   };
@@ -392,11 +408,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       if (sid && memory.currentDrafts[sid]?.[id] === undefined) {
         setSessionDraft(sid, id, text);
       }
-      return runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, id, text, rev), {
-        targetSessionId: sid,
-        arrangeMutation: true,
-        onSuccess: () => clearDraftIfMatches(sid, id, text),
-      });
+      return queueDraftUpdate(sid, id, text);
     },
     send: () => {
       const sid = deps.sessionId();
