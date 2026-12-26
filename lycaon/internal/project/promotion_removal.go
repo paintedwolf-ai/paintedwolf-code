@@ -132,7 +132,7 @@ func (plan *stageManifest) emptyDraft() bool {
 		return len(plan.Entries) == 0
 	}
 	entry := plan.Entries[0]
-	return finderMetadata(entry.Rel, entry.Kind == "file")
+	return fseffect.FinderMetadata(entry.Rel, entry.Kind == "file")
 }
 
 func (tree *promotionTree) verifyRemoval(p *Promotion) error {
