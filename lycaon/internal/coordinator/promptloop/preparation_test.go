@@ -124,33 +124,33 @@ type i7BoardHook struct {
 	staticEmitted bool
 }
 
-func (b *i7BoardHook) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool) {
+func (b *i7BoardHook) PrependBoardIfChanged(_ context.Context, _ *api.Session, _ prompts.Reader, run api.CoordinatorRunContext) (string, bool, error) {
 	if b.staticBlock != "" {
 		if b.staticEmitted {
-			return "", false
+			return "", false, nil
 		}
 		b.staticEmitted = true
 		b.lastBlock = b.staticBlock
-		return b.staticBlock, true
+		return b.staticBlock, true, nil
 	}
 	if b.targetWrites == 0 || b.orient.writes >= b.targetWrites {
-		return "", false
+		return "", false, nil
 	}
 	phase := run.CurrentPhase
 	if phase == "" {
 		phase = fmt.Sprintf("pass-%d", b.renders)
 	}
 	if b.orientedPhase == phase && b.renders > 0 {
-		return "", false
+		return "", false, nil
 	}
 	b.orientedPhase = phase
 	b.renders++
 	b.lastBlock = fmt.Sprintf("board-%s-%d", phase, b.renders)
-	return b.lastBlock, true
+	return b.lastBlock, true, nil
 }
 
-func (b *i7BoardHook) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool) {
-	return "", false
+func (b *i7BoardHook) WorkerBoard(context.Context, *api.Session, prompts.Reader) (string, bool, error) {
+	return "", false, nil
 }
 
 func (b *i7BoardHook) BoardInjectHash(string) string {
@@ -196,8 +196,8 @@ type i7PolicyStub struct {
 	metas []tools.ToolMeta
 }
 
-func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p i7PolicyStub) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 
 func (i7PolicyStub) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
@@ -338,7 +338,7 @@ func newI7Fixture(
 		Policy:                i7PolicyStub{metas: i7PolicyToolMetas()},
 		ImplementSessionState: stateSrc.ForSession,
 		LoadedTools:           func(string) map[string]bool { return map[string]bool{"command": true} },
-		ProjectRootCount:      func(context.Context, *api.Session) int { return 1 },
+		ProjectRootCount:      func(context.Context, *api.Session) (int, error) { return 1, nil },
 		HostFacts:             func(context.Context, *api.Session) (prompts.HostFacts, error) { return hostFacts, nil },
 		ContextSurfaceDeps: ContextSurfaceDeps{
 			WebSearchEnabled: func() bool { return true },
@@ -398,8 +398,8 @@ func newI7Engine(
 		ImplementSessionState: f.stateSrc.ForSession,
 		SynthesisEvidence:     f.synth,
 		WebSearchEnabled:      func() bool { return true },
-		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
-			return []map[string]any{{"path": f.sess.WorkspacePath}}, 1, f.sess.WorkspacePath, 0
+		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
+			return []map[string]any{{"path": f.sess.WorkspacePath}}, 1, f.sess.WorkspacePath, 0, nil
 		},
 		TurnReader: func(ctx context.Context, s *api.Session, h []api.Message, fr inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 			*turnReaderFrames = append(*turnReaderFrames, fr)

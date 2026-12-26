@@ -50,8 +50,8 @@ type registryPolicy struct {
 	metas []tools.ToolMeta
 }
 
-func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return append([]tools.ToolMeta(nil), p.metas...)
+func (p registryPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return append([]tools.ToolMeta(nil), p.metas...), nil
 }
 
 type sequentialClient struct {
@@ -333,7 +333,7 @@ func verifyRealHostParkedVerificationSettlement(t *testing.T, wantEpisodes int) 
 					m, _ := prev.(api.SessionMode)
 					return m, m != ""
 				},
-				ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+				ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 			},
 			Model: promptloop.ModelDeps{LLM: client},
 			Projection: promptloop.ProjectionDeps{

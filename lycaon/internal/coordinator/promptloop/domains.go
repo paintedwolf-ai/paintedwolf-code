@@ -52,7 +52,7 @@ type ContextDeps struct {
 	RootSessionID         func(ctx context.Context, sessionID string) string
 	ResolveEffectiveMode  func(ctx context.Context, sessionID string) (store.RootAuthority, error)
 	ActivateAgentWorkflow func(ctx context.Context, sessionID string) error
-	RefreshRoundMachine   func(context.Context, *api.Session, string) inject.Machine
+	RefreshRoundMachine   func(context.Context, *api.Session, string) (inject.Machine, error)
 	Policy                toolpolicy.Engine
 	BuildMessages         func(ctx context.Context, sess *api.Session, history []api.Message, frame *inject.CoordinatorTurnFrame) ([]api.Message, error)
 	ImplementSessionState func(ctx context.Context, sess *api.Session) surface.ImplementSessionState
@@ -71,7 +71,7 @@ type ContextDeps struct {
 	// WorkerAffordances derives transient worker-control tools and observed
 	// worker round ordinals from the coordinator session's current workers.
 	WorkerAffordances func(ctx context.Context, sess *api.Session, history []api.Message) WorkerToolAffordances
-	ProjectRootCount  func(ctx context.Context, sess *api.Session) int
+	ProjectRootCount  func(ctx context.Context, sess *api.Session) (int, error)
 	// HostFacts resolves the session facts every request Reader derives from.
 	HostFacts func(ctx context.Context, sess *api.Session) (prompts.HostFacts, error)
 

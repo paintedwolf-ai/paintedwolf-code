@@ -1,6 +1,8 @@
 package coordinatorcontrol
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -80,6 +82,66 @@ func TestPopulatePreparationFrameProjectsAuthoritativeRootCount(t *testing.T) {
 				t.Fatalf("frame.OverlayRootPaths = %v, want %v", frame.OverlayRootPaths, tc.overlayRoots)
 			}
 		})
+	}
+}
+
+type failOnceProjectReader struct {
+	base    *project.SQLRegistry
+	failErr error
+	failed  bool
+}
+
+func (f *failOnceProjectReader) Get(ctx context.Context, id string) (*project.Project, error) {
+	if !f.failed {
+		f.failed = true
+		return nil, f.failErr
+	}
+	return f.base.Get(ctx, id)
+}
+
+func TestPopulatePreparationFrameFailsWhenProjectUnreadableOnceAndRecovers(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "prep-frame-fail-once.db")
+	projects := project.NewSQLRegistry(sqlDB)
+	sessions := store.NewSQL(sqlDB).Sessions
+
+	rootDir := t.TempDir()
+	rootedProj, err := projecttest.CreateWithRoot(ctx, projects, rootDir)
+	testutil.FailErr(t, "create rooted project", err)
+
+	readErr := errors.New("temporary project store outage")
+	workspace := sessionscope.New(sessions)
+	workspace.SetProjects(&failOnceProjectReader{base: projects, failErr: readErr})
+
+	svc := &Service{
+		Context: &promptsource.Context{Workspace: workspace},
+		Model:   &promptsource.Model{Workspace: workspace},
+	}
+
+	sess := &api.Session{
+		ID:        "sess-fail-once",
+		ProjectID: rootedProj.ID,
+		Posture:   api.SessionPostureBuild,
+	}
+	var first inject.CoordinatorTurnFrame
+	if err := svc.populatePreparationFrame(ctx, sess, []string{rootDir}, &first); !errors.Is(err, readErr) {
+		t.Fatalf("first populatePreparationFrame err = %v, want %v", err, readErr)
+	}
+	var second inject.CoordinatorTurnFrame
+	testutil.FailErr(t, "second populatePreparationFrame", svc.populatePreparationFrame(ctx, sess, []string{rootDir}, &second))
+	if second.ProjectRootCount != 1 {
+		t.Fatalf("second frame.ProjectRootCount = %d, want 1", second.ProjectRootCount)
+	}
+
+	// A chat that genuinely has no project still prepares with zero roots.
+	noProjectSess := &api.Session{
+		ID:      "sess-no-project",
+		Posture: api.SessionPostureBuild,
+	}
+	var noProjectFrame inject.CoordinatorTurnFrame
+	testutil.FailErr(t, "no-project populatePreparationFrame", svc.populatePreparationFrame(ctx, noProjectSess, nil, &noProjectFrame))
+	if noProjectFrame.ProjectRootCount != 0 {
+		t.Fatalf("no-project frame.ProjectRootCount = %d, want 0", noProjectFrame.ProjectRootCount)
 	}
 }
 

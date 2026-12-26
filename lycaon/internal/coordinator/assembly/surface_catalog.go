@@ -216,7 +216,11 @@ func (e *promptSurface) commandJobsReader(
 	)
 	if coordinator {
 		if frame.Roster == nil {
-			frame.Roster = e.resolveTurnRoster(ctx, sess, frame, history, turn)
+			roster, err := e.resolveTurnRoster(ctx, sess, frame, history, turn)
+			if err != nil {
+				return prompts.Reader{}, nil, err
+			}
+			frame.Roster = roster
 		}
 		reader, err = e.turnReader(ctx, sess, frame, history, turn)
 	} else {

@@ -232,8 +232,8 @@ func TestAttachSkillReadRootsPrefersMachine(t *testing.T) {
 
 func TestCompileMachineZeroSession(t *testing.T) {
 	var mgr *profiles.Service
-	if got := mgr.CompileMachine(context.Background(), nil, "coordinator"); got.Compiled() {
-		t.Fatalf("nil compile = %+v", got)
+	if got, err := mgr.CompileMachine(context.Background(), nil, "coordinator"); err != nil || got.Compiled() {
+		t.Fatalf("nil compile = (%+v, %v)", got, err)
 	}
 }
 

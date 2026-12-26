@@ -97,8 +97,8 @@ func (c *scriptedWaitLLM) Stream(ctx context.Context, req modelcall.CompletionRe
 
 type noopTurnPolicy struct{ metas []tools.ToolMeta }
 
-func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) []tools.ToolMeta {
-	return p.metas
+func (p noopTurnPolicy) ListForPrompt(context.Context, *api.Session, string) ([]tools.ToolMeta, error) {
+	return p.metas, nil
 }
 func (noopTurnPolicy) EvaluateInvoke(context.Context, *api.Session, string, map[string]any) error {
 	return nil
@@ -252,7 +252,7 @@ func (h *terminalWaitHarness) runAgentToolTurn(ctx context.Context, call api.Too
 			BuildMessages: func(_ context.Context, _ *api.Session, history []api.Message, _ *inject.CoordinatorTurnFrame) ([]api.Message, error) {
 				return history, nil
 			},
-			ProjectRootCount: func(context.Context, *api.Session) int { return 1 },
+			ProjectRootCount: func(context.Context, *api.Session) (int, error) { return 1, nil },
 		},
 		Model: promptloop.ModelDeps{LLM: llmClient},
 		Projection: promptloop.ProjectionDeps{

@@ -21,7 +21,11 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 		p.deps.ModelVision = vision
 	}
 	vars := map[string]any{"project_dir": sess.WorkspacePath}
-	if roots, _, activePath, omitted, ok := p.workspaceRootsForTurn(ctx, sess, turn); ok {
+	roots, _, activePath, omitted, ok, err := p.workspaceRootsForTurn(ctx, sess, turn)
+	if err != nil {
+		return "", err
+	}
+	if ok {
 		mergeWorkspaceRootTurnVars(vars, roots, activePath, omitted)
 	}
 	coordinator := surface.IsCoordinatorSession(sess)
@@ -29,7 +33,9 @@ func (p *promptSurface) renderSystemPrefix(ctx context.Context, sess *api.Sessio
 		vars["skills_heading"] = "##"
 	}
 	coordinatorSurface := coordinator && (!frame.Machine.Compiled() || frame.Machine.ProfileID == orchestration.ProfileCoordinator)
-	p.mergeEffectivePromptSurfaceWithTurn(ctx, sess, frame, turn, vars)
+	if err := p.mergeEffectivePromptSurfaceWithTurn(ctx, sess, frame, turn, vars); err != nil {
+		return "", err
+	}
 	pe, revision, err := p.projectPromptsSnapshot(ctx, sess)
 	if err != nil {
 		return "", err
@@ -61,7 +67,11 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 	if coordinator {
 		profile, _ := prompt.coordinatorProfile(ctx, sess, frame, history, turn)
 		turn.SurfaceID = profile.SurfaceID
-		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		roster, err := prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		if err != nil {
+			return nil, err
+		}
+		frame.Roster = roster
 		prompt.stampSessionState(ctx, sess, &frame)
 	}
 	rendered, err := prompt.renderSystemPrefix(ctx, sess, frame, history, turn, deps.ModelVision)
@@ -78,7 +88,11 @@ func (e *AssemblyEngine) BuildKnownPrefix(ctx context.Context, sess *api.Session
 		messages = deps.EnrichHistory(sess.ID, messages)
 	}
 	if coordinator {
-		messages = contextAssembler.interleaveSourceBriefs(ctx, sess, frame, history, turn, messages)
+		var briefErr error
+		messages, briefErr = contextAssembler.interleaveSourceBriefs(ctx, sess, frame, history, turn, messages)
+		if briefErr != nil {
+			return nil, briefErr
+		}
 		messages = contextAssembler.interleaveViewContexts(ctx, sess, frame, history, turn, messages)
 	}
 	messages = contextAssembler.interleaveSkillGuidance(ctx, sess, frame.Machine.ProfileID, frame, history, turn, messages)

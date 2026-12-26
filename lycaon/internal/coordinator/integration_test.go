@@ -33,9 +33,9 @@ import (
 )
 
 func stubWorkspaceRootsOne() assembly.WorkspaceRootsLoader {
-	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int) {
+	return func(_ context.Context, sess *api.Session) ([]map[string]any, int, string, int, error) {
 		if sess == nil || strings.TrimSpace(sess.WorkspacePath) == "" {
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		}
 		path := sess.WorkspacePath
 		return []map[string]any{{
@@ -43,7 +43,7 @@ func stubWorkspaceRootsOne() assembly.WorkspaceRootsLoader {
 			"path":       path,
 			"is_primary": true,
 			"is_active":  true,
-		}}, 1, path, 0
+		}}, 1, path, 0, nil
 	}
 }
 
@@ -204,11 +204,11 @@ func TestBoardEnginePrependOnFirstTurn(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sess.WorkspacePath, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	block, ok := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	block, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if !ok || !strings.Contains(block, "Pack board") {
 		t.Fatalf("block = %q ok=%v", block, ok)
 	}
-	block2, ok2 := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	block2, ok2, _ := engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if ok2 {
 		t.Fatalf("expected no reinject on stable hash/phase, got %q", block2)
 	}
@@ -222,7 +222,7 @@ func TestBoardWillForceInjectOnPhaseChange(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sess.WorkspacePath, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	_, _ = engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	_, _, _ = engine.PrependBoardIfChanged(ctx, sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if !engine.BoardWillForceInject(ctx, sess, api.CoordinatorRunContext{CurrentPhase: "implement"}) {
 		t.Fatal("phase change should force inject")
 	}
@@ -243,7 +243,7 @@ func TestRuntimeSetKickAndBoard(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sess.WorkspacePath, "go.mod"), []byte("module x\n"), 0o644); err != nil {
 		testutil.FailErr(t, "write file", err)
 	}
-	block, ok := rt.Board().PrependBoardIfChanged(context.Background(), sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
+	block, ok, _ := rt.Board().PrependBoardIfChanged(context.Background(), sess, reader, api.CoordinatorRunContext{CurrentPhase: "plan"})
 	if !ok || !strings.Contains(block, "Pack board") {
 		t.Fatalf("board block = %q ok=%v want injected board", block, ok)
 	}

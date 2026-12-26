@@ -187,7 +187,11 @@ func TestWorkerPartialLoadingOffersOnlyTheLoadedTool(t *testing.T) {
 		}
 		offered := offeredNames(req)
 		var out []string
-		for _, meta := range h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID) {
+		listedMetas, listErr := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(context.Background(), sess, req.Debug.ProfileID)
+		if listErr != nil {
+			t.Fatalf("ListForPrompt: %v", listErr)
+		}
+		for _, meta := range listedMetas {
 			if meta.Deferred && !slices.Contains(offered, meta.Name) {
 				out = append(out, meta.Name)
 			}

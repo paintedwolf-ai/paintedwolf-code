@@ -27,9 +27,9 @@ func TestCompletionKeepsOneWiringSnapshot(t *testing.T) {
 		return AgentsMDIndex{Message: api.Message{Content: "replacement wiring"}}
 	}}}
 	engine.SetDeps(withTestTurnReader(AssemblyDeps{Prompts: pe,
-		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int) {
+		WorkspaceRoots: func(context.Context, *api.Session) ([]map[string]any, int, string, int, error) {
 			engine.SetDeps(withTestTurnReader(replacement))
-			return nil, 0, "", 0
+			return nil, 0, "", 0, nil
 		},
 		AgentsMD: AgentsMD{Index: func(context.Context, *api.Session, bool) AgentsMDIndex {
 			oldReads++

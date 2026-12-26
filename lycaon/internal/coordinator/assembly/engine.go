@@ -50,8 +50,8 @@ type ScanGuidanceHook interface {
 }
 
 type BoardPrependHook interface {
-	PrependBoardIfChanged(ctx context.Context, sess *api.Session, reader prompts.Reader, run api.CoordinatorRunContext) (block string, ok bool)
-	WorkerBoard(ctx context.Context, sess *api.Session, reader prompts.Reader) (block string, ok bool)
+	PrependBoardIfChanged(ctx context.Context, sess *api.Session, reader prompts.Reader, run api.CoordinatorRunContext) (block string, ok bool, err error)
+	WorkerBoard(ctx context.Context, sess *api.Session, reader prompts.Reader) (block string, ok bool, err error)
 	BoardInjectHash(sessionID string) string
 	InvalidateOrientation(sessionID string)
 }
@@ -62,7 +62,7 @@ type BoardOrientReadyRecorder interface {
 }
 
 // WorkspaceRootsLoader supplies prompt workspace root rows for a session.
-type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int)
+type WorkspaceRootsLoader func(ctx context.Context, sess *api.Session) (roots []map[string]any, rootCount int, activePath string, omittedCount int, err error)
 
 // ProjectOverlayRootPaths resolves ordered overlay root paths for prompt/rules warm.
 type ProjectOverlayRootPaths func(ctx context.Context, sess *api.Session) []string
@@ -173,7 +173,7 @@ type AssemblyDeps struct {
 	// message that opened the turn.
 	TurnSourceBriefs func(ctx context.Context, sess *api.Session) map[string]inject.SourceChangeBrief
 	// EffectivePromptSurface supplies one project-gated skill/environment view.
-	EffectivePromptSurface func(ctx context.Context, sess *api.Session) prompts.AgentPromptSurface
+	EffectivePromptSurface func(ctx context.Context, sess *api.Session) (prompts.AgentPromptSurface, error)
 }
 
 // SynthesisEvidenceSource supplies evidence_digest blocks and closeout
@@ -291,7 +291,11 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 			return nil, err
 		}
 		// Stamped on the frame so every projection reads one roster.
-		frame.Roster = prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		roster, err := prompt.resolveTurnRoster(ctx, sess, frame, history, turn)
+		if err != nil {
+			return nil, err
+		}
+		frame.Roster = roster
 		prompt.stampSessionState(ctx, sess, &frame)
 	}
 	if turnFrame != nil {
@@ -346,7 +350,10 @@ func (e *AssemblyEngine) BuildCompletionMessages(
 		messages = deps.EnrichHistory(sess.ID, messages)
 	}
 	if coordinator && !sess.IsWorkerChild() {
-		messages = contextAssembler.interleaveSourceBriefs(ctx, sess, frame, history, turn, messages)
+		messages, err = contextAssembler.interleaveSourceBriefs(ctx, sess, frame, history, turn, messages)
+		if err != nil {
+			return nil, err
+		}
 		messages = contextAssembler.interleaveViewContexts(ctx, sess, frame, history, turn, messages)
 	}
 	messages = contextAssembler.interleaveSkillGuidance(ctx, sess, frame.Machine.ProfileID, frame, history, turn, messages)
