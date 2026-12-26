@@ -307,7 +307,7 @@ func (r *watcherRegistry) ensure(ctx context.Context, projectDir string, require
 	if prevKey, ok := r.aliases[abs]; ok && prevKey != key {
 		delete(r.aliases, abs)
 		if !r.hasAliasLocked(prevKey) {
-			if prev := r.byDir[prevKey]; prev != nil && prev.root == abs {
+			if prev := r.byDir[prevKey]; prev != nil {
 				staleWatcher = r.detachWatcherLocked(prevKey)
 			}
 		}

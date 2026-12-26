@@ -114,7 +114,7 @@ func newWorktreeWatcher(root string, maxDirs int, budget *descriptors.WatchRegis
 		refs:        refObserver{root: root, physicalRoot: physicalRoot},
 		syncCh:      make(chan chan SettleStatus),
 	}
-	w.mountMissing = watchMountOutage(root, physicalRoot)
+	w.mountMissing = watchMountOutage(physicalRoot)
 	if w.addMeasuredDir(root) != addRegistered {
 		w.setTruncated(1)
 	}
@@ -332,7 +332,7 @@ func (w *worktreeWatcher) verifyRootHealth() bool {
 		return true
 	}
 	watchLost := rootWatchRemoved || (watched && w.watcher != nil && !w.watcher.HasWatch(w.root))
-	currentInfo, statErr := os.Stat(w.notifyDir())
+	currentInfo, statErr := os.Stat(w.physicalDir())
 	rootMissing := statErr != nil || !currentInfo.IsDir()
 	identityChanged := !rootMissing && rootInfo != nil && !os.SameFile(rootInfo, currentInfo)
 	if !watchLost && !rootMissing && !identityChanged {
@@ -376,7 +376,7 @@ func (w *worktreeWatcher) needsRebind() bool {
 	_, watched := w.watched[w.root]
 	w.mu.Unlock()
 
-	currentInfo, statErr := os.Stat(w.root)
+	currentInfo, statErr := os.Stat(w.physicalDir())
 	if statErr != nil || !currentInfo.IsDir() {
 		w.verifyRootHealth()
 		return false
@@ -391,14 +391,14 @@ func (w *worktreeWatcher) needsRebind() bool {
 
 // watchMountOutage compares mount topology only while recovering coverage. A
 // fresh directory on the same volume is a valid replacement for a lost root.
-func watchMountOutage(root, physicalRoot string) func() bool {
+func watchMountOutage(physicalRoot string) func() bool {
 	mounted := watchMountPoint(physicalRoot)
 	if mounted == "" || filepath.Dir(mounted) == mounted {
 		return nil
 	}
 	underlying := watchMountPoint(filepath.Dir(mounted))
 	return func() bool {
-		physical, err := filepath.EvalSymlinks(root)
+		physical, err := filepath.EvalSymlinks(physicalRoot)
 		if err != nil {
 			return true
 		}
@@ -430,6 +430,15 @@ func watchMountPoint(physicalRoot string) string {
 		return ""
 	}
 	return filepath.Clean(volume.Target)
+}
+
+// physicalDir returns the real watched folder independent of whichever alias
+// opened the watch first.
+func (w *worktreeWatcher) physicalDir() string {
+	if w.key != "" {
+		return w.key
+	}
+	return w.root
 }
 
 // notifyDir returns the ProjectDir to publish for this watcher. While w.root

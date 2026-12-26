@@ -490,3 +490,82 @@ func TestAliasRetargetPreservesIndependentPhysicalWatchOnOldTarget(t *testing.T)
 		})
 	}
 }
+
+// When two projects share one watch (one via symlink, one directly) and the
+// symlink is removed, health and rebind checks still follow the real folder so
+// the remaining project recovers live changes after the folder disappears and
+// returns, regardless of which name registered first.
+func TestSharedWatchRebindsAfterFirstAliasRemovedAndFolderReturns(t *testing.T) {
+	for _, order := range []string{"link_first", "direct_first"} {
+		t.Run(order, func(t *testing.T) {
+			base := t.TempDir()
+			dir := filepath.Join(base, "real")
+			away := filepath.Join(base, "away")
+			link := filepath.Join(base, "link")
+			testutil.FailErr(t, "mkdir real", os.MkdirAll(dir, 0o755))
+			testutil.FailErr(t, "symlink link->real", os.Symlink(dir, link))
+
+			reg := newManualBudgetedRegistry(t, 4096)
+			if order == "link_first" {
+				reg.Ensure(t.Context(), link)
+				reg.Ensure(t.Context(), dir)
+			} else {
+				reg.Ensure(t.Context(), dir)
+				reg.Ensure(t.Context(), link)
+			}
+
+			key := rootKey(dir)
+			reg.mu.Lock()
+			first := reg.byDir[key]
+			reg.mu.Unlock()
+			if first == nil {
+				t.Fatal("shared watcher was not installed")
+			}
+
+			testutil.FailErr(t, "remove link", os.Remove(link))
+			testutil.FailErr(t, "move folder away", os.Rename(dir, away))
+			if first.verifyRootHealth() {
+				t.Fatal("verifyRootHealth reported healthy while real folder was absent")
+			}
+			select {
+			case <-first.done:
+			case <-time.After(3 * time.Second):
+				t.Fatal("faulted watcher did not close after real folder disappeared")
+			}
+
+			testutil.FailErr(t, "restore folder", os.Rename(away, dir))
+			if !first.needsRebind() {
+				t.Fatal("needsRebind = false after real folder returned with first alias removed")
+			}
+
+			reg.Ensure(t.Context(), dir)
+			reg.mu.Lock()
+			rebound := reg.byDir[key]
+			reg.mu.Unlock()
+			if rebound == nil || rebound == first {
+				t.Fatalf("watcher did not rebind after folder returned: first=%p rebound=%p", first, rebound)
+			}
+
+			var mu sync.Mutex
+			var delivered []Event
+			unsub := Subscribe(func(_ context.Context, ev Event) {
+				if rootKey(ev.ProjectDir) != key || ev.Kind != WorktreeChanged {
+					return
+				}
+				mu.Lock()
+				delivered = append(delivered, ev)
+				mu.Unlock()
+			})
+			defer unsub()
+
+			rebound.handleWatcherEvent(t.Context(), fsnotify.Event{Name: filepath.Join(rebound.root, "after-return.go"), Op: fsnotify.Write})
+			reg.debounce.flush(t.Context())
+			mu.Lock()
+			got := append([]Event(nil), delivered...)
+			mu.Unlock()
+			if len(got) != 1 {
+				t.Fatalf("events after rebind = %+v, want 1 live change", got)
+			}
+		})
+	}
+}

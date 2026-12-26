@@ -2,14 +2,14 @@ package search
 
 import (
 	"context"
-	"encoding/json"
+	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/textutil"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 const (
@@ -93,10 +93,7 @@ func (l *rtMemoryLedger) close() {
 	l.releases = nil
 }
 
-type spilledTagRecord struct {
-	Ordinal int      `json:"o"`
-	Entry   tagEntry `json:"e"`
-}
+const spillOrdinalBytes = 8
 
 func (inv *invocation) readtagsSortMemoryLimit() int64 {
 	if v := inv.owners.overrides["sort_memory_bytes"]; v > 0 {
@@ -286,18 +283,16 @@ func spillSortAndEmitTags(
 		}
 		runs = append(runs, run)
 
+		var ordinalBuf [spillOrdinalBytes]byte
 		for _, item := range sortedChunk {
 			if err := inv.ctx.Err(); err != nil {
 				return err
 			}
-			payload, encErr := literaljson.Marshal(spilledTagRecord{Ordinal: item.ordinal, Entry: item.entry})
-			if encErr != nil {
-				return encErr
-			}
-			if err := chargeSpill(int64(len(payload)) + 8); err != nil {
+			binary.BigEndian.PutUint64(ordinalBuf[:], uint64(item.ordinal))
+			if err := chargeSpill(int64(len(ordinalBuf)) + 8); err != nil {
 				return err
 			}
-			if err := run.WriteRecord(payload); err != nil {
+			if err := run.WriteRecord(ordinalBuf[:]); err != nil {
 				return err
 			}
 		}
@@ -307,20 +302,21 @@ func spillSortAndEmitTags(
 	}
 
 	// Phase 2: stable k-way merge across all spill runs.
-	return mergeSpillRuns(inv.ctx, ledger, runs, cmp, emit)
+	return mergeSpillRuns(inv.ctx, ledger, items, runs, cmp, emit)
 }
 
 func mergeSpillRuns(
 	ctx context.Context,
 	ledger *rtMemoryLedger,
+	items []tagEntry,
 	runs []textutil.SpillRun,
 	cmp func(a, b tagEntry) (int, error),
 	emit func(tagEntry) error,
 ) error {
 	type mergeHead struct {
-		reader textutil.RunReader
-		rec    spilledTagRecord
-		valid  bool
+		reader  textutil.RunReader
+		ordinal int
+		valid   bool
 	}
 	heads := make([]mergeHead, len(runs))
 	var readerReleases []func()
@@ -353,11 +349,14 @@ func mergeSpillRuns(
 			}
 			return err
 		}
-		var rec spilledTagRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			return err
+		if len(raw) != spillOrdinalBytes {
+			return fmt.Errorf("corrupt readtags spill ordinal record: got %d bytes", len(raw))
 		}
-		heads[i].rec = rec
+		ord := int(binary.BigEndian.Uint64(raw))
+		if ord < 0 || ord >= len(items) {
+			return fmt.Errorf("readtags spill ordinal %d out of range [0,%d)", ord, len(items))
+		}
+		heads[i].ordinal = ord
 		heads[i].valid = true
 		return nil
 	}
@@ -389,18 +388,18 @@ func mergeSpillRuns(
 				best = i
 				continue
 			}
-			c, err := cmp(heads[i].rec.Entry, heads[best].rec.Entry)
+			c, err := cmp(items[heads[i].ordinal], items[heads[best].ordinal])
 			if err != nil {
 				return err
 			}
-			if c < 0 || (c == 0 && heads[i].rec.Ordinal < heads[best].rec.Ordinal) {
+			if c < 0 || (c == 0 && heads[i].ordinal < heads[best].ordinal) {
 				best = i
 			}
 		}
 		if best < 0 {
 			break
 		}
-		if err := emit(heads[best].rec.Entry); err != nil {
+		if err := emit(items[heads[best].ordinal]); err != nil {
 			return err
 		}
 		if err := readNext(best); err != nil {

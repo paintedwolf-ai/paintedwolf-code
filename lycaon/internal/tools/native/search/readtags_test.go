@@ -632,9 +632,9 @@ type recordingSpillStorage struct {
 	inner          textutil.SpillStorage
 	created        int
 	removed        int
-	framedBytes    int64
-	literalRecords int
-	failAfter      int // >0 fails Create on the Nth call
+	framedBytes int64
+	records     int
+	failAfter   int // >0 fails Create on the Nth call
 }
 
 func (s *recordingSpillStorage) Create(ctx context.Context) (textutil.SpillRun, error) {
@@ -669,9 +669,7 @@ func (r *recordingSpillRun) WriteRecord(payload []byte) error {
 	r.parent.mu.Lock()
 	defer r.parent.mu.Unlock()
 	r.parent.framedBytes += int64(len(payload)) + 8
-	if bytes.Contains(payload, []byte("<&>")) {
-		r.parent.literalRecords++
-	}
+	r.parent.records++
 	return nil
 }
 
@@ -737,8 +735,8 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 		t.Fatalf("leaked ProgramMemory after spill sort: %d", mem.InUse().Working)
 	}
 
-	if rec.literalRecords != 60 || !strings.Contains(spillRun.stdout, "key<&>") {
-		t.Fatalf("expected all 60 literal tag records, got %d", rec.literalRecords)
+	if rec.records != 60 || !strings.Contains(spillRun.stdout, "key<&>") {
+		t.Fatalf("expected all 60 spilled tag records and literal output, got %d", rec.records)
 	}
 	// The spill budget counts the bytes actually written, including record framing.
 	required := rec.framedBytes
@@ -778,6 +776,43 @@ func TestReadtagsProgramMemoryAndSpillSort(t *testing.T) {
 	overMem.refused(t, "over-limit ProgramMemory", "COMMAND_LIMIT_EXCEEDED")
 	if tinyMem.InUse().Working != 0 {
 		t.Fatalf("leaked ProgramMemory on refusal: %d", tinyMem.InUse().Working)
+	}
+}
+
+func TestReadtagsSpillSortPreservesNonUTF8Bytes(t *testing.T) {
+	var buf strings.Builder
+	// Distinct invalid UTF-8 byte sequences in both tag names and extension values:
+	// JSON serialization would collapse these to U+FFFD, altering sort order and output.
+	suffixes := []string{"\xff", "\xfe", "\x80", "\x81", "\xc0\xaf", "\xf5\x80"}
+	for i := range 48 {
+		suf := suffixes[i%len(suffixes)]
+		fmt.Fprintf(&buf, "sym_%s_%02d\tfile_%s.go\t/^func %02d$/;\t\"\tf\text:val_%s_%02d\n", suf, i, suf, i, suf, i)
+	}
+	h := newSearchHarness(t, map[string]string{"tags": buf.String()})
+
+	inMem := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if inMem.err != nil || inMem.result.Status != 0 {
+		t.Fatalf("in-memory sort failed: status=%d err=%v stderr=%q", inMem.result.Status, inMem.err, inMem.stderr)
+	}
+
+	baseSpills := &textutil.Spills{}
+	t.Cleanup(func() { _ = baseSpills.Close() })
+	rec := &recordingSpillStorage{inner: baseSpills}
+	h.owners.Spills = rec
+	h.owners.overrides = map[string]int64{"sort_memory_bytes": 512}
+
+	spilled := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+	if spilled.err != nil || spilled.result.Status != 0 {
+		t.Fatalf("spill sort failed: status=%d err=%v stderr=%q", spilled.result.Status, spilled.err, spilled.stderr)
+	}
+	if rec.created < 2 {
+		t.Fatalf("expected >= 2 spill runs, got %d", rec.created)
+	}
+	if spilled.stdout != inMem.stdout {
+		t.Fatalf("spill sort altered non-UTF-8 bytes or order (len spill=%d, inmem=%d)", len(spilled.stdout), len(inMem.stdout))
+	}
+	if !strings.Contains(spilled.stdout, "sym_\xff_") || !strings.Contains(spilled.stdout, "sym_\xfe_") {
+		t.Fatal("raw non-UTF-8 bytes were not preserved in readtags output")
 	}
 }
 
