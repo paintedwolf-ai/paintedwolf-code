@@ -3,6 +3,7 @@ package invariants_test
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
@@ -33,7 +34,7 @@ func ok() {
 }
 `,
 	}
-	check.Pass(clean)
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, clean), check), invariantstest.Passes, 0)
 
 	// Unbounded listing commands through gitexec.Run fail.
 	for _, tc := range []struct {
@@ -53,7 +54,7 @@ func ok() {
 				"lycaon/internal/gitexec/run.go": base["lycaon/internal/gitexec/run.go"],
 				"lycaon/internal/sample/bad.go": "package sample\nimport \"github.com/lycaon/lycaon/internal/gitexec\"\nfunc bad() {\n\t" + tc.body + "\n}\n",
 			}
-			check.FailAt(bad, "internal/sample/bad.go", 4)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, bad), check), invariantstest.Violates, 1)
 		})
 	}
 }
