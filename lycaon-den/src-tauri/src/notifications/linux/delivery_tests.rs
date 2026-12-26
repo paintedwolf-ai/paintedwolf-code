@@ -65,15 +65,14 @@ fn start_bus(service: Service) -> (BusProcess, String) {
     let services = config_dir.join("services");
     std::fs::create_dir_all(&services).unwrap();
     if service == Service::Activatable {
-        // The launched process announces itself and stays until the fixture owns the name.
+        // The launched process announces itself and exits. The bus takes that as a
+        // service that forks, and waits for the fixture to own the name.
         let launched = config_dir.join("launched");
-        let owned = config_dir.join("owned");
         std::fs::write(
             services.join(format!("{SERVICE}.service")),
             format!(
-                "[D-BUS Service]\nName={SERVICE}\nExec=/bin/sh -c \"touch {}; until [ -e {} ]; do sleep 0.1; done\"\n",
+                "[D-BUS Service]\nName={SERVICE}\nExec=/bin/sh -c \": > {}\"\n",
                 launched.display(),
-                owned.display(),
             ),
         )
         .unwrap();
@@ -277,13 +276,11 @@ impl Fixture {
     fn own_name_when_launched(&self) -> thread::JoinHandle<()> {
         let server = self.server.clone();
         let launched = self._daemon.config_dir.join("launched");
-        let owned = self._daemon.config_dir.join("owned");
         thread::spawn(move || {
             while !launched.exists() {
                 thread::sleep(Duration::from_millis(10));
             }
             request_name(&server);
-            std::fs::write(owned, b"").unwrap();
         })
     }
 }
