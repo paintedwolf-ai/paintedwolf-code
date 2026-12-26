@@ -15,8 +15,8 @@ import (
 // captured, while an ordinary path in the same root keeps its bytes.
 func TestWithheldContentIsNeverRetained(t *testing.T) {
 	store, ctx, _ := openLedgerOnDisk(t)
-	store.SetContentWithheld(func(_ context.Context, projectID, rootID, rel string) bool {
-		return projectID == "p1" && rootID == "r1" && rel == "id_ed25519"
+	store.SetContentWithheld(func(_ context.Context, projectID, rootID, rel string) (bool, error) {
+		return projectID == "p1" && rootID == "r1" && rel == "id_ed25519", nil
 	})
 	secret := track(t, store, ctx, "id_ed25519", "private key\n")
 	ordinary := track(t, store, ctx, "config", "Host example\n")

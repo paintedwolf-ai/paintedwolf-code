@@ -405,7 +405,15 @@ func (s *Store) prepareWithCache(ctx context.Context, inputs []RecordInput, shar
 		}
 		in := preparedRecord{RecordInput: norm}
 		in.Before, in.After = bytes.Clone(in.Before), bytes.Clone(in.After)
-		if s.contentWithheld(ctx, in.ProjectID, in.RootID, in.Path) || s.contentWithheld(ctx, in.ProjectID, in.FromRootID, in.FromPath) {
+		withheld, err := s.contentWithheld(ctx, in.ProjectID, in.RootID, in.Path)
+		if err == nil && !withheld {
+			withheld, err = s.contentWithheld(ctx, in.ProjectID, in.FromRootID, in.FromPath)
+		}
+		if err != nil {
+			p.Close()
+			return nil, err
+		}
+		if withheld {
 			in.Before, in.After = nil, nil
 		}
 		in.TextBefore, in.TextAfter = cloneTextState(in.TextBefore), cloneTextState(in.TextAfter)

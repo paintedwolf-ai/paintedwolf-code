@@ -42,7 +42,7 @@ const (
 type Store struct {
 	sqlDB          db.Handle
 	queries        *db.Queries
-	withheld       func(ctx context.Context, projectID, rootID, rel string) bool
+	withheld       func(ctx context.Context, projectID, rootID, rel string) (bool, error)
 	people         *peoplestore.Store
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
