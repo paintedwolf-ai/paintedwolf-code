@@ -34,7 +34,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 	var name string
 	record := func() (err error) {
-		if name, err = startWorkerRound(ctx, deps, tctx, *prior, nil, nil); err != nil {
+		if name, err = startWorkerRound(ctx, deps, tctx, *prior); err != nil {
 			return err
 		}
 		return accountReplayedReview(ctx, deps, tctx, prior.ID)
@@ -196,9 +196,11 @@ func startAtomicTask(
 			actor,
 			taskWorkerOp(tctx, "worker"),
 			taskWorkerOp(tctx, "round"),
+			taskWorkerOp(tctx, "review"),
 			existingWorkerID,
 			workerSpec,
 			roundSpec,
+			subject,
 			insertJob,
 		)
 		if err != nil {
@@ -232,29 +234,22 @@ func startAtomicTask(
 		}
 		created = workerrecords.WorkerReceipt{WorkerID: w.ID, Name: w.Name}
 	}
-	err = workerops.StartHeldJob(ctx, deps.Queue, task.ID, func() error {
-		if subject == nil {
-			return nil
-		}
-		return deps.Reviews.ReviewStarted(ctx, actor, taskWorkerOp(tctx, "review"), *subject)
-	})
-	if err != nil {
+	if subject != nil && deps.Reviews != nil {
+		deps.Reviews.NoteReviewAccounted(actor.SessionID, subject.JobID)
+	}
+	if err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, nil); err != nil {
 		return task, created, runstate.RefuseToolCall("task", err)
 	}
 	return task, created, nil
 }
 
-// startWorkerRound admits the task's job as its worker's first round, bound
-// to subject for a reviewer, and returns the worker's name. A replayed task
-// call finds the worker and round its first call created.
-func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask, created *workerrecords.WorkerReceipt, subject *workerrecords.ReviewSubject) (string, error) {
+// startWorkerRound finds the worker and round a replayed task call created,
+// admitting the round if a pre-atomic replay still had a held job without one.
+func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, task api.WorkerTask) (string, error) {
 	actor := coordinatorActor(tctx)
 	if round, admitted, err := deps.WorkerRecords.RoundByJob(ctx, task.ID); err != nil {
 		return "", err
 	} else if admitted {
-		if created != nil && created.Name != "" {
-			return created.Name, nil
-		}
 		w, wErr := deps.WorkerRecords.Worker(ctx, actor, round.WorkerID)
 		if wErr != nil {
 			return "", wErr
@@ -264,27 +259,15 @@ func startWorkerRound(ctx context.Context, deps TaskToolDeps, tctx tools.ToolCon
 	if task.Status.IsTerminal() {
 		return "", fmt.Errorf("task %s ended before its worker started", task.ID)
 	}
-	var receipt workerrecords.WorkerReceipt
-	if created != nil && created.WorkerID != "" {
-		receipt = *created
-	} else {
-		var err error
-		receipt, err = resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
-		if err != nil {
-			return "", err
-		}
+	receipt, err := resolveReplayedWorkerReceipt(ctx, deps, actor, tctx, task)
+	if err != nil {
+		return "", err
 	}
 	target := string(task.ExecutionTarget)
 	if target == "" {
 		target = string(api.ExecutionTargetLocal)
 	}
 	spec := workerrecords.RoundSpec{JobID: task.ID, ExecutionTarget: target}
-	if subject != nil {
-		var err error
-		if spec.ReviewSubject, err = json.Marshal(subject); err != nil {
-			return "", err
-		}
-	}
 	if _, err := deps.WorkerRecords.AdmitRound(ctx, actor, taskWorkerOp(tctx, "round"), receipt.WorkerID, spec); err != nil {
 		return "", err
 	}
@@ -383,18 +366,19 @@ func resolveTaskAddresses(ctx context.Context, deps TaskToolDeps, tctx tools.Too
 	return jobs, nil
 }
 
-// accountReplayedReview finishes a review whose first call admitted the round
-// and stopped before accounting for the subject.
+// accountReplayedReview notifies the in-memory progress latch for a replayed
+// review whose round and result accounting already committed.
 func accountReplayedReview(ctx context.Context, deps TaskToolDeps, tctx tools.ToolContext, jobID string) error {
 	round, ok, err := deps.WorkerRecords.RoundByJob(ctx, jobID)
 	if err != nil || !ok {
 		return err
 	}
 	subject, reviewer := round.Subject()
-	if !reviewer {
+	if !reviewer || deps.Reviews == nil {
 		return nil
 	}
-	return deps.Reviews.ReviewStarted(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "review"), subject)
+	deps.Reviews.NoteReviewAccounted(tctx.Identity.SessionID, subject.JobID)
+	return nil
 }
 
 func reviewReject(handle string, err error) error {

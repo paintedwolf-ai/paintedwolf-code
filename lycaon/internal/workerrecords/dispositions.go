@@ -143,22 +143,26 @@ func (s *Store) SettledJobs(ctx context.Context, sessionID string, jobs []string
 // AccountResult acknowledges a result without landing its changes.
 func (s *Store) AccountResult(ctx context.Context, actor Actor, op Op, resultID string) (Disposition, error) {
 	return run(ctx, s, actor, op, "account_result", resultID, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
-		w, _, err := resultOwner(ctx, q, actor, resultID)
-		if err != nil {
-			return Disposition{}, err
-		}
-		n, err := q.AccountWorkerResult(ctx, db.AccountWorkerResultParams{
-			ResultID: resultID, WorkerID: w.ID, OperationID: op.ID, AccountedAt: nullString(s.stamp()),
-		})
-		if err != nil {
-			return Disposition{}, err
-		}
-		if n == 0 {
-			return Disposition{}, ErrAlreadyAccounted
-		}
-		row, err := q.GetWorkerResultDisposition(ctx, resultID)
-		return dispositionFromRow(row), err
+		return accountResultRow(ctx, q, s.stamp(), actor, op, resultID)
 	})
+}
+
+func accountResultRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, resultID string) (Disposition, error) {
+	w, _, err := resultOwner(ctx, q, actor, resultID)
+	if err != nil {
+		return Disposition{}, err
+	}
+	n, err := q.AccountWorkerResult(ctx, db.AccountWorkerResultParams{
+		ResultID: resultID, WorkerID: w.ID, OperationID: op.ID, AccountedAt: nullString(now),
+	})
+	if err != nil {
+		return Disposition{}, err
+	}
+	if n == 0 {
+		return Disposition{}, ErrAlreadyAccounted
+	}
+	row, err := q.GetWorkerResultDisposition(ctx, resultID)
+	return dispositionFromRow(row), err
 }
 
 // Change records what happened to a result's changes.
