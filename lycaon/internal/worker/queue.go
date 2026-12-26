@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerprogress"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -230,6 +231,12 @@ func (e *PermanentExecutionError) Unwrap() error {
 // fails its job. What stopped the model no longer matters once its report was
 // accepted: the next attempt settles the job without it.
 func settleFailedClaim(ctx context.Context, queue WorkerQueue, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
+	// A new claim also needs readable instructions, even to settle an accepted report.
+	var damage *workerrecords.InstructionDamage
+	if errors.As(runErr, &damage) {
+		won, err = queue.Fail(ctx, claimed, runErr)
+		return won, false, err
+	}
 	spent, reported, err := queue.AttemptsSpent(ctx, claimed.ID)
 	if err != nil {
 		return false, false, err

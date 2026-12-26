@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"strings"
@@ -171,27 +172,22 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 	if !requested {
 		return nil
 	}
-	// Re-read after fencing: a pending task may have been claimed meanwhile.
+	// The fence is durable. A pending task may have started before it was
+	// fenced, so only a confirmed absence of runtime can skip the join.
+	q.mu.Lock()
+	onCancel := q.onRunningCancel
+	q.mu.Unlock()
+	if onCancel == nil {
+		return nil
+	}
 	task, ok, err = q.ReadTask(context.WithoutCancel(ctx), jobID)
-	if err != nil {
-		return err
+	if err == nil && !ok {
+		err = fmt.Errorf("job not found: %s", jobID)
 	}
-	if !ok {
-		return fmt.Errorf("job not found: %s", jobID)
+	if err == nil && task.ChildSessionID == "" && !task.Status.IsStartedUnsettled() {
+		return nil
 	}
-	var interruptErr error
-	if task.ChildSessionID != "" || task.Status.IsStartedUnsettled() {
-		q.mu.Lock()
-		onCancel := q.onRunningCancel
-		q.mu.Unlock()
-		if onCancel != nil {
-			interruptErr = onCancel(ctx, jobID)
-		}
-	}
-	if interruptErr != nil {
-		return interruptErr
-	}
-	return nil
+	return errors.Join(err, onCancel(ctx, jobID))
 }
 
 // RequestCancellation durably fences claims and execution outcomes before joining runtime.

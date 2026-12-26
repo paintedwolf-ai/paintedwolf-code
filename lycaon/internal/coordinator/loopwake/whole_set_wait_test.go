@@ -742,3 +742,51 @@ func TestHostWakeActionableNeverConsumesWakeOnUnknownStateRead(t *testing.T) {
 		t.Fatalf("reason = %q, want %q on WorkerReadUnknown", got, api.WakeReasonLookupFailed)
 	}
 }
+
+func TestUnreadableInstructionsInterruptWholeSetWait(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		name := "immediate"
+		if restart {
+			name = "recovered"
+		}
+		t.Run(name, func(t *testing.T) {
+			h := newWholeSetHarness(t, "parent-unreadable")
+			ctx := t.Context()
+			args := map[string]any{"conditions": []any{map[string]any{"kind": "all_workers_idle"}}, "timeout_ms": 60000}
+			read := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Workers: []workeroutcomes.WorkerReading{
+				{Key: workeroutcomes.WorkerRoundKey{WorkerName: "reader", JobID: "queued"}, State: workerstate.Recovering, Reason: workerstate.ReasonUnreadable, Queued: true},
+				{Key: workeroutcomes.WorkerRoundKey{WorkerName: "writer", JobID: "running"}, State: workerstate.Working},
+			}}
+			h.setReading(read, nil)
+			var winner awaitstore.Condition
+			if restart {
+				lease, err := h.awaitDB.Arm(ctx, awaitstore.Lease{SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator", Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: []awaitstore.Condition{{Kind: "all_workers_idle"}}, Reason: "wait"})
+				testutil.FailErr(t, "arm", err)
+				testutil.FailErr(t, "recover", RecoverWaitLeases(ctx, h.loop.Subscriptions, h.awaitDB))
+				delivery := testutil.Receive(t, "recovered wait", h.resumeCh)
+				if delivery.LeaseID != lease.ID {
+					t.Fatalf("delivery=%+v", delivery)
+				}
+				winner = delivery.Condition
+			} else {
+				result, err := h.callWait(args)
+				testutil.FailErr(t, "wait", err)
+				if len(result.Conditions) != 1 || result.Status != string(workeroutcomes.WaitInterruptInstructions) {
+					t.Fatalf("wait=%+v", result)
+				}
+				winner = result.Conditions[0]
+			}
+			if !conditionDependsOnWorkerGeneration(winner) || winner.Outcome != awaitstore.Outcome(workeroutcomes.WaitInterruptInstructions) || len(winner.Handles) != 1 || winner.Handles[0] != "reader" {
+				t.Fatalf("winner=%+v", winner)
+			}
+			read.Generation = h.bumpGen()
+			read.Workers = read.Workers[1:]
+			h.setReading(read, nil)
+			result, err := h.callWait(args)
+			testutil.FailErr(t, "wait for writer", err)
+			if result.Status != "parked" || result.LeaseID == "" {
+				t.Fatalf("writer wait=%+v", result)
+			}
+		})
+	}
+}
