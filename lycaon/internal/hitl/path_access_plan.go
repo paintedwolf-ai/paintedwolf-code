@@ -603,17 +603,23 @@ func SelectedFileSubject(action ProposedAction, target gate.FileTarget) (pathgra
 	default:
 		return pathgrant.Subject{}, false
 	}
+	folder := false
 	if action.Invocation.NativePathTargets != nil {
-		if !slices.ContainsFunc(action.Invocation.NativePathTargets, func(operand NativePathTarget) bool {
+		operand := slices.IndexFunc(action.Invocation.NativePathTargets, func(operand NativePathTarget) bool {
 			return strings.TrimSpace(operand.Path) == target.Path && operand.Write == (access == pathgrant.AccessWrite)
-		}) {
+		})
+		if operand < 0 {
 			return pathgrant.Subject{}, false
 		}
+		folder = action.Invocation.NativePathTargets[operand].Folder
 	} else if !slices.ContainsFunc(action.Invocation.Files, func(path string) bool {
 		return strings.TrimSpace(path) == target.Path
 	}) {
 		return pathgrant.Subject{}, false
 	}
-	subject, err := pathgrant.FileToolSubject(action.Invocation.Tool, target.Path, access, target.Exists)
+	subject, err := pathgrant.BuildSubject(pathgrant.SubjectRequest{
+		Kind: pathgrant.InputFileTool, Tool: action.Invocation.Tool, Path: target.Path,
+		Access: access, Exists: target.Exists, Folder: folder,
+	})
 	return subject, err == nil
 }

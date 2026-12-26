@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/commandmode"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -136,7 +138,7 @@ type Program struct {
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
-// reads and writes nothing. The request names the catalog command.
+// opens and changes nothing. The request names the catalog command.
 func (o *Owners) Prepare(program Program, request commandprogram.OperationRequest) (Prepared, error) {
 	if err := request.Validate(); err != nil {
 		return Prepared{}, err
@@ -155,8 +157,30 @@ func (o *Owners) Prepare(program Program, request commandprogram.OperationReques
 	}
 	review := bound.Review(o.ops[command])
 	review.ValueSinks = secretSinkOptions[command]
-	review.PathTargets = mutationPathTargets(bound)
+	review.PathTargets = mutationPathTargets(bound, movesFolder(program.Paths.Cwd().Abs, bound))
 	return Prepared{Operation: o.ops[command], Mode: mutationMode(spec, bound), Argv: bound, Review: review, owners: o, program: program, request: request, spec: spec, run: utilities[command]}, nil
+}
+
+// movesFolder reports whether a cp or mv of one source moves a folder, so that
+// a destination that does not exist yet becomes one.
+func movesFolder(cwd string, argv commandprogram.BoundArgv) bool {
+	operands := argv.Operands().Values()
+	if len(operands) != 2 || (argv.Command != "cp" && argv.Command != "mv") {
+		return false
+	}
+	if argv.Command == "cp" {
+		_, recursive := argv.Last("-r")
+		_, archive := argv.Last("-a")
+		if !recursive && !archive {
+			return false
+		}
+	}
+	source := operands[0]
+	if !filepath.IsAbs(source) {
+		source = filepath.Join(cwd, source)
+	}
+	info, err := os.Lstat(source)
+	return err == nil && info.IsDir()
 }
 
 // SelectMode names the effect mode argv selects, as Prepare does.

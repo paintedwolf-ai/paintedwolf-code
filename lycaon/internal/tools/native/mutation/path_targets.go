@@ -8,11 +8,17 @@ import (
 
 // mutationPathTargets records the exact operands the mutation owners bind as
 // files. Member names, modes, templates and replacement text are not paths.
-func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTarget {
+// movesFolder states that the one source a cp or mv names is a folder.
+func mutationPathTargets(argv commandprogram.BoundArgv, movesFolder bool) []commandprogram.PathTarget {
 	targets := []commandprogram.PathTarget{}
 	add := func(path string, write bool) {
 		if path != "" && path != "-" {
 			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
+		}
+	}
+	addFolder := func(path string) {
+		if path != "" {
+			targets = append(targets, commandprogram.PathTarget{Path: path, Write: true, Folder: true})
 		}
 	}
 	option := func(key string, write bool) {
@@ -27,17 +33,22 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 	flag := func(key string) bool { _, ok := argv.Last(key); return ok }
 	operands := argv.Operands().Values()
 	switch argv.Command {
-	case "rm", "rmdir", "mkdir", "tee":
+	case "rm", "rmdir", "tee":
 		for _, path := range operands {
 			add(path, true)
 		}
-	case "mv":
+	case "mkdir":
 		for _, path := range operands {
-			add(path, true)
+			addFolder(path)
 		}
-	case "cp":
+	case "mv", "cp":
 		for i, path := range operands {
-			add(path, i == len(operands)-1)
+			destination := i == len(operands)-1
+			if destination && movesFolder {
+				addFolder(path)
+			} else {
+				add(path, destination || argv.Command == "mv")
+			}
 		}
 	case "chmod", "chown":
 		for _, path := range operands[min(1, len(operands)):] {
@@ -51,7 +62,17 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 	case "mktemp":
 		// The template is a name beneath the session scratch directory.
 	case "tar":
-		option("-C", flag("-x"))
+		if flag("-x") {
+			for _, item := range argv.Items {
+				if item.Option != nil && item.Option.Key == "-C" {
+					for _, value := range item.Option.Values {
+						addFolder(value.Value)
+					}
+				}
+			}
+		} else {
+			option("-C", false)
+		}
 		option("-f", flag("-c"))
 		option("-T", false)
 		option("-X", false)
@@ -96,7 +117,11 @@ func mutationPathTargets(argv commandprogram.BoundArgv) []commandprogram.PathTar
 		if len(operands) > 0 {
 			add(operands[0], false)
 		}
-		option("-d", true)
+		if value, ok := argv.Last("-d"); ok {
+			for _, dir := range value.Values {
+				addFolder(dir.Value)
+			}
+		}
 	case "gzip", "gunzip", "zcat":
 		stream := argv.Command == "zcat" || flag("-c") || flag("-t") || flag("-l")
 		for _, path := range operands {
