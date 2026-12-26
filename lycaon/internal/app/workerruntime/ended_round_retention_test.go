@@ -1007,3 +1007,57 @@ func TestEndedRoundKeepsWorkspaceWhenRecordMissingOrUnreadable(t *testing.T) {
 		})
 	}
 }
+
+// TestEndedRoundSettlesOnlyWhenMountedViewRecordedReleased verifies that a
+// mounted branch with no live view stays unsaved until the recovery journal
+// records that its view was released, and settles cleanly once released.
+func TestEndedRoundSettlesOnlyWhenMountedViewRecordedReleased(t *testing.T) {
+	f := newEngineFixture(t)
+	f.boot()
+	_, err := f.engine.Queue.Enqueue(t.Context(), api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
+		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
+		AgentType: "implementer", Prompt: "Change app.txt", Brief: "Change app.txt",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	task, err := f.engine.Queue.ClaimNext(t.Context(), worker.ClaimRequest{
+		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "claim", err)
+
+	task.WorkspaceRoot = filepath.Join(f.engine.BranchRoot, "project", task.ID)
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "mounted edit\n")
+	metaDir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+	testutil.FailErr(t, "write mounted meta", workspace.WriteJobMeta(metaDir, workspace.JobMeta{
+		FormatVersion: workspace.JobMetaFormatV2, SnapshotComplete: true,
+		Roots: []workspace.JobMetaRoot{{ID: fixtureRootID, Label: fixtureRootID, Path: f.project, IsPrimary: true}},
+		JobMetaPreparation: workspace.JobMetaPreparation{
+			PreparationKind: adapter.PreparationMounted,
+			VisibilityMode:  adapter.VisibilityLive,
+			ViewID:          "view-1",
+		},
+	}))
+	bound, err := f.engine.Queue.SetWorkerWorkspace(t.Context(), task.ID, task.WorkspaceRoot, "")
+	testutil.FailErr(t, "bind mounted workspace", err)
+	if !bound {
+		t.Fatal("failed to bind mounted workspace")
+	}
+
+	// Without a release record in the recovery journal, stopping keeps the folder unsaved.
+	testutil.FailErr(t, "stop unreleased mounted round", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	got, ok := f.engine.Queue.Get(task.ID)
+	if !ok || got.Status != api.WorkerStatusCanceled || got.KeptWorkspace == "" || got.Result == nil || got.Result.UnsavedChanges == "" {
+		t.Fatalf("unreleased mount after stop = %+v, want kept workspace and unsaved reason", got)
+	}
+
+	// Once the recovery journal records that the mounted view was released,
+	// KeepEndedChanges has positive proof and settles the round cleanly.
+	testutil.FailErr(t, "record release", f.engine.Recovery.RecordTransition(
+		task.ID, "view-1", recovery.PhaseRelease, recovery.StateCommitted, "", "release", nil, false,
+	))
+	testutil.FailErr(t, "settle released mount", f.engine.Queue.Branches.KeepEndedChanges(t.Context(), task.WorkspaceRoot))
+	settled, ok := f.engine.Queue.Get(task.ID)
+	if !ok || settled.KeptWorkspace != "" {
+		t.Fatalf("released mount after KeepEndedChanges = %+v, want cleared kept workspace", settled)
+	}
+}

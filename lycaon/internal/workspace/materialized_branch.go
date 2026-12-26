@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,18 +26,11 @@ import (
 // no baseline: a mounted view from its journal, a materialized one from its stat manifest. A branch
 // selected by this rule says so in its metadata; one from an earlier format keeps its baseline.
 func BranchUsesCheckpoints(branchRoot string) (bool, error) {
-	has, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot))
+	kind, err := ReadBranchKind(branchRoot)
 	if err != nil {
 		return false, err
 	}
-	if has {
-		return true, nil
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != ""), err
+	return kind.UsesCheckpoints, nil
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {

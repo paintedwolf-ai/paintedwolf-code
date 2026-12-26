@@ -131,7 +131,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 			workerWorkspaceLog.Warn("ended round's changes stay in its workspace", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
 			return keptChanges{unsaved: err}, nil
 		}
-		if kind.Materialized {
+		if kind.UsesCheckpoints {
 			err := fmt.Errorf("worker branch %s has no view to capture through", task.WorkspaceRoot)
 			workerWorkspaceLog.Warn("ended round's changes stay in its workspace", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
 			return keptChanges{unsaved: err}, nil
