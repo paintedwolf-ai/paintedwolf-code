@@ -178,7 +178,7 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 	}
 	defer func() { _ = project.Close() }()
 	parent := filepath.Clean(project.Name())
-	entries, err := fs.ReadDir(project.FS(), ".")
+	entries, err := projectDirectories(project)
 	if err != nil {
 		return nil, err
 	}
@@ -192,17 +192,15 @@ func listProjectJobTrees(ctx context.Context, base branchBase, projectKey string
 		return t
 	}
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := entry.Name()
+		name := entry.name
 		if enginepaths.IsJobMetaDirName(name) {
 			if jobID := strings.TrimSuffix(name, enginepaths.JobMetaDirSuffix); jobID != "" {
 				tree(jobID)
 			}
 			continue
 		}
-		tree(name).Present = true
+		job := tree(name)
+		job.Present, job.Unavailable = !entry.unavailable, entry.unavailable
 	}
 	out := make([]JobTree, 0, len(byJob))
 	for _, t := range byJob {

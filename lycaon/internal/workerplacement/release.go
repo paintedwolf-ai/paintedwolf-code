@@ -83,46 +83,59 @@ func removeUnusedFolder(folder Folder) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	var dirs, files []string
-	err = fs.WalkDir(root.FS(), ".", func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			if path != "." {
-				dirs = append(dirs, path)
-			}
-			return nil
-		}
-		if path == markerFileName {
-			return nil
-		}
-		if entry.Type().IsRegular() && filepath.Base(path) == path {
-			target := fseffect.StagingTarget(path)
-			if _, exclusion := exclusionFiles()[target]; exclusion || target == markerFileName {
-				files = append(files, path)
-				return nil
-			}
-		}
-		if want, known := exclusionFiles()[path]; known && entry.Type().IsRegular() {
-			info, err := root.Lstat(path)
-			if err != nil || info.Size() != int64(len(want)) {
-				return fmt.Errorf("unexpected file in placement folder: %s", path)
-			}
-			body, err := ReadPrivateFile(root, path)
-			if err == nil && string(body) == want {
-				files = append(files, path)
-				return nil
-			}
-		}
-		return fmt.Errorf("unexpected file in placement folder: %s", filepath.Join(folder.Path, path))
-	})
+	names, err := DirectoryNames(root)
 	if err != nil {
 		return err
 	}
-	slices.Reverse(dirs)
-	for _, path := range append(dirs, files...) {
-		if err := root.Remove(path); err != nil {
+	var files []string
+	var branches *os.Root
+	for _, name := range names {
+		switch name {
+		case markerFileName:
+			continue
+		case enginepaths.WorkerBranchesDirName:
+			branches, err = OpenDirectory(root, name)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = branches.Close() }()
+		default:
+			if err := verifyExclusion(root, name); err != nil {
+				return err
+			}
+			files = append(files, name)
+		}
+	}
+	if branches != nil {
+		projects, err := DirectoryNames(branches)
+		if err != nil {
+			return err
+		}
+		for _, name := range projects {
+			project, err := OpenDirectory(branches, name)
+			if err != nil {
+				return err
+			}
+			entries, err := DirectoryNames(project)
+			_ = project.Close()
+			if err != nil {
+				return err
+			}
+			if len(entries) != 0 {
+				return fmt.Errorf("unexpected contents in placement project: %s", name)
+			}
+		}
+		for _, name := range projects {
+			if err := branches.Remove(name); err != nil {
+				return err
+			}
+		}
+		if err := root.Remove(enginepaths.WorkerBranchesDirName); err != nil {
+			return err
+		}
+	}
+	for _, name := range files {
+		if err := root.Remove(name); err != nil {
 			return err
 		}
 	}
@@ -130,6 +143,26 @@ func removeUnusedFolder(folder Folder) error {
 		return err
 	}
 	return removeEmptyFolder(root)
+}
+
+func verifyExclusion(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() {
+		target := fseffect.StagingTarget(name)
+		if _, exclusion := exclusionFiles()[target]; exclusion || target == markerFileName {
+			return nil
+		}
+		if want, known := exclusionFiles()[name]; known && info.Size() == int64(len(want)) {
+			body, err := ReadPrivateFile(root, name)
+			if err == nil && string(body) == want {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("unexpected file in placement folder: %s", filepath.Join(root.Name(), name))
 }
 
 // A stop between mkdir and the first marker rename can leave only the
@@ -140,17 +173,18 @@ func removeFirstWrite(path string) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	entries, err := fs.ReadDir(root.FS(), ".")
+	entries, err := DirectoryNames(root)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if !entry.Type().IsRegular() || fseffect.StagingTarget(entry.Name()) != markerFileName {
+	for _, name := range entries {
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() || fseffect.StagingTarget(name) != markerFileName {
 			return fmt.Errorf("unrecognized contents in %s: %w", path, fs.ErrPermission)
 		}
 	}
-	for _, entry := range entries {
-		if err := root.Remove(entry.Name()); err != nil {
+	for _, name := range entries {
+		if err := root.Remove(name); err != nil {
 			return err
 		}
 	}
@@ -212,13 +246,13 @@ func Purge(ctx context.Context, stateRoot string) (PurgeReport, error) {
 }
 
 func purgeContents(root *os.Root) error {
-	entries, err := fs.ReadDir(root.FS(), ".")
+	entries, err := DirectoryNames(root)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if entry.Name() != markerFileName {
-			if err := root.RemoveAll(entry.Name()); err != nil {
+	for _, name := range entries {
+		if name != markerFileName {
+			if err := root.RemoveAll(name); err != nil {
 				return err
 			}
 		}

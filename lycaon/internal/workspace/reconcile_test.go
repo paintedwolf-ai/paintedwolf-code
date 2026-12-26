@@ -214,3 +214,30 @@ func TestOrphanMetadataRequiresAMissingTree(t *testing.T) {
 		}
 	}
 }
+
+func TestReconcileStaleSandboxesPreservesEntrySpelling(t *testing.T) {
+	sandboxRoot := t.TempDir()
+	primary := t.TempDir()
+	worker := seedSandbox(t, sandboxRoot, primary, "job")
+	other := filepath.Join(filepath.Dir(worker), " job")
+	testutil.FailErr(t, "create sibling", os.Mkdir(other, 0o700))
+	var settled string
+	settle := func(_ context.Context, job, root string) error {
+		if job != " job" || root != other {
+			t.Fatalf("changed sibling identity: job=%q root=%q", job, root)
+		}
+		settled = root
+		return nil
+	}
+	n, err := workspace.ReconcileStaleSandboxes(t.Context(), sandboxRoot, primary, settle, retainedJobIDs(map[string]struct{}{"job": {}}))
+	testutil.FailErr(t, "sweep exact sibling", err)
+	if settled != other || n != 1 {
+		t.Fatalf("settled %q and removed %d", settled, n)
+	}
+	if _, err := os.Lstat(other); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale sibling remains: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(worker, "touch.txt")); err != nil || string(data) != "x" {
+		t.Fatalf("retained worker changed: %q err=%v", data, err)
+	}
+}

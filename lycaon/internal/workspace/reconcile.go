@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // SandboxSettler proves nothing recorded can still reach a worker's data. An error
@@ -186,18 +186,20 @@ func refuseMountedProject(project *os.Root, jobID string) error {
 	if mounted {
 		return fmt.Errorf("%w: %s", ErrBranchMounted, root)
 	}
-	entries, err := fs.ReadDir(project.FS(), jobID)
+	job, err := workerplacement.OpenDirectory(project, jobID)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("%w: %s: %w", ErrBranchMounted, root, err)
 	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		child := filepath.Join(root, entry.Name())
+	defer func() { _ = job.Close() }()
+	names, err := workerplacement.DirectoryNames(job)
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrBranchMounted, root, err)
+	}
+	for _, name := range names {
+		child := filepath.Join(root, name)
 		mounted, err := adapter.MountBoundaryPresent(child)
 		if err != nil {
 			return err
@@ -229,7 +231,7 @@ func (listing sandboxListing) close() {
 
 func listSandboxEntries(project *os.Root) (sandboxListing, error) {
 	parent := filepath.Clean(project.Name())
-	entries, err := fs.ReadDir(project.FS(), ".")
+	entries, err := projectDirectories(project)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return sandboxListing{}, nil
@@ -238,13 +240,7 @@ func listSandboxEntries(project *os.Root) (sandboxListing, error) {
 	}
 	var listing sandboxListing
 	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		name := strings.TrimSpace(entry.Name())
-		if name == "" {
-			continue
-		}
+		name := entry.name
 		if enginepaths.IsJobMetaDirName(name) {
 			jobID := strings.TrimSuffix(name, enginepaths.JobMetaDirSuffix)
 			if jobID == "" {

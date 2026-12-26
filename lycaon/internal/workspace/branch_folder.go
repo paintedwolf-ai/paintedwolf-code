@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
@@ -141,4 +143,33 @@ func readProjectMeta(project *os.Root, jobID string) (JobMeta, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	return loadHeldMeta(dir)
+}
+
+type projectDirectory struct {
+	name        string
+	unavailable bool
+}
+
+// Keep an unanswered job in discovery so startup can read its sibling
+// metadata. Its name alone never establishes a usable tree.
+func projectDirectories(project *os.Root) ([]projectDirectory, error) {
+	names, err := workerplacement.DirectoryNames(project)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []projectDirectory
+	for _, name := range names {
+		info, err := adapter.BoundedLstatIn(project, name)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case errors.Is(err, syscall.ENOTCONN), errors.Is(err, adapter.ErrStatUnanswered):
+			dirs = append(dirs, projectDirectory{name: name, unavailable: true})
+		case err != nil:
+			return nil, err
+		case info.IsDir():
+			dirs = append(dirs, projectDirectory{name: name})
+		}
+	}
+	return dirs, nil
 }

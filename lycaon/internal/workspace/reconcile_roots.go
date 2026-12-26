@@ -98,7 +98,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 			return nil, err
 		}
 		info, statErr := project.Stat(".")
-		children, err := fs.ReadDir(project.FS(), ".")
+		children, err := workerplacement.DirectoryNames(project)
 		_ = project.Close()
 		if statErr != nil {
 			return nil, statErr
@@ -107,8 +107,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 			return nil, err
 		}
 		bucket := detachedBranchBucket{key: entry.Name(), info: info, jobs: make(map[string]struct{})}
-		for _, child := range children {
-			jobID := child.Name()
+		for _, jobID := range children {
 			for _, suffix := range []string{enginepaths.JobMetaDirSuffix, branchUseLockSuffix, provisionLockSuffix} {
 				if strings.HasSuffix(jobID, suffix) {
 					jobID = strings.TrimSuffix(jobID, suffix)
@@ -192,7 +191,7 @@ func reconcileDetachedBranchBucket(
 		}
 		changed = changed || removed
 	}
-	entries, err := fs.ReadDir(project.FS(), ".")
+	entries, err := workerplacement.DirectoryNames(project)
 	if err != nil {
 		return changed, errors.Join(append(blocked, err)...)
 	}

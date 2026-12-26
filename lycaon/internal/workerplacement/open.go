@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -146,4 +147,17 @@ func (v *Volumes) Close() {
 	for _, base := range v.Roots {
 		_ = base.Close()
 	}
+}
+
+// DirectoryNames avoids ReadDir's eager stat on every entry opened
+// through os.Root. A job can still be a disconnected mount at startup.
+func DirectoryNames(root *os.Root) ([]string, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(-1)
+	slices.Sort(names)
+	return names, err
 }
