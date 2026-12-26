@@ -178,7 +178,9 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 		return err
 	}
 	if !exists {
-		clearStageRecord(p)
+		if !p.CancelRequested {
+			clearStageRecord(p)
+		}
 		return nil
 	}
 	tree, err := inspectPromotionTree(ctx, p.StagePath)
@@ -204,7 +206,9 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 		}
 		return fmt.Errorf("remove prepared workspace: %w", err)
 	}
-	clearStageRecord(p)
+	if !p.CancelRequested {
+		clearStageRecord(p)
+	}
 	return nil
 }
 
