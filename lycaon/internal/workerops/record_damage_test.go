@@ -35,7 +35,8 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			_, resolveErr := f.records.Resolve(ctx, f.coord, "surveyor")
 			_, byIDErr := f.records.Worker(ctx, f.coord, f.workerID)
 			for _, err := range []error{selfErr, resolveErr, byIDErr} {
-				if !errors.Is(err, db.ErrDamaged) {
+				var d *workerrecords.InstructionDamage
+				if !errors.Is(err, db.ErrDamaged) || !errors.As(err, &d) || d.WorkerID != f.workerID || d.Field != tc.field {
 					t.Errorf("read without damage: %v", err)
 				}
 			}
@@ -53,7 +54,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 						t.Errorf("peer lost instructions: %+v", snap)
 					}
 				case f.workerID:
-					if snap.View.State != workerstate.Recovering || snap.View.Admits(workerstate.OpInstruct) || !snap.View.Admits(workerstate.OpCancel) {
+					if snap.View.State != workerstate.Recovering || snap.View.Reason != workerstate.ReasonUnreadable || len(snap.View.Ops) != 2 || !snap.View.Admits(workerstate.OpHistory) || !snap.View.Admits(workerstate.OpCancel) {
 						t.Errorf("damaged state %+v", snap.View)
 					}
 				default:
@@ -63,6 +64,11 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			_, err = f.svc.Instruct(ctx, f.coord, op("instruction"), workerops.Instruction{Worker: "surveyor", Instructions: "inspect", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1}, f.enqueue("other"))
 			if !errors.Is(err, db.ErrDamaged) || len(f.enqueued) != 0 {
 				t.Errorf("instruct error=%v enqueued=%d", err, len(f.enqueued))
+			}
+			history, err := f.svc.HistoryPaged(ctx, f.coord, "surveyor", workerops.HistoryQuery{})
+			testutil.FailErr(t, "read damaged worker history", err)
+			if len(history.Rounds) != 1 || history.Rounds[0].JobID != "active" {
+				t.Fatalf("damaged worker history %+v", history.Rounds)
 			}
 			stop, err := f.svc.Stop(ctx, f.coord, op("stop"), "surveyor", "", func(_ context.Context, id string) error {
 				f.settle(t, id, "", "")
@@ -74,11 +80,17 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 			}
 			f.job(t, "new", api.WorkerStatusPending, "")
 			_, err = f.records.AdmitRound(ctx, f.coord, op("another"), f.workerID, workerrecords.RoundSpec{JobID: "new", ExecutionTarget: "local"})
-			if !errors.Is(err, db.ErrDamaged) {
+			var d *workerrecords.InstructionDamage
+			if !errors.Is(err, db.ErrDamaged) || !errors.As(err, &d) || d.WorkerID != f.workerID || d.Field != tc.field {
 				t.Fatalf("another round error=%v", err)
 			}
-			_, err = f.records.Close(ctx, f.coord, op("close"), f.workerID, "withdrawn")
-			testutil.FailErr(t, "close", err)
+			withdraw, err := f.svc.Stop(ctx, f.coord, op("close"), "surveyor", "", nil)
+			testutil.FailErr(t, "withdraw", err)
+			if !withdraw.Withdrawn {
+				t.Fatal("worker remained open")
+			}
+			_, err = f.svc.HistoryPaged(ctx, f.coord, "surveyor", workerops.HistoryQuery{})
+			testutil.FailErr(t, "history after closure", err)
 		})
 	}
 }

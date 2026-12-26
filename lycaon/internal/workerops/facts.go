@@ -101,9 +101,10 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		snap.Dispositions[d.ResultID] = d
 	}
 	f := workerstate.Facts{
-		Closed:  w.ClosedAt != "",
-		Planned: w.LegID != "" && len(rounds) == 0,
-		Role:    workerstate.RoleUnbound,
+		InstructionsUnreadable: w.Damage != nil,
+		Closed:                 w.ClosedAt != "",
+		Planned:                w.LegID != "" && len(rounds) == 0,
+		Role:                   workerstate.RoleUnbound,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -144,7 +145,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 			return Snapshot{}, err
 		}
 	}
-	if r.Readiness != nil && !f.Closed {
+	if r.Readiness != nil && !f.Closed && !f.InstructionsUnreadable {
 		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
 			return Snapshot{}, err
 		}
@@ -187,11 +188,12 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 		snap.Rounds = []workerrecords.Round{*summary.LatestRound}
 	}
 	f := workerstate.Facts{
-		Closed:         w.ClosedAt != "",
-		Planned:        w.LegID != "" && !summary.HasRounds,
-		Role:           workerstate.RoleUnbound,
-		OpenChanges:    summary.HasOpenChanges,
-		ShelvedChanges: summary.HasShelvedChanges,
+		InstructionsUnreadable: w.Damage != nil,
+		Closed:                 w.ClosedAt != "",
+		Planned:                w.LegID != "" && !summary.HasRounds,
+		Role:                   workerstate.RoleUnbound,
+		OpenChanges:            summary.HasOpenChanges,
+		ShelvedChanges:         summary.HasShelvedChanges,
 	}
 	if w.LegID != "" || w.WorkflowWorkID != "" {
 		f.Role = workerstate.RolePlanned
@@ -218,7 +220,7 @@ func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w wo
 			return Snapshot{}, err
 		}
 	}
-	if r.Readiness != nil && !f.Closed {
+	if r.Readiness != nil && !f.Closed && !f.InstructionsUnreadable {
 		if f.Recovery, err = r.Readiness(ctx, actor, w.ID); err != nil {
 			return Snapshot{}, err
 		}

@@ -78,6 +78,10 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 		if err != nil {
 			return RoundReceipt{}, err
 		}
+		record, err := workerFromRow(w)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
 		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
 			return RoundReceipt{}, ErrRoundUnsettled
 		} else if !db.IsNoRows(err) {
@@ -110,7 +114,7 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 			WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID,
 			InstructionFirstSeq: nullInt(spec.InstructionFirstSeq), InstructionLastSeq: nullInt(spec.InstructionLastSeq),
 			ExecutionTarget: spec.ExecutionTarget, ReviewSubjectJson: string(spec.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(w.CharterJson).Goal,
+			OperationID: op.ID, CreatedAt: now, Brief: record.Charter.Goal,
 		}); err != nil {
 			return RoundReceipt{}, err
 		}
@@ -186,6 +190,10 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		if err != nil {
 			return RoundStartReceipt{}, err
 		}
+		record, err := workerFromRow(w)
+		if err != nil {
+			return RoundStartReceipt{}, err
+		}
 		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
 			return RoundStartReceipt{}, ErrRoundUnsettled
 		} else if !db.IsNoRows(err) {
@@ -214,7 +222,8 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 				agent, mode = start.AgentType, start.ScopeMode
 			}
 			if start.Goal != "" {
-				charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
+				record.Charter = api.WorkerTaskCharter{Goal: start.Goal}
+				charterJSON, err = encodeCharter(record.Charter)
 				if err != nil {
 					return RoundStartReceipt{}, err
 				}
@@ -246,7 +255,7 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID,
 			InstructionFirstSeq: nullInt(seq), InstructionLastSeq: nullInt(seq),
 			ExecutionTarget: start.ExecutionTarget, ReviewSubjectJson: string(start.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
+			OperationID: op.ID, CreatedAt: now, Brief: record.Charter.Goal,
 		}); err != nil {
 			return RoundStartReceipt{}, err
 		}

@@ -46,7 +46,10 @@ type RoundFrame struct {
 func cloneRoundFrame(f RoundFrame) RoundFrame {
 	f.Instructions = append([]Message(nil), f.Instructions...)
 	f.EarlierResults = append([]string(nil), f.EarlierResults...)
-	f.Charter = normalizeCharter(f.Charter)
+	f.Charter.KnownFacts = slices.Clone(f.Charter.KnownFacts)
+	f.Charter.Constraints = slices.Clone(f.Charter.Constraints)
+	f.Charter.DoneWhen = slices.Clone(f.Charter.DoneWhen)
+	f.Charter.ContextRefs = slices.Clone(f.Charter.ContextRefs)
 	return f
 }
 

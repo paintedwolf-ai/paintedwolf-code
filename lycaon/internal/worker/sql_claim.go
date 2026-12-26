@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -107,6 +108,9 @@ func (s *SQLStore) claimJob(ctx context.Context, id string, req ClaimRequest, ma
 		}
 		task, err = s.jobs.FromRow(ctx, tx, row)
 		if err != nil {
+			return err
+		}
+		if err := workerrecords.CheckInstructions(ctx, q, task.WorkerRecordID); err != nil {
 			return err
 		}
 		if !api.PrerequisitesReady(task) {

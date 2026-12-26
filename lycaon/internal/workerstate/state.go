@@ -34,6 +34,7 @@ const (
 	ReasonUnaccounted     Reason = "result_unaccounted"
 	ReasonChangesOpen     Reason = "changes_unresolved"
 	ReasonNoReport        Reason = "no_report"
+	ReasonUnreadable      Reason = "instructions_unreadable"
 	ReasonRecovery        Reason = "recovery_required"
 	ReasonWithdrawn       Reason = "withdrawn"
 	ReasonSessionUnusable Reason = "session_unusable"
@@ -83,8 +84,9 @@ type Round struct {
 
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
-	Closed          bool
-	SessionUnusable bool
+	InstructionsUnreadable bool
+	Closed                 bool
+	SessionUnusable        bool
 	// Planned is a plan leg that has not started.
 	Planned  bool
 	Role     Role
@@ -120,6 +122,12 @@ func Derive(f Facts) View {
 			reason = ReasonSessionUnusable
 		}
 		return View{State: Closed, Reason: reason, Ops: []Operation{OpHistory}}
+	case f.InstructionsUnreadable:
+		stop := OpWithdraw
+		if r := f.Latest; r != nil && !r.Settled && !r.Held {
+			stop = OpCancel
+		}
+		return View{State: Recovering, Reason: ReasonUnreadable, Ops: []Operation{stop, OpHistory}}
 	case f.Recovery:
 		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:

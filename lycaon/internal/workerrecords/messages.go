@@ -70,6 +70,11 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 		if err != nil {
 			return MessageReceipt{}, err
 		}
+		if sd == sideCoordinator {
+			if _, err := workerFromRow(w); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		if w.ClosedAt.Valid {
 			return MessageReceipt{}, ErrWorkerClosed
 		}
