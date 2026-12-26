@@ -86,6 +86,11 @@ func prepareFindBranch(t *testing.T, root, id, mode string, dirs []string, final
 					Path: layeredfs.QualifiedPath{RootID: id, Rel: dir}, Kind: layeredfs.EntryDirectory,
 				})
 			}
+			for _, dir := range dirs {
+				index.Entries = append(index.Entries, consumer.SourceIndexEntry{
+					Path: layeredfs.QualifiedPath{RootID: id, Rel: dir + "/changed.txt"}, Kind: layeredfs.EntryRegular, Size: 8,
+				})
+			}
 			return index, nil
 		})
 	}

@@ -153,7 +153,8 @@ func TestSurveyFiltersPrivateChildrenBeforeIndexHasParents(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve root", err)
 	roots := []layeredfs.RootSpec{{ID: "r", TrunkPath: root, IsPrimary: true}}
-	for _, dir := range []string{".hidden", "blocked", "open"} {
+	dirs := []string{".hidden", "blocked", "open"}
+	for _, dir := range dirs {
 		testutil.FailErr(t, "seed directory", os.Mkdir(filepath.Join(root, dir), 0o755))
 	}
 	core, err := layeredfs.New(layeredfs.Config{ViewID: "warming", BackingDir: t.TempDir(), Roots: roots})
@@ -165,21 +166,35 @@ func TestSurveyFiltersPrivateChildrenBeforeIndexHasParents(t *testing.T) {
 	})
 	testutil.FailErr(t, "register view", err)
 	t.Cleanup(func() { consumer.UnregisterEngine(engine) })
-	for _, dir := range []string{".hidden", "blocked", "open"} {
-		_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "r", Rel: dir + "/file"}, []byte(dir), 0o644)
-		testutil.FailErr(t, "create private file", err)
+	for _, dir := range dirs {
+		for _, file := range []string{"/first", "/second"} {
+			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "r", Rel: dir + file}, []byte(dir), 0o644)
+			testutil.FailErr(t, "create private file", err)
+		}
 	}
-	opts := sandbox.SurveyOptions{Admit: func(rel, _ string, _ bool) bool { return rel != "blocked" }}
+	checks := map[string]int{}
+	opts := sandbox.SurveyOptions{Admit: func(rel, abs string, isDir bool) bool {
+		if isDir {
+			if abs != filepath.Join(root, rel) {
+				t.Errorf("folder %q reported as %q", rel, abs)
+			}
+			checks[rel]++
+		}
+		return rel != "blocked"
+	}}
 	var files []string
 	err = OverlaySurveyWalk(t.Context(), root, opts, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
-		t.Logf("visited %q directory %v", entry.Rel, entry.IsDir)
-		if !entry.IsDir {
-			files = append(files, entry.Rel)
+		if entry.IsDir {
+			t.Fatalf("unexpected directory row %q during warmup", entry.Rel)
 		}
+		files = append(files, entry.Rel)
 		return sandbox.SurveyContinue, nil
 	})
 	testutil.FailErr(t, "walk during warmup", err)
-	if len(files) != 1 || files[0] != "open/file" {
-		t.Errorf("got files %v, want only open/file", files)
+	if !maps.Equal(checks, map[string]int{"open": 1, "blocked": 1}) {
+		t.Errorf("directory checks %v, want open and blocked once each", checks)
+	}
+	if len(files) != 2 || files[0] != "open/first" || files[1] != "open/second" {
+		t.Errorf("got files %v, want both open children in order", files)
 	}
 }

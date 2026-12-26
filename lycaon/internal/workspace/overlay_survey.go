@@ -86,7 +86,7 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 				childRel = rel + "/" + name
 			}
 			se := inventoryItemToSurveyEntry(branchRoot, childRel, item)
-			if (!opts.IncludeHidden && sandbox.IsHiddenName(name)) || (se.IsDir && surveySkipsOverlayDir(name, opts)) {
+			if !admitOverlayEntry(se.Rel, se.Abs, se.IsDir, opts) {
 				continue
 			}
 			out = append(out, se)
@@ -124,14 +124,14 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 	out := make([]sandbox.SurveyEntry, 0, len(entries))
 	for _, e := range entries {
 		name := e.Name()
-		if (!opts.IncludeHidden && sandbox.IsHiddenName(name)) || (e.IsDir() && surveySkipsOverlayDir(name, opts)) {
-			continue
-		}
 		childRel := name
 		if rel != "" && rel != "." {
 			childRel = rel + "/" + name
 		}
 		abs := filepath.Join(branchDir, name)
+		if !admitOverlayEntry(childRel, abs, e.IsDir(), opts) {
+			continue
+		}
 		if !e.IsDir() && !opts.IncludeVCSMetadata && sandbox.IsGitlinkDirEntry(name, abs, e) {
 			continue
 		}
@@ -151,21 +151,24 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 		if err != nil {
 			return err
 		}
-		var skipped []string
+		dirs := make(map[string]bool)
 		for _, item := range res.Entries {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
 			rel, below := consumer.DescendantRel(item.Path.Rel, scopedRel)
-			if !below || hasAnySkippedPrefix(rel, skipped) {
+			if !below || !admitOverlayParents(branchRoot, rel, opts, dirs) {
 				continue
 			}
 			entry := inventoryItemToSurveyEntry(branchRoot, rel, item)
-			name := entry.DirEntry.Name()
-			if (!opts.IncludeHidden && sandbox.IsHiddenName(name)) || (entry.IsDir && surveySkipsOverlayDir(name, opts)) {
-				continue
+			admitted, known := dirs[rel]
+			if !known {
+				admitted = admitOverlayEntry(rel, entry.Abs, entry.IsDir, opts)
 			}
-			if (opts.Admit != nil && !opts.Admit(entry.Rel, entry.Abs, entry.IsDir)) || (opts.MaxDepth > 0 && entry.Depth > opts.MaxDepth) {
+			if entry.IsDir {
+				dirs[rel] = admitted
+			}
+			if !admitted {
 				continue
 			}
 			action, err := fn(entry)
@@ -173,7 +176,7 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 				return err
 			}
 			if action == sandbox.SurveySkipDir && entry.IsDir {
-				skipped = append(skipped, rel)
+				dirs[rel] = false
 			}
 		}
 		return nil
@@ -192,9 +195,6 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 			return err
 		}
 		for _, entry := range entries {
-			if (opts.Admit != nil && !opts.Admit(entry.Rel, entry.Abs, entry.IsDir)) || (opts.MaxDepth > 0 && entry.Depth > opts.MaxDepth) {
-				continue
-			}
 			action, err := fn(entry)
 			if err != nil || action == sandbox.SurveyStop {
 				return err
@@ -213,16 +213,46 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 	return walk(".")
 }
 
-func hasAnySkippedPrefix(rel string, skipped []string) bool {
-	for _, sp := range skipped {
-		if _, below := consumer.DescendantRel(rel, sp); below {
-			return true
-		}
+func admitOverlayEntry(rel, abs string, dir bool, opts sandbox.SurveyOptions) bool {
+	name := filepath.Base(rel)
+	if !opts.IncludeHidden && sandbox.IsHiddenName(name) {
+		return false
 	}
-	return false
+	if dir && ((!opts.IncludeVCSMetadata && sandbox.IsVCSDirBaseName(name)) ||
+		(!opts.IncludeEngineOverlay && sandbox.IsEngineOverlayBaseName(name))) {
+		return false
+	}
+	if opts.MaxDepth > 0 && strings.Count(rel, "/") >= opts.MaxDepth {
+		return false
+	}
+	return opts.Admit == nil || opts.Admit(rel, abs, dir)
 }
 
-func surveySkipsOverlayDir(name string, opts sandbox.SurveyOptions) bool {
-	return (!opts.IncludeVCSMetadata && sandbox.IsVCSDirBaseName(name)) ||
-		(!opts.IncludeEngineOverlay && sandbox.IsEngineOverlayBaseName(name))
+// The index can still be warming when a private file appears. Ask about
+// missing parents from the walk root down, without inventing directory rows.
+func admitOverlayParents(root, rel string, opts sandbox.SurveyOptions, dirs map[string]bool) bool {
+	var missing []string
+	for {
+		slash := strings.LastIndexByte(rel, '/')
+		if slash < 0 {
+			break
+		}
+		rel = rel[:slash]
+		if allowed, known := dirs[rel]; known {
+			if !allowed {
+				return false
+			}
+			break
+		}
+		missing = append(missing, rel)
+	}
+	for i := len(missing) - 1; i >= 0; i-- {
+		dir := missing[i]
+		allowed := admitOverlayEntry(dir, filepath.Join(root, dir), true, opts)
+		dirs[dir] = allowed
+		if !allowed {
+			return false
+		}
+	}
+	return true
 }
