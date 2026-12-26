@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/httpaction"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
@@ -20,6 +21,11 @@ import (
 // The fixture uses the production owner composition over the real entry,
 // admission, aggregate memory, persistence and supervision from programtest.
 func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *programtest.Fixture {
+	t.Helper()
+	return newWorkerProgramFixture(t, nil, toolsEnabled...)
+}
+
+func newWorkerProgramFixture(t *testing.T, privateGit *privategit.Manager, toolsEnabled ...string) *programtest.Fixture {
 	t.Helper()
 	f := programtest.New(t, programtest.Options{Tools: toolsEnabled})
 	var http httpaction.Deps
@@ -47,8 +53,8 @@ func newComposedProgramFixture(t *testing.T, toolsEnabled ...string) *programtes
 		summarize: summarizeTool,
 		repo:      surveyRepo,
 		catalog:   catalog,
-		git:       git.NewManager(),
-		registry:  f.Runtime.Registry,
+		git:       git.NewManager(), privateGit: privateGit,
+		registry: f.Runtime.Registry,
 		operations: mutation.Operations{
 			Write:   &native.WriteTool{Boundary: b},
 			Delete:  &native.DeleteTool{Boundary: b},

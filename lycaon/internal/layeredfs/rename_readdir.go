@@ -71,6 +71,11 @@ func renamePath(c *Core, oldPath, newPath QualifiedPath) error {
 		if err != nil {
 			return err
 		}
+		if across, err := acrossGitStorage(c, srcPath, dstPath); err != nil {
+			return err
+		} else if across {
+			return syscall.EXDEV
+		}
 		var dstRes resolvedLayerEntry
 		dstErr := error(os.ErrNotExist)
 		if !caseOnly {
@@ -156,7 +161,6 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 
 	var replacedNodeID NodeID
 	var replacedNode *privateNode
-	var orphanBacking string
 	if existingID, ok := c.state.pathIndex[dstPath]; ok {
 		if existingID == srcNode.id {
 			c.mu.Unlock()
@@ -174,7 +178,7 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 			if len(existingNode.paths) == 0 {
 				existingNode.flags.unlinked = true
 				if !hasOpenHandlesForNodeLocked(c, existingNode.id) {
-					orphanBacking = existingNode.flags.backingName
+					c.state.orphanBacking(existingNode)
 					reclaimNodeLocked(c, existingNode)
 				}
 			}
@@ -204,6 +208,9 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 		if err := os.Rename(srcHost, dstHost); err != nil {
 			c.mu.Unlock()
 			return err
+		}
+		if replacedNode != nil && len(replacedNode.paths) > 0 {
+			rehomeGitHostNodeLocked(c, replacedNode, dstHost)
 		}
 		srcNode.flags.gitHostPath = dstHost
 		if srcNode.kind == EntryRegular {
@@ -237,16 +244,7 @@ func commitFileRename(c *Core, srcPath, dstPath QualifiedPath, srcNode *privateN
 		opKind = JournalOpReplaceDir
 	}
 	recordJournalLocked(c, opKind, dstPath, &srcPath, srcNode, 0)
-	var workDirFD = -1
-	if orphanBacking != "" && c.backing.workDirFile != nil {
-		workDirFD = int(c.backing.workDirFile.Fd())
-	}
 	c.mu.Unlock()
-	if orphanBacking != "" && workDirFD >= 0 && replacedNode != nil {
-		replacedNode.flags.ioMu.Lock()
-		_ = unlinkBackingFile(workDirFD, orphanBacking)
-		replacedNode.flags.ioMu.Unlock()
-	}
 	return nil
 }
 
@@ -263,6 +261,9 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 		if strings.HasPrefix(p.Rel, srcPrefix) {
 			suffix := strings.TrimPrefix(p.Rel, srcPrefix)
 			dstChild := QualifiedPath{RootID: dstPath.RootID, Rel: joinRel(dstPath.Rel, suffix)}
+			if dstChild, err = checkGitAccess(c, dstChild, true); err != nil {
+				return err
+			}
 			if _, err := ensureBaseCaptured(c, dstChild); err != nil {
 				return err
 			}
@@ -315,6 +316,18 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 		}
 	}
 
+	movedTo := func(qpath QualifiedPath) QualifiedPath {
+		if qpath.Rel == srcPath.Rel {
+			return dstPath
+		}
+		return QualifiedPath{RootID: dstPath.RootID, Rel: joinRel(dstPath.Rel, strings.TrimPrefix(qpath.Rel, srcPrefix))}
+	}
+	if !isGitDirRename {
+		if err := takeOverRepositoriesLocked(c, affected, movedTo); err != nil {
+			return err
+		}
+	}
+
 	now := time.Now()
 	for _, oldQP := range affected {
 		nid := c.state.pathIndex[oldQP]
@@ -329,14 +342,7 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 				Timestamp:    now,
 			})
 		}
-		var newRel string
-		if oldQP.Rel == srcPath.Rel {
-			newRel = dstPath.Rel
-		} else {
-			suffix := strings.TrimPrefix(oldQP.Rel, srcPrefix)
-			newRel = joinRel(dstPath.Rel, suffix)
-		}
-		newQP := QualifiedPath{RootID: dstPath.RootID, Rel: newRel}
+		newQP := movedTo(oldQP)
 		if existingID, exists := c.state.pathIndex[newQP]; exists && existingID != nid {
 			if existingNode := c.state.nodesByID[existingID]; existingNode != nil {
 				delete(existingNode.paths, newQP)
@@ -386,6 +392,10 @@ func renameDirectorySubtree(c *Core, srcPath, dstPath QualifiedPath, dstExists b
 }
 
 func collectDirectorySubtreePaths(c *Core, dirPath QualifiedPath) ([]QualifiedPath, error) {
+	dirPath, err := checkGitAccess(c, dirPath, true)
+	if err != nil {
+		return nil, err
+	}
 	out := []QualifiedPath{dirPath}
 	entries, err := readDirUnlocked(c, dirPath)
 	if err != nil {

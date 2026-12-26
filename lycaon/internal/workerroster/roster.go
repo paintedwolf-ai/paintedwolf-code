@@ -91,6 +91,8 @@ type Source struct {
 	// Shown records the questions each request frame shows.
 	Shown          *ShownQuestions
 	ChangedSummary func(jobID string) (*api.ChangedPathSummary, bool)
+	// ResultUnreadable reports a round whose saved changes were missing or damaged when last opened.
+	ResultUnreadable func(jobID string) bool
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.
@@ -315,6 +317,11 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 		} else if !hadPrep && change == workerrecords.ChangeRejected {
 			return api.WorkerRosterWorkspaceStateReset, nil
 		}
+		// A round in progress replaces the damaged result with its own.
+		latest, _ := snap.Latest()
+		if (change == "" || change == workerrecords.ChangeShelved) && latest.SettledAt != "" && s.ResultUnreadable != nil && s.ResultUnreadable(prior.JobID) {
+			return api.WorkerRosterWorkspaceStateUnreadable, nil
+		}
 	}
 	return api.WorkerRosterWorkspaceStateRetained, nil
 }
@@ -373,6 +380,8 @@ func workspaceLabel(ws api.WorkerRosterWorkspaceState) string {
 		return "workspace reset"
 	case api.WorkerRosterWorkspaceStateRecovering:
 		return "workspace recovering"
+	case api.WorkerRosterWorkspaceStateUnreadable:
+		return "saved changes missing or damaged"
 	default:
 		return string(ws)
 	}

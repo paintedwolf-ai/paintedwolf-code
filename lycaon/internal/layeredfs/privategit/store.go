@@ -108,6 +108,9 @@ func NewRetainedObjectStoreContext(ctx context.Context, rootDir string) (*Retain
 			return nil, fmt.Errorf("privategit: create store dir %s: %w", d, err)
 		}
 	}
+	if err := removeAbandonedCheckRepos(absRoot); err != nil {
+		return nil, fmt.Errorf("privategit: clear abandoned checks: %w", err)
+	}
 	headPath := filepath.Join(absRoot, "HEAD")
 	if _, err := os.Stat(headPath); os.IsNotExist(err) {
 		_ = os.WriteFile(headPath, []byte("ref: refs/heads/main\n"), 0o644)
@@ -648,7 +651,7 @@ func sweepAbandonedLeaseStagingAtStartup(ctx context.Context, s *RetainedObjectS
 			return
 		}
 		name := entry.Name()
-		if entry.IsDir() || fseffect.IsStaging(leasesDir, name) || !fseffect.IsStagingTempName(name) {
+		if entry.IsDir() || fseffect.IsStaging(leasesDir, name) || fseffect.StagingTarget(name) == "" {
 			continue
 		}
 		entryPath := filepath.Join(leasesDir, name)

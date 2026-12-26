@@ -218,6 +218,8 @@ func ContextMessagesToAPI(msgs []ContextMessage, original []api.Message) []api.M
 			cp := *canonical.ToolResult
 			if m.CompactedChunk != nil {
 				cp.Content = m.Content
+			} else if canonical.Content == "" && m.Content == canonical.ToolResult.Content {
+				out[i].Content = ""
 			}
 			if m.DropVisualOnCompact {
 				cp.Visual = nil

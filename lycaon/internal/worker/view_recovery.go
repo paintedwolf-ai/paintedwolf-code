@@ -44,6 +44,9 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 	}
 	var errs []error
 	for _, report := range reports {
+		if report.Reason == recovery.ReasonVolumeUnavailable {
+			continue
+		}
 		task, ok := tasks.Get(report.WorkerID)
 		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 			continue

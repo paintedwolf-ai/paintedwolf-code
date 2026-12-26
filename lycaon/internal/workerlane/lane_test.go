@@ -32,6 +32,10 @@ type fakeWorkspaces struct {
 	maxSeen  atomic.Int32
 }
 
+func (f *fakeWorkspaces) DiscardUnboundBranch(ctx context.Context, _ []projectroot.RootRef, _, _ string, confirm func(context.Context) error) error {
+	return confirm(ctx)
+}
+
 func (f *fakeWorkspaces) create(viewID, parent string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	n := f.inFlight.Add(1)
 	defer f.inFlight.Add(-1)

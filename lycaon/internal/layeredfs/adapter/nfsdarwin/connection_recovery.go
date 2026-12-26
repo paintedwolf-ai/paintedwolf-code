@@ -15,7 +15,10 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 )
 
-var _ adapter.ConnectionRecovery = (*Adapter)(nil)
+var (
+	_ adapter.ConnectionRecovery = (*Adapter)(nil)
+	_ adapter.MountSupervisor    = (*Adapter)(nil)
+)
 
 // SettleRecordedConnection removes a mount an earlier engine process left behind. The export source
 // carries a capability no later server reissues, so a mount table entry with that source can only be

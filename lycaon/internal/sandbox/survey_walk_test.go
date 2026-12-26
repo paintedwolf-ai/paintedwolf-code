@@ -2,12 +2,14 @@ package sandbox
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func writeTree(t *testing.T, dir string, files []string) {
@@ -306,5 +308,27 @@ func TestSurveySkipsGitlinkFilesUnlessHumanVCSMetadataEnabled(t *testing.T) {
 	}
 	if !hasGit(humanWt, "worktree/.git") || !hasGit(humanSub, "submodule/.git") {
 		t.Fatalf("human listings must retain both .git files: wt=%+v sub=%+v", humanWt, humanSub)
+	}
+}
+
+func TestSurveyWalkInKeepsTheOpenedTreeAndGitlink(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tree")
+	writeTree(t, path, []string{"nested/original", ".hidden", ".paintedwolf/config"})
+	testutil.FailErr(t, "write gitlink", os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: ../private"), 0o600))
+	root, err := os.OpenRoot(path)
+	testutil.FailErr(t, "open original", err)
+	defer func() { _ = root.Close() }()
+	testutil.FailErr(t, "move original", os.Rename(path, path+".old"))
+	writeTree(t, path, []string{"nested/replacement", ".git"})
+	var files []string
+	err = SurveyWalkIn(t.Context(), root, func(entry SurveyEntry) (SurveyAction, error) {
+		if !entry.IsDir {
+			files = append(files, entry.Rel)
+		}
+		return SurveyContinue, nil
+	})
+	testutil.FailErr(t, "walk original", err)
+	if got := strings.Join(files, ","); got != ".hidden,nested/original" {
+		t.Fatalf("wrong survey after replacement: %s", got)
 	}
 }

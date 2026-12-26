@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/credentialstore"
 	"github.com/lycaon/lycaon/internal/credentialstore/credentialstoretest"
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/people/peoplestore"
 	"github.com/lycaon/lycaon/internal/project"
@@ -52,10 +53,27 @@ type editorFixture struct {
 	owner      people.Person
 }
 
-type fixtureOption func(*apitestdeps.Deps)
+type fixtureConfig struct {
+	deps       *apitestdeps.Deps
+	logger     *slog.Logger
+	wrapEvents func(events.ReplayHub) events.ReplayHub
+}
+
+type fixtureOption func(*fixtureConfig)
 
 func withSessions(sessions *sessionstore.Repositories) fixtureOption {
-	return func(d *apitestdeps.Deps) { d.Store = sessions; d.Database = sessions.DB() }
+	return func(cfg *fixtureConfig) {
+		cfg.deps.Store = sessions
+		cfg.deps.Database = sessions.DB()
+	}
+}
+
+func withLogger(logger *slog.Logger) fixtureOption {
+	return func(cfg *fixtureConfig) { cfg.logger = logger }
+}
+
+func withEventHubWrapper(wrap func(events.ReplayHub) events.ReplayHub) fixtureOption {
+	return func(cfg *fixtureConfig) { cfg.wrapEvents = wrap }
 }
 
 func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
@@ -67,8 +85,12 @@ func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 	matcher.SetFingerprinter(fingerprints)
 	sessions := storetest.New(t)
 	deps := apitestdeps.Deps{Store: sessions, Database: sessions.DB()}
+	cfg := fixtureConfig{
+		deps:   &deps,
+		logger: slog.New(slog.DiscardHandler),
+	}
 	for _, opt := range opts {
-		opt(&deps)
+		opt(&cfg)
 	}
 	values := credentialstoretest.Open(t, credentialstore.Slot{
 		Path:      filepath.Join(t.TempDir(), credentialstore.VaultBasename),
@@ -77,13 +99,17 @@ func newEditorFixture(t *testing.T, opts ...fixtureOption) *editorFixture {
 	}, func(id string) bool { _, err := uuid.Parse(id); return err == nil })
 	deps.ManagedSecrets = secretcap.NewWithStore(deps.Database, values, matcher.Remember)
 	apitestdeps.Fill(t, &deps)
+	eventHub := deps.Events
+	if cfg.wrapEvents != nil {
+		eventHub = cfg.wrapEvents(eventHub)
+	}
 
 	background := &taskgroup.Group{}
-	h := New(&httpio.Responder{Logger: slog.New(slog.DiscardHandler)}, background, Dependencies{
+	h := New(&httpio.Responder{Logger: cfg.logger}, background, Dependencies{
 		EditorClients:   editordoc.NewClientLiveness(editordoc.PresenceGrace, commandprogram.SystemClock(), nil),
 		EditorDocuments: deps.EditorDocuments,
 		ProjectViews:    viewstate.New(nil),
-		Events:          deps.Events,
+		Events:          eventHub,
 		ManagedSecrets:  deps.ManagedSecrets,
 		MutationGate:    deps.MutationGate,
 		ProjectRegistry: deps.Projects,

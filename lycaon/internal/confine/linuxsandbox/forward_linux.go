@@ -29,6 +29,9 @@ type handoff struct {
 	// Addr is the address the descriptor listens on inside the sandbox; the
 	// outer helper forwards to the same address on the host.
 	Addr string `json:"addr,omitempty"`
+	// MaskDevs lists the device numbers of empty placeholder mounts covering
+	// hidden directories that existed at launch.
+	MaskDevs []uint64 `json:"mask_devs,omitempty"`
 }
 
 // Handoff kinds.
@@ -38,7 +41,7 @@ const (
 )
 
 // maxHandoff bounds one control message's header.
-const maxHandoff = 4096
+const maxHandoff = 16384
 
 // proxyAddrs lists the distinct mediated endpoints a plan carries.
 func proxyAddrs(n Network) ([]netip.AddrPort, error) {
@@ -119,6 +122,8 @@ func sendHandoff(h handoff, fd int) error {
 // sandbox's socket calls.
 type supervisor struct {
 	control     *os.File
+	fs          Filesystem
+	maskDevs    []uint64
 	network     Network
 	socketRefs  *socketReferences
 	credentials *linuxbus.CredentialReadPool
@@ -144,7 +149,7 @@ type supervisor struct {
 	beforeSocketConnect func()
 }
 
-func newSupervisor(control *os.File, network Network, refusals io.Writer) (*supervisor, error) {
+func newSupervisor(control *os.File, fs Filesystem, network Network, refusals io.Writer) (*supervisor, error) {
 	refs, err := retainSocketReferences(network)
 	if err != nil {
 		return nil, err
@@ -161,7 +166,7 @@ func newSupervisor(control *os.File, network Network, refusals io.Writer) (*supe
 	return &supervisor{
 		credentials: credentials,
 		socketRefs:  refs,
-		control:     control, network: network, factory: factory,
+		control:     control, fs: fs, network: network, factory: factory,
 		relays: newDatagramRelays(network, factory), host: newHostSockets(),
 		refusals: &refusalLines{w: refusals}, targets: newTargetHandles(),
 		beforeSocketConnect: loadSocketConnectPauseHook(),
@@ -252,6 +257,7 @@ func (s *supervisor) accept(h handoff, fd int) {
 		s.run(tun, func() { serveGateway(tun, s.network, s.refusals) })
 	case handoffNotify:
 		s.setupDone = true
+		s.maskDevs = h.MaskDevs
 		// A performer that cannot take the listener answers nothing; its
 		// calls are then refused as unexamined, never left waiting.
 		if s.performer != nil {

@@ -22,9 +22,9 @@ func TestStatusCache_sharedPorcelainAcrossRootsInOneCheckout(t *testing.T) {
 	ctx := context.Background()
 	loader := &countingLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
-	_, err := cache.GetOrLoad(ctx, repo, false)
+	_, err := cache.GetOrLoad(ctx, repo)
 	testutil.FailErr(t, "load from the checkout top", err)
-	_, err = cache.GetOrLoad(ctx, web, false)
+	_, err = cache.GetOrLoad(ctx, web)
 	testutil.FailErr(t, "load from a package inside it", err)
 	if loader.statusN.Load() != 1 {
 		t.Fatalf("status execs = %d want 1 (one repository, one entry)", loader.statusN.Load())
@@ -41,12 +41,12 @@ func TestStatusCache_invalidationReachesSubdirectoryRoots(t *testing.T) {
 	ctx := context.Background()
 	loader := &countingLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
-	_, err := cache.GetOrLoad(ctx, web, false)
+	_, err := cache.GetOrLoad(ctx, web)
 	testutil.FailErr(t, "load from a package inside the checkout", err)
 
 	cache.InvalidateWithSource(repo, repochange.SourceMutation)
 
-	_, err = cache.GetOrLoad(ctx, web, false)
+	_, err = cache.GetOrLoad(ctx, web)
 	testutil.FailErr(t, "reload after invalidation at the top", err)
 	if loader.statusN.Load() != 2 {
 		t.Fatalf("status execs = %d want 2 (invalidation at the top reached the package root)", loader.statusN.Load())

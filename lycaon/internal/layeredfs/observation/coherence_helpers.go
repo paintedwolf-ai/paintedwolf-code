@@ -66,7 +66,7 @@ func populateTrunkChangeFromDiskLocked(t *Tracker, ev *TrunkChangeEvent, qpath l
 		ev.NewIno, ev.NewDev = observed.Identity.Inode, observed.Identity.Device
 	}
 	if ev.NewSHA256 == "" && info.Mode().IsRegular() {
-		if digest, n, ok := hashBoundedFile(absPath, info.Size(), 4<<20); ok {
+		if digest, n, ok := hashBoundedFile(absPath, info.Size(), layeredfs.MaxObservedDigestBytes); ok {
 			ev.NewSHA256 = digest
 			ev.NewSize = n
 		}
