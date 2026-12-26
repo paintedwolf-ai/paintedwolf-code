@@ -551,10 +551,12 @@ func TestPendingOutcomesPaginatePastUnreadableFirstPage(t *testing.T) {
 	}
 
 	poller, view := tellingPoller(q)
-	var pageErr error
-	database.During("-- name: ListPendingWorkerOutcomeIDs ", 2, func() {
-		pageErr = poller.deliverPendingOutcomes(t.Context())
-	})
+	// Limit the fault to page queries and job lookups. Hydration reads
+	// through the database handle and does not count towards this boundary.
+	pages := &testdbfixture.FailOnce{Handle: database}
+	q.store.queries = db.New(pages)
+	pages.ArmAny(1 + q.store.outcomePageLimit + 1)
+	pageErr := poller.deliverPendingOutcomes(t.Context())
 	if !testdbfixture.IsArmedFailure(pageErr) || len(view.told) != 0 {
 		t.Fatalf("page after damaged jobs: error=%v delivered=%v", pageErr, view.told)
 	}
