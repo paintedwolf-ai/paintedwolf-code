@@ -434,3 +434,22 @@ func TestADamagedResultShowsOnItsWorkerUntilItIsReplacedOrDecided(t *testing.T) 
 		})
 	}
 }
+
+func TestDamagedWorkerAndPeerShareBoard(t *testing.T) {
+	f := newFixture(t)
+	workerID := f.worker(t, "surveyor", "implementer")
+	peer := f.worker(t, "other", "implementer")
+	f.admit(t, workerID, "active", api.WorkerStatusRunning)
+	_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET files_json='[null]' WHERE id=?", workerID)
+	testutil.FailErr(t, "damage file list", err)
+	rows, err := f.source.Board(t.Context(), "coord")
+	testutil.FailErr(t, "read board", err)
+	states := make(map[string]api.BoardWorker)
+	for _, row := range rows {
+		states[row.WorkerID] = row
+	}
+	damaged := states[workerID]
+	if damaged.State != api.WorkerStateRecovering || damaged.Reason != api.WorkerStateReasonInstructionsUnreadable || damaged.LatestJobID != "active" || states[peer].State != api.WorkerStateIdle {
+		t.Fatalf("board = %+v", rows)
+	}
+}

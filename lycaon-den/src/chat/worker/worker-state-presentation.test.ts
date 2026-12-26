@@ -40,6 +40,7 @@ describe("worker-state-presentation", () => {
     );
     const unknown = boardWorker({ state: "recovering", reason: "future_reason" as BoardWorker["reason"] });
     expect(workerFactActivityLine(current, unknown)).toBeNull();
+    expect(workerStateBadgeLabel(current, unknown)).toBeUndefined();
   });
 
   it("uses typed wait facts for badges and only then displays the parked reason", () => {

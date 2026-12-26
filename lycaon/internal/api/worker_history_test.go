@@ -529,3 +529,23 @@ func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHist
 		t.Fatalf("round 2 did not resolve newest append-only summary: %+v", hist2.Rounds[1].WorkerSummary)
 	}
 }
+
+func TestWorkerHistoryPreservesDamagedRecordIdentity(t *testing.T) {
+	ctx := t.Context()
+	env := newWorkerHistoryTestEnv(t)
+	actor := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
+	w, err := env.records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+		Name: "scout", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: env.childID,
+	})
+	testutil.FailErr(t, "create worker", err)
+	_, err = env.sqlDB.ExecContext(ctx, "UPDATE workers SET charter_json='[]' WHERE id=?", w.WorkerID)
+	testutil.FailErr(t, "damage charter", err)
+	for _, id := range []string{env.childID, w.WorkerID} {
+		rec, page := env.getHistory(t, url.Values{
+			"project_id": {env.projectID}, "session_id": {env.sessionID}, "worker": {id},
+		})
+		if rec.Code != http.StatusOK || page.WorkerID != w.WorkerID || page.State != wire.WorkerStateRecovering || page.Reason != wire.WorkerStateReasonInstructionsUnreadable {
+			t.Fatalf("history by %s: HTTP %d %+v", id, rec.Code, page)
+		}
+	}
+}

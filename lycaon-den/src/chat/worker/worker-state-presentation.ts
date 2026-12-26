@@ -64,6 +64,12 @@ function derivedWorkerState(
   return undefined;
 }
 
+const workerStateReasons = new Set(Object.values(WORKER_STATE_REASON));
+
+function unknownWorkerReason(boardWorker?: BoardWorker): boolean {
+  return boardWorker?.reason !== undefined && !workerStateReasons.has(boardWorker.reason);
+}
+
 /** Parked is the typed wait: the board's reason or the job's waiting status; reason text only describes it. */
 function workerParked(worker?: WorkerTask, boardWorker?: BoardWorker): boolean {
   return boardWorker?.reason === WORKER_STATE_REASON.PARKED || worker?.status === WORKER_STATUS.WAITING;
@@ -75,6 +81,7 @@ export function workerStateBadgeLabel(
   boardWorker?: BoardWorker,
   pendingApproval?: PendingWorkerApproval,
 ): string | undefined {
+  if (unknownWorkerReason(boardWorker)) return undefined;
   if (boardWorker?.reason === WORKER_STATE_REASON.INSTRUCTIONS_UNREADABLE) {
     return "Instructions unreadable";
   }
@@ -156,6 +163,7 @@ export function workerFactActivityLine(
   boardWorker?: BoardWorker,
   pendingApproval?: PendingWorkerApproval,
 ): string | null {
+  if (unknownWorkerReason(boardWorker)) return null;
   if (boardWorker?.reason === WORKER_STATE_REASON.INSTRUCTIONS_UNREADABLE) {
     return "The saved instructions are damaged. Open the worker’s history to review earlier rounds.";
   }
@@ -164,7 +172,6 @@ export function workerFactActivityLine(
   }
   const state = derivedWorkerState(worker, boardWorker);
   if (state === WORKER_STATE.RECOVERING) {
-    if (boardWorker?.reason && boardWorker.reason !== WORKER_STATE_REASON.RECOVERY_REQUIRED) return null;
     return boardWorker?.state_label?.trim() || "Recovering interrupted workspace settlement";
   }
   if (state === WORKER_STATE.ASKING) {
