@@ -18,6 +18,7 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	f.start("producer", "implementer", "Change the source.", "source.txt")
 	f.drain()
 	first := f.result("producer", 1)
+	f.account("Changed the source.")
 	if first.JobID == first.ResultID || first.JobID == "" {
 		t.Fatalf("expected distinct job and result handles, got %+v", first)
 	}
@@ -43,6 +44,7 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	f.run("task", args)
 	f.drain()
 	second := f.result("consumer", 1)
+	f.account("Copied the source.")
 	f.wantPrimary("source.txt", "original\n")
 	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
 	f.run("promote_overlay", map[string]any{"overlay_id": second.ResultID})
