@@ -128,3 +128,52 @@ func TestTransactionStreamDetectsCorruptSourceBeforeRename(t *testing.T) {
 		t.Fatalf("target = %q, want %q", got, "original")
 	}
 }
+
+func TestTransactionStreamWithoutPresetDigestAndMissingPaths(t *testing.T) {
+	primary := t.TempDir()
+	staging := t.TempDir()
+	txnDir := filepath.Join(t.TempDir(), "txn")
+	targetPath := filepath.Join(primary, "plain.bin")
+	sourcePath := filepath.Join(staging, "plain.bin")
+
+	testutil.FailErr(t, "write target", os.WriteFile(targetPath, []byte("before"), 0o644))
+	testutil.FailErr(t, "write source", os.WriteFile(sourcePath, []byte("after-no-sha"), 0o644))
+
+	txn, err := BeginTransaction(TransactionConfig{Dir: txnDir, ID: "stream-no-sha"})
+	testutil.FailErr(t, "BeginTransaction", err)
+
+	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{{
+		Path:       layeredfs.QualifiedPath{RootID: "primary", Rel: "plain.bin"},
+		Action:     ActionWriteRegular,
+		Mode:       0o644,
+		SourcePath: sourcePath,
+	}})
+	testutil.FailErr(t, "ApplyChanges without preset digest", err)
+	got, err := os.ReadFile(targetPath)
+	testutil.FailErr(t, "read target", err)
+	if string(got) != "after-no-sha" {
+		t.Fatalf("target = %q, want %q", got, "after-no-sha")
+	}
+
+	if _, err := txn.originalPath("../bad"); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("originalPath invalid = %v, want ErrInvalidManifest", err)
+	}
+	if _, err := txn.originalPath("missing"); err == nil {
+		t.Fatal("originalPath missing = nil, want error")
+	}
+	dirEntry := filepath.Join(txn.originalsDir(), "adir")
+	testutil.FailErr(t, "mkdir original dir", os.MkdirAll(dirEntry, 0o700))
+	if _, err := txn.originalPath("adir"); !errors.Is(err, ErrInvalidManifest) {
+		t.Fatalf("originalPath dir = %v, want ErrInvalidManifest", err)
+	}
+
+	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{{
+		Path:       layeredfs.QualifiedPath{RootID: "primary", Rel: "plain.bin"},
+		Action:     ActionWriteRegular,
+		Mode:       0o644,
+		SourcePath: filepath.Join(staging, "does-not-exist"),
+	}})
+	if err == nil {
+		t.Fatal("ApplyChanges missing source = nil, want error")
+	}
+}
