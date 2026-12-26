@@ -419,7 +419,6 @@ class Reservation:
                       "state": "queued", "pid": os.getpid(), "owner_identity": owner_identity(os.getpid())}
         if flexible and "floor" in spec:
             self.entry["floor"] = spec["floor"]
-        self.entry["effective_min"] = minimum(self.entry)
         floor_mib, _ = operation_floor_mib(self.entry)
         if floor_mib:
             self.entry["memory_floor_mib"] = floor_mib

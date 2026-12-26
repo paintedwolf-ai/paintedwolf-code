@@ -23,7 +23,7 @@ from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import read_memory_peaks, record_duration, record_memory_peak
-from verification_lifecycle.memory import host_memory_mib, process_tree_rss_mib
+from verification_lifecycle.memory import process_tree_rss_mib
 from verification_resources import (EXCLUSIVE, Reservation, UnschedulableError, admission_identity,
                                     bounded_environment, demand, foreground_git_environment,
                                     inherited_resources, order_of, worker_budget)
@@ -611,10 +611,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                 if code == 0 and record and ran_at_full_width(reservation.entry):
                     record_duration(queue, [name], time.time() - started)
                     if peak_rss is not None:
-                        record_memory_peak(
-                            queue, name, sys.platform, workers, peak_rss,
-                            total_mib=host_memory_mib().get("total_mib"),
-                        )
+                        record_memory_peak(queue, name, sys.platform, workers, peak_rss)
                 break
         finally:
             if child is not None and child.poll() is None:

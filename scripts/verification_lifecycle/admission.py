@@ -274,6 +274,33 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     )
     available_mib = mem_ctx.get("available_mib")
     reserve_mib = mem_ctx.get("reserve_mib")
+    if not running and measured_peak_mib is not None:
+        total_mib = mem_ctx.get("total_mib")
+        if total_mib is not None and measured_peak_mib >= total_mib:
+            return {
+                "kind": "unschedulable",
+                "permanent": True,
+                "reason": (f"measured peak ({measured_peak_mib} MiB) exceeds host memory "
+                           f"({total_mib} MiB)"),
+                "required_memory_mib": measured_peak_mib,
+                "measured_peak_mib": measured_peak_mib,
+                "memory_total_mib": total_mib,
+                "memory_source": cand_source,
+            }
+        if available_mib is not None and available_mib < measured_peak_mib:
+            return {
+                "kind": "memory",
+                "memory_reason": "available_memory",
+                "reason": (f"available memory ({available_mib} MiB < "
+                           f"{measured_peak_mib} MiB measured peak)"),
+                "required_memory_mib": measured_peak_mib,
+                "measured_peak_mib": measured_peak_mib,
+                "memory_source": cand_source,
+                "available_memory_mib": available_mib,
+                "unconsumed_memory_mib": 0,
+                "system_reserve_mib": reserve_mib,
+                "projected_available_mib": available_mib - measured_peak_mib,
+            }
     if attribution_valid and available_mib is not None and reserve_mib is not None:
         unconsumed_mib = sum(max(0, charge - rss_map[op["ticket"]]) for op, charge in running_charges)
         live_demand = cand_charge_mib if live_charge_mib is None else live_charge_mib
@@ -291,33 +318,6 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
                 "system_reserve_mib": reserve_mib,
                 "projected_available_mib": projected_available,
             }
-        if not running and measured_peak_mib is not None:
-            total_mib = mem_ctx.get("total_mib")
-            if total_mib is not None and measured_peak_mib >= total_mib:
-                return {
-                    "kind": "unschedulable",
-                    "permanent": True,
-                    "reason": (f"measured peak ({measured_peak_mib} MiB) exceeds host memory "
-                               f"({total_mib} MiB)"),
-                    "required_memory_mib": measured_peak_mib,
-                    "measured_peak_mib": measured_peak_mib,
-                    "memory_total_mib": total_mib,
-                    "memory_source": cand_source,
-                }
-            if available_mib < measured_peak_mib:
-                return {
-                    "kind": "memory",
-                    "memory_reason": "available_memory",
-                    "reason": (f"available memory ({available_mib} MiB < "
-                               f"{measured_peak_mib} MiB measured peak)"),
-                    "required_memory_mib": measured_peak_mib,
-                    "measured_peak_mib": measured_peak_mib,
-                    "memory_source": cand_source,
-                    "available_memory_mib": available_mib,
-                    "unconsumed_memory_mib": unconsumed_mib,
-                    "system_reserve_mib": reserve_mib,
-                    "projected_available_mib": available_mib - measured_peak_mib,
-                }
     elif mem_ctx.get("critical_pressure"):
         return {
             "kind": "memory",
@@ -431,7 +431,8 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
     else:
         widths = list(range(min(max_w, free), min_w - 1, -1))
 
-    last_blocker = None
+    first_temp_blocker = None
+    last_permanent_blocker = None
     budget = ctx["budget_mib"] if ctx["enforced"] else None
     total_mib = ctx.get("total_mib") if ctx["enforced"] else None
     for width in widths:
@@ -456,8 +457,11 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
         )
         if blocker is None:
             return trial, None
-        last_blocker = blocker
-    return None, last_blocker
+        if blocker.get("permanent"):
+            last_permanent_blocker = blocker
+        elif first_temp_blocker is None:
+            first_temp_blocker = blocker
+    return None, (first_temp_blocker if first_temp_blocker is not None else last_permanent_blocker)
 
 
 def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory_history=None, now=None):

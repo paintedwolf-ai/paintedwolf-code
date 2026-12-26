@@ -24,7 +24,7 @@ from verification_resources import (Reservation, UnschedulableError, allocated_r
 from verification_health import identity
 from verification_lifecycle.admission import decide_operation, ran_at_full_width, serial_phase_admission
 from verification_lifecycle.grants import limited_git
-from verification_lifecycle.memory import host_memory_mib, process_tree_rss_mib
+from verification_lifecycle.memory import process_tree_rss_mib
 from verification_lifecycle.tier_exclusion import excluded_tier_tests, exclusion_notice, tier_tags
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
@@ -688,7 +688,7 @@ class Executor:
             if combined_peak is not None:
                 record_memory_peak(
                     self.queue, ", ".join(result["names"]), sys.platform,
-                    result["workers"], combined_peak, total_mib=host_memory_mib().get("total_mib"),
+                    result["workers"], combined_peak,
                 )
         if code == 130 and all(c in self.finished for c in consumers):
             self.stages.append(result)
