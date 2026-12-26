@@ -40,7 +40,7 @@ func TestRemoveBranchLocksBoundary(t *testing.T) {
 func TestDestroyWorkerWorkspaceBoundaries(t *testing.T) {
 	ctx := context.Background()
 	stateRoot := t.TempDir()
-	mgr := &Manager{stateRoot: stateRoot}
+	mgr := &Manager{stateRoot: stateRoot, branchRoot: enginepaths.WorkerBranchesRootUnder(stateRoot)}
 
 	// Negative: nil or empty binding is a safe no-op.
 	testutil.FailErr(t, "destroy nil binding", mgr.DestroyWorkerWorkspace(ctx, nil))

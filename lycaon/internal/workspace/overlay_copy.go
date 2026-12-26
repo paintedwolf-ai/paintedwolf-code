@@ -39,10 +39,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
-	if err := m.SettleBranchRuntime(ctx, jobID, root); err != nil {
-		return &SettlementError{Err: err}
-	}
-	if err := m.releaseBranchRuntime(ctx, binding, root, jobID); err != nil {
+	if err := m.settleBranchRuntime(ctx, jobID, root, binding); err != nil {
 		return &SettlementError{Err: err}
 	}
 	if err := RefuseMountedBranch(root); err != nil {
@@ -71,12 +68,13 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 }
 
 func (m *Manager) releaseBranchRuntime(ctx context.Context, binding *Binding, root, jobID string) error {
-	mounted, err := m.settleMountedBranch(ctx, root, jobID)
+	mounted, err := m.settleMountedBranch(ctx, root, jobID, binding.View)
 	if err != nil {
 		return err
 	}
 	if mounted {
 		m.forgetBranchViews(root)
+		forgetSettledBranchClaim(root)
 		return nil
 	}
 	settled, err := m.releaseBranchViews(root)
@@ -104,19 +102,17 @@ func (m *Manager) releaseBranchRetention(jobID string) error {
 
 // settleMountedBranch releases the branch's mounted view when it has one. On failure the caller must
 // keep the branch and its metadata: the view is still in custody, and the directory may still be a mount.
-func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID string) (bool, error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
-	if ok && rec.layered != nil {
-		return true, settleBranchLayeredView(ctx, branchRoot, rec.layered)
-	}
-	if strings.TrimSpace(m.branchRoot) == "" {
-		return false, nil
-	}
+func (m *Manager) settleMountedBranch(ctx context.Context, branchRoot, jobID string, view *adapter.PreparedView) (bool, error) {
 	services, err := m.layered() //nolint:contextcheck // The private Git store opens once for the engine.
 	if err != nil {
 		return false, err
+	}
+	branchClaimsMu.RLock()
+	rec := branchClaimStates[filepath.Clean(branchRoot)]
+	branchClaimsMu.RUnlock()
+	bound := view != nil && rec.claimed != nil && rec.claimed.Prepared == view
+	if rec.layered != nil && (rec.layered.services == services || bound) {
+		return true, settleBranchLayeredView(ctx, branchRoot, rec.layered)
 	}
 	if !services.coordinator.SettlementUnresolved(jobID) {
 		return false, nil

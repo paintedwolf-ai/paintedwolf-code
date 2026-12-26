@@ -260,6 +260,10 @@ func markBranchNeedsRebuild(root string) error {
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
 // this process serves releases through its adapter; anything else settles by recorded identity.
 func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) error {
+	return m.settleBranchRuntime(ctx, jobID, root, nil)
+}
+
+func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string, removal *Binding) error {
 	if isMaterializedBranch(root) {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
@@ -284,7 +288,11 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 			}}
 		}
 	}
-	if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root); err != nil {
+	if removal != nil {
+		if err := m.releaseBranchRuntime(ctx, removal, root, jobID); err != nil {
+			return err
+		}
+	} else if err := m.releaseLiveJournaledViews(ctx, coord, jobID, root); err != nil {
 		return err
 	}
 	report := coord.RecoverWorkerRuntime(ctx, jobID)
