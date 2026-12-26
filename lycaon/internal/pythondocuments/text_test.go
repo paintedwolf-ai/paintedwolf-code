@@ -1113,8 +1113,8 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 
 			// First-reading consistency: in-place same-size overwrite between
 			// two blocks must return ErrTextChanged (no retry).
-			if sz > textBlockBytes {
-				verifySameSizeEditBetweenFirstReadBlocks(t, dir, sz)
+			if size > textBlockBytes {
+				verifySameSizeEditBetweenFirstReadBlocks(t, root, size)
 			}
 		})
 	}
