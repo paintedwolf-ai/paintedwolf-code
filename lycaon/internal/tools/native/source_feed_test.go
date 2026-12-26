@@ -107,7 +107,7 @@ func TestAgentMkdirEmitsSourceChanged(t *testing.T) {
 	dir := t.TempDir()
 	tctx := nativefixture.Context(dir)
 	tctx.Identity.ProjectID = "proj-agent-mkdir"
-	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(context.Background(), MkdirInput{Paths: []string{"generated/nested"}, Mode: 0o755}, tctx)
+	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(context.Background(), MkdirInput{Paths: []string{"generated/nested"}}, tctx)
 	testutil.FailErr(t, "mkdir", err)
 
 	got := hub.take()

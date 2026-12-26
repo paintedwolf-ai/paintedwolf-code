@@ -298,7 +298,7 @@ func TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction(t *testing.T) {
 	t.Run("real mount", func(t *testing.T) {
 		selector := workspace.HostSelector()
 		selector.BudgetFor = adaptertest.ZeroBudget
-		skipWithoutMount(t, selector)
+		adaptertest.RequireMount(t, selector)
 		testStackedWorkerPromotion(t, selector, func(t *testing.T, task *api.WorkerTask, rel, content string) {
 			testutil.FailErr(t, "write through the mount", os.WriteFile(filepath.Join(task.WorkspaceRoot, rel), []byte(content), 0o644))
 		})
@@ -325,7 +325,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	testutil.FailErr(t, "open private Git", err)
 	selector := workspace.HostSelector()
 	selector.BudgetFor = adaptertest.ZeroBudget
-	skipWithoutMount(t, selector)
+	adaptertest.RequireMount(t, selector)
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
 	binding, _, err := manager.CreateWorkerBranch(workspace.WithWorkspaceProject(t.Context(), testdbseed.DefaultProjectID), roots, "p", "job-roots")
 	testutil.FailErr(t, "create branch", err)

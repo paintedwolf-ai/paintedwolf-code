@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -36,7 +37,7 @@ func TestHashBoundedFileBoundary(t *testing.T) {
 	}
 }
 
-func TestEnrichTrunkObservationLockedDoesNotHashSymlink(t *testing.T) {
+func TestTrunkChangeDoesNotHashThroughASymlink(t *testing.T) {
 	outside := filepath.Join(t.TempDir(), "secret.txt")
 	testutil.FailErr(t, "write outside", os.WriteFile(outside, []byte("secret-data"), 0o600))
 
@@ -45,28 +46,14 @@ func TestEnrichTrunkObservationLockedDoesNotHashSymlink(t *testing.T) {
 	testutil.FailErr(t, "symlink outside", os.Symlink(outside, filepath.Join(trunk, "sym.txt")))
 
 	tracker := &Tracker{
-		core:      &layeredfs.Core{},
-		facts:     VisibilityFacts{UntouchedVisibility: VisibilityLive},
+		clock:     time.Now,
 		rootsByID: map[string]layeredfs.RootSpec{"primary": {ID: "primary", TrunkPath: trunk}},
 	}
-
-	// Positive: regular file gets SHA256 populated.
-	regObs := SourceObservation{
-		Kind: layeredfs.ObserveRead,
-		Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "reg.txt"},
-	}
-	enrichTrunkObservationLocked(tracker, &regObs, layeredfs.ObservationEvent{})
-	if regObs.SHA256 == "" || regObs.Size != 5 {
-		t.Fatalf("regular obs not enriched: %+v", regObs)
-	}
-
-	// Negative: symlink uses os.Lstat and is NOT hashed via symlink target.
-	symObs := SourceObservation{
-		Kind: layeredfs.ObserveRead,
-		Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "sym.txt"},
-	}
-	enrichTrunkObservationLocked(tracker, &symObs, layeredfs.ObservationEvent{})
-	if symObs.SHA256 != "" {
-		t.Fatalf("symlink obs hashed target: %+v", symObs)
+	for rel, wantDigest := range map[string]bool{"reg.txt": true, "sym.txt": false} {
+		var change TrunkChangeEvent
+		populateTrunkChangeFromDiskLocked(tracker, &change, layeredfs.QualifiedPath{RootID: "primary", Rel: rel})
+		if (change.NewSHA256 != "") != wantDigest {
+			t.Errorf("change of %s = %+v, want a digest: %v", rel, change, wantDigest)
+		}
 	}
 }

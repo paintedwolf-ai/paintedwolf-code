@@ -18,8 +18,8 @@ import (
 // refused, and its branch is left as it is.
 const StatManifestFormat = 1
 
-// racyWindow is how close a file's mtime may come to the moment its stat was recorded before the
-// stat stops proving anything: an edit inside the timestamp granularity leaves the same mtime.
+// racyWindow is how close a file's timestamps may come to the moment its stat was recorded before the
+// stat stops proving anything: an edit inside the timestamp granularity leaves the same times.
 const racyWindow = 2 * time.Second
 
 // ErrUnsupportedStatManifest refuses a manifest this engine cannot read.
@@ -58,18 +58,19 @@ func recordStat(rootID, rel string, kind layeredfs.EntryKind, info fs.FileInfo) 
 }
 
 // unchangedBy reports that info is the stat this record holds, and that the record's own time is far
-// enough from its mtime for that to mean the content is the same.
+// enough from its times for that to mean the content is the same. A writer can set an old mtime, so a
+// capture's record counts the ctime too. The manifest is taken before any worker can write.
 func (r statRecord) unchangedBy(info fs.FileInfo, manifestNS int64) bool {
 	id := statIdentityOf(info)
 	if info.Size() != r.Size || info.ModTime().UnixNano() != r.MtimeNS || id.ctimeNS != r.CtimeNS ||
 		id.inode != r.Ino || uint32(info.Mode()) != r.Mode {
 		return false
 	}
-	recorded := r.recordedNS
-	if recorded == 0 {
-		recorded = manifestNS
+	recorded, changed := manifestNS, r.MtimeNS
+	if r.recordedNS != 0 {
+		recorded, changed = r.recordedNS, max(r.MtimeNS, r.CtimeNS)
 	}
-	return r.MtimeNS < recorded-racyWindow.Nanoseconds()
+	return changed < recorded-racyWindow.Nanoseconds()
 }
 
 // manifestRoot maps one root of a view to its two trees.

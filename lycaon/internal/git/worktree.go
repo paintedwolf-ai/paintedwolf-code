@@ -249,7 +249,7 @@ func (m *gitBranchManager) RemoveStaleWorktreeRegistration(ctx context.Context, 
 			continue
 		}
 		adminDir := filepath.Join(worktreesAdminRoot, entry.Name())
-		rawGitdir, readErr := os.ReadFile(filepath.Join(adminDir, "gitdir"))
+		rawGitdir, readErr := gitrepo.File(filepath.Join(adminDir, "gitdir")).Read(gitrepo.MaxRefBytes)
 		if readErr != nil {
 			continue
 		}

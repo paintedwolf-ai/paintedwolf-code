@@ -44,6 +44,7 @@ type Handler struct {
 	// OnViewReplaced runs after a window reports what it shows.
 	OnViewReplaced func(context.Context)
 	editorScreens  editorScreenMemo
+	documentPublishes documentPublishLocks
 	background     *taskgroup.Group
 	responses      *httpio.Responder
 }

@@ -24,6 +24,7 @@ var (
 	ErrCorruptBlob                   = errors.New("checkpoint: blob digest or size mismatch")
 	ErrOverlayFileLimitExceeded      = errors.New("checkpoint: overlay file count limit exceeded")
 	ErrOverlayByteLimitExceeded      = errors.New("checkpoint: overlay byte limit exceeded")
+	ErrContentChanged                = errors.New("checkpoint: view no longer holds the checkpoint's content")
 	ErrRetentionFailed               = errors.New("checkpoint: retention reference commit failed")
 	ErrOwnershipMismatch             = errors.New("checkpoint: checkpoint worker/task/project ownership mismatch")
 	ErrGenerationMismatch            = errors.New("checkpoint: source generation mismatch")

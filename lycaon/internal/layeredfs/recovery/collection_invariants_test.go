@@ -288,9 +288,10 @@ func assertDiskAndInventoryMatch(t *testing.T, cpStore *checkpoint.Store, coord 
 func publishGitCommitInView(t *testing.T, fx *recoveryFixture, workerID, viewID, checkpointID string, commitRetention bool) *privategit.CheckpointGitState {
 	t.Helper()
 	ctx := t.Context()
-	view, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest(viewID))
+	req := fx.prepareRequest(viewID)
+	req.WorkerID, req.GitInterceptor = workerID, fx.gitMgr
+	view, err := fx.mountedAdp.Prepare(ctx, req)
 	testutil.FailErr(t, "prepare view", err)
-	testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, workerID, fx.gitMgr))
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // "+checkpointID+"\n"), 0o644)
 	testutil.FailErr(t, "write app.go", err)
 	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-"+checkpointID, "app.go")
@@ -665,6 +666,8 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 		gittest.Init(t, emptyTrunk)
 		view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
 			ViewID:     "view-empty-git",
+			WorkerID: "w-empty",
+			GitInterceptor: fx.gitMgr,
 			BackingDir: filepath.Join(fx.baseDir, "backing-view-empty-git"),
 			RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
 			Grants: []adapter.RootGrant{
@@ -672,7 +675,6 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 			},
 		})
 		testutil.FailErr(t, "prepare view", err)
-		testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, "w-empty", fx.gitMgr))
 		_, err = privategit.NewGitExecutor(fx.gitMgr, view.ViewID).Run(ctx, ".", "status")
 		testutil.FailErr(t, "git status to initialize unborn repo", err)
 		cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-empty-git")

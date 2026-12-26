@@ -230,26 +230,59 @@ func (c *Controller) returnLocked(class Class, n int) {
 }
 
 // waitLocked gives the notification the lifetime of the callers waiting for it.
+// When timeout > 0, it also wakes after timeout so callers can re-sample OS state.
 // It returns with the controller lock reacquired.
-func (c *Controller) waitLocked(ctx context.Context) {
+func (c *Controller) waitLocked(ctx context.Context, timeout time.Duration) {
 	if c.changed == nil {
 		c.changed = make(chan struct{})
 	}
 	changed := c.changed
 	c.blocked++
 	c.mu.Unlock()
-	timer := time.NewTimer(sampleInterval)
+	var timer *time.Timer
+	var tick <-chan time.Time
+	if timeout > 0 {
+		timer = time.NewTimer(timeout)
+		tick = timer.C
+	}
 	select {
 	case <-ctx.Done():
 	case <-changed:
-	case <-timer.C:
+	case <-tick:
 	}
-	timer.Stop()
+	if timer != nil {
+		timer.Stop()
+	}
 	c.mu.Lock()
 	c.blocked--
 	if c.blocked == 0 {
 		c.changed = nil
 	}
+}
+
+// WaitUntilReturned blocks until every descriptor class is at or below baseline
+// or ctx expires. It wakes on each lease release without polling.
+func (c *Controller) WaitUntilReturned(ctx context.Context, baseline Snapshot) (Snapshot, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		if returnedToBaseline(c.state.ByClass, baseline.ByClass) {
+			return c.state, nil
+		}
+		if err := ctx.Err(); err != nil {
+			return c.state, err
+		}
+		c.waitLocked(ctx, 0)
+	}
+}
+
+func returnedToBaseline(current, baseline [classCount]int) bool {
+	for class, before := range baseline {
+		if current[class] > before {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *Controller) TryAcquire(class Class, slots int) (*Lease, bool) {
@@ -276,7 +309,7 @@ func (c *Controller) Acquire(ctx context.Context, class Class, slots int) (*Leas
 		if lease, ok := c.tryLocked(class, slots); ok {
 			return lease, nil
 		}
-		c.waitLocked(ctx)
+		c.waitLocked(ctx, sampleInterval)
 	}
 }
 

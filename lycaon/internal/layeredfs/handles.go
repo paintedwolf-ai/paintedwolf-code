@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"syscall"
-	"time"
 )
 
 // ReadFile reads the entire contents of qpath from whichever layer owns it.
@@ -277,18 +276,12 @@ func openMutableTarget(c *Core, targetPath QualifiedPath, flags OpenFlags, mode 
 		return 0, EntryAttr{}, err
 	}
 
-	if flags&OpenTruncate != 0 && node.size > 0 {
+	if flags&OpenTruncate != 0 && (node.size > 0 || node.mode&(os.ModeSetuid|os.ModeSetgid) != 0) {
 		if tErr := wf.Truncate(0); tErr != nil {
 			_ = wf.Close()
 			return 0, EntryAttr{}, tErr
 		}
-		node.size = 0
-		node.mtime = time.Now()
-		node.ctime = node.mtime
-		node.flags.contentChanged = true
-		if node.flags.backingPath != "" {
-			markDirtyBackingFileLocked(c, node.flags.backingPath)
-		}
+		contentWrittenLocked(c, node, 0)
 		recordJournalLocked(c, JournalOpTruncate, effPath, nil, node, 0)
 	}
 

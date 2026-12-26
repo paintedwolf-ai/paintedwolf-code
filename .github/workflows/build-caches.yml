@@ -77,8 +77,8 @@ jobs:
         env:
           PYTHONPATH: scripts
           CACHE_HITS: >-
-            {"Go":{"active":true,"hit":"${{ steps.probe.outputs.go-cache-hit }}"},
-             "Go modules":{"active":true,"hit":"${{ steps.probe.outputs.go-modules-cache-hit }}"},
+            {"Go":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.go-cache-hit }}"},
+             "Go modules":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.go-modules-cache-hit }}"},
              "Cargo downloads":{"active":true,"hit":"${{ steps.probe.outputs.cargo-cache-hit }}"},
              "Desktop Rust":{"active":true,"hit":"${{ steps.probe.outputs.rust-cache-hit }}"},
              "Decision engine":{"active":true,"hit":"${{ steps.probe.outputs.decide-cache-hit }}"},
@@ -90,6 +90,7 @@ jobs:
              "Notices tools":{"active":true,"hit":"${{ steps.probe.outputs.notices-cache-hit }}"},
              "Bun packages":{"active":true,"hit":"${{ steps.probe.outputs.bun-cache-hit }}"},
              "OpenGrep":{"active":true,"hit":"${{ steps.probe.outputs.opengrep-cache-hit }}"},
+             "OCR engine":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.ocrengine-cache-hit }}"},
              "Release Rust":{"active":${{ runner.os == 'macOS' }},"hit":"${{ steps.probe-release.outputs.cache-hit }}"},
              "WebKitGTK images":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe-images.outputs.cache-hit }}"},
              "Native package archives":{"active":${{ runner.os == 'Linux' }},"hit":"${{ steps.probe.outputs.native-cache-hit }}"}}
@@ -103,6 +104,56 @@ jobs:
           save-caches: ${{ github.ref == 'refs/heads/main' }}
           analysis: all
 
+      # Publish every required offline input before any speed-cache compile or save, so a
+      # failed build or speed cache can never block required inputs from being published.
+      - name: Publish prepared notices tools
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
+        uses: ./.github/actions/cache-notices-tools
+        with:
+          save: 'true'
+
+      - name: Publish prepared analysis tools
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
+        uses: ./.github/actions/cache-analysis-tools
+        with:
+          tools: all
+          save: 'true'
+
+      # Offline merge-queue lanes restore these rather than build each WebKitGTK release's image.
+      - name: Publish WebKitGTK accessibility images
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
+        uses: ./.github/actions/setup-webkit-atspi-images
+        with:
+          save: 'true'
+
+      # Lanes that run test:userlands restore these rather than rebuild each userland from its pins.
+      - name: Publish reference userland images
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
+        uses: ./.github/actions/setup-reference-userlands
+        with:
+          save: 'true'
+
+      # Reclaim ~3.3 GiB from retired macOS Go build/module caches and unpruned setup-bun caches.
+      - name: Prune retired macOS Go and setup-bun caches on main
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for prefix in go-v5-macOS-ARM64- go-modules-v1-macOS-ARM64-; do
+            gh cache list --repo "${REPO}" --ref refs/heads/main --key "${prefix}" --limit 100 --json key --jq '.[].key' |
+              while IFS= read -r key; do
+                [[ -n "${key}" ]] || continue
+                gh cache delete "${key}" --repo "${REPO}" || true
+              done
+          done
+          gh cache list --repo "${REPO}" --ref refs/heads/main --key bun- --limit 100 --json key --jq '.[] | select((.key | startswith("bun-Linux-") or startswith("bun-macOS-")) | not) | .key' |
+            while IFS= read -r key; do
+              [[ -n "${key}" ]] || continue
+              gh cache delete "${key}" --repo "${REPO}" || true
+            done
+
       - uses: ./.github/actions/setup-bialy
         if: steps.state.outputs.prepare == 'true'
 
@@ -112,7 +163,7 @@ jobs:
         uses: ./.github/actions/cache-release-build
 
       - name: Compile the Go module
-        if: steps.state.outputs.prepare == 'true' && (steps.setup.outputs.go-cache-hit != 'true')
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true')
         run: ./task build
 
       # Analysis compiles every test variant without linking, in the source slot lanes verify in. Findings on
@@ -132,7 +183,7 @@ jobs:
       # The macOS platform jobs build the development sidecar, which also
       # builds the decision engine whenever its cache key changes.
       - name: Build the development sidecar
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'macOS' && (steps.setup.outputs.go-cache-hit != 'true' || steps.setup.outputs.decide-cache-hit != 'true'))
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'macOS' && steps.setup.outputs.decide-cache-hit != 'true')
         run: ./task build:lycaon-dev
 
       - name: Build the decision engine
@@ -177,7 +228,7 @@ jobs:
       - name: Warm release compiler inputs
         if: >-
           steps.state.outputs.prepare == 'true' &&
-          ((runner.os == 'macOS' && (steps.release.outputs.cache-hit != 'true' || steps.setup.outputs.go-cache-hit != 'true')) ||
+          ((runner.os == 'macOS' && steps.release.outputs.cache-hit != 'true') ||
            (runner.os == 'Linux' && steps.setup.outputs.go-cache-hit != 'true'))
         run: ./task setup-dev -- --release-cache
 
@@ -200,15 +251,16 @@ jobs:
           save: 'true'
 
       - name: Publish prepared Go caches
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && steps.setup.outputs.go-cache-hit != 'true')
+        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main' && steps.setup.outputs.go-cache-hit != 'true')
         uses: ./.github/actions/cache-go
         with:
           save: 'true'
 
       - name: Publish dependency downloads
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && (steps.setup.outputs.go-modules-cache-hit != 'true' || steps.setup.outputs.cargo-cache-hit != 'true'))
+        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main' && ((runner.os == 'Linux' && steps.setup.outputs.go-modules-cache-hit != 'true') || steps.setup.outputs.cargo-cache-hit != 'true'))
         uses: ./.github/actions/cache-modules
         with:
+          go: ${{ runner.os == 'Linux' }}
           save: 'true'
 
       - name: Publish prepared decision engine
@@ -223,39 +275,15 @@ jobs:
         with:
           save: 'true'
 
-      - name: Publish prepared notices tools
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
-        uses: ./.github/actions/cache-notices-tools
-        with:
-          save: 'true'
-
-      - name: Publish prepared analysis tools
-        if: steps.state.outputs.prepare == 'true' && (github.ref == 'refs/heads/main')
-        uses: ./.github/actions/cache-analysis-tools
-        with:
-          tools: all
-          save: 'true'
-
-      # Offline merge-queue lanes restore these rather than build each WebKitGTK release's image.
-      - name: Publish WebKitGTK accessibility images
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
-        uses: ./.github/actions/setup-webkit-atspi-images
-        with:
-          save: 'true'
-
-      # Lanes that run test:userlands restore these rather than rebuild each userland from its pins.
-      - name: Publish reference userland images
-        if: steps.state.outputs.prepare == 'true' && (runner.os == 'Linux' && github.ref == 'refs/heads/main')
-        uses: ./.github/actions/setup-reference-userlands
-        with:
-          save: 'true'
-
   # Arm64 lanes restore native package archives keyed by their own runner image and architecture.
   native-arm64:
     needs: verification
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -273,7 +301,7 @@ jobs:
 
   usage:
     if: always()
-    needs: verification
+    needs: [verification, native-arm64]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

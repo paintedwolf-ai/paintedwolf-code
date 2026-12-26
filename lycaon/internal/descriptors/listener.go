@@ -97,7 +97,7 @@ func (l *listener) Accept() (net.Conn, error) {
 			lease, ok = c.tryLocked(Control, 1)
 		}
 		if !ok {
-			c.waitLocked(l.ctx)
+			c.waitLocked(l.ctx, sampleInterval)
 			c.mu.Unlock()
 			continue
 		}

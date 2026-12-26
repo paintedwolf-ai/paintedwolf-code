@@ -293,3 +293,48 @@ func TestOpaqueWatchHandoffAccountsForRetiringNativeHandles(t *testing.T) {
 	}
 	next.Release()
 }
+
+func TestWaitUntilReturnedWakesOnReleaseAndTimesOutWhenHeld(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newController(func() Observation { return Observation{limit: 256, Count: 6, Available: true} }, time.Now)
+		baseline := c.Snapshot()
+
+		if _, err := c.WaitUntilReturned(t.Context(), baseline); err != nil {
+			t.Fatalf("immediate WaitUntilReturned failed: %v", err)
+		}
+
+		lease, ok := c.TryAcquire(Outbound, 4)
+		if !ok {
+			t.Fatal("could not acquire outbound lease")
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, err := c.WaitUntilReturned(t.Context(), baseline)
+			done <- err
+		}()
+		synctest.Wait()
+		started := time.Now()
+		lease.Release()
+		if err := <-done; err != nil {
+			t.Fatalf("WaitUntilReturned after release failed: %v", err)
+		}
+		if !time.Now().Equal(started) {
+			t.Fatal("WaitUntilReturned did not wake immediately on release")
+		}
+
+		held, ok := c.TryAcquire(Outbound, 4)
+		if !ok {
+			t.Fatal("could not acquire held outbound lease")
+		}
+		defer held.Release()
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		snap, err := c.WaitUntilReturned(ctx, baseline)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("WaitUntilReturned on held lease err = %v, want DeadlineExceeded", err)
+		}
+		if snap.ByClass[Outbound] != baseline.ByClass[Outbound]+4 {
+			t.Fatalf("snapshot outbound = %d, want %d", snap.ByClass[Outbound], baseline.ByClass[Outbound]+4)
+		}
+	})
+}

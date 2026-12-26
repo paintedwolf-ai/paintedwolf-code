@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,7 +37,7 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 			return len(results), err
 		}},
 		{"mkdir", "MKDIR_FILE_EXISTS", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{"new-dir", "a"}, Mode: 0o755}, tc)
+			result, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{"new-dir", "a"}}, tc)
 			return len(result.Created), err
 		}},
 	}
@@ -80,12 +79,6 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				if info.Mode().Perm() != 0o755 {
 					t.Fatalf("mode = %o", info.Mode().Perm())
 				}
-			case "mkdir":
-				info, statErr := os.Stat(filepath.Join(root, "new-dir"))
-				testutil.FailErr(t, "stat created directory", statErr)
-				if !info.IsDir() {
-					t.Fatal("created target is not a directory")
-				}
 			case "chown":
 				uid, gid, ownerErr := fileOwnership(filepath.Join(root, "a"))
 				testutil.FailErr(t, "read owner", ownerErr)
@@ -97,10 +90,30 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 	}
 }
 
-func TestInterruptedMutationReceiptRetainsCancellation(t *testing.T) {
-	output, err := interruptedMutationBatch(mkdirResponse{Created: []string{"done"}}, context.Canceled)
-	if !errors.Is(err, context.Canceled) || output == "" {
-		t.Fatalf("interruption lost receipt or identity: %q %v", output, err)
+func TestMkdirReportsDirectoriesCreatedBeforeARefusal(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
+	result, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(t.Context(), MkdirInput{Paths: []string{"new-dir", "a"}}, nativefixture.Context(root))
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.MkdirFileExists {
+		t.Fatalf("mkdir over a file = %v", err)
+	}
+	info, statErr := os.Stat(filepath.Join(root, "new-dir"))
+	testutil.FailErr(t, "stat created directory", statErr)
+	if !info.IsDir() || result.Effects != 1 || len(result.Created) != 1 || result.Created[0] != "new-dir" {
+		t.Fatalf("created = %+v", result)
+	}
+}
+
+func TestMkdirRefusesTheSharedTemporaryDirectory(t *testing.T) {
+	project, shared := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", shared)
+	child := filepath.Join(shared, "child")
+	_, err := (&MkdirTool{Boundary: nativefixture.Boundary(t)}).Mkdir(t.Context(), MkdirInput{Paths: []string{child}}, nativefixture.Context(project))
+	if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.SurveyPathEscape {
+		t.Fatalf("unexpected refusal: %v", err)
+	}
+	if _, err := os.Lstat(child); !os.IsNotExist(err) {
+		t.Fatalf("refused mkdir changed the shared directory: %v", err)
 	}
 }
 
@@ -148,7 +161,7 @@ func TestSharedTempMutationRefusalsPreserveFile(t *testing.T) {
 			return err
 		},
 		"mkdir": func(ctx context.Context, tc tools.ToolContext) error {
-			_, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{filepath.Join(shared, "child")}, Mode: 0o755}, tc)
+			_, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{filepath.Join(shared, "child")}}, tc)
 			return err
 		},
 		"restore_version": func(ctx context.Context, tc tools.ToolContext) error {
