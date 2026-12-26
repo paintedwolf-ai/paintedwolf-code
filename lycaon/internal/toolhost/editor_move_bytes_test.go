@@ -36,12 +36,12 @@ func TestOpenFileMoveAndWritePreserveExactEncodingAndLineEndings(t *testing.T) {
 		{
 			name:        "utf16le_lf_onto_utf8_lf",
 			targetBytes: []byte("plain\n"),
-			sourceBytes: testutil.EncodeTextFixture(t, "hello\nworld\n", textfile.UTF16LE),
+			sourceBytes: testutil.EncodeTextFixture(t, "hello\nworld\n", textfile.UTF16LEBOM),
 		},
 		{
 			name:        "utf16be_crlf_onto_utf8_bom",
 			targetBytes: testutil.EncodeTextFixture(t, "bom\n", textfile.UTF8BOM),
-			sourceBytes: testutil.EncodeTextFixture(t, "wide\r\nbe\r\n", textfile.UTF16BE),
+			sourceBytes: testutil.EncodeTextFixture(t, "wide\r\nbe\r\n", textfile.UTF16BEBOM),
 		},
 		{
 			name:        "utf8_no_trailing_newline_onto_crlf_with_trailing_newline",

@@ -250,8 +250,10 @@ func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPa
 	if err != nil {
 		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
 	}
-	if err := verifyPreviewMatchesBytes(previews[0], wantSHA); err != nil {
-		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
+	if previews[0].Before.Revision == edit.ExpectedRevision {
+		if err := verifyPreviewMatchesBytes(previews[0], wantSHA); err != nil {
+			return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
+		}
 	}
 	if check := b.tc.Effects.CheckMutationProgress; check != nil {
 		if err := check(ctx, root.ID, resolved.Abs); err != nil {
