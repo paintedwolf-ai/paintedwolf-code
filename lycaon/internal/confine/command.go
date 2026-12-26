@@ -41,11 +41,10 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 		if err := c.prepareControlPlaneEntries(); err != nil {
 			return nil, func() {}, err
 		}
-		profile, err = renderProfile(c)
+		profile, err = renderProfile(c, mark.Path())
 		if err != nil {
 			return nil, func() {}, err
 		}
-		profile += sandboxMarkerRule(mark.Path())
 		if mark.Path() != "" && c.sessionSocketOwner.projectID != "" && c.sessionSocketOwner.chatID != "" {
 			sandboxmark.RegisterLaunch(sandboxmark.Owner{
 				ProjectID: c.sessionSocketOwner.projectID,
@@ -139,9 +138,9 @@ func CommandWithLaunchMark(ctx context.Context, self, name string, args []string
 }
 
 // sandboxMarkerRule admits only an individual read-only ownership marker.
-func sandboxMarkerRule(path string) string {
+func sandboxMarkerRule(path string, paths *sbplPathRuleWriter) string {
 	if path == "" {
 		return ""
 	}
-	return "(allow file-write-data (literal " + sbplString(path) + "))\n"
+	return "(allow file-write-data " + paths.literal(path) + ")\n"
 }

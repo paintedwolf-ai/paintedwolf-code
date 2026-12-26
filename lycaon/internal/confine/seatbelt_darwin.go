@@ -9,8 +9,12 @@ package confine
 #include <sys/types.h>
 
 // Direct declarations keep compiler attributes out of the binding.
-extern int  sandbox_init(const char *profile, uint64_t flags, char **errorbuf);
+extern int  sandbox_init_with_parameters(const char *profile, uint64_t flags, const char *const parameters[], char **errorbuf);
 extern void sandbox_free_error(char *errorbuf);
+
+static int confine_sandbox_init(const char *profile, char **params, char **errorbuf) {
+    return sandbox_init_with_parameters(profile, 0, (const char *const *)params, errorbuf);
+}
 
 // A null operation reports current sandbox membership.
 extern int sandbox_check(pid_t pid, const char *operation, int type, ...);
@@ -38,14 +42,41 @@ func SupportedRoutes() RouteSupport {
 }
 
 // The profile applies to the current process.
-func applySeatbelt(profile string) error {
-	cProfile := C.CString(profile)
+func applySeatbelt(p sbplProfile) error {
+	if len(p.Params)%2 != 0 {
+		return fmt.Errorf("seatbelt: odd parameter count %d", len(p.Params))
+	}
+	if strings.ContainsRune(p.Source, 0) {
+		return fmt.Errorf("seatbelt: profile contains NUL byte")
+	}
+	cProfile := C.CString(p.Source)
 	defer C.free(unsafe.Pointer(cProfile))
+
+	ptrSize := unsafe.Sizeof((*C.char)(nil))
+	cParams := (**C.char)(C.calloc(C.size_t(len(p.Params)+1), C.size_t(ptrSize)))
+	if cParams == nil {
+		return fmt.Errorf("seatbelt: parameter allocation failed")
+	}
+	slots := unsafe.Slice(cParams, len(p.Params)+1)
+	defer func() {
+		for _, s := range slots {
+			if s != nil {
+				C.free(unsafe.Pointer(s))
+			}
+		}
+		C.free(unsafe.Pointer(cParams))
+	}()
+	for i, v := range p.Params {
+		if strings.ContainsRune(v, 0) {
+			return fmt.Errorf("seatbelt: parameter %d contains NUL byte", i)
+		}
+		slots[i] = C.CString(v)
+	}
 
 	var errBuf *C.char
 	//nolint:gocritic // dupSubExpr matches the cgo call expansion, not this source
-	if rc := C.sandbox_init(cProfile, 0, &errBuf); rc != 0 {
-		msg := "sandbox_init failed"
+	if rc := C.confine_sandbox_init(cProfile, cParams, &errBuf); rc != 0 {
+		msg := "sandbox_init_with_parameters failed"
 		if errBuf != nil {
 			msg = C.GoString(errBuf)
 			C.sandbox_free_error(errBuf)

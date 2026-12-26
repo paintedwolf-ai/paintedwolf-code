@@ -16,8 +16,9 @@ import (
 
 // renderProfile is the Seatbelt profile on this platform, ending with the
 // engine ownership mark.
-func renderProfile(c Confinement) (string, error) {
-	profile, err := renderSeatbeltProfile(c, socketref.Platform())
+func renderProfile(c Confinement, markPath string) (string, error) {
+	var paths sbplPathRuleWriter
+	profile, err := renderSeatbeltProfileWithWriter(c, socketref.Platform(), &paths)
 	if err != nil {
 		return "", err
 	}
@@ -26,15 +27,21 @@ func renderProfile(c Confinement) (string, error) {
 		return "", err
 	}
 	markers := fspath.CanonicalPath(filepath.Join(root, sandboxmark.DirectoryName))
-	profile += "(deny file-write* (subpath " + sbplString(markers) + "))\n"
+	profile += "(deny file-write* " + paths.subpath(markers) + ")\n"
 	// Last, so no earlier deny overrides it.
-	return profile + sandboxMarkerRule(sandboxmark.OwnPath()), nil
+	profile += sandboxMarkerRule(sandboxmark.OwnPath(), &paths)
+	profile += sandboxMarkerRule(markPath, &paths)
+	return sbplProfile{Source: profile, Params: paths.params}.encode()
 }
 
 // applyAndExec applies the profile to this process, confirms kernel membership,
 // and replaces the process with the target.
 func applyAndExec(profile []byte, resolved string, target []string) error {
-	if err := applySeatbelt(string(profile)); err != nil {
+	decoded, err := decodeSBPLProfile(profile)
+	if err != nil {
+		return err
+	}
+	if err := applySeatbelt(decoded); err != nil {
 		return err
 	}
 	if err := attestConfined(); err != nil {

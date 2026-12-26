@@ -15,11 +15,16 @@ func LineageMarkerForTest(c *Confinement) *os.File {
 	return c.lineage.ChildFile()
 }
 
-// BuildSeatbeltProfile renders the validated profile for assertions.
+// BuildSeatbeltProfile renders the validated profile with its path parameters
+// resolved inline for structural assertions.
 func BuildSeatbeltProfile(c Confinement) (string, error) {
 	c, err := validateProfileInputs(c)
 	if err != nil {
 		return "", err
 	}
-	return renderSeatbeltProfile(c, socketref.Platform())
+	profile, err := renderSeatbeltProfile(c, socketref.Platform())
+	if err != nil {
+		return "", err
+	}
+	return profile.expandForInspection(), nil
 }

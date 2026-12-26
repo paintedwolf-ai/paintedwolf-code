@@ -44,9 +44,11 @@ func TestServeHostSocketAdmitsTheHostServiceItself(t *testing.T) {
 			t.Fatalf("service paths %v, grants %v", prepared.HostServicePaths, prepared.SocketGrants)
 		}
 		var profile strings.Builder
-		testutil.FailErr(t, "network rules", writeNetworkRules(&profile, Confinement{Network: NetworkDeny, HostServicePaths: prepared.HostServicePaths}))
-		if !strings.Contains(profile.String(), "(allow network-outbound (literal "+sbplString(canonical)+"))") {
-			t.Fatalf("profile does not admit the service:\n%s", profile.String())
+		var paths sbplPathRuleWriter
+		testutil.FailErr(t, "network rules", writeNetworkRules(&profile, &paths, Confinement{Network: NetworkDeny, HostServicePaths: prepared.HostServicePaths}))
+		expanded := sbplProfile{Source: profile.String(), Params: paths.params}.expandForInspection()
+		if !strings.Contains(expanded, "(allow network-outbound (literal "+sbplString(canonical)+"))") {
+			t.Fatalf("profile does not admit the service:\n%s", expanded)
 		}
 
 		outside, err := os.MkdirTemp("/tmp", "pw-outside-") //nolint:usetesting // A socket path must stay short.

@@ -367,7 +367,16 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	return c, nil
 }
 
-func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, error) {
+func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (sbplProfile, error) {
+	var paths sbplPathRuleWriter
+	source, err := renderSeatbeltProfileWithWriter(c, sockets, &paths)
+	if err != nil {
+		return sbplProfile{}, err
+	}
+	return sbplProfile{Source: source, Params: paths.params}, nil
+}
+
+func renderSeatbeltProfileWithWriter(c Confinement, sockets socketref.Adapter, paths *sbplPathRuleWriter) (string, error) {
 	if sockets.CommandEndpoint {
 		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
 			return "", err
@@ -397,10 +406,10 @@ func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (string, er
 	if c.Browser {
 		writeBrowserAllows(&b)
 	}
-	if err := writeFilesystemRules(&b, c, deny, denyDir); err != nil {
+	if err := writeFilesystemRules(&b, paths, c, deny, denyDir); err != nil {
 		return "", err
 	}
-	if err := writeNetworkRules(&b, c); err != nil {
+	if err := writeNetworkRules(&b, paths, c); err != nil {
 		return "", err
 	}
 	writeViewListenerDenials(&b, c.View, deny)
@@ -458,12 +467,12 @@ func writeBrowserAllows(b *strings.Builder) {
 	b.WriteString("(allow device-camera)\n")
 }
 
-func writeFilesystemRules(b *strings.Builder, c Confinement, deny, denyDir string) error {
+func writeFilesystemRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinement, deny, denyDir string) error {
 	rules, err := filesystemRules(c)
 	if err != nil {
 		return err
 	}
-	rules.render(b, deny, denyDir)
+	rules.render(b, paths, deny, denyDir)
 	return nil
 }
 

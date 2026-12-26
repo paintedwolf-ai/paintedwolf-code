@@ -14,16 +14,16 @@ import (
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
-func writeNetworkRules(b *strings.Builder, c Confinement) error {
+func writeNetworkRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinement) error {
 	if c.Workspaces.SessionScratch != "" {
 		root := fspath.CanonicalPath(c.Workspaces.SessionScratch)
 		if root == "" || !filepath.IsAbs(root) || filepath.Dir(root) == root {
 			return fmt.Errorf("invalid session scratch directory %q", c.Workspaces.SessionScratch)
 		}
-		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
+		b.WriteString("(allow network-bind network-inbound " + paths.subpath(root) + ")\n")
 	}
 	for _, root := range reviewedSocketDirectories(c) {
-		b.WriteString("(allow network-bind network-inbound (subpath " + sbplString(root) + "))\n")
+		b.WriteString("(allow network-bind network-inbound " + paths.subpath(root) + ")\n")
 	}
 	if c.Network == NetworkDirectIP || c.Browser {
 		writeLocalListenRules(b)
@@ -41,7 +41,7 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 		// Exact local sockets remain a separate capability.
 		b.WriteString("(allow network-outbound (remote ip \"localhost:*\"))\n")
 		writeDirectIPRules(b, c.DirectIPPermits)
-		writeSystemResolverRule(b)
+		writeSystemResolverRule(b, paths)
 	case NetworkProxyOnly:
 		if err := writeMediatedProxyRules(b, c); err != nil {
 			return err
@@ -49,9 +49,9 @@ func writeNetworkRules(b *strings.Builder, c Confinement) error {
 	case NetworkDeny:
 		// Exact local socket grants are rendered below.
 	}
-	writeSocketGrantRules(b, c)
+	writeSocketGrantRules(b, paths, c)
 	for _, path := range c.HostServicePaths {
-		b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+		b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
 	}
 	return nil
 }
@@ -136,24 +136,24 @@ var systemResolverSocketPaths = []string{
 }
 
 // writeSystemResolverRule enables names only for direct-IP egress.
-func writeSystemResolverRule(b *strings.Builder) {
+func writeSystemResolverRule(b *strings.Builder, paths *sbplPathRuleWriter) {
 	b.WriteString("; system resolver: names for direct IP, which already reaches any resolver\n")
 	for _, path := range systemResolverSocketPaths {
-		b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+		b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
 	}
 }
 
-func writeSocketGrantRules(b *strings.Builder, c Confinement) {
+func writeSocketGrantRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinement) {
 	if len(c.SocketGrants) > 0 {
 		b.WriteString("; exact AF_UNIX socket grants\n")
 		for _, g := range c.SocketGrants {
 			if len(c.socketEndpoints) == 0 {
-				b.WriteString("(allow network-outbound (literal " + sbplString(g.ResolvedPath) + "))\n")
+				b.WriteString("(allow network-outbound " + paths.literal(g.ResolvedPath) + ")\n")
 				continue
 			}
 			for _, network := range []string{"unix", "unixgram"} {
 				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(g.Binding, network)])
-				b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+				b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
 			}
 		}
 	}
@@ -163,7 +163,7 @@ func writeSocketGrantRules(b *strings.Builder, c Confinement) {
 			for _, network := range []string{"unix", "unixgram"} {
 				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(own.Binding, network)])
 				if path != "" {
-					b.WriteString("(allow network-outbound (literal " + sbplString(path) + "))\n")
+					b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
 				}
 			}
 		}

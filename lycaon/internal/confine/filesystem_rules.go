@@ -170,7 +170,7 @@ func literalMatches(paths []string, layer FloorLayer) []fsMatch {
 
 // render writes the rules; deny carries each deny block's report modifier, and
 // denyDir carries the directory-creation modifier for file-write-create twins.
-func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
+func (r FilesystemRules) render(b *strings.Builder, paths *sbplPathRuleWriter, deny, denyDir string) {
 	for _, rule := range r.rules {
 		effect, modifier := "allow", ""
 		if !rule.allow {
@@ -182,7 +182,7 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		}
 		b.WriteString("(" + effect + " " + rule.op.sbpl() + "\n")
 		for _, m := range rule.matches {
-			m.render(b, "  ")
+			m.render(b, paths, "  ")
 		}
 		if modifier != "" {
 			b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
@@ -222,7 +222,7 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 			b.WriteString("  (require-all\n    (vnode-type DIRECTORY)\n")
 			for _, m := range allowMatches {
 				b.WriteString("    (require-not\n")
-				m.render(b, "      ")
+				m.render(b, paths, "      ")
 				b.WriteString("    )\n")
 			}
 			b.WriteString("  )\n")
@@ -261,11 +261,11 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 		}
 		b.WriteString("(" + effect + " file-write-create\n  (require-all\n    (vnode-type DIRECTORY)\n")
 		if len(matches) == 1 {
-			matches[0].render(b, "    ")
+			matches[0].render(b, paths, "    ")
 		} else {
 			b.WriteString("    (require-any\n")
 			for _, m := range matches {
-				m.render(b, "      ")
+				m.render(b, paths, "      ")
 			}
 			b.WriteString("    )\n")
 		}
@@ -277,12 +277,12 @@ func (r FilesystemRules) render(b *strings.Builder, deny, denyDir string) {
 	}
 }
 
-func (m fsMatch) render(b *strings.Builder, indent string) {
+func (m fsMatch) render(b *strings.Builder, paths *sbplPathRuleWriter, indent string) {
 	switch {
 	case m.literal != "":
-		b.WriteString(indent + "(literal " + sbplString(m.literal) + ")\n")
+		b.WriteString(indent + paths.literal(m.literal) + "\n")
 	case m.regex != "" && m.subpath != "":
-		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
+		b.WriteString(indent + "(require-all\n" + indent + "  " + paths.subpath(m.subpath) + "\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
@@ -290,17 +290,17 @@ func (m fsMatch) render(b *strings.Builder, indent string) {
 		if strings.TrimSpace(m.subpath) == "" {
 			return
 		}
-		b.WriteString(indent + "(subpath " + sbplString(m.subpath) + ")\n")
+		b.WriteString(indent + paths.subpath(m.subpath) + "\n")
 	default:
 		if strings.TrimSpace(m.subpath) == "" {
 			return
 		}
-		b.WriteString(indent + "(require-all\n" + indent + "  (subpath " + sbplString(m.subpath) + ")\n")
+		b.WriteString(indent + "(require-all\n" + indent + "  " + paths.subpath(m.subpath) + "\n")
 		for _, path := range m.except {
 			if strings.TrimSpace(path) == "" {
 				continue
 			}
-			b.WriteString(indent + "  (require-not (subpath " + sbplString(path) + "))\n")
+			b.WriteString(indent + "  (require-not " + paths.subpath(path) + ")\n")
 		}
 		b.WriteString(indent + ")\n")
 	}
