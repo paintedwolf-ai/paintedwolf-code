@@ -3131,7 +3131,6 @@ export const WORKER_MESSAGE_SENDER_ROLE = {
 } as const satisfies Record<string, WorkerMessageSenderRole>;
 
 export const WORKER_PROMOTE_CONFLICT_TIER = {
-  LINE_SHIFT: "line_shift",
   OVERLAPPING_EDIT: "overlapping_edit",
   ARTIFACT: "artifact",
 } as const satisfies Record<string, WorkerPromoteConflictTier>;

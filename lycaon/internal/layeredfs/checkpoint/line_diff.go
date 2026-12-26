@@ -2,6 +2,7 @@ package checkpoint
 
 import (
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -15,6 +16,20 @@ type lineEdit struct {
 	endIdx   int
 	repl     []string
 	earliest int
+}
+
+// LineChange is one place where two texts differ. Lines keep their endings.
+type LineChange struct{ Removed, Added []string }
+
+// LineChanges lists where two texts differ, as merging them sees it.
+func LineChanges(before, after string) []LineChange {
+	old := splitLinesKeepTerm(before)
+	edits := diffLines(old, splitLinesKeepTerm(after))
+	out := make([]LineChange, len(edits))
+	for i, edit := range edits {
+		out[i] = LineChange{Removed: old[edit.startIdx:edit.endIdx], Added: edit.repl}
+	}
+	return out
 }
 
 // diffLines lists the edits that turn base into mod, in order and with an
@@ -49,6 +64,44 @@ func diffLines(base, mod []string) []lineEdit {
 	return edits
 }
 
+// spanOf is the range of base lines that some edits cover.
+func spanOf(groups ...[]lineEdit) (start, end int) {
+	start = -1
+	for _, edits := range groups {
+		for _, edit := range edits {
+			if start < 0 || edit.startIdx < start {
+				start = edit.startIdx
+			}
+			end = max(end, edit.endIdx)
+		}
+	}
+	return start, end
+}
+
+// editedLines is base[start:end] with the edits that lie within it applied.
+func editedLines(base []string, edits []lineEdit, start, end int) []string {
+	var out []string
+	at := start
+	for _, edit := range edits[sort.Search(len(edits), func(i int) bool { return edits[i].startIdx >= start }):] {
+		if edit.endIdx > end {
+			break
+		}
+		out = append(append(out, base[at:edit.startIdx]...), edit.repl...)
+		at = edit.endIdx
+	}
+	return append(out, base[at:end]...)
+}
+
+// wholeEdits widens a range of base lines so that it cuts none of the edits in two.
+func wholeEdits(edits []lineEdit, from, to int) (int, int) {
+	first := sort.Search(len(edits), func(i int) bool { return edits[i].endIdx > from })
+	last := sort.Search(len(edits), func(i int) bool { return edits[i].startIdx >= to }) - 1
+	if first <= last {
+		return min(from, edits[first].startIdx), max(to, edits[last].endIdx)
+	}
+	return from, to
+}
+
 // earliestStart looks for the unchanged lines before an edit among the lines that
 // it removes and among those that it adds, but not beyond the edit before it.
 func earliestStart(base []string, previousEnd int, edit lineEdit) int {
@@ -71,6 +124,48 @@ func linesFoundAgain(unchanged, changed []string) int {
 		}
 	}
 	return len(unchanged)
+}
+
+// settleSharedEdits takes the place of an edit that both sides make as certain:
+// it lands once, and either place gives the same text.
+func settleSharedEdits(target, worker []lineEdit) {
+	for ti, wi := 0, 0; ti < len(target) && wi < len(worker); {
+		switch {
+		case target[ti].sameAs(worker[wi]):
+			target[ti].earliest, worker[wi].earliest = target[ti].startIdx, worker[wi].startIdx
+			ti++
+			wi++
+		case target[ti].startIdx < worker[wi].startIdx || target[ti].startIdx == worker[wi].startIdx && target[ti].endIdx < worker[wi].endIdx:
+			ti++
+		default:
+			wi++
+		}
+	}
+}
+
+func (e lineEdit) sameAs(other lineEdit) bool {
+	return e.startIdx == other.startIdx && e.endIdx == other.endIdx && slices.Equal(e.repl, other.repl)
+}
+
+func editsOverlap(a, b lineEdit) bool {
+	if a.earliest < a.startIdx || b.earliest < b.startIdx {
+		return a.earliest <= b.endIdx && b.earliest <= a.endIdx
+	}
+	if a.startIdx == b.startIdx && a.endIdx == b.endIdx {
+		return true
+	}
+	aEnd := a.endIdx
+	bEnd := b.endIdx
+	if a.startIdx == aEnd && b.startIdx == bEnd {
+		return a.startIdx == b.startIdx
+	}
+	if a.startIdx == aEnd {
+		return a.startIdx >= b.startIdx && a.startIdx <= bEnd
+	}
+	if b.startIdx == bEnd {
+		return b.startIdx >= a.startIdx && b.startIdx <= aEnd
+	}
+	return a.startIdx < bEnd && b.startIdx < aEnd
 }
 
 func splitLinesKeepTerm(s string) []string {

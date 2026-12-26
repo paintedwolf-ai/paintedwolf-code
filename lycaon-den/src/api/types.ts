@@ -11105,33 +11105,24 @@ export interface components {
         WorkerPromoteOrderKind: "independent" | "sequential" | "clean_if_first" | "clean_after";
         /**
          * @description Language-agnostic conflict classification on preview_overlay /
-         *     promote_overlay path_status and conflict_digest. line_shift — high
-         *     hunk_count from offset drift after siblings landed. overlapping_edit —
-         *     few hunks with distinct primary vs branch bodies. artifact — binary or
-         *     opaque bytes; host proposes drop.
+         *     promote_overlay path_status and conflict_digest. overlapping_edit —
+         *     both sides changed the same lines. artifact — binary or opaque bytes;
+         *     host proposes drop.
          * @enum {string}
          */
-        WorkerPromoteConflictTier: "line_shift" | "overlapping_edit" | "artifact";
+        WorkerPromoteConflictTier: "overlapping_edit" | "artifact";
         /**
          * @description Host-resolved merge intent for promote_overlay resolutions and
          *     ready_resolutions entries.
          * @enum {string}
          */
         WorkerPromoteResolutionAction: "drop" | "keep_theirs" | "keep_ours" | "keep_both";
-        WorkerPromoteHunkResolution: {
-            start_line: number;
-            end_line: number;
-            content: string;
-        };
         WorkerReadyResolution: {
             path: string;
             status: components["schemas"]["WorkerPromotePathOutcome"];
             path_class?: string;
             conflict_tier?: components["schemas"]["WorkerPromoteConflictTier"];
             action?: components["schemas"]["WorkerPromoteResolutionAction"];
-            proposed_content?: string;
-            proposed_reconciled?: boolean;
-            suggested_hunks?: components["schemas"]["WorkerPromoteHunkResolution"][];
             needs_review?: boolean;
             advisory?: string;
         };
@@ -35401,7 +35392,6 @@ export type WorkerPromotePathOutcome = components["schemas"]["WorkerPromotePathO
 export type WorkerPromoteOrderKind = components["schemas"]["WorkerPromoteOrderKind"];
 export type WorkerPromoteConflictTier = components["schemas"]["WorkerPromoteConflictTier"];
 export type WorkerPromoteResolutionAction = components["schemas"]["WorkerPromoteResolutionAction"];
-export type WorkerPromoteHunkResolution = components["schemas"]["WorkerPromoteHunkResolution"];
 export type WorkerReadyResolution = components["schemas"]["WorkerReadyResolution"];
 export type WorkerMergeHunk = components["schemas"]["WorkerMergeHunk"];
 export type WorkerMergeConflict = components["schemas"]["WorkerMergeConflict"];

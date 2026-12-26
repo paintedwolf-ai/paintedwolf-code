@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/worker"
 	wire "github.com/lycaon/lycaon/pkg/api"
-	"github.com/lycaon/lycaon/test/promotefix"
 	"github.com/lycaon/lycaon/test/wiring"
 	workerpeercoord "github.com/lycaon/lycaon/test/wiring/fixtures/worker_peer_coordination"
 )
@@ -71,7 +70,7 @@ func TestCoordinatorParallelWorkersReplayRootSessionKeyParity(t *testing.T) {
 	}
 }
 
-func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) {
+func TestCoordinatorParallelWorkersReplayAtomicRejection(t *testing.T) {
 	fix := workerpeercoord.Load(t)
 	cfg, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hints", err)
@@ -85,9 +84,9 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	testutil.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base, primary, branchBody := promotefix.LineShiftBodies()
-	testutil.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
-	testutil.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
+	base, primary, branchBody := "base\n", "project\n", "worker\n"
+	testutil.FailErr(t, "WriteFile changed.py branch", os.WriteFile(filepath.Join(branch, "changed.py"), []byte(branchBody), 0o644))
+	testutil.FailErr(t, "WriteFile changed.py primary", os.WriteFile(filepath.Join(dir, "changed.py"), []byte(primary), 0o644))
 
 	task := &wire.WorkerTask{
 		ID:              jobID,
@@ -96,8 +95,8 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 		WorkspaceRoot:         branch,
 		MergeStatus:           wire.WorkerMergeStatusPending,
 		AgentType:             "implementer",
-		Scope:                 &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}}),
+		Scope:                 &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"safe.go", "changed.py"}},
+		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"changed.py": {Content: base}}),
 		Status:                wire.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
@@ -108,7 +107,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	_, mergeErr := svc.PromoteOverlay(ctx, "parent-replay", jobID, wire.PromoteOverlayInput{
 		Detail: "hunks",
 		Resolutions: []wire.WorkerPromoteResolution{{
-			Path: "shifted.py",
+			Path: "changed.py",
 			Hunks: []wire.WorkerPromoteHunkResolution{{
 				StartLine: 1_000_000,
 				EndLine:   1_000_000,
@@ -122,10 +121,10 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected promote changed safe.go: %v", statErr)
 	}
-	preview, previewErr := svc.PreviewForSession(ctx, "parent-replay", jobID, "hunks", []string{"shifted.py"})
+	preview, previewErr := svc.PreviewForSession(ctx, "parent-replay", jobID, "hunks", []string{"changed.py"})
 	testutil.FailErr(t, "preview conflict", previewErr)
 	if len(preview.Conflicts) == 0 {
-		t.Fatal("expected shifted.py conflict to remain pending")
+		t.Fatal("expected changed.py conflict to remain pending")
 	}
 }
 

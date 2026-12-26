@@ -210,18 +210,36 @@ func (r *Reader) Content(ctx context.Context, path string) (string, bool, error)
 	return r.content(ctx, path, f)
 }
 
+// Bytes reads a file as it is stored. An opaque file has no stored content.
+func (r *Reader) Bytes(ctx context.Context, path string) ([]byte, bool, error) {
+	f, exists, err := r.Lookup(ctx, path)
+	if err != nil || !exists || f.Deleted {
+		return nil, false, err
+	}
+	body, err := r.bytes(ctx, path, f)
+	return body, true, err
+}
+
+func (r *Reader) bytes(ctx context.Context, path string, f File) ([]byte, error) {
+	if f.Opaque || f.SHA256 == "" {
+		return nil, fmt.Errorf("workspace baseline is not mergeable text: %s", path)
+	}
+	var body boundedBody
+	if err := r.blobs.CopySHA(ctx, f.SHA256, &body); err != nil {
+		return nil, fmt.Errorf("read workspace baseline %s: %w", path, err)
+	}
+	return body.Bytes(), nil
+}
+
 func (r *Reader) content(ctx context.Context, path string, f File) (string, bool, error) {
 	if f.Deleted {
 		return "", false, nil
 	}
-	if f.Opaque || f.SHA256 == "" {
-		return "", true, fmt.Errorf("workspace baseline is not mergeable text: %s", path)
+	body, err := r.bytes(ctx, path, f)
+	if err != nil {
+		return "", true, err
 	}
-	var body boundedBody
-	if err := r.blobs.CopySHA(ctx, f.SHA256, &body); err != nil {
-		return "", true, fmt.Errorf("read workspace baseline %s: %w", path, err)
-	}
-	doc, _, err := textfile.Open(body.Bytes(), textfile.LimitsForRaw(MaxContentBytes))
+	doc, _, err := textfile.Open(body, textfile.LimitsForRaw(MaxContentBytes))
 	if err != nil {
 		return "", true, err
 	}

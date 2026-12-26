@@ -20,38 +20,6 @@ func beginPromoteTransaction(dataDir, jobID string, plans []promoteMutation) (*p
 	return beginPromoteTransactionWith(dataDir, jobID, plans, checkpoint.TransactionConfig{})
 }
 
-func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
-	original := []byte("one\ntwo\n")
-	for _, hunks := range [][]api.WorkerPromoteHunkResolution{
-		{{StartLine: 0, EndLine: 1, Content: "bad"}},
-		{{StartLine: 5, EndLine: 5, Content: "bad"}},
-		{{StartLine: 2, EndLine: 5, Content: "bad"}},
-		{{StartLine: 3, EndLine: 3, Content: "append is not a replacement"}},
-		{
-			{StartLine: 1, EndLine: 2, Content: "first"},
-			{StartLine: 2, EndLine: 2, Content: "overlap"},
-		},
-	} {
-		if _, err := applyHunkResolutionsToBytes(original, "a.txt", hunks); err == nil {
-			t.Fatalf("hunks %+v unexpectedly accepted", hunks)
-		}
-	}
-	if string(original) != "one\ntwo\n" {
-		t.Fatalf("input mutated: %q", original)
-	}
-}
-
-func TestApplyHunkResolutionsUsesOriginalCoordinates(t *testing.T) {
-	got, err := applyHunkResolutionsToBytes([]byte("one\ntwo\nthree\nfour\n"), "a.txt", []api.WorkerPromoteHunkResolution{
-		{StartLine: 4, EndLine: 4, Content: "FOUR\nFIVE"},
-		{StartLine: 1, EndLine: 2, Content: "ONE"},
-	})
-	testutil.FailErr(t, "apply hunks", err)
-	if string(got) != "ONE\nthree\nFOUR\nFIVE\n" {
-		t.Fatalf("resolved content = %q", got)
-	}
-}
-
 func TestPromoteTransactionRecoversCommittedTargets(t *testing.T) {
 	root := t.TempDir()
 	dataDir := t.TempDir()

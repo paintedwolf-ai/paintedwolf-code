@@ -427,7 +427,7 @@ func TestPromoteOverlayAppliesCleanAndResolvedPathsTogether(t *testing.T) {
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(branch, "conflict.go"), []byte("branch\n"), 0o644))
 	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(dir, "conflict.go"), []byte("primary-changed\n"), 0o644))
 
-	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"safe.go": {Content: ""}, "conflict.go": {Content: "original\n"}})
+	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"conflict.go": {Content: "original\n"}})
 	task := &api.WorkerTask{
 		ID:                    "job-partial",
 		ParentSessionID:       "parent-1",
@@ -554,30 +554,28 @@ func TestPromoteOverlayMergesVacuousBranch(t *testing.T) {
 	}
 }
 
-func lineShiftMergeFixture(t *testing.T) (context.Context, string, *api.WorkerTask) {
+func cleanAndConflictingFixture(t *testing.T) (context.Context, string, *api.WorkerTask) {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
-	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-shift")
+	branch := filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-both")
 	testutil.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	testutil.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base := strings.Repeat("line\n", 50)
-	primary := strings.Repeat("line\n", 55)
-	branchBody := strings.Repeat("line\n", 50) + "trap\n"
-	testutil.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
-	testutil.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
+	const base, primary, branchBody = "base\n", "project\n", "worker\n"
+	testutil.FailErr(t, "WriteFile changed.py branch", os.WriteFile(filepath.Join(branch, "changed.py"), []byte(branchBody), 0o644))
+	testutil.FailErr(t, "WriteFile changed.py primary", os.WriteFile(filepath.Join(dir, "changed.py"), []byte(primary), 0o644))
 
-	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}})
+	baseline := testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"changed.py": {Content: base}})
 	task := &api.WorkerTask{
-		ID:                    "job-shift",
+		ID:                    "job-both",
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
 		WorkspaceRoot:         branch,
 		MergeStatus:           api.WorkerMergeStatusPending,
 		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
+		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "changed.py"}},
 		WorkspaceBaselinePath: baseline,
 		Status:                api.WorkerStatusComplete,
 	}
@@ -586,7 +584,7 @@ func lineShiftMergeFixture(t *testing.T) (context.Context, string, *api.WorkerTa
 }
 
 func TestPromoteOverlayInvalidResolutionLeavesCleanPathsUntouched(t *testing.T) {
-	ctx, dir, task := lineShiftMergeFixture(t)
+	ctx, dir, task := cleanAndConflictingFixture(t)
 	dataDir := t.TempDir()
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
@@ -594,9 +592,9 @@ func TestPromoteOverlayInvalidResolutionLeavesCleanPathsUntouched(t *testing.T) 
 		Reject:  mergeRejectFmt(t),
 		DataDir: dataDir,
 	}
-	_, err := svc.PromoteOverlay(ctx, "parent-1", "job-shift", api.PromoteOverlayInput{
+	_, err := svc.PromoteOverlay(ctx, "parent-1", "job-both", api.PromoteOverlayInput{
 		Resolutions: []api.WorkerPromoteResolution{{
-			Path: "shifted.py",
+			Path: "changed.py",
 			Hunks: []api.WorkerPromoteHunkResolution{{
 				StartLine: 1_000_000,
 				EndLine:   1_000_000,
@@ -608,9 +606,8 @@ func TestPromoteOverlayInvalidResolutionLeavesCleanPathsUntouched(t *testing.T) 
 	if !errors.As(err, &reject) || reject.Code != policycode.OverlayPromoteResolutionsRequired {
 		t.Fatalf("expected resolution rejection, got %v", err)
 	}
-	reason, _ := reject.Data["reason"].(string)
-	if !strings.Contains(reason, "hunk range 1000000-1000000") {
-		t.Fatalf("expected invalid hunk range, got %+v", reject.Data)
+	if body, err := os.ReadFile(filepath.Join(dir, "changed.py")); err != nil || string(body) != "project\n" {
+		t.Fatalf("conflicting path changed without a valid resolution: %q, %v", body, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {
 		t.Fatalf("clean path changed before conflict resolution: %v", statErr)

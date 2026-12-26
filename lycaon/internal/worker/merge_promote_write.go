@@ -20,7 +20,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
-	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -90,15 +89,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		if !ok {
 			continue
 		}
-		// A checkpoint holds the merged bytes themselves.
-		target := []byte(result.Content)
-		if assessment.checkpointID == "" {
-			var err error
-			if target, err = textfile.EncodeBounded(result.Content, result.Encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
-				return nil, err
-			}
-		}
-		plan.target = target
+		plan.target = result.Body
 		plan.targetExists = true
 		plans = append(plans, plan)
 	}
@@ -316,7 +307,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		case checkpoint.ActionDelete:
 			out.DeletedPaths = append(out.DeletedPaths, rel)
 		case checkpoint.ActionWriteRegular, checkpoint.ActionReplaceDirWithRegular:
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: string(ch.MergedBytes), Encoding: textfile.UTF8})
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Body: ch.MergedBytes})
 		case checkpoint.ActionNoop, checkpoint.ActionMkdir, checkpoint.ActionReplaceWithDirectory, checkpoint.ActionSymlink, checkpoint.ActionHardLink:
 		default:
 			return PromoteAssessment{}, false, fmt.Errorf("promote preview: unknown checkpoint action %q for %s", ch.Action, rel)
@@ -372,24 +363,23 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		case len(body) > promoteConflictMaxFileBytes:
 			tooLarge = append(tooLarge, side)
 		}
-		return string(body)
+		return shownText(body)
 	}
-	stored := func(side, sha string) string {
+	stored := func(side, sha string) (string, []byte) {
 		body, err := store.ReadBlob(sha)
-		return text(side, body, err == nil)
+		return text(side, body, err == nil), body
 	}
-	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
-	if project {
+	if conf.TargetObservation.Kind == layeredfs.EntryRegular {
 		out.Primary = text("project", prim.content, !prim.unread)
 	}
 	// A deleted path, a folder and a link have no content digest.
-	worker := conf.WorkerFinal.SHA256 != ""
-	if worker {
-		out.Branch = stored("worker", conf.WorkerFinal.SHA256)
+	var left []byte
+	if conf.WorkerFinal.SHA256 != "" {
+		out.Branch, left = stored("worker", conf.WorkerFinal.SHA256)
 	}
 	switch {
 	case conf.Base.Kind == layeredfs.EntryRegular && conf.Base.SHA256 != "":
-		out.Base = stored("base", conf.Base.SHA256)
+		out.Base, _ = stored("base", conf.Base.SHA256)
 	case conf.Base.Kind != layeredfs.EntryAbsent:
 		out.baseUnknown = true
 	}
@@ -406,29 +396,34 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
-	out.comparable = project && worker && !out.baseUnknown && !shared
+	if !shared {
+		out.mergedAs(conf.Kind, conf.Hunks, prim.content, left)
+		out.Summary = buildConflictSummary(out)
+	}
 	return out
 }
 
-// taskCheckpointPreview previews what promoting a task's checkpoint with these choices would do. A
-// stacked checkpoint is previewed as its composed chain: its own bases are its parent's content,
-// not the target's.
+// taskCheckpointPreview previews what promoting a task's checkpoint with these choices would do.
 func taskCheckpointPreview(ctx context.Context, svc *MergeService, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*checkpoint.PromotionPreview, error) {
+	preview, _, err := taskCheckpointPlan(ctx, svc, task, roots, manifest, promoter, choices)
+	return preview, err
+}
+
+// taskCheckpointPlan previews a checkpoint, and names the changes it promotes. A stacked checkpoint
+// is previewed as its composed chain: its own bases are its parent's content, not the target's.
+func taskCheckpointPlan(ctx context.Context, svc *MergeService, task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*checkpoint.PromotionPreview, checkpoint.Manifest, error) {
 	if len(manifest.ParentCheckpoints) > 0 {
 		plan, _, err := svc.stackedPromotionPlan(ctx, task, roots, manifest, promoter, choices)
 		if err != nil {
-			return nil, err
+			return nil, checkpoint.Manifest{}, err
 		}
-		return plan.Preview, nil
+		return plan.Preview, plan.EffectiveManifest, nil
 	}
 	preview, err := promoter.Preview(ctx, checkpoint.PreviewRequest{
 		CheckpointID: manifest.CheckpointID, ExpectedWorkerID: manifest.WorkerID, ExpectedProjectID: task.ProjectID,
 		Resolutions: session.CheckpointResolutions(task, manifest, roots, choices),
 	})
-	if err != nil {
-		return nil, err
-	}
-	return preview, nil
+	return preview, manifest, err
 }
 
 func (s *MergeService) stackedPromotionRequest(task *api.WorkerTask, roots []projectroot.RootRef, manifest checkpoint.Manifest, promoter *checkpoint.Promoter, choices map[string]checkpoint.ConflictResolution) (*recovery.Coordinator, recovery.StackedPromotionRequest, error) {

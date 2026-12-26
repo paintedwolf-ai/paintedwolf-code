@@ -23,6 +23,8 @@ const (
 	ConflictDirectoryReplaced ConflictKind = "directory_replacement_conflict"
 	ConflictTypeMismatch      ConflictKind = "type_mismatch"
 	ConflictSharedTarget      ConflictKind = "shared_target"
+	ConflictNotText           ConflictKind = "not_text"
+	ConflictEncodingChanged   ConflictKind = "encoding_changed"
 )
 
 // ResolutionChoice identifies a supported manual resolution strategy for a PromotionConflict.
@@ -52,6 +54,7 @@ type PromotionConflict struct {
 	WorkerFinal          layeredfs.ChangeFinalAttr `json:"worker_final"`
 	AmbiguousOutputs     [][]byte                  `json:"ambiguous_outputs,omitempty"`
 	SupportedResolutions []ResolutionChoice        `json:"supported_resolutions"`
+	Hunks                []MergeHunk               `json:"hunks,omitempty"`
 }
 
 func defaultResolutions() []ResolutionChoice {
@@ -60,107 +63,6 @@ func defaultResolutions() []ResolutionChoice {
 		ResolutionApplyWorker,
 		ResolutionManualBytes,
 	}
-}
-
-// ThreeWayMergeLines performs a deterministic line-based 3-way merge of base, target, and worker.
-// It returns (mergedBytes, true) when changes do not overlap, or (nil, false) on conflict.
-// Where equal lines leave the place of a change open, and the other side changes
-// something in or next to one of its places, that is a conflict too.
-func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
-	if bytes.Equal(base, target) {
-		return append([]byte(nil), worker...), true
-	}
-	if bytes.Equal(base, worker) || bytes.Equal(target, worker) {
-		return append([]byte(nil), target...), true
-	}
-	bLines := splitLinesKeepTerm(string(base))
-	tLines := splitLinesKeepTerm(string(target))
-	wLines := splitLinesKeepTerm(string(worker))
-
-	tEdits := diffLines(bLines, tLines)
-	wEdits := diffLines(bLines, wLines)
-	settleSharedEdits(tEdits, wEdits)
-	return combineLineEdits(bLines, tEdits, wEdits)
-}
-
-func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
-	var out []string
-	bPos, ti, wi := 0, 0, 0
-	for ti < len(tEdits) || wi < len(wEdits) {
-		var nextT, nextW *lineEdit
-		if ti < len(tEdits) {
-			nextT = &tEdits[ti]
-		}
-		if wi < len(wEdits) {
-			nextW = &wEdits[wi]
-		}
-		if nextT != nil && nextW != nil && editsOverlap(*nextT, *nextW) {
-			if nextT.sameAs(*nextW) {
-				out = append(out, base[bPos:nextT.startIdx]...)
-				out = append(out, nextT.repl...)
-				bPos = nextT.endIdx
-				ti++
-				wi++
-				continue
-			}
-			return nil, false
-		}
-		if nextW == nil || (nextT != nil && nextT.startIdx < nextW.startIdx) {
-			out = append(out, base[bPos:nextT.startIdx]...)
-			out = append(out, nextT.repl...)
-			bPos = nextT.endIdx
-			ti++
-		} else {
-			out = append(out, base[bPos:nextW.startIdx]...)
-			out = append(out, nextW.repl...)
-			bPos = nextW.endIdx
-			wi++
-		}
-	}
-	out = append(out, base[bPos:]...)
-	return []byte(strings.Join(out, "")), true
-}
-
-// settleSharedEdits takes the place of an edit that both sides make as certain:
-// it lands once, and either place gives the same text.
-func settleSharedEdits(target, worker []lineEdit) {
-	for ti, wi := 0, 0; ti < len(target) && wi < len(worker); {
-		switch {
-		case target[ti].sameAs(worker[wi]):
-			target[ti].earliest, worker[wi].earliest = target[ti].startIdx, worker[wi].startIdx
-			ti++
-			wi++
-		case target[ti].startIdx < worker[wi].startIdx || target[ti].startIdx == worker[wi].startIdx && target[ti].endIdx < worker[wi].endIdx:
-			ti++
-		default:
-			wi++
-		}
-	}
-}
-
-func (e lineEdit) sameAs(other lineEdit) bool {
-	return e.startIdx == other.startIdx && e.endIdx == other.endIdx && slices.Equal(e.repl, other.repl)
-}
-
-func editsOverlap(a, b lineEdit) bool {
-	if a.earliest < a.startIdx || b.earliest < b.startIdx {
-		return a.earliest <= b.endIdx && b.earliest <= a.endIdx
-	}
-	if a.startIdx == b.startIdx && a.endIdx == b.endIdx {
-		return true
-	}
-	aEnd := a.endIdx
-	bEnd := b.endIdx
-	if a.startIdx == aEnd && b.startIdx == bEnd {
-		return a.startIdx == b.startIdx
-	}
-	if a.startIdx == aEnd {
-		return a.startIdx >= b.startIdx && a.startIdx <= bEnd
-	}
-	if b.startIdx == bEnd {
-		return b.startIdx >= a.startIdx && b.startIdx <= aEnd
-	}
-	return a.startIdx < bEnd && b.startIdx < aEnd
 }
 
 func sha256Hex(data []byte) string {

@@ -14,7 +14,7 @@ func TestMain(m *testing.M) {
 		"TestCoordinatorParallelWorkersReplaySiblingNotes",
 		"TestCoordinatorParallelWorkersReplayRootSessionKeyParity",
 		"TestCoordinatorParallelWorkersReplayOverlayPathReadForbidden",
-		"TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection",
+		"TestCoordinatorParallelWorkersReplayAtomicRejection",
 		"TestCoordinatorParallelWorkersReplayPriorRunFindingsExcluded",
 		"TestCoordinatorParallelTaskCapMixedAgents",
 		"TestCoordinatorTaskScopeDispatchReadFanOutParallelWriteAllowed",

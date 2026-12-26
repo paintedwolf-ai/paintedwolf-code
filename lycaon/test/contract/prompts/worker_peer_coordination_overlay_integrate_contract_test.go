@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/pkg/api"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
-	"github.com/lycaon/lycaon/test/promotefix"
 )
 
 // Invalid resolutions leave clean paths untouched.
@@ -29,23 +28,23 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 
 	ctx := context.Background()
 	dir := t.TempDir()
-	branch := filepath.Join(dir, "lycaon", "sandboxes", "deadbeef", "job-shift")
+	branch := filepath.Join(dir, "lycaon", "sandboxes", "deadbeef", "job-conflict")
 	contractcheck.FailErr(t, "MkdirAll", os.MkdirAll(branch, 0o755))
 	contractcheck.FailErr(t, "WriteFile safe.go", os.WriteFile(filepath.Join(branch, "safe.go"), []byte("safe\n"), 0o644))
 
-	base, primary, branchBody := promotefix.LineShiftBodies()
-	contractcheck.FailErr(t, "WriteFile shifted.py branch", os.WriteFile(filepath.Join(branch, "shifted.py"), []byte(branchBody), 0o644))
-	contractcheck.FailErr(t, "WriteFile shifted.py primary", os.WriteFile(filepath.Join(dir, "shifted.py"), []byte(primary), 0o644))
+	base, primary, branchBody := "base\n", "project\n", "worker\n"
+	contractcheck.FailErr(t, "WriteFile changed.py branch", os.WriteFile(filepath.Join(branch, "changed.py"), []byte(branchBody), 0o644))
+	contractcheck.FailErr(t, "WriteFile changed.py primary", os.WriteFile(filepath.Join(dir, "changed.py"), []byte(primary), 0o644))
 
 	task := &api.WorkerTask{
-		ID:              "job-shift",
+		ID:              "job-conflict",
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
 		WorkspaceRoot:         branch,
 		MergeStatus:           api.WorkerMergeStatusPending,
 		AgentType:             "implementer",
-		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
-		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"shifted.py": {Content: base}}),
+		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "changed.py"}},
+		WorkspaceBaselinePath: testbaseline.FromFiles(t, "root", map[string]testbaseline.File{"changed.py": {Content: base}}),
 		Status:                api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", dir, branch)
@@ -53,10 +52,10 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		Queue: contractMergeQueue{task: task}, Branches: contractMergeQueue{task: task},
 		Reject: rejectFmt,
 	}
-	_, mergeErr := svc.PromoteOverlay(ctx, "parent-1", "job-shift", api.PromoteOverlayInput{
+	_, mergeErr := svc.PromoteOverlay(ctx, "parent-1", "job-conflict", api.PromoteOverlayInput{
 		Detail: "hunks",
 		Resolutions: []api.WorkerPromoteResolution{{
-			Path: "shifted.py",
+			Path: "changed.py",
 			Hunks: []api.WorkerPromoteHunkResolution{{
 				StartLine: 1_000_000,
 				EndLine:   1_000_000,
@@ -69,13 +68,13 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		t.Fatalf("expected resolution rejection, got %v", mergeErr)
 	}
 	reason, _ := reject.Data["reason"].(string)
-	if !strings.Contains(reason, "hunk range 1000000-1000000") {
+	if !strings.Contains(reason, "lines 1000000-1000000") {
 		t.Fatalf("expected invalid hunk range, got %+v", reject.Data)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, "safe.go")); !os.IsNotExist(statErr) {
 		t.Fatalf("rejected promote changed safe.go: %v", statErr)
 	}
-	preview, err := svc.PreviewForSession(ctx, "parent-1", "job-shift", "hunks", []string{"shifted.py"})
+	preview, err := svc.PreviewForSession(ctx, "parent-1", "job-conflict", "hunks", []string{"changed.py"})
 	contractcheck.FailErr(t, "preview", err)
 	if len(preview.Conflicts) == 0 {
 		t.Fatal("preview expected conflicts")

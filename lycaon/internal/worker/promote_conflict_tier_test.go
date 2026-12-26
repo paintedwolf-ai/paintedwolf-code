@@ -8,59 +8,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-func TestClassifyConflictTierLineShiftAfterSiblingDrift(t *testing.T) {
-	base := strings.Repeat("line\n", 200)
-	primary := base + "sibling insert\n"
-	branch := base + "overlay insert\n"
-	_, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
-		t.Fatal("expected conflict")
-	}
-	for i := 0; i < 20; i++ {
-		hunks = append(hunks, api.WorkerMergeHunk{StartLine: i * 5, EndLine: i*5 + 2, Primary: "p", Branch: "b"})
-	}
-	tier := ClassifyConflictTier(PromoteConflict{
-		Base: base, Primary: primary, Branch: branch, Hunks: hunks,
-	})
-	if tier != api.WorkerPromoteConflictTierLineShift {
-		t.Fatalf("tier = %q want line_shift", tier)
-	}
-}
-
-func TestClassifyConflictTierOverlappingEditFewHunks(t *testing.T) {
-	base := "a\nb\nc\n"
-	primary := "a\nB\nC\n"
-	branch := "a\nb\nC changed\n"
-	_, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
-		t.Fatal("expected conflict")
-	}
-	if len(hunks) > tooloutput.PromoteHighConflictHunkThreshold {
-		t.Fatalf("hunks = %d", len(hunks))
-	}
-	tier := ClassifyConflictTier(PromoteConflict{
-		Base: base, Primary: primary, Branch: branch, Hunks: hunks,
-	})
-	if tier != api.WorkerPromoteConflictTierOverlappingEdit {
-		t.Fatalf("tier = %q want overlapping_edit", tier)
-	}
-}
-
-func TestDigestSummaryForConflictPrefersBranchDeltaOnLineShift(t *testing.T) {
-	c := PromoteConflict{
-		Primary: "a\nb\n",
-		Branch:  "a\nb\n+ new line\n",
-		Hunks:   make([]api.WorkerMergeHunk, 15),
-	}
-	summary := digestSummaryForConflict(c, api.WorkerPromoteConflictTierLineShift)
-	if len(summary) == 0 || !strings.Contains(summary[0], "+") {
-		t.Fatalf("summary = %v", summary)
-	}
-}
 
 // Each side that was not read or is too large is named as such, and none is shown
 // as if it were an empty file.
@@ -141,10 +90,8 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 					}
 				}
 				ready, _ := readyResolutionForConflict(got)
-				// Only these edits, next to a base that was read, do not overlap.
-				merges := baseState == "read" && projectState == "read" && workerState == "read"
-				if ready.NeedsReview == merges {
-					t.Errorf("%s: needs review %v, proposes %q", state, ready.NeedsReview, ready.ProposedContent)
+				if !ready.NeedsReview {
+					t.Errorf("%s: a conflict needs no choice", state)
 				}
 			}
 		}

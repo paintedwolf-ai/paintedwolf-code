@@ -45,12 +45,9 @@ func TestWorkerPromoteRoundTripsSelfIdentifyingEncodings(t *testing.T) {
 				t.Fatalf("assessment=%+v", assessment)
 			}
 			result := assessment.MergeResults[0]
-			if result.Content != "after 世界\n" || result.Encoding != encoding {
-				t.Fatalf("result=%+v", result)
-			}
 			promote := worker.PromoteRootsForTask(task, nil)
 			testutil.FailErr(t, "write promoted text",
-				promote.WritePrimaryText(task, path, result.Content, result.Encoding))
+				promote.WritePrimaryBytes(task, path, result.Body))
 			got, err := os.ReadFile(filepath.Join(primary, path))
 			testutil.FailErr(t, "read promoted bytes", err)
 			if !bytes.Equal(got, after) {
@@ -64,10 +61,11 @@ func TestWorkerPromoteRefusesEncodingChangesWithoutWriting(t *testing.T) {
 	primary := t.TempDir()
 	branch := t.TempDir()
 	path := "notes.txt"
-	before := testutil.EncodeTextFixture(t, "before\n", textfile.UTF16LEBOM)
-	after := testutil.EncodeTextFixture(t, "after\n", textfile.UTF8)
-	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, path), before, 0o600))
+	before := testutil.EncodeTextFixture(t, "before\nkept\nadded\n", textfile.UTF16LEBOM)
+	after := testutil.EncodeTextFixture(t, "after\nkept\n", textfile.UTF8)
+	testutil.FailErr(t, "write baseline", os.WriteFile(filepath.Join(primary, path), testutil.EncodeTextFixture(t, "before\nkept\n", textfile.UTF16LEBOM), 0o600))
 	baseline := testbaseline.Capture(t, "root", primary)
+	testutil.FailErr(t, "change primary", os.WriteFile(filepath.Join(primary, path), before, 0o600))
 	testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, path), after, 0o600))
 
 	task := promoteTask(t, primary, branch, nil, []string{path})
