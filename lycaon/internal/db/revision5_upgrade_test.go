@@ -386,10 +386,13 @@ func TestRevision5UpgradesRunningAndInterruptedInvocationReceipts(t *testing.T) 
 			t.Helper()
 			_, err := source.ExecContext(t.Context(), `
 				INSERT INTO session_entries(id, session_id, ord, resource_kind, resource_id, created_at)
-				VALUES(?, 'fixture-session', ?, 'utterance', ?, '2026-01-01T00:00:05Z');
+				VALUES(?, 'fixture-session', ?, 'utterance', ?, '2026-01-01T00:00:05Z')`,
+				id, ord, id)
+			testutil.FailErr(t, "seed entry "+id, err)
+			_, err = source.ExecContext(t.Context(), `
 				INSERT INTO messages(id, entry_id, session_id, role, content, tool_result_json, origin, authority, trust_tier, ord, seq, ts)
 				VALUES(?, ?, 'fixture-session', 'tool', 'result', ?, 'tool', 'none', 'untrusted', ?, ?, '2026-01-01T00:00:05Z')`,
-				id, ord, id, id, id, raw, ord, ord)
+				id, id, raw, ord, ord)
 			testutil.FailErr(t, "seed message "+id, err)
 			ord++
 		}
