@@ -61,8 +61,8 @@ func TestRecoveryCandidatesIncludeFailedAndCanceledPendingOverlays(t *testing.T)
 		testdbseed.InsertSession(t, database, parent, testdbseed.DefaultProjectID)
 		job := "job-" + parent
 		_, err := database.ExecContext(t.Context(), `INSERT INTO worker_jobs
-			(id, project_id, parent_session_id, agent_type, status, merge_status, prompt, brief, created_at)
-			VALUES (?, ?, ?, 'implementer', ?, 'pending', 'work', 'work', '2026-05-01T12:00:00Z')`,
+			(id, project_id, parent_session_id, agent_type, status, scope_json, workspace_relpath, merge_status, prompt, brief, created_at)
+			VALUES (?, ?, ?, 'implementer', ?, '{"mode":"write"}', 'lane', 'pending', 'work', 'work', '2026-05-01T12:00:00Z')`,
 			job, testdbseed.DefaultProjectID, parent, string(status))
 		testutil.FailErr(t, "insert worker job", err)
 		_, err = database.ExecContext(t.Context(), `INSERT INTO worker_outcome_deliveries (worker_job_id, delivered_at) VALUES (?, '2026-05-01T12:01:00Z')`, job)

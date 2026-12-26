@@ -95,14 +95,14 @@ func TestRoundChangeParityAcrossAllReaders(t *testing.T) {
 				JobID: "job-1", ExecutionTarget: "local", Instruction: "do work",
 			})
 			testutil.FailErr(t, "AdmitRound job-1", err)
-			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = ?, workspace_relpath = 'lane/1' WHERE id = 'job-1'`, string(tc.mergeStatus))
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = ? WHERE id = 'job-1'`, string(tc.mergeStatus))
 			testutil.FailErr(t, "set job-1 state", err)
 			_, err = sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES ('res-1', 'job-1', 'complete', '{"status":"complete","summary":"done"}', ?)`, recordsSeedTime)
 			testutil.FailErr(t, "insert res-1", err)
 			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = ? WHERE job_id = 'job-1'`, recordsSeedTime, tc.checkpoint)
 			testutil.FailErr(t, "settle job-1", err)
 			if tc.changeState != "" {
-				_, err = records.SetChange(ctx, coord, workerrecords.Op{ID: "disp-1"}, "res-1", workerrecords.Change{State: tc.changeState})
+				_, err = records.SetChange(ctx, coord, workerrecords.Op{ID: "disp-1"}, "res-1", workerrecords.Change{State: tc.changeState, ShelveReason: "paused"})
 				testutil.FailErr(t, "SetChange res-1", err)
 			}
 

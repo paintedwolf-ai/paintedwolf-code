@@ -236,9 +236,9 @@ func TestEmptyWorkspaceBaselineIsValidAndDetectsLaterCreation(t *testing.T) {
 	testutil.FailErr(t, "open empty baseline", err)
 	defer func() { _ = baseline.Close() }()
 	testutil.FailErr(t, "write greenfield file", os.WriteFile(filepath.Join(dir, "new.go"), []byte("package new\n"), 0o644))
-	changed, err := baseline.Changes(t.Context(), []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, dir)
+	changed, err := baseline.ChangeSet(t.Context(), []projectroot.RootRef{{ID: "root", Path: dir, IsPrimary: true}}, dir)
 	testutil.FailErr(t, "compare empty baseline", err)
-	if len(changed) != 1 || changed[0] != "new.go" {
+	if len(changed) != 1 || changed[0].Path != "new.go" {
 		t.Fatalf("changed = %v", changed)
 	}
 }
