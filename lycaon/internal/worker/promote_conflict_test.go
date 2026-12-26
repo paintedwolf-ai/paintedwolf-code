@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -229,7 +230,9 @@ func TestAssessPromotePaths3WaySiblingOverlapOnCleanPath(t *testing.T) {
 	svc := &worker.MergeService{
 		Sessions: overlapSessionLister{tasks: []api.WorkerTask{*taskA, *sibling}},
 	}
-	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, nil, []string{"shared.go"})
+	roots, err := workspace.LoadBranchRoots(taskA.WorkspaceRoot)
+	testutil.FailErr(t, "read worker roots", err)
+	got, err := worker.AssessPromotePaths3Way(context.Background(), svc, "sess-1", taskA, roots, []string{"shared.go"})
 	testutil.FailErr(t, "AssessPromotePaths3Way", err)
 	if len(got.Conflicts) != 0 {
 		t.Fatalf("conflicts=%v want none", got.Conflicts)

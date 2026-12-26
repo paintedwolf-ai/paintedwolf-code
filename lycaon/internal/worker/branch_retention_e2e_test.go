@@ -118,6 +118,18 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 		t.Fatalf("roots after eviction = %+v", roots)
 	}
 
+	siblings, err := (&MergeService{Sessions: pendingInspection{sibling: *task}}).promotionSiblings(ctx, "", "selected")
+	testutil.FailErr(t, "inspect evicted sibling", err)
+	for _, rel := range []string{"main.go", "added.go", "gone.txt"} {
+		ids, _ := siblings.overlap(promoteIdentity{RootID: "root-id", ScopeRel: rel})
+		if len(ids) != 1 || ids[0] != id {
+			t.Fatalf("evicted sibling overlap on %q = %v, want %s", rel, ids, id)
+		}
+	}
+	if workspace.BranchTreePresent(root) {
+		t.Fatal("inspecting a sibling rebuilt its folder")
+	}
+
 	_, lease, _, err := q.Branches.EnsureWorkerBranch(ctx, id)
 	testutil.FailErr(t, "ensure branch", err)
 	body, err := os.ReadFile(filepath.Join(root, "main.go"))

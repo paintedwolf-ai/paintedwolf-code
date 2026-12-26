@@ -19,7 +19,7 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	primary, secondary := t.TempDir(), t.TempDir()
 	roots := []projectroot.RootRef{{ID: "primary", Label: "app", Path: primary, IsPrimary: true}, {ID: "secondary", Label: "library", Path: secondary}}
 	testutil.FailErr(t, "write current primary", os.WriteFile(filepath.Join(secondary, "shared.txt"), []byte("current\n"), 0600))
-	makeTask := func(id, before, after string) api.WorkerTask {
+	makeTask := func(id, before, after string, roots []projectroot.RootRef) api.WorkerTask {
 		branch := t.TempDir()
 		var meta []workspace.JobMetaRoot
 		for _, root := range roots {
@@ -38,10 +38,12 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 		baseline, err := baselines.Capture(t.Context(), id, workspacebaseline.Branch(roots, branch))
 		testutil.FailErr(t, "capture baseline", err)
 		testutil.FailErr(t, "write branch change", os.WriteFile(file, []byte(after), 0600))
-		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "primary", WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceBaselinePath: baseline, Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"@library/shared.txt"}}}
+		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "secondary", WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceBaselinePath: baseline, Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"shared.txt"}}}
 	}
-	task := makeTask("job", "base\n", "worker\n")
-	sibling := makeTask("sibling", "current\n", "base\n")
+	task := makeTask("job", "base\n", "worker\n", roots)
+	other := append([]projectroot.RootRef(nil), roots...)
+	other[1].Label = "earlier"
+	sibling := makeTask("sibling", "current\n", "base\n", other)
 	svc := &worker.MergeService{Sessions: overlapSessionLister{tasks: []api.WorkerTask{task, sibling}}}
 	got, err := worker.AssessPromotePaths3Way(t.Context(), svc, "parent", &task, roots, []string{"@library/shared.txt"})
 	testutil.FailErr(t, "assess qualified path", err)
