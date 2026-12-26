@@ -147,8 +147,7 @@ func recordsClaim(reader Reader, folders []map[string]any) *RecordsClaim {
 	return &RecordsClaim{Operand: reader.view.RecordsDatabase, Index: discovery, Subjects: subjects}
 }
 
-// databasesClaim describes the databases listed for reader, or nothing when none
-// is. Python opens them only where a folder is attached.
+// databasesClaim describes the databases listed for reader, or nothing when none is.
 func databasesClaim(reader Reader, folders []map[string]any, records bool) *DatabasesClaim {
 	listed := slices.ContainsFunc(folders, func(row map[string]any) bool {
 		_, ok := row["database"].(DatabaseClaim)
@@ -158,7 +157,7 @@ func databasesClaim(reader Reader, folders []map[string]any, records bool) *Data
 		return nil
 	}
 	return &DatabasesClaim{
-		Python: listed && reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
+		Python: reader.view.PythonRuntime && slices.Contains(reader.view.Offered, "python") &&
 			toolschema.SchemaAcceptsField(reader.ProjectedSchema("python"), "module"),
 	}
 }

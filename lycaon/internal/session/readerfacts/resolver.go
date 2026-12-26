@@ -197,12 +197,10 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		DeniedRecordKinds:     denied,
 		RecordsUnreadable:     !rulesRead || frameErr != nil,
 		ReviewAssignments:     topology.ReviewAssignments,
+		RecordTopology:        topology,
 		RecordsDatabase:       databases.RecordsOperand(),
 		FolderDatabase:        databases.ListsFolder(),
 		IsRepo:                isRepo,
-	}
-	if obs.RecordTopology, err = src.Workspaces.RecordTopology(ctx, sess); err != nil {
-		return Observation{}, fmt.Errorf("reader facts: record topology: %w", err)
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()
