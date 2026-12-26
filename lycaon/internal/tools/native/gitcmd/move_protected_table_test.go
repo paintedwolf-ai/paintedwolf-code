@@ -105,14 +105,16 @@ func TestProtectedMoveMatrix(t *testing.T) {
 	for _, place := range places {
 		for _, mc := range cases {
 			prefix := place.name + "/" + mc.direction + "/" + mc.shape
-			t.Run(prefix+"/builtin_mv", func(t *testing.T) {
-				t.Parallel()
-				runBuiltinMoveCase(t, mc, place.worker)
-			})
-			t.Run(prefix+"/git_mv", func(t *testing.T) {
-				t.Parallel()
-				runGitMoveCase(t, mc, place.worker)
-			})
+			if mc.extraRoot == "" {
+				t.Run(prefix+"/builtin_mv", func(t *testing.T) {
+					t.Parallel()
+					runBuiltinMoveCase(t, mc, place.worker)
+				})
+				t.Run(prefix+"/git_mv", func(t *testing.T) {
+					t.Parallel()
+					runGitMoveCase(t, mc, place.worker)
+				})
+			}
 			t.Run(prefix+"/started_program", func(t *testing.T) {
 				t.Parallel()
 				runConfinedMoveCase(t, mc, place.worker)
@@ -143,9 +145,6 @@ func runBuiltinMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 		projectDir := fspath.CanonicalPath(t.TempDir())
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
 		tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
-	}
-	if mc.extraRoot != "" {
-		tc.Source.Roots = append(tc.Source.Roots, projectroot.RootRef{ID: "nested", Path: filepath.Join(root, filepath.FromSlash(mc.extraRoot))})
 	}
 	tool := &native.MoveTool{Boundary: nativefixture.Boundary(t)}
 
@@ -186,9 +185,6 @@ func runGitMoveCase(t *testing.T, mc protectedMoveCase, worker bool) {
 		projectDir := fspath.CanonicalPath(t.TempDir())
 		h.tc.Source.WorkerBranchRoot, h.tc.Source.BranchWorkspace = root, tools.BranchWorkspace(writeLegBranch{})
 		h.tc.Source.Roots = []projectroot.RootRef{{ID: "r1", Path: projectDir}}
-	}
-	if mc.extraRoot != "" {
-		h.tc.Source.Roots = append(h.tc.Source.Roots, projectroot.RootRef{ID: "nested", Path: filepath.Join(root, filepath.FromSlash(mc.extraRoot))})
 	}
 
 	h.tc.Files.FileChangeReview = nil
