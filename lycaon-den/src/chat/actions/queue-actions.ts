@@ -112,4 +112,10 @@ export const setQueueHold = (
   client: LycaonClient,
   sessionId: string,
   hold: boolean,
-) => mutateQueue(appStore, client, sessionId, { op: "hold", hold });
+  transient = false,
+) =>
+  mutateQueue(appStore, client, sessionId, {
+    op: "hold",
+    hold,
+    ...(transient && { transient: true }),
+  });

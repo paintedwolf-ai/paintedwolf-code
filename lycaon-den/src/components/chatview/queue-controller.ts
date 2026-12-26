@@ -43,7 +43,9 @@ export type QueueController = {
 export function createQueueController(deps: QueueControllerDeps): QueueController {
   const [arranging, setArranging] = createSignal(false);
   let arrangeDepth = 0;
-  let holdBeforeArrange = false;
+  let ownsArrangeHold = false;
+  let arrangeSessionId = "";
+  let pending: Promise<void> = Promise.resolve();
 
   const runQueueAction = (
     action: (
@@ -51,25 +53,38 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       client: NonNullable<ReturnType<typeof getLycaonClient>>,
       sessionId: string,
     ) => Promise<void>,
+    targetSessionId?: string,
   ) => {
-    const client = getLycaonClient();
-    if (!client) return;
-    const sessionId = deps.sessionId();
+    const sessionId = targetSessionId ?? deps.sessionId();
     const projectId = deps.appStore.state.currentSession?.project_id ?? "";
-    void action(deps.appStore, client, sessionId).catch((err: unknown) => {
-      // Queue failures have no inline status surface.
-      reportSessionNoticeError(err, projectId, sessionId);
-    });
+    const run = async () => {
+      const client = getLycaonClient();
+      if (!client) return;
+      try {
+        await action(deps.appStore, client, sessionId);
+      } catch (err: unknown) {
+        // Queue failures have no inline status surface.
+        reportSessionNoticeError(err, projectId, sessionId);
+      }
+    };
+    pending = pending.then(run, run);
+  };
+
+  const releaseArrangeHold = () => {
+    if (!ownsArrangeHold) return;
+    ownsArrangeHold = false;
+    const targetId = arrangeSessionId;
+    arrangeSessionId = "";
+    runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false, true), targetId);
   };
 
   const beginArrange = () => {
     arrangeDepth += 1;
     if (arrangeDepth > 1) return;
-    holdBeforeArrange = deps.appStore.state.queueDraft?.hold ?? false;
     setArranging(true);
-    if (!holdBeforeArrange) {
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, true));
-    }
+    ownsArrangeHold = true;
+    arrangeSessionId = deps.sessionId();
+    runQueueAction((s, c, sid) => setQueueHold(s, c, sid, true, true), arrangeSessionId);
   };
 
   const endArrange = () => {
@@ -77,17 +92,13 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     arrangeDepth -= 1;
     if (arrangeDepth > 0) return;
     setArranging(false);
-    if (!holdBeforeArrange) {
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false));
-    }
+    releaseArrangeHold();
   };
 
   // Release transient holds when the card unmounts.
   onCleanup(() => {
-    if (arrangeDepth > 0 && !holdBeforeArrange) {
-      arrangeDepth = 0;
-      runQueueAction((s, c, sid) => setQueueHold(s, c, sid, false));
-    }
+    arrangeDepth = 0;
+    releaseArrangeHold();
   });
 
   return {
@@ -95,8 +106,6 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     beginArrange,
     endArrange,
     setPaused: (paused) => {
-      // Rebase the restored hold state during arrangement.
-      holdBeforeArrange = paused;
       runQueueAction((s, c, sid) => setQueueHold(s, c, sid, paused));
     },
     fireNow: (id) => {
@@ -112,7 +121,8 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     send: () => {
       deps.onSend?.();
       arrangeDepth = 0;
-      holdBeforeArrange = false;
+      ownsArrangeHold = false;
+      arrangeSessionId = "";
       setArranging(false);
       runQueueAction((s, c, sid) => sendQueue(s, c, sid));
     },

@@ -61,7 +61,9 @@ func (m *Service) settleWaiting(ctx context.Context, sessionID string, keepDraft
 	var kept stoppedPrompts
 	asked := submissionstate.AsksForStop(ctx, sessionID)
 	var err error
-	if kept.returned, err = m.submissionStore.ReturnStoppedPromptSubmissions(ctx, sessionID); err != nil {
+	if kept.returned, err = m.submissionStore.ReturnStoppedPromptSubmissions(ctx, sessionID, func(inputJSON string) bool {
+		return keepDrafts && promptinput.JournalRidesQueue(inputJSON)
+	}); err != nil {
 		return kept, err
 	}
 	waiting, err := m.submissionStore.ListQueuedUserPromptSubmissions(ctx, sessionID)
