@@ -178,6 +178,14 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	testutil.FailErr(t, "Publish cp-2", err)
 	testutil.FailErr(t, "RecordTransition", coord.RecordTransition("job-cp-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-2", "publish", nil, false))
 
+	late := filepath.Join(root, "after-publication")
+	testutil.FailErr(t, "write after publication", os.WriteFile(late, []byte("late"), 0o600))
+	_, refusal := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir)
+	if got, err := os.ReadFile(late); refusal == nil || err != nil || string(got) != "late" {
+		t.Fatalf("eviction after late edit returned %v, recovered %q (%v)", refusal, got, err)
+	}
+	testutil.FailErr(t, "withdraw late edit", os.Remove(late))
+
 	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
 		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
 	}
