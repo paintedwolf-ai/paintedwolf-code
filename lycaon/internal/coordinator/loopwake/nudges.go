@@ -220,7 +220,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	deps := l.loopDeps()
 	// A wait that a worker notice resumes reports only that it ended, so the
 	// notice itself is queued before any route can consume the wake.
-	if (wake == anchor.WorkerRoundNotice || wake == anchor.WorkerPrerequisiteBlocked) && !pending.informHandled && deps.QueueInform != nil {
+	if anchor.AboutRunningWorker(wake) && inform != "" && !pending.informHandled && deps.QueueInform != nil {
 		noticeEnv := env
 		noticeEnv.Subject = legID
 		deps.QueueInform(ctx, sessionID, inform, noticeEnv)
@@ -250,7 +250,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 		return
 	}
 	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
-	// A wake about a running worker is actionable while its job runs.
+	// A worker can need attention even before its job starts.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
 		if admissible, readErr := l.Cycles.wakeAdmissionState(ctx, sessionID, completingJobID); readErr != nil {

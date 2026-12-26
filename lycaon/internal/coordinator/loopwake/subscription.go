@@ -184,7 +184,7 @@ type waitMatchInput struct {
 	waitReports     workeroutcomes.WaitReports
 	Wake            anchor.ID
 	CompletingJobID string
-	// Subject is the wake's handle: a process handle, or the running job a worker wake is about.
+	// Subject is the wake's handle: a process handle, or the unsettled job a worker wake is about.
 	Subject string
 	// Worker names the worker whose job the wake is about; waits on workers
 	// match it, so a wait follows a worker into its later rounds.
@@ -211,8 +211,8 @@ type waitMatchInput struct {
 	nameUnread bool
 }
 
-// undecided reports whether a wait must be asked about this wake again. State
-// that needs repair keeps only a wake it leaves unmatched.
+// undecided reports whether a wait must be asked about this wake again. A failed
+// name lookup cannot establish a match, even if the roster also needs repair.
 func (in waitMatchInput) undecided(triggers []WaitTrigger, matched bool) bool {
 	return in.unread != nil && waitsOnWorkers(triggers) && (in.nameUnread || !matched || !NeedsRepair(in.unread))
 }
@@ -249,8 +249,7 @@ func refusalEndsWait(set map[WaitTrigger]struct{}, in waitMatchInput) bool {
 	return slices.Contains(in.RefusalHandles, strings.TrimSpace(in.Subject))
 }
 
-// runningWorkerCondition finds the worker subscription a wake about running
-// work resumes, either a wait on that worker or on all workers.
+// runningWorkerCondition finds the subscription an unsettled worker resumes, either a wait on that worker or on all workers.
 func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, handle string) (WaitTrigger, bool) {
 	if _, ok := set[WaitTriggerNextWorkerDone]; ok && handleMatches(handles, handle) {
 		return WaitTriggerNextWorkerDone, true
@@ -263,6 +262,15 @@ func runningWorkerCondition(set map[WaitTrigger]struct{}, handles []string, hand
 
 func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore.Condition, bool) {
 	set := waitTriggerSet(triggers)
+	if anchor.AboutRunningWorker(in.Wake) {
+		outcome := awaitstore.OutcomeNotice
+		if in.Wake == anchor.WorkerMessageReceived {
+			outcome = awaitstore.OutcomeMessage
+		}
+		handle := in.workerHandle(in.Subject)
+		trigger, ok := runningWorkerCondition(set, in.WorkerHandles, handle)
+		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
+	}
 	switch in.Wake {
 	case anchor.ScanFinished:
 		_, ok := set[WaitTriggerScanDone]
@@ -274,15 +282,6 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 	case anchor.ProcessRefused:
 		// A refusal wakes the waiter while the job continues running.
 		return awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: []string{in.Subject}, Outcome: awaitstore.OutcomeRefused}, refusalEndsWait(set, in)
-	case anchor.WorkerRoundNotice, anchor.WorkerMessageReceived, anchor.WorkerPrerequisiteBlocked:
-		// The worker has not finished, so the wait ends with what arrived, not as satisfied.
-		outcome := awaitstore.OutcomeNotice
-		if in.Wake == anchor.WorkerMessageReceived {
-			outcome = awaitstore.OutcomeMessage
-		}
-		handle := in.workerHandle(in.Subject)
-		trigger, ok := runningWorkerCondition(set, in.WorkerHandles, handle)
-		return awaitstore.Condition{Kind: string(trigger), Handles: []string{handle}, Outcome: outcome}, ok
 	case anchor.WorkerTaskFinished, anchor.LegFinished:
 		if in.CompletionNotOwed {
 			return awaitstore.Condition{}, false

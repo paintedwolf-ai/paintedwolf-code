@@ -262,6 +262,7 @@ anchors:
     trigger_class: wait_trigger
     surface: coordinator
     planes: [inform]
+    loop_wake: [breaks_sleep, running_worker]
     envelope:
       vars:
         worker: { type: string }
