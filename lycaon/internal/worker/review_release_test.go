@@ -30,7 +30,7 @@ func (f laneRounds) readTwice(t *testing.T, r1 *api.WorkerTask, name, head strin
 	}
 	subject, err := json.Marshal(workerrecords.ReviewSubject{ResultID: names.Handle, WorkerID: f.workerID, JobID: r1.ID, CheckpointID: checkpoint})
 	testutil.FailErr(t, "seal subject", err)
-	child, agent, scope := name+"-child", "reviewer", api.TaskScopeModeRead
+	child, agent, scope := name+"-child", "reviewer", api.TaskScope{Mode: api.TaskScopeModeRead}
 	testdbseed.InsertChildSession(t, sqlDB, child, "coord")
 	reader, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: name}, workerrecords.WorkerSpec{
 		Name: name, AgentType: agent, ScopeMode: workerrecords.ScopeRead, ChildSessionID: child,
@@ -248,5 +248,67 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 	sweep()
 	if _, err := os.Lstat(clean.root); !os.IsNotExist(err) {
 		t.Fatalf("clean review remained: %v", err)
+	}
+}
+
+// Each writer adds one new file on top of all earlier publications.
+// Only the first copy can account for everything from its immediate parent.
+func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bool) {
+	ctx := t.Context()
+	checkMount := func(root string) {
+		t.Helper()
+		if got, err := differentDevice(root); err != nil || got != mounted {
+			t.Fatalf("mounted=%v, want %v: %v", got, mounted, err)
+		}
+		if mounted {
+			t.Cleanup(func() {
+				if live, err := differentDevice(root); err == nil && live {
+					testutil.FailErr(t, "disconnect stack", f.manager.SettleBranchRuntime(context.WithoutCancel(ctx), root, nil))
+				}
+			})
+		}
+	}
+	var reviews []string
+	for i := range 4 {
+		name := fmt.Sprintf("layer%d", i)
+		if i != 0 {
+			child := name + "-session"
+			testdbseed.InsertChildSession(t, f.database, child, "coord")
+			w, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: name}, workerrecords.WorkerSpec{
+				Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: child,
+			})
+			testutil.FailErr(t, "create writer", err)
+			f.workerID = w.WorkerID
+			scope := api.TaskScope{Mode: api.TaskScopeModeWrite, BaseOverlayID: writer.ID}
+			writer = f.claimAs(t, name, child, "implementer", scope, func() {
+				_, err := f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: name + "-admit"}, w.WorkerID, workerrecords.RoundSpec{
+					JobID: name, ExecutionTarget: "local",
+				})
+				testutil.FailErr(t, "admit writer", err)
+			})
+		}
+		checkMount(writer.WorkspaceRoot)
+		testutil.FailErr(t, "extend stack", os.WriteFile(filepath.Join(writer.WorkspaceRoot, name), []byte(name), 0o644))
+		f.complete(t, writer)
+		id, root := f.readTwice(t, writer, fmt.Sprintf("check%d", i), "")
+		checkMount(root)
+		for j := 0; j <= i; j++ {
+			file := fmt.Sprintf("layer%d", j)
+			assertFileHolds(t, filepath.Join(root, file), file)
+		}
+		_, err := f.records.Close(ctx, f.coord, workerrecords.Op{ID: name + "-close"}, id, "done")
+		testutil.FailErr(t, "close review", err)
+		reviews = append(reviews, root)
+	}
+	_, err := f.services.Queue.Branches.ReleaseDisposedBranches(ctx)
+	testutil.FailErr(t, "release clean reviews", err)
+	for i, root := range reviews {
+		_, err := os.Lstat(root)
+		if !mounted && i > 0 {
+			testutil.FailErr(t, "retain inherited files", err)
+			assertFileHolds(t, filepath.Join(root, "layer0"), "layer0")
+		} else if !os.IsNotExist(err) {
+			t.Errorf("clean review %d remained: %v", i, err)
+		}
 	}
 }
