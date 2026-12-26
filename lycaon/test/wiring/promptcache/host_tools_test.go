@@ -59,6 +59,15 @@ func transitionReceipts(previous, current sentLayout) []sentLayoutReceipt {
 		}
 		out = append(out, receipt)
 	}
+	if current.history.Present {
+		for _, r := range current.history.TransitionReceipts(previous.history, previous.history.Present) {
+			out = append(out, sentLayoutReceipt{
+				Kind: string(r.Kind), Tier: string(r.Tier), Source: r.SourceID, Reason: r.Reason,
+				Revision: r.Revision, RequestID: r.RequestID, From: r.OrdFrom, Through: r.OrdThrough,
+				Previous: previous.call, Current: current.call,
+			})
+		}
+	}
 	return out
 }
 

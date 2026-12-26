@@ -28,6 +28,7 @@ type promptCacheSample struct{ input, read, written int }
 type promptCacheSessionStats struct {
 	selection                          modelcall.ToolSelection
 	standingState                      modelcall.StandingState
+	historyState                       modelcall.HistoryCutState
 	standing, tools, controls, history [sha256.Size]byte
 	historyCount                       int
 	started, finished                  time.Time
@@ -115,6 +116,20 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 		out.HistoryChanged = st.historyCount > len(identity.history) || st.historyCount > 0 && identity.history[st.historyCount-1] != st.history
 		out.IdleMS = max(int64(0), started.Sub(st.started).Milliseconds())
 	}
+	var selection modelcall.ToolSelection
+	var standingState modelcall.StandingState
+	var historyState modelcall.HistoryCutState
+	if req.Provenance != nil {
+		selection = req.Provenance.ToolSelection
+		standingState = req.Provenance.Standing
+		historyState = req.Provenance.History
+	}
+	var historyTransitions []modelcall.PromptChangeReceipt
+	if historyState.Present {
+		var historyFacts modelcall.HistoryCutFacts
+		historyFacts, historyTransitions = historyState.Transition(st.historyState, st.historyState.Present)
+		req.Debug.HistoryCut = historyFacts
+	}
 	out.Comparison = cacheComparison(st, found, identity, policy, usage, started, failed, out)
 	prefix := measurePrefixReuse(st.prefix, found, req, identity, policy.ModelIDNamespace, out)
 	prefix.apply(&out)
@@ -125,12 +140,6 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	isLate := found && (started.Before(st.started) || (dispatchSeq > 0 && st.dispatchSeq > 0 && dispatchSeq < st.dispatchSeq))
 	out.LateResponse = isLate
 
-	var selection modelcall.ToolSelection
-	var standingState modelcall.StandingState
-	if req.Provenance != nil {
-		selection = req.Provenance.ToolSelection
-		standingState = req.Provenance.Standing
-	}
 	// Only adjacent dispatches can authorize tool or standing definition changes.
 	isDispatchDerived := func(r modelcall.PromptChangeReceipt) bool {
 		return r.Kind == modelcall.ReceiptToolSurfaceChange || r.Kind == modelcall.ReceiptStandingDecision
@@ -143,6 +152,9 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 	}
 	if standingTransitions := standingState.TransitionReceipts(st.standingState, st.ledger.sources, curSources); len(standingTransitions) > 0 {
 		receipts = slices.Concat(receipts, standingTransitions)
+	}
+	if len(historyTransitions) > 0 {
+		receipts = slices.Concat(receipts, historyTransitions)
 	}
 	changes, writes, unattributed := evaluateBreakLedger(
 		st.ledger, st.hasLedger, curSources, receipts, wireBlocks, policy, namespace,
@@ -179,6 +191,9 @@ func (t *promptCacheHitTracker) note(scope observability.PromptCacheScope, req m
 				st.ledger = newBreakBaseline(curSources, wireBlocks, namespace, identity.controls)
 				st.selection = maps.Clone(selection)
 				st.standingState = standingState.Clone()
+				if historyState.Present {
+					st.historyState = historyState.Clone()
+				}
 				st.hasLedger = true
 				if dispatchSeq > 0 {
 					st.dispatchSeq = dispatchSeq
