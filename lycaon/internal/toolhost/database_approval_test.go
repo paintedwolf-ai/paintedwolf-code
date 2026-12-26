@@ -73,7 +73,7 @@ func TestDatabaseApprovalIdentifiesTheExecutedStatement(t *testing.T) {
 func TestDatabaseApprovalRequiresUTF8Input(t *testing.T) {
 	f, _, frame, _ := recordsFixture(t, []string{"root"})
 	const command = `sqlite3 "$db/root.db"`
-	if got := callComposedProgram(t, f, command+` "CREATE TABLE work(name TEXT); INSERT INTO work VALUES ('�');"`); got.Status != 0 {
+	if got := callComposedProgram(t, f, command+` "CREATE TABLE work(name TEXT); INSERT INTO work VALUES ('é東京�');"`); got.Status != 0 {
 		t.Fatalf("seed row: %+v", got)
 	}
 	entry, err := frame.Lookup("root.db")
@@ -84,9 +84,9 @@ func TestDatabaseApprovalRequiresUTF8Input(t *testing.T) {
 	testutil.FailErr(t, "generation", err)
 	run := func(input string, reason shell.ErrorKind) {
 		t.Helper()
-		testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(f.Dir, "input.sql"), []byte(input), 0600))
+		testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(f.Dir, "input.sql"), []byte("SELECT 1;\n"+input), 0600))
 		got := callComposedProgram(t, f, command+" < input.sql")
-		if got.Status == 0 || got.Refusal == nil || got.Refusal.Details["database_reason"] != string(reason) {
+		if got.Status == 0 || got.Refusal == nil || got.Refusal.Details["database_reason"] != string(reason) || got.Refusal.Details["database_line"] != float64(2) {
 			t.Errorf("input %q: want %s, got %+v", input, reason, got)
 		}
 	}
@@ -99,5 +99,14 @@ func TestDatabaseApprovalRequiresUTF8Input(t *testing.T) {
 	if len(plans) != 0 {
 		t.Fatalf("invalid inputs left %d decisions", len(plans))
 	}
-	run("DELETE FROM work WHERE name = '�'", shell.ReviewRequired)
+	if got := callComposedProgram(t, f, command+` 'SELECT name FROM work'`); got.Status != 0 || got.Stdout != "é東京�\n" {
+		t.Fatalf("unexpected change after rejected input: %+v", got)
+	}
+	const valid = "DELETE FROM work WHERE name = 'é東京�'"
+	run(valid, shell.ReviewRequired)
+	plans, err = frame.PendingWrites(t.Context(), entry, meta.Generation, parityBudget{})
+	testutil.FailErr(t, "pending valid write", err)
+	if len(plans) != 1 || plans[0].Statement != valid {
+		t.Fatalf("expected one pending statement %q, got %+v", valid, plans)
+	}
 }

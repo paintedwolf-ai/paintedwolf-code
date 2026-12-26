@@ -111,9 +111,8 @@ func (s *session) approve(ctx context.Context, w Write) error {
 	return classify(ReviewDenied, err)
 }
 
-// Hash raw bytes rather than JSON strings for statement text. Even invalid
-// UTF-8 must not alias another input. Include the alias-to-incarnation mapping
-// at each step, before a later DETACH can erase it.
+// Include the alias-to-incarnation mapping at each step, before a later
+// DETACH can erase it.
 func (s *session) advancePrefix(kind, text string, sources []Source) error {
 	type input struct {
 		Root       string
