@@ -3,12 +3,10 @@ package history
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
-	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/scopedstore"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -16,8 +14,7 @@ import (
 )
 
 type sessionContinuityState struct {
-	prior           PriorHistorySnapshot
-	pendingReceipts []modelcall.PromptChangeReceipt
+	prior PriorHistorySnapshot
 }
 
 type continuityEvaluation struct {
@@ -28,8 +25,9 @@ type continuityEvaluation struct {
 }
 
 // continuityTracker retains per-session authoritative digests (never prompt
-// text) and pending scoped continuity receipts committed only after a
-// projection renders cleanly at a non-regressing revision.
+// text) committed only after a projection renders cleanly at a non-regressing
+// revision. Dispatched request transitions are computed directly between sent
+// requests in cutoffTracker.recordDispatched.
 type continuityTracker struct {
 	mu       sync.Mutex
 	sessions scopedstore.LRU[sessionContinuityState]
@@ -94,9 +92,8 @@ func (c *continuityTracker) evaluate(
 	}, nil
 }
 
-// commit persists the evaluated snapshot and queues its scoped receipts only
-// after projection rendering succeeds and only if no newer revision has
-// committed in the meantime.
+// commit persists the evaluated snapshot only after projection rendering
+// succeeds and only if no newer revision has committed in the meantime.
 func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) {
 	if eval.regressed {
 		return
@@ -112,28 +109,7 @@ func (c *continuityTracker) commit(sessionID string, eval continuityEvaluation) 
 			return
 		}
 	}
-	state := sessionContinuityState{
-		prior: eval.nextSnap,
-	}
-	if eval.hadPrior && len(eval.decision.Receipts) > 0 {
-		state.pendingReceipts = append(slices.Clone(cur.pendingReceipts), eval.decision.Receipts...)
-	} else if len(cur.pendingReceipts) > 0 {
-		state.pendingReceipts = slices.Clone(cur.pendingReceipts)
-	}
-	c.sessions.Store(sessionID, state)
-}
-
-func (c *continuityTracker) takePendingReceipts(sessionID string) []modelcall.PromptChangeReceipt {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	st, ok := c.sessions.Load(sessionID)
-	if !ok || len(st.pendingReceipts) == 0 {
-		return nil
-	}
-	out := slices.Clone(st.pendingReceipts)
-	st.pendingReceipts = nil
-	c.sessions.Store(sessionID, st)
-	return out
+	c.sessions.Store(sessionID, sessionContinuityState{prior: eval.nextSnap})
 }
 
 func (c *continuityTracker) forget(sessionID string) {

@@ -240,4 +240,22 @@ func TestInterleavedProjectionDoesNotStealSummaryCutRecord(t *testing.T) {
 		t.Fatalf("send 2: %v (gen1=%d gen2=%d change=%q receipts=%s)",
 			err, layout1.Generation, layout2.Generation, layout2.Change, receiptKinds(layout2.Receipts))
 	}
+	if layout1.Generation != 1 || layout2.Generation != 2 {
+		t.Fatalf("expected request generations 1 -> 2, got %d -> %d", layout1.Generation, layout2.Generation)
+	}
+	sawOld, sawNew := false, false
+	for _, r := range layout2.Receipts {
+		if r.Kind == string(modelcall.ReceiptSummaryPublished) && r.Tier == string(modelcall.PromptSourceTierHistory) {
+			if r.Source == "history:summary:summary-gen-1" {
+				sawOld = true
+			}
+			if r.Source == "history:summary:summary-gen-2" {
+				sawNew = true
+			}
+		}
+	}
+	if !sawOld || !sawNew {
+		t.Fatalf("send 2 must name both replaced and new summaries in receipts (sawOld=%v sawNew=%v, receipts=%+v)",
+			sawOld, sawNew, layout2.Receipts)
+	}
 }

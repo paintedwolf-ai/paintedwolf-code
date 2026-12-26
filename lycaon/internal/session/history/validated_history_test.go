@@ -533,9 +533,6 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 			t.Fatalf("pure append mutated prefix at index %d: before=%+v after=%+v", i, proj1[i], proj2[i])
 		}
 	}
-	if receipts := svc.continuity.takePendingReceipts(sess.ID); len(receipts) != 0 {
-		t.Fatalf("expected no change receipts on pure append, got %+v", receipts)
-	}
 	if prior2, ok := svc.continuity.priorSnapshot(sess.ID); !ok || prior2.LastRetainedOrd != 6 || prior2.TranscriptSeq <= prior1.TranscriptSeq {
 		t.Fatalf("expected prior to advance to ord 6 after pure append, got ok=%v prior1=%+v prior2=%+v", ok, prior1, prior2)
 	}
@@ -815,9 +812,6 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		if !ok || priorAfter.TranscriptSeq != priorNewest.TranscriptSeq {
 			t.Fatalf("stored prior regressed from %d to %+v", priorNewest.TranscriptSeq, priorAfter)
 		}
-		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
-			t.Fatalf("interleaved older snapshots must not queue stale receipts, got %+v", leaked)
-		}
 	})
 
 	t.Run("failed render does not advance prior or leak receipts onto unrelated later edits", func(t *testing.T) {
@@ -899,10 +893,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		}
 		svc.compactionStore = origCompaction
 
-		// Failed render MUST NOT have queued any receipt or advanced prior!
-		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
-			t.Fatalf("failed render leaked receipts %+v", leaked)
-		}
+		// Failed render MUST NOT have advanced prior!
 		priorAfterFail, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok || priorAfterFail.TranscriptSeq != priorBefore.TranscriptSeq {
 			t.Fatalf("failed render advanced prior from %d to %+v", priorBefore.TranscriptSeq, priorAfterFail)

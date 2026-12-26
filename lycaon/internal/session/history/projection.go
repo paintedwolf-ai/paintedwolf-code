@@ -97,8 +97,16 @@ func (m *Service) applyView(ctx context.Context, sess *api.Session, history []ap
 }
 
 func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, viewCurrent, preview bool) []api.Message {
-	if m == nil || sess == nil || view == nil || !viewCurrent || view.Generation < sess.CompactionGeneration {
+	if !viewCurrent {
 		return history
+	}
+	out, _, _, _ := m.applyViewForRequest(ctx, sess, history, view, preview)
+	return out
+}
+
+func (m *Service) applyViewForRequest(ctx context.Context, sess *api.Session, history []api.Message, view *store.CompactionView, preview bool) ([]api.Message, *store.CompactionView, cutoffMark, string) {
+	if m == nil || sess == nil || view == nil || view.Generation < sess.CompactionGeneration {
+		return history, nil, cutoffMark{}, ""
 	}
 	origGen := sess.CompactionGeneration
 	if !preview {
@@ -106,7 +114,7 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 	}
 	cfg := m.compactionConfig(ctx, sess)
 	if restored, ok := m.applyRestoredReceiverView(ctx, sess, view, history, cfg, preview); ok {
-		return restored
+		return restored, view, cutoffMark{}, ""
 	}
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText := ""
@@ -119,26 +127,28 @@ func (m *Service) applyViewWithSnapshot(ctx context.Context, sess *api.Session, 
 			if !preview {
 				sess.CompactionGeneration = origGen
 			}
-			return history
+			return history, nil, cutoffMark{}, ""
 		}
 		continuationText = text
 	}
 	key := m.cutoffKey(ctx, sess, cfg, view)
 	alloc := activeTurnAllocation(cfg)
 	var workStart int64
+	var workMark cutoffMark
+	var workDim string
 	if preview {
-		workStart = m.cutoffs.peekWorkingSet(key, sess.ID, history, alloc)
+		workStart, workMark, workDim = m.cutoffs.peekWorkingSetMark(key, sess.ID, history, alloc)
 	} else {
-		workStart = m.cutoffs.holdWorkingSet(key, sess.ID, history, alloc)
+		workStart, workMark, workDim, _ = m.cutoffs.holdWorkingSetMark(key, sess.ID, history, alloc)
 	}
 	out, err := spliceView(ctx, history, view, continuationText, workStart, m.recallAvailable != nil && m.recallAvailable(ctx, sess))
 	if err != nil {
 		if !preview {
 			sess.CompactionGeneration = origGen
 		}
-		return history
+		return history, nil, cutoffMark{}, ""
 	}
-	return out
+	return out, view, workMark, workDim
 }
 
 // spliceView composes the persisted view with canonical rows beyond its

@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -127,129 +126,6 @@ func fittedOmissionIntervals(fitOmissions []modelcall.HistoryOmissionInterval, n
 	return mergeOmissionIntervals(raw)
 }
 
-// buildCutoffReceipts translates a cutoff state transition into scoped
-// PromptChangeReceipts with exact affected ordinal intervals and IDs.
-func buildCutoffReceipts(
-	prev, cur cutoffState,
-	view *store.CompactionView,
-	fitOmissions []modelcall.HistoryOmissionInterval,
-	curNotices []coverageNoticeSnapshot,
-	fitted []api.Message,
-) []modelcall.PromptChangeReceipt {
-	var receipts []modelcall.PromptChangeReceipt
-	rev := fmt.Sprintf("gen:%d", cur.key.generation)
-
-	if cur.change == cutoffViewChanged && view != nil && view.CoveredThroughOrd > 0 {
-		from := int64(1)
-		if prev.coveredOrd > 0 && prev.coveredOrd < view.CoveredThroughOrd {
-			from = prev.coveredOrd + 1
-		}
-		receipts = append(receipts, modelcall.PromptChangeReceipt{
-			Kind:       modelcall.ReceiptSummaryPublished,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    from,
-			OrdThrough: view.CoveredThroughOrd,
-			Reason:     cutoffViewChanged,
-			Revision:   rev,
-		})
-		for _, row := range fitted {
-			if messageview.IsCompactionSummary(row.ContentParts) && row.ID != "" {
-				receipts = append(receipts, modelcall.PromptChangeReceipt{
-					Kind:     modelcall.ReceiptSummaryPublished,
-					Tier:     modelcall.PromptSourceTierHistory,
-					SourceID: "history:summary:" + row.ID,
-					Reason:   cutoffViewChanged,
-					Revision: rev,
-				})
-			}
-		}
-	}
-
-	if cur.bodies > prev.bodies {
-		from := prev.bodies + 1
-		if from < 1 {
-			from = 1
-		}
-		receipts = append(receipts, modelcall.PromptChangeReceipt{
-			Kind:       modelcall.ReceiptToolBodyProjected,
-			Tier:       modelcall.PromptSourceTierHistory,
-			OrdFrom:    from,
-			OrdThrough: cur.bodies,
-			Reason:     cutoffFitAdvanced,
-			Revision:   rev,
-		})
-	}
-
-	if cur.fit.ord > prev.fit.ord {
-		from := max(int64(1), prev.fit.ord)
-		through := cur.fit.ord - 1
-		if through >= from {
-			receipts = append(receipts, modelcall.PromptChangeReceipt{
-				Kind:       modelcall.ReceiptFitCutoffAdvanced,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    from,
-				OrdThrough: through,
-				Reason:     cutoffFitAdvanced,
-				Revision:   rev,
-			})
-		}
-	}
-
-	if cur.work.ord > prev.work.ord {
-		from := max(int64(1), prev.work.ord)
-		through := cur.work.ord - 1
-		if through >= from {
-			receipts = append(receipts, modelcall.PromptChangeReceipt{
-				Kind:       modelcall.ReceiptWorkingSetAdvanced,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    from,
-				OrdThrough: through,
-				Reason:     cutoffWorkAdvanced,
-				Revision:   rev,
-			})
-		}
-	}
-
-	if cur.tail.ord > prev.tail.ord {
-		from := max(int64(1), prev.tail.ord)
-		through := cur.tail.ord - 1
-		if through >= from {
-			receipts = append(receipts, modelcall.PromptChangeReceipt{
-				Kind:       modelcall.ReceiptTailCutoffAdvanced,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    from,
-				OrdThrough: through,
-				Reason:     cutoffTailAdvanced,
-				Revision:   rev,
-			})
-		}
-	}
-
-	receipts = appendCoverageNoticeReceipts(receipts, prev.notices, curNotices, fitOmissions, cur.change, rev)
-
-	if cur.change == cutoffLineageChanged || cur.change == cutoffConfigChanged || cur.change == cutoffRebuilt {
-		kind := modelcall.ReceiptStateRebuilt
-		switch cur.change {
-		case cutoffLineageChanged:
-			kind = modelcall.ReceiptLineageChanged
-		case cutoffConfigChanged:
-			kind = modelcall.ReceiptConfigChanged
-		}
-		if maxOrd := maxCanonicalOrd(fitted); maxOrd > 0 {
-			receipts = append(receipts, modelcall.PromptChangeReceipt{
-				Kind:       kind,
-				Tier:       modelcall.PromptSourceTierHistory,
-				OrdFrom:    1,
-				OrdThrough: maxOrd,
-				Reason:     cur.change,
-				Revision:   rev,
-			})
-		}
-	}
-
-	return receipts
-}
-
 // appendCoverageNoticeReceipts emits scoped omission receipts for coverage
 // notices that newly appeared, changed interval or digest, or disappeared,
 // plus any canonical intervals dropped during request fitting.
@@ -304,37 +180,6 @@ func appendCoverageNoticeReceipts(
 		})
 	}
 	return receipts
-}
-
-// mergeContinuityReceipts combines cutoff receipts with scoped continuity
-// receipts from ValidateHistoryContinuityFromSnapshot without letting a
-// generic state_rebuilt cutoff reset widen disjoint or covered-only receipts
-// into a full-history waiver.
-func mergeContinuityReceipts(
-	cutoffReceipts []modelcall.PromptChangeReceipt,
-	continuityReceipts []modelcall.PromptChangeReceipt,
-	generation int,
-) []modelcall.PromptChangeReceipt {
-	if len(continuityReceipts) == 0 {
-		return cutoffReceipts
-	}
-	rev := fmt.Sprintf("gen:%d", generation)
-	out := make([]modelcall.PromptChangeReceipt, 0, len(cutoffReceipts)+len(continuityReceipts))
-	for _, r := range cutoffReceipts {
-		if r.Kind == modelcall.ReceiptStateRebuilt && r.Reason == cutoffRebuilt {
-			continue
-		}
-		out = append(out, r)
-	}
-	for _, r := range continuityReceipts {
-		if r.Revision == "" {
-			r.Revision = rev
-		}
-		if !slices.Contains(out, r) {
-			out = append(out, r)
-		}
-	}
-	return out
 }
 
 func maxCanonicalOrd(rows []api.Message) int64 {

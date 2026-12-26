@@ -439,8 +439,18 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		t.Helper()
 		history, err := svc.Load(t.Context(), sess)
 		testutil.FailErr(t, "load", err)
-		start := svc.cutoffs.holdWorkingSet(svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), nil), sess.ID, history, activeTurnAllocation(svc.compactionConfig(t.Context(), sess)))
-		return start, svc.cutoffs.takeFacts(sess.ID)
+		key := svc.cutoffKey(t.Context(), sess, svc.compactionConfig(t.Context(), sess), nil)
+		start, workMark, workDim, _ := svc.cutoffs.holdWorkingSetMark(key, sess.ID, history, activeTurnAllocation(svc.compactionConfig(t.Context(), sess)))
+		tailMark, tailDim := svc.cutoffs.peekTailMark(key, sess.ID, history)
+		facts, _ := svc.cutoffs.recordDispatched(sess.ID, requestBuild{
+			key:             key,
+			tail:            tailMark,
+			tailDim:         tailDim,
+			work:            workMark,
+			workDim:         workDim,
+			canonicalSource: history,
+		}, history, history)
+		return start, facts
 	}
 	t.Run("cache loss is one explained reset then stable appends", func(t *testing.T) {
 		svc, sqlStore, sess := setup(t)
@@ -463,12 +473,12 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		key := svc.cutoffKey(t.Context(), sess, cfg, nil)
 		rows := ordExchange(40, "x")
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
-		_ = svc.cutoffs.takeFacts(sess.ID)
+		_, _ = svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: key, fit: markRow(rows[0]), canonicalSource: rows}, rows, rows)
 		replaced := []api.Message{{ID: "other", Ord: 40, Role: api.MessageRoleAssistant}, {ID: "next", Ord: 41, Role: api.MessageRoleAssistant}}
 		if held, _ := svc.cutoffs.heldFit(key, sess.ID, replaced); held != 0 {
 			t.Fatalf("held %d across a replaced row", held)
 		}
-		if facts := svc.cutoffs.takeFacts(sess.ID); facts.Change != cutoffLineageChanged {
+		if facts, _ := svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: key, canonicalSource: replaced}, replaced, replaced); facts.Change != cutoffLineageChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
@@ -481,18 +491,19 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 		key := svc.cutoffKey(t.Context(), sess, cfg, nil)
 		rows := ordExchange(40, "x")
 		svc.cutoffs.update(sess.ID, key, rows, func(st *cutoffState) { st.fit = markRow(rows[0]) })
+		_, _ = svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: key, fit: markRow(rows[0]), canonicalSource: rows}, rows, rows)
 		wider := key
 		wider.window *= 2
 		if held, _ := svc.cutoffs.heldFit(wider, sess.ID, rows); held != 0 {
 			t.Fatalf("held %d across a window change", held)
 		}
-		if facts := svc.cutoffs.takeFacts(sess.ID); facts.Change != cutoffConfigChanged {
+		if facts, _ := svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: wider, canonicalSource: rows}, rows, rows); facts.Change != cutoffConfigChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 		published := wider
 		published.generation++
-		svc.cutoffs.update(sess.ID, published, rows, func(*cutoffState) {})
-		if facts := svc.cutoffs.takeFacts(sess.ID); facts.Change != cutoffViewChanged {
+		view := &store.CompactionView{Generation: published.generation, CoveredThroughOrd: 40, CoveredThroughID: rows[0].ID}
+		if facts, _ := svc.cutoffs.recordDispatched(sess.ID, requestBuild{key: published, view: view, canonicalSource: rows}, rows, rows); facts.Change != cutoffViewChanged {
 			t.Fatalf("change = %q", facts.Change)
 		}
 	})
@@ -533,7 +544,3 @@ func TestCutoffStateInvalidatesAndRebuildsAC_KV_08(t *testing.T) {
 	})
 }
 
-func (t *cutoffTracker) takeFacts(sessionID string) modelcall.HistoryCutFacts {
-	facts, _ := t.takeFactsAndReceipts(sessionID, nil, nil, nil)
-	return facts
-}

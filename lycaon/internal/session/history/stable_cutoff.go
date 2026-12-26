@@ -215,23 +215,9 @@ type cutoffState struct {
 	tail, work, fit cutoffMark
 	// bodies is the last ordinal whose recorded tool body later requests replay
 	// as a recoverable projection.
-	bodies            int64
-	coveredOrd        int64
-	coveredID         string
-	change            string
-	limitingDimension string
-	notices           []coverageNoticeSnapshot
-	prev              *cutoffState
-}
-
-// note records why a cutoff moved without hiding a pending reset reason.
-func (st *cutoffState) note(reason, dim string) {
-	if st.change == "" {
-		st.change = reason
-		st.limitingDimension = dim
-	} else if st.limitingDimension == "" && dim != "" {
-		st.limitingDimension = dim
-	}
+	bodies  int64
+	tailDim string
+	workDim string
 }
 
 func (st cutoffState) lineageHolds(rows []api.Message) bool {
@@ -250,32 +236,29 @@ func (st cutoffState) lineageHolds(rows []api.Message) bool {
 	})
 }
 
-// cutoffTracker holds one bounded cutoff record per session. Losing a record
-// costs one explained reset; selection rebuilds from canonical anchors.
+// cutoffTracker holds one bounded cutoff record per session and the snapshot
+// of the last request actually dispatched. Losing a record costs one explained
+// reset; selection rebuilds from canonical anchors.
 type cutoffTracker struct {
-	mu       sync.Mutex
-	sessions scopedstore.LRU[cutoffState]
+	mu         sync.Mutex
+	sessions   scopedstore.LRU[cutoffState]
+	dispatched scopedstore.LRU[dispatchedCutState]
+}
+
+func (t *cutoffTracker) forget(sessionID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sessions.Delete(sessionID)
+	t.dispatched.Delete(sessionID)
 }
 
 func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Message, apply func(*cutoffState)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
-	prevCopy := st
-	prevCopy.prev = nil
 	switch {
-	case !found:
-		st = cutoffState{key: key, change: cutoffRebuilt}
-	case st.key.generation != key.generation:
-		st = cutoffState{key: key, change: cutoffViewChanged, notices: prevCopy.notices, prev: &prevCopy}
-	case st.key != key:
-		st = cutoffState{key: key, change: cutoffConfigChanged, notices: prevCopy.notices, prev: &prevCopy}
-	case !st.lineageHolds(rows):
-		st = cutoffState{key: key, change: cutoffLineageChanged, notices: prevCopy.notices, prev: &prevCopy}
-	default:
-		if st.prev == nil {
-			st.prev = &prevCopy
-		}
+	case !found || st.key != key || !st.lineageHolds(rows):
+		st = cutoffState{key: key}
 	}
 	apply(&st)
 	t.sessions.Store(sessionID, st)
@@ -289,59 +272,6 @@ func (t *cutoffTracker) heldWorkingSet(sessionID string) int64 {
 func (t *cutoffTracker) hasSession(sessionID string) bool {
 	_, found := t.sessions.Load(sessionID)
 	return found
-}
-
-// takeFactsAndReceipts reports the current cutoffs, disjoint omissions, and
-// scoped change receipts for the transition since the previous dispatch.
-func (t *cutoffTracker) takeFactsAndReceipts(sessionID string, view *store.CompactionView, original, fitted []api.Message) (modelcall.HistoryCutFacts, []modelcall.PromptChangeReceipt) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	st, found := t.sessions.Load(sessionID)
-	curNotices := snapshotCoverageNotices(fitted)
-	fitOmissions := disjointOmissionIntervals(original, fitted)
-	omissions := fittedOmissionIntervals(fitOmissions, curNotices)
-	if !found {
-		if view == nil && len(omissions) == 0 && len(curNotices) == 0 {
-			return modelcall.HistoryCutFacts{}, nil
-		}
-		facts := modelcall.HistoryCutFacts{Omissions: omissions}
-		if view != nil {
-			facts.Generation = view.Generation
-			facts.CoveredThroughOrd = view.CoveredThroughOrd
-			facts.CoveredThroughID = view.CoveredThroughID
-		}
-		cur := cutoffState{key: cutoffKey{generation: facts.Generation}, notices: curNotices}
-		return facts, buildCutoffReceipts(cutoffState{}, cur, view, fitOmissions, curNotices, fitted)
-	}
-	var prev cutoffState
-	if st.prev != nil {
-		prev = *st.prev
-	} else {
-		prev.notices = st.notices
-	}
-	if view != nil {
-		st.coveredOrd = view.CoveredThroughOrd
-		st.coveredID = view.CoveredThroughID
-	}
-	receipts := buildCutoffReceipts(prev, st, view, fitOmissions, curNotices, fitted)
-	facts := modelcall.HistoryCutFacts{
-		Generation:        st.key.generation,
-		CoveredThroughOrd: st.coveredOrd,
-		CoveredThroughID:  st.coveredID,
-		TailOrd:           st.tail.ord,
-		WorkingSetOrd:     st.work.ord,
-		FitOrd:            st.fit.ord,
-		BodiesOrd:         st.bodies,
-		Change:            st.change,
-		LimitingDimension: st.limitingDimension,
-		Omissions:         omissions,
-	}
-	st.notices = curNotices
-	st.change = ""
-	st.limitingDimension = ""
-	st.prev = nil
-	t.sessions.Store(sessionID, st)
-	return facts, receipts
 }
 
 func (m *Service) cutoffKey(ctx context.Context, sess *api.Session, cfg compaction.CompactionConfig, view *store.CompactionView) cutoffKey {
@@ -371,7 +301,7 @@ func (t *cutoffTracker) holdTail(key cutoffKey, sessionID string, rows []api.Mes
 			if dim == "" {
 				_, dim = fittingStartWithDimension(rows, alloc.lessReserve())
 			}
-			st.note(cutoffTailAdvanced, dim)
+			st.tailDim = dim
 			advanced = true
 		}
 		if st.tail.ord > firstOrd {
@@ -390,55 +320,77 @@ func (t *cutoffTracker) holdWorkingSet(key cutoffKey, sessionID string, rows []a
 }
 
 func (t *cutoffTracker) holdWorkingSetWithAdvance(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, bool) {
+	start, _, _, advanced := t.holdWorkingSetMark(key, sessionID, rows, alloc)
+	return start, advanced
+}
+
+func (t *cutoffTracker) holdWorkingSetMark(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, cutoffMark, string, bool) {
 	idx := api.UserIntentBoundary(rows) - 1
 	if idx < 0 || rows[idx].Ord <= 0 {
-		return 0, false
+		return 0, cutoffMark{}, "", false
 	}
 	start := rows[idx].Ord + 1
 	after := rows[idx+1:]
 	bounds := indexDraftExchanges(after)
+	var mark cutoffMark
+	var dim string
 	advanced := false
 	t.update(sessionID, key, rows, func(st *cutoffState) {
 		boundary := selectWorkingSetBoundary(after, alloc, st.work.ord)
 		if boundary.startOrd == 0 {
+			mark = st.work
+			dim = st.workDim
 			return
 		}
 		start = boundary.startOrd
 		if boundary.advanced {
-			st.note(cutoffWorkAdvanced, boundary.limitingDimension)
+			st.workDim = boundary.limitingDimension
 			advanced = true
 		}
 		if start > st.work.ord {
 			st.work = bounds.mark(after[firstAtOrAfter(after, start)])
 		}
+		mark = st.work
+		dim = st.workDim
 	})
-	return start, advanced
+	return start, mark, dim, advanced
 }
 
-// noteFitCut feeds a tighter final fit back into later projection: the working
-// set follows it, so summary publication can still cover what the fit omitted.
-func (t *cutoffTracker) noteFit(key cutoffKey, sessionID string, rows, fitted []api.Message) {
+// noteFitMark feeds a tighter final fit back into later projection and returns
+// the fit cutoff and body-projection ordinal that this request applied.
+func (t *cutoffTracker) noteFitMark(key cutoffKey, sessionID string, rows, fitted []api.Message) (cutoffMark, int64) {
 	_, through := omittedOrdinals(rows, compaction.ContextMessagesFromAPI(fitted))
 	bodies := lastProjectedBody(rows, fitted)
 	if through == 0 && bodies == 0 {
-		return
+		return cutoffMark{}, 0
 	}
 	bounds := indexDraftExchanges(fitted)
 	at := slices.IndexFunc(fitted, func(row api.Message) bool { return bounds.minOrd(row) > through })
-	t.update(sessionID, key, rows, func(st *cutoffState) {
-		if bodies > st.bodies {
-			st.bodies = bodies
-			st.note(cutoffFitAdvanced, cutoffLimitTokens)
-		}
-		if through == 0 || at < 0 || bounds.minOrd(fitted[at]) <= st.fit.ord {
-			return
-		}
-		st.fit = bounds.mark(fitted[at])
-		st.note(cutoffFitAdvanced, cutoffLimitTokens)
+	var fitMark cutoffMark
+	if through > 0 && at >= 0 {
+		fitMark = bounds.mark(fitted[at])
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, found := t.sessions.Load(sessionID)
+	// Never regress a newer generation's held anchors when an older in-flight request finishes fitting.
+	if found && st.key.generation > key.generation {
+		return fitMark, bodies
+	}
+	if !found || st.key != key || !st.lineageHolds(rows) {
+		st = cutoffState{key: key}
+	}
+	if bodies > st.bodies {
+		st.bodies = bodies
+	}
+	if fitMark.ord > st.fit.ord {
+		st.fit = fitMark
 		if st.fit.ord > st.work.ord {
 			st.work = st.fit
 		}
-	})
+	}
+	t.sessions.Store(sessionID, st)
+	return st.fit, st.bodies
 }
 
 // lastProjectedBody finds the newest tool row whose body the fit replaced.
@@ -460,53 +412,94 @@ func lastProjectedBody(rows, fitted []api.Message) int64 {
 
 // peekWorkingSet computes the working-set boundary without mutating tracker state.
 func (t *cutoffTracker) peekWorkingSet(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) int64 {
+	start, _, _ := t.peekWorkingSetMark(key, sessionID, rows, alloc)
+	return start
+}
+
+func (t *cutoffTracker) peekWorkingSetMark(key cutoffKey, sessionID string, rows []api.Message, alloc workingSetAllocation) (int64, cutoffMark, string) {
 	idx := api.UserIntentBoundary(rows) - 1
 	if idx < 0 || rows[idx].Ord <= 0 {
-		return 0
+		return 0, cutoffMark{}, ""
 	}
 	start := rows[idx].Ord + 1
 	after := rows[idx+1:]
+	bounds := indexDraftExchanges(after)
 	t.mu.Lock()
 	st, found := t.sessions.Load(sessionID)
 	t.mu.Unlock()
 	held := int64(0)
+	var mark cutoffMark
+	var dim string
 	if found && st.key == key && st.lineageHolds(rows) {
 		held = st.work.ord
+		mark = st.work
+		dim = st.workDim
 	}
 	if boundary := selectWorkingSetBoundary(after, alloc, held); boundary.startOrd != 0 {
 		start = boundary.startOrd
+		if boundary.advanced {
+			dim = boundary.limitingDimension
+		}
+		if start > mark.ord {
+			mark = bounds.mark(after[firstAtOrAfter(after, start)])
+		}
 	}
-	return start
+	return start, mark, dim
 }
 
 // heldFit returns the held fit and body-projection ordinals. It creates no
 // record, so a request that never fitted leaves no state behind.
 func (t *cutoffTracker) heldFit(key cutoffKey, sessionID string, rows []api.Message) (held, bodies int64) {
-	if _, found := t.sessions.Load(sessionID); !found {
-		return 0, 0
+	mark, bodies := t.heldFitMark(key, sessionID, rows)
+	return mark.ord, bodies
+}
+
+func (t *cutoffTracker) heldFitMark(key cutoffKey, sessionID string, rows []api.Message) (cutoffMark, int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, found := t.sessions.Load(sessionID)
+	if !found {
+		return cutoffMark{}, 0
 	}
-	t.update(sessionID, key, rows, func(st *cutoffState) { held, bodies = st.fit.ord, st.bodies })
-	return held, bodies
+	if st.key.generation > key.generation {
+		return cutoffMark{}, 0
+	}
+	if st.key != key || !st.lineageHolds(rows) {
+		st = cutoffState{key: key}
+		t.sessions.Store(sessionID, st)
+		return cutoffMark{}, 0
+	}
+	return st.fit, st.bodies
 }
 
 // peekHeldFit reads the held fit and body-projection ordinals without mutating tracker state.
 func (t *cutoffTracker) peekHeldFit(key cutoffKey, sessionID string, rows []api.Message) (held, bodies int64) {
+	mark, bodies := t.peekHeldFitMark(key, sessionID, rows)
+	return mark.ord, bodies
+}
+
+func (t *cutoffTracker) peekHeldFitMark(key cutoffKey, sessionID string, rows []api.Message) (cutoffMark, int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
 	if !found || st.key != key || !st.lineageHolds(rows) {
-		return 0, 0
+		return cutoffMark{}, 0
 	}
-	return st.fit.ord, st.bodies
+	return st.fit, st.bodies
 }
 
 // peekTail reads the held tail ordinal without mutating tracker state.
 func (t *cutoffTracker) peekTail(key cutoffKey, sessionID string, rows []api.Message) int64 {
+	mark, _ := t.peekTailMark(key, sessionID, rows)
+	return mark.ord
+}
+
+func (t *cutoffTracker) peekTailMark(key cutoffKey, sessionID string, rows []api.Message) (cutoffMark, string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
 	if !found || st.key != key || !st.lineageHolds(rows) {
-		return 0
+		return cutoffMark{}, ""
 	}
-	return st.tail.ord
+	return st.tail, st.tailDim
 }

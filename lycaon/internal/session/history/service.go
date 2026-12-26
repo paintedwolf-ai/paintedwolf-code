@@ -80,7 +80,7 @@ func (m *Service) ForgetSessionState(sessionID string) {
 	m.calibration.Delete(sessionID)
 	m.synthesisAttempts.Delete(sessionID)
 	m.enrichment.forget(sessionID)
-	m.cutoffs.sessions.Delete(sessionID)
+	m.cutoffs.forget(sessionID)
 	m.continuity.forget(sessionID)
 	if m.Runner != nil {
 		m.Runner.attempts.forget(sessionID)

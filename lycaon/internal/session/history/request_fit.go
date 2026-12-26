@@ -63,21 +63,19 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 	if err != nil {
 		return req, err
 	}
-	fitted, err := m.fitRequest(ctx, sess, history, req, budgets, policies, preview)
+	fitted, build, err := m.fitRequest(ctx, sess, history, req, budgets, policies, preview)
 	if err == nil {
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
-		view := m.requestView(ctx, sess)
-		facts, receipts := m.cutoffs.takeFactsAndReceipts(sess.ID, view, history, fitted.Messages)
-		receipts = mergeContinuityReceipts(receipts, m.continuity.takePendingReceipts(sess.ID), facts.Generation)
+		facts, receipts := m.cutoffs.recordDispatched(sess.ID, build, history, fitted.Messages)
 		fitted.Debug.HistoryCut = facts
 		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
 	}
 	return fitted, err
 }
 
-func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, error) {
+func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, requestBuild, error) {
 	origReq := req
 	var policyGroups [][]api.Message
 	if !preview && policies != nil {
@@ -91,18 +89,45 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		model = req.Model
 	}
 	projection := projectRequest(req.Messages, history)
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(m.applyView(ctx, sess, projection.history, preview), projection.history))
-	view := m.requestView(ctx, sess)
+	canonicalSource := projection.history
+	rawView := m.requestView(ctx, sess)
+	applied, view, workMark, workDim := m.applyViewForRequest(ctx, sess, projection.history, rawView, preview)
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(applied, projection.history))
 	key := m.cutoffKey(ctx, sess, cfg, view)
+	build := requestBuild{
+		view:            view,
+		key:             key,
+		authority:       m.renderingAuthorityKey(ctx, sess, cfg),
+		work:            workMark,
+		workDim:         workDim,
+		canonicalSource: canonicalSource,
+	}
+	if m != nil && sess != nil {
+		build.tail, build.tailDim = m.cutoffs.peekTailMark(key, sess.ID, canonicalSource)
+	}
 	note := func(rows []api.Message) {
 		if !preview && m != nil && sess != nil {
-			m.cutoffs.noteFit(key, sess.ID, projection.history, rows)
+			fitMark, bodies := m.cutoffs.noteFitMark(key, sess.ID, projection.history, rows)
+			if bodies > build.bodies {
+				build.bodies = bodies
+			}
+			if fitMark.ord > build.fit.ord {
+				build.fit = fitMark
+				if build.fit.ord > build.work.ord {
+					build.work = build.fit
+				}
+			}
 		}
 	}
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
-	projected, omission, err := m.applyFitCut(ctx, sess, recall, key, view, projected, cfg, preview)
+	projected, omission, fitMark, bodies, err := m.applyFitCut(ctx, sess, recall, key, view, projected, cfg, preview)
 	if err != nil {
-		return req, err
+		return req, build, err
+	}
+	build.fit = fitMark
+	build.bodies = bodies
+	if build.fit.ord > build.work.ord {
+		build.work = build.fit
 	}
 	req.Messages = projection.replace(projected)
 	projection = projectRequest(req.Messages, projected)
@@ -132,11 +157,11 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	}
 	budget := measure(req)
 	if budget.Err != nil {
-		return req, budget.Err
+		return req, build, budget.Err
 	}
 	hard := cfg.HardCeilingTokens
 	if budget.Window <= 0 || (hard <= 0 || budget.Input <= hard) && budget.Input+budget.Output+budget.Headroom <= budget.Window {
-		return req, nil
+		return req, build, nil
 	}
 	reserve := req.MaxTokens
 	if reserve <= 0 {
@@ -150,13 +175,13 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	frame.Messages = projection.frame
 	frameBudget := measure(frame)
 	if frameBudget.Err != nil {
-		return req, frameBudget.Err
+		return req, build, frameBudget.Err
 	}
 	inputLimit := requestInputLimit(hard, frameBudget.Input)
 	ceiling := min(inputLimit, budget.Window-budget.Headroom-reserve)
 	if req.MaxTokens <= 0 && budget.Input <= ceiling {
 		req.MaxTokens = budget.Window - budget.Headroom - budget.Input
-		return req, nil
+		return req, build, nil
 	}
 	if req.MaxTokens <= 0 {
 		if availableAfterFrame := budget.Window - budget.Headroom - frameBudget.Input; availableAfterFrame > max(128, budget.MinimumOutput) {
@@ -165,13 +190,13 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		}
 		if budget.Input <= ceiling {
 			req.MaxTokens = budget.Window - budget.Headroom - budget.Input
-			return req, nil
+			return req, build, nil
 		}
 	}
 	if !preview {
 		promoted, ok, adoptErr := m.enrichment.adopt(ctx, m.compactionStore, sess, enrichmentBoundaryNecessaryCut)
 		if adoptErr != nil {
-			return req, adoptErr
+			return req, build, adoptErr
 		}
 		if ok && promoted != nil {
 			// Recompute projected history, omission, and budget coherently from the promoted view.
@@ -191,39 +216,39 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 		shrinkTools := capacity <= 1 || hasOversizedToolBody(projection.history)
 		rows, err := m.fitRequestHistory(ctx, sess, recall, projection.history, omission, record, cfg, capacity, shrinkTools)
 		if err != nil {
-			return req, err
+			return req, build, err
 		}
 		observability.RecordPhaseWork(ctx, 1)
 		candidate := req
 		candidate.Messages = projection.replace(rows)
 		budget = measure(candidate)
 		if budget.Err != nil {
-			return req, budget.Err
+			return req, build, budget.Err
 		}
 		if budget.Input <= ceiling {
 			if req.MaxTokens <= 0 && (budget.Output <= 0 || budget.Input+budget.Output+budget.Headroom > budget.Window) {
 				candidate.MaxTokens = budget.Window - budget.Headroom - budget.Input
 			}
 			note(rows)
-			return candidate, nil
+			return candidate, build, nil
 		}
 		if capacity <= 1 {
 			available := budget.Window - budget.Headroom - budget.Input
 			if req.MaxTokens <= 0 && budget.Input <= inputLimit && available >= max(128, budget.MinimumOutput) {
 				candidate.MaxTokens = available
 				note(rows)
-				return candidate, nil
+				return candidate, build, nil
 			}
 			break
 		}
 		capacity = max(1, min(capacity-1, capacity*3/4))
 	}
 	if !preview && policies != nil {
-		if fitted, deferred, err := m.fitPolicyFrame(ctx, sess, recall, req, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
-			return fitted, err
+		if fitted, policyBuild, deferred, err := m.fitPolicyFrame(ctx, sess, recall, req, projection.history, omission, record, cfg, budgets, policies, policyGroups, measure, reserve); deferred || err != nil {
+			return fitted, policyBuild, err
 		}
 	}
-	return req, &failure.ProviderContextTooSmallError{ProviderID: provider, Model: model,
+	return req, build, &failure.ProviderContextTooSmallError{ProviderID: provider, Model: model,
 		PromptTokens: budget.Input, CompletionReserve: reserve, MaxContext: min(budget.Window, inputLimit+reserve)}
 }
 
@@ -263,29 +288,30 @@ type requestOmission struct {
 
 // applyFitCut replays a held fit cutoff, so requests after the one that chose it
 // render the same rows and notice without refitting.
-func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, error) {
+func (m *Service) applyFitCut(ctx context.Context, sess *api.Session, recall bool, key cutoffKey, view *store.CompactionView, rows []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, requestOmission, cutoffMark, int64, error) {
 	omission := requestOmission{view: view}
 	if m == nil || sess == nil || len(rows) == 0 {
-		return rows, omission, nil
+		return rows, omission, cutoffMark{}, 0, nil
 	}
-	var held, bodies int64
+	var heldMark cutoffMark
+	var bodies int64
 	if preview {
-		held, bodies = m.cutoffs.peekHeldFit(key, sess.ID, rows)
+		heldMark, bodies = m.cutoffs.peekHeldFitMark(key, sess.ID, rows)
 	} else {
-		held, bodies = m.cutoffs.heldFit(key, sess.ID, rows)
+		heldMark, bodies = m.cutoffs.heldFitMark(key, sess.ID, rows)
 	}
 	if bodies > 0 {
 		rows = projectToolBodiesThrough(ctx, recall, rows, bodies)
 	}
-	if held == 0 {
-		return rows, omission, nil
+	if heldMark.ord == 0 {
+		return rows, omission, heldMark, bodies, nil
 	}
-	kept, firstDropped := rowsFromCut(promptassembly.MarkContextPins(sess, rows, min(8192, max(0, cfg.HardCeilingTokens/5))), held)
+	kept, firstDropped := rowsFromCut(promptassembly.MarkContextPins(sess, rows, min(8192, max(0, cfg.HardCeilingTokens/5))), heldMark.ord)
 	_, throughDropped := omittedOrdinals(rows, compaction.ContextMessagesFromAPI(kept))
 	omission.firstDropped = firstDropped
 	omission.throughDropped = throughDropped
 	out, err := withOmissionNotice(ctx, recall, kept, omission, firstDropped, throughDropped, true)
-	return out, omission, err
+	return out, omission, heldMark, bodies, err
 }
 
 // rowsFromCut drops unpinned canonical rows below held and any earlier notice.
