@@ -76,3 +76,42 @@ func TestInspectDisconnectedWorkingState(t *testing.T) {
 		}
 	}
 }
+
+func TestDisconnectedUnlinkSurvivesCompaction(t *testing.T) {
+	f := newLogFixture(t, nil)
+	c := f.open(t)
+	path := primary("held")
+	_, err := c.WriteFile(path, []byte("old"), 0o644)
+	testutil.FailErr(t, "write", err)
+	fd, _, err := c.Open(path, OpenReadWrite, 0)
+	testutil.FailErr(t, "hold across unlink", err)
+	testutil.FailErr(t, "unlink", c.Unlink(path, false))
+	exit(c)
+	testutil.FailErr(t, "drop process descriptor", c.state.handles[fd].file.Close())
+	assertChanges := func(want []ChangeEntry) {
+		t.Helper()
+		got, err := ReadWorkingChanges(f.backing)
+		testutil.FailErr(t, "inspect", err)
+		if len(got) != len(want) || len(want) > 0 && !cmp.Equal(got, want) {
+			t.Fatalf("unexpected changes: %+v, want %+v", got, want)
+		}
+	}
+	assertChanges(nil)
+	resumed, _ := f.resume(t)
+	_, err = resumed.WriteFile(path, []byte("new"), 0o644)
+	testutil.FailErr(t, "reuse name", err)
+	want, err := resumed.EnumerateChanges(true)
+	testutil.FailErr(t, "read changes", err)
+	if len(want) != 1 {
+		t.Fatalf("recreated file missing: %+v", want)
+	}
+	resumed.wal.seq++
+	snap := resumed.state.snapshot(resumed.cfg.ViewID, resumed.wal.seq)
+	testutil.FailErr(t, "compact", resumed.wal.writeSnapshot(snap))
+	testutil.FailErr(t, "disconnect", resumed.ReleaseView())
+	assertChanges(want)
+	testutil.FailErr(t, "add unknown file", os.WriteFile(filepath.Join(f.backing, "working", "work-99999999"), nil, 0o600))
+	if _, err := ReadWorkingChanges(f.backing); !errors.Is(err, ErrWorkingStateUnusable) {
+		t.Fatalf("unknown working file: %v", err)
+	}
+}

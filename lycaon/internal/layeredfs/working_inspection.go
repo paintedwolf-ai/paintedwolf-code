@@ -84,8 +84,18 @@ func (c *Core) checkWorkingFiles() error {
 		node.flags.backingPath = filepath.Join(c.backing.workDir, name)
 		node.size = info.Size()
 	}
+	for _, node := range c.state.nodesByID {
+		if node.heldUnlink() {
+			delete(files, node.flags.backingName)
+		}
+	}
 	for name := range files {
 		return fmt.Errorf("%w: unrecorded working file %q", ErrWorkingStateUnusable, name)
 	}
 	return nil
+}
+
+func (n *privateNode) heldUnlink() bool {
+	return n.flags.unlinked && len(n.paths) == 0 && n.kind == EntryRegular &&
+		n.flags.backingName != "" && n.flags.gitHostPath == ""
 }

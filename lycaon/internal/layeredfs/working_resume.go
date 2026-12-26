@@ -267,7 +267,7 @@ func (s *viewState) applyNodes(nodes []workingNode) {
 	}
 }
 
-// settleResumed drops nodes only an open handle kept, checks that every name reaches a node
+// settleResumed checks that every name reaches a node
 // whose bytes are present, and takes each written file's size and time from its backing file,
 // since writes reach it without a record.
 func (s *viewState) settleResumed(workDir string) error {
@@ -281,6 +281,11 @@ func (s *viewState) settleResumed(workDir string) error {
 	}
 	for nid, n := range s.nodesByID {
 		if !live[nid] {
+			// An engine exit can leave the bytes of an open, unlinked
+			// file. Keep its record across compaction without restoring a name.
+			if n.heldUnlink() {
+				continue
+			}
 			delete(s.nodesByID, nid)
 			continue
 		}
