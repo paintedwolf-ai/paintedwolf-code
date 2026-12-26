@@ -140,13 +140,17 @@ func (s *WorkerStarts) Prepare(ctx context.Context, req StartRequest) (PreparedS
 	if err != nil {
 		return PreparedStart{}, err
 	}
+	files, err := parseTaskFilesArg(args)
+	if err != nil {
+		return PreparedStart{}, err
+	}
 	name, err := workerNameArg(args)
 	if err != nil {
 		return PreparedStart{}, err
 	}
 	home := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())
 	scope := identity.Scope
-	planned, after, files, err := applyPlannedWorkerTask(ctx, s.deps, tctx, home.ProjectID, identity.WorkflowWorkID, name, &scope, parseTaskFilesArg(args), after)
+	planned, after, files, err := applyPlannedWorkerTask(ctx, s.deps, tctx, home.ProjectID, identity.WorkflowWorkID, name, &scope, files, after)
 	if err != nil {
 		return PreparedStart{}, err
 	}

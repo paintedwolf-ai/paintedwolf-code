@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -13,16 +14,31 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func parseTaskFilesArg(args map[string]any) []string {
+// Only an omitted file list inherits the files of a plan.
+func parseTaskFilesArg(args map[string]any) ([]string, error) {
+	raw, given := args["files"]
+	if !given {
+		return nil, nil
+	}
 	var files []string
-	if raw, ok := args["files"].([]any); ok {
-		for _, item := range raw {
-			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
-				files = append(files, strings.TrimSpace(s))
-			}
+	switch values := raw.(type) {
+	case []any:
+		files = make([]string, len(values))
+		for i, value := range values {
+			files[i], _ = value.(string)
+		}
+	case []string:
+		files = append([]string{}, values...)
+	default:
+		return nil, invalidTaskCharter("files", "expected_array")
+	}
+	for i, path := range files {
+		files[i] = strings.TrimSpace(path)
+		if files[i] == "" {
+			return nil, invalidTaskCharter(fmt.Sprintf("files[%d]", i), "expected_nonempty_text")
 		}
 	}
-	return files
+	return files, nil
 }
 
 func applyPlannedWorkerTask(
@@ -52,7 +68,7 @@ func applyPlannedWorkerTask(
 			Data: map[string]any{"tool": "task", "field": "name", "worker": w.Name, "reason": "planned_worker_name_mismatch"},
 		}
 	}
-	if len(files) == 0 && len(w.Files) > 0 {
+	if files == nil && len(w.Files) > 0 {
 		files = append([]string(nil), w.Files...)
 	}
 	if scope != nil && len(scope.Paths) == 0 && len(w.Files) > 0 {

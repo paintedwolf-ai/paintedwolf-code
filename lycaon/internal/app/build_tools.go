@@ -312,6 +312,9 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		return fmt.Errorf("worker_cancel tool: %w", err)
 	}
 	guard := func(ctx context.Context, sessionID string, args map[string]any, earlier []wire.WorkerTask) error {
+		if err := validateWorkerRowTask(b.sessions.Manager.Catalog.ViewForSessionID(ctx, sessionID), args); err != nil {
+			return err
+		}
 		return b.sessions.Manager.Coordinator.Guards.BeforeWorkerRow(ctx, sessionID, args, earlier)
 	}
 	if err := b.bindRecordWrites(worker.NewWorkerRows(taskDeps, cancelDeps, b.workerRuntime.Queue, guard)); err != nil {

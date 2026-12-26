@@ -127,3 +127,14 @@ func TestWorkerInvalidWorkflowIDCannotStartAnUnplannedWorker(t *testing.T) {
 		t.Fatalf("binary workflow identity started %v: %s", names, s.toolText(t))
 	}
 }
+
+func TestWorkerInvalidFileListPrecedesApprovalPolicy(t *testing.T) {
+	p := newProgramHost(t)
+	const deny = "  - category: tool\n    pattern: task\n    effect: deny\n"
+	program := `sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, brief, scope, files) VALUES ('path-explorer', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '{\"mode\":\"read\"}', '[\"notes.txt\",42]')"`
+	s := p.startsWorkers(t, program, wire.CreateSessionRequest{}, deny)
+	testutil.FailErr(t, "submit invalid file list", s.prompt(t.Context()))
+	if names := s.startedWorkers(t); len(names) != 0 || !strings.Contains(s.toolText(t), policycode.ToolArgsInvalid.String()) || s.toolApprovals(t) != 0 {
+		t.Fatalf("invalid list reached approval or started %v: %s", names, s.toolText(t))
+	}
+}
