@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 )
@@ -74,26 +74,15 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	if coord == nil {
 		return nil, fmt.Errorf("evict checkpoint branch: coordinator is required")
 	}
-	branchRoot, err := cleanBranchRoot(branchRoot)
-	if err != nil {
-		return nil, err
-	}
-	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
-	lifecycle.Lock()
-	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseUse()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
-	}
-	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
-	if err != nil {
-		return nil, err
-	}
-	return rep, removeEvictedTree(ctx, branchRoot)
+	var report *recovery.EvictionReport
+	err := evictTree(ctx, branchRoot, func(check func(BranchEvidence) error) error {
+		var err error
+		report, err = coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir, func(manifest checkpoint.Manifest) error {
+			return check(BranchEvidence{Checkpoint: &manifest})
+		})
+		return err
+	})
+	return report, err
 }
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and

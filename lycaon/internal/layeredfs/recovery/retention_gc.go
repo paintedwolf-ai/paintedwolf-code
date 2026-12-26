@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
 // ClaimKind classifies the holder of a durable retention claim.
@@ -222,13 +224,12 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 	return out, nil
 }
 
-// EvictDisposableWorkingMaterial removes disposable working upper/runtime storage ONLY when a
-// complete retained checkpoint can rebuild the worker's result and no unsealed mutations exist.
-func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string) (*EvictionReport, error) {
-	return evictDisposableWorkingMaterial(ctx, c, workerID, viewID, backingDir)
-}
-
-func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerID, viewID, backingDir string) (*EvictionReport, error) {
+// EvictDisposableWorkingMaterial checks backing storage and the caller's
+// physical view against the same reconstructible publication before clearing either.
+func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string, verify func(checkpoint.Manifest) error) (*EvictionReport, error) {
+	if verify == nil {
+		return nil, fmt.Errorf("%w: missing worker folder check", ErrEvictUnsealedWorkRefused)
+	}
 	j, err := c.LoadWorkerJournal(workerID)
 	if err != nil {
 		return nil, err
@@ -252,6 +253,10 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 	}
 	if hasUnsealedMutationsBeyondCheckpoint(backingDir, manifest) {
 		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
+	}
+
+	if err := verify(manifest); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
 
 	var reclaimed int64
