@@ -23,13 +23,13 @@ import (
 )
 
 type pythonEditorDocsStub struct {
-	mu        sync.Mutex
-	docs      map[string]*tools.EditorDocumentText
+	mu         sync.Mutex
+	docs       map[string]*tools.EditorDocumentText
 	pubErr     error
 	previewErr error
 	saved      bool
-	applied   int
-	applyHook func(tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error)
+	applied    int
+	applyHook  func(tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error)
 }
 
 func newPythonEditorDocsStub() *pythonEditorDocsStub {
