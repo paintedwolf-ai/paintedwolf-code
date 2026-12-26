@@ -530,3 +530,35 @@ func waitForWatcherBarrier(t *testing.T, cap *capturePub, path string) bool {
 
 	return resynced
 }
+
+func TestLandedNamesSurviveEventPublication(t *testing.T) {
+	for _, paths := range [][]string{{"z", " z"}, {" ", "z "}} {
+		for _, op := range []api.SourceChangeOp{api.SourceChangeOpWrite, api.SourceChangeOpRename} {
+			t.Run(fmt.Sprintf("%s/%q", op, paths), func(t *testing.T) {
+				pub := &capturePub{}
+				t.Cleanup(Bind(pub))
+				var changes []Change
+				for i, path := range paths {
+					c := Change{ProjectID: "project", WorkspaceID: "workspace", WorkspaceKind: api.SourceWorkspaceKindProject,
+						RootID: "root", Path: path, Origin: api.SourceChangeOriginAgent, Op: op}
+					if op == api.SourceChangeOpRename {
+						c.FromPath = paths[1-i]
+					}
+					changes = append(changes, c)
+				}
+				staged, err := EmitBatchTx(t.Context(), nil, changes)
+				testutil.FailErr(t, "stage source changes", err)
+				staged.DeliverCommitted()
+				got := pub.events()
+				if len(got) != len(changes) || pub.deliveries.Load() != 1 {
+					t.Fatalf("events = %+v, deliveries = %d", got, pub.deliveries.Load())
+				}
+				for i, c := range changes {
+					if got[i].Op != c.Op || got[i].Path != c.Path || got[i].FromPath != c.FromPath {
+						t.Fatalf("event %d moved %q to %q, want %q to %q", i, got[i].FromPath, got[i].Path, c.FromPath, c.Path)
+					}
+				}
+			})
+		}
+	}
+}

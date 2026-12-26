@@ -2,6 +2,8 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/backgroundwork"
@@ -73,8 +75,10 @@ func TestHiddenEntryIsNeitherListedNorOpened(t *testing.T) {
 	if !top.Complete || top.Entries != 1 {
 		t.Fatalf("a root hiding one entry listed %+v", top)
 	}
-	if _, err := c.Directories.ObserveDirectory(t.Context(), "p", root, ".tmp/go-build", DirectoryRead{Priority: backgroundwork.PriorityInteractive}); err == nil {
-		t.Fatal("a folder inside the hidden entry opened")
+	for _, path := range []string{".tmp/go-build", "./.tmp/go-build", "notes/../.tmp", "foo//bar"} {
+		if _, err := c.Directories.ObserveDirectory(t.Context(), "p", root, path, DirectoryRead{Priority: backgroundwork.PriorityInteractive}); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("hidden or invalid folder %q returned %v", path, err)
+		}
 	}
 	if rootKey("p", root) == rootKey("p", Root{ID: "scratch", Path: dir, OnDemand: true}) {
 		t.Fatal("a root hiding an entry shares its listing with the whole folder")
@@ -91,5 +95,11 @@ func TestHiddenEntryIsNeitherListedNorOpened(t *testing.T) {
 	testutil.FailErr(t, "scan structure", err)
 	if len(scanned) != 1 || scanned[0] != "notes.md" {
 		t.Fatalf("structural scan emitted hidden entries: %+v", scanned)
+	}
+	writeIndexFile(t, dir, ".tmp /child", "visible")
+	sibling, err := c.Directories.ObserveDirectory(t.Context(), "p", root, ".tmp ", DirectoryRead{Priority: backgroundwork.PriorityInteractive})
+	testutil.FailErr(t, "open spaced sibling", err)
+	if sibling.Path != ".tmp " || sibling.Entries != 1 {
+		t.Fatalf("spaced sibling listed %+v", sibling)
 	}
 }

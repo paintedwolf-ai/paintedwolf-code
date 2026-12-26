@@ -205,8 +205,10 @@ func (e *Engine) ReadCheckpointEntry(ctx context.Context, checkpointID string, q
 				Source: AccessSourceCheckpointStore, StoredInCheckpoint: true, VisibilityMode: observation.VisibilityFixed,
 			}, nil
 		}
-		if (entry.DirectoryReplaced || entry.Deleted) && entry.Path.RootID == nq.RootID && isDescendantRel(nq.Rel, entry.Path.Rel) {
-			return EvidenceReadResult{}, fs.ErrNotExist
+		if (entry.DirectoryReplaced || entry.Deleted) && entry.Path.RootID == nq.RootID {
+			if _, below := DescendantRel(nq.Rel, entry.Path.Rel); below {
+				return EvidenceReadResult{}, fs.ErrNotExist
+			}
 		}
 	}
 	if !allowLiveFallback {
@@ -230,7 +232,7 @@ func (e *Engine) SearchWorkspace(ctx context.Context, req SearchRequest) (Search
 	if err != nil {
 		return SearchResult{}, err
 	}
-	prefix := strings.Trim(strings.TrimSpace(req.PathPrefix), "/")
+	prefix := strings.Trim(req.PathPrefix, "/")
 	ckptID := strings.TrimSpace(req.CheckpointID)
 	res := SearchResult{Coverage: CoverageComplete, VisibilityFacts: e.VisibilityFacts()}
 	var idxRes SourceIndexResult

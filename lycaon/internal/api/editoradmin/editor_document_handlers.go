@@ -113,7 +113,7 @@ func (s *Handler) HandleOpenEditorDocument(w http.ResponseWriter, r *http.Reques
 	case req.FileID != "" && (req.RootID != "" || req.Path != ""):
 		s.responses.InvalidField(w, "file_id", "cannot be combined with root_id or path")
 		return
-	case req.FileID == "" && strings.TrimSpace(req.Path) == "":
+	case req.FileID == "" && req.Path == "":
 		s.responses.InvalidField(w, "path", "is required")
 		return
 	case req.FileID == "" && uuid.Validate(req.RootID) != nil:

@@ -256,8 +256,10 @@ func isSuppressedByDelta(qpath layeredfs.QualifiedPath, delta changeDelta) bool 
 		return true
 	}
 	for _, rep := range delta.replacedSubtree {
-		if rep.RootID == qpath.RootID && isDescendantRel(qpath.Rel, rep.Rel) {
-			return true
+		if rep.RootID == qpath.RootID {
+			if _, below := DescendantRel(qpath.Rel, rep.Rel); below {
+				return true
+			}
 		}
 	}
 	return false
@@ -292,11 +294,11 @@ func classifyDivergence(ch layeredfs.ChangeEntry, renameOrigins map[layeredfs.Qu
 }
 
 func matchesPrefix(rel, prefix string) bool {
-	prefix = strings.Trim(strings.TrimSpace(prefix), "/")
 	if prefix == "" || prefix == "." {
 		return true
 	}
-	return rel == prefix || strings.HasPrefix(rel, prefix+"/")
+	_, below := DescendantRel(rel, prefix)
+	return rel == prefix || below
 }
 
 func sortDivergence(entries []DivergenceEntry) {

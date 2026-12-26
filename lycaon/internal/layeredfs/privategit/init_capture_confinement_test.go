@@ -187,3 +187,42 @@ func TestProjectGitFolderRejectsLinksAtTheLastComponent(t *testing.T) {
 		}
 	}
 }
+
+func TestWalkUserRepoTreePropagatesCallbackNotExist(t *testing.T) {
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(dir, "sub"), 0o700))
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "sub", "file"), []byte("x"), 0o600))
+	root, err := os.OpenRoot(dir)
+	testutil.FailErr(t, "open root", err)
+	defer func() { _ = root.Close() }()
+
+	err = walkUserRepoTree(root, ".", func(rel string, d fs.DirEntry) error {
+		if !d.IsDir() && filepath.ToSlash(rel) == "sub/file" {
+			return fs.ErrNotExist
+		}
+		return nil
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("walkUserRepoTree callback ErrNotExist = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestStrictWalkRootTreeRefusesDisappearedSubfolder(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "aaa")
+	testutil.FailErr(t, "mkdir aaa", os.MkdirAll(sub, 0o700))
+	testutil.FailErr(t, "write zzz", os.WriteFile(filepath.Join(dir, "zzz"), []byte("ok"), 0o600))
+	root, err := os.OpenRoot(dir)
+	testutil.FailErr(t, "open root", err)
+	defer func() { _ = root.Close() }()
+
+	err = walkRootTree(root, ".", func(rel string, d fs.DirEntry) error {
+		if d.IsDir() && rel == "aaa" {
+			return os.RemoveAll(sub)
+		}
+		return nil
+	})
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("strict walkRootTree on disappeared subfolder = %v, want fs.ErrNotExist", err)
+	}
+}

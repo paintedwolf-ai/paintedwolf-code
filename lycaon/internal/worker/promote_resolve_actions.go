@@ -67,7 +67,7 @@ func preparePromoteResolutions(ctx context.Context, work promoteWork, paths []st
 }
 
 func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution, store *checkpoint.Store, entry checkpoint.ManifestEntry) (promoteMutation, bool, error) {
-	path := strings.TrimSpace(res.Path)
+	path := res.Path
 	if path == "" {
 		return promoteMutation{}, false, nil
 	}

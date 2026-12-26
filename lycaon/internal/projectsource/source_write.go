@@ -84,7 +84,7 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 	if p == nil {
 		return nil, ErrSourceNoRoot
 	}
-	pathQuery := strings.TrimSpace(req.Path)
+	pathQuery := req.Path
 	if pathQuery == "" {
 		return nil, ErrSourcePathInvalid
 	}
@@ -119,7 +119,7 @@ func planProjectSourceWrite(p ProjectSource, req SourceWriteRequest) (*sourceWri
 		normalized bool
 	)
 	for _, root := range roots {
-		a, r, ok := evidence.ResolveCitationAbs(root.Path, pathQuery)
+		a, r, ok := evidence.ResolveRecordedAbs(root.Path, pathQuery)
 		if !ok {
 			continue
 		}

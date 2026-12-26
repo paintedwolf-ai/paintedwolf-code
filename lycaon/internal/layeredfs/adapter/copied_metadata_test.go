@@ -166,11 +166,72 @@ func TestCopyResolvesOnlyExistingGrantsThroughAliases(t *testing.T) {
 				t.Fatalf("wrong copied head %q", head)
 			}
 
+			// An unrelated missing grant is skipped and does not stop the copy.
 			spec.AuthorizedGitDirs = append(spec.AuthorizedGitDirs, filepath.Join(alias, "missing"))
-			if extra, err := resolveAndValidateGitSpec(spec); err == nil {
-				extra.close()
-				t.Fatal("accepted an unresolved grant")
+			withMissing, err := resolveAndValidateGitSpec(spec)
+			testutil.FailErr(t, "copy with unrelated missing grant", err)
+			withMissing.close()
+
+			// A repository that would need the missing grant stays refused.
+			if name == "project" {
+				needMissing := spec
+				needMissing.AuthorizedGitDirs = []string{filepath.Join(alias, "missing")}
+				extra, err := resolveAndValidateGitSpec(needMissing)
+				if err == nil {
+					extra.close()
+				}
+				var refused *AdapterError
+				if !errors.As(err, &refused) || refused.ReasonCode != ReasonUnauthorizedRoot {
+					t.Fatalf("repository needing missing grant returned %v, want ReasonUnauthorizedRoot", err)
+				}
 			}
 		})
+	}
+}
+
+func TestCopyAndLinkedWorktreeTraverseSearchOnlyParent(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root ignores 0711 directory permissions")
+	}
+	base := t.TempDir()
+	parent := filepath.Join(base, "search-only")
+	repo := filepath.Join(parent, "project")
+	testutil.FailErr(t, "make project", os.MkdirAll(repo, 0o700))
+	testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(repo, "file"), []byte("base"), 0o600))
+	gittest.InitCommit(t, repo, "base")
+	linked := filepath.Join(parent, "linked")
+	gittest.Run(t, repo, "worktree", "add", "-b", "linked", linked)
+
+	testutil.FailErr(t, "chmod search-only parent", os.Chmod(parent, 0o711))
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+
+	for _, name := range []string{"project", "linked"} {
+		t.Run(name, func(t *testing.T) {
+			folder := filepath.Join(parent, name)
+			spec := SeedGitRepoSpec{SourceGitPath: filepath.Join(folder, ".git"), AuthorizedGitDirs: []string{folder}}
+			if name == "linked" {
+				link, err := os.ReadFile(spec.SourceGitPath)
+				testutil.FailErr(t, "read worktree link", err)
+				spec.IsGitlink, spec.GitlinkContent = true, string(link)
+			}
+			source, err := resolveAndValidateGitSpec(spec)
+			testutil.FailErr(t, "open below 0711 parent", err)
+			defer source.close()
+			_, _, err = source.survey(t.Context(), 0, 0)
+			testutil.FailErr(t, "survey below 0711 parent", err)
+			head, err := source.populate(t.Context(), t.TempDir())
+			testutil.FailErr(t, "copy below 0711 parent", err)
+			if head != "ref: "+strings.TrimSpace(gittest.Run(t, folder, "symbolic-ref", "HEAD")) {
+				t.Fatalf("wrong copied head %q", head)
+			}
+		})
+	}
+	linkedDotGit := filepath.Join(linked, ".git")
+	linkedRaw, err := os.ReadFile(linkedDotGit)
+	testutil.FailErr(t, "read linked worktree link", err)
+	linkedGitDir, err := privategit.ParseGitdirPointer(linked, string(linkedRaw))
+	testutil.FailErr(t, "parse linked gitdir", err)
+	if _, err := privategit.ProveLinkedWorktree(linkedDotGit, linkedGitDir); err != nil {
+		t.Fatalf("ProveLinkedWorktree below 0711 parent: %v", err)
 	}
 }

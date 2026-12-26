@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -35,13 +34,13 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 	var nonDrops []api.WorkerPromoteResolution
 	droppedSet := make(map[string]struct{})
 	for _, res := range resolutions {
-		p := strings.TrimSpace(res.Path)
+		p := res.Path
 		if res.Action != api.WorkerPromoteResolutionActionDrop || p == "" {
 			nonDrops = append(nonDrops, res)
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(p)), "/")
-		if clean == "" || clean == "." {
+		clean := normalizeOverlayFilterPath(p)
+		if clean == "" {
 			continue
 		}
 		if _, ok := allowed[clean]; ok {
@@ -104,7 +103,7 @@ func closeDroppedDirectoriesWithKinds(
 	}
 	droppedSet, chosen := make(map[string]struct{}, len(expandedResolutions)), map[string]bool{}
 	for _, res := range expandedResolutions {
-		p := strings.TrimSpace(res.Path)
+		p := res.Path
 		if p == "" {
 			continue
 		}
@@ -119,8 +118,8 @@ func closeDroppedDirectoriesWithKinds(
 		if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action))) != api.WorkerPromoteResolutionActionDrop {
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(res.Path))), "/")
-		if clean == "" || clean == "." {
+		clean := normalizeOverlayFilterPath(res.Path)
+		if clean == "" {
 			continue
 		}
 		for parent := slashParent(clean); parent != ""; parent = slashParent(parent) {

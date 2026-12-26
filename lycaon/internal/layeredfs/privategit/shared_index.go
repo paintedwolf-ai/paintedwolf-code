@@ -30,6 +30,8 @@ func SharedIndexNames(gitDir fs.FS) ([]string, error) {
 
 type indexCaptureHooks struct {
 	opening, opened, read func() error
+	refOpening, refsRead  func() error
+	refDirOpening         func(rel string) error
 }
 
 func stageCapturedIndex(source, stage *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (string, error) {
