@@ -356,7 +356,7 @@ func unsettledWorkerWakesReachWaits(r *invariants.Run) {
 	catalog, err := anchorcatalog.Load(r.Path("lycaon/" + config.ConfigDirName + "/" + config.AnchorCatalog.String()))
 	r.Must(err)
 	nudges := r.TypedPackage("internal/coordinator/loopwake").Types.Scope().Lookup("Nudges")
-	nudge, _ := types.LookupFieldOrMethod(nudges.Type(), true, nil, "Nudge")
+	nudge, _, _ := types.LookupFieldOrMethod(nudges.Type(), true, nil, "Nudge")
 	sent := 0
 	for _, pkg := range r.TypedPackages("internal") {
 		for _, file := range pkg.Files {
