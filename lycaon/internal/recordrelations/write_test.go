@@ -357,8 +357,8 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 		"name":          {Authority: ColumnAgent},
 		"results_ahead": {Authority: ColumnAgent},
 	}
-	base := func(hostDefaults []string, defaults map[string]any) WriteOperation {
-		return WriteOperation{
+	base := func(hostDefaults []string, defaults map[string]any) *WriteOperation {
+		return &WriteOperation{
 			ID:           "workers.insert",
 			Owner:        []WriteOwnerRule{{Role: OwnerCoordinatorSession}},
 			Forms:        []WriteFormSpec{{Kind: WriteFormInsert}},
@@ -373,7 +373,7 @@ func TestWriteOperationHostDefaultsValidation(t *testing.T) {
 	if err := validateWriteOperation(base([]string{"name", "results_ahead"}, nil), cols); err != nil {
 		t.Fatalf("valid host_defaults rejected: %v", err)
 	}
-	for name, op := range map[string]WriteOperation{
+	for name, op := range map[string]*WriteOperation{
 		"undeclared":   base([]string{"missing"}, nil),
 		"host column":  base([]string{"worker_id"}, nil),
 		"duplicate":    base([]string{"name", "name"}, nil),

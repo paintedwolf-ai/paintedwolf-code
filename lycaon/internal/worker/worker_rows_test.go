@@ -754,7 +754,6 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 	normalize := func(p PreparedStart) PreparedStart {
 		p.Task.ID = ""
 		p.Task.SourceArgsDigest = ""
-		p.Task.WorkspaceKey = ""
 		p.New.WorkerID = ""
 		p.opID = ""
 		return p
