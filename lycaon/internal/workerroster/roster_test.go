@@ -552,8 +552,12 @@ func TestResolvePrerequisiteByStoredDisposition(t *testing.T) {
 	wCarried := f.worker(t, "carried-w", "implementer")
 	f.admit(t, wCarried, "job-b1", api.WorkerStatusComplete)
 	f.settle(t, wCarried, "job-b1", "cp-b1", []string{"b1.go"})
-	f.admit(t, wCarried, "job-b2", api.WorkerStatusCanceled)
+	f.admit(t, wCarried, "job-b2", api.WorkerStatusRunning)
 	f.settle(t, wCarried, "job-b2", "cp-b2", []string{"b2.go"})
+	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'canceled', merge_status = 'pending' WHERE id = 'job-b2'`)
+	testutil.FailErr(t, "mark job-b2 canceled with pending changes", err)
+	f.jobs["job-b2"].Status = api.WorkerStatusCanceled
+	f.jobs["job-b2"].MergeStatus = api.WorkerMergeStatusPending
 
 	latest, err := f.source.LatestResults(t.Context(), "coord")
 	testutil.FailErr(t, "latest", err)
