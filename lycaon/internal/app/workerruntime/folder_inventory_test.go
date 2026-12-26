@@ -168,3 +168,90 @@ func TestHistoricalRoundsDoNotOwnClosedWorkerFolders(t *testing.T) {
 		}
 	}
 }
+
+func TestRestartRechecksFilesAfterRelease(t *testing.T) {
+	for _, change := range []string{"unchanged", "add", "replace", "mode", "link", "finder", "empty directory", "new folder"} {
+		for _, attached := range []bool{true, false} {
+			route := "attached"
+			if !attached {
+				route = "detached"
+			}
+			t.Run(route+"/"+change, func(t *testing.T) {
+				ctx := t.Context()
+				database := testdbfixture.Open(t, "released.db")
+				testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+				data := testbaseline.DataDir(t, database)
+				root, project := enginepaths.WorkerBranchesRootUnder(data), t.TempDir()
+				engine := New(database, nil, worker.WorkersConfig{})
+				id, err := engine.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+					ParentSessionID: "parent", AgentType: "implementer", Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal,
+					WorkspacePath: project, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				})
+				testutil.FailErr(t, "enqueue", err)
+				dir := enginepaths.JobBranchDir(root, project, id)
+				testutil.FailErr(t, "create", os.MkdirAll(dir, 0o750))
+				testbaseline.RecordBranch(t, "root", project, dir)
+				path := filepath.Join(dir, "saved")
+				testutil.FailErr(t, "write project copy", os.WriteFile(path, []byte(id), 0o600))
+				base, err := workspacebaseline.ID(testbaseline.Durable(t, "root", database, id, dir))
+				testutil.FailErr(t, "baseline", err)
+				rel, err := filepath.Rel(data, dir)
+				testutil.FailErr(t, "relative workspace", err)
+				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = 'rejected', workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, rel, base, id)
+				testutil.FailErr(t, "end job", err)
+				testutil.FailErr(t, "release reference", engine.Queue.Branches.ReleaseDisposedBranches(ctx))
+				task, found, err := engine.Tasks.ReadTask(ctx, id)
+				if err != nil || !found || task.WorkspaceRoot != "" {
+					t.Fatalf("job still owns workspace: %+v (%v)", task, err)
+				}
+				keep := true
+				switch change {
+				case "add", "replace":
+					if change == "add" {
+						path = filepath.Join(dir, "later")
+					}
+					testutil.FailErr(t, "late edit", os.WriteFile(path, []byte("later"), 0o600))
+				case "mode":
+					testutil.FailErr(t, "change mode", os.Chmod(path, 0o700))
+				case "link":
+					testutil.FailErr(t, "link", os.Symlink("missing", filepath.Join(dir, "link")))
+				case "new folder":
+					testutil.FailErr(t, "move released folder", os.Rename(dir, filepath.Join(data, "previous")))
+					testutil.FailErr(t, "new folder", os.Mkdir(dir, 0o750))
+					testutil.FailErr(t, "same bytes", os.WriteFile(path, []byte(id), 0o600))
+				case "finder":
+					testutil.FailErr(t, "Finder metadata", os.WriteFile(filepath.Join(dir, ".DS_Store"), nil, 0o600))
+					keep = false
+				case "empty directory":
+					testutil.FailErr(t, "empty directory", os.Mkdir(filepath.Join(dir, "empty"), 0o700))
+					keep = false
+				case "unchanged":
+					keep = false
+				}
+				want, err := os.ReadFile(path)
+				testutil.FailErr(t, "read before restart", err)
+				var roots []string
+				if attached {
+					roots = []string{project}
+				}
+				for start := range 2 {
+					fresh := New(database, nil, worker.WorkersConfig{})
+					fresh.BranchRoot = root
+					_, err = fresh.ReconcileWorkerSandboxes(ctx, roots)
+					if keep != errors.Is(err, workspace.ErrBranchRetained) || !keep && err != nil {
+						t.Fatalf("restart %d keep=%v: %v", start, keep, err)
+					}
+					got, err := os.ReadFile(path)
+					if keep && (err != nil || string(got) != string(want)) || !keep && !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("restart %d keep=%v bytes=%q: %v", start, keep, got, err)
+					}
+					if change == "link" {
+						if target, err := os.Readlink(filepath.Join(dir, "link")); err != nil || target != "missing" {
+							t.Fatalf("link after restart: %q %v", target, err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
