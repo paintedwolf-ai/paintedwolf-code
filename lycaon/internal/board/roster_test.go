@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -165,63 +166,18 @@ func TestBoardWorkersCarryTheirLiveRoundReservations(t *testing.T) {
 	}
 }
 
-func TestBuildBoardSummaryPendingMergeNeedsAction(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
-			},
-		},
-	}
-	got := BuildBoardSummary(snap)
-	if !strings.Contains(got, "promote or reject pending overlays") {
-		t.Fatalf("summary = %q", got)
-	}
-}
-
 func TestBuildBoardSummary(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
-				{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
-			},
-			"promote_paths": []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "a",
-				Paths:    []api.WorkerPromotePathStatus{{Path: "x.go", Status: api.WorkerPromotePathOutcomeApplied}},
-			}},
-		},
+	tasks := []api.WorkerTask{
+		{ID: "a", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
+		{ID: "b", Status: api.WorkerStatusComplete, Result: &api.WorkerResult{CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"}}, MergeStatus: api.WorkerMergeStatusPending},
 	}
+	plan := overlayplan.Build([]overlayplan.LatestResult{{Worker: "author", Handle: "author-result", Jobs: tasks[:1]}, {Worker: "editor", Handle: "editor-result", Jobs: tasks[1:]}})
+	snap := api.BoardSnapshot{Workers: &api.BoardWorkersSlice{"tasks": tasks, "overlay_merge_plan": &plan}}
 	got := BuildBoardSummary(snap)
 	if !strings.Contains(got, "All workers complete") {
 		t.Fatalf("summary = %q", got)
 	}
 	if !strings.Contains(got, "2 overlay(s) pending merge") {
-		t.Fatalf("summary = %q", got)
-	}
-	if !strings.Contains(got, "no preview conflicts cached") {
-		t.Fatalf("summary = %q", got)
-	}
-}
-
-func TestBuildBoardSummaryConflictPreview(t *testing.T) {
-	snap := api.BoardSnapshot{
-		Workers: &api.BoardWorkersSlice{
-			"tasks": []api.WorkerTask{
-				{ID: "a", Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending},
-			},
-			"promote_paths": []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "a",
-				Paths: []api.WorkerPromotePathStatus{{
-					Path:      "shellsim/builtins.py",
-					Status:    api.WorkerPromotePathOutcomeConflict,
-					HunkCount: 84,
-				}},
-			}},
-		},
-	}
-	got := BuildBoardSummary(snap)
-	if !strings.Contains(got, "1 path(s) in conflict (preview)") {
 		t.Fatalf("summary = %q", got)
 	}
 }

@@ -237,9 +237,9 @@ func TestSiblingInspectionUsesStructuredMappingOnCollision(t *testing.T) {
 
 	inventory := inspect()
 	for _, entry := range []promoteIdentity{{RootID: "primary-id", ScopeRel: "conflict.txt"}, {RootID: "secondary-id", ScopeRel: "sub/guide.md"}} {
-		ids, nested := inventory.overlap(entry)
-		if nested || !slices.Equal(ids, []string{"pending"}) {
-			t.Fatalf("wrong identity %+v: %v, nested %t", entry, ids, nested)
+		ids := inventory.overlap(entry)
+		if !slices.Equal(ids, []string{"pending"}) {
+			t.Fatalf("wrong identity %+v: %v", entry, ids)
 		}
 	}
 	if len(inventory.exact) != 2 {

@@ -61,7 +61,7 @@ func setupWorkerPromptFixture(t *testing.T) (*session.Host, *store.Repositories,
 	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: &board.SnapshotBuilder{
 		Repo: repotest.NewProvider(t),
 		Git:  git.NewManager(),
-	}}, board.DefaultInjectFormatter(), mgr.Promotion)
+	}}, board.DefaultInjectFormatter())
 	return mgr, store, rec
 }
 

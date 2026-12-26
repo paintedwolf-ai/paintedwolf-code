@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -228,18 +229,17 @@ func TestPackBoardToolCarriesChangedSummaryNotChangedPaths(t *testing.T) {
 					ChangedPaths: allPaths[:6], ChangedOmitted: len(allPaths) - 6,
 				}}, nil
 			},
-		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{
-				PendingCount:    1,
-				PromoteSequence: []string{"r-builder"},
-				Entries: []api.OverlayMergePlanEntry{{
-					OverlayID:    "r-builder",
-					Worker:       "builder",
-					AgentType:    "implementer",
-					ChangedPaths: allPaths,
-				}},
-			}
+			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (overlayplan.Plan, error) {
+				return overlayplan.Plan{SingleRoundJob: map[string]string{"r-builder": "job-3574"}, OverlayMergePlan: api.OverlayMergePlan{
+					PendingCount: 1,
+					Entries: []api.OverlayMergePlanEntry{{
+						OverlayID:    "r-builder",
+						Worker:       "builder",
+						AgentType:    "implementer",
+						ChangedPaths: allPaths,
+					}},
+				}}, nil
+			},
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-3574" {
@@ -312,35 +312,24 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 					LatestJobID: "job-newer", ResultHandle: "r-newer", ResultDisposition: api.WorkerResultOpen,
 				}}, nil
 			},
-		},
-		PromotePaths: func(_ string) []api.WorkerPromoteJobPathStatus {
-			return []api.WorkerPromoteJobPathStatus{{
-				WorkerID: "job-old",
-				Paths:    []api.WorkerPromotePathStatus{{Path: longPaths[0], Status: api.WorkerPromotePathOutcomeClean}},
-			}}
-		},
-		OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
-			return &api.OverlayMergePlan{
-				PendingCount:    1,
-				PromoteSequence: []string{"r-old"},
-				SharedPaths:     sharedRows,
-				Entries: []api.OverlayMergePlanEntry{{
-					OverlayID:      "r-old",
-					UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"copy"}, UnnamedCount: 2},
-					PromoteOrder:   api.WorkerPromoteOrderUnknown,
-					Worker:         "builder", // same worker name as newer round, different overlay handle!
-					AgentType:      "implementer",
-					ChangedPaths:   longPaths,
-					CleanPaths:     longPaths,
-					ConflictPaths:  longPaths,
-				}},
-			}
+			OverlayMergePlan: func(_ context.Context, _ string, _ []api.WorkerTask) (overlayplan.Plan, error) {
+				return overlayplan.Plan{SingleRoundJob: map[string]string{"r-old": "job-old"}, OverlayMergePlan: api.OverlayMergePlan{
+					PendingCount: 1,
+					SharedPaths:  sharedRows,
+					Entries: []api.OverlayMergePlanEntry{{
+						OverlayID:    "r-old",
+						Worker:       "builder", // same worker name as newer round, different overlay handle!
+						AgentType:    "implementer",
+						ChangedPaths: longPaths,
+					}},
+				}}, nil
+			},
 		},
 		ChangedSummary: func(jobID string) (*api.ChangedPathSummary, bool) {
 			if jobID == "job-newer" {
 				return newerSummary.Clone(), true
 			}
-			if jobID == "r-old" {
+			if jobID == "job-old" {
 				entries := make([]workercompletion.ChangedEntry, 0, len(longPaths))
 				for _, p := range longPaths {
 					entries = append(entries, workercompletion.ChangedEntry{Path: p, Kind: workercompletion.ChangedEntryKindFile})
@@ -366,13 +355,8 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
-				OverlayID            string                    `json:"overlay_id"`
-				UnknownOverlap       *api.WorkerUnknownOverlap `json:"unknown_overlap"`
-				Changed              *api.ChangedPathSummary   `json:"changed"`
-				CleanPaths           []string                  `json:"clean_paths"`
-				CleanPathsOmitted    int                       `json:"clean_paths_omitted"`
-				ConflictPaths        []string                  `json:"conflict_paths"`
-				ConflictPathsOmitted int                       `json:"conflict_paths_omitted"`
+				OverlayID string                  `json:"overlay_id"`
+				Changed   *api.ChangedPathSummary `json:"changed"`
 			} `json:"entries"`
 		} `json:"overlay_merge_plan"`
 	}
@@ -387,20 +371,10 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		t.Fatalf("entries = %d, want 1", len(decoded.Plan.Entries))
 	}
 	e := decoded.Plan.Entries[0]
-	if u := e.UnknownOverlap; u == nil || len(u.Workers) != 1 || u.Workers[0] != "copy" || u.UnnamedCount != 2 {
-		t.Fatalf("unknown overlap %+v", u)
-	}
 	// Must NOT attach newer round's summary ("newer_round/file.go") to older overlay "r-old"!
 	if e.Changed == nil || e.Changed.Files != 200 {
 		t.Fatalf("older overlay got wrong summary (possibly attached newer round by worker name): %+v", e.Changed)
 	}
-	if len(e.CleanPaths)+e.CleanPathsOmitted != 200 || len(e.CleanPaths) > workercompletion.MaxChangedPathSample {
-		t.Fatalf("clean_paths not bounded: len=%d omitted=%d", len(e.CleanPaths), e.CleanPathsOmitted)
-	}
-	if len(e.ConflictPaths)+e.ConflictPathsOmitted != 200 || len(e.ConflictPaths) > workercompletion.MaxChangedPathSample {
-		t.Fatalf("conflict_paths not bounded: len=%d omitted=%d", len(e.ConflictPaths), e.ConflictPathsOmitted)
-	}
-	// Verify overall pack_board JSON stays strictly bounded despite 200*4 long paths (~140 KB raw).
 	if len(raw) > 24576 {
 		t.Fatalf("pack_board output = %d bytes, expected bounded output <= 24576", len(raw))
 	}
@@ -551,5 +525,28 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 	}
 	if len(ft.Files)+ft.FilesOmitted != 60 || len(ft.Scope.Paths)+ft.Scope.PathsOmitted != 63 {
 		t.Fatalf("forensic files/scope.paths not bounded: files=%d+%d scope=%d+%d", len(ft.Files), ft.FilesOmitted, len(ft.Scope.Paths), ft.Scope.PathsOmitted)
+	}
+}
+
+func TestPackBoardUnreadableResultsHaveNoCount(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t), OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (overlayplan.Plan, error) {
+		return overlayplan.Plan{OverlayMergePlan: api.OverlayMergePlan{PendingCount: 2}}, fmt.Errorf("partial read")
+	}}
+	testutil.FailErr(t, "register board", RegisterBoardTools(reg, ToolDeps{Builder: builder}))
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", nil, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "coord"},
+	})
+	testutil.FailErr(t, "pack board", err)
+	var view struct {
+		Plan  map[string]any `json:"overlay_merge_plan"`
+		Board string         `json:"board"`
+	}
+	testutil.FailErr(t, "decode board", json.Unmarshal([]byte(raw), &view))
+	reason, ok := view.Plan["unreadable"].(string)
+	if !ok || reason == "" || len(view.Plan) != 1 || !strings.Contains(view.Board, reason) {
+		t.Fatalf("unavailable projection: %+v", view)
 	}
 }

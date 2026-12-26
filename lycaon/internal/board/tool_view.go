@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"slices"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,30 +70,21 @@ type boardToolWorker struct {
 }
 
 type boardToolOverlayMergePlan struct {
-	PendingCount       int                              `json:"pending_count"`
-	PromoteSequence    []string                         `json:"promote_sequence,omitempty"`
+	PendingCount       int                              `json:"pending_count,omitempty"`
+	Unreadable         string                           `json:"unreadable,omitempty"`
 	SharedPaths        []api.OverlayMergeSharedPath     `json:"shared_paths,omitempty"`
 	SharedPathsOmitted int                              `json:"shared_paths_omitted,omitempty"`
 	Entries            []boardToolOverlayMergePlanEntry `json:"entries,omitempty"`
 }
 
 type boardToolOverlayMergePlanEntry struct {
-	OverlayID            string                     `json:"overlay_id"`
-	Worker               string                     `json:"worker"`
-	AgentType            string                     `json:"agent_type,omitempty"`
-	Changed              *api.ChangedPathSummary    `json:"changed,omitempty"`
-	CleanPaths           []string                   `json:"clean_paths,omitempty"`
-	CleanPathsOmitted    int                        `json:"clean_paths_omitted,omitempty"`
-	ConflictPaths        []string                   `json:"conflict_paths,omitempty"`
-	ConflictPathsOmitted int                        `json:"conflict_paths_omitted,omitempty"`
-	UnknownOverlap       *api.WorkerUnknownOverlap  `json:"unknown_overlap,omitempty"`
-	PromoteOrder         api.WorkerPromoteOrderKind `json:"promote_order,omitempty"`
-	PromoteAfter         []string                   `json:"promote_after,omitempty"`
-	BlockedBy            []string                   `json:"blocked_by,omitempty"`
-	PreviewStale         bool                       `json:"preview_stale,omitempty"`
+	OverlayID string                  `json:"overlay_id"`
+	Worker    string                  `json:"worker"`
+	AgentType string                  `json:"agent_type,omitempty"`
+	Changed   *api.ChangedPathSummary `json:"changed,omitempty"`
 }
 
-func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardToolView {
+func buildBoardToolView(view api.BoardView, selection *overlayplan.Plan, lookup ChangedSummaryLookup) boardToolView {
 	out := boardToolView{
 		SessionID:         view.SessionID,
 		Summary:           view.Summary,
@@ -114,14 +106,11 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 		GeneratedAt:       view.GeneratedAt,
 		NowLine:           view.NowLine,
 	}
-	summaryByHandle := make(map[string]*api.ChangedPathSummary, len(view.Workers))
+
 	if view.Workers != nil {
 		out.Workers = make([]boardToolWorker, 0, len(view.Workers))
 		for _, w := range view.Workers {
-			summary := boardWorkerChangedSummary(w, lookup)
-			if summary != nil && w.ResultHandle != "" {
-				summaryByHandle[w.ResultHandle] = summary
-			}
+			summary := boardJobChangedSummary(w.LatestJobID, lookup)
 			out.Workers = append(out.Workers, boardToolWorker{
 				WorkerID:           w.WorkerID,
 				Name:               w.Name,
@@ -152,43 +141,23 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 			})
 		}
 	}
-	if view.OverlayMergePlan != nil {
-		shared, sharedOmitted := boundSharedPaths(view.OverlayMergePlan.SharedPaths)
+	if selection != nil {
+		shared, sharedOmitted := boundSharedPaths(selection.SharedPaths)
 		plan := &boardToolOverlayMergePlan{
-			PendingCount:       view.OverlayMergePlan.PendingCount,
-			PromoteSequence:    view.OverlayMergePlan.PromoteSequence,
+			PendingCount:       selection.PendingCount,
+			Unreadable:         selection.Unreadable,
 			SharedPaths:        shared,
 			SharedPathsOmitted: sharedOmitted,
 		}
-		if len(view.OverlayMergePlan.Entries) > 0 {
-			plan.Entries = make([]boardToolOverlayMergePlanEntry, 0, len(view.OverlayMergePlan.Entries))
-			for _, e := range view.OverlayMergePlan.Entries {
-				var summary *api.ChangedPathSummary
-				if e.OverlayID != "" {
-					if s, ok := summaryByHandle[e.OverlayID]; ok && s != nil {
-						summary = s.Clone()
-					} else if lookup != nil {
-						if s, ok := lookup(e.OverlayID); ok && s != nil && !s.Empty() {
-							summary = s.Clone()
-						}
-					}
-				}
-				clean, cleanOmitted := boundBoardPathList(e.CleanPaths)
-				conflicts, conflictsOmitted := boundBoardPathList(e.ConflictPaths)
+		if len(selection.Entries) > 0 {
+			plan.Entries = make([]boardToolOverlayMergePlanEntry, 0, len(selection.Entries))
+			for _, e := range selection.Entries {
+				summary := boardJobChangedSummary(selection.SingleRoundJob[e.OverlayID], lookup)
 				plan.Entries = append(plan.Entries, boardToolOverlayMergePlanEntry{
-					OverlayID:            e.OverlayID,
-					Worker:               e.Worker,
-					AgentType:            e.AgentType,
-					Changed:              summary,
-					CleanPaths:           clean,
-					CleanPathsOmitted:    cleanOmitted,
-					ConflictPaths:        conflicts,
-					ConflictPathsOmitted: conflictsOmitted,
-					PromoteOrder:         e.PromoteOrder,
-					UnknownOverlap:       e.UnknownOverlap.Clone(),
-					PromoteAfter:         e.PromoteAfter,
-					BlockedBy:            e.BlockedBy,
-					PreviewStale:         e.PreviewStale,
+					OverlayID: e.OverlayID,
+					Worker:    e.Worker,
+					AgentType: e.AgentType,
+					Changed:   summary,
 				})
 			}
 		}
@@ -197,9 +166,9 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 	return out
 }
 
-func boardWorkerChangedSummary(w api.BoardWorker, lookup ChangedSummaryLookup) *api.ChangedPathSummary {
-	if lookup != nil && w.LatestJobID != "" {
-		if s, ok := lookup(w.LatestJobID); ok && s != nil && !s.Empty() {
+func boardJobChangedSummary(jobID string, lookup ChangedSummaryLookup) *api.ChangedPathSummary {
+	if lookup != nil && jobID != "" {
+		if s, ok := lookup(jobID); ok && s != nil && !s.Empty() {
 			return s.Clone()
 		}
 	}

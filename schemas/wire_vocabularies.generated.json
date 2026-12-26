@@ -2510,6 +2510,15 @@
         ]
       }
     },
+    "ResultChange": {
+      "values": [
+        "none",
+        "open",
+        "landed",
+        "rejected",
+        "shelved"
+      ]
+    },
     "ReviewedArgumentsRepresentation": {
       "values": [
         "",

@@ -15,7 +15,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
+func TestPromotionOverlapReadsQualifiedSecondaryRoot(t *testing.T) {
 	primary, secondary := t.TempDir(), t.TempDir()
 	roots := []projectroot.RootRef{{ID: "primary", Label: "app", Path: primary, IsPrimary: true}, {ID: "secondary", Label: "library", Path: secondary}}
 	testutil.FailErr(t, "write current primary", os.WriteFile(filepath.Join(secondary, "shared.txt"), []byte("current\n"), 0600))
@@ -42,10 +42,10 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	other := append([]projectroot.RootRef(nil), roots...)
 	other[1].Label = "earlier"
 	sibling := makeTask("sibling", "current\n", "base\n", other)
-	svc := &worker.MergeService{Sessions: overlapSessionLister{tasks: []api.WorkerTask{task, sibling}}}
+	svc := &worker.MergeService{Names: mergeNamesStub{"sibling": {Handle: "result"}}, Sessions: overlapSessionLister{tasks: []api.WorkerTask{task, sibling}}}
 	got, err := worker.AssessPromotePaths3Way(t.Context(), svc, "parent", &task, roots, []string{"@library/shared.txt"})
 	testutil.FailErr(t, "assess qualified path", err)
-	if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderCleanAfter || len(got.PathOrders[0].PromoteAfter) != 1 || got.PathOrders[0].PromoteAfter[0] != "sibling" {
-		t.Fatalf("promotion order = %+v", got.PathOrders)
+	if len(got.Conflicts) != 1 || len(got.Conflicts[0].OverlapOverlayIDs) != 1 || got.Conflicts[0].OverlapOverlayIDs[0] != "result" {
+		t.Fatalf("wrong secondary result %+v", got.Conflicts)
 	}
 }

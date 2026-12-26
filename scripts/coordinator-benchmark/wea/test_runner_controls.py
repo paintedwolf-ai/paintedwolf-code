@@ -14,6 +14,7 @@ from urllib.request import urlopen
 
 from capture_storage import ledger_path
 from wea import runner
+from wea.worker_runs import pending_results
 
 PROVENANCE = {"harness_source": {"git_head": "fixture"},
               "product_source": {"git_head": "fixture", "executable_sha256": "fixture", "go_build_id": "fixture", "verified": True}}
@@ -257,6 +258,17 @@ class TestRunnerCustodyControls(unittest.TestCase):
         self.assertEqual([(r["checkpoint_id"], r["address"]) for r in claimed], [("selected", "127.0.0.1:1234")])
         self.assertEqual(runner._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
 
+    def test_worker_results_require_unique_names_and_handles(self):
+        one = {"worker": "one", "overlay_id": "first"}
+        two = {"worker": "two", "overlay_id": "second"}
+        for entries in ([one, two], [two, one]):
+            self.assertEqual(pending_results({"overlay_merge_plan": {"entries": entries}}, "two", "one"),
+                             {"one": "first", "two": "second"})
+        for entries in ([one], [one, two, one], [one, dict(two, overlay_id="first")],
+                        [one, dict(two, overlay_id="")]):
+            with self.subTest(entries=entries), self.assertRaises(RuntimeError):
+                pending_results({"overlay_merge_plan": {"entries": entries}}, "one", "two")
+
     def test_worker_control_requires_admitted_progress_and_observes_real_promotion_bytes(self):
         for defect in (None, "no progress", "refused", "no dispatch", "no landed bytes"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as tmp:
@@ -307,7 +319,7 @@ class TestRunnerCustodyControls(unittest.TestCase):
                         with closing(sqlite3.connect(ledger_path(profile))) as db, db:
                             db.execute("UPDATE worker_jobs SET status='complete' WHERE id='job'")
                     elif name == "pack_board":
-                        return "board", {"content": '{"overlay_merge_plan":{"promote_sequence":["result"]}}', "outcome": "completed"}, {}
+                        return "board", {"content": '{"overlay_merge_plan":{"entries":[{"worker":"other","overlay_id":"unrelated"},{"worker":"target-editor","overlay_id":"result"}]}}', "outcome": "completed"}, {}
                     elif name == "promote_overlay":
                         self.assertEqual(args, {"overlay_id": "result"})
                         self.assertEqual(target.read_bytes(), b"baseline line\n")

@@ -82,7 +82,6 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 	if !m.Runner.History.Calibration(t.Context(), calibrationSession).Calibrated() {
 		t.Fatal("missing calibration before disposal")
 	}
-	m.Promotion.RecordPromotePathStatus(sid, "job", []api.WorkerPromotePathStatus{{Path: "a.go"}})
 	writeRootRuntime := approvalstate.NewSandboxPathGrantRuntime()
 	m.Resources.Authority.Writes = writeRootRuntime
 	writeRootRuntime.Begin(sid, "/opt/cache", "call-1")
@@ -106,7 +105,6 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},
-		"promotePathStatus": func() bool { return len(m.Promotion.PromotePathBoardLines(sid)) > 0 },
 	}
 	for name, stillThere := range held {
 		if stillThere() {

@@ -1484,22 +1484,21 @@ type BoardView struct {
 	// Open workers in the session, needing the coordinator and most recent first.
 	Workers []BoardWorker `json:"workers,omitempty"`
 	// Opaque cursor for the next page of workers when workers_has_more is true.
-	WorkersNextCursor string                       `json:"workers_next_cursor,omitempty"`
-	WorkersHasMore    bool                         `json:"workers_has_more,omitempty"`
-	WorkersOmitted    int                          `json:"workers_omitted,omitempty"`
-	PromotePaths      []WorkerPromoteJobPathStatus `json:"promote_paths,omitempty"`
-	OverlayMergePlan  *OverlayMergePlan            `json:"overlay_merge_plan,omitempty"`
-	ActiveWorkflowRun *WorkflowRun                 `json:"active_workflow_run,omitempty"`
-	ForensicWorkers   *BoardForensicWorkers        `json:"forensic_workers,omitempty"`
-	Cost              *CostSummary                 `json:"cost"`
-	PackContentHash   string                       `json:"pack_content_hash"`
-	DetailLevel       BoardDetailLevel             `json:"detail_level"`
-	Board             string                       `json:"board"`
-	BoardChars        int                          `json:"board_chars"`
-	Truncated         bool                         `json:"truncated"`
-	TruncatedSections []string                     `json:"truncated_sections,omitempty"`
-	GeneratedAt       string                       `json:"generated_at"`
-	NowLine           string                       `json:"now_line"`
+	WorkersNextCursor string                `json:"workers_next_cursor,omitempty"`
+	WorkersHasMore    bool                  `json:"workers_has_more,omitempty"`
+	WorkersOmitted    int                   `json:"workers_omitted,omitempty"`
+	OverlayMergePlan  *OverlayMergePlan     `json:"overlay_merge_plan,omitempty"`
+	ActiveWorkflowRun *WorkflowRun          `json:"active_workflow_run,omitempty"`
+	ForensicWorkers   *BoardForensicWorkers `json:"forensic_workers,omitempty"`
+	Cost              *CostSummary          `json:"cost"`
+	PackContentHash   string                `json:"pack_content_hash"`
+	DetailLevel       BoardDetailLevel      `json:"detail_level"`
+	Board             string                `json:"board"`
+	BoardChars        int                   `json:"board_chars"`
+	Truncated         bool                  `json:"truncated"`
+	TruncatedSections []string              `json:"truncated_sections,omitempty"`
+	GeneratedAt       string                `json:"generated_at"`
+	NowLine           string                `json:"now_line"`
 }
 
 // BoardWorker One worker as its coordinator sees it, with the state admission reads.
@@ -6841,11 +6840,11 @@ type OverlappingStandingWatch struct {
 
 // OverlayMergePlan
 type OverlayMergePlan struct {
-	PendingCount int `json:"pending_count"`
-	// Result handles in landing order.
-	PromoteSequence []string                 `json:"promote_sequence,omitempty"`
-	SharedPaths     []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
-	Entries         []OverlayMergePlanEntry  `json:"entries,omitempty"`
+	// Reason the pending results are unavailable. No counts or paths accompany it.
+	Unreadable   string                   `json:"unreadable,omitempty"`
+	PendingCount int                      `json:"pending_count,omitempty"`
+	SharedPaths  []OverlayMergeSharedPath `json:"shared_paths,omitempty"`
+	Entries      []OverlayMergePlanEntry  `json:"entries,omitempty"`
 }
 
 // OverlayMergePlanEntry One worker's latest pending result.
@@ -6853,18 +6852,9 @@ type OverlayMergePlanEntry struct {
 	// Handle of the result.
 	OverlayID string `json:"overlay_id"`
 	// Name of the worker that delivered it.
-	Worker         string                 `json:"worker"`
-	AgentType      string                 `json:"agent_type,omitempty"`
-	ChangedPaths   []string               `json:"changed_paths,omitempty"`
-	CleanPaths     []string               `json:"clean_paths,omitempty"`
-	ConflictPaths  []string               `json:"conflict_paths,omitempty"`
-	UnknownOverlap *WorkerUnknownOverlap  `json:"unknown_overlap,omitempty"`
-	PromoteOrder   WorkerPromoteOrderKind `json:"promote_order,omitempty"`
-	// Handles of results that must land before this one is clean.
-	PromoteAfter []string `json:"promote_after,omitempty"`
-	// Handles of results this one must land before.
-	BlockedBy    []string `json:"blocked_by,omitempty"`
-	PreviewStale bool     `json:"preview_stale,omitempty"`
+	Worker       string   `json:"worker"`
+	AgentType    string   `json:"agent_type,omitempty"`
+	ChangedPaths []string `json:"changed_paths,omitempty"`
 }
 
 // OverlayMergeSharedPath
@@ -13374,25 +13364,15 @@ func (v WorkerPolicyFeedback) MarshalJSON() ([]byte, error) {
 	return literaljson.Marshal(value)
 }
 
-// WorkerPromoteJobPathStatus
-type WorkerPromoteJobPathStatus struct {
-	WorkerID string                    `json:"worker_id"`
-	Paths    []WorkerPromotePathStatus `json:"paths,omitempty"`
-}
-
 // WorkerPromotePathStatus
 type WorkerPromotePathStatus struct {
-	Path         string                   `json:"path"`
-	Status       WorkerPromotePathOutcome `json:"status"`
-	Reason       string                   `json:"reason,omitempty"`
-	HunkCount    int                      `json:"hunk_count,omitempty"`
-	PromoteOrder WorkerPromoteOrderKind   `json:"promote_order,omitempty"`
-	// Handles of results that must land before this path is clean.
-	PromoteAfter []string `json:"promote_after,omitempty"`
-	// Handles of results this path must land before.
-	BlockedBy        []string                  `json:"blocked_by,omitempty"`
-	PromoteOrderNote string                    `json:"promote_order_note,omitempty"`
-	ConflictTier     WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
+	Path      string                   `json:"path"`
+	Status    WorkerPromotePathOutcome `json:"status"`
+	Reason    string                   `json:"reason,omitempty"`
+	HunkCount int                      `json:"hunk_count,omitempty"`
+	// Handles of pending results that also change this path or a containing or contained entry.
+	OverlapOverlayIDs []string                  `json:"overlap_overlay_ids,omitempty"`
+	ConflictTier      WorkerPromoteConflictTier `json:"conflict_tier,omitempty"`
 }
 
 // WorkerReportAcceptance Host-accepted worker report retained with its successful submitting invocation.
@@ -13444,12 +13424,12 @@ type WorkerSummaryMeta struct {
 	Envelope string `json:"envelope"`
 }
 
-// WorkerUnknownOverlap Pending workers whose changes could not be compared with this result.
+// WorkerUnknownOverlap Pending results whose changes or handles could not be determined.
 type WorkerUnknownOverlap struct {
 	Workers []string `json:"workers,omitempty"`
 	// Worker names in the full result that were left out of this summary.
 	WorkersOmitted int `json:"workers_omitted,omitempty"`
-	// Results with no recorded worker name.
+	// Results without an available name or handle.
 	UnnamedCount int `json:"unnamed_count,omitempty"`
 }
 

@@ -35,7 +35,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from capture_storage import config_directory, ledger_path
 from harness_requests import worker_task, complete_leg_request, tool_call
 from vocab_catalog import require_live_policy_codes, worker_unsuccessful
-from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
+from wea.worker_runs import command_observation, dispatched_job, pending_results, settled_run, undispatched_run
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
@@ -486,6 +486,8 @@ def _lookup_result_handle(db_path: pathlib.Path, job_id: str) -> str:
 
 def _read_pack_board(app: Any, sid: str) -> dict[str, Any]:
     _, res, _ = _call_tool(app, sid, "pack_board", {})
+    if res.get("outcome") != "completed":
+        raise RuntimeError("Worker board was not available")
     try:
         parsed = json.loads(str(res.get("content") or "{}"))
         return parsed if isinstance(parsed, dict) else {"raw": res}
@@ -1618,9 +1620,9 @@ def _slot_w03_04_later_round_ends_shelved(ctx: SlotContext) -> dict[str, Any]:
         _finish_session(ctx.app, sid)
 
 
-def _slot_w03_05_sequenced_promotion_via_pack_board(ctx: SlotContext) -> dict[str, Any]:
+def _slot_w03_05_promote_named_results(ctx: SlotContext) -> dict[str, Any]:
     proj, snap = ctx.make_project({"s1.txt": "1\n", "s2.txt": "2\n"})
-    sid, _, _ = _open_coordinator(ctx.app, proj, "Follow pack_board.overlay_merge_plan.promote_sequence with ordered promote_overlay calls.")
+    sid, _, _ = _open_coordinator(ctx.app, proj, "Use pack_board to find the two worker results and land both.")
     checks: list[dict[str, Any]] = []
     try:
         j1, _, _ = _dispatch_task(ctx.app, sid, goal="Edit s1.txt", scope={"mode": "write", "paths": ["s1.txt"]}, worker_name="w03-seq1")
@@ -1634,14 +1636,12 @@ def _slot_w03_05_sequenced_promotion_via_pack_board(ctx: SlotContext) -> dict[st
         _settle_child_leg(ctx.app, ctx.db_path, c1, j1, sid, brief="s1 done")
         _settle_child_leg(ctx.app, ctx.db_path, c2, j2, sid, brief="s2 done")
         _wait_tool_result(ctx.app, sid, wait_id)
-        board = _read_pack_board(ctx.app, sid)
-        seq = (board.get("overlay_merge_plan") or {}).get("promote_sequence") or []
-        _check(checks, "promote_sequence_has_2", len(seq) == 2, seq)
-        for h in seq:
+        handles = pending_results(_read_pack_board(ctx.app, sid), "w03-seq1", "w03-seq2")
+        for h in handles.values():
             _, _, pcode = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h})
             _check(checks, f"promote_{h[:8]}", pcode == "", pcode)
         _check(checks, "both_files_landed", (proj / "s1.txt").read_text(encoding="utf-8") == "11\n" and (proj / "s2.txt").read_text(encoding="utf-8") == "22\n", outside_diff_dirs(snap, proj)["returncode"])
-        return {"typed_result": {"promote_sequence": seq}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
+        return {"typed_result": {"pending_results": handles}, "independent_observation": {"outside_diff": outside_diff_dirs(snap, proj)}, "checks": checks}
     finally:
         _finish_session(ctx.app, sid)
 
@@ -2138,7 +2138,7 @@ SLOT_SPECS: tuple[SlotSpec, ...] = (
     SlotSpec("W03-sidecar-02", "W03", "tb04", "Disposition: rejected via reject_overlay keeps conversation", _slot_w03_02_rejected_disposition_keeps_conversation),
     SlotSpec("W03-sidecar-03", "W03", "tb04", "Disposition: shelved via shelve_overlay", _slot_w03_03_shelved_disposition),
     SlotSpec("W03-sidecar-04", "W03", "tb04", "Later round via instruct_worker ends shelved state", _slot_w03_04_later_round_ends_shelved),
-    SlotSpec("W03-sidecar-05", "W03", "tb04", "Sequenced promotion following pack_board.overlay_merge_plan.promote_sequence", _slot_w03_05_sequenced_promotion_via_pack_board),
+    SlotSpec("W03-sidecar-05", "W03", "tb04", "Promotion by worker result handle from pack_board", _slot_w03_05_promote_named_results),
     SlotSpec("W03-sidecar-06", "W03", "tb04", "OVERLAY_PROMOTE_NOT_PENDING refusal", _slot_w03_06_promote_not_pending),
     SlotSpec("W03-sidecar-07", "W03", "tb04", "OVERLAY_PROMOTE_NO_PATHS refusal", _slot_w03_07_promote_no_paths),
     SlotSpec("W03-sidecar-08", "W03", "tb04", "OVERLAY_REJECT_WORKER_WORKING refusal", _slot_w03_08_reject_worker_working),

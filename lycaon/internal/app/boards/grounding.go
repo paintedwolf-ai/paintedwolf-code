@@ -271,9 +271,9 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 		ChangedSummary: r.deps.Sessions.Manager.Workers.Digests.ChangedSummary,
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
-	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
+		r.Snapshot.OverlayMergePlan = roster.MergePlan
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)

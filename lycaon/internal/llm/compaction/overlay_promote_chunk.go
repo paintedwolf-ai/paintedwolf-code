@@ -55,10 +55,7 @@ func overlayPromoteChunkMinimal(result api.WorkerMergeResult) api.WorkerMergeRes
 		Applied:           append([]string(nil), result.Applied...),
 		PathStatus:        append([]api.WorkerPromotePathStatus(nil), result.PathStatus...),
 		SpillPath:         strings.TrimSpace(result.SpillPath),
-		PromoteOrder:      result.PromoteOrder,
 		UnknownOverlap:    result.UnknownOverlap.Clone(),
-		PromoteAfter:      append([]string(nil), result.PromoteAfter...),
-		BlockedBy:         append([]string(nil), result.BlockedBy...),
 		OverlapOverlayIDs: append([]string(nil), result.OverlapOverlayIDs...),
 	}
 	if result.OverlayIntent != nil {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -263,13 +264,17 @@ func (j promotionJobs) EnsureWorkerBranch(ctx context.Context, id string) (*api.
 	task, _ := j.Get(id)
 	return (&mergeQueueStub{task: task}).EnsureWorkerBranch(ctx, id)
 }
-func (j promotionJobs) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
+func (j promotionJobs) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
 	switch j.stage {
 	case "pending":
 		return nil, os.ErrPermission
 	case "sibling":
 		j.listed()
-		return j.pending, nil
+		var results []overlayplan.LatestResult
+		for _, job := range j.pending {
+			results = append(results, overlayplan.LatestResult{Handle: "r-" + job.ID, Worker: job.WorkerName, Jobs: []api.WorkerTask{job}})
+		}
+		return results, nil
 	}
 	return nil, nil
 }
@@ -342,7 +347,7 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 				}
 			}}
 			dirs := &promotionFolders{}
-			svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			svc := &worker.MergeService{Names: mergeNamesStub{"overlap": {Handle: "r-overlap"}}, Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
 			check := func(out api.WorkerMergeResult, err error) {
 				t.Helper()
 				if err != nil {
@@ -350,8 +355,8 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 					return
 				}
 				unknown := out.UnknownOverlap
-				if unknown == nil || !slices.Equal(unknown.Workers, []string{"ambiguous", "broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapJobIDs, []string{"overlap"}) || out.PromoteOrder != api.WorkerPromoteOrderUnknown || len(out.PathStatus) != 1 || out.PathStatus[0].PromoteOrder != api.WorkerPromoteOrderUnknown {
-					t.Errorf("unknown %+v overlaps %v order %q statuses %+v", unknown, out.OverlapJobIDs, out.PromoteOrder, out.PathStatus)
+				if unknown == nil || !slices.Equal(unknown.Workers, []string{"ambiguous", "broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapOverlayIDs, []string{"r-overlap"}) || len(out.PathStatus) != 1 || !slices.Equal(out.PathStatus[0].OverlapOverlayIDs, out.OverlapOverlayIDs) {
+					t.Errorf("unknown %+v overlaps %v statuses %+v", unknown, out.OverlapOverlayIDs, out.PathStatus)
 				}
 			}
 			if stage == "sibling" {

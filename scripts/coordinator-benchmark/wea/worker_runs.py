@@ -11,6 +11,20 @@ def dispatched_job(result: dict[str, Any]) -> str:
     return job if isinstance(job, str) and job == job.strip() else ""
 
 
+def pending_results(board: dict[str, Any], *workers: str) -> dict[str, str]:
+    """Select exactly one public result per requested worker, irrespective of board order."""
+    entries = (board.get("overlay_merge_plan") or {}).get("entries") or []
+    handles: dict[str, str] = {}
+    for entry in entries:
+        worker, handle = entry["worker"], entry["overlay_id"]
+        if worker in handles or not isinstance(handle, str) or not handle.strip() or handle in handles.values():
+            raise RuntimeError("Ambiguous pending worker result")
+        handles[worker] = handle
+    if not all(name in handles for name in workers):
+        raise RuntimeError("Missing pending worker result")
+    return {name: handles[name] for name in workers}
+
+
 def undispatched_run(task: dict, code: str) -> dict:
     return {"job_id": "", "task_res": task, "task_code": code}
 

@@ -280,8 +280,9 @@ func TestUnknownWorkerNamesInFullPromotionResult(t *testing.T) {
 		names[i] = fmt.Sprintf("editor-%03d", i)
 	}
 	out := api.WorkerMergeResult{
-		Mode: "preview", ResultHandle: "r-1", SpillHostDir: fixture.host, PromoteOrder: api.WorkerPromoteOrderUnknown,
+		Mode: "preview", ResultHandle: "r-1", SpillHostDir: fixture.host,
 		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: names, UnnamedCount: 2},
+		PathStatus:     []api.WorkerPromotePathStatus{{Path: "shared", Status: api.WorkerPromotePathOutcomeClean, OverlapOverlayIDs: []string{"r-other"}}}, OverlapOverlayIDs: []string{"r-other"},
 	}
 	proj, err := worker.ProjectOverlayToolResult(out)
 	testutil.FailErr(t, "project preview", err)
@@ -295,6 +296,9 @@ func TestUnknownWorkerNamesInFullPromotionResult(t *testing.T) {
 	}
 	var full api.WorkerMergeResult
 	testutil.FailErr(t, "decode full receipt", json.Unmarshal([]byte(result.Stdout), &full))
+	if len(full.PathStatus) != 1 || !slices.Equal(full.PathStatus[0].OverlapOverlayIDs, []string{"r-other"}) {
+		t.Fatalf("shared paths lost in spill %+v", full.PathStatus)
+	}
 	all := full.UnknownOverlap
 	if all == nil || all.UnnamedCount != 2 || all.WorkersOmitted != 0 || !slices.Equal(all.Workers, names) || len(all.Workers) != len(got.Workers)+got.WorkersOmitted {
 		t.Fatalf("full receipt %+v", all)

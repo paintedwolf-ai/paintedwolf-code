@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -71,7 +72,7 @@ type PromotedDocumentWriter interface {
 
 // MergeSessionLister supplies pending and live overlay sets.
 type MergeSessionLister interface {
-	ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	OpenResults(ctx context.Context, sessionID, previewJob string) ([]overlayplan.LatestResult, error)
 	ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
 }
 
@@ -101,7 +102,7 @@ type MergeService struct {
 	Evidence  SourceEvidenceContext
 	Workspace WorkerWorkspaceManager
 	Reject    *guidance.StaticRejectFormatter
-	// Results names the worker and result a refused job belongs to.
+	// Names supplies public worker and result handles for pending jobs.
 	Names         JobNamer
 	Sessions      MergeSessionLister
 	Reconcile     MergeReconcileRegistrar
@@ -126,12 +127,6 @@ type MergeService struct {
 // PreviewForSession assesses one overlay without changing state.
 func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
-	s.nameOverlaps(ctx, &out)
-	return out, err
-}
-
-func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
 	if s == nil || s.Queue == nil {
@@ -200,7 +195,6 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, inspection.Entries)
 	s.reviews.replace(jobID, assessment.review())
-	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
 }
 
@@ -324,9 +318,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 type MergeReconcileRegistrar interface {
 	SetMergeReconcilePaths(sessionID string, paths []string)
 	ClearMergeReconcilePaths(sessionID string)
-	RecordPromotePathStatus(sessionID, jobID string, statuses []api.WorkerPromotePathStatus)
-	RecordOverlayPreviewSummary(sessionID, jobID string, out *api.WorkerMergeResult)
-	ClearPromotePathStatus(sessionID, jobID string)
 }
 type PromoteCapture interface {
 	RecordPromotedPrimaryPaths(context.Context, string, []tools.PrimaryMutation)

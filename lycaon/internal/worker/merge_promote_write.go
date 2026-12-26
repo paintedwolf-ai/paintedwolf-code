@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -18,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -35,25 +35,6 @@ func (s *MergeService) registerReconcilePaths(sessionID string, assessment Promo
 	}
 	if len(paths) > 0 {
 		s.Reconcile.SetMergeReconcilePaths(sessionID, paths)
-	}
-}
-
-func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.WorkerMergeResult) {
-	if s == nil || out == nil {
-		return
-	}
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
-		s.reviews.replace(jobID, nil)
-	}
-	if s.Reconcile == nil {
-		return
-	}
-	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
-		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows)
-	}
-	s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, out)
-	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
-		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
 }
 
@@ -147,9 +128,11 @@ func notifyMergeWorktreeChanged(ctx context.Context, task *api.WorkerTask, roots
 }
 
 func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessment PromoteAssessment, spillPath string) error {
+	var overlap []string
 	conflictPaths := make([]string, 0, len(assessment.Conflicts))
 	for _, c := range assessment.Conflicts {
 		conflictPaths = append(conflictPaths, c.Path)
+		overlap = append(overlap, c.OverlapOverlayIDs...)
 	}
 	sample, omitted := BoundRejectPathList(conflictPaths)
 	data := map[string]any{
@@ -166,8 +149,8 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
-	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
-		capped, _ := capHandleList(overlap)
+	if len(overlap) > 0 {
+		capped, _ := capHandleList(idset.UnionSorted(overlap))
 		data["overlap_overlay_ids"] = capped
 	}
 	return s.reject(ctx, policycode.OverlayPromoteConflict, data)
@@ -385,7 +368,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, promote, &out, nil, nil); err != nil {
+	if err := svc.assessOverlaps(ctx, sessionID, task, promote, &out); err != nil {
 		return PromoteAssessment{}, true, err
 	}
 	return out, true, nil

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,9 +57,9 @@ func TestSiblingInspectionAcrossQualifiedRoots(t *testing.T) {
 		{"secondary-id", "readme.md/child", false, true}, {"primary-id", "guides", false, false},
 		{"secondary-id", "guides-two", false, false},
 	} {
-		ids, nested := got.overlap(promoteIdentity{RootID: tc.id, ScopeRel: tc.rel})
-		if nested != tc.nested || (tc.exact || tc.nested) != slices.Equal(ids, []string{"pending"}) || (!tc.exact && !tc.nested && len(ids) != 0) {
-			t.Fatalf("overlap %+v: ids %v, nested %v", tc, ids, nested)
+		ids := got.overlap(promoteIdentity{RootID: tc.id, ScopeRel: tc.rel})
+		if (tc.exact || tc.nested) != slices.Equal(ids, []string{"pending"}) || (!tc.exact && !tc.nested && len(ids) != 0) {
+			t.Fatalf("overlap %+v: ids %v", tc, ids)
 		}
 	}
 }
@@ -68,8 +69,8 @@ type pendingInspection struct {
 	sibling api.WorkerTask
 }
 
-func (p pendingInspection) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
-	return []api.WorkerTask{p.sibling}, nil
+func (p pendingInspection) OpenResults(_ context.Context, _, skip string) ([]overlayplan.LatestResult, error) {
+	return []overlayplan.LatestResult{{Handle: p.sibling.ID, Jobs: []api.WorkerTask{p.sibling}}}, nil
 }
 
 func pendingInspector(t *testing.T, roots []projectroot.RootRef, branch string) func() promotionSiblings {

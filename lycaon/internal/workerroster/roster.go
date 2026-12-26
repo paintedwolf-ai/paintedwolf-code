@@ -139,28 +139,42 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	return out, nil
 }
 
-// LatestResults maps the job of each open worker's latest result to the
-// worker's name and that result's handle.
-func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
+// MergePlan groups recorded paths under the results that carry them.
+func (s Source) MergePlan(ctx context.Context, sessionID string, tasks []api.WorkerTask) (overlayplan.Plan, error) {
+	results, err := s.LatestResults(ctx, sessionID, tasks, "")
+	if err != nil {
+		return overlayplan.Plan{}, err
+	}
+	return overlayplan.Build(results), nil
+}
+
+// LatestResults reads open results against one session's job inventory.
+func (s Source) LatestResults(ctx context.Context, sessionID string, tasks []api.WorkerTask, previewJob string) ([]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	workers, err := s.Reader.Records.Workers(ctx, actor)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]overlayplan.LatestResult{}
+	jobs := make(map[string]api.WorkerTask, len(tasks))
+	for _, task := range tasks {
+		jobs[task.ID] = task
+	}
+	var results []overlayplan.LatestResult
 	for _, w := range workers {
-		snap, err := s.Reader.ReadBounded(ctx, actor, w, 0)
+		rounds, err := s.Reader.LatestOpenChange(ctx, actor, w, jobs, previewJob)
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if len(rounds) == 0 {
 			continue
 		}
-		if round, ok := snap.LatestResult(); ok {
-			out[round.JobID] = overlayplan.LatestResult{Worker: w.Name, Handle: round.ResultID}
+		result := overlayplan.LatestResult{Worker: w.Name, Handle: rounds[0].ResultID}
+		for _, round := range rounds {
+			result.Jobs = append(result.Jobs, jobs[round.JobID])
 		}
+		results = append(results, result)
 	}
-	return out, nil
+	return results, nil
 }
 
 func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {

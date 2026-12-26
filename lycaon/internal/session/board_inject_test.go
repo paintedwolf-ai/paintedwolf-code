@@ -46,7 +46,7 @@ func boardInjectManager(t *testing.T) (*session.Host, *llmtest.RecordingClient, 
 		Repo:    reconP,
 		Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID),
 	}
-	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter(), mgr.Promotion)
+	mgr.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter())
 	return mgr, rec, store, reconP
 }
 
@@ -154,7 +154,7 @@ func TestInjectOmitsWorkflowWhenRunContext(t *testing.T) {
 	wirePromptTestManager(t, mgr2)
 	mgr2.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
 	builder := &board.SnapshotBuilder{Repo: repotest.NewProvider(t), Workers: workertest.NewQueue(t, 10, testdbseed.DefaultProjectID)}
-	mgr2.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter(), mgr2.Promotion)
+	mgr2.Coordinator.ConfigureBoard(&board.InjectBuilder{SnapshotBuilder: builder}, board.DefaultInjectFormatter())
 	mgr2.SetCoordinatorTurnFrameSource(&phaseStubCoordinator{phase: "implement"})
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)

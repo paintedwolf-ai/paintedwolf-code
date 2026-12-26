@@ -1999,9 +1999,6 @@ host_facts:
  - name: paintedwolf.project_dir
    type: string
    diagnostic: true
- - name: paintedwolf.promote_order
-   type: string
-   diagnostic: true
  - name: paintedwolf.provider
    type: string
    diagnostic: true

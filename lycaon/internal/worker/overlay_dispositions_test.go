@@ -117,11 +117,12 @@ func (h overlayStaticScanHook) PrepareOverlayPromotion(_ context.Context, task a
 func (overlayStaticScanHook) PublishObligation(context.Context, obligation.Plan) error { return nil }
 
 type overlayPendingSessionLister struct {
+	merge *MergeService
 	queue *SQLQueue
 	ids   []string
 }
 
-func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
+func (l overlayPendingSessionLister) ListLiveOverlaysForSession(_ context.Context, sessionID string) ([]api.WorkerTask, error) {
 	var out []api.WorkerTask
 	for _, id := range l.ids {
 		task, ok := l.queue.Get(id)
@@ -138,8 +139,27 @@ func (l overlayPendingSessionLister) ListPendingOverlayPromote(_ context.Context
 	return out, nil
 }
 
-func (l overlayPendingSessionLister) ListLiveOverlaysForSession(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	return l.ListPendingOverlayPromote(ctx, sessionID)
+func (l overlayPendingSessionLister) OpenResults(ctx context.Context, sessionID, skip string) ([]overlayplan.LatestResult, error) {
+	tasks, err := l.ListLiveOverlaysForSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	var results []overlayplan.LatestResult
+	for _, task := range tasks {
+		if task.ID == skip {
+			continue
+		}
+		result := overlayplan.LatestResult{Handle: task.ID, Jobs: []api.WorkerTask{task}}
+		if l.merge.Names != nil {
+			name, _, err := l.merge.Names.NamesByJob(ctx, task.ID)
+			if err != nil {
+				return nil, err
+			}
+			result.Worker, result.Handle = name.Worker, name.Handle
+		}
+		results = append(results, result)
+	}
+	return results, nil
 }
 
 // =============================================================================
@@ -438,8 +458,9 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -693,13 +714,10 @@ func (m overlayJobNamesMap) NamesByJob(_ context.Context, jobID string) (workerr
 	return names, ok, nil
 }
 
-// Multi-worker overlay merge plan (overlayplan.Build / promote_sequence)
-// across disjoint and overlapping overlays, ordered promotion, and conflict resolution
-// without silent overwrite.
-func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
+func TestMultiWorkerOverlayMergePlanAndPromotion(t *testing.T) {
 	ctx := t.Context()
 
-	t.Run("disjoint_overlays_follow_promote_sequence", func(t *testing.T) {
+	t.Run("disjoint_overlays", func(t *testing.T) {
 		f := overlayNewSQLFixture(t, map[string][]byte{
 			"one.go": []byte("package p\nconst One = 1\n"),
 			"two.go": []byte("package p\nconst Two = 1\n"),
@@ -710,7 +728,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		f.seedPendingWorker(t, "overlay-plan-2", []string{"two.go"}, map[string][]byte{
 			"two.go": []byte("package p\nconst Two = 20\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"overlay-plan-1", "overlay-plan-2"}}
 
 		t1, _ := f.svcs.Queue.Get("overlay-plan-1")
 		t2, _ := f.svcs.Queue.Get("overlay-plan-2")
@@ -719,25 +737,20 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-plan-2", "summary", nil)
 		testutil.FailErr(t, "preview plan-2", err)
 
-		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-plan-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: p1.BlockedBy, CleanPaths: p1.CleanPaths},
-			"overlay-plan-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: p2.BlockedBy, CleanPaths: p2.CleanPaths},
+		if len(p1.OverlapOverlayIDs)+len(p2.OverlapOverlayIDs) > 0 || p1.UnknownOverlap != nil || p2.UnknownOverlap != nil {
+			t.Fatal("disjoint changes reported as overlapping")
 		}
 		handleToJob := map[string]string{"r-plan-1": "overlay-plan-1", "r-plan-2": "overlay-plan-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-plan-1": {Worker: "w-one", Handle: "r-plan-1"},
-			"overlay-plan-2": {Worker: "w-two", Handle: "r-plan-2"},
+		latest := []overlayplan.LatestResult{
+			{Worker: "w-1", Handle: "r-plan-1", Jobs: []api.WorkerTask{*t1}},
+			{Worker: "w-2", Handle: "r-plan-2", Jobs: []api.WorkerTask{*t2}},
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
-		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
-			t.Fatalf("disjoint overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
+		plan := overlayplan.Build(latest)
+		if plan.PendingCount != 2 || len(plan.Entries) != 2 || len(plan.SharedPaths) != 0 {
+			t.Fatalf("unexpected disjoint plan %+v", plan)
 		}
-
-		// Follow promote_sequence in order; both overlays land cleanly.
-		for _, handle := range plan.PromoteSequence {
+		for _, entry := range plan.Entries {
+			handle := entry.OverlayID
 			out, err := f.merge.PromoteOverlay(ctx, f.parent, handleToJob[handle], api.PromoteOverlayInput{})
 			testutil.FailErr(t, "promote "+handle, err)
 			if out.Status != api.WorkerMergeStatusMerged {
@@ -754,7 +767,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		}
 	})
 
-	t.Run("overlapping_overlays_order_and_explicit_resolution", func(t *testing.T) {
+	t.Run("overlapping_overlays_and_explicit_resolution", func(t *testing.T) {
 		f := overlayNewSQLFixture(t, map[string][]byte{
 			"shared.go": []byte("package p\nconst Shared = \"base\"\n"),
 		})
@@ -766,7 +779,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			"shared.go":  []byte("package p\nconst Shared = \"from-2\"\n"),
 			"b_extra.go": []byte("package p\nconst BExtra = 2\n"),
 		}, nil)
-		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"overlay-ov-1", "overlay-ov-2"}}
 		f.merge.Names = overlayJobNamesMap{
 			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
 			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
@@ -778,30 +791,18 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
 		testutil.FailErr(t, "preview ov-2", err)
-		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
-			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
+		if !slices.Equal(p1.OverlapOverlayIDs, []string{"r-ov-2"}) || !slices.Equal(p2.OverlapOverlayIDs, []string{"r-ov-1"}) {
+			t.Fatalf("shared file results %v %v", p1.OverlapOverlayIDs, p2.OverlapOverlayIDs)
 		}
-
-		previews := map[string]overlayplan.PreviewSnapshot{
-			"overlay-ov-1": {PromoteOrder: p1.PromoteOrder, PromoteAfter: p1.PromoteAfter, BlockedBy: []string{"overlay-ov-2"}, CleanPaths: p1.CleanPaths},
-			"overlay-ov-2": {PromoteOrder: p2.PromoteOrder, PromoteAfter: p2.PromoteAfter, BlockedBy: []string{"overlay-ov-1"}, CleanPaths: p2.CleanPaths},
+		latest := []overlayplan.LatestResult{
+			{Worker: "w-ov-1", Handle: "r-ov-1", Jobs: []api.WorkerTask{*t1}},
+			{Worker: "w-ov-2", Handle: "r-ov-2", Jobs: []api.WorkerTask{*t2}},
 		}
-		handleToJob := map[string]string{"r-ov-1": "overlay-ov-1", "r-ov-2": "overlay-ov-2"}
-		latest := map[string]overlayplan.LatestResult{
-			"overlay-ov-1": {Worker: "w-ov-1", Handle: "r-ov-1"},
-			"overlay-ov-2": {Worker: "w-ov-2", Handle: "r-ov-2"},
+		plan := overlayplan.Build(latest)
+		if len(plan.Entries) != 2 {
+			t.Fatalf("pending: %+v", plan)
 		}
-		plan := overlayplan.Build(f.parent, []api.WorkerTask{*t1, *t2}, func(_, jobID string) (overlayplan.PreviewSnapshot, bool) {
-			snap, ok := previews[jobID]
-			return snap, ok
-		}, latest)
-		if plan.PendingCount != 2 || len(plan.PromoteSequence) != 2 {
-			t.Fatalf("overlapping overlay_merge_plan = %+v, want 2 pending in promote_sequence", plan)
-		}
-
-		// Step 1: First overlay in promote_sequence lands cleanly.
-		firstJob := handleToJob[plan.PromoteSequence[0]]
-		secondJob := handleToJob[plan.PromoteSequence[1]]
+		firstJob, secondJob := "overlay-ov-1", "overlay-ov-2"
 		out1, err := f.merge.PromoteOverlay(ctx, f.parent, firstJob, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "promote first in sequence", err)
 		if out1.Status != api.WorkerMergeStatusMerged {
@@ -839,101 +840,7 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 	})
 }
 
-func TestPromotionAdviceAgainstLanding(t *testing.T) {
-	const path = "shared.txt"
-	type edit struct{ id, base, result string }
-	own := edit{"a", "base", "mine"}
-	restore := edit{"c", "now", "base"}
-	rival := edit{"b", "now", "rival"}
-	for _, tc := range []struct {
-		name, project string
-		changes       []edit
-		want          api.WorkerPromoteOrderKind
-	}{
-		{"one", "base", []edit{own}, ""},
-		{"restores_base", "now", []edit{own, restore}, api.WorkerPromoteOrderCleanAfter},
-		{"both_replace", "now", []edit{rival, restore}, api.WorkerPromoteOrderCleanIfFirst},
-		{"commute", "head\nmiddle\nend", []edit{{"a", "head\nmiddle\nend", "mine\nmiddle\nend"}, {"b", "head\nmiddle\nend", "head\nmiddle\ntheirs"}}, api.WorkerPromoteOrderIndependent},
-		{"only_last_restores_base", "now", []edit{own, rival, restore}, api.WorkerPromoteOrderSequential},
-		{"three_clean_alone", "now", []edit{{"a", "now", "mine"}, rival, restore}, api.WorkerPromoteOrderSequential},
-		{"cannot_read_text", "now", []edit{own, {"b", "now", "\x00\x01\x00"}}, api.WorkerPromoteOrderSequential},
-		{"both_conflict", "now", []edit{own, {"b", "base", "theirs"}}, api.WorkerPromoteOrderSequential},
-		{"no_change_to_primary", "now", []edit{own, {"b", "base", "now"}, restore}, api.WorkerPromoteOrderSequential},
-	} {
-		orders := [][]int{{0}}
-		if len(tc.changes) == 2 {
-			orders = [][]int{{0, 1}, {1, 0}}
-		}
-		if len(tc.changes) == 3 {
-			orders = [][]int{{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}
-		}
-		for _, order := range orders {
-			var steps []string
-			for _, i := range order {
-				steps = append(steps, tc.changes[i].id)
-			}
-			t.Run(tc.name+"/"+strings.Join(steps, "-"), func(t *testing.T) {
-				ctx := t.Context()
-				files := func(s string) map[string][]byte { return map[string][]byte{path: []byte(s + "\n")} }
-				f := overlayNewSQLFixture(t, nil)
-				for _, e := range tc.changes {
-					overlayWriteFiles(t, f.primary, files(e.base))
-					f.seedPendingWorker(t, e.id, []string{path}, files(e.result), nil)
-				}
-				overlayWriteFiles(t, f.primary, files(tc.project))
-				f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: steps}
-				first := tc.changes[0].id
-				advice, err := f.merge.previewForSession(ctx, f.parent, first, "summary", nil)
-				testutil.FailErr(t, "preview first worker", err)
-				got := advice.PromoteOrder
-				if len(advice.PathStatus) == 1 && got == "" {
-					got = advice.PathStatus[0].PromoteOrder
-				}
-				if got != tc.want {
-					t.Errorf("order %q, want %q, paths %+v", got, tc.want, advice.PathStatus)
-				}
-				switch tc.want {
-				case api.WorkerPromoteOrderCleanAfter:
-					if !slices.Equal(advice.PromoteAfter, []string{restore.id}) {
-						t.Errorf("promote after %v", advice.PromoteAfter)
-					}
-				case api.WorkerPromoteOrderCleanIfFirst:
-					if !slices.Equal(advice.BlockedBy, []string{restore.id}) {
-						t.Errorf("blocked by %v", advice.BlockedBy)
-					}
-				case "", api.WorkerPromoteOrderSequential, api.WorkerPromoteOrderIndependent, api.WorkerPromoteOrderUnknown:
-					if len(advice.PromoteAfter)+len(advice.BlockedBy) > 0 {
-						t.Errorf("order %q implies unexpected direction: after %v blocked by %v", tc.want, advice.PromoteAfter, advice.BlockedBy)
-					}
-				}
-				for step, id := range steps {
-					before, err := os.ReadFile(filepath.Join(f.primary, path))
-					testutil.FailErr(t, "read before promotion", err)
-					out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{})
-					if err != nil {
-						overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
-						after, err := os.ReadFile(filepath.Join(f.primary, path))
-						testutil.FailErr(t, "read after conflict", err)
-						if string(before) != string(after) {
-							t.Fatal("conflict changed primary")
-						}
-						advisedAfter := got == api.WorkerPromoteOrderCleanAfter && slices.Contains(steps[:step], restore.id)
-						advisedFirst := got == api.WorkerPromoteOrderCleanIfFirst && step == 0
-						if got == api.WorkerPromoteOrderIndependent || id == first && (advisedAfter || advisedFirst) {
-							t.Errorf("advised landing failed at %s", id)
-						}
-						continue
-					}
-					if out.Status != api.WorkerMergeStatusMerged {
-						t.Fatalf("%s status %q", id, out.Status)
-					}
-				}
-			})
-		}
-	}
-}
-
-func TestPreviewDirectionCoversOnlySelectedPaths(t *testing.T) {
+func TestPreviewOverlapCoversOnlySelectedPaths(t *testing.T) {
 	ctx := t.Context()
 	files := func(x, y string) map[string][]byte {
 		return map[string][]byte{"x.txt": []byte(x + "\n"), "y.txt": []byte(y + "\n")}
@@ -943,23 +850,138 @@ func TestPreviewDirectionCoversOnlySelectedPaths(t *testing.T) {
 	f.seedPendingWorker(t, "a", paths, files("mine", "mine"), nil)
 	overlayWriteFiles(t, f.primary, files("now", "now"))
 	f.seedPendingWorker(t, "b", paths, files("rival", "base"), nil)
-	roster := overlayPendingSessionLister{queue: f.svcs.Queue, ids: []string{"a", "b"}}
+	roster := overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"a", "b"}}
 	f.merge.Sessions = roster
-	for _, tc := range []struct {
-		selection []string
-		want      api.WorkerPromoteOrderKind
-	}{
-		{paths[:1], api.WorkerPromoteOrderCleanIfFirst},
-		{paths[1:], api.WorkerPromoteOrderCleanAfter},
-		{nil, api.WorkerPromoteOrderSequential},
-	} {
-		preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", tc.selection)
+	f.merge.Names = overlayJobNamesMap{"b": {Handle: "result-b"}}
+	for _, selection := range [][]string{paths[:1], paths[1:], nil} {
+		preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", selection)
 		testutil.FailErr(t, "preview selected paths", err)
-		if preview.PromoteOrder != tc.want {
-			t.Fatalf("%v got %q want %q", tc.selection, preview.PromoteOrder, tc.want)
+		if selection == nil {
+			selection = paths
 		}
-		if len(tc.selection) == 0 && len(preview.BlockedBy)+len(preview.PromoteAfter) > 0 {
-			t.Fatalf("opposite directions survived: before %v after %v", preview.BlockedBy, preview.PromoteAfter)
+		if len(preview.PathStatus) != len(selection) {
+			t.Fatalf("preview %v %+v", selection, preview.PathStatus)
+		}
+		for i, row := range preview.PathStatus {
+			if row.Path != selection[i] || !slices.Equal(row.OverlapOverlayIDs, []string{"result-b"}) {
+				t.Fatalf("wrong file or handles %+v", row)
+			}
+		}
+		for _, c := range preview.Conflicts {
+			if !slices.Equal(c.OverlapOverlayIDs, []string{"result-b"}) {
+				t.Fatalf("conflict missing sibling %+v", c)
+			}
+		}
+	}
+	f.merge.Names = overlayJobNamesMap{}
+	preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", nil)
+	testutil.FailErr(t, "preview without result name", err)
+	summary, err := ProjectOverlayToolResult(preview)
+	testutil.FailErr(t, "preview with missing handle", err)
+	if summary.OverlapGuidance == "" {
+		t.Fatal("missing guidance on unknown overlap")
+	}
+	if preview.UnknownOverlap == nil || preview.UnknownOverlap.UnnamedCount != 1 || len(preview.OverlapOverlayIDs) > 0 {
+		t.Fatalf("missing result name across two paths: %+v, %v", preview.UnknownOverlap, preview.OverlapOverlayIDs)
+	}
+}
+
+func TestPreviewOverlapsNameOnlyPendingResultsOnTheSamePath(t *testing.T) {
+	f := overlayNewSQLFixture(t, map[string][]byte{"base.txt": []byte("base")})
+	paths := []string{"books/chapter", "notes", "separate"}
+	f.seedPendingWorker(t, "chosen", paths, map[string][]byte{"books/chapter": []byte("chapter"), "notes": []byte("mine"), "separate": []byte("local")}, nil)
+	f.seedPendingWorker(t, "editor", []string{"books", "notes"}, map[string][]byte{"books": []byte("book"), "notes": []byte("edited")}, nil)
+	f.seedPendingWorker(t, "author", []string{"books/chapter", "notes/page"}, map[string][]byte{"books/chapter": []byte("first"), "notes/page": []byte("page")}, nil)
+	f.merge.Names = overlayJobNamesMap{"author": {Handle: "r-author"}, "editor": {Handle: "r-editor"}}
+	for _, jobs := range [][]string{nil, {"author"}, {"editor"}, {"author", "editor"}} {
+		f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: append([]string{"chosen"}, jobs...)}
+		var want []string
+		for _, id := range jobs {
+			want = append(want, "r-"+id)
+		}
+		result, err := f.merge.PreviewForSession(t.Context(), f.parent, "chosen", "summary", nil)
+		testutil.FailErr(t, "preview shared paths", err)
+		if result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
+			t.Fatalf("jobs %v: handles %v, unknown %+v", jobs, result.OverlapOverlayIDs, result.UnknownOverlap)
+		}
+		summary, err := ProjectOverlayToolResult(result)
+		testutil.FailErr(t, "summarize shared paths", err)
+		if (summary.OverlapGuidance != "") != (len(jobs) > 0) {
+			t.Fatalf("guidance presence for jobs %v", jobs)
+		}
+		if len(jobs) == 0 {
+			if len(summary.SharedCleanPaths) > 0 {
+				t.Fatal("no other pending results")
+			}
+			continue
+		}
+		if len(summary.SharedCleanPaths) != 2 {
+			t.Fatalf("jobs %v: shared clean paths %+v, all statuses %+v", jobs, summary.SharedCleanPaths, result.PathStatus)
+		}
+		for i, row := range summary.SharedCleanPaths {
+			if row.Path != paths[i] || !slices.Equal(row.OverlapOverlayIDs, want) {
+				t.Fatalf("jobs %v: shared row %+v", jobs, row)
+			}
+		}
+	}
+}
+
+func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
+	ctx := t.Context()
+	f := overlayNewSQLFixture(t, map[string][]byte{"conflict": []byte("base\n"), "clean": []byte("base\n")})
+	names := overlayJobNamesMap{"chosen": {Handle: "r-chosen"}, "a": {Handle: "r-a"}, "b": {Handle: "r-b"}}
+	var latest []overlayplan.LatestResult
+	for _, id := range []string{"chosen", "a", "b"} {
+		edits := map[string][]byte{}
+		if id != "b" {
+			edits["conflict"] = []byte(id + "\n")
+		}
+		if id != "a" {
+			edits["clean"] = []byte(id + "\n")
+		}
+		f.seedPendingWorker(t, id, []string{"."}, edits, nil)
+		task, ok := f.svcs.Queue.Get(id)
+		if !ok || task.Result == nil {
+			t.Fatalf("missing result for %s", id)
+		}
+		report := BuildChangeReport(ctx, *task, f.merge.Reports)
+		task.Result.ChangeReport = &report
+		latest = append(latest, overlayplan.LatestResult{Worker: id, Handle: names[id].Handle, Jobs: []api.WorkerTask{*task}})
+	}
+	f.merge.Names = names
+	f.merge.Sessions = overlayPendingSessionLister{merge: f.merge, queue: f.svcs.Queue, ids: []string{"chosen", "a", "b"}}
+	before := overlayplan.Build(latest)
+	if len(before.SharedPaths) != 2 {
+		t.Fatalf("recorded shares %+v", before)
+	}
+	first, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
+	testutil.FailErr(t, "initial preview", err)
+	if len(first.Conflicts) != 0 {
+		t.Fatalf("initial conflicts %+v", first.Conflicts)
+	}
+	overlayWriteFiles(t, f.primary, map[string][]byte{"conflict": []byte("newer\n")})
+	second, err := f.merge.PreviewForSession(ctx, f.parent, "chosen", "summary", nil)
+	testutil.FailErr(t, "fresh preview", err)
+	if len(second.Conflicts) != 1 || !slices.Equal(second.Conflicts[0].OverlapOverlayIDs, []string{"r-a"}) {
+		t.Fatalf("fresh conflicts %+v", second.Conflicts)
+	}
+	if after := overlayplan.Build(latest); !reflect.DeepEqual(before, after) {
+		t.Fatalf("recorded rows changed after preview %+v", after)
+	}
+	for _, known := range []bool{true, false} {
+		if !known {
+			delete(names, "a")
+		}
+		refused, err := f.merge.PromoteOverlay(ctx, f.parent, "chosen", api.PromoteOverlayInput{})
+		rejection := overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		ids, _ := rejection.Data["overlap_overlay_ids"].([]string)
+		if known && !slices.Equal(ids, []string{"r-a"}) || !known && len(ids) != 0 {
+			t.Errorf("conflict names include unrelated clean paths: %v", ids)
+		}
+		projected, err := ProjectOverlayToolResult(refused)
+		testutil.FailErr(t, "project refusal", err)
+		if projected.OverlapGuidance == "" || !known && (projected.UnknownOverlap == nil || projected.UnknownOverlap.UnnamedCount != 1) {
+			t.Errorf("missing conflict guidance or names %+v", projected)
 		}
 	}
 }
