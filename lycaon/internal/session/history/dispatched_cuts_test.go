@@ -97,260 +97,272 @@ func TestPropertyBreakLedgerAttributesAllHistoryTransitionsAcrossOrders(t *testi
 
 	for seed := int64(1); seed <= 12; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
-			rng := rand.New(rand.NewSource(seed))
-			svc, st := newCompactionManager(t, cfg)
-			disableBackgroundCompaction(svc, cfg)
-
-			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, testdbseed.DefaultProjectID)
-			testutil.FailErr(t, "create session", err)
-
-			scope := observability.PromptCacheScope{
-				SessionID:  sess.ID,
-				AgentID:    "coordinator",
-				ProviderID: "anthropic",
-				Model:      "claude-sonnet",
-			}
-			ledger := providerwire.NewPromptCacheLedger()
-			now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
-
-			nextTurn := 1
-			appendTurn := func() []api.Message {
-				msgs := []api.Message{
-					{
-						ID:        fmt.Sprintf("u-%d", nextTurn),
-						Role:      api.MessageRoleUser,
-						Origin:    api.MessageOriginUser,
-						Authority: api.ContentAuthorityUser,
-						Content:   fmt.Sprintf("User turn %d", nextTurn),
-						ContentParts: []api.MessageContentPart{{
-							Content:   fmt.Sprintf("User turn %d", nextTurn),
-							Origin:    api.MessageOriginUser,
-							Authority: api.ContentAuthorityUser,
-						}},
-					},
-					{
-						ID:      fmt.Sprintf("a-%d", nextTurn),
-						Role:    api.MessageRoleAssistant,
-						Content: fmt.Sprintf("Assistant turn %d", nextTurn),
-					},
-				}
-				nextTurn++
-				return appendAndReload(t, st, sess.ID, msgs...)
-			}
-
-			var canonical []api.Message
-			for range 4 {
-				canonical = appendTurn()
-			}
-			nextGen := 1
-			publishNextView := func() {
-				var gerr error
-				canonical, gerr = st.Transcript.GetMessages(ctx, sess.ID)
-				testutil.FailErr(t, "reload canonical before publish", gerr)
-				if len(canonical) < 4 {
-					return
-				}
-				coverIdx := min(len(canonical)-2, nextGen*2)
-				if coverIdx < 1 {
-					coverIdx = 1
-				}
-				var maxSeq int64
-				for _, m := range canonical {
-					if m.Seq > maxSeq {
-						maxSeq = m.Seq
-					}
-				}
-				sumID := fmt.Sprintf("sum-s%d-g%d", seed, nextGen)
-				view := store.CompactionView{
-					Generation:        nextGen,
-					CoveredThroughOrd: canonical[coverIdx].Ord,
-					CoveredThroughID:  canonical[coverIdx].ID,
-					SourceSeq:         maxSeq,
-					Messages:          []api.Message{makeCompactionSummaryMsg(sumID, fmt.Sprintf("Summary seed %d gen %d", seed, nextGen))},
-				}
-				testutil.FailErr(t, "publish view", st.Compaction.PutCompactionView(ctx, sess.ID, view))
-				nextGen++
-			}
-
-			standing := api.Message{
-				ID:                    "standing",
-				Role:                  api.MessageRoleSystem,
-				Content:               "Standing prompt.",
-				ContextPinned:         true,
-				PromptCacheBreakpoint: api.PromptCacheTierStanding,
-			}
-			buildReq := func(hist []api.Message, seq uint64) modelcall.CompletionRequest {
-				msgs := make([]api.Message, 0, len(hist)+1)
-				msgs = append(msgs, standing)
-				for i, m := range hist {
-					if i == len(hist)-1 {
-						m.PromptCacheBreakpoint = api.PromptCacheTierHistory
-					}
-					msgs = append(msgs, m)
-				}
-				return modelcall.CompletionRequest{
-					Model:    sess.Model,
-					Messages: msgs,
-					Provenance: &modelcall.PromptProvenance{
-						AgentID:     "coordinator",
-						DispatchSeq: seq,
-						AttemptID:   fmt.Sprintf("att-%d-%d", seed, seq),
-					},
-				}
-			}
-
-			var dispatchSeq uint64
-			var succeeded []modelcall.CompletionRequest
-
-			fitOne := func(interleave bool) modelcall.CompletionRequest {
-				hist, err := svc.Load(ctx, sess)
-				testutil.FailErr(t, "load before fit", err)
-				dispatchSeq++
-				req := buildReq(hist, dispatchSeq)
-				budgets := &dispatchedHookBudgets{window: 131072}
-				if interleave {
-					budgets.onCall = func() {
-						publishNextView()
-						sessCopy := *sess
-						_, projErr := svc.Project(ctx, &sessCopy)
-						testutil.FailErr(t, "interleaved project", projErr)
-					}
-				}
-				fitted, err := svc.FitRequest(ctx, sess, hist, req, budgets, nil)
-				testutil.FailErr(t, "fit request", err)
-				return fitted
-			}
-
-			observe := func(req modelcall.CompletionRequest, failed bool, stepLabel string) {
-				now = now.Add(5 * time.Second)
-				// Assign a monotonic dispatch sequence for foreground delivery order.
-				req = req
-				if req.Provenance != nil {
-					req.Provenance = req.Provenance.Clone()
-					dispatchSeq++
-					req.Provenance.DispatchSeq = dispatchSeq
-					req.Provenance.AttemptID = fmt.Sprintf("obs-%d-%d", seed, dispatchSeq)
-				}
-				usage := modelcall.TokenUsage{
-					Present:                  true,
-					PromptTokens:             600,
-					CacheReadInputTokens:     200,
-					CacheCreationInputTokens: 400,
-				}
-				if failed {
-					usage = modelcall.TokenUsage{}
-				}
-				obs := ledger.Observe(scope, req, policy, usage, now, now.Add(time.Second), failed)
-				if failed {
-					return
-				}
-				if obs.UnattributedEdits != 0 {
-					t.Fatalf("%s: break ledger reported %d unattributed edits: changes=%+v",
-						stepLabel, obs.UnattributedEdits, obs.SemanticChanges)
-				}
-				testutil.FailErr(t, stepLabel+" ValidateBreakLedger", providerwire.ValidateBreakLedger(obs))
-				if len(succeeded) > 0 {
-					prevReq := succeeded[len(succeeded)-1]
-					prevSums := extractSummaryDigests(prevReq.Messages)
-					curSums := extractSummaryDigests(req.Messages)
-					_, receipts := req.Provenance.History.Transition(prevReq.Provenance.History, prevReq.Provenance.History.Present)
-					anyChanged := false
-					for sid, prevDig := range prevSums {
-						if curDig, still := curSums[sid]; !still || curDig != prevDig {
-							anyChanged = true
-							if !hasSummaryReceiptFor(receipts, sid) {
-								t.Fatalf("%s: replaced/removed %s without naming it in receipts (gen %d -> %d, receipts=%+v)",
-									stepLabel, sid, prevReq.Debug.HistoryCut.Generation, req.Debug.HistoryCut.Generation, receipts)
-							}
-						}
-					}
-					for sid, curDig := range curSums {
-						if prevDig, existed := prevSums[sid]; !existed || prevDig != curDig {
-							anyChanged = true
-							if !hasSummaryReceiptFor(receipts, sid) {
-								t.Fatalf("%s: introduced/changed %s without naming it in receipts (gen %d -> %d, receipts=%+v)",
-									stepLabel, sid, prevReq.Debug.HistoryCut.Generation, req.Debug.HistoryCut.Generation, receipts)
-							}
-						}
-					}
-					if !anyChanged && req.Debug.HistoryCut.Generation == prevReq.Debug.HistoryCut.Generation {
-						for _, r := range receipts {
-							if r.Kind == modelcall.ReceiptSummaryPublished && r.SourceID != "" {
-								t.Fatalf("%s: emitted unexpected summary receipt %+v when summaries were unchanged", stepLabel, r)
-							}
-						}
-					}
-				}
-				succeeded = append(succeeded, req)
-			}
-
-			// Initial view and cold baseline send.
-			publishNextView()
-			observe(fitOne(false), false, "initial")
-
-			// Execute 32 random operations including failed sends, concurrent fitted
-			// requests sent in either order, and anchor clears / cut regressions.
-			for step := range 32 {
-				label := fmt.Sprintf("seed-%d-step-%d", seed, step)
-				switch rng.Intn(10) {
-				case 0:
-					canonical = appendTurn()
-				case 1:
-					publishNextView()
-				case 2:
-					sessCopy := *sess
-					_, err := svc.Project(ctx, &sessCopy)
-					testutil.FailErr(t, "project", err)
-				case 3:
-					hist, err := svc.Load(ctx, sess)
-					testutil.FailErr(t, "load for preview", err)
-					err = svc.PreviewFitRequest(ctx, sess, hist, buildReq(hist, 0), &dispatchedHookBudgets{window: 131072})
-					testutil.FailErr(t, "preview fit", err)
-				case 4:
-					// Failed/stopped send: fitted with a fresh view/state, then fails
-					// before committing to the ledger baseline.
-					req := fitOne(rng.Intn(2) == 0)
-					observe(req, true, label+"-failed")
-				case 5:
-					observe(fitOne(false), false, label+"-send")
-				case 6:
-					observe(fitOne(true), false, label+"-interleaved-send")
-				case 7:
-					// Two requests fitted concurrently (reqA under older state, reqB
-					// after view/append), then delivered in EITHER order (A->B or B->A).
-					reqA := fitOne(false)
-					canonical = appendTurn()
-					if rng.Intn(2) == 0 {
-						publishNextView()
-					}
-					reqB := fitOne(false)
-					if rng.Intn(2) == 0 {
-						observe(reqA, false, label+"-concurrent-A-first")
-						observe(reqB, false, label+"-concurrent-B-second")
-					} else {
-						observe(reqB, false, label+"-concurrent-B-first")
-						observe(reqA, false, label+"-concurrent-A-second")
-					}
-				case 8:
-					// Simulate held-anchor reset (restart / LRU eviction) so cuts can move back.
-					svc.ForgetSessionState(sess.ID)
-				case 9:
-					// Invalidate covered row so view drops back to gen 0 and covered rows reappear.
-					if len(canonical) > 0 {
-						ed := canonical[0]
-						ed.Content = fmt.Sprintf("edited-%d-%d", seed, step)
-						_, err := st.Transcript.UpdateMessage(ctx, sess.ID, ed.ID, ed)
-						testutil.FailErr(t, "edit covered row", err)
-						canonical, err = st.Transcript.GetMessages(ctx, sess.ID)
-						testutil.FailErr(t, "reload canonical", err)
-					}
-				}
-			}
-
-			// Final successful send observes any pending state transition.
-			canonical = appendTurn()
-			observe(fitOne(false), false, "final")
+			runBreakLedgerPropertySeed(t, cfg, policy, seed)
 		})
+	}
+}
+
+type breakLedgerPropHarness struct {
+	t           *testing.T
+	svc         *Service
+	st          *store.Repositories
+	sess        *api.Session
+	scope       observability.PromptCacheScope
+	policy      providerprofile.PromptCachePolicy
+	ledger      *providerwire.PromptCacheLedger
+	now         time.Time
+	seed        int64
+	nextTurn    int
+	nextGen     int
+	dispatchSeq uint64
+	canonical   []api.Message
+	succeeded   []modelcall.CompletionRequest
+}
+
+func (h *breakLedgerPropHarness) appendTurn() {
+	ctx := h.t.Context()
+	msgs := []api.Message{
+		{
+			ID:        fmt.Sprintf("u-%d", h.nextTurn),
+			Role:      api.MessageRoleUser,
+			Origin:    api.MessageOriginUser,
+			Authority: api.ContentAuthorityUser,
+			Content:   fmt.Sprintf("User turn %d", h.nextTurn),
+			ContentParts: []api.MessageContentPart{{
+				Content:   fmt.Sprintf("User turn %d", h.nextTurn),
+				Origin:    api.MessageOriginUser,
+				Authority: api.ContentAuthorityUser,
+			}},
+		},
+		{
+			ID:      fmt.Sprintf("a-%d", h.nextTurn),
+			Role:    api.MessageRoleAssistant,
+			Content: fmt.Sprintf("Assistant turn %d", h.nextTurn),
+		},
+	}
+	h.nextTurn++
+	h.canonical = appendAndReload(h.t, h.st, h.sess.ID, msgs...)
+}
+
+func (h *breakLedgerPropHarness) publishNextView() {
+	ctx := h.t.Context()
+	var err error
+	h.canonical, err = h.st.Transcript.GetMessages(ctx, h.sess.ID)
+	testutil.FailErr(h.t, "reload canonical before publish", err)
+	if len(h.canonical) < 4 {
+		return
+	}
+	coverIdx := max(1, min(len(h.canonical)-2, h.nextGen*2))
+	var maxSeq int64
+	for _, m := range h.canonical {
+		if m.Seq > maxSeq {
+			maxSeq = m.Seq
+		}
+	}
+	sumID := fmt.Sprintf("sum-s%d-g%d", h.seed, h.nextGen)
+	view := store.CompactionView{
+		Generation:        h.nextGen,
+		CoveredThroughOrd: h.canonical[coverIdx].Ord,
+		CoveredThroughID:  h.canonical[coverIdx].ID,
+		SourceSeq:         maxSeq,
+		Messages:          []api.Message{makeCompactionSummaryMsg(sumID, fmt.Sprintf("Summary seed %d gen %d", h.seed, h.nextGen))},
+	}
+	testutil.FailErr(h.t, "publish view", h.st.Compaction.PutCompactionView(ctx, h.sess.ID, view))
+	h.nextGen++
+}
+
+func (h *breakLedgerPropHarness) buildReq(hist []api.Message, seq uint64) modelcall.CompletionRequest {
+	standing := api.Message{
+		ID:                    "standing",
+		Role:                  api.MessageRoleSystem,
+		Content:               "Standing prompt.",
+		ContextPinned:         true,
+		PromptCacheBreakpoint: api.PromptCacheTierStanding,
+	}
+	msgs := make([]api.Message, 0, len(hist)+1)
+	msgs = append(msgs, standing)
+	for i, m := range hist {
+		if i == len(hist)-1 {
+			m.PromptCacheBreakpoint = api.PromptCacheTierHistory
+		}
+		msgs = append(msgs, m)
+	}
+	return modelcall.CompletionRequest{
+		Model:    h.sess.Model,
+		Messages: msgs,
+		Provenance: &modelcall.PromptProvenance{
+			AgentID:     "coordinator",
+			DispatchSeq: seq,
+			AttemptID:   fmt.Sprintf("att-%d-%d", h.seed, seq),
+		},
+	}
+}
+
+func (h *breakLedgerPropHarness) fitOne(interleave bool) modelcall.CompletionRequest {
+	ctx := h.t.Context()
+	hist, err := h.svc.Load(ctx, h.sess)
+	testutil.FailErr(h.t, "load before fit", err)
+	h.dispatchSeq++
+	req := h.buildReq(hist, h.dispatchSeq)
+	budgets := &dispatchedHookBudgets{window: 131072}
+	if interleave {
+		budgets.onCall = func() {
+			h.publishNextView()
+			sessCopy := *h.sess
+			_, projErr := h.svc.Project(ctx, &sessCopy)
+			testutil.FailErr(h.t, "interleaved project", projErr)
+		}
+	}
+	fitted, err := h.svc.FitRequest(ctx, h.sess, hist, req, budgets, nil)
+	testutil.FailErr(h.t, "fit request", err)
+	return fitted
+}
+
+func (h *breakLedgerPropHarness) observe(req modelcall.CompletionRequest, failed bool, stepLabel string) {
+	h.now = h.now.Add(5 * time.Second)
+	if req.Provenance != nil {
+		req.Provenance = req.Provenance.Clone()
+		h.dispatchSeq++
+		req.Provenance.DispatchSeq = h.dispatchSeq
+		req.Provenance.AttemptID = fmt.Sprintf("obs-%d-%d", h.seed, h.dispatchSeq)
+	}
+	usage := modelcall.TokenUsage{
+		Present:                  true,
+		PromptTokens:             600,
+		CacheReadInputTokens:     200,
+		CacheCreationInputTokens: 400,
+	}
+	if failed {
+		usage = modelcall.TokenUsage{}
+	}
+	obs := h.ledger.Observe(h.scope, req, h.policy, usage, h.now, h.now.Add(time.Second), failed)
+	if failed {
+		return
+	}
+	if obs.UnattributedEdits != 0 {
+		h.t.Fatalf("%s: break ledger reported %d unattributed edits: changes=%+v",
+			stepLabel, obs.UnattributedEdits, obs.SemanticChanges)
+	}
+	testutil.FailErr(h.t, stepLabel+" ValidateBreakLedger", providerwire.ValidateBreakLedger(obs))
+	if len(h.succeeded) > 0 {
+		assertSummaryReceiptsBetween(h.t, stepLabel, h.succeeded[len(h.succeeded)-1], req)
+	}
+	h.succeeded = append(h.succeeded, req)
+}
+
+func runBreakLedgerPropertySeed(t *testing.T, cfg compaction.CompactionConfig, policy providerprofile.PromptCachePolicy, seed int64) {
+	t.Helper()
+	ctx := t.Context()
+	rng := rand.New(rand.NewSource(seed))
+	svc, st := newCompactionManager(t, cfg)
+	disableBackgroundCompaction(svc, cfg)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	h := &breakLedgerPropHarness{
+		t:        t,
+		svc:      svc,
+		st:       st,
+		sess:     sess,
+		scope:    observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"},
+		policy:   policy,
+		ledger:   providerwire.NewPromptCacheLedger(),
+		now:      time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC),
+		seed:     seed,
+		nextTurn: 1,
+		nextGen:  1,
+	}
+	for range 4 {
+		h.appendTurn()
+	}
+	h.publishNextView()
+	h.observe(h.fitOne(false), false, "initial")
+
+	for step := range 32 {
+		label := fmt.Sprintf("seed-%d-step-%d", seed, step)
+		switch rng.Intn(10) {
+		case 0:
+			h.appendTurn()
+		case 1:
+			h.publishNextView()
+		case 2:
+			sessCopy := *sess
+			_, err := svc.Project(ctx, &sessCopy)
+			testutil.FailErr(t, "project", err)
+		case 3:
+			hist, err := svc.Load(ctx, sess)
+			testutil.FailErr(t, "load for preview", err)
+			err = svc.PreviewFitRequest(ctx, sess, hist, h.buildReq(hist, 0), &dispatchedHookBudgets{window: 131072})
+			testutil.FailErr(t, "preview fit", err)
+		case 4:
+			h.observe(h.fitOne(rng.Intn(2) == 0), true, label+"-failed")
+		case 5:
+			h.observe(h.fitOne(false), false, label+"-send")
+		case 6:
+			h.observe(h.fitOne(true), false, label+"-interleaved-send")
+		case 7:
+			reqA := h.fitOne(false)
+			h.appendTurn()
+			if rng.Intn(2) == 0 {
+				h.publishNextView()
+			}
+			reqB := h.fitOne(false)
+			if rng.Intn(2) == 0 {
+				h.observe(reqA, false, label+"-concurrent-A-first")
+				h.observe(reqB, false, label+"-concurrent-B-second")
+			} else {
+				h.observe(reqB, false, label+"-concurrent-B-first")
+				h.observe(reqA, false, label+"-concurrent-A-second")
+			}
+		case 8:
+			svc.ForgetSessionState(sess.ID)
+		case 9:
+			if len(h.canonical) > 0 {
+				ed := h.canonical[0]
+				ed.Content = fmt.Sprintf("edited-%d-%d", seed, step)
+				_, err := st.Transcript.UpdateMessage(ctx, sess.ID, ed.ID, ed)
+				testutil.FailErr(t, "edit covered row", err)
+				h.canonical, err = st.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "reload canonical", err)
+			}
+		}
+	}
+
+	h.appendTurn()
+	h.observe(h.fitOne(false), false, "final")
+}
+
+func assertSummaryReceiptsBetween(t *testing.T, stepLabel string, prevReq, req modelcall.CompletionRequest) {
+	t.Helper()
+	prevSums := extractSummaryDigests(prevReq.Messages)
+	curSums := extractSummaryDigests(req.Messages)
+	_, receipts := req.Provenance.History.Transition(prevReq.Provenance.History, prevReq.Provenance.History.Present)
+	anyChanged := false
+	for sid, prevDig := range prevSums {
+		if curDig, still := curSums[sid]; !still || curDig != prevDig {
+			anyChanged = true
+			if !hasSummaryReceiptFor(receipts, sid) {
+				t.Fatalf("%s: replaced/removed %s without naming it in receipts (gen %d -> %d, receipts=%+v)",
+					stepLabel, sid, prevReq.Debug.HistoryCut.Generation, req.Debug.HistoryCut.Generation, receipts)
+			}
+		}
+	}
+	for sid, curDig := range curSums {
+		if prevDig, existed := prevSums[sid]; !existed || prevDig != curDig {
+			anyChanged = true
+			if !hasSummaryReceiptFor(receipts, sid) {
+				t.Fatalf("%s: introduced/changed %s without naming it in receipts (gen %d -> %d, receipts=%+v)",
+					stepLabel, sid, prevReq.Debug.HistoryCut.Generation, req.Debug.HistoryCut.Generation, receipts)
+			}
+		}
+	}
+	if !anyChanged && req.Debug.HistoryCut.Generation == prevReq.Debug.HistoryCut.Generation {
+		for _, r := range receipts {
+			if r.Kind == modelcall.ReceiptSummaryPublished && r.SourceID != "" {
+				t.Fatalf("%s: emitted unexpected summary receipt %+v when summaries were unchanged", stepLabel, r)
+			}
+		}
 	}
 }
 
@@ -436,8 +448,10 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 	if !sawRecovery {
 		t.Fatalf("req3 missing ReceiptRecoveryChanged on authority flip: %+v", receipts3)
 	}
+}
 
-	// 3. Direct unit check of covered watermark change, middle-row insertion/deletion,
+func TestDispatchedCutsDetectsWatermarkRegressionAndConcurrentFitCut(t *testing.T) {
+	// 1. Direct unit check of covered watermark change, middle-row insertion/deletion,
 	// and reappearing rows when a cut moves back.
 	key := cutoffKey{generation: 1, provider: "mock", model: "mock", window: 131072}
 	r1 := api.Message{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: "u1"}
@@ -572,7 +586,7 @@ func TestSummaryPublishedAndWorkingSetAdvancedBetweenSameTwoSends(t *testing.T) 
 		{ID: "u-cur", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Long implementation turn.", ContentParts: []api.MessageContentPart{{Content: "Long implementation turn.", Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser}}},
 	}
 	appendAndReload(t, st, sess.ID, seed...)
-	body := "working-set pressure payload " + strings.Repeat("0123456789abcdef ", 40)
+	body := "working-set pressure payload " + strings.Repeat("0123456789abcdef ", 200)
 	for i := 1; i <= 4; i++ {
 		appendAndReload(t, st, sess.ID, turnExchange(i, body)...)
 	}

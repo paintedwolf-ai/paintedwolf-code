@@ -68,7 +68,7 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
-		historyState := buildHistoryCutState(build, history, fitted.Messages, m.cutoffs.consumeRebuilt(sess.ID))
+		historyState := buildHistoryCutState(*build, history, fitted.Messages, m.cutoffs.consumeRebuilt(sess.ID))
 		facts := historyState.Facts()
 		fitted.Debug.HistoryCut = facts
 		attachFittedProvenance(&fitted, sess.ID, facts, historyState, nil)
@@ -76,27 +76,19 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 	return fitted, err
 }
 
-func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, requestBuild, error) {
-	origReq := req
-	var policyGroups [][]api.Message
-	if !preview && policies != nil {
-		policyGroups = policies.PolicyMessageGroups(req.Messages)
-	}
-	cfg := m.compactionConfig(ctx, sess)
-	provider, model := m.Model(ctx, sess)
-	if model != "" {
-		req.Model = model
-	} else {
-		model = req.Model
-	}
-	projection := projectRequest(req.Messages, history)
-	canonicalSource := projection.history
+func (m *Service) prepareRequestBuild(
+	ctx context.Context,
+	sess *api.Session,
+	cfg compaction.CompactionConfig,
+	canonicalSource []api.Message,
+	preview bool,
+) ([]api.Message, *requestBuild, func([]api.Message)) {
 	rawView := m.requestView(ctx, sess)
-	appliedView := m.applyViewForRequest(ctx, sess, projection.history, rawView, preview)
+	appliedView := m.applyViewForRequest(ctx, sess, canonicalSource, rawView, preview)
 	view := appliedView.view
-	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(appliedView.messages, projection.history))
+	projected := api.DropDerivedMidTurnNotes(messageview.PreserveRequestIntent(appliedView.messages, canonicalSource))
 	key := m.cutoffKey(ctx, sess, cfg, view)
-	build := requestBuild{
+	build := &requestBuild{
 		view:            view,
 		key:             key,
 		authority:       m.renderingAuthorityKey(ctx, sess, cfg),
@@ -111,7 +103,7 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 	}
 	note := func(rows []api.Message) {
 		if !preview && m != nil && sess != nil {
-			fitMark, bodies := m.cutoffs.noteFitMark(key, sess.ID, projection.history, rows)
+			fitMark, bodies := m.cutoffs.noteFitMark(key, sess.ID, canonicalSource, rows)
 			if bodies > build.bodies {
 				build.bodies = bodies
 			}
@@ -123,6 +115,26 @@ func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []a
 			}
 		}
 	}
+	return projected, build, note
+}
+
+func (m *Service) fitRequest(ctx context.Context, sess *api.Session, history []api.Message, req modelcall.CompletionRequest, budgets RequestBudgets, policies RequestPolicies, preview bool) (modelcall.CompletionRequest, *requestBuild, error) {
+	origReq := req
+	var policyGroups [][]api.Message
+	if !preview && policies != nil {
+		policyGroups = policies.PolicyMessageGroups(req.Messages)
+	}
+	cfg := m.compactionConfig(ctx, sess)
+	provider, model := m.Model(ctx, sess)
+	if model != "" {
+		req.Model = model
+	} else {
+		model = req.Model
+	}
+	projection := projectRequest(req.Messages, history)
+	projected, build, note := m.prepareRequestBuild(ctx, sess, cfg, projection.history, preview)
+	key := build.key
+	view := build.view
 	recall := toolreach.FromContext(ctx).Status("recall") == toolreach.Callable
 	projected, omission, fitMark, bodies, err := m.applyFitCut(ctx, sess, recall, key, view, projected, cfg, preview)
 	if err != nil {

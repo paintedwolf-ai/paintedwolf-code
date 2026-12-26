@@ -133,8 +133,12 @@ func diffHistoryCutState(
 	hasPrev bool,
 	cur HistoryCutState,
 ) (string, string, []PromptChangeReceipt) {
-	var receipts []PromptChangeReceipt
 	rev := fmt.Sprintf("gen:%d", cur.Key.Generation)
+	if !hasPrev {
+		return diffColdHistoryCutState(cur, rev)
+	}
+
+	var receipts []PromptChangeReceipt
 	change := ""
 	limitingDim := ""
 	note := func(reason, dim string) {
@@ -146,39 +150,8 @@ func diffHistoryCutState(
 		}
 	}
 
-	if !hasPrev {
-		if cur.HasActiveCuts() {
-			dim := cur.WorkingSetLimitingDimension
-			if cur.FitOrd > 0 || cur.BodiesOrd > 0 {
-				dim = HistoryCutLimitTokens
-			} else if dim == "" {
-				dim = cur.TailLimitingDimension
-			}
-			note(HistoryCutChangeRebuilt, dim)
-		}
-		receipts = appendCutoffAdvanceReceipts(receipts, HistoryCutState{}, cur, rev, note)
-		receipts = appendCoverageNoticeReceipts(receipts, nil, cur.Notices, cur.FitOmissions, change, rev)
-		if change == HistoryCutChangeRebuilt && cur.MaxCanonicalOrd > 0 {
-			receipts = append(receipts, PromptChangeReceipt{
-				Kind:       ReceiptStateRebuilt,
-				Tier:       PromptSourceTierHistory,
-				OrdFrom:    1,
-				OrdThrough: cur.MaxCanonicalOrd,
-				Reason:     HistoryCutChangeRebuilt,
-				Revision:   rev,
-			})
-		}
-		return change, limitingDim, receipts
-	}
-
 	if cur.AnchorsRebuilt && cur.HasActiveCuts() {
-		dim := cur.WorkingSetLimitingDimension
-		if cur.FitOrd > 0 || cur.BodiesOrd > 0 {
-			dim = HistoryCutLimitTokens
-		} else if dim == "" {
-			dim = cur.TailLimitingDimension
-		}
-		note(HistoryCutChangeRebuilt, dim)
+		note(HistoryCutChangeRebuilt, activeCutDimension(cur))
 		if cur.MaxCanonicalOrd > 0 {
 			receipts = append(receipts, PromptChangeReceipt{
 				Kind:       ReceiptStateRebuilt,
@@ -192,6 +165,85 @@ func diffHistoryCutState(
 	}
 
 	var summaryCoveredFrom, summaryCoveredThrough int64
+	receipts, summaryCoveredFrom, summaryCoveredThrough = appendStructuralHistoryReceipts(receipts, prev, cur, rev, note)
+
+	var summariesChanged bool
+	receipts, summariesChanged = appendSummaryReceipts(receipts, prev.Summaries, cur.Summaries, change, rev)
+	if summariesChanged {
+		note(HistoryCutChangeViewChanged, "")
+	}
+
+	receipts = appendCutoffAdvanceReceipts(receipts, prev, cur, rev, note)
+	receipts = appendCoverageNoticeReceipts(receipts, prev.Notices, cur.Notices, cur.FitOmissions, change, rev)
+
+	// When tool-body projection moves back, previously projected tool bodies
+	// reappear in full form and need a scoped receipt.
+	if cur.BodiesOrd < prev.BodiesOrd {
+		from := max(int64(1), cur.BodiesOrd+1)
+		receipts = append(receipts, PromptChangeReceipt{
+			Kind:       ReceiptToolBodyProjected,
+			Tier:       PromptSourceTierHistory,
+			OrdFrom:    from,
+			OrdThrough: prev.BodiesOrd,
+			Reason:     HistoryCutChangeRebuilt,
+			Revision:   rev,
+		})
+		note(HistoryCutChangeRebuilt, "")
+	}
+
+	if change != HistoryCutChangeConfigChanged {
+		receipts = appendRetainedDiffReceipts(receipts, prev, cur, summaryCoveredFrom, summaryCoveredThrough, rev, note)
+	}
+
+	return change, limitingDim, receipts
+}
+
+func activeCutDimension(cur HistoryCutState) string {
+	if cur.FitOrd > 0 || cur.BodiesOrd > 0 {
+		return HistoryCutLimitTokens
+	}
+	if cur.WorkingSetLimitingDimension != "" {
+		return cur.WorkingSetLimitingDimension
+	}
+	return cur.TailLimitingDimension
+}
+
+func diffColdHistoryCutState(cur HistoryCutState, rev string) (string, string, []PromptChangeReceipt) {
+	var receipts []PromptChangeReceipt
+	change := ""
+	limitingDim := ""
+	note := func(reason, dim string) {
+		if change == "" {
+			change = reason
+			limitingDim = dim
+		} else if limitingDim == "" && dim != "" {
+			limitingDim = dim
+		}
+	}
+	if cur.HasActiveCuts() {
+		note(HistoryCutChangeRebuilt, activeCutDimension(cur))
+	}
+	receipts = appendCutoffAdvanceReceipts(receipts, HistoryCutState{}, cur, rev, note)
+	receipts = appendCoverageNoticeReceipts(receipts, nil, cur.Notices, cur.FitOmissions, change, rev)
+	if change == HistoryCutChangeRebuilt && cur.MaxCanonicalOrd > 0 {
+		receipts = append(receipts, PromptChangeReceipt{
+			Kind:       ReceiptStateRebuilt,
+			Tier:       PromptSourceTierHistory,
+			OrdFrom:    1,
+			OrdThrough: cur.MaxCanonicalOrd,
+			Reason:     HistoryCutChangeRebuilt,
+			Revision:   rev,
+		})
+	}
+	return change, limitingDim, receipts
+}
+
+func appendStructuralHistoryReceipts(
+	receipts []PromptChangeReceipt,
+	prev, cur HistoryCutState,
+	rev string,
+	note func(reason, dim string),
+) ([]PromptChangeReceipt, int64, int64) {
 	switch {
 	case cur.Key.Generation != prev.Key.Generation:
 		if cur.CoveredThroughOrd > 0 {
@@ -200,7 +252,6 @@ func diffHistoryCutState(
 			if prev.CoveredThroughOrd > 0 && prev.CoveredThroughOrd < cur.CoveredThroughOrd {
 				from = prev.CoveredThroughOrd + 1
 			}
-			summaryCoveredFrom, summaryCoveredThrough = from, cur.CoveredThroughOrd
 			receipts = append(receipts, PromptChangeReceipt{
 				Kind:       ReceiptSummaryPublished,
 				Tier:       PromptSourceTierHistory,
@@ -209,18 +260,18 @@ func diffHistoryCutState(
 				Reason:     HistoryCutChangeViewChanged,
 				Revision:   rev,
 			})
-		} else {
-			note(HistoryCutChangeLineageChanged, "")
-			if prev.CoveredThroughOrd > 0 {
-				receipts = append(receipts, PromptChangeReceipt{
-					Kind:       ReceiptLineageChanged,
-					Tier:       PromptSourceTierHistory,
-					OrdFrom:    1,
-					OrdThrough: prev.CoveredThroughOrd,
-					Reason:     "covered_source_changed",
-					Revision:   rev,
-				})
-			}
+			return receipts, from, cur.CoveredThroughOrd
+		}
+		note(HistoryCutChangeLineageChanged, "")
+		if prev.CoveredThroughOrd > 0 {
+			receipts = append(receipts, PromptChangeReceipt{
+				Kind:       ReceiptLineageChanged,
+				Tier:       PromptSourceTierHistory,
+				OrdFrom:    1,
+				OrdThrough: prev.CoveredThroughOrd,
+				Reason:     "covered_source_changed",
+				Revision:   rev,
+			})
 		}
 	case cur.CoveredThroughOrd != prev.CoveredThroughOrd || cur.CoveredThroughID != prev.CoveredThroughID:
 		note(HistoryCutChangeLineageChanged, "")
@@ -258,57 +309,39 @@ func diffHistoryCutState(
 			})
 		}
 	}
+	return receipts, 0, 0
+}
 
-	var summariesChanged bool
-	receipts, summariesChanged = appendSummaryReceipts(receipts, prev.Summaries, cur.Summaries, change, rev)
-	if summariesChanged {
+func appendRetainedDiffReceipts(
+	receipts []PromptChangeReceipt,
+	prev, cur HistoryCutState,
+	summaryCoveredFrom, summaryCoveredThrough int64,
+	rev string,
+	note func(reason, dim string),
+) []PromptChangeReceipt {
+	changedOrds, reappearedOrds, newlyCoveredOrds := diffRetainedRows(prev, cur, summaryCoveredFrom, summaryCoveredThrough)
+	if len(newlyCoveredOrds) > 0 {
 		note(HistoryCutChangeViewChanged, "")
+		for _, r := range buildDisjointReceipts(newlyCoveredOrds, ReceiptSummaryPublished, HistoryCutChangeViewChanged) {
+			r.Revision = rev
+			receipts = append(receipts, r)
+		}
 	}
-
-	receipts = appendCutoffAdvanceReceipts(receipts, prev, cur, rev, note)
-	receipts = appendCoverageNoticeReceipts(receipts, prev.Notices, cur.Notices, cur.FitOmissions, change, rev)
-
-	// When tool-body projection moves back, previously projected tool bodies
-	// reappear in full form and need a scoped receipt.
-	if cur.BodiesOrd < prev.BodiesOrd {
-		from := max(int64(1), cur.BodiesOrd+1)
-		receipts = append(receipts, PromptChangeReceipt{
-			Kind:       ReceiptToolBodyProjected,
-			Tier:       PromptSourceTierHistory,
-			OrdFrom:    from,
-			OrdThrough: prev.BodiesOrd,
-			Reason:     HistoryCutChangeRebuilt,
-			Revision:   rev,
-		})
+	if len(reappearedOrds) > 0 {
 		note(HistoryCutChangeRebuilt, "")
-	}
-
-	if change != HistoryCutChangeConfigChanged {
-		changedOrds, reappearedOrds, newlyCoveredOrds := diffRetainedRows(prev, cur, summaryCoveredFrom, summaryCoveredThrough)
-		if len(newlyCoveredOrds) > 0 {
-			note(HistoryCutChangeViewChanged, "")
-			for _, r := range buildDisjointReceipts(newlyCoveredOrds, ReceiptSummaryPublished, HistoryCutChangeViewChanged) {
-				r.Revision = rev
-				receipts = append(receipts, r)
-			}
-		}
-		if len(reappearedOrds) > 0 {
-			note(HistoryCutChangeRebuilt, "")
-			for _, r := range buildDisjointReceipts(reappearedOrds, ReceiptStateRebuilt, HistoryCutChangeRebuilt) {
-				r.Revision = rev
-				receipts = append(receipts, r)
-			}
-		}
-		if len(changedOrds) > 0 {
-			note(HistoryCutChangeLineageChanged, "")
-			for _, r := range buildDisjointReceipts(changedOrds, ReceiptLineageChanged, "retained_suffix_mutated") {
-				r.Revision = rev
-				receipts = append(receipts, r)
-			}
+		for _, r := range buildDisjointReceipts(reappearedOrds, ReceiptStateRebuilt, HistoryCutChangeRebuilt) {
+			r.Revision = rev
+			receipts = append(receipts, r)
 		}
 	}
-
-	return change, limitingDim, receipts
+	if len(changedOrds) > 0 {
+		note(HistoryCutChangeLineageChanged, "")
+		for _, r := range buildDisjointReceipts(changedOrds, ReceiptLineageChanged, "retained_suffix_mutated") {
+			r.Revision = rev
+			receipts = append(receipts, r)
+		}
+	}
+	return receipts
 }
 
 func appendCutoffAdvanceReceipts(

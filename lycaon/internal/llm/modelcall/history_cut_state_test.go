@@ -9,7 +9,16 @@ func digestForTest(s string) [sha256.Size]byte {
 	return sha256.Sum256([]byte(s))
 }
 
-func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
+func hasTestReceiptKind(rs []PromptChangeReceipt, k PromptChangeReceiptKind) bool {
+	for _, r := range rs {
+		if r.Kind == k {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHistoryCutStateColdAndRebuildTransitions(t *testing.T) {
 	// Absent state returns empty facts and nil receipts.
 	var empty HistoryCutState
 	if f, r := empty.Transition(HistoryCutState{}, false); f.Change != "" || len(r) != 0 {
@@ -55,14 +64,6 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 	if coldFacts.Change != HistoryCutChangeRebuilt || coldFacts.LimitingDimension != HistoryCutLimitTokens {
 		t.Fatalf("cold facts = %+v", coldFacts)
 	}
-	hasKind := func(rs []PromptChangeReceipt, k PromptChangeReceiptKind) bool {
-		for _, r := range rs {
-			if r.Kind == k {
-				return true
-			}
-		}
-		return false
-	}
 	for _, want := range []PromptChangeReceiptKind{
 		ReceiptStateRebuilt,
 		ReceiptToolBodyProjected,
@@ -71,7 +72,7 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 		ReceiptTailCutoffAdvanced,
 		ReceiptOmissionInterval,
 	} {
-		if !hasKind(coldReceipts, want) {
+		if !hasTestReceiptKind(coldReceipts, want) {
 			t.Fatalf("cold receipts missing %s: %+v", want, coldReceipts)
 		}
 	}
@@ -79,9 +80,27 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 	// AnchorsRebuilt on a warm ledger emits state_rebuilt.
 	rebuilt := cold.Clone()
 	rebuilt.AnchorsRebuilt = true
-	if f, rs := rebuilt.Transition(cold, true); f.Change != HistoryCutChangeRebuilt || !hasKind(rs, ReceiptStateRebuilt) {
+	if f, rs := rebuilt.Transition(cold, true); f.Change != HistoryCutChangeRebuilt || !hasTestReceiptKind(rs, ReceiptStateRebuilt) {
 		t.Fatalf("AnchorsRebuilt = %+v, %+v", f, rs)
 	}
+
+	// Notice disappearance + bodies regression + cut moving back (rows reappearing).
+	back := HistoryCutState{
+		Present:         true,
+		Key:             baseKey,
+		Authority:       "recall=false",
+		RetainedDigests: map[int64][sha256.Size]byte{1: digestForTest("r1"), 2: digestForTest("r2"), 3: digestForTest("intent-3"), 7: digestForTest("row-7"), 8: digestForTest("row-8")},
+		LastRetainedOrd: 8,
+		MaxCanonicalOrd: 8,
+	}
+	fBack, rBack := back.Transition(cold, true)
+	if fBack.Change != HistoryCutChangeRebuilt || !hasTestReceiptKind(rBack, ReceiptStateRebuilt) || !hasTestReceiptKind(rBack, ReceiptToolBodyProjected) || !hasTestReceiptKind(rBack, ReceiptOmissionInterval) {
+		t.Fatalf("cut regression = %+v, %+v", fBack, rBack)
+	}
+}
+
+func TestHistoryCutStateGenerationInvalidationAndConfigTransitions(t *testing.T) {
+	baseKey := HistoryCutKey{Generation: 0, Provider: "anthropic", Model: "claude-sonnet", Window: 131072, Hard: 118000, Target: 90000}
 
 	// Generation 0 -> 1 with summary A, then 1 -> 2 replacing summary A with B.
 	gen1 := HistoryCutState{
@@ -133,43 +152,29 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 		MaxCanonicalOrd: 7,
 	}
 	fInv, rInv := gen0Invalid.Transition(gen2, true)
-	if fInv.Change != HistoryCutChangeLineageChanged || !hasKind(rInv, ReceiptLineageChanged) || !hasKind(rInv, ReceiptStateRebuilt) {
+	if fInv.Change != HistoryCutChangeLineageChanged || !hasTestReceiptKind(rInv, ReceiptLineageChanged) || !hasTestReceiptKind(rInv, ReceiptStateRebuilt) {
 		t.Fatalf("invalidation = %+v, %+v", fInv, rInv)
 	}
 
 	// Covered watermark change with same generation.
 	wmChanged := gen1.Clone()
 	wmChanged.CoveredThroughID = "m4-alt"
-	if f, rs := wmChanged.Transition(gen1, true); f.Change != HistoryCutChangeLineageChanged || !hasKind(rs, ReceiptLineageChanged) {
+	if f, rs := wmChanged.Transition(gen1, true); f.Change != HistoryCutChangeLineageChanged || !hasTestReceiptKind(rs, ReceiptLineageChanged) {
 		t.Fatalf("watermark change = %+v, %+v", f, rs)
 	}
 
 	// Config change (window doubled).
 	cfgChanged := gen1.Clone()
 	cfgChanged.Key.Window *= 2
-	if f, rs := cfgChanged.Transition(gen1, true); f.Change != HistoryCutChangeConfigChanged || !hasKind(rs, ReceiptConfigChanged) {
+	if f, rs := cfgChanged.Transition(gen1, true); f.Change != HistoryCutChangeConfigChanged || !hasTestReceiptKind(rs, ReceiptConfigChanged) {
 		t.Fatalf("config change = %+v, %+v", f, rs)
 	}
 
 	// Rendering authority flip.
 	authChanged := gen1.Clone()
 	authChanged.Authority = "recall=true"
-	if rs := authChanged.TransitionReceipts(gen1, true); !hasKind(rs, ReceiptRecoveryChanged) {
+	if rs := authChanged.TransitionReceipts(gen1, true); !hasTestReceiptKind(rs, ReceiptRecoveryChanged) {
 		t.Fatalf("authority change missing ReceiptRecoveryChanged: %+v", rs)
-	}
-
-	// Notice disappearance + bodies regression + cut moving back (rows reappearing).
-	back := HistoryCutState{
-		Present:         true,
-		Key:             baseKey,
-		Authority:       "recall=false",
-		RetainedDigests: map[int64][sha256.Size]byte{1: digestForTest("r1"), 2: digestForTest("r2"), 3: digestForTest("intent-3"), 7: digestForTest("row-7"), 8: digestForTest("row-8")},
-		LastRetainedOrd: 8,
-		MaxCanonicalOrd: 8,
-	}
-	fBack, rBack := back.Transition(cold, true)
-	if fBack.Change != HistoryCutChangeRebuilt || !hasKind(rBack, ReceiptStateRebuilt) || !hasKind(rBack, ReceiptToolBodyProjected) || !hasKind(rBack, ReceiptOmissionInterval) {
-		t.Fatalf("cut regression = %+v, %+v", fBack, rBack)
 	}
 
 	// Retained suffix mutation (edited ord 5 + unexplained deletion of ord 6).
@@ -177,7 +182,7 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 	mut.RetainedDigests = map[int64][sha256.Size]byte{5: digestForTest("r5-edited")}
 	mut.LastRetainedOrd = 5
 	mut.MaxCanonicalOrd = 5
-	if f, rs := mut.Transition(gen1, true); f.Change != HistoryCutChangeLineageChanged || !hasKind(rs, ReceiptLineageChanged) {
+	if f, rs := mut.Transition(gen1, true); f.Change != HistoryCutChangeLineageChanged || !hasTestReceiptKind(rs, ReceiptLineageChanged) {
 		t.Fatalf("retained mutation = %+v, %+v", f, rs)
 	}
 
@@ -185,7 +190,7 @@ func TestHistoryCutStateTransitionCoversAllPaths(t *testing.T) {
 	// existing summary without a generation change emits ReceiptSummaryPublished.
 	preservedIntent := gen1.Clone()
 	preservedIntent.RetainedDigests[3] = digestForTest("intent-3")
-	if f, rs := gen1.Transition(preservedIntent, true); f.Change != HistoryCutChangeViewChanged || !hasKind(rs, ReceiptSummaryPublished) {
+	if f, rs := gen1.Transition(preservedIntent, true); f.Change != HistoryCutChangeViewChanged || !hasTestReceiptKind(rs, ReceiptSummaryPublished) {
 		t.Fatalf("folded intent = %+v, %+v", f, rs)
 	}
 
