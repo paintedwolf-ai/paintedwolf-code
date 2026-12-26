@@ -96,6 +96,7 @@ func TestResolvePendingFeedbackStopsOnMissingPhase(t *testing.T) {
 
 	withoutPhases := manifest
 	withoutPhases.Phases = nil
+	withoutPhases.PhaseDefs = nil
 	mgr.Feedback.Resolver.Runs = nil
 	mgr.Feedback.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
 		"ask-user-host@1.0.0": withoutPhases,
