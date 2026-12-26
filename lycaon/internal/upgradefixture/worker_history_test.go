@@ -50,16 +50,19 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	readOnly, err := db.OpenReadOnly(t.Context(), filepath.Join(dataDir, "store.db"))
 	testutil.FailErr(t, "open read-only verification database", err)
 	defer func() { _ = readOnly.Close() }()
-	testutil.FailErr(t, "reconstruct retained worker", VerifyWorkerHistory(t.Context(), readOnly, dataDir, attached.ID, evidence))
 	verify := func() error {
 		return VerifyWorkerHistory(t.Context(), readOnly, dataDir, attached.ID, evidence)
 	}
+	testutil.FailErr(t, "reconstruct retained worker", verify())
 	meta, err := workspace.ReadBranchMeta(dataDir, task.WorkspaceRoot)
 	testutil.FailErr(t, "read publication", err)
 	if meta.LastPublishedCheckpointID == "" || meta.LastPublishedCheckpointDigest == "" {
 		t.Fatal("worker did not publish a checkpoint with its digest")
 	}
-	installed := meta.CheckpointStoreDir
+	installed := filepath.Join(enginepaths.WorkerRecoveryRootUnder(dataDir), "checkpoints")
+	if meta.CheckpointStoreDir != installed {
+		t.Fatalf("unexpected fixture store %q", meta.CheckpointStoreDir)
+	}
 	original := filepath.Join(t.TempDir(), "original")
 	meta.CheckpointStoreDir = original
 	dir := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
@@ -86,8 +89,14 @@ func TestWorkerFixtureReconstructsAfterOriginalWorkspaceRemoval(t *testing.T) {
 	}
 	meta.LastPublishedCheckpointDigest = correct
 	testutil.FailErr(t, "restore expected digest", workspace.WriteJobMeta(dir, meta))
+	expected := evidence.Overlay["new.txt"]
 	evidence.Overlay["new.txt"] = digest([]byte("wrong\n"))
 	if err := verify(); err == nil {
 		t.Fatal("changed semantic expectation passed")
+	}
+	evidence.Overlay["new.txt"] = expected
+	testutil.FailErr(t, "remove worker record", os.Rename(dir, filepath.Join(t.TempDir(), "record")))
+	if err := verify(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing worker record: %v", err)
 	}
 }
