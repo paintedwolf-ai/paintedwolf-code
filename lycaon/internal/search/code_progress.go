@@ -50,16 +50,13 @@ func appendFinishedCandidateRoot(base *finishedCandidateRoots, root finishedCand
 	return next
 }
 
-func appendUnprovenContinuationGap(report *ExecutorReport) {
+func appendContinuationGap(report *ExecutorReport, reason IssueReason) {
 	for _, issue := range report.Issues {
-		if issue.Executor == ExecutorCode && issue.Reason == IssueWatchUnproven {
+		if issue.Executor == ExecutorCode && issue.Reason == reason {
 			return
 		}
 	}
-	report.Issues = append(report.Issues, Issue{
-		Executor: ExecutorCode,
-		Reason:   IssueWatchUnproven,
-	})
+	report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: reason})
 }
 
 func checkCandidateWatchFreshness(ctx context.Context, rootPath string, savedEpoch repochange.Epoch, wasWatched bool) (stale, provenOrdered bool, err error) {
@@ -132,11 +129,10 @@ func (e *CodeExecutor) discoverCandidates(ctx context.Context, leg *CodePlanLeg,
 			return report, err
 		}
 		if stale {
-			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-			return report, nil
+			appendContinuationGap(&report, IssueCatalogRefreshing)
 		}
 		if unproven {
-			appendUnprovenContinuationGap(&report)
+			appendContinuationGap(&report, IssueWatchUnproven)
 		}
 	}
 	for progress.Root < len(leg.PathRoots) {
@@ -192,28 +188,22 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 	epoch := repochange.CurrentEpoch(gen.rootPath)
 	watch := repochange.Coverage(gen.rootPath)
 	if progress.Revision != 0 {
-		if progress.Instance != gen.reader.Status.Instance ||
-			progress.Revision != gen.reader.Status.Revision ||
-			progress.Epoch != epoch {
-			// The caller invalidates confirmed declarations as well. Do not splice
-			// generations if publication raced the caller's initial snapshot.
-			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-			return false, nil
+		// The cursor is a path, so it holds in any later generation. Files before
+		// it may have changed since they were listed, which the report says.
+		changed := progress.Instance != gen.reader.Status.Instance ||
+			progress.Revision != gen.reader.Status.Revision || progress.Epoch != epoch
+		if !changed {
+			stale, provenOrdered, err := checkCandidateWatchFreshness(ctx, gen.rootPath, progress.Epoch, progress.watched)
+			if err != nil {
+				return false, err
+			}
+			changed = stale
+			if !stale && !provenOrdered {
+				appendContinuationGap(report, IssueWatchUnproven)
+			}
 		}
-		if !watch.Complete && (gen.reader.Status.ValidatedAt.IsZero() || time.Since(gen.reader.Status.ValidatedAt) > repochange.CoverageRevalidationInterval) {
-			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-			return false, nil
-		}
-		stale, provenOrdered, err := checkCandidateWatchFreshness(ctx, gen.rootPath, progress.Epoch, progress.watched)
-		if err != nil {
-			return false, err
-		}
-		if stale {
-			report.Issues = append(report.Issues, Issue{Executor: ExecutorCode, Reason: IssueCatalogRefreshing})
-			return false, nil
-		}
-		if !provenOrdered {
-			appendUnprovenContinuationGap(report)
+		if changed {
+			appendContinuationGap(report, IssueCatalogRefreshing)
 		}
 	} else {
 		progress.Revision = gen.reader.Status.Revision
@@ -232,7 +222,7 @@ func (e *CodeExecutor) candidatePageScan(ctx context.Context, gen codeGeneration
 			return false, err
 		}
 		if len(entries) == 0 {
-			return coverage.DiscoveryComplete && !coverage.Refreshing, nil
+			return coverage.DiscoveryComplete, nil
 		}
 		files := codeFilesFromEntries(gen.root, gen.rootID, gen.rootPath, entries)
 		jobs, warming, _ := e.contentJobs(ctx, gen, paths.codeScope(), entries, files, spec, &report.Code, nil, nil, nil, nil)

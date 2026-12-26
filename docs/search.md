@@ -60,7 +60,11 @@ Each request has a wall clock, short for the first interactive answer and longer
 
 Declarations are a federated result kind, `kind:symbol`, found live by a third leg. A query gets the leg when it is one positive term with no whitespace and regex is off, because declaration names have no spaces. Only declarations answer (functions, methods, types, classes, constants); a mention never does.
 
-There is no durable symbol index. Content search nominates files, and outline analysis confirms declarations, the same discovery Go to definition uses. Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress bound to the catalog generation and content epoch, so a retry advances without trusting old bytes. Warming can recover on its own; a terminal resource bound says so.
+There is no durable symbol index. Content search nominates files, and outline analysis confirms declarations, the same discovery Go to definition uses. Names rank by how they match, ignoring case: exact, then prefix, then word starts, then abbreviations, then substrings. The leg's clock is split between discovery and outlining, and unfinished work is kept as small disposable progress, so a retry advances.
+
+Each file answers for itself. Before an answer leaves the host, every file with a shown declaration is checked against the state it was read in; a changed one is read again and its declarations replaced, a removed one drops out, and an unreadable one is named. A change elsewhere in the project takes no hit away: the search goes on from the path it had reached and names the change, because a file already passed may have gained a match. The next search finds it.
+
+Warming can recover on its own; a terminal resource bound says so.
 
 ## Federation and the store projection
 

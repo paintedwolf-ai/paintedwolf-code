@@ -3,6 +3,7 @@ package symbolsearch
 import (
 	"context"
 	"errors"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ type Request struct {
 	// AbbreviationWall bounds the abbreviation pass; zero uses AbbreviationWall.
 	AbbreviationWall time.Duration
 	OutlineWall      time.Duration
-	// Progress retains bounded work between requests with the same source identity.
+	// Progress retains bounded work between requests for the same query and scope.
 	Progress *Progress
 }
 
@@ -71,6 +72,10 @@ type Match struct {
 // own spelling, the whole name, a prefix, a word start, an abbreviation, then
 // a substring.
 func (m Match) MatchRank() int { return int(m.tier) }
+
+func (m Match) file() projectsource.DeclarationFileKey {
+	return projectsource.DeclarationFileKey{RootID: m.RootID, Path: m.Path}
+}
 
 // Result is the ranked match list for one query.
 type Result struct {
@@ -136,23 +141,25 @@ func Run(
 	if progress == nil {
 		progress = &Progress{}
 	}
-	fileDigests := make(map[projectsource.DeclarationFileKey]string, len(progress.fileDigests))
-	for k, v := range progress.fileDigests {
-		fileDigests[k] = v
+	versions := maps.Clone(progress.versions)
+	if versions == nil {
+		versions = map[projectsource.DeclarationFileKey]projectsource.DeclarationVersion{}
 	}
 	run := &symbolSearchRun{
 		p: p, search: search, matcher: newSymbolNameMatcher(query),
 		caseSensitive: req.CaseSensitive, exact: req.Exact, roots: roots,
 		admits:   req.Admits,
 		excludes: req.ExcludeDirs, filesLeft: OutlineFileCap,
-		matches:     append([]Match(nil), progress.matches...),
-		fileDigests: fileDigests,
+		matches:  append([]Match(nil), progress.matches...),
+		versions: versions,
+		readNow:  map[projectsource.DeclarationFileKey]bool{},
+		trimmed:  progress.trimmed,
 	}
 	outlineWall := req.OutlineWall
 	if outlineWall <= 0 {
 		outlineWall = wall
 	}
-	fullPage, err := run.advance(ctx, query, limit, wall, abbreviationWall, outlineWall, progress, req.Progress != nil)
+	err = run.advance(ctx, query, limit, wall, abbreviationWall, outlineWall, progress, req.Progress != nil)
 	if err != nil {
 		run.saveProgress(progress)
 		return Result{}, err
@@ -160,7 +167,7 @@ func Run(
 
 	matches := run.matches
 	sort.SliceStable(matches, func(i, j int) bool { return symbolMatchLess(matches[i], matches[j]) })
-	limited := fullPage || len(matches) > limit
+	limited := progress.pageFull || run.trimmed || len(matches) > limit
 	if len(matches) > limit {
 		matches = matches[:limit]
 	}
@@ -209,7 +216,9 @@ type symbolSearchRun struct {
 	admits        func(rootID, path, name string) bool
 	filesLeft     int
 	matches       []Match
-	fileDigests   map[projectsource.DeclarationFileKey]string
+	versions      map[projectsource.DeclarationFileKey]projectsource.DeclarationVersion
+	readNow       map[projectsource.DeclarationFileKey]bool // read by this request
+	trimmed       bool
 	incomplete    bool
 	coverage      projectsource.DeclarationCoverage
 	passes        []Pass

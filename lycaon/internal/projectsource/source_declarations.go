@@ -6,6 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 // DeclarationMatch selects how discovery matches a pattern in file content.
@@ -139,29 +141,66 @@ func parseDeclarations[T any](
 
 // ReadSourceDeclarations reads and analyzes one root-relative source file.
 func ReadSourceDeclarations(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, bool) {
-	syms, content, _, ok := ReadSourceDeclarationsVersioned(ctx, p, rootID, rel)
-	return syms, content, ok
+	if ctx.Err() != nil {
+		return nil, "", false
+	}
+	source, err := ReadDeclarationSource(p, rootID, rel)
+	if err != nil {
+		return nil, "", false
+	}
+	symbols, err := source.Declarations(ctx)
+	return symbols, source.Content, err == nil
 }
 
-// ReadSourceDeclarationsVersioned reads and analyzes one root-relative source
-// file through the root-confined reader, returning the raw content SHA-256
-// observed at that exact read alongside the extracted declarations and text.
-func ReadSourceDeclarationsVersioned(ctx context.Context, p ProjectSource, rootID, rel string) ([]SourceSymbol, string, string, bool) {
-	if err := ctx.Err(); err != nil {
-		return nil, "", "", false
-	}
-	read, err := ReadProjectSource(p, SourceReadRequest{Path: rel, RootID: rootID})
+// DeclarationVersion identifies the state of a file its declarations came from.
+type DeclarationVersion struct {
+	SHA256 string
+	File   fspath.FileObservation
+}
+
+// DeclarationSource is one read of a source file through the root-confined reader.
+type DeclarationSource struct {
+	Version DeclarationVersion
+	Content string
+	path    string
+}
+
+// ReadDeclarationSource reads one root-relative source file without analyzing it.
+func ReadDeclarationSource(p ProjectSource, rootID, rel string) (DeclarationSource, error) {
+	observation, err := ObserveProjectSource(p, SourceReadRequest{Path: rel, RootID: rootID})
 	if err != nil {
-		return nil, "", "", false
+		return DeclarationSource{}, err
 	}
-	syms, err := SourceSymbolsForContent(ctx, rel, []byte(read.Content))
-	if err != nil || ctx.Err() != nil {
-		return nil, "", "", false
+	read, err := observation.Project()
+	if err != nil {
+		return DeclarationSource{}, err
 	}
-	if len(syms) > SourceSymbolsMaxEntries {
-		syms = syms[:SourceSymbolsMaxEntries]
+	return DeclarationSource{
+		Version: DeclarationVersion{SHA256: observation.Revision.SHA256, File: observation.File},
+		Content: read.Content,
+		path:    rel,
+	}, nil
+}
+
+// Declarations analyzes the bytes that were read.
+func (s DeclarationSource) Declarations(ctx context.Context) ([]SourceSymbol, error) {
+	symbols, err := SourceSymbolsForContent(ctx, s.path, []byte(s.Content))
+	if err == nil {
+		err = ctx.Err()
 	}
-	return syms, read.Content, read.SHA256, true
+	if err != nil {
+		return nil, err
+	}
+	return symbols[:min(len(symbols), SourceSymbolsMaxEntries)], nil
+}
+
+// ObserveDeclarationFile reports the state of a source file without reading it.
+func ObserveDeclarationFile(p ProjectSource, rootID, rel string) (fspath.FileObservation, error) {
+	target, err := resolveSourceReadTarget(p, rel, rootID)
+	if err != nil {
+		return fspath.FileObservation{}, err
+	}
+	return fspath.ObserveFile(target.info), nil
 }
 
 type DeclarationGapReason string
@@ -179,8 +218,9 @@ const (
 )
 
 // declarationGapRetryable declares, for every gap reason, whether a later
-// pass can close the gap: a time budget that ran out, or a catalog or index
-// still warming. The other reasons are reported as coverage gaps.
+// pass of the same search can close the gap: a time budget that ran out, or a
+// catalog or index still warming. The other reasons are reported as coverage
+// gaps; a change behind the cursor is found by the next search.
 var declarationGapRetryable = map[DeclarationGapReason]bool{
 	DeclarationPending:           false,
 	DeclarationTimeBudget:        true,
@@ -188,7 +228,7 @@ var declarationGapRetryable = map[DeclarationGapReason]bool{
 	DeclarationFilesSkipped:      false,
 	DeclarationCatalogWarming:    true,
 	DeclarationCatalogIncomplete: true,
-	DeclarationCatalogRefreshing: true,
+	DeclarationCatalogRefreshing: false,
 	DeclarationIndexWarming:      true,
 }
 

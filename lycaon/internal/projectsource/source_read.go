@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -70,14 +71,16 @@ type SourceReadObservation struct {
 	Path                  string
 	RootID                string
 	Revision              SourceRevision
-	OverLimit             bool
-	SizeBytes             int64
-	MTime                 time.Time
-	MIME                  string
-	Writable              bool
-	sniff                 []byte
-	image                 bool
-	decodeAs              string
+	// File is the state of the file just before its bytes were read.
+	File      fspath.FileObservation
+	OverLimit bool
+	SizeBytes int64
+	MTime     time.Time
+	MIME      string
+	Writable  bool
+	sniff     []byte
+	image     bool
+	decodeAs  string
 }
 
 // SourceReadResult is sandbox-validated file content or metadata for GET …/source.
@@ -180,12 +183,6 @@ func openInternalSourceRead(p ProjectSource, pathQuery, rootID string) (sourceRe
 
 // ObserveProjectSource reads one source fact under the citation jail.
 func ObserveProjectSource(p ProjectSource, req SourceReadRequest) (*SourceReadObservation, error) {
-	return ObserveProjectSourceBounded(p, req, SourceReadMaxBytes)
-}
-
-// ObserveProjectSourceBounded reads one source fact under the citation jail,
-// enforcing maxBytes against the opened file's size before reading file bytes.
-func ObserveProjectSourceBounded(p ProjectSource, req SourceReadRequest, maxBytes int64) (*SourceReadObservation, error) {
 	if p == nil {
 		return nil, ErrSourceNoRoot
 	}
@@ -199,9 +196,6 @@ func ObserveProjectSourceBounded(p ProjectSource, req SourceReadRequest, maxByte
 	if req.DecodeAs != "" && req.DecodeAs != textfile.UTF16LE && req.DecodeAs != textfile.UTF16BE {
 		return nil, ErrSourceDecodeAsInvalid
 	}
-	if maxBytes <= 0 || maxBytes > SourceReadMaxBytes {
-		maxBytes = SourceReadMaxBytes
-	}
 
 	target, f, err := openSourceRead(p, req.Path, req.RootID)
 	if err != nil {
@@ -210,19 +204,7 @@ func ObserveProjectSourceBounded(p ProjectSource, req SourceReadRequest, maxByte
 	defer func() { _ = f.Close() }()
 
 	size := target.info.Size()
-	overLimit := size > maxBytes
-	if maxBytes < SourceReadMaxBytes && overLimit {
-		return &SourceReadObservation{
-			OutsideParentIdentity: target.outsideParentIdentity,
-			Path:                  target.path,
-			OverLimit:             true,
-			SizeBytes:             size,
-			MTime:                 target.info.ModTime().UTC(),
-			RootID:                target.rootID,
-			Writable:              SourceFileWritable(uint32(target.info.Mode().Perm())),
-		}, nil
-	}
-
+	overLimit := size > SourceReadMaxBytes
 	sniffLen := int64(sourceSniffPrefixBytes)
 	if size < sniffLen {
 		sniffLen = size
@@ -244,6 +226,7 @@ func ObserveProjectSourceBounded(p ProjectSource, req SourceReadRequest, maxByte
 		MTime:                 target.info.ModTime().UTC(),
 		MIME:                  mime,
 		RootID:                target.rootID,
+		File:                  fspath.ObserveFile(target.info),
 		Writable:              writable,
 		sniff:                 sniffBuf,
 		image:                 image,

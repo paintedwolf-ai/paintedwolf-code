@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"sync"
 	"time"
 
@@ -13,18 +13,11 @@ import (
 	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/search"
-	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 )
 
 const symbolProgressLimit = 16
 const symbolProgressTTL = 2 * time.Minute
-
-// symbolRevalidateByteLimit bounds total bytes re-read during one resumed
-// slice's freshness check under the normal outline allocation. Retained files
-// that cannot be verified within this budget (or within the outline deadline)
-// are surgically dropped and re-queued rather than resetting all progress.
-const symbolRevalidateByteLimit int64 = 2 << 20
 
 type symbolProgressCache struct {
 	mu      sync.Mutex
@@ -36,125 +29,56 @@ type symbolProgressEntry struct {
 	gate      chan struct{}
 	users     int
 	used      time.Time
-	stamp     string
+	began     symbolRootEpochs
 	state     symbolsearch.Progress
 	discovery projectsource.DeclarationSearch
 }
 
-func (e *symbolProgressEntry) reset(stamp string, discovery projectsource.DeclarationSearch) {
+// begin starts the entry's search over.
+func (e *symbolProgressEntry) begin(p *project.Project, leg *search.SymbolPlanLeg, roots []string) {
 	e.state = symbolsearch.Progress{}
-	e.discovery = discovery
-	e.stamp = stamp
+	e.discovery = declarationSearchIn(leg.DiscoveryScope(), leg.Flags.Include, leg.Flags.Exclude, leg.IncludeDependencies)
+	e.began = currentSymbolRootEpochs(p, roots)
 }
 
-// revalidateRetainedMatches re-observes retained match files through the
-// root-confined projectsource reader under ctx and byteLimit, enforcing the
-// byte budget BEFORE reading at the source owner. Changed files are surgically
-// dropped and re-queued; over-budget or timed-out files are classified as
-// deferred (dropped without prepending to pending so later candidates are never
-// starved) and reported via deferredCount for explicit scoped gap reporting.
-func (e *symbolProgressEntry) revalidateRetainedMatches(ctx context.Context, p *project.Project, byteLimit int64) (revalidatedFiles int, rereadBytes int64, deferredCount int) {
-	digests := e.state.RetainedFileDigests()
-	if len(digests) == 0 {
-		return 0, 0, 0
-	}
-	keys := make([]projectsource.DeclarationFileKey, 0, len(digests))
-	for key := range digests {
-		keys = append(keys, key)
-	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].RootID != keys[j].RootID {
-			return keys[i].RootID < keys[j].RootID
-		}
-		return keys[i].Path < keys[j].Path
-	})
-	var changed map[projectsource.DeclarationFileKey]bool
-	var deferred map[projectsource.DeclarationFileKey]bool
-	markChanged := func(key projectsource.DeclarationFileKey) {
-		if changed == nil {
-			changed = map[projectsource.DeclarationFileKey]bool{}
-		}
-		changed[key] = true
-	}
-	markDeferred := func(key projectsource.DeclarationFileKey) {
-		if deferred == nil {
-			deferred = map[projectsource.DeclarationFileKey]bool{}
-		}
-		deferred[key] = true
-	}
-	for _, key := range keys {
-		wantSHA := digests[key]
-		if wantSHA == "" {
-			markChanged(key)
-			continue
-		}
-		remaining := byteLimit - rereadBytes
-		if ctx.Err() != nil || (byteLimit > 0 && remaining <= 0) {
-			markDeferred(key)
-			continue
-		}
-		obs, err := projectsource.ObserveProjectSourceBounded(p, projectsource.SourceReadRequest{
-			RootID: key.RootID,
-			Path:   key.Path,
-		}, remaining)
-		if err != nil {
-			markChanged(key)
-			continue
-		}
-		if obs.OverLimit {
-			// File exceeds remaining pre-read validation budget (or max read cap):
-			// defer without reading bytes and without starving later candidates.
-			markDeferred(key)
-			continue
-		}
-		revalidatedFiles++
-		rereadBytes += obs.SizeBytes
-		if obs.Revision.SHA256 != wantSHA {
-			markChanged(key)
-		}
-	}
-	if len(changed) > 0 {
-		e.state.DropAndRequeueFiles(changed)
-	}
-	if len(deferred) > 0 {
-		e.state.DropDeferredFiles(deferred)
-	}
-	return revalidatedFiles, rereadBytes, len(deferred)
+// finish drops the state of a search that has nothing left to resume.
+func (e *symbolProgressEntry) finish() {
+	e.state = symbolsearch.Progress{}
+	e.discovery = nil
+	e.began = nil
 }
 
-type symbolSourceStamp struct {
-	Root        string
-	Revision    uint64
-	Instance    uint64
-	Epoch       repochange.Epoch
-	ValidatedAt time.Time
-}
+// symbolRootEpochs is each searched root's change generation when a search began.
+type symbolRootEpochs map[string]repochange.Epoch
 
-func symbolStamp(ctx context.Context, p *project.Project, rootIDs []string) (string, error) {
-	var stamps []symbolSourceStamp
+func currentSymbolRootEpochs(p *project.Project, rootIDs []string) symbolRootEpochs {
+	epochs := symbolRootEpochs{}
 	for _, root := range p.Roots {
-		selected := len(rootIDs) == 0
-		for _, id := range rootIDs {
-			selected = selected || id == root.ID
+		if len(rootIDs) == 0 || slices.Contains(rootIDs, root.ID) {
+			epochs[root.Path] = repochange.CurrentEpoch(root.Path)
 		}
-		if !selected {
-			continue
-		}
-		status, err := sourcecatalog.Process().Trees.IndexStatus(ctx, p.ID, sourcecatalog.Root{ID: root.ID, Path: root.Path})
-		if err != nil {
-			return "", err
-		}
-		stamps = append(stamps, symbolSourceStamp{Root: root.Path, Revision: status.Revision, Instance: status.Instance, Epoch: repochange.CurrentEpoch(root.Path), ValidatedAt: status.ValidatedAt})
 	}
-	body, err := json.Marshal(stamps)
-	return string(body), err
+	return epochs
+}
+
+// moved reports whether a root changed since the search began. Files read
+// before the change may have gained a match since.
+func (e symbolRootEpochs) moved() bool {
+	for path, epoch := range e {
+		if !repochange.EpochCurrent(path, epoch) {
+			return true
+		}
+	}
+	return false
 }
 
 // acquire serializes one query without blocking unrelated queries. Entries hold
 // no readers, goroutines, or preparation jobs and expire on bounded LRU use.
 func (c *symbolProgressCache) acquire(ctx context.Context, p *project.Project, leg *search.SymbolPlanLeg, roots []string, retain bool) (*symbolProgressEntry, func(), error) {
 	if !retain {
-		return unretainedSymbolProgress(ctx, p, leg, roots)
+		entry := &symbolProgressEntry{}
+		entry.begin(p, leg, roots)
+		return entry, func() {}, nil
 	}
 	body, err := json.Marshal(struct {
 		Project             string
@@ -217,34 +141,10 @@ func (c *symbolProgressCache) acquire(ctx context.Context, p *project.Project, l
 		return nil, nil, ctx.Err()
 	}
 	release := func() { entry.gate <- struct{}{}; withdraw() }
-	stamp, err := symbolStamp(ctx, p, roots)
-	if err != nil {
-		release()
-		return nil, nil, err
-	}
-	if entry.discovery == nil || entry.stamp != stamp || !symbolEpochsCurrent(entry.stamp) {
-		entry.reset(stamp, declarationSearchIn(leg.DiscoveryScope(), leg.Flags.Include, leg.Flags.Exclude, leg.IncludeDependencies))
+	if entry.discovery == nil {
+		entry.begin(p, leg, roots)
 	}
 	return entry, release, nil
-}
-
-func symbolEpochsCurrent(stamp string) bool {
-	var sources []symbolSourceStamp
-	if json.Unmarshal([]byte(stamp), &sources) != nil {
-		return false
-	}
-	for _, source := range sources {
-		if !repochange.EpochCurrent(source.Root, source.Epoch) {
-			return false
-		}
-		// Incomplete watches trust an observed generation only within the catalog
-		// reconciliation interval; discovery coverage gaps remain independent.
-		if !repochange.Coverage(source.Root).Complete &&
-			(source.ValidatedAt.IsZero() || time.Since(source.ValidatedAt) > repochange.CoverageRevalidationInterval) {
-			return false
-		}
-	}
-	return true
 }
 
 // Tag every AST node: AND and OR deliberately have the same Go field shape.
@@ -285,16 +185,4 @@ func symbolProgressGap(retained bool) projectsource.DeclarationGap {
 		return projectsource.DeclarationGap{Reason: projectsource.DeclarationPending}
 	}
 	return projectsource.DeclarationGap{Reason: projectsource.DeclarationSymbolBudget, Limit: symbolProgressLimit}
-}
-
-func unretainedSymbolProgress(ctx context.Context, p *project.Project, leg *search.SymbolPlanLeg, roots []string) (*symbolProgressEntry, func(), error) {
-	stamp, err := symbolStamp(ctx, p, roots)
-	if err != nil {
-		return nil, nil, err
-	}
-	entry := &symbolProgressEntry{
-		stamp:     stamp,
-		discovery: declarationSearchIn(leg.DiscoveryScope(), leg.Flags.Include, leg.Flags.Exclude, leg.IncludeDependencies),
-	}
-	return entry, func() {}, nil
 }
