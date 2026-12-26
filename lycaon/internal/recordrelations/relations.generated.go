@@ -67,6 +67,10 @@ const (
 	Workflows             Name = "workflows"
 )
 
+// OutcomeNoticesUnknown is the caller-facing notice from tools/record-relations.yaml
+// when committed row outcomes cannot be read after a write.
+const OutcomeNoticesUnknown = "row outcomes could not be read; inspect your rows before relying on them"
+
 var compiled = []Relation{
 	{Name: Calendar, Database: "records", Kind: "session", Owner: "sessions", ExecutionCapability: "", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: nil, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"seq", "epoch", "date", "time", "weekday", "is_weekday", "at", "zone"}, Arguments: nil, Write: nil},
 	{Name: CommandResults, Database: "records", Kind: "session", Owner: "processes", ExecutionCapability: "command_execution", Evidence: Evidence{Kind: "none", Identity: nil, Content: nil}, Untrusted: []string{"command"}, Persistable: false, Completeness: "delivery_only", Requires: nil, Columns: []string{"rerun_key", "command", "exit_status", "stdout_digest", "stderr_digest", "run_outcome", "runs", "observed_at"}, Arguments: nil, Write: nil},
