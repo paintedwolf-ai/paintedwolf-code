@@ -25,7 +25,7 @@ func (assessment *PromoteAssessment) refuseSharedTargets(promote PromoteRoots, t
 		planned[plan.path] = true
 	}
 	for _, path := range assessment.CleanPaths {
-		if held := assessment.primary[path]; !planned[path] && held.exists {
+		if held := assessment.primary[path]; !planned[path] && held.exists && !held.mode.IsDir() {
 			plans = append(plans, promoteMutation{path: path, original: held.content, originalExists: true, originalMode: held.mode, target: held.content, targetExists: true})
 		}
 	}

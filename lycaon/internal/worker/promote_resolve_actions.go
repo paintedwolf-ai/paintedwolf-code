@@ -25,6 +25,7 @@ type promoteMutation struct {
 	originalMode   os.FileMode
 	target         []byte
 	targetExists   bool
+	mkdir          os.FileMode
 	// notFile means that a side is a folder or a link, which only a checkpoint can land.
 	notFile bool
 }
@@ -69,6 +70,13 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, versions m
 			return promoteMutation{}, false, fmt.Errorf("worker changed while resolving %q", path)
 		}
 		versions[path] = version
+		if action == api.WorkerPromoteResolutionActionKeepTheirs && version.mode.IsDir() {
+			verdict := assessLiveFolder(identity, path, version.mode)
+			if verdict.isConflict {
+				return promoteMutation{}, false, fmt.Errorf("cannot create worker folder at %q", path)
+			}
+			return promoteMutation{path: path, rootID: identity.RootID, mkdir: version.mode}, !verdict.noop, nil
+		}
 		target, exists, special = body, version.exists, version.exists && !version.mode.IsRegular()
 	} else if action == api.WorkerPromoteResolutionActionKeepTheirs {
 		body, kind, err := work.inspection.SealedFile(path)

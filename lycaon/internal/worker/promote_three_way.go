@@ -103,6 +103,22 @@ func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, worke
 	return body, version, nil
 }
 
+// A live directory can create its own entry or use an identical one.
+// Replacing a project file or changing an existing folder needs reconciliation.
+func assessLiveFolder(identity promoteIdentity, path string, mode os.FileMode) promotePathVerdict {
+	current, err := promoteEntry(identity.Primary)
+	if err != nil {
+		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: path, Reason: promoteReasonUnreadable}}
+	}
+	if current == nil {
+		return promotePathVerdict{}
+	}
+	if !current.IsDir() || current.Mode().Perm() != mode.Perm() {
+		return promotePathVerdict{isConflict: true, conflict: artifactConflict(path)}
+	}
+	return promotePathVerdict{noop: true, primary: promotePrimarySnapshot{exists: true, mode: current.Mode()}}
+}
+
 func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.WorkerTask, rel string, baseline *workspacebaseline.Reader) (out promotePathVerdict) {
 	rel = filepath.ToSlash(strings.TrimSpace(rel))
 	if rel == "" {
@@ -122,6 +138,9 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: reason}}
 	}
 	defer func() { out.worker = &version }()
+	if version.mode.IsDir() {
+		return assessLiveFolder(identity, rel, version.mode)
+	}
 	if version.exists && !version.mode.IsRegular() {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
@@ -245,33 +264,22 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		if verdict.worker != nil {
 			out.worker[rel] = *verdict.worker
 		}
-		if verdict.isDelete {
-			// DeletedPaths drives primary removal.
-			if _, ok := seenClean[rel]; !ok {
-				seenClean[rel] = struct{}{}
-				out.CleanPaths = append(out.CleanPaths, rel)
-				out.DeletedPaths = append(out.DeletedPaths, rel)
-			}
-			continue
-		}
-		if verdict.noop {
-			// Clean no-ops remain visible without a write.
-			if _, ok := seenClean[rel]; !ok {
-				seenClean[rel] = struct{}{}
-				out.CleanPaths = append(out.CleanPaths, rel)
-			}
-			continue
-		}
 		if verdict.isConflict {
 			out.Conflicts = append(out.Conflicts, verdict.conflict)
 			continue
 		}
-		if _, ok := seenClean[rel]; !ok {
-			seenClean[rel] = struct{}{}
-			out.CleanPaths = append(out.CleanPaths, rel)
-			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
-				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
-			})
+		if _, ok := seenClean[rel]; ok {
+			continue
+		}
+		seenClean[rel] = struct{}{}
+		out.CleanPaths = append(out.CleanPaths, rel)
+		switch {
+		case verdict.isDelete:
+			out.DeletedPaths = append(out.DeletedPaths, rel)
+		case verdict.noop, out.worker[rel].mode.IsDir():
+		// These paths have no merged text.
+		default:
+			out.MergeResults = append(out.MergeResults, PromoteMergeResult{Path: rel, Content: verdict.merged, Encoding: verdict.encoding})
 		}
 	}
 	if err := out.refuseSharedTargets(promote, task); err != nil {

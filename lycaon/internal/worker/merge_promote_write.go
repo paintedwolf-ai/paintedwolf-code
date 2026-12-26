@@ -83,6 +83,13 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 			path: path, original: append([]byte(nil), snapshot.content...),
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
+		if version := assessment.worker[path]; version.mode.IsDir() {
+			if !snapshot.exists {
+				plan.mkdir = version.mode
+				plans = append(plans, plan)
+			}
+			continue
+		}
 		if _, drop := deleted[path]; drop {
 			plans = append(plans, plan)
 			continue

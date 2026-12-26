@@ -73,7 +73,9 @@ func promoteChanges(promote PromoteRoots, task *api.WorkerTask, plans []promoteM
 		}
 		roots[path.RootID] = rootDir
 		change := checkpoint.PlannedChange{Path: path, Action: checkpoint.ActionDelete}
-		if plan.targetExists {
+		if plan.mkdir.IsDir() {
+			change.Action, change.Mode = checkpoint.ActionMkdir, plan.mkdir.Perm()
+		} else if plan.targetExists {
 			change.Action, change.MergedBytes = checkpoint.ActionWriteRegular, plan.target
 			if change.MergedBytes == nil {
 				change.MergedBytes = []byte{}
