@@ -21,19 +21,21 @@ import (
 
 type failFirstWorkspaceTaskRead struct {
 	*worker.SQLQueue
-	job   string
-	fault error
-	reads int
+	job        string
+	fault      error
+	afterSpawn bool
+	reads      int
 }
 
 func (r *failFirstWorkspaceTaskRead) ReadTask(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
-	if id == r.job {
+	task, found, err := r.SQLQueue.ReadTask(ctx, id)
+	if id == r.job && err == nil && found && (!r.afterSpawn || task.ChildSessionID != "") {
 		r.reads++
 		if r.reads == 1 {
 			return nil, false, r.fault
 		}
 	}
-	return r.SQLQueue.ReadTask(ctx, id)
+	return task, found, err
 }
 
 func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
@@ -47,7 +49,7 @@ func TestWorkerTaskLookupFailureStopsReadScopedTurn(t *testing.T) {
 	if task == nil || task.EffectiveScope().Mode != api.TaskScopeModeRead {
 		t.Fatal("expected a claimed read-scoped task")
 	}
-	reader := &failFirstWorkspaceTaskRead{SQLQueue: q, job: task.ID, fault: errors.New("fixture worker task lookup unavailable")}
+	reader := &failFirstWorkspaceTaskRead{SQLQueue: q, job: task.ID, afterSpawn: true, fault: errors.New("fixture worker task lookup unavailable")}
 	f.h.Sessions.Manager.Workers.Workspaces.SetTasks(reader)
 	_, runErr := wiring.WiringWorkerExecutor(f.h).Execute(f.ctx, *task, worker.RunContextForTask(*task, f.dir))
 	if runErr == nil || reader.reads != 1 {
