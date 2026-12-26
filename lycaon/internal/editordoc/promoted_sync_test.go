@@ -314,3 +314,33 @@ func TestPromotionReleaseObservesOnlyTheSelectedName(t *testing.T) {
 		}
 	}
 }
+
+func TestEditorSavesOnlyTheSelectedName(t *testing.T) {
+	for _, path := range []string{" z", "z ", " "} {
+		t.Run(fmt.Sprintf("%q", path), func(t *testing.T) {
+			f := newExternalFixture(t, map[string]string{"z": "other\n", path: "selected\n"})
+			doc, err := f.service.Open(t.Context(), f.project, path, f.rootID, "", "window", nil)
+			testutil.FailErr(t, "open selected name", err)
+			if doc.Path != path || doc.Draft != "selected\n" {
+				t.Errorf("opened %q as %q with bytes %q", path, doc.Path, doc.Draft)
+			}
+			doc, err = f.service.ReplaceSnapshot(t.Context(), doc.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+				Content:         "saved\n",
+				EOL:             "lf",
+			})
+			testutil.FailErr(t, "edit selected document", err)
+			_, err = f.service.Save(t.Context(), f.project, doc.ID, "window", uuid.NewString(), "", 0, doc.Revision)
+			if err != nil {
+				t.Errorf("save selected document: %v", err)
+			}
+			for name, want := range map[string]string{"z": "other\n", path: "saved\n"} {
+				body, err := os.ReadFile(filepath.Join(f.root, name))
+				testutil.FailErr(t, "read project after save", err)
+				if string(body) != want {
+					t.Errorf("after saving %q file %q contains %q, want %q", path, name, body, want)
+				}
+			}
+		})
+	}
+}
