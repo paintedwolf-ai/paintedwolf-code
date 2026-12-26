@@ -157,9 +157,17 @@ func captureOrPreserveBeforeRelease(
 
 	var lastManifest checkpoint.Manifest
 	if j.LastPublishedCheckpointID != "" {
-		lastManifest, _ = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
+		var err error
+		lastManifest, err = c.cfg.CheckpointStore.LoadManifest(j.LastPublishedCheckpointID)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, lastManifest) {
+	proof, err := inspectWorkingStorage(backingDir, lastManifest)
+	if err != nil {
+		return nil, nil, err
+	}
+	if proof == nil {
 		rec, qErr := c.PreserveInterruptedWorkingStorage(
 			req.WorkerID, viewID, j.LastPublishedCheckpointID, backingDir,
 			PhaseRelease, "cancel_preserve_unsealed", nil, false,

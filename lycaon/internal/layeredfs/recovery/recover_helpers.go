@@ -67,7 +67,8 @@ func salvageIfInterruptedOrUnsealed(
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
+	proof, inspectionErr := inspectWorkingStorage(prevBacking, manifest)
+	hasUnsealed := proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
 		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
 			last := existing[len(existing)-1]
@@ -94,6 +95,9 @@ func salvageIfInterruptedOrUnsealed(
 		if salvageFrom == "" {
 			diagnostic = "view was not released; its working log names what changed since its last barrier"
 		}
+	}
+	if inspectionErr != nil {
+		diagnostic, unknownScope = inspectionErr.Error(), true
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
 		j.WorkerID, prevViewID, manifest.CheckpointID, salvageFrom,
