@@ -212,6 +212,12 @@ def read_trace_full(lines):
                 mem_total = row.get("memory_total_mib")
                 if mem_total is not None and (type(mem_total) is not int or mem_total < 0):
                     raise ValueError("invalid memory_total_mib")
+                platform = row.get("platform")
+                if platform is not None and (not isinstance(platform, str) or not platform):
+                    raise ValueError("invalid platform")
+                dedicated = row.get("dedicated")
+                if dedicated is not None and type(dedicated) is not bool:
+                    raise ValueError("invalid dedicated")
                 header = {
                     "version": 1,
                     "capacity": cap,
@@ -219,6 +225,10 @@ def read_trace_full(lines):
                     "memory_total_mib": mem_total,
                     "scheduler_revision": row.get("scheduler_revision"),
                 }
+                if platform is not None:
+                    header["platform"] = platform
+                if dedicated is not None:
+                    header["dedicated"] = dedicated
                 continue
             at = row["at"]
             if type(at) not in (int, float) or not math.isfinite(at) or last is not None and at < last:
