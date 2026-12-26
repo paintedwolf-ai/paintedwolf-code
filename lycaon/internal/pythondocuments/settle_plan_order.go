@@ -136,6 +136,7 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 		if !hasMovedAnc {
 			if diskOrigKey == e.key {
 				if !e.modified && !e.created {
+					delete(st.deletes, diskOrigKey)
 					delete(st.entries, k)
 					continue
 				}
@@ -162,6 +163,7 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 			e.diskOriginKey = diskOrigKey
 			if effKey == e.key {
 				if !e.modified && !e.created {
+					delete(st.deletes, diskOrigKey)
 					delete(st.entries, k)
 					continue
 				}
