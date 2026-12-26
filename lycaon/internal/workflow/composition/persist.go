@@ -184,7 +184,7 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	if err := publishManifest(ctx, projectDir, target, PersistFile{Rel: path, After: []byte(yamlOut)}, req.Review, validatePublication); err != nil {
 		return nil, err
 	}
-	if err := p.SessionStore.DeletePublished(ctx, *rec); err != nil {
+	if err := deletePublishedDraft(ctx, p.SessionStore, path, *rec); err != nil {
 		return nil, err
 	}
 	summary := effective.Summary()
@@ -195,10 +195,17 @@ func (p *Persister) Persist(ctx context.Context, req PersistRequest) (*PersistRe
 	}, nil
 }
 
+func deletePublishedDraft(ctx context.Context, store *workflowdrafts.SQL, path string, rec workflowdrafts.SessionRecord) error {
+	if err := store.DeletePublished(context.WithoutCancel(ctx), rec); err != nil {
+		return fmt.Errorf("workflow published to %s, but removing draft failed: %w", path, err)
+	}
+	return nil
+}
+
 var errManifestMoved = errors.New("the project workflow changed during its review")
 
 type projectPublishLock struct {
-	mu   sync.Mutex
+	ch   chan struct{}
 	refs int
 }
 
@@ -209,7 +216,10 @@ var (
 
 // lockProjectPublish serializes workflow publication commits within one project
 // so concurrent publications cannot both pass trigger or catalog checks.
-func lockProjectPublish(projectDir string) func() {
+func lockProjectPublish(ctx context.Context, projectDir string) (func(), error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	key := filepath.Clean(projectDir)
 	if abs, err := filepath.Abs(key); err == nil {
 		key = abs
@@ -217,21 +227,32 @@ func lockProjectPublish(projectDir string) func() {
 	projectPublishLocksMu.Lock()
 	entry := projectPublishLocks[key]
 	if entry == nil {
-		entry = &projectPublishLock{}
+		ch := make(chan struct{}, 1)
+		ch <- struct{}{}
+		entry = &projectPublishLock{ch: ch}
 		projectPublishLocks[key] = entry
 	}
 	entry.refs++
 	projectPublishLocksMu.Unlock()
 
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
+	releaseRef := func() {
 		projectPublishLocksMu.Lock()
 		entry.refs--
 		if entry.refs == 0 {
 			delete(projectPublishLocks, key)
 		}
 		projectPublishLocksMu.Unlock()
+	}
+
+	select {
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	case <-entry.ch:
+		return func() {
+			entry.ch <- struct{}{}
+			releaseRef()
+		}, nil
 	}
 }
 
@@ -247,44 +268,53 @@ func publishManifest(
 	review func(context.Context, PersistFile) error,
 	validate func() error,
 ) error {
-	if review == nil {
-		unlock := lockProjectPublish(projectDir)
-		defer unlock()
-		return replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
-			if validate != nil {
-				return validate()
-			}
-			return nil
-		})
-	}
 	for {
-		if validate != nil {
-			if err := validate(); err != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if review != nil {
+			if validate != nil {
+				if err := validate(); err != nil {
+					return err
+				}
+			}
+			var err error
+			if file.Before, file.Exists, err = readManifest(target); err != nil {
+				return err
+			}
+			if err := review(ctx, file); err != nil {
 				return err
 			}
 		}
-		var err error
-		if file.Before, file.Exists, err = readManifest(target); err != nil {
-			return err
-		}
-		if err := review(ctx, file); err != nil {
-			return err
-		}
-		err = func() error {
-			unlock := lockProjectPublish(projectDir)
+		err := func() error {
+			unlock, err := lockProjectPublish(ctx, projectDir)
+			if err != nil {
+				return err
+			}
 			defer unlock()
-			return replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
-				current, exists, err := readManifest(target)
-				if err == nil && (exists != file.Exists || !bytes.Equal(current, file.Before)) {
-					return errManifestMoved
-				}
-				if err != nil {
+			checkReady := func() error {
+				if err := ctx.Err(); err != nil {
 					return err
+				}
+				if review != nil {
+					current, exists, err := readManifest(target)
+					if err != nil {
+						return err
+					}
+					if exists != file.Exists || !bytes.Equal(current, file.Before) {
+						return errManifestMoved
+					}
 				}
 				if validate != nil {
 					return validate()
 				}
 				return nil
+			}
+			if err := checkReady(); err != nil {
+				return err
+			}
+			return replaceManifest(target, file.After, func(fseffect.Target, fseffect.Result) error {
+				return checkReady()
 			})
 		}()
 		if !errors.Is(err, errManifestMoved) {
