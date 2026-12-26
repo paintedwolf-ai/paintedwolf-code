@@ -355,10 +355,10 @@ class CoverageFloorBatchTests(BatchFixture):
     def _configure_coverage_fixture(self, *, fail_phase2=False):
         for key in ("GOFLAGS", "GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS"):
             self.env.pop(key, None)
-        self.env.update(PW_TEST_WORKERS="12", PW_TEST_CAPACITY="12", PW_TEST_HOST="dedicated")
+        self.env.update(PW_TEST_WORKERS="5", PW_TEST_CAPACITY="5", PW_TEST_HOST="shared")
         live = plan.catalog()
-        self.catalog["resources"]["coverage:changes"] = live["resources"]["coverage:changes"]
-        self.catalog["resources"]["busy"] = {"workers": 10, "locks": ["busy-lock"]}
+        self.catalog["resources"]["coverage:changes"] = {**live["resources"]["coverage:changes"], "workers": 4}
+        self.catalog["resources"]["busy"] = {"workers": 3, "locks": ["busy-lock"]}
         self.catalog["tasks"]["coverage:changes"] = ["coverage:changes"]
         self.catalog["tasks"]["busy"] = ["busy"]
         self.save_catalog()
@@ -431,28 +431,28 @@ sys.exit(0)
         self.queued(1)
         self.queue.resume()
         self.await_condition(lambda: self.busy_started.exists(), busy)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 10)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 3)
 
-        # With 10 held and 2 free, coverage:changes (floor: 2) starts phase 1 at 2 workers.
+        # With 3 held and 2 free, coverage:changes (floor: 2) starts phase 1 at 2 workers.
         cov = self.start("coverage:changes")
         self.await_condition(lambda: self.p1_building.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         self.p1_built.touch()
         self.await_condition(lambda: self.p1_started.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         p1_tickets = [op["ticket"] for op in self.queue.status().get("operations", [])
                       if op.get("name") == "coverage:changes" and op.get("state") == "running"]
         self.assertEqual(len(p1_tickets), 1)
 
         # Settling one of two started packages narrows the tail from 2 to 1.
         self.p1_tail.touch()
-        self.await_condition(lambda: self.queue.status()["capacity"]["reserved"] == 11, cov)
+        self.await_condition(lambda: self.queue.status()["capacity"]["reserved"] == 4, cov)
 
-        # Finishing phase 1 releases its reservation; with 10 held and 2 free,
+        # Finishing phase 1 releases its reservation; with 3 held and 2 free,
         # phase 2 legitimately reacquires a fresh 2-worker grant beside busy.
         self.p1_release.touch()
         self.await_condition(lambda: self.p2_started.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         p2_tickets = [op["ticket"] for op in self.queue.status().get("operations", [])
                       if op.get("name") == "coverage:changes" and op.get("state") == "running"]
         self.assertEqual(len(p2_tickets), 1)
@@ -515,7 +515,7 @@ sys.exit(0)
         self.await_condition(lambda: self.p1_started.exists(), cov)
         self.p1_release.touch()
         self.await_condition(lambda: self.p2_started.exists(), cov)
-        self.assertEqual(self.queue.status()["capacity"]["reserved"], 12)
+        self.assertEqual(self.queue.status()["capacity"]["reserved"], 5)
         cov.terminate()
         self.collect(cov, 130)
         self.release.touch()
