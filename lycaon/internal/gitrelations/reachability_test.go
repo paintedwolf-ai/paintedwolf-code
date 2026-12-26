@@ -1,6 +1,9 @@
 package gitrelations_test
 
 import (
+	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,4 +89,117 @@ func TestReachabilityLookupDistinguishesUnknownCommitFromMissingTipObject(t *tes
 			t.Fatalf("commit_files with missing tip = (%+v, gaps=%+v), want empty with ledger_unavailable gap", files, gaps)
 		}
 	})
+}
+
+func TestReadViewAndReachabilityPropagateCommandErrors(t *testing.T) {
+	dir := t.TempDir()
+	runGitFixture(t, dir, "init", "-b", "main")
+	tipSHA := strings.Repeat("a", 40)
+	querySHA := strings.Repeat("b", 40)
+	ioErr := errors.New("git io error")
+
+	unbornCases := []struct {
+		name      string
+		failCmd   string
+		failErr   error
+		wantFatal bool
+	}{
+		{name: "symbolic_ref_io", failCmd: "symbolic-ref", failErr: ioErr},
+		{name: "symbolic_ref_fatal", failCmd: "symbolic-ref", failErr: gitrelations.ErrWorkBudget, wantFatal: true},
+		{name: "show_ref_io", failCmd: "show-ref", failErr: ioErr},
+		{name: "show_ref_fatal", failCmd: "show-ref", failErr: gitrelations.ErrWorkBudget, wantFatal: true},
+		{name: "rev_parse_head_io", failCmd: "rev-parse-head", failErr: ioErr},
+		{name: "rev_parse_head_fatal", failCmd: "rev-parse-head", failErr: gitrelations.ErrWorkBudget, wantFatal: true},
+	}
+
+	for _, tc := range unbornCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gitrelations.NewReader(gitrelations.Config{
+				RootID:  "r-err",
+				RootDir: dir,
+				RunGit: func(_ context.Context, _ string, args []string, dst io.Writer) (int, error) {
+					switch args[0] {
+					case "rev-parse":
+						if args[len(args)-1] == "HEAD^{commit}" {
+							return 1, nil
+						}
+						if tc.failCmd == "rev-parse-head" {
+							return -1, tc.failErr
+						}
+						return 1, nil
+					case "symbolic-ref":
+						if tc.failCmd == "symbolic-ref" {
+							return -1, tc.failErr
+						}
+						_, _ = io.WriteString(dst, "refs/heads/main\n")
+						return 0, nil
+					case "show-ref":
+						if tc.failCmd == "show-ref" {
+							return -1, tc.failErr
+						}
+						return 1, nil
+					default:
+						return 0, nil
+					}
+				},
+			})
+			_, gaps, err := r.Commits(t.Context(), recordrelations.Request{})
+			if tc.wantFatal {
+				if !errors.Is(err, gitrelations.ErrWorkBudget) {
+					t.Fatalf("%s err = %v, want ErrWorkBudget", tc.name, err)
+				}
+				return
+			}
+			testutil.FailErr(t, tc.name, err)
+			if len(gaps) == 0 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable {
+				t.Fatalf("%s gaps = %+v, want ledger_unavailable", tc.name, gaps)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name      string
+		failErr   error
+		wantFatal bool
+	}{
+		{name: "reachability_check_io", failErr: ioErr},
+		{name: "reachability_check_fatal", failErr: gitrelations.ErrWorkBudget, wantFatal: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := gitrelations.NewReader(gitrelations.Config{
+				RootID:  "r-reach-err",
+				RootDir: dir,
+				RunGit: func(_ context.Context, _ string, args []string, dst io.Writer) (int, error) {
+					switch args[0] {
+					case "rev-parse":
+						if args[len(args)-1] == "HEAD^{commit}" {
+							_, _ = io.WriteString(dst, tipSHA+"\n")
+							return 0, nil
+						}
+						return -1, tc.failErr
+					case "symbolic-ref":
+						_, _ = io.WriteString(dst, "refs/heads/main\n")
+						return 0, nil
+					case "merge-base":
+						return 128, nil
+					default:
+						return 0, nil
+					}
+				},
+			})
+			_, gaps, err := r.Commits(t.Context(), recordrelations.Request{
+				Equal: map[string]any{"sha": querySHA},
+			})
+			if tc.wantFatal {
+				if !errors.Is(err, gitrelations.ErrWorkBudget) {
+					t.Fatalf("%s err = %v, want ErrWorkBudget", tc.name, err)
+				}
+				return
+			}
+			testutil.FailErr(t, tc.name, err)
+			if len(gaps) == 0 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable {
+				t.Fatalf("%s gaps = %+v, want ledger_unavailable", tc.name, gaps)
+			}
+		})
+	}
 }
