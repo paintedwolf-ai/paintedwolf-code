@@ -869,7 +869,7 @@ func TestPreparedCopyTempNameMatrixWithForeignAndDoubleStops(t *testing.T) {
 					}
 
 					if stopKind == "removal" || stopKind == "double_stop" {
-						// Second stop: interrupt during removePreparedCopy after Removing=true.
+						// Stop after recording the removal list and before the first unlink.
 						second := NewPromotionEngine(f.reopen(t), nil)
 						second.stageHooks = &stageTestHooks{
 							removeTree: func(string) error { return errPromotionCrash },

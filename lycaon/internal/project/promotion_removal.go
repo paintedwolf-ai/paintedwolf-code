@@ -15,8 +15,7 @@ import (
 
 // The digest and removal list describe the same reading of the same folder.
 type promotionTree struct {
-	stageManifest
-	draft    *stageManifest
+	stageRemoval
 	identity string
 	digest   string
 }
@@ -44,11 +43,9 @@ func inspectPromotionTree(ctx context.Context, path string) (*promotionTree, err
 	if !fspath.SameEntryAcrossRestart(id, current) {
 		return nil, errPreparedCopyChanged
 	}
-	return &promotionTree{
-		stageManifest: stageManifest{StagePath: filepath.Clean(path), RootMode: mode, Entries: entries},
-		identity:      id,
-		digest:        digest,
-	}, nil
+	tree := &promotionTree{identity: id, digest: digest}
+	tree.stageManifest = stageManifest{StagePath: filepath.Clean(path), RootMode: mode, Entries: entries}
+	return tree, nil
 }
 
 func (tree *promotionTree) matches(plan *stageManifest, state *stageState, complete bool) error {
@@ -119,7 +116,7 @@ func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, non
 	}
 	entries["."] = fseffect.TreeEntry{Rel: ".", Kind: "dir", Mode: tree.RootMode}
 	removal := fseffect.TreeRemoval{Entries: entries, Nonce: nonce}
-	if len(tree.Entries) != 0 && !tree.draft.emptyDraft() {
+	if len(tree.Entries) != 0 && !tree.EmptyDraft {
 		removal.BeforeFirstUnlink = func() error {
 			if err := other.verify(tree.identity); err != nil {
 				return fmt.Errorf("cannot confirm another copy at %s: %w", other.path, err)
@@ -131,15 +128,11 @@ func (e *PromotionEngine) remove(tree *promotionTree, other survivingFolder, non
 }
 
 func (plan *stageManifest) emptyDraft() bool {
-	if plan == nil {
-		return false
+	if len(plan.Entries) != 1 {
+		return len(plan.Entries) == 0
 	}
-	for _, entry := range plan.Entries {
-		if !finderMetadata(entry.Rel, entry.Kind == "file") {
-			return false
-		}
-	}
-	return true
+	entry := plan.Entries[0]
+	return finderMetadata(entry.Rel, entry.Kind == "file")
 }
 
 func (tree *promotionTree) verifyRemoval(p *Promotion) error {
@@ -147,38 +140,36 @@ func (tree *promotionTree) verifyRemoval(p *Promotion) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	resuming := state != nil && state.Removal != nil
-	whole := p.ManifestSHA256 != "" && !resuming
+	if state != nil && state.Removal != nil {
+		tree.SourceID = state.Removal.SourceID
+		tree.EmptyDraft = state.Removal.EmptyDraft
+		return tree.matches(&state.Removal.stageManifest, state, false)
+	}
+	whole := p.ManifestSHA256 != ""
 	if whole && tree.digest != p.ManifestSHA256 {
 		return errPreparedCopyChanged
 	}
 	plan, err := loadStageManifest(p)
-	if p.ManifestSHA256 != "" && errors.Is(err, os.ErrNotExist) {
+	if whole && errors.Is(err, os.ErrNotExist) {
 		if exists, statErr := promotionPathExists(stageFilePath(p, stageManifestFilename)); statErr != nil || exists {
 			return errors.Join(err, statErr)
 		}
-		if whole {
-			// Digest-only saves still need an independent surviving draft.
-			tree.SourceID, err = fspath.EntryIdentity(p.SourcePath)
-			return err
-		}
-	} else if err != nil {
+		// Digest-only saves still need an independent surviving draft.
+		tree.SourceID, err = fspath.EntryIdentity(p.SourcePath)
 		return err
 	}
-	if resuming {
-		tree.SourceID = state.Removal.SourceID
-		if plan != nil && tree.SourceID != plan.SourceID {
-			return errPreparedCopyChanged
-		}
-		tree.draft = plan
-		return tree.matches(state.Removal, state, false)
+	if err != nil {
+		return err
 	}
 	tree.SourceID = plan.SourceID
 	if whole && state == nil {
 		return nil
 	}
-	tree.draft = plan
-	return tree.matches(plan, state, whole)
+	if err := tree.matches(plan, state, whole); err != nil {
+		return err
+	}
+	tree.EmptyDraft = plan.emptyDraft()
+	return nil
 }
 
 func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) error {
@@ -200,7 +191,7 @@ func (e *PromotionEngine) removePreparedCopy(ctx context.Context, p *Promotion) 
 		}
 		return err
 	}
-	state := &stageState{StagePath: tree.StagePath, StageID: tree.identity, Removal: &tree.stageManifest, TempName: uuid.NewString()}
+	state := &stageState{StagePath: tree.StagePath, StageID: tree.identity, Removal: &tree.stageRemoval, TempName: uuid.NewString()}
 	if err := writeStageJSON(p, stageStateFilename, state, e.stageHooks); err != nil {
 		return err
 	}
