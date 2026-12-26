@@ -59,6 +59,7 @@ func TestHTTPDebugMiddlewareCapturesExchange(t *testing.T) {
 	CloseHTTPDebug()
 
 	handler := middleware.RequestID(HTTPDebugMiddleware(HTTPBodyCapturePolicy{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"sess-1"}`))
@@ -102,6 +103,7 @@ func TestHTTPDebugMiddlewareRedactsJSONSecretsInBody(t *testing.T) {
 	CloseHTTPDebug()
 
 	handler := HTTPDebugMiddleware(HTTPBodyCapturePolicy{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/v1/providers/x/credential", strings.NewReader(`{"api_key":"secret-value"}`))
@@ -215,6 +217,52 @@ func TestHTTPDebugMiddlewareDoesNotReadRequestBeforeHandler(t *testing.T) {
 
 	if readsBeforeHandler != 0 {
 		t.Fatalf("request reads before handler = %d", readsBeforeHandler)
+	}
+}
+
+// The log follows the handler. It reads no byte the handler left, whether or not
+// the request says how long it is.
+func TestHTTPDebugMiddlewareReadsNothingTheHandlerLeft(t *testing.T) {
+	const text = `{"text":"hello"}`
+	for name, tc := range map[string]struct {
+		length int64
+		reads  int64
+		logged string
+	}{
+		"refused, length unknown":  {-1, 0, unreadRequestBody},
+		"refused, length declared": {int64(len(text)), 0, unreadRequestBody},
+		"refused, declared large":  {defaultHTTPMaxBody + 1, 0, unreadRequestBody},
+		"left in the middle":       {-1, 4, unreadRequestBody},
+		"read to its length":       {int64(len(text)), int64(len(text)), text},
+		"no body":                  {0, 0, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "http.jsonl")
+			t.Setenv("LYCAON_HTTP_DEBUG", "1")
+			t.Setenv("LYCAON_HTTP_DEBUG_FILE", logPath)
+			CloseHTTPDebug()
+
+			body := &countingReader{source: strings.NewReader(text)}
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/example", body)
+			req.ContentLength = tc.length
+			readsInHandler := 0
+			HTTPDebugMiddleware(HTTPBodyCapturePolicy{})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.CopyN(io.Discard, r.Body, tc.reads)
+				readsInHandler = body.reads
+				w.WriteHeader(http.StatusUnauthorized)
+			})).ServeHTTP(httptest.NewRecorder(), req)
+
+			if body.reads != readsInHandler {
+				t.Errorf("the log read the body %d times", body.reads-readsInHandler)
+			}
+			data, err := os.ReadFile(logPath)
+			testutil.FailErr(t, "read log", err)
+			var entry httpDebugEntry
+			testutil.FailErr(t, "decode log", json.Unmarshal(data[:len(data)-1], &entry))
+			if entry.RequestBody != tc.logged {
+				t.Errorf("logged request = %q, want %q", entry.RequestBody, tc.logged)
+			}
+		})
 	}
 }
 
@@ -375,7 +423,10 @@ func TestHTTPDebugMiddlewareRedactsCredentialBeforeSizeCap(t *testing.T) {
 		return method == http.MethodPost && path == "/v1/projects/p1/secrets"
 	}
 	handler := HTTPDebugMiddleware(HTTPBodyCapturePolicy{CredentialRequest: carriesCredential})(
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusOK)
+		}),
 	)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/p1/secrets",
 		strings.NewReader(`{"name":"context","secret_value":"`+credential+`"}`))
@@ -466,7 +517,10 @@ func TestHTTPDebugMiddlewareFailsClosedForMalformedCredentialJSON(t *testing.T) 
 		return method == http.MethodPost && path == "/v1/projects/p1/secrets"
 	}
 	handler := HTTPDebugMiddleware(HTTPBodyCapturePolicy{CredentialRequest: carriesCredential})(
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) }),
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.Copy(io.Discard, r.Body)
+			w.WriteHeader(http.StatusBadRequest)
+		}),
 	)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/projects/p1/secrets",
 		strings.NewReader(`{"secret_value":"`+credential))

@@ -91,6 +91,7 @@ func isHTTPStreamPath(path string) bool {
 
 const (
 	invalidCredentialBody = "[REDACTED: credential-bearing body is not valid JSON]"
+	unreadRequestBody     = "[NOT READ: the request was answered before its whole body was read]"
 	oversizeRequestBody   = "[WITHHELD: request body exceeds the capture limit]"
 	oversizeCaptureBody   = "[WITHHELD: response body exceeds the capture limit]"
 	withheldResponseBody  = "[WITHHELD: response body carries a credential]"
@@ -124,13 +125,14 @@ func HTTPDebugMiddleware(policy HTTPBodyCapturePolicy) func(http.Handler) http.H
 				policy.WithholdResponse(r.Method, r.URL.Path)
 			crw := newCaptureResponseWriter(w, maxBody, stream, withholdResponse)
 			next.ServeHTTP(crw, r)
-			requestCapture.finish()
 			reqBody, reqBytes, reqTrunc := requestCapture.result(credentialRequest)
 			logHTTPExchange(r, crw, reqBody, reqBytes, reqTrunc, started)
 		})
 	}
 }
 
+// captureRequestBody keeps what the handler reads and reads nothing itself: a
+// request refused at the token check has no claim to the engine's time.
 type captureRequestBody struct {
 	io.ReadCloser
 	body       bytes.Buffer
@@ -138,6 +140,7 @@ type captureRequestBody struct {
 	expected   int64
 	read       int64
 	truncated  bool
+	ended      bool
 }
 
 func captureHTTPRequestBody(r *http.Request, captureMax int) *captureRequestBody {
@@ -166,18 +169,15 @@ func (r *captureRequestBody) Read(p []byte) (int, error) {
 	if n > 0 && r.read > int64(r.captureMax) {
 		r.truncated = true
 	}
+	r.ended = r.ended || err == io.EOF
 	return n, err
-}
-
-func (r *captureRequestBody) finish() {
-	if r.ReadCloser == nil || r.truncated {
-		return
-	}
-	_, _ = io.Copy(io.Discard, r)
 }
 
 func (r *captureRequestBody) result(credentialBearing bool) (body string, size int64, truncated bool) {
 	size = max(r.read, r.expected)
+	if r.ReadCloser != nil && !r.ended && r.read != r.expected {
+		return unreadRequestBody, size, false
+	}
 	if size == 0 {
 		return "", 0, false
 	}
