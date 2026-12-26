@@ -240,3 +240,18 @@ func TestApprovalSavedAndCurrent(t *testing.T) {
 	}
 	invoke(t, h, "unchanged", 0, "Previous\n", mainPath, "SELECT value FROM names")
 }
+
+func TestScriptArgumentsKeepBinaryValuesSeparateFromText(t *testing.T) {
+	for _, bad := range []string{"SELECT '\xff'", ".parameter set :key '\xfe'"} {
+		h := fixtureHost(t)
+		var out strings.Builder
+		_, err := Run(t.Context(), Invocation{
+			Args:   []string{mainPath, "SELECT hex(x'ff');", bad, "SELECT 2;"},
+			Broker: h, Budget: h, Stdout: &out,
+		})
+		var stop *StatementError
+		if !errors.As(err, &stop) || Kind(err) != Syntax || stop.At.Line != 2 || out.String() != "FF\n" {
+			t.Fatalf("argument %q: stop %+v, error %v, output %q", bad, stop, err, out.String())
+		}
+	}
+}
