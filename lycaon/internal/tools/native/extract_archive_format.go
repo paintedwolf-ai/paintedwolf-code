@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -38,14 +39,21 @@ type ExtractResult struct {
 	Skipped   []string             `json:"skipped,omitempty"`
 }
 
+// extractMadeEntry records one file or folder committed during extraction.
+type extractMadeEntry struct {
+	rel    string
+	abs    string
+	bytes  int64
+	folder bool
+}
+
 // extractBudget meters one extraction. Its ceilings are the catalog's
 // archive_extract_entries and archive_extract_bytes, the latter further bound
 // by archive_expansion_ratio times the archive's compressed size.
 type extractBudget struct {
 	entries    int
 	bytes      int64
-	out        []extractEntryResult
-	made       []evidence.FileChange
+	made       []extractMadeEntry
 	skipped    []string
 	maxEntries int
 	maxBytes   int64
@@ -73,7 +81,7 @@ func newExtractBudget(archiveBytes int64) (*extractBudget, error) {
 	if archiveBytes > 0 && archiveBytes <= bytes/ratio {
 		bytes = archiveBytes * ratio
 	}
-	return &extractBudget{out: make([]extractEntryResult, 0, 16), maxEntries: int(entries), maxBytes: bytes}, nil
+	return &extractBudget{made: make([]extractMadeEntry, 0, 16), maxEntries: int(entries), maxBytes: bytes}, nil
 }
 
 func (b *extractBudget) entryLimit() int {
@@ -99,10 +107,38 @@ func (b *extractBudget) checkEntry() error {
 	return nil
 }
 
-func (b *extractBudget) addEntry(relDest string, n int64) {
+func (b *extractBudget) addMade(rel, abs string, n int64, folder bool) {
 	b.entries++
 	b.bytes += n
-	b.out = append(b.out, extractEntryResult{Path: relDest, Bytes: n})
+	b.made = append(b.made, extractMadeEntry{rel: rel, abs: abs, bytes: n, folder: folder})
+}
+
+func (b *extractBudget) hasEffect() bool {
+	return len(b.made) > 0
+}
+
+func (b *extractBudget) extractedResults() []extractEntryResult {
+	out := make([]extractEntryResult, 0, len(b.made))
+	for _, entry := range b.made {
+		out = append(out, extractEntryResult{Path: entry.rel, Bytes: entry.bytes})
+	}
+	return out
+}
+
+func (b *extractBudget) originChanges(archiveAbs string) []evidence.FileChange {
+	changes := make([]evidence.FileChange, 0, len(b.made))
+	from := []string{archiveAbs}
+	for _, entry := range b.made {
+		if entry.folder || entry.abs == "" {
+			continue
+		}
+		changes = append(changes, evidence.FileChange{
+			Kind: evidence.FileWritten,
+			Path: entry.abs,
+			From: from,
+		})
+	}
+	return changes
 }
 
 type archiveFormatEntry struct {
@@ -488,9 +524,13 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	}
 	if isDir {
 		if _, err := mkdirAgentPath(s.ctx, s.tctx, target, 0o755); err != nil {
+			var appliedErr *sourceeffect.AppliedError
+			if errors.As(err, &appliedErr) {
+				budget.addMade(rel, target.Abs, 0, true)
+			}
 			return fmt.Errorf("mkdir %s: %w", rel, err)
 		}
-		budget.addEntry(rel, 0)
+		budget.addMade(rel, target.Abs, 0, true)
 		return nil
 	}
 	if !s.overwrite {
@@ -506,16 +546,15 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 	if err != nil {
 		return fmt.Errorf("open archive entry %s: %w", rel, err)
 	}
-	n, err := writeExtractFile(s, target, rc, budget)
+	_, err = writeExtractFile(s, rel, target, rc, budget)
 	_ = rc.Close()
 	if err != nil {
 		return err
 	}
-	budget.addEntry(rel, n)
 	return nil
 }
 
-func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budget *extractBudget) (int64, error) {
+func writeExtractFile(sink extractSink, rel string, target mutationTarget, r io.Reader, budget *extractBudget) (int64, error) {
 	remaining := budget.byteLimit() - budget.bytes
 	result, err := applyAgentStream(sink.ctx, sink.tctx, agentStreamRequest{
 		Target: target, Source: io.LimitReader(r, remaining+1),
@@ -533,7 +572,7 @@ func writeExtractFile(sink extractSink, target mutationTarget, r io.Reader, budg
 		},
 	})
 	if result.Publication.Committed() {
-		budget.made = append(budget.made, evidence.FileChange{Path: target.Abs})
+		budget.addMade(rel, target.Abs, result.Bytes, false)
 	}
 	if err != nil {
 		return 0, err

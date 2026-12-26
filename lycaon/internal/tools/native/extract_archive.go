@@ -87,9 +87,8 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 		return ExtractResult{}, err
 	}
 	defer func() {
-		for _, made := range budget.made {
-			made.Kind, made.From = evidence.FileWritten, []string{archive.Abs}
-			recordOrigins(made)
+		if changes := budget.originChanges(archive.Abs); len(changes) > 0 {
+			recordOrigins(changes...)
 		}
 	}()
 	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
@@ -102,9 +101,10 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 		afterSuccessfulMutationResolved(ctx, tctx, dest)
 		return ExtractResult{}, extractionFailure(err, relArchive, relDest, budget)
 	}
-	resp := ExtractResult{Path: relArchive, Dest: relDest, Extracted: budget.out, Entries: budget.entries, Bytes: budget.bytes, Skipped: budget.skipped}
-	mutLocations := make([]mutationLocation, 0, max(1, len(budget.out)))
-	for _, e := range budget.out {
+	extracted := budget.extractedResults()
+	resp := ExtractResult{Path: relArchive, Dest: relDest, Extracted: extracted, Entries: budget.entries, Bytes: budget.bytes, Skipped: budget.skipped}
+	mutLocations := make([]mutationLocation, 0, max(1, len(extracted)))
+	for _, e := range extracted {
 		if p := strings.TrimSpace(e.Path); p != "" {
 			loc := resolvedMutationLocation(dest)
 			loc.scopeRel = filepath.ToSlash(filepath.Join(dest.ScopeRel, p))
@@ -137,9 +137,9 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	}
 	data["dest"] = dest
 	data["extracted_entries"], data["extracted_bytes"] = budget.entries, budget.bytes
-	paths := make([]string, 0, len(budget.out))
-	for _, entry := range budget.out {
-		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.Path)))
+	paths := make([]string, 0, len(budget.made))
+	for _, entry := range budget.made {
+		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.rel)))
 	}
 	data["extracted_paths"] = paths
 	sample := extractionPathSample(paths)
@@ -149,6 +149,7 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	if original == nil {
 		data["reason"] = cause.Error()
 	}
+	reject.BeforeEffect = !budget.hasEffect()
 	reject.Data = data
 	return errors.Join(&reject, cause)
 }

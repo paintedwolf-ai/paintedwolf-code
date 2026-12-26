@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -349,10 +350,10 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			}
 			files, err := os.ReadDir(filepath.Join(tmpDir, "out"))
 			testutil.FailErr(t, "read extracted files", err)
-			if len(files) != 1 || budget.entries != int(archiveLimit("archive_extract_entries")) || budget.bytes != 1 || len(budget.out) != 1 {
+			if len(files) != 1 || budget.entries != int(archiveLimit("archive_extract_entries")) || budget.bytes != 1 || len(budget.made) != 1 {
 				t.Fatalf("entry limit committed %d files with budget %+v, want exactly one new entry", len(files), budget)
 			}
-			got, err := os.ReadFile(filepath.Join(tmpDir, "out", budget.out[0].Path))
+			got, err := os.ReadFile(filepath.Join(tmpDir, "out", budget.made[0].rel))
 			testutil.FailErr(t, "read final allowed entry", err)
 			if string(got) != "x" {
 				t.Fatalf("final allowed entry = %q, want x", got)
@@ -371,7 +372,7 @@ func TestExtractSizeLimitPrecedesCommit(t *testing.T) {
 	existing := filepath.Join(tmpDir, "out", "existing.txt")
 	testutil.FailErr(t, "seed existing file", os.WriteFile(existing, []byte("keep"), 0o644))
 	budget := &extractBudget{bytes: archiveLimit("archive_extract_bytes") - 1}
-	_, err = writeExtractFile(sink, sink.target("existing.txt"), strings.NewReader("xx"), budget)
+	_, err = writeExtractFile(sink, "existing.txt", sink.target("existing.txt"), strings.NewReader("xx"), budget)
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("oversized entry: %v", err)
@@ -382,7 +383,7 @@ func TestExtractSizeLimitPrecedesCommit(t *testing.T) {
 		t.Fatalf("oversized entry replaced existing file: %q", got)
 	}
 	budget.bytes = archiveLimit("archive_extract_bytes")
-	n, err := writeExtractFile(sink, sink.target("empty.txt"), strings.NewReader(""), budget)
+	n, err := writeExtractFile(sink, "empty.txt", sink.target("empty.txt"), strings.NewReader(""), budget)
 	testutil.FailErr(t, "empty entry at exact byte cap", err)
 	if n != 0 {
 		t.Fatalf("empty entry bytes: %d", n)
@@ -413,11 +414,10 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	if ratioBudget.byteLimit() != 6400 {
 		t.Fatalf("byteLimit = %d, want 6400", ratioBudget.byteLimit())
 	}
-	n, err := writeExtractFile(sink, sink.target("at-ratio.txt"), strings.NewReader(strings.Repeat("a", 6400)), ratioBudget)
+	_, err = writeExtractFile(sink, "at-ratio.txt", sink.target("at-ratio.txt"), strings.NewReader(strings.Repeat("a", 6400)), ratioBudget)
 	testutil.FailErr(t, "at expansion ratio", err)
-	ratioBudget.addEntry("at-ratio.txt", n)
 	var reject *toolrejection.ToolReject
-	if _, err := writeExtractFile(sink, sink.target("past-ratio.txt"), strings.NewReader("a"), ratioBudget); !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
+	if _, err := writeExtractFile(sink, "past-ratio.txt", sink.target("past-ratio.txt"), strings.NewReader("a"), ratioBudget); !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("one byte past expansion ratio: %v", err)
 	}
 
@@ -426,7 +426,7 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	testutil.FailErr(t, "newExtractBudget", err)
 	entryBudget.entries = 24_999
 	testutil.FailErr(t, "at entry 25,000", entryBudget.checkEntry())
-	entryBudget.addEntry("e25000.txt", 1)
+	entryBudget.addMade("e25000.txt", "", 1, false)
 	reject = nil
 	if err := entryBudget.checkEntry(); !errors.As(err, &reject) || reject.Code != policycode.ExtractEntryLimit {
 		t.Fatalf("entry 25,001: %v", err)
@@ -439,11 +439,10 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 		t.Fatalf("byteLimit = %d, want %d", byteBudget.byteLimit(), 128<<20)
 	}
 	byteBudget.bytes = (128 << 20) - 8
-	n, err = writeExtractFile(sink, sink.target("at-bytes.txt"), strings.NewReader("12345678"), byteBudget)
+	_, err = writeExtractFile(sink, "at-bytes.txt", sink.target("at-bytes.txt"), strings.NewReader("12345678"), byteBudget)
 	testutil.FailErr(t, "at 128 MiB", err)
-	byteBudget.addEntry("at-bytes.txt", n)
 	reject = nil
-	if _, err := writeExtractFile(sink, sink.target("past-bytes.txt"), strings.NewReader("x"), byteBudget); !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
+	if _, err := writeExtractFile(sink, "past-bytes.txt", sink.target("past-bytes.txt"), strings.NewReader("x"), byteBudget); !errors.As(err, &reject) || reject.Code != policycode.ExtractSizeExceeded {
 		t.Fatalf("one byte past 128 MiB: %v", err)
 	}
 }
@@ -678,5 +677,174 @@ func TestExtractArchiveLarge25000FilesAppendOnlyPortionsAndRecovery(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+type failOnNthRecordLedger struct {
+	*fakeSourceLedger
+	failAt int
+	calls  int
+}
+
+func (f *failOnNthRecordLedger) Record(ctx context.Context, in sourceledger.RecordInput) error {
+	f.calls++
+	if f.calls == f.failAt {
+		return errors.New("injected post-commit ledger failure")
+	}
+	return f.fakeSourceLedger.Record(ctx, in)
+}
+
+func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
+	ctx := t.Context()
+	formats := []struct {
+		name    string
+		archive string
+		write   func(t *testing.T, p string, files map[string]string)
+	}{
+		{"tar", "a.tar", writeTestTar},
+		{"zip", "a.zip", writeTestZip},
+	}
+	for _, f := range formats {
+		for _, failAt := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/fail_after_file_%d", f.name, failAt), func(t *testing.T) {
+				tmpDir := t.TempDir()
+				f.write(t, filepath.Join(tmpDir, f.archive), map[string]string{
+					"a.txt": "alpha",
+					"b.txt": "beta-2",
+					"c.txt": "gamma-33",
+				})
+				var recorded []string
+				obsCtx := evidence.WithFileChanges(ctx, func() (func(...evidence.FileChange), error) {
+					return func(changes ...evidence.FileChange) {
+						for _, ch := range changes {
+							rel, err := filepath.Rel(tmpDir, ch.Path)
+							testutil.FailErr(t, "rel origin", err)
+							recorded = append(recorded, filepath.ToSlash(rel))
+						}
+					}, nil
+				})
+				tctx := nativefixture.Context(tmpDir)
+				tctx.Source.SourceLedger = &failOnNthRecordLedger{fakeSourceLedger: &fakeSourceLedger{}, failAt: failAt}
+				tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+				_, err := tool.Run(obsCtx, map[string]any{"path": f.archive, "dest": "out"}, tctx)
+				if err == nil {
+					t.Fatal("expected extraction failure after ledger error")
+				}
+				var rej *toolrejection.ToolReject
+				if !errors.As(err, &rej) {
+					t.Fatalf("expected ToolReject, got %v", err)
+				}
+				if rej.BeforeEffect {
+					t.Fatalf("BeforeEffect = true after %d committed file(s), want false", failAt)
+				}
+				gotPaths, _ := rej.Data["extracted_paths"].([]string)
+				gotEntries, _ := rej.Data["extracted_entries"].(int)
+				gotBytes, _ := rej.Data["extracted_bytes"].(int64)
+				entries, err := os.ReadDir(filepath.Join(tmpDir, "out"))
+				testutil.FailErr(t, "readdir out", err)
+				var diskPaths []string
+				var diskBytes int64
+				for _, e := range entries {
+					diskPaths = append(diskPaths, "out/"+e.Name())
+					info, ierr := e.Info()
+					testutil.FailErr(t, "info", ierr)
+					diskBytes += info.Size()
+				}
+				slices.Sort(diskPaths)
+				sortedGot := slices.Clone(gotPaths)
+				slices.Sort(sortedGot)
+				sortedRecorded := slices.Clone(recorded)
+				slices.Sort(sortedRecorded)
+				if len(diskPaths) != failAt || gotEntries != failAt || gotBytes != diskBytes {
+					t.Fatalf("accounting mismatch: disk=%v (%d B), entries=%d bytes=%d paths=%v", diskPaths, diskBytes, gotEntries, gotBytes, gotPaths)
+				}
+				if !slices.Equal(sortedGot, diskPaths) || !slices.Equal(sortedRecorded, diskPaths) {
+					t.Fatalf("paths/origins/disk disagree: answer=%v origins=%v disk=%v", sortedGot, sortedRecorded, diskPaths)
+				}
+			})
+		}
+	}
+}
+
+func TestExtractUnreadableOriginsAtSecondPortionMarksEffectCarriedOut(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	files := make(map[string]string, unpackAnnounceBatchSize+5)
+	for i := 0; i < unpackAnnounceBatchSize+5; i++ {
+		files[fmt.Sprintf("f%04d.txt", i)] = "hello"
+	}
+	writeTestZip(t, filepath.Join(tmpDir, "two-portions.zip"), files)
+
+	portions := 0
+	var recorded []string
+	obsCtx := evidence.WithFileChanges(ctx, func() (func(...evidence.FileChange), error) {
+		return func(changes ...evidence.FileChange) {
+			for _, ch := range changes {
+				rel, err := filepath.Rel(tmpDir, ch.Path)
+				testutil.FailErr(t, "rel origin", err)
+				recorded = append(recorded, filepath.ToSlash(rel))
+			}
+		}, nil
+	})
+	obsCtx = evidence.WithUnpackFiles(obsCtx, func(_ string, _ []string) error {
+		portions++
+		if portions == 2 {
+			return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
+		}
+		return nil
+	})
+
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	_, err := tool.Run(obsCtx, map[string]any{"path": "two-portions.zip", "dest": "out"}, nativefixture.Context(tmpDir))
+	if err == nil {
+		t.Fatal("expected failure at portion 2")
+	}
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != policycode.FileOriginUnreadable {
+		t.Fatalf("error = %v, want FILE_ORIGIN_UNREADABLE", err)
+	}
+	if rej.BeforeEffect {
+		t.Fatal("BeforeEffect = true after portion 1 already wrote files, want false")
+	}
+	gotPaths, _ := rej.Data["extracted_paths"].([]string)
+	entries, err := os.ReadDir(filepath.Join(tmpDir, "out"))
+	testutil.FailErr(t, "readdir out", err)
+	var diskPaths []string
+	for _, e := range entries {
+		diskPaths = append(diskPaths, "out/"+e.Name())
+	}
+	slices.Sort(diskPaths)
+	slices.Sort(gotPaths)
+	slices.Sort(recorded)
+	if len(diskPaths) != unpackAnnounceBatchSize {
+		t.Fatalf("disk has %d files, want %d", len(diskPaths), unpackAnnounceBatchSize)
+	}
+	if !slices.Equal(gotPaths, diskPaths) || !slices.Equal(recorded, diskPaths) {
+		t.Fatalf("answer/origins/disk disagree: answer=%d origins=%d disk=%d", len(gotPaths), len(recorded), len(diskPaths))
+	}
+}
+
+func TestExtractRecordsAllOriginsInOneBatchedCall(t *testing.T) {
+	ctx := t.Context()
+	tmpDir := t.TempDir()
+	files := make(map[string]string, 12)
+	for i := 0; i < 12; i++ {
+		files[fmt.Sprintf("f%02d.txt", i)] = "body"
+	}
+	writeTestZip(t, filepath.Join(tmpDir, "batch.zip"), files)
+
+	recordCalls := 0
+	totalChanges := 0
+	obsCtx := evidence.WithFileChanges(ctx, func() (func(...evidence.FileChange), error) {
+		return func(changes ...evidence.FileChange) {
+			recordCalls++
+			totalChanges += len(changes)
+		}, nil
+	})
+	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+	_, err := tool.Run(obsCtx, map[string]any{"path": "batch.zip", "dest": "out"}, nativefixture.Context(tmpDir))
+	testutil.FailErr(t, "extract batch", err)
+	if recordCalls != 1 || totalChanges != 12 {
+		t.Fatalf("recordOrigins called %d times with %d changes, want 1 call with 12 changes", recordCalls, totalChanges)
 	}
 }
