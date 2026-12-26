@@ -1,7 +1,6 @@
 package workerruntime
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -415,9 +414,8 @@ func TestRetentionEvictsOnlyWhatARetainedCheckpointCanRebuild(t *testing.T) {
 	journalFromBranch(f, task)
 
 	engine := f.boot()
-	report := sweepSealed(t, engine, task.ID)
-	if report.Skipped != 1 || report.EvictedIdle+report.EvictedBudget != 0 {
-		t.Fatalf("recorded view must not evict: %+v", report)
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("evict recorded view: %v", err)
 	}
 
 	// Settled, but its working data is the only copy: still refused.
@@ -426,9 +424,8 @@ func TestRetentionEvictsOnlyWhatARetainedCheckpointCanRebuild(t *testing.T) {
 	if !reports.Deletable() || reports.Reason != recovery.ReasonNoCheckpoint {
 		t.Fatalf("settlement: %+v", reports)
 	}
-	report = sweepSealed(t, engine, task.ID)
-	if report.Skipped != 1 {
-		t.Fatalf("only unsealed result must not evict: %+v", report)
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("evict unsealed view: %v", err)
 	}
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
 		t.Fatalf("tree gone: %v", err)
@@ -440,7 +437,11 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	task := f.claimMountedWorker()
 	view := f.liveView(task.WorkspaceRoot)
 	mutate(t, view, "checkpoint-A\n")
-	f.publish(task, view, "cp-A")
+	journalFromBranch(f, task)
+	won, err := f.engine.Queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete mounted worker: won=%v err=%v", won, err)
+	}
 
 	// A settled worker that has not resumed: an active one holds its rebuilt view and is retained.
 	engine := f.boot()
@@ -449,7 +450,8 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	if !settled.Deletable() || settled.Interrupted == nil || settled.Interrupted.UnknownScope {
 		t.Fatalf("settlement: %+v", settled)
 	}
-	report := sweepSealed(t, engine, task.ID)
+	report, err := branchretention.ReclaimSealed(t.Context(), engine.BranchRetentionDeps())
+	testutil.FailErr(t, "sweep", err)
 	if report.EvictedIdle+report.EvictedBudget != 1 {
 		t.Fatalf("sweep %+v", report)
 	}
@@ -462,17 +464,6 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
 		t.Fatalf("rebuilt branch %q", got)
 	}
-}
-
-func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
-	t.Helper()
-	deps := engine.BranchRetentionDeps()
-	deps.Jobs = func(context.Context) (map[string]branchretention.JobState, error) {
-		return map[string]branchretention.JobState{jobID: {Sealed: true}}, nil
-	}
-	report, err := branchretention.ReclaimSealed(t.Context(), deps)
-	testutil.FailErr(t, "sweep", err)
-	return report
 }
 
 func TestStartupCollectsOnlyUnreferencedRetainedData(t *testing.T) {
