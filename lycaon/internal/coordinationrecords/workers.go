@@ -268,24 +268,15 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 	if err != nil {
 		return nil, nil, err
 	}
-	boardWorkers, err := d.Workers.BoardWorkers(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, nil, err
-	}
-	readPathsByJob := make(map[string][]string, len(boardWorkers))
-	for _, bw := range boardWorkers {
-		if bw.LatestJobID != "" && len(bw.ReadPaths) > 0 {
-			readPathsByJob[bw.LatestJobID] = bw.ReadPaths
-		}
-	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	type key struct{ taskID, rootID, path, kind string }
 	seen := map[key]bool{}
 	var out []recordrelations.WorkerPathsRow
+	var gaps []recordrelations.Incomplete
 	hidden := false
 	add := func(taskID, taskRootID, kind string, paths []string) {
 		for _, raw := range paths {
-			if raw = strings.TrimSpace(raw); raw == "" {
+			if raw == "" {
 				continue
 			}
 			rootID, rel := projectroot.BindWorkerPath(d.Roots, taskRootID, raw)
@@ -323,8 +314,18 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			add(task.ID, rootID, "scope", task.Scope.Paths)
 		}
 		add(task.ID, rootID, "file", task.Files)
-		add(task.ID, rootID, "read", readPathsByJob[task.ID])
-		add(task.ID, rootID, "touched", task.TouchedPaths)
+		touchedPaths, complete, err := d.Workers.WorkerTouchedPaths(ctx, task.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !complete {
+			gaps = append(gaps, recordrelations.Incomplete{
+				Reason:  recordrelations.ReasonNotRetained,
+				Subject: task.ID,
+				Count:   1,
+			})
+		}
+		add(task.ID, rootID, "touched", touchedPaths)
 		if task.Result != nil && task.Result.CompletionReport != nil {
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
 		}
@@ -347,7 +348,10 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 		}
 		return out[i].Kind < out[j].Kind
 	})
-	return out, d.gap(recordrelations.ReasonWithheld, hidden), nil
+	if hidden {
+		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
+	}
+	return out, gaps, nil
 }
 
 func (d Deps) readPathReservations(ctx context.Context, req recordrelations.Request) ([]recordrelations.PathReservationsRow, []recordrelations.Incomplete, error) {

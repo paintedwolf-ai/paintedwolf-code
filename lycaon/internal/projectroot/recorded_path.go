@@ -13,7 +13,9 @@ import (
 // it is. A path that escapes or is ambiguous returns nothing, and so does an
 // absolute or @label path that names a root itself.
 func BindRecordedPath(roots []RootRef, raw string) (rootID, rel string, bare bool) {
-	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", false
+	}
 	if !strings.HasPrefix(raw, "@") {
 		return BindUnlabeledPath(roots, raw)
 	}
@@ -27,7 +29,6 @@ func BindRecordedPath(roots []RootRef, raw string) (rootID, rel string, bare boo
 // BindUnlabeledPath is BindRecordedPath for a component that writes no labels,
 // such as a scanner: a leading @ is part of the file's name.
 func BindUnlabeledPath(roots []RootRef, raw string) (rootID, rel string, bare bool) {
-	raw = strings.TrimSpace(raw)
 	if raw == "" || strings.Contains(raw, "\x00") {
 		return "", "", false
 	}
