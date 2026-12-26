@@ -221,7 +221,7 @@ describe("FilesTree Workers section UI", () => {
     const file = { workspace_key: first.workspace_key, root_id: "r1", path: "edit.ts" };
     const rows: SourceTreeRow[] = [
       { address: { root_id: "r1", path: "." }, name: "app", kind: "directory", depth: 0, expanded: true },
-      { address: { ...file, root_id: first.workspace_key, path: "." }, name: first.worker_name, kind: "workspace",
+      { address: { ...file, root_id: first.workspace_key, path: "." }, name: first.label, kind: "workspace",
         depth: 0, expanded: true, workspace_key: first.workspace_key, workspace_state: "ready", incarnation: first.incarnation },
       { address: file, name: file.path, kind: "file", depth: 1, expanded: false, worker_change: "renamed", renamed_from: "old.ts" },
     ];
@@ -246,7 +246,7 @@ describe("FilesTree Workers section UI", () => {
       return load(...args);
     };
     const replacement = { ...first, preparation: 2, incarnation: "replacement" };
-    fixture.replace(replacement, rows.slice(0, 2));
+    fixture.replace(replacement, [rows[0]!, { ...rows[1]!, incarnation: replacement.incarnation }]);
     try {
       await waitFor(() => expect(workerWorkspaceDescriptor("p1", first.workspace_key)).toEqual(replacement));
       expect(screen.getByTestId("files-tree-file")).toBe(button);

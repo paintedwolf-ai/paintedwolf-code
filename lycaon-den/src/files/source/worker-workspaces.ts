@@ -192,10 +192,14 @@ export function recordWorkerWorkspaces(
       changed = true;
     }
     if (replaced || prev.incarnation !== ws.incarnation) {
-      const report = state.restore.get(ws.workspace_key)?.report;
-      if (!replaced && report) state.restore.set(ws.workspace_key, { restoring: false, error: null, report });
-      else state.restore.delete(ws.workspace_key);
-      state.inFlightRestore.delete(ws.workspace_key);
+      // A first opening can reach the tree before its restore response.
+      // Once an opened folder changes again, that request cannot apply.
+      const restore = state.restore.get(ws.workspace_key);
+      if (replaced || prev.incarnation || !restore?.restoring) {
+        if (!replaced && restore?.report) state.restore.set(ws.workspace_key, { restoring: false, error: null, report: restore.report });
+        else state.restore.delete(ws.workspace_key);
+        state.inFlightRestore.delete(ws.workspace_key);
+      }
       clearWorkspaceFileChanges(state, ws.workspace_key);
     } else if (
       ws.state !== WORKER_WORKSPACE_STATE.READY ||
@@ -399,24 +403,35 @@ export function restoreWorkerWorkspace(
   };
   state.restore.set(workspaceKey, pending);
   bump();
+  const observedOpening = () => {
+    const latest = state.descriptors.get(workspaceKey);
+    return latest?.incarnation && latest.incarnation !== requested?.incarnation ? latest : undefined;
+  };
+  const abortRestore = () => {
+    if (state.restore.get(workspaceKey) === pending) {
+      state.restore.set(workspaceKey, { ...pending, restoring: false });
+      bump();
+    }
+    return new DOMException("Workspace changed", "AbortError");
+  };
   const promise = (async () => {
     try {
       const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
-      if (state.restore.get(workspaceKey) !== pending) {
-        throw new DOMException("Workspace changed", "AbortError");
-      }
+      if (state.restore.get(workspaceKey) !== pending) throw abortRestore();
       const restored = response.descriptor;
-      if (restored.workspace_key !== workspaceKey || (requested && !sameWorkerPreparation(requested, restored))) {
-        state.restore.delete(workspaceKey);
-        bump();
+      const opening = observedOpening();
+      if (restored.workspace_key !== workspaceKey || restored.incarnation !== response.incarnation ||
+          (requested && !sameWorkerPreparation(requested, restored)) ||
+          (opening && opening.incarnation !== response.incarnation)) {
         requestWorkerWorkspacesRefresh();
-        throw new DOMException("Workspace changed", "AbortError");
+        throw abortRestore();
       }
-      // The folder is still current. Keep any newer job and summary from the tree.
+      // Keep the tree's metadata when a job joined or Files already saw this opening.
       const latest = state.descriptors.get(workspaceKey);
-      state.descriptors.set(workspaceKey, latest && latest !== requested
+      const descriptor = opening ?? (latest && latest !== requested
         ? { ...latest, state: restored.state, incarnation: restored.incarnation, roots: restored.roots }
         : restored);
+      state.descriptors.set(workspaceKey, descriptor);
       if (!state.order.includes(workspaceKey)) state.order.push(workspaceKey);
       const unavailableFiles = response.unavailable_files ?? [];
       const substitutedFiles = response.substituted_files ?? [];
@@ -430,9 +445,9 @@ export function restoreWorkerWorkspace(
       });
       bump();
       requestWorkerWorkspacesRefresh();
-      return response;
+      return { ...response, descriptor };
     } catch (error: unknown) {
-      if (state.restore.get(workspaceKey) !== pending) throw new DOMException("Workspace changed", "AbortError");
+      if (state.restore.get(workspaceKey) !== pending || observedOpening()) throw abortRestore();
       const message =
         error instanceof Error && error.message.trim()
           ? error.message.trim()
