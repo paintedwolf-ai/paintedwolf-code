@@ -410,7 +410,7 @@ func TestGzipAndGunzipSymlinks(t *testing.T) {
 			linkOut:   "link.txt",
 			otherName: "other.txt.gz",
 			otherOut:  "other.txt",
-			seed:      func(t *testing.T, b []byte) []byte { return gzipBytes(t, b) },
+			seed:      gzipBytes,
 			checkOut: func(t *testing.T, got []byte, want string) {
 				t.Helper()
 				if string(got) != want {

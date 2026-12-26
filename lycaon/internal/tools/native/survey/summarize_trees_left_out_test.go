@@ -16,7 +16,7 @@ type surveyLeftOutStub struct {
 	left []string
 }
 
-func (s *surveyLeftOutStub) NamesOnly() bool    { return false }
+func (s *surveyLeftOutStub) NamesOnly() bool     { return false }
 func (s *surveyLeftOutStub) Holds(p string) bool { return s.held[filepath.Clean(p)] }
 func (s *surveyLeftOutStub) Leave(p string) bool {
 	if s.held[filepath.Clean(p)] {

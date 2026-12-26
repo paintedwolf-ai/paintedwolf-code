@@ -304,10 +304,6 @@ func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutatio
 	return removeAgentPathWithExpected(ctx, tctx, target, memory, nil, false, nil, nil, nil)
 }
 
-func removeAgentPathExpected(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool) error {
-	return removeAgentPathWithExpected(ctx, tctx, target, memory, expected, expectedLink, nil, nil, nil)
-}
-
 func removeAgentPathDraft(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, expected *toolcontract.ExecutionRevision, expectedLink bool, draft *agentFileEvidence, beforeRemove func() (agentFileEvidence, error)) error {
 	return removeAgentPathWithExpected(ctx, tctx, target, memory, expected, expectedLink, draft, beforeRemove, nil)
 }
@@ -503,62 +499,83 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	return renameAgentEntryWithDrafts(ctx, tctx, from, to, displacedBytes, memory, reviewDisplacedPolicy, ExecutionRevisions{}, projectpaths.Resolved{}, projectpaths.Resolved{}, false)
 }
 
-func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error), revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
-	var (
-		identity     string
-		after        agentFileEvidence
-		fromDraftRev toolcontract.ExecutionRevision
-		hasFromDraft bool
-		err          error
-	)
+type renameDraftState struct {
+	identity     string
+	after        agentFileEvidence
+	before       agentFileEvidence
+	fromDraftRev toolcontract.ExecutionRevision
+	toDraftRev   toolcontract.ExecutionRevision
+	hasFromDraft bool
+	hasToDraft   bool
+	releases     []func()
+}
+
+func (s *renameDraftState) releaseAll() {
+	for _, fn := range s.releases {
+		if fn != nil {
+			fn()
+		}
+	}
+}
+
+func captureRenameInputs(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, memory *toolcontract.ProgramMemory, revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved) (renameDraftState, error) {
+	var st renameDraftState
 	if srcResolved.Abs != "" {
 		if draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, srcResolved, 0); draftErr != nil {
-			return draftErr
+			return st, draftErr
 		} else if ok {
-			defer draftRelease()
-			hasFromDraft = true
-			fromDraftRev = draftRev
-			after = agentFileEvidence{exists: true, content: draftBytes, sha256: draftRev.ContentSHA256, size: draftRev.ContentBytes}
+			st.releases = append(st.releases, draftRelease)
+			st.hasFromDraft = true
+			st.fromDraftRev = draftRev
+			st.after = agentFileEvidence{exists: true, content: draftBytes, sha256: draftRev.ContentSHA256, size: draftRev.ContentBytes}
 		}
 	}
-	if !hasFromDraft {
-		identity, err = fspath.EntryIdentity(from.Abs)
+	if !st.hasFromDraft {
+		var err error
+		st.identity, err = fspath.EntryIdentity(from.Abs)
 		if err != nil {
-			return err
+			st.releaseAll()
+			return st, err
 		}
-		after, err = captureAgentFileAt(from.Location, ctx, memory, true)
+		st.after, err = captureAgentFileAt(from.Location, ctx, memory, true)
 		if err != nil {
-			return err
+			st.releaseAll()
+			return st, err
 		}
-		if after.release != nil {
-			defer after.release()
-		}
+		st.releases = append(st.releases, st.after.release)
 	}
-
-	var (
-		before     agentFileEvidence
-		toDraftRev toolcontract.ExecutionRevision
-		hasToDraft bool
-	)
 	if dstResolved.Abs != "" {
 		if draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, dstResolved, 0); draftErr != nil {
-			return draftErr
+			st.releaseAll()
+			return st, draftErr
 		} else if ok {
-			defer draftRelease()
-			hasToDraft = true
-			toDraftRev = draftRev
-			before = agentFileEvidence{exists: true, content: draftBytes, sha256: draftRev.ContentSHA256, size: draftRev.ContentBytes}
+			st.releases = append(st.releases, draftRelease)
+			st.hasToDraft = true
+			st.toDraftRev = draftRev
+			st.before = agentFileEvidence{exists: true, content: draftBytes, sha256: draftRev.ContentSHA256, size: draftRev.ContentBytes}
 		}
 	}
-	if !hasToDraft {
-		before, err = captureRemovedEntry(ctx, to.Location, memory, true)
+	if !st.hasToDraft {
+		var err error
+		st.before, err = captureRemovedEntry(ctx, to.Location, memory, true)
 		if err != nil {
-			return err
+			st.releaseAll()
+			return st, err
 		}
-		if before.release != nil {
-			defer before.release()
-		}
+		st.releases = append(st.releases, st.before.release)
 	}
+	return st, nil
+}
+
+func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error), revisions ExecutionRevisions, srcResolved, dstResolved projectpaths.Resolved, saveAfterReview bool) error {
+	st, err := captureRenameInputs(ctx, tctx, from, to, memory, revisions, srcResolved, dstResolved)
+	if err != nil {
+		return err
+	}
+	defer st.releaseAll()
+	identity, after, before := st.identity, st.after, st.before
+	hasFromDraft, fromDraftRev := st.hasFromDraft, st.fromDraftRev
+	hasToDraft, toDraftRev := st.hasToDraft, st.toDraftRev
 	beforeSize := before.size
 	if before.isDir && displacedBytes > 0 {
 		beforeSize = displacedBytes

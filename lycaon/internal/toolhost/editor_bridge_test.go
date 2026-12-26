@@ -379,7 +379,10 @@ func TestEditorBridgeA16ConflictAndPublicationError(t *testing.T) {
 			})
 		}
 	})
+}
 
+func TestEditorBridgeAcceptedButUnsavedMoveAndTwoFiles(t *testing.T) {
+	ctx := t.Context()
 	t.Run("accepted_but_unsaved_move_keeps_source_and_two_files_reports_second_failure", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "seed src.txt", os.WriteFile(filepath.Join(dir, "src.txt"), []byte("from-src\n"), 0o644))

@@ -121,6 +121,64 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 	return result, nil
 }
 
+func (t *DeleteTool) prepareDeleteDraft(ctx context.Context, in DeleteInput, relSlash string, resolved projectpaths.Resolved, tctx tools.ToolContext) (*agentFileEvidence, func() (agentFileEvidence, error), func(), error) {
+	revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
+	unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
+	if unsavedErr != nil {
+		return nil, nil, nil, unsavedErr
+	}
+	if in.ExpectedRevision != nil && (in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision || unsaved) {
+		if err := revisions.Verify(ctx, tctx, *in.ExpectedRevision); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	if !unsaved {
+		return nil, nil, nil, nil
+	}
+	draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, resolved, 0)
+	if draftErr != nil || !ok {
+		return nil, nil, nil, draftErr
+	}
+	draftEvidence := &agentFileEvidence{
+		exists:  true,
+		content: draftBytes,
+		sha256:  draftRev.ContentSHA256,
+		size:    draftRev.ContentBytes,
+	}
+	pin := draftRev
+	if in.ExpectedRevision != nil {
+		pin = *in.ExpectedRevision
+	}
+	beforeRemove := func() (agentFileEvidence, error) {
+		if err := revisions.Verify(ctx, tctx, pin); err != nil {
+			return agentFileEvidence{}, err
+		}
+		if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
+			return agentFileEvidence{}, err
+		}
+		saved, err := captureRemovedEntry(ctx, resolved.EffectLocation(), in.Memory, true)
+		if err != nil {
+			return agentFileEvidence{}, err
+		}
+		if saved.isDir || saved.isLink != in.ExpectedLink || saved.sha256 != pin.ContentSHA256 || saved.size != pin.ContentBytes {
+			if saved.release != nil {
+				saved.release()
+			}
+			display := resolved.DisplayPath
+			if display == "" {
+				display = relSlash
+			}
+			return agentFileEvidence{}, &ExecutionRevisionConflict{
+				Path:    display,
+				Pinned:  pin,
+				Current: currentDiskRevision(pin.Role, pin.RootID, pin.Path, saved.sha256, saved.size),
+			}
+		}
+		return saved, nil
+	}
+	return draftEvidence, beforeRemove, draftRelease, nil
+}
+
 func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string, tctx tools.ToolContext, result *DeleteResult) error {
 	prof := tctx.ProfileID()
 	relSlash := filepath.ToSlash(path)
@@ -128,65 +186,12 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	if err != nil {
 		return err
 	}
-	revisions := ExecutionRevisions{Boundary: t.Boundary, Memory: in.Memory}
-	unsaved, unsavedErr := sourceview.HoldsUnsavedText(ctx, tctx, resolved)
-	if unsavedErr != nil {
-		return unsavedErr
+	draftEvidence, beforeRemove, releaseDraft, err := t.prepareDeleteDraft(ctx, in, relSlash, resolved, tctx)
+	if err != nil {
+		return err
 	}
-	if in.ExpectedRevision != nil && (in.ExpectedRevision.Mode == toolcontract.AcceptedDocumentRevision || unsaved) {
-		if err := revisions.Verify(ctx, tctx, *in.ExpectedRevision); err != nil {
-			return err
-		}
-	}
-	var (
-		draftEvidence *agentFileEvidence
-		beforeRemove  func() (agentFileEvidence, error)
-	)
-	if unsaved {
-		draftBytes, draftRev, draftRelease, ok, draftErr := revisions.captureDocument(ctx, tctx, resolved, 0)
-		if draftErr != nil {
-			return draftErr
-		}
-		if ok {
-			defer draftRelease()
-			draftEvidence = &agentFileEvidence{
-				exists:  true,
-				content: draftBytes,
-				sha256:  draftRev.ContentSHA256,
-				size:    draftRev.ContentBytes,
-			}
-			pin := draftRev
-			if in.ExpectedRevision != nil {
-				pin = *in.ExpectedRevision
-			}
-			beforeRemove = func() (agentFileEvidence, error) {
-				if err := revisions.Verify(ctx, tctx, pin); err != nil {
-					return agentFileEvidence{}, err
-				}
-				if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
-					return agentFileEvidence{}, err
-				}
-				saved, err := captureRemovedEntry(ctx, resolved.EffectLocation(), in.Memory, true)
-				if err != nil {
-					return agentFileEvidence{}, err
-				}
-				if saved.isDir || saved.isLink != in.ExpectedLink || saved.sha256 != pin.ContentSHA256 || saved.size != pin.ContentBytes {
-					if saved.release != nil {
-						saved.release()
-					}
-					display := resolved.DisplayPath
-					if display == "" {
-						display = relSlash
-					}
-					return agentFileEvidence{}, &ExecutionRevisionConflict{
-						Path:    display,
-						Pinned:  pin,
-						Current: currentDiskRevision(pin.Role, pin.RootID, pin.Path, saved.sha256, saved.size),
-					}
-				}
-				return saved, nil
-			}
-		}
+	if releaseDraft != nil {
+		defer releaseDraft()
 	}
 	info, err := os.Lstat(resolved.Abs)
 	if err != nil {
