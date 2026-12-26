@@ -297,17 +297,6 @@ func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
 	}
 }
 
-// overlayDivergesFromProject checks the full branch against the project.
-func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *api.WorkerTask) bool {
-	if task == nil || !task.EffectiveScope().IsWrite() {
-		return false
-	}
-	b.mu.Lock()
-	projects := b.projects
-	b.mu.Unlock()
-	return len(session.OverlayWorkspaceDivergencePaths(task, TaskRootRefs(ctx, task, projects))) > 0 //nolint:contextcheck // The divergence summary reads the core, which takes no context.
-}
-
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return

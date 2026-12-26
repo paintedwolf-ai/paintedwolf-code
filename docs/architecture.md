@@ -147,7 +147,7 @@ Startup recovery gates serving on structural state, draining bounded pages of in
 Parallel work uses separate planes (progress, findings, board, Blueprints) for facts with different lifecycles ([Coordination](coordination.md)). Workers never share a scratch transcript or write tree, and three invariants hold for their workspaces:
 
 - A worker tree is never inside an attached root, or indexing and search would see it and the next worker's copy would include it.
-- A worker workspace is a private, rebuildable cache over its last checkpoint; promotion applies a checkpoint to the project in one transaction.
+- A worker’s [private workspace](coordination.md) can be restored up to its last complete checkpoint. Promotion applies the checkpoint to the project in one transaction.
 - Running, held, and unsealed work is never reclaimed.
 
 Placement and retention: [Coordination](coordination.md) · [Compatibility](compatibility.md#layered-worker-workspaces-checkpoints-and-retention) · [Worker result contract](worker-result-contract.md).

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -36,7 +35,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
 	jobID := claimed.ID
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
@@ -84,7 +83,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if err != nil {
 		return false, err
 	}
-	kept := keptChanges{unsaved: runErr}
+	kept := keptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
 	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
 	if !missing {
 		kept = q.Branches.keepChanges(ctx, task)
@@ -96,7 +95,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if missing && failure != nil && failure.Message != "" {
 		msg = recoveryNotice(failure)
 	}
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", nil)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
 	if err != nil {
 		return false, err
@@ -201,6 +200,7 @@ func (q *SQLQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
 func (q *SQLQueue) evaluateRoundCriteria(
 	ctx context.Context,
 	task *api.WorkerTask,
+	changes RoundChanges,
 	jobComplete bool,
 	summary string,
 	report *api.WorkerChangeReport,
@@ -214,24 +214,13 @@ func (q *SQLQueue) evaluateRoundCriteria(
 	if eval == nil {
 		return ""
 	}
-	roots := q.Branches.rootRefs(ctx, task)
-	var diverged []string
-	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, task.WorkspaceRoot); err != nil {
-			return ""
-		} else if handled {
-			diverged = paths
-		} else {
-			diverged = session.OverlayWorkspaceDivergencePaths(task, roots) //nolint:contextcheck // Divergence summary inspects baseline snapshots synchronously.
-		}
-	}
 	projectDir := strings.TrimSpace(task.WorkspacePath)
 	if projectDir == "" {
-		if refs := roots; len(refs) > 0 {
+		if refs := q.Branches.rootRefs(ctx, task); len(refs) > 0 {
 			projectDir = strings.TrimSpace(refs[0].Path)
 		}
 	}
-	return eval(ctx, task, projectDir, jobComplete, summary, diverged, report)
+	return eval(ctx, task, projectDir, jobComplete, summary, changes, report)
 }
 
 func notifyRoundSettled(ctx context.Context, q *SQLQueue, task *api.WorkerTask) {

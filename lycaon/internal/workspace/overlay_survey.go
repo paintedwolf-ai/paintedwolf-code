@@ -43,6 +43,22 @@ func OverlayWorkspaceDivergencePaths(ctx context.Context, branchRoot string) ([]
 	return paths, true, err
 }
 
+// InspectSettlingBranch requires the owner that can publish the surveyed tree.
+// A view reopened just for browsing cannot vouch for the private repositories.
+func InspectSettlingBranch(ctx context.Context, root string) ([]string, bool, error) {
+	paths, handled, err := OverlayWorkspaceDivergencePaths(ctx, root)
+	if err != nil || !handled {
+		return nil, handled, err
+	}
+	branchClaimsMu.RLock()
+	view := branchClaimStates[filepath.Clean(root)].layered
+	branchClaimsMu.RUnlock()
+	if view == nil {
+		return nil, true, fmt.Errorf("branch %s has no checkpoint publisher", root)
+	}
+	return paths, true, nil
+}
+
 func inventoryItemToSurveyEntry(branchRoot, childRel string, item consumer.InventoryEntry) sandbox.SurveyEntry {
 	name := filepath.Base(filepath.FromSlash(childRel))
 	mode := item.Mode
