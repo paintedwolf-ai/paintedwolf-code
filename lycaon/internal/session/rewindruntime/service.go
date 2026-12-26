@@ -29,18 +29,18 @@ type Drafts interface {
 type Submissions interface{ Publish(context.Context, string) }
 
 type Service struct {
-	Workers         Workers
-	Touches         Touches
-	Promotion       Forgetter
-	Settlement      Settlement
-	Batch           Batch
-	Coordinator     *coordinator.Runtime
+	Workers     Workers
+	Touches     Touches
+	Promotion   Forgetter
+	Settlement  Settlement
+	Batch       Batch
+	Coordinator *coordinator.Runtime
 	Closeouts   Closeouts
 	History     History
-	Progress        progress.Store
-	Queue           *queue.Store
-	Drafts          Drafts
-	Submissions     Submissions
+	Progress    progress.Store
+	Queue       *queue.Store
+	Drafts      Drafts
+	Submissions Submissions
 }
 
 func (s *Service) ResetWorkers(ctx context.Context, session *api.Session, rootID string) {

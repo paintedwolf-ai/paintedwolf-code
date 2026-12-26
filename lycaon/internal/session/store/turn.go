@@ -78,20 +78,20 @@ type ModelOutput struct {
 	WorkerSummaries []string
 	ResumeLease     string
 	WorkerResults   []api.WorkerResultRef
-	Scripted      bool
-	ID            string
-	TurnAttemptID string
-	SessionID     string
-	Iteration     int
-	MessageID     string
-	ProviderID    string
-	Model         string
-	Content       string
-	ToolCallsJSON string
-	ReasoningJSON string
-	FinishReason  string
-	CreatedAt     time.Time
-	SettledAt     time.Time
+	Scripted        bool
+	ID              string
+	TurnAttemptID   string
+	SessionID       string
+	Iteration       int
+	MessageID       string
+	ProviderID      string
+	Model           string
+	Content         string
+	ToolCallsJSON   string
+	ReasoningJSON   string
+	FinishReason    string
+	CreatedAt       time.Time
+	SettledAt       time.Time
 }
 
 // PendingModelOutputProjection awaits read-model projection.

@@ -18,14 +18,14 @@ type TurnState struct {
 	Capture     Capture
 	Streams     Streams
 	Closeouts   Forgetter
-	Settlement      Forgetter
-	Spend           ContextForgetter
-	Batch           Batch
-	Promotion       Forgetter
-	History         History
-	Gate            Forgetter
-	PolicyIndex     Forgetter
-	Protection      Forgetter
+	Settlement  Forgetter
+	Spend       ContextForgetter
+	Batch       Batch
+	Promotion   Forgetter
+	History     History
+	Gate        Forgetter
+	PolicyIndex Forgetter
+	Protection  Forgetter
 }
 
 func (s *TurnState) Forget(ctx context.Context, id string) {

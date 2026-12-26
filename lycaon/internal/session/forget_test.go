@@ -97,7 +97,7 @@ func TestForgetSessionClearsEveryReleasedStore(t *testing.T) {
 
 	held := map[string]func() bool{
 		"coordinatorBatchTurn": func() bool { return m.Coordinator.Batch.TurnGuard(sid).SynthesisAcceptedThisTurn },
-		"mergeReconcile":        func() bool { return m.Promotion.Allowed(sid, "a.go") },
+		"mergeReconcile":       func() bool { return m.Promotion.Allowed(sid, "a.go") },
 		"compactionTokenCalibration": func() bool {
 			return m.Runner.History.Calibration(t.Context(), calibrationSession) != (compaction.PromptTokenCalibration{})
 		},

@@ -16,7 +16,6 @@ type proofCountSessions struct {
 	proofCalls    atomic.Int32
 	nudgeCalls    atomic.Int32
 	terminalCalls atomic.Int32
-	armedJobs     []string
 	shouldNudge   bool
 	proofErr      error
 }
@@ -76,7 +75,6 @@ func (s *proofCountSessions) AfterTerminal(context.Context, string, string, anch
 func (s *proofCountSessions) EnvelopeForTerminal(context.Context, string, string) anchor.Envelope {
 	return anchor.Envelope{}
 }
-
 
 func TestOnWorkerCompleteRecordsTerminalProofOnce(t *testing.T) {
 	sessions := &proofCountSessions{shouldNudge: true}
