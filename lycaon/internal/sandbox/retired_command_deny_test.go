@@ -28,12 +28,10 @@ func TestProfileDenyForEveryRetiredCommandHoldsSuccessor(t *testing.T) {
 		if name == "copy" {
 			neighbour = "rm"
 		}
-		b := NewBoundary(BoundaryConfig{
-			Profiles: []ToolProfile{{
-				ID:        "deny-" + name,
-				DenyTools: []string{name},
-			}},
-		})
+		b := NewBoundary(Config{}, []ToolProfile{{
+			ID:        "deny-" + name,
+			DenyTools: []string{name},
+		}})
 		for _, form := range forms {
 			allowed, err := b.CommandOperationAllowed(context.Background(), "deny-"+name, form, form)
 			if err != nil {

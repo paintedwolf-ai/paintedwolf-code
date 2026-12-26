@@ -20,8 +20,8 @@ func (s *Roots) HandleCreateProjectRootOverlayFormat(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
-	if s.Sessions != nil && s.Sessions.Store != nil {
-		p, ok = requestscope.ProjectForRequest(s.Sessions.Store, s.responses, w, r, p)
+	if s.Projects != nil && s.Projects.SessionStore != nil {
+		p, ok = requestscope.ProjectForRequest(s.Projects.SessionStore, s.responses, w, r, p)
 		if !ok {
 			return
 		}

@@ -81,7 +81,7 @@ func TestNewRuleForARetiredToolIsRefused(t *testing.T) {
 		testutil.FailErr(t, "open approval store", err)
 		var refusal *settings.RetiredRuleError
 		if err := empty.PutGlobal(settings.ApprovalConfig{Rules: rules}); !errors.As(err, &refusal) || refusal.Tool != name {
-			t.Errorf("new approval rule for %s: %v", name, err)
+			t.Fatalf("new approval rule for %s: %v", name, err)
 		}
 		if toolcontract.IsCommandOperation(name) {
 			forms, _ := toolcontract.RetiredCommandForms(name)

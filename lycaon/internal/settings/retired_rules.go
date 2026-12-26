@@ -40,9 +40,6 @@ func refuseNewRetiredRules(next, stored []string) error {
 		if name == "" || name == ToolClassWrite || slices.Contains(stored, name) {
 			continue
 		}
-		if _, live := toolcontract.Lookup(name); live {
-			continue
-		}
 		retirement, retired := toolcontract.Retired(name)
 		if !retired {
 			continue
