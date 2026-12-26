@@ -41,7 +41,7 @@ func (s *Source) capabilityGrants(ctx context.Context, _ recordrelations.Request
 	rows := make([]recordrelations.GrantsRow, 0, len(standings))
 	for _, standing := range standings {
 		row := recordrelations.GrantsRow{
-			Name: standing.Field, State: string(standing.State),
+			Name: standing.Field, State: standing.State,
 			Scope: known(string(standing.Scope), standing.State == capabilitygrants.StateGranted),
 		}
 		if standing.AskRequired != nil {
@@ -63,7 +63,7 @@ func (s *Source) hostResources(ctx context.Context, _ recordrelations.Request) (
 	for _, state := range snapshot.Resources {
 		mode, grant := route(state.Connections)
 		rows = append(rows, recordrelations.HostResourcesRow{
-			Id: state.ID, Kind: state.Family, Name: state.Label, Status: string(state.Status),
+			Id: state.ID, Kind: state.Family, Name: state.Label, Status: state.Status,
 			HostSupport: string(state.HostSupport), ConnectionMode: string(mode), AccessPolicy: string(state.Access),
 			RequiredGrant: known(grant, grant != ""),
 		})

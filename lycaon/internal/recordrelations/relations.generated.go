@@ -5,6 +5,8 @@ package recordrelations
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/capabilitygrants"
+	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -291,13 +293,13 @@ func (r GitWorktreeRow) isUntrusted() bool { return false }
 // GrantsRow is one row of grants.
 type GrantsRow struct {
 	Name        string
-	State       string
+	State       capabilitygrants.State
 	Scope       *string
 	AskRequired *int64
 }
 
 func (r GrantsRow) values() []any {
-	return []any{r.Name, r.State, text(r.Scope), integer(r.AskRequired)}
+	return []any{r.Name, string(r.State), text(r.Scope), integer(r.AskRequired)}
 }
 func (r GrantsRow) isUntrusted() bool { return false }
 
@@ -306,7 +308,7 @@ type HostResourcesRow struct {
 	Id             string
 	Kind           string
 	Name           string
-	Status         string
+	Status         hostresources.Status
 	HostSupport    string
 	ConnectionMode string
 	AccessPolicy   string
@@ -314,7 +316,7 @@ type HostResourcesRow struct {
 }
 
 func (r HostResourcesRow) values() []any {
-	return []any{r.Id, r.Kind, r.Name, r.Status, r.HostSupport, r.ConnectionMode, r.AccessPolicy, text(r.RequiredGrant)}
+	return []any{r.Id, r.Kind, r.Name, string(r.Status), r.HostSupport, r.ConnectionMode, r.AccessPolicy, text(r.RequiredGrant)}
 }
 func (r HostResourcesRow) isUntrusted() bool { return false }
 
