@@ -1006,10 +1006,11 @@ func TestObserveWithinWaitsForOnMovedBeforeSettling(t *testing.T) {
 	unlockOnMoved := func() { releaseOnce.Do(func() { close(releaseOnMoved) }) }
 	t.Cleanup(unlockOnMoved)
 
+	prevOnMoved := catalog.Trees.onPlaceMoved
 	catalog.Trees.onPlaceMoved = func(rootPath string, oldPhys, newPhys PhysicalDir) {
 		enteredOnce.Do(func() { close(inOnMoved) })
 		<-releaseOnMoved
-		catalog.Trees.onTreePlaceMoved(rootPath, oldPhys, newPhys)
+		prevOnMoved(rootPath, oldPhys, newPhys)
 	}
 
 	// Repoint link -> dirB; dirA and dirB both have equal initial epochs.
