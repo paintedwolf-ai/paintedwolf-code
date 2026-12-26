@@ -121,7 +121,8 @@ func acquireClaim(c *Coordinator, claim RetentionClaim) error {
 	return writeAtomicJSON(c, c.retentionDir, claim.ClaimID+".json", claim)
 }
 
-// ReleaseClaim removes a settled retention claim and releases its Git store lease if held.
+// ReleaseClaim removes a settled retention claim and releases any stacked-child Git lease it holds.
+// Checkpoint Git leases live as long as their checkpoint and are reconciled when checkpoints are removed.
 func (c *Coordinator) ReleaseClaim(claimID string) error {
 	return releaseClaim(c, claimID)
 }
@@ -143,19 +144,13 @@ func releaseClaim(c *Coordinator, claimID string) error {
 	}
 	if c.cfg.GitStore != nil {
 		switch claim.Kind {
-		case ClaimCheckpoint:
-			if claim.HolderID != "" {
-				if lErr := c.cfg.GitStore.ReleaseCheckpointLease(claim.HolderID); lErr != nil {
-					return lErr
-				}
-			}
 		case ClaimStackedChild:
 			if claim.HolderID != "" && len(claim.CheckpointIDs) > 0 && claim.CheckpointIDs[0] != "" {
 				if lErr := c.cfg.GitStore.ReleaseStackedChildLease(claim.HolderID, claim.CheckpointIDs[0]); lErr != nil {
 					return lErr
 				}
 			}
-		case ClaimActiveView, ClaimPromotion, ClaimUnresolvedSettlement:
+		case ClaimCheckpoint, ClaimActiveView, ClaimPromotion, ClaimUnresolvedSettlement:
 		}
 	}
 	if rErr := os.Remove(p); rErr != nil && !errors.Is(rErr, fs.ErrNotExist) {
