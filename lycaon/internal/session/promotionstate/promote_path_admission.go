@@ -10,21 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tooloutput"
 )
 
-// FilterOverlayPromoteCandidatePaths excludes host metadata and retains changed ignored files.
-func FilterOverlayPromoteCandidatePaths(paths []string) []string {
-	if len(paths) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if OmitOverlayPromotePath(p) {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
 // OmitOverlayPromotePath excludes host metadata and the policy governing the worker.
 func OmitOverlayPromotePath(rel string) bool {
 	rel = enginepaths.NormalizeRepoRel(rel)
