@@ -2,6 +2,7 @@ package cadence
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -149,8 +150,7 @@ func (c *Service) NoteWrites(ctx context.Context, projectDir string, paths []str
 	for i := range series {
 		row := &series[i]
 		if wholeTree {
-			row.DesiredPaths = nil
-			planner.planRefresh(row, now, cfg.RefreshSettle())
+			planner.planWholeTree(row, now, cfg.RefreshSettle())
 		} else {
 			planner.planPaths(row, changed, now, cfg.WriteBurstSettle())
 		}
@@ -213,6 +213,19 @@ func drifted(delta, baseline int, cfg scancfg.CadenceConfig) bool {
 		ratio = scancfg.DefaultDriftRatio
 	}
 	return delta >= minPaths && (baseline <= 0 || float64(delta)/float64(baseline) >= ratio)
+}
+
+const wholeTreeOwedPath = "."
+
+func hasWholeTreePath(paths []string) bool {
+	return slices.Contains(paths, wholeTreeOwedPath)
+}
+
+func unionOwedPaths(existing, added []string) []string {
+	if hasWholeTreePath(existing) || hasWholeTreePath(added) {
+		return []string{wholeTreeOwedPath}
+	}
+	return unionSorted(existing, added)
 }
 
 func unionSorted(existing, added []string) []string {

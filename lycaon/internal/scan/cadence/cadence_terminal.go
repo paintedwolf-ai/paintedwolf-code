@@ -37,7 +37,8 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	row.ActiveScanID = ""
 	row.LastCompletedAt = completedAt
 
-	if scan.Status == api.CodeScanStatusComplete {
+	switch scan.Status {
+	case api.CodeScanStatusComplete:
 		row.ConsecutiveFailures = 0
 		row.ClearUnavailable()
 		// The next delta starts at this generation regardless of scan coverage.
@@ -49,15 +50,67 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 		if behind && !row.WantsDispatch() {
 			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
 		}
-	} else if row.LastCoveredSnapshotID == "" && scan.TargetKind == api.ScanTargetPaths {
-		if owed := unionSorted(scan.TargetPaths, scan.DeletedPaths); len(owed) > 0 {
-			row.DesiredPaths = unionSorted(row.DesiredPaths, owed)
-			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
-			row.ConsecutiveFailures++
-			p.arm(row, nowUTC(p.c), dispatchBackoff(cadenceCfg(p.c), row.ConsecutiveFailures))
+	case api.CodeScanStatusFailed, api.CodeScanStatusTimedOut:
+		p.requeueOwedBaselineLocked(ctx, row, scan)
+	case api.CodeScanStatusCanceled:
+		switch {
+		case row.DesiredPassID != "":
+			// Stopped in favour of a waiting full pass: the pass owes it.
+			row.DesiredPaths = nil
+		case scan.FailureCode == scanbase.FailureInterrupted:
+			// Interrupted by host shutdown: keep owed work for the next start.
+			p.requeueOwedBaselineLocked(ctx, row, scan)
+		default:
+			// Stopped by a person: record this generation as baseline so the
+			// canceled scan does not restart by itself.
+			if !p.hasValidBaseline(ctx, row.LastCoveredSnapshotID) && scan.SourceSnapshotID != "" {
+				row.LastCoveredSnapshotID = scan.SourceSnapshotID
+				row.LastCoveredExecutionFingerprint = scan.ExecutionFingerprint
+			}
 		}
+	case api.CodeScanStatusSuperseded:
+		if row.DesiredPassID != "" {
+			row.DesiredPaths = nil
+		}
+	case api.CodeScanStatusPending, api.CodeScanStatusRunning:
 	}
 	return p.storeLocked(ctx, row)
+}
+
+func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) {
+	if row.DesiredPassID != "" {
+		row.DesiredPaths = nil
+		return
+	}
+	if p.hasValidBaseline(ctx, row.LastCoveredSnapshotID) {
+		return
+	}
+	owed := owedPathsFromScan(scan)
+	if len(owed) == 0 {
+		return
+	}
+	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, owed)
+	trigger := api.ScanTriggerWriteBurst
+	if hasWholeTreePath(owed) {
+		trigger = api.ScanTriggerAuthorityRefresh
+	}
+	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
+	row.ConsecutiveFailures++
+	p.arm(row, nowUTC(p.c), dispatchBackoff(cadenceCfg(p.c), row.ConsecutiveFailures))
+}
+
+func owedPathsFromScan(scan api.CodeScan) []string {
+	switch scan.TargetKind {
+	case api.ScanTargetFull:
+		if scanbase.ProactiveTrigger(scan.Trigger) {
+			return []string{wholeTreeOwedPath}
+		}
+		return nil
+	case api.ScanTargetPaths:
+		return unionSorted(scan.TargetPaths, scan.DeletedPaths)
+	default:
+		return nil
+	}
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {

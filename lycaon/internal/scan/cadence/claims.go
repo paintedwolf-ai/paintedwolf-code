@@ -230,7 +230,7 @@ func holdDispatchedDesire(row *scanbase.SeriesRow) {
 		row.DesiredPassID = row.DispatchPassID
 	}
 	if row.DesiredPassID == "" {
-		row.DesiredPaths = unionSorted(row.DesiredPaths, row.DispatchPaths)
+		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, row.DispatchPaths)
 	}
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, row.DispatchTrigger)
 }

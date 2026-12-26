@@ -277,6 +277,7 @@ const (
 	FailureSourceUnavailable = "SCAN_SOURCE_UNAVAILABLE"
 	FailureEngine            = "SCAN_ENGINE_FAILED"
 	FailureTimeout           = "SCAN_ENGINE_TIMEOUT"
+	FailureInterrupted       = "SCAN_INTERRUPTED"
 	FailureIngest            = "SCAN_INGEST_FAILED"
 	FailureCommit            = "SCAN_RESULT_COMMIT_FAILED"
 )

@@ -87,33 +87,42 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 	return out, nil
 }
 
-// baselineSelection records only a baseline when no writes were observed before
-// it, or targets the observed paths in the baseline generation so they are not
-// dropped without being scanned.
+// baselineSelection is the single decision for what a series without a usable
+// baseline owes: nothing (baseline only), the recorded paths (expanding any
+// directory paths to their files in the snapshot), or everything (a full scan).
 func baselineSelection(ctx context.Context, store *sourcesnapshot.Store, snapshot sourcesnapshot.Snapshot, recordedPaths []string) (dispatchSelection, error) {
+	if store == nil || len(recordedPaths) == 0 {
+		return dispatchSelection{baseline: true}, nil
+	}
+	if hasWholeTreePath(recordedPaths) {
+		selection := scanbase.FullTargetSelection(snapshot)
+		return dispatchSelection{target: &selection}, nil
+	}
 	paths := scanbase.NormalizeScanPaths(recordedPaths)
-	if store == nil || len(paths) == 0 {
+	if len(paths) == 0 {
 		return dispatchSelection{baseline: true}, nil
 	}
 	var live, deleted []string
 	for _, target := range paths {
-		held := false
+		found := false
 		for _, root := range snapshot.Roots {
-			ok, err := store.HasPath(ctx, snapshot.ID, root.Path, target)
+			entries, err := store.EntriesUnder(ctx, snapshot.ID, root.Path, target)
 			if err != nil {
-				return dispatchSelection{}, fmt.Errorf("check recorded scan target %q: %w", target, err)
+				return dispatchSelection{}, fmt.Errorf("list recorded scan target %q: %w", target, err)
 			}
-			if ok {
-				held = true
-				break
+			if len(entries) > 0 {
+				found = true
+				for _, entry := range entries {
+					live = append(live, entry.Path)
+				}
 			}
 		}
-		if held {
-			live = append(live, target)
-		} else {
+		if !found {
 			deleted = append(deleted, target)
 		}
 	}
+	live = unionSorted(nil, live)
+	deleted = unionSorted(nil, deleted)
 	if len(live) == 0 && len(deleted) == 0 {
 		return dispatchSelection{baseline: true}, nil
 	}
@@ -125,6 +134,18 @@ func baselineSelection(ctx context.Context, store *sourcesnapshot.Store, snapsho
 		AdmissionMode:  string(snapshot.AdmissionMode),
 	}
 	return dispatchSelection{target: &selection}, nil
+}
+
+func (p seriesPlanner) hasValidBaseline(ctx context.Context, snapshotID string) bool {
+	if snapshotID == "" {
+		return false
+	}
+	store := p.c.Coordinator.SnapshotStore()
+	if store == nil {
+		return true
+	}
+	_, err := store.Get(ctx, snapshotID)
+	return !errors.Is(err, sourcesnapshot.ErrSnapshotNotFound)
 }
 
 // A nil target with baseline set records a delta base without running a scanner.

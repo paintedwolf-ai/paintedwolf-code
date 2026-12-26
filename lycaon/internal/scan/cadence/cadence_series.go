@@ -288,18 +288,30 @@ func (p seriesPlanner) planRefresh(row *scanbase.SeriesRow, now time.Time, delay
 	p.arm(row, now, delay)
 }
 
+// planWholeTree records durable whole-tree write demand so a scanner without a
+// baseline (or with a missing baseline snapshot) runs a full scan instead of
+// dropping the changes, even across a restart.
+func (p seriesPlanner) planWholeTree(row *scanbase.SeriesRow, now time.Time, delay time.Duration) {
+	if row == nil {
+		return
+	}
+	if row.DesiredPassID == "" {
+		row.DesiredPaths = []string{wholeTreeOwedPath}
+	}
+	p.planRefresh(row, now, delay)
+}
+
 func (p seriesPlanner) planPaths(row *scanbase.SeriesRow, paths []string, now time.Time, delay time.Duration) {
 	if row == nil || len(paths) == 0 {
 		return
 	}
 	if burstIsWholeTree(paths, row.LastFileCount, cadenceCfg(p.c)) {
-		// Too many paths to carry; the generation diff names them exactly.
-		row.DesiredPaths = nil
-		p.planRefresh(row, now, delay)
+		// Too many paths to carry individually; keep durable whole-tree demand.
+		p.planWholeTree(row, now, delay)
 		return
 	}
 	if row.DesiredPassID == "" {
-		row.DesiredPaths = unionSorted(row.DesiredPaths, paths)
+		row.DesiredPaths = unionOwedPaths(row.DesiredPaths, paths)
 		row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, api.ScanTriggerWriteBurst)
 	}
 	p.arm(row, now, delay)
