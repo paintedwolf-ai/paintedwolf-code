@@ -87,9 +87,10 @@ func (s SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBr
 		"folder_state": `type JobMeta struct{ SnapshotComplete, Settled bool }
 type folderRelease struct{ Evicted bool }
 func (m JobMeta) folderState() bool { return m.SnapshotComplete || m.Settled }`,
+		"metadata_release": `import "os"
+func removeBranchMetadata() { var r *os.Root; _ = r.RemoveAll("backing"); _ = r.Remove("state") }`,
 		"branch_release": `import "os"
 func removeVerifiedTree() { _ = os.RemoveAll("tree") }
-func removeBranchMetadata() { _ = os.RemoveAll("metadata") }
 func removeReleasedTree() { removeVerifiedTree() }`,
 		"evict": `import "os"
 func evictTree() { removeEvictedTree() }
@@ -106,7 +107,8 @@ func (m Manager) releaseBranchRuntime() {}`,
 		"reconcile_views": `func (m Manager) SettleBranchRuntime() { m.settleBranchRuntime() }
 func (m Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
 		"placement": `import "github.com/lycaon/lycaon/internal/workerplacement"
-func forgetPlacedBranch() { workerplacement.ForgetBranch() }`,
+func forgetPlacedBranch() { workerplacement.ForgetBranch() }
+func removeLayoutMirror() { removeBranchMetadata() }`,
 		"materialized_branch": `import "os"
 func (Manager) settleEvictedMaterializedView() { _ = os.RemoveAll("backing") }
 func reopenMaterializedBranch() { _ = os.RemoveAll("backing") }`,
@@ -139,6 +141,8 @@ func remove(m Manager) {
 	m.releaseBranchRuntime()
 	settle := m.settleBranchRuntime
 	settle()
+	_ = (*os.Root).Remove
+	_ = (*os.Root).RemoveAll
 }
 `
 	files["lycaon/"+caller] += `func release(s SQLStore) { _ = s.releaseVerifiedBranch }
@@ -169,7 +173,7 @@ func lose(m Manager) {
 }
 `
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 22)
+	invariantstest.Expect(t, result, invariantstest.Violates, 24)
 	invariantstest.ExpectSite(t, result.Violations, state, 9, state+":lose:removeBranchMetadata")
 	invariantstest.ExpectSite(t, result.Violations, state, 10, state+":lose:releaseBranchRetention")
 	invariantstest.ExpectSite(t, result.Violations, state, 11, state+":lose:settleEvictedMaterializedView")
@@ -189,6 +193,8 @@ func lose(m Manager) {
 	const remove = "internal/workspace/remove.go"
 	invariantstest.ExpectSite(t, result.Violations, remove, 9, remove+":remove:releaseBranchRuntime")
 	invariantstest.ExpectSite(t, result.Violations, remove, 10, remove+":remove:settleBranchRuntime")
+	invariantstest.ExpectSite(t, result.Violations, remove, 12, remove+":remove:Remove")
+	invariantstest.ExpectSite(t, result.Violations, remove, 13, remove+":remove:RemoveAll")
 	for i, method := range []string{"removeEvictedTree", "removeReleasedTree", "removeVerifiedTree", "RemoveAll"} {
 		invariantstest.ExpectSite(t, result.Violations, "internal/workspace/remove.go", 4+i, "internal/workspace/remove.go:remove:"+method)
 	}

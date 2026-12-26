@@ -79,7 +79,7 @@ func (c *Coordinator) SettleUnassignedConnection(ctx context.Context, conn adapt
 		return ErrCorruptRecoveryMetadata
 	}
 	receipt, err := c.cfg.MountReconciler.ReconcileWorkerMount(ctx, MountIdentityRecord{
-		ViewID: conn.ViewID, AdapterID: conn.AdapterID, Mounted: true,
+		FormatVersion: FormatVersion, ViewID: conn.ViewID, AdapterID: conn.AdapterID, Mounted: true,
 		MountPaths: []string{conn.MountPath}, Connections: []adapter.RecordedConnection{conn},
 	})
 	if err != nil {

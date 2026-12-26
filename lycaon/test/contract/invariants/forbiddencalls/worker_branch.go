@@ -45,7 +45,9 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/evict_checkpoint.go:EvictVerifiedCheckpointBranch:EvictDisposableWorkingMaterial", Reason: "releases working storage under checkpoint inspection"},
 		{Key: "internal/workspace/placement.go:forgetPlacedBranch:ForgetBranch", Reason: "ends the placement after releasing the physical branch"},
 		{Key: "internal/workspace/branch_release.go:removeVerifiedTree:RemoveAll", Reason: "removes only the verified folder"},
-		{Key: "internal/workspace/branch_release.go:removeBranchMetadata:RemoveAll", Reason: "removes adjacent metadata"},
+		{Key: "internal/workspace/placement.go:removeLayoutMirror:removeBranchMetadata", Reason: "releases the registered layout only"},
+		{Key: "internal/workspace/metadata_release.go:removeBranchMetadata:RemoveAll", Reason: "removes only known working directories under the held root"},
+		{Key: "internal/workspace/metadata_release.go:removeBranchMetadata:Remove", Reason: "removes files before the worker record"},
 		{Key: "internal/workspace/evict.go:removeEvictedTree:RemoveAll", Reason: "removes the superseded pristine copy"},
 		{Key: "internal/workspace/materialized_branch.go:settleEvictedMaterializedView:RemoveAll", Reason: "removes evicted backing"},
 		{Key: "internal/workspace/materialized_branch.go:reopenMaterializedBranch:RemoveAll", Reason: "replaces the backing of a materialized view"},
@@ -132,7 +134,11 @@ func checkBranchOwnership(r *invariants.Run) {
 	for _, pkg := range r.TypedPackages(invariants.Source...) {
 		doors := guarded
 		if pkg.Path == workspace {
-			doors = append(doors, invariants.Identity{Pkg: "os", Name: "RemoveAll"})
+			doors = append(doors,
+				invariants.Identity{Pkg: "os", Name: "RemoveAll"},
+				invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"},
+				invariants.Identity{Pkg: "os", Recv: "Root", Name: "Remove"},
+			)
 		}
 		for _, f := range pkg.Files {
 			file := f.Syntax()

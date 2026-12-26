@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	jobMetaFileName = "state.json"
 	JobMetaFormatV1 = 1
 	JobMetaFormatV2 = 2
 )
@@ -75,7 +74,7 @@ type JobMetaRoot struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-func jobMetaPath(metaDir string) string { return filepath.Join(metaDir, jobMetaFileName) }
+func jobMetaPath(metaDir string) string { return filepath.Join(metaDir, enginepaths.WorkerRecord.Name()) }
 
 func cleanBranchRoot(branchRoot string) (string, error) {
 	branchRoot = strings.TrimSpace(branchRoot)

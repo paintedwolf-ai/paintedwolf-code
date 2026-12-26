@@ -106,7 +106,7 @@ func (idx *connectionInventory) held(root string) error {
 		}
 		for _, rec := range set.records {
 			state := set.states[rec]
-			if !state.settled && (state.owner == "" || state.owner != root) && idx.touches(root, rec.MountPath) {
+			if !state.settled && (state.owner == "" || root != "" && state.owner != root) && idx.touches(root, rec.MountPath) {
 				errs = append(errs, fmt.Errorf("unsettled connection %s at %s", dir, rec.MountPath))
 			}
 		}
@@ -289,7 +289,7 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 		}
 	}
 	// A recovery journal can outlive both the tree and its metadata.
-	// Without an address, no unresolved location can be ruled out.
+	// Its location cannot rule out an unassigned connection.
 	for _, id := range journals {
 		if idx.prior[id] {
 			continue
