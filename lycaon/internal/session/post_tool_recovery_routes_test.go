@@ -481,3 +481,61 @@ func TestOwnSocketRawPathRefusalRendersReferenceWithoutReview(t *testing.T) {
 		t.Fatalf("other-chat socket refusal did not route to socket review:\n%s", otherOut)
 	}
 }
+
+func TestAfterToolDeliversEveryUnlistedValueAndWebPageObservation(t *testing.T) {
+	mgr := newPostToolGuidanceManager(t)
+	ctx := toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command", "python", "fetch_url"}))
+	sess := &api.Session{ID: t.Name()}
+
+	raised := guidance.ToolResultFacts{}.
+		WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+			"database_relation":       "messages",
+			"database_column":         "kind",
+			"database_allowed_values": []string{"user", "assistant", "tool"},
+		}, nil).
+		WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+			"database_relation":       "messages",
+			"database_column":         "kind",
+			"database_allowed_values": []string{"user", "assistant", "tool"},
+		}, nil).
+		WithFeedback(policycode.RecordsValueUnknown, map[string]any{
+			"database_relation":       "messages",
+			"database_column":         "role",
+			"database_allowed_values": []string{"user", "assistant", "system"},
+		}, nil)
+
+	out, facts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, raised)
+	if !facts.HasCode(policycode.RecordsValueUnknown) {
+		t.Fatalf("missing RECORDS_VALUE_UNKNOWN in facts: %v", facts.Codes)
+	}
+	if got := strings.Count(out, "Code: RECORDS_VALUE_UNKNOWN"); got != 2 {
+		t.Fatalf("expected 2 deduplicated RECORDS_VALUE_UNKNOWN notices, got %d:\n%s", got, out)
+	}
+	for _, want := range []string{
+		"`kind` in `messages`",
+		"Compare `kind` with one of these values: user, assistant, tool.",
+		"`role` in `messages`",
+		"Compare `role` with one of these values: user, assistant, system.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output missing %q:\n%s", want, out)
+		}
+	}
+
+	pages := guidance.ToolResultFacts{}.
+		WithFeedback(policycode.HttpRequestWebPage, map[string]any{
+			"host": "first.example.test", "bytes": "1200", "content_type": "text/html",
+		}, &api.FeedbackSubject{Kind: "host", ID: "first.example.test"}).
+		WithFeedback(policycode.HttpRequestWebPage, map[string]any{
+			"host": "second.example.test", "bytes": "2400", "content_type": "text/html",
+		}, &api.FeedbackSubject{Kind: "host", ID: "second.example.test"})
+	pageOut, pageFacts := mgr.ToolPolicy.AfterTool(ctx, sess, "command", map[string]any{}, "{}", 1, pages)
+	if !pageFacts.HasCode(policycode.HttpRequestWebPage) {
+		t.Fatalf("missing HTTP_REQUEST_WEB_PAGE in facts: %v", pageFacts.Codes)
+	}
+	for _, want := range []string{"first.example.test", "second.example.test"} {
+		if !strings.Contains(pageOut, want) {
+			t.Fatalf("web page output missing %q:\n%s", want, pageOut)
+		}
+	}
+}

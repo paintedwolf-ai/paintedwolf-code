@@ -386,13 +386,66 @@ func ObserveDatabaseLimitedFiles(gc *oar.GuardContext, raised guidance.ToolResul
 	gc.PutRejectData(policycode.CommandDatabaseLimitedFiles.String(), raised.FeedbackFor(policycode.CommandDatabaseLimitedFiles).Details)
 }
 
+// UnlistedValueObservations returns every distinct (relation, column)
+// observation recorded for RECORDS_VALUE_UNKNOWN in raise order, keeping each
+// observation's relation, column, and allowed values grouped together.
+func UnlistedValueObservations(raised guidance.ToolResultFacts) []map[string]any {
+	items := raised.FeedbackAll(policycode.RecordsValueUnknown)
+	if len(items) == 0 {
+		return nil
+	}
+	type columnKey struct{ relation, column string }
+	seen := make(map[columnKey]bool, len(items))
+	var out []map[string]any
+	for _, item := range items {
+		if len(item.Details) == 0 {
+			continue
+		}
+		rel, _ := item.Details["database_relation"].(string)
+		col, _ := item.Details["database_column"].(string)
+		key := columnKey{relation: rel, column: col}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, item.Details)
+	}
+	return out
+}
+
 // ObserveUnlistedValue publishes the closed column whose compared value left a
 // records query without rows to post-tool policy.
 func ObserveUnlistedValue(gc *oar.GuardContext, raised guidance.ToolResultFacts) {
-	if gc == nil || !raised.HasCode(policycode.RecordsValueUnknown) {
+	if gc == nil {
 		return
 	}
-	gc.PutRejectData(policycode.RecordsValueUnknown.String(), raised.FeedbackFor(policycode.RecordsValueUnknown).Details)
+	observations := UnlistedValueObservations(raised)
+	if len(observations) == 0 {
+		return
+	}
+	gc.PutRejectData(policycode.RecordsValueUnknown.String(), observations[0])
+}
+
+// WebPageObservations returns every distinct host observation recorded for
+// HTTP_REQUEST_WEB_PAGE in raise order.
+func WebPageObservations(raised guidance.ToolResultFacts) []map[string]any {
+	items := raised.FeedbackAll(policycode.HttpRequestWebPage)
+	if len(items) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(items))
+	var out []map[string]any
+	for _, item := range items {
+		host, _ := item.Details["host"].(string)
+		if host != "" && seen[host] {
+			continue
+		}
+		if host != "" {
+			seen[host] = true
+		}
+		out = append(out, item.Details)
+	}
+	return out
 }
 
 // ObserveHTTPRequestWebPage publishes a web page http_request delivered and
@@ -402,7 +455,11 @@ func ObserveHTTPRequestWebPage(gc *oar.GuardContext, raised guidance.ToolResultF
 		return
 	}
 	gc.Invocation.HTTPRequestWebPage = true
-	gc.PutRejectData(policycode.HttpRequestWebPage.String(), raised.FeedbackFor(policycode.HttpRequestWebPage).Details)
+	observations := WebPageObservations(raised)
+	if len(observations) == 0 {
+		return
+	}
+	gc.PutRejectData(policycode.HttpRequestWebPage.String(), observations[0])
 }
 
 // ObserveHTTPRequestLoopbackOtherSession publishes loopback listener attribution

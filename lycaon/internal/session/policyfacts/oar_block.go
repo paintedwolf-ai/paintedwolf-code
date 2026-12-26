@@ -249,6 +249,16 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
 	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output)
+	if !raised.ContentReplaced && !facts.ContentReplaced {
+		if unlisted := UnlistedValueObservations(raised); len(unlisted) > 1 && facts.HasCode(policycode.RecordsValueUnknown) {
+			delivered, facts = m.deliverAdditionalWarns(ctx, sess, tool, args, output, delivered, facts, policycode.RecordsValueUnknown, unlisted[1:], nil)
+		}
+		if pages := WebPageObservations(raised); len(pages) > 1 && facts.HasCode(policycode.HttpRequestWebPage) {
+			delivered, facts = m.deliverAdditionalWarns(ctx, sess, tool, args, output, delivered, facts, policycode.HttpRequestWebPage, pages[1:], func(extraGC *oar.GuardContext) {
+				extraGC.Invocation.HTTPRequestWebPage = true
+			})
+		}
+	}
 	if publication.total == 0 || raised.ContentReplaced || facts.ContentReplaced || !m.Pipeline.AnchorEnforced(oar.AnchorReferencePublication) {
 		return delivered, facts
 	}
@@ -259,6 +269,37 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	publication.observe(ref)
 	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
 	return delivered, facts.Then(contribution)
+}
+
+func (m *Service) deliverAdditionalWarns(
+	ctx context.Context,
+	sess *api.Session,
+	tool string,
+	args map[string]any,
+	output string,
+	delivered string,
+	facts guidance.ToolResultFacts,
+	code policycode.Code,
+	observations []map[string]any,
+	prepare func(*oar.GuardContext),
+) (string, guidance.ToolResultFacts) {
+	for _, details := range observations {
+		extraGC := oar.NewGuardContext()
+		m.FillSessionFacts(ctx, extraGC, sess, tool, args)
+		extraGC.SetContentSegments(toolSegments(tool, output))
+		if prepare != nil {
+			prepare(extraGC)
+		}
+		extraGC.PutRejectData(code.String(), details)
+		res, err := m.Pipeline.EvaluateAdditionalWarn(ctx, oar.AnchorToolPost, extraGC, code.String())
+		if err != nil {
+			continue
+		}
+		var contribution guidance.ToolResultFacts
+		delivered, contribution = m.feedback.DeliverPostToolResult(ctx, oar.AnchorToolPost, delivered, res)
+		facts = facts.Then(contribution)
+	}
+	return delivered, facts
 }
 
 func toolSegments(tool, output string) []oar.ContentSegment {

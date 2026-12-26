@@ -115,6 +115,54 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	return res, nil
 }
 
+// EvaluateAdditionalWarn evaluates only rules matching code on anchor for an
+// additional observation from the same tool invocation, without recording a
+// second occurrence in counters or re-admitting the tool.
+func (p *GuardPipeline) EvaluateAdditionalWarn(ctx context.Context, anchor string, gc *GuardContext, code string) (*PipelineResult, error) {
+	res := &PipelineResult{}
+	if p == nil {
+		return res, nil
+	}
+	anchor = strings.TrimSpace(anchor)
+	code = strings.TrimSpace(code)
+	if anchor == "" || code == "" {
+		return res, nil
+	}
+	res.Enforced = p.AnchorEnforced(anchor)
+	if !res.Enforced {
+		return res, nil
+	}
+	if gc == nil {
+		gc = NewGuardContext()
+	}
+	rules := p.effectiveRules(ctx, gc.Session.SessionID)
+	if rules == nil {
+		return res, nil
+	}
+	p.registerFactProviders(gc)
+	p.observeActivity(gc)
+	gc.DeriveToolClassFacts()
+	decl := p.declaration()
+	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
+	publishOccurrenceAnchor(gc, anchor, decl)
+	p.counters.applyRunCounts(gc, anchor)
+
+	matched, selectionErrors := p.selectRulesForAnchor(rules, anchor, gc)
+	var filtered []*Rule
+	for _, r := range matched {
+		if r.ID == code {
+			filtered = append(filtered, r)
+		}
+	}
+	if len(filtered) == 0 {
+		return res, nil
+	}
+	if err := p.evaluateMatched(ctx, holder, gc, filtered, selectionErrors, StageFromAnchor(anchor), res); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
 func rejectDataFor(gc *GuardContext, code string) map[string]any {
 	if gc == nil {
 		return nil

@@ -310,3 +310,53 @@ func TestApplicationSavedRecordRowsStayUntrusted(t *testing.T) {
 		t.Error("the copy of the saved rows lost the untrusted mark")
 	}
 }
+
+// Comparing two closed columns with unlisted values in one query or across two
+// queries shows the agent every column's allowed values for both command and Python.
+func TestApplicationUnlistedValuesShowEveryWrongColumn(t *testing.T) {
+	r := newRecordsRoots(t)
+	surfaces := []struct {
+		tool string
+		step func(string, []string, []string) wiring.CitableStep
+	}{
+		{"command", recordsShellStep},
+		{"python", recordsPythonStep},
+	}
+	cases := []struct {
+		name string
+		sql  []string
+	}{
+		{
+			name: "two wrong columns in one query",
+			sql:  []string{"SELECT body FROM messages WHERE kind = 'not-a-kind' AND role = 'not-a-role'"},
+		},
+		{
+			name: "one wrong column each in two queries",
+			sql: []string{
+				"SELECT body FROM messages WHERE kind = 'not-a-kind'",
+				"SELECT body FROM messages WHERE role = 'not-a-role'",
+			},
+		},
+	}
+	for _, tc := range cases {
+		for _, surface := range surfaces {
+			t.Run(tc.name+"/"+surface.tool, func(t *testing.T) {
+				out := recordsTurn(t, r.run, surface.step("records", nil, tc.sql))
+				if len(out) != 1 || out[0] == nil {
+					t.Fatalf("expected 1 tool result, got %+v", out)
+				}
+				content := out[0].Content
+				for _, want := range []string{
+					"`kind` in `messages`",
+					"Compare `kind` with one of these values:",
+					"`role` in `messages`",
+					"Compare `role` with one of these values:",
+				} {
+					if !strings.Contains(content, want) {
+						t.Errorf("%s (%s) missing %q in agent-visible output:\n%s", tc.name, surface.tool, want, content)
+					}
+				}
+			})
+		}
+	}
+}

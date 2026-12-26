@@ -255,6 +255,17 @@ func (f ToolResultFacts) FeedbackFor(code policycode.Code) api.ToolFeedback {
 	return api.ToolFeedback{Code: code.String()}
 }
 
+// FeedbackAll returns every observation recorded for code in raise order.
+func (f ToolResultFacts) FeedbackAll(code policycode.Code) []api.ToolFeedback {
+	var out []api.ToolFeedback
+	for _, item := range f.Feedback {
+		if item.Code == code.String() {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
 func cloneDetails(in map[string]any) map[string]any {
 	if len(in) == 0 {
 		return nil
