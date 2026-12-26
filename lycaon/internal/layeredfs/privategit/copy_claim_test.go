@@ -1,0 +1,180 @@
+package privategit_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/claim"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+)
+
+func copySource(t *testing.T) string {
+	t.Helper()
+	source := t.TempDir()
+	file := filepath.Join(source, "tracked")
+	testutil.FailErr(t, "create file", os.WriteFile(file, []byte("base"), 0o600))
+	gittest.InitCommit(t, source, "base")
+	testutil.FailErr(t, "stage new bytes", os.WriteFile(file, []byte("next"), 0o600))
+	gittest.Run(t, source, "add", "tracked")
+	testutil.FailErr(t, "leave an edit", os.WriteFile(file, []byte("edit"), 0o600))
+	return source
+}
+
+func claimCopy(t *testing.T, ctx context.Context, source string) (string, claim.WorkspaceStateSnapshot, error) {
+	t.Helper()
+	manager, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: t.TempDir()})
+	testutil.FailErr(t, "open retained store", err)
+	coordinator := claim.NewCoordinator(nil)
+	req := claim.ClaimRequest{
+		Identity:        claim.ClaimIdentity{ViewID: "copy", WorkerID: "worker", ProjectID: "project", SourceGeneration: 1},
+		Storage:         claim.ClaimStorage{RuntimeDir: t.TempDir()},
+		Grants:          []adapter.RootGrant{{RootID: "primary", Label: "project", SourcePath: source, IsPrimary: true}},
+		Materialization: claim.ClaimMaterialization{GitObjectStore: manager.Store()},
+		Hooks:           claim.ClaimHooks{PrivateGit: manager},
+	}
+	view, _, err := coordinator.ClaimSelectedView(ctx, req, adapter.NewEagerCopyAdapter(), adapter.ProbeResult{})
+	state, lookupErr := coordinator.StateSnapshot(req.Identity.ViewID)
+	testutil.FailErr(t, "look up claim", lookupErr)
+	if err != nil {
+		if view != nil || state.Readiness != claim.StateFailedPreparation {
+			t.Fatalf("failed claim published a view: %+v", state)
+		}
+		return "", state, err
+	}
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release claimed copy", coordinator.ReleaseWorkerView(context.Background(), req.Identity.ViewID, nil))
+	})
+	if state.Readiness != claim.StateReady {
+		t.Fatalf("copy never became ready: %+v", state)
+	}
+	testutil.FailErr(t, "install copied repositories", adapter.BindCopiedGit(ctx, manager, view.Prepared, req.Identity.WorkerID, ""))
+	return view.Prepared.PrimaryWorkPath, state, nil
+}
+
+func TestCopyClaimUsesPublishedFilesBesideGitLocks(t *testing.T) {
+	for _, lock := range []string{"index.lock", "HEAD.lock", "config.lock", "packed-refs.lock", "refs/heads/pending.lock", "sharedindex." + strings.Repeat("a", 40) + ".lock"} {
+		t.Run(lock, func(t *testing.T) {
+			source := copySource(t)
+			path := filepath.Join(source, ".git", lock)
+			testutil.FailErr(t, "leave lock", os.WriteFile(path, []byte("unpublished"), 0o600))
+			worker, _, err := claimCopy(t, t.Context(), source)
+			testutil.FailErr(t, "claim beside a lock", err)
+			if got := gittest.Run(t, worker, "status", "--porcelain"); got != "MM tracked\n" {
+				t.Fatalf("worker status %q", got)
+			}
+			if data, err := os.ReadFile(path); err != nil || string(data) != "unpublished" {
+				t.Fatalf("source lock changed: %q (%v)", data, err)
+			}
+			if _, err := os.Lstat(filepath.Join(worker, ".git", lock)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("copied unpublished lock: %v", err)
+			}
+		})
+	}
+}
+
+func TestCopyClaimIdentifiesUnreadableIndex(t *testing.T) {
+	source := copySource(t)
+	index := filepath.Join(source, ".git", "index")
+	testutil.FailErr(t, "deny index read", os.Chmod(index, 0))
+	if f, err := os.Open(index); err == nil {
+		_ = f.Close()
+		// A privileged process can read mode 000. A folder is never an index.
+		testutil.FailErr(t, "remove readable index", os.Remove(index))
+		testutil.FailErr(t, "replace index with directory", os.Mkdir(index, 0o700))
+	} else if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("deny read: %v", err)
+	}
+	_, state, err := claimCopy(t, t.Context(), source)
+	var path *fs.PathError
+	if !errors.As(err, &path) || filepath.Base(path.Path) != "index" {
+		t.Fatalf("expected the index error, got %v", err)
+	}
+	if state.Notice.ReasonCode != adapter.ReasonGitSeedFailed || state.Notice.Diagnostic != err.Error() {
+		t.Fatalf("wrong claim notice for unreadable index: %+v", state.Notice)
+	}
+}
+
+func TestCopyClaimKeepsTheOpenedSplitIndex(t *testing.T) {
+	for _, boundary := range []string{"before open", "after open", "before shared files"} {
+		t.Run(boundary, func(t *testing.T) {
+			source := copySource(t)
+			index := filepath.Join(source, ".git", "index")
+			save := t.TempDir()
+			old, replacement := filepath.Join(save, "old"), filepath.Join(save, "replacement")
+			git := func(args ...string) string { return gittest.Run(t, source, args...) }
+			git("update-index", "--split-index")
+			before := git("ls-files", "--stage")
+			if strings.TrimSpace(git("rev-parse", "--shared-index-path")) == "" {
+				t.Fatal("original index is not split")
+			}
+			testutil.FailErr(t, "hold original index", os.Rename(index, old))
+			git("add", "tracked")
+			git("update-index", "--split-index")
+			after := git("ls-files", "--stage")
+			if before == after {
+				t.Fatal("expected two different staged versions")
+			}
+			testutil.FailErr(t, "hold replacement", os.Rename(index, replacement))
+			testutil.FailErr(t, "publish original", os.Rename(old, index))
+			replace := func() error { return os.Rename(replacement, index) }
+			want, status := before, "MM tracked\n"
+			var opening, opened, read func() error
+			switch boundary {
+			case "before open":
+				opening = replace
+				want, status = after, "M  tracked\n"
+			case "after open":
+				opened = replace
+			case "before shared files":
+				read = replace
+			}
+			ctx := privategit.WithIndexCaptureHooks(t.Context(), opening, opened, read)
+			worker, _, err := claimCopy(t, ctx, source)
+			testutil.FailErr(t, "copy across replacement", err)
+			if got := git("ls-files", "--stage"); got != after {
+				t.Fatalf("source staged state %q, want replacement %q", got, after)
+			}
+			if got := gittest.Run(t, worker, "ls-files", "--stage"); got != want {
+				t.Fatalf("copy staged state %q, want opened index %q", got, want)
+			}
+			if got := gittest.Run(t, worker, "status", "--porcelain"); got != status {
+				t.Fatalf("worker status across replacement %q", got)
+			}
+		})
+	}
+}
+
+func TestCopyClaimRejectsShortIndexRead(t *testing.T) {
+	source := copySource(t)
+	ctx := privategit.WithIndexCaptureHooks(t.Context(), nil, func() error {
+		return os.Truncate(filepath.Join(source, ".git", "index"), 1)
+	}, nil)
+	_, state, err := claimCopy(t, ctx, source)
+	if !errors.Is(err, io.ErrUnexpectedEOF) || state.Notice.ReasonCode != adapter.ReasonGitSeedFailed {
+		t.Fatalf("short read returned %v, notice %+v", err, state.Notice)
+	}
+}
+
+func TestCopyClaimRefusesAnIndexLinkAtOpen(t *testing.T) {
+	source := copySource(t)
+	index := filepath.Join(source, ".git", "index")
+	ctx := privategit.WithIndexCaptureHooks(t.Context(), func() error {
+		if err := os.Rename(index, index+".real"); err != nil {
+			return err
+		}
+		return os.Symlink("index.real", index)
+	}, nil, nil)
+	_, state, err := claimCopy(t, ctx, source)
+	if !errors.Is(err, privategit.ErrUnauthorizedGitTarget) || state.Notice.ReasonCode != adapter.ReasonGitSeedFailed {
+		t.Fatalf("index link returned %v, notice %+v", err, state.Notice)
+	}
+}
