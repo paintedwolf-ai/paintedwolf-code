@@ -578,7 +578,9 @@ func TestUnreadableSelectionPreservesSeriesAndScanHistory(t *testing.T) {
 		unread:              fmt.Errorf("could not read scanners.yaml: yaml: line 2: did not find expected node content"),
 	}
 	cadence.Tick(ctx)
-	testutil.FailErr(t, "NoteWrites while unread", noteCadenceWrites(ctx, cadence, dir, []string{"main.go"}))
+	if err := noteCadenceWrites(ctx, cadence, dir, []string{"main.go"}); err == nil {
+		t.Fatal("expected NoteWrites while unread to return unread selection error")
+	}
 	clock.Advance(time.Minute)
 	cadence.Tick(ctx)
 
