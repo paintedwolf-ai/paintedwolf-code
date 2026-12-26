@@ -203,7 +203,8 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 	testutil.FailErr(t, "resolve worker profile", err)
 	task := &api.WorkerTask{ID: "job", ParentSessionID: child.ParentSessionID, ChildSessionID: child.ID, AgentType: child.AgentType, Brief: "Repair the parser"}
 	svc := &Service{
-		Ledger: turnload.NewLedger(), turnStore: &decisionReceiptStore{}, workerQueue: requestWorker{task},
+		Ledger:    turnload.NewLedger(),
+		turnStore: &decisionReceiptStore{},
 		implement: func(context.Context, *api.Session) surface.ImplementSessionState { return surface.ImplementSessionState{} },
 	}
 	svc.Ledger.BeginTurn(child.ID, turnload.TurnOpening{OpeningMessageID: "prior"}, turnload.Decision{})
@@ -222,6 +223,12 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 	}
 
 	svc.SetHostFacts(testHostFacts)
+	jobErr := errors.New("worker job unavailable")
+	svc.SetWorkers(requestWorker{err: jobErr})
+	if got, err := begin(); !errors.Is(err, jobErr) || got != nil || svc.Ledger.TurnMessageID(child.ID) != "prior" {
+		t.Fatalf("unread job returned %v, %v with turn %q", got, err, svc.Ledger.TurnMessageID(child.ID))
+	}
+	svc.SetWorkers(requestWorker{task: task})
 	decision, err := begin()
 	testutil.FailErr(t, "open assigned turn", err)
 	if decision == nil || decision.state.User != task.Brief || svc.Ledger.TurnMessageID(child.ID) != assignment.ID {

@@ -30,6 +30,14 @@ type stubWorkers struct {
 	tasks map[string]*api.WorkerTask
 }
 
+func (s stubWorkers) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	if id == "unreadable" {
+		return nil, false, os.ErrPermission
+	}
+	task, ok := s.tasks[id]
+	return task, ok, nil
+}
+
 func (s stubWorkers) Get(id string) (*api.WorkerTask, bool) {
 	task, ok := s.tasks[id]
 	return task, ok
@@ -122,7 +130,16 @@ func TestNavigationRefsResolvesWorkerSummaryQueueFallbackParentAndMissingAreas(t
 		},
 	}
 
+	// Without the worker binding, a scratch reference must not be
+	// interpreted as belonging to the parent, even if that file exists.
+	unread, absent := msgs[2], msgs[2]
+	unread.ID, unread.WorkerID = "m-unreadable", "unreadable"
+	absent.ID, absent.WorkerID = "m-absent", "absent"
+	msgs = append(msgs, unread, absent)
 	svc.NavigationRefs(ctx, parent.ID, msgs)
+	if len(msgs[4].NavigationRefs) != 0 || len(msgs[5].NavigationRefs) != 1 || msgs[5].NavigationRefs[0].FileID != parentTarget.FileID {
+		t.Fatalf("unreadable refs = %+v, absent refs = %+v", msgs[4].NavigationRefs, msgs[5].NavigationRefs)
+	}
 
 	if len(msgs[0].NavigationRefs) != 2 {
 		t.Fatalf("persisted summary refs = %+v, want 2", msgs[0].NavigationRefs)

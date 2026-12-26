@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -141,4 +143,41 @@ func (oneTracker) BindingForCheck(string, string, string, string) (observation.V
 
 func (o oneTracker) BindVerificationReceipt(_, _, _, _, checkID, checkpointID string, scopeRoots []string) (observation.VerificationBinding, bool) {
 	return o.tracker.BindVerificationReceipt(checkID, checkpointID, scopeRoots), true
+}
+
+type evidenceJobs struct{}
+
+func (evidenceJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	switch id {
+	case "unreadable":
+		return nil, false, errors.New("job read failed")
+	case "assigned":
+		return &api.WorkerTask{ID: id, WorkspaceRoot: "branch"}, true, nil
+	}
+	return nil, false, nil
+}
+
+func (j evidenceJobs) Get(id string) (*api.WorkerTask, bool) {
+	task, ok, _ := j.ReadTask(context.Background(), id)
+	return task, ok
+}
+
+func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testing.T) {
+	sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer", WorkspacePath: "parent-root"}
+	m := New(nil, nil, nil, nil)
+	m.SetWorkers(evidenceJobs{})
+	var roots []string
+	m.SetRevisionSource(func(_ context.Context, root string) (string, string) {
+		roots = append(roots, root)
+		return "revision", root
+	})
+	matches := func(job, root string) bool {
+		return m.CheckMatchesCurrentSource(workercontext.WithJob(t.Context(), job), sess, "check", "revision", root)
+	}
+	if matches("unreadable", sess.WorkspacePath) || len(roots) != 0 {
+		t.Fatalf("read source roots %v without establishing the worker binding", roots)
+	}
+	if !matches("absent", sess.WorkspacePath) || !matches("assigned", "branch") {
+		t.Fatalf("verification did not use the established root: %v", roots)
+	}
 }

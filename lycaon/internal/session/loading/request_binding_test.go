@@ -22,7 +22,14 @@ func (r requestReceipts) ListTurnLoadReceiptsForTurns(context.Context, []string)
 	return r.rows, r.err
 }
 
-type requestWorker struct{ task *api.WorkerTask }
+type requestWorker struct {
+	task *api.WorkerTask
+	err  error
+}
+
+func (w requestWorker) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	return w.task, w.task != nil, w.err
+}
 
 func (w requestWorker) Get(string) (*api.WorkerTask, bool) { return w.task, w.task != nil }
 
@@ -48,7 +55,7 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 			}
 		})
 	}
-	s := &Service{workerQueue: requestWorker{&api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
+	s := &Service{workerQueue: requestWorker{task: &api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
 	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
 	text, ok := s.WorkerRequest(child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
 	if !ok || text != "Scoped follow-up" {
