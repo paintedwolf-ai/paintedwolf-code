@@ -113,8 +113,12 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				}
 				slices.Sort(paths)
 				slices.Sort(docs.opened)
-				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, []string{"current.py"}) {
-					t.Fatalf("paths=%v editor=%v disk=%v", paths, docs.opened, disk)
+				wantDisk := []string{"current.py", "current.py"}
+				if state == "indexed" {
+					wantDisk = []string{"current.py"}
+				}
+				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, wantDisk) {
+					t.Fatalf("paths=%v editor=%v disk=%v wantDisk=%v", paths, docs.opened, disk, wantDisk)
 				}
 			}
 		})
@@ -256,6 +260,57 @@ func TestDatabaseInventoryConfirmReadVerifiesDisk(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestDatabaseInventoryFirstScanRevokesMidScanEditsWithoutManualReport(t *testing.T) {
+	for _, watched := range []bool{false, true} {
+		name := "unwatched"
+		if watched {
+			name = "watched"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			ctx := t.Context()
+			fileA := filepath.Join(root, "a.go")
+			fileB := filepath.Join(root, "b.go")
+			testutil.FailErr(t, "write a", os.WriteFile(fileA, []byte("package p\nconst A = 1\n"), 0o600))
+			testutil.FailErr(t, "write b", os.WriteFile(fileB, []byte("package p\nconst B = 1\n"), 0o600))
+			if watched {
+				repochangetest.Watch(t, root)
+			}
+			tc := testfixture.Context(root)
+			tc.Identity.ProjectID = "p"
+			v, _, _ := scopedSource(t, root, tc)
+			defer v.Close()
+			v.Catalog = sourcecatalog.New()
+			startEpoch := repochange.CurrentEpoch(root)
+			baseCapture := v.Capture
+			edited := false
+			v.Capture = func(c context.Context, p string) (string, func(), error) {
+				text, release, err := baseCapture(c, p)
+				if err == nil && !edited {
+					edited = true
+					testutil.FailErr(t, "edit a", os.WriteFile(fileA, []byte("package p\nconst A = 2\n"), 0o600))
+					testutil.FailErr(t, "edit b", os.WriteFile(fileB, []byte("package p\nconst B = 2\n"), 0o600))
+					if watched {
+						testutil.WaitFor(t, "watcher observes mid-scan edits", func() bool {
+							return repochange.CurrentEpoch(root) != startEpoch
+						})
+					}
+				}
+				return text, release, err
+			}
+			if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+				t.Fatalf("Files() after editing two files mid-scan (%s) = %v, want ErrRevoked", name, err)
+			}
+			if !edited {
+				t.Fatal("expected mid-scan edit hook to fire")
+			}
+			if !watched && repochange.CurrentEpoch(root) != startEpoch {
+				t.Fatalf("unwatched epoch moved unexpectedly: %v -> %v", startEpoch, repochange.CurrentEpoch(root))
+			}
+		})
+	}
 }
 
 func TestDatabaseInventoryContinuationVerifiesPriorReads(t *testing.T) {
