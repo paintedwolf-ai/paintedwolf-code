@@ -848,13 +848,22 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 	const origMain = "package p\nconst Val = 1\n"
 	const editedMain = "package p\nconst Val = 2\n"
 
-	for _, runningAtReentry := range []bool{false, true} {
+	for _, tc := range []struct {
+		name             string
+		runningAtReentry bool
+		shelveBefore     bool
+		shelveAfter      bool
+	}{
+		{name: "settled", runningAtReentry: false},
+		{name: "settled_shelved_before", runningAtReentry: false, shelveBefore: true},
+		{name: "settled_shelved_after", runningAtReentry: false, shelveAfter: true},
+		{name: "running", runningAtReentry: true},
+		{name: "running_shelved_after", runningAtReentry: true, shelveAfter: true},
+	} {
 		for _, action := range []string{"promote", "reject"} {
-			mode := "settled"
-			if runningAtReentry {
-				mode = "running"
-			}
-			t.Run(mode+"_"+action, func(t *testing.T) {
+			t.Run(tc.name+"_"+action, func(t *testing.T) {
+				runningAtReentry := tc.runningAtReentry
+				mode := tc.name
 				h := overlayNewDispositionHarness(t, map[string][]byte{
 					"main.go": []byte(origMain),
 				})
@@ -920,6 +929,11 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 
 				if !runningAtReentry {
 					settleWithChanges()
+					if tc.shelveBefore {
+						handleBefore := overlaySingleResultID(t, h.sqlDB, jobID)
+						_, err = h.runTool(t, "shelve_overlay", "call-shelve-before", map[string]any{"overlay_id": handleBefore, "reason": "set aside before rework"})
+						testutil.FailErr(t, "shelve_overlay before phase re-entry", err)
+					}
 				}
 
 				// Phase "build" is re-entered: supersede phase workers and request cancellation.
@@ -961,7 +975,12 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 
 				handle := overlaySingleResultID(t, h.sqlDB, jobID)
 
-				// Coordinator roster surfaces the superseded worker's undecided changes.
+				if tc.shelveAfter {
+					_, err = h.runTool(t, "shelve_overlay", "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
+					testutil.FailErr(t, "shelve_overlay after phase re-entry", err)
+				}
+
+				// Coordinator roster surfaces the superseded worker's decidable changes (open or shelved).
 				rosterSrc := workerroster.Source{Reader: h.ops.Reader}
 				roster, err := rosterSrc.Build(ctx, h.parent)
 				testutil.FailErr(t, "build roster", err)

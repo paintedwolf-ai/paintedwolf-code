@@ -365,19 +365,13 @@ func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 			m.holdUnrecoverableRun(ctx, &parents[i], varsErr)
 			continue
 		}
-		var (
-			child    *api.WorkflowRun
-			childErr error
-		)
-		if childID := ChildRunIDFromVars(vars); childID != "" {
-			child, childErr = m.Runs.Get(ctx, childID)
-			if errors.Is(childErr, runstate.ErrNotFound) {
-				child, childErr = nil, nil
-			}
-		} else {
-			// Runs saved by 1.0.2 do not record child_run.id; while the parent
-			// is paused_on_child its latest child is the active invocation.
-			child, childErr = m.Runs.LatestChildByParentRunID(ctx, parents[i].ID)
+		childID := ChildRunIDFromVars(vars)
+		if childID == "" {
+			continue
+		}
+		child, childErr := m.Runs.Get(ctx, childID)
+		if errors.Is(childErr, runstate.ErrNotFound) {
+			child, childErr = nil, nil
 		}
 		if childErr != nil {
 			m.holdUnrecoverableRun(ctx, &parents[i], childErr)
