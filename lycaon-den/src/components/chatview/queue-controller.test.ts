@@ -4,7 +4,11 @@ import { createQueueController } from "./queue-controller.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 
 const mocks = vi.hoisted(() => ({
-  setQueueHold: vi.fn<(...args: unknown[]) => Promise<void>>(async () => undefined),
+  setQueueHold: vi.fn<(...args: unknown[]) => Promise<unknown>>(async (store, _client, _sid, hold, transient) => {
+    const draft = (store as { state?: { queueDraft?: { arranging?: boolean } } })?.state?.queueDraft;
+    if (draft && transient) draft.arranging = Boolean(hold);
+    return undefined;
+  }),
   fireQueueItemNow: vi.fn(async () => undefined),
   removeQueueItems: vi.fn(async () => undefined),
   linkQueueItems: vi.fn(async () => undefined),
@@ -139,9 +143,11 @@ describe("createQueueController", () => {
   it("pausing while arranging builds on the arrange hold's confirmed revision and still releases the transient hold", async () => {
     mocks.setQueueHold.mockClear();
     let rev = 1;
-    mocks.setQueueHold.mockImplementation(async (_s, _c, _sid, hold) => {
+    mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient) => {
       rev += 1;
-      return { queue_items: [], hold, sending: false, revision: rev };
+      const draft = (store as { state?: { queueDraft?: { arranging?: boolean } } })?.state?.queueDraft;
+      if (draft && transient) draft.arranging = Boolean(hold);
+      return { queue_items: [], hold, arranging: Boolean(draft?.arranging), sending: false, revision: rev };
     });
     const queue = makeController(false);
     flush(() => queue.beginArrange());
@@ -149,7 +155,11 @@ describe("createQueueController", () => {
     flush(() => queue.endArrange());
     await flushPromises();
     mocks.setQueueHold.mockReset();
-    mocks.setQueueHold.mockResolvedValue(undefined);
+    mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient) => {
+      const draft = (store as { state?: { queueDraft?: { arranging?: boolean } } })?.state?.queueDraft;
+      if (draft && transient) draft.arranging = Boolean(hold);
+      return undefined;
+    });
     expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
       1,
       expect.anything(),

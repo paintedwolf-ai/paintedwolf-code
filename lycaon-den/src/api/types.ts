@@ -9866,8 +9866,10 @@ export interface components {
         /** @description Editable projection of eligible text-only turns waiting to run. */
         QueueDraft: {
             queue_items: components["schemas"]["QueueItem"][];
-            /** @description When true, round-end draining is suppressed while the user edits the queue (drag, link, reorder). */
+            /** @description When true, round-end draining is suppressed (either because the user paused the queue or because an in-memory arrange hold is active). */
             hold: boolean;
+            /** @description True while an in-memory arranging hold is active on the host. Cleared when the host restarts, when arranging ends, or when the user resumes the queue. */
+            arranging?: boolean;
             /** @description True while the head item or linked head group is reserved for delivery into the active turn at its next safe boundary. Reserved items cannot be edited until they land, or until the reservation is released with cancel_send. A running loop only reaches that boundary between provider calls and tool batches, so a reservation can wait — indefinitely, while a tool approval is parked — and cancel_send is the way back. */
             sending: boolean;
             /** Format: int64 */

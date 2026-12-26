@@ -382,16 +382,13 @@ func (s *Store) SetHold(sessionID string, expectedRevision uint64, hold bool, co
 }
 
 // SetTransientHold toggles the in-memory arrange hold without touching the
-// stored pause or checking the caller's list revision.
+// stored pause or checking the caller's list revision. Allowed while a head
+// reservation is in flight so remaining waiting items stay held when the turn
+// ends.
 func (s *Store) SetTransientHold(sessionID string, hold bool) (api.QueueDraft, error) {
 	s.mu.Lock()
 	defer s.finishMutation(sessionID)
 	d := s.ensure(sessionID)
-	if hold {
-		if err := d.requireEditable(); err != nil {
-			return d.snapshot(), err
-		}
-	}
 	if d.arranging == hold {
 		return d.snapshot(), nil
 	}
@@ -719,7 +716,7 @@ func (d *draft) held() bool { return d.hold || d.arranging }
 func (d *draft) snapshot() api.QueueDraft {
 	items := make([]api.QueueItem, len(d.items))
 	copy(items, d.items)
-	return api.QueueDraft{QueueItems: items, Hold: d.held(), Sending: len(d.sending) > 0, Revision: d.revision}
+	return api.QueueDraft{QueueItems: items, Hold: d.held(), Arranging: d.arranging, Sending: len(d.sending) > 0, Revision: d.revision}
 }
 
 // bump increments the revision and returns the post-mutation snapshot.

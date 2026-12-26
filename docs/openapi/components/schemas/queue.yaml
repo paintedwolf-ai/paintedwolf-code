@@ -44,8 +44,13 @@ components:
         hold:
           type: boolean
           description: >-
-            When true, round-end draining is suppressed while the user edits the queue
-            (drag, link, reorder).
+            When true, round-end draining is suppressed (either because the user paused
+            the queue or because an in-memory arrange hold is active).
+        arranging:
+          type: boolean
+          description: >-
+            True while an in-memory arranging hold is active on the host. Cleared when
+            the host restarts, when arranging ends, or when the user resumes the queue.
         sending:
           type: boolean
           description: >-

@@ -638,3 +638,51 @@ func TestCancelAllClearsCachedHoldRead(t *testing.T) {
 		t.Fatalf("reads=%d held=%v, want 1 read returning stored hold", reads, held)
 	}
 }
+
+func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
+	s := New()
+	appendQueueItem(s, "sess", "a", "first")
+	d := appendQueueItem(s, "sess", "b", "second")
+
+	reserved, err := s.RequestSend("sess", d.Revision, commitQueueTurn)
+	testutil.FailErr(t, "request send", err)
+	if !reserved.Sending || reserved.Arranging {
+		t.Fatalf("reserved = %+v, want Sending=true Arranging=false", reserved)
+	}
+
+	// Arranging while the head reservation is in flight must succeed and report
+	// Arranging=true without altering the person's explicit Hold flag.
+	held, err := s.SetTransientHold("sess", true)
+	testutil.FailErr(t, "transient hold during send", err)
+	if !held.Arranging || held.Hold || !held.Sending {
+		t.Fatalf("held during send = %+v, want Arranging=true Hold=false Sending=true", held)
+	}
+
+	// The reserved head still drains, while the remaining item stays held by
+	// the arranging hold so the next turn cannot beat the editor.
+	var sent []api.QueueItem
+	afterTake, ok, err := s.TakeSendTurn("sess", func(items []api.QueueItem) error {
+		sent = append(sent, items...)
+		return nil
+	})
+	testutil.FailErr(t, "take send", err)
+	if !ok || len(sent) != 1 || sent[0].ID != "a" {
+		t.Fatalf("sent = %+v, want [a]", sent)
+	}
+	if !afterTake.Arranging || afterTake.Hold || afterTake.Sending {
+		t.Fatalf("after take = %+v, want Arranging=true Hold=false Sending=false", afterTake)
+	}
+	if !s.AwaitsPerson("sess", "b") {
+		t.Fatal("remaining item b should stay held by arranging hold after reserved head drains")
+	}
+
+	// Ending the arranging hold clears Arranging and releases b.
+	released, err := s.SetTransientHold("sess", false)
+	testutil.FailErr(t, "release transient hold", err)
+	if released.Arranging || released.Hold {
+		t.Fatalf("released = %+v, want Arranging=false Hold=false", released)
+	}
+	if s.AwaitsPerson("sess", "b") {
+		t.Fatal("item b should no longer wait once arranging hold ends")
+	}
+}

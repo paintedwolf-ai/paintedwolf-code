@@ -62,7 +62,7 @@ describe("createQueueController with real store and queue actions", () => {
           entry.arranging = Boolean(body.hold);
           entry.revision += 1;
           hostState.set(sessionId, entry);
-          return { queue_items: [], hold: entry.hold || entry.arranging, sending: false, revision: entry.revision };
+          return { queue_items: [], hold: entry.hold || entry.arranging, arranging: entry.arranging, sending: false, revision: entry.revision };
         }
         if (body.expected_revision !== entry.revision) {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
@@ -244,7 +244,7 @@ describe("createQueueController with real store and queue actions", () => {
         if (body.op === "hold" && body.transient) {
           hostArranging = Boolean(body.hold);
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
         }
         if (body.expected_revision !== hostRevision) {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
@@ -305,7 +305,7 @@ describe("createQueueController with real store and queue actions", () => {
         if (body.op === "hold" && body.transient) {
           hostArranging = Boolean(body.hold);
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
         }
         if (body.op === "update" && body.item_ids?.[0] === "a") {
           return await new Promise<QueueDraft>((resolve) => {
@@ -383,7 +383,7 @@ describe("createQueueController with real store and queue actions", () => {
         if (body.op === "hold" && body.transient) {
           hostArranging = Boolean(body.hold);
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
         }
         if (body.op === "reorder" && failFirstReorder) {
           failFirstReorder = false;
@@ -465,7 +465,7 @@ describe("createQueueController with real store and queue actions", () => {
             });
           }
           hostRevision += 1;
-          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+          return { queue_items: items, hold: hostArranging, arranging: hostArranging, sending: false, revision: hostRevision };
         }
         if (body.expected_revision !== hostRevision) {
           throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
@@ -537,6 +537,7 @@ describe("createQueueController with real store and queue actions", () => {
           const draft: QueueDraft = {
             queue_items: items,
             hold: hostPaused || hostArranging,
+            arranging: hostArranging,
             sending: false,
             revision: hostRevision,
           };
