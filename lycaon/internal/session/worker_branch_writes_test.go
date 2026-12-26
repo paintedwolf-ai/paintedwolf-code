@@ -23,11 +23,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type failedBranchRead struct{ fixedJobs }
+type branchWriteJobs struct {
+	job *api.WorkerTask
+	err error
+}
 
-func (f failedBranchRead) ReadTask(ctx context.Context, job string) (*api.WorkerTask, bool, error) {
-	task, ok := f.Get(job)
-	return task, ok, context.Canceled
+func (j branchWriteJobs) Get(id string) (*api.WorkerTask, bool) {
+	return j.job, j.job != nil && j.job.ID == id
+}
+
+func (j branchWriteJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
+	task, ok := j.Get(id)
+	return task, ok, j.err
 }
 
 func TestWorkerCreatesParentsOnlyWhenWriting(t *testing.T) {
@@ -52,14 +59,14 @@ func TestWorkerCreatesParentsOnlyWhenWriting(t *testing.T) {
 		Tools: map[string]bool{"write": true, "command": true},
 	}})
 	writer := native.WriteTool{Boundary: boundary}
-	jobs := fixedJobs{"job": {ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}}
+	job := &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	for _, tcse := range []struct {
 		name string
 		jobs workerworkspace.Tasks
 	}{
-		{"failed", failedBranchRead{jobs}},
-		{"missing", fixedJobs{}},
-		{"readonly", fixedJobs{"job": {ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}}},
+		{"failed", branchWriteJobs{job: job, err: context.Canceled}},
+		{"missing", branchWriteJobs{}},
+		{"readonly", branchWriteJobs{job: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}}},
 	} {
 		coord.SetTasks(tcse.jobs)
 		if _, err := writer.Run(ctx, map[string]any{"path": tcse.name + "/file", "content": "no"}, tc); err == nil {
@@ -69,7 +76,7 @@ func TestWorkerCreatesParentsOnlyWhenWriting(t *testing.T) {
 			t.Errorf("parent after %s write: %v", tcse.name, err)
 		}
 	}
-	coord.SetTasks(jobs)
+	coord.SetTasks(branchWriteJobs{job: job})
 	_, err = writer.Run(ctx, map[string]any{"path": " dir/file", "content": "tool"}, tc)
 	testutil.FailErr(t, "write new nested file", err)
 	args := map[string]any{"command": "true", "stdout_to": filepath.Join(binding.Root, "@types", "file")}
