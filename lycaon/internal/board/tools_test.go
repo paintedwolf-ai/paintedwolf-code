@@ -582,19 +582,21 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 func TestPackBoardToolPropagatesMergePlanError(t *testing.T) {
 	reg := tools.NewDefaultRegistry()
 	wantErr := errors.New("roster read failed")
-	err := RegisterBoardTools(reg, ToolDeps{
-		Builder: &stubBuilder{
-			snap: &api.BoardSnapshot{},
+	testutil.FailErr(t, "register board tools", RegisterBoardTools(reg, ToolDeps{
+		Builder: &SnapshotBuilder{
+			Tasks: workertest.NewTasks(t, 10, testdbseed.DefaultProjectID),
+			Repo:  repotest.NewProvider(t),
 		},
 		OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return nil, wantErr
 		},
+	}))
+	dir := t.TempDir()
+	_, err := reg.Run(t.Context(), "pack_board", map[string]any{"detail_level": "full"}, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "sess-board"},
 	})
-	if err != nil {
-		t.Fatalf("RegisterBoardTools: %v", err)
-	}
-	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", ProjectID: "proj-1"}}
-	if _, err := reg.Execute(t.Context(), "pack_board", json.RawMessage(`{}`), tctx); !errors.Is(err, wantErr) {
+	if !errors.Is(err, wantErr) {
 		t.Fatalf("pack_board err = %v, want %v", err, wantErr)
 	}
 }

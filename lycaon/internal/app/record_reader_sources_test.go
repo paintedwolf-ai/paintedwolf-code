@@ -723,7 +723,7 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		readers := &recordrelations.Readers{}
 		coordinationrecords.Bind(readers, deps)
 
-		_, _, err = readers.OverlayPaths(ctx, recordrelations.Request{})
+		_, _, err := readers.OverlayPaths(ctx, recordrelations.Request{})
 		var unavail *coordinationrecords.OverlayDataUnavailableError
 		if !errors.As(err, &unavail) || unavail.Stage != "merge_plan" {
 			t.Fatalf("err = %v, want OverlayDataUnavailableError(stage=merge_plan)", err)
