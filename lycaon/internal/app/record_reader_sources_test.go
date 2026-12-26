@@ -733,23 +733,49 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 	t.Run("unwired_merge_plan_and_unwired_latest_results_return_error", func(t *testing.T) {
 		f := newOverlayFixture(t)
 		for _, tc := range []struct {
-			name      string
-			mergePlan func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error)
+			name   string
+			source appOverlaySource
 		}{
-			{name: "nil_merge_plan", mergePlan: nil},
-			{name: "unwired_latest_results", mergePlan: promotionstate.New().MergePlan()},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				source := appOverlaySource{
+			{
+				name: "nil_tasks",
+				source: appOverlaySource{
+					projectID: testdbseed.DefaultProjectID,
+					records:   f.records,
+					mergePlan: promotionstate.New().MergePlan(),
+				},
+			},
+			{
+				name: "nil_records",
+				source: appOverlaySource{
+					projectID: testdbseed.DefaultProjectID,
+					tasks:     f.tasks,
+					mergePlan: promotionstate.New().MergePlan(),
+				},
+			},
+			{
+				name: "nil_merge_plan",
+				source: appOverlaySource{
 					projectID: testdbseed.DefaultProjectID,
 					tasks:     f.tasks,
 					records:   f.records,
-					mergePlan: tc.mergePlan,
-				}
+					mergePlan: nil,
+				},
+			},
+			{
+				name: "unwired_latest_results",
+				source: appOverlaySource{
+					projectID: testdbseed.DefaultProjectID,
+					tasks:     f.tasks,
+					records:   f.records,
+					mergePlan: promotionstate.New().MergePlan(),
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
 				deps := coordinationrecords.Deps{
 					SessionID:    "sess-coord",
 					VisibleRoots: map[string]bool{"root-vis": true},
-					Overlays:     source,
+					Overlays:     tc.source,
 				}
 				readers := &recordrelations.Readers{}
 				coordinationrecords.Bind(readers, deps)

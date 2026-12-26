@@ -161,8 +161,15 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 // or manifest returns a typed OverlayDataUnavailableError.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.tasks == nil || s.records == nil {
+	if sessionID == "" {
 		return nil, nil
+	}
+	if s.tasks == nil || s.records == nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("overlay task or record source unavailable"),
+		}
 	}
 	if s.isWorker && s.workerID == "" {
 		return nil, nil
