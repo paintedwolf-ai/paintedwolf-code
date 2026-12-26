@@ -101,25 +101,25 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 		brief = prompt
 	}
 	return api.WorkerTask{
-		ParentSessionID:   batchCopy.SessionID,
-		ProjectID:         batchCopy.ProjectID,
+		ParentSessionID: batchCopy.SessionID,
+		ProjectID:       batchCopy.ProjectID,
 		IsolatedWorkspace: orchestration.TopologyRequiresIsolation(orchestration.TopologySpec{
 			Pattern:       batchCopy.Pattern,
 			WorkspaceMode: batchCopy.WorkspaceMode,
 		}),
-		AgentType:         unitCopy.AgentType,
-		Brief:             brief,
-		Prompt:            prompt,
-		Files:             []string{"**/*"},
-		Scope:             &api.TaskScope{Mode: mode, Paths: []string{"**/*"}},
-		WorkspacePath:     batchCopy.WorkspacePath,
-		WorkspaceRoot:     unitCopy.WorkspaceRoot,
-		WorkflowRunID:     batchCopy.WorkflowRunID,
-		WorkflowPhase:     workflowPhase,
-		WorkflowWorkID:    workflowWorkID,
-		SpawnReason:       api.SpawnReasonInitial,
-		Status:            api.WorkerStatusHeld,
-		ExecutionTarget:   api.ExecutionTargetLocal,
+		AgentType:       unitCopy.AgentType,
+		Brief:           brief,
+		Prompt:          prompt,
+		Files:           []string{"**/*"},
+		Scope:           &api.TaskScope{Mode: mode, Paths: []string{"**/*"}},
+		WorkspacePath:   batchCopy.WorkspacePath,
+		WorkspaceRoot:   unitCopy.WorkspaceRoot,
+		WorkflowRunID:   batchCopy.WorkflowRunID,
+		WorkflowPhase:   workflowPhase,
+		WorkflowWorkID:  workflowWorkID,
+		SpawnReason:     api.SpawnReasonInitial,
+		Status:          api.WorkerStatusHeld,
+		ExecutionTarget: api.ExecutionTargetLocal,
 	}
 }
 
