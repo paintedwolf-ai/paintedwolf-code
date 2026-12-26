@@ -96,6 +96,16 @@ func (b *LocalNetworkCheckpointBroker) SessionLoopbackGrant(ctx context.Context,
 	return b.Loopback.SessionPortsForProject(rootSessionID, b.sessionProjectID(ctx, rootSessionID))
 }
 
+func (b *LocalNetworkCheckpointBroker) listenAuthorized(rootSessionID, projectID string, ports []uint16) (bool, []uint16) {
+	granted, covered := b.Listen.SessionPortsForProject(rootSessionID, projectID)
+	return granted && portLeaseCovers(covered, ports), covered
+}
+
+func (b *LocalNetworkCheckpointBroker) loopbackAuthorized(rootSessionID, projectID string, ports []uint16) (bool, []uint16) {
+	granted, covered := b.Loopback.SessionPortsForProject(rootSessionID, projectID)
+	return granted && portLeaseCovers(covered, ports), covered
+}
+
 // AwaitListen reviews a listen-only local port request.
 func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools.LocalListenAsk) (tools.LocalListenResult, error) {
 	var out tools.LocalListenResult
@@ -104,7 +114,7 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 	}
 	ports := append([]uint16(nil), in.Ports...)
 	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
-	if granted, covered := b.Listen.SessionPortsForProject(rootSessionID, in.ProjectID); granted && portLeaseCovers(covered, ports) {
+	if ok, covered := b.listenAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LocalListenResult{Authorized: true, Ports: covered}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
@@ -131,11 +141,19 @@ func (b *LocalNetworkCheckpointBroker) AwaitListen(ctx context.Context, in tools
 	if b.Checkpoints == nil {
 		return out, nil
 	}
+	key, err := approvalstate.PortAskKey(in.SecretPermission.Key(listenAxisKey))
+	if err != nil {
+		return out, err
+	}
 	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
 		Gate: b.Listen, Checkpoints: b.Checkpoints, Authz: b.Authz,
-		InvokingSessionID: invokingSessionID, Key: in.SecretPermission.Key(listenAxisKey), ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: key, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "local_listen",
 		AskFamily: authzledger.AskFamilyLocalListen, CheckpointLabel: "local-listen",
+		AlreadyAuthorized: func() bool {
+			ok, _ := b.listenAuthorized(rootSessionID, in.ProjectID, ports)
+			return ok
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildPortCard(ctx, localPortCardInput{
 				SecretPermission: in.SecretPermission,
@@ -167,7 +185,7 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 	}
 	ports := append([]uint16(nil), in.Ports...)
 	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
-	if granted, covered := b.Loopback.SessionPortsForProject(rootSessionID, in.ProjectID); granted && portLeaseCovers(covered, ports) {
+	if ok, covered := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports); ok {
 		return tools.LoopbackConnectResult{Authorized: true, Ports: covered}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
@@ -192,19 +210,27 @@ func (b *LocalNetworkCheckpointBroker) AwaitLoopback(ctx context.Context, in too
 	if b.Checkpoints == nil {
 		return out, nil
 	}
-	key := in.SecretPermission.Key(loopbackAxisKey)
+	rawKey := in.SecretPermission.Key(loopbackAxisKey)
 	var reservation string
 	var reviewKeys []string
 	if in.ReviewExecutionID != "" {
-		reviewKeys = []string{"sandbox:" + authzledger.AskFamilyLoopbackConnect + ":" + key}
-		reservation = in.ReviewExecutionID + ":" + approvalstate.PortGrantKey(ports) + ":" + key
-		key = reservation
+		reviewKeys = []string{"sandbox:" + authzledger.AskFamilyLoopbackConnect + ":" + rawKey}
+		reservation = in.ReviewExecutionID + ":" + approvalstate.PortGrantKey(ports) + ":" + rawKey
+		rawKey = reservation
+	}
+	key, err := approvalstate.PortAskKey(rawKey)
+	if err != nil {
+		return out, err
 	}
 	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
 		Gate: b.Loopback, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		InvokingSessionID: invokingSessionID, Key: key, ToolCallID: in.ToolCallID, ReservationID: reservation, ReviewKeys: reviewKeys,
 		ProjectID: in.ProjectID, Tool: "loopback_connect",
 		AskFamily: authzledger.AskFamilyLoopbackConnect, CheckpointLabel: "loopback-connect",
+		AlreadyAuthorized: func() bool {
+			ok, _ := b.loopbackAuthorized(rootSessionID, in.ProjectID, ports)
+			return ok
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildPortCard(ctx, localPortCardInput{
 				SecretPermission: in.SecretPermission,
@@ -238,9 +264,9 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 	invokingSessionID, rootSessionID := askSessionIDs(ctx, b.Store, in.SessionID, in.ParentSessionID)
 	listenPorts := append([]uint16(nil), in.ListenPorts...)
 	connectPorts := append([]uint16(nil), in.ConnectPorts...)
-	listenGranted, listenCovered := b.Listen.SessionPortsForProject(rootSessionID, in.ProjectID)
-	loopbackGranted, loopbackCovered := b.Loopback.SessionPortsForProject(rootSessionID, in.ProjectID)
-	if listenGranted && loopbackGranted && portLeaseCovers(listenCovered, listenPorts) && portLeaseCovers(loopbackCovered, connectPorts) {
+	listenOK, _ := b.listenAuthorized(rootSessionID, in.ProjectID, listenPorts)
+	loopbackOK, _ := b.loopbackAuthorized(rootSessionID, in.ProjectID, connectPorts)
+	if listenOK && loopbackOK {
 		return tools.LocalNetworkResult{Authorized: true}, nil
 	}
 	if b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
@@ -273,19 +299,28 @@ func (b *LocalNetworkCheckpointBroker) AwaitCombined(ctx context.Context, in too
 		if err := b.installAutoPortGrants(ctx, rootSessionID, in.ProjectID, in.ProjectDir, in.ToolCallID, hitl.LocalPortsFromDirections(true, listenPorts, false, nil)); err != nil {
 			return out, err
 		}
-		derived := selfSpawned && !(loopbackGranted && portLeaseCovers(loopbackCovered, connectPorts))
+		derived := selfSpawned && !loopbackOK
 		return tools.LocalNetworkResult{Authorized: true, ListenPorts: listenPorts, ConnectPorts: connectPorts, ConnectRequiresOwnedListener: derived}, nil
 	}
 
 	if b.Checkpoints == nil {
 		return out, nil
 	}
+	key, err := approvalstate.PortAskKey(in.SecretPermission.Key(localNetworkAxisKey))
+	if err != nil {
+		return out, err
+	}
 	resolved, err := awaitSandboxAsk(ctx, sandboxAskRequest{
 		Gate: b.Listen, Checkpoints: b.Checkpoints, Authz: b.Authz,
 		ReviewKeys:        []string{"sandbox:" + authzledger.AskFamilyLocalListen + ":" + in.SecretPermission.Key(listenAxisKey), "sandbox:" + authzledger.AskFamilyLoopbackConnect + ":" + in.SecretPermission.Key(loopbackAxisKey)},
-		InvokingSessionID: invokingSessionID, Key: in.SecretPermission.Key(localNetworkAxisKey), ToolCallID: in.ToolCallID,
+		InvokingSessionID: invokingSessionID, Key: key, ToolCallID: in.ToolCallID,
 		ProjectID: in.ProjectID, Tool: "local_network",
 		AskFamily: authzledger.AskFamilyLocalListen, CheckpointLabel: "local-network",
+		AlreadyAuthorized: func() bool {
+			lOK, _ := b.listenAuthorized(rootSessionID, in.ProjectID, listenPorts)
+			cOK, _ := b.loopbackAuthorized(rootSessionID, in.ProjectID, connectPorts)
+			return lOK && cOK
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildPortCard(ctx, localPortCardInput{
 				SecretPermission: in.SecretPermission,

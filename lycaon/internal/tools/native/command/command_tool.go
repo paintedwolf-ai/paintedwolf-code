@@ -86,7 +86,7 @@ func (t *CommandTool) Run(ctx context.Context, args map[string]any, tctx tools.T
 	}
 	StampBoundaryRefusal(tctx, res)
 	if out := tctx.Effects.Out; out != nil && (outcome.Terminal == nil || !outcome.Terminal.TimedOut) {
-		t.Programs.reviewPathRefusals(ctx, tctx, "command", CanonicalCommandKey(tctx, args), out.Facts.Confine)
+		t.Programs.awaitPathRefusalReview(ctx, tctx, out, "command", CanonicalCommandKey(tctx, args))
 	}
 	StampIndexWatch(tctx, outcome.IndexWatch)
 	commandVerdict, _ := VerdictFor(res)

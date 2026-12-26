@@ -31,7 +31,7 @@ flowchart TD
     decision -->|"reject, stop, or expiry"| reject
 ```
 
-**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. Only what the call discovers while running, such as an unseen host, asks later.
+**One card per tool call.** Every pre-run gate contributes its items to one plan and the host asks once. A command program's declarations are reviewed once per call, not per step. Only what the call discovers while running, such as an unseen host or a path a program opens itself, asks later. Every card a call opens is answered before the agent gets that call's result; a background job whose call already returned settles without waiting.
 
 **Coalescing and suppression.** An open card joins only actions with the same opaque grant key and held subject, and its answer covers exactly the actions it held when the person answered. A rejection stops the held action and suppresses another ask for the same operation under the same user intent. New visible user input, including direction attached to a rejection, ends that suppression. Direction never installs authority.
 
@@ -77,7 +77,7 @@ A capability a tool declares that the platform cannot enforce fails at launch: a
 
 A file card's subject is exactly what was requested, in canonical spelling: the file for a redirect or a file tool, the folder for `mkdir` or a declared folder. Subjects come from structured requests, never from prose. When the agent spelled the path differently, the card shows "Requested as", because the grant must be what enforcement compares and the person must still recognise the request.
 
-The person widens from the card. Every ancestor of the requested path, up to `/`, is a rung; the requested path is preselected and the primary button names the chosen scope. Nothing is derived: no containing folder, no repository work tree, no automatic widening. After a sandbox refusal the host reports the refused paths themselves. The accepted cost is that a write to a sibling file asks again unless the person widened. Reaching outside the attached folders always has a route to a card at every posture; only the floors are refused without one.
+The person widens from the card. Every ancestor of the requested path, up to `/`, is a rung; the requested path is preselected and the primary button names the chosen scope. Nothing is derived: no containing folder, no repository work tree, no automatic widening. After a sandbox refusal the card names the refused paths themselves. The finished command does not resume: its result says which paths were approved, so the agent can run the remaining work again, or which were declined. A card that expires answers neither. Shared temporary folders follow the same rule as any other outside path. The accepted cost is that a write to a sibling file asks again unless the person widened. Reaching outside the attached folders always has a route to a card at every posture; only the floors are refused without one.
 
 - **No folder is refused as too broad.** The control-plane, key-material and credential-store floors stay closed inside every wider grant, including one on `/`.
 - **Key and credential paths are exact-only.** Only a grant on that exact path opens one; its card shows one rung and says why.

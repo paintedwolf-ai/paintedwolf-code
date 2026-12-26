@@ -61,27 +61,33 @@ func NewSandboxPortGrantRuntime() *SandboxPortGrantRuntime {
 }
 
 // Begin reserves an invocation before checkpoint creation.
-func (r *SandboxPortGrantRuntime) Begin(rootSessionID, portKey, toolCallID string) (SandboxAskBegin, string) {
+func (r *SandboxPortGrantRuntime) Begin(rootSessionID string, key AskKey, toolCallID string) (SandboxAskBegin, string) {
+	if !key.Valid() {
+		return SandboxAskInvalidKey, ""
+	}
 	if r == nil {
 		return SandboxAskMint, ""
 	}
-	return r.guard.begin(rootSessionID, portKey, toolCallID)
+	return r.guard.begin(rootSessionID, key, toolCallID)
 }
 
-// LockPublish serializes checkpoint publication for (rootSessionID, portKey).
-func (r *SandboxPortGrantRuntime) LockPublish(rootSessionID, portKey string) func() {
-	if r == nil {
-		return func() {}
+// LockPublish serializes checkpoint publication for (rootSessionID, key).
+func (r *SandboxPortGrantRuntime) LockPublish(rootSessionID string, key AskKey) (func(), error) {
+	if !key.Valid() {
+		return func() {}, ErrInvalidAskKey
 	}
-	return r.guard.lockPublish(rootSessionID, portKey)
+	if r == nil {
+		return func() {}, nil
+	}
+	return r.guard.lockPublish(rootSessionID, key)
 }
 
 // RegisterPending publishes the checkpoint for a reserved capability.
-func (r *SandboxPortGrantRuntime) RegisterPending(rootSessionID, portKey, checkpointID string) {
+func (r *SandboxPortGrantRuntime) RegisterPending(rootSessionID string, key AskKey, checkpointID string) {
 	if r == nil {
 		return
 	}
-	r.guard.registerPending(rootSessionID, portKey, checkpointID)
+	r.guard.registerPending(rootSessionID, key, checkpointID)
 }
 
 // AbortMint clears a tool_call reservation when RequestCheckpoint fails.
@@ -93,19 +99,19 @@ func (r *SandboxPortGrantRuntime) AbortMint(rootSessionID, toolCallID string) {
 }
 
 // Finish releases the pending review.
-func (r *SandboxPortGrantRuntime) Finish(rootSessionID, portKey string) {
+func (r *SandboxPortGrantRuntime) Finish(rootSessionID string, key AskKey) {
 	if r == nil {
 		return
 	}
-	r.guard.finish(rootSessionID, portKey)
+	r.guard.finish(rootSessionID, key)
 }
 
 // FinishCheckpoint releases the pending review only when it still matches checkpointID.
-func (r *SandboxPortGrantRuntime) FinishCheckpoint(rootSessionID, portKey, checkpointID string) {
+func (r *SandboxPortGrantRuntime) FinishCheckpoint(rootSessionID string, key AskKey, checkpointID string) {
 	if r == nil {
 		return
 	}
-	r.guard.finishCheckpoint(rootSessionID, portKey, checkpointID)
+	r.guard.finishCheckpoint(rootSessionID, key, checkpointID)
 }
 
 // SessionPorts returns live authority; granted with empty ports covers every port.

@@ -251,6 +251,12 @@ type BoundaryPath struct {
 	Operations []string
 }
 
+// RouteRefusal classifies a kernel refusal against the run's applied filesystem rules.
+// Paths already allowed by the run's rules route to RecoverNone.
+func (r FilesystemRules) RouteRefusal(operation, target string) SandboxRefusal {
+	return routeRefusal(r, operation, target, false)
+}
+
 // routeRefusal derives recovery from applied rules; truncated targets get no path grant.
 func routeRefusal(rules FilesystemRules, operation, target string, truncated bool) SandboxRefusal {
 	r := routeOperation(rules, operation, target)
@@ -344,14 +350,32 @@ func isBenignRuntimeProbe(operation, target string) bool {
 	if operation == fileWriteCreateOperation {
 		return isProcCoredumpFilter(target) || isJVMPerfDataPath(target)
 	}
+	return isAppKitStartupProbe(operation, target)
+}
+
+// isAppKitStartupProbe identifies the services every AppKit process registers
+// and the input-source preference it reads while starting. An app opens its
+// window and renders when they are refused.
+func isAppKitStartupProbe(operation, target string) bool {
+	switch operation {
+	case "mach-register":
+		switch strings.TrimSuffix(target, " (per-pid)") {
+		case "com.apple.axserver", "com.apple.coredrag", "com.apple.tsm.portname":
+			return true
+		}
+	case "user-preference-read":
+		return target == "com.apple.hitoolbox"
+	}
 	return false
 }
 
 // isBenignSocketProbe identifies local sockets that confined processes probe
-// opportunistically (system DNS/NSS resolvers and Git's fsmonitor daemon) and
+// opportunistically (system DNS/NSS resolvers, the macOS log and Git's fsmonitor daemon) and
 // that cannot be opened via socket_paths.
 func isBenignSocketProbe(target string) bool {
 	return slices.Contains(systemResolverSocketPaths, target) ||
+		target == "/var/run/syslog" ||
+		target == "/private/var/run/syslog" ||
 		target == "/run/nscd/socket" ||
 		target == "/var/run/nscd/socket" ||
 		target == "fsmonitor--daemon.ipc" ||

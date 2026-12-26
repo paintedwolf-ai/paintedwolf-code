@@ -38,6 +38,8 @@ type Observation struct {
 	SettledProcesses int
 	// Refusals is what the kernel reported refusing the invocation.
 	Refusals SandboxRefusals
+	// Reviews are the answers people gave about Refusals before the result was published.
+	Reviews []AccessReview
 	// GitTransports records ordered host-evidenced transport outcomes per network Git execution.
 	GitTransports []GitTransportObservation
 	// SSHRecoveries records evidenced SSH trust and signing observations per SSH stage.
@@ -79,6 +81,7 @@ func (o Observation) Merge(other Observation) Observation {
 			merged.SucceededStages = append(merged.SucceededStages, stage)
 		}
 	}
+	merged.Reviews = mergeReviews(o.Reviews, other.Reviews)
 	merged.Running = o.Running || other.Running
 	merged.SettledProcesses = o.SettledProcesses + other.SettledProcesses
 	if merged.TerminationReason == "" || (other.TerminationReason != "" && other.TerminationReason != TerminationExited) {

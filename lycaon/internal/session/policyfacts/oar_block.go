@@ -247,6 +247,7 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 		m.ObserveMintedCredential(ctx, sess, tool, args, output)
 	}
 	delivered, facts = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, output)
+	delivered, facts = m.deliverOwnAdvisories(ctx, sess, tool, args, raised, delivered, facts)
 	if publication.total == 0 || raised.ContentReplaced || facts.ContentReplaced || !m.Pipeline.AnchorEnforced(oar.AnchorReferencePublication) {
 		return delivered, facts
 	}
@@ -257,6 +258,33 @@ func (m *Service) AfterTool(ctx context.Context, sess *api.Session, tool string,
 	publication.observe(ref)
 	delivered, contribution := m.deliverToolPolicy(ctx, oar.AnchorReferencePublication, ref, delivered)
 	return delivered, facts.Then(contribution)
+}
+
+// deliverOwnAdvisories evaluates a review answer and a pending snapshot apart
+// from the call's other observations. One evaluation delivers one advisory, so
+// a refusal in the same call could otherwise hide them.
+func (m *Service) deliverOwnAdvisories(ctx context.Context, sess *api.Session, tool string, args map[string]any, raised guidance.ToolResultFacts, delivered string, facts guidance.ToolResultFacts) (string, guidance.ToolResultFacts) {
+	var observations []func(*oar.GuardContext)
+	if reviews := raised.Confine.Reviews; len(reviews) > 0 {
+		observations = append(observations, func(gc *oar.GuardContext) { observeAccessReviews(gc, reviews) })
+	}
+	if raised.HasCode(policycode.SnapshotPending) {
+		observations = append(observations, func(gc *oar.GuardContext) {
+			gc.PutRejectData(policycode.SnapshotPending.String(), raised.FeedbackFor(policycode.SnapshotPending).Details)
+		})
+	}
+	for _, observe := range observations {
+		if facts.ContentReplaced {
+			break
+		}
+		gc := oar.NewGuardContext()
+		m.FillSessionFacts(ctx, gc, sess, tool, args)
+		observe(gc)
+		var contribution guidance.ToolResultFacts
+		delivered, contribution = m.deliverToolPolicy(ctx, oar.AnchorToolPost, gc, delivered)
+		facts = facts.Then(contribution)
+	}
+	return delivered, facts
 }
 
 func toolSegments(tool, output string) []oar.ContentSegment {

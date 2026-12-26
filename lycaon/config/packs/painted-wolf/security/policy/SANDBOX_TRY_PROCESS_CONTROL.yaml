@@ -14,10 +14,10 @@ effect: warn
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
-message: the sandbox refused a signal to a process outside the boundary
+message: a signal to a process outside the boundary was refused during this invocation
 what: 'In `{{ tool }}`, the sandbox refused signals to processes outside the command''s boundary: {{ paintedwolf.refused_signals }}.'
 cause: '{% if paintedwolf.missing_capability_process_control %}This invocation did not declare process-control access.{% endif %}{% if paintedwolf.refused_terminal_read_paths %} Reads of {{ paintedwolf.refused_terminal_read_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.refused_terminal_write_paths %} Writes to {{ paintedwolf.refused_terminal_write_paths }} were also refused; these host control-plane paths stay closed and no capability request opens them.{% endif %}{% if paintedwolf.destination %} The egress broker also refused a connection to `{{ paintedwolf.destination }}`.{% endif %}'
-why: ''
+why: '{% if paintedwolf.process_running %}The process kept running after this refusal, so the refusal alone does not show that the job failed.{% endif %}'
 fix: '{% if paintedwolf.process_running %}{{ paintedwolf.next_steps }} Do not start replacement work while this job is running. {% endif %}{% if paintedwolf.missing_capability_process_control %}{% if paintedwolf.refused_signals %}If the operation is still needed, submit only the remaining work. Request `capability_request.process_control` for the refused process operation. Preserve completed effects and resolve uncertain outcomes before retrying them.{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
