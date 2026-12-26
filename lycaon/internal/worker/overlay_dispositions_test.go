@@ -35,6 +35,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -438,8 +439,9 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
+		report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
 		comp, err := h.svcs.Queue.store.CompleteJob(
-			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
+			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID, ChangeReport: &report},
 			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
@@ -964,5 +966,72 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 		if projected.OverlapGuidance == "" || !known && (projected.UnknownOverlap == nil || projected.UnknownOverlap.UnnamedCount != 1) {
 			t.Errorf("missing conflict guidance or names %+v", projected)
 		}
+	}
+}
+
+func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
+	ctx := t.Context()
+	for _, variant := range []string{"shelve", "round"} {
+		t.Run(variant, func(t *testing.T) {
+			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
+			h := overlayNewDispositionHarness(t, files("base"))
+			q := h.svcs.Queue
+			h.merge.Sessions = q
+			paths := []string{"file.txt"}
+			_, _, a := h.createWorkerAndRound(t, "author", "implementer", "write", "a", paths, files("a"))
+			_, _, b := h.createWorkerAndRound(t, "editor", "implementer", "write", "b", paths, files("b"))
+			roster := workerroster.Source{Reader: h.ops.Reader}
+			check := func(job string, want ...string) {
+				t.Helper()
+				latest, err := roster.LatestResults(ctx, h.parent)
+				testutil.FailErr(t, "latest", err)
+				tasks, err := q.ListBySession(ctx, "", h.parent)
+				testutil.FailErr(t, "read tasks", err)
+				plan := overlayplan.Build(h.parent, tasks, latest)
+				result, err := h.merge.PreviewForSession(ctx, h.parent, job, "summary", nil)
+				testutil.FailErr(t, "preview", err)
+				if plan.PendingCount != 1+len(want) || len(plan.SharedPaths) != len(want) || result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
+					t.Errorf("job %q latest %+v plan %+v overlaps %v unknown %+v want %v", job, latest, plan, result.OverlapOverlayIDs, result.UnknownOverlap, want)
+				}
+			}
+			check("a", b)
+			if variant == "shelve" {
+				_, err := h.runTool(t, ShelveOverlayTool, "shelve", map[string]any{"overlay_id": b, "reason": "later"})
+				testutil.FailErr(t, "shelve", err)
+				check("a")
+				return
+			}
+			_, err := h.runTool(t, InstructWorkerTool, "continue", map[string]any{"worker": "editor", "instructions": "revise the edit", "agent_type": "implementer"})
+			testutil.FailErr(t, "instruct", err)
+			claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "overlay-poller", ExecutionTarget: api.ExecutionTargetLocal})
+			testutil.FailErr(t, "claim", err)
+			if claimed == nil {
+				t.Fatal("continuation did not run")
+			}
+			prior, ok := q.Get("b")
+			if !ok {
+				t.Fatal("missing prior")
+			}
+			bound, err := q.store.SetWorkerWorkspace(ctx, claimed.ID, prior.WorkspaceRoot, prior.WorkspaceBaselinePath)
+			testutil.FailErr(t, "continue lane", err)
+			if !bound {
+				t.Fatal("lane not bound")
+			}
+			claimed.WorkspaceRoot = prior.WorkspaceRoot
+			claimed.WorkspaceBaselinePath = prior.WorkspaceBaselinePath
+			overlayWriteFiles(t, claimed.WorkspaceRoot, files("b2"))
+			report := BuildChangeReport(ctx, *claimed, h.merge.Reports)
+			comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "revised", ChangeReport: &report}, claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-b2", "")
+			testutil.FailErr(t, "complete", err)
+			if !comp.Committed {
+				t.Fatal("not committed")
+			}
+			b2 := overlaySingleResultID(t, h.sqlDB, claimed.ID)
+			check("a", b2)
+			check(claimed.ID, a)
+			check("b", a)
+			_, err = h.runTool(t, "preview_overlay", "older", map[string]any{"overlay_id": b})
+			t.Logf("older preview error %v", err)
+		})
 	}
 }
