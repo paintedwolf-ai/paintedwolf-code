@@ -1,11 +1,10 @@
 import { createEffect, createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { createSettingsStore, type SettingsState } from "./settings-store.ts";
+import { createProjectSettingsStore, createSettingsStore, type SettingsState } from "./settings-store.ts";
 import {
   createSettingsInvalidationScheduler,
   SETTINGS_INVALIDATION_MS,
 } from "../settings/settings-invalidation.ts";
-import { emptyProjects } from "../test/projects-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-actions.ts";
 import type {
@@ -18,7 +17,7 @@ import type {
 describe("scoped settings projections", () => {
   it("publishes overlay and effective policies together without changing device pricing", () => {
     const device = createSettingsStore();
-    const project = createSettingsStore(undefined, device);
+    const project = createProjectSettingsStore("project-a", device);
     const policy = (model: string): ModelPolicy => ({
       coordinator: { provider_id: "local", model },
       lite: { provider_id: "local", model },
@@ -57,17 +56,17 @@ describe("scoped settings projections", () => {
     }
   });
 
-  it("settles unresolved project scope as a retryable panel error", async () => {
+  it("settles a failed read as a retryable panel error", async () => {
     const store = createSettingsStore();
-    const client = stubClient();
-    await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", { alwaysProjectScope: true });
-    expect(store.panelReady(client, "providers")).toBe(true);
+    const client = stubClient({ getReviewSettings: vi.fn(async () => { throw new Error("offline"); }) });
+    await loadSettingsPanel(store, client, "edit-review");
+    expect(store.panelError(client, "edit-review")).toBe("offline");
   });
 
   it("keeps project policy separate while sharing device providers", async () => {
     const device = createSettingsStore();
-    const a = createSettingsStore(undefined, device);
-    const b = createSettingsStore(undefined, device);
+    const a = createProjectSettingsStore("project-a", device);
+    const b = createProjectSettingsStore("project-b", device);
     const client = {};
     const policy = (model: string): ModelPolicy => ({
       coordinator: { provider_id: "local", model }, lite: { provider_id: "local", model },
@@ -101,6 +100,106 @@ describe("scoped settings projections", () => {
   });
 });
 
+/** One value of every setting, told apart by `mark`. */
+function everySetting(mark: string) {
+  const policy: ModelPolicy = {
+    coordinator: { provider_id: "local", model: mark },
+    lite: { provider_id: "local", model: mark },
+    agent_pool: { selection: "first", models: [] },
+  };
+  return {
+    providers: [{ id: mark }],
+    modelRuleWarnings: [{ key: mark, code: "invalid", message: mark }],
+    providerKinds: [{ kind: mark, label: mark }],
+    modelPolicy: policy,
+    effectiveModelPolicy: policy,
+    approvals: { scope: "global", rules: [], managed_rules: [], merged_from: [mark], approval_posture: "light", ai_rationale_enabled: true, never_ask: false },
+    limits: limitsFixture({ merged_from: [mark] }),
+    effectiveLimits: { projectId: mark, limits: limitsFixture({ merged_from: [mark] }) },
+    review: { scope: "global", review_paths: [], merged_from: [mark] },
+    pricing: { cost_tracking_enabled: true, sources: [], available_sources: [], cost_tracking_since_at: mark },
+    error: undefined,
+  } as unknown as Required<SettingsState>;
+}
+
+function settingsStores() {
+  const device = createSettingsStore();
+  return { device, a: createProjectSettingsStore("project-a", device), b: createProjectSettingsStore("project-b", device) };
+}
+
+describe("a loaded setting", () => {
+  const settings = (Object.keys(everySetting("")) as (keyof SettingsState)[]).filter((key) => key !== "error");
+
+  it.each(settings)("shows in the store that loaded it, and elsewhere only when the device holds it: %s", async (key) => {
+    const { device, a, b } = settingsStores();
+    const before = b.state[key];
+    const value = everySetting("loaded")[key];
+    await a.load({}, "panel", async () => ({ [key]: value }));
+    expect(a.state[key]).toBe(value);
+    expect(b.state[key]).toBe(device.state[key]);
+    expect([before, value]).toContain(b.state[key]);
+  });
+
+  it.each(["providers", "approvals", "edit-review", "budgets", "pricing"] as const)("shows everything a project page reads for %s", async (panel) => {
+    const { a } = settingsStores();
+    const host = everySetting("host");
+    await loadSettingsPanel(a, stubClient({
+      listProviders: vi.fn(async () => ({ providers: host.providers })),
+      listModelRuleWarnings: vi.fn(async () => host.modelRuleWarnings),
+      getModelPolicySettings: vi.fn(async () => host.modelPolicy),
+      getApprovalsSettings: vi.fn(async () => host.approvals),
+      getReviewSettings: vi.fn(async () => host.review),
+      getLimitsSettings: vi.fn(async () => host.limits),
+      getPricingSettings: vi.fn(async () => host.pricing),
+    }), panel);
+    const shown = {
+      providers: [a.state.providers, a.state.modelRuleWarnings, a.state.modelPolicy, a.state.effectiveModelPolicy],
+      approvals: [a.state.approvals],
+      "edit-review": [a.state.review],
+      budgets: [a.state.limits],
+      pricing: [a.state.pricing],
+    }[panel];
+    const expected = {
+      providers: [host.providers, host.modelRuleWarnings, host.modelPolicy, host.effectiveModelPolicy],
+      approvals: [host.approvals],
+      "edit-review": [host.review],
+      budgets: [host.limits],
+      pricing: [host.pricing],
+    }[panel];
+    expect(shown).toEqual(expected);
+  });
+
+  const stores = ["device", "a", "b"] as const;
+  const pairs = stores.flatMap((reader) => stores.map((changer) => ({ reader, changer })));
+
+  it.each(pairs)("never replaces a device setting changed while it was read: read by $reader, changed by $changer", async ({ reader, changer }) => {
+    const all = settingsStores();
+    let host = everySetting("before").limits;
+    let answer!: () => void;
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const loading = all[reader].load({}, "budgets", async () => {
+      const limits = host;
+      await held;
+      return { limits };
+    });
+    await Promise.resolve();
+    host = everySetting("after").limits;
+    all[changer].actions.setLimits(host);
+    answer();
+    await loading;
+    for (const store of stores) expect(all[store].state.limits).toEqual(host);
+  });
+
+  it.each(pairs)("is not replaced by an older answer that another store remembers: read by $reader, then by $changer", async ({ reader, changer }) => {
+    const all = settingsStores();
+    const client = {};
+    await all[reader].load(client, "one panel", async () => ({ limits: everySetting("older").limits }));
+    await all[changer].load(client, "another panel", async () => ({ limits: everySetting("newer").limits }));
+    await all[reader].load(client, "one panel", async () => ({ limits: everySetting("newer").limits }));
+    for (const store of stores) expect(all[store].state.limits).toEqual(everySetting("newer").limits);
+  });
+});
+
 describe("settings invalidation", () => {
   it("debounces providers and model_policy refetch", async () => {
     vi.useFakeTimers();
@@ -127,8 +226,6 @@ describe("settings invalidation", () => {
             available_sources: [],
           }),
         }) as never,
-      () => emptyProjects,
-      () => undefined,
     );
 
     scheduler.schedule(["providers", "model_policy"]);
@@ -309,7 +406,7 @@ describe("effective limits invalidation", () => {
       const getLimitsSettings = vi.fn(async (projectId?: string) =>
         limitsFixture({ scope: projectId ? "project" : "global", session_spend_ceiling_nano_usd: projectId ? 1240000000 : 5000000000 }));
       const client = stubClient({ getLimitsSettings });
-      const scheduler = createSettingsInvalidationScheduler(store, () => client, () => [], () => "/worktree/path");
+      const scheduler = createSettingsInvalidationScheduler(store, () => client);
       scheduler.schedule(["limits"]);
       await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
       expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(5000000000);
@@ -326,12 +423,12 @@ describe("effective limits invalidation", () => {
     const held = new Promise<SettingsLimitsResponse>((resolve) => { finish = resolve; });
     const client = stubClient({ getLimitsSettings: vi.fn(async (projectId?: string) =>
       projectId ? held : limitsFixture({ scope: "global" })) });
-    const old = refreshSettingsSlices(store, client, [], ["limits"]);
+    const old = refreshSettingsSlices(store, client, ["limits"]);
     if (change === "project switch") {
       store.actions.setEffectiveLimits("project-b", limitsFixture({ session_spend_ceiling_nano_usd: 3000000000 }));
     } else {
       await refreshSettingsSlices(store, stubClient({ getLimitsSettings: vi.fn(async () =>
-        limitsFixture({ session_spend_ceiling_nano_usd: 3000000000 })) }), [], ["limits"]);
+        limitsFixture({ session_spend_ceiling_nano_usd: 3000000000 })) }), ["limits"]);
     }
     finish(limitsFixture({ session_spend_ceiling_nano_usd: 2000000000 }));
     await old;
@@ -342,7 +439,7 @@ describe("effective limits invalidation", () => {
   it("does not fabricate project limits when no project projection is active", async () => {
     const store = createSettingsStore();
     const getLimitsSettings = vi.fn(async () => limitsFixture({ scope: "global" }));
-    await refreshSettingsSlices(store, stubClient({ getLimitsSettings }), [], ["limits"]);
+    await refreshSettingsSlices(store, stubClient({ getLimitsSettings }), ["limits"]);
     expect(getLimitsSettings).toHaveBeenCalledExactlyOnceWith();
     expect(store.state.effectiveLimits).toBeUndefined();
   });

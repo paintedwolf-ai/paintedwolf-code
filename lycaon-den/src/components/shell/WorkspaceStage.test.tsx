@@ -58,7 +58,7 @@ function mountStage(surfaceKey: string) {
       advancedInitialTab: () => undefined, contextSection: () => "trust", closeSettingsNav: vi.fn(), openContextSection: vi.fn(), ...callbacks },
     sessionNavigation: { sessionRetirementDeps: () => ({ client: "host" }), ...callbacks }, projectLifecycle: callbacks,
     peerWindows: { beginFileWindowDrag: vi.fn(), transferFileTab: vi.fn(async () => "token"), ...callbacks }, workspaceContext: { backFor: vi.fn(), stageBack: vi.fn() },
-    settingsProjectDir: () => "/garden", setSecurityScannersFeature: vi.fn(), openProjectTrustSettings: vi.fn(),
+    setSecurityScannersFeature: vi.fn(), openProjectTrustSettings: vi.fn(),
     openExtensionsSettings: vi.fn(), searchArgs: () => ({ originProjectId: "project", seed: "needle", serial: 7 }), homeLaunch, ...callbacks,
   } as unknown as Props;
   return { ...render(() => <WorkspaceStage {...props} />), props, callbacks, shell, homeLaunch };
