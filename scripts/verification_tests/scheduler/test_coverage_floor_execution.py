@@ -240,8 +240,11 @@ class CoverageFloorAdmissionTests(unittest.TestCase):
             self.assertEqual(blocker_reason(blocked, held11, RECORDED_D["now"]), "worker capacity")
 
         # Case E: 7 held leaves 5 free; older 6-worker lint:full keeps priority and is named as blocker.
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
         with patch.object(resources, "capacity", return_value=RECORDED_E["cap"]), \
-                patch.object(resources, "dedicated_host", return_value=False):
+                patch.object(resources, "dedicated_host", return_value=False), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             runs = copy.deepcopy(RECORDED_E["runs"])
             ops = copy.deepcopy(RECORDED_E["ops"])
             for run in runs:
@@ -352,7 +355,7 @@ class CoverageFloorBatchTests(BatchFixture):
     def _configure_coverage_fixture(self, *, fail_phase2=False):
         for key in ("GOFLAGS", "GO_TEST_P", "GO_TEST_PARALLEL", "GOMAXPROCS"):
             self.env.pop(key, None)
-        self.env.update(PW_TEST_WORKERS="12", PW_TEST_CAPACITY="12")
+        self.env.update(PW_TEST_WORKERS="12", PW_TEST_CAPACITY="12", PW_TEST_HOST="dedicated")
         live = plan.catalog()
         self.catalog["resources"]["coverage:changes"] = live["resources"]["coverage:changes"]
         self.catalog["resources"]["busy"] = {"workers": 10, "locks": ["busy-lock"]}

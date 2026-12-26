@@ -90,7 +90,10 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
                      "locks": ["go"], "shared_locks": ["go"], "workers": 4, "floor": 2, "order": 2}
         running = [{"ticket": "r1", "name": "lint:full", "state": "running",
                     "locks": ["lint"], "shared_locks": [], "workers": 9, "order": 1}]
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem):
             decision = decide_operation(candidate, running)
         self.assertEqual(decision["admission_state"], "admissible")
         self.assertEqual(decision["planned_grant"], 3)
@@ -287,7 +290,11 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
             self.assertEqual(batch_row["current_grant"], 4)
 
     def test_mixed_legacy_and_new_scheduler_entries_coexist_on_one_queue(self):
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+        plenty_mem = {"total_mib": 65536, "available_mib": 60000, "reserve_mib": 9831,
+                      "budget_mib": 55705, "critical_pressure": False}
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=plenty_mem), \
+                patch("verification_lifecycle.memory.host_memory_mib", return_value=plenty_mem):
             # Legacy invocation lease + reservation missing scheduler_revision, requested_max, effective_min.
             with execution.Lease(self.queue, "legacy-op", 6, {"kind": "invocation", "state": "running"}) as legacy_lease, \
                     resources.Reservation(self.queue, execution.lock_file, legacy_lease.entry["ticket"], "legacy-op",

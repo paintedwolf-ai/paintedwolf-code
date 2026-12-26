@@ -58,3 +58,20 @@ class RetainedGoFailuresTests(unittest.TestCase):
             self.fixture(root, 'malformed', [])
             (root / 'last-run/failures/malformed/manifest.json').write_text('[]')
             self.assertEqual(len(verification_report.failures(root)), 1)
+
+    def test_unfinished_batch_includes_running_stage_log_in_failures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            batch_dir = root / 'verification' / 'batch-timeout'
+            batch_dir.mkdir(parents=True)
+            (batch_dir / 'plan.json').write_text(json.dumps({
+                'requests': [{'plan': {'names': ['scripts:coverage:changes']}}],
+            }))
+            stage_log = batch_dir / 'stage-001.log'
+            stage_log.write_text('running test_two_nested_runs...\n', encoding='utf-8')
+            found = verification_report.failures(root)
+            self.assertEqual(len(found), 1)
+            self.assertEqual(found[0]['stage'], 'scripts:coverage:changes')
+            self.assertEqual(found[0]['status'], 'unverified')
+            self.assertEqual(found[0]['log'], str(stage_log))
+            self.assertEqual(verification_report.excerpt(found[0]), ['running test_two_nested_runs...'])
