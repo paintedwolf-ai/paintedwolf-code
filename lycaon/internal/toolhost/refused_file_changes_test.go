@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
 	lycexec "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -143,7 +144,7 @@ func (a realEditorAdapterRefusal) AgentReadBase(ctx context.Context, projectID, 
 func (a realEditorAdapterRefusal) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	in := make([]editordoc.AgentEdit, len(edits))
 	for i, e := range edits {
-		in[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, OperationID: e.OperationID}
+		in[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: e.DocumentID, ExpectedRevision: e.ExpectedRevision, Content: e.Content, Encoding: e.Encoding, EOL: e.EOL, OperationID: e.OperationID}
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, in)
 	if err != nil {
@@ -168,7 +169,7 @@ func (a realEditorAdapterRefusal) PreviewAgentEdits(ctx context.Context, project
 func (a realEditorAdapterRefusal) ApplyAgentEdit(ctx context.Context, projectID string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error) {
 	res, err := a.service.ApplyAgentEdit(ctx, editordoc.AgentEdit{
 		ProjectID: projectID, DocumentID: edit.DocumentID, ExpectedRevision: edit.ExpectedRevision, ReviewedRevision: edit.ReviewedRevision,
-		Content: edit.Content, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
+		Content: edit.Content, Encoding: edit.Encoding, EOL: edit.EOL, OperationID: edit.OperationID, SessionID: edit.SessionID, Turn: edit.Turn,
 		ToolCallID: edit.ToolCallID, ToolName: edit.ToolName,
 	})
 	if err != nil {
@@ -610,4 +611,126 @@ func TestNoChangesNothingAcrossAllProducers(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestApprovalCoversExactChangeOnly(t *testing.T) {
+	base := tools.FileChange{
+		Path:     "/repo/a.txt",
+		FromPath: "/repo/from.txt",
+		Kind:     hitl.FileRemoval,
+		Preview: api.ApprovalFileChange{
+			RootID:       "r1",
+			Path:         "a.txt",
+			Operation:    string(api.SourceChangeOpDelete),
+			BeforeSHA256: "sha-before-1",
+			AfterSHA256:  "sha-after-1",
+			PreviewNote:  "note-1",
+		},
+	}
+
+	mutations := []struct {
+		name  string
+		alter func(*tools.FileChange)
+	}{
+		{"recovery_loss", func(c *tools.FileChange) { c.RecoveryLoss = true }},
+		{"path", func(c *tools.FileChange) { c.Path = "/repo/other.txt" }},
+		{"from_path", func(c *tools.FileChange) { c.FromPath = "/repo/other-from.txt" }},
+		{"kind", func(c *tools.FileChange) { c.Kind = hitl.FileContent }},
+		{"target_index", func(c *tools.FileChange) { c.Preview.Target = tools.FileChangeTargetIndex }},
+		{"operation", func(c *tools.FileChange) { c.Preview.Operation = string(api.SourceChangeOpWrite) }},
+		{"before_sha256", func(c *tools.FileChange) { c.Preview.BeforeSHA256 = "sha-before-2" }},
+		{"after_sha256", func(c *tools.FileChange) { c.Preview.AfterSHA256 = "sha-after-2" }},
+		{"preview_note", func(c *tools.FileChange) { c.Preview.PreviewNote = "note-2" }},
+	}
+
+	for _, tcCase := range mutations {
+		t.Run("altered_"+tcCase.name+"_asks_again", func(t *testing.T) {
+			approvedCtx := tools.WithApprovedFileChanges(t.Context(), base)
+			asked := 0
+			tc := tools.ToolContext{
+				Files: tools.InvocationFiles{
+					FileChangeReview: func(_ context.Context, changes []tools.FileChange) error {
+						asked += len(changes)
+						return nil
+					},
+				},
+			}
+			// Exact same change is covered and does not re-ask.
+			testutil.FailErr(t, "exact match", tc.ReviewFileChanges(approvedCtx, base))
+			if asked != 0 {
+				t.Fatalf("exact match re-asked %d times, want 0", asked)
+			}
+			// Altering any single field must re-ask.
+			altered := base
+			tcCase.alter(&altered)
+			testutil.FailErr(t, "altered "+tcCase.name, tc.ReviewFileChanges(approvedCtx, altered))
+			if asked != 1 {
+				t.Fatalf("altering %s did not re-ask (asked=%d)", tcCase.name, asked)
+			}
+		})
+	}
+
+	t.Run("unrecoverable_removal_without_reviewer_fails_closed_even_after_ordinary_approval", func(t *testing.T) {
+		approvedCtx := tools.WithApprovedFileChanges(t.Context(), base)
+		unrecoverable := base
+		unrecoverable.RecoveryLoss = true
+		tc := tools.ToolContext{}
+		err := tc.ReviewFileChanges(approvedCtx, unrecoverable)
+		if err == nil {
+			t.Fatal("ordinary approval bypassed unrecoverable removal guard when FileChangeReview is nil")
+		}
+	})
+
+	t.Run("coupled_batch_display_truncation_still_matches_original_and_rejects_recovery_loss", func(t *testing.T) {
+		bigText := strings.Repeat("x", 600*1024)
+		step1 := tools.FileChange{
+			Path: "/repo/out.txt",
+			Kind: hitl.FileContent,
+			Preview: api.ApprovalFileChange{
+				Operation:    string(api.SourceChangeOpWrite),
+				Before:       bigText,
+				After:        bigText,
+				BeforeSHA256: "b1",
+				AfterSHA256:  "a1",
+			},
+		}
+		step2 := tools.FileChange{
+			Path: "/repo/src.txt",
+			Kind: hitl.FileRemoval,
+			Preview: api.ApprovalFileChange{
+				Operation:    string(api.SourceChangeOpDelete),
+				Before:       bigText,
+				BeforeSHA256: "b2",
+			},
+		}
+		reviewCalls := 0
+		tc := tools.ToolContext{
+			Files: tools.InvocationFiles{
+				FileChangeAsks: func(context.Context, tools.FileChange) (bool, error) { return true, nil },
+				FileChangeReview: func(_ context.Context, _ []tools.FileChange) error {
+					reviewCalls++
+					return nil
+				},
+			},
+		}
+		approvedCtx, err := native.ReviewCoupledBatch(t.Context(), tc, []tools.FileChange{step1, step2}, func(ptc tools.ToolContext, ch tools.FileChange) error {
+			return ptc.ReviewFileChanges(t.Context(), ch)
+		})
+		testutil.FailErr(t, "coupled batch", err)
+		if reviewCalls != 1 {
+			t.Fatalf("coupled reviewCalls = %d, want 1", reviewCalls)
+		}
+		// Original unshortened step2 matches despite display truncation.
+		testutil.FailErr(t, "step2 matched", tc.ReviewFileChanges(approvedCtx, step2))
+		if reviewCalls != 1 {
+			t.Fatalf("unshortened step2 re-asked (reviewCalls=%d)", reviewCalls)
+		}
+		// Adding RecoveryLoss to step2 must ask again.
+		step2Loss := step2
+		step2Loss.RecoveryLoss = true
+		testutil.FailErr(t, "step2 with recovery loss", tc.ReviewFileChanges(approvedCtx, step2Loss))
+		if reviewCalls != 2 {
+			t.Fatalf("step2 with RecoveryLoss did not re-ask (reviewCalls=%d, want 2)", reviewCalls)
+		}
+	})
 }

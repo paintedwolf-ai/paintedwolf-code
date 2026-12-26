@@ -23,7 +23,8 @@ func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, pr
 	if len(steps) < 2 || tc.Files.FileChangeAsks == nil {
 		return tc
 	}
-	var asked []tools.FileChange
+	var display []tools.FileChange
+	var matched []tools.FileChange
 	preparing := tc
 	preparing.Effects.Presence = nil
 	reached, shown := false, 0
@@ -37,13 +38,15 @@ func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, pr
 			if !asks {
 				continue
 			}
+			orig := change
 			if shown += len(change.Preview.Before) + len(change.Preview.After); shown > maxBatchPreviewBytes {
 				change.Preview.Before, change.Preview.After = "", ""
 				if change.Preview.PreviewNote == "" {
 					change.Preview.PreviewNote = previewOmitted
 				}
 			}
-			asked = append(asked, change)
+			display = append(display, change)
+			matched = append(matched, orig)
 		}
 		return errReviewPending
 	}
@@ -53,18 +56,18 @@ func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, pr
 			break
 		}
 	}
-	if len(asked) < 2 {
+	if len(display) < 2 {
 		return tc
 	}
-	err := tc.ReviewFileChanges(ctx, asked...)
+	err := tc.ReviewFileChanges(ctx, display...)
 	if err == nil {
 		return tc
 	}
 	review := tc.Files.FileChangeReview
 	tc.Files.FileChangeReview = func(ctx context.Context, changes []tools.FileChange) error {
 		for _, change := range changes {
-			for _, declined := range asked {
-				if change.Path == declined.Path && change.Kind == declined.Kind {
+			for _, declined := range matched {
+				if change.Matches(declined) {
 					return err
 				}
 			}
@@ -76,13 +79,15 @@ func ReviewBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, pr
 
 // ReviewCoupledBatch asks once for every change of a coupled multi-step
 // replacement (such as gzip publishing output and removing its source) before
-// any step commits. Even a single asked change or a rule denial stops the
-// replacement before its first step publishes.
-func ReviewCoupledBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, prepare func(tools.ToolContext, S) error) (tools.ToolContext, error) {
+// any step commits, returning a context carrying the exact approved changes.
+// Even a single asked change or a rule denial stops the replacement before its
+// first step publishes.
+func ReviewCoupledBatch[S any](ctx context.Context, tc tools.ToolContext, steps []S, prepare func(tools.ToolContext, S) error) (context.Context, error) {
 	if len(steps) < 2 || tc.Files.FileChangeAsks == nil {
-		return tc, nil
+		return ctx, nil
 	}
-	var asked []tools.FileChange
+	var display []tools.FileChange
+	var matched []tools.FileChange
 	var deniedErr error
 	preparing := tc
 	preparing.Effects.Presence = nil
@@ -98,13 +103,15 @@ func ReviewCoupledBatch[S any](ctx context.Context, tc tools.ToolContext, steps 
 			if !asks {
 				continue
 			}
+			orig := change
 			if shown += len(change.Preview.Before) + len(change.Preview.After); shown > maxBatchPreviewBytes {
 				change.Preview.Before, change.Preview.After = "", ""
 				if change.Preview.PreviewNote == "" {
 					change.Preview.PreviewNote = previewOmitted
 				}
 			}
-			asked = append(asked, change)
+			display = append(display, change)
+			matched = append(matched, orig)
 		}
 		return errReviewPending
 	}
@@ -115,33 +122,13 @@ func ReviewCoupledBatch[S any](ctx context.Context, tc tools.ToolContext, steps 
 		}
 	}
 	if deniedErr != nil {
-		return tc, deniedErr
+		return ctx, deniedErr
 	}
-	if len(asked) == 0 {
-		return tc, nil
+	if len(display) == 0 {
+		return ctx, nil
 	}
-	if err := tc.ReviewFileChanges(ctx, asked...); err != nil {
-		return tc, err
+	if err := tc.ReviewFileChanges(ctx, display...); err != nil {
+		return ctx, err
 	}
-	review := tc.Files.FileChangeReview
-	tc.Files.FileChangeReview = func(ctx context.Context, changes []tools.FileChange) error {
-		var remaining []tools.FileChange
-		for _, change := range changes {
-			approved := false
-			for _, done := range asked {
-				if change.Path == done.Path && change.Kind == done.Kind {
-					approved = true
-					break
-				}
-			}
-			if !approved {
-				remaining = append(remaining, change)
-			}
-		}
-		if len(remaining) == 0 {
-			return nil
-		}
-		return review(ctx, remaining)
-	}
-	return tc, nil
+	return tools.WithApprovedFileChanges(ctx, matched...), nil
 }

@@ -370,7 +370,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	}
 	prepared := make([]preparedEntry, len(operands))
 	publishes := false
-	reviewedTC, reviewErr := native.ReviewCoupledBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
+	reviewedCtx, reviewErr := native.ReviewCoupledBatch(inv.ctx, inv.tc, steps, func(tc tools.ToolContext, next step) error {
 		preparing := inv.preparing(tc)
 		if next.removes {
 			if !publishes {
@@ -401,7 +401,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 	if reviewErr != nil {
 		return reviewErr
 	}
-	inv.tc = reviewedTC
+	inv.ctx = reviewedCtx
 	removedPaths := make(map[string]bool)
 	for i, operand := range operands {
 		if err := inv.ctx.Err(); err != nil {

@@ -10,15 +10,15 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/projectsource"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // editorDocumentsBridge adapts Painted Wolf's live tools.EditorDocuments
@@ -94,29 +94,11 @@ func (b *editorDocumentsBridge) PublishDraft(
 		return pythondocuments.DocumentRevision{}, false, nil
 	}
 
-	expectedRev := doc.Revision
-	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
-		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
-			expectedRev = parsed
-		}
+	edit, err := b.prepareByteEdit(doc, baseRev, data)
+	if err != nil {
+		return pythondocuments.DocumentRevision{}, true, err
 	}
-
-	edit := tools.EditorDocumentEdit{
-		DocumentID:       doc.ID,
-		ExpectedRevision: expectedRev,
-		Content:          string(data),
-		OperationID:      uuid.NewString(),
-		SessionID:        b.sessionID,
-		Turn:             b.turn,
-		ToolCallID:       b.callID,
-		ToolName:         "python",
-		Pin: &tools.EditorDocumentPin{
-			Revision:   expectedRev,
-			BaseSHA256: baseRev.DiskSHA256,
-			Absent:     baseRev.Absent,
-		},
-	}
-	res, beforeDoc, err := b.applyReviewed(ctx, rootID, relPath, edit)
+	res, beforeDoc, err := b.applyReviewed(ctx, rootID, relPath, edit, pythondocuments.SHA256Hex(data))
 	if err != nil {
 		var fileChanged *tools.EditorFileChanged
 		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
@@ -158,7 +140,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 func (b *editorDocumentsBridge) ReviewOpenMove(
 	ctx context.Context,
 	srcRootID, srcRel string,
-	srcBytes []byte,
+	_ []byte,
 	dstRootID, dstBranch, dstRel string,
 	dstBaseRev pythondocuments.DocumentRevision,
 	payload []byte,
@@ -170,26 +152,9 @@ func (b *editorDocumentsBridge) ReviewOpenMove(
 	if err != nil || !ok {
 		return ctx, err
 	}
-	expectedRev := doc.Revision
-	if raw := strings.TrimSpace(dstBaseRev.DocumentRevision); raw != "" {
-		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
-			expectedRev = parsed
-		}
-	}
-	edit := tools.EditorDocumentEdit{
-		DocumentID:       doc.ID,
-		ExpectedRevision: expectedRev,
-		Content:          string(payload),
-		OperationID:      uuid.NewString(),
-		SessionID:        b.sessionID,
-		Turn:             b.turn,
-		ToolCallID:       b.callID,
-		ToolName:         "python",
-		Pin: &tools.EditorDocumentPin{
-			Revision:   expectedRev,
-			BaseSHA256: dstBaseRev.DiskSHA256,
-			Absent:     dstBaseRev.Absent,
-		},
+	edit, err := b.prepareByteEdit(doc, dstBaseRev, payload)
+	if err != nil {
+		return ctx, err
 	}
 	dstAt := slices.IndexFunc(b.tc.Source.Roots, func(r projectroot.RootRef) bool { return r.ID == dstRootID })
 	srcAt := slices.IndexFunc(b.tc.Source.Roots, func(r projectroot.RootRef) bool { return r.ID == srcRootID })
@@ -202,30 +167,19 @@ func (b *editorDocumentsBridge) ReviewOpenMove(
 	if err != nil {
 		return ctx, err
 	}
+	if err := verifyPreviewMatchesBytes(previews[0], pythondocuments.SHA256Hex(payload)); err != nil {
+		return ctx, err
+	}
 	dstChange := native.EditorFileChange(b.tc, dstResolved, previews[0])
-	srcPreview := api.ApprovalFileChange{
-		RootID:       srcRoot.ID,
-		Path:         srcRel,
-		Operation:    string(api.SourceChangeOpDelete),
-		BeforeSHA256: pythondocuments.SHA256Hex(srcBytes),
-		BeforeBytes:  int64(len(srcBytes)),
-	}
-	if text, editable := native.DecodeEditableText(srcBytes); editable {
-		srcPreview.Before = text
-	}
-	srcChange := tools.FileChange{
-		Path:    filepath.Join(srcRoot.Path, filepath.FromSlash(srcRel)),
-		Kind:    hitl.FileRemoval,
-		Preview: srcPreview,
+	srcChange, err := native.PrepareRemovalFileChange(ctx, b.tc, srcRoot.Path, srcRel)
+	if err != nil {
+		return ctx, err
 	}
 	steps := []tools.FileChange{dstChange, srcChange}
 	if b.tc.Files.FileChangeAsks != nil {
-		if _, err := native.ReviewCoupledBatch(ctx, b.tc, steps, func(tc tools.ToolContext, ch tools.FileChange) error {
+		return native.ReviewCoupledBatch(ctx, b.tc, steps, func(tc tools.ToolContext, ch tools.FileChange) error {
 			return tc.ReviewFileChanges(ctx, ch)
-		}); err != nil {
-			return ctx, err
-		}
-		return tools.WithApprovedFileChanges(ctx, steps...), nil
+		})
 	}
 	if err := b.tc.ReviewFileChanges(ctx, steps...); err != nil {
 		return ctx, err
@@ -233,9 +187,59 @@ func (b *editorDocumentsBridge) ReviewOpenMove(
 	return tools.WithApprovedFileChanges(ctx, steps...), nil
 }
 
+func (b *editorDocumentsBridge) prepareByteEdit(doc tools.EditorDocumentText, baseRev pythondocuments.DocumentRevision, data []byte) (tools.EditorDocumentEdit, error) {
+	limits := textfile.LimitsForRaw(projectsource.SourceWriteMaxBytes)
+	decoded, det, err := textfile.Decode(data, limits)
+	if err != nil {
+		return tools.EditorDocumentEdit{}, fmt.Errorf("open document cannot represent exact bytes: %w", err)
+	}
+	if textfile.HasMixedEOL(decoded) {
+		return tools.EditorDocumentEdit{}, fmt.Errorf("open document cannot represent mixed line endings exactly")
+	}
+	eol := "lf"
+	if strings.Contains(decoded, "\r\n") {
+		eol = "crlf"
+	}
+	normalized := strings.ReplaceAll(decoded, "\r\n", "\n")
+	roundTrip, err := textfile.EncodeBounded(textfile.SerializeEOL(normalized, eol), det.Encoding, limits)
+	if err != nil || pythondocuments.SHA256Hex(roundTrip) != pythondocuments.SHA256Hex(data) {
+		return tools.EditorDocumentEdit{}, fmt.Errorf("open document cannot represent exact bytes without altering encoding or line endings")
+	}
+	expectedRev := doc.Revision
+	if raw := strings.TrimSpace(baseRev.DocumentRevision); raw != "" {
+		if parsed, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil {
+			expectedRev = parsed
+		}
+	}
+	return tools.EditorDocumentEdit{
+		DocumentID:       doc.ID,
+		ExpectedRevision: expectedRev,
+		Content:          normalized,
+		Encoding:         det.Encoding,
+		EOL:              eol,
+		OperationID:      uuid.NewString(),
+		SessionID:        b.sessionID,
+		Turn:             b.turn,
+		ToolCallID:       b.callID,
+		ToolName:         "python",
+		Pin: &tools.EditorDocumentPin{
+			Revision:   expectedRev,
+			BaseSHA256: baseRev.DiskSHA256,
+			Absent:     baseRev.Absent,
+		},
+	}, nil
+}
+
+func verifyPreviewMatchesBytes(preview tools.EditorDocumentPreview, wantSHA string) error {
+	if wantSHA != "" && preview.AfterSHA256 != "" && preview.AfterSHA256 != wantSHA {
+		return fmt.Errorf("open document preview bytes (%s) differ from source bytes (%s)", preview.AfterSHA256, wantSHA)
+	}
+	return nil
+}
+
 // applyReviewed puts an edit through the review every other write to an open
 // document passes, then applies exactly the revision that was reviewed.
-func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPath string, edit tools.EditorDocumentEdit) (tools.EditorDocumentApplied, tools.EditorDocumentText, error) {
+func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPath string, edit tools.EditorDocumentEdit, wantSHA string) (tools.EditorDocumentApplied, tools.EditorDocumentText, error) {
 	at := slices.IndexFunc(b.tc.Source.Roots, func(root projectroot.RootRef) bool { return root.ID == rootID })
 	if at < 0 {
 		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, fmt.Errorf("open document root %s is not attached", rootID)
@@ -244,6 +248,9 @@ func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPa
 	resolved := projectpaths.Resolved{Abs: filepath.Join(root.Path, filepath.FromSlash(relPath)), DisplayPath: relPath, ScopeRel: relPath, Root: root}
 	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
 	if err != nil {
+		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
+	}
+	if err := verifyPreviewMatchesBytes(previews[0], wantSHA); err != nil {
 		return tools.EditorDocumentApplied{}, tools.EditorDocumentText{}, err
 	}
 	if check := b.tc.Effects.CheckMutationProgress; check != nil {

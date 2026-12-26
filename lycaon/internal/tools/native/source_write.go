@@ -300,6 +300,37 @@ func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target
 	return nil
 }
 
+// PrepareRemovalFileChange builds the exact FileChange (including RecoveryLoss
+// measured by measureAgentRemoval) that RemovePath and removeAgentPath review.
+func PrepareRemovalFileChange(ctx context.Context, tctx tools.ToolContext, rootDir, relPath string) (tools.FileChange, error) {
+	rel := filepath.FromSlash(relPath)
+	target := mutationTarget{
+		Abs:      filepath.Join(rootDir, rel),
+		Location: fseffect.Location{Root: rootDir, Rel: rel},
+	}
+	before, err := captureRemovedEntry(ctx, target.Location, nil, true)
+	if err != nil {
+		return tools.FileChange{}, err
+	}
+	if before.release != nil {
+		defer before.release()
+	}
+	mutation := agentMutation{
+		Op:           api.SourceChangeOpDelete,
+		AbsPath:      target.Abs,
+		Before:       before.content,
+		BeforeSHA256: before.sha256,
+		BeforeSize:   before.size,
+		IsDir:        before.isDir,
+		IsLink:       before.isLink,
+	}
+	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
+		return tools.FileChange{}, err
+	}
+	preview := agentMutationPreview(tctx, mutation, target.Location, fseffect.Location{})
+	return mutation.fileChange(preview, mutation.Unrecoverable), nil
+}
+
 func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory) error {
 	return removeAgentPathWithExpected(ctx, tctx, target, memory, nil, false, nil, nil, nil)
 }

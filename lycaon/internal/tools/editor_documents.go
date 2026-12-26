@@ -137,6 +137,8 @@ type EditorDocumentEdit struct {
 	ExpectedRevision int64
 	ReviewedRevision int64
 	Content          string
+	Encoding         string
+	EOL              string
 	OperationID      string
 	SessionID        string
 	Turn             int

@@ -44,6 +44,15 @@ func (c FileChange) Target(path string) hitl.NativePathTarget {
 	return hitl.NativePathTarget{Path: path, Write: true, Change: kind, Result: result, RecoveryLoss: c.RecoveryLoss}
 }
 
+// Matches reports whether c and other describe the exact same file change
+// across paths, kind, operation, before/after hashes, preview note, and
+// recovery-loss status.
+func (c FileChange) Matches(other FileChange) bool {
+	return c.Target(c.Path) == other.Target(other.Path) &&
+		c.Target(c.FromPath) == other.Target(other.FromPath) &&
+		c.Preview.BeforeSHA256 == other.Preview.BeforeSHA256
+}
+
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.
 type FileChangeReviewer func(context.Context, []FileChange) error
 
@@ -75,7 +84,7 @@ func filterApprovedFileChanges(ctx context.Context, changes []FileChange) []File
 	for _, change := range changes {
 		matched := false
 		for _, done := range approved {
-			if change.Path == done.Path && change.Kind == done.Kind {
+			if change.Matches(done) {
 				matched = true
 				break
 			}
