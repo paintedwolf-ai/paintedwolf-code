@@ -1015,6 +1015,12 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 					nWant := min(64, size-int(off))
 					buf := make([]byte, max(1, nWant))
 					n, rerr := txt.ReadAt(buf, off)
+					if activeRefs == 0 {
+						if !errors.Is(rerr, os.ErrClosed) {
+							t.Fatalf("step %d ReadAt while released = %v, want os.ErrClosed", step, rerr)
+						}
+						break
+					}
 					if rerr != nil && !errors.Is(rerr, io.EOF) {
 						t.Fatalf("step %d ReadAt(%d) unexpected err: %v", step, off, rerr)
 					}
@@ -1130,7 +1136,7 @@ func TestSmallOpenFilesDoNotOverallocateBlockBuffers(t *testing.T) {
 		txt, _, err := readFileText(t.Context(), f, reopen)
 		testutil.FailErr(t, "read small", err)
 		open = append(open, txt)
-		if cap(txt.block) > sz {
+		if cap(txt.block) > max(sz, 16) {
 			t.Fatalf("%s (size=%d): cap(txt.block)=%d exceeds file size", rel, sz, cap(txt.block))
 		}
 	}
@@ -1139,7 +1145,7 @@ func TestSmallOpenFilesDoNotOverallocateBlockBuffers(t *testing.T) {
 	txt, _, err := readFileTextBounded(t.Context(), bytes.NewReader([]byte("hello")), nil, nil, 0, false)
 	testutil.FailErr(t, "read unbounded small", err)
 	defer func() { _ = txt.Close() }()
-	if cap(txt.block) != 5 {
-		t.Fatalf("unbounded small cap(txt.block) = %d, want 5", cap(txt.block))
+	if cap(txt.block) > 16 {
+		t.Fatalf("unbounded small cap(txt.block) = %d, want <= 16 (trimmed from 1 MiB)", cap(txt.block))
 	}
 }

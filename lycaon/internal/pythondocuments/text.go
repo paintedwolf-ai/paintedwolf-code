@@ -147,18 +147,16 @@ func readFileTextBounded(ctx context.Context, r io.Reader, f *os.File, reopen fu
 // Size is the length of the text.
 func (t *Text) Size() int64 { return t.size }
 
-// ReadAt reads the text, not what the file holds by now.
+// ReadAt reads the text, not what the file holds by now. It requires the text
+// to be in use; reading a released or closed text returns os.ErrClosed.
 func (t *Text) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, os.ErrInvalid
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.state == textClosed {
+	if t.state != textInUse {
 		return 0, os.ErrClosed
-	}
-	if t.reopen != nil && t.state == textReleased {
-		defer t.dropResourcesLocked()
 	}
 	read := 0
 	for read < len(p) && off < t.size {
@@ -197,19 +195,14 @@ func (t *Text) openLocked() error {
 }
 
 func (t *Text) loadLocked(at int64) error {
-	if t.state == textClosed {
+	if t.state != textInUse {
 		return os.ErrClosed
 	}
 	if at == t.at && t.block != nil {
 		return nil
 	}
 	if t.file == nil {
-		if t.state != textReleased {
-			return os.ErrClosed
-		}
-		if err := t.openLocked(); err != nil {
-			return err
-		}
+		return os.ErrClosed
 	}
 	start := at * textBlockBytes
 	block := make([]byte, textBlockCap(t.size-start, true))
