@@ -319,7 +319,8 @@ func orderCondensedNodes(
 
 	for _, k := range sortedKeys {
 		e := st.entries[k]
-		if e.sourceKind != entrySourceNone {
+		if e.sourceKind == entrySourceCarriedWithFolder ||
+			(e.sourceKind == entrySourceExplicit && (inCycle[k] || !st.filled[e.sourceKey] || movesOnDisk(e.kind))) {
 			subsumedDeleteOrigins[e.diskOriginKey] = true
 		}
 		if inCycle[k] {
@@ -433,7 +434,7 @@ func buildCondensedEdges(nodes []*planGraphNode, entryNodeByTarget map[Canonical
 				}
 				if !v.isDelete {
 					for _, vo := range v.preMoveOrigins() {
-						if u.isDir && isStrictDescendantKey(u.targetKey, vo) {
+						if u.targetKey == vo || (u.isDir && isStrictDescendantKey(u.targetKey, vo)) {
 							addEdge(v.id, u.id)
 							break
 						}

@@ -174,7 +174,7 @@ func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest)
 		outcome := PublishOutcomeNotChanged
 		if res.Publication.Committed() {
 			outcome = PublishOutcomeChanged
-		} else if res.Publication == fseffect.PublicationUncertain {
+		} else if res.Publication != fseffect.PublicationNotCommitted {
 			outcome = PublishOutcomeUnknown
 		}
 		return PublishResult{Outcome: outcome, Conflict: conflict}, err
