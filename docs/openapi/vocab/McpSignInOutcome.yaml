@@ -1,0 +1,18 @@
+name: McpSignInOutcome
+description: How the latest sign-in with an MCP provider stands or ended.
+go_const_prefix: McpSignInOutcome
+values:
+  - id: waiting
+    comment: The browser has not answered yet.
+  - id: signed_in
+    comment: Tokens are saved.
+  - id: declined
+    comment: The person refused consent at the provider.
+  - id: failed
+    comment: The provider answered with another error.
+  - id: not_redeemed
+    comment: The provider's code could not be exchanged for saved tokens.
+  - id: expired
+    comment: No answer came in time.
+  - id: canceled
+    comment: The app gave up the sign-in or signed out.

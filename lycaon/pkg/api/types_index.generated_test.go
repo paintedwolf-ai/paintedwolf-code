@@ -435,6 +435,7 @@ var generatedDTOs = map[string]any{
 	"McpRecipe":                             api.McpRecipe{},
 	"McpRecipeCatalogResponse":              api.McpRecipeCatalogResponse{},
 	"McpRecipeEnvKey":                       api.McpRecipeEnvKey{},
+	"McpSignIn":                             api.McpSignIn{},
 	"McpToolInfo":                           api.McpToolInfo{},
 	"McpToolListResponse":                   api.McpToolListResponse{},
 	"MessageContentPart":                    api.MessageContentPart{},

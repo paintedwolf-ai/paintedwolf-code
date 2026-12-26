@@ -22,6 +22,8 @@ const (
 	CodeRecipeNotFound            = "mcp_recipe_not_found"
 	CodePersistFailed             = "mcp_persist_failed"
 	CodeSyncFailed                = "mcp_sync_failed"
+	CodeSignInDeclined            = "mcp_sign_in_declined"
+	CodeSignInExpired             = "mcp_sign_in_expired"
 	CodeProviderUnreachable       = "mcp_provider_unreachable"
 	CodeConfinementUnavailable    = "mcp_confinement_unavailable"
 	// CodeToolPinUnreadable marks a provider held at its last published

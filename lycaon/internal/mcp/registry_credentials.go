@@ -28,6 +28,7 @@ func (r *ProviderCredentials) StartOAuth(ctx context.Context, scope CallScope, p
 		return api.McpOAuthStartResponse{}, oauthErr(err)
 	}
 	return api.McpOAuthStartResponse{
+		AttemptID:    res.Attempt,
 		AuthorizeURL: res.AuthorizeURL,
 		State:        res.State,
 		RedirectURI:  res.RedirectURI,

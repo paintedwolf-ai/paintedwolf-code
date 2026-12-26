@@ -161,6 +161,7 @@ import type {
   McpProviderClass,
   McpProviderStatus,
   McpRecipeAuth,
+  McpSignInOutcome,
   McpToolLoading,
   MessageChangeOp,
   MessageDietSource,
@@ -674,6 +675,8 @@ export const API_ERROR_CODE = {
   MCP_OAUTH_FAILED: "mcp_oauth_failed",
   MCP_OAUTH_NOT_SUPPORTED: "mcp_oauth_not_supported",
   MCP_OAUTH_REGISTRATION_REQUIRED: "mcp_oauth_registration_required",
+  MCP_SIGN_IN_DECLINED: "mcp_sign_in_declined",
+  MCP_SIGN_IN_EXPIRED: "mcp_sign_in_expired",
   MCP_RECIPE_NOT_FOUND: "mcp_recipe_not_found",
   MCP_PERSIST_FAILED: "mcp_persist_failed",
   REMOTE_REQUIRES_HTTPS: "remote_requires_https",
@@ -2022,6 +2025,16 @@ export const MCP_RECIPE_AUTH = {
   OAUTH: "oauth",
   NONE: "none",
 } as const satisfies Record<string, McpRecipeAuth>;
+
+export const MCP_SIGN_IN_OUTCOME = {
+  WAITING: "waiting",
+  SIGNED_IN: "signed_in",
+  DECLINED: "declined",
+  FAILED: "failed",
+  NOT_REDEEMED: "not_redeemed",
+  EXPIRED: "expired",
+  CANCELED: "canceled",
+} as const satisfies Record<string, McpSignInOutcome>;
 
 export const MCP_TOOL_LOADING = {
   AUTO: "auto",

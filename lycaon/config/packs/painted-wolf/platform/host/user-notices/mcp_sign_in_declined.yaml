@@ -1,0 +1,13 @@
+surfaces: [http]
+notification: { tier: non_catastrophic, scope: app }
+context_schema:
+  optional:
+    - provider_id
+title: Sign-in was declined
+message: >-
+  Access was not granted at the provider, so nothing was signed in.
+suggested_action: >-
+  Sign in again and allow access if you want to use this provider.
+scenarios:
+  - id: default
+    vars: {}

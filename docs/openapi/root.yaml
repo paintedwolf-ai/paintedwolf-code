@@ -1467,6 +1467,10 @@ components:
       $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpProviderStatus
     McpProviderClass:
       $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpProviderClass
+    McpSignInOutcome:
+      $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpSignInOutcome
+    McpSignIn:
+      $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpSignIn
     McpToolLoading:
       $ref: components/schemas/settings/mcp.yaml#/components/schemas/McpToolLoading
     McpRecipeEnvKey:

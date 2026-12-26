@@ -111,7 +111,7 @@ func (r *ProviderCatalog) ListProviders(ctx context.Context, scope CallScope) []
 	view := r.projectView(ctx, scope.ProjectDir)
 	out := make([]api.McpProvider, 0, len(view.catalog)+len(view.rejected))
 	for _, s := range view.catalog {
-		out = append(out, r.wireProvider(s, view))
+		out = append(out, r.wireProvider(ctx, s, view))
 	}
 	for _, rej := range view.rejected {
 		id := rej.ID

@@ -680,6 +680,12 @@ const (
 	// ApiErrorCodeMcpOauthRegistrationRequired Authorization server does not
 	// accept dynamic client registration
 	ApiErrorCodeMcpOauthRegistrationRequired ApiErrorCode = "mcp_oauth_registration_required"
+	// ApiErrorCodeMcpSignInDeclined the person refused consent for an MCP sign-in
+	// at the provider
+	ApiErrorCodeMcpSignInDeclined ApiErrorCode = "mcp_sign_in_declined"
+	// ApiErrorCodeMcpSignInExpired an MCP sign-in got no answer from the browser
+	// in time
+	ApiErrorCodeMcpSignInExpired ApiErrorCode = "mcp_sign_in_expired"
 	// ApiErrorCodeMcpRecipeNotFound add MCP recipe targeted an id that is not in
 	// the bundled catalog
 	ApiErrorCodeMcpRecipeNotFound ApiErrorCode = "mcp_recipe_not_found"
@@ -1301,6 +1307,8 @@ var allApiErrorCodeValues = []ApiErrorCode{
 	ApiErrorCodeMcpOauthFailed,
 	ApiErrorCodeMcpOauthNotSupported,
 	ApiErrorCodeMcpOauthRegistrationRequired,
+	ApiErrorCodeMcpSignInDeclined,
+	ApiErrorCodeMcpSignInExpired,
 	ApiErrorCodeMcpRecipeNotFound,
 	ApiErrorCodeMcpPersistFailed,
 	ApiErrorCodeRemoteRequiresHttps,
@@ -1944,6 +1952,8 @@ func (c ApiErrorCode) HTTPStatus() int {
 		ApiErrorCodeMcpUpdateEmpty,
 		ApiErrorCodeMcpOauthNotSupported,
 		ApiErrorCodeMcpOauthRegistrationRequired,
+		ApiErrorCodeMcpSignInDeclined,
+		ApiErrorCodeMcpSignInExpired,
 		ApiErrorCodeRemoteRequiresHttps,
 		ApiErrorCodeInvalidUrl,
 		ApiErrorCodeProjectStdioForbidden,
