@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/db/testdbfixture"
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
@@ -183,12 +183,9 @@ func (a realEditorAdapterRefusal) ApplyAgentEdits(context.Context, string, []too
 	return nil, nil
 }
 func (a realEditorAdapterRefusal) VisitUnsavedDocuments(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string, recursive bool, fn func(tools.EditorDocumentState) error) error {
-	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, recursive, func(d editordoc.DocumentState) error {
-		sha, _ := d.DraftSHA256()
+	return a.service.VisitUnsavedDocuments(ctx, projectID, branch, rootID, path, recursive, func(d editordoc.DocumentPathState) error {
 		return fn(tools.EditorDocumentState{
 			ID: d.ID, RootID: d.RootID, Path: d.Path, Revision: d.Revision,
-			Text: d.Draft, SHA256: sha, BaseSHA256: d.BaseSHA256,
-			Dirty: d.Dirty, Diverged: d.Diverged, Absent: d.Absent,
 		})
 	})
 }
@@ -204,7 +201,7 @@ func (a realEditorAdapterRefusal) SaveForAgentLaunch(ctx context.Context, projec
 	saved, err := a.service.SaveForAgentLaunch(ctx, projectID, branch, editordoc.AgentCall{
 		SessionID: call.SessionID, Turn: call.Turn, ToolCallID: call.ToolCallID, ToolName: call.ToolName,
 	}, include)
-	return tools.EditorLaunchSave{Saved: saved.Saved}, err
+	return tools.EditorLaunchSave{Published: saved.Published}, err
 }
 func (a realEditorAdapterRefusal) DirtyDocuments(context.Context, string, sourcebranch.ID) ([]tools.EditorDocumentPath, error) {
 	return nil, nil
@@ -247,9 +244,7 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 	runGitRefusal(t, dir, "add", "protected.txt")
 	runGitRefusal(t, dir, "commit", "-q", "-m", "v2")
 
-	database, err := db.Open(filepath.Join(t.TempDir(), "state.db"))
-	testutil.FailErr(t, "open db", err)
-	t.Cleanup(func() { _ = database.Close() })
+	database := testdbfixture.Open(t)
 
 	rootRef := projectroot.RootRef{ID: "r1", Label: "workspace", Path: dir}
 	proj := &project.Project{ID: "proj-Refusal", Roots: []projectroot.RootRef{rootRef}}

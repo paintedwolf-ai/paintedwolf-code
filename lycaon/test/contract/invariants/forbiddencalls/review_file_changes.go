@@ -21,8 +21,8 @@ var reviewFileChangesCoverage = []invariants.Invariant{{
 	// mutate disk, draft, or Git index when a rule or person refuses.
 	Name: "review-file-changes-callers-covered-by-refusal-table",
 	Anchors: []invariants.Anchor{
-		invariants.Func("internal/tools", "ReviewFileChanges"),
-		invariants.File(reviewCoverageTestFile),
+		invariants.Decl("internal/tools", "ToolContext"),
+		invariants.File("lycaon/" + reviewCoverageTestFile),
 	},
 	Check: func(r *invariants.Run) {
 		covered := loadCoveredReviewCallers(r)
