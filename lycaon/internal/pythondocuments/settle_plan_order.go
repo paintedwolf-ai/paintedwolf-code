@@ -217,7 +217,7 @@ func targetBaseForEntry(
 		return origPin(*e.origin)
 	}
 	hostTarget, ok := hostOriginFromEndStateAncestors(st, e.target, keyFn)
-	if !ok {
+	if !ok || deletedBeforeEntry[keyFn(hostTarget)] {
 		return absentDocumentRevision(e.target)
 	}
 	return origPin(hostTarget)

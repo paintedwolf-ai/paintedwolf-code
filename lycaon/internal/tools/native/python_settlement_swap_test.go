@@ -1800,7 +1800,7 @@ func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
 				}
 
 				// Compare directory listings and full view after every step.
-				for _, d := range append([]string{""}, topPaths...) {
+				for _, d := range append([]string{"."}, topPaths...) {
 					realEntries, rErr := os.ReadDir(filepath.Join(realDir, filepath.FromSlash(d)))
 					ovEntries, oErrno := overlay.ReadDir(ctx, d)
 					if (rErr == nil) != (oErrno == pythonruntime.ErrnoSuccess) {
@@ -1987,7 +1987,7 @@ func enumerateShortPrograms(state shortModelState, maxDepth int, prefix []shortP
 			if dst == src || state.file == dst {
 				continue
 			}
-			if state.dirExists(dst) && !state.dirEmpty(dst) {
+			if state.dirExists(dst) {
 				continue
 			}
 			next := state

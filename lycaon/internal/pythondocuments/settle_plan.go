@@ -450,7 +450,7 @@ func buildNonCycleStep(
 	}
 	var contentSource *pythonruntime.CanonicalTarget
 	var contentSourceBase DocumentRevision
-	if e.hasOrigin && e.originKey != e.key {
+	if !e.carriedInPlace && e.hasOrigin && e.originKey != e.key {
 		src := *e.origin
 		if e.hasEffectiveOrigin {
 			src = *e.effectiveOrigin
