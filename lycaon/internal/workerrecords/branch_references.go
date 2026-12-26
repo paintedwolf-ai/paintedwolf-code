@@ -37,6 +37,9 @@ func (s *Store) ReferencedBranchNames(ctx context.Context) (map[string]struct{},
 func ReleaseBranchReference(ctx context.Context, q *db.Queries, ref db.ListReferencedWorkerBranchesRow, jobID string) (bool, error) {
 	switch {
 	case jobID != "" && ref.LaneWorker == "":
+		if err := CheckBranchRelease(ctx, q, jobID); err != nil {
+			return false, err
+		}
 		if err := q.ClearWorkerJobWorkspaceRoot(ctx, jobID); err != nil {
 			return false, err
 		}

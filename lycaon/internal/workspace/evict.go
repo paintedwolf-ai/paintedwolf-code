@@ -35,7 +35,7 @@ func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) er
 		if saved == nil {
 			saved = &SavedBranch{}
 		}
-		if err := workspacebaseline.VerifyDisposal(ctx, roots, branchRoot, saved.Baseline, saved.Overlay, nil); err != nil {
+		if err := workspacebaseline.VerifyDisposal(ctx, roots, branchRoot, workspacebaseline.DisposalProof{Baseline: saved.Baseline, Overlay: saved.Overlay}); err != nil {
 			return err
 		}
 		return removeEvictedTree(ctx, branchRoot)

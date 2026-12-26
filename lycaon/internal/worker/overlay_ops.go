@@ -236,15 +236,15 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, err
 	}
 	defer documents.release(ctx, false)
-	if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review); err != nil {
-		return api.WorkerMergeResult{}, err
-	}
 	claim, claimCtx, err := s.beginMergeClaim(ctx, work.overlayID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
 	defer claim.stopOnPanic()
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
+	if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, work.review); err != nil {
+		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
+	}
 	if s.Captures != nil {
 		s.Captures.RecordPromotedPrimaryPaths(ctx, work.sessionID, promoteMutationIdentities(plans.all))
 	}

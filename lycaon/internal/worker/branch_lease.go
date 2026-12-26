@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -96,6 +97,9 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 		}
 		if !found || task.WorkspaceRoot != branchRoot || !branchJobSealed(task.Status, task.MergeStatus, task.WorkspaceOverlayPath, branchRoot) {
 			return workspace.ErrBranchRetained
+		}
+		if err := workerrecords.CheckBranchRelease(ctx, b.store.queries, task.ID); err != nil {
+			return err
 		}
 		if err := session.ClearWorkspaceCheckpointMarkForRoot(branchRoot); err != nil {
 			return err

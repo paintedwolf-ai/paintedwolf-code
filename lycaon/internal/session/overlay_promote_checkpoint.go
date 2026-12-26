@@ -20,8 +20,11 @@ import (
 
 // RevalidateTaskCheckpointPreview checks whether any bound PromotionPreview target observations drifted.
 func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview) error {
-	if task == nil || bound == nil {
+	if bound == nil {
 		return nil
+	}
+	if task == nil || bound.CheckpointID == "" {
+		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, bound.CheckpointID)
 	if err != nil || !ok {
