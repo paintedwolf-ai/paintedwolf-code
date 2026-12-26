@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -271,9 +273,19 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		return nil
 	}
 	kept := q.Branches.keepChanges(ctx, task)
+	stopped := result
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](kept.unsaved); missing && q.failureCatalog != nil {
+		notice := q.failureCatalog.RenderExecuteFailure(kept.unsaved)
+		stop := api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
+		if result != nil {
+			stop = *result
+		}
+		stop.Summary = strings.TrimSpace(stop.Summary + "\n\n" + recoveryNotice(&notice))
+		stopped = &stop
+	}
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		won, err = q.store.CancelJob(ctx, jobID, stopped, kept)
 		return err
 	}); err != nil {
 		return err
@@ -281,9 +293,17 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if !won {
 		return nil
 	}
+	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
+	if result != nil && stopped != result {
+		*result = *stopped
+	}
 	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
 	return nil
+}
+
+func recoveryNotice(failure *api.WorkerFailure) string {
+	return strings.TrimSpace(failure.Message + " " + failure.SuggestedAction)
 }
