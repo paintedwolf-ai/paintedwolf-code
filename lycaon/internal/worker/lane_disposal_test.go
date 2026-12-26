@@ -270,6 +270,14 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				} else if err != nil || got.WorkspaceRoot != task.WorkspaceRoot || string(data) != want {
 					t.Fatalf("lost branch: root=%q data=%q err=%v", got.WorkspaceRoot, data, err)
 				}
+				if fault == "changed" && end == api.WorkerStatusCanceled {
+					landed, err := newMergeServiceForFixture(t, f).PromoteOverlay(ctx, "", got.ID, api.PromoteOverlayInput{})
+					testutil.FailErr(t, "land stopped edit", err)
+					if landed.Status != api.WorkerMergeStatusMerged {
+						t.Fatalf("stopped change = %+v", landed)
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), want)
+				}
 			})
 		}
 	}
