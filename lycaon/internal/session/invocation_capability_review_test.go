@@ -2595,6 +2595,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	}))
 	executor := toolexecution.NewExecutor(nil, registry, "implement")
 	executor.Approvals.SetCheckpointManager(t.Context(), hookedCP, authority)
+	executor.Network.SetEgressPostureSource(func(string) gate.Posture { return gate.PostureStrict })
 	executor.Boundary.SetSessionListenGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
 		return listenRT.SessionPorts(session)
 	})
@@ -2639,7 +2640,17 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 		done <- invokeErr
 	}()
 
-	testutil.WaitFor(t, "secret approval card opens after port-only grant", func() bool { return baseCP.count() >= 1 })
+	testutil.WaitFor(t, "secret approval card opens after port-only grant", func() bool {
+		if baseCP.count() >= 1 {
+			return true
+		}
+		select {
+		case invokeErr := <-done:
+			t.Fatalf("Invoke finished before secret card opened (err=%v, invocations=%d)", invokeErr, invocations.Load())
+		default:
+		}
+		return false
+	})
 	testutil.FailErr(t, "apply port-only grant between prepare and publish", grantErr)
 	if invocations.Load() != 0 {
 		t.Fatalf("command executed %d times before secret card was answered", invocations.Load())
@@ -2647,10 +2658,10 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	baseCP.mu.Lock()
 	secretReq := baseCP.requests[0]
 	baseCP.mu.Unlock()
-	if !slices.ContainsFunc(secretReq.ApprovalPlan.Subject.Targets, func(target hitl.ApprovalTarget) bool {
+	if _, isSecretScreen := secretReq.Payload.(*hitl.SecretScreen); !isSecretScreen && (secretReq.ApprovalPlan == nil || !slices.ContainsFunc(secretReq.ApprovalPlan.Subject.Targets, func(target hitl.ApprovalTarget) bool {
 		return target.Kind == api.ApprovalTargetKindSecret
-	}) {
-		t.Fatalf("opened card omitted secret target: %+v", secretReq.ApprovalPlan.Subject.Targets)
+	})) {
+		t.Fatalf("opened card is not a secret approval card: payload=%T plan=%+v", secretReq.Payload, secretReq.ApprovalPlan)
 	}
 
 	baseCP.resolve("cp-1", &hitl.CheckpointResponse{
