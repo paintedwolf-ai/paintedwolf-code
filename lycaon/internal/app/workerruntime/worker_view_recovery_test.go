@@ -316,7 +316,6 @@ func unresolvedClaims(t *testing.T, engine *Runtime, workerID string) []recovery
 func TestProjectReconcileSettlesBeforeDeletingAndLeavesLiveWorkersAlone(t *testing.T) {
 	f := newEngineFixture(t)
 	stale := f.claimMountedWorker()
-	live := f.claimMountedWorker()
 	mergeWorker(t, f, stale)
 	f.boot()
 
@@ -328,6 +327,8 @@ func TestProjectReconcileSettlesBeforeDeletingAndLeavesLiveWorkersAlone(t *testi
 		}
 	}
 	f.script.set(adapter.ConnectionServerAlive)
+	// Only the stale worker existed at startup.
+	live := f.claimMountedWorker()
 	removed, err := f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
 	var unresolved *recovery.UnresolvedSettlementError
 	if !errors.As(err, &unresolved) || removed != 0 {
@@ -392,6 +393,8 @@ func TestRunStopRoutesThroughSettlementBeforeCommit(t *testing.T) {
 	stop := &worker.RunStopService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}
 
 	f.script.set(adapter.ConnectionForeign)
+	_, err = f.engine.Workspace.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover before stopping the run", err)
 	var unresolved *recovery.UnresolvedSettlementError
 	if err := stop.CancelWorkersByRunID(t.Context(), runID, "stop"); !errors.As(err, &unresolved) {
 		t.Fatalf("run stop over unresolved mount: %v", err)
@@ -445,7 +448,11 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 
 	// A settled worker that has not resumed: an active one holds its rebuilt view and is retained.
 	engine := f.boot()
-	settled := engine.Recovery.RecoverWorkerRuntime(t.Context(), task.ID)
+	reports, err := engine.Workspace.RecoverWorkerViews(t.Context())
+	if err != nil || len(reports) != 1 || reports[0].WorkerID != task.ID {
+		t.Fatalf("worker recovery: %+v err=%v", reports, err)
+	}
+	settled := reports[0]
 	// The view was never released; its working log names what it changed.
 	if !settled.Deletable() || settled.Interrupted == nil || settled.Interrupted.UnknownScope {
 		t.Fatalf("settlement: %+v", settled)

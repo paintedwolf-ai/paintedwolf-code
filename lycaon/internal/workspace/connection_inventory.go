@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
@@ -21,7 +20,13 @@ type connectionInventory map[string]connectionSet
 
 type connectionSet struct {
 	records []adapter.RecordedConnection
+	states  map[adapter.RecordedConnection]connectionState
 	err     error
+}
+
+type connectionState struct {
+	owner   string
+	settled bool
 }
 
 func (idx connectionInventory) load(dir string) ([]adapter.RecordedConnection, error) {
@@ -29,6 +34,7 @@ func (idx connectionInventory) load(dir string) ([]adapter.RecordedConnection, e
 	set, ok := idx[dir]
 	if !ok {
 		set.records, set.err = adapter.LoadRecordedConnections(dir)
+		set.states = make(map[adapter.RecordedConnection]connectionState)
 		idx[dir] = set
 	}
 	return set.records, set.err
@@ -44,6 +50,9 @@ func scanConnections(base string) (connectionInventory, error) {
 		return nil, err
 	}
 	for _, project := range projects {
+		if project.Type()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("linked adapter project %s", project.Name())
+		}
 		if !project.IsDir() {
 			continue
 		}
@@ -53,6 +62,9 @@ func scanConnections(base string) (connectionInventory, error) {
 			return nil, err
 		}
 		for _, entry := range entries {
+			if entry.Type()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("linked adapter directory %s", filepath.Join(parent, entry.Name()))
+			}
 			if entry.IsDir() {
 				// Keep read failures in the inventory alongside their directory.
 				_, _ = idx.load(filepath.Join(parent, entry.Name()))
@@ -68,13 +80,26 @@ type startupConnections struct {
 	mu      sync.Mutex
 	index   connectionInventory
 	failed  bool
-	pending map[string]JobTree
+	pending map[string]discoveredView
 }
 
+// Both addresses come from the host's layout. Walking a recorded mount
+// here could hang discovery on the server it is trying to settle.
 func touches(root, target string) bool {
-	return !filepath.IsAbs(target) || fspath.NewRootMatcher(root).Contains(target) || fspath.NewRootMatcher(target).Contains(root)
+	if !filepath.IsAbs(target) {
+		return true
+	}
+	a, b := filepath.Clean(root), filepath.Clean(target)
+	return withinAddress(a, b) || withinAddress(b, a)
 }
 
+func withinAddress(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	return err == nil && (rel == "." || filepath.IsLocal(rel))
+}
+
+// Only the registered worker can settle its own assigned connections.
+// Every other unsettled connection at this location prevents adoption.
 func (idx connectionInventory) held(root string) error {
 	var errs []error
 	for dir, set := range idx {
@@ -82,7 +107,8 @@ func (idx connectionInventory) held(root string) error {
 			errs = append(errs, fmt.Errorf("unknown connection target under %s: %w", dir, set.err))
 		}
 		for _, rec := range set.records {
-			if touches(root, rec.MountPath) {
+			state := set.states[rec]
+			if !state.settled && state.owner != root && touches(root, rec.MountPath) {
 				errs = append(errs, fmt.Errorf("unsettled connection %s at %s", dir, rec.MountPath))
 			}
 		}
@@ -93,52 +119,55 @@ func (idx connectionInventory) held(root string) error {
 	return nil
 }
 
+func (set connectionSet) confirm(rec adapter.RecordedConnection) {
+	state := set.states[rec]
+	state.settled = true
+	set.states[rec] = state
+}
+
+func (set connectionSet) recheck(dir string) error {
+	latest, err := adapter.LoadRecordedConnections(dir)
+	if err != nil {
+		return err
+	}
+	// A settled sibling may still be on disk. Only a new identity
+	// means someone else has registered since discovery.
+	for _, now := range latest {
+		if !slices.Contains(set.records, now) {
+			return fmt.Errorf("connection identity changed in %s", dir)
+		}
+	}
+	return nil
+}
+
 func (idx connectionInventory) settle(ctx context.Context, coord *recovery.Coordinator, root string) {
 	for dir, set := range idx {
 		if root != "" {
 			if set.err == nil && !slices.ContainsFunc(set.records, func(rec adapter.RecordedConnection) bool {
-				return touches(root, rec.MountPath)
+				return !set.states[rec].settled && touches(root, rec.MountPath)
 			}) {
 				continue
 			}
-			latest, err := adapter.LoadRecordedConnections(dir)
-			if err != nil {
-				set.err = err
-				idx[dir] = set
-				continue
-			}
-			set.err = nil
-			if len(set.records) == 0 && len(latest) != 0 {
-				set.err = fmt.Errorf("cannot identify original connection in %s", dir)
-				idx[dir] = set
-				continue
-			}
-			// A later registration at the same address cannot stand in for
-			// the original. Never ask the adapter to stop the replacement.
-			for _, now := range latest {
-				if !slices.Contains(set.records, now) {
-					set.err = fmt.Errorf("connection identity changed in %s", dir)
-					break
-				}
-			}
-			if set.err != nil {
-				idx[dir] = set
-				continue
-			}
+			set.err = set.recheck(dir)
+			idx[dir] = set
 		}
 		if set.err != nil {
 			continue
 		}
-		set.records = slices.DeleteFunc(set.records, func(rec adapter.RecordedConnection) bool {
-			return filepath.IsAbs(rec.MountPath) && (root == "" || touches(root, rec.MountPath)) &&
-				coord.SettleUnassignedConnection(ctx, rec) == nil
-		})
-		if len(set.records) == 0 {
-			delete(idx, dir)
-		} else {
-			idx[dir] = set
+		for _, rec := range set.records {
+			state := set.states[rec]
+			if state.settled || state.owner != "" || !filepath.IsAbs(rec.MountPath) || root != "" && !touches(root, rec.MountPath) {
+				continue
+			}
+			if coord.SettleUnassignedConnection(ctx, rec) == nil {
+				set.confirm(rec)
+			}
 		}
 	}
+}
+
+func matchesView(targets map[string]string, rec adapter.RecordedConnection, view string, id adapter.AdapterID) bool {
+	return rec.ViewID == view && rec.AdapterID == id && filepath.IsAbs(rec.MountPath) && targets[rec.RootID] == rec.MountPath
 }
 
 // A crash can leave the worker journal and the adapter's own record
@@ -166,7 +195,7 @@ func (idx connectionInventory) journalView(coord *recovery.Coordinator, tree Job
 		}
 		var paths []string
 		for _, rec := range set.records {
-			if rec.ViewID != j.ViewID || rec.AdapterID != j.AdapterID || targets[rec.RootID] != rec.MountPath {
+			if !matchesView(targets, rec, j.ViewID, j.AdapterID) {
 				break
 			}
 			paths = append(paths, rec.MountPath)
@@ -195,7 +224,6 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 	if err != nil {
 		return nil, nil, err
 	}
-	assigned := make(map[string]string)
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	reject := func(id string, err error) {
@@ -228,25 +256,21 @@ func (m *Manager) discoverRecordedViews(ctx context.Context, coord *recovery.Coo
 			continue
 		}
 		if ok {
-			assigned[filepath.Clean(view.RuntimeViewDir)] = view.ViewID
+			set := idx[filepath.Clean(view.RuntimeViewDir)]
+			for _, rec := range view.Connections {
+				set.states[rec] = connectionState{owner: tree.Root}
+			}
 			views = append(views, discoveredView{view: view, root: tree.Root})
 		}
 	}
-	// Only the exact runtime directory and view already registered with
-	// recovery belong to its journal. It settles recorded writers first.
-	for dir, id := range assigned {
-		set := idx[dir]
-		set.records = slices.DeleteFunc(slices.Clone(set.records), func(rec adapter.RecordedConnection) bool {
-			return rec.ViewID == id && filepath.IsAbs(rec.MountPath)
-		})
-		idx[dir] = set
-	}
 	idx.settle(ctx, coord, "")
 	m.connections.index = idx
-	m.connections.pending = make(map[string]JobTree)
+	m.connections.pending = make(map[string]discoveredView)
+	for _, found := range views {
+		m.connections.pending[filepath.Clean(found.root)] = found
+	}
 	for _, tree := range trees {
 		if err := idx.held(tree.Root); err != nil {
-			m.connections.pending[filepath.Clean(tree.Root)] = tree
 			reject(tree.JobID, err)
 		}
 	}

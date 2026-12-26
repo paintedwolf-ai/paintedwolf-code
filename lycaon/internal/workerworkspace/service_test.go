@@ -440,6 +440,10 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	}
 
 	// 6. Recovered rebuild from checkpoint advances incarnation.
+	if err := mgr.EvictWorkerBranch(t.Context(), b.Root, nil); !errors.Is(err, workspace.ErrBranchRetained) || reg.Token(b.Root) != tokRebuild {
+		t.Fatalf("evict unaccounted edit: %v, token %q", err, reg.Token(b.Root))
+	}
+	testutil.FailErr(t, "restore published bytes", os.WriteFile(filepath.Join(b.Root, "a.go"), []byte("package worker\n"), 0o600))
 	testutil.FailErr(t, "evict before recovered rebuild", mgr.EvictWorkerBranch(t.Context(), b.Root, nil))
 	tokEvict2 := reg.Token(b.Root)
 	if tokEvict2 == tokRebuild {
