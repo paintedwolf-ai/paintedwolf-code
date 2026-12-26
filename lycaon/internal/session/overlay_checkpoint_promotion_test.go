@@ -422,6 +422,40 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	}
 }
 
+func publishNamedCheckpoint(
+	t *testing.T,
+	store *checkpoint.Store,
+	bind func(string),
+	primary string,
+	checkpointID string,
+	mutate func(*layeredfs.Core),
+) {
+	t.Helper()
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID:     "view-" + checkpointID,
+		BackingDir: t.TempDir(),
+		Roots:      []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "New Core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	mutate(core)
+	pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+		WorkerID:         "job-mark",
+		TaskID:           "job-mark",
+		ProjectID:        testdbseed.DefaultProjectID,
+		SourceGeneration: "gen-1",
+		Core:             core,
+		Store:            store,
+	})
+	testutil.FailErr(t, "NewPublisher", err)
+	_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{
+		CheckpointID: checkpointID,
+		Trigger:      checkpoint.TriggerWorkerCompletion,
+	})
+	testutil.FailErr(t, "Publish "+checkpointID, err)
+	bind(checkpointID)
+}
+
 // A round whose own checkpoint A is lost keeps its unreadable mark when the round
 // lookup fails: the store is asked once, an error is returned, and the folder's
 // newer checkpoint B is not opened or substituted.

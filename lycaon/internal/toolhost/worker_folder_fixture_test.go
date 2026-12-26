@@ -111,7 +111,7 @@ func (w *workerFolder) rebuild() {
 	if w.mounted {
 		testutil.FailErr(w.t, "settle the mounted folder", w.manager.SettleBranchRuntime(w.t.Context(), w.root, nil))
 	}
-	testutil.FailErr(w.t, "take the folder away", w.manager.EvictWorkerBranch(w.t.Context(), w.root))
+	testutil.FailErr(w.t, "take the folder away", w.manager.EvictWorkerBranch(w.t.Context(), w.root, nil))
 	if rebuilt, err := w.manager.RebuildRecoveredBranch(w.t.Context(), w.root); err != nil || !rebuilt {
 		w.t.Fatalf("rebuild the folder: rebuilt=%t err=%v", rebuilt, err)
 	}
