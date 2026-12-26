@@ -999,8 +999,11 @@ func TestEndedRoundKeepsWorkspaceWhenRecordMissingOrUnreadable(t *testing.T) {
 			f.boot()
 			testutil.FailErr(t, "recover views with restored record", f.engine.RecoverWorkerViews(t.Context()))
 			settled, ok := f.engine.Queue.Get(task.ID)
-			if !ok || settled.MergeStatus != api.WorkerMergeStatusPending || settled.WorkspaceOverlayPath == "" {
-				t.Fatalf("after record restored = %+v, want pending checkpoint", settled)
+			if !ok || settled.MergeStatus != api.WorkerMergeStatusPending || settled.KeptWorkspace != "" {
+				t.Fatalf("after record restored = %+v, want pending merge with cleared kept workspace", settled)
+			}
+			if _, cpID, hasCP := workspace.BranchCheckpoint(task.WorkspaceRoot); !hasCP || cpID == "" {
+				t.Fatalf("after record restored: expected published branch checkpoint, got has=%v id=%q", hasCP, cpID)
 			}
 			if content := f.keptChange(task, "app.txt"); content != edit {
 				t.Fatalf("published content = %q, want %q", content, edit)
@@ -1061,6 +1064,14 @@ func TestEndedRoundSettlesOnlyWhenMountedViewRecordedReleased(t *testing.T) {
 
 	// Once the recovery journal records that the mounted view was released,
 	// KeepEndedChanges has positive proof and settles the round cleanly.
+	testutil.FailErr(t, "save journal", f.engine.Recovery.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+		FormatVersion: 1,
+		WorkerID:      task.ID,
+		TaskID:        task.ID,
+		ProjectID:     testdbseed.DefaultProjectID,
+		ViewID:        "view-1",
+		AdapterID:     adapter.AdapterFUSELinux,
+	}))
 	testutil.FailErr(t, "record release", f.engine.Recovery.RecordTransition(
 		task.ID, "view-1", recovery.PhaseRelease, recovery.StateCommitted, "", "release", nil, false,
 	))
