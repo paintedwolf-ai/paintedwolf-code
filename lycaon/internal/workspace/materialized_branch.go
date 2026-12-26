@@ -573,7 +573,7 @@ func materializedDivergenceEntries(ctx context.Context, branchRoot string) ([]co
 		deleted := statErr != nil
 		var kind layeredfs.EntryKind
 		if deleted {
-			baseInfo, bErr := os.Lstat(filepath.Join(pristineRoot, filepath.FromSlash(p)))
+			baseInfo, bErr := os.Lstat(filepath.Join(pristineRoot, qp.RootID, filepath.FromSlash(qp.Rel)))
 			if bErr != nil && !pathAbsentOrNotDir(bErr) {
 				return nil, true, fmt.Errorf("stat pristine base %s: %w", p, bErr)
 			}
