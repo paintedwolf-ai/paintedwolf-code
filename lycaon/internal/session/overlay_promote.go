@@ -40,19 +40,25 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (storeDir, 
 	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return "", "", false, nil
 	}
-	storeDir, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok {
-		return storeDir, checkpointID, ok, nil
+	storeDir, checkpointID, err = workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	if err != nil || task.WorkspaceRoot == "" {
+		return "", "", false, err
 	}
 	roundCheckpointsMu.RLock()
 	read := roundCheckpoints
 	roundCheckpointsMu.RUnlock()
 	if read == nil {
-		return storeDir, checkpointID, true, nil
+		return storeDir, checkpointID, checkpointID != "", nil
 	}
 	round, found, err := read(ctx, task.ID)
 	if err != nil {
 		return storeDir, "", true, fmt.Errorf("read round checkpoint for job %s: %w", task.ID, err)
+	}
+	if checkpointID == "" {
+		if found && round.CheckpointID != "" {
+			return "", "", false, fmt.Errorf("worker round %s has no folder publication", task.ID)
+		}
+		return "", "", false, nil
 	}
 	if found {
 		checkpointID, err = round.PublishedCheckpoint(checkpointID)
@@ -83,7 +89,14 @@ func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpoi
 			return nil, checkpoint.Manifest{}, found, err
 		}
 	} else {
-		dir = CheckpointStoreDirForTask(task)
+		if task == nil || task.WorkspaceOverlayPath != "" {
+			return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
+		}
+		var err error
+		dir, _, err = workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+		if err != nil {
+			return nil, checkpoint.Manifest{}, false, err
+		}
 		if dir == "" {
 			return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
 		}
