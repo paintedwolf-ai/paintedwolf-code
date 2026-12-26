@@ -132,3 +132,31 @@ func TestSQLSchemaVocabularyListsOnlyStripValuesMarkInSchema(t *testing.T) {
 		})
 	}
 }
+
+func TestSQLSchemaGuardedExtractions(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Bare(invariantstest.Rule(t, sqlschema.Family, "sql-queries-guard-json-extract-with-json-valid"))
+	const protected = "CASE WHEN json_valid(data) THEN json_extract(data, '$.id') END"
+	for name, tc := range map[string]struct {
+		expr string
+		want invariantstest.Outcome
+	}{
+		"nested call":       {"CASE WHEN json_valid(item) THEN length(json_extract(item, '$.name')) END", invariantstest.Passes},
+		"other column":      {"json_extract(data, '$.name')", invariantstest.Violates},
+		"sibling case arm":  {"CASE WHEN json_valid(item) THEN 1 ELSE json_extract(item, '$.name') END", invariantstest.Violates},
+		"literal":           {"'json_valid(item)', json_extract(item, '$.name')", invariantstest.Violates},
+		"subquery":          {"json_extract((SELECT item FROM rows), '$.id')", invariantstest.Violates},
+		"stored value":      {"json_extract(t.value, '$.id') FROM rows t", invariantstest.Violates},
+		"virtual value":     {"json_extract(t.value, '$.id') FROM json_each(sqlc.arg(items)) t", invariantstest.Passes},
+		"alias in subquery": {"CASE WHEN json_valid(t.item) THEN (SELECT json_extract(t.item, '$.name') FROM rows t) END", invariantstest.Violates},
+		"bound name":        {"json_extract(sqlc.arg(data), '$.name')", invariantstest.Passes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := invariantstest.Fixture(t, map[string]string{
+				"lycaon/internal/db/queries/items.sql": "-- name: Item :one\nSELECT " + protected + ", " + tc.expr + ";",
+			})
+			invariantstest.Expect(t, invariants.Evaluate(fixture, rule), tc.want, 1)
+		})
+	}
+}
