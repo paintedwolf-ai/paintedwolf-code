@@ -405,7 +405,7 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 				c := conflictErr.Conflict
 				return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: &c}, err
 			}
-			return PublishResult{Outcome: PublishOutcomeNotChanged}, err
+			return PublishResult{Outcome: PublishOutcomeUnknown}, err
 		}
 		if handled {
 			return PublishResult{

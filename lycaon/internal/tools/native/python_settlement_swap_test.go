@@ -2678,7 +2678,7 @@ func (d *faultOutcomeDoor) wrap(call func() (pythondocuments.PublishResult, erro
 	case faultAfterEffectApplied:
 		res, _ := call()
 		res.Outcome = pythondocuments.PublishOutcomeChanged
-		return res, &sourceeffect.AppliedError{Err: errors.New("injected journal write failure")}
+		return res, &sourceeffect.AppliedError{Cause: errors.New("injected journal write failure")}
 	default:
 		return call()
 	}
@@ -2852,16 +2852,18 @@ func TestPythonMutationDoorOutcomeAwareFailures(t *testing.T) {
 					if sc.hasStage && failCall == 2 {
 						switch m.mode {
 						case faultBeforeEffect:
-							if len(report.RetainedStaging) != 0 {
-								t.Fatalf("before-effect failure at first replace should clean/restore staging, got retained=%+v", report.RetainedStaging)
+							if strings.Contains(report.PartialFailureError, ".pw-settle-") {
+								t.Fatalf("before-effect failure at first replace should clean/restore staging, got err=%q", report.PartialFailureError)
+							}
+							if _, statErr := os.Lstat(filepath.Join(dir, ".pw-settle-1")); !os.IsNotExist(statErr) {
+								t.Fatalf("before-effect failure should not leave .pw-settle-1 on disk, stat err=%v", statErr)
 							}
 						case faultAfterEffectUncertain, faultAfterEffectApplied:
-							if len(report.RetainedStaging) == 0 {
-								t.Fatalf("post-effect failure at first replace must retain and name staging entry, got report=%+v", report)
+							if !strings.Contains(report.PartialFailureError, ".pw-settle-1") {
+								t.Fatalf("post-effect failure at first replace must retain and name .pw-settle-1, got err=%q", report.PartialFailureError)
 							}
-							stagedPath := filepath.Join(dir, filepath.FromSlash(report.RetainedStaging[0].StagingPath))
-							if _, statErr := os.Lstat(stagedPath); statErr != nil {
-								t.Fatalf("named staging path %s missing on disk: %v", report.RetainedStaging[0].StagingPath, statErr)
+							if _, statErr := os.Lstat(filepath.Join(dir, ".pw-settle-1")); statErr != nil {
+								t.Fatalf("named staging path .pw-settle-1 missing on disk: %v", statErr)
 							}
 						}
 					}
@@ -3027,7 +3029,11 @@ func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
 			case 1: // write
 				body := []byte(fmt.Sprintf("seed-%d-step-%d\n", seed, step))
 				refErr := os.WriteFile(filepath.Join(refDir, filepath.FromSlash(a)), body, 0o644)
-				h, ovErrno := ov.Open(ctx, a, pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate, 0o644)
+				h, ovErrno := ov.Open(ctx, pythonruntime.OpenRequest{
+					Path:  a,
+					Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+					Mode:  0o644,
+				})
 				if ovErrno == pythonruntime.ErrnoSuccess {
 					_, ovErrno = h.Write(body)
 					_ = h.Close()

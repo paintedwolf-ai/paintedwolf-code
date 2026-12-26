@@ -119,11 +119,15 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			parentOpID = m.parentOpID
 		}
 		if err != nil {
-			if !step.internalStaging && activeStaging != nil && res.Outcome != PublishOutcomeNotChanged {
+			if activeStaging != nil && res.Outcome == PublishOutcomeChanged &&
+				((step.internalStaging && step.stagingFor == nil && activeStaging.step.key == step.key) ||
+					(m.op == pythonruntime.WorkspaceMove && m.source != nil && CanonicalKeyOf(*m.source) == activeStaging.step.key)) {
+				activeStaging = nil
+			} else if !step.internalStaging && activeStaging != nil && res.Outcome != PublishOutcomeNotChanged {
 				activeStaging.firstRealReplaced = true
 			}
 			activeStaging = rollbackUnusedStaging(ctx, a.store, activeStaging)
-			err = recordSettleStepFailure(a, report, activeStaging, m, res, baseRev, parentOpID, err)
+			err = recordSettleStepFailure(a, report, activeStaging, step, res, baseRev, parentOpID, err)
 			return report, err
 		}
 
@@ -344,12 +348,13 @@ func recordSettleStepFailure(
 	a *OverlayAdapter,
 	report *pythonruntime.SettlementReport,
 	activeStaging *liveStagingState,
-	m survivingMutation,
+	step plannedStep,
 	res PublishResult,
 	baseRev DocumentRevision,
 	parentOpID string,
 	err error,
 ) error {
+	m := step.survivingMutation
 	if activeStaging != nil {
 		stMut := activeStaging.step.survivingMutation
 		report.Published = append(report.Published, pythonruntime.PublishedChange{
@@ -369,16 +374,24 @@ func recordSettleStepFailure(
 	if res.Outcome == PublishOutcomeChanged {
 		committed := res.CommittedRevision
 		partialOp := m.op
-		if partialOp == pythonruntime.WorkspaceMove && m.hasModifiedBytes {
-			if baseRev.Absent {
-				partialOp = pythonruntime.WorkspaceCreate
+		var prevTarget *pythonruntime.CanonicalTarget
+		if partialOp == pythonruntime.WorkspaceMove {
+			if m.hasModifiedBytes {
+				if baseRev.Absent {
+					partialOp = pythonruntime.WorkspaceCreate
+				} else {
+					partialOp = pythonruntime.WorkspaceWrite
+				}
+			} else if step.logicalSource != nil {
+				prevTarget = step.logicalSource
 			} else {
-				partialOp = pythonruntime.WorkspaceWrite
+				prevTarget = m.source
 			}
 		}
 		report.Published = append(report.Published, pythonruntime.PublishedChange{
 			Target:            m.target,
 			Operation:         partialOp,
+			PreviousTarget:    prevTarget,
 			BaseRevision:      baseRev.Identity(),
 			CommittedRevision: committed.Identity(),
 			BytesWritten:      res.BytesWritten,
@@ -388,6 +401,7 @@ func recordSettleStepFailure(
 			seq:              m.seq,
 			op:               partialOp,
 			target:           m.target,
+			source:           prevTarget,
 			data:             m.data,
 			hasModifiedBytes: m.hasModifiedBytes,
 			mode:             m.mode,

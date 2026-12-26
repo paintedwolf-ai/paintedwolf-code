@@ -582,15 +582,12 @@ func timesAgentPathChecked(ctx context.Context, tctx tools.ToolContext, target m
 }
 
 func stageInternalStagingFile(req fseffect.ReplaceRequest) (fseffect.Result, error) {
-	replacement, staged, err := fseffect.StageReplace(req)
+	replacement, _, err := fseffect.StageReplace(req)
 	if err != nil {
-		return fseffect.Result{}, err
+		return fseffect.Result{Publication: fseffect.PublicationNotCommitted}, err
 	}
 	defer replacement.Close()
-	if _, err := replacement.Commit(); err != nil {
-		return fseffect.Result{}, err
-	}
-	return staged, nil
+	return replacement.Commit()
 }
 
 func removeInternalStagingFile(loc fseffect.Location) error {
