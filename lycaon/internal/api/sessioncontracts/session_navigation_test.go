@@ -84,7 +84,7 @@ func TestMessageNavigationUsesWorkerTree(t *testing.T) {
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "fixture", Brief: "fixture", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
@@ -162,7 +162,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	jobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "w", Brief: "w", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: branch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: branch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue write worker", err)
@@ -172,7 +172,7 @@ func TestMessageNavigationWorkerWorkspaceLifecycleAndZeroRebuilds(t *testing.T) 
 	goneJobID, err := queue.EnqueueWithProjectID(t.Context(), proj.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		Prompt:    "g", Brief: "g", ProjectID: proj.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: goneBranch,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: goneBranch},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue gone worker", err)

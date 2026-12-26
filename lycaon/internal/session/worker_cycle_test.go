@@ -362,7 +362,7 @@ func TestBuildImplementSessionStateLedgerOverridesStaleEnvelope(t *testing.T) {
 		Brief:         "fixture",
 		Status:        api.WorkerStatusComplete,
 		MergeStatus:   api.WorkerMergeStatusMerged,
-		WorkspaceRoot: filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-merged"),
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(dir, settingsoverlay.DirName(), "overlays", "job-merged")},
 		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
 	})
 	testutil.FailErr(t, "Enqueue merged worker", err)

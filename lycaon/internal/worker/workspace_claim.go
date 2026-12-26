@@ -187,6 +187,10 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			_ = baselines.Discard(cleanupCtx, baselinePath)
 		}()
 	}
+	stateRoot, err := b.store.jobs.DataDir()
+	if err != nil {
+		return err
+	}
 	won, err := b.store.SetWorkerWorkspace(ctx, task.ID, binding.Root, baselinePath)
 	if err != nil {
 		return err
@@ -199,7 +203,8 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			return err
 		}
 	} else {
-		task.WorkspaceRoot, task.WorkspaceBaselinePath = binding.Root, baselinePath
+		task.WorkerFolders = api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: binding.Root}
+		task.WorkspaceBaselinePath = baselinePath
 	}
 	return nil
 }
@@ -213,12 +218,12 @@ func (b *BranchService) adoptExistingWorkerWorkspace(ctx context.Context, task *
 	if !ok || stored == nil || strings.TrimSpace(stored.WorkspaceRoot) == "" {
 		return ErrWorkerBranchClaimFailed
 	}
-	if filepath.Clean(stored.WorkspaceRoot) != filepath.Clean(binding.Root) {
+	if binding.Root != "" && filepath.Clean(stored.WorkspaceRoot) != filepath.Clean(binding.Root) {
 		if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding); err != nil {
 			workerWorkspaceLog.Warn("losing worker workspace left in custody", "job_id", task.ID, "error", err)
 		}
 	}
-	task.WorkspaceRoot, task.WorkspaceBaselinePath = stored.WorkspaceRoot, stored.WorkspaceBaselinePath
+	task.WorkerFolders, task.WorkspaceBaselinePath = stored.WorkerFolders, stored.WorkspaceBaselinePath
 	return nil
 }
 

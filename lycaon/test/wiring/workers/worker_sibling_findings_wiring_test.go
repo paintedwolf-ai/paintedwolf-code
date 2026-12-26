@@ -41,7 +41,7 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 		Prompt:          "leg a",
 		Brief:           "fixture",
 		Status:          wire.WorkerStatusRunning,
-		WorkspaceRoot:   overlayA,
+		WorkerFolders:   wire.WorkerFolders{WorkspaceRoot: overlayA},
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"src/**"}},
 		CreatedAt:       spawnAt,
 	}
@@ -52,7 +52,7 @@ func TestParallelWorkerRecordFindingSiblingInjectWiring(t *testing.T) {
 		Prompt:          "leg b",
 		Brief:           "fixture",
 		Status:          wire.WorkerStatusRunning,
-		WorkspaceRoot:   overlayB,
+		WorkerFolders:   wire.WorkerFolders{WorkspaceRoot: overlayB},
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"pkg/**"}},
 		CreatedAt:       spawnAt,
 	}

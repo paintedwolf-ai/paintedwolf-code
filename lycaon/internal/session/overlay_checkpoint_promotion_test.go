@@ -51,7 +51,7 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "write uncheckpointed", os.WriteFile(filepath.Join(overlay, "uncheckpointed.go"), []byte("package p\n// dirty\n"), 0o644))
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	task := &api.WorkerTask{ID: "job-cp-session", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary", Scope: &scope}
+	task := &api.WorkerTask{ID: "job-cp-session", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary", Scope: &scope}
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected OverlayAwaitingPromote true for published checkpoint")
 	}
@@ -145,7 +145,7 @@ func TestCheckpointPromotionRetryUnresolvedRootAndErrorPropagation(t *testing.T)
 	testutil.FailErr(t, "Publish", err)
 	bindCheckpoint("chk-retry-1")
 
-	task := &api.WorkerTask{ID: "job-retry", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary"}
+	task := &api.WorkerTask{ID: "job-retry", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary"}
 	badManifest := pubRes.Manifest
 	badManifest.Entries = append([]checkpoint.ManifestEntry(nil), badManifest.Entries...)
 	badManifest.Entries[0].Path.RootID = "unmapped-secondary"
@@ -203,7 +203,7 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	}
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	task := &api.WorkerTask{ID: "job-multi-cp", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary", Scope: &scope}
+	task := &api.WorkerTask{ID: "job-multi-cp", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary", Scope: &scope}
 	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, roots, "")
 	if len(changed) != 1 || changed[0] != "@docs/mod.txt" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [@docs/mod.txt]", changed)
@@ -264,7 +264,7 @@ func TestCheckpointPromotionUsesBoundPreviewAfterNewPublication(t *testing.T) {
 			_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-reviewed", Trigger: checkpoint.TriggerWorkerCompletion})
 			testutil.FailErr(t, "publish reviewed checkpoint", err)
 			bindCheckpoint("cp-reviewed")
-			task := &api.WorkerTask{ID: "job-bound-preview", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: overlay, WorkspaceRootID: "primary"}
+			task := &api.WorkerTask{ID: "job-bound-preview", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, WorkspaceRootID: "primary"}
 			_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(t.Context(), task, nil, "")
 			testutil.FailErr(t, "prepare reviewed checkpoint", err)
 			if !ok {
@@ -348,7 +348,7 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 	task := &api.WorkerTask{
 		ID:            "job-layered-promote",
 		Scope:         &api.TaskScope{Mode: api.TaskScopeModeWrite},
-		WorkspaceRoot: mountDir,
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: mountDir},
 		WorkspacePath: srcDir,
 		// WorkspaceBaselinePath intentionally empty to prove layered O(changed) divergence is used.
 	}
@@ -405,14 +405,14 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	for job, want := range map[string]string{"job-1": "chk-round-1", "job-2": "chk-round-2", "job-roundless": "chk-round-2"} {
-		task := &api.WorkerTask{ID: job, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+		task := &api.WorkerTask{ID: job, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
 		_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 		testutil.FailErr(t, "open "+job, err)
 		if !ok || manifest.CheckpointID != want {
 			t.Fatalf("%s opened %q, want %q", job, manifest.CheckpointID, want)
 		}
 	}
-	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	unreadable := &api.WorkerTask{ID: "job-unreadable", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
 	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), unreadable, ""); !errors.Is(err, readErr) {
 		t.Fatalf("unreadable round opened %q with err=%v, want %v", manifest.CheckpointID, err, readErr)
 	}
@@ -484,7 +484,7 @@ func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	taskA := &api.WorkerTask{ID: "job-a", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	taskA := &api.WorkerTask{ID: "job-a", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
 
 	// Opening job-a with lost checkpoint A sets the unreadable mark and asks once.
 	lookups = 0
@@ -514,7 +514,7 @@ func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.
 	}
 
 	// A failed lookup on a job without the mark neither sets it nor opens B.
-	fresh := &api.WorkerTask{ID: "job-fresh-lookup-fail", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	fresh := &api.WorkerTask{ID: "job-fresh-lookup-fail", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
 	lookups = 0
 	if _, manifest, _, err := session.OpenTaskCheckpointStore(t.Context(), fresh, ""); !errors.Is(err, readErr) || manifest.CheckpointID != "" {
 		t.Fatalf("fresh failed lookup opened %q with err=%v, want empty manifest and %v", manifest.CheckpointID, err, readErr)

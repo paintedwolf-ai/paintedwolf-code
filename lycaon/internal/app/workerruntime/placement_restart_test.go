@@ -210,6 +210,9 @@ func restartClaim(t *testing.T, f *engineFixture, owner string) (string, func(bo
 			if err != nil {
 				return "", err
 			}
+			if got.WorkspaceStateRoot != f.stateRoot {
+				t.Fatalf("claimed %s under %s, want %s", got.WorkspaceRoot, got.WorkspaceStateRoot, f.stateRoot)
+			}
 			return got.WorkspaceRoot, nil
 		}
 	}

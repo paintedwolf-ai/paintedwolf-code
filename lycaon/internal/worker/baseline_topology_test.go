@@ -115,7 +115,16 @@ func TestSealedRoundCanLandAfterAnUnchangedRoundOnTheSameBranch(t *testing.T) {
 		}
 		binding := &workspace.Binding{ID: w.WorkerID, Root: branch}
 		b := f.queue.Branches
-		testutil.FailErr(t, "bind baseline", b.bindWorkerBranch(ctx, task, binding, workspace.SandboxLayout{}, b.baselines, f.manager, false, nil))
+		other := *task
+		for _, claim := range []*api.WorkerTask{task, &other} {
+			testutil.FailErr(t, "bind baseline", b.bindWorkerBranch(ctx, claim, binding, workspace.SandboxLayout{}, b.baselines, f.manager, false, nil))
+			stored, found, err := f.queue.reads.ReadTask(ctx, id)
+			testutil.FailErr(t, "read binding", err)
+			want := api.WorkerFolders{WorkspaceStateRoot: testbaseline.DataDir(t, f.db), WorkspaceRoot: branch}
+			if !found || claim.WorkerFolders != want || stored.WorkerFolders != want || claim.WorkspaceBaselinePath != stored.WorkspaceBaselinePath {
+				t.Fatalf("claim %s returned %+v, stored %+v, want %+v", id, claim.WorkerFolders, stored, want)
+			}
+		}
 		if id == "first" {
 			testutil.FailErr(t, "write first edit", os.WriteFile(filepath.Join(branch, "main.go"), []byte(edit), 0o644))
 		}

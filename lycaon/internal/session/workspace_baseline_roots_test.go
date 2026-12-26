@@ -80,8 +80,8 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
 	}
 	testutil.FailErr(t, "record branch", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
-	currentTask := &api.WorkerTask{WorkspaceRoot: branch, WorkspaceBaselinePath: ref}
-	legacyTask := &api.WorkerTask{WorkspaceRoot: branch, WorkspaceBaselinePath: legacyPath}
+	currentTask := &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceBaselinePath: ref}
+	legacyTask := &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceBaselinePath: legacyPath}
 	want, err := InspectOverlayChanges(t.Context(), currentTask, roots, "")
 	testutil.FailErr(t, "inspect current baseline", err)
 	got, err := InspectOverlayChanges(t.Context(), legacyTask, roots, "")

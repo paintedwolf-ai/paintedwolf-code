@@ -41,7 +41,7 @@ func TestPromoteAtomicResolutionContractP4(t *testing.T) {
 		ID:              "job-shift",
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branch},
 		MergeStatus:           api.WorkerMergeStatusPending,
 		AgentType:             "implementer",
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},

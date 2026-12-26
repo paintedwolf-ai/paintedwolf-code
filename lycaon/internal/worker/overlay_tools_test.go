@@ -172,7 +172,7 @@ func TestOverlayOperationsRefuseJobsTheyCannotAct(t *testing.T) {
 func TestPreviewRefusesAnOverlayThatIsNotPending(t *testing.T) {
 	t.Parallel()
 	queue := &lookupLimitedQueue{limit: 2, task: api.WorkerTask{
-		ID: "job-1", ParentSessionID: "sess", WorkspacePath: t.TempDir(), WorkspaceRoot: t.TempDir(),
+		ID: "job-1", ParentSessionID: "sess", WorkspacePath: t.TempDir(), WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()},
 		MergeStatus: api.WorkerMergeStatusMerged,
 	}}
 	_, err := (&MergeService{Queue: queue, DataDir: t.TempDir()}).PreviewForSession(t.Context(), "sess", "job-1", "", nil)

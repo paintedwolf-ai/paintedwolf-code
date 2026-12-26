@@ -178,7 +178,7 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	testbaseline.RecordBranch(t, "root", root, root)
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "changed.go"), []byte("changed\n"), 0o600))
 	task := &api.WorkerTask{
-		WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, WorkspaceBaselinePath: baseline,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	}
 	if paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, ""); len(paths) != 1 {
@@ -210,7 +210,7 @@ func TestOverlayChangedPathsIncludesChangesOutsideSuggestedScope(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -242,7 +242,7 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -267,7 +267,7 @@ func TestOverlayAwaitingPromoteFalseWithoutDiff(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -281,7 +281,7 @@ func TestOverlayWorkspaceAvailableRejectsSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), branch); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch}) {
+	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}}) {
 		t.Fatal("OverlayWorkspaceAvailable accepted a symlink root")
 	}
 }
@@ -297,7 +297,7 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -318,7 +318,7 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone"),
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone")},
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -342,7 +342,7 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}

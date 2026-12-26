@@ -235,7 +235,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-sf", Prompt: "a", Brief: "a", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)
@@ -315,7 +315,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 	cancelJobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-sf-cancel", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: bCancel.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: bCancel.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue cancel job", err)
@@ -475,7 +475,7 @@ func TestAllIncarnationCommitPoints(t *testing.T) {
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-restore", Prompt: "r", Brief: "r", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: bRestore.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: bRestore.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue restore job", err)
@@ -858,7 +858,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	jobID, err := q.EnqueueWithProjectID(t.Context(), p.ID, wire.WorkerTask{
 		AgentType: "implementer",
 		ID:        "job-close", Prompt: "c", Brief: "c", ProjectID: p.ID, ParentSessionID: sess.ID,
-		WorkspacePath: primary, WorkspaceRoot: b.Root,
+		WorkspacePath: primary, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.Root},
 		Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue", err)

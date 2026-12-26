@@ -114,7 +114,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, ChildSessionID: child.ID,
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		MergeStatus: api.WorkerMergeStatusPending, Scope: &scope,
 	})
@@ -124,7 +124,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: uncheckedPrimary, WorkspaceRoot: uncheckedOverlay, ChildSessionID: uncheckedChild.ID,
+		WorkspacePath: uncheckedPrimary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: uncheckedOverlay}, ChildSessionID: uncheckedChild.ID,
 		AgentType: "implementer", Status: api.WorkerStatusComplete,
 		MergeStatus: api.WorkerMergeStatusPending, Scope: &uncheckedScope,
 	})
@@ -154,7 +154,7 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 		Prompt:          "fixture",
 		Brief:           "fixture",
 		ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay},
 		AgentType: "implementer", Status: api.WorkerStatusPending,
 		Scope: &scope,
 	})
@@ -469,7 +469,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 
 	jobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: primary, WorkspaceRoot: overlay, ChildSessionID: child.ID,
+		WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: overlay}, ChildSessionID: child.ID,
 		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &scope,
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID", err)
@@ -707,7 +707,7 @@ func provisionUnrelatedWorker(
 	otherChild.ProjectID = testdbseed.DefaultProjectID
 	otherJobID, err := q.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
 		Prompt: "other", Brief: "other", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID,
-		WorkspacePath: otherPrimary, WorkspaceRoot: otherOverlay, ChildSessionID: otherChild.ID,
+		WorkspacePath: otherPrimary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: otherOverlay}, ChildSessionID: otherChild.ID,
 		AgentType: "implementer", Status: api.WorkerStatusRunning, Scope: &otherScope,
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID other", err)
@@ -924,7 +924,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		if dirty {
 			testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "edit.go"), []byte("edit"), 0o600))
 		}
-		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
+		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, WorkspaceBaselinePath: baseline,
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
 		t.Cleanup(workspaces.Close)
@@ -975,7 +975,7 @@ func TestOverlaySourceProofRefusesUnreadableBaselineWithMatchingReceipt(t *testi
 		ID:                    "job-corrupt",
 		ChildSessionID:        "child-corrupt",
 		WorkspacePath:         dir,
-		WorkspaceRoot:         dir,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: dir},
 		WorkspaceBaselinePath: corruptBaseline,
 	}
 	runs := []workercompletion.WorkerInvocationReceipt{{
