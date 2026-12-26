@@ -216,8 +216,18 @@ func workflowErrorContext(err error) (map[string]any, bool) {
 		return out, true
 	}
 	var missing *workflowdef.PhaseMissingError
-	if errors.As(err, &missing) {
-		return map[string]any{"workflow_id": missing.WorkflowID, "version": missing.Version, "phase": missing.Phase}, true
+	if errors.As(err, &missing) && missing != nil {
+		out := map[string]any{}
+		if id := strings.TrimSpace(missing.WorkflowID); id != "" {
+			out["workflow_id"] = id
+		}
+		if version := strings.TrimSpace(missing.Version); version != "" {
+			out["version"] = version
+		}
+		if phase := strings.TrimSpace(missing.Phase); phase != "" {
+			out["phase"] = phase
+		}
+		return out, true
 	}
 	return nil, false
 }
