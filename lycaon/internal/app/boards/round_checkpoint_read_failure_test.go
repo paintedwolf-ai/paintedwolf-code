@@ -119,7 +119,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
-	round1Task := &api.WorkerTask{ID: job1, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkspaceRoot: lane, Scope: &scope}
+	round1Task := &api.WorkerTask{ID: job1, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: lane}, Scope: &scope}
 	_, manifest, ok, err := session.OpenTaskCheckpointStore(t.Context(), round1Task, "")
 	testutil.FailErr(t, "open round 1 before failure", err)
 	if !ok || manifest.CheckpointID != "chk-round-1" {

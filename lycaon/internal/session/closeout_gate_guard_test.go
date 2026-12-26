@@ -134,7 +134,7 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 			mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{{
 				ID: "pending-worker", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 				Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-				WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 			}}}, nil, nil, nil)
 			mgr.SetJobNames(pendingJobNames{})
 			history := []api.Message{{Role: api.MessageRoleUser, Origin: origin, Content: "Continue"}}
@@ -164,7 +164,7 @@ func TestPendingOverlayCloseoutClearsOnlyAfterDisposition(t *testing.T) {
 	mgr, sess, _ := newSynthesisDelayManager(t)
 	task := api.WorkerTask{ID: "worker", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 		Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-		WorkspaceRoot: t.TempDir(), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 	mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{task}}, nil, nil, nil)
 	if _, blocked := mgr.Coordinator.Guards.PendingOverlays(t.Context(), sess, mgr.Workers.State.ForSession(t.Context(), sess), true); !blocked {
 		t.Fatal("pending overlay did not block")

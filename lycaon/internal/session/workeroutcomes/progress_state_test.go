@@ -161,7 +161,7 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
 		{ID: "running", ProjectID: session.ProjectID, ParentSessionID: session.ID, Status: api.WorkerStatusRunning},
 		{ID: " overlay ", ProjectID: session.ProjectID, ParentSessionID: session.ID, Status: api.WorkerStatusComplete,
-			Scope: &scope, WorkspaceRoot: "/overlay", MergeStatus: api.WorkerMergeStatusPending},
+			Scope: &scope, WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/overlay"}, MergeStatus: api.WorkerMergeStatusPending},
 		{ID: "foreign", ProjectID: session.ProjectID, ParentSessionID: "another", Status: api.WorkerStatusRunning},
 	}}
 	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
@@ -234,7 +234,7 @@ func TestCountsForSessionAndDeliveredIDsErrors(t *testing.T) {
 			{ID: "run-1", ProjectID: sess.ProjectID, ParentSessionID: sess.ID, Status: api.WorkerStatusRunning},
 			{ID: "ov-1", ProjectID: sess.ProjectID, ParentSessionID: sess.ID,
 				Status: api.WorkerStatusComplete, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
-				WorkspaceRoot: "/tmp/wt", MergeStatus: api.WorkerMergeStatusPending},
+				WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/tmp/wt"}, MergeStatus: api.WorkerMergeStatusPending},
 		}},
 		SessionStore:    &progressSessions{},
 		TranscriptStore: &progressSessions{},

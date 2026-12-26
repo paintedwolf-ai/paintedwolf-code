@@ -151,7 +151,7 @@ func TestVerifyRequiresRetainedCurrentTerminalReceipt(t *testing.T) {
 			t.Run(state+"/"+tc.name, func(t *testing.T) {
 				f := &preparationFixture{t: t, retain: true, clean: clean, run: tools.SourceRunCapture{CheckID: "check", IsCheck: true, SourceRevision: "revision", SourceRootDigest: "root", Verdict: api.SourceVerdictPassed}}
 				tc.setup(f)
-				run, err := f.service().Verify(t.Context(), &api.Session{ID: "child"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
+				run, err := f.service().Verify(t.Context(), &api.Session{ID: "child"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check")
 				if tc.accept && (err != nil || run != &f.run) || !tc.accept && (err == nil || run != nil) {
 					t.Fatalf("verify terminal receipt: %v %+v, accept %v", err, run, tc.accept)
 				}
@@ -196,7 +196,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		rec := &fakeInvocationRecorder{}
 		svc := f.service()
 		svc.SetInvocations(rec)
-		_, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
+		_, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check")
 		if err != nil {
 			t.Fatalf("Verify with invocation recorder failed: %v", err)
 		}
@@ -217,7 +217,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		rec := &fakeInvocationRecorder{}
 		svc := f.service()
 		svc.SetInvocations(rec)
-		_, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
+		_, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check")
 		if err == nil {
 			t.Fatal("expected error for missing source-bound terminal receipt")
 		}
@@ -232,7 +232,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		rec := &fakeInvocationRecorder{settleErr: context.DeadlineExceeded}
 		svc := f.service()
 		svc.SetInvocations(rec)
-		_, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
+		_, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check")
 		if err == nil || !strings.Contains(err.Error(), "settle child verification receipt") {
 			t.Fatalf("expected surfaced settlement error, got %v", err)
 		}
@@ -245,7 +245,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		rec := &fakeInvocationRecorder{}
 		svc := f.service()
 		svc.SetInvocations(rec)
-		_, err := svc.Verify(ctx, &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check")
+		_, err := svc.Verify(ctx, &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check")
 		if err == nil {
 			t.Fatal("expected error for canceled context")
 		}
@@ -260,7 +260,7 @@ func TestVerifyOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		rec := &fakeInvocationRecorder{beginErr: context.DeadlineExceeded}
 		svc := f.service()
 		svc.SetInvocations(rec)
-		if _, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkspaceRoot: "/isolated/worker"}, "check"); err == nil {
+		if _, err := svc.Verify(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job", WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/isolated/worker"}}, "check"); err == nil {
 			t.Fatal("expected Begin error")
 		}
 	})

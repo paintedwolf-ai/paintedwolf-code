@@ -443,7 +443,7 @@ func (s *Service) buildLaneBinding(
 			}
 			if !matched {
 				bindingTask = latest
-				bindingTask.WorkspaceRoot = prepRoot
+				bindingTask.WorkerFolders = wire.WorkerFolders{WorkspaceStateRoot: s.dataDir, WorkspaceRoot: prepRoot}
 			}
 		}
 	}

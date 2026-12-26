@@ -309,6 +309,13 @@ const (
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
 
+// WorkerFolders pairs the physical branch with the installation that owns
+// its records. A branch on a second disk cannot identify that installation.
+type WorkerFolders struct {
+	WorkspaceStateRoot string `json:"-"`
+	WorkspaceRoot      string `json:"-"`
+}
+
 type WorkerTask struct {
 	Label             string                  `json:"label"`
 	Dependencies      []WorkerDependency      `json:"dependencies,omitempty"`
@@ -353,8 +360,7 @@ type WorkerTask struct {
 	Brief                 string            `json:"brief,omitempty"`
 	Scope                 *TaskScope        `json:"scope,omitempty"`
 	Files                 []string          `json:"files,omitempty"`
-	WorkspaceStateRoot    string            `json:"-"`
-	WorkspaceRoot         string            `json:"-"`
+	WorkerFolders                           `json:"-"`
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`

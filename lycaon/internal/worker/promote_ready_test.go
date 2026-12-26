@@ -99,7 +99,7 @@ func TestApplyPromoteResolutionDropKeepsPrimary(t *testing.T) {
 	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	testutil.FailErr(t, "mkdir cache", os.MkdirAll(filepath.Dir(abs), 0o755))
 	testutil.FailErr(t, "write pyc", os.WriteFile(abs, []byte{0, 1}, 0o600))
-	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkspaceRoot: filepath.Join(dir, ".overlay")}
+	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(dir, ".overlay")}}
 	err := applyTestPromoteResolution(task, nil, api.WorkerPromoteResolution{
 		Path:   rel,
 		Action: api.WorkerPromoteResolutionActionDrop,
@@ -168,7 +168,7 @@ func TestKeepBothEmptyContentDoesNotEmptyFile(t *testing.T) {
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   filepath.Join(base, "branch"),
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: filepath.Join(base, "branch")},
 		WorkspaceRootID: "p",
 	}
 
@@ -294,7 +294,7 @@ func TestDropRefusesUnreadableLiveParent(t *testing.T) {
 				root = project
 			}
 			testutil.FailErr(t, "make parent unreadable", os.Symlink("loop", filepath.Join(root, "loop")))
-			task := &api.WorkerTask{WorkspaceRoot: branch, WorkspacePath: project, WorkspaceOverlayPath: filepath.Join(branch, "overlay")}
+			task := &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspacePath: project, WorkspaceOverlayPath: filepath.Join(branch, "overlay")}
 			const child = "loop/child"
 			work := promoteWork{task: task, paths: []string{child}}
 			in := api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: child, Action: api.WorkerPromoteResolutionActionDrop}}}

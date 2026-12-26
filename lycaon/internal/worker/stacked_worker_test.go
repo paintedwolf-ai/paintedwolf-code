@@ -398,7 +398,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	if publishedID == "" {
 		t.Fatal("mounted branch was not published")
 	}
-	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}
+	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkerFolders: api.WorkerFolders{WorkspaceRoot: binding.Root}}
 	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	if !published {

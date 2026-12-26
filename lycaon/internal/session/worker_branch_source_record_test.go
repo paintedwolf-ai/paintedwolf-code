@@ -307,7 +307,7 @@ func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
 	root := t.TempDir()
 	baseline := testbaseline.Capture(t, "root", root)
 	testbaseline.RecordBranch(t, "root", root, root)
-	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceRoot: root, WorkspaceBaselinePath: baseline}
+	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: api.WorkerFolders{WorkspaceRoot: root}, WorkspaceBaselinePath: baseline}
 	testutil.FailErr(t, "edit workspace", os.WriteFile(filepath.Join(root, "material.txt"), []byte("worker change"), 0o600))
 	for _, missing := range []bool{false, true} {
 		if missing {

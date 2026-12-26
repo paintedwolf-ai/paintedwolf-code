@@ -262,7 +262,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			WorkerName:            "worker-e2e",
 			ResultHandle:          "res-" + jobID,
 			WorkspacePath:         primaryDir,
-			WorkspaceRoot:         branchDir,
+			WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branchDir},
 			MergeStatus:           api.WorkerMergeStatusPending,
 			AgentType:             "implementer",
 			Scope:                 &scope,

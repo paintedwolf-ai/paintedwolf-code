@@ -85,7 +85,7 @@ func TestNavigationRefsResolvesWorkerSummaryQueueFallbackParentAndMissingAreas(t
 			ProjectID:      testdbseed.DefaultProjectID,
 			ChildSessionID: worker.ID,
 			Scope:          &api.TaskScope{Mode: api.TaskScopeModeWrite},
-			WorkspaceRoot:  branchDir,
+			WorkerFolders:  api.WorkerFolders{WorkspaceRoot: branchDir},
 		},
 	}})
 

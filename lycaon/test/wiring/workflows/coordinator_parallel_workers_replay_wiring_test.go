@@ -93,7 +93,7 @@ func TestCoordinatorParallelWorkersReplayLineShiftAtomicRejection(t *testing.T) 
 		ID:              jobID,
 		ParentSessionID: "parent-replay",
 		ProjectID:       testdbseed.DefaultProjectID, WorkspacePath: dir,
-		WorkspaceRoot:         branch,
+		WorkerFolders:         wire.WorkerFolders{WorkspaceRoot: branch},
 		MergeStatus:           wire.WorkerMergeStatusPending,
 		AgentType:             "implementer",
 		Scope:                 &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"safe.go", "shifted.py"}},
@@ -178,13 +178,13 @@ func parallelWorkersHarness(t *testing.T, fix workerpeercoord.ParallelWorkersRep
 	taskA := wire.WorkerTask{
 		ID: fix.WorkerA.JobID, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
 		AgentType: "implementer", Prompt: "leg a", Brief: "leg a", Status: wire.WorkerStatusRunning,
-		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"**"}},
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: overlayA}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"**"}},
 		CreatedAt: spawnAt,
 	}
 	taskB := wire.WorkerTask{
 		ID: fix.WorkerB.JobID, ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
 		AgentType: "implementer", Prompt: "leg b", Brief: "leg b", Status: wire.WorkerStatusRunning,
-		WorkspaceRoot: overlayB, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"**"}},
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: overlayB}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"**"}},
 		CreatedAt: spawnAt,
 	}
 	testutil.FailErr(t, "defaults", worker.ApplyEnqueueDefaults(&taskA, project.ProjectScope{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir}, worker.DefaultWorkersConfig()))

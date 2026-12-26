@@ -140,7 +140,7 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	if err != nil {
 		return false, err
 	}
-	task := &api.WorkerTask{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}
+	task := &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}}
 	if row.ID != "" {
 		task, err = s.jobs.FromRow(ctx, s.db, row)
 		if err != nil {

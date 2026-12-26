@@ -119,7 +119,7 @@ func (b *busyProject) setChat(status string) {
 func (b *busyProject) giveWorker(status wire.WorkerStatus, merge wire.WorkerMergeStatus) {
 	b.work.set(wire.WorkerTask{
 		ID: "job", ProjectID: b.project.ID, ParentSessionID: b.session.ID, Status: status, MergeStatus: merge,
-		OverlayID: "overlay", WorkspaceRoot: b.TempDir(), WorkspaceRootID: b.project.Roots[0].ID, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
+		OverlayID: "overlay", WorkerFolders: wire.WorkerFolders{WorkspaceRoot: b.TempDir()}, WorkspaceRootID: b.project.Roots[0].ID, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite},
 	})
 }
 

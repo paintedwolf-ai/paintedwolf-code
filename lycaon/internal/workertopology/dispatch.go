@@ -106,7 +106,7 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 		Files:           []string{"**/*"},
 		Scope:           &api.TaskScope{Mode: mode, Paths: []string{"**/*"}},
 		WorkspacePath:   batchCopy.WorkspacePath,
-		WorkspaceRoot:   unitCopy.WorkspaceRoot,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: unitCopy.WorkspaceRoot},
 		WorkspaceRootID: unitCopy.WorkspaceID,
 		WorkflowRunID:   batchCopy.WorkflowRunID,
 		WorkflowPhase:   workflowPhase,

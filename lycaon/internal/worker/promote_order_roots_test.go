@@ -38,7 +38,7 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 		baseline, err := baselines.Capture(t.Context(), id, workspacebaseline.Branch(roots, branch))
 		testutil.FailErr(t, "capture baseline", err)
 		testutil.FailErr(t, "write branch change", os.WriteFile(file, []byte(after), 0600))
-		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "primary", WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceBaselinePath: baseline, Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"@library/shared.txt"}}}
+		return api.WorkerTask{ID: id, ParentSessionID: "parent", WorkspaceRootID: "primary", WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceBaselinePath: baseline, Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"@library/shared.txt"}}}
 	}
 	task := makeTask("job", "base\n", "worker\n")
 	sibling := makeTask("sibling", "current\n", "base\n")
