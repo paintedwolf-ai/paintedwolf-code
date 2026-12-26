@@ -11,6 +11,8 @@ from verification_lifecycle.admission import batch_limit, host_memory_mib
 from verification_lifecycle.grants import minimum
 from verification_lifecycle.io_pressure import (
     advance_io_state,
+    is_build_operation,
+    is_cold_build,
     read_io_some_avg60,
     read_stored_io_state_path,
 )
@@ -22,16 +24,18 @@ from verification_resources import capacity, dedicated_host
 FIELDS = ("ticket", "name", "kind", "batch", "members", "phase", "state", "order", "queued_at",
           "started_at", "estimate", "locks", "shared_locks", "workers", "floor", "admitted_workers",
           "requested_max", "effective_min", "memory_mib", "memory_source", "memory_floor_mib",
-          "admitted_memory_mib", "build_cache", "cold_build", "scheduler_revision", "lock_source",
+          "admitted_memory_mib", "build_caches", "cold_build", "scheduler_revision", "lock_source",
           "blocked_on", "stage_id")
 
 
-def project(entry):
+def project(entry, *, warm_builds=None, record_cold=False):
     """Omit the invoking environment, absolute source paths, command lines and process data."""
     row = {key: entry[key] for key in FIELDS if key in entry}
     if type(row.get("workers")) is int and row["workers"] > 0:
         row.setdefault("requested_max", row["workers"])
         row.setdefault("effective_min", minimum(row))
+    if record_cold and is_build_operation(row):
+        row["cold_build"] = is_cold_build(row, warm_builds=warm_builds)
     if entry.get("kind") == "request":
         admissions = []
         for spec in entry.get("admissions", []):
@@ -39,6 +43,8 @@ def project(entry):
             if type(projected.get("workers")) is int and projected["workers"] > 0:
                 projected.setdefault("requested_max", projected["workers"])
                 projected.setdefault("effective_min", minimum(projected))
+            if record_cold and is_build_operation(projected):
+                projected["cold_build"] = is_cold_build(projected, warm_builds=warm_builds)
             admissions.append(projected)
         row["admissions"] = admissions
         row["stages"] = [stage["name"] for stage in entry["plan"]["stages"]]
@@ -100,7 +106,8 @@ def observations(root, seconds, *, include_pressure=False):
                 stamp = path.stat().st_mtime_ns
                 if stamp != stamps.get(key):
                     raw = json.loads(path.read_bytes())
-                    target[key] = project_assignment(raw) if is_assignment else project(raw)
+                    target[key] = (project_assignment(raw) if is_assignment
+                                   else project(raw, record_cold=include_pressure))
                     stamps[key] = stamp
                 elif key in prev_target:
                     target[key] = prev_target[key]
@@ -178,13 +185,13 @@ def validate(row, *, admission=False):
                   "memory_mib", "memory_floor_mib", "admitted_memory_mib"):
         if field in row and row[field] is not None and (type(row[field]) is not int or row[field] <= 0):
             raise ValueError(f"invalid {field}")
-    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id", "memory_source", "build_cache"):
+    for field in ("scheduler_revision", "lock_source", "blocked_on", "stage_id", "memory_source"):
         if field in row and row[field] is not None and not isinstance(row[field], str):
             raise ValueError(f"invalid {field}")
-    for key in ("locks", "shared_locks", "members", "stages", "admissions"):
+    for key in ("locks", "shared_locks", "members", "stages", "admissions", "build_caches"):
         if key in row and not isinstance(row[key], list):
             raise ValueError(f"expected list for {key}")
-    for key in ("locks", "shared_locks", "members", "stages"):
+    for key in ("locks", "shared_locks", "members", "stages", "build_caches"):
         if any(not isinstance(item, str) for item in row.get(key, [])):
             raise ValueError(f"expected strings for {key}")
     if admission:

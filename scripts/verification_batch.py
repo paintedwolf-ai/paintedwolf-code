@@ -31,9 +31,6 @@ from verification_lifecycle.admission import (
     request_waiting_admissions,
 )
 from verification_lifecycle.io_pressure import (
-    cache_present_for,
-    is_build_operation,
-    is_cold_build,
     read_io_state,
     read_warm_builds,
     record_io_sample,
@@ -375,7 +372,6 @@ def request_admissions(queue, plan, requested, environment=None):
     data = catalog()
     history = read_history(queue)
     memory_history = read_memory_peaks(queue)
-    warm_builds = read_warm_builds(queue)
     total_mib = host_memory_mib().get("total_mib")
     found = {}
     for stage in plan["stages"]:
@@ -394,11 +390,6 @@ def request_admissions(queue, plan, requested, environment=None):
         )
         admission["memory_mib"] = charge_mib
         admission["memory_source"] = charge_source
-        if is_build_operation(admission):
-            admission["cold_build"] = is_cold_build(
-                admission, warm_builds=warm_builds,
-                cache_present=cache_present_for(admission, environment=environment),
-            )
         key = json.dumps(admission_identity(admission), sort_keys=True)
         known = found.get(key)
         if known is None or (admission["estimate"] is not None

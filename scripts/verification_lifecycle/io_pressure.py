@@ -240,15 +240,11 @@ def is_capture_operation(entry):
 
 
 def entry_build_caches(entry):
-    """Return the sorted tuple of declared compiler caches for `entry`."""
+    """Return the tuple of declared compiler caches for `entry` (validated at plan load)."""
     if not isinstance(entry, dict):
         return ()
-    raw = entry.get("build_cache")
-    if isinstance(raw, str):
-        return (raw,) if raw in VALID_BUILD_CACHES else ()
-    if isinstance(raw, list):
-        return tuple(sorted({item for item in raw if isinstance(item, str) and item in VALID_BUILD_CACHES}))
-    return ()
+    raw = entry.get("build_caches")
+    return tuple(raw) if isinstance(raw, list) else ()
 
 
 def is_build_operation(entry):
@@ -315,11 +311,11 @@ def cache_present_for(entry, *, environment=None, repo_root=None):
 
 
 def is_cold_build(entry, *, warm_builds=None, cache_present=None, platform_name=None,
-                  environment=None, repo_root=None):
+                  environment=None, repo_root=None, trust_recorded=False):
     """Return True when any build cache part of `entry` is cold (absent folder or unobserved locally)."""
     if not is_build_operation(entry):
         return False
-    if isinstance(entry.get("cold_build"), bool):
+    if trust_recorded and isinstance(entry.get("cold_build"), bool):
         return entry["cold_build"]
     if cache_present is False:
         return True
@@ -331,10 +327,12 @@ def is_cold_build(entry, *, warm_builds=None, cache_present=None, platform_name=
     return any(key not in warm_builds for key in keys)
 
 
-def is_disk_heavy(entry, *, warm_builds=None, cache_present=None, platform_name=None):
+def is_disk_heavy(entry, *, warm_builds=None, cache_present=None, platform_name=None,
+                  environment=None, repo_root=None, trust_recorded=False):
     """Return True for source captures and cold builds that contend heavily on disk IO."""
     if not isinstance(entry, dict):
         return False
     return is_capture_operation(entry) or is_cold_build(
         entry, warm_builds=warm_builds, cache_present=cache_present, platform_name=platform_name,
+        environment=environment, repo_root=repo_root, trust_recorded=trust_recorded,
     )

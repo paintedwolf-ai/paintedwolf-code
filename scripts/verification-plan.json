@@ -771,7 +771,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "generation-rust"
+      "build_caches": ["generation-rust"]
     },
     "generation:test": {
       "locks": [
@@ -779,7 +779,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "generation-rust"
+      "build_caches": ["generation-rust"]
     },
     "generation:bench": {
       "locks": [
@@ -804,7 +804,7 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "thinmint": {
       "locks": [
@@ -814,43 +814,43 @@
         "go"
       ],
       "workers": "quarter",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "build": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "build:cross": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:detection-packs:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "lint:fast": {
       "locks": [
         "lint"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "lint:full": {
       "locks": [
         "lint"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "lint:vuln": {
       "locks": [
         "go"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "budgets": {
       "locks": [
@@ -861,7 +861,7 @@
       ],
       "workers": "shared",
       "ceiling": 10,
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "test:prompt-cache:qualify": {
       "locks": [
@@ -871,7 +871,7 @@
         "go"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "coverage:changes": {
       "locks": [
@@ -883,7 +883,7 @@
       "workers": "shared",
       "floor": 2,
       "continuable": true,
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "den:test": {
       "locks": [
@@ -926,7 +926,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "den"
+      "build_caches": ["den"]
     },
     "test:runner": {
       "locks": [
@@ -949,102 +949,102 @@
         "go"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:approval-explanations:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:client-notices:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:contribution-facts:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:contribution-inventory:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:den-fonts:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:den-types:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:guidance-registry:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:host-markers:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:credential-names:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:native-tool-contracts:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:theme-tokens:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:dependency-inventory:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:tool-command-equivalence:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:toolchain-catalog:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:vocabulary-catalog:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:tool-presentation:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:web-research-catalog:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:wire-enums:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "codegen:worker-branch-tools:check": {
       "locks": [],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "comments:check": {
       "locks": [],
@@ -1102,7 +1102,7 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "build:lycaon-dev": {
       "locks": [
@@ -1112,7 +1112,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": ["decide", "document-core", "generation-rust", "go"]
+      "build_caches": ["decide", "document-core", "generation-rust", "go"]
     },
     "upgrade:corpus:seed": {
       "locks": [
@@ -1122,7 +1122,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": ["decide", "document-core", "generation-rust", "go"]
+      "build_caches": ["decide", "document-core", "generation-rust", "go"]
     },
     "upgrade:corpus:boot": {
       "locks": [
@@ -1132,7 +1132,7 @@
         "rust"
       ],
       "workers": "shared",
-      "build_cache": ["decide", "document-core", "generation-rust", "go"]
+      "build_caches": ["decide", "document-core", "generation-rust", "go"]
     },
     "gocache:trim": {
       "locks": [
@@ -1165,28 +1165,28 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "build:decide": {
       "locks": [
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "decide"
+      "build_caches": ["decide"]
     },
     "build:document-core": {
       "locks": [
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "document-core"
+      "build_caches": ["document-core"]
     },
     "decide:test": {
       "locks": [
         "rust"
       ],
       "workers": "shared",
-      "build_cache": "decide"
+      "build_caches": ["decide"]
     },
     "licenses:notices": {
       "locks": [
@@ -1301,7 +1301,7 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "test:conformance:live": {
       "locks": [
@@ -1312,7 +1312,7 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "decide:prepare": {
       "locks": [
@@ -1330,7 +1330,7 @@
       "floor": 2,
       "workers": "shared",
       "ceiling": 7,
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "arch-lint:report": {
       "locks": [
@@ -1340,7 +1340,7 @@
         "go"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "den:knip:changes": {
       "locks": [
@@ -1356,14 +1356,14 @@
         "go"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "lint:deadcode": {
       "locks": [
         "lint"
       ],
       "workers": "shared",
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "test:fuzz:smoke": {
       "locks": [
@@ -1373,7 +1373,7 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     },
     "test:fuzz:findings": {
       "locks": [],
@@ -1387,7 +1387,7 @@
       "shared_locks": [
         "go"
       ],
-      "build_cache": "go"
+      "build_caches": ["go"]
     }
   },
   "environment": {

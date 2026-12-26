@@ -185,8 +185,8 @@ def normalize_admission(spec, *, memory_history=None, total_mib=None):
         normalized["floor"] = spec["floor"]
     if "memory_floor_mib" in spec:
         normalized["memory_floor_mib"] = spec["memory_floor_mib"]
-    if "build_cache" in spec:
-        normalized["build_cache"] = spec["build_cache"]
+    if spec.get("build_caches"):
+        normalized["build_caches"] = list(spec["build_caches"])
     if "estimate" in spec:
         normalized["estimate"] = spec["estimate"]
     return normalized
@@ -377,13 +377,13 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     return None
 
 
-def check_io_fit(candidate, running, io_state, *, warm_builds=None):
+def check_io_fit(candidate, running, io_state, *, warm_builds=None, trust_recorded_cold=False):
     """Under IO pressure allow at most one disk-heavy capture or cold build at a time."""
     if not (isinstance(io_state, dict) and io_state.get("io_pressured")):
         return None
-    if not is_disk_heavy(candidate, warm_builds=warm_builds):
+    if not is_disk_heavy(candidate, warm_builds=warm_builds, trust_recorded=trust_recorded_cold):
         return None
-    heavy = [op for op in running if is_disk_heavy(op, warm_builds=warm_builds)]
+    heavy = [op for op in running if is_disk_heavy(op, warm_builds=warm_builds, trust_recorded=trust_recorded_cold)]
     if not heavy:
         return None
     holder = heavy[0]
@@ -411,7 +411,7 @@ def _lock_blocker(candidate, running):
 
 def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history, now,
                          *, live_charge_mib=None, measured_peak_mib=None, io_state=None,
-                         warm_builds=None):
+                         warm_builds=None, trust_recorded_cold=False):
     used = sum(entry["workers"] for entry in running)
     free = max(0, limit - used)
     lock_blocker = _lock_blocker(trial, running)
@@ -431,7 +431,8 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
     )
     if mem_blocker is not None:
         return mem_blocker
-    io_blocker = check_io_fit(trial, running, io_state, warm_builds=warm_builds)
+    io_blocker = check_io_fit(trial, running, io_state, warm_builds=warm_builds,
+                              trust_recorded_cold=trust_recorded_cold)
     if io_blocker is not None:
         return io_blocker
 
@@ -480,7 +481,8 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
 
 
 def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
-                 memory_history=None, io_state=None, warm_builds=None, now=None):
+                 memory_history=None, io_state=None, warm_builds=None, now=None,
+                 trust_recorded_cold=False):
     """Choose the largest legal width satisfying CPU, memory, locks, and fairness."""
     now = time.time() if now is None else now
     limit = resources.capacity() if capacity_limit is None else capacity_limit
@@ -527,6 +529,7 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
             trial, operations, running, limit, ctx, memory_history, now,
             live_charge_mib=live_charge_mib, measured_peak_mib=measured_peak_mib,
             io_state=io_state, warm_builds=warm_builds,
+            trust_recorded_cold=trust_recorded_cold,
         )
         if blocker is None:
             return trial, None
@@ -538,7 +541,7 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
 
 
 def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory_history=None,
-                    io_state=None, warm_builds=None, now=None):
+                    io_state=None, warm_builds=None, now=None, trust_recorded_cold=False):
     """A request can make progress once any of its stages could start; the detail explains its first wait."""
     waiting = request_waiting_admissions(entry)
     if not waiting:
@@ -548,7 +551,8 @@ def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory
     for spec in waiting:
         _, blocker = choose_grant({**spec, "ticket": "~"}, records, capacity_limit=capacity_limit,
                                   mem_ctx=ctx, memory_history=memory_history,
-                                  io_state=io_state, warm_builds=warm_builds, now=now)
+                                  io_state=io_state, warm_builds=warm_builds, now=now,
+                                  trust_recorded_cold=trust_recorded_cold)
         details.append(blocker)
     return None if None in details else details[0]
 
@@ -556,7 +560,7 @@ def admission_block(entry, records, *, capacity_limit=None, mem_ctx=None, memory
 def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling=None,
                       memory=None, pressure=None, memory_history=None, dedicated=None,
                       mem_ctx=None, io_state=None, warm_builds=None, platform_name=None,
-                      now=None):
+                      now=None, trust_recorded_cold=False):
     """Batch membership is fixed before source capture. Invocations use their own reservations."""
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     resolved_io = io_context(
@@ -581,7 +585,8 @@ def plan_batch_prefix(entries, operations, *, capacity_limit=None, batch_ceiling
     for start, candidate in enumerate(requests):
         if admission_block(candidate, [*older, *operations], capacity_limit=limit,
                            mem_ctx=ctx, memory_history=memory_history,
-                           io_state=resolved_io, warm_builds=warm_builds, now=now) is None:
+                           io_state=resolved_io, warm_builds=warm_builds, now=now,
+                           trust_recorded_cold=trust_recorded_cold) is None:
             break
         older.extend(request_waiting_admissions(candidate))
     else:
@@ -602,7 +607,7 @@ def capture_request_spec(entry):
 
 def can_start_capture(members, operations, *, capacity_limit=None, memory=None, pressure=None,
                       memory_history=None, dedicated=None, mem_ctx=None, io_state=None,
-                      warm_builds=None, platform_name=None, now=None):
+                      warm_builds=None, platform_name=None, now=None, trust_recorded_cold=False):
     """Return True when the batch leader's source capture can start immediately."""
     if not members:
         return False
@@ -616,7 +621,8 @@ def can_start_capture(members, operations, *, capacity_limit=None, memory=None, 
     )
     _, blocker = choose_grant(capture_request_spec(members[0]), operations, capacity_limit=limit,
                               mem_ctx=ctx, memory_history=memory_history,
-                              io_state=resolved_io, warm_builds=warm_builds, now=now)
+                              io_state=resolved_io, warm_builds=warm_builds, now=now,
+                              trust_recorded_cold=trust_recorded_cold)
     return blocker is None
 
 
@@ -697,7 +703,7 @@ def _decision_base(snapshot, *, effective_min, requested_max, current_grant,
 def decide_operation(candidate, operations, *, capacity_limit=None, paused=None, memory=None,
                      pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
                      io_state=None, warm_builds=None, platform_name=None, snapshot=None,
-                     now=None, entries=None):
+                     now=None, entries=None, trust_recorded_cold=False):
     """Evaluate admission for one stage or invocation reservation at a frozen instant."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
@@ -727,7 +733,8 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
                 "first_blocker": {"kind": "paused", "reason": "paused"}, **base}
     chosen, blocker = choose_grant(candidate, operations, capacity_limit=limit, mem_ctx=ctx,
                                    memory_history=memory_history, io_state=resolved_io,
-                                   warm_builds=warm_builds, now=snap["sampled_at"])
+                                   warm_builds=warm_builds, now=snap["sampled_at"],
+                                   trust_recorded_cold=trust_recorded_cold)
     if blocker is not None:
         state = "unschedulable" if blocker.get("kind") == "unschedulable" else "blocked"
         return {"admission_state": state, "planned_grant": None, "planned_memory_mib": None,
@@ -751,7 +758,7 @@ def _request_bounds(entry, *, memory_history=None, total_mib=None):
 def decide_request(entry, entries, operations, *, paused=False, capacity_limit=None, batch_ceiling=None,
                    memory=None, pressure=None, memory_history=None, dedicated=None, mem_ctx=None,
                    io_state=None, warm_builds=None, platform_name=None, snapshot=None, now=None,
-                   assigned_batch=None):
+                   assigned_batch=None, trust_recorded_cold=False):
     """Evaluate admission for one submitted request using the same path as execution and replay."""
     limit = ((snapshot["workers"] if snapshot is not None else resources.capacity())
              if capacity_limit is None else capacity_limit)
@@ -793,7 +800,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
             if op.get("state") == "queued":
                 _, first_blocker = choose_grant(op, operations, capacity_limit=limit, mem_ctx=ctx,
                                                 memory_history=memory_history, io_state=resolved_io,
-                                                warm_builds=warm_builds, now=snap["sampled_at"])
+                                                warm_builds=warm_builds, now=snap["sampled_at"],
+                                                trust_recorded_cold=trust_recorded_cold)
                 if first_blocker is not None:
                     break
         return {"admission_state": "sharing", "admissions": normalized,
@@ -820,7 +828,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
                                  batch_ceiling=snap["batch_limit"], pressure=pressure,
                                  memory_history=memory_history, mem_ctx=ctx,
                                  io_state=resolved_io, warm_builds=warm_builds,
-                                 platform_name=platform_name, now=snap["sampled_at"])
+                                 platform_name=platform_name, now=snap["sampled_at"],
+                                 trust_recorded_cold=trust_recorded_cold)
     eligible_tickets = {item["ticket"] for item in eligible}
     waiting = [e for e in entries if e.get("state") == "queued" and e.get("kind") == "request"
                and e["ticket"] not in assigned_map]
@@ -834,7 +843,7 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
         blocker = admission_block(entry, [*older, *operations], capacity_limit=limit,
                                   mem_ctx=ctx, memory_history=memory_history,
                                   io_state=resolved_io, warm_builds=warm_builds,
-                                  now=snap["sampled_at"])
+                                  now=snap["sampled_at"], trust_recorded_cold=trust_recorded_cold)
         if blocker is None and earlier:
             first_earlier = earlier[0]
             blocker = {
@@ -848,7 +857,8 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
     _, capture_blocker = choose_grant(capture_request_spec(eligible[0]), operations,
                                       capacity_limit=limit, mem_ctx=ctx,
                                       memory_history=memory_history, io_state=resolved_io,
-                                      warm_builds=warm_builds, now=snap["sampled_at"])
+                                      warm_builds=warm_builds, now=snap["sampled_at"],
+                                      trust_recorded_cold=trust_recorded_cold)
     if capture_blocker is not None:
         if capture_blocker.get("relevant_lock") == "snapshot":
             capture_blocker = {**capture_blocker, "kind": "capture_lock"}

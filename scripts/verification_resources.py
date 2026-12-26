@@ -126,8 +126,8 @@ def allocated_resources(entry, *, workers=None):
     projected = allocation(entry["locks"], actual_workers, entry.get("shared_locks", ()))
     if entry.get("memory_floor_mib") is not None:
         projected["memory_floor_mib"] = entry["memory_floor_mib"]
-    if entry.get("build_cache") is not None:
-        projected["build_cache"] = entry["build_cache"]
+    if entry.get("build_caches"):
+        projected["build_caches"] = list(entry["build_caches"])
     if workers is None or workers == entry.get("workers"):
         if entry.get("memory_mib") is not None:
             projected["memory_mib"] = entry["memory_mib"]
@@ -192,7 +192,7 @@ def stage_profile(queue, stage, catalog, requested, environment, packages=None):
 
 _COMBINABLE_FIELDS = frozenset({
     "locks", "workers", "shared_locks", "progress",
-    "browser_artifacts", "continuable", "floor", "ceiling", "build_cache",
+    "browser_artifacts", "continuable", "floor", "ceiling", "build_caches",
 })
 
 
@@ -210,11 +210,9 @@ def combine(specs):
     progress = next((spec["progress"] for spec in specs if "progress" in spec), None)
     if progress is not None:
         combined["progress"] = progress
-    caches = sorted({cache for spec in specs for cache in entry_build_caches(spec)})
-    if len(caches) == 1:
-        combined["build_cache"] = caches[0]
-    elif len(caches) > 1:
-        combined["build_cache"] = caches
+    caches = sorted({cache for spec in specs for cache in spec.get("build_caches", ())})
+    if caches:
+        combined["build_caches"] = caches
     return combined
 
 
@@ -385,11 +383,6 @@ class Reservation:
         )
         self.entry["memory_mib"] = charge_mib
         self.entry["memory_source"] = charge_source
-        if is_build_operation(self.entry):
-            self.entry["cold_build"] = is_cold_build(
-                self.entry, warm_builds=read_warm_builds(queue),
-                cache_present=cache_present_for(self.entry),
-            )
         if metadata:
             for key in ("label", "scheduler_revision", "lock_source"):
                 if metadata.get(key) is not None:

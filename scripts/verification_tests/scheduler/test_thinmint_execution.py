@@ -50,7 +50,7 @@ class ThinmintCatalogAndDemandTests(unittest.TestCase):
         real = plan.catalog()
         self.assertEqual(
             real["resources"]["thinmint"],
-            {"locks": ["go"], "shared_locks": ["go"], "workers": "quarter", "build_cache": "go"},
+            {"locks": ["go"], "shared_locks": ["go"], "workers": "quarter", "build_caches": ["go"]},
         )
         # Prefix variants, explicit exclusive, and unknown names stay outside shared catalog.
         for name in ("thinmint-exclusive", "thinmint-LC01", "thinmint-LC03-timing", "ThinMint", "thinmint2"):
