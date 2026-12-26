@@ -138,6 +138,7 @@ store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(),"approvals.y
 	testutil.FailErr(t,"script",os.WriteFile(filepath.Join(root,"capture.sh"),[]byte("pwd\ncat\ncp ../pic.png \"$APP_SNAPSHOT\"\n"),0755))
 	args:=map[string]any{"command":"/bin/sh ../capture.sh < input > marker","snapshot_capture":map[string]any{},"cwd":cwd}
 	raw, err:=f.Invoke(t,t.Context(),"command",args,func(ctx context.Context,args map[string]any,tc tools.ToolContext)(string,error){
+		tc.Turn.TurnOfferedToolBindings = map[string]string{"command":""}
 		return f.Runtime.Executor.Invoke(ctx,"command",args,tc)
 	})
 	for _,name:= range []string{"sub","sub "}{
