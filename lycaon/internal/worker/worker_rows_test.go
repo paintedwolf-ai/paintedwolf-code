@@ -914,7 +914,20 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			if !ok || !slices.Equal(stored.Files, tc.want) || !slices.Equal(stored.EffectiveScope().Paths, []string{"plan.go"}) {
 				t.Fatalf("recovered job %+v, want files %v and planned paths", stored, tc.want)
 			}
-			next := buildContinuationTask(stored, "following")
+			queue := NewSQLServices(f.db, 1).Queue
+			claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: stored.ProjectID, ClaimedBy: "test", ExecutionTarget: stored.ExecutionTarget})
+			testutil.FailErr(t, "claim recovered job", err)
+			res := api.WorkerResult{
+				Status: string(api.WorkerSummaryStatusPartial), Provenance: api.WorkerResultProvenanceCompleteLeg,
+				CompletionReport: &api.WorkerCompletionReport{LegStatus: "partial", Brief: "part one"},
+			}
+			comp, err := queue.store.CompleteJob(t.Context(), claimed.ID, res, claimed.ClaimToken, "", false, "", "", "")
+			testutil.FailErr(t, "complete first part", err)
+			next, ok, err := NewSQLServices(f.db, 1).Queue.reads.ReadTask(t.Context(), comp.NextJobID)
+			testutil.FailErr(t, "read continuation", err)
+			if !ok || comp.NextJobID != NextRoundJobID(stored.ID) {
+				t.Fatalf("no continuation: %+v", comp)
+			}
 			if !slices.Equal(next.Files, tc.want) || !slices.Equal(next.EffectiveScope().Paths, []string{"plan.go"}) {
 				t.Fatalf("continuation %+v, want files %v and planned paths", next, tc.want)
 			}
@@ -1012,5 +1025,24 @@ func TestContinuationPreservesJobFilesApartFromScope(t *testing.T) {
 				t.Fatalf("continuation %+v, want files %v and docs scope", next, tc.want)
 			}
 		})
+	}
+}
+
+func TestInstructionStopsOnUnreadablePriorJob(t *testing.T) {
+	f := newWorkerToolsFixture(t)
+	f.deliver(t, "job-1")
+	f.reg = tools.NewDefaultRegistry()
+	reads := &failingReads{WorkerTasks: f.queue.reads, failures: 1}
+	testutil.FailErr(t, "register", RegisterWorkerTools(f.reg, WorkerToolDeps{
+		Ops: f.ops, Queue: f.queue, Tasks: reads, Plan: plantest.New(t, plantest.Deps(f.records)), ComposePrompt: testComposePrompt,
+	}))
+	_, err := f.run(t, InstructWorkerTool, "continue", map[string]any{"worker": "surveyor", "instructions": "go on"})
+	if !errors.Is(err, errJobUnreadable) || latestJob(t, f.db) != "job-1" {
+		t.Fatalf("instruction with an unreadable last job: %v", err)
+	}
+	var count int
+	testutil.FailErr(t, "count jobs", f.db.QueryRowContext(t.Context(), "SELECT count(*) FROM worker_jobs").Scan(&count))
+	if count != 1 {
+		t.Fatalf("failed read left %d jobs", count)
 	}
 }
