@@ -15,11 +15,8 @@ func TestListByWorkerIgnoresDamagedNeighborAndFailsOnDamagedSelf(t *testing.T) {
 	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, "list-by-worker.db")
 	testdbseed.InsertSession(t, sqlDB, "parent-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, sqlDB, "child-1", testdbseed.DefaultProjectID)
-	testdbseed.InsertSession(t, sqlDB, "child-2", testdbseed.DefaultProjectID)
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'parent-1' WHERE id IN ('child-1', 'child-2')`); err != nil {
-		t.Fatalf("bind child sessions: %v", err)
-	}
+	testdbseed.InsertChildSession(t, sqlDB, "child-1", "parent-1")
+	testdbseed.InsertChildSession(t, sqlDB, "child-2", "parent-1")
 
 	services := worker.NewSQLServices(sqlDB, 2)
 	records := workerrecords.New(sqlDB)
