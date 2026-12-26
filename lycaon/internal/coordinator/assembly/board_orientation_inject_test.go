@@ -87,7 +87,7 @@ func TestBoardEngineReplacesEmptyOrientationWhenFreshnessChanges(t *testing.T) {
 	if !ok || !strings.Contains(block, "Repo: file inventory incomplete") || strings.Contains(block, packboard.RepoEmptyOrientationLine) {
 		t.Fatalf("stale empty orientation not replaced: ok=%v block=%q", ok, block)
 	}
-	if block, ok, _ = engine.PrependBoardIfChanged(t.Context(), sess, reader, run); ok  {
+	if block, ok, _ = engine.PrependBoardIfChanged(t.Context(), sess, reader, run); ok {
 		t.Fatalf("unchanged freshness reinjected: %q", block)
 	}
 	snapshot.Repo.Incomplete, snapshot.Repo.Refreshing = false, false

@@ -43,7 +43,7 @@ func resolveLegTools(
 	}
 	prof, err := agents.Get(agentType)
 	if err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // unknown agent type has no leg tools
 	}
 	profileID := strings.TrimSpace(prof.ToolProfile)
 	if profileID == "" {

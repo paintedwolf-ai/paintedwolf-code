@@ -86,7 +86,7 @@ func TestBoardEngineReinjectsForEachWorkflowRun(t *testing.T) {
 		if engine.BoardWillForceInject(ctx, sess, run) {
 			t.Fatalf("stable run %q predicted redundant injection", runID)
 		}
-		if block, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, run); ok  {
+		if block, ok, _ := engine.PrependBoardIfChanged(ctx, sess, reader, run); ok {
 			t.Fatalf("stable run %q repeated orientation: %q", runID, block)
 		}
 	}
