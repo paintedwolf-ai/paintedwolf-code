@@ -83,6 +83,7 @@ func (f *resumeFixture) park(t *testing.T, source string) (*recordedPark, comman
 func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark, commandprogram.WaitState) {
 	t.Helper()
 	f.waits = nil
+	before := f.parking.count()
 	args := map[string]any{"command": source}
 	if cwd != "" {
 		args["cwd"] = cwd
@@ -102,7 +103,7 @@ func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark,
 			// A wait with no time of its own parks when the inline budget ends;
 			// a short sleep before the parked wait needs the manual clock moved.
 			for _, due := range f.clock.TimersDue() {
-				if due == toolcontract.ProgramInlineWait && f.parking.count() == 0 && f.jobWait() {
+				if due == toolcontract.ProgramInlineWait && f.parking.count() == before && f.jobWait() {
 					f.clock.Advance(due)
 					break
 				}
@@ -292,6 +293,12 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`sleep 600; jobs`:                                                  commandprogram.ResumeGapState,
 		`sleep 600; eval 'echo hi'`:                                        commandprogram.ResumeGapState,
 		`sleep 900 & wait $!; echo "a & b $!"`:                             commandprogram.ResumeGapState,
+		`op=wait; sleep 900 & job=$!; sleep 600; "$op" "$job" && echo done`: commandprogram.ResumeGapState,
+		`op=eval; sleep 600; "$op" 'echo hi'`:                              commandprogram.ResumeGapState,
+		`op=jobs; sleep 600; command "$op"`:                                commandprogram.ResumeGapState,
+		`op=wait; sleep 900 & job=$!; sleep 600; timeout 60 "$op" "$job"`:  commandprogram.ResumeGapState,
+		`op=echo; sleep 600; "$op" hi`:                                     commandprogram.ResumeGapState,
+		`op=wait; f() { "$op" "$job"; }; sleep 900 & job=$!; sleep 600; f`: commandprogram.ResumeGapState,
 		"read v <<E; sleep 600\nbody\nE\necho $v":                          commandprogram.ResumeGapSource,
 		`x=` + strings.Repeat("long", 2<<10) + `; sleep 600; echo "${#x}"`: commandprogram.ResumeGapLength,
 	} {
@@ -417,12 +424,15 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 		})
 	}
 
-	// 3. Generated combinations of job starts, functions, directories, and waits.
+	// 3. Generated combinations of job starts, functions, directories, non-literal
+	//    command names, and waits.
 	cwds := []string{"", "sub"}
 	prefixes := []string{
 		"",
 		"cd a; ",
 		"f() { sleep 50 & }; ",
+		"op=wait; f() { \"$op\" %1; }; ",
+		"op=kill; f() { command \"$op\" -0 %1; }; ",
 	}
 	middles := []string{
 		`sleep 50 &`,
@@ -433,6 +443,11 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 		`if false; then sleep 50 & fi`,
 		`while false; do sleep 50 & done`,
 		`f`,
+		`op=wait; "$op" %1`,
+		`op=kill; command "$op" -0 %1`,
+		`op=jobs; timeout 60 "$op"`,
+		`op=eval; "$op" 'echo hi'`,
+		`op=echo; "$op" hi`,
 		`cd; pwd`,
 		`cd -; echo "$?"`,
 		`echo "a & b"`,

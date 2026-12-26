@@ -504,6 +504,7 @@ func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourc
 		}
 		name, literal := commandsurface.StaticWordText(words[0])
 		if !literal {
+			gap = ResumeGapState
 			return
 		}
 		switch name {
@@ -569,9 +570,13 @@ func unwrapCommandPrefix(words []commandsurface.DeferredWord) []commandsurface.D
 					i++
 				}
 			}
-			// Skip the duration operand.
+			// Skip the duration operand; if nothing follows it (e.g. timeout "$args"),
+			// keep the remaining word so non-literal arguments are treated as unknown.
 			if i >= len(words) {
 				return nil
+			}
+			if i+1 >= len(words) {
+				return words[i:]
 			}
 			words = words[i+1:]
 		default:
