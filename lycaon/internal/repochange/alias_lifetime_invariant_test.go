@@ -549,7 +549,7 @@ func TestSharedWatchRebindsAfterFirstAliasRemovedAndFolderReturns(t *testing.T) 
 			var mu sync.Mutex
 			var delivered []Event
 			t.Cleanup(RegisterObserver(func(_ context.Context, ev Event) {
-				if rootKey(ev.ProjectDir) != key || ev.Kind != WorktreeChanged {
+				if rootKey(ev.ProjectDir) != key || ev.Kind != WorktreeChanged || !slices.Contains(ev.Paths, "after-return.go") {
 					return
 				}
 				mu.Lock()

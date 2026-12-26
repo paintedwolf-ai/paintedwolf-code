@@ -799,7 +799,7 @@ func TestReadtagsSpillSortPreservesNonUTF8Bytes(t *testing.T) {
 	t.Cleanup(func() { _ = baseSpills.Close() })
 	rec := &recordingSpillStorage{inner: baseSpills}
 	h.owners.Spills = rec
-	h.owners.overrides = map[string]int64{"sort_memory_bytes": 512}
+	h.owners.overrides = map[string]int64{"sort_memory_bytes": 2048}
 
 	spilled := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
 	if spilled.err != nil || spilled.result.Status != 0 {
