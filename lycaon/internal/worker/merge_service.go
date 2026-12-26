@@ -101,7 +101,7 @@ type MergeService struct {
 	Evidence  SourceEvidenceContext
 	Workspace WorkerWorkspaceManager
 	Reject    *guidance.StaticRejectFormatter
-	// Results names the worker and result a refused job belongs to.
+	// Names supplies public worker and result handles for pending jobs.
 	Names         JobNamer
 	Sessions      MergeSessionLister
 	Reconcile     MergeReconcileRegistrar
@@ -126,12 +126,6 @@ type MergeService struct {
 // PreviewForSession assesses one overlay without changing state.
 func (s *MergeService) PreviewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	out, err := s.previewForSession(ctx, sessionID, jobID, detail, paths)
-	s.nameRebasedChildren(ctx, &out)
-	return out, err
-}
-
-func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, detail string, paths []string) (api.WorkerMergeResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
 	if s == nil || s.Queue == nil {

@@ -855,7 +855,52 @@ func TestPreviewOverlapCoversOnlySelectedPaths(t *testing.T) {
 	f.merge.Names = overlayJobNamesMap{}
 	preview, err := f.merge.PreviewForSession(ctx, f.parent, "a", "summary", nil)
 	testutil.FailErr(t, "preview without result name", err)
+	summary, err := ProjectOverlayToolResult(preview)
+	testutil.FailErr(t, "preview with missing handle", err)
+	if summary.OverlapGuidance == "" {
+		t.Fatal("missing guidance on unknown overlap")
+	}
 	if preview.UnknownOverlap == nil || preview.UnknownOverlap.UnnamedCount != 1 || len(preview.OverlapOverlayIDs) > 0 {
 		t.Fatalf("missing result name across two paths: %+v, %v", preview.UnknownOverlap, preview.OverlapOverlayIDs)
+	}
+}
+
+func TestPreviewOverlapsNameOnlyPendingResultsOnTheSamePath(t *testing.T) {
+	f := overlayNewSQLFixture(t, map[string][]byte{"base.txt": []byte("base")})
+	paths := []string{"books/chapter", "notes", "separate"}
+	f.seedPendingWorker(t, "chosen", paths, map[string][]byte{"books/chapter": []byte("chapter"), "notes": []byte("mine"), "separate": []byte("local")}, nil)
+	f.seedPendingWorker(t, "editor", []string{"books", "notes"}, map[string][]byte{"books": []byte("book"), "notes": []byte("edited")}, nil)
+	f.seedPendingWorker(t, "author", []string{"books/chapter", "notes/page"}, map[string][]byte{"books/chapter": []byte("first"), "notes/page": []byte("page")}, nil)
+	f.merge.Names = overlayJobNamesMap{"author": {Handle: "r-author"}, "editor": {Handle: "r-editor"}}
+	for _, jobs := range [][]string{nil, {"author"}, {"editor"}, {"author", "editor"}} {
+		f.merge.Sessions = overlayPendingSessionLister{queue: f.svcs.Queue, ids: append([]string{"chosen"}, jobs...)}
+		var want []string
+		for _, id := range jobs {
+			want = append(want, "r-"+id)
+		}
+		result, err := f.merge.PreviewForSession(t.Context(), f.parent, "chosen", "summary", nil)
+		testutil.FailErr(t, "preview shared paths", err)
+		if result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
+			t.Fatalf("jobs %v: handles %v, unknown %+v", jobs, result.OverlapOverlayIDs, result.UnknownOverlap)
+		}
+		summary, err := ProjectOverlayToolResult(result)
+		testutil.FailErr(t, "summarize shared paths", err)
+		if (summary.OverlapGuidance != "") != (len(jobs) > 0) {
+			t.Fatalf("guidance presence for jobs %v", jobs)
+		}
+		if len(jobs) == 0 {
+			if len(summary.SharedCleanPaths) > 0 {
+				t.Fatal("no other pending results")
+			}
+			continue
+		}
+		if len(summary.SharedCleanPaths) != 2 {
+			t.Fatalf("jobs %v: shared clean paths %+v, all statuses %+v", jobs, summary.SharedCleanPaths, result.PathStatus)
+		}
+		for i, row := range summary.SharedCleanPaths {
+			if row.Path != paths[i] || !slices.Equal(row.OverlapOverlayIDs, want) {
+				t.Fatalf("jobs %v: shared row %+v", jobs, row)
+			}
+		}
 	}
 }
