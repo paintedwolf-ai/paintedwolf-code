@@ -3,11 +3,13 @@ package survey
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/repochange"
@@ -145,7 +147,7 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 			}
 		}
 	}
-	if err := v.verifyAbsentPaths(root, selected, added); err != nil {
+	if err := v.verifyAbsentPaths(ctx, root, selected, added); err != nil {
 		return err
 	}
 	if completeListing {
@@ -222,37 +224,56 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 	return nil
 }
 
-func (v *DatabaseView) verifyAbsentPaths(root *os.Root, selected string, added map[string]databaseCapture) error {
-	check := func(name string) error {
-		if !v.acceptsSource(name) {
-			return nil
-		}
-		if _, pinned := v.files[name]; pinned {
-			return nil
-		}
-		if _, pinned := added[name]; pinned {
-			return nil
-		}
-		return verifyAbsent(root, name)
-	}
-	for name, narrowErr := range v.narrow {
-		if narrowErr != nil {
-			continue
-		}
-		if err := check(name); err != nil {
-			return err
+// Only a completed path lookup with no capture establishes absence.
+func (v *DatabaseView) provedAbsent(name string) bool {
+	err, seen := v.narrow[name]
+	_, captured := v.files[name]
+	return seen && err == nil && !captured
+}
+
+func (v *DatabaseView) verifyAbsentPaths(ctx context.Context, root *os.Root, selected string, added map[string]databaseCapture) error {
+	for name := range v.narrow {
+		if v.provedAbsent(name) && v.acceptsSource(name) {
+			if err := verifyAbsent(ctx, root, name); err != nil {
+				return err
+			}
 		}
 	}
-	if selected != "" {
-		return check(selected)
+	if _, captured := added[selected]; selected != "" && !captured && v.acceptsSource(selected) {
+		return verifyAbsent(ctx, root, selected)
 	}
 	return nil
+}
+
+// A case-insensitive lookup can resolve a different spelling. Match the
+// directory entries used by the source walk before trusting a positive lookup.
+func listedName(ctx context.Context, dir *os.Root, name string) (bool, error) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		names, err := f.Readdirnames(256)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if slices.Contains(names, name) {
+			return true, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+	}
 }
 
 // verifyAbsent proves that name still leads to no regular file. It holds each
 // directory open while it looks at the next component, so replacing an
 // ancestor cannot redirect the check, and it never follows a symbolic link.
-func verifyAbsent(root *os.Root, name string) error {
+func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
 	parts := strings.Split(name, "/")
 	dir := root
 	defer func() {
@@ -267,6 +288,13 @@ func verifyAbsent(root *os.Root, name string) error {
 		}
 		if err != nil {
 			return graph.ErrRevoked
+		}
+		listed, err := listedName(ctx, dir, part)
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		if !listed {
+			return nil
 		}
 		if i == len(parts)-1 {
 			if info.Mode().IsRegular() {
