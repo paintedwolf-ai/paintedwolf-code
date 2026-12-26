@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,6 +71,8 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 		return branch
 	}
 
+	session.SetRoundCheckpoints(records.RoundByJob)
+	t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
 	enqueue("job-1")
 	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round 1", err)
@@ -93,6 +96,32 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(second.WorkspaceRoot, "notes.txt")); err != nil {
 		t.Fatalf("round 2 lost what round 1 left: %v", err)
 	}
+
+	check := func(task *api.WorkerTask, want ...string) {
+		t.Helper()
+		paths, err := session.InspectOverlayChanges(t.Context(), task, nil, "")
+		report := BuildChangeReport(t.Context(), *task, ChangeReportDeps{})
+		slices.Sort(paths)
+		slices.Sort(report.ChangedPaths)
+		if err != nil || !slices.Equal(paths, want) || !slices.Equal(report.ChangedPaths, want) {
+			t.Errorf("%s: changes %v (%v), report %v, want %v", task.ID, paths, err, report.ChangedPaths, want)
+		}
+	}
+	check(first, "notes.txt")
+	check(second)
+	testutil.FailErr(t, "edit in second round", os.WriteFile(filepath.Join(second.WorkspaceRoot, "main.go"), []byte("package edited\n"), 0o644))
+	check(second, "main.go")
+	_, err = workspace.PublishBranchCheckpoint(t.Context(), second.WorkspaceRoot)
+	testutil.FailErr(t, "publish before settlement", err)
+	check(second, "main.go")
+	testutil.FailErr(t, "edit after publication", os.WriteFile(filepath.Join(second.WorkspaceRoot, "extra.txt"), []byte("extra\n"), 0o644))
+	check(second, "extra.txt", "main.go")
+	won, err = q.Complete(t.Context(), second, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("settle round 2: won=%v err=%v", won, err)
+	}
+	check(second, "extra.txt", "main.go", "notes.txt")
+	check(first, "notes.txt")
 
 	enqueue("job-solo")
 	solo := claim("job-solo")
