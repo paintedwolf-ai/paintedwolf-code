@@ -47,12 +47,26 @@ func removingBacking(backing string) (os.FileInfo, error) {
 	return staged, nil
 }
 
-func (p *WorkingProof) retireBacking() error {
+// MoveToRemoving moves the storage alongside a previously moved tree.
+// Neither can be cleared until both are out of their live locations.
+func (p *WorkingProof) MoveToRemoving() error {
+	if p.owner == nil {
+		return ErrUnresolvedSettlement
+	}
+	if err := injectFault(p.owner, PhaseRelease, "before_storage_move"); err != nil {
+		return err
+	}
 	if p.backing == "" {
 		return nil
 	}
-	path := removalPath(p.backing)
 	if !p.removing {
+		j, err := p.owner.LoadWorkerJournal(p.worker)
+		if err != nil {
+			return err
+		}
+		if err := p.validate(j); err != nil {
+			return err
+		}
 		identity, err := fspath.EntryIdentity(p.backing)
 		if err != nil {
 			return err
@@ -70,7 +84,18 @@ func (p *WorkingProof) retireBacking() error {
 	if err != nil || staged == nil || !os.SameFile(staged, p.dir) {
 		return errors.Join(ErrUnresolvedSettlement, err)
 	}
-	return clearDirEntries(path)
+	p.removing = true
+	return injectFault(p.owner, PhaseRelease, "after_storage_move")
+}
+
+func (p *WorkingProof) retireBacking() error {
+	if p.backing == "" {
+		return nil
+	}
+	if err := p.MoveToRemoving(); err != nil {
+		return err
+	}
+	return clearDirEntries(removalPath(p.backing))
 }
 
 func (c *Coordinator) withdrawBacking(proof *WorkingProof) error {
@@ -80,9 +105,7 @@ func (c *Coordinator) withdrawBacking(proof *WorkingProof) error {
 	if err != nil {
 		return err
 	}
-	staged := *proof
-	staged.removing = true
-	if err := staged.validate(j); err != nil {
+	if err := proof.validate(j); err != nil {
 		return err
 	}
 	j.BackingDir = ""

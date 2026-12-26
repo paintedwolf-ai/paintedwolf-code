@@ -251,17 +251,29 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof 
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
+	var reclaimed int64
+	if proof.backing != "" {
+		target := proof.backing
+		if proof.removing {
+			target = removalPath(target)
+		}
+		reclaimed = dirSizeBytes(target)
+	}
 	if err := evict(manifest); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	var reclaimed int64
+	if err := injectFault(c, PhaseRelease, "after_tree_clear"); err != nil {
+		return nil, err
+	}
 	var removed []string
 	if proof.backing != "" {
-		reclaimed = dirSizeBytes(proof.backing)
 		if err := proof.retireBacking(); err != nil {
 			return nil, err
 		}
 		if err := c.withdrawBacking(proof); err != nil {
+			return nil, err
+		}
+		if err := injectFault(c, PhaseRelease, "after_storage_withdrawal"); err != nil {
 			return nil, err
 		}
 		removed = append(removed, proof.backing)

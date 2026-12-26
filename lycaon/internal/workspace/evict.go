@@ -47,6 +47,18 @@ func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchE
 		}
 		defer release()
 		return prepare(func(evidence BranchEvidence) error {
+			if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
+				meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+				if err != nil {
+					return err
+				}
+				if meta.Release == nil {
+					return ErrBranchRetained
+				}
+				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage)
+			} else if err != nil {
+				return err
+			}
 			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
 			if err != nil {
 				return err
@@ -54,7 +66,7 @@ func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchE
 			if changes.verified.root == "" {
 				return ErrBranchRetained
 			}
-			return removeEvictedTree(changes.verified)
+			return removeEvictedTree(changes.verified, evidence.Storage)
 		})
 	})
 }
@@ -70,7 +82,7 @@ func WithExclusiveBranch(branchRoot string, fn func() error) error {
 }
 
 // removeEvictedTree requires the caller's exclusive use lease.
-func removeEvictedTree(proof verifiedTree) error {
+func removeEvictedTree(proof verifiedTree, storage *recovery.WorkingProof) error {
 	branchRoot := proof.root
 	if branchRoot == "" {
 		return ErrBranchRetained
@@ -93,12 +105,12 @@ func removeEvictedTree(proof verifiedTree) error {
 		}
 	}
 	if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
-		if err := finishTreeRemoval(branchRoot); err != nil {
+		if err := finishTreeRemoval(branchRoot, storage); err != nil {
 			return err
 		}
 	} else if err != nil {
 		return err
-	} else if err := removeVerifiedTree(proof); err != nil {
+	} else if err := removeVerifiedTree(proof, storage); err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
 	// A rebuild materializes a fresh base, so the old one only holds space. Its bytes that mattered
@@ -146,8 +158,8 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	}
 	if meta.Release != nil && coord != nil {
 		if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
-			if err := m.evictCheckpointStorage(ctx, branchRoot, coord, func(BranchEvidence) error {
-				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity})
+			if err := m.evictCheckpointStorage(ctx, branchRoot, coord, func(evidence BranchEvidence) error {
+				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage)
 			}); err != nil {
 				return SandboxLayout{}, err
 			}
