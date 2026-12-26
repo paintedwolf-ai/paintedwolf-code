@@ -1,5 +1,4 @@
 import { TAURI_PLATFORM } from "../../shared/shell-vocabulary.generated.ts";
-import type { Project } from "./types.ts";
 import {
   isAbsolutePath,
   normalizePathForJail,
@@ -50,16 +49,6 @@ export type ResolveProjectFileErr = {
 export type ResolveProjectFileResult =
   | ResolveProjectFileOk
   | ResolveProjectFileErr;
-
-export function projectMatchesDir(
-  project: Project,
-  projectDir: string,
-): boolean {
-  const normalized = projectDir.replace(/\/$/, "");
-  return project.roots.some(
-    (r) => r.path.replace(/\/$/, "") === normalized,
-  );
-}
 
 export function normalizeRepoRelativePath(relPath: string): string {
   return relPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");

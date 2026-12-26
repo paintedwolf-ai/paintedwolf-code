@@ -1,11 +1,10 @@
 import { createEffect, createRoot, flush } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
-import { createSettingsStore, type SettingsState } from "./settings-store.ts";
+import { createProjectSettingsStore, createSettingsStore, type SettingsState } from "./settings-store.ts";
 import {
   createSettingsInvalidationScheduler,
   SETTINGS_INVALIDATION_MS,
 } from "../settings/settings-invalidation.ts";
-import { emptyProjects } from "../test/projects-fixture.ts";
 import { stubClient } from "../test/client-fixture.ts";
 import { loadSettingsPanel, refreshSettingsSlices } from "../settings/settings-actions.ts";
 import type {
@@ -18,7 +17,7 @@ import type {
 describe("scoped settings projections", () => {
   it("publishes overlay and effective policies together without changing device pricing", () => {
     const device = createSettingsStore();
-    const project = createSettingsStore(undefined, device);
+    const project = createProjectSettingsStore("project-a", device);
     const policy = (model: string): ModelPolicy => ({
       coordinator: { provider_id: "local", model },
       lite: { provider_id: "local", model },
@@ -57,17 +56,17 @@ describe("scoped settings projections", () => {
     }
   });
 
-  it("settles unresolved project scope as a retryable panel error", async () => {
+  it("settles a failed read as a retryable panel error", async () => {
     const store = createSettingsStore();
-    const client = stubClient();
-    await loadSettingsPanel(store, client, [], "providers", "/tmp/missing", { alwaysProjectScope: true });
-    expect(store.panelReady(client, "providers")).toBe(true);
+    const client = stubClient({ getReviewSettings: vi.fn(async () => { throw new Error("offline"); }) });
+    await loadSettingsPanel(store, client, "edit-review");
+    expect(store.panelError(client, "edit-review")).toBe("offline");
   });
 
   it("keeps project policy separate while sharing device providers", async () => {
     const device = createSettingsStore();
-    const a = createSettingsStore(undefined, device);
-    const b = createSettingsStore(undefined, device);
+    const a = createProjectSettingsStore("project-a", device);
+    const b = createProjectSettingsStore("project-b", device);
     const client = {};
     const policy = (model: string): ModelPolicy => ({
       coordinator: { provider_id: "local", model }, lite: { provider_id: "local", model },
@@ -127,8 +126,6 @@ describe("settings invalidation", () => {
             available_sources: [],
           }),
         }) as never,
-      () => emptyProjects,
-      () => undefined,
     );
 
     scheduler.schedule(["providers", "model_policy"]);
@@ -309,7 +306,7 @@ describe("effective limits invalidation", () => {
       const getLimitsSettings = vi.fn(async (projectId?: string) =>
         limitsFixture({ scope: projectId ? "project" : "global", session_spend_ceiling_nano_usd: projectId ? 1240000000 : 5000000000 }));
       const client = stubClient({ getLimitsSettings });
-      const scheduler = createSettingsInvalidationScheduler(store, () => client, () => [], () => "/worktree/path");
+      const scheduler = createSettingsInvalidationScheduler(store, () => client);
       scheduler.schedule(["limits"]);
       await vi.advanceTimersByTimeAsync(SETTINGS_INVALIDATION_MS);
       expect(store.state.limits?.session_spend_ceiling_nano_usd).toBe(5000000000);
@@ -326,12 +323,12 @@ describe("effective limits invalidation", () => {
     const held = new Promise<SettingsLimitsResponse>((resolve) => { finish = resolve; });
     const client = stubClient({ getLimitsSettings: vi.fn(async (projectId?: string) =>
       projectId ? held : limitsFixture({ scope: "global" })) });
-    const old = refreshSettingsSlices(store, client, [], ["limits"]);
+    const old = refreshSettingsSlices(store, client, ["limits"]);
     if (change === "project switch") {
       store.actions.setEffectiveLimits("project-b", limitsFixture({ session_spend_ceiling_nano_usd: 3000000000 }));
     } else {
       await refreshSettingsSlices(store, stubClient({ getLimitsSettings: vi.fn(async () =>
-        limitsFixture({ session_spend_ceiling_nano_usd: 3000000000 })) }), [], ["limits"]);
+        limitsFixture({ session_spend_ceiling_nano_usd: 3000000000 })) }), ["limits"]);
     }
     finish(limitsFixture({ session_spend_ceiling_nano_usd: 2000000000 }));
     await old;
@@ -342,7 +339,7 @@ describe("effective limits invalidation", () => {
   it("does not fabricate project limits when no project projection is active", async () => {
     const store = createSettingsStore();
     const getLimitsSettings = vi.fn(async () => limitsFixture({ scope: "global" }));
-    await refreshSettingsSlices(store, stubClient({ getLimitsSettings }), [], ["limits"]);
+    await refreshSettingsSlices(store, stubClient({ getLimitsSettings }), ["limits"]);
     expect(getLimitsSettings).toHaveBeenCalledExactlyOnceWith();
     expect(store.state.effectiveLimits).toBeUndefined();
   });

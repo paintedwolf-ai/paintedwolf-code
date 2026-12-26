@@ -28,7 +28,6 @@ import {
   runResumeSession,
   type SessionSwitchDeps,
 } from "./session-switch.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 
 const connection = { baseUrl: MSW_API_BASE, apiToken: "msw-tok" };
 
@@ -162,7 +161,7 @@ describe("session transcript hydrate integration", () => {
           appStore.state.activeWorkflowRun,
         );
 
-        await resumeChatSession(appStore, client, demoSession.id, emptyProjects);
+        await resumeChatSession(appStore, client, demoSession.id);
       },
     });
 
@@ -220,7 +219,7 @@ describe("session transcript hydrate integration", () => {
       hasClient: true,
       hydrate: async () => {
         expect(appStore.state.messages).toEqual([]);
-        await resumeChatSession(appStore, client, demoSession.id, emptyProjects);
+        await resumeChatSession(appStore, client, demoSession.id);
       },
     });
 
@@ -267,7 +266,7 @@ describe("session transcript hydrate integration", () => {
       },
     );
 
-    await reconcileActiveScope(appStore, client, emptyProjects);
+    await reconcileActiveScope(appStore, client);
 
     expect(callOrder.indexOf("setWorkflowState")).toBeLessThan(
       callOrder.indexOf("installBaseline"),
@@ -347,7 +346,7 @@ describe("session transcript hydrate integration", () => {
       },
       deps: shellSwitchDeps(appStore),
       hasClient: true,
-      hydrate: () => resumeChatSession(appStore, client, demoSession.id, emptyProjects),
+      hydrate: () => resumeChatSession(appStore, client, demoSession.id),
     });
 
     appStore.actions.setCurrentSession(demoSession);

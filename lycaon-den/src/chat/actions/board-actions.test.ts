@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { stubClient } from "../../test/client-fixture.ts";
 import { loaded, unloaded } from "../../store/load-state.ts";
-import type { BoardView, CheckpointEvent, Project, WorkerTask } from "../../api/types.ts";
+import type { BoardView, CheckpointEvent, WorkerTask } from "../../api/types.ts";
 import type { GitWorkspaceStatus } from "./git-workspace-status.ts";
 import { gitChangesPage, gitStatusSummary } from "../../test/git-status-fixture.ts";
 import {
@@ -37,10 +37,9 @@ describe("createBoardRefreshScheduler", () => {
       },
       actions: { setBoardSnapshot: vi.fn(), setBoardLoad: vi.fn(), setGitStatus },
     };
-    const projects = [{ id: "proj-1", roots: [{ path: "/repo", is_primary: true }] }] as Project[];
-    const scheduler = createBoardRefreshScheduler(appStore as never, () => ({ getBoard, listGitRepos, getGitStatus }) as never, () => projects);
+    const scheduler = createBoardRefreshScheduler(appStore as never, () => ({ getBoard, listGitRepos, getGitStatus }) as never);
     try {
-      scheduler.scheduleBoard("/repo", "sess-1", true);
+      scheduler.scheduleBoard("proj-1", "sess-1", true);
       if (phase === "in flight") {
         await vi.advanceTimersByTimeAsync(BOARD_REFRESH_COALESCE_MS);
         expect(getBoard).toHaveBeenCalledOnce();
@@ -69,8 +68,7 @@ describe("createBoardRefreshScheduler", () => {
     appStore.actions.setCurrentSession({ id: "sess-2", project_id: "proj-2" } as never);
     const getBoard = vi.fn();
     const listGitRepos = vi.fn();
-    const projects = [{ id: "proj-1", roots: [{ path: "/repo", is_primary: true }] }] as Project[];
-    await refreshBoard(appStore, { getBoard, listGitRepos } as never, "/repo", projects, sessionId, { includeGit: true });
+    await refreshBoard(appStore, { getBoard, listGitRepos } as never, "proj-1", sessionId, { includeGit: true });
     expect(getBoard).not.toHaveBeenCalled();
     expect(listGitRepos).not.toHaveBeenCalled();
   });
@@ -88,12 +86,11 @@ describe("createBoardRefreshScheduler", () => {
       },
       actions: { setBoardSnapshot, setBoardLoad: vi.fn() },
     } as never;
-    const projects = [{ id: "proj-1", roots: [] }] as unknown as Project[];
     const client = { getBoard } as never;
 
     await Promise.all([
-      refreshBoardSnapshot(appStore, client, "/repo", projects, "sess-1"),
-      refreshBoardSnapshot(appStore, client, "/repo", projects, "sess-1"),
+      refreshBoardSnapshot(appStore, client, "proj-1", "sess-1"),
+      refreshBoardSnapshot(appStore, client, "proj-1", "sess-1"),
     ]);
 
     expect(getBoard).toHaveBeenCalledOnce();
@@ -124,20 +121,17 @@ describe("createBoardRefreshScheduler", () => {
       },
       actions: { setBoardSnapshot, setBoardLoad: vi.fn() },
     } as never;
-    const projects = [{ id: "proj-1", roots: [] }] as unknown as Project[];
 
     const oldRead = refreshBoardSnapshot(
       appStore,
       oldClient,
-      "/repo",
-      projects,
+      "proj-1",
       "sess-1",
     );
     await refreshBoardSnapshot(
       appStore,
       newClient,
-      "/repo",
-      projects,
+      "proj-1",
       "sess-1",
     );
     resolveOld({ revision: 1 } as unknown as BoardView);
@@ -168,8 +162,7 @@ describe("createBoardRefreshScheduler", () => {
       activity_at: "t",
       updated_at: "t",
     });
-    const projects = [{ id: "proj-1", roots: [] }] as unknown as Project[];
-    const read = refreshBoardSnapshot(appStore, client, "/repo", projects, "sess-1");
+    const read = refreshBoardSnapshot(appStore, client, "proj-1", "sess-1");
     const live = { session_id: "sess-1", now: "live" } as unknown as BoardView;
     appStore.actions.setBoard(live);
     resolveBoard({ session_id: "sess-1", now: "stale" } as unknown as BoardView);
@@ -208,8 +201,7 @@ describe("createBoardRefreshScheduler", () => {
       status: "running",
       created_at: "t",
     }]);
-    const projects = [{ id: "proj-1", roots: [] }] as unknown as Project[];
-    const read = refreshSessionWorkers(appStore, client, "/repo", projects, "sess-1");
+    const read = refreshSessionWorkers(appStore, client, "proj-1", "sess-1");
     appStore.actions.updateWorker({ label: "Worker", worker_id: "worker-1", status: "complete" });
     resolveWorkers([{
       label: "implementer",
@@ -263,9 +255,8 @@ describe("createBoardRefreshScheduler", () => {
       status: "running",
       created_at: "t",
     }]);
-    const projects = [{ id: "proj-1", roots: [] }] as unknown as Project[];
-    const boardRead = refreshBoardSnapshot(appStore, boardClient, "/repo", projects, "sess-1");
-    await refreshSessionWorkers(appStore, workerClient, "/repo", projects, "sess-1");
+    const boardRead = refreshBoardSnapshot(appStore, boardClient, "proj-1", "sess-1");
+    await refreshSessionWorkers(appStore, workerClient, "proj-1", "sess-1");
     resolveBoard({
       session_id: "sess-1",
       roster: [{ job_id: "worker-1", agent_type: "implementer", status: "running" }],
@@ -332,20 +323,13 @@ describe("createBoardRefreshScheduler", () => {
       actions: { setBoardSnapshot, setBoardLoad: vi.fn() },
     } as never;
     const client = { getBoard } as never;
-    const projects = [
-      {
-        id: "proj-1",
-        roots: [{ path: "/repo", is_primary: true }],
-      },
-    ] as Project[];
     const scheduler = createBoardRefreshScheduler(
       appStore,
       () => client,
-      () => projects,
     );
 
-    scheduler.scheduleBoard("/repo", "sess-1");
-    scheduler.scheduleBoard("/repo", "sess-1");
+    scheduler.scheduleBoard("proj-1", "sess-1");
+    scheduler.scheduleBoard("proj-1", "sess-1");
     await vi.advanceTimersByTimeAsync(BOARD_REFRESH_COALESCE_MS);
 
     expect(getBoard).toHaveBeenCalledTimes(1);
@@ -404,25 +388,18 @@ describe("createBoardRefreshScheduler", () => {
       actions: { setBoardSnapshot, setGitStatus, setBoardLoad: vi.fn() },
     };
     const client = { getBoard, listGitRepos, getGitStatus } as never;
-    const projects = [
-      {
-        id: "proj-1",
-        roots: [{ path: "/repo", is_primary: true }],
-      },
-    ] as Project[];
 
     const scheduler = createBoardRefreshScheduler(
       appStore as never,
       () => client,
-      () => projects,
     );
-    scheduler.scheduleBoard("/repo", "sess-1", true);
+    scheduler.scheduleBoard("proj-1", "sess-1", true);
     await vi.advanceTimersByTimeAsync(BOARD_REFRESH_COALESCE_MS);
 
     expect(getBoard).toHaveBeenCalledTimes(1);
     expect(getGitStatus).not.toHaveBeenCalled();
 
-    scheduler.scheduleBoard("/repo", "sess-1");
+    scheduler.scheduleBoard("proj-1", "sess-1");
     await vi.advanceTimersByTimeAsync(BOARD_REFRESH_COALESCE_MS);
 
     expect(getBoard).toHaveBeenCalledTimes(2);
@@ -607,8 +584,7 @@ describe("board+git coalesce helpers", () => {
     const outcome = await maybeRefreshGitAfterBoard(
       appStore,
       { listGitRepos, getGitStatus, listGitChanges } as never,
-      "/repo",
-      [{ id: "proj-1", roots: [{ path: "/repo", is_primary: true }] }] as Project[],
+      "proj-1",
     );
     expect(outcome).toBe("fetched");
     expect(getGitStatus).toHaveBeenCalledOnce();
@@ -621,8 +597,8 @@ describe("foreground list request ordering", () => {
   it("does not let a background worker follow-up supersede the foreground refresh", async () => {
     const appStore = store();
     const response = pending<WorkerTask[]>();
-    const foreground = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => response.promise, listCheckpoints: async () => [] }), "/project", [], "s1");
-    await refreshSessionWorkers(appStore, stubClient({ listWorkers: async () => [], listCheckpoints: async () => [] }), "/project", [], "background");
+    const foreground = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => response.promise, listCheckpoints: async () => [] }), "proj-1", "s1");
+    await refreshSessionWorkers(appStore, stubClient({ listWorkers: async () => [], listCheckpoints: async () => [] }), "proj-1", "background");
     response.resolve([{ label: "implementer", id: "foreground", parent_session_id: "s1", agent_type: "implementer", status: "running", created_at: "t" }]);
     await foreground;
     expect(appStore.state.workers.map((worker) => worker.id)).toEqual(["foreground"]);
@@ -676,8 +652,8 @@ describe("foreground list request ordering", () => {
     const appStore = store();
     const older = pending<WorkerTask[]>();
     const newer = pending<WorkerTask[]>();
-    const oldRead = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => older.promise, listCheckpoints: async () => [] }), "/project", [], "s1");
-    const newRead = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => newer.promise, listCheckpoints: async () => [] }), "/project", [], "s1");
+    const oldRead = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => older.promise, listCheckpoints: async () => [] }), "proj-1", "s1");
+    const newRead = refreshSessionWorkers(appStore, stubClient({ listWorkers: () => newer.promise, listCheckpoints: async () => [] }), "proj-1", "s1");
     const oldRows: WorkerTask[] = [{ label: "implementer", id: "old", parent_session_id: "s1", agent_type: "implementer", status: "running", created_at: "t" }];
     const newRows: WorkerTask[] = [{ ...oldRows[0]!, id: "new" }];
     if (olderFirst) {

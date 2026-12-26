@@ -8,7 +8,6 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import { pendingCheckpointsForSession } from "../../chat/actions/chat-actions.ts";
 import { CheckpointCards } from "./CheckpointCards.tsx";
 import { ComposerChromeSlot } from "../chatview/ComposerChromeSlot.tsx";
-import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 
@@ -148,8 +147,7 @@ describe("CheckpointCards dock exit", () => {
             appStore={appStore}
             client={client}
             sessionId="parent-1"
-            projectDir="/tmp/p"
-            projects={mockProjectsStore()}
+            projectId="project"
           />
         </NoticeReporterProvider>
       </ComposerChromeSlot>
@@ -203,8 +201,7 @@ describe("CheckpointCards dock exit", () => {
             appStore={appStore}
             client={stubClient({ resolveCheckpoint: vi.fn() })}
             sessionId="parent-1"
-            projectDir="/tmp/p"
-            projects={mockProjectsStore()}
+            projectId="project"
           />
         </NoticeReporterProvider>
       </ComposerChromeSlot>
@@ -243,7 +240,7 @@ describe("CheckpointCards dock exit", () => {
       <ComposerChromeSlot slot="checkpoint" present={pendingCheckpointsForSession(appStore, "parent-1").length > 0}>
         <NoticeReporterProvider reporter={testReporter}>
           <CheckpointCards appStore={appStore} client={stubClient({ resolveCheckpoint })} sessionId="parent-1"
-            projectDir="/tmp/p" projects={mockProjectsStore()} onFocusReturn={onFocusReturn} />
+            projectId="project" onFocusReturn={onFocusReturn} />
         </NoticeReporterProvider>
       </ComposerChromeSlot>
     ));

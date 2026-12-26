@@ -38,12 +38,6 @@ export const CACHE_INVARIANTS: InvariantEntry[] = [
     note: "Project state has no projects cache",
   },
   {
-    id: "INV-CACHE-02",
-    class: "forbidden",
-    pattern: "projectIdForPath\\(appStore\\.state\\.projects",
-    roots: denSrc,
-  },
-  {
     id: "INV-CACHE-03",
     class: "required",
     structural: assertCache03,

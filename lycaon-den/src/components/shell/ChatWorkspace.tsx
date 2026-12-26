@@ -75,7 +75,6 @@ type Props = Pick<ShellScope, "shell" | "appStore" | "recents" | "projects"> & {
   >;
   actions: ShellChatActions;
   onboarding: Pick<ReturnType<typeof createShellOnboarding>, "showNoProviderBanner" | "providerGap">;
-  projectDirForChat: () => string;
   splitLive: () => boolean;
   notificationStack: () => JSX.Element;
   showPromoteNudge: () => boolean;
@@ -93,7 +92,6 @@ type Props = Pick<ShellScope, "shell" | "appStore" | "recents" | "projects"> & {
 export function ChatWorkspace(props: Props) {
   const layer = props;
   const {
-    projectDirForChat,
     splitLive,
     notificationStack,
     showPromoteNudge,
@@ -304,7 +302,6 @@ export function ChatWorkspace(props: Props) {
         recents={props.recents}
         projects={props.projects}
         projectId={body.chat.projectId}
-        projectDir={projectDirForChat()}
         sessionId={body.chat.sessionId}
         hasInitialPrompt={
           props.shell.state.foreground?.sessionId === body.chat.sessionId &&
@@ -315,8 +312,8 @@ export function ChatWorkspace(props: Props) {
         selectedWorkerId={selectedWorkerId()}
         onOpenWorker={openWorkers}
         onOpenFiles={props.onOpenFiles}
-        onSend={sendPrompt}
-        onStop={stopChat}
+        onSend={(payload) => sendPrompt(body.chat, payload)}
+        onStop={() => stopChat(body.chat)}
         visionSupport={coordinatorModelVisionSupport(
           props.settingsStore.state.providers,
           props.settingsStore.state.modelPolicy,

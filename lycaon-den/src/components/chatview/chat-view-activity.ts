@@ -15,9 +15,8 @@ import { hasImmediateWaitTransition } from "../../chat/session/wait-target-activ
 import { sameSessionWorkers, sessionWorkers } from "../../chat/actions/chat-actions.ts";
 import { transcriptMessageSnapshot } from "../../chat/transcript/projection/plain-message-rows.ts";
 import { buildChatTranscriptBlocks } from "../../chat/workflow/workflow-spans.ts";
-import { catalogWorkflowRun } from "../../workflow/workflow-run-stack.ts";
+import { shownCatalogRun, shownWorkflowRun } from "../../chat/workflow/workflow-actions.ts";
 import { verboseModePref } from "../../settings/system/debug-prefs.ts";
-import { projectIdForPath } from "../../store/app-state.ts";
 import { sessionLauncherTiles, shouldShowSessionLauncher } from "../../workflow/session-launcher-model.ts";
 import { contiguousWindowRows } from "../../chat/transcript/layout/transcript-window.ts";
 import type { ChatViewProps } from "./chat-view-props.ts";
@@ -162,12 +161,8 @@ export function createChatViewActivity(props: ChatViewProps) {
     },
   });
 
-  const activeRun = () => props.appStore.state.activeWorkflowRun;
-  const catalogRun = () =>
-    catalogWorkflowRun(
-      activeRun(),
-      props.appStore.state.workflowRuns,
-    );
+  const activeRun = () => shownWorkflowRun(props.appStore, props.sessionId);
+  const catalogRun = () => shownCatalogRun(props.appStore, props.sessionId);
 
   // A resident transcript can survive a background switch. Its messages,
   // derived blocks and artifact owner always move together at activation.
@@ -200,15 +195,7 @@ export function createChatViewActivity(props: ChatViewProps) {
     return softPauseWorkerHint(catalogRun(), workers());
   };
 
-  const currentProject = () => {
-    const list = props.projects.state.projects;
-    const id =
-      props.projectId ||
-      projectIdForPath(list, props.projectDir) ||
-      props.appStore.state.currentSession?.project_id ||
-      "";
-    return props.projects.byId(id);
-  };
+  const currentProject = () => props.projects.byId(props.projectId);
   const launcherTiles = () =>
     sessionLauncherTiles(props.appStore.state.workflowCatalog, {
       hasRepo: (currentProject()?.roots.length ?? 0) > 0,

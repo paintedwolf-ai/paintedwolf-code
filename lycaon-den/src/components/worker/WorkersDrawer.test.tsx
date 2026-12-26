@@ -34,7 +34,6 @@ describe("WorkersDrawer", () => {
       <WorkersDrawer
         open
         appStore={appStore}
-        projectDir="/tmp/p"
         workers={[worker]}
         selectedId={worker.id}
         onClose={vi.fn()}
@@ -53,7 +52,6 @@ describe("WorkersDrawer", () => {
       <WorkersDrawer
         open
         appStore={appStore}
-        projectDir="/tmp/p"
         workers={[worker]}
         selectedId={worker.id}
         onClose={onClose}
@@ -76,7 +74,6 @@ describe("WorkersDrawer", () => {
       <WorkersDrawer
         open={false}
         appStore={appStore}
-        projectDir="/tmp/p"
         workers={[worker]}
         selectedId={worker.id}
         onClose={vi.fn()}

@@ -1,3 +1,4 @@
+import { completeChatHydrationAndReplay } from "../../chat/transcript/projection/message-events.ts";
 import { render, screen, waitFor } from "@solidjs/testing-library";
 import { createRoot, flush, Show } from "solid-js";
 import { expect, it, vi } from "vitest";
@@ -157,7 +158,7 @@ it("holds a bound launch chat until its admitted user message arrives or the ses
   );
   expect(chatPayloadAvailable(bound)).toBe(false);
 
-  appStore.actions.completeChatSessionHydration();
+  completeChatHydrationAndReplay(appStore);
   expect(chatPayloadAvailable(bound)).toBe(false);
 
   // Conclusive session failure exits the wait so normal error recovery is reachable.

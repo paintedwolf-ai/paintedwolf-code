@@ -149,7 +149,7 @@ export function Shell(props: ShellProps) {
     openWorkers, closeDrawer, openNotificationSession, revealInTranscript} = sessionDrawer;
   const { modelsChecked, showOnboardingGate, suppressShellForFirstRun,
     providerGap, showNoProviderBanner, observeProviders, observeBootFallback } =
-    createShellOnboarding(props.appStore, props.projects, props.settingsStore);
+    createShellOnboarding(props.appStore, props.settingsStore);
 
   installShellNavigationSinks({
     ...scope, openStageWithPlacement: (stage, arrival, open) => openStageWithPlacement(stage, arrival, open),
@@ -176,9 +176,6 @@ export function Shell(props: ShellProps) {
     launchSurface,
     chatPayloadAvailable,
   } = createShellWorkspacePresentation(scope);
-
-  const projectDirForChat = () =>
-    props.appStore.state.currentSession?.workspace_path?.trim() ?? "";
 
   const { attentionIndex, recentChatEntries } = createShellAttention({
     shell: props.shell, appStore: props.appStore, attention: props.attention,
@@ -226,7 +223,7 @@ export function Shell(props: ShellProps) {
     sendPrompt,
     resumeSpendLimitedChat,
     stopChat,
-  } = createShellChatActions({ ...scope, projectDirForChat });
+  } = createShellChatActions(scope);
 
   const openBudgetsSettings = () =>
     routeToStage("settings", () => openSettings("debug"));
@@ -400,12 +397,6 @@ export function Shell(props: ShellProps) {
     if (arrival === "routed") routeToStage(stage, open);
     else open();
   });
-
-  const settingsProjectDir = () =>
-    projectDirForChat() ||
-    activeProject()?.roots.find((r) => r.is_primary)?.path ||
-    activeProject()?.roots[0]?.path ||
-    undefined;
 
   const { backFor, sourceBack, titlebarBack, stageBack, stageTabs } = createShellWorkspaceContext({
     ...scope, routedReturn, showConversation, splitFitClaim, closeDrawer, presentedChat,
@@ -584,7 +575,7 @@ export function Shell(props: ShellProps) {
               showConversation={showConversation} homeLaunch={homeLaunch} focusComposer={() => setPendingRegionFocus("composer")}
               startOpenFolder={startOpenFolder} openCloneDialog={openCloneDialog}
               deleteProject={deleteProject} setFoldersPanelProjectId={setFoldersPanelProjectId}
-              settingsProjectDir={settingsProjectDir} setSecurityScannersFeature={setSecurityScannersFeature}
+              setSecurityScannersFeature={setSecurityScannersFeature}
               selectContextSection={selectContextSection} openProjectTrustSettings={openProjectTrustSettings}
               openExtensionsSettings={openExtensionsSettings} openStageWithPlacement={openStageWithPlacement}
               openSearch={openSearch} revealInTranscript={revealInTranscript}
@@ -593,8 +584,8 @@ export function Shell(props: ShellProps) {
         }
         drawer={
           <ShellSessionDrawerHost
-        appStore={props.appStore} projects={props.projects.state.projects} projectDir={projectDirForChat()}
-        sessionId={activeChat()?.sessionId} content={sessionDrawer.drawerContent()}
+        appStore={props.appStore} projects={props.projects.state.projects}
+        chat={activeChat()} content={sessionDrawer.drawerContent()}
         selectedWorkerId={sessionDrawer.selectedWorkerId()}
         workerFocus={sessionDrawer.workerDrawerFocus()} onWorkerFocusHandled={sessionDrawer.acknowledgeDrawerFocus}
         backgroundHydrate={nav() === "projects"}
@@ -619,7 +610,7 @@ export function Shell(props: ShellProps) {
                 sessionDrawer={sessionDrawer} panes={panes}
                 actions={{ sendPrompt, stopChat, resumeSpendLimitedChat }}
                 onboarding={{ showNoProviderBanner, providerGap }}
-                projectDirForChat={projectDirForChat} splitLive={splitLive}
+                splitLive={splitLive}
                 notificationStack={notificationStack} showPromoteNudge={showPromoteNudge}
                 showNoFolderBanner={showNoFolderBanner} onPromote={openMoveDialog}
                 dismissDraftPromoteBanner={dismissDraftPromoteBanner}

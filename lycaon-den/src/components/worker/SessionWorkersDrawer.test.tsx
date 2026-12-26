@@ -25,7 +25,7 @@ function mountDrawer(initialOpen: boolean) {
   const [open, setOpen] = createSignal(initialOpen);
   const unownedReads: boolean[] = [];
   const props = {
-    appStore, projects: [], projectDir: "/fixture", sessionId: "session",
+    appStore, projects: [], projectId: "project", sessionId: "session",
     selectedId: worker.id, backgroundHydrate: true, onClose: () => {},
     get open() {
       // JSX logical expressions may allocate a memo in their generated getter.

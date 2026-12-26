@@ -65,7 +65,7 @@ async function mountTwoRounds(source: "own" | "summary") {
   const appStore = createAppStore();
   appStore.actions.applyWorkerTranscriptRows("child-1", [...round("job-1", 1, source), ...round("job-2", 3, source)]);
   const [workers, setWorkers] = createSignal([worker("job-1", 1), worker("job-2", 2)]);
-  render(() => <WorkerTranscript workerId="job-2" workers={workers()} appStore={appStore} projectDir="/tmp/p" />);
+  render(() => <WorkerTranscript workerId="job-2" workers={workers()} appStore={appStore} />);
   await waitFor(() => expect(chicklet("job-1")).toBeTruthy());
   await waitFor(() => expect(chicklet("job-2")).toBeTruthy());
   // A roster refresh delivers new row objects for the same worker.

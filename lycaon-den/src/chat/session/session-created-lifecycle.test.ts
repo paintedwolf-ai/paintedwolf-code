@@ -42,7 +42,7 @@ describe("session-lifecycle", () => {
       listBlueprints,
     });
 
-    await refreshCreatedSessionBoard(appStore, client, projects, "/tmp/p", "sess-new");
+    await refreshCreatedSessionBoard(appStore, client, projects, "proj-1", "sess-new");
 
     expect(client.listProjects).toHaveBeenCalledTimes(1);
     expect(client.getBoard).toHaveBeenCalledWith("proj-1", "sess-new");

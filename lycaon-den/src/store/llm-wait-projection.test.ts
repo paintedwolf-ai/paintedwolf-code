@@ -549,7 +549,7 @@ describe("model wait projection, reconnect, ordering, and session isolation", ()
         { active_llm_call_seq: 12, active_llm_call_epoch: "ep-1" },
       ),
     );
-    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "/repo", emptyTranscript, []);
+    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "proj-1", emptyTranscript);
     expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-boot");
     expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("awaiting_response");
 
@@ -568,7 +568,7 @@ describe("model wait projection, reconnect, ordering, and session isolation", ()
       writes: 1,
       tokens: {},
     });
-    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "/repo", emptyTranscript, []);
+    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "proj-1", emptyTranscript);
     expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.callId).toBe("call-live");
     expect(store1.state.sessionActivity["sess-1"]?.llmTurn?.waitPhase).toBe("capacity_backoff");
 
@@ -585,7 +585,7 @@ describe("model wait projection, reconnect, ordering, and session isolation", ()
       writes: 1,
       tokens: {},
     });
-    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "/repo", emptyTranscript, []);
+    await applySessionTranscriptSnapshot(store1, mockClient, "sess-1", "proj-1", emptyTranscript);
     expect(store1.state.sessionActivity["sess-1"]?.llmTurn).toBeUndefined();
 
     const store2 = createAppStore();
@@ -595,7 +595,7 @@ describe("model wait projection, reconnect, ordering, and session isolation", ()
         active_llm_call_epoch: "ep-1",
       }),
     );
-    await applySessionTranscriptSnapshot(store2, mockClient, "sess-2", "/repo", emptyTranscript, []);
+    await applySessionTranscriptSnapshot(store2, mockClient, "sess-2", "proj-1", emptyTranscript);
     expect(store2.state.sessionActivity["sess-2"]?.llmTurn).toBeUndefined();
   });
 

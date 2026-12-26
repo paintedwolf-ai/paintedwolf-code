@@ -52,7 +52,6 @@ type Props = {
   workerId: string | null;
   workers: readonly WorkerTask[];
   appStore: AppStore;
-  projectDir: string;
   rootRefs?: readonly ResolveProjectRoot[];
   emptyLabel?: string;
   scrollToFocus?: WorkerDrawerFocus;
@@ -62,7 +61,6 @@ type Props = {
 type WorkerTranscriptPaneProps = {
   worker: Accessor<WorkerTask>;
   appStore: AppStore;
-  projectDir: string;
   rootRefs?: readonly ResolveProjectRoot[];
   setPaneEl: (el: HTMLDivElement) => void;
   dispatchPrompt: Accessor<string>;
@@ -220,7 +218,6 @@ function WorkerTranscriptPane(props: WorkerTranscriptPaneProps) {
             branchWorkspace={jobWorkspace()}
             checkpointClient={getLycaonClient()}
             checkpointAppStore={props.appStore}
-            projectDir={props.projectDir}
             activeRootId={props.worker().workspace_root_id?.trim() || undefined}
             workerRounds={props.roundJoin()}
           />
@@ -453,7 +450,6 @@ export function WorkerTranscript(props: Props) {
             <WorkerTranscriptPane
               worker={worker as Accessor<WorkerTask>}
               appStore={props.appStore}
-              projectDir={props.projectDir}
               rootRefs={props.rootRefs}
               setPaneEl={(el) => {
                 paneEl = el;

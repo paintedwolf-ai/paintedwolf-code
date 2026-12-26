@@ -7,7 +7,6 @@ import {
   recordCreatedSessionInRecents,
   refreshCreatedSessionBoard,
 } from "../../chat/session/session-lifecycle.ts";
-import type { SessionScope } from "../../chat/session/session-scope.ts";
 import {
   runCreateSession,
   shellSessionSwitchGeneration,
@@ -39,20 +38,6 @@ export function stageSwitchKind(
   const current = shell.state.activeProjectId;
   if (!current || current === targetProjectId) return "same-project";
   return "cross-project";
-}
-
-export function projectDirForScope(
-  projects: ProjectsStore,
-  appStore: AppStore,
-  scope: SessionScope,
-): string {
-  const project = projects.byId(scope.projectId);
-  return (
-    project?.roots.find((r) => r.is_primary)?.path ??
-    project?.roots[0]?.path ??
-    appStore.state.currentSession?.workspace_path?.trim() ??
-    ""
-  );
 }
 
 export function assertHydratedForeground(
@@ -148,7 +133,7 @@ export function createSessionCreation(options: {
         deps: {
           ...baseDeps,
           prepareProject: (id) =>
-            prepareProjectScope(options.appStore, options.projects, id),
+            prepareProjectScope(options.appStore, id),
         },
         hasClient: true,
         create: async ({ shouldApply }) => {
@@ -181,7 +166,6 @@ export function createSessionCreation(options: {
                 options.appStore,
                 activeClient,
                 scope.sessionId,
-                options.projects.state.projects,
                 { projectId: scope.projectId, shouldApply },
                 options.recents,
               );
@@ -194,17 +178,11 @@ export function createSessionCreation(options: {
           );
         },
         afterEnrich: (hydratedScope) => {
-          const projectDir = projectDirForScope(
-            options.projects,
-            options.appStore,
-            hydratedScope,
-          );
-          if (!projectDir) return;
           // The board and its git read land with the workspace.
           void workspacePreparation(hydratedScope.projectId).run(
             "session-board",
             () => refreshCreatedSessionBoard(
-              options.appStore, activeClient, options.projects, projectDir, hydratedScope.sessionId,
+              options.appStore, activeClient, options.projects, hydratedScope.projectId, hydratedScope.sessionId,
             ),
           );
         },

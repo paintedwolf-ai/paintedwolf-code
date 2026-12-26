@@ -11,7 +11,6 @@ import { reconcileActiveScope } from "./session-reconcile.ts";
 import { applyMessageEvent } from "../transcript/projection/message-events.ts";
 import { advanceTranscriptAnnouncement } from "../transcript/presentation/transcript-live-announcement.ts";
 import type { Message, Session } from "../../api/types.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { withBootstrap } from "./session-lifecycle-test-fixture.ts";
 import * as appConnection from "../../platform/connection/app-connection.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -126,7 +125,7 @@ describe("resumeChatSession cache", () => {
       listCheckpoints: vi.fn(async () => []),
     });
 
-    await resumeChatSession(appStore, client, "sess-a", emptyProjects, undefined, {
+    await resumeChatSession(appStore, client, "sess-a", undefined, {
       projectId: "proj-1",
     });
 
@@ -158,7 +157,6 @@ describe("resumeChatSession cache", () => {
       appStore,
       client,
       "sess-stale",
-      emptyProjects,
       undefined,
       {
         projectId: "proj-1",
@@ -261,7 +259,7 @@ describe("resumeChatSession cache", () => {
       listCheckpoints: vi.fn(async () => []),
     });
 
-    await resumeChatSession(appStore, client, "sess-a", emptyProjects, undefined, {
+    await resumeChatSession(appStore, client, "sess-a", undefined, {
       projectId: "proj-1",
     });
 
@@ -319,7 +317,7 @@ describe("resumeChatSession cache", () => {
       listCheckpoints: vi.fn(async () => []),
     });
 
-    await reconcileActiveScope(appStore, client, emptyProjects);
+    await reconcileActiveScope(appStore, client);
     expect(getSessionChatCache({ projectId: "proj-1", sessionId: "sess-a" })?.messages.map((m) => m.id)).toEqual(["m1", "a1"]);
 
     tracked = advanceTranscriptAnnouncement(tracked.state, "sess-a", appStore.state.messages);
@@ -435,7 +433,7 @@ describe("resumeChatSession cache", () => {
         listBlueprints: vi.fn(async () => []),
       });
 
-      await resumeChatSession(appStore, client, "sess-a", emptyProjects, undefined, {
+      await resumeChatSession(appStore, client, "sess-a", undefined, {
         projectId: "proj-1",
       });
 
@@ -539,7 +537,7 @@ describe("resumeChatSession cache", () => {
     });
 
     await expect(
-      resumeChatSession(appStore, client, "sess-a", emptyProjects, undefined, {
+      resumeChatSession(appStore, client, "sess-a", undefined, {
         projectId: "proj-1",
       }),
     ).rejects.toThrow("reconcile failed");

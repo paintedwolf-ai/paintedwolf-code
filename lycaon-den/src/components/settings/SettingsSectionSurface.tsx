@@ -1,7 +1,6 @@
 import { createEffect } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import type { LycaonClient } from "../../api/client.ts";
-import type { Project } from "../../api/types.ts";
 import type { SettingsStore } from "../../store/settings-store.ts";
 import { loadSettingsPanel, type SettingsStorePanel } from "../../settings/settings-actions.ts";
 import { usePresentationParticipant } from "../../ui/presentation-context.tsx";
@@ -12,9 +11,6 @@ export function SettingsSectionSurface(props: {
   panel?: SettingsStorePanel;
   client: LycaonClient | null;
   store: SettingsStore;
-  projects: readonly Project[];
-  projectDir?: string;
-  projectScope?: boolean;
   children: JSX.Element;
 }) {
   const live = useResidentLive();
@@ -26,7 +22,7 @@ export function SettingsSectionSurface(props: {
     retry: () => {
       if (!props.client || !props.panel) return;
       props.store.invalidate();
-      void loadSettingsPanel(props.store, props.client, props.projects, props.panel, props.projectDir, { alwaysProjectScope: props.projectScope });
+      void loadSettingsPanel(props.store, props.client, props.panel);
     },
   });
   let activated = false;
@@ -34,7 +30,7 @@ export function SettingsSectionSurface(props: {
     if (!active || !client || !panel) return;
     if (activated) store.invalidate();
     activated = true;
-    void loadSettingsPanel(store, client, props.projects, panel, props.projectDir, { alwaysProjectScope: props.projectScope });
+    void loadSettingsPanel(store, client, panel);
   });
   return <>{props.children}</>;
 }

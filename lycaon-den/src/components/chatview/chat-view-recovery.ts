@@ -44,12 +44,15 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
       .finally(() => { if (active) setRecoverPreviewLoading(false); });
     return () => { active = false; };
   }, false));
+  // The store holds the messages of the chat in front.
+  const shownMessages = () =>
+    props.appStore.state.currentSession?.id === props.sessionId ? props.appStore.state.messages : [];
   const lastAskId = createMemo(() =>
-    lastRewindAnchorId(props.appStore.state.messages),
+    lastRewindAnchorId(shownMessages()),
   );
 
   const turnHasProgress = createMemo(() => {
-    const messages = props.appStore.state.messages;
+    const messages = shownMessages();
     const anchorId = lastAskId();
     if (!anchorId) return false;
     const anchorIdx = messages.findIndex((m) => m.id === anchorId);
@@ -74,7 +77,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   };
 
   const recoveryAction = (action: "continue" | "retry", text: string) => {
-    const afterMessageId = props.appStore.state.messages.at(-1)?.id;
+    const afterMessageId = shownMessages().at(-1)?.id;
     if (!afterMessageId) return undefined;
     return () => sendWithStreamFollow({
       text, recovery: { action, after_message_id: afterMessageId },
@@ -82,7 +85,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   };
 
   const retryLastAsk = () => {
-    const messages = props.appStore.state.messages;
+    const messages = shownMessages();
     const id = lastAskId();
     const ask = id ? messages.find((m) => m.id === id) : undefined;
     const text = ask?.content?.trim();
@@ -96,7 +99,7 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
   };
 
   const rewindAndRetryLastAsk = () => {
-    const messages = props.appStore.state.messages;
+    const messages = shownMessages();
     const id = lastAskId();
     const ask = id ? messages.find((m) => m.id === id) : undefined;
     const text = ask?.content?.trim();
@@ -116,7 +119,6 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
             appStore: props.appStore,
             projectId: props.projectId,
             sessionId: props.sessionId,
-            projectDir: props.projectDir,
             projects: props.projects.state.projects,
           },
           { action: "rewind", messageId: id, text, operationId: crypto.randomUUID() },
@@ -157,7 +159,6 @@ export function createChatViewRecovery(props: ChatViewProps, options: RecoveryOp
           appStore: props.appStore,
           projectId: props.projectId,
           sessionId: props.sessionId,
-          projectDir: props.projectDir,
           projects: props.projects.state.projects,
         },
         target,

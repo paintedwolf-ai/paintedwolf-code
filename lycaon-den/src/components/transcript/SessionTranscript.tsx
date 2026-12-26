@@ -68,7 +68,6 @@ type Props = {
   layout?: TranscriptLayout;
   checkpointClient?: import("../../api/client.ts").LycaonClient | null;
   checkpointAppStore?: import("../../store/app-state-model.ts").AppStore;
-  projectDir?: string;
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
   /** Session's active root; bare paths in this transcript resolve against it. */
@@ -551,7 +550,6 @@ export function SessionTranscript(props: Props) {
               projectId={props.projectId}
               rootRefs={props.rootRefs}
               activeRootId={props.activeRootId}
-              projectDir={props.projectDir}
               exploreContext={exploreContext()}
               onExploreInSearch={props.onExploreInSearch}
               activePendingPhaseId={props.activePendingPhaseId}
@@ -674,7 +672,6 @@ export function SessionTranscript(props: Props) {
                                       rootRefs={props.rootRefs}
                                       activeRootId={props.activeRootId}
                                       branchJobId={props.branchJobId}
-                                      projectDir={props.projectDir}
                                       exploreContext={exploreContext()}
                                       revealSessionId={props.sessionId?.trim() || undefined}
                                       onExploreInSearch={props.onExploreInSearch}

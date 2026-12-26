@@ -206,16 +206,16 @@ export function ShellChatColumn(props: {
   );
 }
 
-type SessionDrawerHostProps = Omit<SessionDrawerProps, "sessionId"> & {
-  /** The session the drawer belongs to; none mounts nothing. */
-  sessionId: string | undefined;
+type SessionDrawerHostProps = Omit<SessionDrawerProps, "projectId" | "sessionId"> & {
+  /** The chat the drawer belongs to; none mounts nothing. */
+  chat: ActiveChat | null | undefined;
 };
 
 /** The session's drawer, kept mounted so worker transcripts stay warm while it is closed. */
 export function ShellSessionDrawerHost(props: SessionDrawerHostProps) {
   return (
-    <ShowLatest when={props.sessionId} by={(sessionId) => sessionId}>
-      {(sessionId) => <SessionDrawer {...props} sessionId={sessionId()} />}
+    <ShowLatest when={props.chat} by={(chat) => chat.sessionId}>
+      {(chat) => <SessionDrawer {...props} projectId={chat().projectId} sessionId={chat().sessionId} />}
     </ShowLatest>
   );
 }

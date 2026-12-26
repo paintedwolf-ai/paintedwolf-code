@@ -1,7 +1,6 @@
 /** Shell foreground binding — project id + session id. */
 export type SessionScope = {
   projectId: string;
-  projectDir?: string;
   sessionId: string;
   /** Session originated from a submitted Home draft. */
   initialPrompt?: true;

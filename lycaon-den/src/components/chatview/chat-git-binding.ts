@@ -2,7 +2,6 @@ import { createEffect, createSignal, untrack, type Accessor } from "solid-js";
 import type { LycaonClient } from "../../api/client.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import type { createProjectsStore } from "../../store/projects-store.ts";
-import { projectIdForPath } from "../../store/app-state.ts";
 import { currentChatId, resolveGitWorktreeTarget } from "../../store/git-cache-actions.ts";
 import { repoWorktreeChoice } from "../git/git-worktree-inspection.ts";
 import { loadWorktreeInventory } from "../git/worktree-inventory.ts";
@@ -32,7 +31,6 @@ import { openFilesSurface } from "../../platform/navigation/open-files-surface.t
 type ChatGitOptions = {
   appStore: Accessor<AppStore>;
   projects: Accessor<ReturnType<typeof createProjectsStore>>;
-  projectDir: Accessor<string>;
   projectId: Accessor<string>;
   sessionId: Accessor<string>;
   clientOrThrow: () => LycaonClient;
@@ -49,12 +47,13 @@ function groupCommitPrompt(rootPath: string): string {
 }
 
 export function createChatGitBinding(options: ChatGitOptions) {
-  const { appStore, projects, projectDir, projectId, sessionId,
+  const { appStore, projects, projectId, sessionId,
     clientOrThrow, chatNotices, sendWithStreamFollow } = options;
-  const gitProjectId = () =>
-    projectIdForPath(projects().state.projects, projectDir()) ??
-    appStore().state.currentSession?.project_id ??
-    "";
+  // The store holds the repositories of the chat in front, so a page behind it has none to act on.
+  const gitProjectId = () => {
+    const id = projectId();
+    return appStore().state.currentSession?.project_id?.trim() === id ? id : "";
+  };
 
   const gitSessionId = () => sessionId()?.trim() || undefined;
 
@@ -163,6 +162,7 @@ export function createChatGitBinding(options: ChatGitOptions) {
     await runRefreshRepos(projectId);
   },
   onScopePin: (pin) => {
+    if (!gitProjectId()) return;
     appStore().actions.setGitScopePin(pin);
   },
   onSelectRepo: (repoId) =>
@@ -296,6 +296,7 @@ export function createChatGitBinding(options: ChatGitOptions) {
     );
   },
   onGroupCommit: () => {
+    if (!gitProjectId()) return;
     if (gitResolvedScope().kind !== "repo" && (appStore().state.gitRepos?.length ?? 0) > 1) {
       return;
     }

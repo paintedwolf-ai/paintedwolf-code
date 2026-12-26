@@ -4,7 +4,6 @@ import { createAppStore } from "../../store/app-state.ts";
 import type { Message } from "../../api/types.ts";
 import { buildChatTranscriptBlocks } from "../workflow/workflow-spans.ts";
 import { applySessionTranscriptSnapshot } from "./session-transcript-hydrate.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 
 describe("applySessionTranscriptSnapshot", () => {
   it("sets workflow runs before messages so transcript render is safe", async () => {
@@ -62,14 +61,13 @@ describe("applySessionTranscriptSnapshot", () => {
       appStore,
       client,
       "sess-1",
-      "/tmp/p",
+      "proj-1",
       {
         messages,
         watermark: 0,
         turn_clocks: {},
         turn_loads: {},
       },
-      emptyProjects,
     );
 
     expect(callOrder.indexOf("workflow")).toBeLessThan(
@@ -104,14 +102,13 @@ describe("applySessionTranscriptSnapshot", () => {
       appStore,
       client,
       "sess-1",
-      "/tmp/p",
+      "proj-1",
       {
         messages: [],
         watermark: 0,
         turn_clocks: {},
         turn_loads: {},
       },
-      emptyProjects,
     );
 
     const installed = appStore.state.workflowRuns.find((run) => run.id === "run-1");
@@ -194,14 +191,13 @@ describe("applySessionTranscriptSnapshot", () => {
       appStore,
       client,
       "sess-1",
-      "/tmp/p",
+      "proj-1",
       {
         messages,
         watermark: 0,
         turn_clocks: {},
         turn_loads: {},
       },
-      emptyProjects,
     );
 
     expect(appStore.state.workers).toEqual([

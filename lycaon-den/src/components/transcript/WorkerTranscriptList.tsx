@@ -39,7 +39,6 @@ export type WorkerTranscriptListProps = {
   rootRefs?: readonly ResolveProjectRoot[];
   /** Session's active root; bare paths in these rows resolve against it. */
   activeRootId?: string;
-  projectDir?: string;
   exploreContext: CitationExploreContext;
   onExploreInSearch?: (query: string) => void;
   activePendingPhaseId?: string | null;

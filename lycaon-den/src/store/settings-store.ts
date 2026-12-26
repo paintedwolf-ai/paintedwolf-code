@@ -54,6 +54,8 @@ export type SettingsStoreActions = {
 };
 
 export type SettingsStore = {
+  /** The project whose settings these are; absent for the device's own. */
+  readonly projectId?: string;
   state: SettingsState;
   actions: SettingsStoreActions;
   load: (client: object, panel: string, fetch: () => Promise<Partial<SettingsState>>, refresh?: boolean) => Promise<void>;
@@ -62,8 +64,25 @@ export type SettingsStore = {
   invalidate: () => void;
 };
 
+/** Settings of one project. Whatever reads or writes through it can reach no other. */
+export type ProjectSettingsStore = SettingsStore & { readonly projectId: string };
+
 export function createSettingsStore(
   initial: Readonly<SettingsState> = INITIAL_SETTINGS_STATE,
+): SettingsStore {
+  return buildSettingsStore(initial);
+}
+
+export function createProjectSettingsStore(
+  projectId: string,
+  device: SettingsStore,
+  initial: Readonly<SettingsState> = INITIAL_SETTINGS_STATE,
+): ProjectSettingsStore {
+  return { ...buildSettingsStore(initial, device), projectId };
+}
+
+function buildSettingsStore(
+  initial: Readonly<SettingsState>,
   device?: SettingsStore,
 ): SettingsStore {
   let current: SettingsState = { ...initial };

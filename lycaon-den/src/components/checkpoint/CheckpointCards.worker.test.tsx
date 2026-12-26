@@ -7,7 +7,6 @@ import type { PendingCheckpoint } from "../../chat/checkpoint/checkpoint-model.t
 import { dockVisibleCheckpointId } from "../../chat/checkpoint/redirect-target.ts";
 import { approvalReviewTarget, reviewPendingApproval } from "../../chat/checkpoint/approval-review.ts";
 import { CheckpointCards } from "./CheckpointCards.tsx";
-import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { toolApprovalFixture } from "../../chat/checkpoint/approval-test-fixtures.ts";
 import {
@@ -63,7 +62,7 @@ describe("CheckpointCards dock", () => {
       [toolApproval("cp-reopening", "parent-1")]);
     const { getByTestId } = render(() => <div data-testid="retained-pane" inert>
       <NoticeReporterProvider reporter={testReporter}>
-        <CheckpointCards appStore={appStore} client={mockClient()} sessionId="parent-1" projectDir="/tmp/p" projects={mockProjectsStore()} />
+        <CheckpointCards appStore={appStore} client={mockClient()} sessionId="parent-1" projectId="project" />
       </NoticeReporterProvider>
     </div>);
     const target = { sessionId: "parent-1", checkpointId: "cp-reopening" };
@@ -81,7 +80,7 @@ describe("CheckpointCards dock", () => {
     appStore.actions.setPendingCheckpoints("parent-1", appStore.state.sessionViewEpoch, appStore.state.checkpointEventEpoch,
       ["cp-1", "cp-2", "cp-3", "cp-4", "cp-5"].map(id => toolApproval(id, "parent-1")));
     const { getByTestId } = render(() => <NoticeReporterProvider reporter={testReporter}>
-      <CheckpointCards appStore={appStore} client={mockClient()} sessionId="parent-1" projectDir="/tmp/p" projects={mockProjectsStore()} />
+      <CheckpointCards appStore={appStore} client={mockClient()} sessionId="parent-1" projectId="project" />
     </NoticeReporterProvider>);
     reviewPendingApproval({ sessionId: "parent-1", checkpointId: "cp-5" });
     await waitFor(() => expect(document.activeElement).toBe(getByTestId("tool-approval-card")));
@@ -118,8 +117,7 @@ describe("CheckpointCards dock", () => {
           appStore={appStore}
           client={mockClient()}
           sessionId="parent-1"
-          projectDir="/tmp/p"
-          projects={mockProjectsStore()}
+          projectId="project"
         />
       </NoticeReporterProvider>
     ));
@@ -143,8 +141,7 @@ describe("CheckpointCards dock", () => {
           appStore={appStore}
           client={mockClient()}
           sessionId="parent-1"
-          projectDir="/tmp/p"
-          projects={mockProjectsStore()}
+          projectId="project"
         />
       </NoticeReporterProvider>
     ));
@@ -179,8 +176,7 @@ describe("CheckpointCards dock", () => {
           appStore={appStore}
           client={mockClient()}
           sessionId="parent-1"
-          projectDir="/tmp/p"
-          projects={mockProjectsStore()}
+          projectId="project"
         />
       </NoticeReporterProvider>
     ));
@@ -210,8 +206,7 @@ describe("CheckpointCards dock", () => {
               appStore={appStore}
               client={mockClient()}
               sessionId="parent-1"
-              projectDir="/tmp/p"
-              projects={mockProjectsStore()}
+              projectId="project"
             />
           </NoticeReporterProvider>
         </div>
@@ -275,8 +270,7 @@ describe("CheckpointCards dock", () => {
           appStore={appStore}
           client={mockClient()}
           sessionId="parent-1"
-          projectDir="/tmp/p"
-          projects={mockProjectsStore()}
+          projectId="project"
         />
       </NoticeReporterProvider>
     ));
@@ -337,8 +331,7 @@ describe("CheckpointCards dock", () => {
           appStore={appStore}
           client={mockClient()}
           sessionId="parent-1"
-          projectDir="/tmp/p"
-          projects={mockProjectsStore()}
+          projectId="project"
         />
       </NoticeReporterProvider>
     ));

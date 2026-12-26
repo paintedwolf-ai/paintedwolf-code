@@ -3,7 +3,6 @@ import { createAppStore } from "../../store/app-state.ts";
 import { resumeChatSession } from "./session-lifecycle.ts";
 import { clearSessionChatCacheForTests } from "./session-chat-cache.ts";
 import { buildChatTranscriptBlocks } from "../workflow/workflow-spans.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { withBootstrap, stalledRecents } from "./session-lifecycle-test-fixture.ts";
 
 describe("resumeChatSession hydration", () => {
@@ -54,7 +53,7 @@ describe("resumeChatSession hydration", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await resumeChatSession(appStore, client, "sess-1", emptyProjects);
+    await resumeChatSession(appStore, client, "sess-1");
 
     expect(client.getWorkflowRun).toHaveBeenCalledWith("run-1");
     expect(appStore.state.workflowRuns).toEqual([terminalRun]);
@@ -139,7 +138,7 @@ describe("resumeChatSession hydration", () => {
       originalInstall(sessionId, next, watermark);
     });
 
-    await resumeChatSession(appStore, client, "sess-1", emptyProjects);
+    await resumeChatSession(appStore, client, "sess-1");
 
     expect(callOrder.indexOf("activeRun")).toBeLessThan(
       callOrder.indexOf("installBaseline"),
@@ -182,7 +181,7 @@ describe("resumeChatSession hydration", () => {
     });
 
     // A missing run is an enrichment gap; the rows still open.
-    await resumeChatSession(appStore, client, "sess-1", emptyProjects);
+    await resumeChatSession(appStore, client, "sess-1");
 
     expect(appStore.state.messages.map((m) => m.id)).toEqual(["m1"]);
     const blocks = buildChatTranscriptBlocks(
@@ -235,7 +234,7 @@ describe("resumeChatSession recents and cancellation", () => {
     });
     const signal = new AbortController().signal;
 
-    await resumeChatSession(appStore, client, "sess-1", emptyProjects, recents, {
+    await resumeChatSession(appStore, client, "sess-1", recents, {
       projectId: "proj-1",
       signal,
     });

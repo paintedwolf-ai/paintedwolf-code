@@ -1,4 +1,3 @@
-import type { Project } from "../../api/types.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import {
   refreshSessionWorkers,
@@ -20,8 +19,8 @@ const COST_REFRESH_THROTTLE_MS = 5000;
 const COST_REFRESH_LIVE_MS = 1000;
 
 export type SessionInvalidationSchedulers = {
-  scheduleWorkers: (projectDir: string, sessionId: string) => void;
-  scheduleBoard: (projectDir: string, sessionId: string, includeGit?: boolean) => void;
+  scheduleWorkers: (projectId: string, sessionId: string) => void;
+  scheduleBoard: (projectId: string, sessionId: string, includeGit?: boolean) => void;
   scheduleCost: (refresh: () => Promise<void>) => void;
   scheduleWorkflow: (refresh: () => Promise<void>) => void;
   scheduleProgress: (refresh: () => Promise<void>) => void;
@@ -31,10 +30,9 @@ export type SessionInvalidationSchedulers = {
 export function createSessionInvalidationSchedulers(
   appStore: AppStore,
   getClient: () => LycaonClient | null,
-  projects: () => readonly Project[],
   isCostLive: () => boolean,
 ): SessionInvalidationSchedulers {
-  let workersTarget: { projectDir: string; sessionId: string } | undefined;
+  let workersTarget: { projectId: string; sessionId: string } | undefined;
   let refreshCost: { run: () => Promise<void>; epoch: number; client: LycaonClient | null } | undefined;
   let refreshWorkflow: (() => Promise<void>) | undefined;
   let refreshProgressProjection: (() => Promise<void>) | undefined;
@@ -46,8 +44,7 @@ export function createSessionInvalidationSchedulers(
     await refreshSessionWorkers(
       appStore,
       client,
-      target.projectDir,
-      projects(),
+      target.projectId,
       target.sessionId,
     );
     await refreshCoordinatorContext(appStore, client, target.sessionId).catch(
@@ -58,7 +55,6 @@ export function createSessionInvalidationSchedulers(
   const board: BoardRefreshScheduler = createBoardRefreshScheduler(
     appStore,
     getClient,
-    projects,
   );
   const cost = createThrottledAsyncScheduler(
     async () => {
@@ -76,12 +72,12 @@ export function createSessionInvalidationSchedulers(
   }, SESSION_PROJECTION_COALESCE_MS);
 
   return {
-    scheduleWorkers: (projectDir, sessionId) => {
-      workersTarget = { projectDir, sessionId };
+    scheduleWorkers: (projectId, sessionId) => {
+      workersTarget = { projectId, sessionId };
       workers.schedule();
     },
-    scheduleBoard: (projectDir, sessionId, includeGit) => {
-      board.scheduleBoard(projectDir, sessionId, includeGit);
+    scheduleBoard: (projectId, sessionId, includeGit) => {
+      board.scheduleBoard(projectId, sessionId, includeGit);
     },
     scheduleCost: (refresh) => {
       refreshCost = { run: refresh, epoch: appStore.state.sessionViewEpoch, client: getClient() };

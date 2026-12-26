@@ -2,12 +2,9 @@ import { createSettingsDraft } from "../../../settings/settings-draft.ts";
 import { For, Show, createEffect, createMemo, untrack } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ContentReviewRule } from "../../../api/types.ts";
-import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
 import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
-import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
-import type { createProjectsStore } from "../../../store/projects-store.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { SettingsEditorTitle, EditReviewIcon } from "../SettingsEditorTitle.tsx";
@@ -16,15 +13,9 @@ import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
 
-type ProjectsStore = ReturnType<typeof createProjectsStore>;
-
 type Props = {
   client: LycaonClient;
-  appStore: AppStore;
   settingsStore: SettingsStore;
-  projects: ProjectsStore;
-  projectDir?: string;
-  alwaysProjectScope?: boolean;
 };
 
 function cloneRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
@@ -45,17 +36,13 @@ export function EditReviewSettingsPanel(props: Props) {
       return JSON.stringify(review.review_paths) !== JSON.stringify(rules());
     },
     save: async () => {
-      const { projectId } = resolveEditorSettingsScope(
-        props.alwaysProjectScope,
-        props.projectDir,
-        props.projects.state.projects,
-      );
-      props.settingsStore.actions.setError(undefined);
+      const store = props.settingsStore;
+      store.actions.setError(undefined);
       try {
-        const updated = await props.client.updateReviewSettings({ review_paths: rules() }, projectId);
-        props.settingsStore.actions.setReview(updated);
+        const updated = await props.client.updateReviewSettings({ review_paths: rules() }, store.projectId);
+        store.actions.setReview(updated);
       } catch (err) {
-        props.settingsStore.actions.setError(
+        store.actions.setError(
           err instanceof Error ? err.message : String(err),
         );
       }

@@ -9,7 +9,6 @@ import {
   sendChatPrompt,
 } from "./session/session-lifecycle.ts";
 import { applyMessageEvent } from "./transcript/projection/message-events.ts";
-import { emptyProjects } from "../test/projects-fixture.ts";
 
 const DEMO_PROJECT_ID = "00000000-0000-4000-8000-000000000001";
 
@@ -101,9 +100,7 @@ describe("chat integration", () => {
       recents,
       async () => client,
       "sess-1",
-      DEMO_PROJECT_ID,
-      "/tmp/p",
-      emptyProjects, "Hi",
+      DEMO_PROJECT_ID, "Hi",
     );
 
     expect(client.sendPrompt).toHaveBeenCalledWith("sess-1", expect.objectContaining({
@@ -183,8 +180,6 @@ describe("chat integration", () => {
       async () => client,
       "sess-1",
       DEMO_PROJECT_ID,
-      "/tmp/p",
-      emptyProjects,
       "Hi",
       undefined,
       undefined,
@@ -267,8 +262,6 @@ describe("chat integration", () => {
       async () => client,
       "sess-1",
       DEMO_PROJECT_ID,
-      "/tmp/p",
-      emptyProjects,
       "Hi",
       undefined,
       undefined,
@@ -339,9 +332,7 @@ describe("chat integration", () => {
       recents,
       async () => client,
       "sess-1",
-      DEMO_PROJECT_ID,
-      "/tmp/p",
-      emptyProjects, "Hi",
+      DEMO_PROJECT_ID, "Hi",
     );
 
     expect(inFlightDuringPost).toBe(true);
@@ -394,8 +385,6 @@ describe("chat integration", () => {
       async () => client,
       "sess-1",
       DEMO_PROJECT_ID,
-      "/tmp/p",
-      emptyProjects,
       "Hi",
     );
 
@@ -445,7 +434,7 @@ describe("chat integration", () => {
       listBlueprints: vi.fn().mockResolvedValue([]),
     });
 
-    await sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "/tmp/p", emptyProjects, "Hi");
+    await sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "Hi");
 
     appStore.actions.mergeSession({
       id: "sess-1",
@@ -504,7 +493,7 @@ describe("chat integration", () => {
     });
 
     await expect(
-      sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "/tmp/p", emptyProjects, "Hi"),
+      sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "Hi"),
     ).rejects.toThrow("invalid_request");
 
     expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toBeUndefined();
@@ -556,7 +545,7 @@ describe("chat integration", () => {
     });
 
     await expect(
-      sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "/tmp/p", emptyProjects, "Hi"),
+      sendChatPrompt(appStore, recents, async () => client, "sess-1", DEMO_PROJECT_ID, "Hi"),
     ).rejects.toThrow(/review its recorded actions/i);
 
     expect(appStore.state.sessionActivity["sess-1"]?.promptSubmissions).toBeUndefined();
@@ -648,7 +637,7 @@ describe("chat integration", () => {
       appStore,
       client,
       projects,
-      projectDir,
+      "proj-uuid",
       "sess-new",
     );
 

@@ -100,7 +100,7 @@ describe("the worker drawer's Activity section", () => {
       } as never);
       const appStore = createAppStore();
       appStore.actions.applyWorkerTranscriptRows("child-1", asWorkerChildSession(messages));
-      render(() => <WorkerTranscript workerId="job-1" workers={[worker("job-1", 1)]} appStore={appStore} projectDir="/tmp/p" />);
+      render(() => <WorkerTranscript workerId="job-1" workers={[worker("job-1", 1)]} appStore={appStore} />);
       expect(inChat.length).toBeGreaterThan(0);
       await waitFor(() => expect(identity()).toEqual(inChat));
     });
@@ -157,7 +157,7 @@ describe("the worker drawer's Activity section", () => {
       const appStore = createAppStore();
       appStore.actions.applyWorkerTranscriptRows("child-1", [...round("job-1"), ...round("job-2")]);
       const view = render(() => (
-        <WorkerTranscript workerId="job-2" workers={[worker("job-1", 1), worker("job-2", 2)]} appStore={appStore} projectDir="/tmp/p" />
+        <WorkerTranscript workerId="job-2" workers={[worker("job-1", 1), worker("job-2", 2)]} appStore={appStore} />
       ));
       const task = () => view.container.querySelector<HTMLElement>('[data-testid="worker-dispatch"] [data-markdown-source]');
       await waitFor(() => expect(task()?.dataset.markdownSource).toBe(replaced));
@@ -177,7 +177,7 @@ describe("the worker drawer's Activity section", () => {
         }, { kind: "session", project_id: "proj-1", session_id: "parent-1" }));
       }
       const view = render(() => <WorkerTranscript workerId="job-2" workers={sessionWorkers(appStore, "parent-1")}
-        appStore={appStore} projectDir="/tmp/p" />);
+        appStore={appStore} />);
       await waitFor(() => expect(view.getAllByTestId("worker-history-round")).toHaveLength(2));
       expect(getWorkerHistory.mock.calls[0]?.slice(0, 2)).toEqual([
         "proj-1", expect.objectContaining({ sessionId: "parent-1", worker: "rec-1" }),
@@ -191,7 +191,7 @@ describe("the worker drawer's Activity section", () => {
         const appStore = createAppStore();
         appStore.actions.applyWorkerTranscriptRows("child-1", reversed ? [...rows].reverse() : rows);
         render(() => (
-          <WorkerTranscript workerId="job-2" workers={[worker("job-1", 1), worker("job-2", 2)]} appStore={appStore} projectDir="/tmp/p" />
+          <WorkerTranscript workerId="job-2" workers={[worker("job-1", 1), worker("job-2", 2)]} appStore={appStore} />
         ));
         const evidence = () => new Map(drawn.filter((r) => r.component === "CitationEvidenceChicklet").map((r) => [r.key, r.props.grounding]));
         await waitFor(() => expect(evidence().get("job-2-answer")).toEqual(grounding("two")));
@@ -227,7 +227,7 @@ describe("the worker drawer's Activity section", () => {
       expect(ids()).toEqual(session.map((m) => m.id));
       expect(listSessionMessages.mock.calls.map(([sessionId]) => sessionId)).toEqual(["child-1", "child-1"]);
 
-      render(() => <WorkerTranscript workerId="job-2" workers={workers} appStore={appStore} projectDir="/tmp/p" />);
+      render(() => <WorkerTranscript workerId="job-2" workers={workers} appStore={appStore} />);
       const answers = [...new Set(drawn.filter((r) => r.component === "AssistantChatTurn").map((r) => r.key))];
       expect(answers).toEqual(["job-1-answer", "job-2-answer"]);
       await waitFor(() => expect(drawn.some((r) => r.component === "UserBubble" && r.key === "job-2-brief")).toBe(true));

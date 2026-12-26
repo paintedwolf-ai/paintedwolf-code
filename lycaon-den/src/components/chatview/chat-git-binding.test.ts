@@ -79,7 +79,6 @@ function bindingFor(client: ReturnType<typeof stubClient>, appStore: ReturnType<
     return createChatGitBinding({
       appStore: () => appStore,
       projects: () => projects,
-      projectDir: () => "/work/app",
       projectId: () => project.id,
       sessionId: () => "session-1",
       clientOrThrow: () => client,
@@ -100,6 +99,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
@@ -135,6 +135,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
@@ -162,6 +163,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitStatus({
       available: true,
       repo_id: REPO_ID,
@@ -213,6 +215,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const reportError = vi.fn();
 
@@ -255,6 +258,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     const { revision: _revision, refreshing: _refreshing, ...shown } = summaryOf({});
     appStore.actions.setGitStatus({ ...shown, files: [] });
     const reportError = vi.fn();
@@ -295,6 +299,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     const { revision: _revision, refreshing: _refreshing, ...shown } = summaryOf({});
     appStore.actions.setGitStatus({ ...shown, files: [] });
     const reportError = vi.fn();
@@ -345,6 +350,7 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
     const { revision: _revision, refreshing: _refreshing, ...shown } = summaryOf({});
     appStore.actions.setGitStatus({ ...shown, files: [] });
@@ -357,7 +363,7 @@ describe("chat Git binding", () => {
     const binding = bindingFor(client, appStore, reportError);
     flush(() => binding.onPush());
     appStore.actions.setBoard(board);
-    const boardRefresh = maybeRefreshGitAfterBoard(appStore, client, "/work/app", [project]);
+    const boardRefresh = maybeRefreshGitAfterBoard(appStore, client, project.id);
     await new Promise((resolve) => setTimeout(resolve, 0));
     finishPush({ repo_id: REPO_ID, revision: 2, refreshing: false });
     await boardRefresh;
@@ -385,8 +391,9 @@ describe("chat Git binding", () => {
     });
     setLycaonClientForTest(client);
     const appStore = createAppStore();
+    appStore.actions.setCurrentSession(catalogSession("session-1", project.id));
     appStore.actions.setGitRepos([repo], REPO_ID);
-    appStore.actions.setGitWorktreeTarget(project.id, "", REPO_ID, "wt-pin");
+    appStore.actions.setGitWorktreeTarget(project.id, "session-1", REPO_ID, "wt-pin");
     const reportError = vi.fn();
 
     const binding = bindingFor(client, appStore, reportError);
@@ -487,7 +494,7 @@ describe("chat Git binding", () => {
       const repoId = appStore.state.gitActiveRepoId;
       appStore.actions.setBoard({ git: { available: true, repo_id: repoId, label: "app", branch: "main", dirty: false,
         staged_count: 0, unstaged_count: 0, others: [], others_truncated: 0 } } as unknown as BoardView);
-      void maybeRefreshGitAfterBoard(appStore, client, "/work/app", [project]);
+      void maybeRefreshGitAfterBoard(appStore, client, project.id);
     } },
   ] as const;
 

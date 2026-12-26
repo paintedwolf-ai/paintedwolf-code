@@ -98,8 +98,7 @@ describe("ShellHeaderTitlebar session tabs", () => {
         <ShellSessionDrawerHost
           appStore={appStore}
           projects={[]}
-          projectDir="/repo"
-          sessionId="s1"
+          chat={{ projectId: "project", sessionId: "s1" }}
           content={content()}
           selectedWorkerId="w1"
           workerFocus={null}

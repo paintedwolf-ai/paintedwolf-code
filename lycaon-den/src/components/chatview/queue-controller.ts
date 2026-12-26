@@ -16,6 +16,7 @@ import type { AppStore } from "../../store/app-state-model.ts";
 
 export type QueueControllerDeps = {
   appStore: AppStore;
+  projectId: Accessor<string>;
   sessionId: Accessor<string>;
   /** Marks an explicit user send. */
   onSend?: () => void;
@@ -55,7 +56,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     const client = getLycaonClient();
     if (!client) return;
     const sessionId = deps.sessionId();
-    const projectId = deps.appStore.state.currentSession?.project_id ?? "";
+    const projectId = deps.projectId();
     void action(deps.appStore, client, sessionId).catch((err: unknown) => {
       // Queue failures have no inline status surface.
       reportSessionNoticeError(err, projectId, sessionId);

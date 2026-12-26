@@ -24,7 +24,6 @@ type Props = {
   onOpenWorker?: (workerId: string, opts?: import("../../chat/worker/workers-model.ts").OpenWorkerOptions) => void;
   checkpointClient?: LycaonClient | null;
   checkpointAppStore?: AppStore;
-  projectDir?: string;
   visibleTurnActive: boolean;
   projectId?: string;
   rootRefs?: readonly import("../../api/project-path.ts").ResolveProjectRoot[];
@@ -108,7 +107,6 @@ export function ChatSpanBlocks(props: Props) {
           visibleTurnActive={props.visibleTurnActive}
           checkpointClient={props.checkpointClient}
           checkpointAppStore={props.checkpointAppStore}
-          projectDir={props.projectDir}
           projectId={props.projectId}
           rootRefs={props.rootRefs}
           activeRootId={props.activeRootId}

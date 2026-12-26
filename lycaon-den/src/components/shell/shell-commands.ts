@@ -343,7 +343,7 @@ export function registerShellCommands(deps: Dependencies) {
     const chat = deps.activeChat();
     if (!chat) return;
     if (!isChatActivityLive(deps.appStore, chat.sessionId)) return;
-    void deps.stopChat();
+    void deps.stopChat(chat);
   });
 }
 

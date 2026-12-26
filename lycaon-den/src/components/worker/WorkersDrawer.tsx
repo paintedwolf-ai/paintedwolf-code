@@ -12,7 +12,6 @@ import { WorkerTranscript } from "./WorkerTranscript.tsx";
 type Props = {
   open: boolean;
   appStore: AppStore;
-  projectDir: string;
   rootRefs?: readonly ResolveProjectRoot[];
   workers: WorkerTask[];
   selectedId: string | null;
@@ -45,7 +44,6 @@ export function WorkersDrawer(props: Props) {
         workerId={props.selectedId}
         workers={props.workers}
         appStore={props.appStore}
-        projectDir={props.projectDir}
         rootRefs={props.rootRefs}
         scrollToFocus={props.scrollToFocus}
         onScrollToFocusHandled={props.onScrollToFocusHandled}

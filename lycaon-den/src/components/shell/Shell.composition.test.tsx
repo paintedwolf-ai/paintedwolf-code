@@ -38,7 +38,7 @@ vi.mock("./WorkspaceOverlays.tsx", () => ({ WorkspaceOverlays: (p: typeof seams.
 vi.mock("./ChatWorkspace.tsx", () => ({ ChatWorkspace: (p: typeof seams.chat) => { createEffect(() => ({ ...p }), (next) => { seams.chat = next; }); return <div data-testid="chat-boundary" />; } }));
 vi.mock("../../platform/runtime.ts", async (original) => ({ ...(await original<typeof import("../../platform/runtime.ts")>()), isTauriRuntime: () => false, usesCustomWindowChrome: () => false, tauriDragRegionProps: () => ({}) }));
 vi.mock("../../platform/connection/app-connection.ts", async (original) => ({ ...(await original<typeof import("../../platform/connection/app-connection.ts")>()),
-  getLycaonClient: () => seams.client, projectEventsAreSubscribed: () => true,
+  getLycaonClient: () => seams.client,
   subscribeProjectEvents: () => undefined, waitForProjectEvents: async () => true,
   onCLIOpenEvent: (receive: (event: CLIOpenEvent) => void) => {
     seams.cliOpen = receive;
@@ -108,7 +108,6 @@ describe("shell composition across navigation", () => {
   it("routes workspace-local stages, settings, and overlays while retaining the foreground chat", async () => {
     const { shell } = await mountShell();
     await waitFor(() => expect(seams.chat?.chat.sessionId).toBe("session"));
-    expect(seams.chat.projectDirForChat()).toBe("/garden");
     seams.sidebar.goToContextStage("files");
     await waitFor(() => expect(seams.stages.has("stage:project:files")).toBe(true));
     expect(shell.state.foreground?.sessionId).toBe("session");

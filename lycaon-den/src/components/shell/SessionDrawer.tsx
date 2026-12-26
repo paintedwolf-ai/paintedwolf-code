@@ -17,7 +17,7 @@ import type { SessionDrawerContent } from "./shell-session-drawer.ts";
 export type SessionDrawerProps = {
   appStore: AppStore;
   projects: readonly Project[];
-  projectDir: string;
+  projectId: string;
   sessionId: string;
   content: SessionDrawerContent | null;
   selectedWorkerId: string | null;
@@ -75,7 +75,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
       <SessionWorkersDrawer
         appStore={props.appStore}
         projects={props.projects}
-        projectDir={props.projectDir}
+        projectId={props.projectId}
         sessionId={props.sessionId}
         open={workerOpen()}
         selectedId={props.selectedWorkerId}

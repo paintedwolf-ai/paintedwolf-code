@@ -12,7 +12,6 @@ import { upgradeSessionMode } from "./session-mode-upgrade.ts";
 import { sendChatPrompt } from "./session-lifecycle.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { Session } from "../../api/types.ts";
-import { emptyProjects } from "../../test/projects-fixture.ts";
 import { deferred, stalledRecents } from "./session-lifecycle-test-fixture.ts";
 
 describe("sendChatPrompt", () => {
@@ -57,7 +56,7 @@ describe("sendChatPrompt", () => {
     store.actions.setCurrentSession(idle);
     const client = promptClient({ sendPrompt: vi.fn().mockResolvedValue({ status, session_revision: 7 }) });
     const send = sendChatPrompt(store, stalledRecents(), async () => client,
-      idle.id, idle.project_id, idle.workspace_path, emptyProjects, "Hi");
+      idle.id, idle.project_id, "Hi");
     if (disposition === "reject") {
       await expect(send).rejects.toThrow();
       expect(store.state.pendingSends[idle.id]?.length ?? 0).toBe(0);
@@ -83,7 +82,7 @@ describe("sendChatPrompt", () => {
     const prepared = deferred<LycaonClient>();
     setDraftSessionMode(appStore, "sess-1", "ask");
     const sending = sendChatPrompt(appStore, stalledRecents(), () => prepared.promise,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "How does this work?");
+      "sess-1", "proj-1", "How does this work?");
     setDraftSessionMode(appStore, "sess-1", "agent");
     expect(sessionModeView(appStore, "sess-1").admissionPending).toBe(true);
     prepared.resolve(client);
@@ -99,7 +98,7 @@ describe("sendChatPrompt", () => {
     const client = promptClient({ updateSession: () => patch.promise });
     const upgrade = upgradeSessionMode(appStore, client, "sess-1");
     await sendChatPrompt(appStore, stalledRecents(), async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Try again", undefined, undefined, undefined,
+      "sess-1", "proj-1", "Try again", undefined, undefined, undefined,
       { recovery: { action: "continue", after_message_id: "last-progress" } });
     expect(client.sendPrompt).toHaveBeenCalledWith("sess-1", expect.objectContaining({
       mode: "agent", recovery: { action: "continue", after_message_id: "last-progress" },
@@ -116,7 +115,7 @@ describe("sendChatPrompt", () => {
     const references = [{ kind: "external-file" as const, project_id: "proj-1", path: "/outside/notes.txt" },
       { kind: "external-folder" as const, project_id: "proj-1", path: "/outside/folder" }];
     await sendChatPrompt(appStore, stalledRecents(), async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Edit these", undefined, references);
+      "sess-1", "proj-1", "Edit these", undefined, references);
     expect(client.sendPrompt).toHaveBeenCalledWith("sess-1", expect.objectContaining({ references }));
   });
 
@@ -126,7 +125,7 @@ describe("sendChatPrompt", () => {
     const client = promptClient();
     const recovery = { action: "continue" as const, after_message_id: "last-progress" };
     await sendChatPrompt(appStore, stalledRecents(), async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Keep going",
+      "sess-1", "proj-1", "Keep going",
       undefined, undefined, undefined, { recovery });
     expect(client.sendPrompt).toHaveBeenCalledWith("sess-1", expect.objectContaining({
       text: "Keep going", recovery,
@@ -142,7 +141,7 @@ describe("sendChatPrompt", () => {
 
     const sending = sendChatPrompt(
       appStore, stalledRecents(), () => prepared.promise,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi",
+      "sess-1", "proj-1", "Hi",
       undefined, undefined, undefined, { onPendingSend },
     );
 
@@ -168,7 +167,7 @@ describe("sendChatPrompt", () => {
       const prepared = deferred<LycaonClient>();
       const onPendingSend = vi.fn();
       const sending = sendChatPrompt(appStore, stalledRecents(), () => prepared.promise,
-        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Next",
+        "sess-1", "proj-1", "Next",
         undefined, undefined, undefined, { onPendingSend });
       expect(appStore.state.pendingSends["sess-1"]?.at(-1)).toMatchObject({
         kind: "queued_prompt", text: "Next", state: "sending",
@@ -187,7 +186,7 @@ describe("sendChatPrompt", () => {
     appStore.actions.setCurrentSession({ ...idle, status: "busy" });
     const prepared = deferred<LycaonClient>();
     const sending = sendChatPrompt(appStore, stalledRecents(), () => prepared.promise,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Next");
+      "sess-1", "proj-1", "Next");
     expect(appStore.state.pendingSends["sess-1"]?.[0]?.kind).toBe("queued_prompt");
     prepared.resolve(promptClient({ sendPrompt: vi.fn().mockRejectedValue(new Error("Admission failed")) }));
     await expect(sending).rejects.toThrow("Admission failed");
@@ -202,7 +201,7 @@ describe("sendChatPrompt", () => {
       resetSessionSnapshotReads(appStore.actions);
       appStore.actions.invalidateSessionViewRequests();
       return client;
-    }, "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi",
+    }, "sess-1", "proj-1", "Hi",
     undefined, undefined, undefined, { shouldSend: (prepared) => prepared === client });
     expect(client.sendPrompt).toHaveBeenCalledOnce();
   });
@@ -214,7 +213,7 @@ describe("sendChatPrompt", () => {
     const prepared = deferred<LycaonClient>();
     let current = true;
     const sending = sendChatPrompt(appStore, stalledRecents(), () => prepared.promise,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi",
+      "sess-1", "proj-1", "Hi",
       undefined, undefined, undefined, { shouldSend: () => current });
     current = false;
     prepared.resolve(client);
@@ -230,7 +229,7 @@ describe("sendChatPrompt", () => {
     const accepted = deferred<Awaited<ReturnType<LycaonClient["sendPrompt"]>>>();
     const client = promptClient({ sendPrompt: vi.fn(() => accepted.promise) });
     const sending = sendChatPrompt(appStore, stalledRecents(), async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi");
+      "sess-1", "proj-1", "Hi");
     await vi.waitFor(() => expect(client.sendPrompt).toHaveBeenCalledOnce());
     resetSessionSnapshotReads(appStore.actions);
     appStore.actions.holdPromptSubmission("sess-1", "newer-backend-prompt");
@@ -255,7 +254,7 @@ describe("sendChatPrompt", () => {
       getSession: vi.fn(() => new Promise<Session>(() => undefined)),
     });
     const sending = sendChatPrompt(appStore, stalledRecents(), async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi");
+      "sess-1", "proj-1", "Hi");
     await vi.waitFor(() => expect(client.sendPrompt).toHaveBeenCalledOnce());
     appStore.actions.setLLMCallStatus({
       session_id: "sess-1", call_id: "new-call", status: "active",
@@ -275,7 +274,7 @@ describe("sendChatPrompt", () => {
     const accepted = deferred<Awaited<ReturnType<LycaonClient["sendPrompt"]>>>();
     const client = promptClient({ sendPrompt: vi.fn(() => accepted.promise) });
     const sending = sendChatPrompt(appStore, stalledRecents(), async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi");
+      "sess-1", "proj-1", "Hi");
     await vi.waitFor(() => expect(client.sendPrompt).toHaveBeenCalledOnce());
     appStore.actions.setCurrentSession({ ...idle, id: "sess-2" });
     accepted.resolve({ status: "queued", operation_id: "sub-1", message_id: "m-1", session_revision: 7 });
@@ -293,7 +292,7 @@ describe("sendChatPrompt", () => {
     await expect(
       sendChatPrompt(
         appStore, stalledRecents(), () => Promise.reject(new Error("offline")),
-        "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi",
+        "sess-1", "proj-1", "Hi",
       ),
     ).rejects.toThrow("offline");
 
@@ -311,7 +310,7 @@ describe("sendChatPrompt", () => {
 
     await sendChatPrompt(
       appStore, recents, async () => client,
-      "sess-1", "proj-1", "/tmp/p", emptyProjects, "Hi",
+      "sess-1", "proj-1", "Hi",
     );
 
     expect(client.sendPrompt).toHaveBeenCalledOnce();

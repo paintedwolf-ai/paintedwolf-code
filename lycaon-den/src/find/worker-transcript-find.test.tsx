@@ -52,7 +52,6 @@ describe("worker transcript findable adapter", () => {
         workerId="job-1"
         workers={[completeWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -113,7 +112,6 @@ describe("worker transcript findable adapter", () => {
         workerId="job-1"
         workers={[completeWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 

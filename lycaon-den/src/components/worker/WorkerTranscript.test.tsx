@@ -60,7 +60,7 @@ function dragWorkerToolOutput(worker: WorkerTask): unknown {
       assistant_message_id: "worker-assistant-chat" },
   }]);
   const view = render(() => <WorkerTranscript workerId={worker.id} workers={[worker]}
-    appStore={appStore} projectDir="/tmp/p" />);
+    appStore={appStore} />);
   const activity = view.container.querySelector<HTMLElement>(".den-activity-span");
   if (activity && !isDisclosureOpen(activity)) flush(() => fireEvent.click(disclosureToggle(activity)));
   const card = view.container.querySelector<HTMLElement>('[data-tool-call-id="worker-command-chat"]')!;
@@ -89,7 +89,7 @@ describe("WorkerTranscript", () => {
     }]);
     const view = render(() => <WorkerTranscript workerId="job-output"
       workers={[{ ...completeWorker("job-output"), child_session_id: "child-output", project_id: "project-output" }]}
-      appStore={appStore} projectDir="/tmp/p" />);
+      appStore={appStore} />);
     const activity = view.container.querySelector<HTMLElement>(".den-activity-span");
     if (activity && !isDisclosureOpen(activity)) flush(() => fireEvent.click(disclosureToggle(activity)));
     const card = view.container.querySelector<HTMLElement>('[data-tool-call-id="worker-command-output"]')!;
@@ -111,7 +111,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[worker]}
         appStore={createAppStore()}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -169,7 +168,6 @@ describe("WorkerTranscript", () => {
           { ...runningWorker("job-2"), child_session_id: "child-2" },
         ]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -198,7 +196,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[completeWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -224,7 +221,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[runningWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -241,7 +237,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[runningWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -267,7 +262,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[runningWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -288,7 +282,6 @@ describe("WorkerTranscript", () => {
           },
         ]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -310,7 +303,6 @@ describe("WorkerTranscript", () => {
           },
         ]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -328,7 +320,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[runningWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -347,7 +338,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[worker]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -369,7 +359,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[completeWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -385,7 +374,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[completeWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -429,7 +417,6 @@ describe("WorkerTranscript", () => {
         workerId="job-1"
         workers={[completeWorker()]}
         appStore={appStore}
-        projectDir="/tmp/p"
       />
     ));
 
@@ -456,7 +443,7 @@ describe("WorkerTranscript", () => {
     const [focus, setFocus] = createSignal<"evidence" | undefined>("evidence");
     const handled = vi.fn();
     const view = render(() => <WorkerTranscript workerId={selected()} workers={workers}
-      appStore={appStore} projectDir="/tmp/p" scrollToFocus={focus()} onScrollToFocusHandled={handled} />);
+      appStore={appStore} scrollToFocus={focus()} onScrollToFocusHandled={handled} />);
     onTestFinished(view.unmount);
 
     flush(() => {
@@ -484,7 +471,7 @@ describe("WorkerTranscript", () => {
     ]);
 
     const { container } = render(() => (
-      <WorkerTranscript workerId="job-1" workers={workers()} appStore={appStore} projectDir="/tmp/p" />
+      <WorkerTranscript workerId="job-1" workers={workers()} appStore={appStore} />
     ));
 
     const pane = () =>
@@ -532,7 +519,6 @@ describe("WorkerTranscript", () => {
           workerId="job-1"
           workers={[completeWorker()]}
           appStore={appStore}
-          projectDir="/tmp/p"
         />
       </div>
     ));

@@ -42,7 +42,6 @@ export function mountCoordinatorChat(initialMessages: Message[]) {
         recents={createRecentsStore()}
         projects={mockProjectsStore([wireProject("/tmp/p", INCIDENT_PROJECT)])}
         projectId={INCIDENT_PROJECT}
-        projectDir="/tmp/p"
         sessionId={INCIDENT_SESSION}
         hasInitialPrompt={false}
         onOpenWorker={() => {}}

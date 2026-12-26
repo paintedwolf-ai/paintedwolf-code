@@ -70,7 +70,7 @@ function mountActivity(
   render(() => {
     const activity = createChatViewActivity({
       appStore, recents: createRecentsStore(), projects: mockProjectsStore(),
-      projectId: "project", projectDir: "/workspace", sessionId: "session", hasInitialPrompt: false,
+      projectId: "project", sessionId: "session", hasInitialPrompt: false,
       onOpenWorker: () => {}, onOpenFiles: () => {}, onSend: () => {}, onStop: () => {},
     });
     return <ComposerActivityIndicator present={activity.chatLive()} activityLabel={activity.thinkingLabel()} />;

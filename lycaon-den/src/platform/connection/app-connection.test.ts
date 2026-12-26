@@ -95,9 +95,8 @@ describe("app connection cache", () => {
       registeredShell,
       expect.any(Function),
     );
-    expect(reconcileActiveScope).toHaveBeenCalledWith(appStore, client, expect.anything(), {
+    expect(reconcileActiveScope).toHaveBeenCalledWith(appStore, client, {
       onSessionGone: expect.any(Function),
-      resumeVisible: true,
       shouldApply: expect.any(Function),
     });
   });
@@ -241,9 +240,8 @@ describe("app connection cache", () => {
     lastSubscribeOptions?.onOpen?.("reconnect");
 
     await vi.waitFor(() => {
-      expect(reconcileActiveScope).toHaveBeenCalledWith(appStore, client, expect.anything(), {
+      expect(reconcileActiveScope).toHaveBeenCalledWith(appStore, client, {
         onSessionGone: expect.any(Function),
-        resumeVisible: true,
       shouldApply: expect.any(Function),
       });
     });
@@ -331,7 +329,7 @@ describe("app connection cache", () => {
     reconcileActiveScope.mockClear();
     await mod.connectAppBackend(appStore);
     expect(discoverBackend).toHaveBeenCalledTimes(2);
-    expect(reconcileActiveScope).toHaveBeenCalledWith(appStore, client, expect.anything(), expect.objectContaining({ resumeVisible: true }));
+    expect(reconcileActiveScope).toHaveBeenCalledWith(appStore, client, expect.anything());
   });
 
   it("re-verifies a warm client before returning it", async () => {
