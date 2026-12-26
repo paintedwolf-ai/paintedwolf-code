@@ -1,3 +1,4 @@
+import { completeChatHydrationAndReplay } from "../transcript/projection/message-events.ts";
 import { bindAppConnection } from "../../platform/connection/app-connection.ts";
 import { connectionServicesFixture } from "../../test/connection-services-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
@@ -51,7 +52,7 @@ describe("reconcileActiveScope", () => {
       listSessionWorkflowRuns: async () => ({ runs: [] }),
       listWorkflows: async () => [],
     });
-    await reconcileActiveScope(store, client, [], { resumeVisible: true });
+    await reconcileActiveScope(store, client, []);
     expect(store.state.currentSession).toMatchObject({ mode: "agent", started: true });
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
@@ -63,7 +64,7 @@ describe("reconcileActiveScope", () => {
     let finish!: (value: SessionBootstrap) => void;
     let current = true;
     const client = stubClient({ getSessionBootstrap: () => new Promise(resolve => { finish = resolve; }) });
-    const reading = reconcileActiveScope(store, client, [], { resumeVisible: true, shouldApply: () => current });
+    const reading = reconcileActiveScope(store, client, [], { shouldApply: () => current });
     current = false;
     const incoming: Message = { id: "old-message", role: "assistant", origin: "model", authority: "none", trust_tier: "trusted", content: "Old host reply", created_at: "t", seq: 1 };
     finish(bootstrap({ ...session, title: "Old host title" }, [incoming], 1));
@@ -88,11 +89,11 @@ describe("reconcileActiveScope", () => {
         listSessionWorkflowRuns: async () => ({ runs: [] }),
         listWorkflows: async () => [], listBlueprints: async () => [],
       });
-      await reconcileActiveScope(store, client, [], { resumeVisible: true });
+      await reconcileActiveScope(store, client, []);
       expect(store.state.sessionActivity.s1?.activities).toBeUndefined();
       expect(store.state.sessionActivity.other?.activities?.old).toBeDefined();
       snapshot.activities = [{ ...lease, activity_id: "current" }];
-      await reconcileActiveScope(store, client, [], { resumeVisible: true });
+      await reconcileActiveScope(store, client, []);
       expect(Object.keys(store.state.sessionActivity.s1?.activities ?? {})).toEqual(["current"]);
       // A real wake lease remains live across an idle session snapshot.
       expect(store.state.currentSession?.status).toBe("idle");
@@ -192,7 +193,7 @@ describe("reconcileActiveScope", () => {
       listWorkflows: vi.fn(async () => []),
       listBlueprints: vi.fn(async () => []),
     });
-    await reconcileActiveScope(store, client, [wireProject("/tmp/p", session.project_id)], { resumeVisible: true });
+    await reconcileActiveScope(store, client, [wireProject("/tmp/p", session.project_id)]);
     expect(store.state.chatHydrationLock).toBeUndefined();
     expect(store.state.messages[0]?.content).toBe("hello");
     expect(store.state.boardLoad.state).toBe("loading");
@@ -332,7 +333,7 @@ describe("reconcileActiveScope", () => {
     expect(store.state.currentSession).toBeUndefined();
   });
 
-  it("resumeVisible keeps the transcript mounted while reconciling", async () => {
+  it("keeps the transcript mounted while reconciling", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession({
       mode: "agent" as const,
@@ -402,7 +403,6 @@ describe("reconcileActiveScope", () => {
     });
 
     const reconcile = reconcileActiveScope(store, client, emptyProjects, {
-      resumeVisible: true,
     });
     expect(store.state.chatHydrationLock).toBe("sess-1");
     expect(store.state.messages).toHaveLength(1);
@@ -411,7 +411,7 @@ describe("reconcileActiveScope", () => {
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
 
-  it("drops stale resumeVisible writes after the foreground session changes", async () => {
+  it("drops stale writes after the foreground session changes", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession({
       mode: "agent" as const,
@@ -470,7 +470,6 @@ describe("reconcileActiveScope", () => {
     });
 
     const stale = reconcileActiveScope(store, client, emptyProjects, {
-      resumeVisible: true,
     });
     expect(store.state.chatHydrationLock).toBe("sess-a");
 
@@ -494,7 +493,7 @@ describe("reconcileActiveScope", () => {
       [{ id: "m-b", role: "user", origin: "user" as const, authority: "user" as const, trust_tier: "trusted" as const, content: "b", created_at: "t", seq: 1 }],
       1,
     );
-    store.actions.completeChatSessionHydration();
+    completeChatHydrationAndReplay(store);
 
     resolveMessages();
     await stale;
@@ -528,7 +527,7 @@ describe("reconcileActiveScope", () => {
       getBoard: vi.fn(async () => ({ tasks: [], updated_at: "t" })),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    await reconcileActiveScope(store, client, emptyProjects);
     expect(client.getSessionBootstrap).not.toHaveBeenCalled();
     expect(store.state.chatHydrationLock).toBe("sess-b");
   });
@@ -557,7 +556,7 @@ describe("reconcileActiveScope", () => {
       getBoard: vi.fn(async () => ({ tasks: [], updated_at: "t" })),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    await reconcileActiveScope(store, client, emptyProjects);
     expect(client.getSessionBootstrap).not.toHaveBeenCalled();
     expect(store.state.chatHydrationLock).toBe("*");
   });
@@ -603,14 +602,13 @@ describe("reconcileActiveScope", () => {
     });
 
     await reconcileActiveScope(store, client, emptyProjects, {
-      resumeVisible: true,
       fromSessionSwitch: true,
     });
     expect(client.getSessionBootstrap).toHaveBeenCalled();
     expect(store.state.chatHydrationLock).toBeUndefined();
   });
 
-  it("resumeVisible skips beginSessionResumeSwitch when the lock already matches", async () => {
+  it("keeps the view epoch when the lock already matches", async () => {
     const store = createAppStore();
     store.actions.setCurrentSession({
       mode: "agent" as const,
@@ -669,7 +667,7 @@ describe("reconcileActiveScope", () => {
       listBlueprints: vi.fn(async () => []),
     });
 
-    await reconcileActiveScope(store, client, emptyProjects, { resumeVisible: true });
+    await reconcileActiveScope(store, client, emptyProjects);
     expect(store.state.pendingCheckpoints).toHaveLength(1);
   });
 
@@ -731,7 +729,6 @@ describe("reconcileActiveScope", () => {
       });
 
       const cursor = await reconcileActiveScope(store, client, emptyProjects, {
-        resumeVisible: true,
         fromSessionSwitch: true,
       });
 
@@ -792,7 +789,6 @@ describe("reconcileActiveScope", () => {
 
     await expect(
       reconcileActiveScope(store, client, emptyProjects, {
-        resumeVisible: true,
         fromSessionSwitch: true,
       }),
     ).rejects.toThrow("workflow lookup failed");

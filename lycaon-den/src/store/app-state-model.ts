@@ -231,8 +231,6 @@ export type AppStoreActions = {
   upsertMessage: (message: Message) => boolean;
   /** Queue a parent message event while hydrate is in flight. */
   bufferHydrationMessageEvent: (event: MessageEvent) => void;
-  /** Drain the hydrate buffer for replay after baseline install. */
-  takeHydrationBuffer: () => MessageEvent[];
   /** Drop one session's coordinator turn chrome, leaving any in-flight prompt intact. */
   clearLlmTurn: (sessionId: string) => void;
   /** Holds a prompt as in flight from the moment this client submits it. */
@@ -265,7 +263,8 @@ export type AppStoreActions = {
   clearChatForSessionSwitch: (hydrationLock?: ChatHydrationLock) => void;
   /** Lock hydration for an in-place resume. Companion slices stay. */
   beginSessionResumeSwitch: (hydrationLock?: ChatHydrationLock) => void;
-  completeChatSessionHydration: () => void;
+  /** Unlock hydration; every event held back by the lock goes to `replay`. */
+  completeChatSessionHydration: (replay: (event: MessageEvent) => void) => void;
   resetChatForSessionSwitch: () => void;
   setPendingCheckpoints: (
     sessionId: string,
