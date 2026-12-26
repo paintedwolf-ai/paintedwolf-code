@@ -108,7 +108,8 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 	ctx := t.Context()
 	type review struct {
 		id, root, body string
-		closed, dirty  bool
+		closed         bool
+		edit           string
 	}
 	var readers []*review
 	rng := rand.New(rand.NewPCG(17, 93))
@@ -121,12 +122,36 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 			if !online {
 				root = filepath.Join(parent+".away", filepath.Base(root))
 			}
-			if r.closed && !r.dirty {
+			if r.closed && r.edit == "" {
 				if _, err := os.Lstat(root); os.IsNotExist(err) {
 					continue
 				}
 			}
-			assertFileHolds(t, filepath.Join(root, "main.go"), r.body)
+			info, err := os.Lstat(root)
+			if err != nil || !info.IsDir() {
+				t.Fatalf("lost %s review: %v", r.edit, err)
+			}
+			path := filepath.Join(root, "main.go")
+			info, err = os.Lstat(path)
+			switch r.edit {
+			case "delete":
+				if !os.IsNotExist(err) {
+					t.Fatalf("deletion changed: %v", err)
+				}
+			case "link":
+				if target, err := os.Readlink(path); err != nil || target != "elsewhere" {
+					t.Fatalf("link changed: %s %v", target, err)
+				}
+			case "folder":
+				if err != nil || !info.IsDir() {
+					t.Fatalf("folder changed: %v", err)
+				}
+			default:
+				if r.edit == "mode" && (err != nil || info.Mode().Perm() != 0o755) {
+					t.Fatalf("mode changed: %v %v", info, err)
+				}
+				assertFileHolds(t, path, r.body)
+			}
 		}
 	}
 	sweep := func() {
@@ -137,7 +162,7 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 		}
 		check()
 	}
-	for i := range 4 {
+	for i, edit := range []string{"", "conflict", "content", "later", "mode", "link", "folder", "delete"} {
 		name := fmt.Sprintf("publication-%d", i)
 		if i > 0 {
 			writer = f.claim(t, name, func() {
@@ -173,7 +198,7 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 		if i > 0 {
 			r := readers[i-1]
 			steps = append(steps, func() {
-				if i == 1 {
+				if edit == "conflict" {
 					dir := enginepaths.MetaDirForBranchRoot(r.root)
 					meta, err := workspace.LoadJobMeta(dir)
 					testutil.FailErr(t, "reader metadata", err)
@@ -184,11 +209,26 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 					testutil.FailErr(t, "record different parent", workspace.WriteJobMeta(dir, meta))
 					check()
 				}
-				r.body, r.dirty = body, true
-				if i == 2 {
-					r.body = "package unpublished\n"
+				path := filepath.Join(r.root, "main.go")
+				r.edit = edit
+				switch edit {
+				case "mode":
+					testutil.FailErr(t, "change mode", os.Chmod(path, 0o755))
+				case "delete", "folder", "link":
+					testutil.FailErr(t, "delete", os.Remove(path))
+					if edit == "folder" {
+						testutil.FailErr(t, "replace with folder", os.Mkdir(path, 0o700))
+					}
+					if edit == "link" {
+						testutil.FailErr(t, "replace with link", os.Symlink("elsewhere", path))
+					}
+				default:
+					r.body = body
+					if edit == "content" {
+						r.body = "package unpublished\n"
+					}
+					testutil.FailErr(t, "edit reader", os.WriteFile(path, []byte(r.body), 0o644))
 				}
-				testutil.FailErr(t, "edit reader", os.WriteFile(filepath.Join(r.root, "main.go"), []byte(r.body), 0o644))
 				check()
 				_, err := f.records.Close(ctx, f.coord, workerrecords.Op{ID: "close-" + r.id}, r.id, "done")
 				testutil.FailErr(t, "close reader", err)
