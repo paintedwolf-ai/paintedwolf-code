@@ -85,14 +85,6 @@ func finishDeleteSeries(s *SeriesStore, canonicalPath, scannerID string, err err
 	return err
 }
 
-func finishUpsertSeries(s *SeriesStore, row SeriesRow, err error) error {
-	if err == nil && s != nil {
-		storeSeriesRuntimeState(s, row)
-		s.Changed.Notify()
-	}
-	return err
-}
-
 // UnavailableSeriesPaths returns canonical project paths with at least one unavailable series.
 func UnavailableSeriesPaths(s *SeriesStore) []string {
 	if s == nil {

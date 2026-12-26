@@ -35,7 +35,7 @@ func cliExtensionOwner(ctx context.Context) (*extensionstate.Owner, func(context
 	}
 	owner := &extensionstate.Owner{
 		Views:    catalogview.NewCache(root, slog.New(slog.DiscardHandler)),
-		Scanners: scan.RequirementChecker{ModuleRoot: root, HomeDir: homeDir},
+		Scanners: requirementChecker(root, homeDir),
 		Journal:  journal,
 	}
 	return owner, sqlDB.Shutdown, nil
@@ -72,4 +72,10 @@ func applyExtensionIntent(ctx context.Context, scope extensionstate.Scope, op ex
 		return extensionstate.Result{}, fmt.Errorf("extensions: %w", err)
 	}
 	return result, nil
+}
+
+// requirementChecker reads the scanner file of a project named on the command
+// line: naming it here is the person's choice to use it.
+func requirementChecker(moduleRoot, homeDir string) scan.RequirementChecker {
+	return scan.RequirementChecker{ModuleRoot: moduleRoot, HomeDir: homeDir, ProjectApplies: func(context.Context, string) (bool, error) { return true, nil }}
 }

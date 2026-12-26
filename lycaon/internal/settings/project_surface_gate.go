@@ -46,28 +46,36 @@ func (g *ProjectSurfaceGate) Dir(ctx context.Context, projectID, projectDir stri
 	return projectDir
 }
 
-// AppliesPath resolves a path through its most specific project root.
+// AppliesPath is PathApplies for callers that leave the surface out while the
+// projects can't be read.
 func (g *ProjectSurfaceGate) AppliesPath(ctx context.Context, rootPath string) bool {
+	applies, err := g.PathApplies(ctx, rootPath)
+	return err == nil && applies
+}
+
+// PathApplies resolves a path through its most specific project root. An error
+// says that the projects can't be read.
+func (g *ProjectSurfaceGate) PathApplies(ctx context.Context, rootPath string) (bool, error) {
 	if g == nil || g.Surfaces == nil || g.Projects == nil || g.Surface == "" {
-		return false
+		return false, nil
 	}
 	rootPath = strings.TrimSpace(rootPath)
 	if rootPath == "" {
-		return false
+		return false, nil
 	}
 	target := pathgrant.Canonical(rootPath)
 	if target == "" {
-		return false
+		return false, nil
 	}
 	projects, err := g.Projects.List(ctx)
 	if err != nil {
-		return false
+		return false, err
 	}
 	containingProject, ok := projectForPath(projects, target)
 	if !ok {
-		return false
+		return false, nil
 	}
-	return g.Surfaces.Applies(g.Surface, containingProject)
+	return g.Surfaces.Applies(g.Surface, containingProject), nil
 }
 
 // projectForPath returns the project with the most specific containing root.

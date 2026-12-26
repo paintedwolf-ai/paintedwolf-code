@@ -774,6 +774,9 @@ host_facts:
  - name: paintedwolf.scan_no_engines
    type: bool
    diagnostic: true
+ - name: paintedwolf.scan_selection_fault
+   type: string
+   diagnostic: true
  - name: paintedwolf.redirect_secret_references
    type: list<string>
    diagnostic: true

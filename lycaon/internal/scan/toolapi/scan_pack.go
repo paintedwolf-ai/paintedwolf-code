@@ -50,11 +50,15 @@ type ScanPackToolResult struct {
 	Findings        []api.SecurityFinding     `json:"findings,omitempty"`
 	Message         string                    `json:"message,omitempty"`
 	WaitTimedOut    bool                      `json:"wait_timed_out,omitempty"`
+	// SelectionUnread says why the scanners are the last known selection.
+	SelectionUnread string `json:"selection_unread_reason,omitempty"`
 }
 
 type ReceiptOptions struct {
 	full         bool
 	waitTimedOut bool
+	// selectionFault says why the project's scanner selection could not be read.
+	selectionFault string
 }
 
 // ResultViews reads scan and full pass results for tool responses.
@@ -68,6 +72,7 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 	if err != nil {
 		return "", err
 	}
+	out.SelectionUnread = options.selectionFault
 	return encodeScanPackResult(out)
 }
 
@@ -115,6 +120,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
 		out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
 	}
+	out.SelectionUnread = options.selectionFault
 	return encodeScanPackResult(out)
 }
 

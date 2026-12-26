@@ -6,6 +6,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"strings"
 	"testing"
+	"time"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -96,10 +97,11 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 		got["lycaon-sca"] != want["lycaon-sca"] || got["lycaon-secrets"] != want["lycaon-secrets"] {
 		t.Fatalf("waiting phases = %v, want %v", got, want)
 	}
-	due, err := store.Series.NextSeriesDue(t.Context())
-	testutil.FailErr(t, "next due", err)
-	if !due.IsZero() {
-		t.Fatalf("a waiting pass reads as due at %q; the cadence would spin", due)
+	if roots := (rootDispatcher{c: cadence}).dueRoots(t.Context()); len(roots) != 0 {
+		t.Fatalf("a waiting pass reads as startable for %v; the cadence would spin", roots)
+	}
+	if delay := testNextWake(t.Context(), cadence, time.Minute); delay != time.Minute {
+		t.Fatalf("a waiting pass reads as due in %s; the cadence would spin", delay)
 	}
 	waiting, err := cadence.SecurityOverview(t.Context(), dir, nil)
 	testutil.FailErr(t, "overview while waiting", err)

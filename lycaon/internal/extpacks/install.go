@@ -46,9 +46,8 @@ func packRequirementWarnings(ctx context.Context, root string, opts InstallOptio
 		if scannerID == "" {
 			continue
 		}
-		met := opts.ScannersEnabled != nil && opts.ScannersEnabled.ScannerEnabled(ctx, "", scannerID)
-		if !met {
-			warnings = append(warnings, fmt.Sprintf("requires_scanners %q not enabled and runnable", scannerID))
+		if reason := unmetScanner(ctx, opts.ScannersEnabled, "", scannerID); reason != "" {
+			warnings = append(warnings, fmt.Sprintf("requires_scanners %q: %s", scannerID, reason))
 		}
 	}
 	return warnings

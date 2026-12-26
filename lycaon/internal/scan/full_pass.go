@@ -25,8 +25,9 @@ type FullPass struct {
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
 	// StartedAt is zero until the members are dispatched.
-	StartedAt time.Time
-	Members   []FullPassMember
+	StartedAt       time.Time
+	SelectionUnread string
+	Members         []FullPassMember
 }
 
 type FullPassMember struct {
@@ -110,7 +111,8 @@ func (p FullPass) completedAt() *time.Time {
 func (p FullPass) Wire() api.SecurityFullPass {
 	out := api.SecurityFullPass{
 		AssessmentID: p.ID, RequestedAt: p.RequestedAt, Trigger: p.Trigger,
-		Members: make([]api.SecurityFullPassMember, 0, len(p.Members)),
+		SelectionUnread: p.SelectionUnread,
+		Members:         make([]api.SecurityFullPassMember, 0, len(p.Members)),
 	}
 	if p.Started() {
 		at := p.StartedAt

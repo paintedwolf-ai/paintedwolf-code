@@ -1,8 +1,17 @@
 surfaces: [http]
 notification: { tier: non_catastrophic, scope: project }
-title: No scanner available
-message: No selected scanner can run a full scan for this project.
-suggested_action: Check scanner readiness in the Security stage and enable an available scanner.
+context_schema:
+  optional: [reason]
+title: "{% if reason %}Scanner selection can't be read{% else %}No scanner available{% endif %}"
+message: >-
+  {% if reason %}It isn't known which scanners this project selects: {{ reason }}.{% else %}No
+  selected scanner can run a full scan for this project.{% endif %}
+suggested_action: >-
+  {% if reason %}Repair what the message names, then start the scan again.{% else %}Check scanner
+  readiness in the Security stage and enable an available scanner.{% endif %}
 scenarios:
   - id: default
     vars: {}
+  - id: selection_unread
+    vars:
+      reason: "scanners.yaml: line 2: found character that cannot start any token"

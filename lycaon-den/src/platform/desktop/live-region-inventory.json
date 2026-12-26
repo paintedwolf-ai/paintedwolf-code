@@ -47,7 +47,7 @@
   "components/scan/RunFindingsList.tsx": 5,
   "components/scan/ScanLimitations.tsx": 2,
   "components/scan/ScanRunPicker.tsx": 1,
-  "components/scan/SecurityCoverage.tsx": 1,
+  "components/scan/SecurityCoverage.tsx": 2,
   "components/scan/SecurityFindingsToolbar.tsx": 1,
   "components/search/ContributionCommandFlow.tsx": 3,
   "components/search/CrossbarResults.tsx": 1,

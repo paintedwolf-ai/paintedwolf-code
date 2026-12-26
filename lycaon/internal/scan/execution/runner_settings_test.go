@@ -251,7 +251,7 @@ func TestRunnerInterruptedExecutionCommitsTerminalState(t *testing.T) {
 			testutil.FailErr(t, "load terminal scan", err)
 			wantStatus, wantCode := api.CodeScanStatusTimedOut, scanbase.FailureTimeout
 			if tc.shutdown {
-				wantStatus, wantCode = api.CodeScanStatusCanceled, "SCAN_CANCELED"
+				wantStatus, wantCode = api.CodeScanStatusCanceled, scanbase.FailureInterrupted
 			}
 			if got == nil || got.Status != wantStatus || got.FailureCode != wantCode || got.CompletedAt == nil || got.CoverageStatus != api.ScanCoverageUnavailable || got.FindingsCount != 0 {
 				t.Fatalf("durable interrupted scan = %#v", got)

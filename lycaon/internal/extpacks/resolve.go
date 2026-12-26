@@ -47,6 +47,7 @@ type packGate struct {
 	pathOK       bool
 	scannersOK   bool
 	scannersMiss []string
+	scannersWhy  []string
 	omitted      bool
 	omitReason   BlockedReason
 	omitDetail   string
@@ -232,10 +233,10 @@ func computePackGates(
 			if scannerID == "" {
 				continue
 			}
-			met := scanners != nil && scanners.ScannerEnabled(ctx, projectID, scannerID)
-			if !met {
+			if reason := unmetScanner(ctx, scanners, projectID, scannerID); reason != "" {
 				g.scannersOK = false
 				g.scannersMiss = append(g.scannersMiss, scannerID)
+				g.scannersWhy = append(g.scannersWhy, reason)
 			}
 		}
 		gates[pc.Pack.ID] = g
@@ -422,10 +423,10 @@ func annotatePackBlock(
 	case !g.scannersOK:
 		sum.BlockedReason = BlockedRequiresScanners
 		sum.UnmetRequiresScanners = append([]string(nil), g.scannersMiss...)
-		for _, scannerID := range g.scannersMiss {
+		for i, scannerID := range g.scannersMiss {
 			diags = append(diags, Diagnostic{
 				Code: DiagRequiresScannersUnmet, PackID: id, ScannerID: scannerID,
-				Message: fmt.Sprintf("pack %s requires_scanners %q not enabled and runnable", id, scannerID),
+				Message: fmt.Sprintf("pack %s requires_scanners %q: %s", id, scannerID, g.scannersWhy[i]),
 			})
 		}
 	case !contributing[id]:

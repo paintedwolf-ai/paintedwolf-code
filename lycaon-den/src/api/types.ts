@@ -8106,6 +8106,8 @@ export interface components {
             completed_at?: string;
             coverage_status?: components["schemas"]["ScanCoverageStatus"];
             trigger?: components["schemas"]["ScanTrigger"];
+            /** @description Set when this folder's scanner selection could not be read at pass admission, so the pass ran with the scanners selected before. */
+            selection_unread_reason?: string;
             members: components["schemas"]["SecurityFullPassMember"][];
         };
         SecurityScannerState: {
@@ -8136,6 +8138,8 @@ export interface components {
             baseline?: components["schemas"]["SecurityBaseline"];
             last_full?: components["schemas"]["SecurityFullPass"];
             running?: components["schemas"]["SecurityFullPass"];
+            /** @description Set while the project's scanner selection can't be read, with the file and its fault. scanners then holds the last selection that was read, which goes on; none are added or retired. */
+            selection_unread_reason?: string;
             scanners: components["schemas"]["SecurityScannerState"][];
             introduced_since_baseline: number;
             fixed_since_baseline: number;

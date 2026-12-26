@@ -122,6 +122,7 @@ func (s *Handler) HandleReplaceScannerSlot(w http.ResponseWriter, r *http.Reques
 		s.writeScannerStoreError(w, r, err)
 		return
 	}
+	s.applyScannerSelection(r.Context())
 	cfg, rejected, err := scancatalog.LoadMergedScannerCatalog(s.ModuleRoot, "", homeDir)
 	if err != nil {
 		s.responses.InternalError(w, r, err)
