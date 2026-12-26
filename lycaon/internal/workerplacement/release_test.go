@@ -261,3 +261,31 @@ func checkFolderLifetime(t *testing.T, order string) {
 		}
 	}
 }
+
+func TestPlacementKeepsOneAddressWhenSourcesChange(t *testing.T) {
+	state := t.TempDir()
+	folder := placedFolder(t, state, "waiting")
+	req := testRequest(state, "waiting")
+	req.SourceRoots = []string{t.TempDir()}
+	req.AttachedRoots = req.SourceRoots
+	req.Probe = func(context.Context, string) (bool, error) { return false, nil }
+	decision, err := Decide(t.Context(), req)
+	testutil.FailErr(t, "resume with changed sources", err)
+	if decision.Base != folder.BranchesRoot() || decision.Clonable || decision.Reason != ReasonVolumeCannotClone {
+		t.Fatalf("unexpected address or clone support: %+v", decision)
+	}
+	req.AttachedRoots = []string{folder.VolumeRoot}
+	if _, err := Decide(t.Context(), req); !errors.Is(err, ErrInsideAttachedRoot) {
+		t.Fatalf("resuming inside attached root: %v", err)
+	}
+	req.AttachedRoots = req.SourceRoots
+	testutil.FailErr(t, "detach volume", os.Rename(folder.Path, folder.Path+".away"))
+	if _, err := Decide(t.Context(), req); err == nil {
+		t.Fatal("chose a new folder while the old one was unavailable")
+	}
+	testutil.FailErr(t, "return volume", os.Rename(folder.Path+".away", folder.Path))
+	root, placed, err := PhysicalBranchRoot(state, "k", "waiting")
+	if err != nil || !placed || root != filepath.Join(folder.BranchesRoot(), "k", "waiting") {
+		t.Fatalf("interrupted branch after refusal: root=%q placed=%v err=%v", root, placed, err)
+	}
+}

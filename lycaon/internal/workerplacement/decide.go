@@ -94,9 +94,31 @@ func atOrUnder(path, root string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// Decide places one worker: the state folder when it qualifies, otherwise a
-// folder at the root of the sources' volume, otherwise the not-clonable path.
+// Decide resumes a reservation before considering a new location. The caller
+// serializes preparations of the same job across this decision and its use.
 func Decide(ctx context.Context, req Request) (Decision, error) {
+	registry, err := Load(req.StateRoot)
+	if err != nil {
+		return Decision{}, err
+	}
+	if id, ok := registry.Branches[BranchKey(req.ProjectKey, req.JobID)]; ok {
+		folder, found := registry.folder(id)
+		if !found || !Reachable(folder) {
+			return Decision{}, fmt.Errorf("reserved placement folder unavailable: %s", id)
+		}
+		if err := AssertOutsideRoots(folder.Path, req.AttachedRoots); err != nil {
+			return Decision{}, err
+		}
+		decision, err := reserve(ctx, req, folder.Path, folder.Kind)
+		if err != nil {
+			return Decision{}, err
+		}
+		if _, reason := sourcesVolume(req.SourceRoots); reason != "" {
+			decision.Reason = reason
+			return decision, nil
+		}
+		return qualify(ctx, req, decision)
+	}
 	stateBase := req.StateBranches
 	volume, reason := sourcesVolume(req.SourceRoots)
 	if reason != "" {
@@ -135,6 +157,10 @@ func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Vol
 	case err != nil:
 		return Decision{}, err
 	}
+	return qualify(ctx, req, decision)
+}
+
+func qualify(ctx context.Context, req Request, decision Decision) (Decision, error) {
 	supported, err := req.Probe(ctx, decision.Base)
 	if err != nil {
 		return Decision{}, errors.Join(err, decision.Rollback(ctx, req.StateRoot))
@@ -147,7 +173,7 @@ func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Vol
 		if err := decision.Rollback(ctx, req.StateRoot); err != nil {
 			return Decision{}, err
 		}
-		return notClonable(ctx, req, stateBase, ReasonVolumeCannotClone)
+		return notClonable(ctx, req, req.StateBranches, ReasonVolumeCannotClone)
 	}
 	decision.Clonable = true
 	return decision, nil
