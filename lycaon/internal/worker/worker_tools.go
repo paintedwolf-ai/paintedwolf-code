@@ -334,7 +334,7 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		for _, r := range page.Rounds {
 			row := workerHistoryRound{Round: r.Ordinal, Settled: r.SettledAt != ""}
 			if r.ResultID != "" {
-				changed := page.ResultChanges[r.ResultID] != workerstate.ChangeNone
+				changed := page.ResultChanges[r.ResultID] != workerstate.ResultChangeNone
 				row.OverlayID = r.ResultID
 				row.Changed = &changed
 				row.Operations = admittedOps(page.ResultOps[r.ResultID])

@@ -749,7 +749,7 @@ func TestMergePlanPreservesSharedFileAcrossClearAndRebuild(t *testing.T) {
 	testutil.FailErr(t, "preview taskB after clear", err)
 	if !reflect.DeepEqual(previewAfter.CleanPaths, previewBefore.CleanPaths) ||
 		!reflect.DeepEqual(previewAfter.Conflicts, previewBefore.Conflicts) ||
-		!reflect.DeepEqual(previewAfter.DeletedPaths, previewBefore.DeletedPaths) {
+		previewAfter.Status != previewBefore.Status {
 		t.Fatalf("taskB preview changed after sibling clear:\nbefore=%+v\nafter =%+v", previewBefore, previewAfter)
 	}
 	entriesAfter, err := session.InspectOverlayChangedEntries(ctx, taskA, nil, "")
