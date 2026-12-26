@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 // Each directory identifies one set of records. A name alone can occur
@@ -212,18 +213,18 @@ func matchesView(targets map[string]string, rec adapter.RecordedConnection, view
 // A crash can leave the worker journal and the adapter's own record
 // without the mount record that normally joins them. Only the journal
 // can name the worker, and every recorded target must match its layout.
-func (idx *connectionInventory) journalView(coord *recovery.Coordinator, tree JobTree) (recovery.RecordedView, bool, error) {
-	j, err := coord.LoadWorkerJournal(tree.JobID)
+func (idx *connectionInventory) journalView(coord *recovery.Coordinator, jobID, root string, roots []projectroot.RootRef) (recovery.RecordedView, bool, error) {
+	j, err := coord.LoadWorkerJournal(jobID)
 	if errors.Is(err, os.ErrNotExist) {
 		return recovery.RecordedView{}, false, nil
 	}
 	if err != nil {
 		return recovery.RecordedView{}, false, err
 	}
-	if j.WorkerID != tree.JobID || j.ViewID == "" {
+	if j.WorkerID != jobID || j.ViewID == "" {
 		return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
 	}
-	targets, err := branchTargetDirs(tree.Root, grantsForSources(tree.Roots))
+	targets, err := branchTargetDirs(root, grantsForSources(roots))
 	if err != nil {
 		return recovery.RecordedView{}, false, err
 	}
@@ -282,7 +283,7 @@ func (idx *connectionInventory) identify(coord *recovery.Coordinator, stateRoot,
 	if err != nil {
 		return view, false, err
 	}
-	view, ok, err = idx.journalView(coord, JobTree{JobID: job, Root: root, Roots: layout.Roots})
+	view, ok, err = idx.journalView(coord, job, root, layout.Roots)
 	if err != nil || ok {
 		return view, ok, err
 	}

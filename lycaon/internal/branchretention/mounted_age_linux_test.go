@@ -27,7 +27,7 @@ func TestSweepDoesNotAgeAMountThatGoesAway(t *testing.T) {
 	trees := plantTrees(t, base, project, []fixtureTree{{jobID: "sealed", lastUsed: now, bytes: 20}})
 	root := trees["sealed"]
 	testutil.FailErr(t, "mount worker", unix.Mount(volume.Root, root, "", unix.MS_BIND, ""))
-	mounted, err := workspace.ListJobTrees(t.Context(), base)
+	mounted, err := workspace.MeasureJobTrees(t.Context(), base)
 	if err != nil || len(mounted) != 1 || !mounted[0].LastUsed.Equal(now) {
 		t.Fatalf("mounted use stamp: %+v err=%v", mounted, err)
 	}

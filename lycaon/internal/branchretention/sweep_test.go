@@ -43,7 +43,7 @@ func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) m
 
 func allocatedByJob(t *testing.T, branchRoot string) map[string]int64 {
 	t.Helper()
-	trees, err := workspace.ListJobTrees(t.Context(), branchRoot)
+	trees, err := workspace.MeasureJobTrees(t.Context(), branchRoot)
 	testutil.FailErr(t, "list trees", err)
 	out := map[string]int64{}
 	for _, tree := range trees {
@@ -173,12 +173,58 @@ func TestSweepRequiresKnownAge(t *testing.T) {
 	}
 	cfg := Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour}
 	report, err := Sweep(t.Context(), deps, cfg)
-	if err == nil || report.EvictedIdle != 0 || !workspace.BranchTreePresent(tree) {
+	if err != nil || report.Skipped != 1 || report.EvictedIdle != 0 || !workspace.BranchTreePresent(tree) {
 		t.Fatalf("unknown age: %+v err=%v", report, err)
 	}
 	testutil.FailErr(t, "restore absence", os.Remove(stamp))
 	report, err = Sweep(t.Context(), deps, cfg)
 	if err != nil || report.EvictedIdle != 1 || workspace.BranchTreePresent(tree) {
 		t.Fatalf("unstamped tree: %+v err=%v", report, err)
+	}
+}
+
+func TestSweepKeepsUnmeasuredTreeAndDoesNotJudgeBudgetMet(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses mode 0000 permissions")
+	}
+	base, project := t.TempDir(), t.TempDir()
+	now := time.Now()
+	trees := plantTrees(t, base, project, []fixtureTree{
+		{jobID: "healthy", lastUsed: now, bytes: 64},
+		{jobID: "closed", lastUsed: now, bytes: 64},
+	})
+	sub := filepath.Join(trees["closed"], "locked")
+	testutil.FailErr(t, "mkdir locked", os.MkdirAll(sub, 0o755))
+	testutil.FailErr(t, "write locked/a.txt", os.WriteFile(filepath.Join(sub, "a.txt"), []byte("x"), 0o600))
+	testutil.FailErr(t, "chmod locked 0000", os.Chmod(sub, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(sub, 0o755) })
+
+	deps := Deps{
+		BranchRoot: base,
+		Jobs: func(context.Context) (map[string]JobState, error) {
+			return map[string]JobState{
+				"healthy": {Sealed: true},
+				"closed":  {Sealed: true},
+			}, nil
+		},
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil)
+		},
+		Now: func() time.Time { return now },
+	}
+	// Neither tree is idle and healthy's measured size is well under BudgetBytes,
+	// but because closed cannot be measured, the budget is not judged met:
+	// healthy is reclaimed while closed is kept.
+	cfg := Config{IdleAge: 24 * time.Hour, BudgetBytes: 1 << 30, SweepInterval: time.Hour}
+	report, err := Sweep(t.Context(), deps, cfg)
+	testutil.FailErr(t, "Sweep with unmeasured tree", err)
+	if report.EvictedBudget != 1 || report.Skipped != 1 {
+		t.Fatalf("report = %+v, want EvictedBudget=1 Skipped=1", report)
+	}
+	if workspace.BranchTreePresent(trees["healthy"]) {
+		t.Fatal("healthy sealed tree should be reclaimed when budget cannot be proven met")
+	}
+	if !workspace.BranchTreePresent(trees["closed"]) {
+		t.Fatal("unmeasured tree must be kept")
 	}
 }
