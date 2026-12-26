@@ -9,6 +9,9 @@ import (
 // more precise nested-source locations remain authoritative; wrapped errors
 // keep their original identity. Outer command projection belongs to its caller.
 func completeNativeRejection(bound toolcontract.BoundOperation, err error) error {
+	if bound.Definition().Digest() == "" {
+		return err
+	}
 	rejected := toolrejection.AsToolReject(err)
 	if rejected == nil {
 		return err

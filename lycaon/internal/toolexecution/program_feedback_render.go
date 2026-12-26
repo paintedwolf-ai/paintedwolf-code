@@ -135,7 +135,7 @@ type ProgramRefusalCapacityFailure struct {
 }
 
 type programRefusalMemo struct {
-	cause    *toolrejection.ToolReject
+	cause    error
 	delivery *ProgramRefusalDelivery
 	closed   bool
 }
@@ -201,7 +201,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 	defer lifetime.feedbackMu.Unlock()
 	if memo := lifetime.feedback; memo != nil {
 		end()
-		if memo.closed || memo.cause != rejected {
+		if memo.closed || !errors.Is(cause, memo.cause) {
 			return nil, fmt.Errorf("program refusal delivery is closed or its observation changed")
 		}
 		return memo.delivery, nil
@@ -211,7 +211,7 @@ func (r *Rejections) RenderProgramRefusal(ctx context.Context, frame ProgramFram
 		return nil, fmt.Errorf("program feedback allowance is already borrowed")
 	}
 	lifetime.feedbackTaken = true
-	memo := &programRefusalMemo{cause: rejected}
+	memo := &programRefusalMemo{cause: cause}
 	delivery = &ProgramRefusalDelivery{Code: rejected.Code.String()}
 	memo.delivery, lifetime.feedback = delivery, memo
 	var releases []func()

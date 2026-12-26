@@ -118,7 +118,7 @@ func TestRejectFromObservationFallbackPreservesTypedCause(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected HTTP_REQUEST_FAILED reject")
 	}
-	if got := toolrejection.AsToolReject(err); got != reject {
+	if got := toolrejection.AsToolReject(err); !errors.Is(err, reject) || got == nil || got.Code != reject.Code || !reflect.DeepEqual(got.Data, reject.Data) {
 		t.Fatalf("typed cause = %#v, want original reject %#v", got, reject)
 	}
 }
