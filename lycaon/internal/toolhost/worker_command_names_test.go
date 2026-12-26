@@ -28,6 +28,7 @@ import (
 
 type pathEvidence struct {
 	hitl.ApprovalGate
+	afterApproval            func() error
 	mu                       sync.Mutex
 	files, resolved, changes []string
 }
@@ -39,8 +40,14 @@ func (p *pathEvidence) Evaluate(ctx context.Context, action hitl.ProposedAction)
 	for _, change := range action.Mutations.FileChanges {
 		p.changes = append(p.changes, change.Path)
 	}
+	after := p.afterApproval
+	p.afterApproval = nil
 	p.mu.Unlock()
-	return p.ApprovalGate.Evaluate(ctx, action)
+	result, err := p.ApprovalGate.Evaluate(ctx, action)
+	if err == nil && after != nil {
+		err = after()
+	}
+	return result, err
 }
 
 func commandWithReview(t *testing.T) (*programtest.Fixture, *pathEvidence) {
