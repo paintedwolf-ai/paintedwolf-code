@@ -207,6 +207,21 @@ func (q *Queries) MarkEvidenceRecordSuperseded(ctx context.Context, arg MarkEvid
 	return err
 }
 
+const maxEvidenceRowID = `-- name: MaxEvidenceRowID :one
+SELECT CAST(COALESCE(MAX(rowid), 0) AS INTEGER) AS max_rowid
+FROM evidence_records
+WHERE session_id = ?
+`
+
+// MaxEvidenceRowID returns the highest SQLite rowid for a session's evidence
+// records so callers can detect new writes without reloading the full ledger.
+func (q *Queries) MaxEvidenceRowID(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, maxEvidenceRowID, sessionID)
+	var max_rowid int64
+	err := row.Scan(&max_rowid)
+	return max_rowid, err
+}
+
 const nextEvidenceOrdinalForKind = `-- name: NextEvidenceOrdinalForKind :one
 SELECT COALESCE(MAX(ordinal), 0) + 1 AS next_ordinal
 FROM evidence_records
