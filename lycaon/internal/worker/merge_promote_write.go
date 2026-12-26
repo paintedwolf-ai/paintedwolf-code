@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -127,9 +128,11 @@ func notifyMergeWorktreeChanged(ctx context.Context, task *api.WorkerTask, roots
 }
 
 func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessment PromoteAssessment, spillPath string) error {
+	var overlap []string
 	conflictPaths := make([]string, 0, len(assessment.Conflicts))
 	for _, c := range assessment.Conflicts {
 		conflictPaths = append(conflictPaths, c.Path)
+		overlap = append(overlap, c.OverlapOverlayIDs...)
 	}
 	sample, omitted := BoundRejectPathList(conflictPaths)
 	data := map[string]any{
@@ -146,8 +149,8 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
-	if overlap := assessment.overlapHandles(); len(overlap) > 0 {
-		capped, _ := capHandleList(overlap)
+	if len(overlap) > 0 {
+		capped, _ := capHandleList(idset.UnionSorted(overlap))
 		data["overlap_overlay_ids"] = capped
 	}
 	return s.reject(ctx, policycode.OverlayPromoteConflict, data)

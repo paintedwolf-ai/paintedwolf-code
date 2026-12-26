@@ -14,7 +14,7 @@ type LatestResults func(ctx context.Context, sessionID string) (map[string]overl
 // SetLatestResults names the results the merge plan covers.
 func (m *Service) SetLatestResults(fn LatestResults) { m.latestResults = fn }
 
-// MergePlan plans the landing of each worker's latest pending result.
+// MergePlan lists pending results and the files they share.
 func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
 	return func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan {
 		if m.latestResults == nil {
@@ -29,7 +29,6 @@ func (m *Service) MergePlan() func(ctx context.Context, sessionID string, tasks 
 		if plan.PendingCount == 0 {
 			return nil
 		}
-		cp := plan
-		return &cp
+		return &plan
 	}
 }

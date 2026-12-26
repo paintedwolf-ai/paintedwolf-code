@@ -148,7 +148,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		ReadyResolutionsOmitted:  len(readyCandidates),
 	}
 
-	if out.Mode == "preview" && (out.UnknownOverlap != nil || len(out.OverlapOverlayIDs) > 0) {
+	if (out.Mode == "preview" || len(out.Conflicts) > 0) && (out.UnknownOverlap != nil || len(out.OverlapOverlayIDs) > 0) {
 		proj.OverlapGuidance = DefaultWorkersConfig().OverlapGuidance
 	}
 	var sharedClean []api.WorkerPromotePathStatus
@@ -497,11 +497,12 @@ func effectivePathStatuses(out api.WorkerMergeResult) []api.WorkerPromotePathSta
 	for _, c := range out.Conflicts {
 		if c.Path != "" {
 			byPath[c.Path] = api.WorkerPromotePathStatus{
-				Path:         c.Path,
-				Status:       api.WorkerPromotePathOutcomeConflict,
-				Reason:       c.Reason,
-				HunkCount:    len(c.Hunks),
-				ConflictTier: c.ConflictTier,
+				Path:              c.Path,
+				Status:            api.WorkerPromotePathOutcomeConflict,
+				Reason:            c.Reason,
+				OverlapOverlayIDs: c.OverlapOverlayIDs,
+				HunkCount:         len(c.Hunks),
+				ConflictTier:      c.ConflictTier,
 			}
 		}
 	}
