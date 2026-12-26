@@ -164,7 +164,10 @@ func TestRejectClearedWorker(t *testing.T) {
 			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.SettleBranchRuntime, workerrecords.New(f.db).ReferencedBranchNames)
 			testutil.FailErr(t, "sweep", err)
 			if scenario == "replacement" {
-				assertFileContent(t, filepath.Join(root, "new"), "unique")
+				body, err := os.ReadFile(filepath.Join(root, "new"))
+				if err != nil || string(body) != "unique" {
+					t.Fatalf("replacement contents=%q err=%v", body, err)
+				}
 			} else if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 				t.Fatalf("metadata after release: %v", err)
 			}
