@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -122,7 +123,7 @@ type RoundReceipt struct {
 // and its job must belong to the worker's sessions.
 func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
 	spec.JobID = strings.TrimSpace(spec.JobID)
-	if err := validateRoundSpec(spec); err != nil {
+	if _, _, err := validateRoundSpec(spec); err != nil {
 		return RoundReceipt{}, err
 	}
 	return run(ctx, s, actor, op, "admit_round", []any{workerID, spec}, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
@@ -130,15 +131,16 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 	})
 }
 
-func validateRoundSpec(spec RoundSpec) error {
-	if _, _, err := DecodeReviewSubject(spec.JobID, string(spec.ReviewSubject)); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidRound, err)
+func validateRoundSpec(spec RoundSpec) (ReviewSubject, bool, error) {
+	subject, review, err := DecodeReviewSubject(spec.JobID, string(spec.ReviewSubject))
+	if err != nil {
+		return ReviewSubject{}, false, fmt.Errorf("%w: %w", ErrInvalidRound, err)
 	}
 	if spec.JobID == "" || !knownExecutionTarget(spec.ExecutionTarget) ||
 		(spec.InstructionFirstSeq == 0) != (spec.InstructionLastSeq == 0) || spec.InstructionLastSeq < spec.InstructionFirstSeq {
-		return ErrInvalidRound
+		return ReviewSubject{}, false, ErrInvalidRound
 	}
-	return nil
+	return subject, review, nil
 }
 
 func admitRoundRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, workerID string, spec RoundSpec) (RoundReceipt, error) {
@@ -188,14 +190,16 @@ func admitRoundRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 }
 
 // StartWorkerRound atomically creates a new worker (when existingWorkerID is
-// empty), inserts its held job row via insertJob, and admits the worker's
-// round in a single SQLite transaction so a broken-off start leaves no orphan
-// worker or held job behind.
+// empty), inserts its held job row via insertJob, admits the worker's round,
+// and—for a review—accounts for the reviewed result in a single SQLite
+// transaction so a broken-off start leaves no orphan worker, held job, or
+// unaccounted review source behind.
 func (s *Store) StartWorkerRound(
 	ctx context.Context,
 	actor Actor,
 	workerOp Op,
 	roundOp Op,
+	reviewOp Op,
 	existingWorkerID string,
 	workerSpec WorkerSpec,
 	roundSpec RoundSpec,
@@ -208,7 +212,8 @@ func (s *Store) StartWorkerRound(
 		}
 	}
 	roundSpec.JobID = strings.TrimSpace(roundSpec.JobID)
-	if err := validateRoundSpec(roundSpec); err != nil {
+	reviewSubject, review, err := validateRoundSpec(roundSpec)
+	if err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
 	}
 	if insertJob == nil {
@@ -245,6 +250,13 @@ func (s *Store) StartWorkerRound(
 	})
 	if err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err
+	}
+	if review {
+		if _, err := runInTx(ctx, q, now, actor, reviewOp, "account_result", reviewSubject.ResultID, tx, func(q *db.Queries, _ *sql.Tx) (Disposition, error) {
+			return accountResultRow(ctx, q, now, actor, reviewOp, reviewSubject.ResultID)
+		}); err != nil && !errors.Is(err, ErrAlreadyAccounted) {
+			return WorkerReceipt{}, RoundReceipt{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return WorkerReceipt{}, RoundReceipt{}, err

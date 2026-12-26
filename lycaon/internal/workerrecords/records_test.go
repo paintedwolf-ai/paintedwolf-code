@@ -1,6 +1,9 @@
 package workerrecords_test
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"strconv"
 	"testing"
@@ -267,17 +270,32 @@ func TestBranchReferencesSurviveSwitchAndCloseUntilRelease(t *testing.T) {
 	}
 }
 
-// A worker whose start failed before any round is discarded with its create
-// receipt, freeing its name; a worker that ran a round cannot be discarded.
-func TestDiscardRemovesOnlyARoundlessWorker(t *testing.T) {
+func TestStartWorkerRoundRejectsUnreadableReviewSubject(t *testing.T) {
 	f := newFixture(t)
-	created := f.createWorker(t, "create-scout", workerrecords.WorkerSpec{Name: "scout"})
-	testutil.FailErr(t, "discard", f.store.Discard(t.Context(), f.coord, op("create-scout"), created.WorkerID))
-	again := f.createWorker(t, "create-scout", workerrecords.WorkerSpec{Name: "scout"})
-	if again.WorkerID == created.WorkerID {
-		t.Fatal("the create receipt survived the discard")
+	for name, raw := range map[string]json.RawMessage{
+		"malformed json":   json.RawMessage(`{not-json`),
+		"missing resultid": json.RawMessage(`{"worker_id":"w-1"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			_, _, err := f.store.StartWorkerRound(
+				t.Context(),
+				f.coord,
+				op("w-"+name),
+				op("r-"+name),
+				op("rev-"+name),
+				"",
+				workerrecords.WorkerSpec{Name: "rev-bad", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead},
+				workerrecords.RoundSpec{JobID: "job-bad", ExecutionTarget: "local", ReviewSubject: raw},
+				func(context.Context, *sql.Tx) error {
+					called = true
+					return nil
+				},
+			)
+			wantErr(t, name, err, workerrecords.ErrInvalidRound)
+			if called {
+				t.Fatalf("%s: insertJob ran despite invalid review subject", name)
+			}
+		})
 	}
-	ran, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
-	err := f.store.Discard(t.Context(), f.coord, op("create-fixer"), ran.WorkerID)
-	wantErr(t, "discard a worker that ran", err, workerrecords.ErrRoundUnsettled)
 }
