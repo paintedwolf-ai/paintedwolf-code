@@ -19,7 +19,7 @@ type watchOpening struct {
 }
 
 func openingAt(root string) watchOpening {
-	folder, err := os.Open(root)
+	folder, err := os.OpenFile(root, fspath.DirectoryOpenFlags, 0)
 	if err != nil {
 		return watchOpening{}
 	}

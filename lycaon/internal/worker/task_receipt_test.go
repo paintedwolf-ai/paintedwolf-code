@@ -82,7 +82,7 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	}
 }
 
-// endingQueue ends the run right after its job is enqueued.
+// endingQueue ends the run right before the atomic worker/job/round write runs.
 type endingQueue struct {
 	worker.WorkerQueue
 	end func()
@@ -100,8 +100,9 @@ func (q endingQueue) EnqueueWithTx(
 	})
 }
 
-// A run can end between the job and the round of a task. The coordinator hears
-// what every other refusal of an ended run says, and nothing stays behind.
+// A run can end right before the atomic worker, job, and round transaction
+// runs. The coordinator hears what every other refusal of an ended run says,
+// and nothing stays behind.
 func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir)
