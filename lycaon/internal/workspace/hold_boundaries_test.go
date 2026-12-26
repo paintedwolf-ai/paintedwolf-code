@@ -337,3 +337,74 @@ func TestBranchRemovalRefusesReplacedLock(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepResumesWithdrawalAfterTheLastRecord(t *testing.T) {
+	for _, scope := range []string{"attached", "detached"} {
+		for _, point := range []string{"local use", "local provision", "placed use", "placed provision", "registration"} {
+			t.Run(scope+"/"+point, func(t *testing.T) {
+				ctx, state, project := t.Context(), t.TempDir(), t.TempDir()
+				branches := enginepaths.WorkerBranchesRootUnder(state)
+				key, job := enginepaths.ProjectKey(project), "interrupted"
+				logical := filepath.Join(branches, key, job)
+				root := logical
+				placed := !strings.HasPrefix(point, "local")
+				if placed {
+					folder := workerplacement.Folder{ID: "volume", Path: filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))}
+					testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
+					testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), []byte(`{"format_version":1,"id":"volume"}`), 0o600))
+					registry, err := workerplacement.Load(state)
+					testutil.FailErr(t, "read registry", err)
+					registry.Folders = []workerplacement.Folder{folder}
+					registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
+					raw, err := json.Marshal(registry)
+					testutil.FailErr(t, "encode placement", err)
+					testutil.FailErr(t, "register", os.WriteFile(filepath.Join(state, enginepaths.WorkerPlacementsFileName), raw, 0o600))
+					root = filepath.Join(folder.BranchesRoot(), key, job)
+					layout := SandboxLayout{Roots: []projectroot.RootRef{{ID: "primary", Label: "repo", Path: project, IsPrimary: true}}}
+					testutil.FailErr(t, "keep logical record", WriteJobMeta(enginepaths.MetaDirForBranchRoot(logical), jobMetaFromLayout(layout)))
+				}
+				testutil.FailErr(t, "create project", os.MkdirAll(filepath.Dir(root), 0o700))
+				if point != "registration" {
+					testutil.FailErr(t, "provision lock", os.WriteFile(root+provisionLockSuffix, nil, 0o600))
+					if strings.HasSuffix(point, "use") {
+						testutil.FailErr(t, "use lock", os.WriteFile(root+branchUseLockSuffix, nil, 0o600))
+					}
+				}
+				m := NewManager(branches, HostSelector(), Filesystem{})
+				defer m.CloseRecovery()
+				retained := map[string]struct{}{job: {}}
+				read := func(context.Context) (map[string]struct{}, error) { return retained, nil }
+				sweep := func() {
+					t.Helper()
+					var err error
+					if scope == "attached" {
+						_, err = ReconcileStaleSandboxes(ctx, branches, project, m.PrepareFolderRelease, read)
+					} else {
+						_, err = ReconcileSandboxRoots(ctx, branches, nil, m.PrepareFolderRelease, read)
+					}
+					testutil.FailErr(t, "sweep", err)
+				}
+				sweep()
+				retained = nil
+				release, err := AcquireBranchUse(ctx, state, logical)
+				testutil.FailErr(t, "hold logical lease", err)
+				sweep()
+				release()
+				if placed {
+					if _, found, err := workerplacement.BranchFolder(state, root); err != nil || !found {
+						t.Fatalf("lost busy registration: found=%v err=%v", found, err)
+					}
+				}
+				sweep()
+				if _, found, err := workerplacement.BranchFolder(state, root); err != nil || found {
+					t.Fatalf("unfinished placement: found=%v err=%v", found, err)
+				}
+				for _, path := range []string{root + provisionLockSuffix, root + branchUseLockSuffix, logical + provisionLockSuffix, logical + branchUseLockSuffix, enginepaths.MetaDirForBranchRoot(logical)} {
+					if _, err := os.Lstat(path); !os.IsNotExist(err) {
+						t.Fatalf("left %s: %v", path, err)
+					}
+				}
+			})
+		}
+	}
+}
