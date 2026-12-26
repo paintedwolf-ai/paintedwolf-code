@@ -241,11 +241,13 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				database := testdbfixture.Open(t, "worker-report.db")
-				testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
-				store := sessionstore.NewSQL(database)
 				primary := t.TempDir()
-				rootID := testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, primary)
-				child, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testdbseed.InsertSessionWithRoot(t, database, "parent", testdbseed.DefaultProjectID, primary)
+				store := sessionstore.NewSQL(database)
+				parent, err := store.Sessions.Get(ctx, "parent")
+				testutil.FailErr(t, "read parent", err)
+				rootID := parent.WorkspaceRootID
+				child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 				testutil.FailErr(t, "create child", err)
 				host := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
 				probe := &projectFileProbe{}
@@ -276,9 +278,11 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				if !ok {
 					t.Fatal("worker not found")
 				}
+				testutil.FailErr(t, "record successful command", store.Transcript.AppendMessages(ctx, child.ID,
+					api.Message{ID: "assistant", WorkerID: id, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "command", Args: map[string]any{"command": "pwd"}}}},
+					api.Message{ID: "tool", WorkerID: id, Role: api.MessageRoleTool, Content: primary, ToolCallID: "check"}))
 				input, err := runtime.workerReportInput(ctx, task, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}, workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Finished.", FilesModified: []string{"claimed.txt"}})
 				testutil.FailErr(t, "assemble report", err)
-				input.ChildMessages = []api.Message{{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "command", Args: map[string]any{"command": "pwd"}}}}, {Role: api.MessageRoleTool, Content: primary}}
 				result, err := workercompletion.EvaluateWorkerSummary(ctx, input)
 				testutil.FailErr(t, "judge report", err)
 				want := api.CitationGroundingCheckStatusAdvisory
