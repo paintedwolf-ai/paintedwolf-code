@@ -547,7 +547,11 @@ WHERE EXISTS (
     JOIN code_scans AS scan ON scan.id = binding.scan_id
     WHERE binding.assessment_id = mp.pass_id
       AND scan.canonical_path = mp.canonical_path
-      AND scan.status IN ('pending', 'running')
+      AND scan.status IN (
+        -- codegen:CodeScanStatus.active:start
+        'pending', 'running'
+        -- codegen:CodeScanStatus.active:end
+      )
   )
   AND NOT EXISTS (
     SELECT 1
