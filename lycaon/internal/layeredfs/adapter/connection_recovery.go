@@ -113,6 +113,12 @@ const statBound = 5 * time.Second
 // ErrStatUnanswered reports a path whose filesystem did not answer within the bound.
 var ErrStatUnanswered = errors.New("adapter: filesystem did not answer")
 
+// MountUnanswered treats only a missing entry as absent. A disconnected
+// mount can fail its own stat before the adapter's bound expires.
+func MountUnanswered(err error) bool {
+	return err != nil && !errors.Is(err, fs.ErrNotExist)
+}
+
 // BoundedLstat stats a path that might be a mount root. A connection whose server is stuck never
 // answers, so an unbounded stat would hang the startup path that exists to settle it. The waiting
 // goroutine ends when the connection does.

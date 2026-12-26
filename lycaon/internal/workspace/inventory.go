@@ -284,7 +284,7 @@ func treeAllocatedBytes(ctx context.Context, parent *os.Root, name string) (int6
 		if entry.IsDir {
 			return sandbox.SurveyContinue, nil
 		}
-		info, err := root.Lstat(entry.Rel)
+		info, err := entry.DirEntry.Info()
 		if err != nil {
 			return sandbox.SurveyContinue, err
 		}

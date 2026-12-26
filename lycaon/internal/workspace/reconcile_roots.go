@@ -138,16 +138,17 @@ func reconcileBranchRoots(ctx context.Context, base branchBase, stateRoot string
 		return 0, err
 	}
 	removed := 0
+	var blocked []error
 	for _, bucket := range candidates {
 		changed, err := reconcileDetachedBranchBucket(ctx, stateRoot, base, bucket, settle, retainedJobs, loadRetainedJobs)
 		if err != nil {
-			return removed, err
+			blocked = append(blocked, err)
 		}
 		if changed {
 			removed++
 		}
 	}
-	return removed, nil
+	return removed, errors.Join(blocked...)
 }
 
 func reconcileDetachedBranchBucket(
@@ -258,6 +259,9 @@ func removeUnownedBranch(
 	}
 	if err := removeJobSandboxTreeAndMeta(project, jobID); err != nil {
 		releaseFileLocks()
+		if errors.Is(err, ErrBranchMounted) {
+			return false, err, nil
+		}
 		return false, nil, err
 	}
 	releaseFileLocks()

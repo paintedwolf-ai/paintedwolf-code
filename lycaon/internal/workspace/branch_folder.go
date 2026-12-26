@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -165,12 +164,10 @@ func projectDirectories(project *os.Root) ([]projectDirectory, error) {
 		}
 		info, err := adapter.BoundedLstatIn(project, name)
 		switch {
-		case errors.Is(err, os.ErrNotExist):
-			continue
-		case errors.Is(err, syscall.ENOTCONN), errors.Is(err, adapter.ErrStatUnanswered):
+		case adapter.MountUnanswered(err):
 			dirs = append(dirs, projectDirectory{name: name, unavailable: true})
 		case err != nil:
-			return nil, err
+			continue
 		case info.IsDir():
 			dirs = append(dirs, projectDirectory{name: name})
 		}

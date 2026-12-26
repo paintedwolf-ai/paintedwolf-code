@@ -71,10 +71,7 @@ func ReconcileStaleSandboxes(
 		}
 	}
 	orphans, err := removeUnretainedOrphanMeta(ctx, stateRoot, primaryDir, listing.metas, retainJobIDs, loadRetainedBranches)
-	if err != nil {
-		return removed, errors.Join(append(blocked, err)...)
-	}
-	return removed + orphans, errors.Join(blocked...)
+	return removed + orphans, errors.Join(append(blocked, err)...)
 }
 
 func reconcileStaleSandboxCandidate(
@@ -89,8 +86,11 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	if found, err := sandboxDirectory(dir.project, dir.jobID); err != nil || !found {
-		return false, nil, err
+	// An unanswered mount still needs settlement. Removal checks the
+	// boundary again under both locks after the settler returns.
+	found, err := sandboxDirectory(dir.project, dir.jobID)
+	if !found && !errors.Is(err, ErrBranchMounted) {
+		return false, err, nil
 	}
 	releaseUse, err := tryExclusiveBranchUse(dir.project, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
@@ -129,6 +129,9 @@ func reconcileStaleSandboxCandidate(
 	}
 	if err := removeJobSandboxTreeAndMeta(dir.project, dir.jobID); err != nil {
 		releaseFileLocks()
+		if errors.Is(err, ErrBranchMounted) {
+			return false, err, nil
+		}
 		return false, nil, err
 	}
 	releaseFileLocks()
@@ -285,6 +288,7 @@ func removeUnretainedOrphanMeta(
 	loadRetainedBranches func(context.Context) (map[string]struct{}, error),
 ) (int, error) {
 	removed := 0
+	var blocked []error
 	for _, meta := range metas {
 		if err := ctx.Err(); err != nil {
 			return removed, err
@@ -294,22 +298,23 @@ func removeUnretainedOrphanMeta(
 		}
 		didRemove, err := reconcileOrphanMetaCandidate(ctx, stateRoot, primaryDir, meta, loadRetainedBranches)
 		if err != nil {
-			return removed, err
+			blocked = append(blocked, err)
+			continue
 		}
 		if didRemove {
 			removed++
 		}
 	}
-	return removed, nil
+	return removed, errors.Join(blocked...)
 }
 
 func sandboxDirectory(project *os.Root, name string) (bool, error) {
 	info, err := adapter.BoundedLstatIn(project, name)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+	if adapter.MountUnanswered(err) {
+		return false, errors.Join(ErrBranchMounted, err)
 	}
 	if err != nil {
-		return false, err
+		return false, nil //nolint:nilerr // Only a missing entry remains.
 	}
 	if !info.IsDir() {
 		return false, fmt.Errorf("expected worker directory: %s", name)

@@ -77,7 +77,7 @@ func directorySize(ctx context.Context, root *os.Root, include func(string) bool
 		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
-		info, err := root.Lstat(rel)
+		info, err := entry.Info()
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

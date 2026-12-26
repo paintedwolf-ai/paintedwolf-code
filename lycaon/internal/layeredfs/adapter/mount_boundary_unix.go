@@ -4,7 +4,6 @@ package adapter
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -14,11 +13,8 @@ import (
 // filesystem itself fails counts: a dead or hung mount answers with an error, never data.
 func MountBoundaryPresent(path string) (bool, error) {
 	info, err := BoundedLstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
 	if err != nil {
-		return true, nil //nolint:nilerr // An entry that cannot be read counts as a boundary, so nothing is removed through it.
+		return MountUnanswered(err), nil //nolint:nilerr // A failed stat is itself the boundary evidence.
 	}
 	if !info.IsDir() {
 		return false, nil
