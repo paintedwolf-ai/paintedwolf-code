@@ -119,7 +119,7 @@ type materializer struct {
 }
 
 func (m *materializer) dest(entry Entry) (string, error) {
-	abs, err := branchPathAt(m.roots, m.branch, entry.RootID, entry.ScopeRel)
+	abs, err := BranchPathAt(m.roots, m.branch, entry.RootID, entry.ScopeRel)
 	if err != nil {
 		return "", err
 	}
@@ -130,7 +130,7 @@ func (m *materializer) dest(entry Entry) (string, error) {
 }
 
 func (m *materializer) remove(entry Entry) error {
-	abs, err := branchPathAt(m.roots, m.branch, entry.RootID, entry.ScopeRel)
+	abs, err := BranchPathAt(m.roots, m.branch, entry.RootID, entry.ScopeRel)
 	if err != nil {
 		return err
 	}

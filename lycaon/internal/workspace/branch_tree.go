@@ -60,17 +60,22 @@ func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots 
 		return nil, ok, err
 	}
 	defer view.close(ctx, &err)
+	if _, err := projectroot.PrimaryRoot(roots); err != nil {
+		return nil, true, err
+	}
 	var changes []workspacebaseline.Change
 	add := func(qp layeredfs.QualifiedPath, kind workspacebaseline.ChangeKind) {
 		if consumer.IsInternalStoragePath(qp.Rel) {
 			return
 		}
-		if path, ok := manifestPathFor(roots, qp); ok {
-			changes = append(changes, workspacebaseline.Change{Path: path, Kind: kind})
-		}
+		path := projectroot.BaselineDisplayPath(roots, qp.RootID, qp.Rel)
+		changes = append(changes, workspacebaseline.Change{Path: path, Kind: kind})
 	}
 	// A path the worker created and then removed was never in the base, so it is no change.
 	addDeleted := func(qp layeredfs.QualifiedPath) error {
+		if _, err := projectroot.ActiveRoot(roots, qp.RootID); err != nil {
+			return err
+		}
 		inBase, err := view.Core.HasBase(qp)
 		if err == nil && inBase {
 			add(qp, workspacebaseline.ChangeDeleted)
@@ -85,6 +90,9 @@ func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots 
 		for _, entry := range summary.Entries {
 			if entry.EntryKind == layeredfs.EntryDirectory {
 				continue
+			}
+			if _, err := projectroot.ActiveRoot(roots, entry.Path.RootID); err != nil {
+				return nil, true, err
 			}
 			switch entry.Kind {
 			case consumer.DivergenceAdded:
@@ -112,15 +120,11 @@ func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots 
 			return nil, true, err
 		}
 		for _, qp := range changed {
-			path, ok := manifestPathFor(roots, qp)
-			if !ok {
-				continue
-			}
-			loc, err := workspacebaseline.LocateInBranch(roots, branchRoot, path)
+			abs, err := workspacebaseline.BranchPathAt(roots, branchRoot, qp.RootID, qp.Rel)
 			if err != nil {
 				return nil, true, err
 			}
-			kind, err := viewChangeKind(view.Core, qp, loc.Abs)
+			kind, err := viewChangeKind(view.Core, qp, abs)
 			if err != nil {
 				return nil, true, err
 			}
@@ -269,25 +273,4 @@ func decodedText(body []byte) (string, bool) {
 		return "", false
 	}
 	return doc.Text(), true
-}
-
-// manifestPathFor names a view path as a baseline manifest does: bare in the primary root, and
-// @label/rel in any other.
-func manifestPathFor(roots []projectroot.RootRef, qp layeredfs.QualifiedPath) (string, bool) {
-	if len(roots) <= 1 {
-		return qp.Rel, true
-	}
-	primary, err := projectroot.PrimaryRoot(roots)
-	if err != nil {
-		return "", false
-	}
-	if primary.ID == qp.RootID {
-		return qp.Rel, true
-	}
-	for _, root := range roots {
-		if root.ID == qp.RootID {
-			return "@" + root.Label + "/" + qp.Rel, true
-		}
-	}
-	return "", false
 }

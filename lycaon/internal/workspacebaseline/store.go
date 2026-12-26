@@ -195,7 +195,7 @@ type captureItem struct {
 }
 
 func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, branch, rootID, scopeRel, display string) captureItem {
-	abs, err := branchPathAt(roots, branch, rootID, scopeRel)
+	abs, err := BranchPathAt(roots, branch, rootID, scopeRel)
 	if err != nil {
 		return captureItem{err: err}
 	}
