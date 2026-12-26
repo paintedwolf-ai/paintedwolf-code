@@ -430,13 +430,13 @@ class BatchAdmissionIoTests(unittest.TestCase):
             return path
 
         healthy_trace = _write_trace("g-healthy", [1.0, 1.0, 1.0, 1.0, 1.0])
-        healthy_rows = replay(healthy_trace)
+        healthy_rows = replay(healthy_trace.read_text(encoding="utf-8").splitlines())
         # With healthy IO on 48 slots (ceiling 16), batch 9 starts immediately at t=60 (stage at t=61, wait=1s).
         self.assertAlmostEqual(healthy_rows["00000000000000000009-req"]["wait"], 1.0, places=3)
         self.assertIsNone(healthy_rows["00000000000000000009-req"]["first_blocker"])
 
         pressured_trace = _write_trace("g-pressured", [12.0, 12.0, 12.0, 12.0, 12.0])
-        pressured_rows = replay(pressured_trace)
+        pressured_rows = replay(pressured_trace.read_text(encoding="utf-8").splitlines())
         # Under sustained >=10% IO pressure, ceiling stays 8; batch 9 waits until batch 1 ends at t=80 (+1s capture = 21s).
         self.assertGreaterEqual(pressured_rows["00000000000000000009-req"]["wait"], 20.0)
         self.assertEqual(pressured_rows["00000000000000000009-req"]["first_blocker"]["kind"], "batch_limit")

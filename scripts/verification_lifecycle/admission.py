@@ -48,24 +48,25 @@ MAX_REQUESTS = 32
 def io_context(*, io_state=None, pressure=None, dedicated=None, platform_name=None, now=None):
     """Build one consistent IO pressure state for a frozen admission decision."""
     is_dedicated = resources.dedicated_host() if dedicated is None else bool(dedicated)
-    at = time.time() if now is None else float(now)
     if is_dedicated:
-        return evaluate_io_pressure((), now=at, platform_name=platform_name, dedicated=True)
+        return evaluate_io_pressure((), now=0.0, platform_name=platform_name, dedicated=True)
     if isinstance(io_state, dict):
         return dict(io_state)
     if isinstance(pressure, dict):
         if isinstance(pressure.get("io_pressure_state"), dict):
             return dict(pressure["io_pressure_state"])
         if isinstance(pressure.get("io_samples"), list):
+            at = time.time() if now is None else float(now)
             return evaluate_io_pressure(
                 pressure["io_samples"], now=at, platform_name=platform_name, dedicated=False,
             )
         if "io_some_avg60" in pressure:
+            at = time.time() if now is None else float(now)
             return evaluate_io_pressure(
                 [{"at": at, "avg60": pressure["io_some_avg60"]}],
                 now=at, platform_name=platform_name, dedicated=False,
             )
-    return evaluate_io_pressure((), now=at, platform_name=platform_name, dedicated=False)
+    return evaluate_io_pressure((), now=0.0, platform_name=platform_name, dedicated=False)
 
 
 def batch_limit(capacity_limit=None, *, io_state=None, pressure=None, dedicated=None,
