@@ -46,8 +46,14 @@ func evictTree(ctx context.Context, branchRoot string, prepare func(func(BranchE
 		var proof verifiedTree
 		err = prepare(func(evidence BranchEvidence) error {
 			changes, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence)
+			if err != nil {
+				return err
+			}
 			proof = changes.verified
-			return err
+			if proof.root == "" {
+				return ErrBranchRetained
+			}
+			return nil
 		})
 		if err != nil {
 			return err
@@ -80,6 +86,9 @@ func removeEvictedTree(proof verifiedTree) error {
 	if err != nil {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
+	if meta.Release == nil || meta.Release.Identity != proof.identity {
+		return ErrBranchRetained
+	}
 	if meta.SnapshotComplete {
 		meta.SnapshotComplete = false
 		if err := WriteJobMeta(metaDir, meta); err != nil {
@@ -97,7 +106,8 @@ func removeEvictedTree(proof verifiedTree) error {
 	if err := os.Remove(enginepaths.StatManifestForBranchRoot(branchRoot)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("evict worker branch: %w", err)
 	}
-	return nil
+	meta.Release.Evicted = true
+	return WriteJobMeta(metaDir, meta)
 }
 
 // RebuildWorkerWorkspace recreates an evicted branch tree at its recorded path.

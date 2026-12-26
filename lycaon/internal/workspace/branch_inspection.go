@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -130,6 +131,19 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	layout, err := layoutFromJobMeta(meta)
 	if err != nil {
 		return BranchChanges{}, err
+	}
+	if err := BranchVolumeAvailable(root); err != nil {
+		return BranchChanges{}, err
+	}
+	if p := meta.Release; p != nil && p.Evicted {
+		// Only a finished eviction proves absence. A new tree at the
+		// same address has no part in the old release.
+		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && !meta.SnapshotComplete && p.Identity != "" && p.Digest != "" {
+			return BranchChanges{Roots: layout.Roots}, nil
+		} else if err != nil {
+			return BranchChanges{}, err
+		}
+		return BranchChanges{}, ErrBranchRetained
 	}
 	identity, err := fspath.EntryIdentity(root)
 	if err != nil {
