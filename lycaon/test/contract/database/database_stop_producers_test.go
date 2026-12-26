@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -189,11 +190,21 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,c.callee_id FROM calls c CROSS JOIN snapshot s"`},
 	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
 	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
-	// The first statement reads one file. The files change before the second
-	// reads the rest.
-	shell.SourceChanged: {script: `sqlite3 "$db/root.db" "SELECT count(*) FROM definitions WHERE path='source.go'; SELECT count(*) FROM definitions"`, before: func(_ *testing.T, w databaseWorld) {
+	// Each new scope check sees a different definition. A notice alone
+	// could describe an old edit and must not stop the second statement.
+	shell.SourceChanged: {script: `sqlite3 "$db/root.db" "SELECT count(*) FROM definitions WHERE path='source.go'; SELECT count(*) FROM definitions"`, before: func(t *testing.T, w databaseWorld) {
 		profile := w.f.defaultProfile
+		var mu sync.Mutex
+		revision := 0
 		w.f.Boundary.SetProfileSource(func(ctx context.Context, _ string) []sandbox.ToolProfile {
+			mu.Lock()
+			revision++
+			body := fmt.Sprintf("package src\nfunc Caller%d(){}\n", revision)
+			err := os.WriteFile(filepath.Join(w.f.Dir, "source.go"), []byte(body), 0600)
+			mu.Unlock()
+			if err != nil {
+				t.Errorf("change source between reads: %v", err)
+			}
 			repochange.Notify(ctx, repochange.Event{ProjectDir: w.f.Dir, Kind: repochange.WorktreeChanged})
 			return []sandbox.ToolProfile{profile}
 		})
