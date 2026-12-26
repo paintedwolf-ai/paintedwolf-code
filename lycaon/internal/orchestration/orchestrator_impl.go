@@ -575,9 +575,9 @@ func (o *OrchestratorImpl) ensurePipelineBatch(
 	if task == "" {
 		task = "pipeline run"
 	}
-	projectID, err := pipelineProjectID(req)
-	if err != nil {
-		return "", err
+	projectID, projectIDErr := pipelineProjectID(req)
+	if batchID == "" && projectIDErr != nil {
+		return "", projectIDErr
 	}
 	keys := make([]string, len(stages))
 	byName := make(map[string]PipelineStage, len(stages))

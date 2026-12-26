@@ -29,7 +29,7 @@ func TestTopologyRecoveryReusesStoredUnits(t *testing.T) {
 					id, units, err = o.setupPackBatch(ctx, req, wf, "session", "/repo", "task", "agent", 2, state)
 				default:
 					stages := []PipelineStage{{Name: "first", AgentProfile: "agent"}, {Name: "second", AgentProfile: "agent"}}
-					id, err = o.setupPipelineBatch(ctx, req, "session", "/repo", stages, state)
+					id, err = o.ensurePipelineBatch(ctx, req, "", "session", "/repo", stages, state)
 					units = []string{state.stageUnits["first"], state.stageUnits["second"]}
 				}
 				return id, units, state, err
@@ -51,11 +51,8 @@ func TestTopologyRecoveryReusesStoredUnits(t *testing.T) {
 				t.Fatalf("restored state = %+v", state)
 			}
 			for _, unitID := range resumedUnits {
-				switch pattern {
-				case "fan_out":
-					err = o.dispatchFanOutUnit(ctx, id, unitID, wf.runID)
-				case "pack":
-					err = o.dispatchPackUnit(ctx, id, unitID, wf.runID)
+				if pattern == "fan_out" || pattern == "pack" {
+					err = o.dispatchPendingUnit(ctx, id, unitID, wf.runID)
 				}
 				testutil.FailErr(t, "reuse already dispatched unit", err)
 			}
