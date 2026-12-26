@@ -93,10 +93,16 @@ func openBranchLock(project *os.Root, name string) (*os.File, error) {
 	if err := checkProject(project); err != nil {
 		return nil, err
 	}
-	if info, err := project.Lstat(name); err == nil && !info.Mode().IsRegular() {
+	info, err := project.Lstat(name)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return project.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	case err != nil:
+		return nil, err
+	case !info.Mode().IsRegular():
 		return nil, os.ErrInvalid
 	}
-	return project.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
+	return project.OpenFile(name, os.O_RDWR, 0o600)
 }
 
 // A waiter can acquire an unlinked lock after a failed preparation.
