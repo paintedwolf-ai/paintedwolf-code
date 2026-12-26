@@ -2,6 +2,7 @@ package workertopology_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -144,5 +145,59 @@ func TestRuntimeDispatchAndSettleFailedStage(t *testing.T) {
 	testutil.FailErr(t, "GetBatch failed", err)
 	if gotBatch.Status != orchestration.TopologyBatchFailed {
 		t.Fatalf("batch status = %q, want failed", gotBatch.Status)
+	}
+}
+
+type unreadableJobs struct {
+	worker.WorkerQueue
+	err error
+}
+
+func (q *unreadableJobs) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	if q.err != nil {
+		return nil, false, q.err
+	}
+	return q.WorkerQueue.ReadTask(ctx, jobID)
+}
+
+// A unit that waits for a decision has a settled round, so a job that cannot be
+// read would pass for a finished one, and a finished unit stays finished.
+func TestUnitIsNotFinishedByAFailedJobRead(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "topology.db")
+	const sessionID, runID = "coord-unreadable", "wf-run-unreadable"
+	testdbseed.InsertSession(t, sqlDB, sessionID, testdbseed.DefaultProjectID)
+	insertWorkflowRun(t, sqlDB, runID, sessionID)
+	sqlQueue := worker.NewSQLServices(sqlDB, 8).Queue
+	sqlQueue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: allowWorkflow{}, Tasks: allowWorkflow{}})
+	queue := &unreadableJobs{WorkerQueue: sqlQueue}
+	rt := workertopology.New(workerrecords.New(sqlDB), queue)
+	batch, units, err := rt.CreateBatch(ctx, orchestration.TopologyBatch{
+		SessionID: sessionID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(),
+		WorkflowRunID: runID, Pattern: orchestration.TopologyPack,
+	}, []orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan", Phase: "triage"}})
+	testutil.FailErr(t, "CreateBatch", err)
+	unit, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "DispatchUnit", err)
+	claimed, err := sqlQueue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
+	testutil.FailErr(t, "ClaimNext", err)
+	_, err = sqlQueue.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "placeholder"})
+	testutil.FailErr(t, "Complete", err)
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = ? WHERE id = ?`,
+		`{"status":"needs_decision","summary":"which one?"}`, unit.JobID)
+	testutil.FailErr(t, "store the question", err)
+
+	queue.err = errors.New("job unreadable")
+	if units, err := rt.ListUnits(ctx, batch.ID); !errors.Is(err, queue.err) {
+		t.Fatalf("units with an unreadable job = %+v, %v, want the read failure", units, err)
+	}
+	if statuses, err := rt.WorkflowWorkStatuses(ctx, runID); !errors.Is(err, queue.err) {
+		t.Fatalf("work statuses with an unreadable job = %v, %v, want the read failure", statuses, err)
+	}
+	queue.err = nil
+	got, err := rt.GetUnit(ctx, batch.ID, units[0].ID)
+	testutil.FailErr(t, "GetUnit", err)
+	if got.Status != api.LegStatusRunning {
+		t.Fatalf("unit once its job can be read = %q, want running", got.Status)
 	}
 }

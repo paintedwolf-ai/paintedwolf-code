@@ -2,6 +2,7 @@ package pythoncatalog
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/flosch/pongo2/v6"
@@ -15,6 +16,9 @@ import (
 type helpPage struct{ template *pongo2.Template }
 
 func (p *helpPage) UnmarshalYAML(node *yaml.Node) error {
+	if node.ShortTag() != "!!str" || strings.TrimSpace(node.Value) == "" {
+		return fmt.Errorf("line %d: a help page needs text", node.Line)
+	}
 	template, err := pongoplain.Compile(node.Value)
 	if err != nil {
 		return fmt.Errorf("line %d: %w", node.Line, err)

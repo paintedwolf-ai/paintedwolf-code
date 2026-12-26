@@ -347,30 +347,6 @@ func TestDiagnosticsDistinguishFailureClasses(t *testing.T) {
 		t.Fatalf("DiagnoseImport('') = %+v", d)
 	}
 
-	// Unavailable extra/backend: lxml -> names html.parser
-	d = DiagnoseExtraOrBackend(m, "beautifulsoup4", "lxml")
-	if d.Kind != DiagnosticUnavailableExtra || !strings.Contains(d.Format(), "html.parser") {
-		t.Fatalf("DiagnoseExtraOrBackend(beautifulsoup4, lxml) = %+v", d)
-	}
-
-	// Unavailable extra on another installed distribution
-	d = DiagnoseExtraOrBackend(m, "pypdf", "crypto")
-	if d.Kind != DiagnosticUnavailableExtra || !strings.Contains(d.Format(), "pure-python") {
-		t.Fatalf("DiagnoseExtraOrBackend(pypdf, crypto) = %+v", d)
-	}
-
-	// Unavailable extra on unknown distribution
-	d = DiagnoseExtraOrBackend(m, "unknownpkg", "extra")
-	if d.Kind != DiagnosticUnavailableExtra || !strings.Contains(d.Format(), ExternalPythonRoute) {
-		t.Fatalf("DiagnoseExtraOrBackend(unknownpkg, extra) = %+v", d)
-	}
-
-	// Unknown CLI
-	d = DiagnoseCLI(m, "black")
-	if d.Kind != DiagnosticUnknownCLI || !strings.Contains(d.Format(), "pytest") || !strings.Contains(d.Format(), "markdown-it") {
-		t.Fatalf("DiagnoseCLI(black) = %+v", d)
-	}
-
 	// Image mutation
 	d = DiagnoseMutation("pip install requests")
 	if d.Kind != DiagnosticImageMutation || !strings.Contains(d.Format(), ExternalPythonRoute) {

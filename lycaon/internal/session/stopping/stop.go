@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/submissionstate"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -69,37 +70,17 @@ func (m *Service) Abort(ctx context.Context, id, reason string) error {
 	if _, err := m.sessionStore.Get(stopCtx, id); err != nil {
 		return err
 	}
-	preserveQueueSessionID := ""
-	if m.hasAddressedQueuedTurn(stopCtx, id) {
-		preserveQueueSessionID = id
-	}
 	rootID := m.gate.RootID(stopCtx, id)
 	flight, leader := m.gate.Begin(rootID)
 	if !leader {
 		return flight.Wait(ctx)
 	}
-	return m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{preserveQueueSessionID: preserveQueueSessionID})
-}
-
-func (m *Service) hasAddressedQueuedTurn(ctx context.Context, sessionID string) bool {
-	if m == nil || m.queue == nil || (m.sessionStore == nil || m.submissionStore == nil) {
-		return false
-	}
-	for _, item := range m.queue.Snapshot(sessionID).QueueItems {
-		itemID := strings.TrimSpace(item.ID)
-		if itemID == "" {
-			continue
-		}
-		receipt, err := m.submissionStore.GetPromptSubmission(ctx, itemID)
-		if err == nil && receipt.SessionID == sessionID && receipt.Status == store.PromptSubmissionQueued {
-			return true
-		}
-	}
-	return false
+	return m.runSessionStopLeader(stopCtx, rootID, flight, reason, sessionStopOptions{stoppedSessionID: id})
 }
 
 type sessionStopOptions struct {
-	preserveQueueSessionID        string
+	// stoppedSessionID is the session the person stopped; its drafts stay.
+	stoppedSessionID              string
 	transitionedWorkflowSessionID string
 }
 
@@ -152,7 +133,7 @@ func (m *Service) stopSessionTree(ctx context.Context, rootID, reason string, op
 		}
 	}
 	for _, sess := range tree {
-		errs = append(errs, m.StopRuntime(ctx, sess, options.preserveQueueSessionID))
+		errs = append(errs, m.StopRuntime(ctx, sess, options.stoppedSessionID))
 	}
 	// Preserve tool-result ordering before workflow boundaries.
 	if m.workflowStop != nil {
@@ -239,7 +220,9 @@ const DefaultWorkerReleaseTimeout = 5 * time.Second
 // stoppedTurnPoll is how often a stop re-tries the prompt lock while waiting.
 const stoppedTurnPoll = 10 * time.Millisecond
 
-func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember, preserveQueueSessionID string) error {
+// StopRuntime releases one session's runtime and settles its prompts. Drafts
+// stay only in stoppedSessionID, the session the person stopped.
+func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember, stoppedSessionID string) error {
 	var errs []error
 	defer m.AcquireStoppedTurn(ctx, sess.ID)()
 	isWorkerChild := strings.TrimSpace(sess.ParentSessionID) != ""
@@ -248,25 +231,19 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 		fallback = bgprocess.TerminationWorkerCancelled
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, fallback)
-	preserveQueue := sess.ID == preserveQueueSessionID
+	keepDrafts := sess.ID == stoppedSessionID
+	var waiting stoppedPrompts
+	var settleErr error
 	if m.sessionStore != nil && m.submissionStore != nil {
-		if preserveQueue {
-			errs = appendStopError(errs, "interrupt running prompt submissions", sess.ID,
-				m.submissionStore.InterruptRunningPromptSubmissionsBySession(ctx, sess.ID))
-		} else {
-			errs = appendStopError(errs, "interrupt prompt submissions", sess.ID,
-				m.submissionStore.InterruptPromptSubmissionsBySession(ctx, sess.ID))
-		}
+		waiting, settleErr = m.settlePrompts(ctx, sess.ID, keepDrafts)
+		errs = appendStopError(errs, "settle prompts", sess.ID, settleErr)
 	}
 	if isWorkerChild {
 		errs = appendStopError(errs, "dispose runtime", sess.ID, m.chats.DisposeRuntime(ctx, sess.ID))
 	} else {
 		errs = appendStopError(errs, "release runtime", sess.ID, m.chats.ReleaseRuntime(ctx, sess.ID))
 	}
-	if m.queue != nil && !preserveQueue {
-		draft := m.queue.CancelAll(sess.ID)
-		m.drafts.Publish(ctx, sess.ID, draft.Revision)
-	}
+	errs = appendStopError(errs, "settle the draft", sess.ID, m.settleDraft(ctx, sess.ID, keepDrafts || settleErr != nil, waiting))
 	errs = append(errs, m.Recovery.InterruptTools(ctx, sess.ID))
 	return errors.Join(errs...)
 }
@@ -275,8 +252,12 @@ func (m *Service) StopRuntime(ctx context.Context, sess store.SessionTreeMember,
 // already cancelled. A turn still inside a tool after turnReleaseTimeout is
 // abandoned: its context is done, so the stop records the interruption and
 // settles the session without waiting for it. The returned func releases the
-// lock when it was taken.
+// lock when it was taken. A stop that the turn asked for itself has no turn to
+// wait for.
 func (m *Service) AcquireStoppedTurn(ctx context.Context, sessionID string) (release func()) {
+	if submissionstate.AsksForStop(ctx, sessionID) {
+		return func() {}
+	}
 	timeout := m.turnReleaseTimeout
 	if timeout <= 0 {
 		timeout = DefaultTurnReleaseTimeout

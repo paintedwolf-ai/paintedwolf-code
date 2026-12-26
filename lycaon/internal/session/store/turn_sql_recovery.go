@@ -104,7 +104,7 @@ func recoverTurnsSQL(ctx context.Context, s *sqlCore) ([]Turn, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if err := q.CompleteSubmissionsForRecoveredTurns(ctx, timestamp); err != nil {
+	if err := q.CloseSubmissionsOfEndedTurns(ctx, timestamp); err != nil {
 		return nil, err
 	}
 	if err := q.InterruptRunningTurnAttempts(ctx, db.InterruptRunningTurnAttemptsParams{
@@ -166,7 +166,7 @@ func recoverTurnsForSessionSQL(ctx context.Context, s *sqlCore, sessionID string
 	}); err != nil {
 		return nil, err
 	}
-	if err := q.CompleteSubmissionsForRecoveredTurnsForSession(ctx, db.CompleteSubmissionsForRecoveredTurnsForSessionParams{
+	if err := q.CloseSubmissionsOfEndedTurnsForSession(ctx, db.CloseSubmissionsOfEndedTurnsForSessionParams{
 		CompletedAt: timestamp, SessionID: sessionID,
 	}); err != nil {
 		return nil, err

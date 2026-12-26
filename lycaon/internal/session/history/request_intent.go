@@ -121,13 +121,13 @@ func trimRetainedOmissionBounds(from, through int64, rows []api.Message) (int64,
 func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []api.Message, noticeIdx int) (int64, int64, bool, bool) {
 	withoutNotice := slices.Delete(slices.Clone(rows), noticeIdx, noticeIdx+1)
 	row := rows[noticeIdx]
-	if from, through, ok := parseOmissionSignal(row.HostSignalID); ok {
+	if from, through, ok := coverageNoticeInterval(row); ok {
 		trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
 		return trimmedFrom, trimmedThrough, valid, !valid
 	}
 	for _, src := range source {
 		if (src.RequestAssembly.Role == requestframe.HistoryCoverage || messageview.IsHistoryCoverageNotice(src)) && (src.ID == row.ID || row.ID == "") {
-			if from, through, ok := parseOmissionSignal(src.HostSignalID); ok {
+			if from, through, ok := coverageNoticeInterval(src); ok {
 				trimmedFrom, trimmedThrough, valid := trimRetainedOmissionBounds(from, through, withoutNotice)
 				return trimmedFrom, trimmedThrough, valid, !valid
 			}
@@ -150,7 +150,7 @@ func resolveExistingOmissionBounds(view *store.CompactionView, source, rows []ap
 			from = before.Ord + 1
 		}
 		if messageview.IsHistoryCoverageNotice(before) {
-			if _, prevThrough, ok := parseCoverageNoticeInterval(before); ok && prevThrough >= from && prevThrough <= through {
+			if _, prevThrough, ok := coverageNoticeInterval(before); ok && prevThrough >= from && prevThrough <= through {
 				from = prevThrough + 1
 			}
 		}

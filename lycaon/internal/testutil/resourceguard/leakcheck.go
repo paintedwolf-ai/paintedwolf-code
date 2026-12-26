@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"go.uber.org/goleak"
 )
@@ -20,8 +21,10 @@ func leakIgnores() []goleak.Option {
 		goleak.IgnoreAnyFunction("net/http.(*persistConn).writeLoop"),
 		goleak.IgnoreAnyFunction("net/http.(*http2ClientConn).readLoop"),
 
-		// The pending-wait reporter answers the runner's signal for the life of the process.
-		goleak.IgnoreTopFunction("github.com/lycaon/lycaon/internal/testutil.reportPendingWaits"),
+		// The pending-wait reporters answer the runner's terminal signal and health cadence
+		// for the life of the process.
+		goleak.IgnoreTopFunction("github.com/lycaon/lycaon/internal/testutil.reportTerminalWaits"),
+		goleak.IgnoreTopFunction("github.com/lycaon/lycaon/internal/testutil.reportAdvisoryWaits"),
 	}
 }
 
@@ -31,8 +34,9 @@ func VerifyNoLeaks(m *testing.M, beforeVerify func(), opts ...goleak.Option) {
 }
 
 type leakCheckedMain struct {
-	m            *testing.M
+	m            interface{ Run() int }
 	beforeVerify func()
+	handleSettle time.Duration
 }
 
 func (l leakCheckedMain) Run() int {
@@ -42,7 +46,11 @@ func (l leakCheckedMain) Run() int {
 		l.beforeVerify()
 	}
 	if code == 0 {
-		if err := handles.Check(); err != nil {
+		settle := l.handleSettle
+		if settle <= 0 {
+			settle = DefaultHandleSettle
+		}
+		if err := handles.Wait(settle); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

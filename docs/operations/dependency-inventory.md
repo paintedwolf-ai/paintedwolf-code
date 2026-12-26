@@ -230,6 +230,7 @@ a fixed `paintedwolf-git` release together.
 4. On Linux, run `./task den:stage-engine -- --ocr-only`, then
    `LYCAON_OCR_REQUIRED=1 ./task test:digest -- ./internal/ocrengine/... ./internal/visualscreen/...`.
 
-For a recognition-profile change, keep the producer binary and base payloads, pin each supplemental
-model to `trained_data_source`, update the profile and repeat engine-required qualification on both
+For a recognition-profile change, update the trained-data list in
+`paintedwolf-ai/paintedwolf-tesseract`, publish a new release, update `recognition_languages` and
+`trained_data` from its `release.json`, and repeat engine-required qualification on both
 architectures.

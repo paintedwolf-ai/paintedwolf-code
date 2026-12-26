@@ -10,10 +10,15 @@
 # guidance: help printed when a query names the distribution or its import;
 #   managed_request_guidance follows it when managed secret references apply.
 # import_aliases: wrong or legacy import spellings and the import that ships.
-# substitutes: names outside the image and what to use instead. available_imports
-#   lists shipped import names and available_stdlib standard-library modules;
-#   absence is not_installed or omitted. A requested name the manifest ships is
-#   never reported as a substitute.
+# substitutes: names outside the image and what the image offers instead.
+#   alternatives name a distribution or a stdlib_module, and only those the
+#   image has are shown. use replaces the distribution's summary, and
+#   managed_request_use follows it when managed secret references apply. note
+#   names no package. omitted marks a name the image leaves out on purpose.
+#   A requested name the manifest ships is never reported as a substitute.
+# diagnostics: refusals and advice as templates over the facts the host passes.
+#   format prints no list of names for a missing package, since its alternatives
+#   name them. omitted replaces only the message of missing.
 summaries:
   "pyyaml": "read and write YAML configs"
   "openpyxl": "read, edit and chart Excel workbooks (.xlsx)"
@@ -133,7 +138,7 @@ pages:
     {%- endif %}
 
     Discovery and project-environment routes:
-    - Read-only inventory: python -m pip list | list --format=json | show NAME | freeze
+    - Read-only inventory: python -m pip list | list --format=json | show NAME | freeze | help
     - Task and import help: python -m portablepython.help QUERY
     - Packages cannot be added to this image; use `{{ external_route }}` or an explicit project interpreter path for system or project environments.
   summary: |
@@ -149,10 +154,10 @@ pages:
     {%- endif %}
     Ask for more:
     - Examples for a task, package or import: python -m portablepython.help QUERY{% if queries %} (e.g. {{ queries }}){% endif %}.
-    - Full inventory with imports, fonts and console scripts: python -m pip help. Names and versions: python -m pip list.
+    - Full inventory with imports, fonts and console scripts: {{ inventory_command }}. Names and versions: python -m pip list.
     - Project environments: `{{ external_route }}`.
   no_match: |
-    No matching Portable Python package or example. Run `python -m pip list` for the full inventory.
+    No matching Portable Python package or example. Run `{{ inventory_command }}` for the full inventory.
   packages: |
     Matching packages:
     {%- for p in packages %}
@@ -189,31 +194,69 @@ import_aliases:
   "graphql-core": "graphql"
   "python_hcl2": "hcl2"
 substitutes:
-  - requested: ["scipy", "polars", "matplotlib"]
-    absence: not_installed
-    available_imports: ["numpy", "pandas", "openpyxl", "pygal"]
-    suggestion: "For portable numerical and tabular analysis, use installed `numpy` and `pandas` (or stdlib sqlite3, csv, statistics; sympy for exact symbolic math), `openpyxl` for workbook charts, or `pygal` for standalone SVG charts; for a project's own dependencies, use the declared project runner."
-  - requested: ["httpx", "aiohttp"]
-    absence: not_installed
-    available_imports: ["requests"]
-    suggestion: "Use the host-mediated requests client for authorized synchronous HTTP requests."
-    managed_request_suggestion: " This client resolves managed secret references for approved recipients."
-  - requested: ["orjson", "ujson"]
-    absence: not_installed
-    available_stdlib: ["json"]
-    suggestion: "Use stdlib `json` (or `json5` for JSON5 with comments/trailing commas)."
-  - requested: ["rapidfuzz", "thefuzz", "fuzzywuzzy", "levenshtein"]
-    absence: not_installed
-    available_stdlib: ["difflib"]
-    suggestion: "For basic sequence similarity, use stdlib `difflib` (note: SequenceMatcher semantics and scoring differ from Levenshtein/edit-distance libraries)."
-  - requested: ["scapy"]
-    absence: not_installed
-    available_imports: ["dpkt"]
-    suggestion: "For offline pcap/pcapng capture reading, use `dpkt` (Scapy is not included in the fixed Portable Python image)."
-  - requested: ["yamllint"]
-    absence: omitted
-    available_imports: ["ruamel.yaml"]
-    suggestion: "For duplicate YAML key checks with line numbers, use strict `ruamel.yaml` (`allow_duplicate_keys = False` and `exc.problem_mark.line + 1`); for full yamllint rules, use the declared project runner."
-  - requested: ["eth_hash", "eth-hash", "pysha3", "keccak", "pycryptodome"]
-    absence: not_installed
-    suggestion: "Ethereum Keccak-256 is outside the fixed image (do not substitute FIPS SHA3-256 for Ethereum Keccak); run in the declared project runner."
+  - requested: [scipy, polars, matplotlib]
+    alternatives:
+      - {distribution: numpy}
+      - {distribution: pandas}
+      - {distribution: sympy}
+      - {distribution: openpyxl}
+      - {distribution: pygal}
+      - {stdlib_module: sqlite3, use: query tables with SQL}
+      - {stdlib_module: csv, use: read and write CSV files}
+      - {stdlib_module: statistics, use: compute basic statistics}
+    note: For a project's own dependencies, use the declared project runner.
+  - requested: [httpx, aiohttp]
+    alternatives:
+      - distribution: requests
+        managed_request_use: resolves managed secret references for approved recipients
+  - requested: [orjson, ujson]
+    alternatives:
+      - {stdlib_module: json, use: read and write JSON}
+      - {distribution: json5}
+  - requested: [rapidfuzz, thefuzz, fuzzywuzzy, levenshtein]
+    alternatives:
+      - stdlib_module: difflib
+        use: compare sequences, where SequenceMatcher semantics and scores differ from edit-distance libraries
+  - requested: [scapy]
+    alternatives:
+      - {distribution: dpkt}
+  - requested: [yamllint]
+    omitted: true
+    alternatives:
+      - distribution: ruamel-yaml
+        use: find duplicate YAML keys with line numbers (`allow_duplicate_keys = False` and `exc.problem_mark.line + 1`)
+    note: For full yamllint rules, use the declared project runner.
+  - requested: [eth_hash, eth-hash, pysha3, keccak, pycryptodome]
+    note: Ethereum Keccak-256 is outside the fixed image (do not substitute FIPS SHA3-256 for Ethereum Keccak); run in the declared project runner.
+diagnostics:
+  format: >-
+    {{ message }}{% if available and kind != "missing_distribution" %} Available: {{ available }}.{% endif %}{% if suggestion %} {{ suggestion }}{% endif %}{% if external_route %} For system or project environments, use `{{ external_route }}`.{% endif %}
+  alternatives: >-
+    Installed alternatives: {% for a in alternatives %}{{ a.import }} — {{ a.use }}{% if a.managed_use %} ({{ a.managed_use }}){% endif %}{% if not forloop.Last %}; {% endif %}{% endfor %}.{% if note %} {{ note }}{% endif %}
+  empty_name: Empty module or distribution name.
+  distribution_name:
+    message: "{{ requested }} is the distribution name for {{ name }} {{ version }}, not its Python import name."
+    suggestion: Import "{{ import }}" instead.
+  import_alias:
+    message: Import {{ requested }} is not provided; distribution {{ name }} {{ version }} exposes "{{ import }}".
+    suggestion: Use `import {{ import }}`.
+  import_casing:
+    message: Import {{ requested }} has wrong casing; distribution {{ name }} {{ version }} exposes "{{ import }}".
+    suggestion: Use `import {{ import }}`.
+  missing:
+    message: Package or module {{ requested }} is not installed in the fixed Portable Python image.
+    suggestion: Run `python -m pip list` to inspect installed packages.
+  omitted: Package or module {{ requested }} is omitted from the fixed Portable Python image.
+  mutation:
+    message: "{{ requested }} cannot run because the Portable Python image has a fixed immutable package set; packages cannot be added or removed."
+    suggestion: Use the installed packages or switch to a project environment.
+  script_unadvertised: The bundled image does not advertise this console script.
+  script_unreadable: The bundled console-script metadata could not be read.
+  script_repeated: The bundled image contains multiple entries for this console script.
+  script_invalid: The bundled console-script entry is invalid.
+  script_absent: The bundled image has no entry for this console script.
+  pip_usage: |
+    Usage: python -m pip <list|show|freeze|help> [options]
+    Read-only inventory for the immutable Portable Python image.
+  pip_unsupported: |
+    pip subcommand {{ requested }} is unsupported in the read-only Portable Python image; supported read-only forms are: list, list --format=json, show NAME, freeze, help.

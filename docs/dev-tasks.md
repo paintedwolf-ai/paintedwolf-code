@@ -72,18 +72,13 @@ Print any root with `python3 scripts/artifact_paths.py artifacts|build|bin|locks
 
 ### Credentials in development
 
-Credential values live in one age-encrypted vault in the configuration
-directory. Development builds keep its identity in a `0600` file beside it, so
-tests and development never touch the Keychain or ask for a password. Release
-builds keep the identity in the macOS data protection Keychain or the Linux
-`pw-vault-identity` service ([secrets](secrets.md#credential-vault)).
-`lycaon-dev credentials where` reports the vault and identity, and
-`credentials purge --yes` removes both; purge refuses while an engine holds them.
+Development builds keep the age vault identity in a `0600` file beside the vault
+instead of the OS Keychain ([secrets](secrets.md#credential-vault)).
+`lycaon-dev credentials where` prints both paths, and `credentials purge --yes`
+removes them when no engine holds them.
 
-Development executables are signed with the same hardened runtime releases use
-(`scripts/sign-dev-binary.sh`), so code that would be killed in a release is
-killed here too. Development entitlements additionally allow debuggers and load
-the pinned Python engine library without a matching team ID.
+`scripts/sign-dev-binary.sh` signs development executables with the release
+hardened runtime plus debug and pinned-Python entitlements.
 
 ## Den local dev
 
@@ -99,23 +94,19 @@ agents verifying their own work use the
 ./task den:sidecar:fresh  # wipe development session state first
 ```
 
-- **One engine per store.** `den:sidecar` refuses when a live engine already
-  answers on its address; `den:sidecar:stop` selects engines only through the
-  development store locks or the configured listener, never by executable name.
-- **Fresh pair.** Every fresh variant stops the engine first, because an engine
-  takes its store lock at startup, too late to protect a store the wipe already
-  deleted. `db:wipe` clears the store and every store-keyed tree but keeps
-  device configuration, credentials, app preferences and recovery archives.
-  Quit any open Den window before `den:dev` so it reads the cleared state.
-- **Attach mode.** In-app "restart backend" spawns a new engine with stderr
-  discarded; restart terminal 1 instead. Managed-secret reveal is unavailable,
-  because the shell did not start the engine with its ephemeral proof key. For
-  reveal testing, build `./task den:app -- --debug` and launch it with a scratch
-  `LYCAON_CONFIG_DIR`; it starts its own engine without disturbing the shared one.
+- **One engine per store.** `den:sidecar` refuses if a live engine answers on
+  its address; `den:sidecar:stop` targets engines only via store locks or the
+  configured listener, never executable name.
+- **Fresh pair.** Fresh variants stop the engine before wiping so the store lock
+  is released first. `db:wipe` clears the store and store-keyed trees while
+  keeping device config, credentials, preferences, and recovery archives. Quit
+  any open Den window before `den:dev`.
+- **Attach mode.** Restart terminal 1 instead of in-app "restart backend" (which
+  discards stderr). Managed-secret reveal requires a shell-owned engine: build
+  `./task den:app -- --debug` and launch with a scratch `LYCAON_CONFIG_DIR`.
 
-`./task den:app` builds a release-profile app outside the verification queue.
-It is the build to profile, since `tauri dev` adds hot-reload wrappers to
-everything being measured; `--debug` needs no signing provisioning.
+`./task den:app` builds a release-profile app outside the queue for profiling
+(without `tauri dev` hot-reload wrappers); `--debug` skips signing provisioning.
 
 ### Isolated sidecar verification
 
@@ -148,42 +139,30 @@ its default address is still `:8787`.
 ./task den:harness:test -- --grep name  # Playwright web specs against it
 ```
 
-`den:harness` boots a native stack with no Docker: a mock-LLM engine on an
-isolated store and the Vite frontend, with a fixture project named "Harness"
-registered through the API. The browser reaches the engine same-origin through
-the Vite proxy, so there are no cross-origin preflights. Ports are derived per
-process, so concurrent stacks never collide; the banner prints the URL, token
-and project id.
+`den:harness` boots a native mock-LLM engine on an isolated store behind the
+Vite same-origin proxy, with a fixture project named "Harness" and per-process
+ports; the banner prints the URL, token, and project id.
 
-- **Preparation queues, the session does not.** Startup builds the engine and
-  stages its resources through normal queue admission, then releases it before
-  the stack starts, so an interactive session holds no queue slot. Run it
-  separately from other targets.
-- **The stack owns its processes.** A supervisor runs the engine, Vite and tests
-  in their own process group and stops that group when the run ends or is
-  interrupted, never selecting processes by port or name. A lifetime limit
-  (`LYCAON_HARNESS_TIMEOUT_SECONDS`) is a backstop for a forgotten run, not a
-  completion signal. `HARNESS_KEEP_STATE=1` keeps the state directory, and
-  `-- --reuse-built` restarts it without compiling.
-- **A semantic driver.** In harness mode `window.__harness` drives the whole UI
-  with real DOM actions and JSON results (`help()` lists them), so an agent never
-  hunts selectors or polls screenshots. It is compiled out of production builds.
-  Assert on its structured `state` and the console, then keep one screenshot as
-  evidence.
-- **Model modes.** The mock is the default. `LYCAON_HARNESS_REAL=1` copies the
-  development provider settings and credentials into the throwaway config for
-  real completions. `LYCAON_LLM_MANUAL=1` lets a test or a person author the
-  assistant's turns through `__harness.llm`, and `scripts/harness/manual.py`
-  sends typed programs as real `command` calls through the ordinary model
-  boundary.
+- **Preparation queues, the session does not.** Startup builds and stages
+  resources through normal admission, then releases the slot before starting the
+  stack; run it separately from other targets.
+- **The stack owns its processes.** A supervisor tears down its process group on
+  exit or interrupt (never by port or name). `LYCAON_HARNESS_TIMEOUT_SECONDS` is
+  a backstop, not a completion signal; `HARNESS_KEEP_STATE=1` keeps state, and
+  `-- --reuse-built` skips recompiling.
+- **A semantic driver.** `window.__harness` drives real DOM actions with JSON
+  results (`help()` lists commands; stripped from production builds). Assert on
+  its structured `state` and console, keeping one screenshot as evidence.
+- **Model modes.** Default is mock. `LYCAON_HARNESS_REAL=1` copies dev provider
+  settings and credentials into the throwaway config; `LYCAON_LLM_MANUAL=1`
+  drives assistant turns via `__harness.llm`, and `scripts/harness/manual.py`
+  sends typed `command` calls through the model boundary.
 
-A change to a Den surface or an observable session flow is driven through the
-harness before it is called done; unit and contract tests are necessary but not
-sufficient. A check worth keeping becomes a spec in `lycaon-den/e2e/`. The
-macOS accessibility checklist is in [accessibility](accessibility.md).
-`den:harness:canary` runs the journeys every product change must keep working;
-`den:webkit:scroll` and `den:webkit:atspi` hold WebKit-specific invariants that
-Chromium cannot observe (see their `--summary`).
+Drive Den UI or session-flow changes through the harness before calling them
+done, adding lasting specs under `lycaon-den/e2e/` (see
+[accessibility](accessibility.md) for macOS). `den:harness:canary` guards core
+journeys; `den:webkit:scroll` and `den:webkit:atspi` cover WebKit-only
+invariants (`--summary`).
 
 ## Performance and diagnostics
 
@@ -199,42 +178,33 @@ token.
 
 ### Debug capture
 
-`./task den:sidecar:full-debug` starts an engine that writes a session
-directory under `debug/sessions/` in the configuration root, with `debug/latest`
-pointing at it: the engine log, HTTP, SSE, provider payload, Den stall and
-performance captures. **Settings → Advanced → Diagnostics → Full debug
-logging** writes the same tree, and `./task logs:tui` (`pw logs` in a release)
-reads it. Start with `sessions.jsonl`, which maps coordinator and worker
-sessions before you open the large provider log.
+`./task den:sidecar:full-debug` (or **Settings → Advanced → Diagnostics → Full
+debug logging**) writes engine, HTTP, SSE, provider, stall, and perf captures
+under `debug/sessions/` (linked by `debug/latest`), read by `./task logs:tui`
+(`pw logs` in release). Start with `sessions.jsonl` before opening the provider
+log.
 
-- **Captures are redacted, not to zero.** Bodies are bounded, and one name list
-  redacts bearer tokens, PEM blocks, secret-named fields and credential
-  assignments in every capture. A bare opaque value in prose survives, so read a
-  capture before sharing it ([outbound screening](secrets.md#outbound-screening-and-approval)).
-- **One layout source.** Every file name, switch and redirect is declared in
-  [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go);
-  the writer, the viewer and the shell helpers resolve through it, so adding a
-  capture means naming it once.
-- **Capture never slows product work.** Performance records and console output
-  go through bounded asynchronous sinks that drop and count instead of blocking.
-- **Timeline captures.** Compositing and repaint cost are visible only in a Web
-  Inspector timeline of a `den:app` build. Pair each recording with
-  `den-perf.jsonl`, which names what was running during each stall, and record
-  one interaction per capture.
+- **Captures are redacted, not to zero.** Bounded bodies redact bearer tokens,
+  PEM blocks, and secret-named fields, but opaque prose values can
+  survive—review before sharing ([outbound screening](secrets.md#outbound-screening-and-approval)).
+- **One layout source.** [`lycaon/internal/debugpaths`](../lycaon/internal/debugpaths/debugpaths.go)
+  declares all capture file names, switches, and redirects.
+- **Capture never slows product work.** Perf and console output use bounded
+  async sinks that drop and count instead of blocking.
+- **Timeline captures.** Profile compositing/repaint in a `den:app` Web
+  Inspector timeline paired with `den-perf.jsonl`, recording one interaction per
+  capture.
 
 ## Scanner and engine pins
 
-Application builds use a pinned prebuilt Opengrep release from its own
-repository; `./task scan:opengrep:stage` fetches or reuses it and verifies the
-whole payload, and `scan:opengrep:select` adopts a new release only after
-authenticating it against the reviewed producer commit. Ordinary builds never
-select a moving latest version, and a download failure never starts a source
-build. A consumer that changes scanner bytes, such as the Nix ELF relocation,
-needs its own finalization identity and qualification, produced only after the
-product cases pass under confinement. `pw scan engines verify-installed` checks
-an installed payload against the executable's embedded identity and never
-repairs it. The Git toolchain, OCR engine and browser follow the same
-bundled-or-absent rule ([dependencies](dependencies.md)).
+Builds use pinned prebuilt Opengrep releases: `./task scan:opengrep:stage`
+fetches and verifies the payload, `scan:opengrep:select` adopts a release
+authenticated against the producer commit, and `pw scan engines
+verify-installed` checks installed bytes without repairing them. Builds never
+pick moving versions or fall back to source builds; consumers altering scanner
+bytes (such as Nix ELF relocation) require their own qualification under
+confinement. Git, OCR, and browser engines follow the same bundled-or-absent
+rule ([dependencies](dependencies.md)).
 
 ## Generated-surface write paths
 
@@ -263,12 +233,10 @@ sets have one write path each ([machine SSOT](architecture.md#facts-projections-
 
 ### OpenAPI release review
 
-`./task openapi:diff` compares the bundled `docs/openapi.yaml` with
-`docs/openapi/baseline-bundle.yaml` and changes neither. Breaking changes are
-informational, because Den and the host ship together; release CI runs the same
-report against the published Stable baseline, and versioning is enforced by the
-release compatibility gate. After review, advance or establish the baseline by
-copying the bundle over it and commit it with the candidate:
+`./task openapi:diff` compares `docs/openapi.yaml` against
+`docs/openapi/baseline-bundle.yaml` read-only. Breaking diffs are informational
+during dev; release CI enforces versioning against the Stable baseline. After
+review, update the baseline and commit it:
 
 ```bash
 cp docs/openapi.yaml docs/openapi/baseline-bundle.yaml
@@ -302,7 +270,10 @@ Both Go lint modes accept repeatable `--scope <package-pattern>` arguments. Fast
 ### Receipts, retention, and background jobs
 
 A request's result is its receipt under `verification/<batch-id>/` in the artifact
-root: source identity, stage evidence and anything left unverified. Shared logs
+root: source identity, stage evidence and anything left unverified. Normal
+completion summaries, failure digests, and `--wait` results display the tested
+source tree, commit, target, and selection, and present prior results as
+historical by default. Shared logs
 can hold unrelated failures, so judge a request only by its own receipt. A
 failing request ends its output with a bounded failure digest built from that
 receipt. Exit status is the runner's verdict: `0` passed, `1` failed, `2`
@@ -339,11 +310,26 @@ runs without detached maintenance under a lease, so no daemon inherits it.
 ### Health and queue advisories
 
 `./task test:status` shows active and waiting work, resource locks, worker slots
-and advisories. Process health flags are `supervision_lost`,
+and advisories. For local development on the same host and account,
+`./task test:status -- --compare <batch-id>/<ticket> <target> [-- <selection>]`
+compares an owned completed receipt against the current worktree's complete
+captured inputs without queuing or executing verification: `0` equivalent, `1`
+changed, `2` unverified. Today, ordinary unbundled Go verification targets
+(such as `test:digest`) whose environment and staged inputs are representable
+can return `equivalent`; unsupported targets, tools, environment keys, or staged
+inputs report `unverified` (`2`). Any changed captured tree, missing comparison,
+or uncertain provenance requires fresh execution for claimed verification; an
+explicit risk-based decision to omit a test is recorded as untested. Hosted CI,
+coverage, queue, and release checks never consume comparison status. Process
+health flags are `supervision_lost`,
 `supervisor_stopped` and `suspected_stall`, the last from unchanged CPU,
 process trees and output over a sustained window. Queue advisories describe
 waiting rather than processes: `holding_queue`, `queue_backlog`,
-`paused_backlog`, `runtime_exceeds_history` and `source_superseded`. None of
+`paused_backlog`, `runtime_exceeds_history` and `source_superseded`. Running
+Go verification batches also surface `long_lived_wait` advisories carrying
+bounded observed samples of registered waits (stage, package, test, fixed
+phase identifier, and observation time) before the terminal timeout fires;
+they remain advisory and separate from failure attribution. None of
 them kills work, releases a lease or changes a result; they are evidence for a
 person or agent deciding whether a run is stuck. `./task test:cancel` withdraws
 one request, writes a `cancelled` receipt through the ordinary lease path, and

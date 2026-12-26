@@ -226,7 +226,7 @@ func spliceView(ctx context.Context, history []api.Message, view *store.Compacti
 			fallbackOrd := int64(0)
 			for i, msg := range history {
 				if messageview.IsHistoryCoverageNotice(msg) {
-					if _, _, ok := parseCoverageNoticeInterval(msg); !ok {
+					if _, _, ok := coverageNoticeInterval(msg); !ok {
 						for _, next := range history[i+1:] {
 							if next.Ord > effectiveCovered {
 								fallbackOrd = next.Ord

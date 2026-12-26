@@ -312,7 +312,7 @@ func TestTakeQueuedSendPersistsContinuationWithoutOpeningNewTurn(t *testing.T) {
 	}))
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "send", promptinput.Input{TurnKind: turnkind.User, Text: "Use new.go instead"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "Use new.go instead", row.AdmissionSeq, row.CreatedAt)
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "Use new.go instead", row.AdmissionSeq, row.CreatedAt, nil)
 	draft, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
 	testutil.FailErr(t, "request send", err)
 	if !draft.Sending {
@@ -361,7 +361,7 @@ func TestQueueSendWithoutActivePromptLoopStartsContinuationCycle(t *testing.T) {
 	}))
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "send", promptinput.Input{TurnKind: turnkind.User, Text: "Change the approach"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "Change the approach", row.AdmissionSeq, row.CreatedAt)
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "Change the approach", row.AdmissionSeq, row.CreatedAt, nil)
 	_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
 	testutil.FailErr(t, "request send", err)
 	persisted, err := st.Submissions.GetPromptSubmission(ctx, row.ID)
@@ -518,7 +518,7 @@ func TestDrainQueuedNextTurnRespectsHold(t *testing.T) {
 	oartest.InstallCloseoutPolicy(t, mgr)
 	const id = "sess-hold"
 
-	draft := mgr.Resources.Queue.AppendOrdered(id, "", testutil.HostOwner().ID, "queued", 0, time.Time{})
+	draft := mgr.Resources.Queue.AppendOrdered(id, "", testutil.HostOwner().ID, "queued", 0, time.Time{}, nil)
 	if _, err := mgr.Resources.Queue.SetHold(id, draft.Revision, true); err != nil {
 		testutil.FailErr(t, "hold queue", err)
 	}
@@ -540,7 +540,7 @@ func TestDrainQueueRunsQueuedTurn(t *testing.T) {
 
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued work", promptinput.Input{TurnKind: turnkind.User, Text: "queued work"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued work", 0, time.Time{})
+	mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued work", 0, time.Time{}, nil)
 	mgr.Submissions.DrainQueue(ctx, sess.ID)
 
 	if got := mgr.Resources.Queue.Snapshot(sess.ID); len(got.QueueItems) != 0 {
@@ -569,7 +569,7 @@ func TestDrainQueueRetainsItemWithoutReceipt(t *testing.T) {
 	}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create session in store", err)
 
-	mgr.Resources.Queue.AppendOrdered(sess.ID, "", testutil.HostOwner().ID, "orphan work", 0, time.Time{})
+	mgr.Resources.Queue.AppendOrdered(sess.ID, "", testutil.HostOwner().ID, "orphan work", 0, time.Time{}, nil)
 	mgr.Submissions.DrainQueue(ctx, sess.ID)
 	if draft := mgr.Resources.Queue.Snapshot(sess.ID); len(draft.QueueItems) != 1 || draft.QueueItems[0].Text != "orphan work" {
 		t.Fatalf("receiptless item disappeared from draft: %+v", draft.QueueItems)
@@ -593,7 +593,7 @@ func TestDrainQueueRetainsDraftWhenReceiptClaimFails(t *testing.T) {
 	testutil.FailErr(t, "create session", err)
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "queued work", promptinput.Input{TurnKind: turnkind.User, Text: "queued work"})
 	testutil.FailErr(t, "admit prompt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued work", row.AdmissionSeq, row.CreatedAt)
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "queued work", row.AdmissionSeq, row.CreatedAt, nil)
 
 	mgr.Submissions.DrainQueue(ctx, sess.ID)
 
@@ -628,7 +628,7 @@ func TestQueueHeadWaitsForEarlierMixedContentReceipt(t *testing.T) {
 	}
 	mixed := put(uuid.NewString(), promptinput.Input{TurnKind: turnkind.User, Text: "inspect image", ArtifactIDs: []string{"artifact-1"}}, base)
 	text := put(uuid.NewString(), promptinput.Input{TurnKind: turnkind.User, Text: "run second"}, base.Add(time.Second))
-	mgr.Resources.Queue.AppendOrdered(sess.ID, text.ID, text.SubmittedBy, "run second", text.AdmissionSeq, text.CreatedAt)
+	mgr.Resources.Queue.AppendOrdered(sess.ID, text.ID, text.SubmittedBy, "run second", text.AdmissionSeq, text.CreatedAt, nil)
 
 	dispatchable, err := mgr.Submissions.HeadDispatchable(ctx, sess.ID)
 	testutil.FailErr(t, "check queue head", err)
@@ -661,7 +661,7 @@ func TestDrainQueueReplaysStoredInput(t *testing.T) {
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), stored, stored)
 	testutil.FailErr(t, "admit queued prompt", err)
 	// The receipt records executable input.
-	mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "stale draft preview", 0, time.Time{})
+	mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "stale draft preview", 0, time.Time{}, nil)
 	mgr.Submissions.DrainQueue(ctx, sess.ID)
 
 	msgs, err := mgr.Runner.Transcript.GetMessages(ctx, sess.ID)
@@ -681,7 +681,7 @@ func TestQueueUpdateTextRewritesStoredInput(t *testing.T) {
 
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "first draft", promptinput.Input{TurnKind: turnkind.User, Text: "first draft"})
 	testutil.FailErr(t, "admit queued prompt", err)
-	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "first draft", 0, time.Time{})
+	draft := mgr.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, "first draft", 0, time.Time{}, nil)
 
 	_, err = mgr.Chats.Drafts.UpdateText(ctx, sess.ID, draft.Revision, row.ID, "edited text")
 	testutil.FailErr(t, "queue update text", err)

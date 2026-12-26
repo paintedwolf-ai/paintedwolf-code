@@ -21,6 +21,7 @@ var allowedSurfaces = map[string]struct{}{
 	"worker_failure":   {},
 	"preflight":        {},
 	"closeout_blocked": {},
+	"transcript":       {},
 }
 
 // ContextTurnProgress is stamped by the host only on prompt notices, so

@@ -140,7 +140,7 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 						t.Errorf("%s: %s tells the worker's change as %q", state, reader, delta)
 					}
 				}
-				ready := readyResolutionForConflict(got)
+				ready, _ := readyResolutionForConflict(got)
 				// Only these edits, next to a base that was read, do not overlap.
 				merges := baseState == "read" && projectState == "read" && workerState == "read"
 				if ready.NeedsReview == merges {

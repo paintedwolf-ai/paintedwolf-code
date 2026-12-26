@@ -2,13 +2,11 @@ package checkpoint
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"slices"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -53,6 +51,13 @@ func (tree *promotionTargets) openTargetRoot(id string) (*targetRoot, error) {
 	return opened, nil
 }
 
+func (tree *promotionTargets) nameFolding(dir string) (folding layeredfs.NameFolding, known bool) {
+	if tree.folding != nil {
+		return tree.folding(dir)
+	}
+	return layeredfs.KnownNameFolding(dir)
+}
+
 // holdRoots keeps each target root open from its first use until the matching releaseRoots. Holds
 // nest, so overlapping passes share the roots and the last release closes them.
 func (tree *promotionTargets) holdRoots() {
@@ -87,12 +92,12 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(qpath.Rel)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			return TargetObservation{Path: qpath, Kind: layeredfs.EntryAbsent}, nil
+		if isAbsent(err) {
+			return TargetObservation{Path: qpath, target: qpath, Kind: layeredfs.EntryAbsent}, nil
 		}
 		return TargetObservation{}, err
 	}
-	obs := TargetObservation{Path: qpath, Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime()}
+	obs := TargetObservation{Path: qpath, target: qpath, Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime()}
 	if info.Mode()&fs.ModeSymlink != 0 {
 		obs.Kind = layeredfs.EntrySymlink
 		obs.LinkTarget, err = root.Readlink(qpath.Rel)
@@ -143,12 +148,12 @@ func (tree *promotionTargets) observeTarget(qpath layeredfs.QualifiedPath) (Targ
 }
 
 func (tree *promotionTargets) readObservedTarget(observed TargetObservation) ([]byte, error) {
-	root, err := tree.openTargetRoot(observed.Path.RootID)
+	root, err := tree.openTargetRoot(observed.target.RootID)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = root.Close() }()
-	body, err := root.ReadFile(observed.Path.Rel)
+	body, err := root.ReadFile(observed.target.Rel)
 	if err != nil {
 		return nil, err
 	}

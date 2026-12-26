@@ -109,6 +109,27 @@ func TestFoldingRootRecordsACaseOnlyRename(t *testing.T) {
 	}
 }
 
+// A rename that changes only the case holds for what comes after it: an edit under either spelling
+// changes the renamed entry, and the old spelling does not come back.
+func TestFoldingRootKeepsACaseOnlyRenameThroughEdits(t *testing.T) {
+	t.Parallel()
+	c := newFoldingCore(t, foldsBoth, map[string]string{"Makefile": "all:\n", "Dir/a": "base\n"})
+	testutil.FailErr(t, "rename file", c.Rename(primary("Makefile"), primary("makefile")))
+	testutil.FailErr(t, "rename folder", c.Rename(primary("Dir"), primary("dir")))
+	for _, rel := range []string{"makefile", "Makefile", "dir/a", "Dir/a"} {
+		_, err := c.WriteFile(primary(rel), []byte("through "+rel+"\n"), 0o644)
+		testutil.FailErr(t, "write "+rel, err)
+	}
+	if names := listedNames(t, c, "."); !slices.Equal(names, []string{"dir", "makefile"}) {
+		t.Fatalf("root lists %v, want the new spellings alone", names)
+	}
+	for rel, want := range map[string]string{"makefile": "through Makefile\n", "dir/a": "through Dir/a\n"} {
+		if got, err := c.ReadFile(primary(rel)); err != nil || string(got) != want {
+			t.Fatalf("%s reads %q, %v, want %q", rel, got, err, want)
+		}
+	}
+}
+
 // Composed and decomposed forms of a name are one name on a root that folds Unicode.
 func TestFoldingRootMatchesComposedAndDecomposedNames(t *testing.T) {
 	t.Parallel()

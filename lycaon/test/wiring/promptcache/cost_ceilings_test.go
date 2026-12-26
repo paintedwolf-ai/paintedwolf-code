@@ -850,8 +850,8 @@ func TestReferenceAccountingSQLiteLedgerAndSummaryParity(t *testing.T) {
 
 		reg := h.Sessions.Manager.Coordinator.Model.LLMService.Registry
 		if !reg.IsConfigured(routeID) {
-			gen, ok := reg.ProviderGeneration(routeID)
-			t.Fatalf("registered route %q lost before Prompt dispatch (gen=%d ok=%v)", routeID, gen, ok)
+			identity, ok := reg.ProviderIdentityRevision(routeID)
+			t.Fatalf("registered route %q lost before Prompt dispatch (identity=%d ok=%v)", routeID, identity, ok)
 		}
 		_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Inspect sample.go with command.")
 		testutil.FailErr(t, "submit prompt", err)

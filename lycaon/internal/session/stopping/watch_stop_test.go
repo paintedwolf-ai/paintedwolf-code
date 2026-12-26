@@ -51,7 +51,7 @@ func TestStopSessionTreeFencesAndReconcilesWatches(t *testing.T) {
 	lifetime := execution.NewLifetime(gate)
 	drafts := draftqueue.New(repos.Sessions, repos.Submissions, q, func(context.Context, string) {})
 	status := execution.NewStatus(repos.Sessions, repos.Transcript)
-	svc := New(repos.Sessions, repos.Submissions, gate, lifetime, &chats.Service{}, q, drafts, &execution.Recovery{}, status)
+	svc := New(repos.Sessions, repos.Submissions, nil, gate, lifetime, &chats.Service{}, q, drafts, &execution.Recovery{}, status)
 
 	ws := &stubWatchStop{}
 	svc.SetWatchStop(ws)
