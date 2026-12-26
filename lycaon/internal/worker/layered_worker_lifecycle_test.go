@@ -98,6 +98,8 @@ func layeredWorkerAt(t *testing.T, selector *adapter.Selector, source string, fi
 		selector = platform.NewSelector(platform.Config{})
 	}
 	manager := workspace.NewManager(branches, selector, filesystem).WithPrivateGit(privateGit)
+	_, err = manager.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "discover worker views before claiming", err)
 	services := NewSQLServices(sqlDB, 4)
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)

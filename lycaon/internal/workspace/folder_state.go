@@ -83,7 +83,7 @@ func (m *Manager) checkFolder(ctx context.Context, root string) error {
 		}
 	}
 	if c.index == nil {
-		idx, err := scanConnections(filepath.Join(m.branchRoot, adapterRuntimeDirName))
+		idx, err := scanConnections(m.branchRoot)
 		if err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}
@@ -94,7 +94,7 @@ func (m *Manager) checkFolder(ctx context.Context, root string) error {
 	if !pending && c.index.held(root) == nil {
 		return nil
 	}
-	coord := m.recoveryCoordinator()
+	coord := m.recoveryCoordinator() //nolint:contextcheck // Private Git opens once for the engine.
 	if coord == nil {
 		return errNoRecoveryCoordinator
 	}

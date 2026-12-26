@@ -38,7 +38,9 @@ func (Coordinator) ApplyCheckpointToView() { applyCheckpointToView() }
 func applyCheckpointToView() { applySingleEntryToView() }
 func applySingleEntryToView() {}`,
 		"lycaon/internal/workerplacement/folder.go": "package workerplacement\nfunc ForgetBranch() {}",
+
 		"lycaon/" + caller: allowed,
+
 		"lycaon/internal/db/query.go": `package db
 type Queries struct{}
 func (*Queries) ListReferencedWorkerBranches() {}
