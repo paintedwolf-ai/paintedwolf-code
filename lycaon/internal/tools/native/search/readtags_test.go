@@ -859,7 +859,7 @@ func TestReadtagsSpillSortReservesBeforeAllocatingAndAccountsPeak(t *testing.T) 
 		h.owners.Spills = rec
 		inv := &invocation{ctx: t.Context(), owners: h.owners}
 		ledger := newRTMemoryLedger(t.Context(), mem)
-		defer ledger.releaseAll()
+		defer ledger.close()
 		cmp := func(a, b tagEntry) (int, error) { return strings.Compare(a.Name, b.Name), nil }
 		err = spillSortAndEmitTags(inv, ledger, items, 1024, cmp, func(tagEntry) error { return nil })
 		var memErr *toolcontract.ProgramMemoryLimitError
@@ -888,7 +888,7 @@ func TestReadtagsSpillSortReservesBeforeAllocatingAndAccountsPeak(t *testing.T) 
 		h.owners.Spills = rec
 		inv := &invocation{ctx: t.Context(), owners: h.owners}
 		ledger := newRTMemoryLedger(t.Context(), mem)
-		defer ledger.releaseAll()
+		defer ledger.close()
 		cmp := func(a, b tagEntry) (int, error) { return strings.Compare(a.Name, b.Name), nil }
 		var out []string
 		err = spillSortAndEmitTags(inv, ledger, items, oneEntry*2, cmp, func(e tagEntry) error {

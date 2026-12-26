@@ -153,8 +153,7 @@ func newNonrecursiveTestWatcher(t *testing.T, reg *watcherRegistry, root string)
 	reg.incarnationSeq++
 	w := &worktreeWatcher{
 		scope:       sourcescope.New(root, sourcescope.Options{Plane: cfg.Catalog}),
-		root:        root,
-		key:         rootKey(root),
+		root:        rootKey(root),
 		watcher:     fw,
 		budget:      reg.budget,
 		maxDirs:     reg.maxDirs,

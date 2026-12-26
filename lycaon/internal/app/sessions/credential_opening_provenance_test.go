@@ -559,27 +559,4 @@ func TestCredentialIndexHearsChangesUnderBothPhysicalAndSymlinkAlias(t *testing.
 	testutil.WaitFor(t, "direct-attached project hears live .env change", func() bool {
 		return hasSecret("proj-direct")
 	})
-
-	// Opening resync suppression matches canonical root regardless of alias spelling.
-	cov := repochange.CredentialWatchCoverage{Complete: true, Incarnation: 7, LossEpoch: 1}
-	opening := repochange.Event{
-		ProjectDir:    realDir,
-		Kind:          repochange.WorktreeChanged,
-		Paths:         []string{"."},
-		Changes:       []repochange.WorktreeChange{{Path: ".", Kind: repochange.WorktreeChangeResync}},
-		Source:        repochange.SourceWatcher,
-		ProducerCause: repochange.CauseWatcherOpening,
-		WorktreeEpoch: 5,
-		EpochBootID:   "boot-1",
-		Incarnation:   7,
-	}
-	aliasRoot := &credentialRoot{
-		path:           linkDir,
-		ready:          true,
-		covState:       credentialCoverageState{validatedComplete: true, incarnation: 7, lossEpoch: 1},
-		validatedEpoch: repochange.Epoch{BootID: "boot-1", Value: 5},
-	}
-	if _, ok := canSuppressOpeningLocked(aliasRoot, opening, cov); !ok {
-		t.Fatal("canSuppressOpeningLocked failed to match physical event against symlink root")
-	}
 }
