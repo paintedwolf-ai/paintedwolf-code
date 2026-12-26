@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -65,10 +66,14 @@ func claimFile(ctx context.Context, path string, copying bool) (func(), error) {
 func claimWrite(ctx context.Context, path string) (func(), error) { return claimFile(ctx, path, false) }
 
 // CopySaved writes a consistent copy of every chat's saved investigations below
-// destination and reports each file. A chat's ledger is copied before its
-// databases, so the copy never records a database it does not hold. A review
-// that is applied between the two is in neither. A chat deleted meanwhile leaves
-// nothing.
+// destination and reports each file. Each chat's existing databases are claimed
+// before its ledger (matching the writer lock order so a backup and a writer or
+// handover cannot deadlock), the ledger is copied first while those databases
+// remain claimed, and each database is then copied and released. A review saved
+// in a database's outbox before CopySaved begins is therefore present in the
+// copied ledger, the copied database, or both (where handover deduplicates by
+// ID), and every database the copied ledger records is present in the copy. A
+// chat deleted meanwhile leaves nothing.
 func CopySaved(ctx context.Context, source, destination string, copied func(path string) error) error {
 	chats, err := os.ReadDir(source)
 	if errors.Is(err, os.ErrNotExist) {
@@ -101,42 +106,132 @@ func CopySaved(ctx context.Context, source, destination string, copied func(path
 	return nil
 }
 
-// copyChat keeps the databases the chat's ledger records, or all of them if the
-// ledger is lost, damaged or empty and cannot say.
-func copyChat(ctx context.Context, from, to string) ([]string, error) {
-	var files []string
-	var known map[string]bool
-	if _, err := os.Lstat(filepath.Join(from, ledgerName)); err == nil {
-		ledger := filepath.Join(to, ledgerName)
-		if err := copyFile(ctx, filepath.Join(from, ledgerName), ledger); err != nil {
-			return nil, err
-		}
-		if known, err = activated(ctx, ledger); err != nil && !damaged(err) {
-			return nil, err
-		}
-		files = append(files, ledger)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
+// copyChatHook is an optional test hook invoked at each step of copyChat.
+var copyChatHook func(step string)
+
+func notifyCopyChatStep(step string) {
+	if copyChatHook != nil {
+		copyChatHook(step)
 	}
+}
+
+type chatDBEntry struct {
+	name    string
+	key     string
+	srcPath string
+	free    func()
+}
+
+// copyChat keeps the databases the chat's ledger records, or all of them if the
+// ledger is lost, damaged or empty and cannot say. Existing databases are
+// claimed in sorted order before the ledger is claimed and copied, so a
+// concurrent outbox handover cannot remove a review from a database before
+// either the database or the ledger captures it, and lock order matches writers
+// (database before ledger).
+func copyChat(ctx context.Context, from, to string) ([]string, error) {
 	entries, err := os.ReadDir(from)
 	if err != nil {
 		return nil, err
 	}
+	var dbs []chatDBEntry
 	for _, entry := range entries {
 		key, image := strings.CutSuffix(entry.Name(), ".sqlite")
-		if !image || entry.Name() == ledgerName || known != nil && !known[key] {
+		if !image || entry.Name() == ledgerName {
 			continue
 		}
-		if info, err := entry.Info(); err != nil {
+		info, err := entry.Info()
+		if err != nil {
 			return nil, err
-		} else if !info.Mode().IsRegular() || info.Size() == 0 {
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
 			continue
 		}
-		path := filepath.Join(to, entry.Name())
-		if err := copyFile(ctx, filepath.Join(from, entry.Name()), path); err != nil {
+		dbs = append(dbs, chatDBEntry{
+			name:    entry.Name(),
+			key:     key,
+			srcPath: filepath.Join(from, entry.Name()),
+		})
+	}
+	defer func() {
+		for i := len(dbs) - 1; i >= 0; i-- {
+			if dbs[i].free != nil {
+				dbs[i].free()
+			}
+		}
+	}()
+
+	notifyCopyChatStep("before_claim_dbs")
+	for i := range dbs {
+		free, err := claimFile(ctx, dbs[i].srcPath, true)
+		if err != nil {
 			return nil, err
 		}
-		files = append(files, path)
+		dbs[i].free = free
+	}
+	notifyCopyChatStep("after_claim_dbs")
+
+	var files []string
+	var known map[string]bool
+	ledgerSrc := filepath.Join(from, ledgerName)
+	if _, err := os.Lstat(ledgerSrc); err == nil {
+		ledgerDst := filepath.Join(to, ledgerName)
+		if err := copyFile(ctx, ledgerSrc, ledgerDst); err != nil {
+			return nil, err
+		}
+		if known, err = activated(ctx, ledgerDst); err != nil && !damaged(err) {
+			return nil, err
+		}
+		files = append(files, ledgerDst)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	notifyCopyChatStep("after_copy_ledger")
+
+	copiedKeys := make(map[string]bool, len(dbs))
+	for i := range dbs {
+		if known == nil || known[dbs[i].key] {
+			dst := filepath.Join(to, dbs[i].name)
+			if err := copyClaimedFile(ctx, dbs[i].srcPath, dst); err != nil {
+				return nil, err
+			}
+			files = append(files, dst)
+			copiedKeys[dbs[i].key] = true
+		}
+		dbs[i].free()
+		dbs[i].free = nil
+	}
+	notifyCopyChatStep("after_copy_dbs")
+
+	// A database activated between ReadDir and claiming the ledger appears in
+	// known without having been claimed above. The ledger claim is already
+	// released, so copying it now preserves the invariant that every activated
+	// database named by the copied ledger exists in the copy.
+	if known != nil {
+		var extras []string
+		for key := range known {
+			if !copiedKeys[key] {
+				extras = append(extras, key)
+			}
+		}
+		sort.Strings(extras)
+		for _, key := range extras {
+			src := filepath.Join(from, key+".sqlite")
+			info, err := os.Lstat(src)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if !info.Mode().IsRegular() || info.Size() == 0 {
+				continue
+			}
+			dst := filepath.Join(to, key+".sqlite")
+			if err := copyFile(ctx, src, dst); err != nil {
+				return nil, err
+			}
+			files = append(files, dst)
+		}
 	}
 	return files, nil
 }
@@ -192,6 +287,10 @@ func copyFile(ctx context.Context, from, to string) error {
 		return err
 	}
 	defer free()
+	return copyClaimedFile(ctx, from, to)
+}
+
+func copyClaimedFile(ctx context.Context, from, to string) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 		return err
 	}
