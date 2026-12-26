@@ -47,7 +47,7 @@ func checkPlacementOwnership(r *invariants.Run) {
 	checkPlacementCalls(r, "internal/workspace", []placementCall{
 		{invariants.Identity{Pkg: "os", Name: "RemoveAll"}, []string{"forgetPlacedBranch", "CopyTreeExact"}},
 		{invariants.Identity{Pkg: "os", Name: "OpenRoot"}, []string{
-			"visitBranchBases", "openBranchProject", "RefuseMountedBranch", "CopyTreeExact", "TreeSHA256", "OverlaySurveyReadDir",
+			"visitBranchBases", "openBranchProject", "RefuseMountedBranch", "CopyTreeExact", "TreeSHA256", "PlanTreeExact", "FlushTree", "OverlaySurveyReadDir",
 		}},
 		{invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"}, []string{
 			"Manager.createBranchSkeleton", "Manager.RebuildWorkerWorkspace", "Manager.settleEvictedMaterializedView",

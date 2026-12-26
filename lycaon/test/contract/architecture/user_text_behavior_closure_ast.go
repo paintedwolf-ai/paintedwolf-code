@@ -44,6 +44,9 @@ var coordinatorOccurrenceGates = map[string]bool{
 	"partial_workers":  true,
 	// The worker name a notice reports, empty for a round with no worker.
 	"worker": true,
+	// Phase-advanced notice facts when advancing into a held phase.
+	"advance_held":       true,
+	"advance_held_phase": true,
 	// The settled round's notice, built from worker records and the job's report.
 	"worker_result":          true,
 	"decision_pending":       true,

@@ -51,6 +51,7 @@ type PassRecord struct {
 	HasFrozenRoots bool
 	State          string // a ScanPassState value
 	Complete       bool
+	ProofsOwed     int64
 }
 
 // PassRootProof records one root's durable proof completion state for a pass.
@@ -236,14 +237,10 @@ func (s *FullPassStore) RequiredRootsForPass(ctx context.Context, passID string)
 	return roots, len(roots) > 0, err
 }
 
-// frozenRoots reads the roots a pass was recorded with, none for an unknown pass.
-func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]RequiredRoot, error) {
-	raw, err := queries.GetFullPassRequiredRoots(ctx, passID)
-	if errors.Is(err, sql.ErrNoRows) {
+// parseRequiredRoots decodes and validates a pass's frozen required_roots_json.
+func parseRequiredRoots(passID, raw string) ([]RequiredRoot, error) {
+	if strings.TrimSpace(raw) == "" {
 		return nil, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
@@ -254,6 +251,18 @@ func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]Req
 		return nil, fmt.Errorf("pass %s: %w", passID, err)
 	}
 	return validated, nil
+}
+
+// frozenRoots reads the roots a pass was recorded with, none for an unknown pass.
+func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]RequiredRoot, error) {
+	raw, err := queries.GetFullPassRequiredRoots(ctx, passID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseRequiredRoots(passID, raw)
 }
 
 // RecordPassRootProof persists one root's proof completion state for passID.
@@ -275,6 +284,40 @@ func (s *FullPassStore) RecordPassRootProof(ctx context.Context, proof PassRootP
 		Audience: strings.TrimSpace(proof.Audience), Complete: flag(proof.Complete), Withheld: flag(proof.Withheld),
 		ProofDigest: strings.TrimSpace(proof.ProofDigest), RecordedAt: recordedAt,
 	})
+}
+
+// OwedPassProof names one (pass, folder, audience) proof that has not yet been
+// stored for a frozen root whose scans have ended.
+type OwedPassProof struct {
+	PassID        string
+	CanonicalPath string
+	Audience      string
+}
+
+// OwedPassProofs returns the (pass, folder, audience) proofs still owed in the
+// store. An empty passID returns owed proofs across all passes; a non-empty
+// passID scopes to that pass.
+func (s *FullPassStore) OwedPassProofs(ctx context.Context, passID string) ([]OwedPassProof, error) {
+	if s == nil || s.tx.db == nil {
+		return nil, nil
+	}
+	rows, err := s.tx.queries.ListOwedPassProofs(ctx, db.ListOwedPassProofsParams{
+		PassID:                strings.TrimSpace(passID),
+		HostAudience:          PassCompletionAudience,
+		SessionAudienceSuffix: sessionProofAudienceSuffix,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OwedPassProof, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, OwedPassProof{
+			PassID:        r.PassID,
+			CanonicalPath: r.CanonicalPath,
+			Audience:      r.Audience,
+		})
+	}
+	return out, nil
 }
 
 // ListPassRootProofs returns all durably recorded per-root proofs for passID.
@@ -475,20 +518,16 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 	}
 	out := make([]PassRecord, 0, len(raw))
 	for _, r := range raw {
-		var parsed []RequiredRoot
-		if err := json.Unmarshal([]byte(r.RequiredRootsJson), &parsed); err != nil {
-			return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, r.ID, err)
-		}
-		reqRoots, err := ValidateRequiredRoots(parsed)
+		reqRoots, err := parseRequiredRoots(r.ID, r.RequiredRootsJson)
 		if err != nil {
-			return nil, fmt.Errorf("pass %s: %w", r.ID, err)
+			return nil, err
 		}
 		hasFrozen := len(reqRoots) > 0
 		var scanners []string
 		if err := json.Unmarshal([]byte(r.ScannersJson), &scanners); err != nil {
 			return nil, fmt.Errorf("full pass %s scanners: %w", r.ID, err)
 		}
-		state, complete, err := s.evaluatePassState(ctx, r.ID, reqRoots)
+		state, complete, proofsOwed, err := s.evaluatePassState(ctx, r.ID, reqRoots)
 		if err != nil {
 			return nil, err
 		}
@@ -509,6 +548,7 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 			HasFrozenRoots: hasFrozen,
 			State:          state,
 			Complete:       complete,
+			ProofsOwed:     proofsOwed,
 		})
 	}
 	return out, nil
@@ -516,26 +556,32 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 
 // evaluatePassState reads a pass's progress and completeness. It settles once
 // no scanner owes it a scan and none of its scans is running. It is complete
-// when every required root is then proven; passes without frozen roots never are.
-func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, error) {
+// when every required root is then proven and no proof is still owed; passes
+// without frozen roots never are.
+func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
 	awaits, err := s.tx.queries.FullPassAwaitsScan(ctx, passID)
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
 	if awaits != 0 {
-		return PassStateRunning, false, nil
+		return PassStateRunning, false, 0, nil
 	}
 	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
 	if slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return api.CodeScanStatus(sc.Status).IsActive() }) {
-		return PassStateRunning, false, nil
+		return PassStateRunning, false, 0, nil
 	}
 	proofs, err := s.ListPassRootProofs(ctx, passID)
 	if err != nil {
-		return "", false, err
+		return "", false, 0, err
 	}
+	owed, err := s.OwedPassProofs(ctx, passID)
+	if err != nil {
+		return "", false, 0, err
+	}
+	proofsOwed := int64(len(owed))
 	proofByRoot := make(map[string]PassRootProof, len(proofs))
 	for _, pr := range proofs {
 		prev, exists := proofByRoot[pr.RootID]
@@ -548,7 +594,7 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, re
 		pr, ok := proofByRoot[req.RootID]
 		return !ok || !pr.Complete || pr.Withheld || req.Incarnation != "" && pr.Incarnation != req.Incarnation
 	})
-	return PassStateSettled, len(reqRoots) > 0 && !unproven, nil
+	return PassStateSettled, len(reqRoots) > 0 && !unproven && proofsOwed == 0, proofsOwed, nil
 }
 
 func flag(set bool) int64 {

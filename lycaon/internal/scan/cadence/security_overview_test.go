@@ -156,7 +156,7 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 				if drift != "none" && historical != api.ScanCoverageUnavailable {
 					want = api.ScanCoveragePartial
 				}
-				if got := overviewCoverage(last, scanners, executions); got != want {
+				if got := overviewCoverage("", last, scanners, executions); got != want {
 					t.Fatalf("current coverage = %s, want %s", got, want)
 				}
 				if last.CoverageStatus != historical {
