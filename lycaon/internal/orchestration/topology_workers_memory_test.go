@@ -57,8 +57,31 @@ func (m *MemoryTopologyWorkers) CreateBatch(
 		}
 		copied[i] = u
 	}
-	m.batches[stored.ID] = &stored
-	m.units[stored.ID] = copied
+	if existing, ok := m.batches[stored.ID]; ok && strings.TrimSpace(stored.WorkflowRunID) != "" {
+		m.units[stored.ID] = append(m.units[stored.ID], copied...)
+		if stored.WorkspacePath != "" {
+			existing.WorkspacePath = stored.WorkspacePath
+		}
+		if stored.WorkspaceMode != "" {
+			existing.WorkspaceMode = stored.WorkspaceMode
+		}
+		if stored.Task != "" {
+			existing.Task = stored.Task
+		}
+		if stored.Pattern != "" {
+			existing.Pattern = stored.Pattern
+		}
+		if stored.WorkflowID != "" {
+			existing.WorkflowID = stored.WorkflowID
+		}
+		if stored.WorkflowVersion != "" {
+			existing.WorkflowVersion = stored.WorkflowVersion
+		}
+		stored = *existing
+	} else {
+		m.batches[stored.ID] = &stored
+		m.units[stored.ID] = copied
+	}
 	if s := strings.TrimSpace(stored.SessionID); s != "" {
 		m.bySession[s] = stored.ID
 	}
