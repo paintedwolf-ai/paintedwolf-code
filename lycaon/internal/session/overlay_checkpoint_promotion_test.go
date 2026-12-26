@@ -1063,3 +1063,27 @@ func TestCheckpointChoicesAffectOnlyTheNamedFile(t *testing.T) {
 		t.Fatalf("expected one decision per selected name, got %+v", got)
 	}
 }
+
+func TestCheckpointPathRoundTrip(t *testing.T) {
+	all := []projectroot.RootRef{{ID: "r", Label: "root", IsPrimary: true}, {ID: "s", Label: "other"}}
+	for _, roots := range [][]projectroot.RootRef{all[:1], all} {
+		displays := map[string]layeredfs.QualifiedPath{}
+		for _, root := range roots {
+			for _, folder := range []string{"", "@root/", "@ROOT/", "@other/", "@OTHER/", ".hidden/", " ./", ".../"} {
+				for _, file := range []string{"a", " a", "a ", " ", "@root", "@OTHER", ".a"} {
+					q := layeredfs.QualifiedPath{RootID: root.ID, Rel: folder + file}
+					display := session.QualifyCheckpointPath(q, roots)
+					got, rel, ok := projectroot.ParseBaselinePath(roots, display)
+					if prev, found := displays[display]; found || !ok || got.ID != q.RootID || rel != q.Rel {
+						t.Fatalf("%+v displayed as %q resolves to (%q, %q, %v), previous %+v", q, display, got.ID, rel, ok, prev)
+					}
+					displays[display] = q
+				}
+			}
+		}
+	}
+	unknown := layeredfs.QualifiedPath{RootID: "absent", Rel: "@root/a"}
+	if got := session.QualifyCheckpointPath(unknown, all); got != unknown.Rel {
+		t.Fatalf("checkpoint from unknown root displayed as %q", got)
+	}
+}
