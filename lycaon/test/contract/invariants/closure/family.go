@@ -6,6 +6,7 @@ package closure
 import (
 	"context"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/extpacks"
@@ -28,6 +30,7 @@ import (
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
+	{Name: "unsettled-worker-wakes-reach-waits", Anchors: []invariants.Anchor{invariants.Func("internal/coordinator/loopwake", "Nudges.Nudge")}, Check: unsettledWorkerWakesReachWaits},
 	{Name: "worker-facts-have-one-reader", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/workerops/observation", "Reader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
@@ -345,4 +348,52 @@ func workerFactsHaveOneReader(r *invariants.Run) {
 		}
 	}
 	r.Expect(owned, "worker facts built by Reader.Observe")
+}
+
+// Worker anchors sent through Nudge carry an unsettled job. Settlement
+// uses NudgeAfterWorkerJobTerminal and names the completing job separately.
+func unsettledWorkerWakesReachWaits(r *invariants.Run) {
+	catalog, err := anchorcatalog.Load(r.Path("lycaon/" + config.ConfigDirName + "/" + config.AnchorCatalog.String()))
+	r.Must(err)
+	nudges := r.TypedPackage("internal/coordinator/loopwake").Types.Scope().Lookup("Nudges")
+	nudge, _ := types.LookupFieldOrMethod(nudges.Type(), true, nil, "Nudge")
+	sent := 0
+	for _, pkg := range r.TypedPackages("internal") {
+		for _, file := range pkg.Files {
+			ast.Inspect(file.Syntax(), func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok || pkg.Info.Selections[sel] == nil || pkg.Info.Selections[sel].Obj() != nudge {
+					return true
+				}
+				at := 2
+				if pkg.Info.Selections[sel].Kind() == types.MethodExpr {
+					at++
+				}
+				if len(call.Args) <= at {
+					r.ReportAt(call.Pos(), "cannot identify the wake in a tuple")
+					return true
+				}
+				wake := call.Args[at]
+				value := pkg.Info.Types[wake].Value
+				if value == nil || value.Kind() != constant.String {
+					r.ReportAt(wake.Pos(), "cannot check a dynamic wake against the anchor catalog")
+					return true
+				}
+				id := constant.StringVal(value)
+				if strings.HasPrefix(id, "worker.") {
+					sent++
+					effects := catalog.LoopWakes[id]
+					if !effects[anchorcatalog.LoopWakeRunningWorker] || !effects[anchorcatalog.LoopWakeBreaksSleep] {
+						r.ReportAt(wake.Pos(), "%s must identify the unsettled job and wake a subscribed wait", id)
+					}
+				}
+				return true
+			})
+		}
+	}
+	r.Expect(sent, "worker anchors sent before settlement")
 }
