@@ -14,11 +14,13 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -361,5 +363,55 @@ func TestCheckpointDistinguishesLiteralAndQualifiedPaths(t *testing.T) {
 			}
 			assertFile(libraryFile, "library\n")
 		})
+	}
+}
+
+func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
+	const original = "package app\n"
+	const valid = "package app\nfunc Ready() {}\n"
+	const broken = "package app\nfunc Ready( {\n"
+	for _, source := range []string{"live", "sealed"} {
+		for _, syntax := range []string{"valid", "broken"} {
+			t.Run(source+"/"+syntax, func(t *testing.T) {
+				ctx := t.Context()
+				content, other := valid, broken
+				if syntax == "broken" {
+					content, other = broken, valid
+				}
+				const path = "app.go"
+				const id = "claimed"
+				f := overlayNewSQLFixture(t, map[string][]byte{path: []byte(original)})
+				branch, _ := f.seedPendingWorker(t, id, []string{path}, map[string][]byte{path: []byte(content)}, nil)
+				if source == "sealed" {
+					store := openRecoveryCheckpointStore(t)
+					core, err := layeredfs.New(layeredfs.Config{ViewID: "view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: f.primary, IsPrimary: true}}})
+					testutil.FailErr(t, "open worker", err)
+					defer func() { _ = core.ReleaseView() }()
+					_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte(content), 0644)
+					testutil.FailErr(t, "edit source", err)
+					pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{Core: core, Store: store, WorkerID: id, TaskID: id, ProjectID: testdbseed.DefaultProjectID})
+					testutil.FailErr(t, "publisher", err)
+					_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "sealed", Trigger: checkpoint.TriggerWorkerCompletion})
+					testutil.FailErr(t, "publish", err)
+					bindRecoveryCheckpoint(t, branch, f.primary, store, "sealed")
+					testutil.FailErr(t, "change live file", os.WriteFile(filepath.Join(branch, path), []byte(other), 0644))
+				}
+				out, err := f.merge.PromoteOverlay(ctx, f.parent, id, api.PromoteOverlayInput{Resolutions: []api.WorkerPromoteResolution{{Path: path, Action: api.WorkerPromoteResolutionActionKeepTheirs}}})
+				want := valid
+				if syntax == "broken" {
+					want = original
+					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.OverlayPromoteSyntaxUnhealthy {
+						t.Fatalf("invalid source returned %v, status %s", err, out.Status)
+					}
+				} else {
+					testutil.FailErr(t, "land valid source", err)
+				}
+				got, err := os.ReadFile(filepath.Join(f.primary, path))
+				testutil.FailErr(t, "read landed file", err)
+				if string(got) != want {
+					t.Fatalf("landed %q, want %q", got, want)
+				}
+			})
+		}
 	}
 }
