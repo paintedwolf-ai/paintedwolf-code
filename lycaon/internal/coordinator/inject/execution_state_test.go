@@ -11,7 +11,7 @@ import (
 )
 
 func executionReceipt(tool, digest string, status api.InvocationStatus, code string) api.Message {
-	r := &api.InvocationReceipt{ID: "receipt-" + digest, Tool: tool, ToolCallID: "call-" + digest, ArgsDigest: digest, Status: status, Invoked: status == api.InvocationStatusCompleted}
+	r := &api.InvocationReceipt{ID: "receipt-" + digest, Tool: tool, ToolCallID: "call-" + digest, ArgsDigest: digest, Status: status, Invoked: api.InvocationInvokedPtr(status == api.InvocationStatusCompleted)}
 	if code != "" {
 		r.Failure = &api.InvocationFailure{Code: code}
 	}
@@ -216,7 +216,7 @@ func TestExecutionStateRetainsRejectionsAfterInvocation(t *testing.T) {
 	for _, path := range []string{"src/main.go", "web/app.ts", "lib/client.py", "config.json"} {
 		t.Run(path, func(t *testing.T) {
 			rejected := executionReceipt("write", "candidate", api.InvocationStatusRejected, "MUTATION_BROKE_PARSE")
-			rejected.ToolResult.Invocation.Invoked = true
+			rejected.ToolResult.Invocation.Invoked = api.InvocationInvokedPtr(true)
 			rejected.ToolResult.ToolArgs["path"] = path
 			before, _ := json.Marshal(rejected)
 			block := RenderExecutionStateMessage(t.Context(), promptstest.InjectRenderer(t), "sess", []api.Message{rejected}, "")
@@ -237,5 +237,30 @@ func TestExecutionStateRetainsRejectionsAfterInvocation(t *testing.T) {
 				t.Fatalf("successful retry retained rejection: %#v", got)
 			}
 		})
+	}
+}
+
+func TestExecutionStateRendersUnknownInvokedForInterruptedStartedCommand(t *testing.T) {
+	renderer := promptstest.InjectRenderer(t)
+	started := &api.InvocationReceipt{
+		ID: "receipt-started", Tool: "command", ToolCallID: "call-started", ArgsDigest: "d1",
+		Status: api.InvocationStatusInterrupted, OwnerStarted: true, Invoked: nil,
+		Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED"},
+	}
+	unstarted := &api.InvocationReceipt{
+		ID: "receipt-unstarted", Tool: "command", ToolCallID: "call-unstarted", ArgsDigest: "d2",
+		Status: api.InvocationStatusInterrupted, OwnerStarted: false, Invoked: api.InvocationInvokedPtr(false),
+		Failure: &api.InvocationFailure{Code: "TOOL_OWNER_INTERRUPTED", Retryable: true},
+	}
+	history := []api.Message{
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-started", Invocation: started, ToolArgs: map[string]any{"command": "make build"}}},
+		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call-unstarted", Invocation: unstarted, ToolArgs: map[string]any{"command": "make test"}}},
+	}
+	msg := RenderExecutionStateMessage(context.Background(), renderer, "sess-1", history, "")
+	if !strings.Contains(msg.Content, "call=call-started status=interrupted invoked=unknown") {
+		t.Fatalf("started interrupted command did not render invoked=unknown:\n%s", msg.Content)
+	}
+	if !strings.Contains(msg.Content, "call=call-unstarted status=interrupted invoked=false") {
+		t.Fatalf("unstarted interrupted command did not render invoked=false:\n%s", msg.Content)
 	}
 }

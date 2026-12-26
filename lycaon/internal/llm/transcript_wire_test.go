@@ -171,7 +171,7 @@ func TestApprovedCheckpointSurvivesNativeWire(t *testing.T) {
 func TestInvocationFactsSurviveContextAndProviderWire(t *testing.T) {
 	message := api.Message{Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Content: "The file was changed.", PromptCacheBreakpoint: api.PromptCacheTierHistory, ToolResult: &api.ToolResult{
 		Tool: "edit", ToolCallID: "edit-call", Outcome: api.ToolResultOutcomeRejected,
-		Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "edit", ToolCallID: "edit-call", Status: api.InvocationStatusRejected, Invoked: false, Failure: &api.InvocationFailure{Code: "PROGRESS_MISSING"}},
+		Invocation: &api.InvocationReceipt{ID: "receipt", Tool: "edit", ToolCallID: "edit-call", Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(false), Failure: &api.InvocationFailure{Code: "PROGRESS_MISSING"}},
 	}}
 	before, err := json.Marshal(message)
 	testutil.FailErr(t, "capture durable result", err)

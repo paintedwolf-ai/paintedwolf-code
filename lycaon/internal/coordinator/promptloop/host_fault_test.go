@@ -36,11 +36,13 @@ func (r *refusingRecorder) Begin(_ context.Context, in invocation.Start) (*api.I
 	}, nil
 }
 
+func (r *refusingRecorder) MarkStarted(context.Context, string) error { return nil }
+
 func (r *refusingRecorder) Settle(_ context.Context, id string, in invocation.Settlement) (*api.InvocationReceipt, error) {
 	return nil, &invocation.SettlementRefusedError{
 		ReceiptID: id,
 		Receipt: &api.InvocationReceipt{
-			ID: id, Status: api.InvocationStatusError, Invoked: in.Invoked,
+			ID: id, Status: api.InvocationStatusError, Invoked: api.InvocationInvokedPtr(in.Invoked),
 			Evidence: api.InvocationEvidence{Kind: invocation.EvidenceKindHostFault},
 			Failure:  &api.InvocationFailure{Code: policycode.InvocationSettlementRefused.String(), Class: api.FailureClassHostFault},
 		},

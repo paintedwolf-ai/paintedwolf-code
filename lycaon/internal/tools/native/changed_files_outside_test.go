@@ -214,7 +214,7 @@ func TestRealScratchCommandDeliveryFittingTrimmingAndMetadataRoundTrip(t *testin
 			ToolCallID: "call-real",
 			Content:    rawOutcome,
 			Outcome:    api.ToolResultOutcomeCompleted,
-			Invocation: &api.InvocationReceipt{ID: "inv-real", Tool: "command", ToolCallID: "call-real", Invoked: true},
+			Invocation: &api.InvocationReceipt{ID: "inv-real", Tool: "command", ToolCallID: "call-real", Invoked: api.InvocationInvokedPtr(true)},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              outcome.ProgramID,
 				ParentReceiptID: "inv-real",

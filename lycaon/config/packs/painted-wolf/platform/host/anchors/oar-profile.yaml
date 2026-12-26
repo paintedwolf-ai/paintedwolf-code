@@ -2327,3 +2327,15 @@ host_facts:
    type: bool
    observation: True when the coordinator flow table selects a surface admitting product writes once all workers finish and all results settle.
    diagnostic: true
+ - name: paintedwolf.interrupted_before_start
+   type: bool
+   observation: True when the host stopped before an interrupted tool began its work.
+   diagnostic: true
+ - name: paintedwolf.interrupted_after_start
+   type: bool
+   observation: True when the host stopped after an interrupted tool began its work and its result was not kept.
+   diagnostic: true
+ - name: paintedwolf.interrupted_in_flight
+   type: bool
+   observation: True when the host stopped while an interrupted tool was in flight and whether it ran is unknown.
+   diagnostic: true

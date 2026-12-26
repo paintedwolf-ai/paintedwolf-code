@@ -233,7 +233,7 @@ func TestWorktreeReach_commandCwdFollows(t *testing.T) {
 	tctx.Identity.Agent = "fixture"
 	tctx.Identity.ProjectID = testdbseed.DefaultProjectID
 	tctx.Identity.ToolCallID = "reach-call-1"
-	tctx.Invocation.ID = parent.ID
+	tctx.Invocation = tools.RecordedInvocation(parent, programs.Recorder, testdbseed.DefaultProjectID, f.sess.ID, tctx.Identity.MessageID, "reach-call-1", "command", parent.ArgsDigest, contract)
 	tool := &command.CommandTool{
 		Runner:     hostcmd.NewRunner(),
 		Boundary:   writeBoundary(t),

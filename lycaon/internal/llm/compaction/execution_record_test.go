@@ -15,7 +15,7 @@ func TestContinuationRetainsFailedExecutionWithoutSummary(t *testing.T) {
 	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	code := 1
 	result := &api.ToolResult{Tool: "command", ToolCallID: "call", Outcome: api.ToolResultOutcomeCompleted,
-		Invocation:     &api.InvocationReceipt{ID: "receipt", ToolCallID: "call", Invoked: true, Status: "completed", SourceRevision: "revision", SourceVerdict: "failed"},
+		Invocation:     &api.InvocationReceipt{ID: "receipt", ToolCallID: "call", Invoked: api.InvocationInvokedPtr(true), Status: "completed", SourceRevision: "revision", SourceVerdict: "failed"},
 		CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "receipt", State: "completed", StatusCode: &code, Activities: []api.CommandActivity{{CompletedEffects: 2, UncertainEffects: 1, JobHandle: "job"}}},
 		Process:        &api.ToolProcessHandle{Handle: "process"}}
 	row := ContextMessageFromAPI(api.Message{ID: "result", Ord: 5, Role: api.MessageRoleTool, Content: "failed build", ToolResult: result})

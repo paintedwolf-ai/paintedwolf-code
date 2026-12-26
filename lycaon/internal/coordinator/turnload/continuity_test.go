@@ -261,7 +261,7 @@ func TestLegacyEmptyReceiptRestoresWithoutInventingRequests(t *testing.T) {
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			ToolCallID: "c1", AssistantMessageID: "a1", Tool: "request_tools", Outcome: api.ToolResultOutcomeCompleted,
 			Content:    `{"need":"manage workers","loaded":["instruct_worker"]}`,
-			Invocation: &api.InvocationReceipt{Tool: "request_tools", Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: true},
+			Invocation: &api.InvocationReceipt{Tool: "request_tools", Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true)},
 		}},
 	}
 	var empty Standing

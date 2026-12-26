@@ -54,6 +54,7 @@ func (l *toolBatch) runHeldToolCall(
 		DisplayTitle: title,
 		ProjectID:    sess.ProjectID, SessionID: sess.ID, ToolCallID: tc.ID, Tool: tc.Name,
 		ArgsDigest: held.argsDigest, Budget: l.heldCallBudget(),
+		Started: toolCtx.Invocation.Started(),
 	}, func(runCtx context.Context) heldcall.Settled {
 		settled = held.run(runCtx)
 		return heldSettled(tc.Name, settled)
