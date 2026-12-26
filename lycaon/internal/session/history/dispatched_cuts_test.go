@@ -714,3 +714,157 @@ func TestSummaryPublishedAndWorkingSetAdvancedBetweenSameTwoSends(t *testing.T) 
 		t.Fatalf("send 2 missing ReceiptWorkingSetAdvanced: %+v", receipts2)
 	}
 }
+
+// TestShortenedRowReceiptsTable verifies in one table that:
+//  1. A row newly shortened by spliceView when working_set_advanced moves past
+//     it receives a scoped receipt (0 unattributed edits).
+//  2. An edited retained row in the same range that was not shortened receives
+//     no receipt and is flagged as unattributed by PromptCacheLedger.
+//  3. A row both newly shortened and canonically edited in the same step
+//     records the canonical lineage mutation, and a later unauthorized edit to
+//     an already-shortened row is flagged as unattributed.
+func TestShortenedRowReceiptsTable(t *testing.T) {
+	ctx := t.Context()
+	key := cutoffKey{generation: 1, provider: "anthropic", model: "claude-sonnet", window: 131072}
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	t0 := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
+
+	makeRow := func(id string, ord int64, role api.MessageRole, content string) api.Message {
+		msg := api.Message{ID: id, Ord: ord, Seq: ord, Role: role, Content: content}
+		if role == api.MessageRoleUser {
+			msg.Origin = api.MessageOriginUser
+			msg.Authority = api.ContentAuthorityUser
+			msg.ContentParts = []api.MessageContentPart{{Content: content, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser}}
+		}
+		return msg
+	}
+	reqFor := func(seq uint64, rows []api.Message, state modelcall.HistoryCutState) modelcall.CompletionRequest {
+		msgs := make([]api.Message, 0, len(rows)+1)
+		msgs = append(msgs, api.Message{
+			ID: "standing", Role: api.MessageRoleSystem, Content: "Standing prompt.",
+			ContextPinned: true, PromptCacheBreakpoint: api.PromptCacheTierStanding,
+		})
+		for i, r := range rows {
+			if i == len(rows)-1 {
+				r.PromptCacheBreakpoint = api.PromptCacheTierHistory
+			}
+			msgs = append(msgs, r)
+		}
+		req := modelcall.CompletionRequest{
+			Model: "claude-sonnet", Messages: msgs,
+			Provenance: &modelcall.PromptProvenance{
+				AgentID: "coordinator", DispatchSeq: seq, AttemptID: fmt.Sprintf("tbl-%d", seq),
+			},
+		}
+		facts := state.Facts()
+		req.Debug.HistoryCut = facts
+		attachFittedProvenance(&req, "shortened-tbl", facts, state, nil)
+		return req
+	}
+
+	cases := []struct {
+		name               string
+		mutateUnshortened  bool
+		mutateCanonicalToo bool
+		wantUnattributed   bool
+		wantLineageReceipt bool
+	}{
+		{name: "row_shortened_by_cut"},
+		{name: "edited_unshortened_row_in_same_range", mutateUnshortened: true, wantUnattributed: true},
+		{name: "row_shortened_and_canonically_edited_same_step", mutateCanonicalToo: true, wantLineageReceipt: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			canonical1 := []api.Message{
+				makeRow("u1", 1, api.MessageRoleUser, "Task opener."),
+				makeRow("a2", 2, api.MessageRoleAssistant, "Full tool call output that will be shortened."),
+				makeRow("a3", 3, api.MessageRoleAssistant, "Retained unshortened row in same cut range."),
+				makeRow("a4", 4, api.MessageRoleAssistant, "Recent working set row."),
+			}
+			shortenedA2 := canonical1[1]
+			shortenedA2.Content = "[shortened chunk]"
+			shortenedA2.ContentParts = []api.MessageContentPart{{Content: "[shortened chunk]", Source: api.ContentSourceCompactedChunk}}
+			shortenedA2.CompactedChunk = &api.CompactedChunkMeta{OriginalTokens: 500, CompactedTokens: 20, Strategy: "truncate"}
+
+			// View covers through ord 3; ord 2 is shortened, ord 3 is copied verbatim.
+			view := &store.CompactionView{
+				Generation: 1, CoveredThroughOrd: 3, CoveredThroughID: "a3",
+				Messages: []api.Message{
+					makeCompactionSummaryMsg("sum-tbl", "Earlier summary."),
+					shortenedA2,
+					canonical1[2],
+				},
+			}
+
+			// Send 1: working set starts at ord 2 (replacedThrough = 1), so ord 2 and 3
+			// are rendered from canonical1; simulate ord 2 not yet shortened by using a
+			// view without shortenedA2 on send 1 (or working set advancing onto ord 2..3).
+			viewSend1 := &store.CompactionView{
+				Generation: 1, CoveredThroughOrd: 1, CoveredThroughID: "u1",
+				Messages: []api.Message{makeCompactionSummaryMsg("sum-tbl", "Earlier summary.")},
+			}
+			out1, short1, err := spliceView(ctx, canonical1, viewSend1, "", 2, true)
+			testutil.FailErr(t, "splice send 1", err)
+			state1 := buildHistoryCutState(requestBuild{
+				view: view, key: key, work: markRow(canonical1[1]), workDim: cutoffLimitRows,
+				shortenedOrds: short1, canonicalSource: canonical1,
+			}, canonical1, out1, false)
+
+			// Send 2: working set advances to ord 4 (replacedThrough = 3).
+			canonical2 := append([]api.Message(nil), canonical1...)
+			if tc.mutateCanonicalToo {
+				canonical2[1].Content = "Canonical content mutated in same step."
+				canonical2[1].Seq = 99
+			}
+			out2, short2, err := spliceView(ctx, canonical2, view, "", 4, true)
+			testutil.FailErr(t, "splice send 2", err)
+			if tc.mutateUnshortened {
+				for i := range out2 {
+					if out2[i].ID == "a3" {
+						out2[i].Content = "UNAUTHORIZED EDIT ON UNSHORTENED ROW"
+					}
+				}
+			}
+			state2 := buildHistoryCutState(requestBuild{
+				view: view, key: key, work: markRow(canonical2[3]), workDim: cutoffLimitRows,
+				shortenedOrds: short2, canonicalSource: canonical2,
+			}, canonical2, out2, false)
+
+			scope := observability.PromptCacheScope{SessionID: "shortened-tbl-" + tc.name, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+			ledger := providerwire.NewPromptCacheLedger()
+			obs1 := ledger.Observe(scope, reqFor(1, out1, state1), policy, modelcall.TokenUsage{Present: true, PromptTokens: 400, CacheCreationInputTokens: 400}, t0, t0.Add(time.Second), false)
+			testutil.FailErr(t, "validate send 1", providerwire.ValidateBreakLedger(obs1))
+
+			obs2 := ledger.Observe(scope, reqFor(2, out2, state2), policy, modelcall.TokenUsage{Present: true, PromptTokens: 350, CacheReadInputTokens: 100, CacheCreationInputTokens: 250}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+			if tc.wantUnattributed {
+				if obs2.UnattributedEdits == 0 {
+					t.Fatalf("expected unattributed edit on unshortened row, got 0 (changes=%+v)", obs2.SemanticChanges)
+				}
+				if providerwire.ValidateBreakLedger(obs2) == nil {
+					t.Fatalf("expected ValidateBreakLedger to fail for unshortened row edit")
+				}
+				return
+			}
+			if obs2.UnattributedEdits != 0 {
+				t.Fatalf("expected 0 unattributed edits, got %d (changes=%+v)", obs2.UnattributedEdits, obs2.SemanticChanges)
+			}
+			testutil.FailErr(t, "validate send 2", providerwire.ValidateBreakLedger(obs2))
+			if tc.wantLineageReceipt {
+				_, rc2 := state2.Transition(state1, true)
+				sawLineage := false
+				for _, r := range rc2 {
+					if r.Kind == modelcall.ReceiptLineageChanged && r.OrdFrom <= 2 && 2 <= r.OrdThrough {
+						sawLineage = true
+					}
+				}
+				if !sawLineage {
+					t.Fatalf("expected ReceiptLineageChanged covering ord 2 on canonical mutation, got %+v", rc2)
+				}
+			}
+		})
+	}
+}

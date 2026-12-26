@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/messageview"
@@ -184,16 +185,16 @@ func restoreCanonicalTailFromCanonical(view *store.CompactionView, canonical []a
 	return tail, true
 }
 
-func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, cutoffMark, string, bool) {
+func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Session, view *store.CompactionView, history []api.Message, cfg compaction.CompactionConfig, preview bool) ([]api.Message, cutoffMark, string, []int64, bool) {
 	if view == nil || view.Continuation == nil || view.Continuation.Window <= 0 || cfg.ModelContextWindow <= view.Continuation.Window || cfg.TargetTokens <= 0 {
-		return nil, cutoffMark{}, "", false
+		return nil, cutoffMark{}, "", nil, false
 	}
 	bounds := canonicalTailBounds(cfg)
 	bounds.maxTokens = cfg.TargetTokens
 	bounds.maxBytes = min(4<<20, max(64<<10, cfg.TargetTokens*4))
 	tail, err := m.readBoundedCanonicalTail(ctx, sess.ID, bounds)
 	if err != nil || len(tail) == 0 {
-		return nil, cutoffMark{}, "", false
+		return nil, cutoffMark{}, "", nil, false
 	}
 	byID := make(map[string]api.Message, len(history))
 	for _, msg := range history {
@@ -205,7 +206,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 		}
 	}
 	if tail[0].Ord <= 1 && compaction.EstimateMessagesTokens(compaction.ContextMessagesFromAPI(tail)) <= cfg.TargetTokens {
-		return tail, cutoffMark{}, "", true
+		return tail, cutoffMark{}, "", nil, true
 	}
 	reserve := min(2048, max(256, cfg.TargetTokens/8))
 	budget := max(1, cfg.TargetTokens-reserve)
@@ -238,7 +239,7 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	}
 	tailStart := exchangeBounds.minOrd(tail[0])
 	if len(tail) == 0 || tailStart <= 1 || tailStart > view.Continuation.ThroughOrd {
-		return nil, cutoffMark{}, "", false
+		return nil, cutoffMark{}, "", nil, false
 	}
 	record := restoredCoverage(view.Continuation, tailStart)
 	record.Window = cfg.ModelContextWindow
@@ -247,9 +248,10 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 	recall := effectiveRecallAvailable(ctx, m.recallAvailable, sess)
 	continuationText, err := compaction.RenderContinuation(ctx, record, recall, 0)
 	if err != nil {
-		return nil, cutoffMark{}, "", false
+		return nil, cutoffMark{}, "", nil, false
 	}
 	out := make([]api.Message, 0, len(tail)+2)
+	var shortenedOrds []int64
 	for _, msg := range view.Messages {
 		if messageview.IsCompactionSummary(msg.ContentParts) {
 			msg.Content = continuationText
@@ -262,11 +264,18 @@ func (m *Service) applyRestoredReceiverView(ctx context.Context, sess *api.Sessi
 			if canonical, ok := byID[msg.ID]; ok {
 				msg = api.RehydrateTranscriptProjectionFields(msg, canonical)
 			}
+			if msg.CompactedChunk != nil {
+				shortenedOrds = append(shortenedOrds, msg.Ord)
+			}
 			out = append(out, msg)
 		}
 	}
 	out = append(out, tail...)
-	return api.FilterPromptHistory(out), tailMark, tailDim, true
+	if len(shortenedOrds) > 0 {
+		slices.Sort(shortenedOrds)
+		shortenedOrds = slices.Compact(shortenedOrds)
+	}
+	return api.FilterPromptHistory(out), tailMark, tailDim, shortenedOrds, true
 }
 
 // restoredCoverage narrows a record to rows before the restored tail. Prose that

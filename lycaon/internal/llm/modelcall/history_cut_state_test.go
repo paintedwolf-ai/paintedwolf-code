@@ -206,3 +206,59 @@ func TestHistoryCutStateGenerationInvalidationAndConfigTransitions(t *testing.T)
 		t.Fatalf("MergeOmissionIntervals = %+v", merged)
 	}
 }
+
+func TestHistoryCutStateShortenedOrdsScopedReceipts(t *testing.T) {
+	key := HistoryCutKey{Generation: 1, Provider: "anthropic", Model: "claude", Window: 131072}
+	prev := HistoryCutState{
+		Present:       true,
+		Key:           key,
+		WorkingSetOrd: 4,
+		ShortenedOrds: []int64{7},
+		RetainedDigests: map[int64][sha256.Size]byte{
+			4: {4}, 5: {5}, 6: {6}, 7: {7}, 8: {8}, 9: {9},
+		},
+		LastRetainedOrd: 9,
+		MaxCanonicalOrd: 9,
+	}
+	cur := HistoryCutState{
+		Present:                     true,
+		Key:                         key,
+		WorkingSetOrd:               9,
+		WorkingSetLimitingDimension: "rows",
+		ShortenedOrds:               []int64{5, 7},
+		RetainedDigests: map[int64][sha256.Size]byte{
+			// 4 dropped; 5 newly shortened; 6 unshortened retained; 7 already shortened; 8 dropped.
+			5: {5}, 6: {6}, 7: {7}, 9: {9},
+		},
+		LastRetainedOrd: 9,
+		MaxCanonicalOrd: 9,
+	}
+	cloned := cur.Clone()
+	cloned.ShortenedOrds[0] = 99
+	if cur.ShortenedOrds[0] != 5 {
+		t.Fatalf("Clone aliased ShortenedOrds: %+v", cur.ShortenedOrds)
+	}
+
+	facts, receipts := cur.Transition(prev, true)
+	if facts.Change != HistoryCutChangeWorkAdvanced {
+		t.Fatalf("change = %q, want %q", facts.Change, HistoryCutChangeWorkAdvanced)
+	}
+	covers := func(ord int64) bool {
+		for _, r := range receipts {
+			if r.Kind == ReceiptWorkingSetAdvanced && r.OrdFrom <= ord && ord <= r.OrdThrough {
+				return true
+			}
+		}
+		return false
+	}
+	for _, wantCovered := range []int64{4, 5, 8} {
+		if !covers(wantCovered) {
+			t.Fatalf("expected ReceiptWorkingSetAdvanced to cover ord %d; receipts=%+v", wantCovered, receipts)
+		}
+	}
+	for _, wantExcluded := range []int64{6, 7} {
+		if covers(wantExcluded) {
+			t.Fatalf("ReceiptWorkingSetAdvanced must exclude ord %d; receipts=%+v", wantExcluded, receipts)
+		}
+	}
+}

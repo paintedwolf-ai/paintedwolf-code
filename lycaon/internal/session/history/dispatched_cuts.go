@@ -2,6 +2,7 @@ package history
 
 import (
 	"crypto/sha256"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -37,6 +38,7 @@ type requestBuild struct {
 	bodies          int64
 	tailDim         string
 	workDim         string
+	shortenedOrds   []int64
 	canonicalSource []api.Message
 }
 
@@ -74,6 +76,7 @@ func buildHistoryCutState(
 		Omissions:                   omissions,
 		Notices:                     notices,
 		Summaries:                   snapshotSummaries(fitted),
+		ShortenedOrds:               slices.Clone(build.shortenedOrds),
 		MaxCanonicalOrd:             maxCanonicalOrd(fitted),
 	}
 	if build.view != nil {
