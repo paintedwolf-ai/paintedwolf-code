@@ -113,7 +113,7 @@ func TestPauseBetweenTopologyStageSettleAndAdvanceHoldsRun(t *testing.T) {
 	h.mgr.Phases.Runs = hooked
 	hooked.armed = true
 
-	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "done"}, nil, ""))
+	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "done"}, seedStageWorkers(t, h.mgr, run.ID, "implement"), ""))
 	_, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
 	testutil.FailErr(t, "TryAutoAdvance", err)
 	after, _ := h.stored(t, run.ID)
@@ -160,7 +160,7 @@ func TestPhaseChangeBetweenTopologyStageSettleAndAdvanceHoldsNewPhase(t *testing
 	h.mgr.Phases.Runs = hooked
 	hooked.armed = true
 
-	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "done"}, nil, ""))
+	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "done"}, seedStageWorkers(t, h.mgr, run.ID, "implement"), ""))
 	_, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
 	testutil.FailErr(t, "TryAutoAdvance", err)
 	after, _ := h.stored(t, run.ID)
@@ -290,7 +290,7 @@ func TestRecordTopologyStagesPropagatesReadErrorAndRetriesViaTryAutoAdvance(t *t
 	run := h.start(t, route)
 	h.leaves.failed = map[string]error{"var_truthy:ready": errInjectedRead}
 
-	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "stage-out"}, nil, ""))
+	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "stage-out"}, seedStageWorkers(t, h.mgr, run.ID, "implement"), ""))
 	_, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
 	if !errors.Is(err, errInjectedRead) {
 		t.Fatalf("TryAutoAdvance err = %v, want %v", err, errInjectedRead)
@@ -327,7 +327,7 @@ func TestRecordTopologyStagesHoldsOnUnmetEntryWithoutError(t *testing.T) {
 	run := h.start(t, route)
 	h.leaves.unmet = map[string]bool{entryLeaf: true}
 
-	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "stage-out"}, nil, ""))
+	testutil.FailErr(t, "RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "stage-out"}, seedStageWorkers(t, h.mgr, run.ID, "implement"), ""))
 	if _, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID); err != nil {
 		t.Fatalf("TryAutoAdvance with unmet entry_when err = %v, want nil", err)
 	}
@@ -371,7 +371,7 @@ func TestReenteringTopologyBoundPhaseClearsPriorStageMark(t *testing.T) {
 	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "review"}
 	run := h.start(t, route)
 
-	testutil.FailErr(t, "first RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "first"}, nil, ""))
+	testutil.FailErr(t, "first RecordTopologyStages", h.mgr.Phases.RecordTopologyStages(t.Context(), run.ID, map[string]string{"implement": "first"}, seedStageWorkers(t, h.mgr, run.ID, "implement"), ""))
 	_, err := h.mgr.Phases.TryAutoAdvance(t.Context(), run.ID)
 	testutil.FailErr(t, "first TryAutoAdvance", err)
 	inReview, _ := h.stored(t, run.ID)

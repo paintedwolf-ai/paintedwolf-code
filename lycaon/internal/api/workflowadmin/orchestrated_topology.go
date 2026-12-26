@@ -2,6 +2,7 @@ package workflowadmin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -67,7 +68,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 		// Release only this goroutine's mark before waking or restarting so a
 		// later pipeline's mark can never be removed by our deferred cleanup.
 		releaseMark()
-		if runErr == nil && runCtx.Err() == nil {
+		if (runErr == nil || errors.Is(runErr, orchestration.ErrTopologyUnitNotFound)) && runCtx.Err() == nil {
 			if current, getErr := s.Runs.Runs.Get(runCtx, run.ID); getErr == nil && current != nil &&
 				current.Status == wire.WorkflowRunStatusRunning && current.Revision != run.Revision &&
 				s.phaseHasUnrecordedTopologyStage(runCtx, manifest, current) {

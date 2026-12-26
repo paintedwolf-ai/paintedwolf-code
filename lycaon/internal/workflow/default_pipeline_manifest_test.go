@@ -64,7 +64,7 @@ func TestBugbashManifestBindsAndAdvances(t *testing.T) {
 	}
 	testutil.FailErr(t, "RecordTopologyStages hunt", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{
 		"hunt_correctness": "", "hunt_edges": "", "hunt_races": "",
-	}, nil, ""))
+	}, seedStageWorkers(t, mgr, run.ID, "hunt_correctness", "hunt_edges", "hunt_races"), ""))
 	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
 	testutil.FailErr(t, "TryAutoAdvance after hunt", err)
 	run, err = mgr.Store.Runs.Get(ctx, run.ID)
@@ -80,7 +80,7 @@ func TestBugbashManifestBindsAndAdvances(t *testing.T) {
 	if err != nil || okGate {
 		t.Fatalf("triage gate before stage complete = %v err=%v", okGate, err)
 	}
-	testutil.FailErr(t, "RecordTopologyStages triage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"triage": ""}, nil, ""))
+	testutil.FailErr(t, "RecordTopologyStages triage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"triage": ""}, seedStageWorkers(t, mgr, run.ID, "triage"), ""))
 	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
 	testutil.FailErr(t, "TryAutoAdvance after triage", err)
 	run, err = mgr.Store.Runs.Get(ctx, run.ID)
@@ -135,10 +135,10 @@ func TestBugbashApprovedBlueprintRunsImplementChildAndCompletes(t *testing.T) {
 		"hunt_correctness": "hunt_correctness complete",
 		"hunt_edges":       "hunt_edges complete",
 		"hunt_races":       "hunt_races complete",
-	}, nil, ""))
+	}, seedStageWorkers(t, mgr, parent.ID, "hunt_correctness", "hunt_edges", "hunt_races"), ""))
 	_, err = mgr.Phases.TryAutoAdvance(ctx, parent.ID)
 	testutil.FailErr(t, "advance after hunt", err)
-	testutil.FailErr(t, "complete triage stage", mgr.Phases.RecordTopologyStages(ctx, parent.ID, map[string]string{"triage": "triage complete"}, nil, ""))
+	testutil.FailErr(t, "complete triage stage", mgr.Phases.RecordTopologyStages(ctx, parent.ID, map[string]string{"triage": "triage complete"}, seedStageWorkers(t, mgr, parent.ID, "triage"), ""))
 	_, err = mgr.Phases.TryAutoAdvance(ctx, parent.ID)
 	testutil.FailErr(t, "advance after triage", err)
 	parent, err = mgr.Store.Runs.Get(ctx, parent.ID)

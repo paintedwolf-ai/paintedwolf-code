@@ -1,6 +1,7 @@
 package persistence
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -210,18 +211,27 @@ func (s *State) UpdateVars(ctx context.Context, run *api.WorkflowRun, projectDir
 }
 
 // UpdateTopologyVars marks completed topology stages inside one SQLite
-// transaction, ignoring any stage whose worker is already closed or superseded.
+// transaction. Every stage must name the worker(s) its result came from; any
+// stage with a missing or closed/superseded worker is ignored, and an unchanged
+// vars payload performs no write, revision bump, or event emission.
 func (s *State) UpdateTopologyVars(
 	ctx context.Context,
 	run *api.WorkflowRun,
 	projectDir string,
 	vars map[string]any,
 	outputs map[string]string,
-	workerIDs map[string]string,
+	workerIDs map[string][]string,
 	designForkCriterion string,
 ) error {
 	if run == nil {
 		return fmt.Errorf("workflow run required")
+	}
+	if vars == nil {
+		vars = map[string]any{}
+	}
+	beforeJSON, err := json.Marshal(vars)
+	if err != nil {
+		return err
 	}
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -236,20 +246,36 @@ func (s *State) UpdateTopologyVars(
 	slices.Sort(stages)
 	marked := 0
 	for _, stage := range stages {
-		if wid := strings.TrimSpace(workerIDs[stage]); wid != "" {
+		wids := workerIDs[stage]
+		if len(wids) == 0 {
+			return fmt.Errorf("topology stage %q requires worker IDs", stage)
+		}
+		closed := false
+		for _, rawWID := range wids {
+			wid := strings.TrimSpace(rawWID)
+			if wid == "" {
+				return fmt.Errorf("topology stage %q requires non-empty worker IDs", stage)
+			}
 			closedReason, err := queries.GetWorkerClosedReason(ctx, db.GetWorkerClosedReasonParams{
 				ID:            wid,
 				WorkflowRunID: db.NullString(run.ID),
 			})
 			if errors.Is(err, sql.ErrNoRows) || strings.TrimSpace(closedReason) != "" {
-				continue
+				closed = true
+				break
 			}
 			if err != nil {
 				return err
 			}
 		}
+		if closed {
+			continue
+		}
 		vars = runstate.MarkTopologyStage(vars, stage, outputs[stage])
 		marked++
+	}
+	if len(outputs) > 0 && marked == 0 {
+		return nil
 	}
 	if c := strings.TrimSpace(designForkCriterion); c != "" {
 		vars = runstate.SetHostVar(vars, "options.criterion", c)
@@ -257,12 +283,12 @@ func (s *State) UpdateTopologyVars(
 	} else if marked == 0 {
 		return nil
 	}
-	if vars == nil {
-		vars = map[string]any{}
-	}
 	b, err := json.Marshal(vars)
 	if err != nil {
 		return err
+	}
+	if bytes.Equal(beforeJSON, b) {
+		return nil
 	}
 	now := time.Now().UTC()
 	n, err := queries.UpdateWorkflowRunVars(ctx, db.UpdateWorkflowRunVarsParams{

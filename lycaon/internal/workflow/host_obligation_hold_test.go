@@ -98,7 +98,7 @@ func TestHostObligationHeldWhileTopologyPhaseIsRunning(t *testing.T) {
 
 	testutil.FailErr(t, "complete hunt stages", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{
 		"hunt_correctness": "hunt_correctness", "hunt_edges": "hunt_edges", "hunt_races": "hunt_races",
-	}, nil, ""))
+	}, seedStageWorkers(t, mgr, run.ID, "hunt_correctness", "hunt_edges", "hunt_races"), ""))
 	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
 	testutil.FailErr(t, "advance after hunt", err)
 	held, err = mgr.Obligations.HostObligationHeld(ctx, "sess-1")
@@ -107,7 +107,7 @@ func TestHostObligationHeldWhileTopologyPhaseIsRunning(t *testing.T) {
 		t.Fatal("the next incomplete topology-bound phase must keep the coordinator held")
 	}
 
-	testutil.FailErr(t, "complete triage stage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"triage": "triaged"}, nil, ""))
+	testutil.FailErr(t, "complete triage stage", mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"triage": "triaged"}, seedStageWorkers(t, mgr, run.ID, "triage"), ""))
 	_, err = mgr.Phases.TryAutoAdvance(ctx, run.ID)
 	testutil.FailErr(t, "advance after triage", err)
 	held, err = mgr.Obligations.HostObligationHeld(ctx, "sess-1")

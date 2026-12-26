@@ -178,7 +178,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 		})
 	}
 
-	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageSupervisor, finalOutput, ""); err != nil {
+	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageSupervisor, finalOutput, settledWorkerIDs(settled), ""); err != nil {
 		return nil, err
 	}
 

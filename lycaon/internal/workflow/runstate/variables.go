@@ -16,7 +16,7 @@ type VarsReader interface {
 
 type VarsWriter interface {
 	UpdateVars(context.Context, *api.WorkflowRun, string, map[string]any) error
-	UpdateTopologyVars(context.Context, *api.WorkflowRun, string, map[string]any, map[string]string, map[string]string, string) error
+	UpdateTopologyVars(context.Context, *api.WorkflowRun, string, map[string]any, map[string]string, map[string][]string, string) error
 }
 
 type Variables struct {
@@ -132,8 +132,9 @@ func (m *Variables) stampLocked(ctx context.Context, runID, projectDir string, m
 }
 
 // StampTopologyStages records completed topology stages in one transaction,
-// skipping any stage whose worker is already closed or superseded.
-func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string]string, designForkCriterion string) (*api.WorkflowRun, error) {
+// requiring worker IDs for every stage and skipping any stage whose worker is
+// already closed or superseded.
+func (m *Variables) StampTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) (*api.WorkflowRun, error) {
 	if m == nil || m.reads == nil || m.writes == nil {
 		return nil, nil
 	}

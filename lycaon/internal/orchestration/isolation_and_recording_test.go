@@ -378,10 +378,22 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 		if got.CurrentPhase != "review" {
 			t.Fatalf("phase = %q, want review", got.CurrentPhase)
 		}
-		// Recording the same stage a second time changes nothing.
+		// Recording the same stage a second time changes nothing (same revision and events).
 		varsBefore, err := f.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "vars before duplicate record", err)
-		testutil.FailErr(t, "duplicate RecordTopologyStages", f.wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"work": "settled between readings"}, map[string]string{"work": units[0].ID}, ""))
+		var eventsBefore int
+		testutil.FailErr(t, "count events before duplicate record", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_event_outbox WHERE workflow_run_id = ?`, run.ID).Scan(&eventsBefore))
+		testutil.FailErr(t, "duplicate RecordTopologyStages", f.wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"work": "settled between readings"}, map[string][]string{"work": {units[0].ID}}, ""))
+		afterDup, err := f.wfMgr.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "get run after duplicate record", err)
+		var eventsAfter int
+		testutil.FailErr(t, "count events after duplicate record", f.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM workflow_event_outbox WHERE workflow_run_id = ?`, run.ID).Scan(&eventsAfter))
+		if afterDup.Revision != got.Revision {
+			t.Fatalf("duplicate RecordTopologyStages bumped revision %d -> %d", got.Revision, afterDup.Revision)
+		}
+		if eventsAfter != eventsBefore {
+			t.Fatalf("duplicate RecordTopologyStages emitted events %d -> %d", eventsBefore, eventsAfter)
+		}
 		varsAfter, err := f.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		testutil.FailErr(t, "vars after duplicate record", err)
 		if !runstate.TopologyStageComplete(varsBefore, "work") || !runstate.TopologyStageComplete(varsAfter, "work") {
@@ -415,7 +427,7 @@ func TestPipelineRecordsStageFinishedBetweenReadingsAndIsIdempotent(t *testing.T
 			})
 			testutil.FailErr(t, "settle prep", err)
 			if settleStage == "build" {
-				testutil.FailErr(t, "record prep", f.wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"prep": "prep settled"}, map[string]string{"prep": units[0].ID}, ""))
+				testutil.FailErr(t, "record prep", f.wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"prep": "prep settled"}, map[string][]string{"prep": {units[0].ID}}, ""))
 				_, advErr := f.wfMgr.Phases.TryAutoAdvance(ctx, run.ID)
 				testutil.FailErr(t, "advance to build", advErr)
 				_, err = workertopologytest.DispatchAndSettle(ctx, rt, f.queue, f.tasks, batch.ID, units[1].ID, api.WorkerResult{
@@ -493,7 +505,7 @@ func TestPipelineReentersPhaseDuringLastWave(t *testing.T) {
 						// Record and advance to review, then immediately fire rework
 						// while the last wave is still returning so the old worker is
 						// superseded before runPipeline checks completion.
-						testutil.FailErr(t, "record before rework", f.wfMgr.Phases.RecordTopologyStages(dCtx, run.ID, map[string]string{targetStage: "first"}, map[string]string{targetStage: unitID}, ""))
+						testutil.FailErr(t, "record before rework", f.wfMgr.Phases.RecordTopologyStages(dCtx, run.ID, map[string]string{targetStage: "first"}, map[string][]string{targetStage: {unitID}}, ""))
 						_, advErr := f.wfMgr.Phases.TryAutoAdvance(dCtx, run.ID)
 						testutil.FailErr(t, "advance to review", advErr)
 						_, rwErr := f.wfMgr.Phases.FireTransition(dCtx, run.ID, "rework", "human")
@@ -514,14 +526,24 @@ func TestPipelineReentersPhaseDuringLastWave(t *testing.T) {
 				},
 			})
 
-			_, err = orch.Run(ctx, orchestration.RunRequest{
+			req := orchestration.RunRequest{
 				SessionID: f.sess.ID, WorkflowID: wfID, WorkflowVersion: "1.0.0",
 				Input: map[string]any{
 					"project_id": f.sess.ProjectID, "project_dir": f.dir,
 					"workflow_run_id": run.ID, "workflow_id": run.WorkflowID, "workflow_version": run.WorkflowVersion,
 				},
-			})
-			testutil.FailErr(t, "run pipeline across mid-wave rework", err)
+			}
+			_, err = orch.Run(ctx, req)
+			if !errors.Is(err, orchestration.ErrTopologyUnitNotFound) {
+				t.Fatalf("first run err = %v, want ErrTopologyUnitNotFound", err)
+			}
+			mid, err := f.wfMgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "get run after superseded exit", err)
+			if mid.Status != api.WorkflowRunStatusRunning {
+				t.Fatalf("run status after superseded exit = %q, want running", mid.Status)
+			}
+			_, err = orch.Run(ctx, req)
+			testutil.FailErr(t, "run new visit after superseded exit", err)
 
 			got, err := f.wfMgr.Store.Runs.Get(ctx, run.ID)
 			testutil.FailErr(t, "get final run", err)

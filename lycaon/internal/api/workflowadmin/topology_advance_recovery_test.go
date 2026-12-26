@@ -70,7 +70,7 @@ type failOnceAdvanceTopology struct {
 	recordCalls     int
 }
 
-func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string]string, designForkCriterion string) error {
+func (f *failOnceAdvanceTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
 	f.mu.Lock()
 	f.recordCalls++
 	f.mu.Unlock()
@@ -989,11 +989,18 @@ func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t 
 		// and attempt StartOrchestratedTopologyForRun while the first run still
 		// holds its active mark: that call returns silently, and the first run
 		// must re-read after releaseMark and restart.
+		stageWorkers := make(map[string][]string, 3)
+		for _, stage := range []string{"hunt_races", "hunt_correctness", "hunt_edges"} {
+			wid := "w-" + run.ID + "-" + stage
+			_, insErr := sqlDB.ExecContext(rCtx, `INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, workflow_run_id, operation_id, created_at, updated_at) SELECT ?, project_id, session_id, ?, 'implementer', 'read', id, ?, created_at, updated_at FROM workflow_runs WHERE id = ?`, wid, wid, "op-"+wid, run.ID)
+			testutil.FailErr(t, "seed worker "+stage, insErr)
+			stageWorkers[stage] = []string{wid}
+		}
 		testutil.FailErr(t, "record hunt stages", wfMgr.Phases.RecordTopologyStages(rCtx, run.ID, map[string]string{
 			"hunt_races":       "ok",
 			"hunt_correctness": "ok",
 			"hunt_edges":       "ok",
-		}, nil, ""))
+		}, stageWorkers, ""))
 		_, advErr := wfMgr.Phases.TryAutoAdvance(rCtx, run.ID)
 		testutil.FailErr(t, "advance hunt to triage", advErr)
 		cur, getErr := wfMgr.Store.Runs.Get(rCtx, run.ID)

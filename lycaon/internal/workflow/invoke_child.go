@@ -273,8 +273,7 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 	if err != nil {
 		return err
 	}
-	resumingCompletedChild := parent.Status == api.WorkflowRunStatusRunning && child.Status == api.WorkflowRunStatusComplete
-	if parent.Status != api.WorkflowRunStatusPausedOnChild && !resumingCompletedChild {
+	if parent.Status != api.WorkflowRunStatusPausedOnChild && parent.Status != api.WorkflowRunStatusRunning {
 		return nil
 	}
 	if parent.Status == api.WorkflowRunStatusPausedOnChild {
@@ -294,6 +293,14 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 			return err
 		}
 		unlockVars()
+	} else {
+		// Parent may have been held during recovery before child_run.status was
+		// recorded and later resumed by the user. Record the terminal child status
+		// if the parent is still in the invoking phase with an empty status so
+		// NeedsPhaseEnterChildInvoke does not start a second child unasked.
+		if err := m.recordMissingChildStatus(ctx, parent, child); err != nil {
+			return err
+		}
 	}
 	m.Publication.PublishSession(ctx, parent)
 	if child.Status == api.WorkflowRunStatusComplete {
@@ -311,6 +318,34 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 		}
 	}
 	return nil
+}
+
+func (m *Children) recordMissingChildStatus(ctx context.Context, parent, child *api.WorkflowRun) error {
+	if m.Resolver == nil || parent == nil || child == nil {
+		return nil
+	}
+	manifest, err := m.Resolver.ForRun(ctx, parent)
+	if err != nil {
+		return err
+	}
+	def, ok := manifest.PhaseByID(parent.CurrentPhase)
+	if !ok || def.InvokeWorkflow == nil || strings.TrimSpace(def.InvokeWorkflow.WorkflowID) != strings.TrimSpace(child.WorkflowID) {
+		return nil
+	}
+	unlockVars := m.Vars.Lock(parent.ID)
+	defer unlockVars()
+	vars, err := m.Runs.GetScaffoldVars(ctx, parent.ID)
+	if err != nil {
+		return err
+	}
+	if status, _ := runstate.DotPathString(vars, "child_run.status"); strings.TrimSpace(status) != "" {
+		return nil
+	}
+	vars = SetChildRunStatusVar(vars, string(child.Status))
+	parent.UpdatedAt = time.Now().UTC()
+	boundary := runstate.NewCommandBoundary(parent, parent.Revision, "child_reconciled", parent.CurrentPhase, "child terminal")
+	payload := struct{ ChildID, Status string }{child.ID, string(child.Status)}
+	return m.Journal.Commit(ctx, parent, "reconcile_child_status", payload, vars, &boundary, "", runstate.WorkerMutation{}, nil)
 }
 
 // RecoverTerminalChildren closes the commit window between a child becoming

@@ -1,0 +1,441 @@
+package workflowadmin_test
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/extpacks/extpackstest"
+	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workertopology/workertopologytest"
+	"github.com/lycaon/lycaon/internal/workspace"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	wire "github.com/lycaon/lycaon/pkg/api"
+)
+
+type reentryPatternCase struct {
+	name            string
+	stage           string
+	topologyYAML    string
+	workersPerVisit int
+}
+
+var allFourReentryPatterns = []reentryPatternCase{
+	{
+		name:  "pipeline",
+		stage: "work",
+		topologyYAML: `id: reentry-pipeline
+pattern: pipeline
+stages:
+  - name: work
+    agent_type: implementer
+    prompt: "do work"
+`,
+		workersPerVisit: 1,
+	},
+	{
+		name:  "fan_out",
+		stage: orchestration.TopologyBindStageFanOut,
+		topologyYAML: `id: reentry-fanout
+pattern: fan_out
+task: "fanout work"
+fan_out:
+  profile_id: implementer
+  subtasks:
+    - "subtask-a"
+    - "subtask-b"
+`,
+		workersPerVisit: 2,
+	},
+	{
+		name:  "pack",
+		stage: orchestration.TopologyBindStagePack,
+		topologyYAML: `id: reentry-pack
+pattern: pack
+task: "pack work"
+pack:
+  profile_id: implementer
+  count: 2
+`,
+		workersPerVisit: 2,
+	},
+	{
+		name:  "supervisor",
+		stage: orchestration.TopologyBindStageSupervisor,
+		topologyYAML: `id: reentry-supervisor
+pattern: supervisor
+task: "supervisor work"
+supervisor:
+  supervisor_profile_id: implementer
+  profile_ids:
+    - implementer
+  strategy: parallel
+`,
+		workersPerVisit: 2,
+	},
+}
+
+func customPatternCatalog(t *testing.T, wfID, topoID, wfYAML, topoYAML string) *extpacks.EffectiveCatalog {
+	t.Helper()
+	base := extpackstest.StockCatalog(t)
+	cloned := *base
+	cloned.Workflows = maps.Clone(base.Workflows)
+	cloned.Topologies = maps.Clone(base.Topologies)
+	cloned.Workflows[wfID+"@1.0.0"] = extpacks.EffectiveAsset{
+		Path:    "workflows/" + wfID + "/v1.0.0/workflow.yaml",
+		Content: []byte(wfYAML),
+	}
+	cloned.Topologies[topoID] = extpacks.EffectiveAsset{
+		Path:    "topologies/" + topoID + ".yaml",
+		Content: []byte(topoYAML),
+	}
+	return &cloned
+}
+
+type hookTopologyWorkers struct {
+	orchestration.TopologyWorkers
+	onDispatch func(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error)
+}
+
+func (h *hookTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+	return h.onDispatch(ctx, batchID, unitID, binding)
+}
+
+type hookRecordTopology struct {
+	inner        *workflowphases.Service
+	beforeRecord func(ctx context.Context, runID string)
+}
+
+func (h *hookRecordTopology) RecordTopologyStages(ctx context.Context, runID string, outputs map[string]string, workerIDs map[string][]string, designForkCriterion string) error {
+	if h.beforeRecord != nil {
+		h.beforeRecord(ctx, runID)
+	}
+	return h.inner.RecordTopologyStages(ctx, runID, outputs, workerIDs, designForkCriterion)
+}
+
+func (h *hookRecordTopology) TryAutoAdvance(ctx context.Context, runID string) (*wire.WorkflowRun, error) {
+	return h.inner.TryAutoAdvance(ctx, runID)
+}
+
+func TestAllFourTopologyPatternsSurvivePhaseReentry(t *testing.T) {
+	for _, tc := range allFourReentryPatterns {
+		for _, timing := range []string{"while_running", "before_recording"} {
+			t.Run(tc.name+"/"+timing, func(t *testing.T) {
+				wfID := "reentry-" + tc.name
+				topoID := "reentry-" + tc.name
+				if tc.name == "fan_out" {
+					topoID = "reentry-fanout"
+				}
+				wfYAML := fmt.Sprintf(`id: %s
+version: 1.0.0
+title: Reentry %s
+topology_id: %s
+phases:
+  - id: work
+    bind_topology_stage: %s
+    complete_when: topology_stage_complete
+    advance_when_gate_met: auto
+    next: review
+    transitions:
+      - id: leave
+        target: review
+        allowed_actors: [human]
+  - id: review
+    transitions:
+      - id: rework
+        target: work
+        allowed_actors: [human]
+`, wfID, tc.name, topoID, tc.stage)
+
+				cat := customPatternCatalog(t, wfID, topoID, wfYAML, tc.topologyYAML)
+				prevActive := extpacks.Active()
+				extpacks.SetActive(cat)
+				t.Cleanup(func() { extpacks.SetActive(prevActive) })
+
+				manifest, err := workflowdef.ParseManifestYAML([]byte(wfYAML))
+				testutil.FailErr(t, "parse workflow manifest", err)
+
+				f := newRoutesFixture(t, nil)
+				ctx := t.Context()
+				wfMgr := f.handler.RunControl.Workflows
+				wfMgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+					wfID + "@1.0.0": workflowdef.FinalizeManifest(manifest),
+				})
+				condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+				testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+				wfMgr.SetConditionRegistry(condReg)
+
+				sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+				testutil.FailErr(t, "CreateForProject", err)
+
+				sqlDB := f.sessions.DB()
+				records := workerrecords.New(sqlDB)
+				services := worker.NewSQLServices(sqlDB, 10)
+				queue, tasks := services.Queue, services.Tasks
+				queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
+				topoRuntime := workertopology.New(records, queue, tasks)
+
+				run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+					WorkflowID: wfID, WorkflowVersion: "1.0.0", Request: "test reentry",
+				})
+				testutil.FailErr(t, "StartHuman", err)
+
+				var (
+					reenterOnce sync.Once
+					visit       atomic.Int32
+					mu          sync.Mutex
+					dispatched  = map[int][]string{}
+				)
+				visit.Store(1)
+
+				triggerReentry := func(rCtx context.Context) {
+					reenterOnce.Do(func() {
+						_, err := wfMgr.Phases.FireTransition(rCtx, run.ID, "leave", workflowdef.TransitionActorHuman)
+						testutil.FailErr(t, "fire leave", err)
+						visit.Store(2)
+						_, err = wfMgr.Phases.FireTransition(rCtx, run.ID, "rework", workflowdef.TransitionActorHuman)
+						testutil.FailErr(t, "fire rework", err)
+					})
+				}
+
+				workersHook := &hookTopologyWorkers{
+					TopologyWorkers: topoRuntime,
+					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+						v := int(visit.Load())
+						mu.Lock()
+						dispatched[v] = append(dispatched[v], unitID)
+						mu.Unlock()
+						if timing == "while_running" && v == 1 {
+							triggerReentry(dCtx)
+						}
+						u, err := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, wire.WorkerResult{
+							Status:  "complete",
+							Summary: fmt.Sprintf("visit-%d:%s", v, unitID),
+						})
+						if err != nil {
+							return nil, err
+						}
+						return u, nil
+					},
+				}
+
+				topoHook := &hookRecordTopology{inner: wfMgr.Phases}
+				if timing == "before_recording" {
+					topoHook.beforeRecord = func(rCtx context.Context, _ string) {
+						triggerReentry(rCtx)
+					}
+				}
+
+				agentReg := orchestration.NewMemoryAgentRegistry()
+				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+				f.handler.Topology.Orchestrator = orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+					Workers: workersHook,
+					Agents:  agentReg,
+					Workflows: &orchestration.WorkflowRunLifecycle{
+						Runs:     wfMgr.Store.Runs,
+						Starts:   wfMgr.Starts,
+						Controls: wfMgr.Controls,
+						Policy:   wfMgr.Policy,
+						Topology: topoHook,
+					},
+					Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
+				})
+
+				f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+				testutil.WaitFor(t, "reentered "+tc.name+" advances to review with visit-2 result", func() bool {
+					cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+					if getErr != nil || cur == nil {
+						return false
+					}
+					if cur.Status == wire.WorkflowRunStatusFailed {
+						t.Fatalf("run failed on %s/%s reentry", tc.name, timing)
+					}
+					return cur.Status == wire.WorkflowRunStatusRunning && cur.CurrentPhase == "review" && visit.Load() == 2
+				})
+
+				vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+				testutil.FailErr(t, "get final vars", err)
+				out, _ := runstate.DotPathString(vars, "topology_outputs."+tc.stage)
+				if !strings.Contains(out, "visit-2:") {
+					t.Fatalf("final stage output = %q, want visit-2 result", out)
+				}
+				mu.Lock()
+				visit2Dispatches := len(dispatched[2])
+				mu.Unlock()
+				if visit2Dispatches != tc.workersPerVisit {
+					t.Fatalf("visit-2 dispatches = %d, want %d (each new worker runs once)", visit2Dispatches, tc.workersPerVisit)
+				}
+			})
+		}
+	}
+}
+
+func TestRecordTopologyStagesRequiresWorkerIDsAndRejectsClosedWorkers(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sqlDB := f.sessions.DB()
+
+	run, err := wfMgr.Starts.StartHuman(ctx, f.sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check worker ids",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	// Missing worker IDs must be rejected without writing.
+	if err := wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"hunt_races": "ok"}, nil, ""); err == nil {
+		t.Fatal("expected RecordTopologyStages with nil workerIDs to fail")
+	}
+	if err := wfMgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"hunt_races": "ok"}, map[string][]string{"hunt_races": {}}, ""); err == nil {
+		t.Fatal("expected RecordTopologyStages with empty workerIDs slice to fail")
+	}
+
+	// If any worker in a multi-worker pattern is closed, nothing is recorded.
+	records := workerrecords.New(sqlDB)
+	actor := workerrecords.Actor{SessionID: f.sess.ID, Role: workerrecords.RoleCoordinator, PrincipalID: "test"}
+	w1, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "op-w1"}, workerrecords.WorkerSpec{
+		Name: "w1", AgentType: "implementer", ScopeMode: "read", WorkflowRunID: run.ID, WorkflowPhase: "hunt", WorkflowWorkID: "k1",
+	})
+	testutil.FailErr(t, "create w1", err)
+	w2, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "op-w2"}, workerrecords.WorkerSpec{
+		Name: "w2", AgentType: "implementer", ScopeMode: "read", WorkflowRunID: run.ID, WorkflowPhase: "hunt", WorkflowWorkID: "k2",
+	})
+	testutil.FailErr(t, "create w2", err)
+	_, err = records.Close(ctx, actor, workerrecords.Op{ID: "op-close-w2"}, w2.WorkerID, "superseded")
+	testutil.FailErr(t, "close w2", err)
+
+	before, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get run before", err)
+	testutil.FailErr(t, "record with one closed worker", wfMgr.Phases.RecordTopologyStages(
+		ctx, run.ID,
+		map[string]string{"hunt_races": "stale"},
+		map[string][]string{"hunt_races": {w1.WorkerID, w2.WorkerID}},
+		"",
+	))
+	after, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get run after", err)
+	if after.Revision != before.Revision {
+		t.Fatalf("closed worker stage record bumped revision %d -> %d", before.Revision, after.Revision)
+	}
+	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get vars after", err)
+	if runstate.TopologyStageComplete(vars, "hunt_races") {
+		t.Fatal("stage with one closed worker was marked complete")
+	}
+}
+
+func TestUndeliveredBoundStageStartsAtMostOnceMore(t *testing.T) {
+	const wfID = "undelivered-bound-stage"
+	const topoID = "undelivered-pack"
+	const wfYAML = `id: undelivered-bound-stage
+version: 1.0.0
+title: Undelivered bound stage
+topology_id: undelivered-pack
+phases:
+  - id: work
+    bind_parallel_group: [pack, never_delivered]
+    complete_when: parallel_stages_complete
+    advance_when_gate_met: auto
+    next: done
+  - id: done
+    terminal: true
+`
+	const topoYAML = `id: undelivered-pack
+pattern: pack
+task: "pack work"
+pack:
+  profile_id: implementer
+  count: 1
+`
+	cat := customPatternCatalog(t, wfID, topoID, wfYAML, topoYAML)
+	prevActive := extpacks.Active()
+	extpacks.SetActive(cat)
+	t.Cleanup(func() { extpacks.SetActive(prevActive) })
+
+	manifest, err := workflowdef.ParseManifestYAML([]byte(wfYAML))
+	testutil.FailErr(t, "parse manifest", err)
+
+	f := newRoutesFixture(t, nil)
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	wfMgr.Resolver.Overlay = workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		wfID + "@1.0.0": workflowdef.FinalizeManifest(manifest),
+	})
+	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	wfMgr.SetConditionRegistry(condReg)
+
+	sess, err := f.handler.Topology.Sessions.Chats.CreateForProject(ctx, f.project.ID, wire.SessionPostureOrchestrate)
+	testutil.FailErr(t, "CreateForProject", err)
+
+	sqlDB := f.sessions.DB()
+	records := workerrecords.New(sqlDB)
+	services := worker.NewSQLServices(sqlDB, 10)
+	queue, tasks := services.Queue, services.Tasks
+	queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
+	topoRuntime := workertopology.New(records, queue, tasks)
+
+	workersHook := &hookTopologyWorkers{
+		TopologyWorkers: topoRuntime,
+		onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+			return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, wire.WorkerResult{
+				Status: "complete", Summary: "pack-done",
+			})
+		},
+	}
+
+	agentReg := orchestration.NewMemoryAgentRegistry()
+	testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+	inner := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+		Workers: workersHook,
+		Agents:  agentReg,
+		Workflows: &orchestration.WorkflowRunLifecycle{
+			Runs:     wfMgr.Store.Runs,
+			Starts:   wfMgr.Starts,
+			Controls: wfMgr.Controls,
+			Policy:   wfMgr.Policy,
+			Topology: wfMgr.Phases,
+		},
+		Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
+	})
+
+	var runCalls atomic.Int32
+	f.handler.Topology.Orchestrator = runFuncOrchestrator{
+		Orchestrator: inner,
+		run: func(runCtx context.Context, req orchestration.RunRequest) (*orchestration.RunResult, error) {
+			runCalls.Add(1)
+			return inner.Run(runCtx, req)
+		},
+	}
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: wfID, WorkflowVersion: "1.0.0", Request: "check no loop",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	testutil.WaitFor(t, "pack stage recorded", func() bool {
+		vars, getErr := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
+		return getErr == nil && runstate.TopologyStageComplete(vars, orchestration.TopologyBindStagePack)
+	})
+	// Give any spurious restart loop a brief window to manifest, then verify it stopped.
+	time.Sleep(200 * time.Millisecond)
+	if got := runCalls.Load(); got > 2 {
+		t.Fatalf("orchestrator Run called %d times for undelivered bound stage, want <= 2", got)
+	}
+}

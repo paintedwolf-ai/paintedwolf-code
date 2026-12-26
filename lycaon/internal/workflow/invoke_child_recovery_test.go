@@ -446,3 +446,97 @@ func TestInvokeChildLeavesEmptyRequestPending(t *testing.T) {
 		t.Fatalf("child request state = (%v, %+v), want pending empty request", ok, reqState)
 	}
 }
+
+func TestResumeHeldParentReconcilesTerminalChildWithoutReinvoking(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "resume-held-parent-terminal-child.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	parentManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "parent-child-reconcile",
+		Version: "1.0.0",
+		Name:    "Parent Child Reconcile",
+		Phases:  []string{"execute", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "execute",
+				ActivityLabel: "Execute",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-fails",
+					Version:    "1.0.0",
+					Blueprint:  workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	childManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "child-fails",
+		Version: "1.0.0",
+		Name:    "Child Fails",
+		Phases:  []string{"work", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+
+	wfStore := testRunStore(t, sqlDB)
+	reg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		"parent-child-reconcile@1.0.0": parentManifest,
+		"child-fails@1.0.0":            childManifest,
+	})
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+	testutil.FailErr(t, "conditions.NewDefaultRegistry", err)
+	mgr.SetConditionRegistry(condReg)
+
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	parent, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "parent-child-reconcile", WorkflowVersion: "1.0.0", Request: "run child once",
+	})
+	testutil.FailErr(t, "start parent", err)
+
+	firstChild, err := wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "get first child", err)
+	if firstChild == nil {
+		t.Fatal("expected initial child run to be started on execute entry")
+	}
+
+	// Child fails; simulate recovery holding the parent before child_run.status could be written.
+	_, err = mgr.Controls.Fail(ctx, firstChild.ID, api.WorkflowFailure{Code: "test_fail", Message: "boom"})
+	testutil.FailErr(t, "fail child", err)
+	parent, err = wfStore.Runs.Get(ctx, parent.ID)
+	testutil.FailErr(t, "reload parent", err)
+	parent.Status = api.WorkflowRunStatusPaused
+	parent.PauseReason = "transient recovery error"
+	testutil.FailErr(t, "hold parent", wfStore.State.Update(ctx, parent))
+	// Ensure child_run.status is empty as if RecoverTerminalChildren failed before recording it.
+	vars, err := wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
+	testutil.FailErr(t, "get parent vars", err)
+	delete(vars, "child_run")
+	_, err = mgr.Vars.Set(ctx, parent.ID, vars)
+	testutil.FailErr(t, "clear child_run var", err)
+
+	resumed, err := mgr.Controls.Resume(ctx, parent.ID)
+	testutil.FailErr(t, "resume held parent", err)
+	if resumed.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("resumed parent status = %q, want running", resumed.Status)
+	}
+
+	latestChild, err := wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "get latest child after resume", err)
+	if latestChild == nil || latestChild.ID != firstChild.ID {
+		t.Fatalf("Resume started a second child unasked: got %+v, want original %s", latestChild, firstChild.ID)
+	}
+	varsAfter, err := wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
+	testutil.FailErr(t, "get parent vars after resume", err)
+	if status, _ := runstate.DotPathString(varsAfter, "child_run.status"); status != string(api.WorkflowRunStatusFailed) {
+		t.Fatalf("child_run.status after resume = %q, want %q", status, api.WorkflowRunStatusFailed)
+	}
+}

@@ -107,7 +107,7 @@ func (o *OrchestratorImpl) runPack(ctx context.Context, req RunRequest, wf *work
 	if err != nil {
 		return nil, err
 	}
-	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStagePack, finalOutput, ""); err != nil {
+	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStagePack, finalOutput, settledWorkerIDs(settled), ""); err != nil {
 		return nil, err
 	}
 	return &RunResult{

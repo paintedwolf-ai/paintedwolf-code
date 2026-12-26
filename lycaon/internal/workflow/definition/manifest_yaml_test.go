@@ -512,3 +512,19 @@ phases:
 		t.Fatalf("expected report CloseoutRetries = 5 inherited from Controls.Report, got %+v", pReport)
 	}
 }
+
+func TestParseManifestYAMLRejectsDuplicateTopologyStageBinding(t *testing.T) {
+	if _, err := ParseManifestYAML([]byte(`
+id: dup-stage-bind
+version: 1.0.0
+phases:
+  - id: first
+    activity_label: First
+    bind_topology_stage: work
+  - id: second
+    activity_label: Second
+    bind_parallel_group: [work, extra]
+`)); err == nil {
+		t.Fatal("expected duplicate topology stage binding error")
+	}
+}
