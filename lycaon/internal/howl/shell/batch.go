@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
@@ -80,6 +81,17 @@ func (b *batch) take(ch byte) (bool, error) {
 	}
 	return true, b.push(ch)
 }
+
+// A review and its command must describe the same text. JSON replaces
+// malformed bytes, so reject them before interpreting SQL or dot commands.
+func (b *batch) scriptText() (string, error) {
+	text := b.text.String()
+	if !utf8.ValidString(text) {
+		return "", fail(Syntax, "invalid UTF-8 in script")
+	}
+	return text, nil
+}
+
 func (b *batch) run(ctx context.Context, s *session) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -110,7 +122,11 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			}
-			line := strings.TrimRight(b.text.String(), "\r\n")
+			text, err := b.scriptText()
+			if err != nil {
+				return err
+			}
+			line := strings.TrimRight(text, "\r\n")
 			b.text.Reset()
 			b.hasSQL = false
 			if b.onDot != nil {
@@ -188,7 +204,10 @@ func (b *batch) run(ctx context.Context, s *session) error {
 	return nil
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
-	text := b.text.String()
+	text, err := b.scriptText()
+	if err != nil {
+		return err
+	}
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
