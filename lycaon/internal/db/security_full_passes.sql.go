@@ -485,8 +485,10 @@ func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesI
 }
 
 const listFullPassesOwingProofs = `-- name: ListFullPassesOwingProofs :many
+WITH input AS (SELECT CAST(?1 AS TEXT) AS host_audience)
 SELECT p.id
 FROM security_full_passes AS p
+CROSS JOIN input
 WHERE p.required_roots_json != '[]'
   AND json_valid(p.required_roots_json)
   AND json_type(p.required_roots_json) = 'array'
@@ -522,7 +524,7 @@ WHERE p.required_roots_json != '[]'
           FROM scan_pass_root_proofs AS proof
           WHERE proof.pass_id = p.id
             AND proof.root_id = CAST(json_extract(root.value, '$.root_id') AS TEXT)
-            AND proof.audience = sqlc.arg(host_audience)
+            AND proof.audience = input.host_audience
         )
         OR EXISTS (
           SELECT 1
@@ -543,8 +545,8 @@ ORDER BY p.start_order, p.id
 
 // Passes with frozen roots whose scans of a root have ended without a proof for
 // the host or for one of the pass's bound sessions.
-func (q *Queries) ListFullPassesOwingProofs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listFullPassesOwingProofs)
+func (q *Queries) ListFullPassesOwingProofs(ctx context.Context, hostAudience string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassesOwingProofs, hostAudience)
 	if err != nil {
 		return nil, err
 	}
