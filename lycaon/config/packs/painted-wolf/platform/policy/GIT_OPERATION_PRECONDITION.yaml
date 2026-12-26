@@ -3,16 +3,16 @@ id: GIT_OPERATION_PRECONDITION
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.git_addressed_session_required, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
+requires_facts: [paintedwolf.git_addressed_session_required, paintedwolf.git_view_unavailable, paintedwolf.git_view_sync_failed, paintedwolf.git_command_failed, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.rejection_reason]
 when: paintedwolf.rejection_code == "GIT_OPERATION_PRECONDITION"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:git_operation_precondition
 message: Git operation precondition failed
-what: '{% if paintedwolf.rejection_reason == "git_view_unavailable" %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.rejection_reason == "git_view_sync_failed" %}Git could not confirm that the worker’s folder reflects the operation.{% else %}{% if paintedwolf.rejection_reason == "git_command_failed" %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}'
+what: '{% if paintedwolf.git_view_unavailable %}The worker could not open its private Git repository.{% else %}{% if paintedwolf.git_view_sync_failed %}Git may already have made changes, but the worker’s folder could not be synchronized.{% else %}{% if paintedwolf.git_command_failed %}The host could not complete the Git command.{% else %}{% if paintedwolf.git_addressed_session_required %}This Git operation requires the user-addressed session.{% else %}The repository does not satisfy this Git operation’s preconditions.{% endif %}{% endif %}{% endif %}{% endif %}'
 cause: '{{ paintedwolf.rejection_reason }}{% if paintedwolf.path %} — {{ paintedwolf.path }}{% endif %}'
 why: Repository state and reviewed file contents must still match before Git changes them.
-fix: '{% if paintedwolf.rejection_reason == "git_view_unavailable" %}Report the unavailable repository to the coordinator. Do not use another worker’s folder.{% else %}{% if paintedwolf.rejection_reason == "git_view_sync_failed" %}Keep the folder and report the operation to the coordinator. Check which changes reached the folder before repeating it.{% else %}{% if paintedwolf.rejection_reason == "git_command_failed" %}Check the repository and report the failed command with its status.{% else %}{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}{% endif %}{% endif %}{% endif %}'
+fix: '{% if paintedwolf.git_view_unavailable %}Report the unavailable repository to the coordinator. Do not use another worker’s folder.{% else %}{% if paintedwolf.git_view_sync_failed %}Keep the folder and report the operation to the coordinator. Check the affected files and Git status before repeating the operation.{% else %}{% if paintedwolf.git_command_failed %}Check the repository and report the failed command with its status.{% else %}{% if paintedwolf.git_addressed_session_required %}Return the required repository operation to the coordinator with the worker’s actual results. Do not perform the operation through another tool or alter the worker’s branch ownership.{% else %}Inspect the repository status and reported details, resolve the named condition within the task’s authority, and make a fresh request.{% endif %}{% endif %}{% endif %}{% endif %}'
 instead: Keep the current repository state until the precondition is resolved.
 x-paintedwolf-scenarios:
   - id: stale
@@ -30,11 +30,14 @@ x-paintedwolf-scenarios:
     vars:
       tool: command
       reason: git_view_unavailable
+      git_view_unavailable: true
   - id: git_view_sync_failed
     vars:
       tool: command
       reason: git_view_sync_failed
+      git_view_sync_failed: true
   - id: git_command_failed
     vars:
       tool: command
       reason: git_command_failed
+      git_command_failed: true

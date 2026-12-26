@@ -12,11 +12,11 @@ import (
 // PrepareGitView checks the requested directory against the job's recorded
 // branch. A Git command can change directories, never branch identity.
 func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Manager) (string, func() error, bool, error) {
-	root, branch := HostWriteRoot(tc), tc.Source.WorkerBranchID
-	if tc.Identity.WorkerJobID != "" && tc.Source.WorkerBranchRoot != "" && branch == "" {
+	root := HostWriteRoot(tc)
+	if tc.Identity.WorkerJobID != "" && tc.Source.WorkerBranchRoot != "" && tc.Source.WorkerBranchID == "" {
 		return "", nil, false, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
 	}
-	dir, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, manager, root, branch)
+	dir, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, manager, root, tc.Source.WorkerBranchID)
 	if err != nil {
 		return "", nil, managed, gitViewError("git_view_unavailable", err)
 	}
@@ -29,7 +29,7 @@ func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Man
 }
 
 func gitViewError(reason string, cause error) error {
-	return errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": reason}}, cause)
+	return errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": reason, reason: true}}, cause)
 }
 
 // FinishGitView keeps a failed synchronization visible even if Git also failed.
