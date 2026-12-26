@@ -133,7 +133,7 @@ func TestRemovalPreservesLateChanges(t *testing.T) {
 }
 
 func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
-	for _, change := range []string{"added", "edited", "replaced", "saved folder gone"} {
+	for _, change := range []string{"added", "edited", "replaced", "saved folder gone", "saved folder deleted"} {
 		t.Run(change, func(t *testing.T) {
 			f, draft := newCommittedSave(t, true)
 			reg := f.reopen(t)
@@ -161,6 +161,9 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 					}
 				}
 				switch change {
+				case "saved folder deleted":
+					testutil.FailErr(t, "delete saved folder", os.RemoveAll(f.destination))
+					return
 				case "saved folder gone":
 					testutil.FailErr(t, "move saved folder", os.Rename(f.destination, f.destination+".aside"))
 					return
@@ -173,7 +176,7 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 				testutil.FailErr(t, "write while reader holds archive", os.WriteFile(late, []byte("late"), 0o600))
 			}()
 			err := <-done
-			if change == "saved folder gone" {
+			if change == "saved folder gone" || change == "saved folder deleted" {
 				var step *PromotionStepError
 				if !errors.As(err, &step) || step.Code != PromotionRecoveryCleanupFailed {
 					t.Errorf("missing installed copy returned %v", err)
@@ -182,6 +185,9 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 				testutil.FailErr(t, "read surviving draft", err)
 				if got != f.digest {
 					t.Fatalf("remaining draft digest %q, want %q", got, f.digest)
+				}
+				if change == "saved folder deleted" {
+					return
 				}
 				testutil.FailErr(t, "restore saved folder", os.Rename(f.destination+".aside", f.destination))
 				f.restart(t)
@@ -244,6 +250,44 @@ func TestRemovalRecoversBetweenRenameAndUnlink(t *testing.T) {
 			}
 			_, err = os.Stat(held)
 			testutil.FailErr(t, "preserve held entry", err)
+		})
+	}
+}
+
+func TestRemovalChecksTheDraftAfterRecordingThePlan(t *testing.T) {
+	for _, change := range []string{"moved", "deleted", "replaced"} {
+		t.Run(change, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+			engine := NewPromotionEngine(f.reopen(t), nil)
+			changed := false
+			engine.stageHooks = &stageTestHooks{onRecordWrite: func(name string, _ int) {
+				if changed || name != stageStateFilename {
+					return
+				}
+				changed = true
+				if change == "deleted" {
+					testutil.FailErr(t, "delete original", os.RemoveAll(f.source))
+					return
+				}
+				testutil.FailErr(t, "move original", os.Rename(f.source, f.source+".aside"))
+				if change == "replaced" {
+					testutil.FailErr(t, "replace original", os.Mkdir(f.source, 0o700))
+					testutil.FailErr(t, "unrelated content", os.WriteFile(filepath.Join(f.source, "other"), []byte("mine"), 0o600))
+				}
+			}}
+			if _, err := engine.Cancel(t.Context(), f.projectID); !changed || err == nil {
+				t.Fatalf("draft changed = %t, cancellation returned %v", changed, err)
+			}
+			if _, err := f.recover(t); err == nil {
+				t.Fatal("restart deleted the only copy")
+			}
+			stage, _ := promotionPaths(f.projectID, f.destination)
+			got, err := workspace.TreeSHA256(t.Context(), stage)
+			testutil.FailErr(t, "read retained tree", err)
+			if got != f.digest || !SamePath(f.leftover(t), stage) {
+				t.Fatalf("expected the original content to remain at %s", stage)
+			}
 		})
 	}
 }
