@@ -111,12 +111,12 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	}
 }
 
-func (s appWorkerRosterSource) WorkerReadPaths(_ context.Context, jobID string) ([]string, bool, error) {
+func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]string, bool, error) {
 	if s.touches == nil || strings.TrimSpace(jobID) == "" {
 		return nil, false, nil
 	}
-	paths, ok := s.touches.Lookup(jobID)
-	return paths, ok, nil
+	paths, complete := s.touches.Lookup(jobID)
+	return paths, complete, nil
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {

@@ -53,6 +53,9 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Queue.SetSessionAdmission(deps.Sessions.Manager.Chats.Gate.WithSessionTreeAdmission)
 	r.Executor.SetPromptInjects(r.InjectRenderer)
 	r.Executor.SetPhaseTouchPaths(deps.Workflows.Manager.Ambient)
+	if deps.Sessions != nil && deps.Sessions.Manager != nil && deps.Sessions.Manager.Workers != nil && deps.Sessions.Manager.Workers.Workspaces != nil {
+		r.Executor.Touches = deps.Sessions.Manager.Workers.Workspaces.Touches
+	}
 	r.BranchRoot = enginepaths.WorkerBranchesRootUnder(deps.Storage.Directory)
 	r.LaneRoots = r.Records.OpenLaneRoots
 	if err := localdata.ClearRetiredWorkerSeeds(deps.Storage.Directory); err != nil {
