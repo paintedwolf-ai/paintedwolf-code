@@ -491,6 +491,6 @@ func buildForCaller(t *testing.T, catalog *Catalog, key string, root Root) weak.
 	if claim := catalog.claim(ctx, key, "p1", []Root{root}); claim.context == nil {
 		t.Fatal("a cold record did not start a build")
 	}
-	catalog.publish(key, Snapshot{Roots: []Root{root}}, nil)
+	catalog.publish(key, root, Snapshot{Roots: []Root{root}}, placeStamp{}, nil)
 	return weak.Make(host)
 }
