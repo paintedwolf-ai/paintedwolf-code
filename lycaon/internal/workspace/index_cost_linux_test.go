@@ -1,0 +1,117 @@
+package workspace
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+)
+
+func TestIndexCost(t *testing.T) {
+	for _, shape := range []string{"mounted", "many", "large", "project"} {
+		t.Run(shape, func(t *testing.T) {
+			source := t.TempDir()
+			count, size := 10000, 512
+			switch shape {
+			case "large": count, size = 16, 16 << 20
+			case "mounted": count, size = 128, 64 << 10
+			case "project":
+				count = 0
+				base := filepath.Dir(testpath.ModuleRoot())
+				err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+					if err != nil { return err }
+					rel, err := filepath.Rel(base, path)
+					if err != nil { return err }
+					if entry.IsDir() {
+						if entry.Name() == ".git" || entry.Name() == "node_modules" || rel == "lycaon-den/src-tauri/engine-root" { return filepath.SkipDir }
+						return os.MkdirAll(filepath.Join(source, rel), 0755)
+					}
+					if !entry.Type().IsRegular() { return nil }
+					b, err := os.ReadFile(path)
+					if err != nil { return err }
+					return os.WriteFile(filepath.Join(source, rel), b, 0644)
+				})
+				testutil.FailErr(t, "copy checkout", err)
+			}
+			data := make([]byte, size)
+			for n:=0; n<count; n++ {
+				copy(data, fmt.Sprintf("%08d",n))
+				testutil.FailErr(t,"write sample",os.WriteFile(filepath.Join(source,fmt.Sprintf("file-%d",n)),data,0644))
+			}
+			gittest.InitCommit(t, source, "input")
+			selector := platform.NewSelector(platform.Config{})
+			selector.BudgetFor = func(c adapter.BudgetClass) adapter.BudgetFact {return adapter.BudgetFact{Class:c, Limit:1<<34,EntryCost:1}}
+			if shape=="mounted" {
+				admissiontest.Enable(t)
+				selector=HostSelector()
+				selector.BudgetFor=adaptertest.ZeroBudget
+			}
+			ioCounts:=func()(int64,int64){
+				raw,err:=os.ReadFile("/proc/self/io")
+				testutil.FailErr(t,"measure reads",err)
+				var reads,disk int64
+				for _,line:=range strings.Split(string(raw),"\n"){
+					fmt.Sscanf(line,"rchar: %d",&reads)
+					fmt.Sscanf(line,"read_bytes: %d",&disk)
+				}
+				return reads,disk
+			}
+			for run:=1;run<=2;run++ {
+				measure:=func(stage string,fn func()){
+					a,b:=ioCounts()
+					start:=time.Now()
+					fn()
+					d:=time.Since(start)
+					x,y:=ioCounts()
+					t.Logf("COST %s %d %s us=%d rchar=%d storage=%d", shape,run,stage,d.Microseconds(),x-a,y-b)
+				}
+				branches:=t.TempDir()
+				mgr:=newMaterializedManager(t,branches,selector,nil)
+				id:=fmt.Sprintf("index-%s-%d",shape,run)
+				var binding *Binding
+				measure("start",func(){
+					var err error
+					binding,err=mgr.CreateWorkerWorkspace(t.Context(),source,id)
+					testutil.FailErr(t,"create",err)
+				})
+				t.Logf("COST %s adapter=%s files=%d",shape,binding.Selection.AdapterID,len(strings.Split(gittest.Run(t,source,"ls-files"),"\n"))-1)
+				root:=binding.Root
+				status:=func(){
+					dir,finish,managed,err:=privategit.PrepareManagerViewOperation(t.Context(),mgr.privateGit,root,id)
+					testutil.FailErr(t,"prepare",err)
+					if !managed {t.Fatal("worker unmanaged")}
+					defer func(){testutil.FailErr(t,"finish",finish())}()
+					if s:=gittest.Run(t,dir,"status","--porcelain"); s!="" {t.Fatalf("status: %.160s",s)}
+				}
+				measure("first",status)
+				measure("second",status)
+				if shape!="mounted" {
+					releaseBranchClaimState(root)
+					sharedBranchViews.Delete(filepath.Clean(root))
+					measure("reopen",func(){
+						mgr=newMaterializedManager(t,branches,selector,nil)
+						_,err:=mgr.RecoverWorkerViews(t.Context())
+						testutil.FailErr(t,"recover",err)
+						_,_,err=materializedViewOf(t.Context(),root)
+						testutil.FailErr(t,"open",err)
+					})
+					measure("after",status)
+					measure("again",status)
+				}
+				testutil.FailErr(t,"release",mgr.DestroyWorkerWorkspace(t.Context(),binding))
+			}
+		})
+	}
+}
