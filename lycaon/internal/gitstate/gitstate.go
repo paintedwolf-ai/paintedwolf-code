@@ -243,8 +243,8 @@ func checkoutDestination(detail string) string {
 	return ""
 }
 
-// StatusArgs is the git command that lists every index and worktree change as
-// NUL-separated porcelain v1 records, naming each untracked file.
+// StatusArgs keeps change discovery and review independent of repository
+// display preferences for renames, submodules and untracked files.
 func StatusArgs() []string {
-	return []string{"status", "--porcelain=v1", "-z", "--untracked-files=all"}
+	return []string{"status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--find-renames"}
 }

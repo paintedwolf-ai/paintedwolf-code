@@ -354,13 +354,13 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 	return view, nil
 }
 
-// isReachableFrom checks whether canonical SHA is reachable from tipSHA in the
-// actor's view so filtered SHA lookups preserve exact parity with a full scan.
+// An ancestor is its own merge base with the tip. Comparing the returned
+// commit ID also excludes tags that Git would silently peel to an ancestor.
 func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA string) (reachable bool, unreadable bool, err error) {
 	if sha == tipSHA {
 		return true, false, nil
 	}
-	_, code, runErr := r.runBounded(ctx, repoRoot, []string{"merge-base", "--is-ancestor", sha, tipSHA})
+	out, code, runErr := r.runBounded(ctx, repoRoot, []string{"merge-base", sha, tipSHA})
 	if runErr != nil {
 		if isFatalError(ctx, runErr) {
 			return false, false, runErr
@@ -369,7 +369,11 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	}
 	switch code {
 	case 0:
-		return true, false, nil
+		base := strings.TrimSuffix(string(out), "\n")
+		if len(base) != len(tipSHA) || !isCanonicalHex(base) {
+			return false, true, nil
+		}
+		return base == sha, false, nil
 	case 1:
 		return false, false, nil
 	case 128:

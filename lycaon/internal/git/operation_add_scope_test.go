@@ -105,3 +105,21 @@ func TestAddReviewsChangedSubmoduleDespiteDisplaySettings(t *testing.T) {
 		}
 	}
 }
+
+func TestAddUnchangedFileWithDisplaySettings(t *testing.T) {
+	for key, value := range map[string]string{"diff.ignoreSubmodules": "all", "status.renames": "false", "diff.renames": "false"} {
+		t.Run(key, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve repository", err)
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "file"), []byte("unchanged\n"), 0o600))
+			gittest.InitCommit(t, root, "initial")
+			gittest.Run(t, root, "config", key, value)
+			before := gittest.Run(t, root, "write-tree")
+			result, err := NewManager().Operate(t.Context(), root, OperationRequest{Kind: "add", Paths: []string{"file"}})
+			testutil.FailErr(t, "add unchanged file", err)
+			if !result.Status.Succeeded() || len(result.Paths) != 0 || gittest.Run(t, root, "write-tree") != before {
+				t.Fatalf("add on a clean tree: %+v", result)
+			}
+		})
+	}
+}
