@@ -213,6 +213,7 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	if repo == nil || repo.privateGitDir == "" {
 		return nil
 	}
+	ctx = gitexec.WithHostPurpose(ctx, "private_git_retention")
 	tipOIDs, _, err := collectCapturedRefAndIndexOIDs(ctx, repo.privateGitDir)
 	if err != nil {
 		return err
