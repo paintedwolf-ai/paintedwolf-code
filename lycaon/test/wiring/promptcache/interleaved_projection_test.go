@@ -171,10 +171,26 @@ func TestInterleavedProjectionDoesNotStealSummaryCutRecord(t *testing.T) {
 		ContextPinned:         true,
 		PromptCacheBreakpoint: api.PromptCacheTierStanding,
 	}
-	req1 := modelcall.CompletionRequest{
-		Model:    sess.Model,
-		Messages: append([]api.Message{standing}, hist1...),
+	buildReq := func(hist []api.Message, seq uint64) modelcall.CompletionRequest {
+		msgs := make([]api.Message, 0, len(hist)+1)
+		msgs = append(msgs, standing)
+		for i, m := range hist {
+			if i == len(hist)-1 {
+				m.PromptCacheBreakpoint = api.PromptCacheTierHistory
+			}
+			msgs = append(msgs, m)
+		}
+		return modelcall.CompletionRequest{
+			Model:    sess.Model,
+			Messages: msgs,
+			Provenance: &modelcall.PromptProvenance{
+				AgentID:     "coordinator",
+				DispatchSeq: seq,
+				AttemptID:   fmt.Sprintf("att-%d", seq),
+			},
+		}
 	}
+	req1 := buildReq(hist1, 1)
 
 	// While request 1 is in flight (after applyView has spliced summary-gen-1,
 	// before FitRequest finalizes facts/receipts), publish generation 2 and let
@@ -215,10 +231,7 @@ func TestInterleavedProjectionDoesNotStealSummaryCutRecord(t *testing.T) {
 	}))
 	hist2, err := svc.Load(ctx, sess)
 	testutil.FailErr(t, "load history 2", err)
-	req2 := modelcall.CompletionRequest{
-		Model:    sess.Model,
-		Messages: append([]api.Message{standing}, hist2...),
-	}
+	req2 := buildReq(hist2, 2)
 	fitted2, err := svc.FitRequest(ctx, sess, hist2, req2, fixedBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit request 2", err)
 	layout2 := layoutFromFitted("call-2", fitted2)
