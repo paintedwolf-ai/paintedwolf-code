@@ -191,7 +191,7 @@ type WorkerFactsPort struct {
 	Records      *workerrecords.Store
 	Decisions    ChildDecisions
 	Readiness    WorkerReadiness
-	ApprovalWait func(ctx context.Context, childSessionID string) bool
+	ApprovalWait func(ctx context.Context, childSessionID string) (bool, error)
 	// RoundByJob overrides Records.RoundByJob when set (used by tests to inject lookup errors).
 	RoundByJob func(ctx context.Context, jobID string) (workerrecords.Round, bool, error)
 }

@@ -39,12 +39,12 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, app
 			return lanes.PromotionUnsettled(ctx, round.JobID)
 		},
 		PromotionInFlight: lanes.PromotionUnsettled,
-		ApprovalWait: func(ctx context.Context, childSessionID string) bool {
+		ApprovalWait: func(ctx context.Context, childSessionID string) (bool, error) {
 			if approvals == nil {
-				return false
+				return false, nil
 			}
 			pending, err := approvals.ListPending(ctx, childSessionID, &toolApproval)
-			return err == nil && len(pending) > 0
+			return len(pending) > 0, err
 		},
 	}
 }

@@ -224,12 +224,17 @@ func deriveRoundFacts(
 		}
 		return out, nil
 	}
+	return activeRoundFacts(ctx, req, childSessionID, latest.JobID, job)
+}
+
+func activeRoundFacts(ctx context.Context, req ReadParentRequest, childSessionID, jobID string, job *api.WorkerTask) (*workerstate.Round, error) {
+	out := &workerstate.Round{}
 	if childSessionID != "" && req.Facts.Decisions != nil {
 		dec, ok, err := req.Facts.Decisions.Get(ctx, childSessionID)
 		if err != nil {
 			return nil, err
 		}
-		out.DecisionPending = ok && dec.WorkerID == latest.JobID
+		out.DecisionPending = ok && dec.WorkerID == jobID
 	}
 	if job != nil {
 		if err := applyRoundJobStatus(ctx, req, job, out); err != nil {
@@ -237,7 +242,11 @@ func deriveRoundFacts(
 		}
 	}
 	if childSessionID != "" && req.Facts.ApprovalWait != nil {
-		out.ApprovalWait = req.Facts.ApprovalWait(ctx, childSessionID)
+		waiting, err := req.Facts.ApprovalWait(ctx, childSessionID)
+		if err != nil {
+			return nil, err
+		}
+		out.ApprovalWait = waiting
 	}
 	return out, nil
 }
@@ -300,17 +309,9 @@ func buildJobWorkerReading(
 	if round.Settled {
 		round.Reported = workercompletion.IsLegStatus(api.WorkerTaskLegStatus(task))
 	} else {
-		if task.ChildSessionID != "" && req.Facts.Decisions != nil {
-			dec, ok, err := req.Facts.Decisions.Get(ctx, task.ChildSessionID)
-			if err != nil {
-				return WorkerReading{}, err
-			}
-			round.DecisionPending = ok && dec.WorkerID == task.ID
-		}
-		if task.ChildSessionID != "" && req.Facts.ApprovalWait != nil {
-			round.ApprovalWait = req.Facts.ApprovalWait(ctx, task.ChildSessionID)
-		}
-		if err := applyRoundJobStatus(ctx, req, &task, round); err != nil {
+		var err error
+		round, err = activeRoundFacts(ctx, req, task.ChildSessionID, task.ID, &task)
+		if err != nil {
 			return WorkerReading{}, err
 		}
 	}

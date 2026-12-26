@@ -226,8 +226,8 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
 				return f.recovery[workerID], nil
 			},
-			ApprovalWait: func(_ context.Context, childID string) bool {
-				return f.approvals[childID]
+			ApprovalWait: func(_ context.Context, childID string) (bool, error) {
+				return f.approvals[childID], nil
 			},
 		},
 	})

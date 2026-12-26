@@ -83,7 +83,7 @@ func stateMatrixCells() []stateCell {
 			name: "working_approval_wait", wantState: workerstate.Working, wantWhy: workerstate.ReasonApprovalWait,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
-				f.svc.Reader.ApprovalWait = func(_ context.Context, child string) bool { return child == "child" }
+				f.svc.Reader.ApprovalWait = func(_ context.Context, child string) (bool, error) { return child == "child", nil }
 				f.job(t, "job-1", api.WorkerStatusRunning, "")
 				_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 				testutil.FailErr(t, "admit", err)
