@@ -280,7 +280,7 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				}
 				testutil.FailErr(t, "record successful command", store.Transcript.AppendMessages(ctx, child.ID,
 					api.Message{ID: "assistant", WorkerID: id, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "command", Args: map[string]any{"command": "pwd"}}}},
-					api.Message{ID: "tool", WorkerID: id, Role: api.MessageRoleTool, Content: primary, ToolCallID: "check"}))
+					api.Message{ID: "tool", WorkerID: id, Role: api.MessageRoleTool, Content: primary, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "check", AssistantMessageID: "assistant", Outcome: api.ToolResultOutcomeCompleted, Content: primary}}))
 				input, err := runtime.workerReportInput(ctx, task, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}, workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Finished.", FilesModified: []string{"claimed.txt"}})
 				testutil.FailErr(t, "assemble report", err)
 				result, err := workercompletion.EvaluateWorkerSummary(ctx, input)
