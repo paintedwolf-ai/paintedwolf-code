@@ -95,6 +95,9 @@ func runFileMutation(ctx context.Context, p Prepared, tc tools.ToolContext, dir 
 			err = r.move()
 		}
 	}
+	if err == nil && r.status == 0 {
+		err = p.prepareWorktree(ctx)
+	}
 	certainty := toolcontract.EffectNone
 	if r.effects || r.indexChanged {
 		certainty = toolcontract.EffectCompleted
@@ -151,9 +154,6 @@ func (r *fileMutation) reviewContext(expected map[string]trackedEntry, check fun
 			return err
 		}
 		if err := r.tc.ReviewFileChanges(ctx, changes...); err != nil {
-			return err
-		}
-		if err := r.p.prepareWorktree(ctx); err != nil {
 			return err
 		}
 		return verify()

@@ -3,6 +3,7 @@ package invariants_test
 import (
 	"testing"
 
+	"github.com/lycaon/lycaon/test/contract/invariants"
 	"github.com/lycaon/lycaon/test/contract/invariants/forbiddencalls"
 	"github.com/lycaon/lycaon/test/contract/invariants/invariantstest"
 )
@@ -49,7 +50,7 @@ func TestReviewFileChangesCoverageInvariant(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			invariantstest.Check(t, rule, tc.files, tc.want, tc.wantCount)
+			invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, tc.files), rule), tc.want, tc.wantCount)
 		})
 	}
 }

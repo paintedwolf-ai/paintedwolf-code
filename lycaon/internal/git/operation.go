@@ -130,6 +130,11 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		}
 	}
 	if deferredPrepare != nil {
+		// Revalidate before saving drafts so a stale precondition detected after
+		// review still refuses without saving unsaved editor drafts to disk.
+		if err := prepared.validateOutsideApply(ctx, repo); err != nil {
+			return result, err
+		}
 		if err := deferredPrepare(ctx); err != nil {
 			return result, err
 		}
@@ -145,6 +150,18 @@ func (m *Manager) Operate(ctx context.Context, root string, req OperationRequest
 		}
 	}
 	return prepared.apply(ctx, repo)
+}
+
+func (p *preparedOperation) validateOutsideApply(ctx context.Context, repo gitrepo.Repo) error {
+	release, err := gitlease.Repository(ctx, repo.Root)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := p.validate(ctx, repo); err != nil {
+		return err
+	}
+	return p.validateRefs(ctx, repo.Root)
 }
 
 func prepareLeasedOperation(ctx context.Context, repo gitrepo.Repo, req OperationRequest) (*preparedOperation, error) {

@@ -84,6 +84,29 @@ func (d *DiskDrafts) VisitAgentPublications(context.Context, string, sourcebranc
 	return nil
 }
 
+// SaveForAgentOperation publishes matching held drafts on disk after review.
+func (d *DiskDrafts) SaveForAgentOperation(_ context.Context, _ string, _ sourcebranch.ID, _, path string, descendants bool, _ tools.EditorAgentCall) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.Err != nil {
+		return d.Err
+	}
+	for _, candidate := range d.heldPaths() {
+		under := path == "" || candidate == path || (descendants && len(candidate) > len(path) && candidate[:len(path)+1] == path+"/")
+		if !under {
+			continue
+		}
+		if _, held := d.Blocked[candidate]; held {
+			continue
+		}
+		if err := d.Publish(candidate, d.drafts[candidate]); err != nil {
+			return err
+		}
+		delete(d.drafts, candidate)
+	}
+	return nil
+}
+
 // VisitUnsavedDocuments offers the drafts no save has published.
 func (d *DiskDrafts) VisitUnsavedDocuments(_ context.Context, _ string, _ sourcebranch.ID, _, path string, descendants bool, visit func(tools.EditorDocumentState) error) error {
 	d.mu.Lock()

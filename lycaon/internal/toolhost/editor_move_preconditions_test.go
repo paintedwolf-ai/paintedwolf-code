@@ -97,7 +97,7 @@ func (h *moveHarness) openDoc(rel, text string, absent bool) pythondocuments.Doc
 		DocumentID: doc.ID,
 		Revision:   "1",
 		Bytes:      []byte(text),
-		DiskSHA256: doc.BaseSHA256,
+		BaseSHA256: doc.BaseSHA256,
 		Absent:     absent,
 	})
 }
