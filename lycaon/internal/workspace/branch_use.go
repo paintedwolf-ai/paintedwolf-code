@@ -56,23 +56,18 @@ func TouchBranchUse(stateRoot, branchRoot string) {
 	_ = meta.Chtimes(branchLastUsedFile, now, now)
 }
 
-// BranchLastUsed falls back to the tree only if its use stamp is absent.
-func BranchLastUsed(project *os.Root, jobID string) (time.Time, error) {
-	info, err := adapter.BoundedLstatIn(project, filepath.Join(jobID+enginepaths.JobMetaDirSuffix, branchLastUsedFile))
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return time.Time{}, os.ErrInvalid
-		}
-		return info.ModTime(), nil
+func branchStamp(meta *os.Root) (time.Time, error) {
+	if meta == nil {
+		return time.Time{}, nil
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return time.Time{}, err
+	info, err := adapter.BoundedLstatIn(meta, branchLastUsedFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
 	}
-	info, err = adapter.BoundedLstatIn(project, jobID)
 	if err != nil {
 		return time.Time{}, err
 	}
-	if !info.IsDir() {
+	if !info.Mode().IsRegular() {
 		return time.Time{}, os.ErrInvalid
 	}
 	return info.ModTime(), nil
@@ -127,7 +122,7 @@ func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (releas
 			return nil, lockErr
 		}
 		if held {
-			if err := checkProject(project); err != nil {
+			if err := checkHeldLock(project, file); err != nil {
 				_ = file.Close()
 				inProcess.RUnlock()
 				return nil, err
@@ -171,6 +166,11 @@ func tryExclusiveBranchUse(project *os.Root, branchRoot string) (release func(),
 		_ = file.Close()
 		inProcess.Unlock()
 		return nil, ErrBranchInUse
+	}
+	if err := checkHeldLock(project, file); err != nil {
+		_ = file.Close()
+		inProcess.Unlock()
+		return nil, err
 	}
 	return func() {
 		_ = filelock.Unlock(file)

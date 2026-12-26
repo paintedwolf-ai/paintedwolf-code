@@ -189,10 +189,7 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	oldStamp := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	lastUsedPath := filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "LAST_USED")
 	testutil.FailErr(t, "backdate LAST_USED", os.Chtimes(lastUsedPath, oldStamp, oldStamp))
-	heldProject, err := os.OpenRoot(filepath.Dir(branch))
-	testutil.FailErr(t, "open branch project", err)
-	defer func() { _ = heldProject.Close() }()
-	before, err := workspace.BranchLastUsed(heldProject, filepath.Base(branch))
+	before, err := os.Stat(lastUsedPath)
 	testutil.FailErr(t, "read use stamp before access", err)
 
 	reg := branchgen.New()
@@ -208,10 +205,10 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 		}
 		resolved.Release()
 	}
-	after, err := workspace.BranchLastUsed(heldProject, filepath.Base(branch))
+	after, err := os.Stat(lastUsedPath)
 	testutil.FailErr(t, "read use stamp after access", err)
-	if !after.Equal(before) {
-		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before, after)
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before.ModTime(), after.ModTime())
 	}
 }
 

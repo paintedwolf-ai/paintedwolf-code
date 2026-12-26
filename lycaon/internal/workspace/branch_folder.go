@@ -95,6 +95,20 @@ func openBranchLock(project *os.Root, name string) (*os.File, error) {
 	return project.OpenFile(name, os.O_CREATE|os.O_RDWR, 0o600)
 }
 
+// A waiter can acquire an unlinked lock after a failed preparation.
+// Only the inode that another caller would open can serialize this job.
+func checkHeldLock(project *os.Root, file *os.File) error {
+	if err := checkProject(project); err != nil {
+		return err
+	}
+	held, err := file.Stat()
+	current, statErr := project.Lstat(filepath.Base(file.Name()))
+	if err != nil || statErr != nil || !current.Mode().IsRegular() || !os.SameFile(held, current) {
+		return errors.Join(ErrBranchInUse, err, statErr)
+	}
+	return nil
+}
+
 func removeHeldLocks(project *os.Root, jobID string) {
 	_ = project.Remove(jobID + branchUseLockSuffix)
 	_ = project.Remove(jobID + provisionLockSuffix)

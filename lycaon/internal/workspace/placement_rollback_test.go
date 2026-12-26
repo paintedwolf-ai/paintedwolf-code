@@ -130,3 +130,108 @@ func TestPlacementRollbackAfterSkeletonCreation(t *testing.T) {
 		testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), retry))
 	}
 }
+
+func TestPlacementRollbackBeforeSnapshot(t *testing.T) {
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	project := volume.Dir(t, "source")
+	writeTree(t, project, map[string]string{"file": "base"})
+	for _, point := range []string{"outside", "lock", "mirror", "layout"} {
+		for _, resume := range []bool{false, true} {
+			checkPlacementFailure(t, project, point, resume)
+		}
+	}
+}
+
+func checkPlacementFailure(t *testing.T, project, point string, resume bool) {
+	t.Helper()
+	f := newPlacementFixture(t, Filesystem{CloneFile: testvolume.CopyAsClone})
+	layout := SandboxLayout{Roots: []projectroot.RootRef{{ID: projectroot.SingleRootID, Label: "source", Path: project, IsPrimary: true}}}
+	const job = "rollback"
+	logical := f.mgr.jobRoot(project, job)
+	lock, err := acquireWorkspaceProvisionLock(t.Context(), f.state, logical)
+	testutil.FailErr(t, "acquire logical lock", err)
+	defer lock.close()
+	decide := func() workerplacement.Decision {
+		decision, err := f.mgr.decidePlacement(t.Context(), logical, layout.Roots, layout.Roots)
+		testutil.FailErr(t, "decide placement", err)
+		if decision.Folder == nil {
+			t.Fatal("expected placement")
+		}
+		return decision
+	}
+	decision := decide()
+	if resume {
+		decision = decide()
+	}
+	root := enginepaths.JobBranchDir(decision.Base, project, job)
+	sources := layout
+	var obstacle string
+	switch point {
+	case "outside":
+		sources = SandboxLayout{Roots: []projectroot.RootRef{{Path: decision.Folder.Path}}}
+	case "lock":
+		obstacle = root + provisionLockSuffix
+	case "mirror":
+		obstacle = enginepaths.MetaDirForBranchRoot(logical)
+	case "layout":
+		layout = SandboxLayout{}
+	}
+	if obstacle != "" {
+		testutil.FailErr(t, "create obstacle parent", os.MkdirAll(filepath.Dir(obstacle), 0o700))
+		testutil.FailErr(t, "create obstacle", os.Symlink("foreign", obstacle))
+	}
+	_, err = f.mgr.prepareReserved(t.Context(), lock, root, layout, sources, "", decision)
+	if err == nil {
+		t.Fatalf("expected %s failure, resume=%t", point, resume)
+	}
+	if obstacle != "" {
+		if target, err := os.Readlink(obstacle); err != nil || target != "foreign" {
+			t.Fatalf("replaced %s obstacle: %q err=%v", point, target, err)
+		}
+		testutil.FailErr(t, "remove obstacle", os.Remove(obstacle))
+	}
+	owner, placed, err := workerplacement.BranchFolder(f.state, root)
+	if err != nil || resume != placed || placed && owner.ID != decision.Folder.ID {
+		t.Fatalf("%s failure resume=%t placed=%t owner=%+v err=%v", point, resume, placed, owner, err)
+	}
+	for _, path := range []string{root, logical, root + provisionLockSuffix, logical + provisionLockSuffix,
+		enginepaths.MetaDirForBranchRoot(logical), enginepaths.MetaDirForBranchRoot(root)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s failure resume=%t left %q: %v", point, resume, path, err)
+		}
+	}
+}
+
+func TestPlacementRollbackDoesNotUnlinkAReplacementLock(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "worker")
+	lock, err := acquireWorkspaceProvisionLock(t.Context(), dir, root)
+	testutil.FailErr(t, "acquire provision lock", err)
+	old, err := openBranchLock(lock.project, "worker"+provisionLockSuffix)
+	testutil.FailErr(t, "open waiting lock", err)
+	defer func() { _ = old.Close() }()
+	path := root + provisionLockSuffix
+	testutil.FailErr(t, "retire lock", os.Remove(path))
+	current, err := acquireWorkspaceProvisionLock(t.Context(), dir, root)
+	testutil.FailErr(t, "take replacement lock", err)
+	defer current.close()
+	if err := lock.removeCreated(); !errors.Is(err, ErrBranchInUse) {
+		t.Fatalf("replacement lock was not protected: %v", err)
+	}
+	lock.close()
+	if release, err := waitForProvisionLock(t.Context(), current.project, old); !errors.Is(err, ErrBranchInUse) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("waiter admitted on retired lock: %v", err)
+	}
+	if release, err := tryWorkspaceProvisionLock(current.project, "worker"); !errors.Is(err, ErrBranchInUse) {
+		if release != nil {
+			release()
+		}
+		t.Fatalf("replacement lock lost its exclusion: %v", err)
+	}
+}

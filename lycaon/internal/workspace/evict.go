@@ -43,7 +43,7 @@ func removeEvictedTree(ctx context.Context, project *os.Root, branchRoot string)
 	if err != nil {
 		return err
 	}
-	releaseProvision, err := waitForProvisionLock(ctx, file)
+	releaseProvision, err := waitForProvisionLock(ctx, project, file)
 	if err != nil {
 		return err
 	}

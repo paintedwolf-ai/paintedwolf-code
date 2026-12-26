@@ -108,6 +108,10 @@ func tryWorkspaceProvisionLock(project *os.Root, jobID string) (func(), error) {
 		}
 		return nil, ErrBranchInUse
 	}
+	if err := checkHeldLock(project, file); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
 	return func() {
 		_ = filelock.Unlock(file)
 		_ = file.Close()
@@ -117,7 +121,7 @@ func tryWorkspaceProvisionLock(project *os.Root, jobID string) (func(), error) {
 type provisionLock struct {
 	project *os.Root
 	unlock  func()
-	created string
+	created *os.File
 }
 
 func (lock *provisionLock) close() {
@@ -126,10 +130,13 @@ func (lock *provisionLock) close() {
 }
 
 func (lock *provisionLock) removeCreated() error {
-	if lock.created == "" {
+	if lock.created == nil {
 		return nil
 	}
-	if err := lock.project.Remove(lock.created); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := checkHeldLock(lock.project, lock.created); err != nil {
+		return err
+	}
+	if err := lock.project.Remove(filepath.Base(lock.created.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -150,13 +157,13 @@ func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot st
 	if errors.Is(err, os.ErrExist) {
 		file, err = openBranchLock(project, name)
 	} else if err == nil {
-		lock.created = name
+		lock.created = file
 	}
 	if err != nil {
 		_ = project.Close()
 		return nil, err
 	}
-	lock.unlock, err = waitForProvisionLock(ctx, file)
+	lock.unlock, err = waitForProvisionLock(ctx, project, file)
 	if err != nil {
 		_ = project.Close()
 		return nil, err
@@ -164,7 +171,7 @@ func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot st
 	return lock, nil
 }
 
-func waitForProvisionLock(ctx context.Context, file *os.File) (func(), error) {
+func waitForProvisionLock(ctx context.Context, project *os.Root, file *os.File) (func(), error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	tick := workcount.StartPoll(ctx, "workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
@@ -176,6 +183,10 @@ func waitForProvisionLock(ctx context.Context, file *os.File) (func(), error) {
 			return nil, lockErr
 		}
 		if held {
+			if err := checkHeldLock(project, file); err != nil {
+				_ = file.Close()
+				return nil, err
+			}
 			return func() {
 				_ = filelock.Unlock(file)
 				_ = file.Close()

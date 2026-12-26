@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -239,15 +240,25 @@ func inspectJobTree(ctx context.Context, project *os.Root, tree *JobTree) error 
 	if !tree.Present {
 		return nil
 	}
+	tree.LastUsed, err = branchStamp(meta)
+	if err != nil {
+		return err
+	}
 	if err := refuseMountedProject(project, tree.JobID); err != nil {
 		if errors.Is(err, ErrBranchMounted) {
 			return nil
 		}
 		return err
 	}
-	tree.LastUsed, err = BranchLastUsed(project, tree.JobID)
-	if err != nil {
-		return err
+	if tree.LastUsed.IsZero() {
+		info, err := adapter.BoundedLstatIn(project, tree.JobID)
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() {
+			return os.ErrInvalid
+		}
+		tree.LastUsed = info.ModTime()
 	}
 	size, err := treeAllocatedBytes(ctx, project, tree.JobID)
 	if err != nil {
