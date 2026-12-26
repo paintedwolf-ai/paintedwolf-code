@@ -21,7 +21,7 @@ type retainedPreparation struct {
 	refused bool
 }
 
-func (w *retainedPreparation) EvictWorkerBranch(context.Context, string) error {
+func (w *retainedPreparation) DestroyWorkerWorkspace(context.Context, *workspace.Binding) error {
 	w.refused = true
 	return workspace.ErrBranchRetained
 }
@@ -80,7 +80,7 @@ func TestUnpublishedPreparationCannotSupplyAnotherRound(t *testing.T) {
 				if string(data) != "new" || b.Generation != 1 {
 					t.Fatalf("next branch has %q at generation %d", data, b.Generation)
 				}
-				_, err = workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir, nil, f.loadRetainedBranches)
+				_, err = workspace.ReconcileStaleSandboxes(t.Context(), f.sandboxRoot, f.primaryDir, nil, f.records.ReferencedBranchNames)
 				testutil.FailErr(t, "reconcile", err)
 				if _, err := os.Lstat(orphan); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("unrecorded branch remains: %v", err)

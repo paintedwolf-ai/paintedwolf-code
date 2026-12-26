@@ -56,6 +56,17 @@ func TestCreateWorkerBranchMultiRoot(t *testing.T) {
 	if !meta.SnapshotComplete {
 		t.Fatal("claimed branch must be a complete immutable snapshot")
 	}
+	var start string
+	for _, content := range []string{"one", "two"} {
+		testutil.FailErr(t, "edit secondary file", os.WriteFile(filepath.Join(binding.Root, secondaryDir, "b.txt"), []byte(content), 0o644))
+		changes, err := workspace.InspectBranch(t.Context(), binding.Root, workspace.SettleBranch, workspace.BranchEvidence{StartCheckpointID: start})
+		testutil.FailErr(t, "inspect secondary file", err)
+		if len(changes.Paths) != 1 || changes.Paths[0] != "@b/b.txt" {
+			t.Errorf("secondary change since %q: %v", start, changes.Paths)
+		}
+		start, err = workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+		testutil.FailErr(t, "publish secondary change", err)
+	}
 	testutil.FailErr(t, "remove branch file", os.Remove(filepath.Join(binding.Root, primaryDir, "a.txt")))
 	if _, err := os.Stat(filepath.Join(binding.Root, primaryDir, "a.txt")); !os.IsNotExist(err) {
 		t.Fatal("removed branch path reappeared")

@@ -2,7 +2,6 @@ package workerrecords_test
 
 import (
 	"errors"
-	"slices"
 	"strconv"
 	"testing"
 
@@ -242,7 +241,7 @@ func TestWorkersListInCreationOrder(t *testing.T) {
 
 // Open lane roots are each open worker's current lane; earlier generations
 // and closed workers' lanes are not listed.
-func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
+func TestBranchReferencesSurviveSwitchAndCloseUntilRelease(t *testing.T) {
 	f := newFixture(t)
 	open, _ := f.workerWithRound(t, "open", "child-1", "job-1")
 	closed, _ := f.workerWithRound(t, "closed", "child-2", "job-2")
@@ -256,10 +255,15 @@ func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	_, err = f.store.Close(t.Context(), f.coord, op("close"), closed.WorkerID, "withdrawn")
 	testutil.FailErr(t, "close", err)
 
-	roots, err := f.store.OpenLaneRoots(t.Context())
-	testutil.FailErr(t, "open lane roots", err)
-	if !slices.Equal(roots, []string{"/lanes/open.2"}) {
-		t.Fatalf("open lane roots = %v", roots)
+	roots, err := f.store.ReferencedBranchNames(t.Context())
+	testutil.FailErr(t, "read referenced branches", err)
+	for _, name := range []string{"open.1", "open.2", "closed.1", "job-1", "job-2"} {
+		if _, ok := roots[name]; !ok {
+			t.Fatalf("missing current lane or preparing job %q in %v", name, roots)
+		}
+	}
+	if len(roots) != 5 {
+		t.Fatalf("unexpected branch references: %v", roots)
 	}
 }
 

@@ -92,17 +92,10 @@ func clearFinderMetadata(path string, info os.FileInfo) (bool, error) {
 	if err != nil || !empty {
 		return false, err
 	}
-	if err := root.Remove(finderFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := root.Remove(fseffect.FinderFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return false, err
 	}
 	return true, nil
-}
-
-// finderFile is what Finder leaves in a folder it has shown.
-const finderFile = ".DS_Store"
-
-func finderMetadata(name string, regular bool) bool {
-	return regular && name == finderFile
 }
 
 // dirIsEmpty reports whether a folder holds nothing but Finder's own file.
@@ -127,7 +120,7 @@ func folderIsEmpty(folder *os.File) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	return finderMetadata(entries[0].Name(), info.Mode().IsRegular()), nil
+	return fseffect.FinderMetadata(entries[0].Name(), info.Mode().IsRegular()), nil
 }
 
 // leftoverDraft returns the folder where a save to a folder may have left files

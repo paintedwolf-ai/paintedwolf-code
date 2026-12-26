@@ -60,8 +60,18 @@ func (p Preparation) Publish(ctx context.Context, ws BranchCreator,
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return errors.New("no branch root")
 	}
-	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
-		return errors.Join(fmt.Errorf("persist branch snapshot: %w", err), discard(context.WithoutCancel(ctx), binding))
+	// A failed publication can leave a completed copy with no binding.
+	// Record only contents still proven against the project, while this
+	// preparation excludes other claims. A later edit invalidates the proof.
+	retain := func(cause error) error {
+		if cause == nil {
+			return nil
+		}
+		_, proofErr := workspace.InspectBranch(context.WithoutCancel(ctx), binding.Root, workspace.ReleaseSavedBranch, workspace.BranchEvidence{})
+		return errors.Join(cause, proofErr)
 	}
-	return record(binding, layout, snap)
+	if err := workspacebaseline.SaveBranchSourceSnapshot(binding.Root, snap); err != nil {
+		return errors.Join(retain(fmt.Errorf("persist branch snapshot: %w", err)), discard(context.WithoutCancel(ctx), binding))
+	}
+	return retain(record(binding, layout, snap))
 }

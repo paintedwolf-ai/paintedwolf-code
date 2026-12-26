@@ -172,6 +172,11 @@ func reconcileDetachedBranchBucket(
 		}
 		changed = changed || removed
 	}
+	// The placement registry owns this directory and may already have
+	// removed it with the last worker on the volume.
+	if enginepaths.WorkerPlacementFolderOf(bucket.path) != "" {
+		return changed, errors.Join(blocked...)
+	}
 	entries, err := os.ReadDir(bucket.path)
 	if err != nil {
 		return changed, errors.Join(append(blocked, err)...)
@@ -226,15 +231,18 @@ func removeUnownedBranch(
 		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, jobID, root); err != nil {
-		releaseFileLocks()
+	metadata, err := sweepFolder(ctx, root, settle, func() (bool, error) {
+		current, err := loadRetainedJobs(ctx)
+		_, keep := current[jobID]
+		return !keep && err == nil, err
+	})
+	releaseFileLocks()
+	if err != nil {
 		return false, err, nil
 	}
-	if err := removeJobSandboxTreeAndMeta(root); err != nil {
-		releaseFileLocks()
-		return false, nil, err
+	if metadata != metadataGone {
+		return metadata == metadataKept, nil, nil
 	}
-	releaseFileLocks()
 	removeBranchLocks(root)
 	if err := forgetPlacedBranch(ctx, stateRoot, root); err != nil {
 		return false, nil, err

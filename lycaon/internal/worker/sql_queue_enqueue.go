@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker/taskbrief"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -153,7 +155,10 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 
 // StopExecution retains the workspace until runtime has released it.
 func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := q.reads.ReadTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -170,7 +175,10 @@ func (q *SQLQueue) StopExecution(ctx context.Context, jobID string) error {
 		return nil
 	}
 	// Re-read after fencing: a pending task may have been claimed meanwhile.
-	task, ok = q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err = q.reads.ReadTask(fenceCtx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
@@ -231,9 +239,6 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
 func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
-	if err := q.Branches.settleCanceledRuntime(ctx, jobID); err != nil {
-		return err
-	}
 	if result == nil {
 		q.mu.Lock()
 		deps := q.cancelReports
@@ -260,17 +265,48 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 
 func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
-	task, ok := q.reads.Get(jobID) //nolint:contextcheck // Get has internal sqlQueueGetTimeout
+	task, ok, err := q.store.readTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	var kept keptChanges
+	save := func() error {
+		inspected := false
+		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
+			kept = q.Branches.keepChanges(ctx, task)
+			inspected = true
+		})
+		if err == nil && !inspected && task.WorkspaceRoot != "" {
+			kept.held = q.Branches.keepWorkspace(ctx, task)
+		}
+		return err
+	}
+	if task.WorkspaceRoot != "" {
+		if err := workspace.WithExclusiveBranch(task.WorkspaceRoot, save); err != nil {
+			return err
+		}
+	} else if err := save(); err != nil {
+		return err
+	}
+	stopped := result
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](kept.unsaved); missing && q.failureCatalog != nil {
+		notice := q.failureCatalog.RenderExecuteFailure(kept.unsaved)
+		stop := api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
+		if result != nil {
+			stop = *result
+		}
+		stop.Summary = strings.TrimSpace(stop.Summary + "\n\n" + recoveryNotice(&notice))
+		stopped = &stop
+	}
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, result, kept)
+		won, err = q.store.CancelJob(ctx, jobID, stopped, kept)
 		return err
 	}); err != nil {
 		return err
@@ -278,9 +314,17 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	if !won {
 		return nil
 	}
-	if kept == "" {
+	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
+	if result != nil && stopped != result {
+		*result = *stopped
+	}
+	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, jobID)
 	return nil
+}
+
+func recoveryNotice(failure *api.WorkerFailure) string {
+	return strings.TrimSpace(failure.Message + " " + failure.SuggestedAction)
 }

@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 
@@ -216,14 +215,9 @@ func (s *MergeService) RejectOverlay(ctx context.Context, sessionID, overlayID, 
 		s.reviews.replace(update.JobID, nil)
 	}
 	s.clearReconcilePaths(sessionID)
-	if err := s.teardownBranch(ctx, task); err != nil {
-		slog.WarnContext(ctx, "rejected overlay cleanup deferred", "overlay_id", overlayID, "err", err)
-	} else if s.Store != nil {
-		cleanupCtx, cancel := promoteCleanupContext(ctx)
-		err := s.Store.ClearWorkerWorkspace(cleanupCtx, overlayID)
-		cancel()
-		if err != nil {
-			slog.WarnContext(ctx, "rejected overlay metadata cleanup deferred", "overlay_id", overlayID, "err", err)
+	for _, update := range updates {
+		if err := s.teardownBranch(context.WithoutCancel(ctx), update.JobID); err != nil {
+			out.CleanupPending = true
 		}
 	}
 	if s.Coord != nil {
@@ -308,7 +302,7 @@ func (s *MergeService) assessChildRebases(ctx context.Context, sessionID, parent
 // assessChildRebase re-reads one stacked child against the moved primary,
 // holding its branch for the read.
 func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, child api.WorkerTask) (PromoteAssessment, error) {
-	lease, err := s.holdBranch(ctx, child.ID)
+	lease, err := s.holdBranch(ctx, &child)
 	if err != nil {
 		return PromoteAssessment{}, err
 	}

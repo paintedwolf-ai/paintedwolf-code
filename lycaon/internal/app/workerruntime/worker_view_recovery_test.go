@@ -1,7 +1,6 @@
 package workerruntime
 
 import (
-	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -89,12 +88,21 @@ func TestRestartAfterCrashInEveryPhaseExposesOnlyCompleteCheckpoints(t *testing.
 				t.Fatal("interrupted bytes were not preserved")
 			}
 
-			// The killed view keeps its one record. The rebuilt view was not released either; its
-			// working log names its scope, and it holds no second copy of what the checkpoint has.
+			// Only a rebuilt mount has a second working log to salvage.
 			engine = f.boot()
 			testutil.FailErr(t, "repeat startup recovery", engine.RecoverWorkerViews(t.Context()))
 			again, err := engine.Recovery.ListInterruptedRecords(task.ID)
 			testutil.FailErr(t, "interrupted records", err)
+			if journal.AdapterID == adapter.AdapterEagerCopy {
+				if journal.BackingDir != "" || len(again) != 1 || again[0].ID != records[0].ID ||
+					!quarantineHolds(t, again[0].QuarantineDir, "unsealed-after-A\n") {
+					t.Fatalf("recovered copy: journal=%+v records=%+v", journal, again)
+				}
+				if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
+					t.Fatalf("copy after restart: %q", got)
+				}
+				return
+			}
 			if len(again) != 2 || again[0].ViewID == again[1].ViewID {
 				t.Fatalf("retry duplicated salvage: %+v", again)
 			}
@@ -281,7 +289,7 @@ func TestRestartWithUnresolvedConnectionRetainsDataAndRetries(t *testing.T) {
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
 		t.Fatalf("data deleted during unresolved settlement: %v", err)
 	}
-	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot); !errors.Is(err, workspace.ErrBranchRetained) {
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
 		t.Fatalf("eviction during unresolved settlement: %v", err)
 	}
 
@@ -317,7 +325,6 @@ func unresolvedClaims(t *testing.T, engine *Runtime, workerID string) []recovery
 func TestProjectReconcileSettlesBeforeDeletingAndLeavesLiveWorkersAlone(t *testing.T) {
 	f := newEngineFixture(t)
 	stale := f.claimMountedWorker()
-	live := f.claimMountedWorker()
 	mergeWorker(t, f, stale)
 	f.boot()
 
@@ -329,6 +336,8 @@ func TestProjectReconcileSettlesBeforeDeletingAndLeavesLiveWorkersAlone(t *testi
 		}
 	}
 	f.script.set(adapter.ConnectionServerAlive)
+	// Only the stale worker existed at startup.
+	live := f.claimMountedWorker()
 	removed, err := f.engine.ReconcileWorkerSandboxes(t.Context(), []string{f.project})
 	var unresolved *recovery.UnresolvedSettlementError
 	if !errors.As(err, &unresolved) || removed != 0 {
@@ -378,8 +387,13 @@ func TestCancelReleasesAViewThisEngineServesThroughItsAdapter(t *testing.T) {
 	if idents, err := f.engine.Recovery.ListMountIdentities(task.ID); err != nil || len(idents) != 0 {
 		t.Fatalf("identity after release: %+v err=%v", idents, err)
 	}
-	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "unsealed\n") {
-		t.Fatalf("unsealed work after cancellation: %+v err=%v", records, err)
+	if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
+		t.Fatalf("sealed work duplicated after cancellation: %+v err=%v", records, err)
+	}
+	_, id, err := workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
+	testutil.FailErr(t, "read stopped publication", err)
+	if _, err := f.engine.Recovery.VerifyCheckpointReconstructible(t.Context(), id); err != nil {
+		t.Fatalf("stopped publication %q: %v", id, err)
 	}
 }
 
@@ -393,6 +407,8 @@ func TestRunStopRoutesThroughSettlementBeforeCommit(t *testing.T) {
 	stop := &worker.RunStopService{Queue: f.engine.Queue, Tasks: f.engine.Tasks}
 
 	f.script.set(adapter.ConnectionForeign)
+	_, err = f.engine.Workspace.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover before stopping the run", err)
 	var unresolved *recovery.UnresolvedSettlementError
 	if err := stop.CancelWorkersByRunID(t.Context(), runID, "stop"); !errors.As(err, &unresolved) {
 		t.Fatalf("run stop over unresolved mount: %v", err)
@@ -415,9 +431,8 @@ func TestRetentionEvictsOnlyWhatARetainedCheckpointCanRebuild(t *testing.T) {
 	journalFromBranch(f, task)
 
 	engine := f.boot()
-	report := sweepSealed(t, engine, task.ID)
-	if report.Skipped != 1 || report.EvictedIdle+report.EvictedBudget != 0 {
-		t.Fatalf("recorded view must not evict: %+v", report)
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("evict recorded view: %v", err)
 	}
 
 	// Settled, but its working data is the only copy: still refused.
@@ -426,9 +441,8 @@ func TestRetentionEvictsOnlyWhatARetainedCheckpointCanRebuild(t *testing.T) {
 	if !reports.Deletable() || reports.Reason != recovery.ReasonNoCheckpoint {
 		t.Fatalf("settlement: %+v", reports)
 	}
-	report = sweepSealed(t, engine, task.ID)
-	if report.Skipped != 1 {
-		t.Fatalf("only unsealed result must not evict: %+v", report)
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("evict unsealed view: %v", err)
 	}
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
 		t.Fatalf("tree gone: %v", err)
@@ -440,16 +454,25 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	task := f.claimMountedWorker()
 	view := f.liveView(task.WorkspaceRoot)
 	mutate(t, view, "checkpoint-A\n")
-	f.publish(task, view, "cp-A")
+	journalFromBranch(f, task)
+	won, err := f.engine.Queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"})
+	if err != nil || !won {
+		t.Fatalf("complete mounted worker: won=%v err=%v", won, err)
+	}
 
 	// A settled worker that has not resumed: an active one holds its rebuilt view and is retained.
 	engine := f.boot()
-	settled := engine.Recovery.RecoverWorkerRuntime(t.Context(), task.ID)
+	reports, err := engine.Workspace.RecoverWorkerViews(t.Context())
+	if err != nil || len(reports) != 1 || reports[0].WorkerID != task.ID {
+		t.Fatalf("worker recovery: %+v err=%v", reports, err)
+	}
+	settled := reports[0]
 	// The view was never released; its working log names what it changed.
 	if !settled.Deletable() || settled.Interrupted == nil || settled.Interrupted.UnknownScope {
 		t.Fatalf("settlement: %+v", settled)
 	}
-	report := sweepSealed(t, engine, task.ID)
+	report, err := branchretention.ReclaimSealed(t.Context(), engine.BranchRetentionDeps())
+	testutil.FailErr(t, "sweep", err)
 	if report.EvictedIdle+report.EvictedBudget != 1 {
 		t.Fatalf("sweep %+v", report)
 	}
@@ -462,17 +485,6 @@ func TestRetentionEvictsVerifiedCheckpointAndLeaseRebuildsIt(t *testing.T) {
 	if got := f.readBranch(task.WorkspaceRoot, "app.txt"); got != "checkpoint-A\n" {
 		t.Fatalf("rebuilt branch %q", got)
 	}
-}
-
-func sweepSealed(t *testing.T, engine *Runtime, jobID string) branchretention.Report {
-	t.Helper()
-	deps := engine.BranchRetentionDeps()
-	deps.Jobs = func(context.Context) (map[string]branchretention.JobState, error) {
-		return map[string]branchretention.JobState{jobID: {Sealed: true}}, nil
-	}
-	report, err := branchretention.ReclaimSealed(t.Context(), deps)
-	testutil.FailErr(t, "sweep", err)
-	return report
 }
 
 func TestStartupCollectsOnlyUnreferencedRetainedData(t *testing.T) {
@@ -519,7 +531,7 @@ func TestInvalidMetadataIsRefusedAndRetainedThroughEveryDeletionPath(t *testing.
 	if _, err := os.Stat(task.WorkspaceRoot); err != nil {
 		t.Fatalf("refused worker's sandbox removed: %v", err)
 	}
-	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot); !errors.Is(err, workspace.ErrBranchRetained) {
+	if err := engine.Workspace.EvictWorkerBranch(t.Context(), task.WorkspaceRoot, nil); !errors.Is(err, workspace.ErrBranchRetained) {
 		t.Fatalf("eviction with unknown journal: %v", err)
 	}
 	if raw, err := os.ReadFile(path); err != nil || string(raw) != string(future) {
@@ -621,17 +633,17 @@ func TestRebuiltMountedViewPublishesAndSettlesLikeAClaimedOne(t *testing.T) {
 		t.Fatal("rebuilt view has no consumer engine")
 	}
 	rebuilt := f.liveView(root)
-	if rebuilt.ViewID == view.ViewID {
-		t.Fatalf("view %s was not rebuilt", rebuilt.ViewID)
+	if rebuilt.Core == view.Core || rebuilt.Resumed == nil || rebuilt.ViewID != view.ViewID {
+		t.Fatalf("working storage of %s was not resumed by a fresh core: %s", view.ViewID, rebuilt.ViewID)
 	}
 	mutate(t, rebuilt, "after-rebuild\n")
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), root)
 	testutil.FailErr(t, "publish rebuilt view", err)
 	journal, err := engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "journal", err)
 	_, recorded, ok := workspace.BranchCheckpoint(root)
-	if !handled || !ok || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
-		t.Fatalf("handled=%v recorded=%q journal=%q", handled, recorded, journal.LastPublishedCheckpointID)
+	if publishedID == "" || publishedID != recorded || !ok || journal.LastPublishedCheckpointID != recorded || recorded == "cp-A" {
+		t.Fatalf("published=%q recorded=%q journal=%q", publishedID, recorded, journal.LastPublishedCheckpointID)
 	}
 
 	testutil.FailErr(t, "destroy", engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: root}))
@@ -650,7 +662,7 @@ func TestSettlingALiveViewWithdrawsItsEngine(t *testing.T) {
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); !ok {
 		t.Fatal("claim registered no engine")
 	}
-	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.ID, task.WorkspaceRoot))
+	testutil.FailErr(t, "settle", f.engine.Workspace.SettleBranchRuntime(t.Context(), task.WorkspaceRoot, nil))
 	if _, ok := consumer.LookupBranchEngine(task.WorkspaceRoot); ok {
 		t.Fatal("settlement left the engine registered")
 	}

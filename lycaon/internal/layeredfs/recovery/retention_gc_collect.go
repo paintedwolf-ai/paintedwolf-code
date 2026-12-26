@@ -2,8 +2,6 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
@@ -255,65 +252,6 @@ func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {
 			}
 		}
 	}
-}
-
-func hasUnsealedMutationsBeyondCheckpoint(backingDir string, m checkpoint.Manifest) bool {
-	if strings.TrimSpace(backingDir) == "" {
-		return false
-	}
-	byPath := make(map[layeredfs.QualifiedPath]checkpoint.ManifestEntry, len(m.Entries))
-	manifestSHAs := make(map[string]bool, len(m.Entries))
-	for _, e := range m.Entries {
-		byPath[e.Path] = e
-		if e.Final.SHA256 != "" {
-			manifestSHAs[e.Final.SHA256] = true
-		}
-	}
-
-	if entries, rErr := os.ReadDir(filepath.Join(backingDir, "working")); rErr == nil {
-		for _, d := range entries {
-			if d.IsDir() {
-				continue
-			}
-			raw, fErr := os.ReadFile(filepath.Join(backingDir, "working", d.Name()))
-			if fErr != nil {
-				return true
-			}
-			sum := sha256.Sum256(raw)
-			sha := hex.EncodeToString(sum[:])
-			if !manifestSHAs[sha] {
-				return true
-			}
-		}
-	}
-
-	raw, err := os.ReadFile(filepath.Join(backingDir, "journal", "journal.json"))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return dirSizeBytes(filepath.Join(backingDir, "working")) > 0 && len(m.Entries) == 0
-		}
-		return true
-	}
-	snap, err := layeredfs.ParseJournalSnapshot(raw)
-	if err != nil {
-		return true
-	}
-	for _, ch := range snap.Changes {
-		if !ch.LogicalChange {
-			continue
-		}
-		e, ok := byPath[ch.Path]
-		if !ok {
-			return true
-		}
-		if ch.Deleted != e.Deleted || ch.Kind != e.Kind {
-			return true
-		}
-		if !ch.Deleted && ch.Kind == layeredfs.EntryRegular && ch.Final.SHA256 != "" && ch.Final.SHA256 != e.Final.SHA256 {
-			return true
-		}
-	}
-	return false
 }
 
 func dirSizeBytes(dir string) int64 {

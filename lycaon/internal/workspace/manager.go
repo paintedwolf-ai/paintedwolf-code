@@ -132,12 +132,19 @@ func reportPreparation(ctx context.Context, progress PreparationProgress) {
 // Binding is one isolated worker sandbox: a view of the project tree living
 // outside the repo. There is no git interaction and no linked worktree.
 type Binding struct {
+	// Only the creating call can unwind an incomplete claim under its
+	// original provision lock. Reopened bindings need recorded evidence.
+	preparing string
+
 	ID          string
 	Root        string
 	Selection   WorkspaceStrategySelection
 	View        *adapter.PreparedView
 	Adapter     adapter.Adapter
 	Preparation Preparation
+	// ReleaseReference commits a bound job's release after its runtime
+	// has settled. Only the last owner can remove the folder.
+	ReleaseReference func(*recovery.WorkingProof) (bool, error)
 }
 
 // Preparation records where a worker's branch was placed and what building its view did. It is
@@ -171,6 +178,7 @@ type Manager struct {
 	selector     *adapter.Selector
 	recovery     *recovery.Coordinator
 	incarnations *branchgen.Registry
+	connections  startupConnections
 	viewsMu      sync.Mutex
 	views        map[string]branchViewState
 	privateGit   *privategit.Manager
@@ -259,7 +267,7 @@ func (m *Manager) forgetBranchViews(branchRoot string) {
 
 // releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
 // A view that fails stays recorded with its data in custody, and the caller keeps the branch.
-func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error) {
+func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string) (map[string]bool, error) {
 	key := filepath.Clean(branchRoot)
 	m.viewsMu.Lock()
 	st, ok := m.views[key]
@@ -274,7 +282,7 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 		if v == nil {
 			continue
 		}
-		if err := releaseAdapterView(st.selection.Adapter, v.ViewID); err != nil {
+		if err := releaseAdapterView(ctx, st.selection.Adapter, v.ViewID); err != nil {
 			errs = append(errs, err)
 			remaining = append(remaining, v)
 			continue
@@ -301,8 +309,8 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 
 // releaseAdapterView releases one view and requires proof it settled. A view the adapter no longer
 // holds has nothing left to release.
-func releaseAdapterView(adp adapter.Adapter, viewID string) error {
-	receipt, err := adp.Release(context.Background(), viewID)
+func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string) error {
+	receipt, err := adp.Release(context.WithoutCancel(ctx), viewID)
 	var adapterErr *adapter.AdapterError
 	if errors.As(err, &adapterErr) && adapterErr.ReasonCode == adapter.ReasonViewNotFound {
 		return nil
@@ -335,7 +343,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 		}
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-	if err != nil || !meta.SnapshotComplete || meta.AdapterFacts == nil || meta.AdapterFacts.AdapterID == "" {
+	if err != nil || !meta.folderState().finished() || meta.AdapterFacts == nil || meta.AdapterFacts.AdapterID == "" {
 		return nil, adapter.AdapterFacts{}, "", false
 	}
 	viewID := strings.TrimSpace(meta.PreparedViewID)

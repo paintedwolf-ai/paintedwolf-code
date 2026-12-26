@@ -25,10 +25,12 @@ type fixtureTree struct {
 func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) map[string]string {
 	t.Helper()
 	mgr := workspace.NewManager(branchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}
 	paths := map[string]string{}
 	for _, tree := range trees {
-		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(project, "payload.bin"), make([]byte, tree.bytes), 0o644))
+		source := filepath.Join(project, tree.jobID)
+		testutil.FailErr(t, "create project", os.Mkdir(source, 0o755))
+		roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}
+		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(source, "payload.bin"), make([]byte, tree.bytes), 0o644))
 		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", tree.jobID)
 		testutil.FailErr(t, "create "+tree.jobID, err)
 		workspace.TouchBranchUse(binding.Root)
@@ -71,7 +73,7 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		},
 		Evict: func(ctx context.Context, root string) error {
 			evicted = append(evicted, filepath.Base(root))
-			return workspace.EvictJobTree(ctx, root)
+			return workspace.EvictJobTree(ctx, root, nil)
 		},
 		Now: func() time.Time { return now },
 	}
@@ -114,8 +116,10 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 		Jobs: func(context.Context) (map[string]JobState, error) {
 			return map[string]JobState{"held": {Sealed: true}}, nil
 		},
-		Evict: workspace.EvictJobTree,
-		Now:   func() time.Time { return now },
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, root, nil)
+		},
+		Now: func() time.Time { return now },
 	}
 	report, err := Sweep(context.Background(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1, SweepInterval: time.Hour})
 	testutil.FailErr(t, "sweep", err)

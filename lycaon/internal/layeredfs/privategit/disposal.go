@@ -1,0 +1,228 @@
+package privategit
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
+)
+
+// RepositoryState excludes volatile stat data. Stash history matters even
+// when several stacks have the same tip.
+type RepositoryState struct {
+	Head, Detached, Index, Stash string
+	Refs                         map[string]string
+}
+
+func (s RepositoryState) Digest() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%q %q %q %q\n", s.Head, s.Detached, s.Index, s.Stash)
+	for _, ref := range slices.Sorted(maps.Keys(s.Refs)) {
+		fmt.Fprintf(h, "%q %q\n", ref, s.Refs[ref])
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// ReadRepositoryState runs Git only on a private scratch copy. In particular
+// neither the repository's config nor its alternates select code or objects.
+func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects bool) (RepositoryState, error) {
+	tmp, err := os.MkdirTemp("", "repository-state-")
+	if err != nil {
+		return RepositoryState{}, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	layout := sourceRepoLayout{gitDir: dir, commonDir: common, worktreeDir: filepath.Dir(dir)}
+	ok, err := tryCaptureSourceMetadataOnce(layout, tmp, 0, nil)
+	if err != nil {
+		return RepositoryState{}, err
+	}
+	if !ok {
+		return RepositoryState{}, fmt.Errorf("git metadata changed during inspection of %s", dir)
+	}
+	if err := os.Remove(filepath.Join(tmp, "config")); err != nil {
+		return RepositoryState{}, err
+	}
+	head, oid, detached, err := resolveHeadState(tmp)
+	if err != nil {
+		return RepositoryState{}, err
+	}
+	tips, refs, err := collectCapturedRefAndIndexOIDs(ctx, tmp)
+	if err != nil {
+		return RepositoryState{}, err
+	}
+	// The capture reader resolves only direct refs. Do not silently lose
+	// a symbolic alias or accept a partial packed listing on disposal.
+	if err := checkCapturedRefs(tmp, refs); err != nil {
+		return RepositoryState{}, err
+	}
+	state := RepositoryState{Head: head, Refs: refs}
+	if detached {
+		state.Detached = oid
+	}
+	raw, err := readBoundedRegularFromDir(filepath.Join(tmp, "logs", "refs"), "stash", maxGitMetadataBytes)
+	if err == nil {
+		state.Stash = sha256HexBytes(raw)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return RepositoryState{}, err
+	}
+	if requireObjects {
+		if state.Stash != "" {
+			return RepositoryState{}, fmt.Errorf("stash history requires a retained folder")
+		}
+		if err := checkProjectObjects(ctx, tmp, common, tips); err != nil {
+			return RepositoryState{}, err
+		}
+	}
+	state.Index, err = indexState(ctx, tmp)
+	return state, err
+}
+
+func checkCapturedRefs(tmp string, refs map[string]string) error {
+	raw, err := os.ReadFile(filepath.Join(tmp, "packed-refs"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if peeled, ok := strings.CutPrefix(line, "^"); ok && len(peeled) == 40 && isHexString(peeled) {
+			continue
+		}
+		oid, name, ok := strings.Cut(line, " ")
+		if !ok || len(oid) != 40 || !isHexString(oid) || !isValidGitRefName(name) || refs[name] == "" {
+			return ErrCorruptObjectStore
+		}
+	}
+	return filepath.WalkDir(filepath.Join(tmp, "refs"), func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(tmp, path)
+		if err != nil {
+			return err
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		ref := filepath.ToSlash(rel)
+		if target, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "ref:"); ok {
+			target = strings.TrimSpace(target)
+			if !isValidGitRefName(target) {
+				return ErrCorruptObjectStore
+			}
+			refs[ref] = "ref: " + target
+		}
+		return nil
+	})
+}
+
+func writeInspectionFile(dir, name, body string) error {
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(filepath.Join(dir, name)),
+		Source:   strings.NewReader(body),
+		Mode:     0o600,
+		DirMode:  0o700,
+	})
+	return err
+}
+
+// Matching names are insufficient if only the worker still has an object.
+func checkProjectObjects(ctx context.Context, tmp, common string, tips []string) error {
+	objects := filepath.Join(common, "objects")
+	if !filepath.IsAbs(objects) || strings.ContainsAny(objects, "\r\n") {
+		return ErrUnauthorizedGitTarget
+	}
+	if _, err := os.Lstat(filepath.Join(objects, "info", "alternates")); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(ErrUnauthorizedGitTarget, err)
+	}
+	if err := os.MkdirAll(filepath.Join(tmp, "objects", "info"), 0o700); err != nil {
+		return err
+	}
+	if err := writeInspectionFile(tmp, "objects/info/alternates", objects+"\n"); err != nil {
+		return err
+	}
+	_, err := verifyStoreConnectivity(ctx, filepath.Join(tmp, "objects"), tips)
+	return err
+}
+
+func indexState(ctx context.Context, dir string) (string, error) {
+	hash := sha256.New()
+	_, code, err := gitexec.RunTo(ctx, dir, []string{"--git-dir=" + dir, "ls-files", "--stage", "-z"},
+		gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true}, hash)
+	if code != 0 || err != nil {
+		return "", errors.Join(err, fmt.Errorf("inspect staged paths (exit %d)", code))
+	}
+	return hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// RebuildsFrom requires the exact state the current checkpoint restorer
+// creates: symbolic HEAD, branch refs and the index read from HEAD's tree.
+func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map[string]string, stores []string) (bool, error) {
+	if head == "" || head != s.Head || s.Detached != "" || s.Stash != "" || !maps.Equal(s.Refs, refs) {
+		return false, nil
+	}
+	oid := refs[head]
+	if len(oid) != 40 || !isHexString(oid) {
+		return false, nil
+	}
+	tmp, err := os.MkdirTemp("", "checkpoint-index-")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	for _, sub := range gitrepo.BorrowingMetadataDirs() {
+		if err := os.MkdirAll(filepath.Join(tmp, sub), 0o700); err != nil {
+			return false, err
+		}
+	}
+	var paths strings.Builder
+	for _, dir := range stores {
+		if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "\r\n") {
+			return false, ErrUnauthorizedGitTarget
+		}
+		if info, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return false, err
+		} else if !info.IsDir() {
+			return false, ErrCorruptObjectStore
+		}
+		paths.WriteString(dir + "\n")
+	}
+	if err := writeInspectionFile(tmp, "objects/info/alternates", paths.String()); err != nil {
+		return false, err
+	}
+	// The checkpoint restores the index from HEAD. Verify every saved
+	// history against the retained objects before comparing that index.
+	tips := make([]string, 0, len(refs))
+	for _, tip := range refs {
+		if len(tip) != 40 || !isHexString(tip) {
+			return false, ErrCorruptObjectStore
+		}
+		tips = append(tips, tip)
+	}
+	if _, err := verifyStoreConnectivity(ctx, filepath.Join(tmp, "objects"), tips); err != nil {
+		return false, err
+	}
+	if err := writeInspectionFile(tmp, "HEAD", oid+"\n"); err != nil {
+		return false, err
+	}
+	_, code, err := gitexec.Run(ctx, tmp, []string{"--git-dir=" + tmp, "read-tree", oid}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true})
+	if err != nil || code != 0 {
+		return false, errors.Join(err, fmt.Errorf("read checkpoint tree (exit %d)", code))
+	}
+	index, err := indexState(ctx, tmp)
+	return err == nil && index == s.Index, err
+}

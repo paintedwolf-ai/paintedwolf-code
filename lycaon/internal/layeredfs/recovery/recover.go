@@ -3,6 +3,7 @@ package recovery
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -11,21 +12,21 @@ import (
 
 // RecoverRequest specifies parameters for recovering a worker view from durable state.
 type RecoverRequest struct {
-	WorkerID             string
-	ExpectedTaskID       string
-	ExpectedProjectID    string
-	NewViewID            string
-	Adapter              adapter.Adapter
-	PrepareReq           adapter.PrepareRequest
-	PreviousViewID       string
-	PreviousBackingDir   string
-	FallbackCheckpointID string
+	WorkerID           string
+	ExpectedTaskID     string
+	ExpectedProjectID  string
+	NewViewID          string
+	Adapter            adapter.Adapter
+	PrepareReq         adapter.PrepareRequest
+	PreviousViewID     string
+	PreviousBackingDir string
 }
 
 // RecoveryResult reports the reconstructed worker view and any salvaged interrupted work.
 type RecoveryResult struct {
 	WorkerID             string
 	ViewID               string
+	ParentCheckpointIDs  []string
 	RestoredCheckpointID string
 	Manifest             checkpoint.Manifest
 	PreparedView         *adapter.PreparedView
@@ -57,6 +58,17 @@ func recoverWorkerView(ctx context.Context, c *Coordinator, req RecoverRequest) 
 		return nil, err
 	}
 
+	parents, err := c.WorkerParents(ctx, req.WorkerID, j.ParentCheckpointIDs)
+	if err != nil {
+		return nil, err
+	}
+	req.PrepareReq.ParentLayers = parents.Layers
+	j.ParentCheckpointIDs = parents.CheckpointIDs
+	if staged, err := removingBacking(j.BackingDir); err != nil {
+		return nil, err
+	} else if staged != nil {
+		return nil, ErrUnresolvedSettlement
+	}
 	prevViewID := req.PreviousViewID
 	if prevViewID == "" {
 		prevViewID = j.ViewID
@@ -96,21 +108,18 @@ func recoverWorkerView(ctx context.Context, c *Coordinator, req RecoverRequest) 
 
 	cpID := j.LastPublishedCheckpointID
 	if cpID == "" {
-		cpID = req.FallbackCheckpointID
-	}
-	if cpID == "" {
 		return nil, fmt.Errorf("%w: worker %s has no published checkpoint", ErrNoValidCheckpoint, req.WorkerID)
 	}
 	manifest, err := c.VerifyCheckpointReconstructible(ctx, cpID)
 	if err != nil {
 		return nil, err
 	}
-	if manifest.WorkerID != req.WorkerID && !containsString(j.ParentCheckpointIDs, manifest.CheckpointID) {
-		return nil, fmt.Errorf("%w: checkpoint %s belongs to %s, want %s",
+	if manifest.WorkerID != req.WorkerID || !slices.Equal(manifest.ParentCheckpoints, parents.CheckpointIDs) {
+		return nil, fmt.Errorf("%w: checkpoint %s from %s does not match the preparation of %s",
 			ErrWorkerIdentityMismatch, manifest.CheckpointID, manifest.WorkerID, req.WorkerID)
 	}
 
-	quarantined, err := salvageIfInterruptedOrUnsealed(c, &j, prevViewID, prevBacking, manifest)
+	quarantined, err := salvageIfInterruptedOrUnsealed(ctx, c, &j, prevViewID, prevBacking, manifest)
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +139,9 @@ func finishRecovery(
 	j.ViewID = view.ViewID
 	j.AdapterID = req.Adapter.ID()
 	j.BackingDir = view.BackingDir
+	if req.Adapter.Facts().PreparationKind == adapter.PreparationMaterialized {
+		j.BackingDir = ""
+	}
 	j.BootID = c.cfg.CurrentBootID
 	j.ActivePhase = ""
 	j.ActiveOperation = ""
@@ -144,6 +156,7 @@ func finishRecovery(
 	return &RecoveryResult{
 		WorkerID:             req.WorkerID,
 		ViewID:               view.ViewID,
+		ParentCheckpointIDs:  j.ParentCheckpointIDs,
 		RestoredCheckpointID: manifest.CheckpointID,
 		Manifest:             manifest,
 		PreparedView:         view,

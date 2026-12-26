@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/documentcore"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/editordoc/editordoctest"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -17,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -40,12 +42,15 @@ func TestPresenceDraftsResolveBaselineSpellingsAgainstTheSessionFolder(t *testin
 	roots := project.RootRefsFrom(p)
 
 	branchDirs := map[string]string{}
+	meta := workspace.JobMeta{SnapshotComplete: true}
 	for _, root := range roots {
 		dir, err := projectroot.BranchDirForID(root.ID)
 		testutil.FailErr(t, "branch dir", err)
 		branchDirs[root.ID] = dir
+		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
 		testutil.FailErr(t, "mkdir branch root", os.MkdirAll(filepath.Join(branch, dir), 0o750))
 	}
+	testutil.FailErr(t, "record branch roots", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 	// The primary side holds both roots' files; the branch starts from them.
 	writeFixtureFile(t, primaryDir, "edit.txt", "a\nb\n")
 	writeFixtureFile(t, filepath.Join(branch, branchDirs[primaryID]), "edit.txt", "a\nb\n")

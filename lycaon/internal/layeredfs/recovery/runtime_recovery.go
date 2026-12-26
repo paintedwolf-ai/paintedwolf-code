@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -56,7 +57,14 @@ func (c *Coordinator) AdoptRecordedView(v RecordedView) error {
 		return err
 	}
 	if ok {
-		ident.Connections = v.Connections
+		for _, next := range v.Connections {
+			if next.ViewID != v.ViewID || next.AdapterID != ident.AdapterID {
+				return ErrCorruptRecoveryMetadata
+			}
+			if !slices.Contains(ident.Connections, next) {
+				ident.Connections = append(ident.Connections, next)
+			}
+		}
 		ident.Mounted = ident.Mounted || v.Mounted
 	} else {
 		ident = MountIdentityRecord{
@@ -177,6 +185,15 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 	}
 	report.ViewID, report.CheckpointID = j.ViewID, j.LastPublishedCheckpointID
 	report.HadRuntime = len(idents) > 0
+	if staged, err := removingBacking(j.BackingDir); err != nil {
+		return report.refuse(err)
+	} else if staged != nil {
+		if report.HadRuntime {
+			return report.refuse(ErrUnresolvedSettlement)
+		}
+		report.Disposition = RuntimeSettled
+		return report
+	}
 	if report.HadRuntime {
 		if err := noteUnreleasedRuntime(c, &j); err != nil {
 			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
@@ -206,7 +223,7 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 		}
 	}
 	manifest, checkpointErr := c.validatedLastCheckpoint(ctx, j)
-	interrupted, err := salvageIfInterruptedOrUnsealed(c, &j, j.ViewID, backing, manifest)
+	interrupted, err := salvageIfInterruptedOrUnsealed(ctx, c, &j, j.ViewID, backing, manifest)
 	if err != nil {
 		report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
 		return report
@@ -241,9 +258,13 @@ func (r WorkerRuntimeReport) refuse(err error) WorkerRuntimeReport {
 // ReleaseWorkerResult drops the retention of a worker whose result has been promoted or
 // discarded, after its runtime settled. Collection then removes only what no other worker,
 // stacked child or unresolved custody still references.
-func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
+func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
+	if proof == nil || proof.owner != c {
+		return ErrUnresolvedSettlement
+	}
+	workerID := proof.worker
 	j, err := c.LoadWorkerJournal(workerID)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && proof.view == "" {
 		return c.releaseStackedClaims(workerID)
 	}
 	if err != nil {
@@ -255,6 +276,12 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 	}
 	if len(idents) > 0 {
 		return fmt.Errorf("%w: worker %s still has %d recorded views", ErrUnresolvedSettlement, workerID, len(idents))
+	}
+	if err := proof.validate(j); err != nil {
+		return err
+	}
+	if err := proof.retireBacking(); err != nil {
+		return err
 	}
 	claims, err := c.ListClaims()
 	if err != nil {
@@ -268,17 +295,19 @@ func (c *Coordinator) ReleaseWorkerResult(workerID string) error {
 			}
 		}
 	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	if err := c.removeWorkerJournal(workerID); err != nil {
+		return err
+	}
 	if j.BackingDir != "" {
-		if rmErr := os.RemoveAll(j.BackingDir); rmErr != nil {
-			errs = append(errs, rmErr)
+		if err := injectFault(c, PhaseRelease, "after_storage_withdrawal"); err != nil {
+			return err
 		}
+		return os.Remove(removalPath(j.BackingDir))
 	}
-	if len(errs) == 0 {
-		if rmErr := c.removeWorkerJournal(workerID); rmErr != nil {
-			errs = append(errs, rmErr)
-		}
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // releaseStackedClaims drops what a materialized stacked child held on its parents.

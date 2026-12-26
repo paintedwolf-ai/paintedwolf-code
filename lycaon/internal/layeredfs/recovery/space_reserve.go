@@ -42,3 +42,10 @@ func (c *Coordinator) ensureSpaceReserve() {
 func (c *Coordinator) ReleaseSpaceReserve() bool {
 	return os.Remove(filepath.Join(c.cfg.RootDir, spaceReserveName)) == nil
 }
+
+// HasSpaceReserve reports whether cancellation still has its dedicated space.
+// Once it has been released, optional work must leave that room for the job record.
+func (c *Coordinator) HasSpaceReserve() bool {
+	info, err := os.Lstat(filepath.Join(c.cfg.RootDir, spaceReserveName))
+	return err == nil && info.Mode().IsRegular() && info.Size() == spaceReserveBytes
+}

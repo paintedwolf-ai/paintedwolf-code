@@ -75,7 +75,7 @@ func TestDeliveringRoundRecordsItsCriteriaOutcomes(t *testing.T) {
 	testutil.FailErr(t, "admit round", err)
 
 	task := &api.WorkerTask{ID: jobID, ParentSessionID: "parent"}
-	got := runtime.roundCriteriaOutcomes(t.Context(), task, "", true, "", nil, nil)
+	got := runtime.roundCriteriaOutcomes(t.Context(), task, "", true, "", worker.RoundChanges{}, nil)
 	want := workerrecords.EncodeCriteriaOutcomes([]workerrecords.CriterionOutcome{
 		{Criterion: "job:complete", Passed: true},
 		{Criterion: "summary:present", Detail: "summary_empty"},
@@ -83,7 +83,7 @@ func TestDeliveringRoundRecordsItsCriteriaOutcomes(t *testing.T) {
 	if got != want {
 		t.Fatalf("outcomes = %s, want %s", got, want)
 	}
-	if none := runtime.roundCriteriaOutcomes(t.Context(), &api.WorkerTask{ID: "no-such-job", ParentSessionID: "parent"}, "", true, "", nil, nil); none != workerrecords.EncodeCriteriaOutcomes(nil) {
+	if none := runtime.roundCriteriaOutcomes(t.Context(), &api.WorkerTask{ID: "no-such-job", ParentSessionID: "parent"}, "", true, "", worker.RoundChanges{}, nil); none != workerrecords.EncodeCriteriaOutcomes(nil) {
 		t.Fatalf("a job of no worker produced outcomes %s", none)
 	}
 }

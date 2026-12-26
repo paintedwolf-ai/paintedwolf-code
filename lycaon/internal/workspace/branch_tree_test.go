@@ -51,6 +51,8 @@ func TestBranchTreeAnswersFromTheViewOnEveryProvider(t *testing.T) {
 				testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(source, name), []byte(body), 0o644))
 			}
 			mgr := tc.manager(t, state)
+			_, err = mgr.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "recover before creating the view", err)
 			binding, err := mgr.CreateWorkerWorkspace(context.Background(), source, "job-tree")
 			var refused *adapter.AdapterError
 			if errors.As(err, &refused) {

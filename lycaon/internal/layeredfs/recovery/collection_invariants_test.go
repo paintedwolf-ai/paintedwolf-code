@@ -20,6 +20,23 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
+func releaseWorker(t *testing.T, c *recovery.Coordinator, worker string) error {
+	t.Helper()
+	proof, err := c.ProveWorkerRelease(t.Context(), worker, nil)
+	if err != nil {
+		return err
+	}
+	return c.ReleaseWorkerResult(proof)
+}
+
+func disconnectedStorage(t *testing.T, backing string) {
+	t.Helper()
+	root := layeredfs.RootSpec{ID: "primary", Label: "primary", TrunkPath: t.TempDir(), IsPrimary: true}
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "view", BackingDir: backing, Roots: []layeredfs.RootSpec{root}})
+	testutil.FailErr(t, "prepare storage", err)
+	testutil.FailErr(t, "disconnect storage", core.ReleaseView())
+}
+
 // collectedWorker is a worker that published one checkpoint, cp-<name>.
 type collectedWorker struct {
 	name   string
@@ -104,7 +121,7 @@ func TestCollectionLeavesExactlyWhatIsReferenced(t *testing.T) {
 			wantCheckpoints, wantBlobs := map[string]bool{}, map[string]bool{}
 			for i, w := range workers {
 				if released&(1<<i) != 0 {
-					testutil.FailErr(t, "release "+w.name, fx.coord.ReleaseWorkerResult(w.name))
+					testutil.FailErr(t, "release "+w.name, releaseWorker(t, fx.coord, w.name))
 					continue
 				}
 				for held := w.name; held != ""; held = byName[held].parent {
@@ -212,7 +229,7 @@ func TestCollectionRemovesNothingWhileARecordIsUnreadable(t *testing.T) {
 			for _, w := range collectedWorkers() {
 				publishCollectedWorker(t, fx, w)
 			}
-			testutil.FailErr(t, "release", fx.coord.ReleaseWorkerResult("apart"))
+			testutil.FailErr(t, "release", releaseWorker(t, fx.coord, "apart"))
 			store, records := fx.cpStore.RootDir(), filepath.Join(fx.baseDir, "recovery")
 			unreadable := path(store, records)
 			testutil.FailErr(t, "drop record", os.Remove(unreadable))
@@ -338,7 +355,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 			publishCollectedWorker(t, fx, w)
 		}
 		for _, name := range []string{"first", "second", "third"} {
-			testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
+			testutil.FailErr(t, "release "+name, releaseWorker(t, fx.coord, name))
 		}
 		storeDir := fx.cpStore.RootDir()
 		recordsDir := filepath.Join(fx.baseDir, "recovery")
@@ -373,7 +390,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		for _, w := range collectedWorkers() {
 			publishCollectedWorker(t, fx, w)
 		}
-		testutil.FailErr(t, "release apart", fx.coord.ReleaseWorkerResult("apart"))
+		testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
 		blobsDir := filepath.Join(fx.cpStore.RootDir(), "blobs")
 		recordsDir := filepath.Join(fx.baseDir, "recovery")
 		testutil.FailErr(t, "chmod blobs read-only", os.Chmod(blobsDir, 0o500))
@@ -399,7 +416,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		for _, w := range collectedWorkers() {
 			publishCollectedWorker(t, fx, w)
 		}
-		testutil.FailErr(t, "release apart", fx.coord.ReleaseWorkerResult("apart"))
+		testutil.FailErr(t, "release apart", releaseWorker(t, fx.coord, "apart"))
 		recordsDir := filepath.Join(fx.baseDir, "recovery")
 		landingsDir := filepath.Join(recordsDir, "landings")
 		testutil.FailErr(t, "chmod landings read-only", os.Chmod(landingsDir, 0o500))
@@ -432,7 +449,7 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 		testutil.FailErr(t, "chmod leases read-only", os.Chmod(leasesDir, 0o500))
 		t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o700) })
 		// Releasing the worker result does not touch checkpoint leases, so nothing else is held up.
-		testutil.FailErr(t, "release worker result while leases read-only", fx.coord.ReleaseWorkerResult("w-git"))
+		testutil.FailErr(t, "release worker result while leases read-only", releaseWorker(t, fx.coord, "w-git"))
 		if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
 			t.Fatalf("CollectGarbage err = nil, want lease removal refusal error")
 		}
@@ -470,18 +487,30 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 	ctx := t.Context()
 	fx := newRecoveryFixture(t)
 	cpGit := publishGitCommitInView(t, fx, "w-git-backing", "view-git-backing", "cp-git-backing", true)
-	backingDir := filepath.Join(fx.baseDir, "backing-git-refused")
-	testutil.FailErr(t, "mkdir backing", os.MkdirAll(backingDir, 0o700))
-	testutil.FailErr(t, "seed backing file", os.WriteFile(filepath.Join(backingDir, "data"), []byte("keep"), 0o600))
+	// Reopen the published bytes in a new view with no private Git activity.
+	const view = "restored"
+	backingDir := fx.prepareRequest(view).BackingDir
+	core, err := layeredfs.New(layeredfs.Config{
+		ViewID: view, BackingDir: backingDir,
+		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+	})
+	testutil.FailErr(t, "prepare restored view", err)
+	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // cp-git-backing\n"), 0o644)
+	testutil.FailErr(t, "restore published bytes", err)
+	testutil.FailErr(t, "disconnect restored view", core.ReleaseView())
 	j, err := fx.coord.LoadWorkerJournal("w-git-backing")
 	testutil.FailErr(t, "load journal", err)
-	j.BackingDir = backingDir
+	j.ViewID, j.BackingDir = view, backingDir
 	testutil.FailErr(t, "save journal with backing dir", fx.coord.SaveWorkerJournal(j))
 
 	testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(backingDir, 0o700) })
-	if err := fx.coord.ReleaseWorkerResult("w-git-backing"); err == nil {
-		t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
+	staged := filepath.Join(filepath.Dir(backingDir), "removing", filepath.Base(backingDir))
+	t.Cleanup(func() {
+		_ = os.Chmod(staged, 0o700)
+		_ = os.Chmod(backingDir, 0o700)
+	})
+	if err := releaseWorker(t, fx.coord, "w-git-backing"); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("release = %v, want backing removal refused", err)
 	}
 	_, err = fx.coord.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect while backing removal refused", err)
@@ -497,8 +526,13 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 		}
 	}
 
-	testutil.FailErr(t, "restore backing permissions", os.Chmod(backingDir, 0o700))
-	testutil.FailErr(t, "release after restore", coord2.ReleaseWorkerResult("w-git-backing"))
+	// A read-only directory may refuse the rename itself.
+	if _, err := os.Lstat(staged); errors.Is(err, os.ErrNotExist) {
+		testutil.FailErr(t, "restore live permissions", os.Chmod(backingDir, 0o700))
+	} else {
+		testutil.FailErr(t, "restore removal permissions", os.Chmod(staged, 0o700))
+	}
+	testutil.FailErr(t, "release after restore", releaseWorker(t, coord2, "w-git-backing"))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
 	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
@@ -515,7 +549,7 @@ func testCheckpointMoveRefusalKeepsGitCheckpoint(t *testing.T) {
 	ctx := t.Context()
 	fx := newRecoveryFixture(t)
 	cpGit := publishGitCommitInView(t, fx, "w-git-move", "view-git-move", "cp-git-move", true)
-	testutil.FailErr(t, "release worker result", fx.coord.ReleaseWorkerResult("w-git-move"))
+	testutil.FailErr(t, "release worker result", releaseWorker(t, fx.coord, "w-git-move"))
 
 	checkpointsDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints")
 	testutil.FailErr(t, "chmod checkpoints read-only", os.Chmod(checkpointsDir, 0o500))
@@ -554,7 +588,7 @@ func TestCollectionUnreferencedChildManifestUnreadable(t *testing.T) {
 		publishCollectedWorker(t, fx, w)
 	}
 	for _, name := range []string{"first", "second", "third"} {
-		testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
+		testutil.FailErr(t, "release "+name, releaseWorker(t, fx.coord, name))
 	}
 	storeDir := fx.cpStore.RootDir()
 	recordsDir := filepath.Join(fx.baseDir, "recovery")
@@ -593,7 +627,7 @@ func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
 			t.Fatalf("claims = %+v, want checkpoint claim for cp-single", claims)
 		}
 
-		testutil.FailErr(t, "release worker", fx.coord.ReleaseWorkerResult("w-single"))
+		testutil.FailErr(t, "release worker", releaseWorker(t, fx.coord, "w-single"))
 		if got := fx.gitMgr.Store().ActiveLeases(); got != 1 {
 			t.Fatalf("ActiveLeases after release before checkpoint removal = %d, want 1", got)
 		}
@@ -724,6 +758,7 @@ func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T)
 	t.Parallel()
 	fx := newRecoveryFixture(t)
 	backingDir := filepath.Join(fx.baseDir, "backing-w-refused")
+	disconnectedStorage(t, backingDir)
 	nestedDir := filepath.Join(backingDir, "nested")
 	testutil.FailErr(t, "mkdir nested backing", os.MkdirAll(nestedDir, 0o755))
 	testutil.FailErr(t, "write nested file", os.WriteFile(filepath.Join(nestedDir, "keep.txt"), []byte("keep"), 0o644))
@@ -737,22 +772,33 @@ func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T)
 		BackingDir:    backingDir,
 	}))
 
-	// Lock nestedDir so os.RemoveAll(backingDir) fails on the first release.
+	// Refusal after the rename must preserve custody of the remainder.
+	staged := filepath.Join(filepath.Dir(backingDir), "removing", filepath.Base(backingDir))
 	testutil.FailErr(t, "chmod nestedDir 0555", os.Chmod(nestedDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(nestedDir, 0o755) })
 
-	if err := fx.coord.ReleaseWorkerResult("w-backing-refused"); err == nil {
+	if err := releaseWorker(t, fx.coord, "w-backing-refused"); err == nil {
 		t.Fatal("expected ReleaseWorkerResult to fail when BackingDir cannot be removed")
 	}
 	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); err != nil {
 		t.Fatalf("journal should remain after failed BackingDir removal, got err=%v", err)
 	}
 
-	// Restore permissions; the second release removes both BackingDir and the journal.
+	if _, err := os.Lstat(backingDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refusal left live storage: %v", err)
+	}
+	nestedDir = filepath.Join(staged, "nested")
+	if data, err := os.ReadFile(filepath.Join(nestedDir, "keep.txt")); err != nil || string(data) != "keep" {
+		t.Fatalf("staged remainder %q: %v", data, err)
+	}
+	// Model interruption after the rest of the evidence has gone.
+	for _, name := range []string{"working", "journal", "bases"} {
+		testutil.FailErr(t, "interrupt cleanup", os.RemoveAll(filepath.Join(staged, name)))
+	}
 	testutil.FailErr(t, "restore nestedDir 0755", os.Chmod(nestedDir, 0o755))
-	testutil.FailErr(t, "second ReleaseWorkerResult", fx.coord.ReleaseWorkerResult("w-backing-refused"))
-	if _, err := os.Stat(backingDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("BackingDir stat after second release err = %v, want os.ErrNotExist", err)
+	testutil.FailErr(t, "second ReleaseWorkerResult", releaseWorker(t, fx.coord, "w-backing-refused"))
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged storage after second release err = %v, want os.ErrNotExist", err)
 	}
 	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal after second release err = %v, want os.ErrNotExist", err)
@@ -900,7 +946,7 @@ func TestOldClaimReleaseDoesNotDropNewCheckpointsReusedLease(t *testing.T) {
 			t.Fatal("expected ReleaseClaim to fail closed while leases/ is unreadable")
 		}
 		// ReleaseWorkerResult on the checkpoint succeeds (does not touch leases), and CollectGarbage fails closed on leases/.
-		testutil.FailErr(t, "release worker result", coord2.ReleaseWorkerResult("w-unreadable-rel"))
+		testutil.FailErr(t, "release worker result", releaseWorker(t, coord2, "w-unreadable-rel"))
 		if _, err := coord2.CollectGarbage(t.Context()); err == nil {
 			t.Fatal("expected CollectGarbage to fail closed while leases/ is unreadable")
 		}
@@ -937,7 +983,7 @@ func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) 
 			fx := newRecoveryFixture(t)
 			cpID := "cp-" + step
 			publishCollectedWorker(t, fx, collectedWorker{name: step, files: map[string]string{step + ".txt": "payload-" + step}})
-			testutil.FailErr(t, "release worker claim", fx.coord.ReleaseWorkerResult(step))
+			testutil.FailErr(t, "release worker claim", releaseWorker(t, fx.coord, step))
 
 			cpDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints", cpID)
 			removingDir := filepath.Join(fx.cpStore.RootDir(), "removing")

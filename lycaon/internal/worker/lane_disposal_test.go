@@ -1,15 +1,23 @@
 package worker
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -109,7 +117,7 @@ func (f *workerToolsFixture) claimRound(t *testing.T, jobID string) *api.WorkerT
 func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	f := newWorkerToolsFixture(t)
 	claimed := f.claimRound(t, "job-1")
-	won, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, "checkpoint-1", "")
+	won, err := f.queue.store.FailJob(t.Context(), claimed, "limit", nil, keptChanges{checkpointID: "checkpoint-1"}, "")
 	if err != nil || !won {
 		t.Fatalf("fail: won=%v err=%v", won, err)
 	}
@@ -122,7 +130,7 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	testutil.FailErr(t, "shelve the failed round's changes", err)
 
 	f.claimRound(t, "job-2")
-	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, "checkpoint-2")
+	won, err = f.queue.store.CancelJob(t.Context(), "job-2", nil, keptChanges{checkpointID: "checkpoint-2"})
 	if err != nil || !won {
 		t.Fatalf("cancel: won=%v err=%v", won, err)
 	}
@@ -136,11 +144,147 @@ func TestEndedRoundsKeepTheirChanges(t *testing.T) {
 	}
 
 	claimed = f.claimRound(t, "job-3")
-	won, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, "", "")
+	won, err = f.queue.store.FailJob(t.Context(), claimed, "error", nil, keptChanges{}, "")
 	if err != nil || !won {
 		t.Fatalf("fail without changes: won=%v err=%v", won, err)
 	}
 	if task, ok := f.queue.reads.Get("job-3"); !ok || task.MergeStatus != api.WorkerMergeStatusAborted {
 		t.Fatalf("round without changes = %+v", task)
+	}
+}
+
+type recoveryRenderer struct{}
+
+func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
+	missing, ok := errors.AsType[*workspace.MissingRepositoryError](err)
+	if !ok {
+		return api.WorkerFailure{}
+	}
+	return api.WorkerFailure{Message: missing.Folder}
+}
+
+func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
+	for _, end := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
+		for _, fault := range []string{"none", "save", "round", "both", "missing", "changed"} {
+			t.Run(string(end)+"/"+fault, func(t *testing.T) {
+				ctx := t.Context()
+				selector := platform.NewSelector(platform.Config{})
+				selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
+					return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
+				}
+				selector.Confinement = nil
+				f := newLayeredWorkerFixture(t, selector)
+				recovery := openFixtureRecovery(t, f.branches)
+				f.manager.WithRecovery(recovery)
+				task := f.claim(t)
+				q := f.queue
+				saveFails := fault == "save" || fault == "both"
+				path := filepath.Join(task.WorkspaceRoot, "main.go")
+				want := "package main\n"
+				if saveFails || fault == "missing" || fault == "changed" {
+					want = "package changed\n"
+					testutil.FailErr(t, "edit worker file", os.WriteFile(path, []byte(want), 0o644))
+				}
+				if saveFails {
+					store := recovery.CheckpointStore().RootDir()
+					testutil.FailErr(t, "move checkpoint store", os.Rename(store, store+".offline"))
+					testutil.FailErr(t, "block checkpoint storage", os.WriteFile(store, nil, 0o600))
+				}
+				if fault == "missing" {
+					testutil.FailErr(t, "remove private repository", os.RemoveAll(filepath.Join(task.WorkspaceRoot, ".git")))
+				}
+				if fault == "round" || fault == "both" {
+					other := testdbfixture.Open(t, "rounds.db")
+					records := workerrecords.New(other)
+					q.Branches.SetWorkerLanes(&WorkerLanes{Records: records, Lanes: workerlane.New(f.manager, records)})
+					testutil.FailErr(t, "disconnect round reader", other.Close())
+				}
+				status := end
+				stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled), Summary: task.ID}
+				switch end {
+				case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
+					t.Fatalf("nonterminal outcome %s", end)
+				case api.WorkerStatusFailed:
+					if won, err := q.Fail(ctx, task, errors.New("interrupted")); !won || err != nil {
+						t.Fatalf("fail: won=%v err=%v", won, err)
+					}
+				case api.WorkerStatusCanceled:
+					q.SetFailureRenderer(recoveryRenderer{})
+					testutil.FailErr(t, "cancel worker", q.Cancel(ctx, task.ID, &stopped))
+				case api.WorkerStatusComplete:
+					if fault == "missing" {
+						testdbseed.InsertSession(t, f.db, "child", testdbseed.DefaultProjectID)
+						testutil.FailErr(t, "bind child", q.SetChildSessionID(ctx, task.ID, "child"))
+						acceptReport(t, q, task.ID, "child")
+					}
+					won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
+					if saveFails {
+						if won || err == nil {
+							t.Fatalf("published without a store: won=%v err=%v", won, err)
+						}
+						won, err = q.Fail(ctx, task, err)
+						status = api.WorkerStatusFailed
+					}
+					if fault == "missing" {
+						if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); won || !missing {
+							t.Fatalf("completed with missing repository: won=%v err=%v", won, err)
+						}
+						var returned bool
+						won, returned, err = settleFailedClaim(ctx, q, q.reads, task, err)
+						if returned {
+							t.Fatal("accepted report retried despite missing repository")
+						}
+						status = api.WorkerStatusFailed
+					}
+					if !won || err != nil {
+						t.Fatalf("settle: won=%v err=%v", won, err)
+					}
+				}
+				got, ok, err := q.store.readTask(ctx, task.ID)
+				if err != nil || !ok || got.Status != status || (got.MergeStatus == api.WorkerMergeStatusPending) != (fault == "changed") {
+					t.Fatalf("settled job = %+v, err=%v", got, err)
+				}
+				if fault == "changed" {
+					storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
+					if !ok || storeDir == "" || id == "" {
+						t.Fatalf("pending job has no checkpoint: %+v", got)
+					}
+					manifest, err := recovery.CheckpointStore().LoadManifest(id)
+					testutil.FailErr(t, "open committed checkpoint", err)
+					if len(manifest.Entries) == 0 {
+						t.Fatal("checkpoint omits the worker edit")
+					}
+				}
+				if end == api.WorkerStatusCanceled {
+					wantSummary := task.ID
+					if fault == "missing" {
+						wantSummary += "\n\n" + task.WorkspaceRoot
+					}
+					if got.Result == nil || got.Result.Summary != wantSummary || stopped.Summary != wantSummary {
+						t.Fatalf("stop result = %+v, stored = %+v", stopped, got.Result)
+					}
+				}
+				data, err := os.ReadFile(path)
+				if fault == "none" {
+					if got.WorkspaceRoot != "" || !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("unmodified branch survived: root=%q err=%v", got.WorkspaceRoot, err)
+					}
+				} else if err != nil || got.WorkspaceRoot != task.WorkspaceRoot || string(data) != want {
+					t.Fatalf("lost branch: root=%q data=%q err=%v", got.WorkspaceRoot, data, err)
+				}
+				if fault != "none" {
+					f.reconcileAttachedProject(t)
+					assertFileHolds(t, path, want)
+				}
+				if fault == "changed" && end == api.WorkerStatusCanceled {
+					landed, err := newMergeServiceForFixture(t, f).PromoteOverlay(ctx, "", got.ID, api.PromoteOverlayInput{})
+					testutil.FailErr(t, "land stopped edit", err)
+					if landed.Status != api.WorkerMergeStatusMerged {
+						t.Fatalf("stopped change = %+v", landed)
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), want)
+				}
+			})
+		}
 	}
 }

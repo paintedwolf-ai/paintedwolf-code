@@ -82,12 +82,12 @@ Path reservations bind to a worker across rounds until its changes resolve. They
 
 ### Worker workspace, refresh, and dispositions
 
-A write worker's workspace is a private, rebuildable cache over its last checkpoint: retention may clear it, and the person can restore it. Files shows it read-only under **Workers**, and reading it leaves no trace in the worker's evidence or retention ([Files stage](files-stage.md)).
+A write worker has a private workspace. A folder can be removed only when no one still needs it and every file is accounted for. If the host cannot read the folder or its records, it keeps the folder because it may hold the only copy of someone’s work. A missing Git repository leaves the previous checkpoint intact. Copy any files you need from the folder before continuing with a new worker. Files shows it read-only under **Workers**, and reading it leaves no trace in the worker's evidence or retention ([Files stage](files-stage.md)).
 
 Each write result has an explicit disposition:
 
 - **Landed:** promotion applies the changes after verification and conflict checks, and the worker's workspace refreshes before its next round.
-- **Rejected:** the changes are discarded and the workspace resets; the conversation stays.
+- **Rejected:** the worker starts again without the rejected changes and keeps the conversation.
 - **Shelved:** left unlanded with a stated reason, so the batch can close without discarding the branch.
 - **Open:** awaiting one of the above.
 

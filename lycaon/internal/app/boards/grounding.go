@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/briefingstore"
 	"github.com/lycaon/lycaon/internal/browser"
@@ -281,18 +280,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
-	records := r.WorkerRecords
-	baseCtx := context.WithoutCancel(ctx)
-	session.SetRoundCheckpoints(func(jobID string) (string, bool) {
-		lookupCtx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
-		defer cancel()
-		round, ok, err := records.RoundByJob(lookupCtx, jobID)
-		if err != nil || !ok || round.SettledAt == "" {
-			return "", false
-		}
-		return round.CheckpointID, true
-	})
-	r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { session.SetRoundCheckpoints(nil); return nil })
+	r.bindRoundCheckpoints()
 	coordinator := func(sessionID string) workerrecords.Actor {
 		return workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	}
@@ -383,4 +371,11 @@ func (s sessionRootResolver) RootSessionID(ctx context.Context, sessionID string
 func (r *Runtime) ReleaseAccounted(sessionID string, jobIDs []string) {
 	ctx := context.Background()
 	r.deps.Sessions.Manager.Coordinator.ProgressClosure.Release(r.rootSessionKey(ctx, sessionID), jobIDs)
+}
+
+func (r *Runtime) bindRoundCheckpoints() {
+	session.SetRoundCheckpoints(r.WorkerRecords.RoundByJob)
+	if r.deps.Resources != nil {
+		r.deps.Resources.Track("round-checkpoints", 23, func(context.Context) error { session.SetRoundCheckpoints(nil); return nil })
+	}
 }

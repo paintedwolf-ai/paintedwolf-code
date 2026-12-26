@@ -2,6 +2,7 @@ package workspace_test
 
 import (
 	"context"
+	"errors"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
@@ -38,6 +39,13 @@ func TestCreateWorkerWorkspaceIsolatedCopy(t *testing.T) {
 		t.Fatalf("primary=%q overlay=%q", primaryBytes, overlayBytes)
 	}
 
+	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy unpublished edit: %v", err)
+	}
+	if got, err := os.ReadFile(overlayFile); err != nil || string(got) != "v2" {
+		t.Fatalf("unpublished edit = %q: %v", got, err)
+	}
+	testutil.FailErr(t, "save edit", os.WriteFile(src, overlayBytes, 0o644))
 	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); err != nil {
 		testutil.FailErr(t, "DestroyWorkerWorkspace", err)
 	}

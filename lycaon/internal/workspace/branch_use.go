@@ -3,21 +3,18 @@ package workspace
 import (
 	"context"
 	"errors"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workcount"
 )
-
-// branchLastUsedFile lives in the .meta sibling so the stamp outlives the tree.
-const branchLastUsedFile = "LAST_USED"
 
 const branchUseLockSuffix = ".use.lock"
 
@@ -37,7 +34,7 @@ func TouchBranchUse(branchRoot string) {
 	if err := os.MkdirAll(metaDir, 0o700); err != nil {
 		return
 	}
-	path := filepath.Join(metaDir, branchLastUsedFile)
+	path := filepath.Join(metaDir, enginepaths.WorkerLastUse.Name())
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		_, _ = fseffect.Replace(fseffect.ReplaceRequest{
 			Location: fseffect.PathLocation(path), Source: strings.NewReader(""), Mode: 0o600, DirMode: 0o700,
@@ -53,7 +50,7 @@ func BranchLastUsed(branchRoot string) time.Time {
 	if branchRoot == "" {
 		return time.Time{}
 	}
-	if info, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), branchLastUsedFile)); err == nil {
+	if info, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerLastUse.Name())); err == nil {
 		return info.ModTime()
 	}
 	if info, err := adapter.BoundedLstat(branchRoot); err == nil {
@@ -181,5 +178,23 @@ func BranchTreePresent(branchRoot string) bool {
 	if err != nil {
 		return errors.Is(err, os.ErrNotExist)
 	}
-	return meta.SnapshotComplete
+	return meta.folderState().finished()
+}
+
+// HoldBranchAddress excludes both eviction and provisioning, even when
+// only the metadata remains. Use the same lock order as eviction.
+func HoldBranchAddress(ctx context.Context, root string) (func(), error) {
+	use, err := AcquireBranchUse(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := acquireWorkspaceProvisionLock(ctx, root)
+	if err != nil {
+		use()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		use()
+	}, nil
 }

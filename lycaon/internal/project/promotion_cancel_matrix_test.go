@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -300,7 +301,7 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, draft str
 	if draft != "files" {
 		leaveOnlyFinderMetadata(t, f.source)
 		if draft == "empty" {
-			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, finderFile)))
+			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, fseffect.FinderFile)))
 		}
 		var err error
 		f.digest, err = workspace.TreeSHA256(t.Context(), f.source)

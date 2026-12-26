@@ -1,16 +1,13 @@
 package session
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -20,34 +17,30 @@ import (
 
 // RevalidateTaskCheckpointPreview checks whether any bound PromotionPreview target observations drifted.
 func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview) error {
-	if task == nil || bound == nil {
+	if bound == nil {
 		return nil
 	}
-	store, _, promoter, ok, err := NewTaskCheckpointPromoter(task, roots, bound.CheckpointID)
+	if task == nil || bound.CheckpointID == "" {
+		return checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	_, _, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, bound.CheckpointID)
 	if err != nil || !ok {
 		return err
 	}
 	// A worker has one durable promotion completion. Refresh review before applying
 	// a superseded checkpoint rather than marking newer, unreviewed work merged.
 	// The recovery store is shared, so only the branch's own record can name its newest checkpoint.
-	latest, err := taskLatestCheckpointID(task, store)
+	latest, err := taskBranchCheckpoint(ctx, task)
 	if err != nil {
 		return err
 	}
-	if latest != bound.CheckpointID {
+	if latest.id == "" || latest.id != bound.CheckpointID {
 		return checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
 	return promoter.RevalidatePreviewTargets(bound)
-}
-
-func taskLatestCheckpointID(task *api.WorkerTask, store *checkpoint.Store) (string, error) {
-	if _, published, ok := taskBranchCheckpoint(task); ok {
-		return published, nil
-	}
-	return store.LatestCheckpointID()
 }
 
 // taskPrimaryRoot names the root that holds a task's top-level checkpoint Git refs: the project's
@@ -94,8 +87,8 @@ func TargetRootsForTaskCheckpoint(task *api.WorkerTask, roots []projectroot.Root
 }
 
 // NewTaskCheckpointPromoter creates a checkpoint.Promoter bound to task's published checkpoint store and target roots.
-func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, *checkpoint.Promoter, bool, error) {
-	store, manifest, ok, err := OpenTaskCheckpointStore(task, checkpointID)
+func NewTaskCheckpointPromoter(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, *checkpoint.Promoter, bool, error) {
+	store, manifest, ok, err := OpenTaskCheckpointStore(ctx, task, checkpointID)
 	if err != nil || !ok {
 		return nil, checkpoint.Manifest{}, nil, ok, err
 	}
@@ -110,156 +103,6 @@ func NewTaskCheckpointPromoter(task *api.WorkerTask, roots []projectroot.RootRef
 		return nil, checkpoint.Manifest{}, nil, true, err
 	}
 	return store, manifest, promoter, true, nil
-}
-
-// SyncTaskCheckpointToWorkspace rehydrates task.WorkspaceRoot from the published
-// checkpoint manifest, in the layout promotion reads through PromoteRoots.
-func SyncTaskCheckpointToWorkspace(task *api.WorkerTask, roots []projectroot.RootRef) error {
-	if task == nil {
-		return nil
-	}
-	store, manifest, hasCP, err := OpenTaskCheckpointStore(task, "")
-	if err != nil || !hasCP {
-		return err
-	}
-	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
-	if workspaceRoot == "" {
-		return nil
-	}
-	unlock := lockWorkspaceMark(workspaceRoot)
-	defer unlock()
-	storeDir := store.RootDir()
-	if err := validateCheckpointBranchRoots(task, roots, manifest); err != nil {
-		return err
-	}
-	if workspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest.CheckpointID, len(roots) > 1) {
-		return nil
-	}
-	if err := clearWorkspaceCheckpointMarkLocked(storeDir, workspaceRoot); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(workspaceRoot, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
-		return err
-	}
-	replaced := checkpointNonDirectoryEntries(manifest)
-	for _, entry := range manifest.EntriesInLandingOrder() {
-		if beneathCheckpointNonDirectory(entry.Path, replaced) {
-			continue
-		}
-		targetDir, err := checkpointBranchDir(task, roots, entry.Path.RootID)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(targetDir, 0o755); err != nil { //nolint:gosec // A worker tree's directories take the ordinary mode its source has.
-			return err
-		}
-		if err := applyManifestEntry(store, targetDir, entry); err != nil {
-			return err
-		}
-	}
-	_ = markWorkspaceAtCheckpointLocked(workspaceRoot, storeDir, manifest, roots)
-	return nil
-}
-
-func checkpointBranchDir(task *api.WorkerTask, roots []projectroot.RootRef, rootID string) (string, error) {
-	if len(roots) <= 1 {
-		return task.WorkspaceRoot, nil
-	}
-	rootID = strings.TrimSpace(rootID)
-	for _, root := range roots {
-		if root.ID == rootID {
-			dir, err := projectroot.BranchDirForID(root.ID)
-			if err != nil {
-				return "", err
-			}
-			return filepath.Join(task.WorkspaceRoot, dir), nil
-		}
-	}
-	return "", fmt.Errorf("%w: unresolved checkpoint root id %q", layeredfs.ErrInvalidRoot, rootID)
-}
-
-func checkpointNonDirectoryEntries(manifest checkpoint.Manifest) map[layeredfs.QualifiedPath]bool {
-	replaced := make(map[layeredfs.QualifiedPath]bool)
-	for _, entry := range manifest.Entries {
-		if !entry.Deleted && (entry.Kind == layeredfs.EntrySymlink || entry.Kind == layeredfs.EntryRegular) {
-			replaced[entry.Path] = true
-		}
-	}
-	return replaced
-}
-
-// A child recorded beneath a path that became a file or symlink no longer exists
-// in the final tree, and following that entry would leave the branch.
-func beneathCheckpointNonDirectory(path layeredfs.QualifiedPath, replaced map[layeredfs.QualifiedPath]bool) bool {
-	for parent := filepath.Dir(path.Rel); parent != "." && parent != string(filepath.Separator); parent = filepath.Dir(parent) {
-		if replaced[layeredfs.QualifiedPath{RootID: path.RootID, Rel: parent}] {
-			return true
-		}
-	}
-	return false
-}
-
-func applyManifestEntryToRoot(store *checkpoint.Store, rootDir string, entry checkpoint.ManifestEntry) error {
-	if !filepath.IsLocal(entry.Path.Rel) || entry.Path.Rel == "." {
-		return fmt.Errorf("%w: invalid entry path %q", checkpoint.ErrInvalidManifest, entry.Path.Rel)
-	}
-	root, err := os.OpenRoot(rootDir)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = root.Close() }()
-	rel := filepath.FromSlash(entry.Path.Rel)
-	abs := filepath.Join(rootDir, rel)
-	if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
-		return root.RemoveAll(rel)
-	}
-	if entry.DirectoryReplaced {
-		if err := root.RemoveAll(rel); err != nil {
-			return err
-		}
-	}
-	switch entry.Kind {
-	case layeredfs.EntryDirectory:
-		mode := entry.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o755
-		}
-		if err := root.MkdirAll(rel, mode|0o700); err != nil {
-			return err
-		}
-		if err := root.Chmod(rel, mode); err != nil {
-			return err
-		}
-		return checkpoint.ApplyPathXattrs(abs, entry.Final.Xattrs)
-	case layeredfs.EntrySymlink:
-		if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
-			return err
-		}
-		if err := root.RemoveAll(rel); err != nil {
-			return err
-		}
-		return root.Symlink(entry.Final.LinkTarget, rel)
-	case layeredfs.EntryRegular:
-		mode := entry.Final.Mode.Perm()
-		if mode == 0 {
-			mode = 0o644
-		}
-		raw, err := store.ReadBlob(entry.Final.SHA256)
-		if err != nil {
-			return err
-		}
-		if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-			Location: fseffect.Location{Root: rootDir, Rel: rel},
-			Source:   bytes.NewReader(raw),
-			Mode:     mode,
-			DirMode:  0o755,
-		}); err != nil {
-			return err
-		}
-		return checkpoint.ApplyPathXattrs(abs, entry.Final.Xattrs)
-	default:
-		return fmt.Errorf("checkpoint: unsupported entry kind %q", entry.Kind)
-	}
 }
 
 // CheckpointResolutions names the choices made for promote paths by the checkpoint paths they decide.
@@ -295,7 +138,7 @@ func CheckpointResolutions(task *api.WorkerTask, manifest checkpoint.Manifest, r
 // ApplyTaskCheckpoint joins checkpoint and Git ref effects to the promotion transaction, with the
 // choices made for its paths.
 func ApplyTaskCheckpoint(ctx context.Context, txn *checkpoint.Transaction, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string, choices map[string]checkpoint.ConflictResolution) error {
-	store, manifest, promoter, ok, err := NewTaskCheckpointPromoter(task, roots, checkpointID)
+	store, manifest, promoter, ok, err := NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
 		return err
 	}

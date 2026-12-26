@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,59 @@ type StackedParents struct {
 	CheckpointIDs []string
 	Manifests     []checkpoint.Manifest
 	Layers        []layeredfs.ParentLayer
+}
+
+func (c *Coordinator) stackedParents(ctx context.Context, first string) (StackedParents, error) {
+	layers, manifests, err := c.OpenCheckpointChainLayers(ctx, []string{first})
+	if err != nil {
+		return StackedParents{}, err
+	}
+	parents := StackedParents{Manifests: manifests, Layers: layers}
+	for _, m := range manifests {
+		parents.CheckpointIDs = append(parents.CheckpointIDs, m.CheckpointID)
+	}
+	return parents, nil
+}
+
+// WorkerParents opens only the ordered chain retained by the child's
+// preparation. Other records can veto that choice, never supply it.
+func (c *Coordinator) WorkerParents(ctx context.Context, worker string, ids []string) (StackedParents, error) {
+	claims, err := c.ListClaims()
+	if err != nil {
+		return StackedParents{}, err
+	}
+	journal, err := c.LoadWorkerJournal(worker)
+	if err == nil {
+		if journal.WorkerID != worker || !slices.Equal(ids, journal.ParentCheckpointIDs) {
+			return StackedParents{}, ErrUnresolvedSettlement
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return StackedParents{}, err
+	}
+	var retained []string
+	for _, claim := range claims {
+		if claim.Kind != ClaimStackedChild || claim.WorkerID != worker && claim.HolderID != worker {
+			continue
+		}
+		if retained != nil || claim.HolderID != worker || claim.WorkerID != worker || len(ids) == 0 || !slices.Equal(ids, claim.CheckpointIDs) {
+			return StackedParents{}, ErrUnresolvedSettlement
+		}
+		retained = claim.CheckpointIDs
+	}
+	if len(ids) == 0 {
+		return StackedParents{}, nil
+	}
+	if len(retained) == 0 {
+		return StackedParents{}, ErrUnresolvedSettlement
+	}
+	parents, err := c.stackedParents(ctx, retained[0])
+	if err != nil {
+		return StackedParents{}, err
+	}
+	if !slices.Equal(ids, parents.CheckpointIDs) {
+		return StackedParents{}, ErrUnresolvedSettlement
+	}
+	return parents, nil
 }
 
 // StackedViewRequest specifies a stacked child worker view. Prepare builds the view over the parents,
@@ -54,15 +108,14 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 	if err := injectFault(c, PhasePreparation, "stacked_prepare_start"); err != nil {
 		return nil, err
 	}
-	layers, manifests, err := c.OpenCheckpointChainLayers(ctx, []string{req.ParentCheckpointID})
+	parents, err := c.stackedParents(ctx, req.ParentCheckpointID)
 	if err != nil {
 		return nil, err
 	}
-	parents := StackedParents{Manifests: manifests, Layers: layers}
+	manifests := parents.Manifests
 	blobSet := make(map[string]bool)
 	gitObjSet := make(map[string]bool)
 	for _, m := range manifests {
-		parents.CheckpointIDs = append(parents.CheckpointIDs, m.CheckpointID)
 		collectManifestBlobs(m, blobSet)
 		for _, oid := range m.PrivateGit.RetainedObjects {
 			if oid != "" {

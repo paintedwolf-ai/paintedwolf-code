@@ -34,9 +34,26 @@ func (e *ViewRecoveryError) Unwrap() error { return e.Cause }
 
 // SettleWorkerViewsAtStartup settles every recorded view, then resumes or fails each active
 // worker that lost one. Runs before the poller can claim, so no live worker is in scope.
-func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, branches WorkerBranches, views WorkerViewRecovery) error {
+func SettleWorkerViewsAtStartup(ctx context.Context, queue *SQLQueue, views WorkerViewRecovery) error {
 	if views == nil {
 		return nil
+	}
+	// A lane's runtime keeps its folder name across jobs. The current job
+	// can therefore be different from the job that opened the folder.
+	rows, err := queue.store.queries.ListWorkerJobsForBranchRetention(ctx)
+	if err != nil {
+		return err
+	}
+	active := make(map[string]string)
+	for _, row := range rows {
+		if api.WorkerStatus(row.Status).IsTerminal() {
+			continue
+		}
+		name := branchName(row.WorkspaceRelpath.String)
+		if name == "" || active[name] != "" {
+			return fmt.Errorf("worker folder %q has no unique active job", name)
+		}
+		active[name] = row.ID
 	}
 	reports, err := views.RecoverWorkerViews(ctx)
 	if err != nil {
@@ -44,11 +61,20 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, tasks Wo
 	}
 	var errs []error
 	for _, report := range reports {
-		task, ok := tasks.Get(report.WorkerID)
-		if !ok || task == nil || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
+		id := active[report.WorkerID]
+		if id == "" {
 			continue
 		}
-		if err := settleRecoveredTask(ctx, queue, branches, task, report); err != nil {
+		task, ok, err := queue.store.readTask(ctx, id)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if !ok || task.Status.IsTerminal() || branchName(task.WorkspaceRoot) != report.WorkerID {
+			errs = append(errs, fmt.Errorf("worker %s changed during recovery", id))
+			continue
+		}
+		if err := settleRecoveredTask(ctx, queue, queue.Branches, task, report); err != nil {
 			errs = append(errs, fmt.Errorf("recover worker %s view: %w", report.WorkerID, err))
 		}
 	}

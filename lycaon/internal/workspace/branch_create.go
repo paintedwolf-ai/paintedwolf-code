@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -172,9 +173,9 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 			SourceGeneration: 1,
 		},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
-			BackingDir:     filepath.Join(metaDir, "backing"),
-			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
+			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
+			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
 			TargetRootDirs: targetDirs,
 		},
 		Grants:              grants,
@@ -219,7 +220,7 @@ func rollBackClaim(ctx context.Context, services *layeredServices, workerID, vie
 
 // adoptRecoveredMountedView gives a view recovery rebuilt the records a claim gives a new one: an
 // Engine for its consumers, a publisher for completion, and settlement through the coordinator.
-func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, parents []string, adp adapter.Adapter, view *adapter.PreparedView) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
@@ -231,7 +232,7 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:            claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
 		Hooks:               claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot, jobID),
+		ParentCheckpointIDs: parents,
 	}, adp, view)
 	if err != nil {
 		return err
@@ -303,6 +304,9 @@ func (m *Manager) createBranchSkeleton(
 	layout SandboxLayout,
 	jobID string,
 ) (*Binding, error) {
+	if err := m.checkFolder(ctx, branchRoot); err != nil {
+		return nil, err
+	}
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return nil, err
 	}
@@ -310,33 +314,37 @@ func (m *Manager) createBranchSkeleton(
 		return nil, classifyProvisionError(err)
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	_ = os.RemoveAll(metaDir)
-	if err := os.RemoveAll(branchRoot); err != nil {
+	if err := removeReleasedTree(ctx, branchRoot, m, nil); err != nil {
+		return nil, err
+	}
+	if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(branchRoot, 0o750); err != nil {
 		return nil, classifyProvisionError(err)
 	}
-	if err := os.MkdirAll(branchRoot, 0o750); err != nil {
-		return nil, classifyProvisionError(err)
+	identity, err := fspath.EntryIdentity(branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	meta := jobMetaFromLayout(layout)
+	meta.Preparing = identity
+	if err := WriteJobMeta(metaDir, meta); err != nil {
+		return nil, errors.Join(err, os.Remove(branchRoot))
 	}
 	if len(layout.Roots) > 1 {
 		for _, root := range layout.Roots {
 			dir, err := projectroot.BranchDirForID(root.ID)
 			if err != nil {
-				_ = os.RemoveAll(branchRoot)
 				return nil, err
 			}
-			if err := os.MkdirAll(filepath.Join(branchRoot, dir), 0o750); err != nil {
-				_ = os.RemoveAll(branchRoot)
+			if err := os.Mkdir(filepath.Join(branchRoot, dir), 0o750); err != nil {
 				return nil, classifyProvisionError(err)
 			}
 		}
 	}
-	if err := WriteJobMeta(metaDir, jobMetaFromLayout(layout)); err != nil {
-		_ = os.RemoveAll(branchRoot)
-		_ = os.RemoveAll(metaDir)
-		return nil, err
-	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot}, nil
+	return &Binding{ID: jobID, Root: branchRoot, preparing: identity}, nil
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

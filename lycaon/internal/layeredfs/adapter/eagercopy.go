@@ -248,6 +248,15 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 	if err != nil {
 		return nil, err
 	}
+	state, err := a.reopenCopy(req, header, records)
+	if err != nil {
+		return nil, err
+	}
+	sharedEagerViews.Store(state.view.ViewID, state)
+	return state.view, nil
+}
+
+func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHeader, records []statRecord) (*eagerViewState, error) {
 	runtimeViewDir, backingDir, err := initViewDirs(req.ViewID, req.RuntimeDir, req.BackingDir)
 	if err != nil {
 		return nil, err
@@ -293,8 +302,7 @@ func (a *EagerCopyAdapter) Reopen(ctx context.Context, req ReopenRequest) (*Prep
 		PrimaryWorkPath: primaryPath, BackingDir: backingDir, RuntimeViewDir: runtimeViewDir, Core: core,
 	}
 	core.ParkBacking()
-	sharedEagerViews.Store(view.ViewID, &eagerViewState{view: view, capture: capture, denySourcePaths: deny})
-	return view, nil
+	return &eagerViewState{view: view, capture: capture, denySourcePaths: deny}, nil
 }
 
 // LoadedView returns a view this process already holds.

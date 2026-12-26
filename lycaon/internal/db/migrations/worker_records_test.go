@@ -35,7 +35,8 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			leg_id TEXT,
 			merge_status TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL,
-			completed_at TEXT
+			completed_at TEXT,
+			workspace_relpath TEXT
 		);
 		CREATE TABLE worker_results (
 			id TEXT PRIMARY KEY,
@@ -92,7 +93,7 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 		INSERT INTO worker_jobs VALUES (
 			'job-bound', 'proj-1', 'sess-1', 'child-1', 'implementer', '{"mode":"write"}',
 			'existing brief', 'complete', 'local', NULL, '', '', 'del-empty-bound', NULL,
-			'merged', '2026-01-01T00:01:10Z', '2026-01-01T00:01:20Z'
+			'merged', '2026-01-01T00:01:10Z', '2026-01-01T00:01:20Z', 'job-bound'
 		);
 		INSERT INTO worker_results VALUES ('res-bound', 'job-bound', '2026-01-01T00:01:20Z');
 		INSERT INTO landed_changes VALUES ('land-bound', 'job-bound', '2026-01-01T00:01:25Z');

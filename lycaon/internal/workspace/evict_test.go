@@ -37,7 +37,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 		t.Fatal("fresh branch must read as present")
 	}
 
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), root))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), root, nil))
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
@@ -81,11 +81,11 @@ func TestEvictJobTreeRefusesWhileLeased(t *testing.T) {
 	_, root := createBranch(t, mgr, "job-lease")
 	release, err := workspace.AcquireBranchUse(context.Background(), root)
 	testutil.FailErr(t, "lease", err)
-	if err := workspace.EvictJobTree(context.Background(), root); !errors.Is(err, workspace.ErrBranchInUse) {
+	if err := workspace.EvictJobTree(context.Background(), root, nil); !errors.Is(err, workspace.ErrBranchInUse) {
 		t.Fatalf("evict under lease = %v want ErrBranchInUse", err)
 	}
 	release()
-	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), root))
+	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), root, nil))
 }
 
 func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
@@ -97,7 +97,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	workspace.TouchBranchUse(kept)
 	stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(kept), "LAST_USED")
 	testutil.FailErr(t, "age stamp", os.Chtimes(stamp, old, old))
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), evicted))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), evicted, nil))
 
 	trees, err := workspace.ListJobTrees(context.Background(), branches)
 	testutil.FailErr(t, "list", err)
@@ -116,7 +116,7 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	}
 }
 
-func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testing.T) {
+func TestEvictVerifiedCheckpointBranchKeepsPhysicalCopyInInventory(t *testing.T) {
 	branches := t.TempDir()
 	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	project, root := createBranch(t, mgr, "job-cp-evict")
@@ -133,7 +133,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	adp := adapter.NewEagerCopyAdapter()
 	prepReq := adapter.PrepareRequest{
 		ViewID:     "view-cp-evict",
-		BackingDir: t.TempDir(),
+		BackingDir: filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name()),
 		RuntimeDir: t.TempDir(),
 		Grants:     []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: project, IsPrimary: true}},
 	}
@@ -164,35 +164,68 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 		ProjectID:                 "p-1",
 		AdapterID:                 adp.ID(),
 		LastPublishedCheckpointID: "cp-1",
+		BackingDir:                view.BackingDir,
 	}))
 
-	// Unsealed mutation refuses EvictVerifiedCheckpointBranch.
+	mgr.WithRecovery(coord)
+	// An unsealed mutation must prevent eviction.
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "main.go"}, []byte("package main // unsealed\n"), 0o644)
 	testutil.FailErr(t, "WriteFile unsealed", err)
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused, got %v", err)
 	}
 
-	// Seal in cp-2, then EvictVerifiedCheckpointBranch and RebuildWorkerWorkspaceFromCheckpoint succeed.
+	// Publish the working storage, then change the physical tree.
 	_, err = pub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-2"})
 	testutil.FailErr(t, "Publish cp-2", err)
 	testutil.FailErr(t, "RecordTransition", coord.RecordTransition("job-cp-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-2", "publish", nil, false))
 
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
-		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
+	_, err = adp.Release(t.Context(), view.ViewID)
+	testutil.FailErr(t, "disconnect", err)
+	late := filepath.Join(root, "after-publication")
+	testutil.FailErr(t, "write after publication", os.WriteFile(late, []byte("late"), 0o600))
+	refusal := mgr.EvictWorkerBranch(t.Context(), root, nil)
+	if got, err := os.ReadFile(late); refusal == nil || err != nil || string(got) != "late" {
+		t.Fatalf("eviction after late edit returned %v, recovered %q (%v)", refusal, got, err)
 	}
-	recRes, _, err := mgr.RebuildWorkerWorkspaceFromCheckpoint(t.Context(), root, coord, recovery.RecoverRequest{
-		WorkerID:   "job-cp-evict",
-		NewViewID:  "view-cp-rebuilt",
-		Adapter:    adp,
-		PrepareReq: adapter.PrepareRequest{ViewID: "view-cp-rebuilt", BackingDir: t.TempDir(), RuntimeDir: t.TempDir(), Grants: prepReq.Grants},
-	})
-	testutil.FailErr(t, "RebuildWorkerWorkspaceFromCheckpoint", err)
-	defer func() { _, _ = adp.Release(t.Context(), recRes.ViewID) }()
+	testutil.FailErr(t, "withdraw late edit", os.Remove(late))
+
+	for _, body := range []string{"package main\n", "package main // unsealed\n"} {
+		file := filepath.Join(root, "main.go")
+		testutil.FailErr(t, "set physical file", os.WriteFile(file, []byte(body), 0o644))
+		if err := mgr.EvictWorkerBranch(t.Context(), root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+			t.Fatalf("eviction with %q: %v", body, err)
+		}
+		if got, err := os.ReadFile(file); err != nil || string(got) != body {
+			t.Fatalf("physical file after refusal: %q, %v", got, err)
+		}
+	}
 
 	inv, err := workspace.BuildLocalDataInventory(t.Context(), branches, coord)
 	testutil.FailErr(t, "BuildLocalDataInventory", err)
-	if len(inv.Entries) == 0 {
-		t.Fatal("expected inventory entries")
+	for _, entry := range inv.Entries {
+		if entry.WorkerID == "job-cp-evict" && entry.Path == root && entry.Bytes > 0 {
+			return
+		}
+	}
+	t.Fatalf("missing worker copy: %+v", inv.Entries)
+}
+
+func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
+	ctx := t.Context()
+	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	_, root := createBranch(t, mgr, "job-replaced")
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root, nil))
+	testutil.FailErr(t, "replace with unrelated folder", os.Mkdir(root, 0o700))
+	before, err := os.Stat(root)
+	testutil.FailErr(t, "identify replacement", err)
+	called := false
+	_, err = mgr.RebuildWorkerWorkspace(ctx, root, func(context.Context, workspace.SandboxLayout, string) error {
+		called = true
+		return nil
+	})
+	after, statErr := os.Stat(root)
+	if !errors.Is(err, workspace.ErrBranchRetained) || called || statErr != nil || !os.SameFile(before, after) {
+		t.Fatalf("replacement after restore: called=%v stat=%v err=%v", called, statErr, err)
 	}
 }

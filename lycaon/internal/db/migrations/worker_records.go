@@ -19,6 +19,9 @@ import (
 //go:embed worker_records.sql
 var workerRecordsSQL []byte
 
+//go:embed worker_records_finish.sql
+var workerRecordsFinishSQL []byte
+
 //go:embed worker_records.go
 var workerRecordsSource []byte
 
@@ -54,7 +57,7 @@ var delegationRetirement = Retirement{
 // and retires delegations and delegation_legs into workers.
 func WorkerRecords() Part {
 	return Part{
-		Source:   append(append([]byte(nil), workerRecordsSQL...), workerRecordsSource...),
+		Source:   slices.Concat(workerRecordsSQL, workerRecordsSource, workerRecordsFinishSQL),
 		Apply:    migrateWorkerRecords,
 		Validate: validateWorkerRecords,
 		Writes:   workerRecordsWrites,
@@ -100,6 +103,9 @@ func migrateWorkerRecords(ctx context.Context, tx *sql.Tx) error {
 			}
 		}
 		after = sessions[len(sessions)-1]
+	}
+	if _, err := tx.ExecContext(ctx, string(workerRecordsFinishSQL)); err != nil {
+		return err
 	}
 	if err := migrateWorkerDependencies(ctx, tx); err != nil {
 		return err
@@ -241,9 +247,12 @@ func insertLegacyWorker(ctx context.Context, tx *sql.Tx, sessionID, name string,
 	for i, job := range group {
 		settled := legacyRoundSettledAt(group, i)
 		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_rounds (
-				worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at
-			) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			workerID, i+1, job.id, job.executionTarget, "migration:round:"+job.id, job.createdAt, settled); err != nil {
+				worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, legacy_folder_owners
+			) SELECT ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? IS NOT NULL THEN (
+				SELECT COUNT(*) FROM worker_jobs other
+				WHERE other.workspace_relpath = NULLIF(j.workspace_relpath, '')
+			) END FROM worker_jobs j WHERE j.id = ?`,
+			workerID, i+1, job.id, job.executionTarget, "migration:round:"+job.id, job.createdAt, settled, settled, job.id); err != nil {
 			return err
 		}
 		if job.landedChangeID != "" && job.resultID != "" {

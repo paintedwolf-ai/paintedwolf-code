@@ -28,7 +28,7 @@ func branchView(ctx context.Context, branchRoot string) (*adapter.PreparedView, 
 	if view, _, _, ok := LookupBranchPreparedView(branchRoot); ok && view != nil && view.Core != nil {
 		return view, true, nil
 	}
-	view, ok, err := materializedViewOf(ctx, branchRoot)
+	view, ok, err := materializedViewOf(ctx, branchRoot, nil)
 	if err != nil || !ok || view == nil || view.Core == nil {
 		return nil, false, err
 	}

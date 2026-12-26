@@ -46,7 +46,7 @@ type MergeStore interface {
 	// changes: those whose changes are pending, and whether one still runs.
 	LaterRounds(ctx context.Context, jobID string) (pending []string, working bool, err error)
 	CommitPromotion(ctx context.Context, jobID, claimToken string, commit PromotionCommit) error
-	ClearWorkerWorkspace(ctx context.Context, jobID string) error
+	ReleaseDisposedBranch(ctx context.Context, jobID string, manager WorkerWorkspaceManager) error
 }
 
 type MergeStatusUpdate struct {
@@ -162,7 +162,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 			"merge_status": string(task.MergeStatus),
 		})
 	}
-	lease, err := s.holdBranch(ctx, jobID)
+	lease, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -173,7 +173,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 		AgentType: task.AgentType,
 	}
 	opts := promoteOutputOpts{Detail: detail}
-	checkpointID, err := promotionCheckpointID(task, nil)
+	checkpointID, err := promotionCheckpointID(ctx, task, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}

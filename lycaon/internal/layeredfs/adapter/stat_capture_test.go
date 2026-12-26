@@ -325,6 +325,56 @@ func TestReopenReDerivesChangesFromTheManifest(t *testing.T) {
 	}
 }
 
+func TestCapturedPathsRecheckedAfterWalk(t *testing.T) {
+	for _, scenario := range []string{"removed", "parent replaced", "inaccessible", "previously removed", "recreated"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			adp, view := prepareClonedView(t, "recheck", agedTree(t, 1))
+			root := view.Roots[0]
+			dir := filepath.Join(root.WorkspacePath, "dir")
+			original := filepath.Join(dir, "f00.txt")
+			added := filepath.Join(dir, "new")
+			if scenario == "previously removed" || scenario == "recreated" {
+				testutil.FailErr(t, "remove before capture", os.Remove(original))
+			} else {
+				for _, path := range []string{original, added} {
+					testutil.FailErr(t, "edit", os.WriteFile(path, []byte("changed"), 0o644))
+				}
+			}
+			captureView(t, adp, "recheck")
+			state, ok := lookupEagerViewState(view.ViewID)
+			if !ok {
+				t.Fatal("missing prepared view")
+			}
+			_, _, err := state.capture.walkRoot(ctx, root.RootID, root.WorkspacePath)
+			testutil.FailErr(t, "walk", err)
+			switch scenario {
+			case "removed":
+				testutil.FailErr(t, "remove edit", os.Remove(original))
+				testutil.FailErr(t, "remove addition", os.Remove(added))
+			case "parent replaced":
+				testutil.FailErr(t, "move dir", os.Rename(dir, dir+".old"))
+				testutil.FailErr(t, "replace parent", os.WriteFile(dir, nil, 0o600))
+			case "recreated":
+				testutil.FailErr(t, "restore with new content", os.WriteFile(original, []byte("new"), 0o600))
+			default:
+				testutil.FailErr(t, "deny lookup", os.Chmod(dir, 0))
+				defer func() { testutil.FailErr(t, "restore permissions", os.Chmod(dir, 0o755)) }()
+			}
+			file := layeredfs.QualifiedPath{RootID: root.RootID, Rel: "dir/f00.txt"}
+			visited := map[layeredfs.QualifiedPath]struct{}{{RootID: root.RootID, Rel: "dir"}: {}}
+			changed, err := state.capture.capturedDifferences(ctx, root, visited)
+			if scenario == "inaccessible" || scenario == "previously removed" {
+				if !errors.Is(err, os.ErrPermission) || len(changed) != 0 {
+					t.Fatalf("unreadable paths: %v, error %v", changed, err)
+				}
+			} else if err != nil || len(changed) != 1 || changed[0] != file {
+				t.Fatalf("changes %v, error %v, want only %v", changed, err, file)
+			}
+		})
+	}
+}
+
 func TestChangedPathsCompareWithTheBaseWithoutTouchingCore(t *testing.T) {
 	source := agedTree(t, 3)
 	adp, view := prepareClonedView(t, "listing", source)

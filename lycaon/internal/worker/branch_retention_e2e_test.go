@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"database/sql"
+	"errors"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -41,11 +42,12 @@ func TestCompletedOverlaySurvivesTreeEviction(t *testing.T) {
 		if relocate {
 			name = "relocated archive"
 		}
-		t.Run(name, func(t *testing.T) { testCompletedOverlaySurvivesTreeEviction(t, relocate) })
+		t.Run(name, func(t *testing.T) { testCompletedOverlaySurvivesTreeEviction(t, relocate, false) })
 	}
+	t.Run("new executable", func(t *testing.T) { testCompletedOverlaySurvivesTreeEviction(t, false, true) })
 }
 
-func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
+func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable bool) {
 	ctx := context.Background()
 	project := t.TempDir()
 	testutil.FailErr(t, "seed main", os.WriteFile(filepath.Join(project, "main.go"), []byte("package main\n"), 0o644))
@@ -68,7 +70,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	testutil.FailErr(t, "enqueue", err)
 	provisioning, err := q.Branches.ListBranchJobs(ctx)
 	testutil.FailErr(t, "list branch ownership before workspace publication", err)
-	if len(provisioning) != 1 || provisioning[0].ID != id || provisioning[0].Sealed {
+	if len(provisioning) != 0 {
 		t.Fatalf("pending branch ownership = %+v", provisioning)
 	}
 	claimed, err := q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
@@ -77,7 +79,11 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	testutil.FailErr(t, "claim branch", err)
 	root := claimed.WorkspaceRoot
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package worker\n"), 0o644))
-	testutil.FailErr(t, "add", os.WriteFile(filepath.Join(root, "added.go"), []byte("package added\n"), 0o644))
+	mode := os.FileMode(0o644)
+	if executable {
+		mode = 0o755
+	}
+	testutil.FailErr(t, "add", os.WriteFile(filepath.Join(root, "added.go"), []byte("package added\n"), mode))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "gone.txt")))
 
 	committed, err := q.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "done"})
@@ -109,7 +115,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 		}
 		root = task.WorkspaceRoot
 	} else {
-		testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, root))
+		testutil.FailErr(t, "evict", q.Branches.EvictBranch(ctx, root))
 	}
 	if workspace.BranchTreePresent(root) {
 		t.Fatal("tree should be gone")
@@ -138,11 +144,11 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 			t.Fatalf("changes after rebuild = %v want %v", gotChanged, wantChanged)
 		}
 	}
-	if err := workspace.EvictJobTree(ctx, root); err == nil {
+	if err := q.Branches.EvictBranch(ctx, root); err == nil {
 		t.Fatal("eviction must wait for the lease")
 	}
 	lease.Release()
-	testutil.FailErr(t, "evict again", workspace.EvictJobTree(ctx, root))
+	testutil.FailErr(t, "evict again", q.Branches.EvictBranch(ctx, root))
 
 	svc := &MergeService{Queue: q.reads, Branches: q.Branches, Store: qServices.Promotions, Workspace: mgr, DataDir: t.TempDir()}
 	out, err := svc.PromoteOverlay(ctx, "", id, api.PromoteOverlayInput{})
@@ -155,13 +161,18 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	if string(merged) != "package worker\n" {
 		t.Fatalf("merged main.go = %q", merged)
 	}
-	if _, err := os.Stat(filepath.Join(project, "added.go")); err != nil {
-		t.Fatalf("added file not promoted: %v", err)
-	}
 	if _, err := os.Stat(filepath.Join(project, "gone.txt")); !os.IsNotExist(err) {
 		t.Fatalf("deleted file not promoted: %v", err)
 	}
-	if workspace.BranchTreePresent(root) {
+	landed, err := os.Stat(filepath.Join(project, "added.go"))
+	testutil.FailErr(t, "landed file", err)
+	if executable && landed.Mode()&0o111 == 0 {
+		retained, err := os.Stat(filepath.Join(root, "added.go"))
+		testutil.FailErr(t, "unlanded execute mode must stay available", err)
+		if retained.Mode()&0o111 == 0 {
+			t.Fatalf("worker executable lost its mode: %v", retained.Mode())
+		}
+	} else if workspace.BranchTreePresent(root) {
 		t.Fatal("merged overlay must release its tree")
 	}
 }
@@ -333,7 +344,8 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 		t.Fatal("expected published checkpoint before backup")
 	}
 	if evictBeforeBackup {
-		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot))
+		testbaseline.StageCopyEviction(t, initialManager, task.WorkspaceRoot)
+		testutil.FailErr(t, "evict before backup", initialManager.EvictWorkerBranch(ctx, task.WorkspaceRoot, nil))
 		if workspace.BranchTreePresent(task.WorkspaceRoot) {
 			t.Fatal("evicted branch tree still present before backup")
 		}
@@ -406,7 +418,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	if !ok || restoredCheckpointID != origCheckpointID {
 		t.Fatalf("restored checkpoint id = %q (ok=%v), want %q", restoredCheckpointID, ok, origCheckpointID)
 	}
-	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open task checkpoint", err)
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != "main.go" {
 		t.Fatalf("published=%v manifest=%+v", published, manifest)
@@ -530,12 +542,12 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !ok {
 		t.Fatal("restored unfinished worker missing")
 	}
-	handled, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+	publishedID, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
 	testutil.FailErr(t, "publish checkpoint after relocated restore", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("expected materialized branch to publish checkpoint")
 	}
-	store, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open published checkpoint", err)
 	if !published || len(manifest.Entries) != 1 || manifest.Entries[0].Path.Rel != "main.go" {
 		t.Fatalf("published=%v manifest=%+v", published, manifest)
@@ -551,7 +563,15 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	if !slices.Contains(manifest.PrivateGit.RetainedObjects, initialHead) || !slices.Contains(manifest.PrivateGit.RetainedObjects, workerCommit) {
 		t.Fatalf("checkpoint lost commit history: %v", manifest.PrivateGit.RetainedObjects)
 	}
-	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
+	err = manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot})
+	if !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy without project copy: %v", err)
+	}
+	kept, err := os.ReadFile(filepath.Join(task.WorkspaceRoot, "keep.go"))
+	testutil.FailErr(t, "read retained project file", err)
+	if string(kept) != "package keep\n" {
+		t.Fatalf("restored file changed: %q", kept)
+	}
 }
 
 // openEngineRecovery opens the recovery coordinator where the engine keeps it under stateRoot.
@@ -569,7 +589,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 
 func TestPromotionRequiresBranchProviderBeforeRecovery(t *testing.T) {
 	service := &MergeService{}
-	lease, err := service.holdBranch(t.Context(), "job")
+	lease, err := service.holdBranch(t.Context(), &api.WorkerTask{ID: "job"})
 	if err == nil || lease != nil {
 		t.Fatalf("branch provider absence: lease=%v error=%v", lease, err)
 	}
@@ -587,5 +607,191 @@ func TestBranchEvictionRequiresRecoveryCapability(t *testing.T) {
 	testutil.FailErr(t, "read retained branch", err)
 	if string(contents) != "retain" {
 		t.Fatalf("branch contents = %q", contents)
+	}
+}
+
+func TestOnlyRecoverableRepositoryStateAllowsRemoval(t *testing.T) {
+	for _, change := range []string{"status", "commit", "another branch", "detached", "tag", "stash", "index", "new repo", "hook", "info", "private file", "unknown object", "symbolic ref", "missing project object"} {
+		t.Run(change, func(t *testing.T) {
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			job := f.claim(t)
+			root := job.WorkspaceRoot
+			git := func(args ...string) string { return gittest.Run(t, root, args...) }
+			git("status", "--porcelain")
+			before := strings.TrimSpace(git("rev-parse", "HEAD"))
+			main := filepath.Join(root, "main.go")
+			write := func(path string) {
+				testutil.FailErr(t, "parent", os.MkdirAll(filepath.Dir(path), 0o700))
+				testutil.FailErr(t, "write unique bytes", os.WriteFile(path, []byte(job.ID), 0o600))
+			}
+			var read func() string
+			switch change {
+			case "commit", "another branch", "detached":
+				if change == "another branch" {
+					git("branch", "other")
+				}
+				if change == "detached" {
+					git("checkout", "--detach")
+				}
+				write(main)
+				gittest.CommitAll(t, root, "preserve work")
+				ref := "HEAD"
+				if change == "another branch" {
+					ref = "saved"
+					git("branch", ref)
+					git("checkout", "other")
+				} else {
+					git("restore", "--source="+before, "--worktree", "main.go")
+				}
+				read = func() string { return git("show", ref+":main.go") }
+			case "tag":
+				git("tag", "saved")
+				read = func() string { return git("rev-parse", "refs/tags/saved") }
+			case "stash":
+				write(main)
+				git("stash", "push")
+				read = func() string { return git("show", "stash:main.go") }
+			case "index":
+				write(main)
+				git("add", "main.go")
+				git("restore", "--source=HEAD", "--worktree", "main.go")
+				read = func() string { return git("show", ":main.go") }
+			case "new repo":
+				dir := filepath.Join(root, "second")
+				write(filepath.Join(dir, "file"))
+				gittest.InitCommit(t, dir, "independent")
+				testutil.FailErr(t, "keep only repository", os.Remove(filepath.Join(dir, "file")))
+				read = func() string { return gittest.Run(t, dir, "show", "HEAD:file") }
+			case "missing project object":
+				path := filepath.Join(f.source, ".git", "objects", before[:2], before[2:])
+				testutil.FailErr(t, "remove source commit", os.Rename(path, filepath.Join(t.TempDir(), "removed")))
+				read = func() string { return git("show", "HEAD:main.go") }
+			case "symbolic ref":
+				git("symbolic-ref", "refs/heads/alias", "refs/heads/target")
+				read = func() string { return git("symbolic-ref", "refs/heads/alias") }
+			case "hook", "info", "private file", "unknown object":
+				path := filepath.Join(root, ".git", map[string]string{"hook": "hooks/post-commit", "info": "info/only", "private file": "notes.txt", "unknown object": "objects/notes"}[change])
+				write(path)
+				read = func() string {
+					b, err := os.ReadFile(path)
+					testutil.FailErr(t, "read unique bytes", err)
+					return string(b)
+				}
+			}
+			var want string
+			if read != nil {
+				want = read()
+			}
+			err := f.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: job.ID, Root: root})
+			if read == nil {
+				testutil.FailErr(t, "release after status", err)
+				if _, err := os.Lstat(root); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("working tree remains after status: %v", err)
+				}
+			} else if err == nil || want == "" || read() != want {
+				t.Fatalf("unpublished %s was not kept intact: %v", change, err)
+			}
+		})
+	}
+}
+
+func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
+	for _, object := range []string{"topic", "topic:main.go"} {
+		t.Run(object, func(t *testing.T) {
+			ctx := t.Context()
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			job := f.claim(t)
+			root := job.WorkspaceRoot
+			git := func(args ...string) string { return strings.TrimSpace(gittest.Run(t, root, args...)) }
+			branch := git("branch", "--show-current")
+			git("checkout", "-b", "topic")
+			file := filepath.Join(root, "main.go")
+			testutil.FailErr(t, "write topic", os.WriteFile(file, []byte(job.ID), 0o644))
+			gittest.CommitAll(t, root, "save on topic")
+			git("checkout", branch)
+			job = f.completeWithChange(t, job, func() {
+				testutil.FailErr(t, "edit main", os.WriteFile(file, []byte("package saved\n"), 0o644))
+			})
+			oid := git("rev-parse", object)
+			var moved []string
+			for _, store := range workspace.BranchGitObjectStores(root) {
+				path := filepath.Join(store, oid[:2], oid[2:])
+				if err := os.Rename(path, path+".lost"); !os.IsNotExist(err) {
+					testutil.FailErr(t, "damage retained history", err)
+					moved = append(moved, path)
+				}
+			}
+			if len(moved) == 0 || git("show", "topic:main.go") != job.ID {
+				t.Fatal("expected only the worker to have the topic object in its repository")
+			}
+			_, err := newMergeServiceForFixture(t, f).RejectOverlay(ctx, job.ParentSessionID, job.ID, "discard")
+			testutil.FailErr(t, "reject published result", err)
+			if got, ok := f.queue.reads.Get(job.ID); !ok || got.WorkspaceRoot != root || git("show", "topic:main.go") != job.ID {
+				t.Fatal("released a repository without all its retained objects")
+			}
+			for _, path := range moved {
+				testutil.FailErr(t, "restore history", os.Rename(path+".lost", path))
+			}
+			removed, err := f.queue.Branches.ReleaseDisposedBranches(ctx)
+			if err != nil || removed != 0 || git("show", "topic:main.go") != job.ID {
+				t.Fatalf("retained publication after repair: removed=%d err=%v", removed, err)
+			}
+		})
+	}
+}
+
+func TestReleaseNeedsObjectsUsedOnlyByProjectMetadata(t *testing.T) {
+	for _, kind := range []string{"tag", "index", "stash"} {
+		t.Run(kind, func(t *testing.T) {
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			project := func(args ...string) string { return strings.TrimSpace(gittest.Run(t, f.source, args...)) }
+			testutil.FailErr(t, "prepare separate blob", os.WriteFile(filepath.Join(f.source, "main.go"), []byte(kind), 0o644))
+			project("add", "main.go")
+			oid := project("rev-parse", ":main.go")
+			ref := ":main.go"
+			switch kind {
+			case "stash":
+				project("stash", "push", "--", "main.go")
+				ref = "stash:main.go"
+			case "tag":
+				project("tag", "saved", oid)
+				project("restore", "--staged", "--worktree", "main.go")
+				ref = "refs/tags/saved"
+			case "index":
+				project("restore", "--source=HEAD", "--worktree", "main.go")
+			}
+			job := f.claim(t)
+			root := job.WorkspaceRoot
+			read := func() string { return strings.TrimSpace(gittest.Run(t, root, "cat-file", "blob", ref)) }
+			if got := read(); got != kind {
+				t.Fatalf("prepared %s holds %q", ref, got)
+			}
+			release := func() error {
+				return f.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: job.ID, Root: root})
+			}
+			path := filepath.Join(f.source, ".git", "objects", oid[:2], oid[2:])
+			testutil.FailErr(t, "lose project object", os.Rename(path, path+".lost"))
+			if err := release(); err == nil || read() != kind {
+				t.Fatalf("missing %s object did not protect worker: %v", kind, err)
+			}
+			testutil.FailErr(t, "repair project object", os.Rename(path+".lost", path))
+			err := release()
+			if kind == "stash" {
+				if err == nil || read() != kind {
+					t.Fatalf("released unverified stash history: %v", err)
+				}
+				return
+			}
+			testutil.FailErr(t, "release after object repair", err)
+			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("worker after release: %v", err)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -161,14 +162,75 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {
 		return nil
 	}
+	// A failed preparation and a sweep can both arrive here without
+	// having disposed of the physical worker.
+	for _, path := range []string{branchRoot, enginepaths.MetaDirForBranchRoot(branchRoot)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return err
+		}
+	}
 	projectKey, jobID := branchIdentity(branchRoot)
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		_ = os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical))
+		if err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
+			reportMetadataOnce(ctx, enginepaths.MetaDirForBranchRoot(logical), err)
+		}
 		removeBranchLocks(logical)
+	} else if err != nil {
+		return err
 	}
 	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
+}
+
+// Placement writes only a layout here. It has no authority over a
+// restored checkpoint, another worker's record or additional files.
+func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string) error {
+	dir := enginepaths.MetaDirForBranchRoot(logical)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return ErrBranchRetained
+	}
+	path := jobMetaPath(dir)
+	info, err = os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		_, removeErr := removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+		return removeErr
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return ErrBranchRetained
+	}
+	key, job := branchIdentity(logical)
+	root, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, key, job)
+	if err != nil {
+		return err
+	}
+	if !placed || root != physical {
+		return ErrBranchRetained
+	}
+	meta, err := readJobRecord(dir)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(meta, JobMeta{FormatVersion: JobMetaFormatV1, Roots: meta.Roots}) {
+		return ErrBranchRetained
+	}
+	for _, source := range meta.Roots {
+		if enginepaths.ProjectKey(source.Path) == key {
+			_, removeErr := removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+			return removeErr
+		}
+	}
+	return ErrBranchRetained
 }
 
 // placedTreeSuperseded reports a placed tree that restore replaced with one in
@@ -195,20 +257,18 @@ func branchBases(stateRoot, branchRoot string) []string {
 	return bases
 }
 
-func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxListing, error) {
-	var out sandboxListing
+func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) ([]sandboxDir, error) {
+	var out []sandboxDir
 	for _, base := range branchBases(stateRoot, branchRoot) {
 		listing, err := listSandboxEntries(base, primaryDir)
 		if err != nil {
-			return sandboxListing{}, err
+			return nil, err
 		}
-		out.jobs = append(out.jobs, listing.jobs...)
-		for _, meta := range listing.metas {
-			// A placed branch's layout record goes with the branch, not on its own.
-			if base == branchRoot && branchIsPlaced(stateRoot, strings.TrimSuffix(meta.root, enginepaths.JobMetaDirSuffix)) {
+		for _, dir := range listing {
+			if dir.metadataOnly && base == branchRoot && branchIsPlaced(stateRoot, dir.root) {
 				continue
 			}
-			out.metas = append(out.metas, meta)
+			out = append(out, dir)
 		}
 	}
 	return out, nil

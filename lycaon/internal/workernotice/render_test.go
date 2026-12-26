@@ -56,6 +56,22 @@ func TestRenderExecuteFailureWorkspaceUnavailable(t *testing.T) {
 	}
 }
 
+func TestMissingRepositorySuppliesRecoveryLocations(t *testing.T) {
+	catalog := loadWorkerFailureNoticeCatalog(t)
+	renderer := workernotice.NewRenderer(catalog)
+	root := t.TempDir()
+	repo := filepath.Join(root, "worker library")
+	cause := &workspace.MissingRepositoryError{Folder: root, Repository: repo}
+	out := renderer.RenderExecuteFailure(errors.Join(worker.ErrWorkerBranchClaimFailed, cause))
+	want := catalog.RenderWire("worker_workspace_unavailable", map[string]any{
+		"reason": "missing_repository", "repository": repo, "folder": root,
+	})
+	generic := renderer.RenderExecuteFailure(worker.ErrWorkerBranchClaimFailed)
+	if out.Code != generic.Code || out.Message == generic.Message || out.Message != want.Message || out.SuggestedAction != want.SuggestedAction {
+		t.Fatalf("missing repository rendered as %+v, want %+v", out, want)
+	}
+}
+
 func TestRenderExecuteFailureWorkspaceStorageFull(t *testing.T) {
 	renderer := workernotice.NewRenderer(loadWorkerFailureNoticeCatalog(t))
 	out := renderer.RenderExecuteFailure(errors.Join(worker.ErrWorkerBranchClaimFailed, workspace.ErrWorkspaceStorageExhausted))

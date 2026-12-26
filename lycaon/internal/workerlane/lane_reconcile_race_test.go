@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -41,8 +42,8 @@ func (w *barrierWorkspaces) CreateStackedWorkerBranch(ctx context.Context, roots
 	return w.inner.CreateStackedWorkerBranch(ctx, roots, activeRootID, viewID, parentCheckpointID)
 }
 
-func (w *barrierWorkspaces) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	return w.inner.EvictWorkerBranch(ctx, branchRoot)
+func (w *barrierWorkspaces) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
+	return w.inner.DestroyWorkerWorkspace(ctx, binding)
 }
 
 type realReconcileFixture struct {
@@ -102,8 +103,7 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 	staleMeta := enginepaths.MetaDirForBranchRoot(staleRoot)
 	testutil.FailErr(t, "mkdir stale tree", os.MkdirAll(staleRoot, 0o755))
 	testutil.FailErr(t, "write stale file", os.WriteFile(filepath.Join(staleRoot, "old.txt"), []byte("stale"), 0o644))
-	testutil.FailErr(t, "mkdir stale meta", os.MkdirAll(staleMeta, 0o700))
-	testutil.FailErr(t, "write stale meta", os.WriteFile(filepath.Join(staleMeta, "state.json"), []byte(`{"strategy":"direct_copy"}`), 0o600))
+	testbaseline.SettledPreparation(t, primaryDir, staleRoot)
 
 	return &realReconcileFixture{
 		sandboxRoot: sandboxRoot,
@@ -120,18 +120,6 @@ func newRealReconcileFixture(t *testing.T) *realReconcileFixture {
 		staleRoot:   staleRoot,
 		staleMeta:   staleMeta,
 	}
-}
-
-func (f *realReconcileFixture) loadRetainedBranches(ctx context.Context) (map[string]struct{}, error) {
-	roots, err := f.records.OpenLaneRoots(ctx)
-	if err != nil {
-		return nil, err
-	}
-	retained := make(map[string]struct{}, len(roots))
-	for _, root := range roots {
-		retained[filepath.Base(filepath.Clean(root))] = struct{}{}
-	}
-	return retained, nil
 }
 
 // TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch verifies that
@@ -179,14 +167,14 @@ func TestSwitchLaneProtectsTreeAndMetaDuringCreateWorkerBranch(t *testing.T) {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, binding *workspace.Binding) (workspace.FolderRelease, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[binding.ID]++
 				settledMu.Unlock()
-				return nil
+				return workspace.FolderRelease{}, nil
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -287,14 +275,14 @@ func TestSwitchLaneProtectsIntervalBetweenCreateReturnAndRecordPreparation(t *te
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir,
-			func(_ context.Context, jobID, _ string) error {
+			func(_ context.Context, binding *workspace.Binding) (workspace.FolderRelease, error) {
 				settledMu.Lock()
-				settled[jobID]++
+				settled[binding.ID]++
 				settledMu.Unlock()
-				return nil
+				return workspace.FolderRelease{}, nil
 			},
 			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}
@@ -383,7 +371,7 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
 			t.Context(), f.sandboxRoot, f.primaryDir, nil,
 			func(ctx context.Context) (map[string]struct{}, error) {
-				res, err := f.loadRetainedBranches(ctx)
+				res, err := f.records.ReferencedBranchNames(ctx)
 				if snapshotCalls.Add(1) == 1 {
 					close(snapshotTaken)
 				}

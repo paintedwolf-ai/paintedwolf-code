@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	jobMetaFileName = "state.json"
 	JobMetaFormatV1 = 1
 	JobMetaFormatV2 = 2
 )
@@ -49,9 +48,12 @@ type JobMetaLineage struct {
 
 // JobMeta is durable state for one worker branch.
 type JobMeta struct {
-	FormatVersion    int           `json:"format_version"`
-	Roots            []JobMetaRoot `json:"roots"`
-	SnapshotComplete bool          `json:"snapshot_complete"`
+	FormatVersion    int            `json:"format_version"`
+	Roots            []JobMetaRoot  `json:"roots"`
+	SnapshotComplete bool           `json:"snapshot_complete"`
+	Settled          bool           `json:"runtime_settled,omitempty"`
+	Preparing        string         `json:"preparing_identity,omitempty"`
+	Release          *folderRelease `json:"release,omitempty"`
 	JobMetaPreparation
 	JobMetaLineage
 }
@@ -72,7 +74,9 @@ type JobMetaRoot struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-func jobMetaPath(metaDir string) string { return filepath.Join(metaDir, jobMetaFileName) }
+func jobMetaPath(metaDir string) string {
+	return filepath.Join(metaDir, enginepaths.WorkerRecord.Name())
+}
 
 func cleanBranchRoot(branchRoot string) (string, error) {
 	branchRoot = strings.TrimSpace(branchRoot)
@@ -121,6 +125,18 @@ func WriteJobMeta(metaDir string, meta JobMeta) error {
 
 // LoadJobMeta reads strict branch metadata (Format-v1 or Format-v2).
 func LoadJobMeta(metaDir string) (JobMeta, error) {
+	meta, err := readJobRecord(metaDir)
+	if err != nil {
+		return JobMeta{}, err
+	}
+	if err := normalizeLoadedJobMeta(&meta); err != nil {
+		return JobMeta{}, err
+	}
+	return meta, nil
+}
+
+// Layout mirrors must be identified before defaults are filled in.
+func readJobRecord(metaDir string) (JobMeta, error) {
 	raw, err := os.ReadFile(jobMetaPath(metaDir))
 	if err != nil {
 		return JobMeta{}, err
@@ -143,9 +159,6 @@ func LoadJobMeta(metaDir string) (JobMeta, error) {
 	if _, err := layoutFromJobMeta(meta); err != nil {
 		return JobMeta{}, err
 	}
-	if err := normalizeLoadedJobMeta(&meta); err != nil {
-		return JobMeta{}, err
-	}
 	return meta, nil
 }
 
@@ -154,14 +167,18 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 		if meta.PreparationKind == adapter.PreparationMounted || meta.VisibilityMode == adapter.VisibilityLive {
 			return fmt.Errorf("format v1 worker metadata cannot declare mounted or live view")
 		}
-		if meta.AdapterID == "" {
-			meta.AdapterID = adapter.AdapterEagerCopy
-		}
-		if meta.PreparationKind == "" {
-			meta.PreparationKind = adapter.PreparationMaterialized
-		}
-		if meta.VisibilityMode == "" {
-			meta.VisibilityMode = adapter.VisibilityFixed
+		// The skeleton precedes the adapter claim. Only a completed
+		// legacy snapshot identifies a materialized tree.
+		if meta.folderState() == folderMaterialized {
+			if meta.AdapterID == "" {
+				meta.AdapterID = adapter.AdapterEagerCopy
+			}
+			if meta.PreparationKind == "" {
+				meta.PreparationKind = adapter.PreparationMaterialized
+			}
+			if meta.VisibilityMode == "" {
+				meta.VisibilityMode = adapter.VisibilityFixed
+			}
 		}
 	} else if meta.VisibilityMode == "" {
 		switch meta.PreparationKind {
@@ -185,7 +202,7 @@ func markSnapshotComplete(metaDir string) error {
 	if err != nil {
 		return err
 	}
-	meta.SnapshotComplete = true
+	meta.finishSnapshot()
 	return WriteJobMeta(metaDir, meta)
 }
 
@@ -285,7 +302,7 @@ func LoadBranchLayout(branchRoot string) (SandboxLayout, error) {
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	if !meta.SnapshotComplete {
+	if !meta.folderState().finished() {
 		return SandboxLayout{}, fmt.Errorf("worker branch snapshot incomplete")
 	}
 	layout, err := layoutFromJobMeta(meta)

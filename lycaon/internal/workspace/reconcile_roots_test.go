@@ -55,10 +55,12 @@ func TestReconcileSandboxRootsPreservesRetainedHistoryAfterProjectMoves(t *testi
 	sealed, _ := seedSandboxPair(t, branchRoot, priorProject, "sealed")
 	stale, _ := seedSandboxPair(t, branchRoot, priorProject, "stale")
 	metaPath := filepath.Join(enginepaths.MetaDirForBranchRoot(sealed), "state.json")
+	original, err := os.ReadFile(metaPath)
+	testutil.FailErr(t, "read original topology", err)
 	testutil.FailErr(t, "write retained topology", os.WriteFile(metaPath, []byte("retained topology"), 0o600))
 	testutil.FailErr(t, "evict sealed tree", os.RemoveAll(sealed))
 	jobs := map[string]struct{}{"sealed": {}, "unsealed": {}}
-	_, err := workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(jobs))
+	_, err = workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(jobs))
 	testutil.FailErr(t, "reconcile relocated project", err)
 	body, err := os.ReadFile(metaPath)
 	testutil.FailErr(t, "read retained topology", err)
@@ -73,6 +75,15 @@ func TestReconcileSandboxRootsPreservesRetainedHistoryAfterProjectMoves(t *testi
 			t.Fatalf("unretained worker path remains %s: %v", path, err)
 		}
 	}
+	_, err = workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(nil))
+	if err == nil {
+		t.Fatal("discarded an unreadable record")
+	}
+	body, err = os.ReadFile(metaPath)
+	if err != nil || string(body) != "retained topology" {
+		t.Fatalf("damaged topology changed: %q, %v", body, err)
+	}
+	testutil.FailErr(t, "repair topology", os.WriteFile(metaPath, original, 0o600))
 	_, err = workspace.ReconcileSandboxRoots(t.Context(), branchRoot, []string{currentProject}, nil, retainedJobIDs(nil))
 	testutil.FailErr(t, "reconcile deleted history", err)
 	if _, err := os.Stat(filepath.Dir(sealed)); !os.IsNotExist(err) {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -113,7 +114,12 @@ func writeStatManifest(path string, header statManifestHeader, records []statRec
 }
 
 func loadStatManifest(path string) (statManifestHeader, []statRecord, error) {
-	f, err := os.Open(path)
+	dir, err := fseffect.OpenReadRoot(filepath.Dir(path))
+	if err != nil {
+		return statManifestHeader{}, nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	f, _, err := dir.OpenCanonicalFile(filepath.Base(path))
 	if err != nil {
 		return statManifestHeader{}, nil, err
 	}

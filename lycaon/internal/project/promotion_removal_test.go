@@ -426,7 +426,7 @@ func TestEmptyDraftNeedsAnIntactPlanToDiscardGitFiles(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			f, reg := newPromotionCrashFixtureWithGit(t, true)
 			leaveOnlyFinderMetadata(t, f.source)
-			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, finderFile)))
+			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, fseffect.FinderFile)))
 			init := func(_ context.Context, dir string) error {
 				return os.MkdirAll(filepath.Join(dir, ".git", "objects"), 0o700)
 			}
@@ -468,7 +468,7 @@ func TestEmptyDraftNeedsAnIntactPlanToDiscardGitFiles(t *testing.T) {
 func TestFinderNameDoesNotHideADirectory(t *testing.T) {
 	f, reg := newPromotionCrashFixture(t)
 	leaveOnlyFinderMetadata(t, f.source)
-	path := filepath.Join(f.source, finderFile)
+	path := filepath.Join(f.source, fseffect.FinderFile)
 	testutil.FailErr(t, "remove Finder file", os.Remove(path))
 	testutil.FailErr(t, "create same-named folder", os.Mkdir(path, 0o700))
 	if empty, err := dirIsEmpty(f.source); err != nil || empty {
@@ -480,7 +480,7 @@ func TestFinderNameDoesNotHideADirectory(t *testing.T) {
 		t.Fatal("cancellation discarded the only copy of the directory")
 	}
 	stage, _ := promotionPaths(f.projectID, f.destination)
-	if info, err := os.Lstat(filepath.Join(stage, finderFile)); err != nil || !info.IsDir() {
+	if info, err := os.Lstat(filepath.Join(stage, fseffect.FinderFile)); err != nil || !info.IsDir() {
 		t.Fatalf("directory did not survive: %v", err)
 	}
 }
@@ -514,7 +514,7 @@ func TestInterruptedRemovalCannotAdoptAReplacementPlan(t *testing.T) {
 				t.Fatalf("stop before first unlink: %v", err)
 			}
 			leaveOnlyFinderMetadata(t, f.source)
-			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, finderFile)))
+			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, fseffect.FinderFile)))
 			if initial == "plan lost" {
 				testutil.FailErr(t, "lose plan", os.Remove(stageFilePath(p, stageManifestFilename)))
 			} else {

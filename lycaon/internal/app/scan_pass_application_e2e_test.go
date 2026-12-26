@@ -14,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancadence "github.com/lycaon/lycaon/internal/scan/cadence"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
@@ -21,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scan/scantest"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -45,7 +48,7 @@ type scanPassApp struct {
 	pass1                   string
 }
 
-func newScanPassApp(t *testing.T) *scanPassApp {
+func newScanPassApp(t *testing.T, shared repochange.SettleStatus) *scanPassApp {
 	t.Helper()
 	t.Setenv("LYCAON_LLM_MOCK", "1")
 	t.Setenv("LYCAON_API_TOKEN", "test-token")
@@ -68,7 +71,7 @@ func newScanPassApp(t *testing.T) *scanPassApp {
 	if f.cadence, ok = f.obligation.Full.(*scancadence.Service); !ok {
 		t.Fatalf("obligation.Full = %T, want *cadence.Service", f.obligation.Full)
 	}
-	// Only the scanner binaries are replaced.
+	// The scanner returns fixture findings for each real capture.
 	registry := &scantest.MockRegistry{Scanners: []scanbase.CodeScanner{
 		&scantest.MockScanner{IDVal: "lycaon-sast", CategoryList: []wire.ScanCategory{wire.ScanCategorySAST, wire.ScanCategorySecurity}},
 	}}
@@ -78,9 +81,9 @@ func newScanPassApp(t *testing.T) *scanPassApp {
 		return fullPassParams(), nil
 	}
 
-	f.createProjects(t)
+	f.createProjects(t, shared)
 	f.requestPasses(t, store)
-	f.finishProjectOneScans(t)
+	f.finishProjectOneScans(t, shared)
 	return f
 }
 
@@ -88,10 +91,16 @@ func fullPassParams() map[string]any {
 	return map[string]any{"categories": []any{"sast"}, "full": true, "gate": "complete"}
 }
 
-func (f *scanPassApp) createProjects(t *testing.T) {
+func (f *scanPassApp) createProjects(t *testing.T, shared repochange.SettleStatus) {
 	t.Helper()
 	testutil.FailErr(t, "seed shared", os.WriteFile(filepath.Join(f.dirShared, "shared.go"), []byte("package shared\n"), 0o644))
 	testutil.FailErr(t, "seed app", os.WriteFile(filepath.Join(f.dirApp, "app.go"), []byte("package app\n"), 0o644))
+	// The fixture files never change. Establish both watches before
+	// attachment so delivery evidence is independent of kernel scheduling.
+	repochangetest.ControlStream(t, f.dirShared, shared)
+	repochangetest.ControlStream(t, f.dirApp, repochange.SettleQuiet)
+	repochangetest.Watch(t, f.dirShared)
+	repochangetest.Watch(t, f.dirApp)
 	sharedRoot := []project.AttachRootParams{{Path: f.dirShared, Label: "shared"}}
 	created, err := f.projects.Create(t.Context(), project.CreateParams{Name: "proj-one", Roots: sharedRoot})
 	testutil.FailErr(t, "create proj1", err)
@@ -155,7 +164,7 @@ func (f *scanPassApp) requestPasses(t *testing.T, store *db.Store) {
 
 // finishProjectOneScans completes the scan of each proj1 root. No profile may
 // read recovery files, so the coordinator cannot see the app root's second finding.
-func (f *scanPassApp) finishProjectOneScans(t *testing.T) {
+func (f *scanPassApp) finishProjectOneScans(t *testing.T, shared repochange.SettleStatus) {
 	t.Helper()
 	for range 2 {
 		claimed, err := f.scans.Runs.ClaimNext(t.Context())
@@ -178,6 +187,18 @@ func (f *scanPassApp) finishProjectOneScans(t *testing.T) {
 		}
 		done, err := f.scans.Reads.Get(t.Context(), claimed.ID)
 		testutil.FailErr(t, "Get proj1 done", err)
+		quality, coverage := sourcesnapshot.CaptureExact, wire.ScanCoverageComplete
+		if claimed.CanonicalPath == scanRootPath(f.dirShared) && shared == repochange.SettleUnsettled {
+			quality, coverage = sourcesnapshot.CaptureObserved, wire.ScanCoveragePartial
+		}
+		if claimed.SourceSnapshotID == "" || done.SourceSnapshotID != claimed.SourceSnapshotID ||
+			claimed.SourceCaptureQuality != string(quality) || done.SourceCaptureQuality != string(quality) ||
+			claimed.SourceAdmissionMode != string(sourcesnapshot.AdmissionScope) || done.SourceAdmissionMode != claimed.SourceAdmissionMode ||
+			done.CoverageStatus != coverage {
+			t.Fatalf("scan %s from %s (%s, %s) finished on %s (%s, %s) with coverage %s, want %s and %s",
+				claimed.CanonicalPath, claimed.SourceSnapshotID, claimed.SourceCaptureQuality, claimed.SourceAdmissionMode,
+				done.SourceSnapshotID, done.SourceCaptureQuality, done.SourceAdmissionMode, done.CoverageStatus, quality, coverage)
+		}
 		f.cadence.OnTerminal(t.Context(), *done)
 	}
 }
@@ -216,8 +237,13 @@ func bindsScanPasses(tctx tools.ToolContext, rootID string, epoch int64) bool {
 	return readers != nil && readers.ScanPasses != nil
 }
 
+func TestApplicationScanPassRequiresCompleteCoverageOfBothRoots(t *testing.T) {
+	f := newScanPassApp(t, repochange.SettleUnsettled)
+	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusFailed)
+}
+
 func TestApplicationScanPassAnswersEachSessionByWhatItMaySee(t *testing.T) {
-	f := newScanPassApp(t)
+	f := newScanPassApp(t, repochange.SettleQuiet)
 	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusComplete)
 	f.requireStatus(t, "wf-app-p1-b", wire.ObligationStatusFailed)
 	var shared, app *scanbase.PassRootProof
@@ -254,7 +280,7 @@ func TestApplicationScanPassAnswersEachSessionByWhatItMaySee(t *testing.T) {
 }
 
 func TestApplicationScanReadersFollowTheProjectsRoots(t *testing.T) {
-	f := newScanPassApp(t)
+	f := newScanPassApp(t, repochange.SettleQuiet)
 	f.requireStatus(t, "wf-app-p1-a", wire.ObligationStatusComplete)
 	stored := f.proofs(t)
 	tctx := f.coordinatorContext(t)
@@ -304,7 +330,7 @@ func TestApplicationScanReadersFollowTheProjectsRoots(t *testing.T) {
 }
 
 func TestApplicationScanStatusListsOnlyItsProjectsPasses(t *testing.T) {
-	f := newScanPassApp(t)
+	f := newScanPassApp(t, repochange.SettleQuiet)
 	readers := f.coordinatorContext(t).Host.RecordReaders
 	// The scan and coordination binders both add to the one set of readers.
 	if readers == nil || readers.ScanStatus == nil || readers.Workers == nil {

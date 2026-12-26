@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -26,11 +25,13 @@ import (
 // no baseline: a mounted view from its journal, a materialized one from its stat manifest. A branch
 // selected by this rule says so in its metadata; one from an earlier format keeps its baseline.
 func BranchUsesCheckpoints(branchRoot string) bool {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
-		return true
-	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != "")
+	if err != nil {
+		return false
+	}
+	state := meta.folderState()
+	return state == folderMounted || state == folderMaterialized &&
+		(meta.SelectionReason != "" || adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)))
 }
 
 // materializedBranchLostItsView reports a materialized branch with no manifest to capture through,
@@ -40,7 +41,7 @@ func materializedBranchLostItsView(branchRoot string) bool {
 		return true
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized && meta.SelectionReason != ""
+	return err == nil && meta.folderState() == folderMaterialized && meta.SelectionReason != ""
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
@@ -102,9 +103,9 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 		HiddenNames: m.hiddenEngineNames(),
 		Identity:    claim.ClaimIdentity{WorkerID: binding.ID, ProjectID: projectID, ViewID: binding.ID, SourceGeneration: 1},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
-			BackingDir:     filepath.Join(metaDir, "backing"),
-			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
+			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
+			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
 			TargetRootDirs: targetDirs,
 		},
 		Grants: grants, FocusPathHints: hints, SelectionFacts: choice.Selection,
@@ -136,7 +137,10 @@ func (m *Manager) prepareMaterializedWorkspaceView(ctx context.Context, binding 
 			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 		}
 	}
-	if err := adoptMaterializedRepos(ctx, services, binding.ID, binding.Root, sources, targetDirs, cv.Prepared); err != nil {
+	if err := recovery.BindMaterializedViewToGitManager(ctx, services.privateGit, binding.ID, cv.Prepared); err != nil {
+		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
+	}
+	if err := recordMaterializedRepos(services.privateGit, binding.Root, cv.Prepared); err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
@@ -202,8 +206,6 @@ func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) 
 	return view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
 }
 
-// settleMaterializedRuntime settles a materialized branch before its data may go. It writes nothing
-// durable, because a cancel must finish on a full volume and no mount or writer record exists.
 func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot string) error {
 	clean := filepath.Clean(branchRoot)
 	branchClaimsMu.RLock()
@@ -221,25 +223,7 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 
 func isMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
-}
-
-// settleEvictedMaterializedView drops the live view of a tree retention just reclaimed.
-func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot string) error {
-	clean := filepath.Clean(branchRoot)
-	branchClaimsMu.RLock()
-	rec := branchClaimStates[clean]
-	branchClaimsMu.RUnlock()
-	if rec.layered == nil || rec.layered.engine != nil {
-		releaseBranchClaimState(clean)
-		return nil
-	}
-	if err := settleMaterializedBranchView(ctx, rec.layered); err != nil {
-		return err
-	}
-	m.forgetBranchViews(clean)
-	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	return err == nil && meta.folderState() == folderMaterialized
 }
 
 const materializedGitFormat = 1
@@ -262,54 +246,39 @@ type materializedGitView struct {
 }
 
 func materializedGitRecordPath(branchRoot string) string {
-	return filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), "materialized-git.json")
+	return filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerGit.Name())
 }
 
-// adoptMaterializedRepos hands the repositories preparation built to the private Git manager, one Git
-// view per root. Only the primary root's carries the worker's identity, which is what Git admission
-// looks a view up by. What each repository started from is recorded, because a later process that
-// re-derives this worker's changes needs it to tell which refs the worker moved.
-func adoptMaterializedRepos(
-	ctx context.Context,
-	services *layeredServices,
-	workerID, branchRoot string,
-	sources []projectroot.RootRef,
-	targetDirs map[string]string,
-	view *adapter.PreparedView,
-) error {
+// Both a new view and a rebuilt one must be identifiable after restart.
+// Use what the manager installed, including the recovered view's new ID.
+func recordMaterializedRepos(manager *privategit.Manager, branchRoot string, view *adapter.PreparedView) error {
 	record := materializedGitRecord{Format: materializedGitFormat}
-	for _, grant := range grantsForSources(sources) {
-		worktreeDir := targetDirs[grant.RootID]
-		worktreeRel, err := filepath.Rel(branchRoot, worktreeDir)
+	for _, root := range view.Roots {
+		id := view.ViewID
+		if root.RootID != view.PrimaryRootID {
+			id = privategit.SecondaryViewID(id, root.RootID)
+		}
+		binding, err := manager.MaterializedBinding(id)
 		if err != nil {
 			return err
 		}
-		gitView := materializedGitView{
-			ViewID: workerID, WorkerID: workerID, RootID: grant.RootID,
-			TrunkDir: grant.SourcePath, WorktreeDir: worktreeDir, WorktreeRel: worktreeRel,
-		}
-		if len(sources) > 1 {
-			if grant.IsPrimary {
-				gitView.BranchDir = branchRoot
-			} else {
-				gitView.ViewID, gitView.WorkerID, gitView.CoreViewID = workerID+"-"+grant.RootID, workerID+"-"+grant.RootID, workerID
-			}
-		}
-		repos := make([]privategit.SeededRepo, 0, len(view.SeededGitRepos))
-		for key, seeded := range view.SeededGitRepos {
-			rootID, repoRel, _ := strings.Cut(key, ":")
-			if rootID != grant.RootID {
-				continue
-			}
-			repos = append(repos, privategit.SeededRepo{
-				RepoRel: repoRel, PrivateGitDir: seeded.PrivateMetaDir,
-				Metrics: privategit.InitMetrics{ObjectsReused: seeded.ObjectsReused, BytesImported: seeded.BytesImported, BytesReused: seeded.BytesReused},
-			})
-		}
-		if err := adoptGitView(ctx, services, gitView, view.Core, repos, nil); err != nil {
+		rel, err := filepath.Rel(branchRoot, binding.WorktreeDir)
+		if err != nil {
 			return err
 		}
-		gitView.Repos = services.privateGit.MaterializedReposOf(gitView.ViewID)
+		if binding.RootID != root.RootID || !isLocalOrDotRel(rel) {
+			return fmt.Errorf("invalid repository binding for root %s", root.RootID)
+		}
+		gitView := materializedGitView{
+			ViewID: binding.ViewID, WorkerID: binding.WorkerID, CoreViewID: binding.CoreViewID, RootID: binding.RootID,
+			TrunkDir: binding.TrunkDir, WorktreeDir: binding.WorktreeDir, WorktreeRel: rel, Repos: binding.Installed,
+		}
+		if len(view.Roots) > 1 && id == view.ViewID {
+			gitView.BranchDir = branchRoot
+			if err := manager.BindViewBranch(id, branchRoot); err != nil {
+				return err
+			}
+		}
 		record.Views = append(record.Views, gitView)
 	}
 	raw, err := json.Marshal(record)
@@ -323,10 +292,10 @@ func adoptMaterializedRepos(
 	return err
 }
 
-func adoptGitView(ctx context.Context, services *layeredServices, gitView materializedGitView, core *layeredfs.Core, repos []privategit.SeededRepo, installed []privategit.MaterializedRepoAt) error {
+func adoptGitView(ctx context.Context, services *layeredServices, gitView materializedGitView, core *layeredfs.Core) error {
 	err := services.privateGit.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
 		ViewID: gitView.ViewID, WorkerID: gitView.WorkerID, RootID: gitView.RootID, CoreViewID: gitView.CoreViewID,
-		TrunkDir: gitView.TrunkDir, WorktreeDir: gitView.WorktreeDir, Core: core, Repos: repos, Installed: installed,
+		TrunkDir: gitView.TrunkDir, WorktreeDir: gitView.WorktreeDir, Core: core, Installed: gitView.Repos,
 	})
 	if err != nil || gitView.BranchDir == "" {
 		return err
@@ -347,29 +316,38 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			continue
 		}
 		clean := filepath.Clean(tree.Root)
-		branchClaimsMu.Lock()
-		if _, known := branchClaimStates[clean]; !known {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-			if err != nil {
-				branchClaimsMu.Unlock()
-				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
-				continue
-			}
-			root, jobID := clean, tree.JobID
-			branchClaimStates[clean] = branchClaimRecord{
-				state: snapshotFromJobMeta(clean, meta),
-				reopen: func(c context.Context) (*branchLayeredView, error) {
-					return m.reopenMaterializedBranch(c, root, jobID)
-				},
-			}
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+		if err != nil {
+			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
+			continue
 		}
-		branchClaimsMu.Unlock()
+		if meta.folderState() != folderMaterialized || m.connections.index.held(clean) != nil {
+			continue
+		}
+		m.offerMaterializedBranch(clean, tree.JobID, meta)
 		if err := m.republishLostCheckpoint(ctx, clean); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// The branch stays offered with its files and metadata, so using this worker's work reports the damage.
 			slog.WarnContext(ctx, "republish materialized checkpoint", "job_id", tree.JobID, "err", err)
-			return err
 		}
 	}
 	return nil
+}
+
+// Recovery and cancellation both release the live view before settlement can inspect the copy.
+func (m *Manager) offerMaterializedBranch(root, jobID string, meta JobMeta) {
+	branchClaimsMu.Lock()
+	defer branchClaimsMu.Unlock()
+	if _, known := branchClaimStates[root]; !known {
+		branchClaimStates[root] = branchClaimRecord{
+			state: snapshotFromJobMeta(root, meta),
+			reopen: func(ctx context.Context) (*branchLayeredView, error) {
+				return m.reopenMaterializedBranch(ctx, root, jobID)
+			},
+		}
+	}
 }
 
 // republishLostCheckpoint serves a branch whose metadata names a checkpoint no store holds: if the
@@ -424,7 +402,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	}
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
-	backing := filepath.Join(metaDir, "backing")
+	backing := filepath.Join(metaDir, enginepaths.WorkerBacking.Name())
 	if err := os.RemoveAll(backing); err != nil {
 		return nil, err
 	}
@@ -436,31 +414,33 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	parentLayers, parentIDs, err := openBranchParentLayers(ctx, services, branchRoot, meta, jobID)
+	parents, err := meta.checkedParents(ctx, branchRoot, services.recovery)
 	if err != nil {
 		return nil, err
 	}
 	view, err := eager.Reopen(ctx, adapter.ReopenRequest{
-		ViewID: viewID, RuntimeDir: filepath.Join(m.branchRoot, adapterRuntimeDirName, filepath.Base(filepath.Dir(branchRoot))),
+		ViewID: viewID, RuntimeDir: workerRuntimeDir(m.branchRoot, branchRoot),
 		BackingDir: backing, StatManifestPath: enginepaths.StatManifestForBranchRoot(branchRoot),
-		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), ParentLayers: parentLayers,
+		WorkspaceDirs: targets, PristineDir: enginepaths.PristineTreeForBranchRoot(branchRoot), ParentLayers: parents.Layers,
 	})
 	if err != nil {
 		return nil, err
 	}
 	projectID := filepath.Base(filepath.Dir(branchRoot))
-	if journal, err := services.recovery.LoadWorkerJournal(jobID); err == nil && journal.ProjectID != "" {
+	if journal, err := services.recovery.LoadWorkerJournal(jobID); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	} else if err == nil && journal.ProjectID != "" {
 		projectID = journal.ProjectID
 	}
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:     claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: viewID, SourceGeneration: 1},
 		Hooks:        claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentLayers: parentLayers, ParentCheckpointIDs: parentIDs,
+		ParentLayers: parents.Layers, ParentCheckpointIDs: parents.CheckpointIDs,
 	}, eager, view)
 	if err != nil {
 		return nil, err
 	}
-	if err := readoptMaterializedRepos(ctx, services, branchRoot, view.Core); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := readoptMaterializedRepos(ctx, services, branchRoot, view.Core); err != nil {
 		return nil, errors.Join(err, rollBackClaim(ctx, services, jobID, viewID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
@@ -486,7 +466,7 @@ func parkIdleView(view *adapter.PreparedView) {
 
 // adoptRecoveredMaterializedView gives a view recovery rebuilt on the materialized adapter what a
 // claim gives a new one.
-func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot, jobID, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot, jobID, projectID string, parents []string, adp adapter.Adapter, view *adapter.PreparedView) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
@@ -494,10 +474,13 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:            claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
 		Hooks:               claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot, jobID),
+		ParentCheckpointIDs: parents,
 	}, adp, view)
 	if err != nil {
 		return err
+	}
+	if err := recordMaterializedRepos(services.privateGit, branchRoot, view); err != nil {
+		return errors.Join(err, rollBackClaim(ctx, services, jobID, view.ViewID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
 	if err != nil {
@@ -509,7 +492,7 @@ func (m *Manager) adoptRecoveredMaterializedView(ctx context.Context, branchRoot
 
 // materializedViewOf finds a branch's materialized view: the live one, one an earlier process left
 // that recovery offered, or, for a read alone, one reopened just to list changes.
-func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.PreparedView, bool, error) {
+func materializedViewOf(ctx context.Context, branchRoot string, storage *recovery.WorkingProof) (*adapter.PreparedView, bool, error) {
 	clean := filepath.Clean(branchRoot)
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[clean]
@@ -521,55 +504,63 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		if _, err := rec.reopen(ctx); err != nil {
 			return nil, true, err
 		}
-		return materializedViewOf(ctx, clean)
+		return materializedViewOf(ctx, clean, storage)
 	}
 	manifest := enginepaths.StatManifestForBranchRoot(clean)
-	if !adapter.HasStatManifest(manifest) {
+	if _, err := os.Lstat(manifest); errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
+	} else if err != nil {
+		return nil, true, err
 	}
-	view, err := reopenForRead(ctx, clean, manifest)
+	view, err := reopenForRead(ctx, clean, manifest, storage)
 	return view, true, err
 }
 
-func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.PreparedView, error) {
+func reopenForRead(ctx context.Context, branchRoot, manifest string, storage *recovery.WorkingProof) (*adapter.PreparedView, error) {
 	metaDir, viewID := enginepaths.MetaDirForBranchRoot(branchRoot), filepath.Base(branchRoot)+"-read"
+	meta, err := LoadJobMeta(metaDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	parents, err := meta.surveyParents(ctx, branchRoot, storage)
+	if err != nil {
+		return nil, err
+	}
 	eager := adapter.NewEagerCopyAdapter()
 	if view, ok := eager.LoadedView(viewID); ok {
 		return view, nil
 	}
-	meta, _ := LoadJobMeta(metaDir)
-	parentLayers, _, err := openBranchParentLayers(ctx, nil, branchRoot, meta, "")
-	if err != nil {
-		return nil, err
-	}
-	return eager.Reopen(ctx, adapter.ReopenRequest{ViewID: viewID, RuntimeDir: filepath.Join(metaDir, "read"), BackingDir: filepath.Join(metaDir, "read", "backing"), StatManifestPath: manifest, ParentLayers: parentLayers})
+	cache := filepath.Join(metaDir, enginepaths.WorkerReadCache.Name())
+	return eager.Reopen(ctx, adapter.ReopenRequest{
+		ViewID: viewID, RuntimeDir: cache, BackingDir: filepath.Join(cache, enginepaths.WorkerBacking.Name()),
+		StatManifestPath: manifest, ParentLayers: parents.Layers,
+	})
 }
 
-func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
-	view, ok, err := materializedViewOf(ctx, branchRoot)
+func materializedDivergencePaths(ctx context.Context, branchRoot string, use BranchUse, storage *recovery.WorkingProof) ([]layeredfs.QualifiedPath, bool, error) {
+	view, ok, err := materializedViewOf(ctx, branchRoot, storage)
 	if !ok || err != nil {
 		return nil, ok, err
+	}
+	// After settlement the adapter no longer owns Git. Disposal verifies
+	// the repositories on disk in the same walk as the other files.
+	if use != ReleaseEmptyBranch {
+		branchClaimsMu.RLock()
+		layered := branchClaimStates[filepath.Clean(branchRoot)].layered
+		branchClaimsMu.RUnlock()
+		if err := checkMaterializedRepositories(branchRoot, layered); err != nil {
+			return nil, true, err
+		}
 	}
 	changed, _, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
 	if err != nil {
 		return nil, true, err
 	}
-	out := make([]string, 0, len(changed))
-	for _, qp := range changed {
-		if consumer.IsInternalStoragePath(qp.Rel) {
-			continue
-		}
-		p := qp.Rel
-		if len(view.Roots) > 1 {
-			p = qp.RootID + "/" + qp.Rel
-		}
-		out = append(out, p)
-	}
-	return out, true, nil
+	return changed, true, nil
 }
 
 func materializedChangedWorkingFiles(ctx context.Context, branchRoot string) ([]recovery.ChangedWorkingFile, error) {
-	view, ok, err := materializedViewOf(ctx, branchRoot)
+	view, ok, err := materializedViewOf(ctx, branchRoot, nil)
 	if err != nil {
 		return nil, err
 	}

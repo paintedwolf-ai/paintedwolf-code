@@ -439,7 +439,7 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
-			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
+			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
 		if !comp.Committed {

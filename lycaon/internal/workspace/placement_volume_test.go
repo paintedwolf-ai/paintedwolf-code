@@ -440,7 +440,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	if _, err := AcquireBranchUse(t.Context(), binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("acquire err = %v", err)
 	}
-	if err := EvictJobTree(t.Context(), binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
+	if err := EvictJobTree(t.Context(), binding.Root, nil); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("evict err = %v", err)
 	}
 	TouchBranchUse(binding.Root)
@@ -475,6 +475,13 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	if len(trees) != 1 || trees[0].Unavailable || !trees[0].Present || trees[0].Root != binding.Root {
 		t.Fatalf("trees after remount = %+v", trees)
 	}
+	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("unpublished edit after remount: %v", err)
+	}
+	if raw, err := os.ReadFile(edit); err != nil || string(raw) != "kept" {
+		t.Fatalf("lost edit after remount: %q %v", raw, err)
+	}
+	testutil.FailErr(t, "withdraw edit", os.Remove(edit))
 	testutil.FailErr(t, "destroy after remount", fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 	registry, err := workerplacement.Load(fixture.state)
 	testutil.FailErr(t, "registry", err)
@@ -499,7 +506,7 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	if len(trees) != 1 || trees[0].Root != binding.Root || !trees[0].Present || trees[0].AllocatedBytes <= 0 {
 		t.Fatalf("trees = %+v", trees)
 	}
-	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), binding.Root))
+	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), binding.Root, nil))
 	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
 		t.Fatalf("evicted tree remains: %v", err)
 	}
@@ -545,7 +552,7 @@ func TestStateFolderTreeWinsOverAStaleRecordAfterRestore(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	restored := fixture.mgr.jobRoot(project, "job")
 	testutil.FailErr(t, "restore tree", os.MkdirAll(restored, 0o750))
-	restoredMeta := filepath.Join(enginepaths.MetaDirForBranchRoot(restored), jobMetaFileName)
+	restoredMeta := filepath.Join(enginepaths.MetaDirForBranchRoot(restored), enginepaths.WorkerRecord.Name())
 
 	logical, ok, err := workerplacement.LogicalFromPhysical(fixture.state, binding.Root)
 	testutil.FailErr(t, "logical", err)

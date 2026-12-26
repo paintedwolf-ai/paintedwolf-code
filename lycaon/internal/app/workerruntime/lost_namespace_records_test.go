@@ -24,7 +24,17 @@ func TestSettlingAnUnreleasedViewReportsTheScopeItsWorkingLogNames(t *testing.T)
 		f.publish(task, view, "cp-A")
 		testutil.FailErr(t, "delete after the barrier", view.Core.Unlink(keep, false))
 
-		report := f.boot().Recovery.RecoverWorkerRuntime(t.Context(), task.ID)
+		coord := f.boot().Recovery
+		report := coord.RecoverWorkerRuntime(t.Context(), task.ID)
+		before, err := coord.LoadWorkerJournal(task.ID)
+		testutil.FailErr(t, "read interruption", err)
+		again := f.boot().Recovery
+		repeated := again.RecoverWorkerRuntime(t.Context(), task.ID)
+		after, err := again.LoadWorkerJournal(task.ID)
+		testutil.FailErr(t, "read after another restart", err)
+		if repeated.Interrupted == nil || len(before.Transitions) != len(after.Transitions) {
+			t.Fatalf("same interruption recorded again: %d -> %d, %+v", len(before.Transitions), len(after.Transitions), repeated)
+		}
 		if !report.Deletable() || report.Interrupted == nil || report.Interrupted.UnknownScope || !slices.Contains(report.Interrupted.AffectedPaths, keep) {
 			t.Fatalf("the logged deletion must be reported: %+v", report)
 		}
@@ -40,7 +50,17 @@ func TestSettlingAnUnreleasedViewReportsTheScopeItsWorkingLogNames(t *testing.T)
 		f.publish(task, view, "cp-A")
 		mutate(t, view, "unsealed-after-A\n")
 
-		report := f.boot().Recovery.RecoverWorkerRuntime(t.Context(), task.ID)
+		coord := f.boot().Recovery
+		report := coord.RecoverWorkerRuntime(t.Context(), task.ID)
+		before, err := coord.LoadWorkerJournal(task.ID)
+		testutil.FailErr(t, "read interruption", err)
+		again := f.boot().Recovery
+		repeated := again.RecoverWorkerRuntime(t.Context(), task.ID)
+		after, err := again.LoadWorkerJournal(task.ID)
+		testutil.FailErr(t, "read after another restart", err)
+		if repeated.Interrupted == nil || len(before.Transitions) != len(after.Transitions) {
+			t.Fatalf("same interruption recorded again: %d -> %d, %+v", len(before.Transitions), len(after.Transitions), repeated)
+		}
 		if !report.Deletable() || report.Interrupted == nil || report.Interrupted.UnknownScope || !slices.Contains(report.Interrupted.AffectedPaths, primaryPath) {
 			t.Fatalf("report %+v", report)
 		}
@@ -57,7 +77,17 @@ func TestSettlingAnUnreleasedViewReportsTheScopeItsWorkingLogNames(t *testing.T)
 		testutil.FailErr(t, "delete after the barrier", view.Core.Unlink(keep, false))
 		testutil.FailErr(t, "lose the log", os.Remove(filepath.Join(view.BackingDir, "journal", "working.log")))
 
-		report := f.boot().Recovery.RecoverWorkerRuntime(t.Context(), task.ID)
+		coord := f.boot().Recovery
+		report := coord.RecoverWorkerRuntime(t.Context(), task.ID)
+		before, err := coord.LoadWorkerJournal(task.ID)
+		testutil.FailErr(t, "read interruption", err)
+		again := f.boot().Recovery
+		repeated := again.RecoverWorkerRuntime(t.Context(), task.ID)
+		after, err := again.LoadWorkerJournal(task.ID)
+		testutil.FailErr(t, "read after another restart", err)
+		if repeated.Interrupted == nil || len(before.Transitions) != len(after.Transitions) {
+			t.Fatalf("same interruption recorded again: %d -> %d, %+v", len(before.Transitions), len(after.Transitions), repeated)
+		}
 		if !report.Deletable() || report.Interrupted == nil || !report.Interrupted.UnknownScope {
 			t.Fatalf("lost records must be reported: %+v", report)
 		}

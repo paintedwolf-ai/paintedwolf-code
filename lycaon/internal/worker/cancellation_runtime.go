@@ -18,7 +18,7 @@ var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 
 // WorkerRuntimeSettler proves a worker's view and writers are gone before cancellation commits.
 type WorkerRuntimeSettler interface {
-	SettleBranchRuntime(ctx context.Context, jobID, root string) error
+	SettleBranchRuntime(ctx context.Context, root string, publish func()) error
 }
 
 // CanceledWorkRetainer keeps a canceled worker's unpromoted bytes before its tree is deleted.
@@ -46,8 +46,11 @@ func (b *BranchService) retryOnFullDisk(write func() error) error {
 
 // settleCanceledRuntime runs on every cancellation path because each one finishes here. On
 // failure the job stays cancel-requested, so maintenance retries it and its data stays put.
-func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string) error {
-	task, ok := b.store.getTask(ctx, jobID)
+func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string, publish func()) error {
+	task, ok, err := b.store.readTask(ctx, jobID)
+	if err != nil {
+		return err
+	}
 	if !ok || task.Status.IsTerminal() || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return nil
 	}
@@ -55,9 +58,11 @@ func (b *BranchService) settleCanceledRuntime(ctx context.Context, jobID string)
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	if settler, ok := ws.(WorkerRuntimeSettler); ok {
-		if err := settler.SettleBranchRuntime(ctx, jobID, task.WorkspaceRoot); err != nil {
+		if err := settler.SettleBranchRuntime(ctx, task.WorkspaceRoot, publish); err != nil {
 			return err
 		}
+	} else {
+		publish()
 	}
 	if err := workspace.RefuseMountedBranch(task.WorkspaceRoot); err != nil {
 		return err

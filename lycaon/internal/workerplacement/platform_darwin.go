@@ -5,7 +5,6 @@ package workerplacement
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"golang.org/x/sys/unix"
 )
@@ -57,6 +56,10 @@ const backupExcludeAttribute = "com.apple.metadata:com_apple_backup_excludeItem"
 func excludeFromBackupsAndIndexing(folder string) error {
 	return errors.Join(
 		unix.Setxattr(folder, backupExcludeAttribute, backupExcludeValue, 0),
-		writeFolderFile(filepath.Join(folder, ".metadata_never_index"), nil),
+		writeExclusions(folder),
 	)
+}
+
+func exclusionFiles() map[string]string {
+	return map[string]string{".metadata_never_index": ""}
 }

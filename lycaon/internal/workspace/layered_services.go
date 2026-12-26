@@ -58,10 +58,16 @@ func OpenPrivateGit(branchRoot string) (*privategit.Manager, error) {
 	return privategit.NewManager(privategit.ManagerConfig{BackingDir: enginepaths.PrivateGitDirUnder(branchRoot)})
 }
 
+// workerRuntimeDir places new and rebuilt views under the same project key.
+// Recovery uses the actual directory saved with the mount identity.
+func workerRuntimeDir(base, root string) string {
+	return filepath.Join(base, adapterRuntimeDirName, filepath.Base(filepath.Dir(root)))
+}
+
 // branchRuntimeDir is the adapter runtime directory of a branch's project, beside its branches.
 func branchRuntimeDir(branchRoot string) string {
 	clean := filepath.Clean(branchRoot)
-	return filepath.Join(filepath.Dir(filepath.Dir(clean)), adapterRuntimeDirName, filepath.Base(filepath.Dir(clean)))
+	return workerRuntimeDir(filepath.Dir(filepath.Dir(clean)), clean)
 }
 
 // BranchGitObjectStores are the engine's retained object stores a branch's repositories borrow from,
@@ -179,7 +185,10 @@ func adoptClaimedView(cv *claim.ClaimedView, projectID string, coordinator *reco
 	if err != nil {
 		return err
 	}
-	mountPaths := connectionMountPaths(connections)
+	mountPaths := make([]string, 0, len(connections))
+	for _, connection := range connections {
+		mountPaths = append(mountPaths, connection.MountPath)
+	}
 	if len(mountPaths) == 0 {
 		for _, root := range prepared.Roots {
 			mountPaths = append(mountPaths, root.WorkspacePath)
@@ -238,51 +247,56 @@ func BranchProcessRecorder(branchRoot string) func(pid int) error {
 }
 
 // PublishBranchCheckpoint publishes a branch's private changes under the adapter's barrier. It runs at
-// worker completion, the boundary every view shares; only a mounted view has any other. handled is
-// false for a branch of an earlier format, whose changes its baseline captures instead.
-func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (handled bool, err error) {
+// worker completion. An empty ID without an error selects baseline capture for an earlier format.
+func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (string, error) {
 	branchClaimsMu.RLock()
 	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
 	branchClaimsMu.RUnlock()
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
-			return true, fmt.Errorf("reopen materialized view: %w", err)
+			return "", fmt.Errorf("reopen materialized view: %w", err)
 		}
 		rec.layered = layered
 		ok = true
 	}
 	if ok && rec.layered != nil {
-		return true, publishLayeredCheckpoint(ctx, branchRoot, rec.layered)
+		return publishLayeredCheckpoint(ctx, branchRoot, rec.layered)
 	}
 	if materializedBranchLostItsView(branchRoot) {
 		// An empty baseline would seal the whole tree as this worker's change.
-		return true, fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
+		return "", fmt.Errorf("worker branch %s has no view to capture through", branchRoot)
 	}
-	return false, nil
+	return "", nil
 }
 
 // publishLayeredCheckpoint journals the publication around the transaction: a crash between the two
 // leaves a begun phase that recovery treats as interrupted, and only a committed transition names
 // the checkpoint a worker can rebuild from. The branch metadata then points promotion at it.
-func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView) error {
+func publishLayeredCheckpoint(ctx context.Context, branchRoot string, view *branchLayeredView) (string, error) {
+	if err := checkMaterializedRepositories(branchRoot, view); err != nil {
+		return "", err
+	}
 	checkpointID := fmt.Sprintf("%s-%s", view.viewID, uuid.NewString()[:8])
 	coordinator := view.services.recovery
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateBegin, checkpointID, publishOperation, nil, false); err != nil {
-		return err
+		return "", err
 	}
 	result, err := publishWithPrivateGit(ctx, view, checkpointID)
 	if err != nil {
 		_, stateErr := view.services.coordinator.RecordCheckpointFailure(view.viewID, checkpointID, adapter.ReasonBarrierFailed, err.Error())
-		return errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
+		return "", errors.Join(err, stateErr, coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateFailed, checkpointID, publishOperation, nil, false))
 	}
 	if err := coordinator.RecordTransition(view.workerID, view.viewID, recovery.PhasePublication, recovery.StateCommitted, checkpointID, publishOperation, nil, false); err != nil {
-		return err
+		return "", err
 	}
 	if _, err := view.services.coordinator.RecordCheckpointPublished(view.viewID, result.Manifest.CheckpointID); err != nil {
-		return err
+		return "", err
 	}
-	return recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID)
+	if err := recordBranchCheckpoint(branchRoot, coordinator.CheckpointStore(), result.Manifest.CheckpointID); err != nil {
+		return "", err
+	}
+	return result.Manifest.CheckpointID, nil
 }
 
 func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpointID string) error {
@@ -316,37 +330,56 @@ func checkpointManifestExists(storeDir, checkpointID string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// branchCheckpointStoreDir names the store holding checkpointID for branchRoot: the store the branch
-// recorded, or the recovery store beside its worker branches when a restore moved the data folder.
-func branchCheckpointStoreDir(branchRoot string, meta JobMeta, checkpointID string) string {
-	if checkpointManifestExists(meta.CheckpointStoreDir, checkpointID) {
-		return meta.CheckpointStoreDir
-	}
+// branchCheckpointStoreDir names the recorded store, or the one beside
+// the worker branches after a restore. A failed stat must not select another store.
+func branchCheckpointStoreDir(branchRoot string, meta JobMeta, checkpointID string) (string, error) {
 	stateRoot := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Clean(branchRoot))))
 	beside := filepath.Join(enginepaths.WorkerRecoveryRootUnder(stateRoot), "checkpoints")
-	if checkpointManifestExists(beside, checkpointID) {
-		return beside
+	for _, dir := range []string{meta.CheckpointStoreDir, beside} {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		path := filepath.Join(dir, "checkpoints", checkpointID, "manifest.json")
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("checkpoint manifest %q is not a file", path)
+		}
+		return dir, nil
 	}
-	return ""
+	return "", nil
 }
 
-// BranchCheckpoint names the store and checkpoint a branch last published.
-func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
+// ReadBranchCheckpoint distinguishes a branch without a publication from
+// an unreadable record. A missing manifest never opens a new store.
+func ReadBranchCheckpoint(branchRoot string) (storeDir, checkpointID string, err error) {
 	clean := strings.TrimSpace(branchRoot)
 	if clean == "" {
-		return "", "", false
+		return "", "", nil
 	}
-	clean = filepath.Clean(clean)
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(clean)))
 	if err != nil || meta.LastPublishedCheckpointID == "" {
-		return "", "", false
+		return "", "", err
 	}
-	storeDir = branchCheckpointStoreDir(clean, meta, meta.LastPublishedCheckpointID)
+	storeDir, err = branchCheckpointStoreDir(clean, meta, meta.LastPublishedCheckpointID)
+	if err != nil {
+		return "", "", err
+	}
 	if storeDir == "" {
-		// A recorded checkpoint that is gone stays named, so loading it fails instead of finding none.
-		storeDir = meta.CheckpointStoreDir
+		return meta.CheckpointStoreDir, meta.LastPublishedCheckpointID, fmt.Errorf("%w: %q", checkpoint.ErrCheckpointNotFound, meta.LastPublishedCheckpointID)
 	}
-	return storeDir, meta.LastPublishedCheckpointID, storeDir != ""
+	return storeDir, meta.LastPublishedCheckpointID, nil
+}
+
+// BranchCheckpoint reports whether the branch has a known published checkpoint.
+func BranchCheckpoint(branchRoot string) (storeDir, checkpointID string, ok bool) {
+	dir, id, err := ReadBranchCheckpoint(branchRoot)
+	return dir, id, id != "" && (err == nil || errors.Is(err, checkpoint.ErrCheckpointNotFound))
 }
 
 // privateGitSnapshot captures each root's private refs and exports the objects those refs add, beside

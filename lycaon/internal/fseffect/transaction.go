@@ -206,25 +206,30 @@ func CreateExclusive(req ReplaceRequest) (Result, error) {
 // IsStagingTempName reports whether name matches the staging filename pattern
 // written by Replace and CreateExclusive (".<target>.<24-hex>.tmp").
 func IsStagingTempName(name string) bool {
+	return StagingTarget(name) != ""
+}
+
+// StagingTarget gives the intended basename, or empty for an unrelated file.
+func StagingTarget(name string) string {
 	if !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tmp") {
-		return false
+		return ""
 	}
 	trimmed := strings.TrimSuffix(name[1:], ".tmp")
 	dot := strings.LastIndexByte(trimmed, '.')
 	if dot <= 0 {
-		return false
+		return ""
 	}
 	nonce := trimmed[dot+1:]
 	if len(nonce) != 24 {
-		return false
+		return ""
 	}
 	for i := range len(nonce) {
 		c := nonce[i]
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
+			return ""
 		}
 	}
-	return true
+	return trimmed[:dot]
 }
 
 // PathLocation scopes an effect to a file's immediate parent.

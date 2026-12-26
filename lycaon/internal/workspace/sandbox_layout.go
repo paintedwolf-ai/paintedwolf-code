@@ -161,8 +161,9 @@ func createWorkerWorkspace(
 	}
 	binding.Preparation = placementPreparation(decision)
 	if err := snapshotSourceRoots(ctx, m, services.recovery, binding, sources.Roots, parentCheckpointID, decision); err != nil {
-		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(ctx, binding))
+		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding))
 	}
+	binding.preparing = ""
 	return binding, layout, nil
 }
 
@@ -271,7 +272,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, checkpoints *recovery.
 			UnreadableEntries: view.Materialize.UnreadableEntries, NotClonableReason: decision.Reason,
 		})
 		m.recordBranchViews(binding.Root, choice, view)
-		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv, hints)
+		err = markSnapshotCompleteWithClaim(binding.Root, choice, view, cv.Metadata.JournalPath, cv.Metadata.Checkpoints.ParentCheckpointIDs, hints)
 		if err == nil {
 			m.advanceIncarnation(binding.Root)
 		}

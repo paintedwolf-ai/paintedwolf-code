@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -78,8 +79,10 @@ type engineFixture struct {
 	writeHook func(dir, name string, raw []byte) error
 	faults    recovery.FaultInjector
 	engine    *Runtime
+	git       *privategit.Manager
 	// bound is the selector whose adapters hold the running engine's views.
-	bound *adapter.Selector
+	bound   *adapter.Selector
+	mounted bool
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
 	selector *adapter.Selector
 }
@@ -112,7 +115,10 @@ func (f *engineFixture) boot() *Runtime {
 	root := enginepaths.WorkerRecoveryRootUnder(f.stateRoot)
 	store, err := checkpoint.NewStore(filepath.Join(root, "checkpoints"))
 	testutil.FailErr(f.t, "open checkpoint store", err)
+	f.git, err = workspace.OpenPrivateGit(engine.BranchRoot)
+	testutil.FailErr(f.t, "open worker repositories", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		GitManager: f.git, GitStore: f.git.Store(),
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, CurrentBootID: "test-boot",
 		ProcessCtrl:     recovery.RecordedProcessController{},
 		MountReconciler: recovery.ConnectionReconciler{Recoveries: map[adapter.AdapterID]adapter.ConnectionRecovery{adapter.AdapterFUSELinux: f.script}},
@@ -133,7 +139,8 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.bound = selector
-	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
+	f.mounted = false
+	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithPrivateGit(f.git).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
 
@@ -157,7 +164,12 @@ func mountedSelector() *adapter.Selector {
 func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	f.t.Helper()
 	ctx := f.t.Context()
-	f.bindWorkspace(mountedSelector())
+	if !f.mounted {
+		f.bindWorkspace(mountedSelector())
+		_, err := f.engine.Workspace.RecoverWorkerViews(ctx)
+		testutil.FailErr(f.t, "recover before claiming", err)
+		f.mounted = true
+	}
 	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
@@ -171,9 +183,9 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	if claimed.ID != id || claimed.WorkspaceRoot == "" {
 		f.t.Fatalf("claimed %+v", claimed)
 	}
-	projectKey := filepath.Base(filepath.Dir(claimed.WorkspaceRoot))
+	view := f.liveView(claimed.WorkspaceRoot)
 	testutil.FailErr(f.t, "record connection", adapter.WriteRecordedConnection(
-		filepath.Join(enginepaths.WorkerBranchesRootUnder(f.stateRoot), ".adapter", projectKey, claimed.ID),
+		view.RuntimeViewDir,
 		adapter.RecordedConnection{
 			AdapterID: adapter.AdapterFUSELinux, ViewID: claimed.ID, RootID: fixtureRootID, MountPath: claimed.WorkspaceRoot,
 			FSName: "lycaon-" + claimed.ID + "-" + fixtureRootID, DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},

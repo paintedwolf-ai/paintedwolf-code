@@ -5695,12 +5695,16 @@ CREATE TABLE worker_rounds (
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     settled_at TEXT,
-    -- The checkpoint the round published at settlement; '' when it changed nothing.
-    checkpoint_id TEXT NOT NULL DEFAULT '',
+    checkpoint_id TEXT,
+    -- Null is unknown. An empty ID means the prepared base itself.
+    start_checkpoint_id TEXT,
+    -- Capture sole use at upgrade, before a second job can release its reference.
+    legacy_folder_owners INTEGER CHECK (legacy_folder_owners >= 0),
     -- The worker's standing brief when the round was admitted, after any change the admission made.
     brief TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (worker_id, ordinal),
-    CHECK (settled_at IS NOT NULL OR checkpoint_id = ''),
+    CHECK (settled_at IS NOT NULL OR (checkpoint_id IS NULL AND legacy_folder_owners IS NULL)),
+    CHECK (settled_at IS NULL OR (checkpoint_id IS NULL) != (legacy_folder_owners IS NULL)),
     CHECK ((instruction_first_seq IS NULL) = (instruction_last_seq IS NULL)),
     CHECK (instruction_first_seq IS NULL OR (instruction_first_seq > 0 AND instruction_last_seq >= instruction_first_seq))
 ) STRICT, WITHOUT ROWID;
@@ -5709,12 +5713,17 @@ CREATE UNIQUE INDEX idx_worker_rounds_one_unsettled ON worker_rounds(worker_id) 
 
 -- A round's job belongs to the worker's session and child session.
 CREATE TRIGGER worker_rounds_job_binding BEFORE INSERT ON worker_rounds
-WHEN NOT EXISTS (
+WHEN NEW.start_checkpoint_id IS NOT NULL OR NOT EXISTS (
     SELECT 1 FROM worker_jobs j JOIN workers w ON w.id = NEW.worker_id
     WHERE j.id = NEW.job_id AND j.parent_session_id = w.session_id
       AND (j.child_session_id IS NULL OR w.child_session_id IS NULL OR j.child_session_id = w.child_session_id)
 )
 BEGIN SELECT RAISE(ABORT, 'round job belongs to another worker'); END;
+CREATE TRIGGER worker_rounds_start_binding BEFORE UPDATE OF start_checkpoint_id ON worker_rounds
+WHEN OLD.start_checkpoint_id IS NOT NULL OR NEW.settled_at IS NOT NULL OR NOT EXISTS (
+    SELECT 1 FROM worker_jobs j WHERE j.id = OLD.job_id AND COALESCE(j.workspace_relpath, '') = ''
+)
+BEGIN SELECT RAISE(ABORT, 'a round starts only at folder binding'); END;
 CREATE TRIGGER worker_rounds_settled_once BEFORE UPDATE ON worker_rounds
 WHEN OLD.settled_at IS NOT NULL OR NEW.worker_id IS NOT OLD.worker_id OR NEW.ordinal IS NOT OLD.ordinal
     OR NEW.job_id IS NOT OLD.job_id OR NEW.operation_id IS NOT OLD.operation_id

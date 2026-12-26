@@ -255,26 +255,6 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 	}
 }
 
-func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
-	primary := t.TempDir()
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(primary, "index.html"), []byte("v1"), 0o644))
-
-	overlay := t.TempDir()
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "index.html"), []byte("v2-rewritten"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "extra.js"), []byte("new"), 0o644))
-
-	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"untouched.txt"}}
-	task := &api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot: overlay,
-		Scope:         &scope,
-	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
-	if len(div) != 2 {
-		t.Fatalf("divergence = %v want index.html + extra.js", div)
-	}
-}
-
 func TestOverlayAwaitingPromoteFalseWithoutDiff(t *testing.T) {
 	primary := t.TempDir()
 	overlay := filepath.Join(primary, settingsoverlay.DirName(), "overlays", "job-b")

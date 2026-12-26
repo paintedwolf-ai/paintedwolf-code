@@ -5,7 +5,6 @@ package workerplacement
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 
 	"golang.org/x/sys/unix"
 
@@ -54,8 +53,9 @@ const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# Painted Wolf
 // the convention; .trackerignore reaches GNOME search. The dot name keeps the folder
 // out of most desktop indexers by their default settings.
 func excludeFromBackupsAndIndexing(folder string) error {
-	return errors.Join(
-		writeFolderFile(filepath.Join(folder, "CACHEDIR.TAG"), []byte(cacheDirTag)),
-		writeFolderFile(filepath.Join(folder, ".trackerignore"), nil),
-	)
+	return writeExclusions(folder)
+}
+
+func exclusionFiles() map[string]string {
+	return map[string]string{"CACHEDIR.TAG": cacheDirTag, ".trackerignore": ""}
 }
