@@ -322,7 +322,7 @@ func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
 		t.Fatalf("second output with already-presented summary failed: %v", err)
 	}
 	// Replay succeeds even after transcript pruning, while dropping WorkerSummaries fails.
-	_, err = st.DB().ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, sumID)
+	_, err = st.DB().ExecContext(ctx, `DELETE FROM messages WHERE id IN (?, ?)`, sumID, dupSumID)
 	testutil.FailErr(t, "prune summary message", err)
 	if _, err := st.Turns.SettleModelOutput(ctx, out); err != nil {
 		t.Fatalf("replay after pruning failed: %v", err)
