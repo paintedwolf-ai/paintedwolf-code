@@ -25781,6 +25781,21 @@ components:
           format: int64
         parameter_count:
           type: integer
+        session_id:
+          type: string
+          x-go-name: SessionID
+          description: Chat session of the command that asked.
+        message_id:
+          type: string
+          x-go-name: MessageID
+          description: Transcript message of the command that asked.
+        tool_call_id:
+          type: string
+          x-go-name: ToolCallID
+          description: Tool call of the command that asked.
+        statement:
+          type: string
+          description: SQL statement to review when it is not visible in the command itself.
         impacts:
           type: array
           items:

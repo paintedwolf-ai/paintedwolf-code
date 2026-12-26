@@ -9732,6 +9732,14 @@ export interface components {
             /** Format: int64 */
             generation: number;
             parameter_count: number;
+            /** @description Chat session of the command that asked. */
+            session_id?: string;
+            /** @description Transcript message of the command that asked. */
+            message_id?: string;
+            /** @description Tool call of the command that asked. */
+            tool_call_id?: string;
+            /** @description SQL statement to review when it is not visible in the command itself. */
+            statement?: string;
             impacts: components["schemas"]["DatabaseImpact"][];
         };
         /**

@@ -220,6 +220,8 @@ export function installShellNavigationSinks({ shell, projects, appStore, openSta
     );
     if (worker) {
       openWorkers(worker.id);
+    } else {
+      void revealConversation();
     }
     void revealChicklet(
       () =>
