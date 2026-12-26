@@ -51,8 +51,8 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 	run.finishOpTracker(t.Context(), fetch, outputStreamClass{}, false, outputStreamClass{}, false)
 
 	show := run.beginOpTracker()
-	show.addReadPath(run.normalizeProvenancePath(objects))
-	if urls := mustLookupCustody(t, run, show.readPaths); !slices.Equal(urls, []string{origin}) {
+	run.recordReadPath(t.Context(), show, run.normalizeProvenancePath(objects))
+	if urls := show.contentOrigins(); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("a read of the fetched store carries custody %v", urls)
 	}
 	run.finishOpTracker(t.Context(), show, outputStreamClass{}, false, outputStreamClass{}, false)
@@ -75,7 +75,7 @@ func TestContentReadCarriesTheStoresCustody(t *testing.T) {
 
 func joinFile(t *testing.T, run *programRun, source, file string) {
 	t.Helper()
-	recordOrigins, err := run.fileChangeObserver(t.Context())()
+	recordOrigins, err := run.fileChangeObserver(t.Context(), nil)()
 	testutil.FailErr(t, "read the origins", err)
 	recordOrigins(evidence.FileChange{Kind: evidence.FileJoined, Path: file, From: []string{source}})
 }
@@ -87,7 +87,7 @@ func TestAMovedFolderIsRecordedWithoutLookingAtIt(t *testing.T) {
 	run := &programRun{tc: tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}}}}
 	const origin = "https://git.example.test/org/repo.git"
 	run.provenance.origins.replace("repo/page.txt", []string{origin}, false)
-	run.recordFileChange(evidence.FileChange{Kind: evidence.FileMoved, From: []string{filepath.Join(root, "repo")}, Path: filepath.Join(root, "moved"), Folder: true}, sessionOrigins{})
+	run.recordFileChange(evidence.FileChange{Kind: evidence.FileMoved, From: []string{filepath.Join(root, "repo")}, Path: filepath.Join(root, "moved"), Folder: true}, nil, sessionOrigins{})
 	if urls := run.provenance.origins.of("moved/page.txt", sessionOrigins{}); !slices.Equal(urls, []string{origin}) {
 		t.Fatalf("the moved file has the origin %v", urls)
 	}

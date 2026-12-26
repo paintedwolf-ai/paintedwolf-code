@@ -12,9 +12,17 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
+type originPipeWriter interface {
+	AddOrigins([]string)
+}
+
+type originPipeReader interface {
+	Origins() []string
+}
+
 type outputStreamClass struct {
 	topLevel bool
-	piped    bool
+	pipe     originPipeWriter
 	redirect *trackedStagedOutput
 }
 
@@ -148,16 +156,41 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 	if staged, ok := w.(*trackedStagedOutput); ok {
 		return outputStreamClass{redirect: staged}
 	}
-	return outputStreamClass{piped: true}
+	if pw, ok := locatedRoot(w).(originPipeWriter); ok {
+		return outputStreamClass{pipe: pw}
+	}
+	return outputStreamClass{}
 }
 
-// countingStreamWriter records whether a producer wrote to its stream.
+func originPipeFromReader(r io.Reader) originPipeReader {
+	if r == nil {
+		return nil
+	}
+	if pr, ok := r.(originPipeReader); ok {
+		return pr
+	}
+	if tr, ok := r.(*trackedInputReader); ok {
+		return originPipeFromReader(tr.ReadCloser)
+	}
+	return nil
+}
+
+// countingStreamWriter records whether a producer wrote to its stream and
+// forwards read origins to an output pipe before bytes reach a concurrent
+// downstream stage.
 type countingStreamWriter struct {
-	w     io.Writer
-	bytes atomic.Int64
+	w       io.Writer
+	bytes   atomic.Int64
+	pipe    originPipeWriter
+	tracker *opProvenanceTracker
 }
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
+		if urls := c.tracker.contentOrigins(); len(urls) > 0 {
+			c.pipe.AddOrigins(urls)
+		}
+	}
 	n, err := c.w.Write(p)
 	if n > 0 {
 		c.bytes.Add(int64(n))
@@ -181,8 +214,8 @@ func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSou
 }
 
 // countProducerStream returns the producer's writer over sink and its count.
-func countProducerStream(sink io.Writer) (io.Writer, *countingStreamWriter) {
-	counter := &countingStreamWriter{w: nonNilWriter(sink)}
+func countProducerStream(sink io.Writer, pipe originPipeWriter, tracker *opProvenanceTracker) (io.Writer, *countingStreamWriter) {
+	counter := &countingStreamWriter{w: nonNilWriter(sink), pipe: pipe, tracker: tracker}
 	if mappings, ok := counter.w.(commandprogram.SourceMappingRecorder); ok {
 		return countingMappedWriter{counter: counter, mappings: mappings}, counter
 	}

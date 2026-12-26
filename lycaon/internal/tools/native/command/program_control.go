@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -197,11 +196,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	ctx, releasePins := tools.WithDraftPins(ctx)
 	defer releasePins()
 	tracker := d.run.beginOpTracker()
-	ctx = withOpTracker(ctx, tracker)
-	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
-	ctx = evidence.WithContentReadObserver(ctx, func(path string) { tracker.addReadPath(d.run.normalizeProvenancePath(path)) })
-	ctx = evidence.WithFileChangeObserver(ctx, d.run.fileChangeObserver(ctx))
-	ctx = evidence.WithFolderUnpackObserver(ctx, d.run.folderUnpackObserver(ctx))
+	ctx = d.run.observeSources(ctx, tracker)
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)

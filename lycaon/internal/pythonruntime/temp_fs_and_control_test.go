@@ -619,3 +619,162 @@ func TestInvocationMountValidationAndDefaults(t *testing.T) {
 		t.Fatalf("expected default NamespaceWorkspace, got %+v", mounts)
 	}
 }
+
+type recordingTempObserver struct {
+	reads   []string
+	changes []string
+}
+
+func (r *recordingTempObserver) Read(path string) { r.reads = append(r.reads, path) }
+func (r *recordingTempObserver) Changed(path string, replaced bool) {
+	tag := "join:"
+	if replaced {
+		tag = "replace:"
+	}
+	r.changes = append(r.changes, tag+path)
+}
+func (r *recordingTempObserver) Moved(_, _ string, _ bool) {}
+func (r *recordingTempObserver) Removed(_ string, _ bool)  {}
+
+func TestConfinedTempFSOpenDirSkipsObserver(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatalf("mkdir sub: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "note.txt"), []byte("hi"), 0o600); err != nil {
+		t.Fatalf("write note.txt: %v", err)
+	}
+	tfs, err := NewConfinedTempFS(dir, false, nil)
+	if err != nil {
+		t.Fatalf("NewConfinedTempFS: %v", err)
+	}
+	defer func() { _ = tfs.Close() }()
+	obs := &recordingTempObserver{}
+	tfs.Files = obs
+
+	df, errno := tfs.OpenFile("sub", experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("open dir sub: errno=%v", errno)
+	}
+	_ = df.Close()
+	if len(obs.reads) != 0 || len(obs.changes) != 0 {
+		t.Fatalf("opening directory reported to observer: reads=%v changes=%v", obs.reads, obs.changes)
+	}
+
+	ff, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_RDONLY, 0)
+	if errno != 0 {
+		t.Fatalf("open file sub/note.txt: errno=%v", errno)
+	}
+	_ = ff.Close()
+	if len(obs.reads) != 1 || obs.reads[0] != "sub/note.txt" || len(obs.changes) != 0 {
+		t.Fatalf("opening regular file reported reads=%v changes=%v", obs.reads, obs.changes)
+	}
+
+	// Opening an existing file for append and closing untouched must not report a change.
+	af, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open append sub/note.txt: errno=%v", errno)
+	}
+	_ = af.Close()
+	if len(obs.changes) != 0 {
+		t.Fatalf("untouched append open reported changes: %v", obs.changes)
+	}
+
+	// Writing bytes reports a real change.
+	wf, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open append write sub/note.txt: errno=%v", errno)
+	}
+	if _, errno := wf.Write([]byte("!")); errno != 0 {
+		t.Fatalf("write sub/note.txt: errno=%v", errno)
+	}
+	_ = wf.Close()
+	if len(obs.changes) != 1 || obs.changes[0] != "join:sub/note.txt" {
+		t.Fatalf("append write reported changes=%v, want [join:sub/note.txt]", obs.changes)
+	}
+
+	// Renaming an open file or its parent folder updates subsequent writes to the new name.
+	of, errno := tfs.OpenFile("sub/note.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open for rename while open: errno=%v", errno)
+	}
+	if errno := tfs.Rename("sub/note.txt", "sub/renamed.txt"); errno != 0 {
+		t.Fatalf("rename open file: errno=%v", errno)
+	}
+	if errno := tfs.Rename("sub", "moved"); errno != 0 {
+		t.Fatalf("rename parent dir of open file: errno=%v", errno)
+	}
+	if _, errno := of.Write([]byte("?")); errno != 0 {
+		t.Fatalf("write after renames: errno=%v", errno)
+	}
+	_ = of.Close()
+	if got := obs.changes[len(obs.changes)-1]; got != "join:moved/renamed.txt" {
+		t.Fatalf("write after renames reported %q, want join:moved/renamed.txt", got)
+	}
+
+	// Unlinking or overwriting an open file clears its tracked path so later writes
+	// on that handle do not taint the stale path.
+	uf, errno := tfs.OpenFile("moved/renamed.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open for unlink test: errno=%v", errno)
+	}
+	if errno := tfs.Unlink("moved/renamed.txt"); errno != 0 {
+		t.Fatalf("unlink open file: errno=%v", errno)
+	}
+	beforeUnlinkWrite := len(obs.changes)
+	if _, errno := uf.Write([]byte("stale")); errno != 0 {
+		t.Fatalf("write unlinked handle: errno=%v", errno)
+	}
+	_ = uf.Close()
+	if len(obs.changes) != beforeUnlinkWrite {
+		t.Fatalf("write to unlinked handle reported changes: %v", obs.changes[beforeUnlinkWrite:])
+	}
+
+	// Overwriting an open file via Rename also clears its tracked path.
+	if err := os.WriteFile(filepath.Join(dir, "moved", "src.txt"), []byte("s"), 0o600); err != nil {
+		t.Fatalf("write src.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "moved", "dst.txt"), []byte("d"), 0o600); err != nil {
+		t.Fatalf("write dst.txt: %v", err)
+	}
+	df2, errno := tfs.OpenFile("moved/dst.txt", experimentalsys.O_WRONLY|experimentalsys.O_APPEND, 0)
+	if errno != 0 {
+		t.Fatalf("open dst.txt: errno=%v", errno)
+	}
+	if errno := tfs.Rename("moved/src.txt", "moved/dst.txt"); errno != 0 {
+		t.Fatalf("overwrite dst.txt via Rename: errno=%v", errno)
+	}
+	beforeOverwriteWrite := len(obs.changes)
+	if _, errno := df2.Write([]byte("stale")); errno != 0 {
+		t.Fatalf("write overwritten handle: errno=%v", errno)
+	}
+	_ = df2.Close()
+	if len(obs.changes) != beforeOverwriteWrite {
+		t.Fatalf("write to overwritten handle reported changes: %v", obs.changes[beforeOverwriteWrite:])
+	}
+}
+
+func TestOpenFlagsReadsExistingContent(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name  string
+		flags OpenFlags
+		want  bool
+	}{
+		{name: "default zero", flags: 0, want: true},
+		{name: "read", flags: OpenRead, want: true},
+		{name: "read-write", flags: OpenRead | OpenWrite, want: true},
+		{name: "read-append", flags: OpenRead | OpenWrite | OpenCreate | OpenAppend, want: true},
+		{name: "write-only", flags: OpenWrite, want: false},
+		{name: "write-append", flags: OpenWrite | OpenCreate | OpenAppend, want: false},
+		{name: "write-truncate", flags: OpenWrite | OpenCreate | OpenTruncate, want: false},
+		{name: "read-write-truncate", flags: OpenRead | OpenWrite | OpenCreate | OpenTruncate, want: false},
+	}
+	for _, tc := range cases {
+		if got := tc.flags.ReadsExistingContent(); got != tc.want {
+			t.Errorf("%s: ReadsExistingContent() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

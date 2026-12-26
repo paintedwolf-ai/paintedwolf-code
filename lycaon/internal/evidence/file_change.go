@@ -9,6 +9,12 @@ type FileChange struct {
 	Path string
 	// From are the files and folders that gave Path its content.
 	From []string
+	// Program says that a program gave Path its content, which may be of all
+	// that the operation has read and received so far.
+	Program bool
+	// URLs and HasURLs carry origins already captured when the content was written.
+	URLs    []string
+	HasURLs bool
 	// Folder says that Path is a folder, and that the change holds for everything
 	// in it that has none of its own.
 	Folder bool
@@ -25,6 +31,21 @@ const (
 
 type fileChangeObserverKey struct{}
 type folderUnpackObserverKey struct{}
+type contentOriginsReaderKey struct{}
+
+// WithContentOriginsReader attaches a reader of the operation's current
+// content origins so writers can snapshot them at the exact moment of writing.
+func WithContentOriginsReader(ctx context.Context, read func() []string) context.Context {
+	return context.WithValue(ctx, contentOriginsReaderKey{}, read)
+}
+
+// CurrentContentOrigins returns the origins known to the operation at this moment.
+func CurrentContentOrigins(ctx context.Context) []string {
+	if read, ok := ctx.Value(contentOriginsReaderKey{}).(func() []string); ok && read != nil {
+		return read()
+	}
+	return nil
+}
 
 // WithFileChangeObserver attaches the recorder of file origins to ctx.
 func WithFileChangeObserver(ctx context.Context, begin func() (func(...FileChange), error)) context.Context {

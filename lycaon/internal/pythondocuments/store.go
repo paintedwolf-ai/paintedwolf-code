@@ -142,6 +142,7 @@ type RootSpec struct {
 // including unsaved editor bytes when present.
 type DocumentSnapshot struct {
 	Target     pythonruntime.CanonicalTarget
+	HostPath   string // where the content is on the host, when it is a file there
 	Revision   DocumentRevision
 	Bytes      []byte
 	Mode       fs.FileMode
@@ -157,11 +158,14 @@ type DocumentSnapshot struct {
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-	Bytes        []byte
-	Mode         fs.FileMode
-	Create       bool
+	Target              pythonruntime.CanonicalTarget
+	BaseRevision        DocumentRevision
+	Bytes               []byte
+	Mode                fs.FileMode
+	Create              bool
+	OriginURLs          []string
+	HasOriginURLs       bool
+	PreservedOriginPath string
 }
 
 // PublishDeleteRequest removes an existing file or directory through the host
@@ -175,13 +179,16 @@ type PublishDeleteRequest struct {
 // PublishMoveRequest moves an existing workspace entry to a destination path,
 // optionally carrying modified bytes if the entry was edited in the overlay.
 type PublishMoveRequest struct {
-	Source             pythonruntime.CanonicalTarget
-	SourceBaseRevision DocumentRevision
-	Target             pythonruntime.CanonicalTarget
-	TargetBaseRevision DocumentRevision
-	HasModifiedBytes   bool
-	Bytes              []byte
-	Mode               fs.FileMode
+	Source              pythonruntime.CanonicalTarget
+	SourceBaseRevision  DocumentRevision
+	Target              pythonruntime.CanonicalTarget
+	TargetBaseRevision  DocumentRevision
+	HasModifiedBytes    bool
+	Bytes               []byte
+	Mode                fs.FileMode
+	OriginURLs          []string
+	HasOriginURLs       bool
+	PreservedOriginPath string
 }
 
 // PublishMkdirRequest creates a directory through the host write door.

@@ -11,15 +11,18 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
 type fakeProvenanceStore struct {
-	mu      sync.Mutex
-	custody map[string][]string
+	mu         sync.Mutex
+	custody    map[string][]string
+	custodyErr error
 }
 
 func newFakeProvenanceStore() *fakeProvenanceStore {
@@ -33,6 +36,12 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 }
 
 func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.RecordedOrigins, error) {
+	f.mu.Lock()
+	err := f.custodyErr
+	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	return fakeOrigins{store: f, session: sessionID}, nil
 }
 
@@ -69,13 +78,12 @@ func TestOpTrackerContextAndNilSafety(t *testing.T) {
 
 	var nilTracker *opProvenanceTracker
 	nilTracker.addExchange(evidence.ExchangeProvenance{External: true})
-	nilTracker.addReadPath("a.txt")
+	nilTracker.addOrigins([]string{"https://x.example"})
 
-	tracker.addReadPath("")
-	tracker.addReadPath("a.txt")
-	tracker.addReadPath("a.txt")
-	if len(tracker.readPaths) != 1 || tracker.readPaths[0] != "a.txt" {
-		t.Fatalf("readPaths = %v, want single deduped a.txt", tracker.readPaths)
+	tracker.addOrigins([]string{""})
+	tracker.addOrigins([]string{"https://a.example", "https://a.example"})
+	if got := tracker.contentOrigins(); !slices.Equal(got, []string{"https://a.example"}) {
+		t.Fatalf("contentOrigins = %v, want single deduped https://a.example", got)
 	}
 	tracker.addExchange(evidence.ExchangeProvenance{External: true, ObservedURLs: []string{"https://x.example"}})
 	if len(tracker.exchanges) != 1 {
@@ -157,20 +165,22 @@ func TestObserveProvenanceFileReadTrackers(t *testing.T) {
 	nilRun.observeProvenanceFileRead(context.Background(), "a.txt")
 
 	run := &programRun{}
+	run.provenance.origins.replace("a.txt", []string{"https://ext.example/a"}, false)
+	run.provenance.origins.replace("b.txt", []string{"https://ext.example/b"}, false)
 	ctxTracker := &opProvenanceTracker{}
 	ctx := withOpTracker(context.Background(), ctxTracker)
 	run.observeProvenanceFileRead(ctx, "a.txt")
-	if !slices.Equal(ctxTracker.readPaths, []string{"a.txt"}) {
-		t.Fatalf("ctx tracker readPaths = %v, want [a.txt]", ctxTracker.readPaths)
+	if got := ctxTracker.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/a"}) {
+		t.Fatalf("ctx tracker origins = %v, want [https://ext.example/a]", got)
 	}
 
 	active := run.beginOpTracker()
 	run.observeProvenanceFileRead(ctx, "b.txt")
-	if !slices.Equal(active.readPaths, []string{"b.txt"}) {
-		t.Fatalf("active tracker readPaths = %v, want [b.txt]", active.readPaths)
+	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
+		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
 	}
-	if !slices.Contains(ctxTracker.readPaths, "b.txt") {
-		t.Fatalf("ctx tracker missing b.txt: %v", ctxTracker.readPaths)
+	if !slices.Contains(ctxTracker.contentOrigins(), "https://ext.example/b") {
+		t.Fatalf("ctx tracker missing b origin: %v", ctxTracker.contentOrigins())
 	}
 	if len(run.provenance.activeTrackers) != 1 {
 		t.Fatalf("activeTrackers = %d, want 1", len(run.provenance.activeTrackers))
@@ -182,35 +192,20 @@ func TestNoteInputRedirectReadRoutesCustody(t *testing.T) {
 	nilRun.noteInputRedirectRead(nil, "")
 
 	run := &programRun{}
+	run.provenance.origins.replace("a.txt", []string{"https://ext.example/a"}, false)
+	run.provenance.origins.replace("b.txt", []string{"https://ext.example/b"}, false)
 	run.noteInputRedirectRead(nil, "")
 
 	tracker := &opProvenanceTracker{}
 	run.noteInputRedirectRead(tracker, "a.txt")
-	if !slices.Equal(tracker.readPaths, []string{"a.txt"}) {
-		t.Fatalf("tracker readPaths = %v, want [a.txt]", tracker.readPaths)
+	if got := tracker.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/a"}) {
+		t.Fatalf("tracker origins = %v, want [https://ext.example/a]", got)
 	}
 
 	active := run.beginOpTracker()
 	run.noteInputRedirectRead(nil, "b.txt")
-	if !slices.Equal(active.readPaths, []string{"b.txt"}) {
-		t.Fatalf("active tracker readPaths = %v, want [b.txt]", active.readPaths)
-	}
-	if run.provenance.pipedExternalOutput {
-		t.Fatal("active tracker short-circuit must not mark piped external output")
-	}
-
-	store := newFakeProvenanceStore()
-	store.seed("sess-1", "alpha.txt", "https://ext.example/a.txt")
-	storeRun := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", RootSessionID: "chat-9"}},
-		custody: store,
-	}
-	storeRun.noteInputRedirectRead(nil, "alpha.txt")
-	if !storeRun.provenance.pipedExternalOutput {
-		t.Fatal("custody-backed redirect read must mark piped external output")
-	}
-	if !slices.Equal(storeRun.provenance.externalURLs, []string{"https://ext.example/a.txt"}) {
-		t.Fatalf("externalURLs = %v, want [https://ext.example/a.txt]", storeRun.provenance.externalURLs)
+	if got := active.contentOrigins(); !slices.Equal(got, []string{"https://ext.example/b"}) {
+		t.Fatalf("active tracker origins = %v, want [https://ext.example/b]", got)
 	}
 }
 
@@ -220,7 +215,7 @@ func TestWrapProducerStreamsCountsAndFinishes(t *testing.T) {
 	var outBuf, errBuf bytes.Buffer
 	streams := commandprogram.Streams{Output: &outBuf, Error: &errBuf}
 	wrapped, finish := run.wrapProducerStreams(context.Background(), tracker,
-		outputStreamClass{topLevel: true}, outputStreamClass{piped: true}, streams)
+		outputStreamClass{topLevel: true}, outputStreamClass{}, streams)
 	if _, err := wrapped.Output.Write([]byte("hello")); err != nil {
 		t.Fatalf("wrapped output write: %v", err)
 	}
@@ -241,7 +236,7 @@ func TestProducerStreamRecordsMappingsOnlyForMappedSinks(t *testing.T) {
 	defer stream.Close()
 	var plain bytes.Buffer
 	wrapped, finish := run.wrapProducerStreams(context.Background(), run.beginOpTracker(),
-		outputStreamClass{topLevel: true}, outputStreamClass{piped: true}, commandprogram.Streams{Output: stream, Error: &plain})
+		outputStreamClass{topLevel: true}, outputStreamClass{}, commandprogram.Streams{Output: stream, Error: &plain})
 	defer finish()
 	if _, ok := wrapped.Error.(commandprogram.SourceMappingRecorder); ok {
 		t.Fatal("a sink without mappings became a mapping recorder")
@@ -282,7 +277,7 @@ func TestFinishOpTrackerRouting(t *testing.T) {
 		External:     false,
 		WrittenFiles: []string{"local.txt"},
 	})
-	tracker.addReadPath("alpha.txt")
+	run.recordReadPath(context.Background(), tracker, "alpha.txt")
 	run.finishOpTracker(context.Background(), tracker, outputStreamClass{topLevel: true}, true, outputStreamClass{}, false)
 
 	if len(run.provenance.activeTrackers) != 0 {
@@ -338,7 +333,7 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 			redirect := &trackedStagedOutput{StagedOutput: publishedOutput{published: commandprogram.OutputPublished{PublishedRevision: tc.revision, Appended: tc.appends}, err: tc.err}, run: run, path: "out.txt"}
 			for _, urls := range tc.writes {
 				tracker := run.beginOpTracker()
-				tracker.addNetworkRead(urls)
+				tracker.addOrigins(urls)
 				run.finishOpTracker(t.Context(), tracker, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
 			}
 			if got := run.provenance.origins.entries["out.txt"].urls; !slices.Equal(got, []string{before}) {
@@ -354,18 +349,62 @@ func TestARedirectReplacesOrJoinsTheOriginOfItsFile(t *testing.T) {
 	}
 
 	run := &programRun{}
-	run.markPipedExternalOutput([]string{first})
+	pipe := &fakeOriginPipe{}
+	run.routeExternalStream(outputStreamClass{pipe: pipe}, []string{first})
+	// Downstream stage reading from pipe inherits its origin.
 	redirect := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "out.txt"}
-	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
+	downstream := run.beginOpTracker()
+	downstream.setInputPipe(pipe)
+	run.finishOpTracker(t.Context(), downstream, outputStreamClass{redirect: redirect}, true, outputStreamClass{}, false)
 	if !slices.Equal(redirect.urls, []string{first}) {
 		t.Fatalf("piped content brought %v", redirect.urls)
 	}
+	// An independent later command that does not read from pipe gets no origin.
+	independent := &trackedStagedOutput{StagedOutput: publishedOutput{}, run: run, path: "own.txt"}
+	run.finishOpTracker(t.Context(), run.beginOpTracker(), outputStreamClass{redirect: independent}, true, outputStreamClass{}, false)
+	if len(independent.urls) != 0 {
+		t.Fatalf("independent command inherited pipe origins: %v", independent.urls)
+	}
 }
+
+func TestCountingStreamWriterPropagatesPipeOriginsBeforeFinish(t *testing.T) {
+	const first = "https://first.example/page"
+	run := &programRun{}
+	pipe := &fakeOriginPipe{}
+	upstream := run.beginOpTracker()
+	upstream.addOrigins([]string{first})
+
+	var buf bytes.Buffer
+	streams, finish := run.wrapProducerStreams(t.Context(), upstream, outputStreamClass{pipe: pipe}, outputStreamClass{}, commandprogram.Streams{
+		Output: &buf,
+	})
+	if _, err := streams.Output.Write([]byte("line1\n")); err != nil {
+		t.Fatalf("write to piped stream: %v", err)
+	}
+
+	// Downstream observes the pipe before upstream finishes (concurrent pipeline / early exit).
+	downstream := run.beginOpTracker()
+	downstream.setInputPipe(pipe)
+	if got := downstream.contentOrigins(); !slices.Equal(got, []string{first}) {
+		t.Fatalf("downstream origins before upstream finish = %v, want [%s]", got, first)
+	}
+	finish()
+}
+
+type fakeOriginPipe struct {
+	urls []string
+}
+
+func (p *fakeOriginPipe) AddOrigins(urls []string) {
+	p.urls = appendUniqueProvenanceStrings(p.urls, urls...)
+}
+
+func (p *fakeOriginPipe) Origins() []string { return slices.Clone(p.urls) }
 
 func TestRouteExternalStreamClasses(t *testing.T) {
 	run := &programRun{}
 	run.routeExternalStream(outputStreamClass{}, []string{"https://x.example"})
-	if run.provenance.directExternalOutput || run.provenance.pipedExternalOutput || len(run.provenance.origins.entries) != 0 {
+	if run.provenance.directExternalOutput || len(run.provenance.origins.entries) != 0 {
 		t.Fatal("unclassified stream with URLs must not route anywhere")
 	}
 
@@ -380,9 +419,10 @@ func TestRouteExternalStreamClasses(t *testing.T) {
 		t.Fatalf("redirect routing custody = %v", redirect.urls)
 	}
 
-	run.routeExternalStream(outputStreamClass{piped: true}, []string{"https://x.example/pipe"})
-	if !run.provenance.pipedExternalOutput {
-		t.Fatal("piped routing must mark piped external output")
+	pipe := &fakeOriginPipe{}
+	run.routeExternalStream(outputStreamClass{pipe: pipe}, []string{"https://x.example/pipe"})
+	if !slices.Equal(pipe.Origins(), []string{"https://x.example/pipe"}) {
+		t.Fatalf("pipe routing = %v, want [https://x.example/pipe]", pipe.Origins())
 	}
 }
 
@@ -484,5 +524,109 @@ func TestFolderUnpackObserverUnionsPriorFolderOrigin(t *testing.T) {
 	want := []string{"https://archive.example/pkg.tar", "https://repo.example/origin"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("fallback origins for repo = %v, want %v", got, want)
+	}
+}
+
+type cancelCheckingProvenance struct {
+	*fakeProvenanceStore
+	committed []evidence.ProgramHTTPProvenance
+}
+
+func (c *cancelCheckingProvenance) BeginProgramPublication(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) AbandonProgramPublication(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) RecordProgramPublicationFallback(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) StageProgramPublication(context.Context, evidence.ProgramProvenanceTarget, evidence.ProgramHTTPProvenance) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) CommitProgramPublication(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) MarkProgramPublicationMaterialized(context.Context, string, string) error {
+	return nil
+}
+
+func (c *cancelCheckingProvenance) ListRecoverableProgramPublications(context.Context, string, int) ([]evidence.ProgramPublicationKey, error) {
+	return nil, nil
+}
+
+func (c *cancelCheckingProvenance) ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return c.fakeProvenanceStore.ExternalCustody(ctx, sessionID, projectDir)
+}
+
+func (c *cancelCheckingProvenance) CommitProgramHTTPProvenance(ctx context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	c.committed = append(c.committed, prov)
+	return "h-1", nil
+}
+
+func TestTrackSourcesCommitsOriginsAfterReadRemoveWriteAndCancel(t *testing.T) {
+	root := t.TempDir()
+	store := &cancelCheckingProvenance{fakeProvenanceStore: newFakeProvenanceStore()}
+	store.seed("sess-1", "page.txt", "https://ext.example/page")
+	rt := &ProgramRuntime{Provenance: store}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: root, IsPrimary: true}}},
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	tracked, finish, err := rt.TrackSources(ctx, "python", tc)
+	testutil.FailErr(t, "track sources", err)
+	record, err := evidence.BeginFileChanges(tracked)
+	testutil.FailErr(t, "begin file changes", err)
+
+	// Read downloaded file, delete it, then write a derived copy, then cancel ctx.
+	evidence.ReportContentRead(tracked, filepath.Join(root, "page.txt"))
+	record(evidence.FileChange{Kind: evidence.FileRemoved, Path: filepath.Join(root, "page.txt")})
+	record(evidence.FileChange{Kind: evidence.FileWritten, Path: filepath.Join(root, "copy.txt"), Program: true})
+	cancel()
+
+	testutil.FailErr(t, "finish after cancel", finish())
+	if len(store.committed) != 1 {
+		t.Fatalf("committed %d provenance records, want 1", len(store.committed))
+	}
+	byPath := map[string][]string{}
+	for _, o := range store.committed[0].Origins {
+		byPath[o.Path] = o.URLs
+	}
+	if !slices.Equal(byPath["copy.txt"], []string{"https://ext.example/page"}) {
+		t.Fatalf("copy.txt origins = %v, want [https://ext.example/page]", byPath["copy.txt"])
+	}
+	if len(byPath["page.txt"]) != 0 {
+		t.Fatalf("page.txt origins = %v, want cleared", byPath["page.txt"])
+	}
+}
+
+func TestTrackSourcesRefusesBeforeStartWhenStoredOriginsUnreadable(t *testing.T) {
+	store := &cancelCheckingProvenance{fakeProvenanceStore: newFakeProvenanceStore()}
+	store.custodyErr = errors.New("db unavailable")
+	rt := &ProgramRuntime{Provenance: store}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Path: t.TempDir(), IsPrimary: true}}},
+	}
+	_, finish, err := rt.TrackSources(t.Context(), "python", tc)
+	if err == nil || finish != nil {
+		t.Fatalf("TrackSources succeeded despite unreadable origins: hasFinish=%v err=%v", finish != nil, err)
+	}
+	var rej *toolrejection.ToolReject
+	if !errors.As(err, &rej) || rej.Code != policycode.FileOriginUnreadable || !rej.BeforeEffect {
+		t.Fatalf("error = %v, want BeforeEffect FILE_ORIGIN_UNREADABLE", err)
 	}
 }

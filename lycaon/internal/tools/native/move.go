@@ -175,29 +175,34 @@ func (t *MoveTool) Move(ctx context.Context, in MoveInput, tctx tools.ToolContex
 				}
 			}
 		}
-		recordOrigins, err := evidence.BeginFileChanges(ctx)
-		if err != nil {
-			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
-		}
-		done, err := renameAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), displacedBytes, in.Memory, reviewDisplacedPolicy)
-		change := evidence.FileChange{Path: dstResolved.Abs, From: []string{srcResolved.Abs}, Folder: srcInfo.IsDir()}
-		switch {
-		case done.moved == fseffect.Made:
-			change.Kind = evidence.FileMoved
-			recordOrigins(change)
-		case done.moved == fseffect.PerhapsMade:
-			change.Kind = evidence.FileJoined
-			recordOrigins(change)
-		case done.displaced == fseffect.Made:
-			recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: dstResolved.Abs, Folder: srcInfo.IsDir()})
-		}
-		if err != nil {
+		if err := moveAgentEntry(ctx, tctx, resolvedMutationTarget(srcResolved), resolvedMutationTarget(dstResolved), srcInfo.IsDir(), displacedBytes, in.Memory, reviewDisplacedPolicy); err != nil {
 			return result, fmt.Errorf("move %s -> %s: %w", pair.From, pair.To, err)
 		}
 		result.Moved = append(result.Moved, FilePair{From: fromSlash, To: toSlash})
 		afterSuccessfulMutationLocations(ctx, tctx, resolvedMutationLocation(srcResolved), resolvedMutationLocation(dstResolved))
 	}
 	return result, nil
+}
+
+// moveAgentEntry renames a file or folder, and reports what became of it.
+func moveAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, folder bool, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)) error {
+	recordOrigins, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return err
+	}
+	done, err := renameAgentEntry(ctx, tctx, from, to, displacedBytes, memory, reviewDisplacedPolicy)
+	change := evidence.FileChange{Path: to.Abs, From: []string{from.Abs}, Folder: folder}
+	switch {
+	case done.moved == fseffect.Made:
+		change.Kind = evidence.FileMoved
+		recordOrigins(change)
+	case done.moved == fseffect.PerhapsMade:
+		change.Kind = evidence.FileJoined
+		recordOrigins(change)
+	case done.displaced == fseffect.Made:
+		recordOrigins(evidence.FileChange{Kind: evidence.FileRemoved, Path: to.Abs, Folder: folder})
+	}
+	return err
 }
 
 // moveSource resolves a file source, or with directories a directory entry

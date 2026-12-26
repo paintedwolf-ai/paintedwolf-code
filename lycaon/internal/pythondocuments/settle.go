@@ -12,21 +12,24 @@ import (
 )
 
 type survivingMutation struct {
-	key              CanonicalKey
-	seq              uint64
-	op               string // a pythonruntime workspace operation or "set_times"
-	target           pythonruntime.CanonicalTarget
-	source           *pythonruntime.CanonicalTarget
-	data             []byte
-	hasModifiedBytes bool
-	mode             fs.FileMode
-	isDir            bool
-	afterChild       *int64
-	accessTime       *time.Time
-	modifyTime       *time.Time
-	parentOpID       string
-	writeOriginFrame *pythonruntime.DeclaredFrame
-	flushCloseFrame  *pythonruntime.DeclaredFrame
+	key                 CanonicalKey
+	seq                 uint64
+	op                  string // a pythonruntime workspace operation or "set_times"
+	target              pythonruntime.CanonicalTarget
+	source              *pythonruntime.CanonicalTarget
+	data                []byte
+	hasModifiedBytes    bool
+	mode                fs.FileMode
+	isDir               bool
+	afterChild          *int64
+	accessTime          *time.Time
+	modifyTime          *time.Time
+	parentOpID          string
+	writeOriginFrame    *pythonruntime.DeclaredFrame
+	flushCloseFrame     *pythonruntime.DeclaredFrame
+	originURLs          []string
+	originTracked       bool
+	preservedOriginPath string
 }
 
 // Settle publishes surviving net workspace mutations in stable recorded
@@ -219,6 +222,12 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 		created := n.createdInOverlay
 		wFrame := n.writeOriginFrame
 		fcFrame := n.flushCloseFrame
+		originURLs := append([]string(nil), n.originURLs...)
+		originTracked := n.originTracked
+		var preservedOriginPath string
+		if n.keptHostContent && n.hostPath != "" {
+			preservedOriginPath = n.hostPath
+		}
 		n.mu.Unlock()
 
 		switch kind {
@@ -268,17 +277,20 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 			if origin != nil {
 				src := *origin
 				out = append(out, survivingMutation{
-					key:              k,
-					seq:              seq,
-					op:               pythonruntime.WorkspaceMove,
-					target:           target,
-					source:           &src,
-					data:             data,
-					hasModifiedBytes: modified,
-					mode:             mode,
-					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
+					key:                 k,
+					seq:                 seq,
+					op:                  pythonruntime.WorkspaceMove,
+					target:              target,
+					source:              &src,
+					data:                data,
+					hasModifiedBytes:    modified,
+					mode:                mode,
+					parentOpID:          parentOpID,
+					writeOriginFrame:    wFrame,
+					flushCloseFrame:     fcFrame,
+					originURLs:          originURLs,
+					originTracked:       originTracked,
+					preservedOriginPath: preservedOriginPath,
 				})
 			} else if modified || created {
 				op := pythonruntime.WorkspaceWrite
@@ -286,16 +298,19 @@ func (a *OverlayAdapter) collectSurvivingMutationsLocked() []survivingMutation {
 					op = pythonruntime.WorkspaceCreate
 				}
 				out = append(out, survivingMutation{
-					key:              k,
-					seq:              seq,
-					op:               op,
-					target:           target,
-					data:             data,
-					hasModifiedBytes: true,
-					mode:             mode,
-					parentOpID:       parentOpID,
-					writeOriginFrame: wFrame,
-					flushCloseFrame:  fcFrame,
+					key:                 k,
+					seq:                 seq,
+					op:                  op,
+					target:              target,
+					data:                data,
+					hasModifiedBytes:    true,
+					mode:                mode,
+					parentOpID:          parentOpID,
+					writeOriginFrame:    wFrame,
+					flushCloseFrame:     fcFrame,
+					originURLs:          originURLs,
+					originTracked:       originTracked,
+					preservedOriginPath: preservedOriginPath,
 				})
 			}
 		}
@@ -331,11 +346,14 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 	switch m.op {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
-			Target:       m.target,
-			BaseRevision: baseRev,
-			Bytes:        m.data,
-			Mode:         m.mode,
-			Create:       m.op == pythonruntime.WorkspaceCreate,
+			Target:              m.target,
+			BaseRevision:        baseRev,
+			Bytes:               m.data,
+			Mode:                m.mode,
+			Create:              m.op == pythonruntime.WorkspaceCreate,
+			OriginURLs:          m.originURLs,
+			HasOriginURLs:       m.originTracked,
+			PreservedOriginPath: m.preservedOriginPath,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceDelete:
@@ -357,13 +375,16 @@ func (a *OverlayAdapter) publishOne(ctx context.Context, m survivingMutation) (P
 	case pythonruntime.WorkspaceMove:
 		srcBase := a.pins.pinnedBase(*m.source)
 		res, err := a.store.PublishMove(ctx, PublishMoveRequest{
-			Source:             *m.source,
-			SourceBaseRevision: srcBase,
-			Target:             m.target,
-			TargetBaseRevision: baseRev,
-			HasModifiedBytes:   m.hasModifiedBytes,
-			Bytes:              m.data,
-			Mode:               m.mode,
+			Source:              *m.source,
+			SourceBaseRevision:  srcBase,
+			Target:              m.target,
+			TargetBaseRevision:  baseRev,
+			HasModifiedBytes:    m.hasModifiedBytes,
+			Bytes:               m.data,
+			Mode:                m.mode,
+			OriginURLs:          m.originURLs,
+			HasOriginURLs:       m.originTracked,
+			PreservedOriginPath: m.preservedOriginPath,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMkdir:
