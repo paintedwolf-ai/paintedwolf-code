@@ -30,6 +30,13 @@ func discoveryReason(err error) IncompleteReason {
 	return ReasonDiscoveryError
 }
 
+// isIndexableFile reports whether info describes a regular, non-symlink file
+// that belongs in the declaration index. Both discovery and tombstoning ask
+// this same predicate so non-indexable replacements never leave stale entries.
+func isIndexableFile(info os.FileInfo) bool {
+	return info != nil && info.Mode()&os.ModeSymlink == 0 && info.Mode().IsRegular()
+}
+
 // discoverFilesFromRoot walks the held os.Root within the caller's admitted
 // scope, ancestor, and file filters, skipping denied directories and files
 // before Lstat/Open while preserving admitted directory/stat/permission errors
@@ -62,7 +69,7 @@ func discoverFilesFromRoot(
 		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []IncompleteReason{discoveryReason(err)}, false, nil
 	}
 	if !info.IsDir() {
-		if info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		if isIndexableFile(info) {
 			rel := normalizeRelPath(startRel)
 			if rel != "" && callerAdmitsFile(rel, scope, boundary, admits, admitsDir, pathAllowed) {
 				return []DiscoveredFile{{
@@ -158,7 +165,7 @@ func discoverFilesFromRoot(
 				discErrors = append(discErrors, DeclarationFileError{Path: childRel, Error: infoErr.Error()})
 				continue
 			}
-			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+			if !isIndexableFile(fi) {
 				continue
 			}
 			out = append(out, DiscoveredFile{
