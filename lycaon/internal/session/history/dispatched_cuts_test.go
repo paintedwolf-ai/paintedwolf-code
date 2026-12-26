@@ -6,10 +6,14 @@ import (
 	"fmt"
 	"math/rand"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/llm/compaction"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
+	"github.com/lycaon/lycaon/internal/llm/providerprofile"
+	"github.com/lycaon/lycaon/internal/llm/providerwire"
 	"github.com/lycaon/lycaon/internal/messageview"
+	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/limits/limitstest"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -70,12 +74,13 @@ func hasSummaryReceiptFor(receipts []modelcall.PromptChangeReceipt, sourceID str
 	return false
 }
 
-// TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders holds
-// the invariant: for any order of projections, previews, view publications, and
-// sends (including projections interleaved mid-send), every summary replaced or
-// removed between two sent requests is explicitly named in the second request's
-// receipt record.
-func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *testing.T) {
+// TestPropertyBreakLedgerAttributesAllHistoryTransitionsAcrossOrders holds the
+// end-to-end break-ledger invariant: across any order of projections, previews,
+// view publications, failed/canceled sends, concurrent fitted requests sent in
+// either order, and cut regressions (anchors cleared / older generation sent
+// later), between any two successful calls in providerwire.PromptCacheLedger
+// nothing is Unattributed and every replaced summary is explicitly named.
+func TestPropertyBreakLedgerAttributesAllHistoryTransitionsAcrossOrders(t *testing.T) {
 	ctx := t.Context()
 	cfg := compaction.DefaultCompactionConfig()
 	cfg = limitstest.Budget(t, cfg, limitstest.Window{
@@ -84,6 +89,10 @@ func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *t
 		HardCeilingPct: 90,
 		TargetPct:      70,
 	})
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
 
 	for seed := int64(1); seed <= 12; seed++ {
 		t.Run(fmt.Sprintf("seed-%d", seed), func(t *testing.T) {
@@ -93,6 +102,15 @@ func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *t
 
 			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create session", err)
+
+			scope := observability.PromptCacheScope{
+				SessionID:  sess.ID,
+				AgentID:    "coordinator",
+				ProviderID: "anthropic",
+				Model:      "claude-sonnet",
+			}
+			ledger := providerwire.NewPromptCacheLedger()
+			now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
 
 			nextTurn := 1
 			appendTurn := func() []api.Message {
@@ -119,7 +137,6 @@ func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *t
 				return appendAndReload(t, st, sess.ID, msgs...)
 			}
 
-			// Seed initial history so views can advance across multiple generations.
 			var canonical []api.Message
 			for range 4 {
 				canonical = appendTurn()
@@ -172,12 +189,12 @@ func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *t
 				}
 			}
 
-			var sent []modelcall.CompletionRequest
 			var dispatchSeq uint64
+			var succeeded []modelcall.CompletionRequest
 
-			doSend := func(interleave bool) {
+			fitOne := func(interleave bool) modelcall.CompletionRequest {
 				hist, err := svc.Load(ctx, sess)
-				testutil.FailErr(t, "load before send", err)
+				testutil.FailErr(t, "load before fit", err)
 				dispatchSeq++
 				req := buildReq(hist, dispatchSeq)
 				budgets := &dispatchedHookBudgets{window: 131072}
@@ -191,17 +208,81 @@ func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *t
 				}
 				fitted, err := svc.FitRequest(ctx, sess, hist, req, budgets, nil)
 				testutil.FailErr(t, "fit request", err)
-				sent = append(sent, fitted)
+				return fitted
 			}
 
-			// Start with an initial view and send.
-			publishNextView()
-			doSend(false)
+			observe := func(req modelcall.CompletionRequest, failed bool, stepLabel string) {
+				now = now.Add(5 * time.Second)
+				// Assign a monotonic dispatch sequence for foreground delivery order.
+				req = req
+				if req.Provenance != nil {
+					req.Provenance = req.Provenance.Clone()
+					dispatchSeq++
+					req.Provenance.DispatchSeq = dispatchSeq
+					req.Provenance.AttemptID = fmt.Sprintf("obs-%d-%d", seed, dispatchSeq)
+				}
+				usage := modelcall.TokenUsage{
+					Present:                  true,
+					PromptTokens:             600,
+					CacheReadInputTokens:     200,
+					CacheCreationInputTokens: 400,
+				}
+				if failed {
+					usage = modelcall.TokenUsage{}
+				}
+				obs := ledger.Observe(scope, req, policy, usage, now, now.Add(time.Second), failed)
+				if failed {
+					return
+				}
+				if obs.UnattributedEdits != 0 {
+					t.Fatalf("%s: break ledger reported %d unattributed edits: changes=%+v",
+						stepLabel, obs.UnattributedEdits, obs.SemanticChanges)
+				}
+				testutil.FailErr(t, stepLabel+" ValidateBreakLedger", providerwire.ValidateBreakLedger(obs))
+				if len(succeeded) > 0 {
+					prevReq := succeeded[len(succeeded)-1]
+					prevSums := extractSummaryDigests(prevReq.Messages)
+					curSums := extractSummaryDigests(req.Messages)
+					_, receipts := req.Provenance.History.Transition(prevReq.Provenance.History, prevReq.Provenance.History.Present)
+					anyChanged := false
+					for sid, prevDig := range prevSums {
+						if curDig, still := curSums[sid]; !still || curDig != prevDig {
+							anyChanged = true
+							if !hasSummaryReceiptFor(receipts, sid) {
+								t.Fatalf("%s: replaced/removed %s without naming it in receipts (gen %d -> %d, receipts=%+v)",
+									stepLabel, sid, prevReq.Debug.HistoryCut.Generation, req.Debug.HistoryCut.Generation, receipts)
+							}
+						}
+					}
+					for sid, curDig := range curSums {
+						if prevDig, existed := prevSums[sid]; !existed || prevDig != curDig {
+							anyChanged = true
+							if !hasSummaryReceiptFor(receipts, sid) {
+								t.Fatalf("%s: introduced/changed %s without naming it in receipts (gen %d -> %d, receipts=%+v)",
+									stepLabel, sid, prevReq.Debug.HistoryCut.Generation, req.Debug.HistoryCut.Generation, receipts)
+							}
+						}
+					}
+					if !anyChanged && req.Debug.HistoryCut.Generation == prevReq.Debug.HistoryCut.Generation {
+						for _, r := range receipts {
+							if r.Kind == modelcall.ReceiptSummaryPublished && r.SourceID != "" {
+								t.Fatalf("%s: emitted unexpected summary receipt %+v when summaries were unchanged", stepLabel, r)
+							}
+						}
+					}
+				}
+				succeeded = append(succeeded, req)
+			}
 
-			// Execute 30 random operations mixing projections, previews, view
-			// publications, appends, and normal/interleaved sends.
-			for range 30 {
-				switch rng.Intn(7) {
+			// Initial view and cold baseline send.
+			publishNextView()
+			observe(fitOne(false), false, "initial")
+
+			// Execute 32 random operations including failed sends, concurrent fitted
+			// requests sent in either order, and anchor clears / cut regressions.
+			for step := range 32 {
+				label := fmt.Sprintf("seed-%d-step-%d", seed, step)
+				switch rng.Intn(10) {
 				case 0:
 					canonical = appendTurn()
 				case 1:
@@ -216,52 +297,49 @@ func TestPropertyReplacedSummariesNamedAcrossProjectionPreviewAndSendOrders(t *t
 					err = svc.PreviewFitRequest(ctx, sess, hist, buildReq(hist, 0), &dispatchedHookBudgets{window: 131072})
 					testutil.FailErr(t, "preview fit", err)
 				case 4:
-					_, err := svc.Load(ctx, sess)
-					testutil.FailErr(t, "load", err)
+					// Failed/stopped send: fitted with a fresh view/state, then fails
+					// before committing to the ledger baseline.
+					req := fitOne(rng.Intn(2) == 0)
+					observe(req, true, label+"-failed")
 				case 5:
-					doSend(false)
+					observe(fitOne(false), false, label+"-send")
 				case 6:
-					doSend(true)
+					observe(fitOne(true), false, label+"-interleaved-send")
+				case 7:
+					// Two requests fitted concurrently (reqA under older state, reqB
+					// after view/append), then delivered in EITHER order (A->B or B->A).
+					reqA := fitOne(false)
+					canonical = appendTurn()
+					if rng.Intn(2) == 0 {
+						publishNextView()
+					}
+					reqB := fitOne(false)
+					if rng.Intn(2) == 0 {
+						observe(reqA, false, label+"-concurrent-A-first")
+						observe(reqB, false, label+"-concurrent-B-second")
+					} else {
+						observe(reqB, false, label+"-concurrent-B-first")
+						observe(reqA, false, label+"-concurrent-A-second")
+					}
+				case 8:
+					// Simulate held-anchor reset (restart / LRU eviction) so cuts can move back.
+					svc.ForgetSessionState(sess.ID)
+				case 9:
+					// Invalidate covered row so view drops back to gen 0 and covered rows reappear.
+					if len(canonical) > 0 {
+						ed := canonical[0]
+						ed.Content = fmt.Sprintf("edited-%d-%d", seed, step)
+						_, err := st.Transcript.UpdateMessage(ctx, sess.ID, ed.ID, ed)
+						testutil.FailErr(t, "edit covered row", err)
+						canonical, err = st.Transcript.GetMessages(ctx, sess.ID)
+						testutil.FailErr(t, "reload canonical", err)
+					}
 				}
 			}
-			// Always finish with one final send so any pending view transition is observed.
+
+			// Final successful send observes any pending state transition.
 			canonical = appendTurn()
-			doSend(false)
-
-			for i := 1; i < len(sent); i++ {
-				prevSums := extractSummaryDigests(sent[i-1].Messages)
-				curSums := extractSummaryDigests(sent[i].Messages)
-				receipts := sent[i].Provenance.Receipts
-
-				anyChanged := false
-				for sid, prevDig := range prevSums {
-					if curDig, still := curSums[sid]; !still || curDig != prevDig {
-						anyChanged = true
-						if !hasSummaryReceiptFor(receipts, sid) {
-							t.Fatalf("send %d replaced/removed %s without naming it in receipts (gen %d -> %d, change=%q, receipts=%+v)",
-								i, sid, sent[i-1].Debug.HistoryCut.Generation, sent[i].Debug.HistoryCut.Generation,
-								sent[i].Debug.HistoryCut.Change, receipts)
-						}
-					}
-				}
-				for sid, curDig := range curSums {
-					if prevDig, existed := prevSums[sid]; !existed || prevDig != curDig {
-						anyChanged = true
-						if !hasSummaryReceiptFor(receipts, sid) {
-							t.Fatalf("send %d introduced/changed %s without naming it in receipts (gen %d -> %d, change=%q, receipts=%+v)",
-								i, sid, sent[i-1].Debug.HistoryCut.Generation, sent[i].Debug.HistoryCut.Generation,
-								sent[i].Debug.HistoryCut.Change, receipts)
-						}
-					}
-				}
-				if !anyChanged && sent[i].Debug.HistoryCut.Generation == sent[i-1].Debug.HistoryCut.Generation {
-					for _, r := range receipts {
-						if r.Kind == modelcall.ReceiptSummaryPublished && r.SourceID != "" {
-							t.Fatalf("send %d emitted unexpected summary receipt %+v when summaries were unchanged", i, r)
-						}
-					}
-				}
-			}
+			observe(fitOne(false), false, "final")
 		})
 	}
 }
@@ -322,11 +400,12 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator"},
 	}, &dispatchedHookBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit 2", err)
-	if req2.Debug.HistoryCut.Generation != 0 || req2.Debug.HistoryCut.Change != cutoffLineageChanged {
-		t.Fatalf("req2 gen=%d change=%q, want 0 and %q", req2.Debug.HistoryCut.Generation, req2.Debug.HistoryCut.Change, cutoffLineageChanged)
+	facts2, receipts2 := req2.Provenance.History.Transition(req1.Provenance.History, req1.Provenance.History.Present)
+	if facts2.Generation != 0 || facts2.Change != cutoffLineageChanged {
+		t.Fatalf("req2 gen=%d change=%q, want 0 and %q", facts2.Generation, facts2.Change, cutoffLineageChanged)
 	}
-	if !hasSummaryReceiptFor(req2.Provenance.Receipts, "history:summary:sum-inv") {
-		t.Fatalf("req2 missing summary removal receipt for history:summary:sum-inv: %+v", req2.Provenance.Receipts)
+	if !hasSummaryReceiptFor(receipts2, "history:summary:sum-inv") {
+		t.Fatalf("req2 missing summary removal receipt for history:summary:sum-inv: %+v", receipts2)
 	}
 
 	// 2. Rendering authority change (recall flipped via offered tools) emits ReceiptRecoveryChanged.
@@ -337,33 +416,36 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 		Provenance: &modelcall.PromptProvenance{AgentID: "coordinator"},
 	}, &dispatchedHookBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit 3", err)
+	_, receipts3 := req3.Provenance.History.Transition(req2.Provenance.History, req2.Provenance.History.Present)
 	sawRecovery := false
-	for _, r := range req3.Provenance.Receipts {
+	for _, r := range receipts3 {
 		if r.Kind == modelcall.ReceiptRecoveryChanged && r.Reason == "rendering_authority_changed" {
 			sawRecovery = true
 		}
 	}
 	if !sawRecovery {
-		t.Fatalf("req3 missing ReceiptRecoveryChanged on authority flip: %+v", req3.Provenance.Receipts)
+		t.Fatalf("req3 missing ReceiptRecoveryChanged on authority flip: %+v", receipts3)
 	}
 
-	// 3. Direct unit check of covered watermark change and middle-row insertion/deletion.
-	var tracker cutoffTracker
+	// 3. Direct unit check of covered watermark change, middle-row insertion/deletion,
+	// and reappearing rows when a cut moves back.
 	key := cutoffKey{generation: 1, provider: "mock", model: "mock", window: 131072}
+	r1 := api.Message{ID: "m1", Ord: 1, Role: api.MessageRoleUser, Content: "u1"}
+	r2 := api.Message{ID: "m2", Ord: 2, Role: api.MessageRoleTool, Content: "tool-projected"}
 	r3 := api.Message{ID: "m3", Ord: 3, Role: api.MessageRoleUser, Content: "u2"}
 	r4 := api.Message{ID: "m4", Ord: 4, Role: api.MessageRoleAssistant, Content: "a2"}
 	r5 := api.Message{ID: "m5", Ord: 5, Role: api.MessageRoleUser, Content: "u3"}
-	_, _ = tracker.recordDispatched("s", requestBuild{
+	prevState := buildHistoryCutState(requestBuild{
 		key:             key,
 		view:            &store.CompactionView{Generation: 1, CoveredThroughOrd: 2, CoveredThroughID: "m2"},
 		canonicalSource: []api.Message{r3, r5},
-	}, []api.Message{r3, r5}, []api.Message{r3, r5})
-	// Watermark changed with same generation + inserted row r4 in the middle + deleted r5.
-	facts, receipts := tracker.recordDispatched("s", requestBuild{
+	}, []api.Message{r3, r5}, []api.Message{r3, r5}, false)
+	curState := buildHistoryCutState(requestBuild{
 		key:             key,
 		view:            &store.CompactionView{Generation: 1, CoveredThroughOrd: 2, CoveredThroughID: "m2-other"},
 		canonicalSource: []api.Message{r3, r4},
-	}, []api.Message{r3, r4}, []api.Message{r3, r4})
+	}, []api.Message{r3, r4}, []api.Message{r3, r4}, false)
+	facts, receipts := curState.Transition(prevState, true)
 	if facts.Change != cutoffLineageChanged {
 		t.Fatalf("watermark change = %q, want %q", facts.Change, cutoffLineageChanged)
 	}
@@ -380,8 +462,56 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 		t.Fatalf("expected watermark and retained receipts, got %+v", receipts)
 	}
 
-	// 4. Older generation update must not regress newer generation anchors, and
-	// clearAnchors must clear sessions while preserving dispatched history.
+	// Cut moving back (fit + bodies regressed) emits ReceiptStateRebuilt for
+	// reappearing rows and ReceiptToolBodyProjected for restored tool bodies.
+	tightPrev := buildHistoryCutState(requestBuild{
+		key:             cutoffKey{provider: "mock", model: "mock", window: 131072},
+		fit:             markRow(r3),
+		bodies:          2,
+		canonicalSource: []api.Message{r3, r4, r5},
+	}, []api.Message{r1, r2, r3, r4, r5}, []api.Message{r3, r4, r5}, false)
+	widerCur := buildHistoryCutState(requestBuild{
+		key:             cutoffKey{provider: "mock", model: "mock", window: 131072},
+		canonicalSource: []api.Message{r1, r2, r3, r4, r5},
+	}, []api.Message{r1, r2, r3, r4, r5}, []api.Message{r1, r2, r3, r4, r5}, false)
+	backFacts, backReceipts := widerCur.Transition(tightPrev, true)
+	if backFacts.Change != cutoffRebuilt {
+		t.Fatalf("cut regression change = %q, want %q", backFacts.Change, cutoffRebuilt)
+	}
+	sawReappeared, sawBodyRestored := false, false
+	for _, r := range backReceipts {
+		if r.Kind == modelcall.ReceiptStateRebuilt && r.OrdFrom == 1 && r.OrdThrough == 2 {
+			sawReappeared = true
+		}
+		if r.Kind == modelcall.ReceiptToolBodyProjected && r.OrdFrom == 1 && r.OrdThrough == 2 {
+			sawBodyRestored = true
+		}
+	}
+	if !sawReappeared || !sawBodyRestored {
+		t.Fatalf("cut regression missing reappeared/body receipts: %+v", backReceipts)
+	}
+
+	// 4. noteFitMark must return THIS request's own cut, not a higher cut held
+	// by another concurrent request of the same generation.
+	var tracker cutoffTracker
+	rows := []api.Message{r1, r2, r3, r4, r5}
+	// Request B cuts further (keeps only r5) and projects tool body r2.
+	fitB, bodiesB := tracker.noteFitMark(key, "s", rows, []api.Message{r5})
+	if fitB.ord != 5 || bodiesB != 0 {
+		t.Fatalf("req B cut = (%d, %d), want (5, 0)", fitB.ord, bodiesB)
+	}
+	// Request A only cut through r1 (keeps r2..r5); must report ord 2, NOT 5,
+	// while tracker retains monotonic max 5.
+	fitA, bodiesA := tracker.noteFitMark(key, "s", rows, []api.Message{r2, r3, r4, r5})
+	if fitA.ord != 2 || bodiesA != 0 {
+		t.Fatalf("req A cut = (%d, %d), want (2, 0) (must not inherit req B's cut)", fitA.ord, bodiesA)
+	}
+	if held, _ := tracker.peekHeldFitMark(key, "s", rows); held.ord != 5 {
+		t.Fatalf("tracker held fit = %d, want monotonic max 5", held.ord)
+	}
+
+	// 5. Older generation update must not regress newer generation anchors, and
+	// clearAnchors must clear sessions.
 	gen2 := cutoffKey{generation: 2, provider: "mock", model: "mock", window: 131072}
 	tracker.update("s", gen2, []api.Message{r3, r4}, func(st *cutoffState) {
 		st.tail = markRow(r4)
@@ -402,8 +532,5 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 	tracker.clearAnchors("s")
 	if tracker.hasSession("s") {
 		t.Fatal("clearAnchors did not remove held anchors")
-	}
-	if _, ok := tracker.dispatched.Load("s"); !ok {
-		t.Fatal("clearAnchors should preserve dispatched cut state")
 	}
 }

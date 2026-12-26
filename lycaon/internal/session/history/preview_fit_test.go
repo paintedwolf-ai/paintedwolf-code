@@ -79,8 +79,8 @@ func TestPreviewFitRequestLeavesCutoffsAndSessionUntouched(t *testing.T) {
 	if held, bodies := svc.cutoffs.peekHeldFitMark(key, sess.ID, rows); held.ord != 0 || bodies != 0 {
 		t.Fatalf("PreviewFitRequest recorded fit cut: held=%d bodies=%d, want 0/0", held.ord, bodies)
 	}
-	if _, recorded := svc.cutoffs.dispatched.Load(sess.ID); recorded {
-		t.Fatal("PreviewFitRequest recorded dispatched cutoff state")
+	if svc.cutoffs.hasSession(sess.ID) {
+		t.Fatal("PreviewFitRequest mutated cutoff tracker state")
 	}
 
 	impossibleBudgets := fixedWindowBudgets{window: 200, output: 128, headroom: 64}

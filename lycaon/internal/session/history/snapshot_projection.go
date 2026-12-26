@@ -26,8 +26,8 @@ type continuityEvaluation struct {
 
 // continuityTracker retains per-session authoritative digests (never prompt
 // text) committed only after a projection renders cleanly at a non-regressing
-// revision. Dispatched request transitions are computed directly between sent
-// requests in cutoffTracker.recordDispatched.
+// revision. Dispatched request transitions are computed against the last
+// succeeded dispatch in the prompt-cache ledger via modelcall.HistoryCutState.
 type continuityTracker struct {
 	mu       sync.Mutex
 	sessions scopedstore.LRU[sessionContinuityState]
@@ -73,7 +73,7 @@ func (c *continuityTracker) evaluate(
 	if hadPrior && isOlderSnapshotRevision(prev.prior, nextSnap) {
 		return continuityEvaluation{
 			nextSnap:  nextSnap,
-			decision:  unprovableDecision(0, 0, "stale_interleaved_snapshot"),
+			decision:  unprovableDecision(0, 0),
 			hadPrior:  true,
 			regressed: true,
 		}, nil

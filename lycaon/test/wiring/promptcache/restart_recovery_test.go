@@ -89,8 +89,8 @@ func TestZeroWriteExactReuseAcrossRestartAndExpiry(t *testing.T) {
 		env.clk.Advance(15 * time.Second)
 		out3 := env.dispatch(ctx, eng2, svc2, sess, budgets)
 		testutil.FailErr(t, "validate post-restart append", providerwire.ValidateBreakLedger(out3.obs))
-		if out3.fitted.Debug.HistoryCut.Change != "" {
-			t.Fatalf("post-restart append emitted unexpected cutoff change %q", out3.fitted.Debug.HistoryCut.Change)
+		if out3.obs.CutoffChange != "" {
+			t.Fatalf("post-restart append emitted unexpected cutoff change %q", out3.obs.CutoffChange)
 		}
 		wStart3, _, wTok3 := assertRewrittenIntervals(t, "post-restart append", out3.simRes, priorCheckpoint, 5*time.Minute)
 		if out3.simRes.Bins.Read != priorCheckpoint || wStart3 != priorCheckpoint || wTok3 != eligibleCheckpointTokens(out3.simRes)-priorCheckpoint {
@@ -254,11 +254,11 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		if outRestart.obs.StandingChanged {
 			t.Fatalf("standing must remain identical across restart: %+v", outRestart.obs)
 		}
-		if outRestart.fitted.Debug.HistoryCut.Change != "state_rebuilt" {
-			t.Fatalf("fresh Service after tracker loss expected cutoff change state_rebuilt, got %q", outRestart.fitted.Debug.HistoryCut.Change)
+		if outRestart.obs.CutoffChange != "state_rebuilt" {
+			t.Fatalf("fresh Service after tracker loss expected cutoff change state_rebuilt, got %q", outRestart.obs.CutoffChange)
 		}
-		if !hasReceiptKind(outRestart.fitted.Provenance.Receipts, modelcall.ReceiptStateRebuilt) {
-			t.Fatalf("fresh Service after tracker loss expected production ReceiptStateRebuilt, got %+v", outRestart.fitted.Provenance.Receipts)
+		if !hasSemanticReceiptKind(outRestart.obs.SemanticChanges, modelcall.ReceiptStateRebuilt) {
+			t.Fatalf("fresh Service after tracker loss expected production ReceiptStateRebuilt, got %+v", outRestart.obs.SemanticChanges)
 		}
 		restartWriteStart, restartWriteEnd, restartWriteTok := assertRewrittenIntervals(t, "fresh-service restart", outRestart.simRes, standingTok, 5*time.Minute)
 		if restartWriteTok == 0 || restartWriteStart < standingTok {
@@ -275,9 +275,9 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		outConv := env.dispatch(ctx, eng2, svc2, sess, budgets)
 		assertLineageValid(t, outConv.fitted.Messages)
 		testutil.FailErr(t, "validate post-restart convergence", providerwire.ValidateBreakLedger(outConv.obs))
-		if outConv.fitted.Debug.HistoryCut.Change == "state_rebuilt" || hasReceiptKind(outConv.fitted.Provenance.Receipts, modelcall.ReceiptStateRebuilt) {
-			t.Fatalf("post-restart append must converge without repeated state_rebuilt: cut=%+v receipts=%+v",
-				outConv.fitted.Debug.HistoryCut, outConv.fitted.Provenance.Receipts)
+		if outConv.obs.CutoffChange == "state_rebuilt" || hasSemanticReceiptKind(outConv.obs.SemanticChanges, modelcall.ReceiptStateRebuilt) {
+			t.Fatalf("post-restart append must converge without repeated state_rebuilt: change=%q changes=%+v",
+				outConv.obs.CutoffChange, outConv.obs.SemanticChanges)
 		}
 		convWriteStart, _, convWriteTok := assertRewrittenIntervals(t, "post-restart convergence", outConv.simRes, rebuiltCheckpoint, 5*time.Minute)
 		if outConv.simRes.Bins.Read != rebuiltCheckpoint || convWriteStart != rebuiltCheckpoint || convWriteTok != eligibleCheckpointTokens(outConv.simRes)-rebuiltCheckpoint {
@@ -309,8 +309,8 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		outEvict := env.dispatch(ctx, eng2, svc2, sess, budgets)
 		assertLineageValid(t, outEvict.fitted.Messages)
 		testutil.FailErr(t, "validate post-eviction rebuild", providerwire.ValidateBreakLedger(outEvict.obs))
-		if outEvict.fitted.Debug.HistoryCut.Change != "state_rebuilt" {
-			t.Fatalf("LRU tracker eviction expected state_rebuilt, got %q", outEvict.fitted.Debug.HistoryCut.Change)
+		if outEvict.obs.CutoffChange != "state_rebuilt" {
+			t.Fatalf("LRU tracker eviction expected state_rebuilt, got %q", outEvict.obs.CutoffChange)
 		}
 		_, _, evictWriteTok := assertRewrittenIntervals(t, "post-eviction rebuild", outEvict.simRes, standingTok, 5*time.Minute)
 		if evictWriteTok == 0 {
@@ -325,8 +325,8 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		outEvictConv := env.dispatch(ctx, eng2, svc2, sess, budgets)
 		assertLineageValid(t, outEvictConv.fitted.Messages)
 		testutil.FailErr(t, "validate post-eviction convergence", providerwire.ValidateBreakLedger(outEvictConv.obs))
-		if outEvictConv.fitted.Debug.HistoryCut.Change == "state_rebuilt" || hasReceiptKind(outEvictConv.fitted.Provenance.Receipts, modelcall.ReceiptStateRebuilt) {
-			t.Fatalf("post-eviction append emitted repeated state_rebuilt: %+v", outEvictConv.fitted.Debug.HistoryCut)
+		if outEvictConv.obs.CutoffChange == "state_rebuilt" || hasSemanticReceiptKind(outEvictConv.obs.SemanticChanges, modelcall.ReceiptStateRebuilt) {
+			t.Fatalf("post-eviction append emitted repeated state_rebuilt: change=%q changes=%+v", outEvictConv.obs.CutoffChange, outEvictConv.obs.SemanticChanges)
 		}
 		ecWriteStart, _, ecWriteTok := assertRewrittenIntervals(t, "post-eviction convergence", outEvictConv.simRes, evictCheckpoint, 5*time.Minute)
 		if outEvictConv.simRes.Bins.Read != evictCheckpoint || ecWriteStart != evictCheckpoint || ecWriteTok != eligibleCheckpointTokens(outEvictConv.simRes)-evictCheckpoint {
@@ -402,8 +402,8 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		outSettled := env.dispatch(ctx, eng2, svc2, sess, budgets)
 		assertLineageValid(t, outSettled.fitted.Messages)
 		testutil.FailErr(t, "validate settled post-concurrent dispatch", providerwire.ValidateBreakLedger(outSettled.obs))
-		if outSettled.fitted.Debug.HistoryCut.Change == "state_rebuilt" {
-			t.Fatalf("settled dispatch after restart emitted repeated state_rebuilt: %+v", outSettled.fitted.Debug.HistoryCut)
+		if outSettled.obs.CutoffChange == "state_rebuilt" {
+			t.Fatalf("settled dispatch after restart emitted repeated state_rebuilt: %q", outSettled.obs.CutoffChange)
 		}
 		settledCheckpoint := eligibleCheckpointTokens(outSettled.simRes)
 
@@ -412,8 +412,8 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 		outAfter := env.dispatch(ctx, eng2, svc2, sess, budgets)
 		assertLineageValid(t, outAfter.fitted.Messages)
 		testutil.FailErr(t, "validate post-settle append", providerwire.ValidateBreakLedger(outAfter.obs))
-		if outAfter.fitted.Debug.HistoryCut.Change != "" {
-			t.Fatalf("post-settle append expected empty cutoff change, got %q", outAfter.fitted.Debug.HistoryCut.Change)
+		if outAfter.obs.CutoffChange != "" {
+			t.Fatalf("post-settle append expected empty cutoff change, got %q", outAfter.obs.CutoffChange)
 		}
 		wStart, _, wTok := assertRewrittenIntervals(t, "post-settle append", outAfter.simRes, settledCheckpoint, 5*time.Minute)
 		if outAfter.simRes.Bins.Read != settledCheckpoint || wStart != settledCheckpoint || wTok != eligibleCheckpointTokens(outAfter.simRes)-settledCheckpoint {
@@ -460,11 +460,11 @@ func TestTrackerLossEvictionFitLimitsAndConvergence(t *testing.T) {
 			appendToolExchange(t, st, sess.ID, step, fmt.Sprintf("continuous append exchange %02d", step))
 			cur := env.dispatch(ctx, eng, svc, sess, budgets)
 			testutil.FailErr(t, fmt.Sprintf("validate control step %d", step), providerwire.ValidateBreakLedger(cur.obs))
-			if cur.fitted.Debug.HistoryCut.Change == "state_rebuilt" || hasReceiptKind(cur.fitted.Provenance.Receipts, modelcall.ReceiptStateRebuilt) {
+			if cur.obs.CutoffChange == "state_rebuilt" || hasSemanticReceiptKind(cur.obs.SemanticChanges, modelcall.ReceiptStateRebuilt) {
 				rebuildsAfterCold++
 			}
-			if cur.fitted.Debug.HistoryCut.Change != "" {
-				t.Fatalf("control step %d emitted unexpected cutoff change %q", step, cur.fitted.Debug.HistoryCut.Change)
+			if cur.obs.CutoffChange != "" {
+				t.Fatalf("control step %d emitted unexpected cutoff change %q", step, cur.obs.CutoffChange)
 			}
 			if cur.obs.StandingChanged || cur.obs.UnattributedEdits != 0 {
 				t.Fatalf("control step %d reported standing change or unattributed edit: %+v", step, cur.obs)

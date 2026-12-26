@@ -49,6 +49,7 @@ func layoutFromFitted(callID string, req modelcall.CompletionRequest) sentLayout
 	if prov := req.Provenance; prov != nil {
 		layout.selection = prov.ToolSelection
 		layout.standing = prov.Standing.Clone()
+		layout.history = prov.History.Clone()
 		layout.tools = modelcall.BuildPromptProvenance(nil, req.Tools, "", "", "").Sources
 		for _, src := range prov.Sources {
 			if src.Tier == modelcall.PromptSourceTierStanding {
@@ -235,6 +236,11 @@ func TestInterleavedProjectionDoesNotStealSummaryCutRecord(t *testing.T) {
 	fitted2, err := svc.FitRequest(ctx, sess, hist2, req2, fixedBudgets{window: 131072}, nil)
 	testutil.FailErr(t, "fit request 2", err)
 	layout2 := layoutFromFitted("call-2", fitted2)
+	if layout2.history.Present {
+		facts2, _ := layout2.history.Transition(layout1.history, layout1.history.Present)
+		layout2.Change = facts2.Change
+	}
+	layout2.Receipts = append(layout2.Receipts, transitionReceipts(layout1, layout2)...)
 
 	if err := validateAppendOnly(layout1, layout2); err != nil {
 		t.Fatalf("send 2: %v (gen1=%d gen2=%d change=%q receipts=%s)",

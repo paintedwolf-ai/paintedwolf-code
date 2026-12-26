@@ -217,6 +217,7 @@ type cutoffState struct {
 	bodies  int64
 	tailDim string
 	workDim string
+	rebuilt bool
 }
 
 func (st cutoffState) lineageHolds(rows []api.Message) bool {
@@ -235,26 +236,38 @@ func (st cutoffState) lineageHolds(rows []api.Message) bool {
 	})
 }
 
-// cutoffTracker holds one bounded cutoff record per session and the snapshot
-// of the last request actually dispatched. Losing a record costs one explained
-// reset; selection rebuilds from canonical anchors.
+// cutoffTracker holds one bounded cutoff anchor record per session. Losing a
+// record costs one explained reset; selection rebuilds from canonical anchors.
 type cutoffTracker struct {
-	mu         sync.Mutex
-	sessions   scopedstore.LRU[cutoffState]
-	dispatched scopedstore.LRU[dispatchedCutState]
+	mu       sync.Mutex
+	sessions scopedstore.LRU[cutoffState]
 }
 
 func (t *cutoffTracker) forget(sessionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sessions.Delete(sessionID)
-	t.dispatched.Delete(sessionID)
 }
 
 func (t *cutoffTracker) clearAnchors(sessionID string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.sessions.Delete(sessionID)
+}
+
+func (t *cutoffTracker) consumeRebuilt(sessionID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	st, found := t.sessions.Load(sessionID)
+	if !found {
+		return true
+	}
+	if !st.rebuilt {
+		return false
+	}
+	st.rebuilt = false
+	t.sessions.Store(sessionID, st)
+	return true
 }
 
 func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Message, apply func(*cutoffState)) {
@@ -268,7 +281,7 @@ func (t *cutoffTracker) update(sessionID string, key cutoffKey, rows []api.Messa
 		return
 	}
 	if !found || st.key != key || !st.lineageHolds(rows) {
-		st = cutoffState{key: key}
+		st = cutoffState{key: key, rebuilt: !found}
 	}
 	apply(&st)
 	t.sessions.Store(sessionID, st)
@@ -379,7 +392,7 @@ func (t *cutoffTracker) noteFitMark(key cutoffKey, sessionID string, rows, fitte
 		return fitMark, bodies
 	}
 	if !found || st.key != key || !st.lineageHolds(rows) {
-		st = cutoffState{key: key}
+		st = cutoffState{key: key, rebuilt: !found}
 	}
 	if bodies > st.bodies {
 		st.bodies = bodies
@@ -391,7 +404,7 @@ func (t *cutoffTracker) noteFitMark(key cutoffKey, sessionID string, rows, fitte
 		}
 	}
 	t.sessions.Store(sessionID, st)
-	return st.fit, st.bodies
+	return fitMark, bodies
 }
 
 // lastProjectedBody finds the newest tool row whose body the fit replaced.

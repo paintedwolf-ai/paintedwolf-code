@@ -21,6 +21,7 @@ type sentLayout struct {
 	call            string
 	selection       modelcall.ToolSelection
 	standing        modelcall.StandingState
+	history         modelcall.HistoryCutState
 	tools           []modelcall.PromptSourceEntry
 	standingEntries []modelcall.PromptSourceEntry
 	Generation      int                 `json:"generation"`
@@ -69,6 +70,7 @@ func recordSentLayout(routeID, logicalID string, req modelcall.CompletionRequest
 	if prov := req.Provenance; prov != nil {
 		layout.selection = prov.ToolSelection
 		layout.standing = prov.Standing.Clone()
+		layout.history = prov.History.Clone()
 		// Recompute offers from the dispatched tools independently of the builder's side table.
 		layout.tools = modelcall.BuildPromptProvenance(nil, req.Tools, "", "", "").Sources
 		for _, src := range prov.Sources {
@@ -162,6 +164,10 @@ func (l *hostSendLedger) observe(_ context.Context, prod modelcall.SessionProduc
 	for i := len(l.sends) - 1; i >= 0; i-- {
 		previous := l.sends[i]
 		if previous.boot == boot && previous.session == sessID {
+			if layout.history.Present {
+				facts, _ := layout.history.Transition(previous.layout.history, previous.layout.history.Present)
+				layout.Change = facts.Change
+			}
 			layout.Receipts = slices.Concat(layout.Receipts, transitionReceipts(previous.layout, layout))
 			break
 		}

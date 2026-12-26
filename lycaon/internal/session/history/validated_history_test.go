@@ -387,8 +387,9 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 
 		// Turn 2: clean next send carries disjoint [3..3] and [8..8] receipts and passes break ledger.
 		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
+		_, receipts2 := req2.Provenance.History.Transition(req1.Provenance.History, req1.Provenance.History.Present)
 		var sawOrd3, sawOrd8 bool
-		for _, rc := range req2.Provenance.Receipts {
+		for _, rc := range receipts2 {
 			if rc.OrdFrom <= 5 && rc.OrdThrough >= 5 {
 				t.Fatalf("receipt %+v must NOT cover untouched gap ordinal 5", rc)
 			}
@@ -400,7 +401,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 			}
 		}
 		if !sawOrd3 || !sawOrd8 {
-			t.Fatalf("expected disjoint receipts [3..3] and [8..8], got %+v", req2.Provenance.Receipts)
+			t.Fatalf("expected disjoint receipts [3..3] and [8..8], got %+v", receipts2)
 		}
 		obs2Clean := ledgerClean.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheReadInputTokens: 300, CacheCreationInputTokens: 500}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
 		testutil.FailErr(t, "validate clean disjoint edit next send", providerwire.ValidateBreakLedger(obs2Clean))
@@ -472,7 +473,7 @@ func TestValidatedHistorySummaryPublicationReceiptNeverWaivesRetainedEdit(t *tes
 		}))
 
 		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
-		for _, rc := range req2.Provenance.Receipts {
+		for _, rc := range req2.Provenance.History.TransitionReceipts(req1.Provenance.History, req1.Provenance.History.Present) {
 			if rc.Kind == modelcall.ReceiptSummaryPublished && rc.OrdThrough > 2 {
 				t.Fatalf("summary receipt must not cover retained rows beyond ord 2: %+v", rc)
 			}
@@ -1247,21 +1248,21 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 		t.Fatalf("expected RetainedSourceChanged at [7..7], got %+v", dec)
 	}
 
-	// Dispatched cut tracking must emit 3 disjoint receipts preserving independent causes:
+	// HistoryCutState transition must emit 3 disjoint receipts preserving independent causes:
 	// [1..2] tail_cutoff_advanced, [4..5] tail_cutoff_advanced, [7..7] lineage_changed.
 	// NONE may cover retained intent ordinal 3 in the gap!
-	var tracker cutoffTracker
 	key := cutoffKey{provider: "anthropic", model: "claude-sonnet", window: 131072}
-	_, _ = tracker.recordDispatched("gap-sess", requestBuild{
+	prevState := buildHistoryCutState(requestBuild{
 		key:             key,
 		canonicalSource: priorRows,
-	}, priorRows, priorRows)
-	_, receipts := tracker.recordDispatched("gap-sess", requestBuild{
+	}, priorRows, priorRows, false)
+	curState := buildHistoryCutState(requestBuild{
 		key:             key,
 		tail:            markRow(priorRows[5]),
 		tailDim:         cutoffLimitRows,
 		canonicalSource: nextSnap.Canonical,
-	}, nextSnap.Canonical, nextSnap.Canonical)
+	}, nextSnap.Canonical, nextSnap.Canonical, false)
+	_, receipts := curState.Transition(prevState, true)
 
 	var sawEvict12, sawEvict45, sawEdit7 bool
 	for _, rc := range receipts {
@@ -1309,7 +1310,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 				AttemptID:   fmt.Sprintf("gap-att-%d", seq),
 			},
 		}
-		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, recs)
+		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, modelcall.HistoryCutState{}, recs)
 		return req
 	}
 

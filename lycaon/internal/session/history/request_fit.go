@@ -68,9 +68,10 @@ func (m *Service) fitRequestRun(ctx context.Context, sess *api.Session, history 
 		err = validateRequestIntent(history, fitted.Messages)
 	}
 	if !preview && err == nil && m != nil && sess != nil {
-		facts, receipts := m.cutoffs.recordDispatched(sess.ID, build, history, fitted.Messages)
+		historyState := buildHistoryCutState(build, history, fitted.Messages, m.cutoffs.consumeRebuilt(sess.ID))
+		facts := historyState.Facts()
 		fitted.Debug.HistoryCut = facts
-		attachFittedProvenance(&fitted, sess.ID, facts, receipts)
+		attachFittedProvenance(&fitted, sess.ID, facts, historyState, nil)
 	}
 	return fitted, err
 }

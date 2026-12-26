@@ -196,32 +196,32 @@ func checkContinuityBounds(
 	maxValidationLag time.Duration,
 ) (HistoryContinuityDecision, bool) {
 	if prior == nil || (prior.LastRetainedOrd <= 0 && prior.CoveredThroughOrd <= 0) {
-		return unprovableDecision(0, 0, "missing_prior_snapshot"), true
+		return unprovableDecision(0, 0), true
 	}
 	if currentSeq > 0 {
 		if prior.TranscriptSeq > 0 {
 			if currentSeq < prior.TranscriptSeq {
-				return unprovableDecision(0, 0, "backwards_sequence_clock"), true
+				return unprovableDecision(0, 0), true
 			}
 			if currentSeq-prior.TranscriptSeq > messageview.MaxCompactionRevisionLag {
-				return unprovableDecision(0, 0, "sequence_lag_exceeded"), true
+				return unprovableDecision(0, 0), true
 			}
 		}
 		if prior.SourceSeq > 0 {
 			if currentSeq < prior.SourceSeq {
-				return unprovableDecision(0, 0, "backwards_sequence_clock"), true
+				return unprovableDecision(0, 0), true
 			}
 			if currentSeq-prior.SourceSeq > messageview.MaxCompactionRevisionLag {
-				return unprovableDecision(0, 0, "sequence_lag_exceeded"), true
+				return unprovableDecision(0, 0), true
 			}
 		}
 	}
 	if !prior.ValidatedAt.IsZero() && !now.IsZero() {
 		if now.Before(prior.ValidatedAt) {
-			return unprovableDecision(0, 0, "backwards_clock"), true
+			return unprovableDecision(0, 0), true
 		}
 		if maxValidationLag > 0 && now.Sub(prior.ValidatedAt) > maxValidationLag {
-			return unprovableDecision(0, 0, "validation_lag_exceeded"), true
+			return unprovableDecision(0, 0), true
 		}
 	}
 	return HistoryContinuityDecision{}, false
@@ -342,7 +342,7 @@ func renderingAuthorityChangedDecision(prior *PriorHistorySnapshot) HistoryConti
 	}
 }
 
-func unprovableDecision(from, through int64, _ string) HistoryContinuityDecision {
+func unprovableDecision(from, through int64) HistoryContinuityDecision {
 	return HistoryContinuityDecision{
 		State:              HistoryContinuityUnprovable,
 		ReprojectCanonical: true,
@@ -359,11 +359,7 @@ func indexCanonicalOrdinals(canonical []api.Message) (map[int64]api.Message, *Hi
 			continue
 		}
 		if _, dup := byOrd[m.Ord]; dup || m.Ord <= prevOrd {
-			reason := "duplicate_canonical_ordinal"
-			if m.Ord < prevOrd {
-				reason = "unordered_canonical_ordinal"
-			}
-			dec := unprovableDecision(m.Ord, m.Ord, reason)
+			dec := unprovableDecision(m.Ord, m.Ord)
 			return nil, &dec
 		}
 		prevOrd = m.Ord

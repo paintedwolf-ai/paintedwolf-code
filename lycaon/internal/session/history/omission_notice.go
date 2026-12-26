@@ -116,39 +116,6 @@ func coverageNoticeInterval(msg api.Message) (int64, int64, bool) {
 	return 0, 0, false
 }
 
-func mergeOmissionIntervals(raw []modelcall.HistoryOmissionInterval) []modelcall.HistoryOmissionInterval {
-	if len(raw) <= 1 {
-		return raw
-	}
-	slices.SortFunc(raw, func(a, b modelcall.HistoryOmissionInterval) int {
-		if a.From != b.From {
-			if a.From < b.From {
-				return -1
-			}
-			return 1
-		}
-		if a.Through < b.Through {
-			return -1
-		}
-		if a.Through > b.Through {
-			return 1
-		}
-		return 0
-	})
-	merged := raw[:1]
-	for _, iv := range raw[1:] {
-		last := &merged[len(merged)-1]
-		if iv.From <= last.Through+1 {
-			if iv.Through > last.Through {
-				last.Through = iv.Through
-			}
-			continue
-		}
-		merged = append(merged, iv)
-	}
-	return merged
-}
-
 // postViewOmissionNotices recomputes truthful post-adoption omission notices
 // from pre-adoption notices after view adoption: parseable notices are clipped
 // strictly above covered, split around retained rows in combined, and
@@ -180,7 +147,7 @@ func postViewOmissionNotices(ctx context.Context, recall bool, notices []api.Mes
 		}
 		raw = append(raw, omittedIntervalsInRange(from-1, through+1, combined)...)
 	}
-	rendered, err := renderOmissionNoticesForIntervals(ctx, recall, mergeOmissionIntervals(raw), len(unparseable) > 0)
+	rendered, err := renderOmissionNoticesForIntervals(ctx, recall, modelcall.MergeOmissionIntervals(raw), len(unparseable) > 0)
 	if err != nil {
 		return nil, err
 	}
