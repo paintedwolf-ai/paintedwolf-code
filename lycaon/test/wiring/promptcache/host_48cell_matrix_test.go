@@ -1224,26 +1224,24 @@ func runHost48Cell(t *testing.T, cfg ConfigBudgetSnapshot, script WorkloadScript
 					var ackHandles []any
 					var missingWire []string
 					if hCur != nil && sCur != "" {
-						var unaccounted []progress.UnaccountedResult
 						if rec, recErr := hCur.Sessions.Manager.Coordinator.ProgressClosure.Reconciliation(context.Background(), sCur); recErr == nil && rec != nil {
-							unaccounted = rec.Unaccounted
-						}
-						seen := make(map[string]struct{}, len(unaccounted))
-						ackHandles = make([]any, 0, len(unaccounted))
-						for _, u := range unaccounted {
-							hStr := strings.TrimSpace(u.Handle)
-							if hStr == "" {
-								continue
+							seen := make(map[string]struct{}, len(rec.Unaccounted))
+							ackHandles = make([]any, 0, len(rec.Unaccounted))
+							for _, u := range rec.Unaccounted {
+								hStr := strings.TrimSpace(u.Handle)
+								if hStr == "" {
+									continue
+								}
+								if _, dup := seen[hStr]; dup {
+									continue
+								}
+								seen[hStr] = struct{}{}
+								if !bytes.Contains(raw, []byte(hStr)) {
+									missingWire = append(missingWire, hStr)
+									continue
+								}
+								ackHandles = append(ackHandles, hStr)
 							}
-							if _, dup := seen[hStr]; dup {
-								continue
-							}
-							seen[hStr] = struct{}{}
-							if !bytes.Contains(raw, []byte(hStr)) {
-								missingWire = append(missingWire, hStr)
-								continue
-							}
-							ackHandles = append(ackHandles, hStr)
 						}
 					}
 					mu.Lock()
