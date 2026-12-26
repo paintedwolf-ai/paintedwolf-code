@@ -94,17 +94,17 @@ INSERT INTO worker_rounds (
 
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, preparation_generation, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, preparation_generation, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, preparation_generation, brief
 FROM worker_rounds WHERE job_id = ?;
 
 -- name: SetWorkerRoundPreparationGeneration :execrows

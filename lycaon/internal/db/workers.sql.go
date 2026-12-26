@@ -514,7 +514,7 @@ func (q *Queries) GetLostLaneForPreparationRef(ctx context.Context, arg GetLostL
 
 const getUnsettledWorkerRound = `-- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, preparation_generation, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL
 `
 
@@ -533,8 +533,8 @@ func (q *Queries) GetUnsettledWorkerRound(ctx context.Context, workerID string) 
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.CheckpointID,
-		&i.Brief,
 		&i.PreparationGeneration,
+		&i.Brief,
 	)
 	return i, err
 }
@@ -849,7 +849,7 @@ func (q *Queries) GetWorkerResultOwner(ctx context.Context, id string) (GetWorke
 
 const getWorkerRound = `-- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, preparation_generation, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?
 `
 
@@ -873,15 +873,15 @@ func (q *Queries) GetWorkerRound(ctx context.Context, arg GetWorkerRoundParams) 
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.CheckpointID,
-		&i.Brief,
 		&i.PreparationGeneration,
+		&i.Brief,
 	)
 	return i, err
 }
 
 const getWorkerRoundByJob = `-- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief, preparation_generation
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, preparation_generation, brief
 FROM worker_rounds WHERE job_id = ?
 `
 
@@ -900,8 +900,8 @@ func (q *Queries) GetWorkerRoundByJob(ctx context.Context, jobID string) (Worker
 		&i.CreatedAt,
 		&i.SettledAt,
 		&i.CheckpointID,
-		&i.Brief,
 		&i.PreparationGeneration,
+		&i.Brief,
 	)
 	return i, err
 }
