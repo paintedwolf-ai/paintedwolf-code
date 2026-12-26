@@ -130,7 +130,16 @@ func TestSBPLPathRuleWriter(t *testing.T) {
 	if got := w.pathRule(sbplLiteral, "/tmp/ordinary"); got != `(literal "/tmp/ordinary")` {
 		t.Fatalf("ordinary literal = %q, want inline literal", got)
 	}
-	if len(w.params) != 4 || w.params[0] != "P0" || w.params[1] != special || w.params[2] != "P1" || w.params[3] != rawNonUTF8 {
+	if got := w.pathRule(sbplSubpath, "/Users/jos\u00e9/work"); got != `(subpath "/Users/josé/work")` {
+		t.Fatalf("valid UTF-8 subpath = %q, want inline subpath", got)
+	}
+	if got := w.pathRule(sbplSubpath, "/Users/a${HOME}b/pkg/one"); got != `(subpath (string-append (param "P2") "/pkg/one"))` {
+		t.Fatalf("special-prefix subpath 1 = %q, want string-append with P2", got)
+	}
+	if got := w.pathRule(sbplSubpath, "/Users/a${HOME}b/pkg/two"); got != `(subpath (string-append (param "P2") "/pkg/two"))` {
+		t.Fatalf("special-prefix subpath 2 = %q, want reuse of P2", got)
+	}
+	if len(w.params) != 6 || w.params[0] != "P0" || w.params[1] != special || w.params[2] != "P1" || w.params[3] != rawNonUTF8 || w.params[4] != "P2" || w.params[5] != "/Users/a${HOME}b" {
 		t.Fatalf("unexpected params = %q", w.params)
 	}
 

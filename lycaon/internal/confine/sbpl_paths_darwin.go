@@ -5,16 +5,18 @@ package confine
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // sbplProfile holds a rendered macOS Seatbelt profile and its out-of-band path
-// parameters. Passing path values through sandbox_init_with_parameters keeps
-// every valid filesystem byte out of SBPL's string parser and ${...} expander.
+// parameters. Ordinary valid-UTF-8 paths stay inline; paths containing special
+// syntax bytes or invalid UTF-8 pass their special prefix through
+// sandbox_init_with_parameters so no path bytes reach SBPL's ${...} expander.
 type sbplProfile struct {
-	Source string   `json:"source"`
-	Params []string `json:"params,omitempty"`
+	Source string
+	Params []string
 }
 
 type sbplPathKind string
@@ -25,40 +27,76 @@ const (
 )
 
 // sbplPathRuleWriter is the single encoder that turns filesystem paths into
-// SBPL path filters backed by out-of-band sandbox_init_with_parameters entries.
+// SBPL path filters. Ordinary valid-UTF-8 paths stay inline; paths containing
+// special bytes or invalid UTF-8 pass their special prefix through
+// sandbox_init_with_parameters (joined with any ordinary tail via
+// string-append).
 type sbplPathRuleWriter struct {
 	keys   map[string]string
 	params []string
+}
+
+func (w *sbplPathRuleWriter) param(value string) string {
+	if w.keys == nil {
+		w.keys = map[string]string{}
+	}
+	key, ok := w.keys[value]
+	if !ok {
+		key = "P" + strconv.Itoa(len(w.params)/2)
+		w.keys[value] = key
+		w.params = append(w.params, key, value)
+	}
+	return "(param " + sbplString(key) + ")"
 }
 
 func (w *sbplPathRuleWriter) pathRule(kind sbplPathKind, path string) string {
 	if !sbplPathNeedsParam(path) {
 		return "(" + string(kind) + " " + sbplString(path) + ")"
 	}
-	if w.keys == nil {
-		w.keys = map[string]string{}
+	prefix, suffix := splitSBPLParamPrefix(path)
+	paramExpr := w.param(prefix)
+	if suffix == "" {
+		return "(" + string(kind) + " " + paramExpr + ")"
 	}
-	key, ok := w.keys[path]
-	if !ok {
-		key = "P" + strconv.Itoa(len(w.params)/2)
-		w.keys[path] = key
-		w.params = append(w.params, key, path)
-	}
-	return "(" + string(kind) + " (param " + sbplString(key) + "))"
+	return "(" + string(kind) + " (string-append " + paramExpr + " " + sbplString(suffix) + "))"
 }
 
-// sbplPathNeedsParam reports whether path contains any byte that SBPL's string
-// reader or ${...} expander could alter, or non-ASCII bytes that JSON encoding
-// of the profile source would rewrite. Ordinary paths stay inline to avoid
-// libsandbox's quadratic parameter lookup on large profiles.
+// sbplPathNeedsParam reports whether path contains invalid UTF-8 or any byte
+// that SBPL's string reader or ${...} expander could alter. Valid non-ASCII
+// UTF-8 stays inline so accented home directories avoid libsandbox's quadratic
+// parameter lookup.
 func sbplPathNeedsParam(path string) bool {
+	if !utf8.ValidString(path) {
+		return true
+	}
 	for i := 0; i < len(path); i++ {
 		b := path[i]
-		if b < 0x20 || b >= 0x7f || b == '$' || b == '"' || b == '\\' {
+		if b < 0x20 || b == 0x7f || b == '$' || b == '"' || b == '\\' {
 			return true
 		}
 	}
 	return false
+}
+
+// splitSBPLParamPrefix splits path right after the last component that needs a
+// parameter, so thousands of ordinary paths beneath one special ancestor share
+// a single parameter via (string-append (param "P0") "/ordinary/tail").
+func splitSBPLParamPrefix(path string) (prefix, suffix string) {
+	best := len(path)
+	for i := len(path) - 1; i > 0; i-- {
+		if path[i] != '/' {
+			continue
+		}
+		if !sbplPathNeedsParam(path[i:]) {
+			best = i
+		} else {
+			break
+		}
+	}
+	if best == len(path) {
+		return path, ""
+	}
+	return path[:best], path[best:]
 }
 
 // sbplString renders a Scheme string literal for SBPL, escaping backslashes and quotes.

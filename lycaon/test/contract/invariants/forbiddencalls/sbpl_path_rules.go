@@ -11,7 +11,8 @@ import (
 
 var sbplPathRules = []invariants.Invariant{{
 	// Every macOS Seatbelt path filter is encoded through sbplPathRuleWriter so
-	// no path bytes reach SBPL's string parser or ${...} expander.
+	// ordinary valid-UTF-8 paths stay inline while special syntax bytes and
+	// invalid UTF-8 pass through sandbox_init_with_parameters.
 	Name: "sbpl-path-rules-use-single-encoder",
 	Anchors: []invariants.Anchor{
 		invariants.GoPath("internal/confine/sbpl_paths_darwin.go"),
