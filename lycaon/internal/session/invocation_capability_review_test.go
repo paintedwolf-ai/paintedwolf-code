@@ -2563,6 +2563,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	baseCP := newControllablePendingCheckpoints()
 	rootDir := t.TempDir()
 	const sessionID, projectID = "cap-session", "cap-project"
+	var grantErr error
 	hookedCP := &hookSuppressedCheckpoints{
 		controllablePendingCheckpoints: baseCP,
 		onCheck: func() {
@@ -2578,8 +2579,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 				Coverage:          lp.Coverage(),
 				GrantedByPersonID: testutil.HostOwner().ID,
 			}
-			_, grantErr := authority.ApplyGrant(grant)
-			testutil.FailErr(t, "apply port-only grant between prepare and publish", grantErr)
+			_, grantErr = authority.ApplyGrant(grant)
 		},
 	}
 
@@ -2629,7 +2629,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: rootDir, IsPrimary: true}}, ActiveRootID: "root"},
 	}
 	args := map[string]any{
-		"command":            "curl --password " + meta.Reference,
+		"command":            "setup --password " + meta.Reference,
 		"capability_request": map[string]any{"loopback_connect": map[string]any{"ports": []any{5432}}},
 	}
 
@@ -2640,6 +2640,7 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	}()
 
 	testutil.WaitFor(t, "secret approval card opens after port-only grant", func() bool { return baseCP.count() >= 1 })
+	testutil.FailErr(t, "apply port-only grant between prepare and publish", grantErr)
 	if invocations.Load() != 0 {
 		t.Fatalf("command executed %d times before secret card was answered", invocations.Load())
 	}
