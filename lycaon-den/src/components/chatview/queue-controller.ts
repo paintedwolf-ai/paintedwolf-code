@@ -282,6 +282,37 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     syncArrangeHold(false, targetId);
   });
 
+  const flushSessionDrafts = (sid: string, onlyItemId?: string): { removedTarget: boolean } => {
+    const sessionDrafts = memory.currentDrafts[sid];
+    if (!sessionDrafts) return { removedTarget: false };
+    const entries = onlyItemId !== undefined
+      ? (onlyItemId in sessionDrafts ? [[onlyItemId, sessionDrafts[onlyItemId]!] as const] : [])
+      : Object.entries(sessionDrafts);
+    let removedTarget = false;
+    for (const [itemId, rawText] of entries) {
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        if (onlyItemId !== undefined && itemId === onlyItemId) {
+          removedTarget = true;
+        }
+        void runQueueAction((s, c, sessionId, rev) => removeQueueItems(s, c, sessionId, [itemId], rev), {
+          targetSessionId: sid,
+          arrangeMutation: true,
+          dependsOnChain: true,
+          onSuccess: () => deleteSessionDraft(sid, itemId),
+        });
+        continue;
+      }
+      void runQueueAction((s, c, sessionId, rev) => updateQueueItem(s, c, sessionId, itemId, trimmed, rev), {
+        targetSessionId: sid,
+        arrangeMutation: true,
+        dependsOnChain: true,
+        onSuccess: () => clearDraftIfMatches(sid, itemId, trimmed),
+      });
+    }
+    return { removedTarget };
+  };
+
   return {
     arranging,
     unsavedText: (itemId) => memory.drafts()[deps.sessionId()]?.[itemId],
@@ -308,8 +339,12 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     endArrange,
     setPaused: (paused) => {
       const sid = deps.sessionId();
+      if (!paused) {
+        flushSessionDrafts(sid);
+      }
       return runQueueAction((s, c, id, rev) => setQueueHold(s, c, id, paused, false, rev), {
         targetSessionId: sid,
+        dependsOnChain: !paused,
         onSuccess: () => {
           if (!paused) {
             failedHold = false;
@@ -320,10 +355,18 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         },
       });
     },
-    fireNow: (id) =>
-      runQueueAction((s, c, sid, rev) => fireQueueItemNow(s, c, sid, id, rev), {
+    fireNow: (id) => {
+      const sid = deps.sessionId();
+      const { removedTarget } = flushSessionDrafts(sid, id);
+      if (removedTarget) {
+        return Promise.resolve(false);
+      }
+      return runQueueAction((s, c, sessionId, rev) => fireQueueItemNow(s, c, sessionId, id, rev), {
+        targetSessionId: sid,
+        dependsOnChain: true,
         onSuccess: () => deps.onSend?.(),
-      }),
+      });
+    },
     remove: (id) => {
       const sid = deps.sessionId();
       return runQueueAction((s, c, sessionId, rev) => removeQueueItems(s, c, sessionId, [id], rev), {
@@ -357,8 +400,10 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     },
     send: () => {
       const sid = deps.sessionId();
+      flushSessionDrafts(sid);
       return runQueueAction((s, c, sessionId, rev) => sendQueue(s, c, sessionId, rev), {
         targetSessionId: sid,
+        dependsOnChain: true,
         onSuccess: () => {
           deps.onSend?.();
           clearSessionDrafts(sid);
