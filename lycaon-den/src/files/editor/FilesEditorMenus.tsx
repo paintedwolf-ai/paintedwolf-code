@@ -229,12 +229,12 @@ export function FilesEditorOverlays(props: {
     activateLineFact: Parameters<typeof LineFactsCard>[0]["onActivate"];
     removedPreview: () => { preview: NonNullable<Parameters<typeof RemovedLinesPopover>[0]["preview"]> } | null;
     openRemovedInPlace: () => void;
-    rejectRemoved: () => void;
+    restoreRemoved: () => void;
     keepRemovedPreview: () => void;
     scheduleHideRemovedPreview: () => void;
     hideRemovedPreview: () => void;
   };
-  canRejectRemoved: boolean;
+  canRestoreRemoved: boolean;
 }) {
   return (
     <>
@@ -246,9 +246,9 @@ export function FilesEditorOverlays(props: {
       />
       <RemovedLinesPopover
         preview={props.lineFacts.removedPreview()?.preview ?? null}
-        canReject={props.canRejectRemoved}
+        canRestore={props.canRestoreRemoved}
         onShowInPlace={props.lineFacts.openRemovedInPlace}
-        onReject={props.lineFacts.rejectRemoved}
+        onRestore={props.lineFacts.restoreRemoved}
         onKeepOpen={props.lineFacts.keepRemovedPreview}
         onLeave={props.lineFacts.scheduleHideRemovedPreview}
         onDismiss={props.lineFacts.hideRemovedPreview}

@@ -1725,7 +1725,7 @@ export const STOCK_FRAME: ContributionFrameResponse = {
       "action_kind": "native_ui",
       "handler_id": "files.rejectHunk",
       "when": {
-        "fact": "files_stage_active"
+        "fact": "files_lines_restorable"
       },
       "result_treatment": "effect"
     },

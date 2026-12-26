@@ -57,7 +57,7 @@ export function useFilesEditorCodeMirror(options: {
   onCursor: (line: number, col: number) => void;
   onCursorTeleport: (line: number) => void;
   onGoToDefinitionAt: (pos: number) => void;
-  onRejectHunk: () => Parameters<typeof observeEditorDocumentMarks>[0]["rejectHunk"] extends () => infer R ? R : never;
+  onRestoreLines: () => Parameters<typeof observeEditorDocumentMarks>[0]["restoreLines"] extends () => infer R ? R : never;
   saveError: () => string | null;
   conflict: () => boolean;
   stateActionBusy: () => boolean | undefined;
@@ -393,7 +393,7 @@ export function useFilesEditorCodeMirror(options: {
 
     observeEditorDocumentMarks({
       ...editor,
-      rejectHunk: options.onRejectHunk,
+      restoreLines: options.onRestoreLines,
       deletedLines: features.deletedLines,
     });
 

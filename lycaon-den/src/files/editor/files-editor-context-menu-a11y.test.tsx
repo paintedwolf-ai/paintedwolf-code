@@ -278,7 +278,7 @@ describe("files editor context menu a11y", () => {
       return (
         <div>
           <FilesEditorOverlays
-            canRejectRemoved={true}
+            canRestoreRemoved={true}
             lineFacts={{
               lineFactsCard: () => ({
                 anchor,
@@ -306,7 +306,7 @@ describe("files editor context menu a11y", () => {
                 },
               }),
               openRemovedInPlace: () => calls.push("openRemoved"),
-              rejectRemoved: () => calls.push("rejectRemoved"),
+              restoreRemoved: () => calls.push("restoreRemoved"),
               keepRemovedPreview: () => calls.push("keepRemoved"),
               scheduleHideRemovedPreview: () => calls.push("leaveRemoved"),
               hideRemovedPreview: () => calls.push("dismissRemoved"),
@@ -346,7 +346,7 @@ describe("files editor context menu a11y", () => {
 
     document.querySelector<HTMLButtonElement>(".files-line-facts__row")?.click();
     document.querySelector<HTMLButtonElement>('[data-testid="files-removed-lines-show"]')?.click();
-    document.querySelector<HTMLButtonElement>('[data-testid="files-removed-lines-reject"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-testid="files-removed-lines-restore"]')?.click();
     document.querySelector<HTMLButtonElement>('[data-testid="files-editor-find"]')?.click();
     document.querySelector<HTMLButtonElement>('[data-testid="files-editor-goto"]')?.click();
     const symBtn = document.querySelector<HTMLButtonElement>('[data-testid="files-crumb-symbol-seg"]')!;
@@ -355,7 +355,7 @@ describe("files editor context menu a11y", () => {
 
     expect(calls).toContain("activateFact");
     expect(calls).toContain("openRemoved");
-    expect(calls).toContain("rejectRemoved");
+    expect(calls).toContain("restoreRemoved");
     expect(calls).toContain("readerFocus");
     expect(calls).toContain("readerGoto");
     expect(calls).toContain("toggleSymbols");

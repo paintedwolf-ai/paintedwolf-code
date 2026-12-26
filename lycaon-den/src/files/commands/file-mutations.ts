@@ -53,7 +53,7 @@ type FilePutResult =
   | { ok: true; sha256: string }
   | FileMutationFailure;
 
-export async function writeFileContent(
+async function writeFileContent(
   client: LycaonClient,
   projectId: string,
   args: {

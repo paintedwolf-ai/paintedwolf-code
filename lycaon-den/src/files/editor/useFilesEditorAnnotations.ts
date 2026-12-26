@@ -21,7 +21,7 @@ import { editorDocumentScreenStatus } from "../documents/editor-document.ts";
 import { projectFilesState } from "../documents/files-buffer-state.ts";
 import { filesBufferText } from "../documents/files-buffer-state.ts";
 import { fileVersionIsReadable, type FileVersionView } from "../history/file-version.ts";
-import type { DiffLineHunk } from "../review/line-diff.ts";
+import type { RestorableLines } from "../../components/source/diff/restore-lines.ts";
 import { createEditorLineFacts } from "./editor-line-facts.ts";
 import { observeEditorAnnotations } from "./editor-review-marks.ts";
 import { createEditorSymbolNavigation } from "./editor-symbol-navigation.tsx";
@@ -35,7 +35,7 @@ export function useFilesEditorAnnotations(
     cursorLine: () => number;
     scanUpdate: () => Pick<CodeScanEvent, "scan_id" | "status"> | undefined;
     revealInTranscript: () => ((target: TranscriptRevealTarget) => void) | undefined;
-    rejectHunk: () => ((hunk: DiffLineHunk) => void) | undefined;
+    restoreLines: () => ((lines: RestorableLines) => void) | undefined;
     onSymbolJump: (line: number) => void;
     definitionPicker: () => {
       symbol: string;
@@ -66,7 +66,7 @@ export function useFilesEditorAnnotations(
     cursorLine: options.cursorLine,
     findingsScanId,
     revealInTranscript: options.revealInTranscript,
-    rejectHunk: options.rejectHunk,
+    restoreLines: options.restoreLines,
   });
   lineFacts.observePresence();
   onCleanup(lineFacts.hideLineFacts);

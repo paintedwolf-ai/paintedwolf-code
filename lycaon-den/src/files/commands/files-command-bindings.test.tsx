@@ -38,7 +38,7 @@ function fixture() {
     tabs: { moveTab: vi.fn(), cycleTab: vi.fn(), restoreJumpEntry: vi.fn(), openFilesList: vi.fn(), reopenClosedTab: vi.fn() },
     requestCloseTab: vi.fn(), documents: { performSave, toggleLineEndings: vi.fn() },
     versions: { returnToCurrent: vi.fn(), stepVersion: vi.fn() },
-    restoration: { runSelectedVersionRestore: vi.fn().mockResolvedValue(undefined), runFileRevert: vi.fn().mockResolvedValue(undefined), runEditorHunkReject: vi.fn().mockResolvedValue(undefined) },
+    restoration: { runSelectedVersionRestore: vi.fn().mockResolvedValue(undefined), runFileRevert: vi.fn().mockResolvedValue(undefined), runRestoreLines: vi.fn().mockResolvedValue(undefined) },
     editorActions: { handoffSelectionToChat: vi.fn(), secretScreenReport: vi.fn(() => "Secret report"), openMarkSecretDialog: vi.fn(), buildEditorActionContext: () => null, abortEditorAction: vi.fn() },
     runSourceHistory: vi.fn().mockResolvedValue(undefined), runGoToDefinition: vi.fn().mockResolvedValue(undefined),
   } satisfies Parameters<typeof bindFilesCommands>[0];
@@ -69,7 +69,7 @@ it("routes editor, history, and surface actions to their owning controller", () 
     ["files.redoLifecycle", f.options.runSourceHistory], ["files.addSelectionToChat", f.options.editorActions.handoffSelectionToChat],
     ["files.toggleTree", f.options.toggleFilesTree], ["files.goToDefinition", f.options.runGoToDefinition],
     ["files.markSecret", f.options.editorActions.openMarkSecretDialog], ["files.revertFileChanges", f.options.restoration.runFileRevert],
-    ["files.rejectHunk", f.options.restoration.runEditorHunkReject], ["files.toggleLineEndings", f.options.documents.toggleLineEndings],
+    ["files.rejectHunk", f.options.restoration.runRestoreLines], ["files.toggleLineEndings", f.options.documents.toggleLineEndings],
   ] as const;
   for (const [id, fn] of calls) { expect(invokeCommand(id)).toBe("ran"); expect(fn).toHaveBeenCalled(); }
   expect(f.options.runSourceHistory.mock.calls).toEqual([["undo"], ["redo"]]);

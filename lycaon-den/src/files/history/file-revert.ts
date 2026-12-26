@@ -2,7 +2,6 @@ import type { LycaonClient } from "../../api/client.ts";
 import type { SourceRangeTarget } from "../../api/http-capabilities/source-history.ts";
 import type {
   SourceComparison,
-  SourceEncoding,
   SourceTip,
 } from "../../api/types.ts";
 import { SOURCE_TIP_STATE, SOURCE_VERSION_STATE } from "../../api/vocab.generated.ts";
@@ -12,7 +11,6 @@ import {
   type FileMutationOutcome,
   type FileUndo,
 } from "../commands/file-mutations.ts";
-import { applyHunkReject, type DiffLineHunk } from "../review/line-diff.ts";
 import { fileBasename } from "../review/review-model.ts";
 import {
   comparisonEndpoints,
@@ -179,96 +177,4 @@ export async function revertFileToBaseline(
   return applyFileUndo(client, projectId, plan.member, target.sessionId, {
     label: plan.label,
   });
-}
-
-type HunkRejectTarget = {
-  rootId: string;
-  path: string;
-  hunk: DiffLineHunk;
-  sessionId?: string;
-  before: string;
-  after: string;
-  encoding?: SourceEncoding;
-  baseSha256?: string;
-  tip?: SourceTip | null;
-  beforeAbsent?: boolean;
-};
-
-export async function rejectHunkInFile(
-  client: LycaonClient,
-  projectId: string,
-  target: HunkRejectTarget,
-): Promise<FileMutationOutcome> {
-  const name = fileBasename(target.path);
-  if (target.tip?.state === SOURCE_TIP_STATE.ABSENT) {
-    if (!target.encoding) {
-      return { ok: false, conflict: false, error: "File is no longer editable." };
-    }
-    return applyFileUndo(
-      client,
-      projectId,
-      {
-        kind: "create",
-        rootId: target.rootId,
-        path: target.path,
-        content: applyHunkReject(target.after, target.before, target.hunk) ||
-          target.before,
-        encoding: target.encoding,
-      },
-      target.sessionId,
-      { label: `Rejected hunk in ${name}` },
-    );
-  }
-  let encoding = target.encoding;
-  let baseSha = target.baseSha256?.trim() || "";
-  let disk = target.after;
-  if (!encoding || !baseSha) {
-    try {
-      const live = await client.getProjectSource(projectId, target.path, {
-        rootId: target.rootId || undefined,
-        sessionId: target.sessionId,
-      });
-      encoding = live.encoding;
-      baseSha = live.sha256?.trim() || "";
-      disk = live.content ?? disk;
-    } catch (err) {
-      return fileMutationError(err, "Could not read the file.");
-    }
-  }
-  if (!encoding || !baseSha) {
-    return { ok: false, conflict: false, error: "File is no longer editable." };
-  }
-  const next = applyHunkReject(disk, target.before, target.hunk);
-  if (next === "" && target.beforeAbsent) {
-    return applyFileUndo(
-      client,
-      projectId,
-      { kind: "delete", rootId: target.rootId, path: target.path },
-      target.sessionId,
-      {
-        undoCreate: {
-          kind: "create",
-          rootId: target.rootId,
-          path: target.path,
-          content: disk,
-          encoding,
-        },
-        label: `Rejected hunk in ${name}`,
-      },
-    );
-  }
-  return applyFileUndo(
-    client,
-    projectId,
-    {
-      kind: "put",
-      rootId: target.rootId,
-      path: target.path,
-      content: next,
-      encoding,
-      baseSha256: baseSha,
-    },
-    target.sessionId,
-    { undoContent: disk, label: `Rejected hunk in ${name}` },
-  );
 }
