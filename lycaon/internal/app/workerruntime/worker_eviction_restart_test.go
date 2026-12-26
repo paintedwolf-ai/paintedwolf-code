@@ -84,7 +84,7 @@ func checkEvictionRestart(t *testing.T, kind, stop, action string) {
 	}
 	_, err = engine.Recovery.VerifyCheckpointReconstructible(ctx, cp)
 	testutil.FailErr(t, "checkpoint retained", err)
-	ok, err := engine.Workspace.RebuildRecoveredBranch(ctx, root, task.ID)
+	ok, err := engine.Workspace.RebuildRecoveredBranch(ctx, root)
 	if !ok || err != nil {
 		t.Fatalf("reopen: %v %v", ok, err)
 	}
