@@ -448,7 +448,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 		return nil, fmt.Errorf("committed promotion root does not match destination")
 	}
 	clearStageRecord(promotion)
-	if err := removePromotedDraft(ctx, promotion); err != nil {
+	if err := e.removePromotedDraft(ctx, promotion); err != nil {
 		return nil, err
 	}
 	if gone, err := removeIfEmpty(promotion.ReservationPath); err != nil {
@@ -471,7 +471,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 // any more, and removes it there only as it was copied. A first run and a restart
 // do the same. What was changed, or put there by somebody else, stays: the save
 // has ended all the same, and leftoverDraft names it.
-func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
+func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	moved := promotedDraftRemovalPath(promotion.SourcePath)
 	movedGone, movedErr := removeIfEmpty(moved)
 	sourceGone, sourceErr := removeIfEmpty(promotion.SourcePath)
@@ -482,7 +482,7 @@ func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 		return nil
 	}
 	if !movedGone {
-		gone, err := removeUnchangedDraft(ctx, promotion, moved)
+		gone, err := e.removeUnchangedDraft(ctx, promotion, moved)
 		if err != nil || !gone || sourceGone {
 			return err
 		}
@@ -499,11 +499,15 @@ func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	); err != nil {
 		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
-	_, err = removeUnchangedDraft(ctx, promotion, moved)
-	return err
+	_, err = e.removeUnchangedDraft(ctx, promotion, moved)
+	if err != nil {
+		restore := fseffect.RenameGuarded(filepath.Dir(moved), filepath.Base(moved), filepath.Base(promotion.SourcePath), identity)
+		return errors.Join(err, restore)
+	}
+	return nil
 }
 
-func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
+func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
 	lock := bloblifecycle.ForDevice(dataDir)
 	lock.Lock()
@@ -519,8 +523,8 @@ func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string
 	if tree.digest != promotion.SourceSHA256 {
 		return false, nil
 	}
-	if err := tree.remove(survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
-		if errors.Is(err, fseffect.ErrPostcondition) {
+	if err := e.remove(tree, survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
+		if errors.Is(err, fseffect.ErrPostcondition) || errors.Is(err, fseffect.ErrUnsupported) {
 			return false, nil
 		}
 		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)

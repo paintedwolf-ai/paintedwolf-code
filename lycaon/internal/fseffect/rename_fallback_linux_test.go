@@ -3,6 +3,7 @@
 package fseffect
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -67,5 +68,16 @@ func TestRenameNoReplaceFallbackPreservesOccupants(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "folder")); err != nil {
 		t.Fatalf("refused folder lost: %v", err)
+	}
+}
+
+func TestRemovalWithoutExclusiveRenameKeepsSource(t *testing.T) {
+	withoutNoReplace(t)
+	r, dir, id := removalFixture(t)
+	if err := r.Remove(PathLocation(dir), id); !errors.Is(err, ErrUnsupported) {
+		t.Fatal("conditional removal used a non-atomic move")
+	}
+	if body, err := os.ReadFile(filepath.Join(dir, "item")); err != nil || string(body) != "mine" {
+		t.Fatalf("remaining source = %q, %v", body, err)
 	}
 }

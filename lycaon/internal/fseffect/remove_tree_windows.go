@@ -38,7 +38,7 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	return windows.FlushFileBuffers(parent.handle)
 }
 
-func (r TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
+func (r *TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err
@@ -95,6 +95,9 @@ func (r TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 		default:
 			return ErrPostcondition
 		}
+	}
+	if err := r.beforeUnlink(); err != nil {
+		return err
 	}
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
 	var iosb windows.IO_STATUS_BLOCK

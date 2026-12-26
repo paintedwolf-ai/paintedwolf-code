@@ -109,7 +109,7 @@ func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*op
 		return fmt.Errorf("identify removal parent: %w", err)
 	}
 	held := holdStaging(directory, quarantine)
-	if err := renameNoReplace(parentFD, parent.name, parentFD, quarantine); err != nil {
+	if err := renameExclusive(parentFD, parent.name, parentFD, quarantine); err != nil {
 		held.abandon()
 		return fmt.Errorf("stage removal: %w", err)
 	}

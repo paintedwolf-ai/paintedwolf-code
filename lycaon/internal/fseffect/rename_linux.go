@@ -16,6 +16,14 @@ import (
 // no-replace renames.
 var renameat2 = unix.Renameat2
 
+func renameExclusive(from int, name string, to int, dest string) error {
+	err := renameat2(from, name, to, dest, unix.RENAME_NOREPLACE)
+	if errors.Is(err, unix.EINVAL) || errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EOPNOTSUPP) {
+		return errors.Join(ErrUnsupported, err)
+	}
+	return err
+}
+
 // renameNoReplace moves an entry only if nothing occupies the destination.
 // NFS, and FUSE filesystems whose server lacks it, refuse RENAME_NOREPLACE;
 // there a regular file or link is published by an exclusive hard link, which
@@ -24,8 +32,8 @@ var renameat2 = unix.Renameat2
 // between: the kernel refuses to rename over a non-empty directory or a
 // non-directory.
 func renameNoReplace(from int, name string, to int, dest string) error {
-	err := renameat2(from, name, to, dest, unix.RENAME_NOREPLACE)
-	if !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOSYS) && !errors.Is(err, unix.EOPNOTSUPP) {
+	err := renameExclusive(from, name, to, dest)
+	if !errors.Is(err, ErrUnsupported) {
 		return err
 	}
 	var source unix.Stat_t
