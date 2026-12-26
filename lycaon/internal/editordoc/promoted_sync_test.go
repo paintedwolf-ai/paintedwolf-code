@@ -3,7 +3,12 @@ package editordoc
 import (
 	"database/sql"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/projectsource"
@@ -213,5 +218,193 @@ func TestPromotedDocumentIgnoresUntrackedPath(t *testing.T) {
 	hold := holdPromoted(t, f, "untracked.txt")
 	if results := promote(t, f, hold, promotedSync(f, "untracked.txt", 1)); len(results) != 0 {
 		t.Fatalf("untracked path staged: %+v", results)
+	}
+}
+
+func TestPromotionHoldsOnlyTheExactDocument(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"z": "base\n", " z": "other\n", " ": "space\n", "z ": "tail\n"})
+	doc := f.open(t, "z")
+	before := contributionCount(t, f, doc.ID)
+	hold := holdPromoted(t, f, " z", " ", "z ")
+	var syncs []PromotedDocumentSync
+	for _, name := range []string{" z", " ", "z "} {
+		f.write(t, name, "neighbour\n")
+		syncs = append(syncs, promotedSync(f, name, 2))
+	}
+	if results := promote(t, f, hold, syncs...); len(results) != 0 {
+		t.Fatalf("neighbours staged against open document: %+v", results)
+	}
+	got, err := f.store.Get(t.Context(), doc.ID)
+	testutil.FailErr(t, "read open document", err)
+	if got.Draft != doc.Draft || got.Revision != doc.Revision || contributionCount(t, f, doc.ID) != before {
+		t.Fatal("a neighbouring landing changed the open document or its attribution")
+	}
+	hold = holdPromoted(t, f, "z", " z")
+	f.write(t, "z", "landed\n")
+	f.write(t, " z", "other landing\n")
+	results := promote(t, f, hold, promotedSync(f, " z", 3), promotedSync(f, "z", 3))
+	result := results[PathRef{RootID: f.rootID, Path: "z"}]
+	if len(results) != 1 || result.DocumentID != doc.ID || result.TextAfter == nil {
+		t.Fatalf("selected document staged under %+v", results)
+	}
+	got, err = f.store.Get(t.Context(), doc.ID)
+	testutil.FailErr(t, "read promoted document", err)
+	if got.Path != "z" || got.Draft != "landed\n" {
+		t.Fatalf("landed path %q and content %q", got.Path, got.Draft)
+	}
+	var job string
+	testutil.FailErr(t, "read landed author", f.store.db.QueryRowContext(t.Context(),
+		"SELECT job_id FROM source_text_contributions WHERE document_id=? AND revision=?", doc.ID, got.Revision).Scan(&job))
+	if job != "worker-job-42" {
+		t.Fatalf("author on z = %q", job)
+	}
+}
+
+func TestDuplicatePromotionRejectedBeforeAnyWrite(t *testing.T) {
+	f := newExternalFixture(t, map[string]string{"z": "base\n"})
+	f.open(t, "z")
+	ref := PathRef{RootID: f.rootID, Path: "z"}
+	hold, err := f.service.HoldPromotedDocuments(t.Context(), f.project, []PathRef{ref, ref})
+	if err == nil {
+		hold.Release(t.Context(), false)
+		t.Fatal("accepted two imports for the same document")
+	}
+	body, err := os.ReadFile(filepath.Join(f.root, "z"))
+	testutil.FailErr(t, "read project", err)
+	if string(body) != "base\n" {
+		t.Fatalf("refused promotion changed file to %q", body)
+	}
+	next := holdPromoted(t, f, "z")
+	f.write(t, "z", "next\n")
+	if got := promote(t, f, next, promotedSync(f, "z", 3)); len(got) != 1 {
+		t.Fatal("a refused promotion left the document reserved")
+	}
+}
+
+func TestDocumentLockSetAcquiresEachKeyOnce(t *testing.T) {
+	s := &Service{}
+	opener := documentOpener{s: s}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 2 {
+			unlock := opener.lockDocuments([]string{"b", "a", "a", " b "})
+			unlock()
+		}
+	}()
+	select {
+	case <-done:
+		if len(s.docLocks.locks) != 0 {
+			t.Fatalf("remaining document locks = %d", len(s.docLocks.locks))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("duplicate keys prevented document lock acquisition or release")
+	}
+}
+
+func TestEditorSavesOnlyTheSelectedName(t *testing.T) {
+	names := []string{" z", "z ", " ", "@types"}
+	if filepath.Separator != '\\' {
+		names = append(names, `a\b`)
+	}
+	for _, name := range names {
+		for _, order := range []string{"land-open-save", "open-land-save", "open-save-land"} {
+			t.Run(fmt.Sprintf("%q/%s", name, order), func(t *testing.T) {
+				checkEditorLandingOrder(t, name, order)
+			})
+		}
+	}
+}
+
+func checkEditorLandingOrder(t *testing.T, name, order string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"z": "other\n", name: "selected\n"})
+	other := f.open(t, "z")
+	var doc *Document
+	want := "selected\n"
+	for _, step := range strings.Split(order, "-") {
+		var err error
+		switch step {
+		case "open":
+			doc, err = f.service.Open(ctx, f.project, name, f.rootID, "", "window", nil)
+			testutil.FailErr(t, "open selected name", err)
+		case "land":
+			hold := holdPromoted(t, f, name)
+			want = "landed\n"
+			f.write(t, name, want)
+			results := promote(t, f, hold, promotedSync(f, name, 2))
+			if doc != nil && results[PathRef{RootID: f.rootID, Path: name}].DocumentID != doc.ID {
+				t.Fatalf("landing missed document %q: %+v", name, results)
+			}
+		case "save":
+			want = "saved\n"
+			doc, err = f.service.ReplaceSnapshot(ctx, doc.ID, f.project.ID, SnapshotReplacement{
+				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
+				Content:         want,
+				EOL:             "lf",
+			})
+			testutil.FailErr(t, "edit selected document", err)
+			_, err = f.service.Save(ctx, f.project, doc.ID, "window", uuid.NewString(), "", 0, doc.Revision)
+			testutil.FailErr(t, "save selected document", err)
+		default:
+			t.Fatalf("unknown step %q", step)
+		}
+		if doc != nil {
+			doc, err = f.store.Get(ctx, doc.ID)
+			testutil.FailErr(t, "read selected document", err)
+			if doc.Path != name || doc.Draft != want {
+				t.Fatalf("after %s: selected %q, got %q with %q", step, name, doc.Path, doc.Draft)
+			}
+		}
+		neighbour, err := f.store.Get(ctx, other.ID)
+		testutil.FailErr(t, "read neighbour", err)
+		if neighbour.Draft != other.Draft || neighbour.Revision != other.Revision {
+			t.Fatalf("after %s: changed neighbour %q", step, other.Path)
+		}
+		for path, content := range map[string]string{"z": other.Draft, name: want} {
+			body, err := os.ReadFile(filepath.Join(f.root, path))
+			testutil.FailErr(t, "read project file", err)
+			if string(body) != content {
+				t.Fatalf("after %s: file %q contains %q, want %q", step, path, body, content)
+			}
+		}
+	}
+}
+
+func TestPromotionReleaseObservesOnlyTheSelectedName(t *testing.T) {
+	selected := " z"
+	f := newExternalFixture(t, map[string]string{"z": "first\n", selected: "second\n"})
+	first := f.open(t, "z")
+	second := f.open(t, selected)
+	hold := holdPromoted(t, f, selected)
+	f.write(t, "z", "unselected\n")
+	f.write(t, selected, "selected\n")
+	hold.Release(t.Context(), false)
+	for id, want := range map[string]string{first.ID: "first\n", second.ID: "selected\n"} {
+		got, err := f.store.Get(t.Context(), id)
+		testutil.FailErr(t, "read observed document", err)
+		if got.Draft != want {
+			t.Errorf("document %q after release = %q, want %q", got.Path, got.Draft, want)
+		}
+	}
+}
+
+func TestWorkerLandingAfterRelativeOpen(t *testing.T) {
+	ctx := t.Context()
+	selected := " z"
+	f := newExternalFixture(t, map[string]string{selected: "selected\n", "z": "other\n"})
+	doc := f.open(t, "./ z")
+	if doc.Path != selected || doc.Draft != "selected\n" {
+		t.Fatalf("open returned path %q bytes %q", doc.Path, doc.Draft)
+	}
+	hold := holdPromoted(t, f, selected)
+	defer hold.Release(ctx, false)
+	f.write(t, selected, "landed\n")
+	results := promote(t, f, hold, promotedSync(f, selected, 2))
+	got, err := f.store.Get(ctx, doc.ID)
+	testutil.FailErr(t, "read promoted document", err)
+	if got.Path != selected || got.Draft != "landed\n" {
+		t.Fatalf("promoted path %q bytes %q, results %+v", got.Path, got.Draft, results)
 	}
 }

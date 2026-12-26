@@ -82,7 +82,7 @@ func ResolveProjectPath(p ProjectSource, rootID, pathQuery string) (ResolvedProj
 }
 
 func normalizeNavigableProjectPath(raw string) (string, error) {
-	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
+	trimmed := filepath.ToSlash(raw)
 	for strings.HasPrefix(trimmed, "./") {
 		trimmed = strings.TrimPrefix(trimmed, "./")
 	}
@@ -109,7 +109,7 @@ func resolveProjectPathInRoot(root projectroot.RootRef, rel string, binding proj
 		_ = file.Close()
 		return ResolvedProjectPath{RootID: root.ID, Path: target.path, EntryKind: ProjectPathFile, info: target.info}, nil
 	}
-	rootPath := strings.TrimSpace(root.Path)
+	rootPath := root.Path
 	if rootPath == "" {
 		return ResolvedProjectPath{}, ErrSourceNotFound
 	}
