@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/pongoplain"
 	"github.com/lycaon/lycaon/internal/promptattach"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
 	"github.com/lycaon/lycaon/internal/scan"
 	scancfg "github.com/lycaon/lycaon/internal/scan/configuration"
@@ -766,12 +767,17 @@ func workerTaskAssignmentCases(_ context.Context, e *guidanceCaseEnv) ([]guidanc
 // result under review, isolated or not, over each overlay view kind.
 func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := workerRepsBy(e.wReps, func(workerRep) bool { return true },
-		func(wr workerRep) string { return offers(wr.auth, "record_finding", "read_findings", "recall") })
+		func(wr workerRep) string {
+			return offers(wr.auth, "record_finding", "read_findings", "recall") +
+				fmt.Sprintf("|res=%v", wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormInsert, "path") &&
+					wr.auth.Reader.CanWriteRecordRelation(recordrelations.PathReservations, recordrelations.WriteFormDelete))
+		})
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
 		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
+		indexKnob("reserved", []string{"reserved_paths"}, []string{"none", "held"}),
 		indexKnob("partial", []string{"partial_collections", "item.list"}, []string{"none", "cut"}),
 	}
 	return []guidanceCase{{
@@ -785,6 +791,9 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 			}
 			if knobValue[int](knobs, set, "review") == 1 {
 				lc.ReviewHandle = "rev-1"
+			}
+			if knobValue[int](knobs, set, "reserved") == 1 {
+				lc.ReservedPaths = []inject.ReservedPath{{Path: "pkg/a.go", Worker: "w-1", LegLabel: "leg-a"}}
 			}
 			if knobValue[int](knobs, set, "partial") == 1 {
 				over := pongoplain.MaxCollectionItems + 1

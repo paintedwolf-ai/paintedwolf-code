@@ -1549,7 +1549,7 @@ type BoardWorker struct {
 	ReadOmitted    int      `json:"read_omitted,omitempty"`
 	ChangedPaths   []string `json:"changed_paths,omitempty"`
 	ChangedOmitted int      `json:"changed_omitted,omitempty"`
-	// Repo-relative paths the worker's live round holds with handoff_reserve.
+	// Repo-relative paths held in path_reservations by the worker's live round.
 	Reservations []string `json:"reservations,omitempty"`
 }
 

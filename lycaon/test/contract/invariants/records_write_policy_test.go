@@ -38,16 +38,6 @@ func TestRecordWritePolicyAndOverlays(t *testing.T) {
 	// catalog-declared operations while retaining deliveries.insert and shared_findings.insert.
 	catalog := append(slices.Clone(recordrelations.All()),
 		recordrelations.Relation{
-			Name: "path_reservations",
-			Kind: recordrelations.CoordinationKind,
-			Write: &recordrelations.WriteSpec{
-				Operations: []recordrelations.WriteOperation{
-					{ID: "path_reservations.reserve", ReleasedTools: []string{"handoff_reserve"}},
-					{ID: "path_reservations.release", ReleasedTools: []string{"handoff_release", "handoff_release_all"}},
-				},
-			},
-		},
-		recordrelations.Relation{
 			Name: "deliveries",
 			Kind: recordrelations.CoordinationKind,
 			Write: &recordrelations.WriteSpec{

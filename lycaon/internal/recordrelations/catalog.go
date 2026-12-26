@@ -172,7 +172,8 @@ type Entry struct {
 
 // Catalog is the authored relation catalog.
 type Catalog struct {
-	Relations map[Name]Entry `yaml:"relations"`
+	OutcomeNoticesUnknown string         `yaml:"outcome_notices_unknown"`
+	Relations             map[Name]Entry `yaml:"relations"`
 }
 
 // Load reads and validates the platform relation catalog.

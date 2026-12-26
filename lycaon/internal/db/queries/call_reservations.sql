@@ -1,11 +1,9 @@
 -- Path reservations held by agents for the duration of a call.
 
--- name: InsertCallReservation :exec
+-- name: InsertCallReservation :execrows
 INSERT INTO call_reservations (path, agent, session_id, created_at)
 VALUES (?, ?, ?, ?)
-ON CONFLICT(path, agent) DO UPDATE SET
-    session_id = excluded.session_id,
-    created_at = excluded.created_at;
+ON CONFLICT(path, agent) DO NOTHING;
 
 -- name: GetCallReservationHolder :one
 SELECT r.agent
@@ -23,7 +21,7 @@ WHERE r.path = sqlc.arg(path) AND r.agent != sqlc.arg(except_agent)
   ) = sqlc.arg(project_dir)
 LIMIT 1;
 
--- name: DeleteCallReservation :exec
+-- name: DeleteCallReservation :execrows
 DELETE FROM call_reservations WHERE session_id = ? AND agent = ? AND path = ?;
 
 -- name: DeleteAgentCallReservations :exec

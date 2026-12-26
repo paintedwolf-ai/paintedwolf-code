@@ -25,7 +25,7 @@ func TestTopologyIsolatesWorkers(t *testing.T) {
 		Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: "/tmp/r1"}}},
 	}
 	top := Topology(tc)
-	if !top.IsWorker || top.SessionID != "sess-w1" || top.WorkerID != "worker-w1" || top.LegID != "leg-w1" || top.SandboxID != "sandbox-w1" || !top.ReviewAssignments["rev-1"] {
+	if !top.IsWorker || top.SessionID != "sess-w1" || top.WorkerID != "worker-w1" || top.LegID != "leg-w1" || top.JobID != "job-w1" || top.SandboxID != "sandbox-w1" || !top.ReviewAssignments["rev-1"] {
 		t.Fatalf("worker without branch root topology = %+v", top)
 	}
 	// A scratch path or branch alone must never fabricate worker, leg, or sandbox identities.
@@ -34,7 +34,7 @@ func TestTopologyIsolatesWorkers(t *testing.T) {
 		Host:     tools.InvocationHost{SessionScratchDir: "/tmp/scratch-only"},
 		Source:   tools.InvocationSource{ProjectSourceBranch: "branch-only"},
 	})
-	if plainRoot.IsWorker || plainRoot.LegID != "" || plainRoot.SandboxID != "" || plainRoot.WorkerID != "" {
+	if plainRoot.IsWorker || plainRoot.LegID != "" || plainRoot.SandboxID != "" || plainRoot.WorkerID != "" || plainRoot.JobID != "" {
 		t.Fatalf("non-authoritative fields fabricated topology = %+v", plainRoot)
 	}
 	reach := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: top}

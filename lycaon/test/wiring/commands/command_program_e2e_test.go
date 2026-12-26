@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -43,6 +44,7 @@ type commandProgramSession struct {
 	dir     string
 	project string
 	session string
+	jobID   string
 }
 
 // newProgramHost builds the host, optionally with an approval posture.
@@ -143,6 +145,9 @@ func (p *programHost) withClientAt(t *testing.T, dir string, model modelcall.LLM
 }
 
 func (s *commandProgramSession) prompt(ctx context.Context) error {
+	if s.jobID != "" {
+		ctx = workercontext.WithJob(ctx, s.jobID)
+	}
 	_, err := s.h.Sessions.Manager.Submissions.Prompt(ctx, s.session, "run the program")
 	return err
 }
@@ -159,7 +164,14 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("prompt ended before an approval was announced: %v", err)
+			msgs, _ := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+			var lastTool string
+			for _, m := range msgs {
+				if m.ToolResult != nil {
+					lastTool = m.ToolResult.Tool + ": " + m.ToolResult.Content
+				}
+			}
+			t.Fatalf("prompt ended before an approval was announced: %v (last tool=%s)", err, lastTool)
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue

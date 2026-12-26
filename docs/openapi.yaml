@@ -18001,7 +18001,7 @@ components:
           type: array
           items:
             type: string
-          description: Repo-relative paths the worker's live round holds with handoff_reserve.
+          description: Repo-relative paths held in path_reservations by the worker's live round.
     RepoBrief:
       x-go-generate: true
       x-go-field-order:

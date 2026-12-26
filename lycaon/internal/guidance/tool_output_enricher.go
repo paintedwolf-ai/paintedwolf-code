@@ -85,6 +85,7 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 	acc := newEnrichAccumulator(in.Output, in.Facts)
 	var toolSpecific bool
 	toolSpecific = e.appendRaisedBanners(ctx, in, acc) || toolSpecific
+	toolSpecific = e.renderRecordOutcomeNotices(in, acc) || toolSpecific
 	toolSpecific = e.renderSecretReceiptIfPresent(ctx, in, acc) || toolSpecific
 	toolSpecific = e.renderPeriodHintIfPresent(ctx, acc) || toolSpecific
 	toolSpecific = e.appendTUINotDrivenIfNeeded(ctx, in, acc) || toolSpecific
@@ -101,6 +102,17 @@ func (e *ToolOutputEnricher) Enrich(ctx context.Context, in EnrichInput) EnrichR
 		Facts:                     acc.facts,
 		ToolSpecificBannerApplied: toolSpecific,
 	}
+}
+
+func (e *ToolOutputEnricher) renderRecordOutcomeNotices(in EnrichInput, acc *enrichAccumulator) bool {
+	lines := RenderRecordOutcomeNotices(in.Facts.RecordOutcomeNotices)
+	if unknownLine := RenderRecordOutcomeUnknown(in.Facts.RecordOutcomeNoticesUnknown, in.Facts.RecordOutcomeUnknownRelations); unknownLine != "" {
+		lines = append(lines, unknownLine)
+	}
+	for _, line := range lines {
+		acc.appendLine(line)
+	}
+	return len(lines) > 0
 }
 
 func (e *ToolOutputEnricher) appendRaisedBanners(ctx context.Context, in EnrichInput, acc *enrichAccumulator) bool {
