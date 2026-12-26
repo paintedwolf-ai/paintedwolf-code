@@ -145,10 +145,7 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.SurveyOptions, fn func(sandbox.SurveyEntry) (sandbox.SurveyAction, error)) error {
 	branchRoot = filepath.Clean(branchRoot)
 	if eng, rootID, scopedRel, ok := consumer.ResolveBranchEnginePath(branchRoot, "."); ok && eng != nil && eng.HasIndex() {
-		prefix := scopedRel
-		if prefix == "." {
-			prefix = ""
-		}
+		prefix := strings.TrimPrefix(scopedRel, ".")
 		res, err := eng.SurveyBranch(ctx, consumer.SurveyOptions{RootIDs: []string{rootID}, PathPrefix: prefix})
 		if err != nil {
 			return err
