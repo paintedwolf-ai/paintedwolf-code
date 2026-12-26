@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -144,7 +143,11 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 			if _, seen := bySession[item.SessionID]; !seen {
 				order = append(order, item.SessionID)
 			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], m.unansweredToolMessage(ctx, item))
+			msg, err := m.unansweredToolMessage(ctx, item)
+			if err != nil {
+				return err
+			}
+			bySession[item.SessionID] = append(bySession[item.SessionID], msg)
 		}
 		for _, sessionID := range order {
 			if err := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...); err != nil {
@@ -157,26 +160,15 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 	}
 }
 
-var (
-	stockRejectFmtOnce sync.Once
-	stockRejectFmt     *guidance.StaticRejectFormatter
-)
-
-func stockRejectFormatter() *guidance.StaticRejectFormatter {
-	stockRejectFmtOnce.Do(func() {
-		if hints, err := guidance.LoadHintConfigStock(); err == nil && hints != nil {
-			stockRejectFmt = guidance.NewStaticRejectFormatter(hints)
-		}
-	})
-	return stockRejectFmt
-}
-
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
 // owner left no outcome; a settled refusal keeps only its code.
-func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) api.Message {
+func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) (api.Message, error) {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
+		if m.rejects == nil {
+			return api.Message{}, fmt.Errorf("tool recovery reject formatter is required")
+		}
 		data := map[string]any{"tool": rec.Tool}
 		switch {
 		case rec.NotInvoked():
@@ -190,7 +182,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 			policycode.ToolOwnerInterrupted,
 			data,
 			nil,
-			stockRejectFormatter(),
+			m.rejects,
 		).Error()
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
@@ -209,7 +201,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 		Content:    toolResult.Content,
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
-	}
+	}, nil
 }
 
 // storedCode resolves a persisted receipt's failure code against the

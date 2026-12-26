@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -133,6 +134,9 @@ func TestRecoverSettledToolResultsAppendsMissingToolRows(t *testing.T) {
 	mgr := NewHost(sqlStore, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 	recorder := invocation.NewSQLRecorder(database)
 	mgr.SetInvocationRecorder(recorder)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "LoadHintConfigStock", err)
+	mgr.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
 
 	sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create", err)
@@ -438,6 +442,9 @@ func TestReconcileToolResultsProjectsSettledRefusals(t *testing.T) {
 	mgr := NewHost(sqlStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
 	recorder := invocation.NewSQLRecorder(database)
 	mgr.SetInvocationRecorder(recorder)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "LoadHintConfigStock", err)
+	mgr.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
 	sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "Create", err)
 	contract, ok := toolcontract.Lookup("command")
@@ -522,6 +529,9 @@ func TestReconcileKeepsAPackOnlyRefusalCode(t *testing.T) {
 	mgr := NewHost(sqlStore, Models{Limits: settings.DefaultSessionLimits()}, nil)
 	recorder := invocation.NewSQLRecorder(database)
 	mgr.SetInvocationRecorder(recorder)
+	hints, err := guidance.LoadHintConfigStock()
+	testutil.FailErr(t, "LoadHintConfigStock", err)
+	mgr.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
 	root := configlayout.FindModuleRoot()
 	surfaces, err := settings.NewTrustSurfacesStoreAt(filepath.Join(t.TempDir(), "surfaces.yaml"))
 	testutil.FailErr(t, "surfaces", err)

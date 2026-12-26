@@ -41,11 +41,28 @@ func TestUnansweredToolMessageRendersThreeInterruptedStates(t *testing.T) {
 		},
 	}
 
+	hints, err := guidance.LoadHintConfigStock()
+	if err != nil {
+		t.Fatalf("load stock hints: %v", err)
+	}
 	recovery := &Recovery{}
+	if _, err := recovery.unansweredToolMessage(t.Context(), invocation.UnansweredReceipt{
+		SessionID:          "s1",
+		AssistantMessageID: "asst-1",
+		Receipt: api.InvocationReceipt{
+			ID:         "rec-missing-fmt",
+			Tool:       "command",
+			ToolCallID: "tc-missing-fmt",
+			Status:     api.InvocationStatusInterrupted,
+		},
+	}); err == nil {
+		t.Fatal("expected error when Recovery has no reject formatter")
+	}
+	recovery.SetRejectFormatter(guidance.NewStaticRejectFormatter(hints))
 	rendered := make(map[string]string, len(cases))
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			msg := recovery.unansweredToolMessage(t.Context(), invocation.UnansweredReceipt{
+			msg, err := recovery.unansweredToolMessage(t.Context(), invocation.UnansweredReceipt{
 				SessionID:          "s1",
 				AssistantMessageID: "asst-1",
 				Receipt: api.InvocationReceipt{
@@ -56,6 +73,9 @@ func TestUnansweredToolMessageRendersThreeInterruptedStates(t *testing.T) {
 					Invoked:    tc.invoked,
 				},
 			})
+			if err != nil {
+				t.Fatalf("unansweredToolMessage(%s): %v", tc.name, err)
+			}
 			if !strings.Contains(msg.Content, tc.want) {
 				t.Fatalf("content for %s missing %q:\n%s", tc.name, tc.want, msg.Content)
 			}
