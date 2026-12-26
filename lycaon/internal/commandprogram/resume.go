@@ -21,7 +21,8 @@ const (
 	// remainder has no command of its own.
 	ResumeGapPosition ResumeGap = "inside_compound_command"
 	// ResumeGapWordForm is a live wait whose word cannot be restated cleanly
-	// (for example, a mixed multi-field expansion or an attached option variable).
+	// (for example, a multi-field expansion where only some fields are held, or
+	// an unquotable option prefix).
 	ResumeGapWordForm ResumeGap = "word_cannot_be_restated"
 	// ResumeGapEffects is an interrupted command that may already have changed
 	// something, so running it again could repeat the change.
@@ -261,7 +262,7 @@ func rootCommands(statements []commandsurface.Statement, source string) []rootCo
 // only for what was left. prelude is the rest of a sleep a loop was in.
 func (e *evaluation) resumeWait(root *frame, tail *programTail, held []*heldWords) (edits []sourceEdit, prelude []ResumePart, gap ResumeGap) {
 	at := tail.commands[0]
-	if strings.Contains(at.text, "$?") || strings.Contains(at.text, "${?") || strings.Contains(at.text, "PIPESTATUS") {
+	if statementReadsExitStatus(at.statement) {
 		return nil, nil, ResumeGapState
 	}
 	if loop, ok := at.statement.Command.(commandsurface.WhileLoop); ok {
@@ -492,7 +493,11 @@ func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourc
 		if gap != "" {
 			return
 		}
-		words := unwrapCommandPrefix(simple.Words)
+		words, ok := unwrapCommandPrefix(simple.Words, restated)
+		if !ok {
+			gap = ResumeGapState
+			return
+		}
 		if len(words) == 0 {
 			return
 		}
@@ -523,61 +528,137 @@ func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourc
 	return usesJobs, ""
 }
 
+func statementReadsExitStatus(stmt commandsurface.Statement) bool {
+	reads := false
+	commandsurface.WalkWordNodes([]commandsurface.Statement{stmt}, func(node commandsurface.WordNode) {
+		if reads {
+			return
+		}
+		if param, ok := node.(commandsurface.ParameterPart); ok && (param.Name == "?" || param.Name == "PIPESTATUS") {
+			reads = true
+		}
+	})
+	return reads
+}
+
 func withinAnyEdit(edits []sourceEdit, span toolcontract.SourceSpan) bool {
 	return slices.ContainsFunc(edits, func(edit sourceEdit) bool { return within(edit.span, span) })
 }
 
 // unwrapCommandPrefix strips leading prefix wrappers (command, builtin, timeout)
 // so nested job-control commands like "timeout 600 wait" are inspected directly.
-func unwrapCommandPrefix(words []commandsurface.DeferredWord) []commandsurface.DeferredWord {
+// It returns ok=false when an unrecognized option or non-literal word before
+// the wrapped command prevents determining which command will run.
+func unwrapCommandPrefix(words []commandsurface.DeferredWord, restated []sourceEdit) ([]commandsurface.DeferredWord, bool) {
 	for len(words) > 0 {
 		name, literal := commandsurface.StaticWordText(words[0])
 		if !literal {
-			return words
+			return words, true
 		}
 		switch name {
 		case "command", "builtin":
 			i := 1
 			for i < len(words) {
 				text, lit := commandsurface.StaticWordText(words[i])
-				if !lit || !strings.HasPrefix(text, "-") || text == "-" {
+				if !lit {
+					return nil, false
+				}
+				if !strings.HasPrefix(text, "-") || text == "-" {
 					break
 				}
 				i++
 				if text == "--" {
 					break
+				}
+				if name == "builtin" {
+					return nil, false
+				}
+				for _, r := range text[1:] {
+					if r != 'p' && r != 'v' && r != 'V' {
+						return nil, false
+					}
 				}
 			}
 			words = words[i:]
 		case "timeout":
-			i := 1
-			for i < len(words) {
-				text, lit := commandsurface.StaticWordText(words[i])
-				if !lit || !strings.HasPrefix(text, "-") || text == "-" {
-					break
-				}
-				i++
-				if text == "--" {
-					break
-				}
-				if text == "-k" || text == "-s" {
-					i++
-				}
+			next, ok := unwrapTimeoutPrefix(words[1:], restated)
+			if !ok {
+				return nil, false
 			}
-			// Skip the duration operand; if nothing follows it (e.g. timeout "$args"),
-			// keep the remaining word so non-literal arguments are treated as unknown.
-			if i >= len(words) {
-				return nil
-			}
-			if i+1 >= len(words) {
-				return words[i:]
-			}
-			words = words[i+1:]
+			words = next
 		default:
-			return words
+			return words, true
 		}
 	}
-	return words
+	return words, true
+}
+
+func unwrapTimeoutPrefix(words []commandsurface.DeferredWord, restated []sourceEdit) ([]commandsurface.DeferredWord, bool) {
+	i := 0
+	for i < len(words) {
+		text, lit := commandsurface.StaticWordText(words[i])
+		if !lit {
+			if withinAnyEdit(restated, words[i].Span) {
+				// Restated duration operand; the wrapped command follows it.
+				i++
+				return words[i:], true
+			}
+			return nil, false
+		}
+		if !strings.HasPrefix(text, "-") || text == "-" {
+			break
+		}
+		i++
+		if text == "--" {
+			break
+		}
+		switch {
+		case text == "--preserve-status" || text == "--foreground" || text == "--verbose":
+			continue
+		case strings.HasPrefix(text, "--kill-after=") || strings.HasPrefix(text, "--signal="):
+			continue
+		case text == "--kill-after" || text == "--signal":
+			if i >= len(words) {
+				return nil, false
+			}
+			if _, vlit := commandsurface.StaticWordText(words[i]); !vlit {
+				return nil, false
+			}
+			i++
+		case strings.HasPrefix(text, "--"):
+			return nil, false
+		default:
+			// Short option cluster (e.g. -v, -k 5, -k5, -vk 5, -s TERM).
+			for pos, r := range text[1:] {
+				switch r {
+				case 'v':
+					continue
+				case 'k', 's':
+					if pos+1 < len(text[1:]) {
+						// Attached value in the same word.
+						break
+					}
+					if i >= len(words) {
+						return nil, false
+					}
+					if _, vlit := commandsurface.StaticWordText(words[i]); !vlit {
+						return nil, false
+					}
+					i++
+				default:
+					return nil, false
+				}
+				break
+			}
+		}
+	}
+	if i >= len(words) {
+		return nil, false
+	}
+	if _, lit := commandsurface.StaticWordText(words[i]); !lit && !withinAnyEdit(restated, words[i].Span) {
+		return nil, false
+	}
+	return words[i+1:], true
 }
 
 func waitNamesJob(words []commandsurface.DeferredWord) bool {
