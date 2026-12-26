@@ -33,8 +33,8 @@ type stopAfterRelease struct{ *workspace.Manager }
 
 func (m stopAfterRelease) DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error {
 	release := binding.ReleaseReference
-	binding.ReleaseReference = func() (bool, error) {
-		last, err := release()
+	binding.ReleaseReference = func(proof *recovery.WorkingProof) (bool, error) {
+		last, err := release(proof)
 		if err != nil || !last {
 			return last, err
 		}
@@ -366,7 +366,8 @@ func TestRecordedConnectionGuardsEveryFolderRelease(t *testing.T) {
 				if got, ok := engine.Tasks.Get(task.ID); !ok || got.Status != api.WorkerStatusCanceled {
 					t.Fatalf("after settlement: %+v", got)
 				}
-			} else if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
+			}
+			if _, err := os.Stat(root); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("folder after release: %v", err)
 			}
 		})

@@ -98,7 +98,7 @@ func (r *Runtime) SandboxSettler() workspace.SandboxSettler {
 	if r.Workspace == nil {
 		return nil
 	}
-	return r.Workspace.SettleBranchRuntime
+	return r.Workspace.PrepareFolderRelease
 }
 
 // RegisterPlanTools registers coordinator blueprint planning tools.

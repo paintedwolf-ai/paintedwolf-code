@@ -231,11 +231,11 @@ func removeUnownedBranch(
 		releaseFileLocks()
 		return false, nil, nil
 	}
-	if err := settleBeforeRemoval(ctx, settle, jobID, root); err != nil {
-		releaseFileLocks()
-		return false, err, nil
-	}
-	metadata, err := removeJobSandboxTreeAndMeta(ctx, root)
+	metadata, err := sweepFolder(ctx, root, settle, func() (bool, error) {
+		current, err := loadRetainedJobs(ctx)
+		_, keep := current[jobID]
+		return !keep && err == nil, err
+	})
 	releaseFileLocks()
 	if err != nil {
 		return false, err, nil

@@ -13,11 +13,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
 // SandboxSettler proves nothing recorded can still reach a worker's data. An error
 // keeps the sandbox, and the settler retains the state a later retry resumes from.
-type SandboxSettler func(ctx context.Context, jobID, root string) error
+type SandboxSettler func(context.Context, *Binding) (FolderRelease, error)
 
 // ReconcileStaleSandboxes removes branch trees whose directory name current state does not
 // retain, settling each one first. A blocked candidate is kept and reported; the rest proceed.
@@ -130,15 +131,7 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, nil, err
 	}
-	if err := settleBeforeRemoval(ctx, settle, dir.jobID, dir.root); err != nil {
-		releaseFileLocks()
-		return false, err, nil
-	}
-	if ok, err := eligible(); !ok {
-		releaseFileLocks()
-		return false, nil, err
-	}
-	metadata, err := removeJobSandboxTreeAndMeta(ctx, dir.root)
+	metadata, err := sweepFolder(ctx, dir.root, settle, eligible)
 	releaseFileLocks()
 	if err != nil {
 		return false, err, nil
@@ -158,13 +151,14 @@ func reconcileStaleSandboxCandidate(
 	return true, nil, nil
 }
 
-func settleBeforeRemoval(ctx context.Context, settle SandboxSettler, jobID, root string) error {
-	if settle != nil {
-		if err := settle(ctx, jobID, root); err != nil {
-			return fmt.Errorf("settle worker %s before removal: %w", jobID, err)
-		}
-	}
-	return RefuseMountedBranch(root)
+func sweepFolder(ctx context.Context, root string, settle SandboxSettler, eligible func() (bool, error)) (metadataResult, error) {
+	return releaseFolder(ctx, settle, &Binding{
+		Root: root,
+		ID:   jobIDForBranch(root),
+		ReleaseReference: func(*recovery.WorkingProof) (bool, error) {
+			return eligible()
+		},
+	})
 }
 
 // ErrBranchMounted refuses to delete through a filesystem still mounted in a branch tree.
@@ -236,16 +230,6 @@ func listSandboxEntries(branchRoot, primaryDir string) ([]sandboxDir, error) {
 		dirs = append(dirs, sandboxDir{jobID: job, root: filepath.Join(parent, job), metadataOnly: !present})
 	}
 	return dirs, nil
-}
-
-func removeJobSandboxTreeAndMeta(ctx context.Context, root string) (metadataResult, error) {
-	if strings.TrimSpace(root) == "" {
-		return metadataKept, fmt.Errorf("sandbox root required")
-	}
-	if err := removeReleasedTree(ctx, root, nil); err != nil {
-		return metadataKept, err
-	}
-	return removeBranchMetadata(ctx, root, disposeMetadata, nil)
 }
 
 func sandboxDirModTime(root string) (time.Time, error) {

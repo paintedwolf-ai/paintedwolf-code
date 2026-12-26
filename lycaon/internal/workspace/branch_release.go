@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
@@ -45,7 +46,7 @@ func removeVerifiedTree(tree verifiedTree) error {
 
 // The caller owns the folder exclusively and has settled any view.
 // Only an unfinished preparation has never been exposed to a worker.
-func removeReleasedTree(ctx context.Context, root string, owner *Manager) error {
+func removeReleasedTree(ctx context.Context, root string, owner *Manager, storage *recovery.WorkingProof) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -54,6 +55,11 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
 	}
 	if readErr == nil {
+		if disconnectedMount(meta) {
+			if err := verifyMountStorage(root, meta, storage); err != nil {
+				return err
+			}
+		}
 		switch meta.folderState() {
 		case folderCleared, folderMaterialized, folderSettled:
 		case folderUnknown, folderUnfinished, folderMounted:
@@ -101,7 +107,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 	}
 	// A direct teardown can still prove a published result through its
 	// runtime. Sweeps without a receipt can rely only on project copies.
-	var evidence BranchEvidence
+	evidence := BranchEvidence{Storage: storage}
 	if owner != nil && meta.LastPublishedCheckpointID != "" {
 		coord, journal, err := owner.recoveryCoordinatorForJob(jobIDForBranch(root)) //nolint:contextcheck // The coordinator is shared across jobs.
 		if err != nil {
