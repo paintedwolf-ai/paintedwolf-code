@@ -54,7 +54,7 @@ type interleavingScenario struct {
 	bCopiesToG    bool   // true: B copies F->G; false: B overwrites F locally
 }
 
-func seedInterleavingProgram(t *testing.T, st *sessionstore.SQLStore, sessionID, receiptID, programID string) {
+func seedInterleavingProgram(t *testing.T, st *sessionstore.Store, sessionID, receiptID, programID string) {
 	t.Helper()
 	ctx := t.Context()
 	_, err := st.DB().ExecContext(ctx,
@@ -70,7 +70,7 @@ func seedInterleavingProgram(t *testing.T, st *sessionstore.SQLStore, sessionID,
 	testutil.FailErr(t, "begin pub", st.Evidence.BeginProgramPublication(ctx, sessionID, programID))
 }
 
-func newInterleavingRun(st *sessionstore.SQLStore, sessionID, dir string) *programRun {
+func newInterleavingRun(st *sessionstore.Store, sessionID, dir string) *programRun {
 	return &programRun{
 		tc: tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sessionID},
@@ -80,7 +80,7 @@ func newInterleavingRun(st *sessionstore.SQLStore, sessionID, dir string) *progr
 	}
 }
 
-func stageInterleavingRun(ctx context.Context, st *sessionstore.SQLStore, run *programRun, sessionID, dir, progID string, obsURLs []string) error {
+func stageInterleavingRun(ctx context.Context, st *sessionstore.Store, run *programRun, sessionID, dir, progID string, obsURLs []string) error {
 	origins, err := run.provenance.origins.changes(func() (evidence.RecordedOrigins, error) {
 		stored, _, err := run.storedCustody(ctx)
 		return stored, err

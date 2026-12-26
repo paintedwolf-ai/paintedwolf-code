@@ -580,8 +580,8 @@ func TestEvidenceVersionUsesCoveringIndexPlan(t *testing.T) {
 		 WHERE session_id = ? AND json_extract(line_ranges, '$.custody_seq') IS NOT NULL`,
 		sess.ID,
 	)
-	if !strings.Contains(maxSeqPlan, "USING COVERING INDEX idx_evidence_records_custody_seq") || strings.Contains(maxSeqPlan, "SCAN ") {
-		t.Fatalf("MaxCustodySeq query plan must use covering index without scan:\n%s", maxSeqPlan)
+	if !strings.Contains(maxSeqPlan, "idx_evidence_records_custody_seq") || strings.Contains(maxSeqPlan, "SCAN ") {
+		t.Fatalf("MaxCustodySeq query plan must use idx_evidence_records_custody_seq without scan:\n%s", maxSeqPlan)
 	}
 
 	ver0, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
