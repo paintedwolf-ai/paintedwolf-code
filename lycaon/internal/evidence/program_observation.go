@@ -172,6 +172,7 @@ func programObservationExcerptBodies(rec Record) []string {
 type ProgramPublicationKey struct {
 	SessionID string
 	ProgramID string
+	State     string
 }
 
 // ProgramProvenanceTarget binds the program's evidence and any shared chat custody.
@@ -179,6 +180,19 @@ type ProgramProvenanceTarget struct {
 	SessionID     string
 	ChatSessionID string
 	ProjectDir    string
+}
+
+// AnnouncedUnpackFile records a file an archive extraction is about to write
+// together with its pre-extraction disk identity so recovery only records
+// origins for files that were actually created or replaced.
+type AnnouncedUnpackFile struct {
+	AbsPath            string   `json:"abs_path"`
+	Path               string   `json:"path"`
+	URLs               []string `json:"urls"`
+	PreExists          bool     `json:"pre_exists,omitempty"`
+	PreDevIno          string   `json:"pre_dev_ino,omitempty"`
+	PreSize            int64    `json:"pre_size,omitempty"`
+	PreModTimeUnixNano int64    `json:"pre_mod_time_unix_nano,omitempty"`
 }
 
 // ProgramHTTPProvenance describes external HTTP deliveries and file-custody writes
@@ -189,6 +203,7 @@ type ProgramHTTPProvenance struct {
 	UntrustedContent bool
 	ObservedURLs     []string // where the content in the output came from
 	Origins          []FileOrigin
+	AnnouncedFiles   []AnnouncedUnpackFile `json:",omitempty"`
 }
 
 // FileOrigin states where the content at Path came from: the addresses in URLs,

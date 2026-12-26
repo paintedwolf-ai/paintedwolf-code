@@ -47,3 +47,11 @@ CREATE TABLE invocation_program_publication_fallbacks (
 
 CREATE INDEX idx_program_publication_fallbacks_session
     ON invocation_program_publication_fallbacks(session_id);
+
+CREATE TRIGGER invocation_program_publications_no_abandon_with_fallback
+BEFORE UPDATE OF state ON invocation_program_publications
+WHEN NEW.state = 'abandoned'
+  AND EXISTS (SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = NEW.program_id)
+BEGIN
+    SELECT RAISE(ABORT, 'program publication with fallback cannot be abandoned');
+END;

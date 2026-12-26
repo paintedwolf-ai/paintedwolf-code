@@ -30,7 +30,7 @@ const (
 )
 
 type fileChangeObserverKey struct{}
-type folderUnpackObserverKey struct{}
+type unpackFilesObserverKey struct{}
 type contentOriginsReaderKey struct{}
 
 // WithContentOriginsReader attaches a reader of the operation's current
@@ -52,18 +52,21 @@ func WithFileChangeObserver(ctx context.Context, begin func() (func(...FileChang
 	return context.WithValue(ctx, fileChangeObserverKey{}, begin)
 }
 
-// WithFolderUnpackObserver attaches a pre-extraction hook to ctx that records
-// durable origin fallback before the first unpacked file is written.
-func WithFolderUnpackObserver(ctx context.Context, onUnpack func(archivePath, destFolder string) error) context.Context {
-	return context.WithValue(ctx, folderUnpackObserverKey{}, onUnpack)
+// WithUnpackFilesObserver attaches a pre-extraction hook to ctx that records
+// durable per-file origin announcements before a batch of unpacked files is written.
+func WithUnpackFilesObserver(ctx context.Context, onAnnounce func(archivePath string, targetAbsPaths []string) error) context.Context {
+	return context.WithValue(ctx, unpackFilesObserverKey{}, onAnnounce)
 }
 
-// BeginFolderUnpack notifies the command runtime before unpacking an archive
-// into destFolder so an interruption before staging cannot leave files without
-// an origin.
-func BeginFolderUnpack(ctx context.Context, archivePath, destFolder string) error {
-	if onUnpack, ok := ctx.Value(folderUnpackObserverKey{}).(func(archivePath, destFolder string) error); ok && onUnpack != nil {
-		return onUnpack(archivePath, destFolder)
+// AnnounceUnpackFiles notifies the command runtime before writing a batch of
+// files from an archive so an interruption before staging records origins only
+// for the files that were actually created or replaced.
+func AnnounceUnpackFiles(ctx context.Context, archivePath string, targetAbsPaths []string) error {
+	if len(targetAbsPaths) == 0 {
+		return nil
+	}
+	if onAnnounce, ok := ctx.Value(unpackFilesObserverKey{}).(func(archivePath string, targetAbsPaths []string) error); ok && onAnnounce != nil {
+		return onAnnounce(archivePath, targetAbsPaths)
 	}
 	return nil
 }

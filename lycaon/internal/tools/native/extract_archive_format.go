@@ -3,6 +3,7 @@ package native
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -238,6 +239,11 @@ func extractZipSlip(name string) error {
 // entryGuard validates each archive destination before extraction.
 type entryGuard func(relEntry, absTarget string) error
 
+const (
+	unpackAnnounceBatchSize      = 64
+	unpackAnnounceMaxBufferBytes = 1 << 20
+)
+
 func extractZipFile(sink extractSink, archive fseffect.Location, budget *extractBudget, guard entryGuard) error {
 	f, err := fseffect.OpenRead(archive)
 	if err != nil {
@@ -252,14 +258,41 @@ func extractZipFile(sink extractSink, archive fseffect.Location, budget *extract
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
 	}
-	for _, f := range zr.File {
-		mode := f.FileInfo().Mode()
-		err := sink.entry(f.Name, mode.IsDir() || strings.HasSuffix(f.Name, "/"), mode&os.ModeSymlink != 0, budget, guard, func() (io.ReadCloser, error) { return f.Open() })
-		if err != nil {
-			return err
+	for start := 0; start < len(zr.File); {
+		end := min(start+unpackAnnounceBatchSize, len(zr.File))
+		var announcePaths []string
+		for _, zf := range zr.File[start:end] {
+			mode := zf.FileInfo().Mode()
+			isDir := mode.IsDir() || strings.HasSuffix(zf.Name, "/")
+			isLink := mode&os.ModeSymlink != 0
+			if isDir || isLink {
+				continue
+			}
+			if _, target, skip, err := sink.resolveEntryTarget(zf.Name, false, false); err == nil && !skip {
+				announcePaths = append(announcePaths, target.Abs)
+			}
 		}
+		if len(announcePaths) > 0 {
+			if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, announcePaths); err != nil {
+				return err
+			}
+		}
+		for _, zf := range zr.File[start:end] {
+			mode := zf.FileInfo().Mode()
+			err := sink.entry(zf.Name, mode.IsDir() || strings.HasSuffix(zf.Name, "/"), mode&os.ModeSymlink != 0, budget, guard, func() (io.ReadCloser, error) { return zf.Open() })
+			if err != nil {
+				return err
+			}
+		}
+		start = end
 	}
 	return nil
+}
+
+type bufferedTarFile struct {
+	name   string
+	target string
+	body   []byte
 }
 
 // extractTarFile extracts a plain, gzip, bzip2, xz or zstd tar stream.
@@ -279,6 +312,33 @@ func extractTarFile(sink extractSink, archive fseffect.Location, format string, 
 	}
 	defer closeStream()
 	tr := tar.NewReader(stream)
+
+	var pending []bufferedTarFile
+	var pendingBytes int64
+	flushPending := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		paths := make([]string, len(pending))
+		for i, item := range pending {
+			paths[i] = item.target
+		}
+		if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, paths); err != nil {
+			return err
+		}
+		for _, item := range pending {
+			body := item.body
+			if err := sink.entry(item.name, false, false, budget, guard, func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(body)), nil
+			}); err != nil {
+				return err
+			}
+		}
+		pending = pending[:0]
+		pendingBytes = 0
+		return nil
+	}
+
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -288,31 +348,64 @@ func extractTarFile(sink extractSink, archive fseffect.Location, format string, 
 			return fmt.Errorf("read tar: %w", err)
 		}
 		switch hdr.Typeflag {
-		case tar.TypeDir, tar.TypeReg:
+		case tar.TypeDir:
+			if err := flushPending(); err != nil {
+				return err
+			}
+			if err := sink.entry(hdr.Name, true, false, budget, guard, nil); err != nil {
+				return err
+			}
 		case tar.TypeSymlink, tar.TypeLink:
+			if err := flushPending(); err != nil {
+				return err
+			}
 			if err := sink.entry(hdr.Name, false, true, budget, guard, nil); err != nil {
 				return err
 			}
-			continue
+		case tar.TypeReg:
+			_, target, skip, resErr := sink.resolveEntryTarget(hdr.Name, false, false)
+			if resErr != nil || skip || hdr.Size < 0 || hdr.Size > unpackAnnounceMaxBufferBytes {
+				if err := flushPending(); err != nil {
+					return err
+				}
+				if resErr == nil && !skip {
+					if err := evidence.AnnounceUnpackFiles(sink.ctx, sink.archiveAbs, []string{target.Abs}); err != nil {
+						return err
+					}
+				}
+				if err := sink.entry(hdr.Name, false, false, budget, guard, func() (io.ReadCloser, error) { return io.NopCloser(tr), nil }); err != nil {
+					return err
+				}
+				continue
+			}
+			if len(pending) >= unpackAnnounceBatchSize || pendingBytes+hdr.Size > unpackAnnounceMaxBufferBytes {
+				if err := flushPending(); err != nil {
+					return err
+				}
+			}
+			body, err := io.ReadAll(io.LimitReader(tr, hdr.Size+1))
+			if err != nil {
+				return fmt.Errorf("read tar entry %s: %w", hdr.Name, err)
+			}
+			pending = append(pending, bufferedTarFile{name: hdr.Name, target: target.Abs, body: body})
+			pendingBytes += int64(len(body))
 		default:
 			continue
 		}
-		if err := sink.entry(hdr.Name, hdr.Typeflag == tar.TypeDir, false, budget, guard, func() (io.ReadCloser, error) { return io.NopCloser(tr), nil }); err != nil {
-			return err
-		}
 	}
-	return nil
+	return flushPending()
 }
 
 // extractSink is one extraction's destination and entry selection.
 type extractSink struct {
-	ctx       context.Context
-	tctx      tools.ToolContext
-	dest      mutationTarget
-	strip     int
-	overwrite bool
-	selected  func(string) bool
-	flatten   bool
+	ctx        context.Context
+	tctx       tools.ToolContext
+	dest       mutationTarget
+	archiveAbs string
+	strip      int
+	overwrite  bool
+	selected   func(string) bool
+	flatten    bool
 }
 
 func (s extractSink) target(rel string) mutationTarget {
@@ -323,41 +416,49 @@ func (s extractSink) target(rel string) mutationTarget {
 	}
 }
 
+func (s extractSink) resolveEntryTarget(name string, isDir, isLink bool) (string, mutationTarget, bool, error) {
+	if isDir && path.Clean(strings.ReplaceAll(name, "\\", "/")) == "." {
+		return "", mutationTarget{}, true, nil
+	}
+	rel, err := safeArchiveEntryName(name)
+	if err != nil {
+		return "", mutationTarget{}, false, err
+	}
+	if s.selected != nil && !s.selected(rel) {
+		return "", mutationTarget{}, true, nil
+	}
+	if s.strip > 0 {
+		parts := strings.Split(rel, "/")
+		if len(parts) <= s.strip {
+			return "", mutationTarget{}, true, nil
+		}
+		rel = strings.Join(parts[s.strip:], "/")
+	}
+	if s.flatten {
+		if isDir {
+			return "", mutationTarget{}, true, nil
+		}
+		rel = path.Base(rel)
+	}
+	target := s.target(rel)
+	if !pathWithinDir(s.dest.Abs, target.Abs) {
+		return "", mutationTarget{}, false, extractZipSlip(name)
+	}
+	if isLink {
+		return "", mutationTarget{}, false, &toolrejection.ToolReject{Code: policycode.ExtractZipSlip, Data: map[string]any{"entry": name, "reason": "archive links are not extracted"}}
+	}
+	return rel, target, false, nil
+}
+
 // entry admits and writes one archive entry. Names are confined before
 // selection and stripping, links are refused rather than created, and every
 // write passes the entry and byte budgets and the governed-path guard first.
 // Flattening writes each file under its base name and skips directories. A
 // directory entry naming the archive root (./) is the destination itself.
 func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudget, guard entryGuard, open func() (io.ReadCloser, error)) error {
-	if isDir && path.Clean(strings.ReplaceAll(name, "\\", "/")) == "." {
-		return nil
-	}
-	rel, err := safeArchiveEntryName(name)
-	if err != nil {
+	rel, target, skip, err := s.resolveEntryTarget(name, isDir, isLink)
+	if err != nil || skip {
 		return err
-	}
-	if s.selected != nil && !s.selected(rel) {
-		return nil
-	}
-	if s.strip > 0 {
-		parts := strings.Split(rel, "/")
-		if len(parts) <= s.strip {
-			return nil
-		}
-		rel = strings.Join(parts[s.strip:], "/")
-	}
-	if s.flatten {
-		if isDir {
-			return nil
-		}
-		rel = path.Base(rel)
-	}
-	target := s.target(rel)
-	if !pathWithinDir(s.dest.Abs, target.Abs) {
-		return extractZipSlip(name)
-	}
-	if isLink {
-		return &toolrejection.ToolReject{Code: policycode.ExtractZipSlip, Data: map[string]any{"entry": name, "reason": "archive links are not extracted"}}
 	}
 	if err := budget.checkEntry(); err != nil {
 		return err

@@ -274,105 +274,6 @@ func (ev *sqlEvidence) BeginProgramPublication(ctx context.Context, sessionID, p
 	return err
 }
 
-func (ev *sqlEvidence) AbandonProgramPublication(ctx context.Context, sessionID, programID string) error {
-	_, err := ev.core.queries.AbandonProgramPublication(ctx, db.AbandonProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
-	return err
-}
-
-func (ev *sqlEvidence) RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
-	intent := programPublicationIntent{Target: target, Provenance: prov}
-	if err := intent.requireStatedOrigins(); err != nil {
-		return err
-	}
-	s := ev.core
-	unlock := intent.lock(s)
-	defer unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.queries.WithTx(tx)
-	row, err := q.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: target.SessionID, ProgramID: prov.ProgramID})
-	if err != nil {
-		return err
-	}
-	if programPublicationState(row.State) != programPublicationPreparing {
-		return nil
-	}
-	// Merge with any earlier fallback recorded for the same preparing program.
-	if existing, err := q.GetProgramPublicationFallback(ctx, db.GetProgramPublicationFallbackParams{SessionID: target.SessionID, ProgramID: prov.ProgramID}); err == nil {
-		var prev programPublicationIntent
-		if err := json.Unmarshal([]byte(existing.FallbackJson), &prev); err != nil {
-			return err
-		}
-		for _, u := range prev.Provenance.ObservedURLs {
-			intent.Provenance.ObservedURLs = appendUniqueURL(intent.Provenance.ObservedURLs, u)
-		}
-		intent.Provenance.UntrustedContent = intent.Provenance.UntrustedContent || prev.Provenance.UntrustedContent
-		intent.Provenance.Origins = mergeFallbackOrigins(prev.Provenance.Origins, intent.Provenance.Origins)
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	data, err := json.Marshal(intent)
-	if err != nil {
-		return err
-	}
-	if len(data) > maxProgramPublicationIntentBytes {
-		return fmt.Errorf("program publication fallback exceeds the storage limit")
-	}
-	fallbackJSON := string(data)
-	digest := programPublicationDigest(fallbackJSON, nil)
-	if err := q.UpsertProgramPublicationFallback(ctx, db.UpsertProgramPublicationFallbackParams{
-		ProgramID: prov.ProgramID, SessionID: target.SessionID, FallbackJson: fallbackJSON, FallbackDigest: digest,
-	}); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigin {
-	type originKey struct {
-		path   string
-		folder bool
-	}
-	merged := make([]evidence.FileOrigin, 0, len(prev)+len(next))
-	index := make(map[originKey]int, len(prev)+len(next))
-	add := func(entries []evidence.FileOrigin) {
-		for _, entry := range entries {
-			key := originKey{path: entry.Path, folder: entry.Folder}
-			if idx, ok := index[key]; ok {
-				for _, u := range entry.URLs {
-					merged[idx].URLs = appendUniqueURL(merged[idx].URLs, u)
-				}
-				continue
-			}
-			var urls []string
-			for _, u := range entry.URLs {
-				urls = appendUniqueURL(urls, u)
-			}
-			index[key] = len(merged)
-			merged = append(merged, evidence.FileOrigin{
-				Path:   entry.Path,
-				URLs:   urls,
-				Folder: entry.Folder,
-			})
-		}
-	}
-	add(prev)
-	add(next)
-	return merged
-}
-
-func appendUniqueURL(dst []string, u string) []string {
-	for _, existing := range dst {
-		if existing == u {
-			return dst
-		}
-	}
-	return append(dst, u)
-}
-
 func (ev *sqlEvidence) StageProgramPublication(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error {
 	intent := programPublicationIntent{Target: target, Provenance: prov}
 	data, pages, digest, err := intent.encode()
@@ -478,15 +379,8 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 		return nil
 	}
 	if programPublicationState(row.State) == programPublicationPreparing {
-		fb, fbErr := rq.GetProgramPublicationFallback(ctx, db.GetProgramPublicationFallbackParams{SessionID: sessionID, ProgramID: programID})
 		_ = rtx.Rollback()
-		if errors.Is(fbErr, sql.ErrNoRows) {
-			return fmt.Errorf("program publication has no staged intent")
-		}
-		if fbErr != nil {
-			return fbErr
-		}
-		return ev.commitPreparingFallback(ctx, sessionID, programID, fb)
+		return ev.AbandonProgramPublication(ctx, sessionID, programID)
 	}
 	if programPublicationState(row.State) != programPublicationStaged {
 		_ = rtx.Rollback()
@@ -515,64 +409,6 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 		return fmt.Errorf("program publication custody reservation differs from intent")
 	}
 	return ev.commitStagedProgramPublication(ctx, intent, row.IntentDigest, reservation)
-}
-
-func (ev *sqlEvidence) commitPreparingFallback(ctx context.Context, sessionID, programID string, fb db.GetProgramPublicationFallbackRow) error {
-	if programPublicationDigest(fb.FallbackJson, nil) != fb.FallbackDigest {
-		return fmt.Errorf("program publication fallback digest mismatch")
-	}
-	var intent programPublicationIntent
-	dec := json.NewDecoder(strings.NewReader(fb.FallbackJson))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&intent); err != nil {
-		return fmt.Errorf("read program publication fallback: %w", err)
-	}
-	if err := intent.requireStatedOrigins(); err != nil {
-		return err
-	}
-	if intent.Target.SessionID != sessionID || intent.Provenance.ProgramID != programID {
-		return fmt.Errorf("program publication fallback belongs to another program")
-	}
-	s := ev.core
-	unlock := intent.lock(s)
-	defer unlock()
-	release := bloblifecycle.AcquirePublication(s.dataDir)
-	defer release()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.queries.WithTx(tx)
-	count, err := q.CommitPreparingProgramPublication(ctx, db.CommitPreparingProgramPublicationParams{
-		SessionID: sessionID, ProgramID: programID, IntentDigest: fb.FallbackDigest,
-	})
-	if err != nil {
-		return err
-	}
-	if count == 0 {
-		row, err := q.GetProgramPublication(ctx, db.GetProgramPublicationParams{SessionID: sessionID, ProgramID: programID})
-		if err != nil || programPublicationState(row.State) == programPublicationCommitted {
-			return err
-		}
-		return fmt.Errorf("preparing program publication changed before fallback commit")
-	}
-	if err := q.DeleteProgramPublicationFallback(ctx, programID); err != nil {
-		return err
-	}
-	reservation, err := intent.reserveCustody(ctx, q)
-	if err != nil {
-		return err
-	}
-	records, err := ev.writeProgramProvenanceTargets(ctx, q, intent, reservation)
-	if err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	records.applyTrust(s, intent.Target)
-	return nil
 }
 
 func (ev *sqlEvidence) commitStagedProgramPublication(ctx context.Context, intent programPublicationIntent, digest string, reservation programCustodyReservation) error {
@@ -638,7 +474,11 @@ func (ev *sqlEvidence) ListRecoverableProgramPublications(ctx context.Context, a
 	}
 	keys := make([]evidence.ProgramPublicationKey, 0, len(rows))
 	for _, row := range rows {
-		keys = append(keys, evidence.ProgramPublicationKey{SessionID: row.SessionID, ProgramID: row.ProgramID})
+		keys = append(keys, evidence.ProgramPublicationKey{
+			SessionID: row.SessionID,
+			ProgramID: row.ProgramID,
+			State:     row.State,
+		})
 	}
 	return keys, nil
 }

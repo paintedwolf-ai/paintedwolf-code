@@ -4,12 +4,15 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 )
@@ -88,37 +91,57 @@ type programFallbackRecorder interface {
 	RecordProgramPublicationFallback(ctx context.Context, target evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) error
 }
 
-// folderUnpackObserver durably records an archive's origin against its target
-// folder before the first file is unpacked so a stop before staging never
-// leaves unpacked files without an origin.
-func (r *programRun) folderUnpackObserver(ctx context.Context) func(archivePath, destFolder string) error {
-	return func(archivePath, destFolder string) error {
-		if r.provenance.fallback == nil || r.root.Identity.ProgramID == "" {
+// unpackFilesObserver durably announces the exact target files an archive
+// portion is about to write, along with each path's pre-unpack file metadata,
+// so recovery only assigns the archive's origin to files that were actually
+// created or changed.
+func (r *programRun) unpackFilesObserver(ctx context.Context) func(archivePath string, targetPaths []string) error {
+	return func(archivePath string, targetPaths []string) error {
+		if r.provenance.fallback == nil || r.root.Identity.ProgramID == "" || len(targetPaths) == 0 {
 			return nil
 		}
 		stored, err := r.storedCustody(ctx)
 		if err != nil {
 			return unreadableOrigins(ctx, err)
 		}
-		urls := r.originsOfContent([]string{archivePath}, stored)
+		urls := r.originsOfContent(evidence.FileChange{From: []string{archivePath}}, nil, stored)
 		if len(urls) == 0 {
 			return nil
 		}
-		normDest := r.normalizeProvenancePath(destFolder)
-		if normDest == "" {
+		announced := make([]evidence.AnnouncedUnpackFile, 0, len(targetPaths))
+		for _, absPath := range targetPaths {
+			norm := r.normalizeProvenancePath(absPath)
+			if norm == "" {
+				continue
+			}
+			item := evidence.AnnouncedUnpackFile{
+				Path:    norm,
+				AbsPath: absPath,
+				URLs:    append([]string(nil), urls...),
+			}
+			if info, statErr := os.Lstat(absPath); statErr == nil {
+				item.PreExists = true
+				item.PreSize = info.Size()
+				item.PreModTimeUnixNano = info.ModTime().UnixNano()
+				if dev, ino, ok := fspath.StatDevIno(info); ok {
+					item.PreDevIno = strconv.FormatUint(dev, 10) + ":" + strconv.FormatUint(ino, 10)
+				}
+			}
+			announced = append(announced, item)
+		}
+		if len(announced) == 0 {
 			return nil
 		}
-		combined := appendUniqueProvenanceStrings(nil, r.provenance.origins.of(normDest, stored)...)
-		combined = appendUniqueProvenanceStrings(combined, urls...)
 		return r.provenance.fallback.RecordProgramPublicationFallback(ctx, evidence.ProgramProvenanceTarget{
 			SessionID:     r.tc.Identity.SessionID,
 			ChatSessionID: r.tc.ChatSessionID(),
 			ProjectDir:    r.projectDir(),
 		}, evidence.ProgramHTTPProvenance{
 			ProgramID:        r.root.Identity.ProgramID,
-			ObservedURLs:     combined,
+			ObservedURLs:     urls,
 			UntrustedContent: true,
-			Origins:          []evidence.FileOrigin{{Path: normDest, Folder: true, URLs: combined}},
+			Origins:          []evidence.FileOrigin{},
+			AnnouncedFiles:   announced,
 		})
 	}
 }

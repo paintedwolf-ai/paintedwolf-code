@@ -223,7 +223,7 @@ func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTr
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
 	ctx = evidence.WithContentReadObserver(ctx, func(path string) { r.recordReadPath(ctx, tracker, r.normalizeProvenancePath(path)) })
 	ctx = evidence.WithContentOriginsReader(ctx, tracker.contentOrigins)
-	ctx = evidence.WithFolderUnpackObserver(ctx, r.folderUnpackObserver(ctx))
+	ctx = evidence.WithUnpackFilesObserver(ctx, r.unpackFilesObserver(ctx))
 	return evidence.WithFileChangeObserver(ctx, changes)
 }
 

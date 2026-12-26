@@ -365,9 +365,14 @@ func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
 		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_publications (program_id, session_id, state) VALUES ('prog-crash', ?, 'preparing')`, f.Session)
 		testutil.FailErr(t, "seed preparing publication", err)
 
-		// Startup recovery interrupts running work and abandons orphaned preparing publications.
+		// Startup recovery interrupts running work, then RecoverProgramPublications
+		// resolves orphaned preparing publications (abandoning those with no fallback).
 		_, err = f.Recorder.InterruptRunning(ctx)
 		testutil.FailErr(t, "startup InterruptRunning", err)
+		restarted := &command.ProgramRuntime{Recorder: f.Recorder, Provenance: f.Runtime.Provenance, Blobs: f.Runtime.Blobs}
+		testutil.FailErr(t, "startup RecoverProgramPublications", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+			return f.OutputDir, nil
+		}))
 
 		var pubState string
 		testutil.FailErr(t, "read crashed publication state", f.Database.QueryRowContext(ctx, `SELECT state FROM invocation_program_publications WHERE program_id='prog-crash'`).Scan(&pubState))

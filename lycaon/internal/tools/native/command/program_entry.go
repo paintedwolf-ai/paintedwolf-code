@@ -274,7 +274,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	if run.progressOutcome, err = applyProgramProgress(ctx, r, run, preparedProgress, progressStore, progressReconciler); err != nil {
-		return "", errors.Join(err, r.abandonProgramPublication(context.WithoutCancel(ctx), run))
+		return "", r.endUnstartedProgram(ctx, run, err, true)
 	}
 	ctx = observeProgramActivities(ctx, r.Recorder, tc)
 	stdout, stderr := r.newProgramStreams(ctx, run)
@@ -289,7 +289,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	}
 	run.baseEnv, err = programEnvironment(tc)
 	if err != nil {
-		return "", errors.Join(err, r.abandonProgramPublication(context.WithoutCancel(ctx), run))
+		return "", r.endUnstartedProgram(ctx, run, err, false)
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
 	sources := owners.sourceCapture()
@@ -678,9 +678,21 @@ func beginProgramWithObjective(
 		return err
 	}
 	if err := (objective.Settler{Recorder: r.Recorder}).RecordBinding(ctx, binding); err != nil {
-		return errors.Join(err, r.abandonProgramPublication(context.WithoutCancel(ctx), run))
+		return r.endUnstartedProgram(ctx, run, err, false)
 	}
 	return nil
+}
+
+// endUnstartedProgram settles an already-recorded program row and abandons its
+// publication when startup fails before evaluation begins.
+func (r *ProgramRuntime) endUnstartedProgram(ctx context.Context, run *programRun, cause error, programAlreadySettled bool) error {
+	cleanCtx := context.WithoutCancel(ctx)
+	var interruptErr error
+	if !programAlreadySettled && r != nil && r.Recorder != nil && run != nil {
+		detailRef := invocation.ProgramSourceReference(run.root.Identity.ProgramID)
+		interruptErr = r.Recorder.InterruptProgram(cleanCtx, run.tc.Identity.SessionID, run.root.Identity.ProgramID, detailRef)
+	}
+	return errors.Join(cause, interruptErr, r.abandonProgramPublication(cleanCtx, run))
 }
 
 func (r *ProgramRuntime) abandonProgramPublication(ctx context.Context, run *programRun) error {
@@ -709,7 +721,10 @@ func (r *ProgramRuntime) beginProgram(ctx context.Context, run *programRun, outp
 	if err := errors.Join(outputs.BeginProgram(ctx, start, spill, redacted), spill.Close()); err != nil {
 		return err
 	}
-	return r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID)
+	if err := r.Provenance.BeginProgramPublication(ctx, run.tc.Identity.SessionID, run.root.Identity.ProgramID); err != nil {
+		return r.endUnstartedProgram(ctx, run, err, false)
+	}
+	return nil
 }
 
 func (r *ProgramRuntime) retainScreened(ctx context.Context, memory *toolcontract.ProgramMemory, claim string, content []byte, published bool, scope captureprojection.Scope, screening captureprojection.StreamOptions) (*tooloutput.StreamSpill, bool, error) {

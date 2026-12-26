@@ -62,6 +62,9 @@ func recoverReleasingOutputs(
 }
 
 func (r *ProgramRuntime) recoverProgramPublication(ctx context.Context, key evidence.ProgramPublicationKey, outputDir func(context.Context, string) (string, error)) error {
+	if key.State == "preparing" {
+		return r.Provenance.AbandonProgramPublication(ctx, key.SessionID, key.ProgramID)
+	}
 	if err := r.Provenance.CommitProgramPublication(ctx, key.SessionID, key.ProgramID); err != nil {
 		return err
 	}

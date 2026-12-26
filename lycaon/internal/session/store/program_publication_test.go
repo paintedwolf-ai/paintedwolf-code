@@ -125,8 +125,8 @@ func TestProgramPublicationRecoveryPagesAndIntentLimits(t *testing.T) {
 		}
 	}
 	testutil.FailErr(t, "commit intent with no provenance", st.Evidence.CommitProgramPublication(ctx, sess.ID, "a-committed"))
-	first := evidence.ProgramPublicationKey{SessionID: sess.ID, ProgramID: "a-committed"}
-	second := evidence.ProgramPublicationKey{SessionID: sess.ID, ProgramID: "b-staged"}
+	first := evidence.ProgramPublicationKey{SessionID: sess.ID, ProgramID: "a-committed", State: "committed"}
+	second := evidence.ProgramPublicationKey{SessionID: sess.ID, ProgramID: "b-staged", State: "staged"}
 	keys, err := st.Evidence.ListRecoverableProgramPublications(ctx, "", 1)
 	testutil.FailErr(t, "list first recovery item", err)
 	if !slices.Equal(keys, []evidence.ProgramPublicationKey{first}) {
@@ -249,8 +249,16 @@ func assertRecoverablePublications(t *testing.T, st *Repositories, after string,
 	t.Helper()
 	got, err := st.Evidence.ListRecoverableProgramPublications(t.Context(), after, 64)
 	testutil.FailErr(t, "list recoverable publications", err)
-	if !slices.Equal(got, want) {
+	if len(got) != len(want) {
 		t.Fatalf("recoverable publications after %q = %v, want %v", after, got, want)
+	}
+	for i := range want {
+		if got[i].SessionID != want[i].SessionID || got[i].ProgramID != want[i].ProgramID {
+			t.Fatalf("recoverable publications after %q = %v, want %v", after, got, want)
+		}
+		if want[i].State != "" && got[i].State != want[i].State {
+			t.Fatalf("recoverable publications[%d].State = %q, want %q", i, got[i].State, want[i].State)
+		}
 	}
 }
 

@@ -52,7 +52,8 @@ func (q *Queries) BeginProgramPublication(ctx context.Context, arg BeginProgramP
 const commitPreparingProgramPublication = `-- name: CommitPreparingProgramPublication :execrows
 UPDATE invocation_program_publications
 SET state = 'committed', intent_json = '', intent_digest = ?1,
-    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0
+    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0,
+    materialized = 1
 WHERE program_id = ?2 AND session_id = ?3 AND state = 'preparing'
 `
 
@@ -219,16 +220,20 @@ func (q *Queries) ListProgramPublicationPages(ctx context.Context, programID str
 }
 
 const listRecoverableProgramPublications = `-- name: ListRecoverableProgramPublications :many
-SELECT p.session_id, p.program_id
+SELECT p.session_id, p.program_id, p.state
 FROM invocation_program_publications p
+JOIN invocation_programs pr ON pr.id = p.program_id
 WHERE (
     p.state IN (
         -- codegen:ProgramPublicationState.written:start
         'staged', 'committed'
         -- codegen:ProgramPublicationState.written:end
     )
-    OR (p.state = 'preparing' AND EXISTS (
-        SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+    OR (p.state = 'preparing' AND (
+        pr.state != 'running'
+        OR EXISTS (
+            SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+        )
     ))
 ) AND p.materialized = 0 AND p.program_id > ?1
 ORDER BY p.program_id LIMIT ?2
@@ -242,6 +247,7 @@ type ListRecoverableProgramPublicationsParams struct {
 type ListRecoverableProgramPublicationsRow struct {
 	SessionID string `json:"session_id"`
 	ProgramID string `json:"program_id"`
+	State     string `json:"state"`
 }
 
 func (q *Queries) ListRecoverableProgramPublications(ctx context.Context, arg ListRecoverableProgramPublicationsParams) ([]ListRecoverableProgramPublicationsRow, error) {
@@ -253,7 +259,7 @@ func (q *Queries) ListRecoverableProgramPublications(ctx context.Context, arg Li
 	var items []ListRecoverableProgramPublicationsRow
 	for rows.Next() {
 		var i ListRecoverableProgramPublicationsRow
-		if err := rows.Scan(&i.SessionID, &i.ProgramID); err != nil {
+		if err := rows.Scan(&i.SessionID, &i.ProgramID, &i.State); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

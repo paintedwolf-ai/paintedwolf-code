@@ -553,28 +553,40 @@ func (f *fakeFallbackRecorder) RecordProgramPublicationFallback(_ context.Contex
 	return nil
 }
 
-func TestFolderUnpackObserverUnionsPriorFolderOrigin(t *testing.T) {
+func TestUnpackFilesObserverAnnouncesExactTargetFiles(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "notes.txt")
+	testutil.FailErr(t, "write existing", os.WriteFile(existing, []byte("from-A\n"), 0o644))
+	fresh := filepath.Join(dir, "page.txt")
+
 	store := newFakeProvenanceStore()
 	store.seed("sess-1", "archive.tar", "https://archive.example/pkg.tar")
 	fallback := &fakeFallbackRecorder{}
 	run := &programRun{
-		tc:      tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1"}},
+		tc: tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "sess-1"},
+			Source:   tools.SourceContext{ProjectDir: dir},
+		},
 		custody: store,
 	}
 	run.provenance.fallback = fallback
 	run.root.Identity.ProgramID = "prog-1"
-	run.provenance.origins.add("repo", []string{"https://repo.example/origin"}, true)
 
-	observe := run.folderUnpackObserver(t.Context())
-	testutil.FailErr(t, "record unpack fallback", observe("archive.tar", "repo"))
-	if len(fallback.recorded) != 1 || len(fallback.recorded[0].Origins) != 1 {
-		t.Fatalf("recorded fallbacks = %+v, want 1 entry", fallback.recorded)
+	observe := run.unpackFilesObserver(t.Context())
+	testutil.FailErr(t, "record unpack fallback", observe("archive.tar", []string{existing, fresh}))
+	if len(fallback.recorded) != 1 || len(fallback.recorded[0].AnnouncedFiles) != 2 {
+		t.Fatalf("recorded fallbacks = %+v, want 1 fallback with 2 announced files", fallback.recorded)
 	}
-	got := slices.Clone(fallback.recorded[0].Origins[0].URLs)
-	slices.Sort(got)
-	want := []string{"https://archive.example/pkg.tar", "https://repo.example/origin"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("fallback origins for repo = %v, want %v", got, want)
+	ann := fallback.recorded[0].AnnouncedFiles
+	if !ann[0].PreExists || ann[0].PreSize != int64(len("from-A\n")) {
+		t.Fatalf("existing announced file = %+v, want PreExists=true PreSize=%d", ann[0], len("from-A\n"))
+	}
+	if ann[1].PreExists {
+		t.Fatalf("fresh announced file = %+v, want PreExists=false", ann[1])
+	}
+	want := []string{"https://archive.example/pkg.tar"}
+	if !slices.Equal(ann[0].URLs, want) || !slices.Equal(ann[1].URLs, want) {
+		t.Fatalf("announced URLs = %v / %v, want %v", ann[0].URLs, ann[1].URLs, want)
 	}
 }
 

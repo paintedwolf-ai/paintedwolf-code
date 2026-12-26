@@ -27,7 +27,8 @@ WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AN
 -- name: CommitPreparingProgramPublication :execrows
 UPDATE invocation_program_publications
 SET state = 'committed', intent_json = '', intent_digest = sqlc.arg(intent_digest),
-    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0
+    primary_custody_start = 0, chat_session_id = '', shared_custody_start = 0,
+    materialized = 1
 WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'preparing';
 
 -- name: MarkProgramPublicationMaterialized :execrows
@@ -41,16 +42,20 @@ SET state = 'abandoned'
 WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'preparing';
 
 -- name: ListRecoverableProgramPublications :many
-SELECT p.session_id, p.program_id
+SELECT p.session_id, p.program_id, p.state
 FROM invocation_program_publications p
+JOIN invocation_programs pr ON pr.id = p.program_id
 WHERE (
     p.state IN (
         -- codegen:ProgramPublicationState.written:start
         'staged', 'committed'
         -- codegen:ProgramPublicationState.written:end
     )
-    OR (p.state = 'preparing' AND EXISTS (
-        SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+    OR (p.state = 'preparing' AND (
+        pr.state != 'running'
+        OR EXISTS (
+            SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+        )
     ))
 ) AND p.materialized = 0 AND p.program_id > sqlc.arg(after_program_id)
 ORDER BY p.program_id LIMIT sqlc.arg(page_size);
