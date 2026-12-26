@@ -138,28 +138,26 @@ func (f Field) SliceFrom(offset int) Field {
 	sliceOffset = min(sliceOffset+offset, len(slicedFrom))
 	slicedUnset := unsetPointer(sliceUnsetFrom(f.UnsetExpansions(), offset))
 	if offset >= len(f.Value) {
-		return Field{
-			Value:       "",
-			Span:        f.Span,
-			unset:       slicedUnset,
-			wordIndex:   f.wordIndex,
-			wordCount:   f.wordCount,
-			slicedFrom:  slicedFrom,
-			sliceOffset: sliceOffset,
-		}
+		out := f
+		out.Value = ""
+		out.Substitution = nil
+		out.parts = nil
+		out.unset = slicedUnset
+		out.slicedFrom = slicedFrom
+		out.sliceOffset = sliceOffset
+		return out
 	}
 	suffix := f.Value[offset:]
 	parts := f.Parts()
 	if len(parts) == 0 {
-		return Field{
-			Value:       suffix,
-			Span:        f.Span,
-			unset:       slicedUnset,
-			wordIndex:   f.wordIndex,
-			wordCount:   f.wordCount,
-			slicedFrom:  slicedFrom,
-			sliceOffset: sliceOffset,
-		}
+		out := f
+		out.Value = suffix
+		out.Substitution = nil
+		out.parts = nil
+		out.unset = slicedUnset
+		out.slicedFrom = slicedFrom
+		out.sliceOffset = sliceOffset
+		return out
 	}
 	remaining := offset
 	var sliced []FieldPart
