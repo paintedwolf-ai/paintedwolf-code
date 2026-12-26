@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -135,7 +136,7 @@ type appOverlaySource struct {
 	isWorker       bool
 	workerID       string
 	childSessionID string
-	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) *api.OverlayMergePlan
+	mergePlan      func(ctx context.Context, sessionID string, tasks []api.WorkerTask) (*api.OverlayMergePlan, error)
 	tasks          *worker.TaskReads
 	records        *workerrecords.Store
 	checkpoints    checkpointManifestLoader
@@ -173,8 +174,15 @@ func (r recordReaders) newOverlaySource(tctx tools.ToolContext, top recordrelati
 // or manifest returns a typed OverlayDataUnavailableError.
 func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([]coordinationrecords.OverlayPathEntry, error) {
 	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" || s.mergePlan == nil || s.tasks == nil || s.records == nil {
+	if sessionID == "" {
 		return nil, nil
+	}
+	if s.tasks == nil || s.records == nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("overlay task or record source unavailable"),
+		}
 	}
 	if s.isWorker && s.workerID == "" {
 		return nil, nil
@@ -183,7 +191,21 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 	if err != nil {
 		return nil, err
 	}
-	plan := s.mergePlan(ctx, sessionID, tasks)
+	if s.mergePlan == nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     errors.New("session merge plan source unavailable"),
+		}
+	}
+	plan, err := s.mergePlan(ctx, sessionID, tasks)
+	if err != nil {
+		return nil, &coordinationrecords.OverlayDataUnavailableError{
+			OverlayID: sessionID,
+			Stage:     "merge_plan",
+			Cause:     err,
+		}
+	}
 	if plan == nil || len(plan.Entries) == 0 {
 		return nil, nil
 	}
