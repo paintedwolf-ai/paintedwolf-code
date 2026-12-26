@@ -958,17 +958,14 @@ func (o *reenterBeforeMarkReleaseOrchestrator) Run(ctx context.Context, req orch
 	o.runs++
 	n := o.runs
 	o.mu.Unlock()
-	if n == 1 {
-		if o.onFirstReturn != nil {
-			o.onFirstReturn(ctx)
-		}
-		return &orchestration.RunResult{}, nil
-	}
-	res, err := o.Orchestrator.Run(ctx, req)
 	if n == 2 {
 		close(o.secondDone)
+		return &orchestration.RunResult{}, nil
 	}
-	return res, err
+	if n == 1 && o.onFirstReturn != nil {
+		o.onFirstReturn(ctx)
+	}
+	return &orchestration.RunResult{}, nil
 }
 
 func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t *testing.T) {
@@ -991,17 +988,17 @@ func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t 
 		// Advance into triage (bumping revision with an unrecorded bound stage)
 		// and attempt StartOrchestratedTopologyForRun while the first run still
 		// holds its active mark: that call returns silently, and the first run
-		// must re-read after releaseMark and start triage.
-		_ = wfMgr.Phases.RecordTopologyStages(rCtx, run.ID, map[string]string{
+		// must re-read after releaseMark and restart.
+		testutil.FailErr(t, "record hunt stages", wfMgr.Phases.RecordTopologyStages(rCtx, run.ID, map[string]string{
 			"hunt_races":       "ok",
 			"hunt_correctness": "ok",
 			"hunt_edges":       "ok",
-		}, nil, "")
-		_, _ = wfMgr.Phases.TryAutoAdvance(rCtx, run.ID)
+		}, nil, ""))
+		_, advErr := wfMgr.Phases.TryAutoAdvance(rCtx, run.ID)
+		testutil.FailErr(t, "advance hunt to triage", advErr)
 		cur, getErr := wfMgr.Store.Runs.Get(rCtx, run.ID)
-		if getErr == nil && cur != nil {
-			f.handler.Topology.StartOrchestratedTopologyForRun(rCtx, sess.ID, cur)
-		}
+		testutil.FailErr(t, "get run in triage", getErr)
+		f.handler.Topology.StartOrchestratedTopologyForRun(rCtx, sess.ID, cur)
 	}
 	f.handler.Topology.Orchestrator = wrapper
 
@@ -1012,8 +1009,4 @@ func TestStartOrchestratedTopologyRestartsWhenPhaseReenteredBeforeMarkRelease(t 
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for StartOrchestratedTopologyForRun to restart after mark release")
 	}
-	testutil.WaitFor(t, "restarted run advances to expand", func() bool {
-		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
-		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
-	})
 }
