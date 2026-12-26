@@ -2903,10 +2903,10 @@
       "summary": "{% if paintedwolf.requested %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} phase `{{ paintedwolf.requested }}` requires Agent mode.{% else %}Workflow{% if paintedwolf.workflow_id %} `{{ paintedwolf.workflow_id }}`{% endif %} requires Agent mode to advance via `{{ tool }}`.{% endif %}"
     },
     "SESSION_OUTPUT_UNAVAILABLE": {
-      "branch_instruction": "Keep the delivered result until output storage is available",
+      "branch_instruction": "Preserve earlier results",
       "category": "recoverable",
       "emit": "guard:tool",
-      "summary": "This call has no session output folder, so {{ paintedwolf.path }} cannot resolve."
+      "summary": "{% if paintedwolf.output_released %}The saved output at {{ paintedwolf.path }} was removed to make room for newer output.{% else %}This call has no session output folder, so {{ paintedwolf.path }} cannot resolve.{% endif %}"
     },
     "SESSION_SCRATCH_UNAVAILABLE": {
       "branch_instruction": "Branch on Code; never re-create scratch files inside an attached folder",

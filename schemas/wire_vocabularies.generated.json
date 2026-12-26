@@ -2386,9 +2386,19 @@
       "values": [
         "preparing",
         "staged",
-        "committed"
+        "committed",
+        "abandoned"
       ],
       "groups": {
+        "unfinished": [
+          "preparing",
+          "staged",
+          "committed"
+        ],
+        "unwritten": [
+          "preparing",
+          "abandoned"
+        ],
         "written": [
           "staged",
           "committed"

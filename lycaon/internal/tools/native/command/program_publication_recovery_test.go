@@ -15,9 +15,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/programtest"
+	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -297,4 +300,162 @@ func TestProgramPublicationBudgetFitsNonzeroChildAndEscapedStream(t *testing.T) 
 			t.Fatalf("recovered changed files list = %v, want %v", recovered, mutatedNames)
 		}
 	})
+}
+
+func TestAbandonedPreparingPublicationAgesOut(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("delivery_failure_without_stop", func(t *testing.T) {
+		f := programtest.New(t, programtest.Options{})
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(f.Dir, "source.txt"), []byte(strings.Repeat("x", 4096)+"\n"), 0o600))
+		_, err := f.Database.ExecContext(ctx, `CREATE TRIGGER reject_stage BEFORE UPDATE ON invocation_program_publications
+			WHEN NEW.state = 'staged'
+			BEGIN SELECT RAISE(ABORT, 'stage failed'); END`)
+		testutil.FailErr(t, "install stage failure trigger", err)
+
+		if res, err := f.Call(t, ctx, "cat source.txt"); err == nil || res != "" {
+			t.Fatalf("expected stage failure, got res=%q err=%v", res, err)
+		}
+		var programID, pubState string
+		testutil.FailErr(t, "read publication state", f.Database.QueryRowContext(ctx, `SELECT program_id, state FROM invocation_program_publications`).Scan(&programID, &pubState))
+		if pubState != "abandoned" {
+			t.Fatalf("publication state after delivery failure = %q; want abandoned", pubState)
+		}
+		pending, err := f.Recorder.ProgramPublicationPending(ctx, f.Session, programID)
+		testutil.FailErr(t, "check pending", err)
+		if pending {
+			t.Fatal("abandoned publication still reported as pending")
+		}
+		// Advance two assistant tool-call steps so the abandoned program's output is eligible to age out.
+		for i := 1; i <= 2; i++ {
+			stepID := fmt.Sprintf("m-%d", i)
+			ts := fmt.Sprintf("2099-01-01T00:00:0%dZ", i)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, stepID, f.Session, 100+i, ts)
+			testutil.FailErr(t, "seed session entry", err)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+				VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`,
+				stepID, stepID, f.Session, 100+i, 100+i, ts)
+			testutil.FailErr(t, "seed assistant step", err)
+		}
+		var retained int64
+		testutil.FailErr(t, "sum retained", f.Database.QueryRowContext(ctx, `SELECT COALESCE(SUM(retained_bytes), 0) FROM invocation_program_outputs WHERE program_id=? AND state='present'`, programID).Scan(&retained))
+		if retained <= 0 {
+			t.Fatalf("expected retained bytes > 0 before aging, got %d", retained)
+		}
+		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: retained + 100, Result: 0, Start: 0})
+		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
+		rel, err := space.ReserveText(ctx, 200)
+		testutil.FailErr(t, "abandoned publication output should age out for new reservation", err)
+		rel()
+	})
+
+	t.Run("restart_between_attach_and_stage", func(t *testing.T) {
+		f := programtest.New(t, programtest.Options{})
+		// Simulate a crash between attaching output and StageProgramPublication:
+		// program is settled (or running), output is present, publication is still preparing.
+		_, err := f.Database.ExecContext(ctx, `INSERT INTO invocation_receipts (id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle, reversibility, evidence_policy, recovery_policy, status, started_at)
+			VALUES ('rec-crash', (SELECT project_id FROM sessions WHERE id=?), ?, 'call-crash', 'command', 'c', 'a', 'o', 'read_only', 'reversible', 'result', 'none', 'running', '2026-01-01T00:00:00Z')`, f.Session, f.Session)
+		testutil.FailErr(t, "seed crashed receipt", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_programs (id, parent_receipt_id, root_execution_id, language_version, catalog_digest, source_unit_id, source_digest, source_ref, source_exact, plan_ref, syntax_validated, state, started_at, settled_at)
+			VALUES ('prog-crash', 'rec-crash', 'exec-crash', 1, 'cat', 'u', 'src', 'ref', 1, 'p', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z')`)
+		testutil.FailErr(t, "seed crashed program", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_outputs (id, program_id, stream, reference, retention_claim_id, initiating_claim_id, blob_json, complete, redacted, mappings_json, created_at, state, retained_bytes)
+			VALUES ('out-crash', 'prog-crash', 'stdout', 'ref-crash', 'claim-crash', 'claim-crash', '{}', 1, 0, '[]', '2026-01-01T00:00:01Z', 'present', 500)`)
+		testutil.FailErr(t, "seed crashed output", err)
+		_, err = f.Database.ExecContext(ctx, `INSERT INTO invocation_program_publications (program_id, session_id, state) VALUES ('prog-crash', ?, 'preparing')`, f.Session)
+		testutil.FailErr(t, "seed preparing publication", err)
+
+		// Startup recovery interrupts running work and abandons orphaned preparing publications.
+		_, err = f.Recorder.InterruptRunning(ctx)
+		testutil.FailErr(t, "startup InterruptRunning", err)
+
+		var pubState string
+		testutil.FailErr(t, "read crashed publication state", f.Database.QueryRowContext(ctx, `SELECT state FROM invocation_program_publications WHERE program_id='prog-crash'`).Scan(&pubState))
+		if pubState != "abandoned" {
+			t.Fatalf("crashed preparing publication state = %q after restart; want abandoned", pubState)
+		}
+		for i := 1; i <= 2; i++ {
+			stepID := fmt.Sprintf("mr-%d", i)
+			ts := fmt.Sprintf("2099-01-01T00:00:0%dZ", i)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO session_entries (id, session_id, ord, created_at) VALUES (?, ?, ?, ?)`, stepID, f.Session, 200+i, ts)
+			testutil.FailErr(t, "seed session entry", err)
+			_, err = f.Database.ExecContext(ctx, `INSERT INTO messages (id, entry_id, session_id, role, content, origin, authority, trust_tier, seq, ord, ts, tool_calls_json)
+				VALUES (?, ?, ?, 'assistant', '', 'model', 'none', 'untrusted', ?, ?, ?, '[{}]')`,
+				stepID, stepID, f.Session, 200+i, 200+i, ts)
+			testutil.FailErr(t, "seed assistant step", err)
+		}
+		space := f.Recorder.OutputSpace(f.Session, outputspace.Limits{Total: 600, Result: 0, Start: 0})
+		testutil.FailErr(t, "connect space", space.Connect(ctx, func(context.Context, string) error { return nil }))
+		rel, err := space.ReserveText(ctx, 200)
+		testutil.FailErr(t, "restarted abandoned output should age out", err)
+		rel()
+		var outState string
+		testutil.FailErr(t, "read output state", f.Database.QueryRowContext(ctx, `SELECT state FROM invocation_program_outputs WHERE id='out-crash'`).Scan(&outState))
+		if outState != "released" {
+			t.Fatalf("out-crash state = %q; want released", outState)
+		}
+	})
+}
+
+func TestRecoverProgramPublicationsFinishesReleasingOutputsWithoutPublication(t *testing.T) {
+	ctx := t.Context()
+	f := programtest.New(t, programtest.Options{})
+
+	// Run a real command so it produces retained output and published files, then
+	// delete its publication row and mark the output 'releasing' to simulate an
+	// interrupted deletion in a chat with no unfinished publication.
+	out, err := f.Call(t, ctx, "echo interrupted-release-body")
+	testutil.FailErr(t, "run initial command", err)
+	if !strings.Contains(out, "interrupted-release-body") {
+		t.Fatalf("unexpected command output: %s", out)
+	}
+
+	var outputID, programID, executionID, stream, blobJSON string
+	testutil.FailErr(t, "read retained output row", f.Database.QueryRowContext(ctx,
+		`SELECT id, program_id, COALESCE(execution_id, ''), stream, blob_json FROM invocation_program_outputs WHERE stream = 'stdout' LIMIT 1`).
+		Scan(&outputID, &programID, &executionID, &stream, &blobJSON))
+	var ref tooloutput.RetainedStreamReference
+	testutil.FailErr(t, "decode blob json", json.Unmarshal([]byte(blobJSON), &ref.Blob))
+	blobPath := filepath.Join(f.Runtime.Blobs.Root, filepath.FromSlash(ref.Blob.Rel))
+	if _, err := os.Lstat(blobPath); err != nil {
+		t.Fatalf("expected stored blob before restart at %s: %v", blobPath, err)
+	}
+	pub := scratch.CommandOutput{ProgramID: programID, ExecutionID: executionID, Stream: stream}
+	relPub, err := pub.Path()
+	testutil.FailErr(t, "published output path", err)
+	pubPath := filepath.Join(f.OutputDir, filepath.FromSlash(relPub))
+	if _, err := os.Lstat(pubPath); err != nil {
+		t.Fatalf("expected published copy before restart at %s: %v", pubPath, err)
+	}
+
+	_, err = f.Database.ExecContext(ctx, `DELETE FROM invocation_program_publications`)
+	testutil.FailErr(t, "remove all publications", err)
+	_, err = f.Database.ExecContext(ctx, `UPDATE invocation_program_outputs SET state = 'releasing' WHERE id = ?`, outputID)
+	testutil.FailErr(t, "mark output releasing", err)
+
+	// Restart without running any command: RecoverProgramPublications must clean
+	// up the releasing output and its files on disk.
+	restarted := &command.ProgramRuntime{
+		Recorder:   f.Recorder,
+		Provenance: f.Runtime.Provenance,
+		Blobs:      f.Runtime.Blobs,
+		Projector:  f.Runtime.Projector,
+	}
+	testutil.FailErr(t, "recover after restart", restarted.RecoverProgramPublications(ctx, func(context.Context, string) (string, error) {
+		return f.OutputDir, nil
+	}))
+
+	var state string
+	var retained int64
+	testutil.FailErr(t, "read output state after restart", f.Database.QueryRowContext(ctx,
+		`SELECT state, retained_bytes FROM invocation_program_outputs WHERE id = ?`, outputID).Scan(&state, &retained))
+	if state != "released" || retained != 0 {
+		t.Fatalf("after restart: state=%q retained_bytes=%d; want released, 0", state, retained)
+	}
+	if _, err := os.Lstat(pubPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("published file still on disk after restart recovery: %v", err)
+	}
+	if _, err := os.Lstat(blobPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stored blob still on disk after restart recovery: %v", err)
+	}
 }

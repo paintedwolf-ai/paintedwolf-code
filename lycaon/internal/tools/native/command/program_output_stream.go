@@ -29,9 +29,7 @@ type programStream struct {
 	limit     int64
 	size      int64
 	spool     *scratch.ByteSpool
-	releases  []func()
-	held      int64
-	admission tooloutput.SpillAdmission
+	room      *tooloutput.Room
 	ctx       context.Context
 	truncated bool
 	mappings  *sourceMappingBuffer
@@ -39,7 +37,11 @@ type programStream struct {
 }
 
 func newProgramStream(ctx context.Context, limit int64, admission tooloutput.SpillAdmission, memory *toolcontract.ProgramMemory) *programStream {
-	return &programStream{ctx: ctx, limit: limit, admission: admission, mappings: newSourceMappingBuffer(ctx, memory)}
+	var room *tooloutput.Room
+	if admission != nil {
+		room = tooloutput.NewSpillRoom(ctx, admission)
+	}
+	return &programStream{ctx: ctx, limit: limit, room: room, mappings: newSourceMappingBuffer(ctx, memory)}
 }
 
 func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun) (*programStream, *programStream) {
@@ -49,9 +51,11 @@ func (r *ProgramRuntime) newProgramStreams(ctx context.Context, run *programRun)
 }
 
 // programSpillLimit is the catalog's bound on one retained program stream.
-func programSpillLimit(run *programRun) int64 {
+func programSpillLimit(run *programRun) int64 { return languageSpillLimit(run.catalog.Language) }
+
+func languageSpillLimit(language toolcontract.LanguageSpecification) int64 {
 	var maximum int64
-	for _, limit := range run.catalog.Language.Limits {
+	for _, limit := range language.Limits {
 		if limit.ID == "spill_bytes" {
 			maximum = limit.Maximum
 		}
@@ -92,10 +96,8 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 		limit := &commandprogram.StreamLimitError{Limit: "spill_bytes", Maximum: s.limit, Observed: s.size + int64(len(p))}
 		return 0, s.size, errors.Join(limit, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": "spill_bytes", "resource_unit": "bytes", "maximum": limit.Maximum, "observed": limit.Observed}})
 	}
-	target := min(s.limit, ((s.size+int64(len(p))+(1<<20)-1)/(1<<20))*(1<<20))
-	if target > s.held {
-		release, err := s.admission.ReserveSpill(s.ctx, target-s.held)
-		if err != nil {
+	if s.room != nil {
+		if err := s.room.Grow(s.size + int64(len(p))); err != nil {
 			s.truncated = true
 			var limit *toolcontract.ProgramMemoryLimitError
 			if errors.As(err, &limit) {
@@ -103,8 +105,6 @@ func (s *programStream) writeLocatedWithOrigin(p []byte, hostOrigin bool) (int, 
 			}
 			return 0, s.size, err
 		}
-		s.releases = append(s.releases, release)
-		s.held = target
 	}
 	if s.spool == nil {
 		spool, err := scratch.NewByteSpool()
@@ -157,11 +157,9 @@ func (s *programStream) Close() error {
 		err = s.spool.Close()
 		s.spool = nil
 	}
-	for _, release := range s.releases {
-		release()
+	if s.room != nil {
+		s.room.Close()
 	}
-	s.releases = nil
-	s.held = 0
 	s.mappings.Close()
 	return err
 }

@@ -440,6 +440,7 @@ var (
 	KeyOrdinaryWriteGrants                      = NewFactKey[[]string]("paintedwolf.ordinary_write_grants", oarcore.TypeListString)
 	KeyOrdinaryWritePaths                       = NewFactKey[[]string]("paintedwolf.ordinary_write_paths", oarcore.TypeListString)
 	KeyOriginalBytes                            = NewFactKey[string]("paintedwolf.original_bytes", oarcore.TypeString)
+	KeyOutputReleased                           = NewFactKey[bool]("paintedwolf.output_released", oarcore.TypeBool)
 	KeyOverlapOverlayIds                        = NewFactKey[[]string]("paintedwolf.overlap_overlay_ids", oarcore.TypeListString)
 	KeyOverlayID                                = NewFactKey[string]("paintedwolf.overlay_id", oarcore.TypeString)
 	KeyOwnSocketPathReferences                  = NewFactKey[string]("paintedwolf.own_socket_path_references", oarcore.TypeString)

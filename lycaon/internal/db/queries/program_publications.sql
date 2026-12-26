@@ -35,6 +35,11 @@ UPDATE invocation_program_publications
 SET materialized = 1
 WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'committed';
 
+-- name: AbandonProgramPublication :execrows
+UPDATE invocation_program_publications
+SET state = 'abandoned'
+WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'preparing';
+
 -- name: ListRecoverableProgramPublications :many
 SELECT p.session_id, p.program_id
 FROM invocation_program_publications p

@@ -149,9 +149,12 @@ func newDeliveryQuota(t *testing.T) *deliveryQuota {
 	return &deliveryQuota{ProgramMemory: memory}
 }
 
-func (q *deliveryQuota) ReserveSpill(context.Context, int64) (func(), error) {
+func (q *deliveryQuota) ReserveKept(context.Context, tooloutput.KeptPart, int64) (func(), error) {
 	q.disk++
 	return func() { q.disk-- }, nil
+}
+func (q *deliveryQuota) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
+	return q.ReserveKept(ctx, part, n)
 }
 func (q *deliveryQuota) ReserveBytes(_ context.Context, n int64) error { q.detector += n; return nil }
 func (q *deliveryQuota) ReleaseBytes(n int64)                          { q.detector -= n }
@@ -193,9 +196,8 @@ func newRetainedDeliveryFixture(t *testing.T) retainedDeliveryFixture {
 	defer parsed.Close()
 	program, rootExecution := uuid.NewString(), uuid.NewString()
 	statement := snapshot.Plan.Statements[0]
-	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobstore.Store{Root: dataDir}, session.ID, quota)
+	outputs, err := invocation.NewProgramOutputRetention(ctx, recorder, blobstore.Store{Root: dataDir}, session.ID, "", quota)
 	testutil.FailErr(t, "admit actual session output lifecycle", err)
-	testutil.FailErr(t, "restore actual retained refs", outputs.Restore(ctx))
 	projector := captureprojection.New(&secretmatch.Matcher{}, nil)
 	scope := captureprojection.Scope{ProjectID: testdbseed.DefaultProjectID, RootSessionID: session.ID, SessionID: session.ID}
 	stream := captureprojection.StreamOptions{WorkingMemory: quota, Bounds: secretmatch.StreamBounds{InputBytes: 1 << 20, OutputBytes: 1 << 20, MemoryBytes: 32 << 20, DetectorWork: 1 << 30}}
@@ -335,7 +337,6 @@ func TestProgramRetainedNativeSourceOnlyQualifiesActuallyDeliveredExactPages(t *
 	}
 	_, err = f.owner.core.db.ExecContext(ctx, `DELETE FROM invocation_programs WHERE id=?`, f.program)
 	testutil.FailErr(t, "release compacted invocation detail references", err)
-	testutil.FailErr(t, "collect full output while evidence owner keeps only delivered page", f.outputs.Close(ctx))
 	after, err := restored.Evidence.LoadLedger(ctx, f.session)
 	testutil.FailErr(t, "retain exact observation through output collection", err)
 	if _, ok = evidence.ResolveHandle(after, shown); !ok {

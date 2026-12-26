@@ -3,20 +3,26 @@ package tooloutput
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
-	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/blobstore"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 type referenceQuota struct{ disk, state int }
 
-func (q *referenceQuota) ReserveSpill(context.Context, int64) (func(), error) {
+func (q *referenceQuota) ReserveKept(context.Context, KeptPart, int64) (func(), error) {
 	q.disk++
 	return func() { q.disk-- }, nil
+}
+func (q *referenceQuota) ReserveFreeKept(ctx context.Context, part KeptPart, n int64) (func(), error) {
+	return q.ReserveKept(ctx, part, n)
 }
 func (q *referenceQuota) ReserveProgramState(context.Context, int64) (func(), error) {
 	q.state++
@@ -36,9 +42,7 @@ func TestDuplicateInitiatingClaimsKeepDistinctBodyReferences(t *testing.T) {
 	if a.Blob.ID != b.Blob.ID || a.RetentionClaimID() == b.RetentionClaimID() || a.InitiatingClaimID() != b.InitiatingClaimID() {
 		t.Fatal("reference identity/provenance not separated")
 	}
-	if err := a.Close(); err == nil {
-		t.Fatal("other retained reference must block collection")
-	}
+	testutil.FailErr(t, "close first reference", a.Close())
 	if reader, err := a.Open(t.Context()); err == nil {
 		_ = reader.Close()
 		t.Fatal("closing unclaimed reference reopened")
@@ -52,97 +56,188 @@ func TestDuplicateInitiatingClaimsKeepDistinctBodyReferences(t *testing.T) {
 		t.Fatal("other reference lost bytes")
 	}
 	testutil.FailErr(t, "collect second reference", b.Close())
-	testutil.FailErr(t, "settle first reference quota", a.Close())
+	requireNoText(t, store, b.reference)
 	if q.disk != 0 || q.state != 0 {
 		t.Fatalf("reference quota leaked %+v", q)
 	}
 }
-func TestBodyTransferPreservesExactClaimAndLeasesAfterDurableAttachment(t *testing.T) {
-	q := &referenceQuota{}
-	out := referenceSpill(t, blobstore.Store{Root: t.TempDir()}, q)
-	cause := errors.New("synthetic attachment failure")
-	if token, err := out.TransferBody(t.Context(), func(context.Context, RetainedStreamReference) error { return cause }); token != nil || !errors.Is(err, cause) {
-		t.Fatal("failed attachment transferred ownership")
-	}
-	if q.disk != 1 || q.state != 2 {
-		t.Fatalf("failed attachment released leases %+v", q)
-	}
-	reader, err := out.Open(t.Context())
-	testutil.FailErr(t, "failed attachment retains open", err)
-	if token, err := out.TransferBody(t.Context(), func(context.Context, RetainedStreamReference) error {
-		t.Fatal("persist called with active reader")
-		return nil
-	}); token != nil || err == nil {
-		t.Fatal("active reader permitted transfer")
-	}
-	testutil.FailErr(t, "close pretransfer reader", reader.Close())
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var persisted RetainedStreamReference
-	token, err := out.TransferBody(ctx, func(_ context.Context, ref RetainedStreamReference) error { persisted = ref; cancel(); return nil })
-	testutil.FailErr(t, "complete committed transfer despite cancellation", err)
-	defer token.Close()
-	if persisted.RetentionClaimID != out.RetentionClaimID() || token.Reference() != persisted || q.disk != 1 || q.state != 1 || out.Display.Preview != nil {
-		t.Fatalf("transfer changed claim/leases %+v %+v", persisted, q)
-	}
-	persisted.RetentionClaimID = "changed local value"
-	if token.Reference().RetentionClaimID == persisted.RetentionClaimID {
-		t.Fatal("reference not captured by value")
-	}
-	if reader, err := out.Open(t.Context()); err == nil {
-		_ = reader.Close()
-		t.Fatal("transferred wrapper retained open ownership")
-	}
-	testutil.FailErr(t, "close transferred display", out.Close())
-	reader, err = token.Open(t.Context())
-	testutil.FailErr(t, "durable owner opens same body", err)
-	testutil.FailErr(t, "close transferred reader", reader.Close())
-	testutil.FailErr(t, "collect transferred body", token.Close())
-	if q.disk != 0 || q.state != 0 {
-		t.Fatalf("transferred leases leaked %+v", q)
+
+func requireNoText(t *testing.T, store blobstore.Store, reference RetainedStreamReference) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(store.Root, filepath.FromSlash(reference.Blob.Rel))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stored text is still there: %v", err)
 	}
 }
 
-func TestDurableReferenceClosePreservesActualClaimUntilReleased(t *testing.T) {
-	for _, callbackFailure := range []bool{false, true} {
-		t.Run(fmt.Sprint(callbackFailure), func(t *testing.T) {
-			retained := true
-			cause := errors.New("fixture durable reference unavailable")
-			store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir, Retained: func(string) (bool, error) {
-				if callbackFailure {
-					return false, cause
-				}
-				return retained, nil
-			}}
-			quota := &referenceQuota{}
-			spill := referenceSpill(t, store, quota)
-			body, err := spill.TransferBody(t.Context(), func(context.Context, RetainedStreamReference) error { return nil })
-			testutil.FailErr(t, "attach original body claim", err)
-			reference := body.Reference()
-			err = body.Close()
-			if err == nil || (callbackFailure && !errors.Is(err, cause)) {
-				t.Fatalf("durable reference did not stop collection: %v", err)
-			}
-			claimed, err := store.HasRetentionClaim(reference.RetentionClaimID, reference.Blob.ID)
-			testutil.FailErr(t, "inspect exact original marker", err)
-			if !claimed || quota.disk != 1 || quota.state != 1 {
-				t.Fatalf("refused collection changed claim or quota: claimed=%v quota=%+v", claimed, quota)
-			}
-			if reader, err := body.Open(t.Context()); err == nil {
-				_ = reader.Close()
-				t.Fatal("closing body reopened")
-			}
-			retained = false
-			callbackFailure = false
-			testutil.FailErr(t, "collect after durable owner releases reference", body.Close())
-			claimed, err = store.HasRetentionClaim(reference.RetentionClaimID, reference.Blob.ID)
-			testutil.FailErr(t, "inspect released marker", err)
-			if claimed {
-				t.Fatal("released durable body retained its old marker")
-			}
-			if quota.disk != 0 || quota.state != 0 {
-				t.Fatalf("released reference leaked accounting %+v", quota)
-			}
-		})
+func TestAttachedTextBelongsToItsRecord(t *testing.T) {
+	q := &referenceQuota{}
+	store := blobstore.Store{Root: t.TempDir()}
+	out := referenceSpill(t, store, q)
+	cause := errors.New("synthetic attachment failure")
+	if err := out.Attach(t.Context(), func(context.Context, RetainedStreamReference) error { return cause }); !errors.Is(err, cause) {
+		t.Fatalf("failed attachment: %v", err)
+	}
+	if q.disk == 0 || q.state == 0 {
+		t.Fatalf("failed attachment gave up its room: %+v", q)
+	}
+	reader, err := out.Open(t.Context())
+	testutil.FailErr(t, "read after a failed attachment", err)
+	if err := out.Attach(t.Context(), func(context.Context, RetainedStreamReference) error {
+		t.Fatal("recorded a text that is being read")
+		return nil
+	}); err == nil {
+		t.Fatal("attached a text that is being read")
+	}
+	testutil.FailErr(t, "close reader", reader.Close())
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var recorded RetainedStreamReference
+	testutil.FailErr(t, "attach despite a cancellation after the record", out.Attach(ctx, func(_ context.Context, reference RetainedStreamReference) error {
+		recorded = reference
+		cancel()
+		return nil
+	}))
+	if recorded.RetentionClaimID != out.RetentionClaimID() || q.disk != 0 || q.state != 0 || out.Display.Preview != nil {
+		t.Fatalf("attachment kept %+v for %+v", q, recorded)
+	}
+	testutil.FailErr(t, "close attached wrapper", out.Close())
+
+	reader, err = OpenRetainedStream(t.Context(), store, recorded, fixtureStreamMemory{})
+	testutil.FailErr(t, "open from the record", err)
+	got, err := io.ReadAll(reader)
+	testutil.FailErr(t, "read from the record", errors.Join(err, reader.Close()))
+	if string(got) != "same fixture body" {
+		t.Fatalf("record reads %q", got)
+	}
+	altered := recorded
+	altered.Blob.Size++
+	if reader, err := OpenRetainedStream(t.Context(), store, altered, fixtureStreamMemory{}); err == nil {
+		_, err = io.ReadAll(reader)
+		if errors.Join(err, reader.Close()) == nil {
+			t.Fatal("read a text that differs from its record")
+		}
+	}
+	for range 2 {
+		testutil.FailErr(t, "remove text", RemoveRetainedStream(store, recorded.RetentionClaimID, recorded.Blob.ID))
+	}
+	requireNoText(t, store, recorded)
+}
+
+func TestRemovalWaitsForTheLastRecord(t *testing.T) {
+	unknown := errors.New("fixture record unavailable")
+	needed, failure := true, error(nil)
+	store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir, Retained: func(string) (bool, error) { return needed, failure }}
+	var recorded RetainedStreamReference
+	testutil.FailErr(t, "attach text", referenceSpill(t, store, &referenceQuota{}).Attach(t.Context(), func(_ context.Context, reference RetainedStreamReference) error {
+		recorded = reference
+		return nil
+	}))
+	remove := func() error { return RemoveRetainedStream(store, recorded.RetentionClaimID, recorded.Blob.ID) }
+	testutil.FailErr(t, "give up one of two records", remove())
+	reader, err := OpenRetainedStream(t.Context(), store, recorded, fixtureStreamMemory{})
+	testutil.FailErr(t, "text of the other record", err)
+	testutil.FailErr(t, "close text", reader.Close())
+	failure = unknown
+	if err := remove(); !errors.Is(err, unknown) {
+		t.Fatalf("removal without an answer: %v", err)
+	}
+	needed, failure = false, nil
+	testutil.FailErr(t, "give up the last record", remove())
+	requireNoText(t, store, recorded)
+}
+
+func TestRetainScreenedStreamReleasesClaimWhenPostCommitFails(t *testing.T) {
+	store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir}
+	state := &failOnNthState{failAt: 3, err: errors.New("settled preview refused")}
+	_, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewBufferString("post-commit rollback body"))), StreamSpillOptions{
+		Store:         store,
+		ClaimID:       "exec-rollback",
+		MaximumBytes:  1 << 20,
+		PreviewBytes:  16,
+		Admission:     &referenceQuota{},
+		WorkingMemory: fixtureStreamMemory{},
+		RetainedState: state,
+	})
+	if !errors.Is(err, state.err) {
+		t.Fatalf("RetainScreenedStream err = %v, want %v", err, state.err)
+	}
+	entries, err := os.ReadDir(filepath.Join(store.Root, ToolOutputSpillDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("inspect spill dir: %v", err)
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && len(entry.Name()) == 64 {
+			t.Fatalf("failed post-commit left stored text %s on disk", entry.Name())
+		}
+	}
+}
+
+type failOnNthState struct {
+	calls  int
+	failAt int
+	err    error
+}
+
+func (f *failOnNthState) ReserveProgramState(context.Context, int64) (func(), error) {
+	f.calls++
+	if f.calls == f.failAt {
+		return nil, f.err
+	}
+	return func() {}, nil
+}
+
+type spaceKeptAdmission struct{ space *outputspace.Space }
+
+func (a spaceKeptAdmission) ReserveKept(ctx context.Context, part KeptPart, bytes int64) (func(), error) {
+	if part == KeptText {
+		return a.space.ReserveText(ctx, bytes)
+	}
+	return a.space.ReserveEntry(ctx, bytes)
+}
+
+func (a spaceKeptAdmission) ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) (func(), error) {
+	if part == KeptText {
+		return a.space.ReserveFreeText(ctx, bytes)
+	}
+	return a.space.ReserveFreeEntry(ctx, bytes)
+}
+
+func TestLargestPublishedIncompressibleResultFitsBesideRunningPrograms(t *testing.T) {
+	if got := PublishedResultDiskBytes(256 << 20); got+(4<<20) >= 1<<30 {
+		t.Fatalf("PublishedResultDiskBytes(256MiB) = %d leaves no running room in 1GiB", got)
+	}
+	const maxBytes = 2 << 20
+	const startBytes = 512 << 10
+	resultCost := PublishedResultDiskBytes(maxBytes)
+	limits := outputspace.Limits{Total: resultCost + startBytes + (2 << 20), Result: resultCost, Start: startBytes}
+	space := outputspace.New(nil, "s-incompressible", limits)
+	mostRunning := limits.Total - limits.Result - limits.Start
+	releaseRunning, err := space.ReserveRunning(t.Context(), mostRunning)
+	testutil.FailErr(t, "reserve running programs to limit", err)
+	defer releaseRunning()
+	if _, err := space.ReserveRunning(t.Context(), 1); err == nil {
+		t.Fatal("running programs exceeded their limit")
+	}
+
+	incompressible := make([]byte, maxBytes)
+	_, err = rand.Read(incompressible)
+	testutil.FailErr(t, "generate incompressible payload", err)
+
+	store := blobstore.Store{Root: t.TempDir(), Dir: ToolOutputSpillDir}
+	out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader(incompressible))), StreamSpillOptions{
+		Store:         store,
+		ClaimID:       "exec-largest-published",
+		MaximumBytes:  maxBytes,
+		PreviewBytes:  64,
+		Published:     true,
+		Admission:     spaceKeptAdmission{space: space},
+		WorkingMemory: fixtureStreamMemory{},
+		RetainedState: &referenceQuota{},
+	})
+	testutil.FailErr(t, "retain largest published incompressible result", err)
+	defer func() { _ = out.Close() }()
+	if !out.Complete || out.Failure != nil || out.Blob.Size != maxBytes {
+		t.Fatalf("largest published result was cut: complete=%t failure=%v size=%d want=%d", out.Complete, out.Failure, out.Blob.Size, maxBytes)
 	}
 }
