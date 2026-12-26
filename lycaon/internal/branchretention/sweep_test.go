@@ -25,10 +25,12 @@ type fixtureTree struct {
 func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) map[string]string {
 	t.Helper()
 	mgr := workspace.NewManager(branchRoot, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}
 	paths := map[string]string{}
 	for _, tree := range trees {
-		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(project, "payload.bin"), make([]byte, tree.bytes), 0o644))
+		source := filepath.Join(project, tree.jobID)
+		testutil.FailErr(t, "create project", os.Mkdir(source, 0o755))
+		roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}
+		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(source, "payload.bin"), make([]byte, tree.bytes), 0o644))
 		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", tree.jobID)
 		testutil.FailErr(t, "create "+tree.jobID, err)
 		workspace.TouchBranchUse(binding.Root)

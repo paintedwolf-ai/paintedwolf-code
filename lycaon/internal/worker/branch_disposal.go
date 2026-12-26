@@ -128,7 +128,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 	for _, ref := range refs {
 		if ref.Retired != 0 {
 			if err := b.store.releaseRetiredPreparation(ctx, ref); err != nil {
-				workerWorkspaceLog.WarnContext(ctx, "keeping retired worker folder", "worker_id", ref.LaneWorker, "error", err)
+				workerWorkspaceLog.Warn("keeping retired worker folder", "worker_id", ref.LaneWorker, "error", err)
 			}
 		}
 	}
@@ -141,7 +141,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 			continue
 		}
 		if err := b.store.releaseDisposedBranch(ctx, row.ID, nil); err != nil {
-			workerWorkspaceLog.WarnContext(ctx, "keeping worker folder", "job_id", row.ID, "error", err)
+			workerWorkspaceLog.Warn("keeping worker folder", "job_id", row.ID, "error", err)
 		}
 	}
 	return ctx.Err()
