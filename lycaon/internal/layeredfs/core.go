@@ -280,25 +280,29 @@ func newCore(cfg Config) (*Core, error) {
 		backing:  backing,
 		roots:    roots,
 		counters: counters,
-		state: &viewState{
-			nodesByID:         make(map[NodeID]*privateNode),
-			originIndex:       make(map[NodeID]NodeID),
-			pathIndex:         make(map[QualifiedPath]NodeID),
-			transient:         make(map[QualifiedPath]struct{}),
-			lowerDirMod:       make(map[QualifiedPath]time.Time),
-			deletedPaths:      make(map[QualifiedPath]deletedState),
-			spellings:         spellingIndex{},
-			basesByPath:       make(map[QualifiedPath]BaseCapture),
-			handles:           make(map[HandleID]*openHandle),
-			dirCookies:        make(map[uint64]dirCookieState),
-			dirtyBackingFiles: make(map[string]uint64),
-			foldings:          roots.foldings(),
-			pendingPaths:      map[QualifiedPath]struct{}{},
-			pendingNodes:      map[NodeID]struct{}{},
-		},
-		barrier: barrier,
-		wal:     &workingLog{backing: backing, records: &counters.workingLogRecords},
+		state:    newViewState(roots.foldings()),
+		barrier:  barrier,
+		wal:      &workingLog{backing: backing, records: &counters.workingLogRecords},
 	}, nil
+}
+
+func newViewState(foldings map[string]NameFolding) *viewState {
+	return &viewState{
+		nodesByID:         make(map[NodeID]*privateNode),
+		originIndex:       make(map[NodeID]NodeID),
+		pathIndex:         make(map[QualifiedPath]NodeID),
+		transient:         make(map[QualifiedPath]struct{}),
+		lowerDirMod:       make(map[QualifiedPath]time.Time),
+		deletedPaths:      make(map[QualifiedPath]deletedState),
+		spellings:         spellingIndex{},
+		basesByPath:       make(map[QualifiedPath]BaseCapture),
+		handles:           make(map[HandleID]*openHandle),
+		dirCookies:        make(map[uint64]dirCookieState),
+		dirtyBackingFiles: make(map[string]uint64),
+		foldings:          foldings,
+		pendingPaths:      map[QualifiedPath]struct{}{},
+		pendingNodes:      map[NodeID]struct{}{},
+	}
 }
 
 func openBackingWorkspace(rootDir string) (*backingWorkspace, error) {
@@ -310,6 +314,10 @@ func openBackingWorkspace(rootDir string) (*backingWorkspace, error) {
 			return nil, fmt.Errorf("layeredfs: create backing dir %s: %w", d, err)
 		}
 	}
+	return openBackingDirectories(workDir, baseDir, journalDir)
+}
+
+func openBackingDirectories(workDir, baseDir, journalDir string) (*backingWorkspace, error) {
 	workFile, err := openDirNoFollow(workDir)
 	if err != nil {
 		return nil, err

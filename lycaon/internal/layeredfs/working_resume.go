@@ -96,8 +96,32 @@ func Resume(cfg Config) (*Core, ResumeReport, error) {
 
 func (c *Core) loadWorkingState() (ResumeReport, error) {
 	var report ResumeReport
+	snapRaw, logRaw, err := c.backing.workingRecords()
+	if err != nil {
+		return report, err
+	}
+	report, err = c.replayWorkingState(snapRaw, logRaw)
+	if err != nil {
+		return report, err
+	}
+	if err := c.state.settleResumed(c.backing.workDir); err != nil {
+		return report, err
+	}
+	if report.TruncatedBytes > 0 {
+		// New records follow the last complete one, not the torn bytes after it.
+		err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
+			return truncateBackingFile(dirFD, workingLogName, c.wal.size)
+		})
+		if err != nil {
+			return report, err
+		}
+	}
+	return report, nil
+}
+
+func (b *backingWorkspace) workingRecords() ([]byte, []byte, error) {
 	var snapRaw, logRaw []byte
-	err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
+	err := b.withJournalDirFD(func(dirFD int, _ string) error {
 		var err error
 		if snapRaw, err = readAt(dirFD, workingSnapshotName); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -105,9 +129,11 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 		logRaw, err = readAt(dirFD, workingLogName)
 		return err
 	})
-	if err != nil {
-		return report, err
-	}
+	return snapRaw, logRaw, err
+}
+
+func (c *Core) replayWorkingState(snapRaw, logRaw []byte) (ResumeReport, error) {
+	var report ResumeReport
 	var applied uint64
 	if snapRaw != nil {
 		var snap workingSnapshot
@@ -145,19 +171,7 @@ func (c *Core) loadWorkingState() (ResumeReport, error) {
 		tail = tail[n:]
 	}
 	report.TruncatedBytes = int64(len(logRaw)) - valid
-	if err := c.state.settleResumed(c.backing.workDir); err != nil {
-		return report, err
-	}
 	c.wal.seq, c.wal.size, c.wal.snapshotN = applied, valid, int64(len(snapRaw))
-	if report.TruncatedBytes > 0 {
-		// New records follow the last complete one, not the torn bytes after it.
-		err := c.backing.withJournalDirFD(func(dirFD int, _ string) error {
-			return truncateBackingFile(dirFD, workingLogName, valid)
-		})
-		if err != nil {
-			return report, err
-		}
-	}
 	return report, nil
 }
 
