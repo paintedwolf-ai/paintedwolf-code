@@ -2421,6 +2421,20 @@ type Turns struct {
 	ProgressedAt    string         `json:"progressed_at"`
 }
 
+type UnaccountedWorkerResults struct {
+	SessionID    string         `json:"session_id"`
+	WorkerID     string         `json:"worker_id"`
+	WorkerName   string         `json:"worker_name"`
+	AgentType    string         `json:"agent_type"`
+	Ordinal      int64          `json:"ordinal"`
+	JobID        string         `json:"job_id"`
+	Brief        string         `json:"brief"`
+	SettledAt    sql.NullString `json:"settled_at"`
+	ResultID     string         `json:"result_id"`
+	ResultStatus string         `json:"result_status"`
+	ResultJson   string         `json:"result_json"`
+}
+
 type VaultUnlocks struct {
 	ID            string         `json:"id"`
 	ProjectID     string         `json:"project_id"`
@@ -2798,10 +2812,11 @@ type WorkerResultNotices struct {
 }
 
 type WorkerResultPresentations struct {
-	ResultID string         `json:"result_id"`
-	OutputID sql.NullString `json:"output_id"`
-	NoticeID string         `json:"notice_id"`
-	LeaseID  string         `json:"lease_id"`
+	ResultID  string         `json:"result_id"`
+	OutputID  sql.NullString `json:"output_id"`
+	NoticeID  string         `json:"notice_id"`
+	LeaseID   string         `json:"lease_id"`
+	SummaryID string         `json:"summary_id"`
 }
 
 type WorkerResults struct {

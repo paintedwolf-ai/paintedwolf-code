@@ -1311,6 +1311,53 @@ func (q *Queries) ListPendingCoordinatorMessageWorkers(ctx context.Context, arg 
 	return items, nil
 }
 
+const listPresentedUnaccountedSucceededWorkerResults = `-- name: ListPresentedUnaccountedSucceededWorkerResults :many
+SELECT u.job_id, u.worker_name, u.agent_type, u.brief, u.result_id, u.result_json
+FROM unaccounted_worker_results u
+JOIN worker_result_presentations p ON p.result_id = u.result_id
+WHERE u.session_id = ?1 AND u.result_status = 'complete'
+ORDER BY u.settled_at ASC, u.job_id ASC
+`
+
+type ListPresentedUnaccountedSucceededWorkerResultsRow struct {
+	JobID      string `json:"job_id"`
+	WorkerName string `json:"worker_name"`
+	AgentType  string `json:"agent_type"`
+	Brief      string `json:"brief"`
+	ResultID   string `json:"result_id"`
+	ResultJson string `json:"result_json"`
+}
+
+func (q *Queries) ListPresentedUnaccountedSucceededWorkerResults(ctx context.Context, sessionID string) ([]ListPresentedUnaccountedSucceededWorkerResultsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPresentedUnaccountedSucceededWorkerResults, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPresentedUnaccountedSucceededWorkerResultsRow
+	for rows.Next() {
+		var i ListPresentedUnaccountedSucceededWorkerResultsRow
+		if err := rows.Scan(
+			&i.JobID,
+			&i.WorkerName,
+			&i.AgentType,
+			&i.Brief,
+			&i.ResultID,
+			&i.ResultJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRecentSettledWorkerResultIDsBefore = `-- name: ListRecentSettledWorkerResultIDsBefore :many
 SELECT res.id
 FROM worker_rounds r JOIN worker_results res ON res.worker_job_id = r.job_id
@@ -1554,12 +1601,10 @@ func (q *Queries) ListShelvedWorkerJobs(ctx context.Context, sessionID string) (
 }
 
 const listUnaccountedWorkerResultJobs = `-- name: ListUnaccountedWorkerResultJobs :many
-SELECT r.job_id
-FROM worker_rounds r
-JOIN worker_results res ON res.worker_job_id = r.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.worker_id = ?1 AND r.settled_at IS NOT NULL AND d.accounted_at IS NULL
-ORDER BY r.ordinal DESC LIMIT ?2
+SELECT job_id
+FROM unaccounted_worker_results
+WHERE worker_id = ?1
+ORDER BY ordinal DESC LIMIT ?2
 `
 
 type ListUnaccountedWorkerResultJobsParams struct {

@@ -11,15 +11,16 @@ import (
 )
 
 const insertWorkerResultPresentation = `-- name: InsertWorkerResultPresentation :exec
-INSERT INTO worker_result_presentations(result_id, output_id, notice_id, lease_id)
-VALUES (?1, ?2, ?3, ?4)
+INSERT INTO worker_result_presentations(result_id, output_id, notice_id, lease_id, summary_id)
+VALUES (?1, ?2, ?3, ?4, ?5)
 `
 
 type InsertWorkerResultPresentationParams struct {
-	ResultID string         `json:"result_id"`
-	OutputID sql.NullString `json:"output_id"`
-	NoticeID string         `json:"notice_id"`
-	LeaseID  string         `json:"lease_id"`
+	ResultID  string         `json:"result_id"`
+	OutputID  sql.NullString `json:"output_id"`
+	NoticeID  string         `json:"notice_id"`
+	LeaseID   string         `json:"lease_id"`
+	SummaryID string         `json:"summary_id"`
 }
 
 func (q *Queries) InsertWorkerResultPresentation(ctx context.Context, arg InsertWorkerResultPresentationParams) error {
@@ -28,12 +29,13 @@ func (q *Queries) InsertWorkerResultPresentation(ctx context.Context, arg Insert
 		arg.OutputID,
 		arg.NoticeID,
 		arg.LeaseID,
+		arg.SummaryID,
 	)
 	return err
 }
 
 const listWorkerResultPresentations = `-- name: ListWorkerResultPresentations :many
-SELECT p.result_id, p.notice_id, p.lease_id, r.worker_job_id, a.attempt
+SELECT p.result_id, p.notice_id, p.lease_id, p.summary_id, r.worker_job_id, a.attempt
 FROM worker_result_presentations p
 JOIN worker_results r ON r.id = p.result_id
 LEFT JOIN worker_attempts a ON a.id = r.worker_attempt_id AND a.worker_job_id = r.worker_job_id
@@ -44,6 +46,7 @@ type ListWorkerResultPresentationsRow struct {
 	ResultID    string        `json:"result_id"`
 	NoticeID    string        `json:"notice_id"`
 	LeaseID     string        `json:"lease_id"`
+	SummaryID   string        `json:"summary_id"`
 	WorkerJobID string        `json:"worker_job_id"`
 	Attempt     sql.NullInt64 `json:"attempt"`
 }
@@ -61,6 +64,7 @@ func (q *Queries) ListWorkerResultPresentations(ctx context.Context, outputID sq
 			&i.ResultID,
 			&i.NoticeID,
 			&i.LeaseID,
+			&i.SummaryID,
 			&i.WorkerJobID,
 			&i.Attempt,
 		); err != nil {
@@ -180,6 +184,33 @@ func (q *Queries) ReadWorkerResumeWinner(ctx context.Context, arg ReadWorkerResu
 	var winner_json sql.NullString
 	err := row.Scan(&winner_json)
 	return winner_json, err
+}
+
+const readWorkerSummaryMessage = `-- name: ReadWorkerSummaryMessage :one
+SELECT CAST(COALESCE(json_extract(m.worker_summary_json, '$.result_handle'), '') AS TEXT) AS result_id,
+       CAST(COALESCE(json_extract(m.worker_summary_json, '$.worker_id'), '') AS TEXT) AS job_id
+FROM messages m
+WHERE m.session_id = ?1
+  AND m.id = ?2
+  AND m.worker_summary_json IS NOT NULL
+  AND m.worker_summary_json != ''
+`
+
+type ReadWorkerSummaryMessageParams struct {
+	SessionID string `json:"session_id"`
+	MessageID string `json:"message_id"`
+}
+
+type ReadWorkerSummaryMessageRow struct {
+	ResultID string `json:"result_id"`
+	JobID    string `json:"job_id"`
+}
+
+func (q *Queries) ReadWorkerSummaryMessage(ctx context.Context, arg ReadWorkerSummaryMessageParams) (ReadWorkerSummaryMessageRow, error) {
+	row := q.db.QueryRowContext(ctx, readWorkerSummaryMessage, arg.SessionID, arg.MessageID)
+	var i ReadWorkerSummaryMessageRow
+	err := row.Scan(&i.ResultID, &i.JobID)
+	return i, err
 }
 
 const recordWorkerResultNotice = `-- name: RecordWorkerResultNotice :execrows
