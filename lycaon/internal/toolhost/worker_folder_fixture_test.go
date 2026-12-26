@@ -88,11 +88,13 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 		t.Fatalf("mounted = %t, want %t: %+v", got, mounted, binding.Selection)
 	}
 	program.Dir = binding.Root
+	coord := activeWriteJob(t, job)
 	program.Configure = func(tc *tools.ToolContext) {
 		if len(sources) > 1 {
 			tc.Source.Roots, tc.Source.ActiveRootID = layout.Roots, sourceIDs[0]
 		}
 		tc.Source.SourceWorkspaceKind, tc.Identity.WorkerJobID = api.SourceWorkspaceKindWorker, job
+		tc.Source.WorkerCoord = coord
 		tc.Source.WorkerBranchRoot, tc.Source.BranchWorkspace = binding.Root, writeLegWorkspace{}
 		tc.Source.WorkerBranchName = workspace.BranchName(binding.Root)
 		tc.Source.WorkerViewBoundary, tc.Source.RecordViewProcess = workspace.BranchViewBoundary(binding.Root), workspace.BranchProcessRecorder(binding.Root)

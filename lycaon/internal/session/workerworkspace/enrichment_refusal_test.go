@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -137,7 +138,7 @@ func TestWorkerWriteNeedsReadableJob(t *testing.T) {
 			calls := &writeReservations{}
 			service.calls = calls
 			ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: tc.job, HandoffSessionID: "parent", HandoffAgentID: "job"}}
-			err := service.BeforeWorkerWrite(t.Context(), ctx, "item.txt")
+			err := service.BeforeWorkerWrite(t.Context(), ctx, projectpaths.WorkerWrite(t.Context(), ctx, "item.txt"))
 			if !errors.Is(err, ErrTaskUnavailable) || (tc.cause != nil && !errors.Is(err, tc.cause)) {
 				t.Errorf("write without a readable job returned %v", err)
 			}
@@ -156,7 +157,7 @@ func TestWorkerWriteRequiresScopeBeforePath(t *testing.T) {
 	service.SetTasks(&enrichmentJobs{task: &api.WorkerTask{ID: "job", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}})
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
 	for _, path := range []string{"item.txt", " ", "", ".", "../x", "folder/../item.txt"} {
-		err := service.BeforeWorkerWrite(t.Context(), ctx, path)
+		err := service.BeforeWorkerWrite(t.Context(), ctx, projectpaths.WorkerWrite(t.Context(), ctx, path))
 		var reject *toolrejection.ToolReject
 		if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || reject.Data["path"] != path {
 			t.Errorf("read worker writing %q got %v", path, err)
@@ -184,7 +185,7 @@ func TestWorkerWriteReservesOnlyValidPaths(t *testing.T) {
 	ctx.Host.SessionScratchDir = t.TempDir()
 	outside := filepath.Join(filepath.Dir(ctx.Source.WorkerBranchRoot), "outside.go")
 	for _, path := range []string{"", ".", "../x", outside, "bad\x00name", "@lib", "@lib/.", "@none/item.txt", "@scratch", "$scratch/."} {
-		if err := service.BeforeWorkerWrite(t.Context(), ctx, path); err == nil {
+		if err := service.BeforeWorkerWrite(t.Context(), ctx, projectpaths.WorkerWrite(t.Context(), ctx, path)); err == nil {
 			t.Errorf("accepted invalid name %q", path)
 		}
 	}
@@ -196,7 +197,7 @@ func TestWorkerWriteReservesOnlyValidPaths(t *testing.T) {
 	abs := filepath.Join(ctx.Source.WorkerBranchRoot, dir, "item.txt")
 	paths := []string{"@lib/item.txt", "@scratch/note", "item.txt"}
 	for _, path := range []string{abs, "@scratch/note", "folder/../item.txt"} {
-		testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, path))
+		testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, projectpaths.WorkerWrite(t.Context(), ctx, path)))
 	}
 	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, paths) || !reflect.DeepEqual(service.Touches.Paths("job"), paths) {
 		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))

@@ -131,9 +131,20 @@ type ToolInvocationOut struct {
 	SourceReads []agentpresence.Read
 }
 
+// WorkerWriteTarget identifies the source behind a physical mutation. A failed
+// binding travels with the input so the coordinator can refuse a stopped or
+// read-only job before reporting the path error.
+type WorkerWriteTarget struct {
+	Input   string
+	RootID  string
+	Rel     string
+	Scratch bool
+	Err     error
+}
+
 // WorkerWriteCoordinator coordinates isolated worker writes.
 type WorkerWriteCoordinator interface {
-	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, relPath string) error
+	BeforeWorkerWrite(ctx context.Context, tctx ToolContext, target WorkerWriteTarget) error
 	AfterWorkerWrite(ctx context.Context, tctx ToolContext, relPath string)
 	ReleaseReservations(ctx context.Context, parentSessionID, jobID string) error
 	// EnsureBranch prepares a write worker's private branch.

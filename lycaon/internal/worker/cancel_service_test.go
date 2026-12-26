@@ -311,7 +311,7 @@ func TestCancelDrainsWorkerRedirectsAfterTheJobFence(t *testing.T) {
 		ID: "implementer", Tools: map[string]bool{"command": true},
 	}})
 	write := func(ctx context.Context, name string) error {
-		args := map[string]any{"command": "true", "stdout_to": filepath.Join(branch, name)}
+		args := map[string]any{"command": "true > '" + filepath.Join(branch, name) + "'"}
 		plan, err := commandsurface.ParsePlan(args)
 		if err != nil {
 			return err
@@ -320,7 +320,7 @@ func TestCancelDrainsWorkerRedirectsAfterTheJobFence(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		return out.Redirect.Commit(ctx, out.Redirect.Stdout.Location, strings.NewReader(name), false)
+		return out.Redirect.Commit(ctx, out.Redirect.Files[plan.InlineWrites()[0].Written], strings.NewReader(name), false)
 	}
 	ready, after := make(chan error, 1), make(chan error, 1)
 	fenced, exited := make(chan struct{}), make(chan struct{})

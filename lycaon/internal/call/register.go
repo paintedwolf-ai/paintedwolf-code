@@ -44,31 +44,21 @@ func handoffAgentID(args map[string]any, tctx tools.ToolContext) string {
 }
 
 func parsePathList(raw any) ([]string, error) {
+	var paths []string
 	switch items := raw.(type) {
 	case []string:
-		var out []string
-		for _, s := range items {
-			if strings.TrimSpace(s) != "" {
-				out = append(out, strings.TrimSpace(s))
-			}
-		}
-		if len(out) == 0 {
-			return nil, fmt.Errorf("paths required")
-		}
-		return out, nil
+		paths = items
 	case []any:
-		var out []string
 		for _, item := range items {
-			s, _ := item.(string)
-			if strings.TrimSpace(s) != "" {
-				out = append(out, strings.TrimSpace(s))
+			path, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("paths must be strings")
 			}
+			paths = append(paths, path)
 		}
-		if len(out) == 0 {
-			return nil, fmt.Errorf("paths required")
-		}
-		return out, nil
-	default:
+	}
+	if len(paths) == 0 {
 		return nil, fmt.Errorf("paths required")
 	}
+	return paths, nil
 }

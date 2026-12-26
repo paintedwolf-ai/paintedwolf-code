@@ -127,7 +127,10 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 			testutil.FailErr(t, "create worker branch", err)
 			branch, err := newBranchWorkspace(binding.Root)
 			testutil.FailErr(t, "new branch workspace", err)
-			tctx, err := workerworkspace.New(nil, nil, newBranchWorkspace).EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
+			coord := workerworkspace.New(nil, nil, newBranchWorkspace)
+			t.Cleanup(coord.Close)
+			coord.SetTasks(branchWriteJobs{job: &api.WorkerTask{ID: jobID, Status: api.WorkerStatusRunning, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}})
+			tctx, err := coord.EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
 			testutil.FailErr(t, "ensure worker branch", err)
 
 			ledger := &workerBranchLedgerCapture{}
@@ -137,6 +140,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 			tctx.Identity.SessionID = "worker-session"
 			tctx.Source.ActiveRootID = "primary"
 			tctx.Identity.WorkerJobID = jobID
+			tctx.Source.WorkerCoord = coord
 			tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 			tctx.Source.SourceLedger = ledger
 			tctx.Identity.Agent = "implementer"
@@ -392,7 +396,7 @@ func TestWorkerCreatesParentsOnlyWhenWriting(t *testing.T) {
 	coord.SetTasks(branchWriteJobs{job: job})
 	_, err = writer.Run(ctx, map[string]any{"path": " dir/file", "content": "tool"}, tc)
 	testutil.FailErr(t, "write new nested file", err)
-	args := map[string]any{"command": "true", "stdout_to": filepath.Join(binding.Root, "@types", "file")}
+	args := map[string]any{"command": "true > '" + filepath.Join(binding.Root, "@types", "file") + "'"}
 	plan, err := commandsurface.ParsePlan(args)
 	testutil.FailErr(t, "parse command", err)
 	out, err := command.CommandIO(ctx, boundary, tc, plan, args, "command")
@@ -400,7 +404,7 @@ func TestWorkerCreatesParentsOnlyWhenWriting(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(binding.Root, "@types")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("redirect created a parent before writing: %v", err)
 	}
-	testutil.FailErr(t, "publish command redirect", out.Redirect.Commit(ctx, out.Redirect.Stdout.Location, strings.NewReader("command"), false))
+	testutil.FailErr(t, "publish command redirect", out.Redirect.Commit(ctx, out.Redirect.Files[plan.InlineWrites()[0].Written], strings.NewReader("command"), false))
 	door := native.NewPythonMutationDoor(tc, []pythondocuments.HostRootConfig{{ID: "p", Dir: binding.Root}})
 	_, err = door.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
 		Target:       pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "p", RelPath: "python/file"},
@@ -409,7 +413,8 @@ func TestWorkerCreatesParentsOnlyWhenWriting(t *testing.T) {
 		Create:       true,
 	})
 	testutil.FailErr(t, "publish Python write", err)
-	for dir, want := range map[string]string{" dir": "tool", "@types": "command", "python": "python"} {
+	for _, entry := range []struct{ dir, want string }{{" dir", "tool"}, {"@types", "command"}, {"python", "python"}} {
+		dir, want := entry.dir, entry.want
 		parent := filepath.Join(binding.Root, dir)
 		got, err := os.ReadFile(filepath.Join(parent, "file"))
 		testutil.FailErr(t, "read nested file", err)

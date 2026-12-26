@@ -14,6 +14,7 @@ func TestWorkerNamesAreLiteral(t *testing.T) {
 	check := func(expr string, want invariantstest.Outcome, count int) {
 		t.Helper()
 		fixture := invariantstest.Fixture(t, map[string]string{
+			"lycaon/internal/db/types.go":            "package db\ntype ListActiveCallReservationsRow struct { Path string }\n",
 			"lycaon/internal/layeredfs/types.go":     "package layeredfs\ntype QualifiedPath struct { RootID, Rel string }\n",
 			"lycaon/internal/sandbox/types.go":       "package sandbox\ntype SurveyEntry struct { Rel string }\n",
 			"lycaon/internal/sourcecatalog/types.go": "package sourcecatalog\ntype Entry struct { Path, Parent string }\n",
@@ -32,6 +33,7 @@ type PromotedDocumentSync struct { Path string }
 
 import (
 	names "strings"
+	"github.com/lycaon/lycaon/internal/db"
 	fs "github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -40,7 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 )
 
-func use(q *fs.QualifiedPath, s sandbox.SurveyEntry, entry sourcecatalog.Entry, c *sourcefeed.Change, in sourceledger.RecordInput, t sourceledger.TrackInput, h sourceledger.HeldEdit, ref editordoc.PathRef, sync editordoc.PromotedDocumentSync, other struct{ Rel, Path string }) string {
+func use(row db.ListActiveCallReservationsRow, q *fs.QualifiedPath, s sandbox.SurveyEntry, entry sourcecatalog.Entry, c *sourcefeed.Change, in sourceledger.RecordInput, t sourceledger.TrackInput, h sourceledger.HeldEdit, ref editordoc.PathRef, sync editordoc.PromotedDocumentSync, other struct{ Rel, Path string }) string {
 	return ` + expr + `
 }
 `,
@@ -48,6 +50,7 @@ func use(q *fs.QualifiedPath, s sandbox.SurveyEntry, entry sourcecatalog.Entry, 
 		invariantstest.Expect(t, invariants.Evaluate(fixture, rule), want, count)
 	}
 	check("names.TrimSpace(q.RootID) + names.TrimSpace(other.Rel) + q.Rel", invariantstest.Passes, 0)
+	check("names.TrimSpace(row.Path)", invariantstest.Violates, 1)
 	check("names.TrimSpace(s.Rel)", invariantstest.Violates, 1)
 	check("names.TrimSpace(entry.Path) + names.TrimSpace(entry.Parent)", invariantstest.Violates, 2)
 	check("names.TrimSpace(q.Rel)", invariantstest.Violates, 1)

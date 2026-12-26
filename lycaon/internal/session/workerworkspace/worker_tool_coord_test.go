@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,7 +30,7 @@ func TestBeforeWorkerWriteRecordsWorkerTouchAcrossSurfaces(t *testing.T) {
 					WorkerBranchRoot: t.TempDir(), BranchWorkspace: &boundBranch{},
 				},
 			}
-			testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(t.Context(), tctx, "src/foo.go"))
+			testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(t.Context(), tctx, projectpaths.WorkerWrite(t.Context(), tctx, "src/foo.go")))
 			if got := mgr.Touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
 				t.Fatalf("worker touch paths = %v want [src/foo.go]", got)
 			}

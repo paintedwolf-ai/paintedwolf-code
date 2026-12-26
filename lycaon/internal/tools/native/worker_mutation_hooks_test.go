@@ -15,9 +15,9 @@ type workerCoordSpy struct {
 	writeFacts []tools.WorkerFileObservationFacts
 }
 
-func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, path string) error {
+func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, target tools.WorkerWriteTarget) error {
 	s.before++
-	s.path = path
+	s.path = target.Input
 	return nil
 }
 

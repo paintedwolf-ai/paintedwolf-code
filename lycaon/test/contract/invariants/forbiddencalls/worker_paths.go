@@ -11,6 +11,7 @@ var recordedNames = []struct {
 	dir, name string
 	fields    []string
 }{
+	{"internal/db", "ListActiveCallReservationsRow", []string{"Path"}},
 	{"internal/layeredfs", "QualifiedPath", []string{"Rel"}},
 	{"internal/sandbox", "SurveyEntry", []string{"Rel"}},
 	{"internal/sourcecatalog", "Entry", []string{"Path", "Parent"}},

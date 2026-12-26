@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -47,7 +48,7 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	})
 	testutil.FailErr(t, "enqueue read worker", err)
 	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job-read"}, Turn: tools.InvocationTurn{TurnSurfaceID: "implement_dispatch"}}
-	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go")
+	err = mgr.Workers.Workspaces.BeforeWorkerWrite(context.Background(), tctx, projectpaths.WorkerWrite(context.Background(), tctx, "src/foo.go"))
 	if err == nil {
 		t.Fatal("expected read-scoped mutation reject")
 	}
@@ -107,12 +108,12 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 	tctx.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	err = service.BeforeWorkerWrite(ctx, tctx, "src/canceled.go")
+	err = service.BeforeWorkerWrite(ctx, tctx, projectpaths.WorkerWrite(ctx, tctx, "src/canceled.go"))
 	if !errors.Is(err, workerworkspace.ErrTaskUnavailable) || !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled job read returned %v", err)
 	}
 	service.SetCalls(call.NewSQLManager(sessions.DB(), nil))
-	err = service.BeforeWorkerWrite(t.Context(), tctx, "src/unreserved.go")
+	err = service.BeforeWorkerWrite(t.Context(), tctx, projectpaths.WorkerWrite(t.Context(), tctx, "src/unreserved.go"))
 	if !errors.Is(err, call.ErrSessionNotFound) {
 		t.Errorf("missing reservation binding returned %v", err)
 	}
@@ -127,7 +128,7 @@ func TestBeforeWorkerWriteAllowsPathOutsideSuggestion(t *testing.T) {
 		return sess.WorkspacePath, nil
 	}})
 	service.SetCalls(calls)
-	testutil.FailErr(t, "write outside suggested path", service.BeforeWorkerWrite(t.Context(), tctx, "src/outside.go"))
+	testutil.FailErr(t, "write outside suggested path", service.BeforeWorkerWrite(t.Context(), tctx, projectpaths.WorkerWrite(t.Context(), tctx, "src/outside.go")))
 	held, err := calls.ListActiveReservations(t.Context(), "parent")
 	testutil.FailErr(t, "read reservations", err)
 	if len(held) != 1 || held[0].Agent != "job-write" || held[0].Path != "src/outside.go" {

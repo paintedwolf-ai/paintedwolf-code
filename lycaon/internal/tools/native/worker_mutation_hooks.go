@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 func skipWorkerMutationHooks(tctx tools.ToolContext) bool {
@@ -25,7 +26,7 @@ func admitMutation(ctx context.Context, tc tools.ToolContext, target mutationTar
 		if tc.Source.WorkerCoord == nil {
 			return nil, errors.New("worker write coordinator unavailable")
 		}
-		if err := tc.Source.WorkerCoord.BeforeWorkerWrite(ctx, tc, target.Abs); err != nil {
+		if err := tc.Source.WorkerCoord.BeforeWorkerWrite(ctx, tc, projectpaths.WorkerWrite(ctx, tc, target.Abs)); err != nil {
 			return nil, err
 		}
 	}

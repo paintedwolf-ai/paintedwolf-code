@@ -9,8 +9,7 @@ import (
 
 // NormalizeRelativePath returns a clean repo-relative path or empty when invalid.
 func NormalizeRelativePath(raw string) (string, error) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
+	if raw == "" || strings.IndexByte(raw, 0) >= 0 {
 		return "", ErrPathEscape
 	}
 	rel := filepath.ToSlash(filepath.Clean(raw))

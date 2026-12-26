@@ -2,6 +2,7 @@ package call_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpresence"
@@ -41,16 +42,16 @@ func TestHandoffToolsPreserveSessionAgentAndReservationEffects(t *testing.T) {
 	run("handoff_reserve", map[string]any{"paths": []string{" src/main.go "}})
 	rows, err := manager.ListActiveReservations(t.Context(), "sess-a")
 	testutil.FailErr(t, "read handoff reservation", err)
-	if len(rows) != 1 || rows[0].Path != "src/main.go" || rows[0].Agent != "parent-agent" {
+	if len(rows) != 1 || rows[0].Path != " src/main.go " || rows[0].Agent != "parent-agent" {
 		t.Fatalf("handoff reservation = %+v", rows)
 	}
-	if len(presence.reserved) != 1 || presence.reserved[0] != (agentpresence.Target{RootID: "root", Path: "src/main.go"}) {
+	if len(presence.reserved) != 1 || presence.reserved[0] != (agentpresence.Target{RootID: "root", Path: " src/main.go "}) {
 		t.Fatalf("reservation presence = %+v", presence.reserved)
 	}
 	run("handoff_release", map[string]any{"paths": []any{" src/main.go ", " "}})
 	rows, err = manager.ListActiveReservations(t.Context(), "sess-a")
 	testutil.FailErr(t, "read released reservation", err)
-	if len(rows) != 0 || len(presence.released) != 1 || presence.released[0].Path != "src/main.go" {
+	if len(rows) != 0 || len(presence.released) != 2 || presence.released[1].Path != " " || presence.released[0].Path != " src/main.go " {
 		t.Fatalf("release did not settle reservation: rows=%+v presence=%+v", rows, presence.released)
 	}
 	run("handoff_reserve", map[string]any{"session_id": "sess-b", "agent": "explicit-agent", "paths": []any{"other.go"}})
@@ -68,9 +69,49 @@ func TestHandoffToolsPreserveSessionAgentAndReservationEffects(t *testing.T) {
 	if len(rows) != 0 {
 		t.Fatalf("release all left reservations: %+v", rows)
 	}
-	for _, paths := range []any{[]string{" "}, []any{" ", 3}, "other.go"} {
+	for _, paths := range []any{[]string{""}, []any{" ", 3}, "other.go"} {
 		if _, err := registry.Run(t.Context(), "handoff_reserve", map[string]any{"paths": paths}, invocation); err == nil {
 			t.Fatalf("invalid paths accepted: %+v", paths)
+		}
+	}
+}
+
+func TestReservationSpellingsAreIndependent(t *testing.T) {
+	ctx := t.Context()
+	db := openCallTestDB(t)
+	lookup := call.StoreSessionLookup{Get: func(context.Context, string) (string, error) { return "/tmp/a", nil }}
+	manager := call.NewSQLManager(db, lookup)
+	paths := []string{" ", " z", "z", "z "}
+	out, err := manager.Reserve(ctx, "sess-a", paths, "job-a")
+	testutil.FailErr(t, "reserve spellings", err)
+	if !slices.Equal(out.Reserved, paths) {
+		t.Fatalf("reserved %q", out.Reserved)
+	}
+	rows, err := manager.ListActiveReservations(ctx, "sess-a")
+	testutil.FailErr(t, "read spellings", err)
+	var active []string
+	for _, row := range rows {
+		active = append(active, row.Path)
+	}
+	if !slices.Equal(active, paths) {
+		t.Fatalf("active %q", active)
+	}
+	out, err = manager.Reserve(ctx, "sess-b", paths, "job-b")
+	testutil.FailErr(t, "check overlapping spellings", err)
+	if !slices.Equal(out.Blocked, paths) {
+		t.Fatalf("blocked %q", out.Blocked)
+	}
+	for _, path := range paths {
+		testutil.FailErr(t, "release one spelling", manager.Release(ctx, "sess-a", []string{path}, "job-a"))
+		out, err = manager.Reserve(ctx, "sess-b", []string{path}, "job-b")
+		testutil.FailErr(t, "reserve released spelling", err)
+		if !slices.Equal(out.Reserved, []string{path}) {
+			t.Fatalf("after releasing %q reserved %q", path, out.Reserved)
+		}
+	}
+	for _, path := range []string{"../z", "..\\z", "/z", ".", "bad\x00name"} {
+		if _, err := manager.Reserve(ctx, "sess-a", []string{path}, "job-a"); err == nil {
+			t.Errorf("accepted %q", path)
 		}
 	}
 }

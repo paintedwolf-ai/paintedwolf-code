@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -187,7 +186,7 @@ func (m *Service) OnWorkerBranch(ctx context.Context, sess *api.Session) (string
 }
 
 // BeforeWorkerWrite checks the current job before touching or reserving a file.
-func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) error {
+func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext, target tools.WorkerWriteTarget) error {
 	jobID := tctx.Identity.WorkerJobID
 	if strings.TrimSpace(jobID) == "" {
 		return ErrTaskUnavailable
@@ -204,25 +203,23 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 		return &toolrejection.ToolReject{
 			Code: policycode.TaskScopeReadMutationDenied,
 			Data: map[string]any{
-				"path":       relPath,
+				"path":       target.Input,
 				"agent_type": strings.TrimSpace(task.AgentType),
 				"scope_mode": string(scope.Mode),
 			},
 		}
 	}
-	resolved, err := projectpaths.ResolveWrite(ctx, nil, tctx, relPath)
-	if err != nil {
-		return err
+	if target.Err != nil {
+		return target.Err
 	}
-	if resolved.ScopeRel == "" {
+	if target.RootID == "" || target.Rel == "." || !filepath.IsLocal(target.Rel) {
 		return call.ErrPathEscape
 	}
-	if !resolved.External {
-		if _, rel, ok := tctx.SourceLocation(resolved.Abs); !ok || rel == "." {
-			return call.ErrPathEscape
-		}
+	relPath := projectroot.DisplayPath(tctx.Source.Roots, tctx.Source.ActiveRootID, target.RootID, target.Rel)
+	if target.Scratch {
+		relPath = "@" + target.RootID + "/" + target.Rel
 	}
-	relPath = sessioncheckpoint.NormalizePath(resolved.DisplayPath)
+	relPath = sessioncheckpoint.NormalizePath(relPath)
 	if relPath == "" || filepath.IsAbs(relPath) {
 		return call.ErrPathEscape
 	}

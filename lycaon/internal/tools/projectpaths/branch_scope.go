@@ -17,6 +17,27 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
+// WorkerWrite maps a physical mutation to the source folder the branch mirrors.
+// The branch root itself may contain more than one attached folder.
+func WorkerWrite(ctx context.Context, tc tools.ToolContext, path string) tools.WorkerWriteTarget {
+	target := tools.WorkerWriteTarget{Input: path}
+	resolved, err := resolveMutationScope(ctx, nil, tc, path)
+	if err != nil {
+		target.Err = err
+		return target
+	}
+	if resolved.External {
+		if resolved.Root.ID == projectroot.VirtualScratchLabel {
+			target.RootID, target.Rel, target.Scratch = resolved.Root.ID, resolved.ScopeRel, true
+		}
+		return target
+	}
+	if root, rel, ok := tc.SourceLocation(resolved.Abs); ok {
+		target.RootID, target.Rel = root.ID, rel
+	}
+	return target
+}
+
 func resolveUnderBranch(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, branch, modelPath string, op sandbox.PathOp) (Resolved, error) {
 	// Keep operand bytes; whitespace may name a real entry.
 	if modelPath == "" {
