@@ -695,3 +695,50 @@ func TestOnlyRecoverableRepositoryStateAllowsRemoval(t *testing.T) {
 		})
 	}
 }
+
+func TestReleaseNeedsEverySavedGitBranch(t *testing.T) {
+	for _, object := range []string{"topic", "topic:main.go"} {
+		t.Run(object, func(t *testing.T) {
+			ctx := t.Context()
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			job := f.claim(t)
+			root := job.WorkspaceRoot
+			git := func(args ...string) string { return strings.TrimSpace(gittest.Run(t, root, args...)) }
+			branch := git("branch", "--show-current")
+			git("checkout", "-b", "topic")
+			file := filepath.Join(root, "main.go")
+			testutil.FailErr(t, "write topic", os.WriteFile(file, []byte(job.ID), 0o644))
+			gittest.CommitAll(t, root, "save on topic")
+			git("checkout", branch)
+			job = f.completeWithChange(t, job, func() {
+				testutil.FailErr(t, "edit main", os.WriteFile(file, []byte("package saved\n"), 0o644))
+			})
+			oid := git("rev-parse", object)
+			var moved []string
+			for _, store := range workspace.BranchGitObjectStores(root) {
+				path := filepath.Join(store, oid[:2], oid[2:])
+				if err := os.Rename(path, path+".lost"); !os.IsNotExist(err) {
+					testutil.FailErr(t, "damage retained history", err)
+					moved = append(moved, path)
+				}
+			}
+			if len(moved) == 0 || git("show", "topic:main.go") != job.ID {
+				t.Fatal("expected only the worker to have the topic object in its repository")
+			}
+			_, err := newMergeServiceForFixture(t, f).RejectOverlay(ctx, job.ParentSessionID, job.ID, "discard")
+			testutil.FailErr(t, "reject published result", err)
+			if got, ok := f.queue.reads.Get(job.ID); !ok || got.WorkspaceRoot != root || git("show", "topic:main.go") != job.ID {
+				t.Fatal("released a repository without all its retained objects")
+			}
+			for _, path := range moved {
+				testutil.FailErr(t, "restore history", os.Rename(path+".lost", path))
+			}
+			removed, err := f.queue.Branches.ReleaseDisposedBranches(ctx)
+			if err != nil || removed != 1 {
+				t.Fatalf("after repair removed=%d err=%v", removed, err)
+			}
+		})
+	}
+}
