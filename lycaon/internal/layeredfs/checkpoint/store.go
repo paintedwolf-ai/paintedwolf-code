@@ -210,6 +210,20 @@ func (s *Store) stageManifest(m Manifest, beforeSync func() error) error {
 	return err
 }
 
+// DiscardUnpublished removes what was written for a checkpoint that was never published.
+func (s *Store) DiscardUnpublished(checkpointID string) error {
+	if !isSafeStoreID(checkpointID) {
+		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
+	}
+	dir := filepath.Join(s.checkpointsDir, checkpointID)
+	if _, err := os.Lstat(filepath.Join(dir, "manifest.json")); err == nil {
+		return fmt.Errorf("checkpoint %q is published", checkpointID)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
 func (s *Store) commitManifestAndLatest(checkpointID string) error {
 	if !isSafeStoreID(checkpointID) {
 		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
@@ -242,6 +256,31 @@ func writeAtomicJSONOrText(dir, name string, raw []byte, mode fs.FileMode) error
 		Mode:     mode,
 		DirMode:  0o750,
 	})
+	return err
+}
+
+// RemoveCheckpoint removes a checkpoint's folder and retention record. Its blobs stay, because
+// another checkpoint may share them.
+func (s *Store) RemoveCheckpoint(checkpointID string) error {
+	if !isSafeStoreID(checkpointID) {
+		return fmt.Errorf("%w: invalid checkpoint id %q", ErrInvalidManifest, checkpointID)
+	}
+	latest, err := s.LatestCheckpointID()
+	if err != nil && !errors.Is(err, ErrCheckpointNotFound) {
+		return err
+	}
+	if latest == checkpointID {
+		if err := os.Remove(filepath.Join(s.rootDir, "latest")); err != nil {
+			return err
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(s.checkpointsDir, checkpointID)); err != nil {
+		return err
+	}
+	err = os.Remove(filepath.Join(s.retentionDir, checkpointID+".json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	return err
 }
 

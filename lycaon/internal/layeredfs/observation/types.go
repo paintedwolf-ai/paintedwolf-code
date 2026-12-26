@@ -13,7 +13,6 @@ import (
 
 var (
 	ErrInvalidVisibilityFacts = errors.New("observation: invalid adapter visibility facts")
-	ErrNilCore                = errors.New("observation: layeredfs Core is not bound")
 )
 
 // UntouchedVisibilityMode declares whether untouched paths resolve against live trunk,
@@ -113,20 +112,6 @@ type SourceObservation struct {
 	ModTimeNS        int64                     `json:"mod_time_ns"`
 	Ino              uint64                    `json:"ino,omitempty"`
 	SourceGeneration uint64                    `json:"source_generation"`
-}
-
-// HeldDescriptorObservation binds an open file handle to the exact object version it opened.
-type HeldDescriptorObservation struct {
-	HandleID         layeredfs.HandleID      `json:"handle_id"`
-	ObservationID    string                  `json:"observation_id"`
-	Path             layeredfs.QualifiedPath `json:"path"`
-	Layer            layeredfs.LayerSource   `json:"layer"`
-	NodeID           layeredfs.NodeID        `json:"node_id"`
-	OpenedDigest     string                  `json:"opened_digest,omitempty"`
-	OpenedSize       int64                   `json:"opened_size"`
-	OpenedIno        uint64                  `json:"opened_ino,omitempty"`
-	OpenedModTimeNS  int64                   `json:"opened_mod_time_ns"`
-	SourceGeneration uint64                  `json:"source_generation"`
 }
 
 // TrunkChangeKind classifies an external mutation on a live trunk root.

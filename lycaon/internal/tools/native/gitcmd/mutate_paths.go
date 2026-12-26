@@ -49,7 +49,10 @@ func resolveCommandDir(ctx context.Context, p Prepared, stderr io.Writer, write 
 // commandDir is the directory the command's -C options name, unbound; the
 // command binds it before it runs anything there.
 func (p Prepared) commandDir() string {
-	dir := p.paths.Cwd().Abs
+	var dir string
+	if p.paths != nil {
+		dir = p.paths.Cwd().Abs
+	}
 	for _, next := range p.command.dirs {
 		if filepath.IsAbs(next) {
 			dir = next

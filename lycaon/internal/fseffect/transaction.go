@@ -51,7 +51,8 @@ type ReplaceRequest struct {
 	Source                 io.Reader
 	// CopyBuffer is caller-admitted stream scratch, retained through Commit.
 	CopyBuffer []byte
-	Mode       os.FileMode
+	// Mode never publishes setuid or setgid: those bits belong to the content they were granted to.
+	Mode os.FileMode
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
@@ -110,9 +111,7 @@ func resolveModeUpdate(
 	return ModeUpdateResult{Before: before, After: after}, after | special
 }
 
-func chmodMode(mode os.FileMode) os.FileMode {
-	return mode.Perm() | mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky)
-}
+func contentMode(mode os.FileMode) os.FileMode { return mode & (os.ModePerm | os.ModeSticky) }
 
 func (r ReplaceRequest) resolvedMode(target Target) (os.FileMode, error) {
 	if !r.PreserveMode {
@@ -128,7 +127,7 @@ func (r ReplaceRequest) resolvedMode(target Target) (os.FileMode, error) {
 	if !info.Mode().IsRegular() {
 		return r.Mode, nil
 	}
-	return chmodMode(info.Mode()), nil
+	return info.Mode(), nil
 }
 
 // defaultDirMode suits tree-visible directories; private state passes 0o700.
@@ -192,6 +191,29 @@ func lockTarget(loc Location) func() {
 // Replace atomically commits a stream through one held parent.
 func Replace(req ReplaceRequest) (Result, error) {
 	return replace(req, nil)
+}
+
+// StagingTarget gives the intended basename, or empty for an unrelated file.
+func StagingTarget(name string) string {
+	if !strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".tmp") {
+		return ""
+	}
+	trimmed := strings.TrimSuffix(name[1:], ".tmp")
+	dot := strings.LastIndexByte(trimmed, '.')
+	if dot <= 0 {
+		return ""
+	}
+	nonce := trimmed[dot+1:]
+	if len(nonce) != 24 {
+		return ""
+	}
+	for i := range len(nonce) {
+		c := nonce[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return trimmed[:dot]
 }
 
 // PathLocation scopes an effect to a file's immediate parent.

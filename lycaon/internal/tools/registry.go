@@ -228,6 +228,9 @@ type InvocationSource struct {
 	ActiveRootID        string
 	SourceWorkspaceKind api.SourceWorkspaceKind
 	WorkerBranchRoot    string
+	// WorkerBranchName is what the worker's folder is called over all its rounds. WorkerBranchRoot can
+	// narrow to one repository of it.
+	WorkerBranchName string
 	// ReadOnly forbids this invocation to change project files: path
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.

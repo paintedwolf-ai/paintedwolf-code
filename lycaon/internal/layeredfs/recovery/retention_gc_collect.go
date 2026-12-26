@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,157 +17,168 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
-// CollectGarbage computes the transitive closure of all referenced checkpoints, parent chains,
-// content/base/candidate blobs, and private Git objects across active claims, and collects only
-// unreferenced blobs, orphaned uncommitted checkpoints, and unreferenced private Git objects.
+// CollectGarbage removes every checkpoint with its records, blob and private Git object that no claim or worker
+// journal references, directly or through a referenced checkpoint's parents. A record it cannot read
+// may reference any checkpoint, so then no checkpoint or blob is removed and the error names the record.
 func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionReport, error) {
 	return collectGarbage(ctx, c)
 }
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
-	refCPs, refBlobs, err := collectReferencedSets(ctx, c)
+	report := &GarbageCollectionReport{}
+	refs, err := collectReferences(c)
+	if err == nil {
+		report.RetainedCheckpoints = slices.Sorted(maps.Keys(refs.checkpoints))
+		report.RetainedBlobs = slices.Sorted(maps.Keys(refs.blobs))
+		err = errors.Join(
+			collectCheckpoints(c, refs.checkpoints, report),
+			collectBlobs(c, refs.blobs, report),
+			forgetCollectedCheckpoints(c, refs.checkpoints),
+			collectLandingReceipts(c, refs.checkpoints),
+		)
+	}
+	if c.cfg.GitStore != nil {
+		collected, gitErr := c.cfg.GitStore.CollectGarbage(ctx)
+		report.CollectedGitObjects = collected
+		err = errors.Join(err, gitErr)
+	}
+	return report, err
+}
+
+func collectCheckpoints(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) error {
+	stored, err := c.cfg.CheckpointStore.CheckpointIDs()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range stored {
+		if referenced[id] {
+			continue
+		}
+		if err := c.cfg.CheckpointStore.RemoveCheckpoint(id); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		report.CollectedCheckpoints = append(report.CollectedCheckpoints, id)
+	}
+	return errors.Join(errs...)
+}
+
+func collectBlobs(c *Coordinator, referenced map[string]bool, report *GarbageCollectionReport) error {
+	blobsDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "blobs")
+	entries, err := os.ReadDir(blobsDir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range entries {
+		if d.IsDir() || referenced[d.Name()] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(blobsDir, d.Name())); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		report.CollectedBlobs = append(report.CollectedBlobs, d.Name())
+	}
+	return errors.Join(errs...)
+}
+
+// collectLandingReceipts removes the landing receipts of unreferenced checkpoints. Only the promotion
+// of a child, which references its parents, reads one.
+func collectLandingReceipts(c *Coordinator, referenced map[string]bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries, err := os.ReadDir(c.landingsDir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range entries {
+		if id, ok := strings.CutSuffix(d.Name(), ".json"); ok && !referenced[id] {
+			errs = append(errs, os.Remove(filepath.Join(c.landingsDir, d.Name())))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+type references struct {
+	checkpoints map[string]bool
+	blobs       map[string]bool
+}
+
+func (r *references) addBlobs(shas ...string) {
+	for _, sha := range shas {
+		if sha != "" {
+			r.blobs[sha] = true
+		}
+	}
+}
+
+func collectReferences(c *Coordinator) (*references, error) {
+	refs := &references{checkpoints: make(map[string]bool), blobs: make(map[string]bool)}
+	claims, err := c.ListClaims()
+	if err != nil {
+		return nil, fmt.Errorf("read retention claims: %w", err)
+	}
+	var queue []string
+	for _, cl := range claims {
+		queue = append(queue, cl.CheckpointIDs...)
+		refs.addBlobs(cl.Blobs...)
+	}
+	fromJournals, err := journalCheckpoints(c)
 	if err != nil {
 		return nil, err
 	}
-	report := &GarbageCollectionReport{}
-	for cpID := range refCPs {
-		report.RetainedCheckpoints = append(report.RetainedCheckpoints, cpID)
-	}
-	for sha := range refBlobs {
-		report.RetainedBlobs = append(report.RetainedBlobs, sha)
-	}
-	slices.Sort(report.RetainedCheckpoints)
-	slices.Sort(report.RetainedBlobs)
+	queue = append(queue, fromJournals...)
 
-	checkpointsDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints")
-	if entries, rErr := os.ReadDir(checkpointsDir); rErr == nil {
-		for _, d := range entries {
-			if !d.IsDir() {
-				continue
-			}
-			cpID := d.Name()
-			if refCPs[cpID] {
-				continue
-			}
-			finalManifest := filepath.Join(checkpointsDir, cpID, "manifest.json")
-			if _, statErr := os.Stat(finalManifest); errors.Is(statErr, fs.ErrNotExist) {
-				if err := os.RemoveAll(filepath.Join(checkpointsDir, cpID)); err == nil {
-					report.CollectedStagedCheckpoints = append(report.CollectedStagedCheckpoints, cpID)
-				}
-			}
+	var errs []error
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		if id == "" || refs.checkpoints[id] {
+			continue
 		}
-	}
-
-	blobsDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "blobs")
-	if entries, rErr := os.ReadDir(blobsDir); rErr == nil {
-		for _, d := range entries {
-			if d.IsDir() {
-				continue
-			}
-			name := d.Name()
-			if strings.HasPrefix(name, ".") || !refBlobs[name] {
-				if err := os.Remove(filepath.Join(blobsDir, name)); err == nil {
-					report.CollectedBlobs = append(report.CollectedBlobs, name)
-				}
-			}
+		refs.checkpoints[id] = true
+		rec, err := c.cfg.CheckpointStore.LoadRetentionRecord(id)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("read retention record of checkpoint %s: %w", id, err))
 		}
-	}
-	slices.Sort(report.CollectedBlobs)
-	slices.Sort(report.CollectedStagedCheckpoints)
-
-	if c.cfg.GitStore != nil {
-		collectedGit, gErr := c.cfg.GitStore.CollectGarbage(ctx)
-		if gErr != nil {
-			return nil, gErr
+		refs.addBlobs(rec.Blobs...)
+		m, err := c.cfg.CheckpointStore.ReadManifest(id)
+		if err != nil && !errors.Is(err, checkpoint.ErrCheckpointNotFound) {
+			errs = append(errs, fmt.Errorf("read manifest of checkpoint %s: %w", id, err))
 		}
-		report.CollectedGitObjects = collectedGit
+		collectManifestBlobs(m, refs.blobs)
+		queue = append(queue, m.ParentCheckpoints...)
 	}
-	return report, nil
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return refs, nil
 }
 
-func collectReferencedSets(_ context.Context, c *Coordinator) (map[string]bool, map[string]bool, error) {
-	refCPs := make(map[string]bool)
-	refBlobs := make(map[string]bool)
-
-	claims, err := c.ListClaims()
+// journalCheckpoints returns the checkpoints worker journals name.
+func journalCheckpoints(c *Coordinator) ([]string, error) {
+	entries, err := os.ReadDir(c.journalsDir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	for _, cl := range claims {
-		for _, cpID := range cl.CheckpointIDs {
-			refCPs[cpID] = true
-		}
-		for _, b := range cl.Blobs {
-			if b != "" {
-				refBlobs[b] = true
-			}
-		}
-	}
-
-	if entries, rErr := os.ReadDir(c.journalsDir); rErr == nil {
-		for _, d := range entries {
-			if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
-				continue
-			}
-			workerID := strings.TrimSuffix(d.Name(), ".json")
-			if j, jErr := c.LoadWorkerJournal(workerID); jErr == nil {
-				if j.LastPublishedCheckpointID != "" {
-					refCPs[j.LastPublishedCheckpointID] = true
-				}
-				for _, pID := range j.ParentCheckpointIDs {
-					refCPs[pID] = true
-				}
-			}
-		}
-	}
-
-	checkpointsDir := filepath.Join(c.cfg.CheckpointStore.RootDir(), "checkpoints")
-	if entries, rErr := os.ReadDir(checkpointsDir); rErr == nil {
-		for _, d := range entries {
-			if !d.IsDir() {
-				continue
-			}
-			if m, mErr := c.cfg.CheckpointStore.LoadManifest(d.Name()); mErr == nil {
-				for _, pID := range m.ParentCheckpoints {
-					refCPs[pID] = true
-				}
-			}
-		}
-	}
-
-	queue := make([]string, 0, len(refCPs))
-	for cpID := range refCPs {
-		queue = append(queue, cpID)
-	}
-	visited := make(map[string]bool)
-	for len(queue) > 0 {
-		cpID := queue[0]
-		queue = queue[1:]
-		if cpID == "" || visited[cpID] {
+	var ids []string
+	var errs []error
+	for _, d := range entries {
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".json") {
 			continue
 		}
-		visited[cpID] = true
-		refCPs[cpID] = true
-
-		if rec, rErr := c.cfg.CheckpointStore.LoadRetentionRecord(cpID); rErr == nil {
-			for _, b := range rec.Blobs {
-				if b != "" {
-					refBlobs[b] = true
-				}
-			}
-		}
-		m, mErr := c.cfg.CheckpointStore.LoadManifest(cpID)
-		if mErr != nil {
+		workerID := strings.TrimSuffix(d.Name(), ".json")
+		j, err := c.LoadWorkerJournal(workerID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("read journal of worker %s: %w", workerID, err))
 			continue
 		}
-		collectManifestBlobs(m, refBlobs)
-		for _, parentID := range m.ParentCheckpoints {
-			if !visited[parentID] {
-				queue = append(queue, parentID)
-			}
-		}
+		ids = append(append(ids, j.LastPublishedCheckpointID), j.ParentCheckpointIDs...)
 	}
-	return refCPs, refBlobs, nil
+	return ids, errors.Join(errs...)
 }
 
 func collectManifestBlobs(m checkpoint.Manifest, refBlobs map[string]bool) {

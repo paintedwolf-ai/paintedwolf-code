@@ -81,9 +81,9 @@ func (t *ChmodTool) Chmod(ctx context.Context, paths []string, modeSpec string, 
 		if err != nil {
 			return results, err
 		}
-		modeAfter, err := resolveChmodMode(modeBefore, modeSpec)
+		modeAfter, err := resolvePermissionMode(modeBefore, modeSpec)
 		if err != nil {
-			return results, err
+			return results, chmodModeRejection(err)
 		}
 		if err := chmodAgentPath(ctx, tctx, target, modeAfter); err != nil {
 			return results, fmt.Errorf("chmod %s: %w", relPath, err)
@@ -93,6 +93,17 @@ func (t *ChmodTool) Chmod(ctx context.Context, paths []string, modeSpec string, 
 		afterSuccessfulMutationResolved(ctx, tctx, resolved)
 	}
 	return results, nil
+}
+
+func chmodModeRejection(err error) error {
+	var denial *permissionModeDenial
+	if !errors.As(err, &denial) {
+		return err
+	}
+	if denial.special {
+		return &toolrejection.ToolReject{Code: policycode.ChmodSpecialBitDenied, Data: map[string]any{"mode": denial.mode}}
+	}
+	return &toolrejection.ToolReject{Code: policycode.ChmodModeDenied, Data: map[string]any{"mode": denial.mode, "chmod_allowed_modes": allowedPermissionModeNames()}}
 }
 
 // TimesTool sets access and modification times within write scope.

@@ -16,24 +16,38 @@ func resizePTY(main *os.File, size WinSize) error {
 	return pty.Setsize(main, &pty.Winsize{Cols: size.Cols, Rows: size.Rows})
 }
 
-// startWithPTY returns the controller for a child terminal session.
-func startWithPTY(cmd *exec.Cmd, size WinSize) (*os.File, error) {
-	winsize := &pty.Winsize{Cols: size.Cols, Rows: size.Rows}
+// openPTY allocates a terminal and returns its controller and the terminal.
+func openPTY(size WinSize) (main, terminal *os.File, err error) {
+	main, terminal, err = pty.Open()
+	if err != nil {
+		return nil, nil, fmt.Errorf("open pty: %w", err)
+	}
+	if err := resizePTY(main, size); err != nil {
+		_ = main.Close()
+		_ = terminal.Close()
+		return nil, nil, fmt.Errorf("size pty: %w", err)
+	}
+	return main, terminal, nil
+}
+
+// startOnTerminal starts cmd on terminal in a session of its own.
+func startOnTerminal(cmd *exec.Cmd, terminal *os.File) error {
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = terminal, terminal, terminal
 	if relayedCommand(cmd) {
 		// The supervisor the broker starts takes the terminal as its own
 		// session's; the relay standing in for it leads a session without
 		// one, so the terminal's signals reach only the program on it.
-		main, err := pty.StartWithAttrs(cmd, winsize, &syscall.SysProcAttr{Setsid: true})
-		if err != nil {
-			return nil, fmt.Errorf("start pty: %w", err)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	} else {
+		if cmd.SysProcAttr == nil {
+			cmd.SysProcAttr = &syscall.SysProcAttr{}
 		}
-		return main, nil
+		cmd.SysProcAttr.Setsid, cmd.SysProcAttr.Setctty = true, true
 	}
-	main, err := pty.StartWithSize(cmd, winsize)
-	if err != nil {
-		return nil, fmt.Errorf("start pty: %w", err)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start pty: %w", err)
 	}
-	return main, nil
+	return nil
 }
 
 func (p *ptySession) Resize(size WinSize) error {

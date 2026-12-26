@@ -12,7 +12,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/archlint"
 
-	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 )
 
@@ -74,36 +73,32 @@ func (p *pass) recordReads(sql string) {
 	}
 }
 
-// embeddedStrings maps each package-level variable a //go:embed directive
+// collectEmbeddedStrings maps each package-level variable a //go:embed directive
 // fills to its file's text, so a statement kept in a .sql file counts as a
 // read where a reachable function loads the variable.
-func embeddedStrings(initial []*packages.Package) map[types.Object]string {
-	out := map[types.Object]string{}
-	packages.Visit(initial, nil, func(p *packages.Package) {
-		for _, file := range p.Syntax {
-			dir := filepath.Dir(p.Fset.Position(file.Pos()).Filename)
-			for _, decl := range file.Decls {
-				gen, ok := decl.(*ast.GenDecl)
-				if !ok || gen.Tok != token.VAR || gen.Doc == nil {
+func collectEmbeddedStrings(fset *token.FileSet, files []*ast.File, info *types.Info, out map[types.Object]string) {
+	for _, file := range files {
+		dir := filepath.Dir(fset.Position(file.Pos()).Filename)
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR || gen.Doc == nil {
+				continue
+			}
+			for _, comment := range gen.Doc.List {
+				name, ok := strings.CutPrefix(comment.Text, "//go:embed ")
+				if !ok {
 					continue
 				}
-				for _, comment := range gen.Doc.List {
-					name, ok := strings.CutPrefix(comment.Text, "//go:embed ")
-					if !ok {
-						continue
-					}
-					// The compiler has already read the file, so it exists.
-					body, _ := os.ReadFile(filepath.Join(dir, strings.TrimSpace(name))) // #nosec G304 -- a //go:embed source in the loaded module
-					for _, spec := range gen.Specs {
-						for _, id := range spec.(*ast.ValueSpec).Names {
-							out[p.TypesInfo.Defs[id]] = string(body)
-						}
+				// The compiler has already read the file, so it exists.
+				body, _ := os.ReadFile(filepath.Join(dir, strings.TrimSpace(name))) // #nosec G304 -- a //go:embed source in the loaded module
+				for _, spec := range gen.Specs {
+					for _, id := range spec.(*ast.ValueSpec).Names {
+						out[info.Defs[id]] = string(body)
 					}
 				}
 			}
 		}
-	})
-	return out
+	}
 }
 
 // keyID names a context key by its constant value, global or named type, and

@@ -500,14 +500,14 @@ func TestNativeFileOperationsRefuseInvalidPaths(t *testing.T) {
 			name:     "mkdir",
 			badPaths: badMkdirPaths,
 			runBad: func(bad string) (string, error) {
-				res, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{bad}, Mode: 0o755}, f.tctx)
+				res, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{bad}}, f.tctx)
 				if len(res.Created) != 0 {
 					t.Fatalf("mkdir reported partial creations: %+v", res)
 				}
 				return "", err
 			},
 			runOK: func(t *testing.T, scopeName, dir, prefix string) error {
-				_, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{prefix + "created-dir"}, Mode: 0o755}, f.tctx)
+				_, err := mkdirTool.Mkdir(ctx, native.MkdirInput{Paths: []string{prefix + "created-dir"}}, f.tctx)
 				if err != nil {
 					return err
 				}

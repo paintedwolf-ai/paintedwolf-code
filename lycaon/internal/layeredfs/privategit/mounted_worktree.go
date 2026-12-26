@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,25 +16,28 @@ import (
 // private repositories and worktree on the same Core as the primary root.
 func SecondaryViewID(viewID, rootID string) string { return viewID + "-" + rootID }
 
-// BindSecondaryRoot claims one non-primary root of a mounted view, which binding describes under the
-// primary view's identity.
-func (m *Manager) BindSecondaryRoot(binding MountedViewBinding, authorizedGitDirs ...string) error {
-	binding.CoreViewID = binding.ViewID
-	binding.ViewID = SecondaryViewID(binding.ViewID, binding.RootID)
-	binding.WorkerID = binding.ViewID
-	if err := m.ReleaseView(binding.ViewID); err != nil {
+// BindMountedRoots claims every root of one mounted view in place of what the view had bound. Only the
+// primary root carries the worker's name. A root that cannot be bound leaves none bound.
+func (m *Manager) BindMountedRoots(primary MountedViewBinding, others []MountedViewBinding, authorizedGitDirs ...string) error {
+	if m == nil {
+		return fmt.Errorf("%w: nil manager", ErrMountedWorktreeUnavailable)
+	}
+	if err := m.ReleaseView(primary.ViewID); err != nil {
 		return err
 	}
-	if err := m.MountedClaimWithBinding(binding, authorizedGitDirs...); err != nil {
-		return err
+	err := m.MountedClaimWithBinding(primary, authorizedGitDirs...)
+	for _, other := range others {
+		if err != nil {
+			break
+		}
+		other.CoreViewID, other.BranchDir = other.ViewID, ""
+		other.ViewID = SecondaryViewID(other.ViewID, other.RootID)
+		other.WorkerID = other.ViewID
+		err = m.MountedClaimWithBinding(other, authorizedGitDirs...)
 	}
-	view, err := getManagedView(m, binding.ViewID)
 	if err != nil {
-		return err
+		return errors.Join(err, m.ReleaseView(primary.ViewID))
 	}
-	m.mu.Lock()
-	view.coreViewID = binding.CoreViewID
-	m.mu.Unlock()
 	return nil
 }
 
@@ -61,36 +65,6 @@ func hasMountIdentityFact(b MountedViewBinding) bool {
 
 func isBindingLive(b MountedViewBinding) bool {
 	return b.Active && (b.IsActive == nil || b.IsActive())
-}
-
-// RegisterMountedViewBinding registers an adapter/supervisor-owned MountedViewBinding
-// for (binding.ViewID, binding.RootID) after verifying its identity and lifecycle facts.
-func (m *Manager) RegisterMountedViewBinding(binding MountedViewBinding) error {
-	if m == nil {
-		return fmt.Errorf("%w: nil manager", ErrMountedWorktreeUnavailable)
-	}
-	viewID := strings.TrimSpace(binding.ViewID)
-	rootID := strings.TrimSpace(binding.RootID)
-	if viewID == "" || rootID == "" {
-		return fmt.Errorf("%w: binding ViewID and RootID are required", ErrMountedWorktreeUnavailable)
-	}
-	m.mu.RLock()
-	existingView, hasView := m.views[viewID]
-	m.mu.RUnlock()
-
-	expWorker, expRoot, expTrunk, expCore := binding.WorkerID, rootID, binding.TrunkDir, binding.Core
-	if hasView && existingView != nil {
-		expWorker, expRoot, expTrunk, expCore = existingView.workerID, existingView.rootID, existingView.trunkDir, existingView.core
-	}
-	absWT, err := validateMountedViewBinding(binding, viewID, expWorker, expRoot, expTrunk, binding.MountPath, expCore)
-	if err != nil {
-		return err
-	}
-	binding.MountPath = absWT
-	m.mu.Lock()
-	m.mountBindings[mountBindingKey(viewID, rootID)] = binding
-	m.mu.Unlock()
-	return nil
 }
 
 // RevokeMountedViewBinding revokes and deactivates any registered MountedViewBinding
@@ -130,7 +104,7 @@ func (m *Manager) MountedClaimWithBinding(binding MountedViewBinding, authorized
 		return fmt.Errorf("%w: %w", ErrMountedWorktreeUnavailable, err)
 	}
 	binding.TrunkDir, binding.MountPath = absTrunk, absWT
-	if err := registerMountedClaim(m, viewID, workerID, rootID, absTrunk, absWT, binding.Core, authorizedGitDirs...); err != nil {
+	if err := registerMountedClaim(m, binding, authorizedGitDirs...); err != nil {
 		return fmt.Errorf("%w: %w", ErrMountedWorktreeUnavailable, err)
 	}
 	m.mu.Lock()
@@ -201,7 +175,8 @@ func (m *Manager) MountedClaimWithWorktree(
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrMountedWorktreeUnavailable, err)
 	}
-	return registerMountedClaim(m, viewID, workerID, rootID, absTrunk, absWT, core, authorizedGitDirs...)
+	binding.WorkerID, binding.TrunkDir, binding.MountPath = workerID, absTrunk, absWT
+	return registerMountedClaim(m, binding, authorizedGitDirs...)
 }
 
 // BindMountedWorktree binds mountWorktreeDir to viewID after verifying that an active
@@ -231,32 +206,28 @@ func getMountedViewBinding(m *Manager, viewID, rootID string) (MountedViewBindin
 	return b, ok
 }
 
-func registerMountedClaim(
-	m *Manager,
-	viewID, workerID, rootID, absTrunk, absWT string,
-	core *layeredfs.Core,
-	authorizedGitDirs ...string,
-) error {
+func registerMountedClaim(m *Manager, binding MountedViewBinding, authorizedGitDirs ...string) error {
+	viewID, workerID, rootID, core := binding.ViewID, binding.WorkerID, binding.RootID, binding.Core
 	if rootID == "" {
 		rootID = projectroot.SingleRootID
 	}
 	if workerID == "" {
 		workerID = viewID
 	}
-	kernelMounted := isKernelMountedWorktree(absWT)
+	kernelMounted := isKernelMountedWorktree(binding.MountPath)
 	canonWT := ""
-	if !kernelMounted && absWT != "" {
-		canonWT = canonicalCleanPath(absWT)
+	if !kernelMounted && binding.MountPath != "" {
+		canonWT = canonicalCleanPath(binding.MountPath)
 	}
 	view := &managedView{
-		viewID: viewID, workerID: workerID, rootID: rootID,
-		trunkDir: absTrunk, worktreeDir: absWT, canonWorktreeDir: canonWT, materialized: false,
-		kernelMounted: kernelMounted,
-		core:          core, syncer: core, authorizedGitDirs: append([]string(nil), authorizedGitDirs...),
+		viewID: viewID, workerID: workerID, rootID: rootID, coreViewID: binding.CoreViewID,
+		trunkDir: binding.TrunkDir, worktreeDir: binding.MountPath, canonWorktreeDir: canonWT,
+		branchDir: strings.TrimSpace(binding.BranchDir), kernelMounted: kernelMounted,
+		core: core, syncer: core, authorizedGitDirs: append([]string(nil), authorizedGitDirs...),
 		accessOrigin: OriginFilesystem, repos: make(map[string]*initializedRepo),
 	}
 	if err := core.RegisterLowerProvider(rootID, &gitAwareLowerProvider{
-		mgr: m, viewID: viewID, rootID: rootID, trunkDir: absTrunk,
+		mgr: m, viewID: viewID, rootID: rootID, trunkDir: binding.TrunkDir,
 	}); err != nil {
 		return err
 	}

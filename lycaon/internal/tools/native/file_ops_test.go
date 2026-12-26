@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -282,12 +281,8 @@ func TestMoveAcrossRootsKeepsCopyByteLimit(t *testing.T) {
 func TestMkdirToolCreatesPath(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &MkdirTool{Boundary: nativefixture.Boundary(t)}
-	out, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"internal/newpkg/sub"},
-	}, nativefixture.Context(tmpDir))
+	resp, err := tool.Mkdir(context.Background(), MkdirInput{Paths: []string{"internal/newpkg/sub"}}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "mkdir", err)
-	var resp mkdirResponse
-	testutil.FailErr(t, "decode mkdir", json.Unmarshal([]byte(out), &resp))
 	if len(resp.Created) != 1 || resp.Created[0] != "internal/newpkg/sub" {
 		t.Fatalf("resp = %+v", resp)
 	}
@@ -301,9 +296,7 @@ func TestMkdirToolCreatesPath(t *testing.T) {
 func TestMkdirToolDefaultMode755(t *testing.T) {
 	tmpDir := t.TempDir()
 	tool := &MkdirTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"bin"},
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Mkdir(context.Background(), MkdirInput{Paths: []string{"bin"}}, nativefixture.Context(tmpDir))
 	testutil.FailErr(t, "mkdir", err)
 	info, err := os.Stat(filepath.Join(tmpDir, "bin"))
 	testutil.FailErr(t, "stat dir", err)
@@ -318,9 +311,7 @@ func TestMkdirToolRejectsFileExists(t *testing.T) {
 		testutil.FailErr(t, "write file", err)
 	}
 	tool := &MkdirTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"file.txt"},
-	}, nativefixture.Context(tmpDir))
+	_, err := tool.Mkdir(context.Background(), MkdirInput{Paths: []string{"file.txt"}}, nativefixture.Context(tmpDir))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.MkdirFileExists {
 		t.Fatalf("err = %v want MKDIR_FILE_EXISTS", err)
@@ -329,19 +320,6 @@ func TestMkdirToolRejectsFileExists(t *testing.T) {
 	testutil.FailErr(t, "read preserved file", err)
 	if string(data) != "x" {
 		t.Fatalf("refused mkdir changed the file: %q", data)
-	}
-}
-
-func TestMkdirToolRejects777(t *testing.T) {
-	tmpDir := t.TempDir()
-	tool := &MkdirTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"bad"},
-		"mode":  "777",
-	}, nativefixture.Context(tmpDir))
-	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.MkdirModeDenied {
-		t.Fatalf("err = %v want MKDIR_MODE_DENIED", err)
 	}
 }
 
@@ -368,9 +346,7 @@ func TestMkdirToolRejectsPathEscape(t *testing.T) {
 	root := filepath.Join(base, "project")
 	testutil.FailErr(t, "mkdir project", os.Mkdir(root, 0o755))
 	tool := &MkdirTool{Boundary: nativefixture.Boundary(t)}
-	_, err := tool.Run(context.Background(), map[string]any{
-		"paths": []any{"../outside"},
-	}, nativefixture.Context(root))
+	_, err := tool.Mkdir(context.Background(), MkdirInput{Paths: []string{"../outside"}}, nativefixture.Context(root))
 	var reject *toolrejection.ToolReject
 	if !errors.As(err, &reject) || reject.Code != policycode.MkdirPathDenied {
 		t.Fatalf("err = %v want MKDIR_PATH_DENIED", err)

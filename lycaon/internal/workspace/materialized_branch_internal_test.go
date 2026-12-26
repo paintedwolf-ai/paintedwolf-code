@@ -3,8 +3,11 @@ package workspace
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -43,10 +47,8 @@ func materializedSource(t *testing.T) string {
 	return source
 }
 
-func openMaterializedRecovery(t *testing.T, branches string) *recovery.Coordinator {
+func openMaterializedRecovery(t *testing.T, branches string, gitManager *privategit.Manager) *recovery.Coordinator {
 	t.Helper()
-	gitManager, err := OpenPrivateGit(branches)
-	testutil.FailErr(t, "open private Git", err)
 	recoveryDir := filepath.Join(branches, adapterRuntimeDirName, "recovery")
 	store, err := checkpoint.NewStore(filepath.Join(recoveryDir, "checkpoints"))
 	testutil.FailErr(t, "open store", err)
@@ -60,9 +62,9 @@ func openMaterializedRecovery(t *testing.T, branches string) *recovery.Coordinat
 
 func newMaterializedManager(t *testing.T, branches string, selector *adapter.Selector, clone adapter.FileCloner) *Manager {
 	t.Helper()
-	coordinator := openMaterializedRecovery(t, branches)
 	gitManager, err := OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
+	coordinator := openMaterializedRecovery(t, branches, gitManager)
 	return NewManager(branches, selector, Filesystem{CloneFile: clone}).WithRecovery(coordinator).WithPrivateGit(gitManager)
 }
 
@@ -235,7 +237,16 @@ func TestAWorkspaceTheDiskCannotHoldIsRefused(t *testing.T) {
 	}
 }
 
+// A later process finds what a worker changed and committed, in a folder as first made and in one
+// rebuilt from its checkpoint.
 func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
+	for name, rebuilt := range map[string]bool{"first folder": false, "rebuilt folder": true} {
+		t.Run(name, func(t *testing.T) { requireRestartReDerives(t, rebuilt) })
+	}
+}
+
+func requireRestartReDerives(t *testing.T, rebuilt bool) {
+	t.Helper()
 	source := materializedSource(t)
 	gittest.InitCommit(t, source, "initial")
 	branches := t.TempDir()
@@ -243,6 +254,16 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-restart")
 	testutil.FailErr(t, "create", err)
 	root := binding.Root
+	if rebuilt {
+		testutil.FailErr(t, "draft", os.WriteFile(filepath.Join(root, "main.go"), []byte("package draft\n"), 0o644))
+		if sealed, err := PublishBranchCheckpoint(t.Context(), root); err != nil || !sealed {
+			t.Fatalf("seal the folder: sealed=%t err=%v", sealed, err)
+		}
+		testutil.FailErr(t, "evict", first.EvictWorkerBranch(t.Context(), root))
+		if ok, err := first.RebuildRecoveredBranch(t.Context(), root, "job-restart"); err != nil || !ok {
+			t.Fatalf("rebuild the folder: rebuilt=%t err=%v", ok, err)
+		}
+	}
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
 	gittest.Run(t, root, "add", "main.go")
 	gittest.Run(t, root, "commit", "-m", "worker commit")
@@ -285,6 +306,254 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 		t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
 	}
 	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+}
+
+// A restart rebuilds the view's record from the folder, so what the worker did after its last capture
+// survives the restart and the Git operation that follows it.
+func TestRestartKeepsTheFolderAsTheWorkerLeftIt(t *testing.T) {
+	source := materializedSource(t)
+	gittest.InitCommit(t, source, "initial")
+	branches := t.TempDir()
+	first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-restart")
+	testutil.FailErr(t, "create", err)
+	root := binding.Root
+	path := func(name string) string { return filepath.Join(root, name) }
+	write := func(name, content string) {
+		testutil.FailErr(t, "write "+name, os.WriteFile(path(name), []byte(content), 0o644))
+	}
+	for _, name := range []string{"main.go", "deleted", "linked", "executable"} {
+		write(name, "captured\n")
+	}
+	testutil.FailErr(t, "delete", os.Remove(path("gone.go")))
+	if _, err := PublishBranchCheckpoint(t.Context(), root); err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	write("main.go", "latest!!\n")
+	write("gone.go", "back\n")
+	testutil.FailErr(t, "delete", os.Remove(path("deleted")))
+	testutil.FailErr(t, "delete", os.Remove(path("linked")))
+	testutil.FailErr(t, "link", os.Symlink("main.go", path("linked")))
+	testutil.FailErr(t, "change mode", os.Chmod(path("executable"), 0o755))
+
+	releaseBranchClaimState(root)
+	sharedBranchViews.Delete(filepath.Clean(root))
+	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+	_, err = next.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "startup recovery", err)
+	requireFolder := func(when string) {
+		t.Helper()
+		for name, want := range map[string]string{"main.go": "latest!!\n", "gone.go": "back\n", "linked": "latest!!\n", "executable": "captured\n"} {
+			raw, err := os.ReadFile(path(name))
+			testutil.FailErr(t, "read "+name, err)
+			if string(raw) != want {
+				t.Fatalf("%s: %s = %q, want %q", when, name, raw, want)
+			}
+		}
+		if _, err := os.Lstat(path("deleted")); !os.IsNotExist(err) {
+			t.Fatalf("%s: a deleted file is back: %v", when, err)
+		}
+		if target, err := os.Readlink(path("linked")); err != nil || target != "main.go" {
+			t.Fatalf("%s: link = %q, %v", when, target, err)
+		}
+		if info, err := os.Lstat(path("executable")); err != nil || info.Mode().Perm() != 0o755 {
+			t.Fatalf("%s: mode = %v, %v", when, info, err)
+		}
+	}
+	requireFolder("after restart")
+	// The first capture reopens the view, which the Git operation then finds.
+	for _, when := range []string{"first capture", "second capture"} {
+		if _, err := PublishBranchCheckpoint(t.Context(), root); err != nil {
+			t.Fatalf("%s: %v", when, err)
+		}
+		_, finish, managed, err := privategit.PrepareViewGitOperation(t.Context(), root, "job-restart")
+		testutil.FailErr(t, "prepare Git operation", err)
+		if !managed {
+			t.Fatal("the reopened view does not serve Git")
+		}
+		requireFolder(when)
+		testutil.FailErr(t, "finish Git operation", finish())
+		requireFolder(when)
+	}
+	storeDir, checkpointID, ok := BranchCheckpoint(root)
+	if !ok {
+		t.Fatal("no checkpoint after restart")
+	}
+	store, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open store", err)
+	entries := manifestByPath(t, store, checkpointID)
+	if entry, ok := entries["deleted"]; ok && !entry.Deleted {
+		t.Fatalf("the checkpoint holds the deleted file: %+v", entry)
+	}
+	if got := entries["linked"].Final.LinkTarget; got != "main.go" {
+		t.Fatalf("captured link = %q", got)
+	}
+	if got := entries["executable"].Final.Mode.Perm(); got != 0o755 {
+		t.Fatalf("captured mode = %v", got)
+	}
+	for name, want := range map[string]string{"main.go": "latest!!\n", "gone.go": "back\n"} {
+		raw, err := store.ReadBlob(entries[name].Final.SHA256)
+		testutil.FailErr(t, "read captured "+name, err)
+		if string(raw) != want {
+			t.Fatalf("checkpoint holds %s = %q, want %q", name, raw, want)
+		}
+	}
+	testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-restart", Root: root}))
+}
+
+// In a linked worktree and in a submodule .git is a file that names the repository.
+func TestAWorkerReopensWhereDotGitIsAFile(t *testing.T) {
+	for name, project := range map[string]func(t *testing.T, repository string) string{
+		"linked worktree": func(t *testing.T, repository string) string {
+			linked := filepath.Join(filepath.Dir(repository), "linked")
+			gittest.Run(t, repository, "worktree", "add", "-q", "-b", "topic", linked)
+			return linked
+		},
+		"submodule": func(t *testing.T, repository string) string {
+			library := filepath.Join(filepath.Dir(repository), "library")
+			testutil.FailErr(t, "mkdir", os.Mkdir(library, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(library, "lib.go"), []byte("package lib\n"), 0o644))
+			gittest.InitCommit(t, library, "library")
+			gittest.Run(t, repository, "-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib")
+			gittest.CommitAll(t, repository, "add the library")
+			return repository
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parent, err := filepath.EvalSymlinks(t.TempDir())
+			testutil.FailErr(t, "resolve", err)
+			repository := filepath.Join(parent, "repository")
+			testutil.FailErr(t, "mkdir", os.Mkdir(repository, 0o755))
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(repository, "main.go"), []byte("package main\n"), 0o644))
+			gittest.InitCommit(t, repository, "initial")
+			source := project(t, repository)
+
+			branches := t.TempDir()
+			const job = "job-reopen"
+			first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			binding, err := first.CreateWorkerWorkspace(t.Context(), source, job)
+			testutil.FailErr(t, "create", err)
+			root := binding.Root
+			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
+			gittest.Run(t, root, "add", "main.go")
+			gittest.Run(t, root, "commit", "-q", "-m", "worker commit")
+			commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
+
+			releaseBranchClaimState(root)
+			sharedBranchViews.Delete(filepath.Clean(root))
+			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			_, err = next.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "reopen the worker", err)
+			handled, err := PublishBranchCheckpoint(t.Context(), root)
+			testutil.FailErr(t, "publish after reopening", err)
+			storeDir, checkpointID, ok := BranchCheckpoint(root)
+			if !handled || !ok {
+				t.Fatalf("the reopened worker published nothing: handled %t, checkpoint %t", handled, ok)
+			}
+			store, err := checkpoint.NewStore(storeDir)
+			testutil.FailErr(t, "open store", err)
+			manifest, err := store.LoadManifest(checkpointID)
+			testutil.FailErr(t, "load manifest", err)
+			if !slices.Contains(slices.Collect(maps.Values(manifest.PrivateGit.Refs)), commit) {
+				t.Fatalf("the worker's commit left the checkpoint: refs=%v want %s", manifest.PrivateGit.Refs, commit)
+			}
+			testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: job, Root: root}))
+		})
+	}
+}
+
+// A finished round's result is asked for by the id its round stored. After the checkpoints are lost, the
+// start may give that id back only to the content it stood for.
+func TestALostCheckpointComesBackOnlyWithItsOwnContent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, root string)
+		back   bool
+	}{
+		"untouched": {func(*testing.T, string) {}, true},
+		"a file has other content": {func(t *testing.T, root string) {
+			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package later1\n"), 0o644))
+		}, false},
+		"a file has another mode": {func(t *testing.T, root string) {
+			testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(root, "main.go"), 0o755))
+		}, false},
+		"a deleted file is there again": {func(t *testing.T, root string) {
+			testutil.FailErr(t, "write", os.WriteFile(filepath.Join(root, "gone.go"), []byte("package gone\n"), 0o644))
+		}, false},
+		"a branch has another commit": {func(t *testing.T, root string) {
+			gittest.Run(t, root, "commit", "-q", "--allow-empty", "-m", "later")
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := materializedSource(t)
+			gittest.InitCommit(t, source, "initial")
+			branches := t.TempDir()
+			first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			binding, err := first.CreateWorkerWorkspace(t.Context(), source, "job-lost")
+			testutil.FailErr(t, "create", err)
+			root := binding.Root
+			testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package edited\n"), 0o644))
+			testutil.FailErr(t, "delete", os.Remove(filepath.Join(root, "gone.go")))
+			gittest.Run(t, root, "add", "main.go")
+			gittest.Run(t, root, "commit", "-q", "-m", "worker commit")
+			if sealed, err := PublishBranchCheckpoint(t.Context(), root); err != nil || !sealed {
+				t.Fatalf("finish the round: sealed=%t err=%v", sealed, err)
+			}
+			storeDir, stored, ok := BranchCheckpoint(root)
+			if !ok {
+				t.Fatal("the round published no checkpoint")
+			}
+			before := checkpointContent(t, storeDir, stored)
+
+			releaseBranchClaimState(root)
+			sharedBranchViews.Delete(filepath.Clean(root))
+			testutil.FailErr(t, "lose the checkpoints", os.RemoveAll(storeDir))
+			tc.change(t, root)
+			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			_, err = next.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "start again", err)
+
+			_, named, ok := BranchCheckpoint(root)
+			if !ok || (named == stored) != tc.back {
+				t.Fatalf("the folder names checkpoint %q after the start, want the round's %q back: %t", named, stored, tc.back)
+			}
+			store, err := checkpoint.NewStore(storeDir)
+			testutil.FailErr(t, "open store", err)
+			if _, err := store.LoadManifest(named); err != nil {
+				t.Fatalf("load the named checkpoint: %v", err)
+			}
+			if !tc.back {
+				if _, err := os.Stat(filepath.Join(storeDir, "checkpoints", stored)); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("other content stands under the round's checkpoint: %v", err)
+				}
+			} else if after := checkpointContent(t, storeDir, stored); !reflect.DeepEqual(after, before) {
+				t.Fatalf("the checkpoint came back with other content:\n before %+v\n after  %+v", before, after)
+			}
+			testutil.FailErr(t, "destroy", next.DestroyWorkerWorkspace(t.Context(), &Binding{ID: "job-lost", Root: root}))
+		})
+	}
+}
+
+// checkpointContent reads what a checkpoint hands over: each path's bytes and mode, and its refs.
+func checkpointContent(t *testing.T, storeDir, id string) map[string]string {
+	t.Helper()
+	store, err := checkpoint.NewStore(storeDir)
+	testutil.FailErr(t, "open store", err)
+	manifest, err := store.LoadManifest(id)
+	testutil.FailErr(t, "load manifest", err)
+	content := map[string]string{"HEAD": manifest.PrivateGit.HeadRef}
+	for ref, oid := range manifest.PrivateGit.Refs {
+		content[ref] = oid
+	}
+	for _, entry := range manifest.Entries {
+		if entry.Deleted {
+			content[entry.Path.Rel] = "deleted"
+			continue
+		}
+		raw, err := store.ReadBlob(entry.Final.SHA256)
+		testutil.FailErr(t, "read "+entry.Path.Rel, err)
+		content[entry.Path.Rel] = entry.Final.Mode.String() + " " + string(raw)
+	}
+	return content
 }
 
 func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
@@ -423,6 +692,64 @@ func TestIndexFactsCountACompletelyObservedRoot(t *testing.T) {
 	}
 }
 
+// Damage to what the application keeps of one worker leaves the others and the start alone.
+func TestDamageToOneWorkerLeavesTheOthersTheirRecovery(t *testing.T) {
+	const checkpointID = "checkpoint-that-is-gone"
+	for name, damage := range map[string]func(t *testing.T, root string, meta *JobMeta){
+		"stat manifest": func(t *testing.T, root string, _ *JobMeta) {
+			testutil.FailErr(t, "damage", os.WriteFile(enginepaths.StatManifestForBranchRoot(root), []byte("{"), 0o600))
+		},
+		"checkpoint": func(t *testing.T, _ string, meta *JobMeta) {
+			dir := filepath.Join(meta.CheckpointStoreDir, "checkpoints", checkpointID)
+			testutil.FailErr(t, "mkdir", os.MkdirAll(dir, 0o700))
+			testutil.FailErr(t, "damage", os.WriteFile(filepath.Join(dir, "manifest.json"), []byte("{"), 0o600))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			branches := t.TempDir()
+			first := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			jobs := []string{"job-1", "job-2-damaged", "job-3"}
+			roots := make(map[string]string, len(jobs))
+			for _, job := range jobs {
+				binding, err := first.CreateWorkerWorkspace(t.Context(), materializedSource(t), job)
+				testutil.FailErr(t, "create", err)
+				roots[job] = binding.Root
+				testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
+				metaDir := enginepaths.MetaDirForBranchRoot(binding.Root)
+				meta, err := LoadJobMeta(metaDir)
+				testutil.FailErr(t, "load meta", err)
+				meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, t.TempDir()
+				if job == "job-2-damaged" {
+					damage(t, binding.Root, &meta)
+				}
+				testutil.FailErr(t, "write meta", WriteJobMeta(metaDir, meta))
+				releaseBranchClaimState(binding.Root)
+				sharedBranchViews.Delete(filepath.Clean(binding.Root))
+			}
+
+			next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			_, err := next.RecoverWorkerViews(t.Context())
+			testutil.FailErr(t, "startup recovery", err)
+			for _, job := range jobs {
+				storeDir, id, ok := BranchCheckpoint(roots[job])
+				if job == "job-2-damaged" {
+					if id != checkpointID {
+						t.Errorf("the damaged worker names checkpoint %q, want %q as before", id, checkpointID)
+					}
+					continue
+				}
+				if !ok || id == checkpointID || !checkpointManifestExists(storeDir, id) {
+					t.Errorf("%s has no checkpoint after the start: %q", job, id)
+				}
+			}
+			got, err := os.ReadFile(filepath.Join(roots["job-2-damaged"], "main.go"))
+			if err != nil || string(got) != "package edited\n" {
+				t.Errorf("the damaged worker's file: %q, err %v", got, err)
+			}
+		})
+	}
+}
+
 func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape(t *testing.T) {
 	source := materializedSource(t)
 	gittest.InitCommit(t, source, "initial")
@@ -461,8 +788,15 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
-	if !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("RecoverWorkerViews with missing Git objects err = %v, want ErrIncompleteCheckpoint", err)
+	testutil.FailErr(t, "startup recovery", err)
+	var unreadable *BranchUnreadableError
+	if _, err := PublishBranchCheckpoint(t.Context(), root); !errors.Is(err, recovery.ErrIncompleteCheckpoint) || !errors.As(err, &unreadable) || unreadable.Root != root {
+		t.Fatalf("publishing with missing Git objects: err = %v, want ErrIncompleteCheckpoint naming %s", err, root)
+	}
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := PublishBranchCheckpoint(ended, root); err == nil || errors.As(err, &unreadable) {
+		t.Fatalf("a call that ended says the worker's files cannot be read back: %v", err)
 	}
 	afterMeta, err := LoadJobMeta(metaDir)
 	testutil.FailErr(t, "reload meta", err)
@@ -470,15 +804,12 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 		t.Fatalf("failed recovery wiped LastPublishedCheckpointID: got %q, want cp-prior-valid", afterMeta.LastPublishedCheckpointID)
 	}
 
-	// Also verify symlink confinement in resolveConfinedRepoGitDir fails closed with ErrIncompleteCheckpoint.
-	outside := t.TempDir()
-	altPath := filepath.Join(root, ".git", "objects", "info", "alternates")
-	_ = os.Remove(altPath)
-	testutil.FailErr(t, "symlink alternates", os.Symlink(filepath.Join(outside, "alternates"), altPath))
-	if _, _, _, err := resolveConfinedRepoGitDir(root, root, ".", "."); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("resolveConfinedRepoGitDir on symlink alternates err = %v, want ErrIncompleteCheckpoint", err)
-	}
-	if _, _, _, err := resolveConfinedRepoGitDir(root, root, "../escape", "."); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
-		t.Fatalf("resolveConfinedRepoGitDir on escaping worktree_rel err = %v, want ErrIncompleteCheckpoint", err)
+	for _, rel := range []string{"../escape", "linked"} {
+		if rel == "linked" {
+			testutil.FailErr(t, "link worktree", os.Symlink(t.TempDir(), filepath.Join(root, rel)))
+		}
+		if _, err := confinedWorktree(root, root, rel); !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
+			t.Fatalf("worktree %s: %v, want ErrIncompleteCheckpoint", rel, err)
+		}
 	}
 }

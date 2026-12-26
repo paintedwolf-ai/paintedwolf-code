@@ -43,63 +43,21 @@ func (a *Adapter) SetBarrierHooks(
 	return nil
 }
 
-// BindPrivateGit registers or updates a live MountedViewBinding in mgr for viewID so
-// privategit operations are bound to this mounted view and automatically revoked if the
-// NFS server dies or Release is called.
-func (a *Adapter) BindPrivateGit(
-	viewID string,
-	workerID string,
-	mgr *privategit.Manager,
-	authorizedGitDirs ...string,
-) error {
-	if mgr == nil {
-		return fmt.Errorf("nfsdarwin: nil privategit.Manager")
+// bindGit binds the view's Git in the manager its request gave. The binding ends when the view is
+// released or its server dies.
+func (a *Adapter) bindGit(req adapter.PrepareRequest, st *viewState) error {
+	if st.privateGitMgr == nil {
+		return nil
 	}
-	a.mu.Lock()
-	st, ok := a.views[viewID]
-	if ok && st != nil {
-		st.privateGitMgr = mgr
-	}
-	a.mu.Unlock()
-	if !ok || st == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "bind_privategit", ReasonCode: adapter.ReasonViewNotFound, Diagnostic: viewID}
-	}
-	if workerID == "" {
-		workerID = viewID
-	}
-	pm := st.mounts[st.primaryRoot]
-	if pm == nil {
-		return &adapter.AdapterError{AdapterID: adapter.AdapterNFSDarwin, Op: "bind_privategit", ReasonCode: adapter.ReasonMountDenied, Diagnostic: "missing primary mount"}
-	}
-	bindingFor := func(rootID string, mount *rootMount) privategit.MountedViewBinding {
+	return adapter.BindMountedGit(st.privateGitMgr, req, st.view, func(rootID string) privategit.MountedViewBinding {
+		facts := st.mounts[rootID].facts
 		return privategit.MountedViewBinding{
-			ViewID: viewID, WorkerID: workerID, RootID: rootID,
-			TrunkDir: mount.grant.SourcePath, MountPath: mount.mountPath,
-			Mounted: a.Facts().PreparationKind == adapter.PreparationMounted, Core: st.core,
-			MountID: mount.facts.MountID, ConnectionID: mount.facts.ConnectionID,
-			Active:   a.IsViewActive(viewID),
-			IsActive: func() bool { return a.IsViewActive(viewID) },
+			Mounted: a.Facts().PreparationKind == adapter.PreparationMounted,
+			MountID: facts.MountID, ConnectionID: facts.ConnectionID,
+			Active:   a.IsViewActive(req.ViewID),
+			IsActive: func() bool { return a.IsViewActive(req.ViewID) },
 		}
-	}
-	binding := bindingFor(st.primaryRoot, pm)
-	if err := mgr.ReleaseView(viewID); err != nil {
-		return err
-	}
-	if err := mgr.RegisterMountedViewBinding(binding); err != nil {
-		return err
-	}
-	if err := mgr.MountedClaimWithBinding(binding, authorizedGitDirs...); err != nil {
-		return err
-	}
-	for rootID, mount := range st.mounts {
-		if rootID == st.primaryRoot {
-			continue
-		}
-		if err := mgr.BindSecondaryRoot(bindingFor(rootID, mount), authorizedGitDirs...); err != nil {
-			return err
-		}
-	}
-	return nil
+	})
 }
 
 // IsViewActive reports whether viewID is currently mounted, not releasing, and its loopback NFS server is healthy.

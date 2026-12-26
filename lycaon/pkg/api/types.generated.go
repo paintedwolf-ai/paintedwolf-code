@@ -1393,7 +1393,6 @@ type BoardGitSlice struct {
 	Dirty           bool               `json:"dirty"`
 	StagedCount     int                `json:"staged_count"`
 	UnstagedCount   int                `json:"unstaged_count"`
-	RecentCommits   []string           `json:"recent_commits,omitempty"`
 	Others          []BoardGitRepoLine `json:"others"`
 	OthersTruncated int                `json:"others_truncated"`
 	Worktree        *BoardGitWorktree  `json:"worktree,omitempty"`

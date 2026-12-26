@@ -208,8 +208,8 @@ type Confinement struct {
 	LoopbackConnectPorts []uint16
 	// Browser permits local listeners independently of LocalListen.
 	Browser bool
-	// Process sets resource limits and signal dispositions the target
-	// starts with; they narrow the process, never the boundary.
+	// Process sets resource limits, signal dispositions and starting terminal
+	// context for the target.
 	Process ProcessAttributes
 }
 
@@ -275,7 +275,7 @@ func ConfinementFor(req Request, caller string) (*Confinement, bool) {
 			ReadRoots:  append([]string(nil), prepared.GrantedReadRoots...),
 			ReadFiles:  append([]string(nil), prepared.GrantedReadFiles...),
 		},
-		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace},
+		Workspaces:                  WorkspaceRoots{SessionScratch: prepared.SessionScratchRoot, SessionOutput: req.SessionOutputRoot, Action: req.ActionWorkspace, OwnRootsOnly: req.OwnRootsOnly},
 		ReadRoots:                   prepared.ReadRoots,
 		ReadDenyPaths:               prepared.ReadDenyPaths,
 		View:                        prepared.View,
@@ -433,7 +433,8 @@ func writeProcessAllows(b *strings.Builder, processControl bool) {
 	b.WriteString("(allow mach-lookup)\n")
 	b.WriteString("(allow ipc-posix-shm)\n")
 	b.WriteString("(allow ipc-sysv-shm ipc-sysv-sem)\n")
-	// Interactive terminals require ioctl access to pseudo-terminals.
+	// Programs control the terminals they hold and may allocate more;
+	// addTerminalRules decides which they can open.
 	b.WriteString("(allow file-ioctl)\n")
 	b.WriteString("(allow pseudo-tty)\n")
 }
@@ -539,8 +540,6 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 		fsMatch{literal: "/dev/tty"},
 		fsMatch{literal: "/dev/ptmx"},
 		fsMatch{literal: "/dev/dtracehelper"},
-		// Terminal allocation writes its ephemeral slave node.
-		fsMatch{regex: "^/dev/ttys"},
 	)
 	rules.add(fsRule{op: opWrite, allow: true, matches: sinks})
 	rules.closeTemporaryCacheOverlap(c, writeRoots)
@@ -559,12 +558,14 @@ func filesystemRules(c Confinement) (FilesystemRules, error) {
 	rules.add(protectedGrantRule(c.ProtectedWriteGrants))
 	rules.add(denySpecRule(specs, FloorAgentPolicy))
 	rules.add(protectedGrantRule(c.PolicyWriteGrants))
+	addPolicyLookups(&rules, agentPolicyLookups(c.Roots, writeRoots), c.PolicyWriteGrants)
 	rules.add(denySpecRule(specs, FloorControlPlane))
 	// Raw disk devices stay unwritable under every grant.
 	rules.add(fsRule{op: opWrite, matches: []fsMatch{
 		{regex: "^/dev/disk", layer: FloorControlPlane},
 		{regex: "^/dev/rdisk", layer: FloorControlPlane},
 	}})
+	addTerminalRules(&rules, c.Process.Terminal)
 	if err := addSSHKnownHostsAccess(&rules, c); err != nil {
 		return rules, err
 	}
@@ -668,6 +669,21 @@ func protectedGrantRule(grants []ProtectedPathGrant) fsRule {
 		}
 	}
 	return rule
+}
+
+// addPolicyLookups keeps what a program prepared elsewhere from becoming
+// project configuration. No grant answers these denials: the content is
+// approved where the loaders read it.
+func addPolicyLookups(rules *FilesystemRules, lookups policyLookups, grants []ProtectedPathGrant) {
+	matches := subpathMatches(lookups.links, FloorAgentPolicy)
+	for _, folder := range lookups.folders {
+		m := fsMatch{literal: folder, layer: FloorAgentPolicy}
+		for _, g := range grants {
+			m.newFolder = m.newFolder || PathAtOrUnder(g.ResolvedPath, folder)
+		}
+		matches = append(matches, m)
+	}
+	rules.add(fsRule{op: opCreate, matches: matches})
 }
 
 func writeHostCapabilityDenials(b *strings.Builder, deny string) {

@@ -291,28 +291,34 @@ func TestReplaceCommitsExactBytesAndMode(t *testing.T) {
 	}
 }
 
-func TestReplacePreservesCurrentMode(t *testing.T) {
+func TestReplacedContentKeepsItsPermissionsButNotSetuidOrSetgid(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not expose Unix special mode bits")
 	}
-	root := t.TempDir()
-	target := filepath.Join(root, "run.sh")
-	testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("old\n"), 0o755))
-	testutil.FailErr(t, "set target mode", os.Chmod(target, 0o755|os.ModeSetuid))
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location:     fseffect.Location{Root: root, Rel: "run.sh"},
-		Source:       bytes.NewReader([]byte("new\n")),
-		Mode:         0o600,
-		PreserveMode: true,
-	})
-	testutil.FailErr(t, "replace target", err)
-	info, err := os.Stat(target)
-	testutil.FailErr(t, "stat target", err)
-	if info.Mode().Perm() != 0o755 {
-		t.Fatalf("mode = %v, want 0755", info.Mode())
-	}
-	if info.Mode()&os.ModeSetuid == 0 {
-		t.Fatalf("mode = %v, want setuid", info.Mode())
+	granted := os.ModeSetuid | os.ModeSetgid
+	for _, special := range []os.FileMode{0, os.ModeSetuid, os.ModeSetgid, os.ModeSticky, granted | os.ModeSticky} {
+		for _, preserve := range []bool{true, false} {
+			root := t.TempDir()
+			target := filepath.Join(root, "run.sh")
+			testutil.FailErr(t, "seed target", os.WriteFile(target, []byte("old\n"), 0o755))
+			testutil.FailErr(t, "set target mode", os.Chmod(target, 0o755|special))
+			before, err := os.Stat(target)
+			testutil.FailErr(t, "stat seeded target", err)
+			request := fseffect.ReplaceRequest{
+				Location: fseffect.Location{Root: root, Rel: "run.sh"}, Source: bytes.NewReader([]byte("new\n")),
+				Mode: 0o600, PreserveMode: preserve,
+			}
+			if !preserve {
+				request.Mode = before.Mode()
+			}
+			_, err = fseffect.Replace(request)
+			testutil.FailErr(t, "replace target", err)
+			after, err := os.Stat(target)
+			testutil.FailErr(t, "stat target", err)
+			if want := before.Mode() &^ granted; after.Mode() != want {
+				t.Errorf("replacing a file of mode %v (preserve=%v) left %v, want %v", before.Mode(), preserve, after.Mode(), want)
+			}
+		}
 	}
 }
 

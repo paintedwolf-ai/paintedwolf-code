@@ -19,6 +19,9 @@ var legacyPathCreators = []uint32{
 // legacyOpen is open(2), whose flags are its second argument; 0 where absent.
 const legacyOpen uint32 = unix.SYS_OPEN
 
+// legacyGetdents is getdents(2); 0 where absent.
+const legacyGetdents uint32 = unix.SYS_GETDENTS
+
 // legacyPathArgs places the arguments of the path-only spellings, which name
 // paths from the working directory.
 func legacyPathArgs(nr uint32, a pathArgs) (pathArgs, bool) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"time"
 
 	execpkg "github.com/lycaon/lycaon/internal/exec"
@@ -102,7 +103,7 @@ func (a *Adapter) syncClientPath(ctx context.Context, mountRoot, targetPath stri
 	}
 	info, err := os.Lstat(targetPath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return false, false, nil
 		}
 		if errors.Is(err, os.ErrPermission) {
@@ -131,7 +132,7 @@ func (a *Adapter) syncClientPath(ctx context.Context, mountRoot, targetPath stri
 	}
 	f, err := os.OpenFile(targetPath, openFlag, 0)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return false, false, nil
 		}
 		if errors.Is(err, os.ErrPermission) {

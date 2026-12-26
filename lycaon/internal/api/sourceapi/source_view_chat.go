@@ -39,28 +39,25 @@ func (s *Trees) selectTreeChat(ctx context.Context, view *sourceView, chatID str
 	view.mu.Lock()
 	defer view.mu.Unlock()
 	outsideSame := reflect.DeepEqual(view.navigation.outside, locations.details)
-	workersSame := workerDescriptorsEqual(view.navigation.workers, workers.details)
-	wasUnavailable := view.navigation.workersUnavailable
-	view.navigation.workerBranchRoots = workers.branchRoots
-	view.navigation.workerFamilySessions = workers.familySessions
-	view.navigation.workersUnavailable = false
-	if outsideSame && workersSame && !wasUnavailable {
-		view.navigation.treeIntent.ChatID = chatID
-		return nil
-	}
 	if !outsideSame {
 		if _, err := view.navigation.tree.ReplaceOnDemandRoots(ctx, locations.roots); err != nil {
 			return err
 		}
 		view.navigation.outside = locations.details
 	}
-	if !workersSame {
-		if _, err := view.navigation.tree.ReplaceWorkerWorkspaces(ctx, workers.tree); err != nil {
-			return err
-		}
-		view.navigation.workers = workers.details
+	workersChanged, err := view.navigation.tree.ReplaceWorkerWorkspaces(ctx, chatID, workers.tree)
+	if err != nil {
+		return err
 	}
+	wasUnavailable := view.navigation.workersUnavailable
+	view.navigation.workers = workers.details
+	view.navigation.workerBranchRoots = workers.branchRoots
+	view.navigation.workerFamilySessions = workers.familySessions
+	view.navigation.workersUnavailable = false
 	view.navigation.treeIntent.ChatID = chatID
+	if outsideSame && !workersChanged && !wasUnavailable {
+		return nil
+	}
 	if view.navigation.treeIntent.Review != nil {
 		view.changeTreeReview(view.navigation.treeIntent.Review)
 		return nil

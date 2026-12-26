@@ -199,6 +199,8 @@ var (
 	GitInternalsWriteDenied                     = Code{"GIT_INTERNALS_WRITE_DENIED", api.ToolResultUiVisibilityBenign}
 	GitMergeConflict                            = Code{"GIT_MERGE_CONFLICT", api.ToolResultUiVisibilityBenign}
 	GitNoRepositoryOnWriteLeg                   = Code{"GIT_NO_REPOSITORY_ON_WRITE_LEG", api.ToolResultUiVisibilityBenign}
+	GitObjectsBorrowed                          = Code{"GIT_OBJECTS_BORROWED", api.ToolResultUiVisibilityBenign}
+	GitObjectsNotKept                           = Code{"GIT_OBJECTS_NOT_KEPT", api.ToolResultUiVisibilityBenign}
 	GitOperationPrecondition                    = Code{"GIT_OPERATION_PRECONDITION", api.ToolResultUiVisibilityBenign}
 	GitPathDenied                               = Code{"GIT_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	GitRemoteChanged                            = Code{"GIT_REMOTE_CHANGED", api.ToolResultUiVisibilityBenign}
@@ -331,6 +333,7 @@ var (
 	OverlayPromoteSyntaxUnhealthy               = Code{"OVERLAY_PROMOTE_SYNTAX_UNHEALTHY", api.ToolResultUiVisibilityBenign}
 	OverlayRebaseConflict                       = Code{"OVERLAY_REBASE_CONFLICT", api.ToolResultUiVisibilityBenign}
 	OverlayRejectWorkerWorking                  = Code{"OVERLAY_REJECT_WORKER_WORKING", api.ToolResultUiVisibilityBenign}
+	OverlayResultUnreadable                     = Code{"OVERLAY_RESULT_UNREADABLE", api.ToolResultUiVisibilityBenign}
 	PageCapReached                              = Code{"PAGE_CAP_REACHED", api.ToolResultUiVisibilityBenign}
 	PageIdRequired                              = Code{"PAGE_ID_REQUIRED", api.ToolResultUiVisibilityBenign}
 	PageMeasureUngrounded                       = Code{"PAGE_MEASURE_UNGROUNDED", api.ToolResultUiVisibilityBenign}
@@ -436,6 +439,7 @@ var (
 	SandboxLoopbackConnectDenied                = Code{"SANDBOX_LOOPBACK_CONNECT_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxLoopbackConnectRequestInvalid        = Code{"SANDBOX_LOOPBACK_CONNECT_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
 	SandboxPathTooLong                          = Code{"SANDBOX_PATH_TOO_LONG", api.ToolResultUiVisibilityBenign}
+	SandboxProjectFolderRefused                 = Code{"SANDBOX_PROJECT_FOLDER_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxReadPathDenied                       = Code{"SANDBOX_READ_PATH_DENIED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathChanged                    = Code{"SANDBOX_SOCKET_PATH_CHANGED", api.ToolResultUiVisibilityBenign}
 	SandboxSocketPathDenied                     = Code{"SANDBOX_SOCKET_PATH_DENIED", api.ToolResultUiVisibilityBenign}

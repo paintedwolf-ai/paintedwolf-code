@@ -154,7 +154,7 @@ func Load(stateRoot string) (Registry, error) {
 
 var mutateMu sync.Mutex
 
-// mutate applies fn under the in-process and cross-process locks.
+// mutate holds both locks through each registry save and its folder changes.
 func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) error {
 	mutateMu.Lock()
 	defer mutateMu.Unlock()
@@ -191,15 +191,16 @@ func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) err
 	for key, id := range registry.Branches {
 		next.Branches[key] = id
 	}
-	if err := fn(&next); err != nil {
-		return err
-	}
-	return save(stateRoot, next)
+	return fn(&next)
 }
 
-func save(stateRoot string, registry Registry) error {
+func save(stateRoot string, registry Registry) (err error) {
 	sort.Slice(registry.Folders, func(i, j int) bool { return registry.Folders[i].ID < registry.Folders[j].ID })
-	defer Publish(registry)
+	defer func() {
+		if err == nil {
+			Publish(registry)
+		}
+	}()
 	if len(registry.Folders) == 0 && len(registry.Branches) == 0 {
 		if err := os.Remove(registryPath(stateRoot)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -222,7 +223,12 @@ func save(stateRoot string, registry Registry) error {
 // Publish hands the registered folders to path rewriting.
 func Publish(registry Registry) {
 	folders := make([]string, 0, len(registry.Folders))
+	seen := make(map[string]bool, len(registry.Folders))
 	for _, folder := range registry.Folders {
+		if seen[folder.Path] {
+			continue
+		}
+		seen[folder.Path] = true
 		folders = append(folders, folder.Path)
 	}
 	enginepaths.PublishWorkerPlacementFolders(folders)
@@ -231,8 +237,12 @@ func Publish(registry Registry) {
 // Reachable reports whether a folder is reachable right now. The marker is on the
 // folder's own volume, so a bare mount point left by an unmount does not count.
 func Reachable(folder Folder) bool {
-	marker, err := readMarker(folder.Path)
-	return err == nil && marker.ID == folder.ID
+	root, err := OpenFolder(folder)
+	if err != nil {
+		return false
+	}
+	_ = root.Close()
+	return true
 }
 
 // AvailableFolders lists the registered folders reachable right now.
@@ -264,10 +274,12 @@ func PhysicalBranchRoot(stateRoot, projectKey, jobID string) (root string, place
 	}
 	folder, ok := registry.folder(id)
 	if !ok {
-		return stateTree, false, nil
+		return "", false, fmt.Errorf("%w: unregistered branch folder %q", ErrUnknownRegistryFormat, id)
 	}
 	if _, err := os.Lstat(stateTree); err == nil {
 		return stateTree, false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, err
 	}
 	return filepath.Join(folder.BranchesRoot(), projectKey, jobID), true, nil
 }
@@ -298,6 +310,10 @@ func LogicalFromPhysical(stateRoot, root string) (string, bool, error) {
 	}
 	for _, folder := range registry.Folders {
 		if logical, ok := logicalUnder(folder.Path, root); ok {
+			available, err := BranchAvailable(stateRoot, root)
+			if err != nil || !available {
+				return "", false, err
+			}
 			return logical, true, nil
 		}
 	}
@@ -326,29 +342,19 @@ type PlacedBranch struct {
 }
 
 // PlacedBranches lists every recorded branch, reachable or not.
-func PlacedBranches(stateRoot string) ([]PlacedBranch, error) {
-	registry, err := Load(stateRoot)
-	if err != nil {
-		return nil, err
-	}
-	available := make(map[string]bool, len(registry.Folders))
-	out := make([]PlacedBranch, 0, len(registry.Branches))
-	for key, id := range registry.Branches {
-		folder, ok := registry.folder(id)
+func (v *Volumes) PlacedBranches() []PlacedBranch {
+	out := make([]PlacedBranch, 0, len(v.Branches))
+	for key, id := range v.Branches {
+		folder, ok := v.folder(id)
 		projectKey, jobID, split := strings.Cut(key, "/")
 		if !ok || !split {
 			continue
 		}
-		reachable, seen := available[id]
-		if !seen {
-			reachable = Reachable(folder)
-			available[id] = reachable
-		}
 		out = append(out, PlacedBranch{
-			ProjectKey: projectKey, JobID: jobID, Folder: folder, Available: reachable,
+			ProjectKey: projectKey, JobID: jobID, Folder: folder, Available: v.Roots[id] != nil,
 			Root: filepath.Join(folder.BranchesRoot(), projectKey, jobID),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Root < out[j].Root })
-	return out, nil
+	return out
 }

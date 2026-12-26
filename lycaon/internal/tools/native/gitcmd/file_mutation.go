@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -41,12 +40,12 @@ type fileMutation struct {
 }
 
 func readBoundedGitFile(root, rel string, maxBytes int64) ([]byte, error) {
-	file, err := fseffect.OpenRead(fseffect.Location{Root: root, Rel: rel})
+	folder, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = file.Close() }()
-	return io.ReadAll(io.LimitReader(file, maxBytes))
+	defer func() { _ = folder.Close() }()
+	return gitrepo.ReadFileIn(folder, rel, maxBytes)
 }
 
 func currentIndexHash(repo gitrepo.Repo) string {

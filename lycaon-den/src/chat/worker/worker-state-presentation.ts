@@ -187,6 +187,9 @@ export function workerFactActivityLine(
     if (round > 1 && about) return `Round ${round} · ${about}`;
     return null;
   }
+  if (boardWorker?.workspace_state === WORKER_ROSTER_WORKSPACE_STATE.UNREADABLE) {
+    return "Saved changes are missing or damaged";
+  }
   const disp = boardWorker?.result_disposition ?? worker?.result_disposition;
   if (disp === "shelved") {
     const reason =

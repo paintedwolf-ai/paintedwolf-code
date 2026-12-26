@@ -207,6 +207,7 @@ var rejectCodeObservation = map[string]string{
 	policycode.OverlayPromoteResolutionsRequired.String():    "promote_resolutions_required",
 	policycode.OverlayPromoteSyntaxUnhealthy.String():        "promote_syntax_unhealthy",
 	policycode.OverlayPromoteSessionMismatch.String():        "promote_session_mismatch",
+	policycode.OverlayResultUnreadable.String():              "result_unreadable",
 	policycode.OverlayRebaseConflict.String():                "rebase_conflict",
 	policycode.OverlayRejectWorkerWorking.String():           "worker_working",
 	policycode.PageCapReached.String():                       "resource_limit",

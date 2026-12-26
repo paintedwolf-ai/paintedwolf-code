@@ -5,6 +5,7 @@ import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
+import re
 import signal
 import socket
 import stat
@@ -175,6 +176,83 @@ class ShellDownloadResilienceTests(unittest.TestCase):
                     self.assertIn("exceeds remaining budget", res.stderr)
                     self.assertFalse(dest.exists())
                     self.assertEqual(_dir_entries(dest_dir), [])
+
+    def test_retry_after_is_floor_for_growing_backoff_within_budget(self) -> None:
+        pause_re = re.compile(r"retrying in ([0-9]+(?:\.[0-9]+)?)s")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            stub_sleep = stub_bin / "sleep"
+            stub_sleep.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+            stub_sleep.chmod(stub_sleep.stat().st_mode | stat.S_IXUSR)
+            env = {"PATH": f"{stub_bin}:{os.environ.get('PATH', '')}"}
+
+            for label, retry_after, min_first in [
+                ("zero", "0", 0.75),
+                ("one", "1", 1.0),
+                ("two", "2", 2.0),
+                ("absent", None, 0.75),
+            ]:
+                with self.subTest(case=label):
+                    def handle(req: BaseHTTPRequestHandler, _attempt: int, hdr=retry_after) -> None:
+                        req.send_response(503)
+                        if hdr is not None:
+                            req.send_header("Retry-After", hdr)
+                        req.send_header("Content-Length", "0")
+                        req.send_header("Connection", "close")
+                        req.end_headers()
+
+                    with _ScenarioServer(handle) as server:
+                        dest_dir = root / f"out-{label}"
+                        dest = dest_dir / "file.bin"
+                        res = _run_download(
+                            ["--retry-delay", "1", "--max-time", "60", "--url", server.url, "--output", str(dest)],
+                            env_overrides=env,
+                        )
+                        self.assertEqual(res.returncode, 22, msg=res.stderr)
+                        self.assertEqual(len(server.requests), 4)
+                        pauses = [float(match) for match in pause_re.findall(res.stderr)]
+                        self.assertEqual(len(pauses), 3, msg=res.stderr)
+                        self.assertGreaterEqual(pauses[0], min_first, msg=res.stderr)
+                        if retry_after == "2":
+                            self.assertEqual(pauses[0], 2.0, msg=res.stderr)
+                            self.assertGreaterEqual(pauses[1], 2.0, msg=res.stderr)
+                            self.assertGreater(pauses[2], pauses[1], msg=res.stderr)
+                        else:
+                            self.assertGreater(pauses[1], pauses[0], msg=res.stderr)
+                            self.assertGreater(pauses[2], pauses[1], msg=res.stderr)
+                        self.assertFalse(dest.exists())
+                        self.assertEqual(_dir_entries(dest_dir), [])
+
+            for label, retry_after, expected_source, max_requests in [
+                ("long-retry-after", "60", "Retry-After", 1),
+                ("backoff-exceeds-budget", "0", "backoff", 3),
+            ]:
+                with self.subTest(case=label):
+                    def handle(req: BaseHTTPRequestHandler, _attempt: int, hdr=retry_after) -> None:
+                        req.send_response(503)
+                        req.send_header("Retry-After", hdr)
+                        req.send_header("Content-Length", "0")
+                        req.send_header("Connection", "close")
+                        req.end_headers()
+
+                    with _ScenarioServer(handle) as server:
+                        dest_dir = root / f"out-{label}"
+                        dest = dest_dir / "file.bin"
+                        res = _run_download(
+                            ["--retry-delay", "1", "--max-time", "3", "--url", server.url, "--output", str(dest)],
+                            env_overrides=env,
+                        )
+                        self.assertEqual(res.returncode, 22, msg=res.stderr)
+                        self.assertLessEqual(len(server.requests), max_requests, msg=res.stderr)
+                        self.assertIn(expected_source, res.stderr)
+                        self.assertIn("exceeds remaining budget", res.stderr)
+                        pauses = [float(match) for match in pause_re.findall(res.stderr)]
+                        self.assertTrue(all(pause < 3.0 for pause in pauses), msg=res.stderr)
+                        self.assertFalse(dest.exists())
+                        self.assertEqual(_dir_entries(dest_dir), [])
 
     def test_four_attempt_ceiling_stops_after_four_transient_failures(self) -> None:
         def handle(req: BaseHTTPRequestHandler, _attempt: int) -> None:

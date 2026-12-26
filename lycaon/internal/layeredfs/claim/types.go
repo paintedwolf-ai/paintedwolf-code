@@ -127,10 +127,12 @@ type ClaimIdentity struct {
 
 // ClaimStorage configures runtime, backing, journal, and persisted metadata paths for a claim.
 type ClaimStorage struct {
-	RuntimeDir     string            `json:"runtime_dir"`
-	BackingDir     string            `json:"backing_dir"`
-	MetadataPath   string            `json:"metadata_path"`
-	JournalPath    string            `json:"journal_path"`
+	RuntimeDir   string `json:"runtime_dir"`
+	BackingDir   string `json:"backing_dir"`
+	MetadataPath string `json:"metadata_path"`
+	JournalPath  string `json:"journal_path"`
+	// BranchDir is the worker's folder, which holds every one of TargetRootDirs.
+	BranchDir      string            `json:"branch_dir,omitempty"`
 	TargetRootDirs map[string]string `json:"target_root_dirs,omitempty"`
 }
 

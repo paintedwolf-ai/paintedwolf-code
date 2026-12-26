@@ -253,7 +253,9 @@ var matcherNonNeedle = map[string]bool{
 	"FieldsFunc":    true, // splits on a rune predicate; there is no needle
 	"FieldsSeq":     true, // splits on whitespace; there is no needle
 	"IndexByte":     true, // byte argument, not a string needle
+	"IndexFunc":     true, // rune predicate, not a string needle
 	"Join":          true,
+	"Map":           true, // rune mapping function, not a string needle
 	"NewReader":     true,
 	"Repeat":        true,
 	"ToLower":       true,

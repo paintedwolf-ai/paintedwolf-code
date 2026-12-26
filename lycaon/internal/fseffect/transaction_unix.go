@@ -100,7 +100,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 	}
 	initialMode := os.FileMode(0o600)
 	if !req.PreserveMode && req.Mode != 0 {
-		initialMode = chmodMode(req.Mode)
+		initialMode = contentMode(req.Mode)
 	}
 	tmpName, tmpFD, held, err := createTempAt(parent, initialMode)
 	if err != nil {
@@ -166,7 +166,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err != nil {
 			return result, err
 		}
-		targetMode := posixChmodMode(chmodMode(mode))
+		targetMode := posixChmodMode(contentMode(mode))
 		if !stagedStatOK || uint32(stagedStat.Mode)&0o7777 != targetMode {
 			if err := unix.Fchmod(tmpFD, targetMode); err != nil {
 				return result, fmt.Errorf("chmod replacement: %w", err)
@@ -254,12 +254,6 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 
 func posixChmodMode(mode os.FileMode) uint32 {
 	out := uint32(mode.Perm())
-	if mode&os.ModeSetuid != 0 {
-		out |= unix.S_ISUID
-	}
-	if mode&os.ModeSetgid != 0 {
-		out |= unix.S_ISGID
-	}
 	if mode&os.ModeSticky != 0 {
 		out |= unix.S_ISVTX
 	}

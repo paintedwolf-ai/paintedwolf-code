@@ -16,8 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
-const gitStatusRecentCommitLimit = 5
-
 func validateGitRef(value, label string) error {
 	if strings.TrimSpace(value) == "" {
 		return fmt.Errorf("%s is required", label)

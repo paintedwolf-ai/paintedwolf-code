@@ -20,11 +20,6 @@ type TrackerConfig struct {
 	Clock  func() time.Time
 }
 
-type nodeIdentityKey struct {
-	nodeID layeredfs.NodeID
-	gen    layeredfs.Generation
-}
-
 type recordedTrunkState struct {
 	kind                 TrunkChangeKind
 	sha256               string
@@ -40,8 +35,6 @@ type obsState struct {
 	observations          []SourceObservation
 	obsByPath             map[layeredfs.QualifiedPath][]int
 	obsByID               map[string]int
-	heldByHandle          map[layeredfs.HandleID]HeldDescriptorObservation
-	heldByNode            map[nodeIdentityKey]HeldDescriptorObservation
 	negativeLookups       map[layeredfs.QualifiedPath]uint64
 }
 
@@ -54,9 +47,6 @@ type coherenceState struct {
 	overflowByRoot     map[string][]string
 }
 
-// DescriptorTracker provides open-descriptor observation methods on a Tracker.
-type DescriptorTracker struct{ tr *Tracker }
-
 // CoherenceTracker provides trunk change and invalidation methods on a Tracker.
 type CoherenceTracker struct{ tr *Tracker }
 
@@ -66,7 +56,6 @@ type VerificationTracker struct{ tr *Tracker }
 // Tracker coordinates trunk visibility, targeted adapter cache invalidation,
 // source observation provenance, watcher overflow uncertainty, and verification staleness.
 type Tracker struct {
-	DescriptorTracker
 	CoherenceTracker
 	VerificationTracker
 	mu                sync.RWMutex
@@ -114,8 +103,6 @@ func NewTracker(cfg TrackerConfig) (*Tracker, error) {
 			rootGens:        rootGens,
 			obsByPath:       make(map[layeredfs.QualifiedPath][]int),
 			obsByID:         make(map[string]int),
-			heldByHandle:    make(map[layeredfs.HandleID]HeldDescriptorObservation),
-			heldByNode:      make(map[nodeIdentityKey]HeldDescriptorObservation),
 			negativeLookups: make(map[layeredfs.QualifiedPath]uint64),
 		},
 		coherence: coherenceState{
@@ -126,7 +113,6 @@ func NewTracker(cfg TrackerConfig) (*Tracker, error) {
 			overflowByRoot: make(map[string][]string),
 		},
 	}
-	t.DescriptorTracker.tr = t
 	t.CoherenceTracker.tr = t
 	t.VerificationTracker.tr = t
 	return t, nil

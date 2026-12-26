@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 func branchLifecycleDataDir(branchRoot string) string {
@@ -35,10 +35,10 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint; any other tree evicts on its sealed overlay record.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	jobID := jobIDForBranch(branchRoot)
+	jobID := BranchName(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
-		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
+		if evictErr := EvictJobTree(ctx, m.stateRoot, branchRoot); evictErr != nil {
 			return evictErr
 		}
 		m.advanceIncarnation(branchRoot)
@@ -54,7 +54,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	if len(idents) > 0 {
 		return fmt.Errorf("%w: %d recorded views of %s have not settled", ErrBranchRetained, len(idents), jobID)
 	}
-	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
+	if _, err := EvictVerifiedCheckpointBranch(ctx, m.stateRoot, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
@@ -70,7 +70,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 // EvictVerifiedCheckpointBranch evicts a worker branch tree and disposable working material only
 // when no reader holds the branch and a complete, verified checkpoint in coord can rebuild it.
 // The lease is taken first, so a refusal leaves a reader's working material untouched.
-func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
+func EvictVerifiedCheckpointBranch(ctx context.Context, stateRoot, branchRoot string, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
 	if coord == nil {
 		return nil, fmt.Errorf("evict checkpoint branch: coordinator is required")
 	}
@@ -81,19 +81,24 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+	project, err := openBranchProject(stateRoot, branchRoot, false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = project.Close() }()
+	releaseUse, err := tryExclusiveBranchUse(project, branchRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseUse()
-	if err := RefuseMountedBranch(branchRoot); err != nil {
+	if err := refuseMountedProject(project, filepath.Base(branchRoot)); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	rep, err := coord.EvictDisposableWorkingMaterial(ctx, workerID, viewID, backingDir)
 	if err != nil {
 		return nil, err
 	}
-	return rep, removeEvictedTree(ctx, branchRoot)
+	return rep, removeEvictedTree(ctx, project, branchRoot)
 }
 
 // RebuildWorkerWorkspaceFromCheckpoint recreates an evicted branch tree at branchRoot and
@@ -116,33 +121,17 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 	return recRes, layout, err
 }
 
-// fillRecoveryTargets maps each root to its place in the branch, as the original claim did.
+// fillRecoveryTargets places each root in the branch, as the original claim did.
 func fillRecoveryTargets(req *adapter.PrepareRequest, layout SandboxLayout, root string) error {
-	if req.TargetRootDirs == nil {
-		req.TargetRootDirs = make(map[string]string, len(layout.Roots))
+	grants := grantsForSources(layout.Roots)
+	targets, err := branchTargetDirs(root, grants)
+	if err != nil {
+		return err
 	}
-	for _, r := range layout.Roots {
-		if req.TargetRootDirs[r.ID] != "" {
-			continue
-		}
-		if len(layout.Roots) == 1 {
-			req.TargetRootDirs[r.ID] = root
-			continue
-		}
-		dir, err := projectroot.BranchDirForID(r.ID)
-		if err != nil {
-			return err
-		}
-		req.TargetRootDirs[r.ID] = filepath.Join(root, dir)
-	}
+	maps.Copy(targets, req.TargetRootDirs)
+	req.BranchDir, req.TargetRootDirs = root, targets
 	if len(req.Grants) == 0 {
-		for _, r := range layout.Roots {
-			label := r.Label
-			if label == "" {
-				label = r.ID
-			}
-			req.Grants = append(req.Grants, adapter.RootGrant{RootID: r.ID, Label: label, SourcePath: r.Path, IsPrimary: r.IsPrimary})
-		}
+		req.Grants = grants
 	}
 	return nil
 }

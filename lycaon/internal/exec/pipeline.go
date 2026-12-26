@@ -180,7 +180,7 @@ func PrepareCommand(ctx context.Context, name string, args []string, opts ExecOp
 			lease.Release()
 		}
 	}()
-	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, opts, nil, false)
+	cmd, cleanup, err := prepareNativeCommand(ctx, name, args, opts, nil, "")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -361,7 +361,7 @@ func wirePipelineStages(
 			releaseWired(wired[:i])
 			return nil, err
 		}
-		cmd, cleanup, err := prepareNativeCommand(runCtx, stage.Name, stage.Args, opts, stage.Env, false)
+		cmd, cleanup, err := prepareNativeCommand(runCtx, stage.Name, stage.Args, opts, stage.Env, "")
 		if err != nil {
 			guard.release()
 			releaseWired(wired[:i])

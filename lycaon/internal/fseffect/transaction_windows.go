@@ -298,7 +298,7 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 		if err != nil {
 			return result, err
 		}
-		if err := tmp.Chmod(chmodMode(mode)); err != nil {
+		if err := tmp.Chmod(contentMode(mode)); err != nil {
 			return result, fmt.Errorf("chmod replacement: %w", err)
 		}
 		if err := injectAt(inject, stageModeSet); err != nil {

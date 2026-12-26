@@ -25,10 +25,6 @@ let
     url = "https://huggingface.co/${pins.model.id}/resolve/${pins.model.revision}/${path}";
     inherit sha256;
   }) pins.model.files;
-  ocrDataFiles = lib.mapAttrs (language: sha256: fetchurl {
-    url = "https://raw.githubusercontent.com/${pins.ocrData.repository}/${pins.ocrData.revision}/${language}.traineddata";
-    inherit sha256;
-  }) pins.ocrData.files;
 in {
   inherit pins scannerArchive;
   browser = stdenv.mkDerivation {
@@ -86,10 +82,8 @@ in {
     nativeBuildInputs = [ binutils ];
     installPhase = ''
       runHook preInstall
-      mkdir trained-data
-      ${lib.concatStringsSep "\n" (lib.mapAttrsToList (language: file: ''cp ${file} trained-data/${language}.traineddata'') ocrDataFiles)}
       OCRENGINE_DEST="$out/ocr" bash ${source}/scripts/ocrengine-fetch.sh \
-        --target ${pins.target} --archive ${ocrArchive} --trained-data-dir "$PWD/trained-data"
+        --target ${pins.target} --archive ${ocrArchive}
       if readelf -l "$out/ocr/bin/tesseract" | grep -q INTERP; then
         echo "Refusing a nonstatic pinned OCR engine" >&2; exit 1
       fi
