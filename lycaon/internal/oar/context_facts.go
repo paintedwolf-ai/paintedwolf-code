@@ -201,11 +201,13 @@ type RefusalsFacts struct {
 	RefusedListenPorts         []string
 	RefusedSignals             []string
 	UnsandboxedRefusals        []string
-	// Refused paths whose review was answered before the result was published.
+	// Refused paths whose review was answered or remains open when the result was published.
 	ApprovedWritePaths []string
 	ApprovedReadPaths  []string
 	DeclinedWritePaths []string
 	DeclinedReadPaths  []string
+	PendingWritePaths  []string
+	PendingReadPaths   []string
 }
 
 // capabilityFamilyCount counts the capability families the sandbox

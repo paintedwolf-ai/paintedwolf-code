@@ -2432,6 +2432,11 @@
       "emit": "guard:sandbox",
       "summary": "{% if paintedwolf.declined_write_paths %}Writes to {{ paintedwolf.declined_write_paths }} were declined.{% endif %}{% if paintedwolf.declined_read_paths %} Reads of {{ paintedwolf.declined_read_paths }} were declined.{% endif %}"
     },
+    "SANDBOX_ACCESS_PENDING": {
+      "category": "user-decision",
+      "emit": "guard:sandbox",
+      "summary": "{% if paintedwolf.pending_write_paths %}Writes to {{ paintedwolf.pending_write_paths }} are awaiting approval.{% endif %}{% if paintedwolf.pending_read_paths %} Reads of {{ paintedwolf.pending_read_paths }} are awaiting approval.{% endif %}"
+    },
     "SANDBOX_APPROVAL_UNAVAILABLE": {
       "branch_instruction": "{% if paintedwolf.approval_refused_automatically %}Branch on Code; report the policy refusal, not a decision by the person{% else %}Branch on Code; do not report the requested effect as forbidden{% endif %}",
       "category": "recoverable",
@@ -2950,7 +2955,7 @@
     "SNAPSHOT_PENDING": {
       "category": "informational",
       "emit": "guard:command",
-      "summary": "The command was still running at the end of its wait{% if paintedwolf.snapshot_file_present %}, and a file exists at {{ paintedwolf.snapshot_path }}{% else %}, and no image exists at {{ paintedwolf.snapshot_path }}{% endif %}."
+      "summary": "The command was still running at the end of its wait{% if paintedwolf.snapshot_file_present %}, and a file exists at {{ paintedwolf.snapshot_path }}{% else %}{% if paintedwolf.snapshot_file_empty %}, and the file at {{ paintedwolf.snapshot_path }} is still empty{% else %}{% if paintedwolf.snapshot_file_missing %}, and no image exists at {{ paintedwolf.snapshot_path }}{% else %}, and {{ paintedwolf.snapshot_path }} could not be read{% endif %}{% endif %}{% endif %}."
     },
     "SOURCE_ANALYSIS_UNAVAILABLE": {
       "branch_instruction": "Keep completed results and account for the missing analysis explicitly",

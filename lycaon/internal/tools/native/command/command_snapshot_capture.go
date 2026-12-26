@@ -3,6 +3,7 @@ package command
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
@@ -182,16 +183,44 @@ func runCommandSnapshotCapture(
 	return outcome, nil
 }
 
-// stateSnapshotPending records whether a still-running command has written its image.
+// Snapshot file states reported while a snapshot_capture command is still running.
+const (
+	snapshotFileStatePresent    = "present"
+	snapshotFileStateEmpty      = "empty"
+	snapshotFileStateMissing    = "missing"
+	snapshotFileStateUnreadable = "unreadable"
+)
+
+// stateSnapshotPending records the state of a still-running command's snapshot path.
 func stateSnapshotPending(tctx tools.ToolContext, envVar, path string) {
 	out := tctx.Effects.Out
 	if out == nil {
 		return
 	}
-	info, err := os.Stat(path)
+	state := inspectSnapshotFileState(path)
 	out.Facts = out.Facts.WithFeedback(policycode.SnapshotPending, map[string]any{
 		"snapshot_env_var":      envVar,
 		"snapshot_path":         path,
-		"snapshot_file_present": err == nil && info.Mode().IsRegular() && info.Size() > 0,
+		"snapshot_file_state":   state,
+		"snapshot_file_present": state == snapshotFileStatePresent,
+		"snapshot_file_empty":   state == snapshotFileStateEmpty,
+		"snapshot_file_missing": state == snapshotFileStateMissing,
 	}, nil)
+}
+
+func inspectSnapshotFileState(path string) string {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return snapshotFileStateMissing
+		}
+		return snapshotFileStateUnreadable
+	}
+	if !info.Mode().IsRegular() {
+		return snapshotFileStateUnreadable
+	}
+	if info.Size() == 0 {
+		return snapshotFileStateEmpty
+	}
+	return snapshotFileStatePresent
 }

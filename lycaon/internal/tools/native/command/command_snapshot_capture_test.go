@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -183,8 +182,17 @@ func TestCommandSnapshotCaptureUnderControlPlaneSessionScratch(t *testing.T) {
 }
 
 func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
-	for _, written := range []bool{false, true} {
-		t.Run(strconv.FormatBool(written), func(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		script    string
+		wait      float64
+		wantState string
+	}{
+		{"missing", "", 50, "missing"},
+		{"empty", ": > \"$APP_SNAPSHOT\"\nexec sleep 30\n", 3000, "empty"},
+		{"present", "printf image > \"$APP_SNAPSHOT\"\nexec sleep 30\n", 3000, "present"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			cmd, reg := newCommandTool(t)
 			root := t.TempDir()
 			tctx := commandToolContext(root, "sess-1", "")
@@ -192,22 +200,22 @@ func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
 			t.Cleanup(func() {
 				_ = reg.Lifecycle.DisposeSession(context.Background(), "sess-1", bgprocess.TerminationChatDeleted)
 			})
-			line, wait := "sleep 30", float64(50)
-			if written {
+			line := "sleep 30"
+			if tc.script != "" {
 				script := filepath.Join(root, "snapshot_app.sh")
-				testutil.FailErr(t, "write app", os.WriteFile(script, []byte("printf image > \"$APP_SNAPSHOT\"\nexec sleep 30\n"), 0o600))
-				line, wait = "/bin/sh "+script, 3000
+				testutil.FailErr(t, "write app", os.WriteFile(script, []byte(tc.script), 0o600))
+				line = "/bin/sh " + script
 			}
 			_, err := cmd.Run(t.Context(), map[string]any{
-				"command": line, "wait_ms": wait, "snapshot_capture": map[string]any{},
+				"command": line, "wait_ms": tc.wait, "snapshot_capture": map[string]any{},
 			}, tctx)
 			testutil.FailErr(t, "run snapshot command", err)
 			if !tctx.Effects.Out.Facts.HasCode(policycode.SnapshotPending) {
 				t.Fatalf("a running snapshot command reported nothing about its image: %+v", tctx.Effects.Out.Facts.Codes)
 			}
 			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
-			if details["snapshot_env_var"] != "APP_SNAPSHOT" || details["snapshot_file_present"] != written {
-				t.Fatalf("snapshot state = %+v, want image present=%t", details, written)
+			if details["snapshot_env_var"] != "APP_SNAPSHOT" || details["snapshot_file_state"] != tc.wantState {
+				t.Fatalf("snapshot state = %+v, want state=%q", details, tc.wantState)
 			}
 		})
 	}

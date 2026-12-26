@@ -5,7 +5,7 @@ on: tool.post_invoke
 selector:
   x-paintedwolf-tools:
     - {class: program_execution}
-requires_facts: [paintedwolf.approved_read_paths, paintedwolf.approved_write_paths, paintedwolf.declined_read_paths, paintedwolf.declined_write_paths, paintedwolf.user_guidance]
+requires_facts: [paintedwolf.approved_read_paths, paintedwolf.approved_write_paths, paintedwolf.declined_read_paths, paintedwolf.declined_write_paths, paintedwolf.pending_read_paths, paintedwolf.pending_write_paths, paintedwolf.user_guidance]
 when: >-
   (size(paintedwolf.declined_write_paths) > 0 || size(paintedwolf.declined_read_paths) > 0) && size(paintedwolf.approved_write_paths) == 0 && size(paintedwolf.approved_read_paths) == 0
 effect: warn
@@ -14,7 +14,7 @@ x-paintedwolf-emit: guard:sandbox
 x-paintedwolf-families: [isolation]
 message: file access for this call was declined
 what: '{% if paintedwolf.declined_write_paths %}Writes to {{ paintedwolf.declined_write_paths }} were declined.{% endif %}{% if paintedwolf.declined_read_paths %} Reads of {{ paintedwolf.declined_read_paths }} were declined.{% endif %}'
-cause: These paths were refused while `{{ tool }}` ran and stay closed.
+cause: 'These paths were refused while `{{ tool }}` ran and stay closed.{% if paintedwolf.pending_write_paths %} Writes to {{ paintedwolf.pending_write_paths }} are still awaiting approval.{% endif %}{% if paintedwolf.pending_read_paths %} Reads of {{ paintedwolf.pending_read_paths }} are still awaiting approval.{% endif %}'
 why: ''
 fix: '{% if paintedwolf.user_guidance %}Follow the user’s direction before requesting approval for a corrected action: {{ paintedwolf.user_guidance }}{% else %}Continue with work that does not need these paths, and name any result that is missing. Wait for new user direction before requesting this access again.{% endif %}'
 instead: ''

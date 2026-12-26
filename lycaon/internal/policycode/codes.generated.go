@@ -422,6 +422,7 @@ var (
 	RootNotAttached                             = Code{"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign}
 	SandboxAccessApproved                       = Code{"SANDBOX_ACCESS_APPROVED", api.ToolResultUiVisibilityBenign}
 	SandboxAccessDeclined                       = Code{"SANDBOX_ACCESS_DECLINED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessPending                        = Code{"SANDBOX_ACCESS_PENDING", api.ToolResultUiVisibilityBenign}
 	SandboxApprovalUnavailable                  = Code{"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SandboxBoundaryRefused                      = Code{"SANDBOX_BOUNDARY_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxCapabilityRequestInvalid             = Code{"SANDBOX_CAPABILITY_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}

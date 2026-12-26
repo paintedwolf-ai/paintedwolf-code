@@ -168,11 +168,11 @@ var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-data", Target: "/state/approvals.yaml", Process: "tee", Count: 1, Recovery: confine.RecoverNone, Layer: confine.FloorControlPlane}},
 )
 
-// AccessReviewSets are the answers a person can give about the refused paths of
-// a finished call: every mix of approved and declined, read and write, with and
-// without direction.
+// AccessReviewSets are the outcomes a review of refused paths can produce:
+// every mix of approved, declined, and still-pending read and write paths,
+// with and without direction.
 var AccessReviewSets = func() [][]confine.AccessReview {
-	answers := []confine.AccessReviewAnswer{"", confine.AccessApproved, confine.AccessDeclined}
+	answers := []confine.AccessReviewAnswer{"", confine.AccessApproved, confine.AccessDeclined, confine.AccessPending}
 	var out [][]confine.AccessReview
 	for _, write := range answers {
 		for _, read := range answers {
@@ -201,7 +201,7 @@ var AccessReviewSets = func() [][]confine.AccessReview {
 }()
 
 // SnapshotStates are the outcomes of a snapshot command that outlives its wait.
-var SnapshotStates = []string{"", "pending", "image_written"}
+var SnapshotStates = []string{"", "missing", "empty", "present", "unreadable"}
 
 // SnapshotFacts supplies a snapshot state to the production post-tool hook.
 func SnapshotFacts(state string) guidance.ToolResultFacts {
@@ -209,7 +209,12 @@ func SnapshotFacts(state string) guidance.ToolResultFacts {
 		return guidance.ToolResultFacts{}
 	}
 	return guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
-		"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/tmp/scratch/snapshot.png", "snapshot_file_present": state == "image_written",
+		"snapshot_env_var":      "APP_SNAPSHOT",
+		"snapshot_path":         "/tmp/scratch/snapshot.png",
+		"snapshot_file_state":   state,
+		"snapshot_file_present": state == "present",
+		"snapshot_file_empty":   state == "empty",
+		"snapshot_file_missing": state == "missing",
 	}, nil)
 }
 
@@ -742,20 +747,28 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
 	}
-	if reads(sources, "paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths", "paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths") {
+	if reads(sources, "paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+		"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+		"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths") {
 		sets := make([]any, 0, len(AccessReviewSets))
 		for _, set := range AccessReviewSets {
 			sets = append(sets, set)
 		}
 		knobs = append(knobs, casegen.Knob{Name: "confine.reviews", Facts: []string{
 			"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
-			"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths", "paintedwolf.user_guidance",
+			"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+			"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths", "paintedwolf.user_guidance",
 		}, Values: sets})
 	}
 	if reads(sources, "paintedwolf.snapshot_env_var") {
+		vals := make([]any, 0, len(SnapshotStates))
+		for _, state := range SnapshotStates {
+			vals = append(vals, state)
+		}
 		knobs = append(knobs, casegen.Knob{Name: "snapshot", Facts: []string{
-			"paintedwolf.snapshot_env_var", "paintedwolf.snapshot_path", "paintedwolf.snapshot_file_present",
-		}, Values: []any{SnapshotStates[0], SnapshotStates[1], SnapshotStates[2]}, Labels: []string{"none"}})
+			"paintedwolf.snapshot_env_var", "paintedwolf.snapshot_path",
+			"paintedwolf.snapshot_file_present", "paintedwolf.snapshot_file_empty", "paintedwolf.snapshot_file_missing",
+		}, Values: vals, Labels: []string{"none"}})
 	}
 	for i, set := range generatedRefusalSets {
 		knobs = append(knobs, casegen.Knob{Name: fmt.Sprintf("refusal.%d", i), Facts: refusalFacts(set), Values: []any{false, true}})

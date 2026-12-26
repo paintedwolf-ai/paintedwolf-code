@@ -57,4 +57,9 @@ var Family = invariants.Family{Name: "fail-closed", Invariants: []invariants.Inv
 		},
 		Check: approvalCardsDeliverTheirAnswer,
 	},
+	{
+		Name:    "checkpoint-registrations-end-from-stored-state",
+		Anchors: []invariants.Anchor{invariants.Decl("internal/session/approvalstate", "AskGate.FinishCheckpoint")},
+		Check:   checkpointRegistrationsEndFromStoredState,
+	},
 }}

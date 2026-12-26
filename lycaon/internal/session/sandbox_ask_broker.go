@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -121,11 +122,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	// (such as a post-refusal review) and preserving duplicate-tool-call guards.
 	if planOffersSingleUse(card.Plan) {
 		unlock := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
-		begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
-		if begin == approvalstate.SandboxAskJoin && checkpointTerminal(ctx, req.Checkpoints, existing) {
-			req.Gate.FinishCheckpoint(req.InvokingSessionID, req.Key, existing)
-			begin, existing = req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
-		}
+		begin, existing := beginSandboxAsk(ctx, req.Gate, req.Checkpoints, req.InvokingSessionID, req.Key, reservationID)
 		unlock()
 		switch begin {
 		case approvalstate.SandboxAskSkipToolCall:
@@ -134,7 +131,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		case approvalstate.SandboxAskNoChat:
 			return out, approvalstate.ErrNoChatSession
 		case approvalstate.SandboxAskJoin:
-			return settleSandboxAsk(ctx, req, existing, false)
+			return settleSandboxAsk(ctx, req.Checkpoints, existing)
 		case approvalstate.SandboxAskMint:
 		default:
 			return out, nil
@@ -148,15 +145,11 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 			req.Gate.AbortMint(req.InvokingSessionID, reservationID)
 			return out, fmt.Errorf("%s checkpoint: %w", req.CheckpointLabel, err)
 		}
-		return settleSandboxAsk(ctx, req, resp.CheckpointID, false)
+		return settleSandboxAsk(ctx, req.Checkpoints, resp.CheckpointID)
 	}
 
 	unlock := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
-	begin, existing := req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
-	if begin == approvalstate.SandboxAskJoin && checkpointTerminal(ctx, req.Checkpoints, existing) {
-		req.Gate.FinishCheckpoint(req.InvokingSessionID, req.Key, existing)
-		begin, existing = req.Gate.Begin(req.InvokingSessionID, req.Key, reservationID)
-	}
+	begin, existing := beginSandboxAsk(ctx, req.Gate, req.Checkpoints, req.InvokingSessionID, req.Key, reservationID)
 	switch begin {
 	case approvalstate.SandboxAskSkipToolCall:
 		unlock()
@@ -164,7 +157,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		return out, nil
 	case approvalstate.SandboxAskJoin:
 		unlock()
-		return settleSandboxAsk(ctx, req, existing, false)
+		return settleSandboxAsk(ctx, req.Checkpoints, existing)
 	case approvalstate.SandboxAskNoChat:
 		unlock()
 		return out, approvalstate.ErrNoChatSession
@@ -184,7 +177,7 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	}
 	req.Gate.RegisterPending(req.InvokingSessionID, req.Key, resp.CheckpointID)
 	unlock()
-	return settleSandboxAsk(ctx, req, resp.CheckpointID, true)
+	return settleSandboxAsk(ctx, req.Checkpoints, resp.CheckpointID)
 }
 
 func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequest {
@@ -222,30 +215,39 @@ func planOffersSingleUse(plan *hitl.ApprovalPlan) bool {
 	return false
 }
 
+// beginSandboxAsk reserves a new ask or joins a still-pending checkpoint.
+// A stored registration is cleared only when the checkpoint's stored state
+// confirms it has ended.
+func beginSandboxAsk(ctx context.Context, gate approvalstate.AskGate, checkpoints hitl.CheckpointManager, invokingSessionID, key, reservationID string) (approvalstate.SandboxAskBegin, string) {
+	begin, existing := gate.Begin(invokingSessionID, key, reservationID)
+	if begin == approvalstate.SandboxAskJoin && checkpointTerminal(ctx, checkpoints, existing) {
+		gate.FinishCheckpoint(invokingSessionID, key, existing)
+		begin, existing = gate.Begin(invokingSessionID, key, reservationID)
+	}
+	return begin, existing
+}
+
 // checkpointTerminal reports whether checkpointID is confirmed non-pending.
-// Transient lookup errors return false so live ownership is preserved.
+// A missing checkpoint has ended; transient lookup errors return false so live
+// ownership is preserved.
 func checkpointTerminal(ctx context.Context, checkpoints hitl.CheckpointManager, checkpointID string) bool {
 	if checkpoints == nil || strings.TrimSpace(checkpointID) == "" {
 		return true
 	}
 	resp, err := checkpoints.PollCheckpoint(ctx, checkpointID)
 	if err != nil {
-		return false
+		return errors.Is(err, hitl.ErrCheckpointNotFound)
 	}
 	return resp == nil || resp.Status != hitl.DecisionStatusPending
 }
 
-// settleSandboxAsk clears the guard only for the minting request.
-func settleSandboxAsk(ctx context.Context, req sandboxAskRequest, checkpointID string, minted bool) (sandboxAskResolution, error) {
-	final, err := hitl.WaitForCheckpoint(ctx, req.Checkpoints, checkpointID)
+// settleSandboxAsk waits for checkpointID to reach an answer. A waiter that
+// leaves never clears the gate registration; beginSandboxAsk clears an ended
+// registration once the store confirms the checkpoint is no longer pending.
+func settleSandboxAsk(ctx context.Context, checkpoints hitl.CheckpointManager, checkpointID string) (sandboxAskResolution, error) {
+	final, err := hitl.WaitForCheckpoint(ctx, checkpoints, checkpointID)
 	if err != nil {
-		if minted {
-			req.Gate.FinishCheckpoint(req.InvokingSessionID, req.Key, checkpointID)
-		}
 		return sandboxAskResolution{}, err
-	}
-	if minted {
-		req.Gate.FinishCheckpoint(req.InvokingSessionID, req.Key, checkpointID)
 	}
 	return sandboxAskAnswer(final), nil
 }

@@ -506,10 +506,15 @@ func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
 			policycode.SandboxAccessApproved, []string{"Reads of " + read.ReviewPath() + " were declined"}},
 		{"declined with direction", []confine.AccessReview{answer(write, confine.AccessDeclined, "Use the project folder."), answer(read, confine.AccessDeclined, "")},
 			policycode.SandboxAccessDeclined, []string{write.ReviewPath(), read.ReviewPath(), "Use the project folder."}},
+		{"pending write and read", []confine.AccessReview{answer(write, confine.AccessPending, ""), answer(read, confine.AccessPending, "")},
+			policycode.SandboxAccessPending, []string{write.ReviewPath(), read.ReviewPath(), "awaiting approval", "still open with no answer yet"}},
+		{"declined write, pending read", []confine.AccessReview{answer(write, confine.AccessDeclined, ""), answer(read, confine.AccessPending, "")},
+			policycode.SandboxAccessDeclined, []string{"Writes to " + write.ReviewPath() + " were declined", "Reads of " + read.ReviewPath() + " are still awaiting approval"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
-				"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/scratch/snapshot.png", "snapshot_file_present": false,
+				"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/scratch/snapshot.png",
+				"snapshot_file_present": false, "snapshot_file_empty": false, "snapshot_file_missing": true,
 			}, nil)
 			raised.Confine = confine.Observation{
 				Applied: true, FailedStages: []string{"build"}, Reviews: tc.reviews,
@@ -530,6 +535,39 @@ func TestAnsweredPathsReachTheAgentBesideItsOtherObservations(t *testing.T) {
 			for _, want := range tc.text {
 				if !strings.Contains(out, want) {
 					t.Errorf("the result lost %q: %s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestSnapshotPendingRendersAllFileStates(t *testing.T) {
+	t.Setenv("LYCAON_CONFIG_DIR", filepath.Join(t.TempDir(), "config"))
+	mgr := newPostToolGuidanceManager(t)
+	for _, tc := range []struct {
+		state string
+		want  []string
+	}{
+		{"missing", []string{"no image exists at /scratch/snapshot.png", "`APP_SNAPSHOT`"}},
+		{"empty", []string{"file at /scratch/snapshot.png is still empty", "`APP_SNAPSHOT`"}},
+		{"present", []string{"a file exists at /scratch/snapshot.png", "open the file"}},
+		{"unreadable", []string{"/scratch/snapshot.png could not be read", "Check the path permissions or status"}},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			raised := guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
+				"snapshot_env_var": "APP_SNAPSHOT", "snapshot_path": "/scratch/snapshot.png",
+				"snapshot_file_present": tc.state == "present",
+				"snapshot_file_empty":   tc.state == "empty",
+				"snapshot_file_missing": tc.state == "missing",
+			}, nil)
+			out, facts := mgr.ToolPolicy.AfterTool(toolreach.WithRequest(t.Context(), toolreach.Offered([]string{"command"})),
+				&api.Session{ID: t.Name()}, "command", map[string]any{}, "{}", 1, raised)
+			if !facts.HasCode(policycode.SnapshotPending) {
+				t.Fatalf("missing SNAPSHOT_PENDING for state %q: %s", tc.state, out)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out, want) {
+					t.Errorf("state %q missing %q in %s", tc.state, want, out)
 				}
 			}
 		})

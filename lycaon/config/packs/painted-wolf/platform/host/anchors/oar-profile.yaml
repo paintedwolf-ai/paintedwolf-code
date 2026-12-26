@@ -307,6 +307,12 @@ host_facts:
  - name: paintedwolf.declined_read_paths
    type: list<string>
    observation: Paths refused for reading during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.pending_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose approval card is still open without an answer; empty when none.
+ - name: paintedwolf.pending_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose approval card is still open without an answer; empty when none.
  - name: paintedwolf.socket_path_references
    type: string
    observation: Bound endpoint reference syntax for the observed socket paths.
@@ -1077,7 +1083,15 @@ host_facts:
    diagnostic: true
  - name: paintedwolf.snapshot_file_present
    type: bool
-   observation: True when a nonempty file existed at the snapshot path at the end of the wait.
+   observation: True when a nonempty regular file existed at the snapshot path at the end of the wait.
+   diagnostic: true
+ - name: paintedwolf.snapshot_file_empty
+   type: bool
+   observation: True when an empty regular file existed at the snapshot path at the end of the wait.
+   diagnostic: true
+ - name: paintedwolf.snapshot_file_missing
+   type: bool
+   observation: True when stat confirmed no file existed at the snapshot path at the end of the wait.
    diagnostic: true
  - name: paintedwolf.grep_stopped_count
    type: int

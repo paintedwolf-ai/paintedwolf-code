@@ -4,16 +4,16 @@ kind: policy
 on: tool.post_invoke
 selector:
   tools: [command]
-requires_facts: [paintedwolf.snapshot_env_var, paintedwolf.snapshot_file_present, paintedwolf.snapshot_path]
+requires_facts: [paintedwolf.snapshot_env_var, paintedwolf.snapshot_file_empty, paintedwolf.snapshot_file_missing, paintedwolf.snapshot_file_present, paintedwolf.snapshot_path]
 when: paintedwolf.snapshot_env_var != ""
 effect: warn
 x-paintedwolf-category: informational
 x-paintedwolf-emit: guard:command
 message: the snapshot command is still running
-what: 'The command was still running at the end of its wait{% if paintedwolf.snapshot_file_present %}, and a file exists at {{ paintedwolf.snapshot_path }}{% else %}, and no image exists at {{ paintedwolf.snapshot_path }}{% endif %}.'
+what: 'The command was still running at the end of its wait{% if paintedwolf.snapshot_file_present %}, and a file exists at {{ paintedwolf.snapshot_path }}{% else %}{% if paintedwolf.snapshot_file_empty %}, and the file at {{ paintedwolf.snapshot_path }} is still empty{% else %}{% if paintedwolf.snapshot_file_missing %}, and no image exists at {{ paintedwolf.snapshot_path }}{% else %}, and {{ paintedwolf.snapshot_path }} could not be read{% endif %}{% endif %}{% endif %}.'
 cause: 'snapshot_capture passes that path in `{{ paintedwolf.snapshot_env_var }}`. The app writes the image itself; the host attaches it after the command exits with status 0.'
 why: ''
-fix: '{% if paintedwolf.snapshot_file_present %}Stop the running command if it is no longer needed, then open the file.{% else %}Stop the running command. Have the app render its view to the path in `{{ paintedwolf.snapshot_env_var }}` and exit, then capture again.{% endif %}'
+fix: '{% if paintedwolf.snapshot_file_present %}Stop the running command if it is no longer needed, then open the file.{% else %}{% if paintedwolf.snapshot_file_empty %}Wait for the app to finish writing the image to `{{ paintedwolf.snapshot_env_var }}` and exit, or stop the running command and capture again.{% else %}{% if paintedwolf.snapshot_file_missing %}Stop the running command. Have the app render its view to the path in `{{ paintedwolf.snapshot_env_var }}` and exit, then capture again.{% else %}Check the path permissions or status at {{ paintedwolf.snapshot_path }}, and stop the running command if it is no longer needed.{% endif %}{% endif %}{% endif %}'
 instead: ''
 x-paintedwolf-scenarios:
   - id: no_image
@@ -22,6 +22,8 @@ x-paintedwolf-scenarios:
       snapshot_env_var: APP_SNAPSHOT
       snapshot_path: /scratch/snapshot.png
       snapshot_file_present: false
+      snapshot_file_empty: false
+      snapshot_file_missing: true
     expect_contains:
       - no image exists at /scratch/snapshot.png
       - '`APP_SNAPSHOT`'
@@ -31,5 +33,29 @@ x-paintedwolf-scenarios:
       snapshot_env_var: APP_SNAPSHOT
       snapshot_path: /scratch/snapshot.png
       snapshot_file_present: true
+      snapshot_file_empty: false
+      snapshot_file_missing: false
     expect_contains:
       - a file exists at /scratch/snapshot.png
+  - id: image_empty
+    vars:
+      tool: command
+      snapshot_env_var: APP_SNAPSHOT
+      snapshot_path: /scratch/snapshot.png
+      snapshot_file_present: false
+      snapshot_file_empty: true
+      snapshot_file_missing: false
+    expect_contains:
+      - file at /scratch/snapshot.png is still empty
+      - '`APP_SNAPSHOT`'
+  - id: image_unreadable
+    vars:
+      tool: command
+      snapshot_env_var: APP_SNAPSHOT
+      snapshot_path: /scratch/snapshot.png
+      snapshot_file_present: false
+      snapshot_file_empty: false
+      snapshot_file_missing: false
+    expect_contains:
+      - /scratch/snapshot.png could not be read
+      - Check the path permissions or status at /scratch/snapshot.png

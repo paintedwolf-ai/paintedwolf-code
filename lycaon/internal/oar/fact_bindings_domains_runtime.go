@@ -59,6 +59,10 @@ func refusalsDomainBindings() []domainFactBinding {
 			func(gc *GuardContext) []string { return strList(gc.Refusals.DeclinedWritePaths) }),
 		bindScalar(KeyDeclinedReadPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) []string { return strList(gc.Refusals.DeclinedReadPaths) }),
+		bindScalar(KeyPendingWritePaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.PendingWritePaths) }),
+		bindScalar(KeyPendingReadPaths, src, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
+			func(gc *GuardContext) []string { return strList(gc.Refusals.PendingReadPaths) }),
 		bindScalar(KeyRefusedCapabilityFamilies, srcDeriv, allAnchorsApp, CaptureOccurrence, AbsenceZeroDefault, AuthorityAuthoritative,
 			func(gc *GuardContext) int64 { return gc.Refusals.capabilityFamilyCount() }),
 	}

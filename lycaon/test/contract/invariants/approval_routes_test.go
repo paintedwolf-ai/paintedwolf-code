@@ -39,6 +39,38 @@ func TestApprovalCardAnswersFailClosed(t *testing.T) {
 	}.run(t)
 }
 
+func TestCheckpointRegistrationsEndFromStoredState(t *testing.T) {
+	t.Parallel()
+	const (
+		gateFixture = "lycaon/internal/session/approvalstate/gate.go"
+		caller      = "lycaon/internal/session/broker.go"
+	)
+	gateSource := func(method string) string {
+		return "package approvalstate\n\ntype AskGate interface { " + method + "(string, string, string) }\n"
+	}
+	hitlSource := "package hitl\n\ntype Cards struct{}\n\nfunc (Cards) PollCheckpoint(id string) bool { return id != \"\" }\n"
+	clean := map[string]string{
+		checkpointFixture: hitlSource,
+		gateFixture:       gateSource("FinishCheckpoint"),
+		caller: "package session\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/hitl\"\n\t\"github.com/lycaon/lycaon/internal/session/approvalstate\"\n)\n\n" +
+			"func ended(c hitl.Cards, id string) bool { return c.PollCheckpoint(id) }\n\n" +
+			"func Begin(g approvalstate.AskGate, c hitl.Cards, id string) {\n\tif ended(c, id) { g.FinishCheckpoint(\"s\", \"k\", id) }\n}\n",
+	}
+	rule := invariantstest.Bare(invariantstest.Rule(t, failclosed.Family, "checkpoint-registrations-end-from-stored-state"))
+	failureModes{
+		rule:  rule,
+		clean: clean,
+		seeded: invariantstest.With(clean, map[string]string{
+			caller: "package session\n\nimport (\n\t\"github.com/lycaon/lycaon/internal/hitl\"\n\t\"github.com/lycaon/lycaon/internal/session/approvalstate\"\n)\n\n" +
+				"func Settle(g approvalstate.AskGate, _ hitl.Cards, id string) {\n\tg.FinishCheckpoint(\"s\", \"k\", id)\n}\n",
+		}),
+		renamed:         invariantstest.With(clean, map[string]string{gateFixture: gateSource("ClearCheckpoint"), caller: "package session\n"}),
+		empty:           tree(map[string]string{checkpointFixture: hitlSource, gateFixture: gateSource("FinishCheckpoint")}),
+		unreadable:      rule,
+		unreadableFiles: invariantstest.With(clean, map[string]string{"lycaon/internal/session/broken.go": "package session\n\nfunc broken( {\n"}),
+	}.run(t)
+}
+
 func TestRefusalRecoveryRequestsFailClosed(t *testing.T) {
 	t.Parallel()
 	const (

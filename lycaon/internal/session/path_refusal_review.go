@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -117,24 +118,24 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 	req.ApprovalMatches = plan.Presentation.ApprovalRules
 	req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
 
-	checkpointID, settle, err := b.publishPathReview(ctx, reviews, req)
+	checkpointID, err := b.publishPathReview(ctx, reviews, req)
 	published = err == nil
 	if checkpointID == "" || !in.Await || b.ApprovalsDisabled != nil && b.ApprovalsDisabled(in.ProjectDir) {
 		return answered
 	}
-	final, err := hitl.WaitForCheckpoint(ctx, b.Checkpoints, checkpointID)
-	settle()
+	answer, err := settleSandboxAsk(ctx, b.Checkpoints, checkpointID)
 	if err != nil {
-		return answered
+		if errors.Is(err, hitl.ErrCheckpointNotFound) {
+			return answered
+		}
+		return append(answered, pendingReviews(asked)...)
 	}
-	return append(answered, answerReviews(asked, sandboxAskAnswer(final))...)
+	return append(answered, answerReviews(asked, answer)...)
 }
 
 // publishPathReview opens the card, or joins the one already open for the same
-// path. The id is empty when another call holds the ask. settle releases the
-// ask this call opened.
-func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, settle func(), err error) {
-	settle = func() {}
+// path. The id is empty when another call holds the ask.
+func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, err error) {
 	// Single-path post-refusal reviews without single-use ("Allow once") scope
 	// share the exact scope, lifetime, and grant authority of a pre-execution ask
 	// for the same normalized key (directory-creation reviews use a distinct
@@ -146,31 +147,33 @@ func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, revie
 		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
 		defer unlock()
 		if b.hasActiveAsk(singleReview.invokingSessionID, singleReview.key) {
-			return "", settle, nil
+			return "", nil
 		}
-		begin, existing := singleReview.gate.Begin(singleReview.invokingSessionID, singleReview.key, "")
+		begin, existing := beginSandboxAsk(ctx, singleReview.gate, b.Checkpoints, singleReview.invokingSessionID, singleReview.key, "")
 		switch begin {
 		case approvalstate.SandboxAskNoChat:
-			return "", settle, approvalstate.ErrNoChatSession
+			return "", approvalstate.ErrNoChatSession
 		case approvalstate.SandboxAskJoin:
-			if !checkpointTerminal(ctx, b.Checkpoints, existing) {
-				return existing, settle, nil
-			}
-			singleReview.gate.FinishCheckpoint(singleReview.invokingSessionID, singleReview.key, existing)
+			return existing, nil
 		case approvalstate.SandboxAskMint, approvalstate.SandboxAskSkipToolCall:
 		}
 	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)
 	if err != nil || resp == nil || resp.CheckpointID == "" {
-		return "", settle, err
+		return "", err
 	}
 	if singleReview != nil {
 		singleReview.gate.RegisterPending(singleReview.invokingSessionID, singleReview.key, resp.CheckpointID)
-		settle = func() {
-			singleReview.gate.FinishCheckpoint(singleReview.invokingSessionID, singleReview.key, resp.CheckpointID)
-		}
 	}
-	return resp.CheckpointID, settle, nil
+	return resp.CheckpointID, nil
+}
+
+// pendingReviews marks the paths of an open card whose wait ended before an answer.
+func pendingReviews(asked []confine.AccessReview) []confine.AccessReview {
+	for i := range asked {
+		asked[i].Answer = confine.AccessPending
+	}
+	return asked
 }
 
 // answerReviews applies one card's answer to the paths it asked about. A card

@@ -161,7 +161,8 @@ func observeGitTransport(gc *oar.GuardContext, transports []confine.GitTransport
 	}
 }
 
-// observeAccessReviews publishes the answers people gave about refused paths.
+// observeAccessReviews publishes the answers people gave about refused paths,
+// and any reviews still awaiting an answer.
 func observeAccessReviews(gc *oar.GuardContext, reviews []confine.AccessReview) {
 	guidance := ""
 	for _, review := range reviews {
@@ -171,6 +172,10 @@ func observeAccessReviews(gc *oar.GuardContext, reviews []confine.AccessReview) 
 			paths = &gc.Refusals.ApprovedWritePaths
 		case review.Answer == confine.AccessApproved:
 			paths = &gc.Refusals.ApprovedReadPaths
+		case review.Answer == confine.AccessPending && review.Access == confine.AccessWrite:
+			paths = &gc.Refusals.PendingWritePaths
+		case review.Answer == confine.AccessPending:
+			paths = &gc.Refusals.PendingReadPaths
 		case review.Access == confine.AccessWrite:
 			paths = &gc.Refusals.DeclinedWritePaths
 		default:
@@ -187,6 +192,7 @@ func observeAccessReviews(gc *oar.GuardContext, reviews []confine.AccessReview) 
 	}
 	gc.PutRejectData(policycode.SandboxAccessApproved.String(), data)
 	gc.PutRejectData(policycode.SandboxAccessDeclined.String(), data)
+	gc.PutRejectData(policycode.SandboxAccessPending.String(), data)
 }
 
 // observeSandboxRefusals publishes what the kernel refused, grouped by the

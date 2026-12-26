@@ -1268,3 +1268,153 @@ func TestPathDeclinedBeforeIsReportedWithoutAnotherCard(t *testing.T) {
 		t.Fatalf("answers = %+v with %d cards, want %+v and none", got, cp.count(), want)
 	}
 }
+
+func TestTransientPollErrorKeepsCardRegisteredAcrossWaiters(t *testing.T) {
+	t.Run("post_refusal_review", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		target := filepath.Join(outsideDir, "out.bin")
+		cp.mu.Lock()
+		cp.pollErrors["cp-1"] = 1
+		cp.mu.Unlock()
+
+		done := make(chan []confine.AccessReview, 2)
+		go func() {
+			done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-1"))
+		}()
+		testutil.WaitFor(t, "owner polls cp-1 through transient error", func() bool { return cp.pollCount("cp-1") >= 2 })
+		polled := cp.pollCount("cp-1")
+		go func() {
+			done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-2"))
+		}()
+		testutil.WaitFor(t, "second call joins cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
+		if cp.count() != 1 {
+			t.Fatalf("transient read failure opened %d cards, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
+		for range 2 {
+			if got := <-done; !slices.Equal(got, want) {
+				t.Fatalf("answers = %+v, want %+v", got, want)
+			}
+		}
+		if cp.count() != 1 {
+			t.Fatalf("total cards = %d, want 1", cp.count())
+		}
+	})
+
+	t.Run("pre_run_ask", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		filePath := filepath.Join(outsideDir, "mod.zip")
+		cp.mu.Lock()
+		cp.pollErrors["cp-1"] = 1
+		cp.mu.Unlock()
+
+		done := make(chan command.SandboxWriteRootResult, 2)
+		ask := func(callID string) {
+			res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+				SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: callID,
+				ProjectDir: projectDir, ToolName: "command", Command: "go mod download",
+				ProposedWriteRoot: filePath,
+			})
+			if err != nil {
+				t.Errorf("%s Authorize error: %v", callID, err)
+			}
+			done <- res
+		}
+		go ask("call-1")
+		testutil.WaitFor(t, "pre-run owner polls cp-1 through transient error", func() bool { return cp.pollCount("cp-1") >= 2 })
+		polled := cp.pollCount("cp-1")
+		go ask("call-2")
+		testutil.WaitFor(t, "second pre-run call joins cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
+		if cp.count() != 1 {
+			t.Fatalf("transient read failure opened %d cards, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		for range 2 {
+			if res := <-done; !res.Authorized {
+				t.Fatalf("Authorize = %+v, want Authorized=true", res)
+			}
+		}
+		if cp.count() != 1 {
+			t.Fatalf("total cards = %d, want 1", cp.count())
+		}
+	})
+}
+
+func TestStoppedCallPreservesOpenCardRegistrationAndReportsPending(t *testing.T) {
+	t.Run("open_card_stays_registered_for_next_call", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		target := filepath.Join(outsideDir, "out.bin")
+
+		ctx1, cancel1 := context.WithCancel(t.Context())
+		done1 := make(chan []confine.AccessReview, 1)
+		go func() {
+			done1 <- broker.ReviewPathRefusals(ctx1, awaitedWriteReview(projectDir, target, "call-1"))
+		}()
+		testutil.WaitFor(t, "first call waits on cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+		cancel1()
+		got1 := <-done1
+		wantPending := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessPending}}
+		if !slices.Equal(got1, wantPending) {
+			t.Fatalf("stopped call answers = %+v, want %+v", got1, wantPending)
+		}
+
+		// The card is still open in the store, so a new call joins cp-1 instead of opening cp-2.
+		done2 := make(chan []confine.AccessReview, 1)
+		polled := cp.pollCount("cp-1")
+		go func() {
+			done2 <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-2"))
+		}()
+		testutil.WaitFor(t, "next call joins still-open cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
+		if cp.count() != 1 {
+			t.Fatalf("next call opened %d cards while cp-1 stayed open, want 1", cp.count())
+		}
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		wantApproved := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
+		if got2 := <-done2; !slices.Equal(got2, wantApproved) {
+			t.Fatalf("second call answers = %+v, want %+v", got2, wantApproved)
+		}
+	})
+
+	t.Run("canceled_card_is_replaced_by_next_call", func(t *testing.T) {
+		broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
+		target := filepath.Join(outsideDir, "out.bin")
+
+		ctx1, cancel1 := context.WithCancel(t.Context())
+		done1 := make(chan []confine.AccessReview, 1)
+		go func() {
+			done1 <- broker.ReviewPathRefusals(ctx1, awaitedWriteReview(projectDir, target, "call-1"))
+		}()
+		testutil.WaitFor(t, "first call waits on cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
+		cancel1()
+		<-done1
+
+		// When stopping also cancels the card in the store, the next call reads that end and opens cp-2.
+		cp.resolve("cp-1", &hitl.CheckpointResponse{
+			Status:     hitl.DecisionStatusRejected,
+			ResolvedBy: "stopped",
+		})
+		done2 := make(chan []confine.AccessReview, 1)
+		go func() {
+			done2 <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-2"))
+		}()
+		testutil.WaitFor(t, "next call opens cp-2 after cp-1 canceled", func() bool { return cp.count() >= 2 })
+		cp.resolve("cp-2", &hitl.CheckpointResponse{
+			Status: hitl.DecisionStatusApproved,
+			Result: &hitl.DecisionResult{Approved: true},
+		})
+		wantApproved := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: confine.AccessApproved}}
+		if got2 := <-done2; !slices.Equal(got2, wantApproved) {
+			t.Fatalf("second call answers = %+v, want %+v", got2, wantApproved)
+		}
+	})
+}

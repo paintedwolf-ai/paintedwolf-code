@@ -6,12 +6,13 @@ import (
 	"strings"
 )
 
-// AccessReviewAnswer is how a review of refused access ended.
+// AccessReviewAnswer is how a review of refused access stands.
 type AccessReviewAnswer string
 
 const (
 	AccessApproved AccessReviewAnswer = "approved"
 	AccessDeclined AccessReviewAnswer = "declined"
+	AccessPending  AccessReviewAnswer = "pending"
 )
 
 // AccessReview is the answer to the review of one refused path. A review that
