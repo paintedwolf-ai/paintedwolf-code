@@ -99,19 +99,24 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	testutil.FailErr(t, "age stamp", os.Chtimes(stamp, old, old))
 	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), filepath.Dir(mgr.BranchBase()), evicted, nil))
 
-	trees, err := workspace.ListJobTrees(context.Background(), branches)
+	listed, err := workspace.ListJobTrees(context.Background(), branches)
 	testutil.FailErr(t, "list", err)
-	byJob := map[string]workspace.JobTree{}
-	for _, tree := range trees {
+	if len(listed) != 2 {
+		t.Fatalf("listed = %+v", listed)
+	}
+	byJob := map[string]workspace.MeasuredJobTree{}
+	for _, item := range listed {
+		tree, err := workspace.MeasureJobTree(context.Background(), branches, item)
+		testutil.FailErr(t, "measure", err)
 		byJob[tree.JobID] = tree
 	}
 	if len(byJob) != 2 {
-		t.Fatalf("trees = %+v", trees)
+		t.Fatalf("byJob = %+v", byJob)
 	}
-	if got := byJob["job-kept"]; got.Presence != workspace.TreePresent || got.AllocatedBytes <= 0 || got.LastUsed.After(old.Add(time.Second)) || len(got.Roots) != 1 {
+	if got := byJob["job-kept"]; got.Presence != workspace.TreePresent || !got.Measured || got.AllocatedBytes <= 0 || got.LastUsed.After(old.Add(time.Second)) {
 		t.Fatalf("kept = %+v", got)
 	}
-	if got := byJob["job-evicted"]; got.Presence != workspace.TreeAbsent || got.AllocatedBytes != 0 || len(got.Roots) != 1 {
+	if got := byJob["job-evicted"]; got.Presence != workspace.TreeAbsent || !got.Measured || got.AllocatedBytes != 0 {
 		t.Fatalf("evicted = %+v", got)
 	}
 }
@@ -201,14 +206,19 @@ func TestEvictVerifiedCheckpointBranchKeepsPhysicalCopyInInventory(t *testing.T)
 		}
 	}
 
-	inv, err := workspace.BuildLocalDataInventory(t.Context(), branches, coord)
-	testutil.FailErr(t, "BuildLocalDataInventory", err)
-	for _, entry := range inv.Entries {
-		if entry.WorkerID == "job-cp-evict" && entry.Path == root && entry.Bytes > 0 {
+	listed, err := workspace.ListJobTrees(t.Context(), branches)
+	testutil.FailErr(t, "ListJobTrees", err)
+	for _, item := range listed {
+		if item.JobID != "job-cp-evict" || item.Root != root {
+			continue
+		}
+		measured, err := workspace.MeasureJobTree(t.Context(), branches, item)
+		testutil.FailErr(t, "MeasureJobTree", err)
+		if measured.Presence == workspace.TreePresent && measured.Measured && measured.AllocatedBytes > 0 {
 			return
 		}
 	}
-	t.Fatalf("missing worker copy: %+v", inv.Entries)
+	t.Fatalf("missing worker copy: %+v", listed)
 }
 
 func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {

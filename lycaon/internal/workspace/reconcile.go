@@ -186,6 +186,8 @@ func RefuseMountedBranch(root string) error {
 	return refuseMountedProject(project, filepath.Base(root))
 }
 
+var errBranchDirUnreadable = errors.New("branch directory unreadable")
+
 func refuseMountedProject(project *os.Root, jobID string) error {
 	if err := checkProject(project); err != nil {
 		return err
@@ -203,12 +205,12 @@ func refuseMountedProject(project *os.Root, jobID string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrBranchMounted, root, err)
+		return fmt.Errorf("%w: %w: %s: %w", ErrBranchMounted, errBranchDirUnreadable, root, err)
 	}
 	defer func() { _ = job.Close() }()
 	names, err := workerplacement.DirectoryNames(job)
 	if err != nil {
-		return fmt.Errorf("%w: %s: %w", ErrBranchMounted, root, err)
+		return fmt.Errorf("%w: %w: %s: %w", ErrBranchMounted, errBranchDirUnreadable, root, err)
 	}
 	for _, name := range names {
 		child := filepath.Join(root, name)

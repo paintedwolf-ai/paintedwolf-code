@@ -12,6 +12,7 @@ import (
 var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Concat(
 	testInfrastructure,
 	workerPlacement,
+	workerInventory,
 	descriptorAdmission,
 	descriptorOpeningOrder(),
 	memoryContracts,
