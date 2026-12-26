@@ -153,7 +153,7 @@ func (s sessionOrigins) MaxCustodySeq() int {
 // covers only what was known before the operation started.
 func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenanceTracker) func() (func(...evidence.FileChange), error) {
 	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
-		beforeStored, beforeSeqs, err := r.storedCustody(ctx)
+		beforeStored, beforeSeqs, err := r.captureBeforeCustody(ctx, tracker)
 		if err != nil {
 			return nil, unreadableOrigins(ctx, err)
 		}

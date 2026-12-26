@@ -34,6 +34,8 @@ func (f spillAdmissionFunc) ReserveFreeKept(ctx context.Context, _ KeptPart, n i
 	return f(ctx, n)
 }
 
+func (f spillAdmissionFunc) NewKeptHold() KeptHold { return NewSimpleKeptHold(f) }
+
 func TestSettledStreamChargesActualPreviewBytes(t *testing.T) {
 	state := &retainedPreviewBytes{}
 	out, err := RetainScreenedStream(t.Context(), ScreenedReader(io.NopCloser(bytes.NewReader(nil))), StreamSpillOptions{

@@ -91,6 +91,10 @@ func (q *evictingSpillQuota) ReserveSpill(_ context.Context, n int64) (func(), e
 	return func() { q.held -= n }, nil
 }
 
+func (q *evictingSpillQuota) NewSpillHold() tooloutput.SpillHold {
+	return tooloutput.NewSimpleSpillHold(q)
+}
+
 func TestSedBackupShortPipePreservesOlderOutputAndLargePipeMakesRoom(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

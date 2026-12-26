@@ -316,3 +316,94 @@ func TestReserveFreeNeverDeletesKeptOutput(t *testing.T) {
 		t.Fatalf("states after ReserveFree = %s; want %s", got, want)
 	}
 }
+
+func TestHoldSettleCountsTextOnceUnderConcurrentRequester(t *testing.T) {
+	// Total=100, Start=10 -> text ceiling=90.
+	// Older kept output (30) + Program 1's new text (30) + Program 2's request (30) = 90 (just fits).
+	// If Program 2 ever saw both Program 1's committed row (30) and its reservation (30),
+	// the total would be 120 > 90 and "old" would be evicted.
+	for _, holdPoint := range []string{"before_commit", "after_commit"} {
+		t.Run(holdPoint, func(t *testing.T) {
+			c := newChat(t)
+			c.keep(t, "old", at(0), 30)
+			c.step(t, 1)
+			c.step(t, 2)
+
+			var removed []string
+			space := c.open(t, func(_ context.Context, id string) error {
+				removed = append(removed, id)
+				return nil
+			})
+
+			hold := space.NewKeptHold()
+			testutil.FailErr(t, "reserve part 1", hold.ReserveEntry(t.Context(), 10))
+			testutil.FailErr(t, "reserve part 2", hold.ReserveText(t.Context(), 20))
+
+			reached := make(chan struct{})
+			releaseHold := make(chan struct{})
+			settleDone := make(chan error, 1)
+			go func() {
+				settleDone <- hold.Settle(func() error {
+					if holdPoint == "before_commit" {
+						close(reached)
+						<-releaseHold
+					}
+					c.keep(t, "new", at(3), 30)
+					if holdPoint == "after_commit" {
+						close(reached)
+						<-releaseHold
+					}
+					return nil
+				})
+			}()
+
+			<-reached
+			reqDone := make(chan error, 1)
+			var rel2 func()
+			go func() {
+				var err error
+				rel2, err = space.ReserveText(t.Context(), 30)
+				reqDone <- err
+			}()
+
+			// Let Program 2 attempt to acquire Space.mu while Program 1 is held,
+			// then release Program 1 so Settle finishes.
+			close(releaseHold)
+			testutil.FailErr(t, "settle program 1", <-settleDone)
+			testutil.FailErr(t, "program 2 reserve text", <-reqDone)
+			rel2()
+
+			if len(removed) != 0 {
+				t.Fatalf("evicted older output that still fit: removed=%v", removed)
+			}
+			if got, want := c.states(t), "new present 30, old present 30"; got != want {
+				t.Fatalf("states = %s; want %s", got, want)
+			}
+		})
+	}
+
+	t.Run("failed_commit_keeps_reservation_and_close_releases_all_parts", func(t *testing.T) {
+		c := newChat(t)
+		c.keep(t, "old", at(0), 60)
+		c.step(t, 1)
+		c.step(t, 2)
+
+		space := c.open(t, func(_ context.Context, _ string) error { return nil })
+		hold := space.NewKeptHold()
+		testutil.FailErr(t, "reserve part 1", hold.ReserveEntry(t.Context(), 10))
+		testutil.FailErr(t, "reserve part 2", hold.ReserveText(t.Context(), 20))
+
+		boom := errors.New("commit failed")
+		if err := hold.Settle(func() error { return boom }); !errors.Is(err, boom) {
+			t.Fatalf("Settle err = %v, want %v", err, boom)
+		}
+		var limit *outputspace.LimitError
+		if _, err := space.ReserveFreeText(t.Context(), 1); !errors.As(err, &limit) {
+			t.Fatalf("reservation lost after failed Settle: err = %v", err)
+		}
+		hold.Close()
+		rel, err := space.ReserveFreeText(t.Context(), 30)
+		testutil.FailErr(t, "all 30 bytes available after Close", err)
+		rel()
+	})
+}

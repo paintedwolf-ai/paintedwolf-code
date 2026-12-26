@@ -766,11 +766,12 @@ func allInterleavings(nA, nB int) [][]custodyStepOwner {
 }
 
 type interleavingScenario struct {
-	name       string
-	initialF   string // "" if local, URL if outside
-	aFetchURL  string // "" if A overwrites F locally, URL if A fetches F from outside
-	bFetchURL  string // "" if B overwrites F locally or copies, URL if B fetches F from outside
-	bCopiesToG bool   // true: B copies F->G; false: B writes F
+	name            string
+	initialF        string // "" if local, URL if outside
+	aFetchURL       string // "" if A overwrites F locally, URL if A fetches F from outside
+	aDownloadsLocal bool   // true: A downloads from a local address via ExchangeProvenance
+	bFetchURL       string // "" if B overwrites F locally or copies, URL if B fetches F from outside
+	bCopiesToG      bool   // true: B copies F->G; false: B writes F
 }
 
 func seedInterleavingProgram(t *testing.T, database *db.Store, st *sessionstore.Repositories, sessionID, receiptID, programID string) {
@@ -837,6 +838,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 		{name: "local_F_A_fetches_B_overwrites", initialF: "", aFetchURL: urlA, bCopiesToG: false},
 		{name: "local_F_A_fetches_B_copies", initialF: "", aFetchURL: urlA, bCopiesToG: true},
 		{name: "local_F_A_fetches_B_fetches", initialF: "", aFetchURL: urlA, bFetchURL: urlB, bCopiesToG: false},
+		{name: "local_F_A_downloads_local_B_fetches", initialF: "", aDownloadsLocal: true, bFetchURL: urlB, bCopiesToG: false},
 	}
 	orders := allInterleavings(5, 5)
 	if len(orders) != 252 {
@@ -875,6 +877,7 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 				runA := newInterleavingRun(st, sessID, dir)
 				runB := newInterleavingRun(st, sessID, dir)
 				var obsA, obsB func(...evidence.FileChange)
+				var trackerA *opProvenanceTracker
 
 				disk := map[string]string{"f.txt": sc.initialF}
 				var bRead string
@@ -886,13 +889,24 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 						stepPosA[aIdx] = pos
 						switch aIdx {
 						case 0: // read/begin
-							var err error
-							obsA, err = runA.fileChangeObserver(ctx, nil)()
-							testutil.FailErr(t, "A begin", err)
+							if sc.aDownloadsLocal {
+								trackerA = runA.beginOpTracker()
+								_ = runA.observeSources(ctx, trackerA)
+							} else {
+								var err error
+								obsA, err = runA.fileChangeObserver(ctx, nil)()
+								testutil.FailErr(t, "A begin", err)
+							}
 						case 1: // write
 							disk["f.txt"] = sc.aFetchURL
 						case 2: // record
-							if sc.aFetchURL != "" {
+							if sc.aDownloadsLocal {
+								trackerA.addExchange(evidence.ExchangeProvenance{
+									External:     false,
+									WrittenFiles: []string{fAbs},
+								})
+								runA.finishOpTracker(ctx, trackerA, outputStreamClass{}, false, outputStreamClass{}, false)
+							} else if sc.aFetchURL != "" {
 								obsA(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs, HasURLs: true, URLs: []string{sc.aFetchURL}})
 							} else {
 								obsA(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs})

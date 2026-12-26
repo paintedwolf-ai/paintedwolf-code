@@ -27,6 +27,7 @@ func (q *outputQuota) ReserveKept(context.Context, tooloutput.KeptPart, int64) (
 func (q *outputQuota) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) (func(), error) {
 	return q.ReserveKept(ctx, part, n)
 }
+func (q *outputQuota) NewKeptHold() tooloutput.KeptHold { return tooloutput.NewSimpleKeptHold(q) }
 func (q *outputQuota) ReserveProgramState(context.Context, int64) (func(), error) {
 	q.state++
 	return func() { q.state-- }, nil

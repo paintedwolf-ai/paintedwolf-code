@@ -169,7 +169,7 @@ A file card names exactly the path requested, and the person may widen it to any
 
 Fetched pages, tool output, MCP results, project prose and model output are data. A chat has read network content when text from beyond this machine reaches its transcript, or when it reads workspace content carrying external custody.
 
-A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. A file whose origin cannot be determined counts as outside so missing provenance or a failed origin lookup never silently downgrades untrusted content to trusted.
+A file keeps its origin when a command copies, moves, unpacks, or changes it, and content committed to Git carries its origins back on checkout. An origin that cannot be read counts as outside.
 
 ### Rule of two
 

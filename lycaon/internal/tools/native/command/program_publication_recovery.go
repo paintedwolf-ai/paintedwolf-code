@@ -189,6 +189,45 @@ func (s *sessionOutputResources) ReserveFreeKept(ctx context.Context, part toolo
 	return release, spaceLimit(err)
 }
 
+func (s *sessionOutputResources) NewKeptHold() tooloutput.KeptHold {
+	return &spaceKeptHold{hold: s.space.NewKeptHold()}
+}
+
+func (s *sessionOutputResources) NewSpillHold() tooloutput.SpillHold {
+	return &spaceSpillHold{hold: s.space.NewRunningHold()}
+}
+
+type spaceKeptHold struct{ hold *outputspace.Hold }
+
+func (h *spaceKeptHold) ReserveKept(ctx context.Context, part tooloutput.KeptPart, n int64) error {
+	if part == tooloutput.KeptText {
+		return spaceLimit(h.hold.ReserveText(ctx, n))
+	}
+	return spaceLimit(h.hold.ReserveEntry(ctx, n))
+}
+
+func (h *spaceKeptHold) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, n int64) error {
+	if part == tooloutput.KeptText {
+		return spaceLimit(h.hold.ReserveFreeText(ctx, n))
+	}
+	return spaceLimit(h.hold.ReserveFreeEntry(ctx, n))
+}
+
+func (h *spaceKeptHold) Settle(commit func() error) error { return h.hold.Settle(commit) }
+func (h *spaceKeptHold) Close()                           { h.hold.Close() }
+
+type spaceSpillHold struct{ hold *outputspace.Hold }
+
+func (h *spaceSpillHold) ReserveSpill(ctx context.Context, n int64) error {
+	return spaceLimit(h.hold.ReserveRunning(ctx, n))
+}
+
+func (h *spaceSpillHold) ReserveFreeSpill(ctx context.Context, n int64) error {
+	return spaceLimit(h.hold.ReserveFreeRunning(ctx, n))
+}
+
+func (h *spaceSpillHold) Close() { h.hold.Close() }
+
 // outputReleased reports whether a file of the session's output folder made room
 // for newer output.
 func (s *sessionOutputResources) outputReleased(ctx context.Context, rel string) (bool, error) {

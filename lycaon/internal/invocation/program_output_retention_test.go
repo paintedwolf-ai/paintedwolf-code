@@ -236,6 +236,29 @@ func (a spaceAdmission) ReserveFreeKept(ctx context.Context, part tooloutput.Kep
 	return a.space.ReserveFreeEntry(ctx, bytes)
 }
 
+func (a spaceAdmission) NewKeptHold() tooloutput.KeptHold {
+	return &spaceKeptHoldAdapter{hold: a.space.NewKeptHold()}
+}
+
+type spaceKeptHoldAdapter struct{ hold *outputspace.Hold }
+
+func (h *spaceKeptHoldAdapter) ReserveKept(ctx context.Context, part tooloutput.KeptPart, bytes int64) error {
+	if part == tooloutput.KeptText {
+		return h.hold.ReserveText(ctx, bytes)
+	}
+	return h.hold.ReserveEntry(ctx, bytes)
+}
+
+func (h *spaceKeptHoldAdapter) ReserveFreeKept(ctx context.Context, part tooloutput.KeptPart, bytes int64) error {
+	if part == tooloutput.KeptText {
+		return h.hold.ReserveFreeText(ctx, bytes)
+	}
+	return h.hold.ReserveFreeEntry(ctx, bytes)
+}
+
+func (h *spaceKeptHoldAdapter) Settle(commit func() error) error { return h.hold.Settle(commit) }
+func (h *spaceKeptHoldAdapter) Close()                           { h.hold.Close() }
+
 func TestRetainScreenedStreamAtLimitDoesNotDeleteOrCutOnSpeculation(t *testing.T) {
 	cases := []struct {
 		name      string

@@ -106,11 +106,10 @@ func (s *Space) ReserveFreeRunning(ctx context.Context, bytes int64) (func(), er
 func (s *Space) reserveRunning(ctx context.Context, bytes int64, allowEvict bool) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	most := max(int64(0), s.limits.Total-s.limits.Result-s.limits.Start)
-	if bytes < 0 || s.running+bytes > most {
-		return nil, &LimitError{Maximum: most, Observed: s.running + bytes}
+	if err := s.admitRunningLocked(ctx, bytes, allowEvict); err != nil {
+		return nil, err
 	}
-	return s.admit(ctx, &s.running, s.limits.Total, bytes, allowEvict)
+	return s.singleRelease(&s.running, bytes), nil
 }
 
 // ReserveText admits text that is cut where the room ends, making room if
@@ -118,7 +117,10 @@ func (s *Space) reserveRunning(ctx context.Context, bytes int64, allowEvict bool
 func (s *Space) ReserveText(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.admit(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, true)
+	if err := s.admitLocked(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, true); err != nil {
+		return nil, err
+	}
+	return s.singleRelease(&s.storing, bytes), nil
 }
 
 // ReserveFreeText admits text only from free room, never releasing kept output.
@@ -126,14 +128,20 @@ func (s *Space) ReserveText(ctx context.Context, bytes int64) (func(), error) {
 func (s *Space) ReserveFreeText(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.admit(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, false)
+	if err := s.admitLocked(ctx, &s.storing, s.limits.Total-s.limits.Start, bytes, false); err != nil {
+		return nil, err
+	}
+	return s.singleRelease(&s.storing, bytes), nil
 }
 
 // ReserveEntry admits what a call cannot go on without, making room if needed.
 func (s *Space) ReserveEntry(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.admit(ctx, &s.storing, s.limits.Total, bytes, true)
+	if err := s.admitLocked(ctx, &s.storing, s.limits.Total, bytes, true); err != nil {
+		return nil, err
+	}
+	return s.singleRelease(&s.storing, bytes), nil
 }
 
 // ReserveFreeEntry admits entry bytes only from free room, never releasing kept
@@ -141,16 +149,27 @@ func (s *Space) ReserveEntry(ctx context.Context, bytes int64) (func(), error) {
 func (s *Space) ReserveFreeEntry(ctx context.Context, bytes int64) (func(), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.admit(ctx, &s.storing, s.limits.Total, bytes, false)
+	if err := s.admitLocked(ctx, &s.storing, s.limits.Total, bytes, false); err != nil {
+		return nil, err
+	}
+	return s.singleRelease(&s.storing, bytes), nil
 }
 
-func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64, allowEvict bool) (func(), error) {
+func (s *Space) admitRunningLocked(ctx context.Context, bytes int64, allowEvict bool) error {
+	most := max(int64(0), s.limits.Total-s.limits.Result-s.limits.Start)
+	if bytes < 0 || s.running+bytes > most {
+		return &LimitError{Maximum: most, Observed: s.running + bytes}
+	}
+	return s.admitLocked(ctx, &s.running, s.limits.Total, bytes, allowEvict)
+}
+
+func (s *Space) admitLocked(ctx context.Context, account *int64, ceiling, bytes int64, allowEvict bool) error {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	reserved := s.running + s.storing + bytes
 	if bytes < 0 || reserved > ceiling {
-		return nil, &LimitError{Maximum: ceiling, Observed: reserved}
+		return &LimitError{Maximum: ceiling, Observed: reserved}
 	}
 	var err error
 	if allowEvict {
@@ -159,9 +178,13 @@ func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64,
 		err = s.freeRoom(ctx, ceiling, reserved)
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	*account += bytes
+	return nil
+}
+
+func (s *Space) singleRelease(account *int64, bytes int64) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -172,7 +195,112 @@ func (s *Space) admit(ctx context.Context, account *int64, ceiling, bytes int64,
 				s.kept = -1 // a row may count these bytes now
 			}
 		})
-	}, nil
+	}
+}
+
+// Hold is one multi-part reservation in a Space. All parts are given back
+// together under Space.mu, either on Close or atomically with a durable commit
+// in Settle.
+type Hold struct {
+	space   *Space
+	account *int64
+	bytes   int64
+}
+
+// NewRunningHold opens a multi-part reservation for a running program's working files.
+func (s *Space) NewRunningHold() *Hold {
+	return &Hold{space: s, account: &s.running}
+}
+
+// NewKeptHold opens a multi-part reservation for one text being stored.
+func (s *Space) NewKeptHold() *Hold {
+	return &Hold{space: s, account: &s.storing}
+}
+
+func (h *Hold) ReserveRunning(ctx context.Context, bytes int64) error {
+	return h.reserveRunning(ctx, bytes, true)
+}
+
+func (h *Hold) ReserveFreeRunning(ctx context.Context, bytes int64) error {
+	return h.reserveRunning(ctx, bytes, false)
+}
+
+func (h *Hold) reserveRunning(ctx context.Context, bytes int64, allowEvict bool) error {
+	s := h.space
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.admitRunningLocked(ctx, bytes, allowEvict); err != nil {
+		return err
+	}
+	h.bytes += bytes
+	return nil
+}
+
+func (h *Hold) ReserveText(ctx context.Context, bytes int64) error {
+	return h.reserveStoring(ctx, h.space.limits.Total-h.space.limits.Start, bytes, true)
+}
+
+func (h *Hold) ReserveFreeText(ctx context.Context, bytes int64) error {
+	return h.reserveStoring(ctx, h.space.limits.Total-h.space.limits.Start, bytes, false)
+}
+
+func (h *Hold) ReserveEntry(ctx context.Context, bytes int64) error {
+	return h.reserveStoring(ctx, h.space.limits.Total, bytes, true)
+}
+
+func (h *Hold) ReserveFreeEntry(ctx context.Context, bytes int64) error {
+	return h.reserveStoring(ctx, h.space.limits.Total, bytes, false)
+}
+
+func (h *Hold) reserveStoring(ctx context.Context, ceiling, bytes int64, allowEvict bool) error {
+	s := h.space
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.admitLocked(ctx, &s.storing, ceiling, bytes, allowEvict); err != nil {
+		return err
+	}
+	h.bytes += bytes
+	return nil
+}
+
+// Settle commits the durable record and releases every part of the Hold as one
+// step under Space.mu. persist must open its database transaction inside the
+// callback so Space.mu is always taken before any database lock. If persist
+// fails, the reservation stays intact.
+func (h *Hold) Settle(persist func() error) error {
+	if h == nil || h.space == nil {
+		return persist()
+	}
+	s := h.space
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := persist(); err != nil {
+		return err
+	}
+	h.releaseLocked()
+	return nil
+}
+
+// Close releases every part of the Hold in one step under Space.mu.
+func (h *Hold) Close() {
+	if h == nil || h.space == nil {
+		return
+	}
+	s := h.space
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h.releaseLocked()
+}
+
+func (h *Hold) releaseLocked() {
+	if h.bytes == 0 {
+		return
+	}
+	*h.account -= h.bytes
+	h.bytes = 0
+	if h.account == &h.space.storing {
+		h.space.kept = -1
+	}
 }
 
 // freeRoom reports whether reserved bytes already fit beside kept output

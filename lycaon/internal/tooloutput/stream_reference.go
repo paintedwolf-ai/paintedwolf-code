@@ -69,10 +69,9 @@ func (s *StreamSpill) Attach(ctx context.Context, persist func(context.Context, 
 	if busy {
 		return fmt.Errorf("stream body still has active readers or is closing")
 	}
-	if err := persist(ctx, s.reference); err != nil {
+	if err := body.settle(func() error { return persist(ctx, s.reference) }); err != nil {
 		return err
 	}
-	body.settle()
 	s.body = nil
 	s.closed = true
 	s.releaseDisplay()

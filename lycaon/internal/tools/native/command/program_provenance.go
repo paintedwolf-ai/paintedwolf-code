@@ -60,6 +60,12 @@ type opProvenanceTracker struct {
 	originURLs []string
 	// inPipe is the upstream pipe this op reads from, if any.
 	inPipe originPipeReader
+	// beforeOnce captures the pre-write custody snapshot once when the op
+	// begins, shared by both file changes and downloads.
+	beforeOnce   sync.Once
+	beforeStored evidence.RecordedOrigins
+	beforeSeqs   map[string]int
+	beforeErr    error
 }
 
 type opTrackerContextKey struct{}
@@ -219,8 +225,24 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 	return &opProvenanceTracker{}
 }
 
+// captureBeforeCustody reads the operation's pre-write custody snapshot once
+// and stores it on tracker for both file changes and downloads.
+func (r *programRun) captureBeforeCustody(ctx context.Context, tracker *opProvenanceTracker) (evidence.RecordedOrigins, map[string]int, error) {
+	if r == nil {
+		return evidence.RecordedOrigins{}, nil, nil
+	}
+	if tracker == nil {
+		return r.storedCustody(ctx)
+	}
+	tracker.beforeOnce.Do(func() {
+		tracker.beforeStored, tracker.beforeSeqs, tracker.beforeErr = r.storedCustody(ctx)
+	})
+	return tracker.beforeStored, tracker.beforeSeqs, tracker.beforeErr
+}
+
 // observeSources lets an operation report what it reads, receives and changes.
 func (r *programRun) observeSources(ctx context.Context, tracker *opProvenanceTracker) context.Context {
+	_, _, _ = r.captureBeforeCustody(ctx, tracker)
 	changes := r.fileChangeObserver(ctx, tracker)
 	ctx = withOpTracker(ctx, tracker)
 	ctx = evidence.WithExchangeProvenanceObserver(ctx, tracker.addExchange)
@@ -266,10 +288,10 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 		var seqs map[string]int
 		if len(ex.WrittenFiles) > 0 {
-			if _, currentSeqs, custodyErr := r.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
-				r.recordCustodyError(custodyErr)
+			if tracker.beforeErr != nil {
+				r.recordCustodyError(tracker.beforeErr)
 			} else {
-				seqs = currentSeqs
+				seqs = tracker.beforeSeqs
 			}
 		}
 		if !ex.External || len(ex.ObservedURLs) == 0 {

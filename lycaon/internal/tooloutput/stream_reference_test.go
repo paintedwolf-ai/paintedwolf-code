@@ -24,6 +24,7 @@ func (q *referenceQuota) ReserveKept(context.Context, KeptPart, int64) (func(), 
 func (q *referenceQuota) ReserveFreeKept(ctx context.Context, part KeptPart, n int64) (func(), error) {
 	return q.ReserveKept(ctx, part, n)
 }
+func (q *referenceQuota) NewKeptHold() KeptHold { return NewSimpleKeptHold(q) }
 func (q *referenceQuota) ReserveProgramState(context.Context, int64) (func(), error) {
 	q.state++
 	return func() { q.state-- }, nil
@@ -202,6 +203,29 @@ func (a spaceKeptAdmission) ReserveFreeKept(ctx context.Context, part KeptPart, 
 	}
 	return a.space.ReserveFreeEntry(ctx, bytes)
 }
+
+func (a spaceKeptAdmission) NewKeptHold() KeptHold {
+	return &spaceKeptHoldTest{hold: a.space.NewKeptHold()}
+}
+
+type spaceKeptHoldTest struct{ hold *outputspace.Hold }
+
+func (h *spaceKeptHoldTest) ReserveKept(ctx context.Context, part KeptPart, bytes int64) error {
+	if part == KeptText {
+		return h.hold.ReserveText(ctx, bytes)
+	}
+	return h.hold.ReserveEntry(ctx, bytes)
+}
+
+func (h *spaceKeptHoldTest) ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) error {
+	if part == KeptText {
+		return h.hold.ReserveFreeText(ctx, bytes)
+	}
+	return h.hold.ReserveFreeEntry(ctx, bytes)
+}
+
+func (h *spaceKeptHoldTest) Settle(commit func() error) error { return h.hold.Settle(commit) }
+func (h *spaceKeptHoldTest) Close()                           { h.hold.Close() }
 
 func TestLargestPublishedIncompressibleResultFitsBesideRunningPrograms(t *testing.T) {
 	if got := PublishedResultDiskBytes(256 << 20); got+(4<<20) >= 1<<30 {

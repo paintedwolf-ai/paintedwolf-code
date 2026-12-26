@@ -5,6 +5,23 @@ import (
 	"fmt"
 )
 
+// KeptHold is a multi-part reservation for one kept text. All parts are given
+// back together on Close or atomically with a durable commit in Settle.
+type KeptHold interface {
+	ReserveKept(ctx context.Context, part KeptPart, bytes int64) error
+	ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) error
+	Settle(commit func() error) error
+	Close()
+}
+
+// SpillHold is a multi-part reservation for one working file of a running
+// program. All parts are given back together on Close.
+type SpillHold interface {
+	ReserveSpill(ctx context.Context, bytes int64) error
+	ReserveFreeSpill(ctx context.Context, bytes int64) error
+	Close()
+}
+
 // KeptAdmission admits what a stream leaves on disk before it is written.
 type KeptAdmission interface {
 	// ReserveKept admits bytes that are present, making room if needed.
@@ -12,6 +29,8 @@ type KeptAdmission interface {
 	// ReserveFreeKept admits bytes in advance from free room only, never
 	// releasing kept output.
 	ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) (release func(), err error)
+	// NewKeptHold opens a multi-part reservation whose parts settle or release together.
+	NewKeptHold() KeptHold
 }
 
 // KeptPart says what becomes of a stream that finds no room.
@@ -38,29 +57,33 @@ const (
 // bytes that are already present.
 type Room struct {
 	ctx         context.Context
-	reserve     func(context.Context, int64) (func(), error)
-	reserveFree func(context.Context, int64) (func(), error)
+	reserve     func(context.Context, int64) error
+	reserveFree func(context.Context, int64) error
+	settle      func(func() error) error
+	closeHold   func()
 	reserved    int64
-	releases    []func()
 }
 
 // NewSpillRoom accounts for one growing working file of a running program.
 func NewSpillRoom(ctx context.Context, admission SpillAdmission) *Room {
+	hold := admission.NewSpillHold()
 	return &Room{
 		ctx:         ctx,
-		reserve:     admission.ReserveSpill,
-		reserveFree: admission.ReserveFreeSpill,
+		reserve:     hold.ReserveSpill,
+		reserveFree: hold.ReserveFreeSpill,
+		closeHold:   hold.Close,
 	}
 }
 
 func newKeptRoom(ctx context.Context, admission KeptAdmission, published bool) (*Room, error) {
 	part := KeptEntry
+	hold := admission.NewKeptHold()
 	room := &Room{
-		ctx:     ctx,
-		reserve: func(ctx context.Context, bytes int64) (func(), error) { return admission.ReserveKept(ctx, part, bytes) },
-		reserveFree: func(ctx context.Context, bytes int64) (func(), error) {
-			return admission.ReserveFreeKept(ctx, part, bytes)
-		},
+		ctx:         ctx,
+		reserve:     func(ctx context.Context, bytes int64) error { return hold.ReserveKept(ctx, part, bytes) },
+		reserveFree: func(ctx context.Context, bytes int64) error { return hold.ReserveFreeKept(ctx, part, bytes) },
+		settle:      hold.Settle,
+		closeHold:   hold.Close,
 	}
 	if err := room.admit(keptFrameBytes(published), room.reserve); err != nil {
 		return nil, err
@@ -88,26 +111,128 @@ func (r *Room) Grow(bytes int64) error {
 	return r.admit(bytes-r.reserved, r.reserve)
 }
 
-func (r *Room) admit(bytes int64, fn func(context.Context, int64) (func(), error)) error {
-	release, err := fn(r.ctx, bytes)
+func (r *Room) admit(bytes int64, fn func(context.Context, int64) error) error {
+	if err := fn(r.ctx, bytes); err != nil {
+		return err
+	}
+	r.reserved += bytes
+	return nil
+}
+
+// Settle commits the durable record and releases every reservation held by the
+// room in one step. On commit failure, all reservations stay intact.
+func (r *Room) Settle(commit func() error) error {
+	if r.settle == nil {
+		if err := commit(); err != nil {
+			return err
+		}
+		r.Close()
+		return nil
+	}
+	if err := r.settle(commit); err != nil {
+		return err
+	}
+	r.reserved = 0
+	return nil
+}
+
+// Close releases every reservation held by the room in one step.
+func (r *Room) Close() {
+	if r.closeHold != nil {
+		r.closeHold()
+	}
+	r.reserved = 0
+}
+
+// NewSimpleKeptHold adapts a standalone KeptAdmission for test doubles that do
+// not share a database-backed Space.
+func NewSimpleKeptHold(admission KeptAdmission) KeptHold {
+	return &simpleKeptHold{admission: admission}
+}
+
+type simpleKeptHold struct {
+	admission KeptAdmission
+	releases  []func()
+}
+
+func (h *simpleKeptHold) ReserveKept(ctx context.Context, part KeptPart, bytes int64) error {
+	release, err := h.admission.ReserveKept(ctx, part, bytes)
 	if err != nil {
 		return err
 	}
 	if release == nil {
 		return fmt.Errorf("output space admission returned no release")
 	}
-	r.reserved += bytes
-	r.releases = append(r.releases, release)
+	h.releases = append(h.releases, release)
 	return nil
 }
 
-// Close releases every reservation held by the room.
-func (r *Room) Close() {
-	for _, release := range r.releases {
+func (h *simpleKeptHold) ReserveFreeKept(ctx context.Context, part KeptPart, bytes int64) error {
+	release, err := h.admission.ReserveFreeKept(ctx, part, bytes)
+	if err != nil {
+		return err
+	}
+	if release == nil {
+		return fmt.Errorf("output space admission returned no release")
+	}
+	h.releases = append(h.releases, release)
+	return nil
+}
+
+func (h *simpleKeptHold) Settle(commit func() error) error {
+	if err := commit(); err != nil {
+		return err
+	}
+	h.Close()
+	return nil
+}
+
+func (h *simpleKeptHold) Close() {
+	for _, release := range h.releases {
 		release()
 	}
-	r.releases = nil
-	r.reserved = 0
+	h.releases = nil
+}
+
+// NewSimpleSpillHold adapts a standalone SpillAdmission for test doubles.
+func NewSimpleSpillHold(admission SpillAdmission) SpillHold {
+	return &simpleSpillHold{admission: admission}
+}
+
+type simpleSpillHold struct {
+	admission SpillAdmission
+	releases  []func()
+}
+
+func (h *simpleSpillHold) ReserveSpill(ctx context.Context, bytes int64) error {
+	release, err := h.admission.ReserveSpill(ctx, bytes)
+	if err != nil {
+		return err
+	}
+	if release == nil {
+		return fmt.Errorf("output space admission returned no release")
+	}
+	h.releases = append(h.releases, release)
+	return nil
+}
+
+func (h *simpleSpillHold) ReserveFreeSpill(ctx context.Context, bytes int64) error {
+	release, err := h.admission.ReserveFreeSpill(ctx, bytes)
+	if err != nil {
+		return err
+	}
+	if release == nil {
+		return fmt.Errorf("output space admission returned no release")
+	}
+	h.releases = append(h.releases, release)
+	return nil
+}
+
+func (h *simpleSpillHold) Close() {
+	for _, release := range h.releases {
+		release()
+	}
+	h.releases = nil
 }
 
 // RetainedFrameBytes covers the framing and filesystem slack of one stored file.

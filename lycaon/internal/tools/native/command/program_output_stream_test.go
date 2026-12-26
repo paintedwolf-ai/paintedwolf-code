@@ -53,6 +53,14 @@ func (a *outputSpillAccount) ReserveFreeKept(ctx context.Context, _ tooloutput.K
 	return a.ReserveSpill(ctx, n)
 }
 
+func (a *outputSpillAccount) NewKeptHold() tooloutput.KeptHold {
+	return tooloutput.NewSimpleKeptHold(a)
+}
+
+func (a *outputSpillAccount) NewSpillHold() tooloutput.SpillHold {
+	return tooloutput.NewSimpleSpillHold(a)
+}
+
 func TestProgramStreamPreservesBytesAndSnapshotBeyondFormerCeiling(t *testing.T) {
 	account := &outputSpillAccount{}
 	stream := newProgramStream(t.Context(), 32<<20, account, nil)

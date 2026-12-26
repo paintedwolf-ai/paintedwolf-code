@@ -1116,6 +1116,14 @@ func (a *trackingSpillAdmission) ReserveFreeKept(_ context.Context, _ tooloutput
 	return a.ReserveSpill(context.Background(), n)
 }
 
+func (a *trackingSpillAdmission) NewKeptHold() tooloutput.KeptHold {
+	return tooloutput.NewSimpleKeptHold(a)
+}
+
+func (a *trackingSpillAdmission) NewSpillHold() tooloutput.SpillHold {
+	return tooloutput.NewSimpleSpillHold(a)
+}
+
 func (a *trackingSpillAdmission) ReserveProgramState(_ context.Context, n int64) (func(), error) {
 	return a.ReserveSpill(context.Background(), n)
 }

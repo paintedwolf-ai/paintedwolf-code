@@ -31,6 +31,8 @@ type SpillAdmission interface {
 	// ReserveFreeSpill admits working-file bytes in advance from free room only,
 	// never releasing kept output.
 	ReserveFreeSpill(context.Context, int64) (release func(), err error)
+	// NewSpillHold opens a multi-part reservation whose parts release together.
+	NewSpillHold() SpillHold
 }
 
 type StreamMemoryAdmission interface {

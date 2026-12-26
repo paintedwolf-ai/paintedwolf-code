@@ -64,13 +64,17 @@ func (s *retainedBody) Open(ctx context.Context) (io.ReadCloser, error) {
 	}}, nil
 }
 
-// settle hands the text to the durable record that now counts it.
-func (s *retainedBody) settle() {
+// settle commits the durable record and hands the text over in one step so no
+// concurrent requester sees both the reservation and the committed row.
+func (s *retainedBody) settle(persist func() error) error {
+	if err := s.room.Settle(persist); err != nil {
+		return err
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.closed = true
-	s.room.Close()
+	s.mu.Unlock()
 	s.releaseState()
+	return nil
 }
 
 // Close discards the text unless something else needs it, in which case that
