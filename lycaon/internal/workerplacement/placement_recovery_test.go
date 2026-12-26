@@ -1,0 +1,129 @@
+package workerplacement
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestPlacementIdentifiesReturnedVolumeByMarker(t *testing.T) {
+	for _, replacement := range []string{"missing", "empty", "marked"} {
+		t.Run(replacement, func(t *testing.T) {
+			state := t.TempDir()
+			first := placedFolder(t, state, "first")
+			savePlacementEdit(t, first, "first")
+			testutil.FailErr(t, "detach first", os.Rename(first.Path, first.Path+".first"))
+			if replacement != "missing" {
+				testutil.FailErr(t, "create empty folder", os.Mkdir(first.Path, 0o700))
+			}
+			if replacement == "marked" {
+				testutil.FailErr(t, "mark second folder", writeMarker(first.Path, "second-marker", state))
+			}
+			req := testRequest(state, "second")
+			req.Probe = func(context.Context, string) (bool, error) { return true, nil }
+			next, err := atVolumeRoot(t.Context(), req, req.StateBranches, Volume{Root: first.VolumeRoot})
+			testutil.FailErr(t, "start second worker", err)
+			if next.Folder == nil || next.Folder.ID == first.ID || next.Folder.Path != first.Path ||
+				replacement == "marked" && next.Folder.ID != "second-marker" {
+				t.Fatalf("second worker lost its location: %+v", next)
+			}
+			savePlacementEdit(t, *next.Folder, "second")
+			checkMountedWorker(t, state, "second", *next.Folder)
+			testutil.FailErr(t, "detach second", os.Rename(first.Path, first.Path+".second"))
+			testutil.FailErr(t, "return first", os.Rename(first.Path+".first", first.Path))
+			checkMountedWorker(t, state, "first", first)
+			report, err := Purge(t.Context(), state)
+			testutil.FailErr(t, "purge only the first disk", err)
+			if len(report.Removed) != 1 || len(report.Unavailable) != 1 {
+				t.Fatalf("wrong purge report: %+v", report)
+			}
+			testutil.FailErr(t, "return second", os.Rename(first.Path+".second", first.Path))
+			checkPlacementEdit(t, state, "second")
+		})
+	}
+}
+
+func savePlacementEdit(t *testing.T, folder Folder, job string) {
+	t.Helper()
+	tree := filepath.Join(folder.BranchesRoot(), "k", job)
+	testutil.FailErr(t, "create branch", os.MkdirAll(tree, 0o700))
+	testutil.FailErr(t, "save edit", os.WriteFile(filepath.Join(tree, "edit"), []byte(job), 0o600))
+}
+
+func checkPlacementEdit(t *testing.T, state, job string) {
+	t.Helper()
+	tree, placed, err := PhysicalBranchRoot(state, "k", job)
+	testutil.FailErr(t, "find branch", err)
+	edit, err := os.ReadFile(filepath.Join(tree, "edit"))
+	if err != nil || !placed || string(edit) != job {
+		t.Fatalf("wrong edit for %s: %q placed=%v err=%v", job, edit, placed, err)
+	}
+}
+
+func checkMountedWorker(t *testing.T, state, job string, folder Folder) {
+	t.Helper()
+	available, err := AvailableFolders(state)
+	if err != nil || len(available) != 1 || available[0].ID != folder.ID {
+		t.Fatalf("folders for %s: %+v err=%v", job, available, err)
+	}
+	rows, err := PlacedBranches(state)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("branch rows: %+v err=%v", rows, err)
+	}
+	for _, row := range rows {
+		if row.Available != (row.JobID == job) {
+			t.Fatalf("wrong branch availability for %s: %+v", job, rows)
+		}
+	}
+	checkPlacementEdit(t, state, job)
+}
+
+func TestPlacementResumesEveryFolderWrite(t *testing.T) {
+	steps := []string{"mkdir", "marker stage", "marker", "exclusions", "reservation", "branch base"}
+	for name := range exclusionFiles() {
+		steps = append(steps, name)
+	}
+	for _, step := range steps {
+		t.Run(step, func(t *testing.T) {
+			state := t.TempDir()
+			path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
+			folder := Folder{ID: "existing", Path: path, VolumeRoot: filepath.Dir(path), Kind: KindVolumeRoot}
+			testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
+			if step != "mkdir" && step != "marker stage" {
+				testutil.FailErr(t, "write marker", writeMarker(path, folder.ID, state))
+			}
+			switch step {
+			case "mkdir", "marker":
+			case "reservation", "branch base", "exclusions":
+				testutil.FailErr(t, "write exclusions", writeExclusions(path))
+				if step != "exclusions" {
+					registry := Registry{FormatVersion: registryFormat, Folders: []Folder{folder}, Branches: map[string]string{BranchKey("k", "j"): folder.ID}}
+					testutil.FailErr(t, "save registry", save(state, registry))
+				}
+				if step == "branch base" {
+					testutil.FailErr(t, "make branch base", os.Mkdir(folder.BranchesRoot(), 0o700))
+				}
+			default:
+				target := step
+				if step == "marker stage" {
+					target = markerFileName
+				}
+				tmp := filepath.Join(path, "."+target+".0123456789abcdef01234567.tmp")
+				testutil.FailErr(t, "interrupt write", os.WriteFile(tmp, []byte("partial"), 0o600))
+			}
+			decision, err := reserve(t.Context(), testRequest(state, "j"), path, KindVolumeRoot)
+			testutil.FailErr(t, "resume", err)
+			savePlacementEdit(t, *decision.Folder, "j")
+			checkPlacementEdit(t, state, "j")
+			testutil.FailErr(t, "finish edit", os.Remove(filepath.Join(decision.Base, "k", "j", "edit")))
+			testutil.FailErr(t, "release", ForgetBranch(t.Context(), state, "k", "j"))
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Fatalf("folder remained after last release: %v", err)
+			}
+		})
+	}
+}
