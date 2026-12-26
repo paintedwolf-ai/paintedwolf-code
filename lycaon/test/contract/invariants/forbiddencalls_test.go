@@ -859,7 +859,8 @@ func TestLaneBaseFromWorkerDependenciesInvariant(t *testing.T) {
 		"lycaon/internal/workerlane/facts.go":      "package workerlane\ntype Service struct{}\nfunc (*Service) FactsFor() {}\n",
 		"lycaon/internal/worker/worker_lanes.go":   "package worker\nfunc assign() {}\n",
 		"lycaon/internal/worker/promote_output.go": "package worker\nfunc childOverlaysOf() {}\n",
-		"lycaon/internal/worker/task_worker.go":    "package worker\ntype scope struct{ BaseOverlayID string }\nfunc resolveTaskBaseResultID(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/worker/task_worker.go":    "package worker\ntype scope struct{ BaseOverlayID string }\nfunc resolveTaskBaseResultID(s scope) string { return s.BaseOverlayID }\nfunc bindReviewSubject(s scope) string { return s.BaseOverlayID }\nfunc resolveTaskAddresses(s scope) string { return s.BaseOverlayID }\n",
+		"lycaon/internal/worker/session_page.go":   "package worker\ntype scope struct{ BaseOverlayID string }\nfunc validatePrerequisites(s scope) string { return s.BaseOverlayID }\n",
 	}
 	t.Run("clean with exempt start reader", func(t *testing.T) {
 		t.Parallel()

@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -22,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -56,8 +59,10 @@ func (f *layeredWorkerFixture) enqueueStacked(t *testing.T, baseID string) (stri
 						JobID: baseID, ExecutionTarget: "local",
 					})
 					_, cpID, _ := workspace.BranchCheckpoint(baseTask.WorkspaceRoot)
-					_, _ = records.SettleRound(ctx, actor, workerrecords.Op{ID: "base-s-" + baseID}, baseID, workerrecords.RoundSettlement{
-						ResultID: baseHandle, CheckpointID: cpID,
+					now := timelayout.Format(time.Now().UTC())
+					_, _ = f.db.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', ?)`, baseHandle, baseID, now)
+					_, _ = db.New(f.db).SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{
+						SettledAt: db.NullString(now), CheckpointID: cpID, JobID: baseID,
 					})
 				}
 			}

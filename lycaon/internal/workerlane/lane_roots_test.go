@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/layeredfs/enginepaths"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
