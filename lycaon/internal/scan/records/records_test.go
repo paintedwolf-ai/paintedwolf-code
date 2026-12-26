@@ -244,6 +244,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Status:            api.CodeScanStatusComplete,
 		CoverageStatus:    api.ScanCoverageComplete,
 		FingerprintScheme: "v1",
+		FindingSetID:      "set-1",
 		SourceSnapshotID:  "snap-1",
 		FindingsCount:     1,
 		FindingsByLevel:   map[string]int{"high": 1},
