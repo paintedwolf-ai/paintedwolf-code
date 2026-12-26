@@ -472,6 +472,142 @@ class BatchAdmissionIoTests(unittest.TestCase):
         self.assertGreaterEqual(dedicated_rows["00000000000000000009-req"]["wait"], 20.0)
         self.assertEqual(dedicated_rows["00000000000000000009-req"]["first_blocker"]["kind"], "batch_limit")
 
+        # Record -> replay starting in the middle of a healthy minute (healthy_since=0.0, recording starts at t=45.0):
+        # replay reads the recorded state (not its own empty history) so at t=60.0 the healthy minute completes -> ceiling 16!
+        qdir_mid = self.root / "rec-mid-healthy"
+        qdir_mid.mkdir()
+        q_mid = execution.Queue(qdir_mid, self.root / "h-mid-healthy")
+        for i in range(1, 9):
+            (qdir_mid / f"{i:020d}-req.lease").write_text(json.dumps({
+                "ticket": f"{i:020d}-req", "kind": "request", "state": "sharing",
+                "name": f"check-{i}", "queued_at": 0.0, "workers": 1,
+                "admissions": [{"name": f"check-{i}", "locks": [f"l{i}"], "shared_locks": [], "workers": 1}],
+                "plan": {"names": [f"check-{i}"], "stages": [{"name": f"check-{i}", "kind": "task"}]},
+            }), encoding="utf-8")
+            (qdir_mid / f"{i:020d}-batch.lease").write_text(json.dumps({
+                "ticket": f"{i:020d}-batch", "kind": "batch", "state": "running", "phase": "execution",
+                "name": "verification batch", "members": [f"{i:020d}-req"], "queued_at": 0.0,
+                "started_at": 0.0, "workers": 1,
+            }), encoding="utf-8")
+            (qdir_mid / f"{i:020d}-stage.resource").write_text(json.dumps({
+                "ticket": f"{i:020d}-stage", "batch": f"{i:020d}-batch", "name": f"check-{i}",
+                "state": "running", "workers": 1, "locks": [f"l{i}"], "shared_locks": [],
+                "order": i, "started_at": 0.0, "memory_mib": 2048, "memory_source": "worker_default",
+            }), encoding="utf-8")
+        # Queue already observed 30s of healthy <5% IO before recording begins at t=45.0.
+        for pre_at in (0.0, 15.0, 30.0):
+            with q_mid.locked():
+                io_pressure.record_io_sample(q_mid, now=pre_at, avg60=1.5, platform_name="linux", dedicated=False)
+        with q_mid.locked():
+            io_pressure.record_io_sample(q_mid, now=45.0, avg60=1.5, platform_name="linux", dedicated=False)
+
+        mid_times = [45.0, 60.0, 61.0, 80.0, 100.0]
+        mid_idx = {"n": 0}
+        mid_mono = {"n": 0}
+
+        def _mid_mono():
+            c = mid_mono["n"]
+            mid_mono["n"] += 1
+            if c == 0:
+                return 45.0
+            return mid_times[min(c - 1, len(mid_times) - 1)]
+
+        def _mid_time():
+            return mid_times[min(mid_idx["n"], len(mid_times) - 1)]
+
+        def _mid_sleep(_dt):
+            mid_idx["n"] += 1
+            if mid_idx["n"] >= len(mid_times):
+                return
+            at = mid_times[mid_idx["n"]]
+            if at == 60.0:
+                with q_mid.locked():
+                    io_pressure.record_io_sample(q_mid, now=60.0, avg60=1.5, platform_name="linux", dedicated=False)
+                (qdir_mid / "00000000000000000009-req.lease").write_text(json.dumps({
+                    "ticket": "00000000000000000009-req", "kind": "request", "state": "queued",
+                    "name": "comments:check", "queued_at": 60.0, "workers": 1,
+                    "admissions": [{"name": "comments:check", "locks": ["docs"], "shared_locks": ["docs"], "workers": 1}],
+                    "plan": {"names": ["comments:check"], "stages": [{"name": "comments:check", "kind": "task"}]},
+                }), encoding="utf-8")
+                (qdir_mid / "00000000000000000009-batch.lease").write_text(json.dumps({
+                    "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "capture",
+                    "name": "verification batch", "members": ["00000000000000000009-req"],
+                    "queued_at": 60.0, "started_at": 60.0, "workers": 1,
+                }), encoding="utf-8")
+            elif at == 61.0:
+                (qdir_mid / "00000000000000000009-batch.lease").write_text(json.dumps({
+                    "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "execution",
+                    "name": "verification batch", "members": ["00000000000000000009-req"],
+                    "queued_at": 60.0, "started_at": 60.0, "workers": 1,
+                }), encoding="utf-8")
+                (qdir_mid / "s9-stage.resource").write_text(json.dumps({
+                    "ticket": "s9-stage", "batch": "00000000000000000009-batch",
+                    "name": "comments:check", "state": "running", "workers": 1,
+                    "locks": ["docs"], "shared_locks": ["docs"], "order": int(61.0 * 1e9), "started_at": 61.0,
+                    "memory_mib": 2048, "memory_source": "worker_default",
+                }), encoding="utf-8")
+            elif at == 80.0:
+                (qdir_mid / "00000000000000000001-stage.resource").unlink()
+                (qdir_mid / "00000000000000000001-batch.lease").unlink()
+            elif at == 100.0:
+                (qdir_mid / "s9-stage.resource").unlink()
+                (qdir_mid / "00000000000000000009-batch.lease").unlink()
+
+        buf_mid = io.StringIO()
+        with patch.dict(os.environ, {"PW_TEST_EXECUTION_ROOT": str(qdir_mid)}), \
+                patch.object(queue_trace, "capacity", return_value=48), \
+                patch.object(queue_trace, "dedicated_host", return_value=False), \
+                patch.object(queue_trace, "host_memory_mib",
+                             return_value={"total_mib": 128 * MIB_PER_GIB, "available_mib": 110 * MIB_PER_GIB}), \
+                patch.object(queue_trace.sys, "platform", "linux"), \
+                patch.object(queue_trace.time, "monotonic", side_effect=_mid_mono), \
+                patch.object(queue_trace.time, "time", side_effect=_mid_time), \
+                patch.object(queue_trace.time, "sleep", side_effect=_mid_sleep), \
+                patch("sys.stdout", buf_mid):
+            queue_trace.record(55.0)
+        mid_lines = buf_mid.getvalue().splitlines()
+        mid_header = json.loads(mid_lines[0])
+        self.assertEqual(mid_header["io_pressure_state"]["healthy_since"], 0.0)
+        mid_rows = replay(mid_lines)
+        self.assertAlmostEqual(mid_rows["00000000000000000009-req"]["wait"], 1.0, places=3)
+        self.assertIsNone(mid_rows["00000000000000000009-req"]["first_blocker"])
+
+    def test_stored_io_state_property_matches_unbounded_history_without_sample_list(self):
+        import random
+
+        rng = random.Random(20261226)
+        # Include an explicit >400s pressure-then-hysteresis sequence that would have failed under a 300s list.
+        explicit_seq = [(0.0, 12.0)] + [(10.0 * k, 7.0) for k in range(1, 45)]
+        sequences = [explicit_seq]
+        for _ in range(12):
+            t = 0.0
+            seq = []
+            for _ in range(40):
+                t += rng.choice([5.0, 10.0, 15.0, 20.0])
+                val = rng.choice([None, 1.0, 4.9, 5.0, 7.5, 9.9, 10.0, 15.0])
+                seq.append((t, val))
+            sequences.append(seq)
+
+        for seq_idx, seq in enumerate(sequences):
+            q = execution.Queue(self.root / f"prop-q-{seq_idx}", self.root / f"prop-h-{seq_idx}")
+            history_so_far = []
+            for at, val in seq:
+                history_so_far.append({"at": at, "avg60": val})
+                with q.locked():
+                    step_state = io_pressure.record_io_sample(
+                        q, now=at, avg60=val, platform_name="linux", dedicated=False,
+                    )
+                oracle_state = io_pressure.evaluate_io_pressure(
+                    history_so_far, now=at, platform_name="linux", dedicated=False,
+                )
+                self.assertEqual(step_state, oracle_state)
+            # Persisted file holds only the state fields, never a sample list.
+            stored_file = json.loads(io_pressure.io_pressure_path(q).read_text(encoding="utf-8"))
+            self.assertNotIn("samples", stored_file)
+            if seq_idx == 0:
+                self.assertTrue(step_state["io_pressured"])
+                self.assertFalse(step_state["expansion_allowed"])
+
 
 if __name__ == "__main__":
     unittest.main()

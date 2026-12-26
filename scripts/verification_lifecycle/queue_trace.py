@@ -9,7 +9,11 @@ import time
 
 from verification_lifecycle.admission import batch_limit, host_memory_mib
 from verification_lifecycle.grants import minimum
-from verification_lifecycle.io_pressure import read_io_some_avg60
+from verification_lifecycle.io_pressure import (
+    advance_io_state,
+    read_io_some_avg60,
+    read_stored_io_state_path,
+)
 from verification_lifecycle.thinmint import scheduler_revision
 from verification_plan import stage_key
 from verification_resources import capacity, dedicated_host
@@ -50,15 +54,26 @@ def project_assignment(entry):
     return {"ticket": entry["ticket"]}
 
 
-def _sample_pressure():
+def _sample_pressure(root=None, *, now=None, fallback_state=None):
     mem = host_memory_mib()
-    io_avg60 = read_io_some_avg60()
-    if mem["available_mib"] is None and mem["total_mib"] is None and io_avg60 is None:
-        return None
+    io_state = None
+    if root is not None:
+        state_path = Path(root) / "io-pressure.json"
+        if state_path.is_file():
+            io_state = read_stored_io_state_path(state_path)
+    if io_state is None:
+        io_avg60 = read_io_some_avg60()
+        if io_avg60 is not None or fallback_state is not None:
+            sample_at = time.time() if now is None else float(now)
+            io_state = advance_io_state(fallback_state, sample_at, io_avg60)
+    if mem["available_mib"] is None and mem["total_mib"] is None and io_state is None:
+        return None, fallback_state
     sample = {"available_memory_mib": mem["available_mib"], "memory_total_mib": mem["total_mib"]}
-    if io_avg60 is not None:
-        sample["io_some_avg60"] = io_avg60
-    return sample
+    if io_state is not None:
+        sample["io_pressure_state"] = io_state
+        if io_state.get("last_avg60") is not None:
+            sample["io_some_avg60"] = io_state["last_avg60"]
+    return sample, io_state
 
 
 def observations(root, seconds, *, include_pressure=False):
@@ -69,6 +84,7 @@ def observations(root, seconds, *, include_pressure=False):
     previous_assignments = {}
     stamps = {}
     last_pressure_mono = start_mono
+    fallback_io_state = None
     first = True
     while True:
         current = {}
@@ -104,12 +120,15 @@ def observations(root, seconds, *, include_pressure=False):
         remaining = until - now_mono
         pressure_due = include_pressure and (now_mono - last_pressure_mono) >= 10.0
         if first or changes or assignment_changes or pressure_due or remaining <= 0:
-            row = {"at": time.time(), "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
+            now_wall = time.time()
+            row = {"at": now_wall, "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
                    "changes": changes}
             if assignment_changes:
                 row["assignments"] = assignment_changes
             if include_pressure:
-                pressure = _sample_pressure()
+                pressure, fallback_io_state = _sample_pressure(
+                    root, now=now_wall, fallback_state=fallback_io_state,
+                )
                 if pressure is not None:
                     row["pressure"] = pressure
                     last_pressure_mono = now_mono
@@ -127,14 +146,19 @@ def record(seconds):
     root = Path(os.environ.get("PW_TEST_EXECUTION_ROOT", default))
     cap = capacity()
     mem = host_memory_mib()
+    is_dedicated = dedicated_host()
+    state_path = root / "io-pressure.json"
+    stored_io = read_stored_io_state_path(state_path) if state_path.is_file() else None
     header = {
         "version": 1,
         "capacity": cap,
         "batch_limit": batch_limit(),
         "platform": sys.platform,
-        "dedicated": dedicated_host(),
+        "dedicated": is_dedicated,
         "scheduler_revision": scheduler_revision(),
     }
+    if stored_io is not None:
+        header["io_pressure_state"] = stored_io
     if mem["total_mib"] is not None:
         header["memory_total_mib"] = mem["total_mib"]
     print(json.dumps(header), flush=True)
@@ -185,6 +209,10 @@ def _validate_pressure(pressure):
     for key, value in pressure.items():
         if not isinstance(key, str):
             raise ValueError("invalid pressure key")
+        if key == "io_pressure_state":
+            if value is not None and not isinstance(value, dict):
+                raise ValueError("invalid io_pressure_state")
+            continue
         if value is not None and (type(value) not in (int, float) or not math.isfinite(value) or value < 0):
             raise ValueError(f"invalid pressure value for {key}")
 
@@ -229,6 +257,11 @@ def read_trace_full(lines):
                     header["platform"] = platform
                 if dedicated is not None:
                     header["dedicated"] = dedicated
+                io_state = row.get("io_pressure_state")
+                if io_state is not None:
+                    if not isinstance(io_state, dict):
+                        raise ValueError("invalid io_pressure_state")
+                    header["io_pressure_state"] = io_state
                 continue
             at = row["at"]
             if type(at) not in (int, float) or not math.isfinite(at) or last is not None and at < last:

@@ -29,6 +29,7 @@ from verification_lifecycle.io_pressure import (
     DEFAULT_MAX_ACTIVE_BATCHES,
     compute_batch_limit,
     evaluate_io_pressure,
+    evaluate_stored_io_state,
     is_disk_heavy,
 )
 from verification_lifecycle.memory import (
@@ -54,7 +55,13 @@ def io_context(*, io_state=None, pressure=None, dedicated=None, platform_name=No
         return dict(io_state)
     if isinstance(pressure, dict):
         if isinstance(pressure.get("io_pressure_state"), dict):
-            return dict(pressure["io_pressure_state"])
+            state = pressure["io_pressure_state"]
+            if "expansion_allowed" in state:
+                return dict(state)
+            at = time.time() if now is None else float(now)
+            return evaluate_stored_io_state(
+                state, now=at, platform_name=platform_name, dedicated=False,
+            )
         if isinstance(pressure.get("io_samples"), list):
             at = time.time() if now is None else float(now)
             return evaluate_io_pressure(

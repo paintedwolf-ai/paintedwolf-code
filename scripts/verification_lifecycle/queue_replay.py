@@ -147,8 +147,9 @@ def replay(trace, *, parsed_trace=None, operations_fn=None):
     supports_pressure = "pressure" in adm_params
     supports_io = "io_state" in adm_params
     supports_entries = "entries" in adm_params
-    has_io_pressure = any(
-        isinstance(val, dict) and "io_some_avg60" in val for _, val in pressure_samples
+    has_io_pressure = (
+        isinstance(header.get("io_pressure_state"), dict)
+        or any(isinstance(val, dict) and "io_pressure_state" in val for _, val in pressure_samples)
     )
     replay_platform = header.get("platform") or ("linux" if has_io_pressure else sys.platform)
     leases, jobs = prepare(events, operations_fn=operations_fn)
@@ -187,13 +188,13 @@ def replay(trace, *, parsed_trace=None, operations_fn=None):
         extra_kw = {**mem_kw, **({"pressure": pressure} if supports_pressure else {})}
         effective_ceiling = batch_ceiling
         if admission is not None and supports_io and has_io_pressure:
-            io_samples = [
-                {"at": at, "avg60": val["io_some_avg60"]}
-                for at, val in pressure_samples
-                if at <= now and isinstance(val, dict) and "io_some_avg60" in val
-            ]
+            stored_io = None
+            if isinstance(pressure, dict) and isinstance(pressure.get("io_pressure_state"), dict):
+                stored_io = pressure["io_pressure_state"]
+            elif isinstance(header.get("io_pressure_state"), dict):
+                stored_io = header["io_pressure_state"]
             io_state = admission.io_context(
-                pressure={"io_samples": io_samples},
+                pressure={"io_pressure_state": stored_io} if stored_io is not None else None,
                 dedicated=replay_dedicated,
                 platform_name=replay_platform,
                 now=now,

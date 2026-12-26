@@ -2,8 +2,9 @@
 
 Sources of truth:
 - Live IO pressure: `/proc/pressure/io` `some avg60` via `read_io_some_avg60()`.
-- Persisted IO pressure samples (written under the queue lock, no daemon):
-  `queue.history / "io-pressure.json"` via `record_io_sample()` / `read_io_state()`.
+- Persisted IO pressure state (written under the queue lock, no daemon, no sample list):
+  `queue.history / "io-pressure.json"` (`pressured`, `expanded`, `healthy_since`, `last_at`, `last_avg60`)
+  via `advance_io_state()` / `record_io_sample()` / `read_io_state()`.
 - Active batch ceiling (8 ordinarily; `min(16, ceil(slots/3))` on Linux >24 shared slots with a
   fresh 60s healthy `<5%` window and `<=15s` sample gaps): `compute_batch_limit()`.
 - Cold-build warm keys: `queue.history / "warm-builds.json"` via `record_warm_build()` / `read_warm_builds()`.
@@ -26,7 +27,6 @@ IO_DISABLE_AVG60 = 10.0
 IO_RESTORE_AVG60 = 5.0
 IO_HEALTHY_WINDOW_SECONDS = 60.0
 IO_MAX_SAMPLE_GAP_SECONDS = 15.0
-IO_RETENTION_SECONDS = 300.0
 WARM_BUILD_MAX_KEYS = 256
 
 BUILD_LOCKS = frozenset({"go", "lint", "cargo", "den", "frontend"})
@@ -35,11 +35,43 @@ _IO_PSI_PATH = Path("/proc/pressure/io")
 
 
 def io_pressure_path(queue):
-    return queue.history / "io-pressure.json"
+    return queue.root / "io-pressure.json"
 
 
 def warm_builds_path(queue):
     return queue.history / "warm-builds.json"
+
+
+def initial_io_state():
+    """Return the initial stored IO pressure state before any sample has been observed."""
+    return {
+        "pressured": False,
+        "expanded": False,
+        "healthy_since": None,
+        "last_at": None,
+        "last_avg60": None,
+    }
+
+
+def _normalize_stored_state(raw):
+    if not isinstance(raw, dict):
+        return initial_io_state()
+    healthy_since = raw.get("healthy_since")
+    if type(healthy_since) not in (int, float) or not math.isfinite(healthy_since):
+        healthy_since = None
+    last_at = raw.get("last_at")
+    if type(last_at) not in (int, float) or not math.isfinite(last_at):
+        last_at = None
+    last_avg60 = raw.get("last_avg60")
+    if type(last_avg60) not in (int, float) or not math.isfinite(last_avg60) or last_avg60 < 0.0:
+        last_avg60 = None
+    return {
+        "pressured": bool(raw.get("pressured", False)),
+        "expanded": bool(raw.get("expanded", False)),
+        "healthy_since": None if healthy_since is None else float(healthy_since),
+        "last_at": None if last_at is None else float(last_at),
+        "last_avg60": None if last_avg60 is None else float(last_avg60),
+    }
 
 
 def read_io_some_avg60():
@@ -60,8 +92,54 @@ def read_io_some_avg60():
     return None
 
 
-def evaluate_io_pressure(samples, *, now, platform_name=None, dedicated=False):
-    """Evaluate IO pressure and batch-expansion eligibility from ordered `{at, avg60}` samples."""
+def advance_io_state(stored, at, avg60):
+    """Advance stored IO pressure state by one `(at, avg60)` observation without retaining a sample list."""
+    state = _normalize_stored_state(stored)
+    if type(at) not in (int, float) or not math.isfinite(at):
+        return state
+    sample_at = float(at)
+    if state["last_at"] is not None and sample_at < state["last_at"]:
+        return state
+    if avg60 is not None and (type(avg60) not in (int, float) or not math.isfinite(avg60) or avg60 < 0.0):
+        avg60 = None
+    sample_avg60 = None if avg60 is None else float(avg60)
+
+    pressured = state["pressured"]
+    expanded = state["expanded"]
+    healthy_since = state["healthy_since"]
+    last_at = state["last_at"]
+
+    if last_at is not None and (sample_at - last_at) > IO_MAX_SAMPLE_GAP_SECONDS:
+        healthy_since = None
+        expanded = False
+    if sample_avg60 is None:
+        healthy_since = None
+        expanded = False
+    elif sample_avg60 >= IO_DISABLE_AVG60:
+        pressured = True
+        expanded = False
+        healthy_since = None
+    elif sample_avg60 < IO_RESTORE_AVG60:
+        if healthy_since is None:
+            healthy_since = sample_at
+        if (sample_at - healthy_since) >= IO_HEALTHY_WINDOW_SECONDS:
+            pressured = False
+            expanded = True
+    else:
+        # Hysteresis band [5%, 10%): cannot build a restore window, keeps prior expanded/pressured state.
+        healthy_since = None
+
+    return {
+        "pressured": pressured,
+        "expanded": expanded,
+        "healthy_since": healthy_since,
+        "last_at": sample_at,
+        "last_avg60": sample_avg60,
+    }
+
+
+def evaluate_stored_io_state(stored, *, now, platform_name=None, dedicated=False):
+    """Evaluate admission IO pressure view at `now` from one stored state dict."""
     platform = sys.platform if platform_name is None else platform_name
     if dedicated or platform != "linux":
         return {
@@ -73,68 +151,24 @@ def evaluate_io_pressure(samples, *, now, platform_name=None, dedicated=False):
             "healthy_seconds": 0.0,
             "reason": "dedicated" if dedicated else "unsupported_platform",
         }
-
-    valid = []
-    for item in samples or ():
-        if not isinstance(item, dict):
-            continue
-        at = item.get("at")
-        if type(at) not in (int, float) or not math.isfinite(at) or at > now:
-            continue
-        avg60 = item.get("avg60")
-        if avg60 is not None and (type(avg60) not in (int, float) or not math.isfinite(avg60) or avg60 < 0.0):
-            avg60 = None
-        valid.append((float(at), None if avg60 is None else float(avg60)))
-    valid.sort(key=lambda pair: pair[0])
-
-    if not valid:
+    state = _normalize_stored_state(stored)
+    last_at = state["last_at"]
+    last_avg60 = state["last_avg60"]
+    if last_at is None:
         return {
             "supported": True,
             "fresh": False,
             "expansion_allowed": False,
-            "io_pressured": False,
+            "io_pressured": state["pressured"],
             "avg60": None,
             "healthy_seconds": 0.0,
             "reason": "missing_telemetry",
         }
-
-    expanded = False
-    pressured = False
-    healthy_since = None
-    last_at = None
-    last_avg60 = None
-
-    for at, avg60 in valid:
-        if last_at is not None and (at - last_at) > IO_MAX_SAMPLE_GAP_SECONDS:
-            healthy_since = None
-            expanded = False
-        if avg60 is None:
-            healthy_since = None
-            expanded = False
-        elif avg60 >= IO_DISABLE_AVG60:
-            pressured = True
-            expanded = False
-            healthy_since = None
-        elif avg60 < IO_RESTORE_AVG60:
-            if healthy_since is None:
-                healthy_since = at
-            if (at - healthy_since) >= IO_HEALTHY_WINDOW_SECONDS:
-                pressured = False
-                expanded = True
-        else:
-            # Hysteresis band [5%, 10%): cannot build a restore window, keeps prior expanded/pressured state.
-            healthy_since = None
-        last_at = at
-        last_avg60 = avg60
-
-    fresh = (
-        last_at is not None
-        and last_avg60 is not None
-        and (now - last_at) <= IO_MAX_SAMPLE_GAP_SECONDS
-    )
+    fresh = last_avg60 is not None and (now - last_at) <= IO_MAX_SAMPLE_GAP_SECONDS
+    pressured = state["pressured"]
+    expanded = state["expanded"] if fresh else False
+    healthy_since = state["healthy_since"] if fresh else None
     if not fresh:
-        expanded = False
-        healthy_since = None
         reason = "missing_telemetry" if last_avg60 is None else "stale_telemetry"
     elif pressured:
         reason = "io_pressure"
@@ -142,11 +176,7 @@ def evaluate_io_pressure(samples, *, now, platform_name=None, dedicated=False):
         reason = "healthy"
     else:
         reason = "warming_window"
-
-    healthy_seconds = (
-        max(0.0, last_at - healthy_since)
-        if fresh and healthy_since is not None and last_at is not None else 0.0
-    )
+    healthy_seconds = max(0.0, last_at - healthy_since) if healthy_since is not None else 0.0
     return {
         "supported": True,
         "fresh": fresh,
@@ -158,32 +188,50 @@ def evaluate_io_pressure(samples, *, now, platform_name=None, dedicated=False):
     }
 
 
-def _read_io_samples(queue):
-    raw = read_state(io_pressure_path(queue))
-    samples = raw.get("samples") if isinstance(raw, dict) else None
-    return list(samples) if isinstance(samples, list) else []
+def evaluate_io_pressure(samples, *, now, platform_name=None, dedicated=False):
+    """Fold ordered `{at, avg60}` observations into one state and evaluate at `now`."""
+    valid = []
+    for item in samples or ():
+        if not isinstance(item, dict):
+            continue
+        at = item.get("at")
+        if type(at) not in (int, float) or not math.isfinite(at) or at > now:
+            continue
+        valid.append((float(at), item.get("avg60")))
+    valid.sort(key=lambda pair: pair[0])
+    state = initial_io_state()
+    for at, avg60 in valid:
+        state = advance_io_state(state, at, avg60)
+    return evaluate_stored_io_state(state, now=now, platform_name=platform_name, dedicated=dedicated)
+
+
+def read_stored_io_state_path(path):
+    """Read a persisted IO pressure state dict from `path` without mutating it."""
+    return _normalize_stored_state(read_state(Path(path)))
+
+
+def read_stored_io_state(queue):
+    """Read the persisted IO pressure state dict without mutating queue state."""
+    return read_stored_io_state_path(io_pressure_path(queue))
 
 
 def record_io_sample(queue, *, now=None, avg60=None, platform_name=None, dedicated=False):
-    """Record one IO PSI sample under the caller's queue lock (no daemon) and return evaluated state."""
+    """Advance and persist the stored IO pressure state under the caller's queue lock (no daemon)."""
     at = time.time() if now is None else float(now)
     platform = sys.platform if platform_name is None else platform_name
     if dedicated or platform != "linux":
-        return evaluate_io_pressure((), now=at, platform_name=platform, dedicated=dedicated)
+        return evaluate_stored_io_state(initial_io_state(), now=at, platform_name=platform, dedicated=dedicated)
     value = read_io_some_avg60() if avg60 is None else avg60
-    samples = _read_io_samples(queue)
-    cutoff = at - IO_RETENTION_SECONDS
-    samples = [s for s in samples if isinstance(s, dict) and type(s.get("at")) in (int, float) and s["at"] >= cutoff]
-    samples.append({"at": at, "avg60": value})
-    write_json(io_pressure_path(queue), {"samples": samples, "updated_at": at})
-    return evaluate_io_pressure(samples, now=at, platform_name=platform, dedicated=dedicated)
+    updated = advance_io_state(read_stored_io_state(queue), at, value)
+    write_json(io_pressure_path(queue), updated)
+    return evaluate_stored_io_state(updated, now=at, platform_name=platform, dedicated=dedicated)
 
 
 def read_io_state(queue, *, now=None, platform_name=None, dedicated=False):
-    """Read and evaluate persisted IO pressure samples without mutating queue state."""
+    """Read and evaluate the persisted IO pressure state without mutating queue state."""
     at = time.time() if now is None else float(now)
-    return evaluate_io_pressure(
-        _read_io_samples(queue), now=at, platform_name=platform_name, dedicated=dedicated,
+    return evaluate_stored_io_state(
+        read_stored_io_state(queue), now=at, platform_name=platform_name, dedicated=dedicated,
     )
 
 
