@@ -149,8 +149,11 @@ func (t *tracer) containerWrites(instr ssa.Instruction, written writers) []conta
 		}
 	case ssa.CallInstruction:
 		common := instr.Common()
+		if dst, _, ok := appendArgs(common); ok {
+			return []containerWrite{{target: dst, depth: writeOuter}}
+		}
 		if builtin, ok := common.Value.(*ssa.Builtin); ok {
-			if slices.Contains([]string{"append", "delete", "clear", "copy"}, builtin.Name()) {
+			if slices.Contains([]string{"delete", "clear", "copy"}, builtin.Name()) {
 				return []containerWrite{{target: common.Args[0], depth: writeOuter}}
 			}
 			return nil

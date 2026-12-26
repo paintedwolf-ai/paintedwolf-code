@@ -510,6 +510,20 @@ func forwardOuterMatrix(rows [][]string)  { replaceOuterMatrix(rows) }
 		"caller slices.Clone + outer replace through two helpers in list of lists": {
 			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { forwardOuterMatrix(slices.Clone(rows)) } }`,
 		},
+		"caller append copy + nested write in list of lists": {
+			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { mutateNestedMatrix(append([][]string(nil), rows...)) } }`,
+			sites:  1,
+		},
+		"caller append copy + outer replace in list of lists": {
+			source: `func f(r *toolrejection.ToolReject) { if rows, ok := r.Data["rows"].([][]string); ok { replaceOuterMatrix(append([][]string(nil), rows...)) } }`,
+		},
+		"caller append single element holding refusal list + nested write": {
+			source: `func f(r *toolrejection.ToolReject) { mutateNestedMatrix(append([][]string(nil), r.Redirect.References)) }`,
+			sites:  1,
+		},
+		"caller append single element holding refusal list + outer replace": {
+			source: `func f(r *toolrejection.ToolReject) { replaceOuterMatrix(append([][]string(nil), r.Redirect.References)) }`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
