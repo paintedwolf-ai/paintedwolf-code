@@ -351,17 +351,6 @@ func commitEvidenceToolResultSQL(ctx context.Context, s *sqlCore, sessionID, pro
 			bumpSecretExposure(s, sessionID, hrec)
 		}
 	}
-	if tool == toolcontract.ToolRead {
-		if marker, ok := secretExposureReadRecord(evidencePathArg(args)); ok {
-			inserted, err := writeEvidenceRecord(ctx, qtx, s.dataDir, sessionID, projectID, marker)
-			if err != nil {
-				return "", content, err
-			}
-			if inserted {
-				bumpSecretExposure(s, sessionID, marker)
-			}
-		}
-	}
 
 	if artifactID != "" {
 		if err := s.artifacts.BindEvidenceHandleTx(ctx, tx, projectID, artifactID, handle); err != nil {

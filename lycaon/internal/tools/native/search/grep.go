@@ -50,11 +50,12 @@ type grepRun struct {
 	json     *rgJSON
 	index    grepContentIndex
 	selected bool
-	// hit reports a selected line in the file being searched.
-	hit      bool
-	stopped  bool
-	operands commandprogram.Fields
-	files    *grepFiles
+	// recordRead records the walked file being searched as read by the chat.
+	// The first record selected from it runs and clears it.
+	recordRead func() error
+	stopped    bool
+	operands   commandprogram.Fields
+	files      *grepFiles
 	// multiFile continues past an input whose record search stops on a budget.
 	multiFile bool
 	stops     []tools.GrepStoppedFile

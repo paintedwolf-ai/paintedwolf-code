@@ -212,16 +212,13 @@ func TestReadSensitivePathSetsSecretExposure(t *testing.T) {
 	sess, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create", err)
 
-	dir := t.TempDir()
-	_, _, err = sessionStore.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": "main.go"}, `{"path":"main.go","content":"package main"}`)
-	testutil.FailErr(t, "read main.go", err)
 	exposed, err := sessionStore.Evidence.SessionSecretExposure(ctx, sess.ID)
-	testutil.FailErr(t, "read secret exposure after source read", err)
+	testutil.FailErr(t, "read secret exposure before any read", err)
 	if exposed {
-		t.Fatal("reading main.go must not set secret exposure")
+		t.Fatal("a session that read nothing is marked")
 	}
 
-	_, _, err = sessionStore.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "read", map[string]any{"path": ".env"}, `{"path":".env","content":"KEY=x"}`)
+	err = sessionStore.Evidence.MarkSecretExposureOnRead(ctx, sess.ID, ".env")
 	testutil.FailErr(t, "read .env", err)
 	exposed, err = sessionStore.Evidence.SessionSecretExposure(ctx, sess.ID)
 	testutil.FailErr(t, "read secret exposure after credential read", err)

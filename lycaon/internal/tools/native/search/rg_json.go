@@ -51,6 +51,9 @@ func (r *grepRun) jsonContent(label string, content []byte) error {
 		reader = binaryRecordReader{r: reader}
 	}
 	n, err := textsearch.ScanReader(inv.ctx, reader, 0, nil, r.matcher, r.scan, func(line textsearch.Line) error {
+		if err := r.recordSelected(); err != nil {
+			return err
+		}
 		if !begun {
 			begun = true
 			if err := emit(`{"type":"begin","data":{"path":` + path + `}}`); err != nil {

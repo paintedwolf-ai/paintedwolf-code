@@ -16,7 +16,7 @@ import (
 // projects its captured representation to UTF-8. It does not gather the file
 // or claim that the raw pin names a different decoded representation.
 func (e ExecutionRevisions) OpenTextStream(ctx context.Context, tc tools.ToolContext, path string) (ExecutionStream, error) {
-	stream, err := e.OpenStream(ctx, tc, path, 0)
+	stream, err := e.OpenNamedStream(ctx, tc, path, 0)
 	if err != nil {
 		return ExecutionStream{}, err
 	}

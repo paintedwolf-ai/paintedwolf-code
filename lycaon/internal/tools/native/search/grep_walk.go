@@ -4,7 +4,6 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
-	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
 )
 
 var errQuietMatch = errors.New("quiet match")
@@ -271,11 +270,24 @@ func (r *grepRun) searchUnpruned(e entry, names, walked bool) error {
 			return nil
 		}
 	}
-	r.hit = false
-	err = r.searchStream(e.display, streamed.Reader, 0, int(streamed.Revision.ContentBytes), streamed.FirstNullOffset, pin, names)
 	// A named file was read; a walked one counts only once it matched.
-	if e.depth == 0 || r.hit {
-		sourceview.RecordOutsideRead(r.inv.ctx, r.inv.tc, e.bound.Resolved, streamed.Revision.DiskSHA256, streamed.Revision.ContentBytes)
+	r.recordRead = func() error {
+		return r.inv.owners.Revisions.RecordRead(r.inv.ctx, r.inv.tc, e.bound.Resolved, streamed)
 	}
-	return err
+	defer func() { r.recordRead = nil }()
+	if e.depth == 0 {
+		if err := r.recordSelected(); err != nil {
+			return err
+		}
+	}
+	return r.searchStream(e.display, streamed.Reader, 0, int(streamed.Revision.ContentBytes), streamed.FirstNullOffset, pin, names)
+}
+
+func (r *grepRun) recordSelected() error {
+	record := r.recordRead
+	if record == nil {
+		return nil
+	}
+	r.recordRead = nil
+	return record()
 }

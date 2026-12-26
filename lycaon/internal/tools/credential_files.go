@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/secretharvest"
@@ -65,6 +66,20 @@ type AuthoredCredentialValues struct {
 	Values                                          []string
 }
 
+// CredentialPath returns the path that makes a file a credential file: its own,
+// relative to its attached root, or that of the file a link leads to.
+func (tc ToolContext) CredentialPath(absPath string) (string, bool) {
+	for _, path := range []string{absPath, fspath.CanonicalPath(absPath)} {
+		if _, rel, ok := tc.SourceLocation(path); ok {
+			path = rel
+		}
+		if protectedpath.IsCredentialFile(path) {
+			return path, true
+		}
+	}
+	return "", false
+}
+
 // ObserveCredentialDelivery records content delivered from a credential path.
 func (tc ToolContext) ObserveCredentialDelivery(ctx context.Context, absPath, displayPath, content string) error {
 	if tc.Effects.CredentialFiles == nil || content == "" {
@@ -74,12 +89,15 @@ func (tc ToolContext) ObserveCredentialDelivery(ctx context.Context, absPath, di
 		ProjectID: tc.Identity.ProjectID, SessionID: tc.Identity.SessionID, RootSessionID: tc.ChatSessionID(),
 		Container: displayPath, Content: content,
 	}
-	classified := absPath
-	if root, path, ok := tc.SourceLocation(absPath); ok {
-		read.RootID, read.Path, classified = root.ID, path, path
-	}
-	if !protectedpath.IsCredentialFile(classified) {
+	credential, ok := tc.CredentialPath(absPath)
+	if !ok {
 		return nil
+	}
+	if !protectedpath.IsCredentialFile(displayPath) {
+		read.Container = credential
+	}
+	if root, path, ok := tc.SourceLocation(absPath); ok {
+		read.RootID, read.Path = root.ID, path
 	}
 	return tc.Effects.CredentialFiles.Delivered(ctx, read)
 }
