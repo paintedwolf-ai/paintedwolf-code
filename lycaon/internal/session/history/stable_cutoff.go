@@ -259,10 +259,7 @@ func (t *cutoffTracker) consumeRebuilt(sessionID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st, found := t.sessions.Load(sessionID)
-	if !found {
-		return true
-	}
-	if !st.rebuilt {
+	if !found || !st.rebuilt {
 		return false
 	}
 	st.rebuilt = false

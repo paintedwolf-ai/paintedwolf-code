@@ -555,6 +555,27 @@ func TestDispatchedCutsDetectsWatermarkRegressionAndConcurrentFitCut(t *testing.
 	if tracker.hasSession("s") {
 		t.Fatal("clearAnchors did not remove held anchors")
 	}
+
+	// 6. consumeRebuilt returns false when no anchor entry exists (so a session
+	// with Generation > 0 and no anchor entry never emits repeated state_rebuilt
+	// waivers), and returns true once after an actual anchor rebuild.
+	if tracker.consumeRebuilt("no-anchor-sess") {
+		t.Fatal("consumeRebuilt returned true when no anchor entry existed")
+	}
+	noAnchorView := &store.CompactionView{Generation: 1, CoveredThroughOrd: 2, CoveredThroughID: "m2"}
+	s1 := buildHistoryCutState(requestBuild{key: key, view: noAnchorView, canonicalSource: []api.Message{r3, r4}}, []api.Message{r3, r4}, []api.Message{r3, r4}, tracker.consumeRebuilt("no-anchor-sess"))
+	s2 := buildHistoryCutState(requestBuild{key: key, view: noAnchorView, canonicalSource: []api.Message{r3, r4, r5}}, []api.Message{r3, r4, r5}, []api.Message{r3, r4, r5}, tracker.consumeRebuilt("no-anchor-sess"))
+	if f, rs := s2.Transition(s1, true); f.Change != "" || len(rs) != 0 {
+		t.Fatalf("consecutive sends with no anchor entry must not emit state_rebuilt: change=%q receipts=%+v", f.Change, rs)
+	}
+	// After an actual anchor rebuild (update on empty tracker), consumeRebuilt fires once.
+	tracker.update("rebuilt-sess", key, []api.Message{r3, r4}, func(st *cutoffState) { st.tail = markRow(r3) })
+	if !tracker.consumeRebuilt("rebuilt-sess") {
+		t.Fatal("expected consumeRebuilt=true once after anchor rebuild")
+	}
+	if tracker.consumeRebuilt("rebuilt-sess") {
+		t.Fatal("expected consumeRebuilt=false on subsequent call after consumption")
+	}
 }
 
 // TestSummaryPublishedAndWorkingSetAdvancedBetweenSameTwoSends verifies the
