@@ -1,6 +1,7 @@
 package testbaseline
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -36,7 +37,9 @@ func StageCopyEviction(t testing.TB, mgr *workspace.Manager, root string) {
 		"release": map[string]string{"identity": id, "digest": digest},
 	})
 	testutil.FailErr(t, "encode interrupted eviction", err)
-	testutil.FailErr(t, "load interrupted eviction", json.Unmarshal(record, &meta))
+	decoder := json.NewDecoder(bytes.NewReader(record))
+	decoder.DisallowUnknownFields()
+	testutil.FailErr(t, "load interrupted eviction", decoder.Decode(&meta))
 	testutil.FailErr(t, "stage release", workspace.WriteJobMeta(dir, meta))
 	removing := filepath.Join(dir, enginepaths.WorkerRemoving.Name())
 	testutil.FailErr(t, "create staging directory", os.MkdirAll(removing, 0o700))
