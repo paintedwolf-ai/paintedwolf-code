@@ -655,12 +655,7 @@ func TestWatchSelectionAndAllWorkersIdleAgreement(t *testing.T) {
 		Workers: []workeroutcomes.WorkerReading{parkedWorkerReading(h.sessionID, "rev-parked", "job-parked")},
 	}, nil)
 
-	reg, err := h.watchDB.Register(t.Context(), watch.RegisterRequest{
-		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: h.projectID, SessionID: h.sessionID},
-		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
-		ExpiresAt:  h.clock.Now().Add(5 * time.Minute),
-	})
-	testutil.FailErr(t, "register watch", err)
+	reg := h.registerProcessWatch(t)
 
 	// Combined watch + all_workers_idle while the worker is parked must park (never falsely satisfy).
 	res, err := h.callWait(map[string]any{
@@ -1014,7 +1009,7 @@ func TestWorkflowReadFailureDoesNotAdmitOrSettleWait(t *testing.T) {
 				} else {
 					conditions := []any{map[string]any{"kind": "all_workers_idle"}}
 					if stage == "watch" {
-						conditions = append(conditions, map[string]any{"kind": "watch_match", "handles": []any{"watch"}})
+						conditions = append(conditions, map[string]any{"kind": "watch_match", "handles": []any{h.registerProcessWatch(t).Handle}})
 					}
 					if result, err := h.callWait(map[string]any{"conditions": conditions}); !errors.Is(err, unread) {
 						t.Fatalf("result=%+v err=%v", result, err)
@@ -1028,4 +1023,15 @@ func TestWorkflowReadFailureDoesNotAdmitOrSettleWait(t *testing.T) {
 			})
 		}
 	}
+}
+
+func (h *wholeSetHarness) registerProcessWatch(t *testing.T) watch.RegisterReceipt {
+	t.Helper()
+	reg, err := h.watchDB.Register(t.Context(), watch.RegisterRequest{
+		Owner:      watch.Owner{Kind: watch.OwnerSession, ProjectID: h.projectID, SessionID: h.sessionID},
+		Conditions: []awaitstore.Condition{{Kind: "process_done", Handles: []string{"cmd-1"}}},
+		ExpiresAt:  h.clock.Now().Add(5 * time.Minute),
+	})
+	testutil.FailErr(t, "register watch", err)
+	return reg
 }
