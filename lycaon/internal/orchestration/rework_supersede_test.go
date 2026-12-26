@@ -25,7 +25,6 @@ import (
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workflow/workflowtest"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -151,7 +150,7 @@ type reworkWorkers struct {
 	onDispatch func(context.Context, string, string) (*orchestration.TopologyUnit, error)
 }
 
-func (r *reworkWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, _ *workspace.Binding) (*orchestration.TopologyUnit, error) {
+func (r *reworkWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	return r.onDispatch(ctx, batchID, unitID)
 }
 

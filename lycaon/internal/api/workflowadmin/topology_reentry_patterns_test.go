@@ -29,7 +29,6 @@ import (
 	workflowinputs "github.com/lycaon/lycaon/internal/workflow/inputs"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/internal/workspace"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -118,11 +117,11 @@ func customPatternCatalog(t *testing.T, wfID, topoID, wfYAML, topoYAML string) *
 
 type hookTopologyWorkers struct {
 	orchestration.TopologyWorkers
-	onDispatch func(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error)
+	onDispatch func(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error)
 }
 
-func (h *hookTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
-	return h.onDispatch(ctx, batchID, unitID, binding)
+func (h *hookTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+	return h.onDispatch(ctx, batchID, unitID)
 }
 
 type hookRecordTopology struct {
@@ -251,7 +250,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 
 	workersHook := &hookTopologyWorkers{
 		TopologyWorkers: topoRuntime,
-		onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			dispatchCount[unitID]++
@@ -260,7 +259,7 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 				visitTag = "visit-2"
 			}
 			// Dispatch and claim first so the worker has an admitted round and is actually running.
-			unit, err := topoRuntime.DispatchUnit(dCtx, batchID, unitID, binding)
+			unit, err := topoRuntime.DispatchUnit(dCtx, batchID, unitID)
 			if err != nil {
 				return nil, err
 			}
@@ -457,7 +456,7 @@ pack:
 
 	workersHook := &hookTopologyWorkers{
 		TopologyWorkers: topoRuntime,
-		onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 			return workertopologytest.DispatchAndSettle(dCtx, topoRuntime, queue, tasks, batchID, unitID, wire.WorkerResult{
 				Status: "complete", Summary: "pack-done",
 			})
@@ -576,7 +575,7 @@ controls:
 				firstRT := workertopology.New(records, queue, tasks)
 				stopBeforeDispatch := &hookTopologyWorkers{
 					TopologyWorkers: firstRT,
-					onDispatch: func(_ context.Context, _, _ string, _ *workspace.Binding) (*orchestration.TopologyUnit, error) {
+					onDispatch: func(_ context.Context, _, _ string) (*orchestration.TopologyUnit, error) {
 						return nil, context.Canceled
 					},
 				}
@@ -615,7 +614,7 @@ controls:
 				var mu sync.Mutex
 				freshWorkers := &hookTopologyWorkers{
 					TopologyWorkers: freshRT,
-					onDispatch: func(dCtx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+					onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 						mu.Lock()
 						defer mu.Unlock()
 						u, dErr := workertopologytest.DispatchAndSettle(dCtx, freshRT, queue, tasks, batchID, unitID, wire.WorkerResult{
@@ -789,12 +788,7 @@ func TestBugbashTriageFailureWakesChatAndLogsError(t *testing.T) {
 	slog.SetDefault(slog.New(&logCapture))
 	t.Cleanup(func() { slog.SetDefault(origLogger) })
 
-	var wakeCount atomic.Int32
-	loopDeps := loopwake.LoopDeps{
-		RunWake: func(context.Context, string) {
-			wakeCount.Add(1)
-		},
-	}
+	loopDeps := loopwake.LoopDeps{}
 	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
 		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
 	})
@@ -804,9 +798,14 @@ func TestBugbashTriageFailureWakesChatAndLogsError(t *testing.T) {
 	// Wire the real phase-entry hook so entering triage from hunt remembers a start
 	// on the active topology mark.
 	wfMgr.Phases.PhaseEnterHook = func(enterCtx context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
-		if rc != nil && rc.Run != nil {
-			f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.Run.SessionID, rc.Run)
+		if rc == nil {
+			return nil
 		}
+		current, getErr := wfMgr.Store.Runs.Get(enterCtx, rc.RunID)
+		if getErr != nil || current == nil {
+			return getErr
+		}
+		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
 		return nil
 	}
 
@@ -827,7 +826,7 @@ func TestBugbashTriageFailureWakesChatAndLogsError(t *testing.T) {
 			if _, advErr := wfMgr.Phases.FireTransition(runCtx, run.ID, "triage", "hunt complete"); advErr != nil {
 				return nil, advErr
 			}
-			if _, failErr := wfMgr.Controls.Fail(runCtx, run.ID, "triage_failed", triageErr.Error()); failErr != nil {
+			if _, failErr := wfMgr.Controls.Fail(runCtx, run.ID, wire.WorkflowFailure{Code: "triage_failed", Message: triageErr.Error()}); failErr != nil {
 				return nil, failErr
 			}
 			return nil, triageErr

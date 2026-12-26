@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -161,26 +160,18 @@ func (m *MemoryTopologyWorkers) UpdateUnit(_ context.Context, batchID string, un
 	return fmt.Errorf("topology unit %q not found in batch %q", unit.ID, batchID)
 }
 
-func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*TopologyUnit, error) {
+func (m *MemoryTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*TopologyUnit, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	batch, ok := m.batches[strings.TrimSpace(batchID)]
-	if !ok {
+	if _, ok := m.batches[strings.TrimSpace(batchID)]; !ok {
 		return nil, fmt.Errorf("topology batch %q not found", batchID)
-	}
-	if batch.WorkspaceMode == WorkspaceIsolated && (binding == nil || strings.TrimSpace(binding.ID) == "" || strings.TrimSpace(binding.Root) == "") {
-		return nil, fmt.Errorf("isolated topology unit %q missing workspace binding", unitID)
 	}
 	list := m.units[batchID]
 	for i := range list {
 		if list[i].ID == unitID {
-			if binding != nil {
-				list[i].WorkspaceID = binding.ID
-				list[i].WorkspaceRoot = binding.Root
-			}
 			if list[i].Status == api.LegStatusPending {
 				list[i].Status = api.LegStatusRunning
 				if list[i].WorkerID == "" {

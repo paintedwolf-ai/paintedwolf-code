@@ -15,6 +15,15 @@ import (
 func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (*api.WorkerTask, api.WorkerMergeStatus, bool) {
 	task := claimed
 	if !task.EffectiveScope().IsWrite() {
+		if task.IsolatedWorkspace && api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) != api.WorkerSummaryStatusNeedsDecision {
+			if strings.TrimSpace(task.WorkspaceRoot) == "" {
+				if loaded, ok := b.store.getTask(ctx, claimed.ID); ok && loaded != nil {
+					loaded.ClaimToken = claimed.ClaimToken
+					task = loaded
+				}
+			}
+			return task, "", true
+		}
 		return task, "", false
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {

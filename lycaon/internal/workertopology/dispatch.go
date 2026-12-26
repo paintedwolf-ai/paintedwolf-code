@@ -9,14 +9,13 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // DispatchUnit enqueues a unit's job held, admits its round and releases it. A
 // job whose dispatch fails before the release is canceled; one that cannot be
 // canceled either stays held, and the end of its run cancels it.
-func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
+func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
 	batchID = strings.TrimSpace(batchID)
 	r.mu.Lock()
 	b, ok := r.batches[batchID]
@@ -37,11 +36,8 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string, bind
 	if !ok || !foundUnit {
 		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
 	}
-	if batchCopy.WorkspaceMode == orchestration.WorkspaceIsolated && (binding == nil || strings.TrimSpace(binding.ID) == "" || strings.TrimSpace(binding.Root) == "") {
-		return nil, fmt.Errorf("isolated topology unit %q missing workspace binding", unitID)
-	}
 
-	jobID, err := r.Queue.Enqueue(ctx, buildDispatchTask(batchCopy, unitCopy, binding))
+	jobID, err := r.Queue.Enqueue(ctx, buildDispatchTask(batchCopy, unitCopy))
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +79,7 @@ func (r *Runtime) recordDispatchedUnit(batchID, unitID, jobID string) {
 	}
 }
 
-func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestration.TopologyUnit, binding *workspace.Binding) api.WorkerTask {
+func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestration.TopologyUnit) api.WorkerTask {
 	mode := api.TaskScopeModeRead
 	if strings.TrimSpace(unitCopy.AgentType) == orchestration.ProfileImplementer {
 		mode = api.TaskScopeModeWrite
@@ -104,22 +100,17 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 	if brief == "" {
 		brief = prompt
 	}
-	workspacePath := batchCopy.WorkspacePath
-	workspaceRoot := unitCopy.WorkspaceRoot
-	if binding != nil && strings.TrimSpace(binding.Root) != "" {
-		workspacePath = binding.Root
-		workspaceRoot = binding.Root
-	}
 	return api.WorkerTask{
-		ParentSessionID: batchCopy.SessionID,
-		ProjectID:       batchCopy.ProjectID,
+		ParentSessionID:   batchCopy.SessionID,
+		ProjectID:         batchCopy.ProjectID,
+		IsolatedWorkspace: batchCopy.WorkspaceMode == orchestration.WorkspaceIsolated,
 		AgentType:       unitCopy.AgentType,
 		Brief:           brief,
 		Prompt:          prompt,
 		Files:           []string{"**/*"},
 		Scope:           &api.TaskScope{Mode: mode, Paths: []string{"**/*"}},
-		WorkspacePath:   workspacePath,
-		WorkspaceRoot:   workspaceRoot,
+		WorkspacePath:   batchCopy.WorkspacePath,
+		WorkspaceRoot:   unitCopy.WorkspaceRoot,
 		WorkflowRunID:   batchCopy.WorkflowRunID,
 		WorkflowPhase:   workflowPhase,
 		WorkflowWorkID:  workflowWorkID,

@@ -9,7 +9,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/observability"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -69,13 +68,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 		return nil, err
 	}
 
-	bindings, err := o.bindUnitWorkspacesIfIsolated(ctx, req.Topology, projectDir, batchID, unitIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer o.destroyBindings(ctx, bindings)
-
-	if err := o.dispatchFanOutUnitsParallel(ctx, batchID, fanSpec, unitIDs, state.workflowRunID, TopologyRequiresIsolation(req.Topology), bindings); err != nil {
+	if err := o.dispatchFanOutUnitsParallel(ctx, batchID, fanSpec, unitIDs, state.workflowRunID); err != nil {
 		return nil, err
 	}
 
@@ -170,8 +163,6 @@ func (o *OrchestratorImpl) dispatchFanOutUnitsParallel(
 	fanSpec FanOutSpec,
 	unitIDs []string,
 	workflowRunID string,
-	isolated bool,
-	bindings map[string]*workspace.Binding,
 ) error {
 	maxWorkers := effectiveFanOutMaxWorkers(fanSpec)
 	sem := make(chan struct{}, maxWorkers)
@@ -191,7 +182,7 @@ func (o *OrchestratorImpl) dispatchFanOutUnitsParallel(
 			}()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID, isolated, bindings[unitID]); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
 				errCh <- err
 			}
 		}(unitID)
