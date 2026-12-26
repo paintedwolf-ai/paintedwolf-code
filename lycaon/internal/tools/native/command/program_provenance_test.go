@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -234,9 +235,11 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 		// No pipe connects A to B.
 		inA := &trackedInputReader{ReadCloser: io.NopCloser(strings.NewReader("dl")), run: run, path: "download.txt"}
 		inB := &trackedInputReader{ReadCloser: io.NopCloser(strings.NewReader("loc")), run: run, path: "local.txt"}
+		redirA := &trackedStagedOutput{run: run, path: "errA.txt"}
+		redirB := &trackedStagedOutput{run: run, path: "errB.txt"}
 		var outA, errA, outB, errB bytes.Buffer
-		streamsA, finishA := run.wrapProducerStreams(ctxA, stageA, outputStreamClass{}, outputStreamClass{filePath: "errA.txt"}, commandprogram.Streams{Input: inA, Output: &outA, Error: &errA})
-		streamsB, finishB := run.wrapProducerStreams(ctxB, stageB, outputStreamClass{}, outputStreamClass{filePath: "errB.txt"}, commandprogram.Streams{Input: inB, Output: &outB, Error: &errB})
+		streamsA, finishA := run.wrapProducerStreams(ctxA, stageA, outputStreamClass{}, outputStreamClass{redirect: redirA}, commandprogram.Streams{Input: inA, Output: &outA, Error: &errA})
+		streamsB, finishB := run.wrapProducerStreams(ctxB, stageB, outputStreamClass{}, outputStreamClass{redirect: redirB}, commandprogram.Streams{Input: inB, Output: &outB, Error: &errB})
 
 		buf := make([]byte, 8)
 		_, _ = streamsA.Input.Read(buf)
@@ -246,11 +249,10 @@ func TestOverlappingPipelineStagesKeepSeparateOriginsInBothStartOrders(t *testin
 		finishA()
 		finishB()
 
-		got := map[string][]string{}
-		for _, o := range run.provenance.origins.snapshot() {
-			got[o.Path] = o.URLs
+		return map[string][]string{
+			"errA.txt": slices.Clone(redirA.urls),
+			"errB.txt": slices.Clone(redirB.urls),
 		}
-		return got
 	}
 
 	orderAB := runOrder(t, true)
@@ -565,7 +567,10 @@ func TestUnpackFilesObserverAnnouncesExactTargetFiles(t *testing.T) {
 	run := &programRun{
 		tc: tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess-1"},
-			Source:   tools.SourceContext{ProjectDir: dir},
+			Source: tools.InvocationSource{
+				Roots:        []projectroot.RootRef{{ID: "root", Path: dir}},
+				ActiveRootID: "root",
+			},
 		},
 		custody: store,
 	}
