@@ -35,7 +35,7 @@ func (m *Manager) InitRepo(ctx context.Context, viewID, repoRel string) (InitMet
 }
 
 func syncViewGitOverlay(view *managedView) error {
-	if view == nil || view.syncer == nil {
+	if view == nil || view.materialized || view.syncer == nil {
 		return nil
 	}
 	type repoDir struct {
@@ -72,7 +72,7 @@ type repoLookup struct {
 // establishedRepoLocked finds an established private repository and checks it once per process:
 // every lookup inside .git reaches here, so after the first check only the store it borrows from must
 // still be there. view.mu is held.
-func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (repoLookup, error) {
+func establishedRepoLocked(ctx context.Context, mgr *Manager, view *managedView, repoRel string) (repoLookup, error) {
 	existing := view.repos[repoRel]
 	if existing != nil && existing.verified && existing.privateGitDir != "" {
 		if _, err := os.Stat(mgr.store.ObjectsDir()); err != nil {
@@ -93,7 +93,7 @@ func establishedRepoLocked(mgr *Manager, view *managedView, repoRel string) (rep
 	if (existing == nil || existing.privateGitDir == "") && (!hasDurable || durable.Status != repoStatusEstablished) && priorGitDir == "" {
 		return lookup, nil
 	}
-	gitDir, leaseID, headOID, err := verifyEstablishedPrivateRepo(mgr, view, view.viewID, repoRel, existing, durable, hasDurable, priorGitDir)
+	gitDir, leaseID, headOID, err := verifyEstablishedPrivateRepo(ctx, mgr, view, view.viewID, repoRel, existing, durable, hasDurable, priorGitDir)
 	if err != nil {
 		return repoLookup{}, err
 	}
@@ -128,7 +128,7 @@ func ensureViewRepoInitialized(
 	defer view.mu.Unlock()
 
 	existing := view.repos[repoRel]
-	lookup, err := establishedRepoLocked(mgr, view, repoRel) //nolint:contextcheck // The repository check runs once per process and is not this call's work.
+	lookup, err := establishedRepoLocked(ctx, mgr, view, repoRel)
 	if err != nil {
 		view.repos[repoRel] = &initializedRepo{repoRel: repoRel, metrics: InitMetrics{State: StateFailed}}
 		return err

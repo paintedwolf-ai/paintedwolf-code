@@ -228,6 +228,7 @@ type InvocationSource struct {
 	ActiveRootID        string
 	SourceWorkspaceKind api.SourceWorkspaceKind
 	WorkerBranchRoot    string
+	WorkerBranchID      string
 	// ReadOnly forbids this invocation to change project files: path
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.

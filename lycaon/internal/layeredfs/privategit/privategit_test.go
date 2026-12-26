@@ -123,10 +123,10 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			_, err = exec.Run(t.Context(), ".", "stash", "pop")
 			testutil.FailErr(t, "git stash pop", err)
 
-			// 4. revert HEAD (reverts the worker commit and updates staged.txt in Core).
+			// 4. revert HEAD (reverts the worker commit and updates staged.txt in the worktree).
 			_, err = exec.Run(t.Context(), ".", "revert", "--no-edit", "HEAD")
 			testutil.FailErr(t, "git revert HEAD", err)
-			revertedBytes, err := core.ReadFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "staged.txt"})
+			revertedBytes, err := os.ReadFile(workerFile(t, mgr, viewID, "staged.txt"))
 			testutil.FailErr(t, "read staged.txt after revert", err)
 			if string(revertedBytes) != "staged-base\n" {
 				t.Fatalf("expected reverted staged.txt content, got %q", string(revertedBytes))
@@ -135,7 +135,7 @@ func TestOperationSuiteMountedAndMaterialized(t *testing.T) {
 			// 5. switch & checkout across branches.
 			_, err = exec.Run(t.Context(), ".", "switch", "-c", "worker-feature")
 			testutil.FailErr(t, "git switch -c worker-feature", err)
-			_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "feature.txt"}, []byte("feature-work\n"), 0o644)
+			err = os.WriteFile(workerFile(t, mgr, viewID, "feature.txt"), []byte("feature-work\n"), 0o644)
 			testutil.FailErr(t, "write feature.txt", err)
 			_, err = exec.Run(t.Context(), ".", "add", "feature.txt")
 			testutil.FailErr(t, "git add feature.txt", err)
@@ -248,7 +248,7 @@ func TestSecurityConfinementGitlinksConfigAndNativeTools(t *testing.T) {
 	}
 
 	// Pointing gitlink at another worker's private .git directory must also be refused.
-	worker1GitDir, err := readyPrivateGitDir(mgr, "view-sec", ".")
+	worker1GitDir, err := readyPrivateGitDir(t.Context(), mgr, "view-sec", ".")
 	testutil.FailErr(t, "readyPrivateGitDir view-sec", err)
 	testutil.FailErr(t, "write cross-worker .git file", os.WriteFile(filepath.Join(badRoot, ".git"), []byte("gitdir: "+worker1GitDir+"\n"), 0o644))
 	if _, err := badCore.Stat(qp(".git")); !errors.Is(err, ErrUnauthorizedGitTarget) {
@@ -398,7 +398,7 @@ func TestPrivateGitFallbackDistinguishesNoSourceRepoFromEstablishedAndFailed(t *
 		if rErr != nil || !ok || rec.Status != repoStatusNoSourceRepo {
 			t.Fatalf("expected durable status %q for nested, got rec=%+v ok=%v err=%v", repoStatusNoSourceRepo, rec, ok, rErr)
 		}
-		if _, gErr := readyPrivateGitDir(mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
+		if _, gErr := readyPrivateGitDir(t.Context(), mgr, "view-nonrepo", "nested"); !errors.Is(gErr, ErrNoSourceRepository) {
 			t.Fatalf("expected ErrNoSourceRepository from readyPrivateGitDir, got %v", gErr)
 		}
 	})

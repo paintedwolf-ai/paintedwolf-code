@@ -2,9 +2,7 @@ package privategit
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"sync"
 
@@ -146,9 +144,8 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 	return nil, false, nil
 }
 
-// PrepareViewGitOperation ensures private Git metadata is initialized on first use for an
-// active worker view, synchronizes layeredfs.Core overlay changes into the private worktree
-// stage before a Git operation, and returns a finish callback to sync worktree mutations back.
+// PrepareViewGitOperation opens the worker's private repository. The finish
+// callback retains Git objects. The adapter alone captures working files.
 func PrepareViewGitOperation(
 	ctx context.Context,
 	rootOrBranchDir, workerID string,
@@ -194,7 +191,8 @@ func prepareManagedViewOperation(
 			return "", noop, true, err
 		}
 	}
-	if _, err := interceptViewAccess(mgr, view, layeredfs.QualifiedPath{ //nolint:contextcheck // View access checks are bounded local lookups with no context to honour.
+	ctx = gitexec.WithHostPurpose(ctx, "private_git_retention")
+	if _, err := interceptViewAccess(ctx, mgr, view, layeredfs.QualifiedPath{
 		RootID: view.rootID,
 		Rel:    ".git",
 	}, true); err != nil {
@@ -203,22 +201,12 @@ func prepareManagedViewOperation(
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", noop, true, err
 	}
-	if !view.materialized && view.kernelMounted {
-		if privGitDir, gErr := readyPrivateGitDir(mgr, view.viewID, "."); gErr == nil && privGitDir != "" { //nolint:contextcheck // The repository check runs once per process and is not this call's work.
-			_, _, _ = gitexec.Run(ctx, filepath.Dir(privGitDir), []string{"-C", view.worktreeDir, "--git-dir=" + privGitDir, "--work-tree=" + view.worktreeDir, "update-index", "-q", "--refresh"}, gitexec.Opts{
-				Profile: gitexec.ProfileHermetic,
-			})
-		}
-	}
-	if err := syncCoreOverlayToWorktree(view); err != nil {
-		return "", noop, true, err
-	}
-	before := captureWorktreeMutationBaseline(view, view.worktreeDir)
 	finish := func() error {
-		overlayErr := syncViewGitOverlay(view)
-		syncErr := syncWorktreeMutationsToCore(view, ".", before)
-		retainErr := retainNewPrivateObjects(ctx, mgr, view, ".")
-		return errors.Join(overlayErr, syncErr, retainErr)
+		if err := syncViewGitOverlay(view); err != nil {
+			return err
+		}
+		// The command can have changed refs before it was stopped.
+		return retainNewPrivateObjects(context.WithoutCancel(ctx), mgr, view, ".")
 	}
 	return view.worktreeDir, finish, true, nil
 }

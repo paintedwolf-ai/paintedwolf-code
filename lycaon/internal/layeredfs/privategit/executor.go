@@ -13,8 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// GitExecutor executes host repository operations against a view's private Git state and syncs
-// working-tree mutations. It never reaches a remote: Git refuses every transport it runs.
+// GitExecutor executes host repository operations against a view's private Git state offline.
 type GitExecutor struct {
 	mgr    *Manager
 	viewID string
@@ -53,7 +52,7 @@ func executeViewGitCommand(
 	if repoRel != "." {
 		gitRel = repoRel + "/.git"
 	}
-	if _, err := e.mgr.InterceptGitAccess(e.viewID, layeredfs.QualifiedPath{ //nolint:contextcheck // View access checks are bounded local lookups with no context to honour.
+	if _, err := interceptViewAccess(ctx, e.mgr, view, layeredfs.QualifiedPath{
 		RootID: view.rootID,
 		Rel:    gitRel,
 	}, true); err != nil {
@@ -65,25 +64,18 @@ func executeViewGitCommand(
 		targetWT = filepath.Join(view.worktreeDir, filepath.FromSlash(repoRel))
 	}
 
-	privGitDir, _ := readyPrivateGitDir(e.mgr, e.viewID, repoRel) //nolint:contextcheck // The repository check runs once per process and is not this call's work.
-	if privGitDir == "" {
-		privGitDir = filepath.Join(targetWT, ".git")
+	privGitDir, err := readyPrivateGitDir(ctx, e.mgr, e.viewID, repoRel)
+	if err != nil {
+		return "", err
 	}
 
 	if err := syncViewGitOverlay(view); err != nil {
 		return "", err
 	}
-	if err := syncCoreOverlayToWorktree(view); err != nil {
-		return "", err
-	}
-	beforeTree := captureWorktreeMutationBaseline(view, targetWT)
 	execDir := targetWT
 	execArgs := args
 	if privGitDir != filepath.Join(targetWT, ".git") {
 		execDir = filepath.Dir(privGitDir)
-		_, _, _ = gitexec.Run(ctx, execDir, []string{"-C", targetWT, "--git-dir=" + privGitDir, "--work-tree=" + targetWT, "update-index", "-q", "--refresh"}, gitexec.Opts{
-			Profile: gitexec.ProfileHermetic,
-		})
 		execArgs = append([]string{"-C", targetWT, "--git-dir=" + privGitDir, "--work-tree=" + targetWT}, args...)
 	}
 	privObjDir := filepath.Join(privGitDir, "objects")
@@ -108,16 +100,11 @@ func executeViewGitCommand(
 		e.mgr.store.RecordPrivateWriteBytes(afterObjBytes - beforeObjBytes)
 	}
 
+	// A failed operation can still have updated refs or the index.
 	if runErr != nil || code != 0 {
-		return string(out), fmt.Errorf("git %v failed (exit %d): %w: %s", args, code, runErr, strings.TrimSpace(string(out)))
+		runErr = fmt.Errorf("git %v failed (exit %d): %w: %s", args, code, runErr, strings.TrimSpace(string(out)))
 	}
-
-	syncErr := syncWorktreeMutationsToCore(view, repoRel, beforeTree)
-	retainErr := retainNewPrivateObjects(ctx, e.mgr, view, repoRel)
-	if err := errors.Join(syncErr, retainErr); err != nil {
-		return string(out), err
-	}
-	return string(out), nil
+	return string(out), errors.Join(runErr, retainNewPrivateObjects(context.WithoutCancel(ctx), e.mgr, view, repoRel))
 }
 
 func measureDirBytes(dir string) int64 {

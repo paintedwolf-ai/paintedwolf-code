@@ -215,3 +215,65 @@ func main() {
 		"lycaon/internal/osprocess/signal_linux.go": "package osprocess; func Signal() {}",
 	})), check), invariantstest.StaleExemption, 0)
 }
+
+func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Rule(t, forbiddencalls.Family, "private-git-uses-the-recorded-branch")
+	const file = "internal/tools/git.go"
+	for _, tc := range []struct {
+		name, input, extra string
+		line               int
+	}{
+		{"branch", "tc.WorkerBranchID", "", 0},
+		{"job", "tc.WorkerJobID", "", 4},
+		{"second entrance", "tc.WorkerBranchID", "var other = git.PrepareViewGitOperation", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"lycaon/internal/layeredfs/privategit/git.go": "package privategit\nfunc PrepareManagerViewOperation(string) {}\nfunc PrepareViewGitOperation(string) {}",
+				"lycaon/" + file: "package tools\nimport git \"github.com/lycaon/lycaon/internal/layeredfs/privategit\"\ntype Context struct { WorkerBranchID, WorkerJobID string }\nfunc PrepareGitView(tc Context) { git.PrepareManagerViewOperation(" + tc.input + ") }\n" + tc.extra,
+			}
+			res := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+			if tc.line == 0 {
+				invariantstest.Expect(t, res, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, file, tc.line, "")
+		})
+	}
+}
+
+func TestPrivateGitEffects(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Rule(t, forbiddencalls.Family, "private-git-effects")
+	const file = "internal/layeredfs/privategit/view_registry.go"
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"binding", "c.RegisterSeedBase()"},
+		{"second writer", "c.WriteFile()"},
+		{"method value", "_ = c.Apply"},
+		{"launch", "git.WithHostPurpose()"},
+		{"launch alias", "_ = git.WithHostPurpose"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"lycaon/internal/gitexec/git.go": "package gitexec; func WithHostPurpose() {}",
+				"lycaon/internal/layeredfs/core.go": "package layeredfs; type Core struct{}; func (*Core) RegisterSeedBase() {}; func (*Core) WriteFile() {}; func (*Core) Apply() {}",
+				"lycaon/" + file: `package privategit
+import git "github.com/lycaon/lycaon/internal/gitexec"
+import fs "github.com/lycaon/lycaon/internal/layeredfs"
+func prepareManagedViewOperation() { git.WithHostPurpose() }
+func command(c *fs.Core) { ` + tc.body + " }",
+			}
+			res := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+			if tc.name == "binding" {
+				invariantstest.Expect(t, res, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, file, 5, "")
+		})
+	}
+}

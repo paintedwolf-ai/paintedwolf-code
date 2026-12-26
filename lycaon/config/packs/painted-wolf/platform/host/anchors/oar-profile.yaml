@@ -1091,6 +1091,15 @@ host_facts:
  - name: paintedwolf.git_addressed_session_required
    type: bool
    diagnostic: true
+ - name: paintedwolf.git_view_unavailable
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_view_sync_failed
+   type: bool
+   diagnostic: true
+ - name: paintedwolf.git_command_failed
+   type: bool
+   diagnostic: true
  - name: paintedwolf.git_changed_path_count
    type: int
    diagnostic: true

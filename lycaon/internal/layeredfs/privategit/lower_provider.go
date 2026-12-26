@@ -1,6 +1,7 @@
 package privategit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -29,7 +30,7 @@ func (p *gitAwareLowerProvider) resolveBackingRootAndRel(rel string) (string, st
 		return "", "", false, layeredfs.ErrSymlinkEscape
 	}
 	if repoRel, subRel, isGit := splitGitRelPath(rel); isGit {
-		gitDir, err := readyPrivateGitDir(p.mgr, p.viewID, repoRel)
+		gitDir, err := readyPrivateGitDir(context.Background(), p.mgr, p.viewID, repoRel)
 		if err != nil {
 			if errors.Is(err, ErrNoSourceRepository) {
 				return "", "", true, fs.ErrNotExist
@@ -53,7 +54,7 @@ func (p *gitAwareLowerProvider) ResolveMutableGitTarget(rel string) (string, boo
 	if !isGit {
 		return "", false, false, nil
 	}
-	gitDir, err := readyPrivateGitDir(p.mgr, p.viewID, repoRel)
+	gitDir, err := readyPrivateGitDir(context.Background(), p.mgr, p.viewID, repoRel)
 	if err != nil {
 		if errors.Is(err, ErrNoSourceRepository) {
 			return "", false, false, nil

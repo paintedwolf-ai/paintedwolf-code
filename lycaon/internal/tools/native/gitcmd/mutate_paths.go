@@ -229,19 +229,25 @@ func matchesDirPrefix(path, dirRel string) bool {
 	return path == dirRel || strings.HasPrefix(path, dirRel+"/")
 }
 
-func withRepoRoot(tc tools.ToolContext, repoRoot string) tools.ToolContext {
+func withRepoRoot(tc tools.ToolContext, repoRoot string) (tools.ToolContext, error) {
 	cleanRepo := filepath.Clean(repoRoot)
-	if filepath.Clean(tc.ActiveRootPath()) == cleanRepo {
-		return tc
+	if tc.Source.WorkerBranchRoot != "" {
+		// Policy and history use the original project roots. Select the project
+		// without replacing its path with the worker's private directory.
+		root, rel, ok := tc.SourceLocation(cleanRepo)
+		if !ok || rel != "." {
+			return tc, &toolrejection.ToolReject{Code: policycode.GitPathDenied, Data: map[string]any{"path": repoRoot, "tool": "git"}}
+		}
+		tc.Source.ActiveRootID = root.ID
+		return tc, nil
 	}
-	// An attached repository already has a workspace identity. Keep that
-	// identity when the Git owner binds its paths to the delivered policy.
-	if tc.Source.WorkerBranchRoot == "" {
-		for _, root := range tc.Source.Roots {
-			if !root.External && !root.Outside && filepath.Clean(root.Path) == filepath.Clean(repoRoot) {
-				tc.Source.ActiveRootID = root.ID
-				return tc
-			}
+	if filepath.Clean(tc.ActiveRootPath()) == cleanRepo {
+		return tc, nil
+	}
+	for _, root := range tc.Source.Roots {
+		if !root.External && !root.Outside && filepath.Clean(root.Path) == cleanRepo {
+			tc.Source.ActiveRootID = root.ID
+			return tc, nil
 		}
 	}
 	roots := append([]projectroot.RootRef(nil), tc.Source.Roots...)
@@ -272,8 +278,5 @@ func withRepoRoot(tc tools.ToolContext, repoRoot string) tools.ToolContext {
 		}
 	}
 	tc.Source.Roots = roots
-	if tc.Source.WorkerBranchRoot != "" {
-		tc.Source.WorkerBranchRoot = cleanRepo
-	}
-	return tc
+	return tc, nil
 }

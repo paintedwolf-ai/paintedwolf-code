@@ -58,7 +58,10 @@ func invokeMutation(ctx context.Context, p Prepared, tc tools.ToolContext, strea
 			return settleMutationError(&toolrejection.ToolReject{Code: policycode.FileChangeApprovalUnavailable, Data: map[string]any{"path": repo.Root}}, toolcontract.EffectNone)
 		}
 	}
-	scopedTC := withRepoRoot(tc, repo.Root)
+	scopedTC, err := withRepoRoot(tc, repo.Root)
+	if err != nil {
+		return settleMutationError(err, toolcontract.EffectNone)
+	}
 	if spec.Name == "git worktree" {
 		return runWorktree(ctx, p, tc, dir, repo, stderr)
 	}

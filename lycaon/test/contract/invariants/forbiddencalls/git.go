@@ -31,6 +31,14 @@ var gitDoor = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	Name: "private-git-uses-the-recorded-branch",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/tools", "PrepareGitView"),
+		invariants.Func("internal/layeredfs/privategit", "PrepareManagerViewOperation"),
+		invariants.Func("internal/layeredfs/privategit", "PrepareViewGitOperation"),
+	},
+	Check: checkPrivateGitBinding,
 }}
 
 type gitFinding struct {
@@ -250,4 +258,29 @@ func leftmostIsStringConstant(e ast.Expr) bool {
 		}
 		e = bin.X
 	}
+}
+
+func checkPrivateGitBinding(r *invariants.Run) {
+	const dir = "internal/layeredfs/privategit"
+	const pkg = "github.com/lycaon/lycaon/" + dir
+	uses := 0
+	for _, f := range r.GoFiles(invariants.Production, ".") {
+		if f.Dir == dir {
+			continue
+		}
+		r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+			fn := f.EnclosingFunc(ref.Pos)
+			if ref.Use == invariants.RefCall && f.Dir == "internal/tools" && fn != nil && invariants.FuncName(fn) == "PrepareGitView" {
+				uses++
+				args := ref.Node.(*ast.CallExpr).Args
+				if len(args) > 0 {
+					if sel, ok := args[len(args)-1].(*ast.SelectorExpr); ok && sel.Sel.Name == "WorkerBranchID" {
+						return
+					}
+				}
+			}
+			r.ReportAt(ref.Pos, "prepare private Git through tools.PrepareGitView with the recorded worker branch")
+		}, invariants.Identity{Pkg: pkg, Name: "PrepareManagerViewOperation"}, invariants.Identity{Pkg: pkg, Name: "PrepareViewGitOperation"})
+	}
+	r.Expect(uses, "private Git preparation through the worker branch binding")
 }

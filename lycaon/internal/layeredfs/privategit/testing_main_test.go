@@ -211,3 +211,10 @@ func assertDigestMapsEqual(t *testing.T, label string, before, after map[string]
 		}
 	}
 }
+
+func workerFile(t *testing.T, mgr *Manager, viewID, name string) string {
+	t.Helper()
+	view, err := getManagedView(mgr, viewID)
+	testutil.FailErr(t, "worker view", err)
+	return filepath.Join(view.worktreeDir, name)
+}
