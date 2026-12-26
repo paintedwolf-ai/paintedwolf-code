@@ -159,8 +159,9 @@ func (r *TreeRemoval) removePlannedLeaf(fd int, name, rel string, mode uint32) e
 		}
 		return nil
 	}
-	if r.Nonce == "" {
-		return removeConditionally(parent, verify)
+	var quarantine string
+	if r.Nonce != "" {
+		quarantine = path.Base(entry.RemovalPath(r.Nonce))
 	}
-	return removeAtQuarantine(parent, path.Base(entry.RemovalPath(r.Nonce)), verify)
+	return removeAtQuarantine(parent, quarantine, verify)
 }
