@@ -54,9 +54,10 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 
 -- name: NextPendingWorkerJob :one
-SELECT id, parent_session_id FROM worker_jobs
+WITH filter AS (SELECT CAST(sqlc.arg(unreadable_ids) AS TEXT) AS jobs)
+SELECT id, parent_session_id FROM worker_jobs, filter
 WHERE status = 'pending' AND cancel_requested_at IS NULL
-  AND id NOT IN (SELECT value FROM json_each(NULLIF(CAST(sqlc.arg(unreadable_ids) AS TEXT), '')))
+  AND id NOT IN (SELECT value FROM json_each(NULLIF(filter.jobs, '')))
   AND COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) <= CAST(sqlc.arg(eligible_ms) AS INTEGER)
   AND (COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.retry_not_before_ms'), 0) = 0 OR COALESCE(json_extract(NULLIF(worker_jobs.failure_json, ''), '$.provider_route'), '') = ''
     OR COALESCE((SELECT MAX(CASE WHEN probe.status = 'running' THEN 9223372036854775807
