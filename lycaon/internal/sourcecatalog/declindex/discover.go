@@ -3,6 +3,7 @@ package declindex
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -70,10 +71,9 @@ func discoverFilesFromRoot(
 	}
 	if !info.IsDir() {
 		if isIndexableFile(info) {
-			rel := normalizeRelPath(startRel)
-			if rel != "" && callerAdmitsFile(rel, scope, boundary, admits, admitsDir, pathAllowed) {
+			if startRel != "." && fs.ValidPath(startRel) && callerAdmitsFile(startRel, scope, boundary, admits, admitsDir, pathAllowed) {
 				return []DiscoveredFile{{
-					Path:        rel,
+					Path:        startRel,
 					RevisionKey: FormatRevisionKey(info, stampOf(info)),
 				}}, nil, false, nil, false, nil
 			}
