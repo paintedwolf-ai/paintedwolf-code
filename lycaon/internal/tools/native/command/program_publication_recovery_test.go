@@ -1055,11 +1055,11 @@ func newDualStreamUnpackFixture(t *testing.T, archiveRel string) *programtest.Fi
 							if err := os.WriteFile(pageAbs, []byte("from-archive\n"), 0o644); err != nil {
 								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
 							}
-							if streams.Stdout != nil {
-								_, _ = streams.Stdout.Write([]byte("stdout-from-unpack\n"))
+							if streams.Output != nil {
+								_, _ = streams.Output.Write([]byte("stdout-from-unpack\n"))
 							}
-							if streams.Stderr != nil {
-								_, _ = streams.Stderr.Write([]byte("stderr-from-unpack\n"))
+							if streams.Error != nil {
+								_, _ = streams.Error.Write([]byte("stderr-from-unpack\n"))
 							}
 							return toolcontract.ProducerResult{
 								Status:              0,

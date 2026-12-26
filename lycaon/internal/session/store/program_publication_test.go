@@ -539,8 +539,11 @@ func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
 		Origins:          []evidence.FileOrigin{{Path: "out", Folder: true, URLs: []string{urlB}}},
 	}))
 
-	// Commit without staging (simulating a stop before StageProgramPublication).
-	testutil.FailErr(t, "recover fallback on commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, programID))
+	// Commit without staging must fail; abandoning settles fallback origins while marking output abandoned.
+	if err := st.Evidence.CommitProgramPublication(ctx, sess.ID, programID); err == nil {
+		t.Fatal("expected CommitProgramPublication to reject preparing publication")
+	}
+	testutil.FailErr(t, "recover fallback on abandon", st.Evidence.AbandonProgramPublication(ctx, sess.ID, programID))
 	urls, err := externalCustody(ctx, st, sess.ID, target.ProjectDir, "out/file.txt")
 	testutil.FailErr(t, "read recovered custody", err)
 	slices.Sort(urls)
