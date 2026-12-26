@@ -3598,7 +3598,7 @@ paths:
         - projects
       operationId: createProjectRootOverlayFormat
       x-person-action: record
-      summary: Create or update the root's overlay format file
+      summary: Create the root's overlay format file
       parameters:
         - $ref: '#/components/parameters/ProjectId'
         - $ref: '#/components/parameters/RootId'

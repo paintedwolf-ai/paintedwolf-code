@@ -1447,7 +1447,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create or update the root's overlay format file */
+        /** Create the root's overlay format file */
         post: operations["createProjectRootOverlayFormat"];
         delete?: never;
         options?: never;
