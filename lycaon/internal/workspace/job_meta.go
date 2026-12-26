@@ -74,7 +74,9 @@ type JobMetaRoot struct {
 	IsPrimary bool   `json:"is_primary"`
 }
 
-func jobMetaPath(metaDir string) string { return filepath.Join(metaDir, enginepaths.WorkerRecord.Name()) }
+func jobMetaPath(metaDir string) string {
+	return filepath.Join(metaDir, enginepaths.WorkerRecord.Name())
+}
 
 func cleanBranchRoot(branchRoot string) (string, error) {
 	branchRoot = strings.TrimSpace(branchRoot)
