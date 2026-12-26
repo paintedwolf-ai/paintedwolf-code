@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/project"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -49,15 +50,27 @@ func (p seriesPlanner) rootsLocked(ctx context.Context) ([]string, bool, error) 
 		if err != nil {
 			return nil, false, err
 		}
+		var seenMissing map[string]struct{}
 		for _, root := range attached {
 			canonical, err := scanbase.CanonicalPath(root)
 			if err != nil {
+				if isMissingRootErr(err) {
+					if seenMissing == nil {
+						seenMissing = make(map[string]struct{})
+					}
+					seenMissing[root] = struct{}{}
+					if _, logged := p.c.missingRoots[root]; !logged {
+						slog.WarnContext(ctx, "attached scan root is missing", "component", "scan_cadence", "path", root, "error", err)
+					}
+					continue
+				}
 				slog.WarnContext(ctx, "skip unreadable attached scan root", "component", "scan_cadence", "path", root, "error", err)
 				unresolved = true
 				continue
 			}
 			add(canonical)
 		}
+		p.c.missingRoots = seenMissing
 	}
 	sort.Strings(out)
 	return out, unresolved, nil
@@ -179,10 +192,23 @@ func (p seriesPlanner) keepDue(row *scanbase.SeriesRow, now time.Time) bool {
 func (p seriesPlanner) resume(ctx context.Context) error {
 	p.c.mu.Lock()
 	defer p.c.mu.Unlock()
-	if p.c.resumed {
+	if p.c.resumed && !p.missingRootChangedLocked() {
 		return nil
 	}
 	return p.reconcileSelectionLocked(ctx, true)
+}
+
+func (p seriesPlanner) missingRootChangedLocked() bool {
+	for root := range p.c.missingRoots {
+		if _, err := scanbase.CanonicalPath(root); !isMissingRootErr(err) {
+			return true
+		}
+	}
+	return false
+}
+
+func isMissingRootErr(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, project.ErrPathNotFound)
 }
 
 // reconcileSelectionLocked runs one pass over every attached folder to match

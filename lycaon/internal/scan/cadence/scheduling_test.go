@@ -1,10 +1,13 @@
 package cadence
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -205,4 +208,89 @@ func TestCadenceResumeRecoversWhenSelectionBecomesReadableWithoutWrite(t *testin
 		}
 		return true
 	})
+}
+
+// A missing attached folder does not spin the quick-look retry loop: its
+// warning is logged once, passes stay on the 1-minute idle interval, and when
+// the folder reappears it is baselined without a write.
+func TestMissingAttachedRootRestsOnIdleLoopAndBaselinesOnReturn(t *testing.T) {
+	clock := newTestClock()
+	cadence, store, _ := newProjectCadence(t, clock)
+	cadence.Gates.Gates.Cadence.WriteBurstSettleMs = 4000
+	cadence.Gates.Gates.Cadence.ReconcileIntervalMs = 60000
+
+	healthy := t.TempDir()
+	seedNonEmptyProject(t, healthy)
+	missing := filepath.Join(t.TempDir(), "not-mounted-yet")
+	cadence.AttachedRoots = func(context.Context) ([]string, error) {
+		return []string{healthy, missing}, nil
+	}
+
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// First tick baselines the healthy folder and notes the missing folder once.
+	cadence.Tick(t.Context())
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+	if !cadence.resumed {
+		t.Fatal("cadence.resumed = false with only a missing attached folder")
+	}
+	if got := strings.Count(logs.String(), "attached scan root is missing"); got != 1 {
+		t.Fatalf("missing-root warning count after startup = %d, want 1\nlogs:\n%s", got, logs.String())
+	}
+
+	// Step the test clock across 5 minutes using the cadence's own wake delay;
+	// passes must stay on the 1-minute idle loop (not the 4-second quick look).
+	idle := cadence.Gates.Gates.Cadence.ReconcileInterval()
+	const stretch = 5 * time.Minute
+	var elapsed time.Duration
+	passes := 0
+	for elapsed < stretch {
+		delay := testNextWake(t.Context(), cadence, idle)
+		if delay != idle {
+			t.Fatalf("pass %d wake delay = %s, want idle interval %s", passes+1, delay, idle)
+		}
+		clock.Advance(delay)
+		elapsed += delay
+		passes++
+		if startable, _ := (rootDispatcher{c: cadence}).planDispatch(t.Context(), nil); len(startable) != 0 {
+			t.Fatalf("pass %d startable while idle = %v, want none", passes, startable)
+		}
+	}
+	if passes > int(stretch/idle) {
+		t.Fatalf("passes over %s = %d, want at most %d", stretch, passes, int(stretch/idle))
+	}
+	if got := strings.Count(logs.String(), "attached scan root is missing"); got != 1 {
+		t.Fatalf("missing-root warning count after %d idle passes = %d, want 1\nlogs:\n%s", passes, got, logs.String())
+	}
+
+	// When the missing folder reappears without any write notification, the next
+	// idle pass baselines it and the next change scans as a delta.
+	testutil.FailErr(t, "create missing root", os.MkdirAll(missing, 0o700))
+	seedNonEmptyProject(t, missing)
+	canonicalMissing, err := scanbase.CanonicalPath(missing)
+	testutil.FailErr(t, "canonical missing root", err)
+
+	clock.Advance(idle)
+	cadence.Tick(t.Context())
+	rows, err := store.Series.ListSeriesForPath(t.Context(), canonicalMissing)
+	testutil.FailErr(t, "list series after return", err)
+	if len(rows) == 0 {
+		t.Fatal("missing folder has no series rows after returning on idle pass")
+	}
+	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
+		cadence.OnTerminal(t.Context(), scan)
+	}
+	rows, err = store.Series.ListSeriesForPath(t.Context(), canonicalMissing)
+	testutil.FailErr(t, "list baselined series", err)
+	for _, row := range rows {
+		if row.LastCoveredSnapshotID == "" {
+			t.Fatalf("series %s missing baseline after return: %+v", row.ScannerID, row)
+		}
+	}
+	requireNextChangeScanned(t, cadence, store, clock, missing)
 }

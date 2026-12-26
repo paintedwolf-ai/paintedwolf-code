@@ -35,9 +35,10 @@ type Service struct {
 	// changes and startup resume still reach folders whose rows were retired.
 	AttachedRoots func(context.Context) ([]string, error)
 
-	mu      sync.Mutex
-	roots   rootTracker
-	resumed bool
+	mu           sync.Mutex
+	roots        rootTracker
+	resumed      bool
+	missingRoots map[string]struct{}
 }
 
 func New(store *scanbase.SQLStore, coord scanbase.ScanCoordinator, registry scanbase.CodeScannerRegistry, settingsStore *settings.SecurityScannersStore, gates scancfg.GatesConfig, triggers *scanbase.TriggerService) *Service {

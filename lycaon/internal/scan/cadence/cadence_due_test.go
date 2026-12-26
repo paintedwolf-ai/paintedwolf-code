@@ -632,14 +632,16 @@ func TestAddingSecondScannerAfterFailedApplyOrStopScansNextWrite(t *testing.T) {
 	}
 }
 
-// An attached root whose path cannot be resolved during resume is logged and
-// left unresumed so a later tick reconciles it once the folder is readable.
+// An attached root whose path fails resolution with a non-missing error during
+// resume is logged and left unresumed so the quick-look retry reconciles it
+// once the folder is readable.
 func TestResumeRetriesUnreadableAttachedRoot(t *testing.T) {
 	clock := newTestClock()
 	cadence, store, _ := newProjectCadence(t, clock)
-	missing := filepath.Join(t.TempDir(), "not-there-yet")
+	unreadable := filepath.Join(t.TempDir(), "not-a-dir-yet")
+	testutil.FailErr(t, "write placeholder file", os.WriteFile(unreadable, []byte("x"), 0o600))
 	cadence.AttachedRoots = func(context.Context) ([]string, error) {
-		return []string{missing}, nil
+		return []string{unreadable}, nil
 	}
 
 	var logs bytes.Buffer
@@ -655,8 +657,9 @@ func TestResumeRetriesUnreadableAttachedRoot(t *testing.T) {
 		t.Fatal("cadence.resumed = true despite unreadable attached root")
 	}
 
-	testutil.FailErr(t, "create root", os.MkdirAll(missing, 0o700))
-	seedNonEmptyProject(t, missing)
+	testutil.FailErr(t, "remove placeholder file", os.Remove(unreadable))
+	testutil.FailErr(t, "create root", os.MkdirAll(unreadable, 0o700))
+	seedNonEmptyProject(t, unreadable)
 	clock.Advance(time.Minute)
 	cadence.Tick(t.Context())
 	if !cadence.resumed {
@@ -665,7 +668,7 @@ func TestResumeRetriesUnreadableAttachedRoot(t *testing.T) {
 	for _, scan := range endOpenScans(t, store, api.CodeScanStatusComplete) {
 		cadence.OnTerminal(t.Context(), scan)
 	}
-	requireNextChangeScanned(t, cadence, store, clock, missing)
+	requireNextChangeScanned(t, cadence, store, clock, unreadable)
 }
 
 // When listing attached folders fails once during ApplySelection on an already
