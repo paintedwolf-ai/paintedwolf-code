@@ -675,6 +675,7 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     expect(host.isHeld()).toBe(true);
     expect(host.takeNextTurn()).toBeNull();
     view.unmount();
+    await flushPromises();
 
     // Also verify a transient hold error retries on the next keystroke.
     const host2 = makeStatefulHost(initialItems());
