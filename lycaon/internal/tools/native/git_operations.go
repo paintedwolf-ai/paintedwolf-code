@@ -57,7 +57,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		}
 	}
 	req.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tc, m.Boundary, tool, files)
+		return reviewGitFiles(ctx, tc, m.Boundary, cwd, tool, files)
 	}
 	ctx, historyErr := tools.GitHistoryContext(ctx, tc, cwd)
 	if historyErr != nil {

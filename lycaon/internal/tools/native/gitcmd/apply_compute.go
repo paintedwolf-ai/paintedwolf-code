@@ -302,7 +302,10 @@ func (r *applyRun) stage(sections []*applySection) error {
 	for i, entry := range entries {
 		paths[i] = entry.Path
 	}
-	tc := withRepoRoot(r.tc, r.repo.Root)
+	tc, err := withRepoRoot(r.tc, r.repo.Root)
+	if err != nil {
+		return err
+	}
 	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, tc, git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
 	if result.Attempted {
 		r.effects++

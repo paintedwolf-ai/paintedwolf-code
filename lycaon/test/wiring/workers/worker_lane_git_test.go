@@ -83,7 +83,7 @@ func checkGitResults(t *testing.T, f *workerFlow, child string, expected map[str
 					continue
 				}
 				out := f.h.SettledCommandOutcome(t, child, r.Content)
-				if out.State != "completed" || out.Status != 0 || !strings.Contains(out.Stdout, want) {
+				if out.State != "completed" || out.Status != 0 || !strings.Contains(out.Stdout, want) || (id == "restored" && out.Stdout != want) {
 					t.Fatalf("worker Git result = %+v", out)
 				}
 				return
@@ -103,6 +103,7 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 		return api.ToolCall{ID: id, Name: "command", Args: map[string]any{"command": cmd}}
 	}
 	restore := command("restore", "git restore -- a.go")
+	restored := command("restored", "cat a.go")
 	status := command("status", "git status --short")
 	for _, tc := range []struct {
 		name  string
@@ -111,9 +112,9 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 		want  string
 	}{
 		{"edited again", writes("a.go", first), []api.ToolCall{writes("a.go", second), status}, second},
-		{"edited after restore", writes("a.go", first), []api.ToolCall{restore, writes("a.go", second), status}, second},
+		{"edited after restore", writes("a.go", first), []api.ToolCall{restore, restored, writes("a.go", second), status}, second},
 		{"recreated", command("remove", "rm a.go"), []api.ToolCall{writes("a.go", second), status}, second},
-		{"same bytes after restore", writes("a.go", first), []api.ToolCall{restore, writes("a.go", first)}, first},
+		{"same bytes after restore", writes("a.go", first), []api.ToolCall{restore, restored, writes("a.go", first)}, first},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newWorkerFlow(t, "worker-git-edit")
@@ -135,7 +136,9 @@ func TestWorkerGitPreservesEditsAndResult(t *testing.T) {
 			f.wantPrimary("a.go", original)
 			expected := map[string]string{"contents": tc.want}
 			for _, call := range tc.next {
-				if call.ID == "restore" || call.ID == "status" {
+				if call.ID == "restored" {
+					expected[call.ID] = original
+				} else if call.ID == "restore" || call.ID == "status" {
 					expected[call.ID] = ""
 				}
 			}

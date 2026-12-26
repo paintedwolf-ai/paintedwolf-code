@@ -17,7 +17,6 @@ import (
 // Restore restores explicit active-root paths in the index, the work tree or
 // both after host review, returning the restored paths.
 func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) (paths []string, err error) {
-	hostRoot := tools.HostWriteRoot(tctx)
 	gitRoot, finish, managed, prepErr := tools.PrepareGitView(ctx, tctx, m.PrivateGit)
 	if prepErr != nil {
 		return nil, prepErr
@@ -36,7 +35,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		if err != nil {
 			return nil, err
 		}
-		gitPath, ok := gitRelativeWritePath(hostRoot, resolved.Abs)
+		gitPath, ok := gitRelativeWritePath(gitRoot, resolved.Abs)
 		if !ok {
 			return nil, &toolrejection.ToolReject{Code: policycode.GitRestorePathDenied, Data: map[string]any{"path": relPath}}
 		}
@@ -45,7 +44,7 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 	}
 	opts.Paths = gitPaths
 	opts.Review = func(ctx context.Context, files []git.RestoreFile) error {
-		return reviewGitFiles(ctx, tctx, m.Boundary, "git_restore", files)
+		return reviewGitFiles(ctx, tctx, m.Boundary, gitRoot, "git_restore", files)
 	}
 	if m.BeforeWorktree != nil {
 		if err := m.BeforeWorktree(ctx); err != nil {
