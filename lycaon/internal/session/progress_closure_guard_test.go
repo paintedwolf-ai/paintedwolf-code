@@ -89,7 +89,7 @@ func closureGuardPreInvoke(t *testing.T, mgr *Host, sess *api.Session, rootID, t
 	t.Helper()
 	snap, err := mgr.RewindRuntime.Progress.Snapshot(t.Context(), rootID)
 	testutil.FailErr(t, "snapshot", err)
-	rec, err := mgr.Coordinator.ProgressClosure.Reconciliation(t.Context(), rootID)
+	rec, err := mgr.Coordinator.ProgressClosure.PresentedReconciliation(t.Context(), rootID)
 	testutil.FailErr(t, "reconciliation", err)
 	if snap.OpenStepCount() == 0 {
 		rec = nil

@@ -139,7 +139,7 @@ type stubAckReconciler struct {
 	unaccounted map[string]progress.UnaccountedResult
 }
 
-func (s *stubAckReconciler) Reconciliation(_ context.Context, _ string) (*progress.Reconciliation, error) {
+func (s *stubAckReconciler) ReconciliationTx(_ context.Context, _ *sql.Tx, _ string) (*progress.Reconciliation, error) {
 	list := s.list()
 	if len(list) == 0 {
 		return nil, nil
@@ -263,7 +263,7 @@ func TestProgressCanonicalTrajectoryTokenReduction(t *testing.T) {
 		}
 		snap, err := store.Snapshot(ctx, "root-1")
 		contractcheck.FailErr(t, "snapshot turn", err)
-		snap.Reconciliation, err = reconciler.Reconciliation(ctx, "root-1")
+		snap.Reconciliation, err = reconciler.ReconciliationTx(ctx, nil, "root-1")
 		contractcheck.FailErr(t, "reconcile turn", err)
 		snapJSON, err := json.Marshal(progress.ForRequest("root-1", snap))
 		contractcheck.FailErr(t, "marshal snapshot", err)

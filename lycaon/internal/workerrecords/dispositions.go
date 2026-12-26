@@ -316,37 +316,43 @@ func (s *Store) AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) 
 	return nil
 }
 
-// PresentedUnaccountedResult is one settled, presented, unaccounted worker
-// result row read from SQLite.
-type PresentedUnaccountedResult struct {
+// UnaccountedSucceededResult is one settled, unaccounted worker result row
+// read from SQLite, with Presented indicating whether a model reply has shown it.
+type UnaccountedSucceededResult struct {
 	JobID      string
 	WorkerName string
 	AgentType  string
 	Brief      string
 	ResultID   string
 	ResultJSON string
+	Presented  bool
 }
 
-// ListPresentedUnaccountedSucceeded returns settled, presented, unaccounted
-// worker results with completed storage status for sessionID.
-func (s *Store) ListPresentedUnaccountedSucceeded(ctx context.Context, sessionID string) ([]PresentedUnaccountedResult, error) {
+// ListUnaccountedSucceededTx returns settled, unaccounted worker results with
+// completed storage status for sessionID, using tx when non-nil.
+func (s *Store) ListUnaccountedSucceededTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]UnaccountedSucceededResult, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return nil, nil
 	}
-	rows, err := s.q.ListPresentedUnaccountedSucceededWorkerResults(ctx, sessionID)
+	q := s.q
+	if tx != nil {
+		q = s.q.WithTx(tx)
+	}
+	rows, err := q.ListUnaccountedSucceededWorkerResults(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]PresentedUnaccountedResult, 0, len(rows))
+	out := make([]UnaccountedSucceededResult, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, PresentedUnaccountedResult{
+		out = append(out, UnaccountedSucceededResult{
 			JobID:      row.JobID,
 			WorkerName: row.WorkerName,
 			AgentType:  row.AgentType,
 			Brief:      row.Brief,
 			ResultID:   row.ResultID,
 			ResultJSON: row.ResultJson,
+			Presented:  row.Presented != 0,
 		})
 	}
 	return out, nil

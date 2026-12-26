@@ -29,7 +29,7 @@ func (p reconciledProgramProgress) ProgramProgressState(ctx context.Context, id 
 	if err != nil {
 		return progress.PrerequisiteState{}, err
 	}
-	rec, err := p.closure.Reconciliation(ctx, id)
+	rec, err := p.closure.PresentedReconciliation(ctx, id)
 	if err != nil {
 		return progress.PrerequisiteState{}, err
 	}

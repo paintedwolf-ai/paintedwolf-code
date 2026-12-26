@@ -2,6 +2,7 @@ package turnguards
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
 
@@ -54,6 +55,42 @@ type readOnlyProgramProgress struct{}
 
 func (readOnlyProgramProgress) Snapshot(context.Context, string) (progress.Snapshot, error) {
 	return progress.Snapshot{}, nil
+}
+
+type failingClosureAccounts struct{ err error }
+
+func (f failingClosureAccounts) ListUnaccountedSucceededTx(context.Context, *sql.Tx, string) ([]workerrecords.UnaccountedSucceededResult, error) {
+	return nil, f.err
+}
+
+func (f failingClosureAccounts) ResolveResultForAckTx(context.Context, *sql.Tx, workerrecords.Actor, string) (workerrecords.ResultRef, error) {
+	return workerrecords.ResultRef{}, f.err
+}
+
+func (f failingClosureAccounts) AccountJobsTx(context.Context, *sql.Tx, []string) error {
+	return f.err
+}
+
+func TestProgramProgressSkipsProgressClosureForWorkerChild(t *testing.T) {
+	sessions := programSessions{
+		"parent": {ID: "parent"},
+		"child":  {ID: "child", ParentSessionID: "parent"},
+	}
+	owner := progresstest.New(t, "parent", "child")
+	progresstest.SeedRows(t, owner, "parent", progress.RowSpec{Label: "Root task"})
+	svc := &Service{
+		store:           sessions,
+		progress:        owner,
+		ProgressClosure: progressclosure.New(failingClosureAccounts{err: errors.New("closure unavailable")}),
+	}
+	state, err := svc.ProgramProgressState(t.Context(), "child")
+	testutil.FailErr(t, "worker child must skip progress closure read", err)
+	if !state.WorkerChild || state.Reconciliation != nil {
+		t.Fatalf("worker child state = %+v", state)
+	}
+	if _, err := svc.ProgramProgressState(t.Context(), "parent"); err == nil {
+		t.Fatal("coordinator session must still propagate progress closure read error")
+	}
 }
 
 func TestProgramProgressExposesOnlyInstalledMutationDependencies(t *testing.T) {

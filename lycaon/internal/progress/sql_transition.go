@@ -68,42 +68,59 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 				return nil, ackErr
 			}
 			if len(ack.UnknownHandles) > 0 {
+				rec, recErr := opts.Reconciler.ReconciliationTx(ctx, tx, key)
+				if recErr != nil {
+					return nil, recErr
+				}
+				before.Reconciliation = rec
+				unaccounted := []UnaccountedResult{}
+				if rec != nil && len(rec.Unaccounted) > 0 {
+					unaccounted = slices.Clone(rec.Unaccounted)
+				}
 				return nil, &MutationRejection{
 					Code: policycode.ProgressResultHandleUnknown,
-					Data: map[string]any{"unknown_handles": ack.UnknownHandles},
+					Data: map[string]any{
+						"unknown_handles":     ack.UnknownHandles,
+						"unaccounted_results": unaccounted,
+					},
 				}
 			}
 		}
+		attachRejectionReconciliation := func(err error) error {
+			var rejection *MutationRejection
+			if opts.Reconciler == nil || !errors.As(err, &rejection) {
+				return err
+			}
+			rec, recErr := opts.Reconciler.ReconciliationTx(ctx, tx, key)
+			if recErr != nil {
+				return recErr
+			}
+			before.Reconciliation = rec
+			return err
+		}
 		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
 		if txErr != nil {
-			return nil, txErr
+			return nil, attachRejectionReconciliation(txErr)
 		}
 		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
-			return nil, txErr
+			return nil, attachRejectionReconciliation(txErr)
 		}
 		after, txErr = writeRowsTransition(ctx, q, key, before, edited.rows, edited.nextSeq, opts.RunID)
 		if txErr != nil {
 			return nil, txErr
+		}
+		if opts.Reconciler != nil {
+			rec, recErr := opts.Reconciler.ReconciliationTx(ctx, tx, key)
+			if recErr != nil {
+				return nil, recErr
+			}
+			after.Reconciliation = rec
 		}
 		return transitionMessages(before, after), nil
 	})
 	if err != nil {
 		var rejection *MutationRejection
 		if errors.As(err, &rejection) {
-			if opts.Reconciler != nil {
-				rec, recErr := opts.Reconciler.Reconciliation(ctx, key)
-				if recErr != nil {
-					return result, recErr
-				}
-				before.Reconciliation = rec
-				if rejection.Code.String() == policycode.ProgressResultHandleUnknown.String() {
-					unaccounted := []UnaccountedResult{}
-					if rec != nil && len(rec.Unaccounted) > 0 {
-						unaccounted = slices.Clone(rec.Unaccounted)
-					}
-					rejection.Data["unaccounted_results"] = unaccounted
-				}
-			}
 			result.Snapshot = before
 			if rejection.Data == nil {
 				rejection.Data = map[string]any{}
@@ -120,13 +137,6 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 	}
 	if before.DocumentVersion() != after.DocumentVersion() {
 		NotifyWriteObservers(ctx, WriteEvent{SessionID: key, Before: before, After: after})
-	}
-	if opts.Reconciler != nil {
-		rec, recErr := opts.Reconciler.Reconciliation(ctx, key)
-		if recErr != nil {
-			return result, recErr
-		}
-		after.Reconciliation = rec
 	}
 	result.Snapshot = after
 	result.Updated = !equalRows(before.Rows, after.Rows)

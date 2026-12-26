@@ -522,10 +522,11 @@ FROM unaccounted_worker_results
 WHERE worker_id = sqlc.arg(worker_id)
 ORDER BY ordinal DESC LIMIT sqlc.arg(page_limit);
 
--- name: ListPresentedUnaccountedSucceededWorkerResults :many
-SELECT u.job_id, u.worker_name, u.agent_type, u.brief, u.result_id, u.result_json
+-- name: ListUnaccountedSucceededWorkerResults :many
+SELECT u.job_id, u.worker_name, u.agent_type, u.brief, u.result_id, u.result_json,
+       CAST(p.result_id IS NOT NULL AS INTEGER) AS presented
 FROM unaccounted_worker_results u
-JOIN worker_result_presentations p ON p.result_id = u.result_id
+LEFT JOIN worker_result_presentations p ON p.result_id = u.result_id
 WHERE u.session_id = sqlc.arg(session_id) AND u.result_status = 'complete'
 ORDER BY u.settled_at ASC, u.job_id ASC;
 

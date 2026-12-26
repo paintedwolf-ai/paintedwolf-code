@@ -16,10 +16,26 @@ import (
 
 const unreadableResultReportSummary = "its report couldn't be read"
 
-// Reconciliation queries stored settled, presented, unaccounted worker results
-// for root. A row whose result_json cannot be decoded stays owed under its
-// handle with an unreadable-report description so accounting for it clears it.
+// Reconciliation returns all settled, unaccounted succeeded worker results for
+// root (whether or not a reply has already shown them), for notices and
+// next-request state.
 func (m *Service) Reconciliation(ctx context.Context, root string) (*progress.Reconciliation, error) {
+	return m.reconciliation(ctx, nil, root, false)
+}
+
+// ReconciliationTx returns all settled, unaccounted succeeded worker results
+// for root inside tx, for update_progress responses.
+func (m *Service) ReconciliationTx(ctx context.Context, tx *sql.Tx, root string) (*progress.Reconciliation, error) {
+	return m.reconciliation(ctx, tx, root, false)
+}
+
+// PresentedReconciliation returns only settled, unaccounted succeeded worker
+// results that a stored reply has already shown, for tool-start refusals.
+func (m *Service) PresentedReconciliation(ctx context.Context, root string) (*progress.Reconciliation, error) {
+	return m.reconciliation(ctx, nil, root, true)
+}
+
+func (m *Service) reconciliation(ctx context.Context, tx *sql.Tx, root string, onlyPresented bool) (*progress.Reconciliation, error) {
 	if m == nil {
 		return nil, nil
 	}
@@ -27,7 +43,7 @@ func (m *Service) Reconciliation(ctx context.Context, root string) (*progress.Re
 	if root == "" {
 		return nil, nil
 	}
-	rows, err := m.accounts.ListPresentedUnaccountedSucceeded(ctx, root)
+	rows, err := m.accounts.ListUnaccountedSucceededTx(ctx, tx, root)
 	if err != nil {
 		return nil, err
 	}
@@ -40,6 +56,9 @@ func (m *Service) Reconciliation(ctx context.Context, root string) (*progress.Re
 		unaccounted []progress.UnaccountedResult
 	)
 	for _, row := range rows {
+		if onlyPresented && !row.Presented {
+			continue
+		}
 		summary, include := decodeRowSummary(row)
 		if !include {
 			continue
@@ -69,7 +88,7 @@ func (m *Service) Reconciliation(ctx context.Context, root string) (*progress.Re
 	}, nil
 }
 
-func decodeRowSummary(row workerrecords.PresentedUnaccountedResult) (string, bool) {
+func decodeRowSummary(row workerrecords.UnaccountedSucceededResult) (string, bool) {
 	raw := strings.TrimSpace(row.ResultJSON)
 	if raw == "" {
 		return unreadableResultReportSummary, true

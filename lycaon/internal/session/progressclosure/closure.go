@@ -8,14 +8,14 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
 
-// Accounts reads presented unaccounted results and records acknowledgements in SQLite.
+// Accounts reads unaccounted results and records acknowledgements in SQLite.
 type Accounts interface {
-	ListPresentedUnaccountedSucceeded(ctx context.Context, sessionID string) ([]workerrecords.PresentedUnaccountedResult, error)
+	ListUnaccountedSucceededTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]workerrecords.UnaccountedSucceededResult, error)
 	ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, resultID string) (workerrecords.ResultRef, error)
 	AccountJobsTx(ctx context.Context, tx *sql.Tx, jobIDs []string) error
 }
 
-// Service reads and acknowledges presented unaccounted worker finishes directly from SQLite.
+// Service reads and acknowledges unaccounted worker finishes directly from SQLite.
 type Service struct {
 	accounts Accounts
 }

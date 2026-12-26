@@ -252,6 +252,28 @@ WHERE status = 'recovering'
 ORDER BY created_at, id
 LIMIT 256;
 
+-- name: DeleteWorkerPresentationsFromSessionOrd :exec
+DELETE FROM worker_result_presentations
+WHERE output_id IN (
+    SELECT output.id
+    FROM model_outputs output
+    JOIN turn_attempts attempt ON attempt.id = output.turn_attempt_id
+    WHERE output.session_id = sqlc.arg(target_session_id)
+      AND attempt.turn_id IN (
+          SELECT submission.turn_id
+          FROM turn_submissions submission
+          JOIN messages message ON message.id = submission.submission_id
+          WHERE message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
+          UNION
+          SELECT attempt2.turn_id
+          FROM model_outputs output2
+          JOIN messages message ON message.id = output2.message_id
+          JOIN turn_attempts attempt2 ON attempt2.id = output2.turn_attempt_id
+          WHERE output2.session_id = sqlc.arg(target_session_id)
+            AND message.session_id = sqlc.arg(target_session_id) AND message.ord >= sqlc.arg(ord)
+      )
+);
+
 -- name: DeleteTurnsFromSessionOrd :exec
 DELETE FROM turns
 WHERE turns.session_id = sqlc.arg(target_session_id) AND turns.id IN (

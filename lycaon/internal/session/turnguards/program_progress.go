@@ -49,8 +49,8 @@ func (m *Service) progressPrerequisitesWithSnapshot(ctx context.Context, sess *a
 		WorkerChild:      sess.IsWorkerChild(),
 		ReviewLoopActive: m.workflows != nil && m.workflows.Policy != nil && m.workflows.Policy.ActivePhaseHasReviewLoop(ctx, sess.ID),
 	}
-	if m.ProgressClosure != nil {
-		rec, err := m.ProgressClosure.Reconciliation(ctx, root)
+	if m.ProgressClosure != nil && !sess.IsWorkerChild() {
+		rec, err := m.ProgressClosure.PresentedReconciliation(ctx, root)
 		if err != nil {
 			return progress.PrerequisiteState{}, progress.Snapshot{}, err
 		}

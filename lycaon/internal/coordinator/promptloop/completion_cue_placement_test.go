@@ -24,7 +24,7 @@ import (
 
 type stubTxReconciler struct{}
 
-func (stubTxReconciler) Reconciliation(context.Context, string) (*progress.Reconciliation, error) {
+func (stubTxReconciler) ReconciliationTx(context.Context, *sql.Tx, string) (*progress.Reconciliation, error) {
 	return nil, nil
 }
 func (stubTxReconciler) AcknowledgeTx(_ context.Context, _ *sql.Tx, _, _ string, handles []string) (progress.AckOutcome, error) {

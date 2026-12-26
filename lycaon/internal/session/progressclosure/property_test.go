@@ -27,15 +27,16 @@ import (
 )
 
 type trackedJob struct {
-	jobID     string
-	workerID  string
-	handle    string
-	status    string
-	damaged   bool
-	presented bool
-	accounted bool
-	noticeID  string
-	summaryID string
+	jobID          string
+	workerID       string
+	handle         string
+	status         string
+	damaged        bool
+	presentedByMsg string // message ID of the first remaining reply that showed it, or ""
+	accounted      bool
+	noticeID       string
+	summaryID      string
+	msgOrd         int64
 }
 
 func (j *trackedJob) isSucceededOrDamaged() bool {
@@ -43,7 +44,16 @@ func (j *trackedJob) isSucceededOrDamaged() bool {
 }
 
 func (j *trackedJob) isOwed() bool {
-	return j.isSucceededOrDamaged() && j.presented && !j.accounted
+	return j.isSucceededOrDamaged() && !j.accounted
+}
+
+func (j *trackedJob) isPresentedOwed() bool {
+	return j.isOwed() && j.presentedByMsg != ""
+}
+
+type trackedReply struct {
+	msgID string
+	ord   int64
 }
 
 type closurePropDriver struct {
@@ -57,17 +67,15 @@ type closurePropDriver struct {
 	progStore  *progress.SQLStore
 	closure    *progressclosure.Service
 	actor      workerrecords.Actor
-	attemptID  string
 	jobs       []*trackedJob
+	replies    []trackedReply
 	openSteps  int
-	iter       int
 	jobCounter int
 	rowID      string
 }
 
 func newClosurePropDriver(t *testing.T, pipeline *oar.GuardPipeline, seed uint64) *closurePropDriver {
 	t.Helper()
-	ctx := t.Context()
 	sqlDB := testdbfixture.Open(t, fmt.Sprintf("prop-%d.db", seed))
 	const sessID = "coord-session"
 	testdbseed.InsertSession(t, sqlDB, sessID, testdbseed.DefaultProjectID)
@@ -75,14 +83,6 @@ func newClosurePropDriver(t *testing.T, pipeline *oar.GuardPipeline, seed uint64
 
 	repos := sessionstore.NewSQL(sqlDB)
 	records := workerrecords.New(sqlDB)
-	turnExec, err := repos.Turns.BeginTurn(ctx, sessionstore.TurnStart{
-		SessionID: sessID,
-		ProjectID: testdbseed.DefaultProjectID,
-		Origin:    sessionstore.TurnOriginUser,
-		InputJSON: "{}",
-	})
-	testutil.FailErr(t, "begin turn", err)
-
 	return &closurePropDriver{
 		t:         t,
 		pipeline:  pipeline,
@@ -94,7 +94,6 @@ func newClosurePropDriver(t *testing.T, pipeline *oar.GuardPipeline, seed uint64
 		progStore: progress.NewSQLStore(sqlDB, repos),
 		closure:   progressclosure.New(records),
 		actor:     workerrecords.Actor{SessionID: sessID, Role: workerrecords.RoleCoordinator, PrincipalID: sessID},
-		attemptID: turnExec.Attempt.ID,
 	}
 }
 
@@ -206,11 +205,14 @@ func (d *closurePropDriver) deliverMessage(tj *trackedJob, viaSummary bool) {
 			},
 		})
 		testutil.FailErr(d.t, "append summary", err)
+		persisted, err := d.repos.Transcript.GetMessage(ctx, d.sessID, sumID)
+		testutil.FailErr(d.t, "read summary ord", err)
 		tj.summaryID = sumID
+		tj.msgOrd = persisted.Ord
 		return
 	}
 	noticeID := uuid.NewString()
-	_, err := d.repos.Transcript.AppendWorkerNotice(ctx, d.sessID, api.Message{
+	saved, err := d.repos.Transcript.AppendWorkerNotice(ctx, d.sessID, api.Message{
 		ID: noticeID, Role: api.MessageRoleUser, Origin: api.MessageOriginHost, Kind: api.MessageKindHostKick, Content: "notice",
 		ContentParts: []api.MessageContentPart{{
 			Origin: api.MessageOriginHost, Source: api.ContentSourceWorkerResultData, Authority: api.ContentAuthorityNone, Content: "notice",
@@ -218,11 +220,17 @@ func (d *closurePropDriver) deliverMessage(tj *trackedJob, viaSummary bool) {
 	}, api.WorkerResultRef{JobID: tj.jobID, ResultID: tj.handle, Attempt: 1})
 	testutil.FailErr(d.t, "append worker notice", err)
 	tj.noticeID = noticeID
+	tj.msgOrd = saved.Ord
 }
 
-func (d *closurePropDriver) presentReply(shown []*trackedJob) {
+func (d *closurePropDriver) presentReply(shown []*trackedJob) trackedReply {
 	d.t.Helper()
-	d.iter++
+	ctx := d.t.Context()
+	turnExec, err := d.repos.Turns.BeginTurn(ctx, sessionstore.TurnStart{
+		SessionID: d.sessID, ProjectID: testdbseed.DefaultProjectID, Origin: sessionstore.TurnOriginUser, InputJSON: "{}",
+	})
+	testutil.FailErr(d.t, "begin turn", err)
+
 	var notices, summaries []string
 	for _, j := range shown {
 		if j.noticeID != "" {
@@ -232,41 +240,107 @@ func (d *closurePropDriver) presentReply(shown []*trackedJob) {
 			summaries = append(summaries, j.summaryID)
 		}
 	}
-	_, err := d.repos.Turns.SettleModelOutput(d.t.Context(), sessionstore.ModelOutput{
-		ID: uuid.NewString(), TurnAttemptID: d.attemptID, SessionID: d.sessID,
-		Iteration: d.iter, MessageID: uuid.NewString(), Content: "reply",
+	replyMsgID := uuid.NewString()
+	_, err = d.repos.Turns.SettleModelOutput(ctx, sessionstore.ModelOutput{
+		ID: uuid.NewString(), TurnAttemptID: turnExec.Attempt.ID, SessionID: d.sessID,
+		Iteration: 1, MessageID: replyMsgID, Content: "reply",
 		WorkerNotices: notices, WorkerSummaries: summaries,
 	})
 	testutil.FailErr(d.t, "settle model output", err)
+	err = d.repos.Transcript.AppendMessages(ctx, d.sessID, api.Message{
+		ID: replyMsgID, Role: api.MessageRoleAssistant, Content: "reply",
+	})
+	testutil.FailErr(d.t, "project reply message", err)
+	err = d.repos.Turns.FinishTurn(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, sessionstore.TurnStatusComplete, "{}", "")
+	testutil.FailErr(d.t, "finish turn", err)
+
+	saved, err := d.repos.Transcript.GetMessage(ctx, d.sessID, replyMsgID)
+	testutil.FailErr(d.t, "read reply ord", err)
 	for _, j := range shown {
-		j.presented = true
+		if j.presentedByMsg == "" {
+			j.presentedByMsg = replyMsgID
+		}
+	}
+	rep := trackedReply{msgID: replyMsgID, ord: saved.Ord}
+	d.replies = append(d.replies, rep)
+	return rep
+}
+
+func (d *closurePropDriver) rewindTo(anchor trackedReply) {
+	d.t.Helper()
+	ctx := d.t.Context()
+	opID := uuid.NewString()
+	testutil.FailErr(d.t, "prepare rewind", d.repos.Rewind.PrepareRewind(ctx, sessionstore.RewindOperation{
+		ID: opID, SessionID: d.sessID, AnchorMessageID: anchor.msgID, InputDigest: "prop",
+	}))
+	testutil.FailErr(d.t, "phase applying", d.repos.Rewind.SetRewindPhase(ctx, opID, sessionstore.RewindApplying, ""))
+	testutil.FailErr(d.t, "phase files_applied", d.repos.Rewind.SetRewindPhase(ctx, opID, sessionstore.RewindFilesApplied, ""))
+	_, err := d.repos.Rewind.CommitRewind(ctx, opID, d.sessID, anchor.msgID, api.RewindSessionResponse{})
+	testutil.FailErr(d.t, "commit rewind", err)
+
+	// Rewind clears progress rows; update our oracle model of remaining replies and messages.
+	d.openSteps = 0
+	d.rowID = ""
+	removedReplies := map[string]bool{}
+	kept := d.replies[:0]
+	for _, r := range d.replies {
+		if r.ord >= anchor.ord {
+			removedReplies[r.msgID] = true
+			continue
+		}
+		kept = append(kept, r)
+	}
+	d.replies = kept
+	for _, j := range d.jobs {
+		if removedReplies[j.presentedByMsg] {
+			j.presentedByMsg = ""
+		}
+		if j.msgOrd >= anchor.ord {
+			j.noticeID = ""
+			j.summaryID = ""
+			j.msgOrd = 0
+		}
 	}
 }
 
 func (d *closurePropDriver) checkOracle(tool string) {
 	d.t.Helper()
 	ctx := d.t.Context()
-	rec, err := d.closure.Reconciliation(ctx, d.sessID)
-	testutil.FailErr(d.t, "reconciliation", err)
 
-	var wantJobs []string
+	presentedRec, err := d.closure.PresentedReconciliation(ctx, d.sessID)
+	testutil.FailErr(d.t, "presented reconciliation", err)
+	allRec, err := d.closure.Reconciliation(ctx, d.sessID)
+	testutil.FailErr(d.t, "full reconciliation", err)
+
+	var wantPresented, wantAll []string
 	for _, j := range d.jobs {
 		if j.isOwed() {
-			wantJobs = append(wantJobs, j.jobID)
+			wantAll = append(wantAll, j.jobID)
+		}
+		if j.isPresentedOwed() {
+			wantPresented = append(wantPresented, j.jobID)
 		}
 	}
-	slices.Sort(wantJobs)
+	slices.Sort(wantPresented)
+	slices.Sort(wantAll)
 
-	var gotJobs []string
-	if rec != nil {
-		gotJobs = append([]string(nil), rec.Jobs...)
-		slices.Sort(gotJobs)
+	var gotPresented, gotAll []string
+	if presentedRec != nil {
+		gotPresented = append([]string(nil), presentedRec.Jobs...)
+		slices.Sort(gotPresented)
 	}
-	if !slices.Equal(gotJobs, wantJobs) {
-		d.t.Fatalf("owed jobs = %v, oracle wants %v", gotJobs, wantJobs)
+	if allRec != nil {
+		gotAll = append([]string(nil), allRec.Jobs...)
+		slices.Sort(gotAll)
 	}
-	if rec != nil {
-		for _, u := range rec.Unaccounted {
+	if !slices.Equal(gotPresented, wantPresented) {
+		d.t.Fatalf("presented owed jobs = %v, oracle wants %v", gotPresented, wantPresented)
+	}
+	if !slices.Equal(gotAll, wantAll) {
+		d.t.Fatalf("all owed jobs = %v, oracle wants %v", gotAll, wantAll)
+	}
+	if allRec != nil {
+		for _, u := range allRec.Unaccounted {
 			for _, j := range d.jobs {
 				if j.handle == u.Handle && j.damaged && u.Summary != "its report couldn't be read" {
 					d.t.Fatalf("damaged handle %s summary = %q", u.Handle, u.Summary)
@@ -275,7 +349,7 @@ func (d *closurePropDriver) checkOracle(tool string) {
 		}
 	}
 
-	activeRec := rec
+	activeRec := presentedRec
 	if d.openSteps == 0 {
 		activeRec = nil
 	}
@@ -284,9 +358,9 @@ func (d *closurePropDriver) checkOracle(tool string) {
 	res, err := d.pipeline.EvaluateBlock(ctx, oar.AnchorCoordinatorPreInvoke, gc)
 	testutil.FailErr(d.t, "evaluate coordinator pre-invoke", err)
 	refused := res != nil && res.Decision != nil && res.Decision.Code == policycode.ProgressReconciliationRequired
-	wantRefused := progress.IsProgressGatedTool(tool) && d.openSteps > 0 && len(wantJobs) > 0
+	wantRefused := progress.IsProgressGatedTool(tool) && d.openSteps > 0 && len(wantPresented) > 0
 	if refused != wantRefused {
-		d.t.Fatalf("tool=%s openSteps=%d owed=%v: refused=%v, oracle wants %v", tool, d.openSteps, wantJobs, refused, wantRefused)
+		d.t.Fatalf("tool=%s openSteps=%d presented=%v: refused=%v, oracle wants %v", tool, d.openSteps, wantPresented, refused, wantRefused)
 	}
 }
 
@@ -294,14 +368,14 @@ func (d *closurePropDriver) runDeterministicScenarios() {
 	d.t.Helper()
 	ctx := d.t.Context()
 
-	// Result arriving between two starts of one reply must let the second start pass.
+	// 1. Mid-reply arrival: second start in one reply goes through before a new reply shows it.
 	d.setPlanOpen(true)
 	d.presentReply(nil)
 	d.checkOracle("task")
 	lateArrival := d.finishWorker("complete", false, true)
 	d.checkOracle("task")
 
-	// Summary standing in history when the next reply settles becomes owed.
+	// 2. Standing summary in history becomes presented when the next reply settles.
 	history, err := d.repos.Transcript.GetMessages(ctx, d.sessID)
 	testutil.FailErr(d.t, "read history", err)
 	if !slices.Contains(workercompletion.CurrentWorkerSummaries(history), lateArrival.summaryID) {
@@ -310,21 +384,33 @@ func (d *closurePropDriver) runDeterministicScenarios() {
 	d.presentReply([]*trackedJob{lateArrival})
 	d.checkOracle("task")
 
-	// Shortening the chat between showing and answering keeps the debt owed.
+	// 3. Rewind: notice stands BEFORE the rewind anchor while its reply is REMOVED.
+	// Earlier reply's showing stays; removed reply's showing clears until the next reply shows the standing notice again.
+	preRewindNotice := d.finishWorker("complete", false, false)
+	rewindAnchor := d.presentReply([]*trackedJob{preRewindNotice})
+	d.checkOracle("task")
+	d.rewindTo(rewindAnchor)
+	d.setPlanOpen(true)
+	d.checkOracle("task") // lateArrival stays presented; preRewindNotice is NOT presented yet
+	d.presentReply([]*trackedJob{preRewindNotice})
+	d.checkOracle("task") // preRewindNotice counts as presented again with the new reply!
+
+	// 4. Shortening the chat (compaction) between showing and answering keeps the debt owed.
 	_, err = d.sqlDB.ExecContext(ctx, `DELETE FROM messages WHERE id = ?`, lateArrival.summaryID)
 	testutil.FailErr(d.t, "compact summary message", err)
 	d.checkOracle("task")
 
-	// Damaged result_json row beside a healthy one stays owed under its handle.
+	// 5. Damaged result_json row beside healthy ones stays owed under its handle.
 	damagedJob := d.finishWorker("complete", true, false)
 	d.presentReply([]*trackedJob{damagedJob})
 	d.checkOracle("task")
 
 	_, err = d.progStore.Apply(ctx, d.sessID, progress.Mutation{
-		AcknowledgeResults: []string{lateArrival.handle, damagedJob.handle},
+		AcknowledgeResults: []string{lateArrival.handle, preRewindNotice.handle, damagedJob.handle},
 	}, progress.ApplyOptions{PrincipalID: d.sessID, Reconciler: d.closure})
 	testutil.FailErr(d.t, "ack initial jobs", err)
 	lateArrival.accounted = true
+	preRewindNotice.accounted = true
 	damagedJob.accounted = true
 	d.checkOracle("task")
 }
@@ -336,14 +422,14 @@ func (d *closurePropDriver) runRandomSteps(steps int) {
 	tools := []string{"task", "write", "read"}
 
 	for step := range steps {
-		switch d.rng.IntN(9) {
+		switch d.rng.IntN(10) {
 		case 0, 1:
 			st := statuses[d.rng.IntN(len(statuses))]
 			d.finishWorker(st, st == "complete" && d.rng.IntN(5) == 0, d.rng.IntN(2) == 0)
 		case 2:
 			var unpresented []*trackedJob
 			for _, j := range d.jobs {
-				if !j.presented && (j.noticeID != "" || j.summaryID != "") {
+				if j.presentedByMsg == "" && (j.noticeID != "" || j.summaryID != "") {
 					unpresented = append(unpresented, j)
 				}
 			}
@@ -368,24 +454,29 @@ func (d *closurePropDriver) runRandomSteps(steps int) {
 		case 4:
 			d.setPlanOpen(d.openSteps == 0)
 		case 5:
-			_, err := d.sqlDB.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ?`, d.sessID)
-			testutil.FailErr(d.t, "compact transcript", err)
+			// Compaction removes messages without rewinding turns; keep reply rows for rewind anchors.
+			_, err := d.sqlDB.ExecContext(ctx, `DELETE FROM messages WHERE session_id = ? AND role != 'assistant'`, d.sessID)
+			testutil.FailErr(d.t, "compact non-assistant messages", err)
 			for _, j := range d.jobs {
-				if !j.presented {
-					j.noticeID, j.summaryID = "", ""
+				if j.presentedByMsg == "" {
+					j.noticeID, j.summaryID, j.msgOrd = "", "", 0
 				}
 			}
 		case 6:
+			if len(d.replies) > 0 {
+				d.rewindTo(d.replies[d.rng.IntN(len(d.replies))])
+			}
+		case 7:
 			d.repos = sessionstore.NewSQL(d.sqlDB)
 			d.records = workerrecords.New(d.sqlDB)
 			d.progStore = progress.NewSQLStore(d.sqlDB, d.repos)
 			d.closure = progressclosure.New(d.records)
-		case 7:
+		case 8:
 			fault := progressclosure.New(&failingAccounts{inner: d.records, listErr: errors.New("io error")})
-			if _, err := fault.Reconciliation(ctx, d.sessID); err == nil {
+			if _, err := fault.PresentedReconciliation(ctx, d.sessID); err == nil {
 				d.t.Fatalf("step %d: failed read returned nil error", step)
 			}
-		case 8:
+		case 9:
 			d.checkOracle(tools[d.rng.IntN(len(tools))])
 		}
 		d.checkOracle(tools[d.rng.IntN(len(tools))])
@@ -394,9 +485,10 @@ func (d *closurePropDriver) runRandomSteps(steps int) {
 
 // TestStoredProgressClosureStatefulProperty drives random sequences of worker
 // finishes, notice and history-summary presentations, mid-reply arrivals,
-// transcript shortening, damaged result_json rows, pre- and post-presentation
-// accounting, checklist open/closed toggles, restarts, and read failures over
-// real SQLite, checking every step against an independent oracle of what was shown.
+// chat rewind, transcript shortening, damaged result_json rows, pre- and
+// post-presentation accounting, checklist open/closed toggles, restarts, and
+// read failures over real SQLite, checking every step against an independent
+// oracle of what was shown.
 func TestStoredProgressClosureStatefulProperty(t *testing.T) {
 	pipeline := oartest.NewCoordinatorGuardPipeline(t)
 	if pipeline == nil {

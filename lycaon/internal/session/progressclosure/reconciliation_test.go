@@ -202,14 +202,19 @@ func TestAcknowledgeResultsResolvesOpenClosedAndRejectsForeign(t *testing.T) {
 	}
 }
 
-func TestUnpresentedJobDoesNotAdvertiseAnAcknowledgementHandle(t *testing.T) {
+func TestUnpresentedJobDistinguishesRefusalFromNextRequest(t *testing.T) {
 	f := newAckFixture(t)
 	progresstest.SeedRows(t, f.store, "session", progress.RowSpec{Label: "Deliver"})
-	f.seedWorkerResultWithJSON(t, "session", "scout", "child-1", "job-unpresented", `{"status":"complete","summary":"done"}`, false)
-	rec, err := f.closure.Reconciliation(t.Context(), "session")
-	testutil.FailErr(t, "read reconciliation", err)
-	if rec != nil {
-		t.Fatalf("unpresented job owed reconciliation: %+v", rec)
+	_, handle := f.seedWorkerResultWithJSON(t, "session", "scout", "child-1", "job-unpresented", `{"status":"complete","summary":"done"}`, false)
+	presented, err := f.closure.PresentedReconciliation(t.Context(), "session")
+	testutil.FailErr(t, "read presented reconciliation", err)
+	if presented != nil {
+		t.Fatalf("unpresented job owed refusal reconciliation: %+v", presented)
+	}
+	all, err := f.closure.Reconciliation(t.Context(), "session")
+	testutil.FailErr(t, "read full reconciliation", err)
+	if all == nil || len(all.Unaccounted) != 1 || all.Unaccounted[0].Handle != handle {
+		t.Fatalf("unpresented job missing from notice/next-request reconciliation: %+v", all)
 	}
 }
 
@@ -242,11 +247,11 @@ type failingAccounts struct {
 	listErr error
 }
 
-func (a *failingAccounts) ListPresentedUnaccountedSucceeded(ctx context.Context, sessionID string) ([]workerrecords.PresentedUnaccountedResult, error) {
+func (a *failingAccounts) ListUnaccountedSucceededTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]workerrecords.UnaccountedSucceededResult, error) {
 	if a.listErr != nil {
 		return nil, a.listErr
 	}
-	return a.inner.ListPresentedUnaccountedSucceeded(ctx, sessionID)
+	return a.inner.ListUnaccountedSucceededTx(ctx, tx, sessionID)
 }
 
 func (a *failingAccounts) ResolveResultForAckTx(ctx context.Context, tx *sql.Tx, actor workerrecords.Actor, resultID string) (workerrecords.ResultRef, error) {
@@ -358,5 +363,36 @@ func TestReadFailureReturnsError(t *testing.T) {
 	svc := progressclosure.New(fault)
 	if _, err := svc.Reconciliation(t.Context(), "session"); err == nil {
 		t.Fatal("expected read failure error, got nil")
+	}
+	if _, err := svc.PresentedReconciliation(t.Context(), "session"); err == nil {
+		t.Fatal("expected presented read failure error, got nil")
+	}
+}
+
+func TestApplyRollsBackPlanAndAccountsWhenReconciliationReadFails(t *testing.T) {
+	f := newAckFixture(t)
+	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
+	fault := &failingAccounts{inner: f.records, listErr: errors.New("reconciliation read failed")}
+	closure := progressclosure.New(fault)
+
+	done := progress.ProgressStateDone
+	_, err := f.store.Apply(t.Context(), "session", progress.Mutation{
+		Update:             []progress.UpdateRowSpec{{ID: before.Rows[0].ID, State: &done}},
+		AcknowledgeResults: []string{handle},
+	}, progress.ApplyOptions{PrincipalID: "session", Reconciler: closure})
+	if err == nil {
+		t.Fatal("expected reconciliation read error from Apply")
+	}
+
+	after, snapErr := f.store.Snapshot(t.Context(), "session")
+	testutil.FailErr(t, "read snapshot after failed Apply", snapErr)
+	if !before.Equal(after) {
+		t.Fatalf("plan mutated despite failed reconciliation read: before=%+v after=%+v", before.Rows, after.Rows)
+	}
+	disps, dispErr := f.records.Dispositions(t.Context(), f.coord, workerID)
+	testutil.FailErr(t, "read dispositions after failed Apply", dispErr)
+	if len(disps) != 0 {
+		t.Fatalf("accounts committed despite failed reconciliation read: %+v", disps)
 	}
 }

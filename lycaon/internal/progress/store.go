@@ -14,7 +14,7 @@ type AckOutcome struct {
 
 // TxReconciler coordinates durable result accounting inside the progress transaction.
 type TxReconciler interface {
-	Reconciliation(ctx context.Context, root string) (*Reconciliation, error)
+	ReconciliationTx(ctx context.Context, tx *sql.Tx, root string) (*Reconciliation, error)
 	AcknowledgeTx(ctx context.Context, tx *sql.Tx, root, principalID string, handles []string) (AckOutcome, error)
 }
 

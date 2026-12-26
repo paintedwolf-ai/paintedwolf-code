@@ -34,7 +34,7 @@ type trackingReconciler struct {
 	txCalls int
 }
 
-func (r *trackingReconciler) Reconciliation(context.Context, string) (*Reconciliation, error) {
+func (r *trackingReconciler) ReconciliationTx(context.Context, *sql.Tx, string) (*Reconciliation, error) {
 	return &Reconciliation{
 		Jobs:        []string{"job-1"},
 		Unaccounted: []UnaccountedResult{{Handle: "scout#1", Worker: "scout"}},
