@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
@@ -128,6 +129,16 @@ func checkCapturedRefs(tmp string, refs map[string]string) error {
 	})
 }
 
+func writeInspectionFile(dir, name, body string) error {
+	_, err := fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.PathLocation(filepath.Join(dir, name)),
+		Source:   strings.NewReader(body),
+		Mode:     0o600,
+		DirMode:  0o700,
+	})
+	return err
+}
+
 // Matching names are insufficient if only the worker still has an object.
 func checkProjectObjects(ctx context.Context, tmp, common string, tips []string) error {
 	objects := filepath.Join(common, "objects")
@@ -140,7 +151,7 @@ func checkProjectObjects(ctx context.Context, tmp, common string, tips []string)
 	if err := os.MkdirAll(filepath.Join(tmp, "objects", "info"), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "objects", "info", "alternates"), []byte(objects+"\n"), 0o600); err != nil {
+	if err := writeInspectionFile(tmp, "objects/info/alternates", objects+"\n"); err != nil {
 		return err
 	}
 	_, code, err := gitexec.RunTo(ctx, tmp, []string{"--git-dir=" + tmp, "rev-list", "--objects", "--no-object-names", "--stdin"},
@@ -195,10 +206,10 @@ func (s RepositoryState) RebuildsFrom(ctx context.Context, head string, refs map
 		}
 		paths.WriteString(dir + "\n")
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "objects/info/alternates"), []byte(paths.String()), 0o600); err != nil {
+	if err := writeInspectionFile(tmp, "objects/info/alternates", paths.String()); err != nil {
 		return false, err
 	}
-	if err := os.WriteFile(filepath.Join(tmp, "HEAD"), []byte(oid+"\n"), 0o600); err != nil {
+	if err := writeInspectionFile(tmp, "HEAD", oid+"\n"); err != nil {
 		return false, err
 	}
 	_, code, err := gitexec.Run(ctx, tmp, []string{"--git-dir=" + tmp, "read-tree", oid}, gitexec.Opts{Profile: gitexec.ProfileHermetic, Offline: true})

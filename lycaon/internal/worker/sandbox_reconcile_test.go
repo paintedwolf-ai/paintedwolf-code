@@ -147,7 +147,7 @@ func TestRejectClearedWorker(t *testing.T) {
 				testutil.FailErr(t, "add new work", os.WriteFile(filepath.Join(root, "new"), []byte("unique"), 0o600))
 			}
 			svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Workspace: f.manager, DataDir: t.TempDir()}
-			_, err := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
+			_, err = svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
 			testutil.FailErr(t, "reject", err)
 			restart := func(wantOwner bool) {
 				t.Helper()
