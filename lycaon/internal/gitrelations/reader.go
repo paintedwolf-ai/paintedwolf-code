@@ -47,7 +47,6 @@ type CommandRunner func(ctx context.Context, dir string, args []string, dst io.W
 type Config struct {
 	RootID             string
 	RootDir            string
-	BranchRef          string
 	ViewUnavailable    bool
 	PathVisible        func(relPath string) bool
 	DraftPaths         func(ctx context.Context) (map[string]bool, error)
@@ -245,7 +244,6 @@ func unnameable(repoPath, subPrefix string) bool {
 }
 
 type actorView struct {
-	state      gitstate.State
 	tipSHA     string
 	headRef    string // full ref name when attached (e.g. refs/heads/main)
 	detached   bool
@@ -274,7 +272,7 @@ func (r *Reader) resolveView(ctx context.Context, state gitstate.RepoState, repo
 // readView reads the branch view from Git, preserving cancellation, budget
 // stops, unborn branches, detached HEAD, and failures.
 func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) (actorView, error) {
-	view := actorView{state: gitstate.State{Repo: state}}
+	var view actorView
 	if r.cfg.ViewUnavailable {
 		view.unreadable = true
 		return view, nil
@@ -284,15 +282,7 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 
-	target := "HEAD"
-	if r.cfg.BranchRef != "" {
-		target = r.cfg.BranchRef
-		if strings.HasPrefix(target, "refs/") {
-			view.headRef = target
-		}
-	}
-
-	shaBytes, code, err := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", target + "^{commit}"})
+	shaBytes, code, err := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", "HEAD^{commit}"})
 	if err != nil {
 		if isFatalError(ctx, err) {
 			return view, err
@@ -301,27 +291,41 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 	if code != 0 {
-		// Distinguish an unborn branch (HEAD points to a ref with no commits yet)
-		// from a broken/unreadable repository.
-		if r.cfg.BranchRef == "" {
-			symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
-			if symErr != nil {
-				if isFatalError(ctx, symErr) {
-					return view, symErr
+		// Unborn branch requires positive proof: HEAD is a symbolic ref whose
+		// target ref does not exist (show-ref --verify exits 1, not 128) and
+		// rev-parse --verify HEAD also exits 1. Any missing commit object or
+		// damaged ref file is reported as unreadable.
+		symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
+		if symErr != nil {
+			if isFatalError(ctx, symErr) {
+				return view, symErr
+			}
+			view.unreadable = true
+			return view, nil
+		}
+		headRef := strings.TrimSpace(string(symBytes))
+		if symCode == 0 && headRef != "" {
+			_, showCode, showErr := r.runBounded(ctx, repo.Root, []string{"show-ref", "--verify", "--quiet", headRef})
+			if showErr != nil {
+				if isFatalError(ctx, showErr) {
+					return view, showErr
 				}
 				view.unreadable = true
 				return view, nil
 			}
-			if symCode == 0 && strings.TrimSpace(string(symBytes)) != "" {
-				view.unborn = true
-				view.headRef = strings.TrimSpace(string(symBytes))
-				view.state.HeadRef = strings.TrimPrefix(view.headRef, "refs/heads/")
+			_, headCode, headErr := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", "HEAD"})
+			if headErr != nil {
+				if isFatalError(ctx, headErr) {
+					return view, headErr
+				}
+				view.unreadable = true
 				return view, nil
 			}
-		} else {
-			// Configured branch ref does not exist in this repository yet.
-			view.unborn = true
-			return view, nil
+			if showCode == 1 && headCode == 1 {
+				view.unborn = true
+				view.headRef = headRef
+				return view, nil
+			}
 		}
 		view.unreadable = true
 		return view, nil
@@ -333,25 +337,17 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 	view.tipSHA = tip
-	view.state.HeadCommit = tip
 
-	if r.cfg.BranchRef == "" {
-		symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
-		if symErr != nil {
-			if isFatalError(ctx, symErr) {
-				return view, symErr
-			}
-			view.unreadable = true
-			return view, nil
+	symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
+	if symErr != nil {
+		if isFatalError(ctx, symErr) {
+			return view, symErr
 		}
-		if symCode == 0 {
-			view.headRef = strings.TrimSpace(string(symBytes))
-			view.state.HeadRef = strings.TrimPrefix(view.headRef, "refs/heads/")
-		} else {
-			view.detached = true
-		}
-	} else if view.headRef != "" {
-		view.state.HeadRef = strings.TrimPrefix(view.headRef, "refs/heads/")
+		view.unreadable = true
+		return view, nil
+	}
+	if symCode == 0 {
+		view.headRef = strings.TrimSpace(string(symBytes))
 	} else {
 		view.detached = true
 	}
