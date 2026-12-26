@@ -20,7 +20,8 @@ const (
 // Every reason why a worker's objects were not kept has the fact that states it, and the policy has
 // words for that fact. A reason without them reads as "not known".
 var objectsNotKeptRule = invariants.Invariant{
-	Name: "every-cause-of-objects-not-kept-is-told",
+	Name:  "every-cause-of-objects-not-kept-is-told",
+	Claim: "Each reason for losing Git objects has a fact, an explanation and a scenario in the tool feedback.",
 	Anchors: []invariants.Anchor{
 		invariants.Decl(privateGitDir, "KeepCause"),
 		invariants.Decl(privateGitDir, "EntryKind"),
@@ -37,20 +38,21 @@ func everyCauseOfObjectsNotKeptIsTold(r *invariants.Run) {
 	facts := switchFactsBySelector(r, r.Declaration(gitCommandDir, "Prepared.keepFacts").Node)
 	r.Expect(len(facts), "keepFacts entries")
 	for _, vocabulary := range []string{"KeepCause", "EntryKind"} {
-		for _, name := range sortedKeys(typedConsts(r, privateGitDir, vocabulary)) {
+		declared := typedConsts(r, privateGitDir, vocabulary)
+		for _, name := range sortedKeys(declared) {
 			fact := facts[name]
 			if fact == "" {
-				r.Report("privategit.%s has no fact in Prepared.keepFacts", name)
+				r.ReportAt(declared[name].Pos(), name, "privategit.%s has no fact in Prepared.keepFacts", name)
 				continue
 			}
 			if !slices.Contains(policy.RequiresFacts, "paintedwolf."+fact) {
-				r.Report("%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.ReportAt(declared[name].Pos(), name, "%s does not use %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !strings.Contains(policy.Cause, "{% if paintedwolf."+fact+" %}") {
-				r.Report("%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.ReportAt(declared[name].Pos(), name, "%s has no words for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 			if !slices.ContainsFunc(policy.Scenarios, func(s guidance.ScenarioEntry) bool { return s.Vars[fact] == true }) {
-				r.Report("%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
+				r.ReportAt(declared[name].Pos(), name, "%s has no scenario for %s, the fact of privategit.%s", objectsNotKeptCode, fact, name)
 			}
 		}
 	}
@@ -78,7 +80,7 @@ func switchFactsBySelector(r *invariants.Run, node ast.Node) map[string]string {
 		}
 		lit, isLiteral := idx.Index.(*ast.BasicLit)
 		if !isLiteral || lit.Kind != token.STRING {
-			r.ReportAt(assign.Pos(), "expected a string literal fact name")
+			r.ReportAt(assign.Pos(), sel.Sel.Name, "expected a string literal fact name")
 			return false
 		}
 		fact, err := strconv.Unquote(lit.Value)
