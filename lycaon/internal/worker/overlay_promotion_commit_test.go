@@ -1087,7 +1087,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 	tracker := &overlayOutcomeTracker{queue: f.svcs.Queue}
 	bridge := &SessionOutcomeBridge{Workers: tracker, Loop: tracker, Results: tracker, State: tracker, Closure: tracker}
 	poller := NewLocalWorkerPoller(f.svcs.Queue, exec, DefaultWorkersConfig(), bridge)
-	testutil.FailErr(t, "maintain after restart", poller.maintain(ctx))
+	testutil.FailErr(t, "settle after restart", poller.settlePending(ctx))
 
 	if exec.calls != 0 {
 		t.Fatalf("executor re-ran %d times after committed validated report", exec.calls)

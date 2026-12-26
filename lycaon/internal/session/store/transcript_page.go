@@ -11,6 +11,65 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// TranscriptSnapshot reads one chat's transcript as it stood at one moment.
+// Every read shares one transaction, so an append or a rewind between two pages
+// cannot show in either.
+type TranscriptSnapshot struct {
+	tx        *sql.Tx
+	queries   *db.Queries
+	sessionID string
+}
+
+// ReadTranscriptSnapshot runs read over a consistent view of one transcript.
+func (s *sqlTranscript) ReadTranscriptSnapshot(ctx context.Context, id string, read func(TranscriptSnapshot) error) error {
+	tx, err := s.core.db.BeginReadTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	queries := s.core.queries.WithTx(tx)
+	if _, err := queries.GetSessionTranscriptSeq(ctx, id); err != nil {
+		if db.IsNoRows(err) {
+			return ErrSessionNotFound
+		}
+		return err
+	}
+	if err := read(TranscriptSnapshot{tx: tx, queries: queries, sessionID: id}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// GetTranscriptPage reads one transcript window with its watermark.
+func (s *sqlTranscript) GetTranscriptPage(ctx context.Context, id string, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
+	var page api.SessionTranscriptPage
+	err := s.ReadTranscriptSnapshot(ctx, id, func(snapshot TranscriptSnapshot) (err error) {
+		page, err = snapshot.Page(ctx, q)
+		return err
+	})
+	return page, err
+}
+
+// Page reads one transcript window.
+func (s TranscriptSnapshot) Page(ctx context.Context, q api.TranscriptPageQuery) (api.SessionTranscriptPage, error) {
+	return readTranscriptPage(ctx, s.queries, s.sessionID, q)
+}
+
+// MessageOrigins returns the stored origin of each message ID.
+func (s TranscriptSnapshot) MessageOrigins(ctx context.Context, ids []string) (map[string]api.MessageOrigin, error) {
+	return messageOrigins(ctx, s.queries, s.sessionID, ids)
+}
+
+// LatestWorkerSummaries returns the newest summary of each worker.
+func (s TranscriptSnapshot) LatestWorkerSummaries(ctx context.Context, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error) {
+	return latestWorkerSummaries(ctx, s.tx, s.sessionID, jobIDs)
+}
+
+// TurnLoadReceipts returns the receipts of the turns the given messages opened.
+func (s TranscriptSnapshot) TurnLoadReceipts(ctx context.Context, openingMessageIDs []string) ([]TurnLoadReceipt, error) {
+	return turnLoadReceiptsForTurns(ctx, s.queries, openingMessageIDs)
+}
+
 func reverseMessages(msgs []api.Message) {
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
@@ -205,6 +264,10 @@ func LatestWorkerSummary(ctx context.Context, database db.DBTX, sessionID, jobID
 // LatestWorkerSummaries returns the newest durable WorkerSummary and paired
 // SourceContext for each requested worker job ID in sessionID.
 func (s *sqlTranscript) LatestWorkerSummaries(ctx context.Context, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error) {
+	return latestWorkerSummaries(ctx, s.core.db, sessionID, jobIDs)
+}
+
+func latestWorkerSummaries(ctx context.Context, database db.DBTX, sessionID string, jobIDs []string) (map[string]messageview.WorkerSummaryProjection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -217,7 +280,7 @@ func (s *sqlTranscript) LatestWorkerSummaries(ctx context.Context, sessionID str
 		if jobID == "" {
 			continue
 		}
-		proj, ok, err := LatestWorkerSummary(ctx, s.core.db, sessionID, jobID)
+		proj, ok, err := LatestWorkerSummary(ctx, database, sessionID, jobID)
 		if err != nil {
 			return nil, err
 		}

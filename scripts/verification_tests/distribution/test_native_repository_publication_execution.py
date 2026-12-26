@@ -28,6 +28,8 @@ class RepositoryCommandTests(unittest.TestCase):
         )
         for command, fixtures, template, channel in cases:
             with self.subTest(channel=channel), tempfile.TemporaryDirectory() as tmp:
+                if channel.startswith("rpm/"):
+                    native_tools("rpm", "rpmkeys", "gpg")
                 root = Path(tmp)
                 catalog = fixtures.trust(root / "keys")
                 store = root / "store"

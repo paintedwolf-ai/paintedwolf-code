@@ -3,6 +3,7 @@ package textfile
 import (
 	"errors"
 	"fmt"
+	"math/rand"
 	"strings"
 	"testing"
 )
@@ -108,7 +109,7 @@ func TestSerializePreservingMixedEOLBoundedWorkOnLargeRewrittenInterior(t *testi
 	}
 	// Deterministic O(N + maxD^2) work invariant including failed Myers steps:
 	// must stay far below quadratic (4000*4000 = 16,000,000).
-	maxAllowedSteps := 12*(interiorLines+2) + (maxMixedEOLMyersD+1)*(maxMixedEOLMyersD+2)
+	maxAllowedSteps := 12*(interiorLines+2) + (maxGapDifferences+1)*(maxGapDifferences+2)
 	if steps > maxAllowedSteps {
 		t.Fatalf("alignment work %d exceeded bounded limit %d (quadratic regression)", steps, maxAllowedSteps)
 	}
@@ -116,8 +117,8 @@ func TestSerializePreservingMixedEOLBoundedWorkOnLargeRewrittenInterior(t *testi
 
 func TestSerializePreservingMixedEOLUnresolvedSurvivingInteriorFailsClosed(t *testing.T) {
 	// 150 replaced lines before + 260 identical alternating interior lines + 150
-	// replaced lines after: total edit distance (600) exceeds maxMixedEOLMyersD
-	// AND gap cell count (560*560 = 313,600) exceeds maxMixedEOLLCSCells, while
+	// replaced lines after: total edit distance (600) exceeds maxGapDifferences
+	// AND gap cell count (560*560 = 313,600) exceeds maxTableCells, while
 	// 260 original lines survive. Must fail closed instead of silently normalizing.
 	const replacedBlock = 150
 	const repeatedLines = 260
@@ -147,14 +148,14 @@ func TestSerializePreservingMixedEOLUnresolvedSurvivingInteriorFailsClosed(t *te
 	if !errors.Is(err, ErrMixedEOLAlignmentUnresolved) {
 		t.Fatalf("expected ErrMixedEOLAlignmentUnresolved, got %v", err)
 	}
-	maxAllowedSteps := 12*(2*replacedBlock+repeatedLines+2) + (maxMixedEOLMyersD+1)*(maxMixedEOLMyersD+2)
+	maxAllowedSteps := 12*(2*replacedBlock+repeatedLines+2) + (maxGapDifferences+1)*(maxGapDifferences+2)
 	if steps > maxAllowedSteps {
 		t.Fatalf("unresolved-gap alignment work %d exceeded bounded limit %d", steps, maxAllowedSteps)
 	}
 }
 
 func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *testing.T) {
-	// 260 identical interior lines (> sqrt(maxMixedEOLLCSCells)) with alternating
+	// 260 identical interior lines (> sqrt(maxTableCells)) with alternating
 	// CRLF/LF terminators and no unique interior anchors, where only the two
 	// different lines immediately surrounding the run are edited.
 	const repeatedLines = 260
@@ -204,5 +205,66 @@ func TestSerializePreservingMixedEOLRepeatedInteriorAlternatingTerminators(t *te
 			}
 		}
 		t.Fatalf("line count mismatch: got %d, want %d", len(gotLines), len(wantLines))
+	}
+}
+
+func TestSerializePreservingMixedEOLKeepsTheEndingOfEveryLineHeldOnce(t *testing.T) {
+	random := rand.New(rand.NewSource(1))
+	ending := func() string { return []string{"\n", "\r\n"}[random.Intn(2)] }
+	const repeated = 3
+	block := func() []string { return randomLines(random, random.Intn(21), repeated) }
+	for range 2000 {
+		before, draft := "first\r\nsecond\n", "first\nsecond\n"
+		var endings []string
+		for part := range 12 {
+			old := block()
+			edited := old
+			if random.Intn(3) == 0 {
+				edited = block()
+			}
+			for _, line := range old {
+				before += line + ending()
+			}
+			for _, line := range edited {
+				draft += line + "\n"
+			}
+			// More lines than the repeated ones, or pairing those across the lines
+			// held once could be as good.
+			for line := range repeated + 1 {
+				held := fmt.Sprintf("held once %d %d", part, line)
+				endings = append(endings, held+ending())
+				before += endings[len(endings)-1]
+				draft += held + "\n"
+			}
+		}
+		got, _, err := SerializePreservingMixedEOL(before, draft, "lf")
+		if err != nil {
+			t.Fatalf("before %q draft %q: %v", before, draft, err)
+		}
+		for _, line := range endings {
+			if !strings.Contains(got, "\n"+line) {
+				t.Fatalf("%q lost its ending: before %q draft %q", line, before, draft)
+			}
+		}
+	}
+}
+
+// The line between two rewritten blocks also stands at the unchanged end, so it
+// is held once only by the part that was rewritten.
+func TestSerializePreservingMixedEOLDividesARewrittenPartAtItsOwnLines(t *testing.T) {
+	block := func(name, eol string) string {
+		var lines strings.Builder
+		for i := range 300 {
+			fmt.Fprintf(&lines, "%s %d%s", name, i, eol)
+		}
+		return lines.String()
+	}
+	file := func(first, second, eol string) string {
+		return "head" + eol + block(first, "\n") + "between" + eol + strings.Repeat("kept"+eol, 5) + block(second, "\n") + "between" + eol
+	}
+	want := file("new", "later", "\r\n")
+	got, mixed, err := SerializePreservingMixedEOL(file("old", "former", "\r\n"), file("new", "later", "\n"), "lf")
+	if err != nil || !mixed || got != want {
+		t.Fatalf("mixed %v, error %v, endings kept %v", mixed, err, got == want)
 	}
 }

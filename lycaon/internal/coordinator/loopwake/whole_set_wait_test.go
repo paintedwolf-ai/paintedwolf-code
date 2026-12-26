@@ -65,6 +65,7 @@ func newWholeSetHarness(t *testing.T, sessionID string) *wholeSetHarness {
 		resumeCh:  make(chan WaitDelivery, 8),
 		failureCh: make(chan RecoveredWaitFailure, 8),
 	}
+	t.Cleanup(func() { h.loop.ForgetSession(context.Background(), sessionID) })
 	deps := loopDepsForTest()
 	deps.WorkflowSource = workflowFixturePorts(StubLoopWF{
 		run: &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"},

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptstate"
@@ -54,6 +55,7 @@ type LocalWorkerPoller struct {
 	capacityWake     chan struct{}
 	inflight         sync.WaitGroup
 	outcomeLocks     promptstate.MutexRegistry
+	damaged          db.DamagedRows
 	cancelMu         sync.Mutex
 	cancels          map[string]*pollerExecution
 	abortReasons     map[string]bgprocess.TerminationReason
@@ -164,22 +166,25 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	if p.Queue == nil || p.Executor == nil || p.Outcomes == nil {
 		return errors.New("local worker poller: queue, executor, and outcome recorder required")
 	}
-	if err := p.maintain(ctx); err != nil {
-		workerPollerLog.Warn("worker queue maintenance failed", "error", err)
-	}
-	p.claimAvailable(ctx)
 	interval := p.MaintenanceInterval
 	if interval <= 0 {
 		interval = 5 * time.Second
 	}
+	unlabelled := ctx
+	var asking sync.WaitGroup
+	defer asking.Wait()
+	asking.Go(func() { p.askAgain(unlabelled, interval) })
+	if err := p.maintain(ctx); err != nil {
+		workerPollerLog.Warn("worker queue maintenance failed", "error", err)
+	}
+	p.claimAvailable(ctx)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.Run", interval)
 	defer tick.Stop()
 	ctx = tick.Context(ctx)
-	// An idle round runs queue maintenance and one claim attempt: ten reads
-	// and the wait-lease expiry.
-	tick.DeclareStatements(10)
+	// An idle round runs queue maintenance and one claim attempt: six reads.
+	tick.DeclareStatements(6)
 	var runnable <-chan struct{}
 	if source, ok := p.Queue.(RunnableWakeSource); ok {
 		runnable = source.RunnableWake()
@@ -204,15 +209,43 @@ func (p *LocalWorkerPoller) Run(ctx context.Context) error {
 	}
 }
 
+// askAgain asks for all that the store could not take or answer. It has a loop
+// of its own: maintenance can wait for a worker's runtime to stop, and nothing
+// that is held may wait with it.
+func (p *LocalWorkerPoller) askAgain(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	tick := workcount.StartPeriodic("worker.LocalWorkerPoller.askAgain", interval)
+	defer tick.Stop()
+	ctx = tick.Context(ctx)
+	// An idle round runs four reads and the wait-lease expiry.
+	tick.DeclareStatements(5)
+	for {
+		if err := p.settlePending(ctx); err != nil && ctx.Err() == nil {
+			workerPollerLog.Warn("worker outcomes and waits are asked for again", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			tick.Wake()
+		}
+	}
+}
+
+// settlePending delivers outcomes that nobody acknowledged and ends the waits
+// that are over.
+func (p *LocalWorkerPoller) settlePending(ctx context.Context) error {
+	delivered := p.deliverPendingOutcomes(ctx)
+	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
+		return errors.Join(delivered, fmt.Errorf("resume ready waits: %w", err))
+	}
+	return delivered
+}
+
 func (p *LocalWorkerPoller) maintain(ctx context.Context) error {
 	// Renew live claims before the expiry sweep after scheduling pauses.
 	p.renewActiveClaims(ctx)
-	if err := p.deliverPendingOutcomes(ctx); err != nil {
-		workerPollerLog.Warn("worker outcome delivery failed", "error", err)
-	}
-	if _, err := p.Queue.ResumeReadyWaits(ctx); err != nil {
-		return fmt.Errorf("resume ready waits: %w", err)
-	}
 	recovered, err := p.Queue.RecoverExpiredClaims(ctx)
 	p.fanOutRecovered(ctx, recovered)
 	p.Quiet.Check(ctx)
@@ -702,8 +735,12 @@ func terminalOutcomeContext(ctx context.Context) (context.Context, context.Cance
 }
 
 func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID string) {
-	task, ok := p.Queue.Get(jobID)
-	if !ok || task == nil {
+	task, ok, err := p.Queue.ReadTask(ctx, jobID)
+	if err != nil {
+		workerPollerLog.Warn("committed worker outcome could not be read", "job_id", jobID, "error", err)
+		return
+	}
+	if !ok {
 		workerPollerLog.Warn("committed worker outcome missing", "job_id", jobID)
 		return
 	}

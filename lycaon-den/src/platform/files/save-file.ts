@@ -3,7 +3,7 @@ import { isTauriRuntime } from "../runtime.ts";
 
 async function writeBytesToGrant(grant: string, bytes: Uint8Array): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
-  await invoke("save_bytes", { grant, bytes: Array.from(bytes) });
+  await invoke("save_bytes", bytes, { headers: { "x-save-grant": grant } });
 }
 
 export type DownloadExportResult =

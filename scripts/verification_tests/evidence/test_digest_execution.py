@@ -148,6 +148,39 @@ class GoDigestTests(unittest.TestCase):
             result = self.digest([{"Package": "example/test", "Action": "skip"}], directory)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_wait_advisory_output_is_not_parsed_as_failure_or_pending_wait(self):
+        advisory = json.dumps({"type": "wait_advisory", "id": 1, "test": "TestEarlyRecovered",
+                               "step": "session_idle_publication"})
+        passing = [
+            {"Package": "fixture/a", "Test": "TestEarlyRecovered", "Action": "run"},
+            {"Package": "fixture/a", "Test": "TestEarlyRecovered", "Action": "output",
+             "Output": f"wait advisory: {advisory}\n"},
+            {"Package": "fixture/a", "Test": "TestEarlyRecovered", "Action": "pass"},
+            {"Package": "fixture/a", "Action": "pass"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            ok = self.digest(passing, directory)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            self.assertIn("1 passed, 0 failed, 0 skipped", ok.stdout)
+
+        failing = [
+            {"Package": "fixture/a", "Test": "TestEarlyRecovered", "Action": "run"},
+            {"Package": "fixture/a", "Test": "TestEarlyRecovered", "Action": "output",
+             "Output": f"wait advisory: {advisory}\n"},
+            {"Package": "fixture/a", "Test": "TestEarlyRecovered", "Action": "pass"},
+            {"Package": "fixture/a", "Test": "TestLaterFail", "Action": "run"},
+            {"Package": "fixture/a", "Test": "TestLaterFail", "Action": "output",
+             "Output": "    later_test.go:10: real failure\n"},
+            {"Package": "fixture/a", "Test": "TestLaterFail", "Action": "fail"},
+            {"Package": "fixture/a", "Action": "fail"},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            bad = self.digest(failing, directory)
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            self.assertIn("TestLaterFail", bad.stdout)
+            self.assertNotIn("TestEarlyRecovered", bad.stdout)
+            self.assertNotIn("session_idle_publication", bad.stdout)
+
     def test_compiler_failure_includes_dependency_diagnostics(self):
         with tempfile.TemporaryDirectory() as directory:
             result = self.digest([

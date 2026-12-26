@@ -11,11 +11,13 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 )
 
+// SessionActivityFloor is the ordinal a chat's own work starts after; effects at
+// or below it predate the chat. found=false means no boundary is recorded.
 func (s *History) SessionActivityFloor(ctx context.Context, projectID, sessionID string) (int64, bool, error) {
 	if s == nil {
 		return 0, false, fmt.Errorf("ledger not configured")
 	}
-	row, err := s.queries.EarliestTurnCheckpointForSession(ctx, db.EarliestTurnCheckpointForSessionParams{
+	row, err := s.queries.SessionActivityStart(ctx, db.SessionActivityStartParams{
 		ProjectID: projectID, SessionID: sessionID,
 	})
 	if errors.Is(err, sql.ErrNoRows) {

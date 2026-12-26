@@ -1,6 +1,7 @@
 """The run's one time limit reports where a hung test waits before it ends the run."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -142,6 +143,152 @@ class HungTestBackstopTests(unittest.TestCase):
         self.assertIn("SIGQUIT: quit", log)
         self.assertRegex(log, r"goroutine \d+ [^\n]*\[select")
 
+    def test_early_advisory_distinguishes_phases_then_passes_and_terminal_backstop_attributes_other_wait(self):
+        phases = self.root / "phases"
+        phases.mkdir()
+        (phases / "fixture_test.go").write_text('''package phases
+
+import (
+	"os"
+	"testing"
+
+	"fixture/testutil"
+)
+
+func TestSessionDrainAndSourceRecoveryPhases(t *testing.T) {
+	release := os.Getenv("FIXTURE_RELEASE")
+	resyncCh := make(chan string, 1)
+	resyncCh <- "initial_resync"
+	resyncConsumed := make(chan struct{})
+	done := make(chan struct{}, 3)
+
+	go func() {
+		defer func() { done <- struct{}{} }()
+		defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+		testutil.WaitFor(t, "secretwordcanary", func() bool {
+			_, err := os.Stat(release)
+			return err == nil
+		})
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		defer testutil.TrackWaitPhase(t, "source watch recovery", testutil.WaitPhaseSourceWatchRecoveryAfterSeed)()
+		if <-resyncCh != "initial_resync" {
+			return
+		}
+		close(resyncConsumed)
+		testutil.WaitFor(t, "source watch recovery release", func() bool {
+			_, err := os.Stat(release)
+			return err == nil
+		})
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		for {
+			if _, err := os.Stat(release); err == nil {
+				return
+			}
+			testutil.WaitFor(t, "busy_sibling_short_step", func() bool { return true })
+		}
+	}()
+	<-resyncConsumed
+	for range 3 {
+		<-done
+	}
+}
+''')
+        release = self.root / "release-phases"
+        raw = self.root / "phases.json"
+        env = {
+            **os.environ,
+            "FIXTURE_RELEASE": str(release),
+            "PW_TEST_HEALTH_QUIET_SECONDS": "0.02",
+            "PW_TEST_HEALTH_SAMPLE_SECONDS": "0.005",
+        }
+        with raw.open("wb") as output:
+            run = subprocess.Popen(
+                ["go", "test", "-json", "-timeout", "0", "-count=1", "./phases"],
+                cwd=self.root, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=env,
+            )
+        self.addCleanup(self.reap, run)
+        while True:
+            text = raw.read_text(errors="replace")
+            if ("session_idle_publication" in text and "source_watch_recovery_after_resync" in text):
+                break
+            self.assertIsNone(run.poll(), text)
+            time.sleep(0.01)
+        release.touch()
+        self.assertEqual(run.wait(), 0, raw.read_text())
+        log = raw.read_text()
+        self.assertNotIn("SIGQUIT: quit", log)
+        self.assertNotIn("secretwordcanary", log)
+        digest = subprocess.run([sys.executable, str(SCRIPTS / "test-digest.py"), "--name", "phases",
+                                 "--process-rc", "0"], input=log, capture_output=True, text=True)
+        self.assertEqual(digest.returncode, 0, digest.stdout + digest.stderr)
+        self.assertIn("1 passed, 0 failed", digest.stdout)
+
+        # Second branch: an earlier recovered wait emitted an advisory; a different wait reaches terminal backstop.
+        terminal = self.root / "terminal"
+        terminal.mkdir()
+        (terminal / "fixture_test.go").write_text('''package terminal
+
+import (
+	"os"
+	"testing"
+
+	"fixture/testutil"
+)
+
+func TestEarlyRecovered(t *testing.T) {
+	release := os.Getenv("FIXTURE_EARLY_RELEASE")
+	defer testutil.TrackWaitPhase(t, "session idle disposition", testutil.WaitPhaseSessionIdlePublication)()
+	testutil.WaitFor(t, "early release", func() bool {
+		_, err := os.Stat(release)
+		return err == nil
+	})
+}
+
+func TestTerminalBackstop(t *testing.T) {
+	go func() {
+		testutil.WaitFor(t, "hang_registered", func() bool { return testutil.Pending("terminal_hang_boundary") })
+		if err := os.WriteFile(os.Getenv("FIXTURE_HUNG"), nil, 0o600); err != nil {
+			panic(err)
+		}
+	}()
+	testutil.AwaitClosed(t, "terminal_hang_boundary", make(chan struct{}))
+}
+''')
+        early_release = self.root / "early-release"
+        hung = self.root / "terminal-hung"
+        terminal_raw = self.root / "terminal.json"
+        env.update(FIXTURE_EARLY_RELEASE=str(early_release), FIXTURE_HUNG=str(hung))
+        with terminal_raw.open("wb") as output:
+            run2 = subprocess.Popen(
+                ["go", "test", "-json", "-timeout", "0", "-count=1", "./terminal"],
+                cwd=self.root, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=env,
+            )
+        self.addCleanup(self.reap, run2)
+        while "session_idle_publication" not in terminal_raw.read_text(errors="replace"):
+            self.assertIsNone(run2.poll(), terminal_raw.read_text())
+            time.sleep(0.01)
+        early_release.touch()
+        while not hung.exists():
+            self.assertIsNone(run2.poll(), terminal_raw.read_text())
+            time.sleep(0.01)
+        flag = self.root / "terminal-timed-out"
+        watchdog = subprocess.run([sys.executable, str(SCRIPTS / "process-group-watchdog.py"),
+                                   "0.1", str(run2.pid), str(flag), "terminal"], capture_output=True, text=True)
+        self.assertEqual(watchdog.returncode, 0, watchdog.stderr)
+        self.assertNotEqual(run2.wait(), 0)
+        tlog = terminal_raw.read_text()
+        self.assertIn("pending wait: TestTerminalBackstop: terminal_hang_boundary", tlog)
+        digest2 = subprocess.run([sys.executable, str(SCRIPTS / "test-digest.py"), "--name", "terminal",
+                                  "--process-rc", "124"], input=tlog, capture_output=True, text=True)
+        self.assertEqual(digest2.returncode, 1, digest2.stdout + digest2.stderr)
+        self.assertIn("pending wait: TestTerminalBackstop: terminal_hang_boundary", digest2.stdout)
+        self.assertNotIn("TestEarlyRecovered", digest2.stdout)
+        self.assertNotIn("session_idle_publication", digest2.stdout)
+
     def reap(self, run):
         try:
             os.killpg(run.pid, signal.SIGKILL)
@@ -204,6 +351,17 @@ class FailureReportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             report = wrapper.failure_report(str(Path(directory) / "stage-events.jsonl"), "fixture/p", output)
         self.assertEqual(report["tests"], ["TestFailed", "TestHung/sub"])
+
+    def test_advisory_output_never_enters_failure_report(self):
+        wrapper = load_wrapper()
+        advisory = json.dumps({"type": "wait_advisory", "id": 1, "test": "TestEarlyRecovered",
+                               "step": "session_idle_publication"}).encode()
+        output = (b"wait advisory: " + advisory + b"\n"
+                  b"--- PASS: TestEarlyRecovered (0.10s)\n"
+                  b"--- FAIL: TestOtherFailed (0.00s)\n")
+        with tempfile.TemporaryDirectory() as directory:
+            report = wrapper.failure_report(str(Path(directory) / "stage-events.jsonl"), "fixture/p", output)
+        self.assertEqual(report["tests"], ["TestOtherFailed"])
 
 
 def load_wrapper():

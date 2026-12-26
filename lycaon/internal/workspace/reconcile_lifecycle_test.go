@@ -38,11 +38,11 @@ func TestReconcileStaleSandboxesWaitsAndRevalidatesUnderPreparationGuard(t *test
 
 	var settledMu sync.Mutex
 	settled := map[string]int{}
-	settle := func(_ context.Context, jobID, _ string) error {
+	settle := func(ctx context.Context, hold *workspace.BranchHold) (workspace.RemovalConsent, error) {
 		settledMu.Lock()
-		settled[jobID]++
+		settled[hold.JobID()]++
 		settledMu.Unlock()
-		return nil
+		return settler(sandboxRoot)(ctx, hold)
 	}
 
 	reconcileDone := make(chan struct{})
@@ -138,7 +138,7 @@ func TestReconcileStaleSandboxesProtectsOrphanMetaDuringPreparation(t *testing.T
 	go func() {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
-			t.Context(), sandboxRoot, primary, nil,
+			t.Context(), sandboxRoot, primary, settler(sandboxRoot),
 			func(context.Context) (map[string]struct{}, error) {
 				mu.Lock()
 				cp := make(map[string]struct{}, len(retained))
@@ -195,7 +195,7 @@ func TestReconcileStaleSandboxesReclaimsInterruptedPreparation(t *testing.T) {
 	go func() {
 		defer close(reconcileDone)
 		removed, reconcileErr = workspace.ReconcileStaleSandboxes(
-			t.Context(), sandboxRoot, primary, nil,
+			t.Context(), sandboxRoot, primary, settler(sandboxRoot),
 			func(context.Context) (map[string]struct{}, error) {
 				if calls.Add(1) == 1 {
 					close(snapshotTaken)
@@ -244,7 +244,7 @@ func TestReconcileStaleSandboxesHonorsContextCancelWhileWaiting(t *testing.T) {
 	reconcileDone := make(chan error, 1)
 	go func() {
 		_, err := workspace.ReconcileStaleSandboxes(
-			ctx, sandboxRoot, primary, nil,
+			ctx, sandboxRoot, primary, settler(sandboxRoot),
 			func(context.Context) (map[string]struct{}, error) {
 				close(snapshotTaken)
 				return nil, nil

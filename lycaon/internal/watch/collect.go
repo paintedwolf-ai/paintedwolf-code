@@ -47,6 +47,9 @@ func redactRecordedMatch(m RecordedMatch, watchID string, reason AuthorityReason
 		raw = []byte(`{"outcome":"redacted","restricted":true}`)
 	}
 	m.Outcome = string(awaitstore.OutcomeRevoked)
+	if reason == AuthorityReasonSourceUnchecked {
+		m.Outcome = string(awaitstore.OutcomeUnavailable)
+	}
 	m.Restricted = true
 	m.RetainedRef = ref
 	m.Evidence = raw
@@ -104,75 +107,28 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	var claimed []RecordedMatch
-	var matchIDs, watchIDs []string
-	var overflow *OverflowSummary
-	var decisionStatus map[string]map[string]string
-	retiredAdmitted := false
-	usedBytes := 0
-
-	for _, reg := range regs {
-		pending, err := loadPendingMatchesTx(ctx, tx, reg.WatchID)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if len(pending) == 0 {
-			continue
-		}
-		allowed, revokeReason, err := checkWatchAuthority(s, ctx, reg)
-		if err != nil {
-			return CollectedBatch{}, false, err
-		}
-		if allowed && overflow != nil && reg.Lifecycle.Overflow != nil {
-			continue
-		}
-		tookFromWatch := false
-		for _, m := range pending {
-			hasClaim, alreadyAdmitted, existingReceipt, err := presentationClaimStateTx(ctx, tx, owner, m.OccurrenceID)
-			if err != nil {
-				return CollectedBatch{}, false, err
-			}
-			if alreadyAdmitted {
-				if err := retireAdmittedPendingMatchTx(ctx, tx, &reg, m.MatchID, existingReceipt, nowStr); err != nil {
-					return CollectedBatch{}, false, err
-				}
-				retiredAdmitted = true
-				continue
-			}
-			m.Handle = reg.Handle
-			m.SharedPresentation = hasClaim
-			if !allowed || m.Restricted {
-				m = redactRecordedMatch(m, reg.WatchID, revokeReason)
-			}
-			entryBytes := len(m.Evidence) + 64
-			if len(claimed) > 0 && usedBytes+entryBytes > MaxBatchBytes {
-				break
-			}
-			claimed = append(claimed, m)
-			matchIDs = append(matchIDs, m.MatchID)
-			usedBytes += entryBytes
-			tookFromWatch = true
-		}
-		if tookFromWatch {
-			if allowed && reg.Lifecycle.Overflow != nil {
-				overflow = reg.Lifecycle.Overflow
-			}
-			watchIDs = append(watchIDs, reg.WatchID)
-			if ds := extractDecisionStatusMap(reg.Cursors); allowed && len(ds) > 0 {
-				if decisionStatus == nil {
-					decisionStatus = make(map[string]map[string]string)
-				}
-				decisionStatus[reg.Handle] = ds
-			}
-		}
+	taken, err := takePendingTx(ctx, s, tx, owner, regs, false, nowStr)
+	if err != nil {
+		return CollectedBatch{}, false, err
 	}
+	claimed := taken.matches
 	if len(claimed) == 0 {
-		if retiredAdmitted {
+		if taken.retired {
 			if err := tx.Commit(); err != nil {
 				return CollectedBatch{}, false, err
 			}
 		}
 		return CollectedBatch{}, false, nil
+	}
+	matchIDs := taken.matchIDs()
+	var decisionStatus map[string]map[string]string
+	for _, w := range taken.watches {
+		if ds := extractDecisionStatusMap(w.reg.Cursors); len(ds) > 0 && w.may("").allowed {
+			if decisionStatus == nil {
+				decisionStatus = make(map[string]map[string]string)
+			}
+			decisionStatus[w.reg.Handle] = ds
+		}
 	}
 	if err := mintMatchReceiptsTx(ctx, s, tx, owner.SessionID, owner.ProjectID, claimed); err != nil {
 		return CollectedBatch{}, false, err
@@ -190,7 +146,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 		DeliveryID:     deliveryID,
 		RequestKey:     requestKey,
 		Matches:        claimed,
-		Overflow:       overflow,
+		Overflow:       taken.overflow,
 		ActiveHandles:  activeHandleNames(regs),
 		DecisionStatus: decisionStatus,
 	}
@@ -198,7 +154,7 @@ func ReserveCollectBatch(ctx context.Context, s *Store, owner Owner, destination
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}
-	wJSON, err := json.Marshal(watchIDs)
+	wJSON, err := json.Marshal(taken.watchIDs())
 	if err != nil {
 		return CollectedBatch{}, false, err
 	}

@@ -112,9 +112,9 @@ func verifyScanWake(t *testing.T, terminal api.CodeScanStatus) {
 		WatchSessions: func(context.Context) ([]string, error) {
 			return []string{"sleeping-sess", "unrequested-sess", "watch-sess"}, nil
 		},
-		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) bool {
+		OnWatchScanFinished: func(_ context.Context, sessionID string, _ api.CodeScan) error {
 			watched = append(watched, sessionID)
-			return true
+			return nil
 		},
 	}
 	for _, status := range append(api.CodeScanStatusActiveValues(), "", "future") {

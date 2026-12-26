@@ -97,13 +97,13 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	}
 	stopPreparation()
 	if unclaimed {
-		b.changes.board(ctx, *task, task.ProjectID)
+		b.changes.board(ctx, *task)
 	}
 	return task, nil
 }
 
-// restoreClaimedTree rebuilds a workspace whose tree was lost since an earlier claim recorded it,
-// as a restart or retention loses it.
+// restoreClaimedTree gives a round the newest files of its workspace. A tree that was lost is rebuilt from
+// its last checkpoint: a restart, a stop that released the view, or retention loses it.
 func (b *BranchService) restoreClaimedTree(ctx context.Context, task *api.WorkerTask) error {
 	b.mu.Lock()
 	ws := b.workerWorkspace
@@ -327,7 +327,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 		b.mu.Unlock()
 		if emit {
 			lastEmit, lastStage = now, progress.Stage
-			b.changes.board(context.WithoutCancel(ctx), snapshot, task.ProjectID)
+			b.changes.board(context.WithoutCancel(ctx), snapshot)
 		}
 	}), stop
 }
@@ -374,20 +374,36 @@ func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.Wo
 	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
 		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
 	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot, Unsealed: UnsealedBaselineOf(task)}); err != nil {
+	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot, Removal: b.endedRoundGrounds(task.ID)}); err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
 	}
 }
 
-// UnsealedBaselineOf names the base of an ended round's tree when nothing sealed what the round
-// changed, or nil. Only a tree of an earlier format needs it.
+// endedRoundGrounds reads an ended round again when its workspace is about to go: another claim may
+// have started it since.
+func (b *BranchService) endedRoundGrounds(jobID string) func(context.Context) (workspace.RemovalGrounds, error) {
+	return func(ctx context.Context) (workspace.RemovalGrounds, error) {
+		task, ok, err := b.store.readTask(ctx, jobID)
+		if err != nil || !ok {
+			return workspace.RemovalGrounds{Unsealed: UnsealedBaselineOf(nil)}, err
+		}
+		held, err := b.holdsLane(ctx, task)
+		return workspace.RemovalGrounds{InUse: held || !task.Status.IsTerminal(), Unsealed: UnsealedBaselineOf(task)}, err
+	}
+}
+
+// UnsealedBaselineOf names the base of an ended round's tree, or nil when an overlay holds what the round
+// changed. A branch without a job has no base that anything names. Only a tree of an earlier format, or one
+// whose record is gone, needs it.
 func UnsealedBaselineOf(task *api.WorkerTask) *workspace.UnsealedBaseline {
-	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" ||
-		(task.Status == api.WorkerStatusComplete && strings.TrimSpace(task.WorkspaceBaselinePath) == "") {
+	if task == nil {
+		return &workspace.UnsealedBaseline{}
+	}
+	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return nil
 	}
 	return &workspace.UnsealedBaseline{
-		Path:    task.WorkspaceBaselinePath,
+		Path:    strings.TrimSpace(task.WorkspaceBaselinePath),
 		Primary: projectroot.RootRef{ID: task.WorkspaceRootID, Path: task.WorkspacePath, IsPrimary: true},
 	}
 }
@@ -463,7 +479,7 @@ func (b *BranchService) ListBranchJobs(ctx context.Context) ([]BranchJob, error)
 		mergeStatus := api.WorkerMergeStatus(db.StringFromNull(row.MergeStatus))
 		overlayID := db.StringFromNull(row.WorkspaceOverlayID)
 		var branchRoot string
-		if status.IsTerminal() && strings.TrimSpace(overlayID) == "" {
+		if mergeStatus.IsInFlight() && status.IsTerminal() && strings.TrimSpace(overlayID) == "" {
 			if task, ok := b.store.getTask(ctx, row.ID); ok && task != nil {
 				branchRoot = task.WorkspaceRoot
 			}

@@ -14,16 +14,12 @@ func init() { execpkg.SetViewProcessRecorder(recorderForViewDirectory) }
 // because a stat there could wait on the view's own server.
 func recorderForViewDirectory(dir string) func(pid int) error {
 	clean := filepath.Clean(dir)
-	var recorder func(pid int) error
-	sharedBranchViews.Range(func(key, raw any) bool {
-		st := raw.(branchViewState)
-		if st.selection.Facts.PreparationKind != adapter.PreparationMounted || !viewsHold(st.views, clean) {
-			return true
+	for _, m := range liveManagers() {
+		if branchRoot, ok := m.views.mountedHolding(clean); ok {
+			return BranchProcessRecorder(branchRoot)
 		}
-		recorder = BranchProcessRecorder(key.(string))
-		return false
-	})
-	return recorder
+	}
+	return nil
 }
 
 func viewsHold(views []*adapter.PreparedView, dir string) bool {

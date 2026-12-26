@@ -95,6 +95,45 @@ func AcquireBranchPreparation(ctx context.Context, jobID string) (func(), error)
 	}
 }
 
+// tryBranchReconcile acquires exclusive reconciliation ownership for jobID, or reports ErrBranchInUse
+// while it is being prepared or reconciled.
+func tryBranchReconcile(jobID string) (func(), error) {
+	jobID = strings.TrimSpace(jobID)
+	if jobID == "" {
+		return func() {}, nil
+	}
+	branchLifecycle.mu.Lock()
+	defer branchLifecycle.mu.Unlock()
+	release, _ := takeBranchReconcileLocked(jobID)
+	if release == nil {
+		return nil, ErrBranchInUse
+	}
+	return release, nil
+}
+
+// takeBranchReconcileLocked returns a nil release, and the entry to wait for, while someone else has jobID.
+func takeBranchReconcileLocked(jobID string) (release func(), busy *branchLifecycleEntry) {
+	entry := branchLifecycle.entries[jobID]
+	if entry == nil {
+		entry = &branchLifecycleEntry{}
+		branchLifecycle.entries[jobID] = entry
+	}
+	if entry.prepCount > 0 || entry.reconciling {
+		return nil, entry
+	}
+	entry.reconciling = true
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			branchLifecycle.mu.Lock()
+			entry.reconciling = false
+			entry.notify()
+			cleanupBranchLifecycleEntry(jobID, entry)
+			branchLifecycle.mu.Unlock()
+		})
+	}, nil
+}
+
 // acquireBranchReconcile waits for any in-flight preparation of jobID to finish
 // and acquires exclusive reconciliation ownership for jobID.
 func acquireBranchReconcile(ctx context.Context, jobID string) (func(), error) {
@@ -107,24 +146,10 @@ func acquireBranchReconcile(ctx context.Context, jobID string) (func(), error) {
 	}
 	branchLifecycle.mu.Lock()
 	for {
-		entry := branchLifecycle.entries[jobID]
-		if entry == nil {
-			entry = &branchLifecycleEntry{}
-			branchLifecycle.entries[jobID] = entry
-		}
-		if entry.prepCount == 0 && !entry.reconciling {
-			entry.reconciling = true
+		release, entry := takeBranchReconcileLocked(jobID)
+		if release != nil {
 			branchLifecycle.mu.Unlock()
-			var once sync.Once
-			return func() {
-				once.Do(func() {
-					branchLifecycle.mu.Lock()
-					entry.reconciling = false
-					entry.notify()
-					cleanupBranchLifecycleEntry(jobID, entry)
-					branchLifecycle.mu.Unlock()
-				})
-			}, nil
+			return release, nil
 		}
 		ch := entry.waitChan()
 		entry.waiters++

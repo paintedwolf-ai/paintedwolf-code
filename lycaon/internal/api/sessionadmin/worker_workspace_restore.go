@@ -131,6 +131,8 @@ func (s *WorkerWorkspaces) writeRestoreError(w http.ResponseWriter, r *http.Requ
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceGone, "worker workspace is no longer available")
 		case workerworkspace.FaultVolumeUnavailable:
 			s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceVolumeUnavailable, "worker workspace volume is not connected")
+		case workerworkspace.FaultStorageFull:
+			s.responses.Fail(w, wire.ApiErrorCodeWorkerWorkspaceDiskFull, "not enough free space for the worker workspace; free some space and try again")
 		default:
 			s.responses.Fail(w, wire.ApiErrorCodeSourceUnavailable, "worker workspace is temporarily unavailable")
 		}

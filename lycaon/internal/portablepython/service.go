@@ -382,11 +382,6 @@ func (s *Service) SetHTTPReadTimer(f outboundhttp.IdleTimerFactory) { s.httpRead
 // SetDefaultTLS supplies the roots used by the native client for test receivers.
 func (s *Service) SetDefaultTLS(material *outboundhttp.ClientTLS) { s.defaultTLS.Store(material) }
 
-// PackageHelp renders on-demand package discovery help from the verified manifest.
-func (s *Service) PackageHelp() string {
-	return pythoncatalog.RenderPackageHelp(s.catalogManifest)
-}
-
 // ActivePreviewJobs returns snapshots of all currently active supervised
 // preview listeners owned by this Service.
 func (s *Service) ActivePreviewJobs() []pythonadmission.PreviewListenerRecord {
@@ -566,17 +561,11 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePackageHelp {
-		var help string
-		if len(req.Args) == 0 {
-			help = s.PackageHelp()
-		} else {
-			help = pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
-		}
 		return &ToolResponse{
 			ExecutionID:     execID,
 			ExitCode:        0,
 			CleanCompletion: true,
-			Stdout:          help,
+			Stdout:          pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp),
 		}, nil
 	}
 

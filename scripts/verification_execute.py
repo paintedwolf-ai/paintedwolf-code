@@ -2,7 +2,6 @@
 
 import json
 import contextlib
-import math
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
@@ -13,6 +12,8 @@ import subprocess
 import time
 import threading
 
+from ci_policy.timings import measured_packages, valid_seconds
+
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
@@ -21,12 +22,12 @@ from verification_resources import (Reservation, allocated_resources, blocked_re
 from verification_health import identity
 from verification_lifecycle.grants import allocated, limited_git
 from verification_lifecycle.go_flags import go_flags
-from verification_lifecycle import go_scratch
+from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
 from verification_lifecycle.terminal import TerminalSettlement
 from verification_lifecycle.completion import Publisher
+from verification_lifecycle.provenance import build_receipt, completion_notice
 from verification_cache import Maintenance
-from verification_lifecycle.cache_lock import stage_cache
 from verification_results import GO_TERMINAL_ACTIONS
 from verification_state import read_json, read_state, write_json
 
@@ -42,9 +43,12 @@ def measured_durations(environment=os.environ):
     return json.loads(Path(path).read_text()) if path else {}
 
 
-def package_order(packages, durations):
-    """Give unknowns the selected packages' mean, keeping measured work first on ties."""
-    known = {p: durations[p] for p in packages if p in durations and math.isfinite(durations[p]) and durations[p] >= 0}
+def package_order(packages, durations, *, sharded=False):
+    """For sharded runs, start unmeasured packages first by name then measured longest first;
+    for unsharded runs, give unknowns the selected packages' mean with measured work first on ties."""
+    known = measured_packages(packages, durations)
+    if sharded:
+        return sorted(packages, key=lambda p: (p in known, -known.get(p, 0), p))
     unknown = statistics.mean(known.values()) if known else 0
     return sorted(packages, key=lambda p: (-known.get(p, unknown), p not in known, p))
 
@@ -61,7 +65,7 @@ def read_events(path):
             event = json.loads(line)
         except ValueError:
             continue
-        if isinstance(event, dict) and isinstance(event.get("package"), str):
+        if isinstance(event, dict) and event.get("type") != wait_advisory.RECORD_TYPE and isinstance(event.get("package"), str):
             outcomes[event["package"]] = event
     return outcomes
 
@@ -74,24 +78,26 @@ def parse(shard):
 
 
 def shard_packages(packages, shard, durations=None):
-    """Shard k/N of the selection. Packages go longest first to the least loaded shard, so shards finish
-    together; without durations that deals the sorted selection in turn. An unmeasured package counts as
-    the median measured one."""
+    """Shard k/N of the selection. Measured packages go longest first to the least loaded shard;
+    unmeasured packages then deal evenly in lexical order without imputing a runtime."""
     if not shard:
         return packages
     index, count = parse(shard)
     packages = sorted(packages)
-    durations = {package: seconds for package, seconds in (durations or {}).items()
-                 if type(seconds) in (int, float) and seconds >= 0}
-    default = statistics.median(durations.values()) if durations else 0
-    weight = {package: durations.get(package, default) for package in packages}
+    known = measured_packages(packages, durations)
+    measured = sorted((p for p in packages if p in known), key=lambda name: (-known[name], name))
+    unmeasured = [p for p in packages if p not in known]
     loads = [0.0] * count
+    unknowns = [0] * count
     shares = [[] for _ in range(count)]
-    for package in sorted(packages, key=lambda name: (-weight[name], name)):
-        # Count breaks load ties, so packages without measurable time still spread evenly.
+    for package in measured:
         target = min(range(count), key=lambda k: (loads[k], len(shares[k]), k))
         shares[target].append(package)
-        loads[target] += weight[package]
+        loads[target] += known[package]
+    for package in unmeasured:
+        target = min(range(count), key=lambda k: (unknowns[k], loads[k], len(shares[k]), k))
+        shares[target].append(package)
+        unknowns[target] += 1
     return sorted(shares[index - 1])
 
 
@@ -206,26 +212,26 @@ def direct_packages(stage):
                        if not stage["exclude"] or not re.search(stage["exclude"], row["ImportPath"])})
     if not packages:
         raise ValueError("direct shard selection matched no packages")
-    selected = shard_packages(packages, shard, measured_durations())
+    measured = measured_durations()
+    selected = shard_packages(packages, shard, measured)
     print("verification shard: " + json.dumps({"shard": shard, "packages": selected}), flush=True)
-    return selected
+    return package_order(selected, measured, sharded=True)
 
 
 def direct(names, cli, custody):
     """Execute the catalog for nested or exclusive invocations, honouring the same selection."""
     for stage in expand(names, cli):
-        with stage_cache(os.environ, stage["name"]) as readers:
-            if stage["kind"] == "task":
-                command = task_command(stage)
-            else:
-                packages = direct_packages(stage)
-                if not packages:
-                    continue
-                command = digest_command(stage, packages)
-                if stage["exclude"]:
-                    index = command.index("--name")
-                    command[index:index] = ["--exclude-pkg", stage["exclude"]]
-            code = run_direct(command, (*custody, *readers))
+        if stage["kind"] == "task":
+            command = task_command(stage)
+        else:
+            packages = direct_packages(stage)
+            if not packages:
+                continue
+            command = digest_command(stage, packages)
+            if stage["exclude"]:
+                index = command.index("--name")
+                command[index:index] = ["--exclude-pkg", stage["exclude"]]
+        code = run_direct(command, custody)
         if code:
             return code
     return 0
@@ -247,6 +253,7 @@ class StageEvents:
         self.fixed_packages = bool(packages)
         self.tail = PackageTail(packages)
         self.paths["starts"] = Path(events).with_suffix(".starts")
+        self.paths["advisories"] = wait_advisory.advisory_path(events)
         self.offsets = dict.fromkeys(self.paths, 0)
         self.partial = dict.fromkeys(self.paths, b"")
         self.known = {}
@@ -300,6 +307,10 @@ class StageEvents:
                 self.known[package] = detail
                 fresh.add(package)
         return {package: self.known[package] for package in fresh}
+
+    def wait_advisories(self):
+        return [event for event in self.lines("advisories")
+                if event.get("type") == wait_advisory.RECORD_TYPE and isinstance(event.get("package"), str)]
 
 
 class Executor:
@@ -372,8 +383,7 @@ class Executor:
             if "floor" in reservation.entry:
                 env = limited_git(env)
             env["PW_TEST_RESOURCE_FD"] = str(reservation.file.fileno())
-            readers = files.enter_context(stage_cache(env, reservation.entry["name"], reservation.entry))
-            descriptors = (*self.custody, reservation.file.fileno(), *readers)
+            descriptors = (*self.custody, reservation.file.fileno())
             if os.name != "nt":
                 temp, temp_lease = files.enter_context(operation_temp("stage"))
                 env = temp_environment(env, temp)
@@ -390,6 +400,10 @@ class Executor:
                     if self._terminated_signal is not None or self.stopping.is_set():
                         cancelled = True
                     else:
+                        if "PW_TEST_PACKAGE_STARTS" in env or "PW_TEST_NESTED_PACKAGE_STARTS" in env:
+                            stage_origin = time.monotonic()
+                            env["PW_TEST_STAGE_STARTED_MONOTONIC"] = repr(stage_origin)
+                            reservation.entry["started_monotonic"] = stage_origin
                         child = subprocess.Popen(command, stdout=output, stderr=error_output,
                                                  cwd=cwd, env=env, **options)
                         reservation.entry["child_pid"] = child.pid
@@ -460,27 +474,15 @@ class Executor:
 
     def receipt(self, request, status, code, reason=None):
         ticket = request["ticket"]
-        value = {"request": ticket, "names": request["plan"]["names"], "batch_id": self.directory.name,
-                 "source_root": request["source"], "source_commit": self.source, "source_tree": self.tree,
-                 "status": status, "exit_code": code, "queued_at": request["queued_at"],
-                 "started_at": self.started, "finished_at": time.time(), "compatibility": request["compatibility"],
-                 "evidence": self.ordered_evidence(ticket),
-                 "unverified_stages": [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
-                                       if index not in self.completed[ticket] and index not in self.evidence[ticket]]}
-        # A shared stage can contribute to several requests. Include each
-        # completed reservation once, without another request's package list.
-        used = {stage_id for evidence in value["evidence"] for outcome in evidence["results"].values()
-                for stage_id in (outcome["stage_id"], *outcome.get("prior_stage_ids", ()))}
-        released = [{k: stage[k] for k in ("stage_id", "workers", "started_at", "finished_at", "released")}
-                    for stage in self.stages if stage.get("released") and stage["stage_id"] in used]
-        if released:
-            value["worker_releases"] = released
-        if reason:
-            value["reason"] = reason
+        unverified = [stage["name"] for index, stage in enumerate(request["plan"]["stages"])
+                      if index not in self.completed[ticket] and index not in self.evidence[ticket]]
+        value = build_receipt(request, self.directory.name, self.source, self.tree, status, code, self.started,
+                              self.ordered_evidence(ticket), unverified, self.stages, self.catalog,
+                              self.selections, Path.cwd(), reason=reason)
         write_json(self.directory / (ticket + ".json"), value)
         self.completion.receipt(value)
         self.finished.add(ticket)
-        print(f"test execution: {', '.join(value['names'])}: {status}; receipt {self.directory / (ticket + '.json')}", flush=True)
+        print(completion_notice(value, self.directory / (ticket + ".json")), flush=True)
         tiers = tier_tags(self.catalog)
         for evidence in value["evidence"]:
             if evidence.get("excluded_tests"):
@@ -585,20 +587,25 @@ class Executor:
         raw = self.directory / (stage_id + "-go.json")
         events = self.directory / (stage_id + "-events.jsonl")
         go_stage = None
+        planned = None
+        measured_names = None
         if first["kind"] == "go":
             # This host's history takes precedence over hosted measurements.
-            durations = {**self.measured, **package_durations(self.queue, key)}
+            durations = measured_packages(packages, {**self.measured, **package_durations(self.queue, key)})
             flags = [*first["options"], *first["flags"]]
             go_stage = packages, durations, go_flags(os.environ, flags).race, flags
-            command = digest_command(first, package_order(packages, durations))
+            planned = package_order(packages, durations, sharded=bool(os.environ.get("PW_GO_SHARD")))
+            measured_names = sorted(durations)
+            command = digest_command(first, planned)
         else:
             command = task_command(first)
         spec = stage_profile(self.queue, first, self.catalog, self.plan["batch"]["workers"], os.environ, packages)
         env = {k: v for k, v in os.environ.items()
                if k not in {"PW_TEST_STAGE_RESULT", "PW_TEST_STAGE_RAW", "PW_TEST_STAGE_EVENTS",
                             "PW_TEST_STAGE_PROGRESS", "PW_TEST_STAGE_CONTINUATION", "PW_TEST_STAGE_CONTINUE_STATE",
-                            "PW_TEST_PACKAGE_STARTS", "PW_TEST_NESTED_STAGE_EVENTS",
-                            "PW_TEST_NESTED_STAGE_RAW", "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
+                            "PW_TEST_PACKAGE_STARTS", "PW_TEST_STAGE_STARTED_MONOTONIC",
+                            "PW_TEST_NESTED_STAGE_EVENTS", "PW_TEST_NESTED_STAGE_RAW",
+                            "PW_TEST_NESTED_PACKAGE_STARTS", "PW_TEST_NESTED_PACKAGES"}}
         if spec.get("progress"):
             env["PW_TEST_STAGE_PROGRESS"] = str(self.directory / (stage_id + "-progress.log"))
         artifacts = None
@@ -655,11 +662,27 @@ class Executor:
                "needs": [(request, index, stage, needed) for request, stage, needed, index in peers]}
         if first["kind"] == "go":
             job["failures"] = {}
+            job["planned_packages"] = planned
+            job["measured_packages"] = measured_names
         if continuation_path is not None:
             job["continuation_path"] = continuation_path
         if prior is not None:
             job["continued_from"] = prior
         return job
+
+    def publish_wait_advisories(self, job):
+        if "events" not in job:
+            return
+        records = job["events"].wait_advisories()
+        if not records:
+            return
+        stage_progress = self.progress.get(job["result"]["stage_id"])
+        for record in records:
+            print(wait_advisory.format_progress_line(record), flush=True)
+            if stage_progress is not None:
+                items = stage_progress.setdefault("wait_advisories", [])
+                if len(items) < wait_advisory.MAX_STAGE_ADVISORIES:
+                    items.append(record)
 
     def early_failures(self, job):
         """A request whose package already failed has its answer and stops waiting on the rest of the stage;
@@ -716,8 +739,8 @@ class Executor:
         if "started_at" in job["reservation"].entry:
             result["started_at"] = job["reservation"].entry["started_at"]
             result["workers"] = job["reservation"].entry["admitted_workers"]
-            if "cache_lock_wait" in job["reservation"].entry:
-                result["cache_lock_wait"] = job["reservation"].entry["cache_lock_wait"]
+            if "started_monotonic" in job["reservation"].entry:
+                result["started_monotonic"] = job["reservation"].entry["started_monotonic"]
         for request, index, _, _ in job["needs"]:
             self.running[request["ticket"]].discard(index)
         print(log.read_text(errors="replace"), end="", flush=True)
@@ -785,6 +808,10 @@ class Executor:
                       f"{len(scans)} packages", flush=True)
             record_package_durations(self.queue, key, outcomes)
             result["packages"] = packages
+            if "planned_packages" in job:
+                result["planned_packages"] = job["planned_packages"]
+            if "measured_packages" in job:
+                result["measured_packages"] = job["measured_packages"]
             result["child_scan_seconds"] = round(sum(scans), 3)
         self.history = read_history(self.queue)
         self.stages.append(result)
@@ -884,7 +911,7 @@ class Executor:
         trimming = []
         def maintain():
             if not trimming or trimming[0].done():
-                trimming[:] = [trimmer.submit(self.cache_maintenance.scheduled, self.plan["batch"]["ticket"])]
+                trimming[:] = [trimmer.submit(self.cache_maintenance.run)]
         try:
             maintain()
             # Early package discovery keeps asynchronous stage dispatch from blocking.
@@ -904,6 +931,7 @@ class Executor:
                         self.progress.pop(job["result"]["stage_id"])
                         completed = True
                     else:
+                        self.publish_wait_advisories(job)
                         self.early_failures(job)
                 if completed:
                     maintain()

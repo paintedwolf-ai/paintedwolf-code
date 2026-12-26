@@ -157,6 +157,7 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 			{"replaced", &workerworkspace.Fault{Kind: workerworkspace.FaultReplaced}, wire.ApiErrorCodeWorkerWorkspaceReplaced},
 			{"gone", &workerworkspace.Fault{Kind: workerworkspace.FaultGone}, wire.ApiErrorCodeWorkerWorkspaceGone},
 			{"volume_unavailable", &workerworkspace.Fault{Kind: workerworkspace.FaultVolumeUnavailable}, wire.ApiErrorCodeWorkerWorkspaceVolumeUnavailable},
+			{"storage_full", &workerworkspace.Fault{Kind: workerworkspace.FaultStorageFull}, wire.ApiErrorCodeWorkerWorkspaceDiskFull},
 			{"unavailable", &workerworkspace.Fault{Kind: workerworkspace.FaultUnavailable}, wire.ApiErrorCodeSourceUnavailable},
 			{"canceled", context.Canceled, wire.ApiErrorCodeSourceUnavailable},
 			{"deadline", context.DeadlineExceeded, wire.ApiErrorCodeSourceUnavailable},

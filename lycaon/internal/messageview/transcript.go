@@ -17,7 +17,12 @@ func TranscriptMessage(msg api.Message) api.Message {
 // TranscriptMessageWithCallOrigin projects one message using the owning
 // assistant message's origin for tool-result action cards.
 func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrigin) api.Message {
-	out := projectFileEdits(RedactMessage(ProjectLegacyTruncation(msg)))
+	return projectMessage(msg, callOrigin, referencedBodies)
+}
+
+func projectMessage(msg api.Message, callOrigin api.MessageOrigin, bodies contentBodies) api.Message {
+	screened := RedactMessage(ProjectLegacyTruncation(msg))
+	out := projectFileEdits(screened)
 	if out.Role == api.MessageRoleAssistant && len(out.ToolCalls) > 0 {
 		out.Content = ""
 		out.ContentParts = nil
@@ -25,7 +30,11 @@ func TranscriptMessageWithCallOrigin(msg api.Message, callOrigin api.MessageOrig
 		out.NavigationRefs = nil
 		out.SourceContext = nil
 	}
-	return describeActions(projectContent(out), callOrigin)
+	view := describeActions(projectContent(out, bodies), callOrigin)
+	if bodies == wholeBodies {
+		return withFileEdits(view, screened)
+	}
+	return view
 }
 
 // describeActions attaches each action's card. It runs on every projection,
@@ -115,6 +124,25 @@ func TranscriptMessagesWithContext(
 	extraAssistantOrigins map[string]api.MessageOrigin,
 	extraWorkerSummaries map[string]WorkerSummaryProjection,
 ) []api.Message {
+	return projectMessages(msgs, extraAssistantOrigins, extraWorkerSummaries, referencedBodies)
+}
+
+// WholeTranscriptMessagesWithContext is TranscriptMessagesWithContext for a copy
+// that leaves the host: tool arguments, results and file edits are carried in full.
+func WholeTranscriptMessagesWithContext(
+	msgs []api.Message,
+	extraAssistantOrigins map[string]api.MessageOrigin,
+	extraWorkerSummaries map[string]WorkerSummaryProjection,
+) []api.Message {
+	return projectMessages(msgs, extraAssistantOrigins, extraWorkerSummaries, wholeBodies)
+}
+
+func projectMessages(
+	msgs []api.Message,
+	extraAssistantOrigins map[string]api.MessageOrigin,
+	extraWorkerSummaries map[string]WorkerSummaryProjection,
+	bodies contentBodies,
+) []api.Message {
 	originByMsgID := make(map[string]api.MessageOrigin, len(extraAssistantOrigins))
 	for id, origin := range extraAssistantOrigins {
 		if id != "" && origin != "" {
@@ -178,7 +206,7 @@ func TranscriptMessagesWithContext(
 				}
 			}
 		}
-		out[i] = TranscriptMessageWithCallOrigin(msg, callOrigin)
+		out[i] = projectMessage(msg, callOrigin, bodies)
 	}
 	return out
 }

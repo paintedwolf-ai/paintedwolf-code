@@ -87,6 +87,43 @@ func TestSessionModeInheritedAndLatchedByAdmission(t *testing.T) {
 	})
 }
 
+// A mode change that cannot read its answer reports an error, so it must not
+// have been stored.
+func TestAModeChangeThatFailsIsNotStored(t *testing.T) {
+	db := testdbfixture.Open(t, "mode.db")
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+	root, err := NewSQL(db).Sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	_, err = db.ExecContext(t.Context(), "ALTER TABLE evidence_records RENAME TO unreadable_records")
+	testutil.FailErr(t, "make part of the chat unreadable", err)
+
+	sessions := NewSQL(db).Sessions
+	if _, err := sessions.SetMode(t.Context(), root.ID, api.SessionModeAsk); err == nil {
+		t.Fatal("mode change answered with a part of the chat missing")
+	}
+	authority, err := sessions.ResolveEffectiveMode(t.Context(), root.ID)
+	testutil.FailErr(t, "read mode", err)
+	if authority.Mode == api.SessionModeAsk {
+		t.Fatal("a mode change that answered with an error was stored")
+	}
+}
+
+// The list does not carry turns, so an unreadable one keeps no chat out of it.
+func TestSessionListDoesNotDependOnTurns(t *testing.T) {
+	db := testdbfixture.Open(t, "list.db")
+	testdbseed.InsertProjectRoot(t, db, testdbseed.DefaultProjectID, t.TempDir())
+	sessions := NewSQL(db).Sessions
+	root, err := sessions.Create(t.Context(), api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create chat", err)
+	_, err = db.ExecContext(t.Context(), "ALTER TABLE session_source_turns RENAME TO unreadable_turns")
+	testutil.FailErr(t, "make turns unreadable", err)
+	listed, err := sessions.List(t.Context())
+	testutil.FailErr(t, "list chats", err)
+	if len(listed) != 1 || listed[0].ID != root.ID {
+		t.Fatalf("listed chats = %+v", listed)
+	}
+}
+
 func TestSessionModeFirstPromptRacesPreStartPatch(t *testing.T) {
 	runModeStoreCases(t, func(t *testing.T, st modeStore) {
 		ctx := t.Context()

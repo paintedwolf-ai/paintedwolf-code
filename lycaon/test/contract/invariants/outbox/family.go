@@ -103,7 +103,6 @@ var silentMutators = []invariants.Exemption{
 	{Key: "internal/session/store/mid_turn_note_repairs.go:ExhaustPendingMidTurnNoteRepair", Reason: "exhausts an internal pending mid-turn note repair target; no wire event carries repair targets"},
 
 	// Worker and workflow internal receipts and leases.
-	{Key: "internal/worker/lease.go:RenewClaim", Reason: "extends a worker job's lease deadline"},
 	{Key: "internal/worker/sql_merge_lease.go:RenewMergeApply", Reason: "extends a worker job's merge-apply lease deadline"},
 	{Key: "internal/worker/sql_query.go:MarkOutcomeDelivered", Reason: "records that a worker outcome reached its parent; the parent's transcript append announces the delivery"},
 	{Key: "internal/worker/sql_queue_enqueue.go:RequestCancellation", Reason: "fences a job's claims and outcomes before its runtime stops; the job announces when cancellation settles"},

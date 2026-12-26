@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,7 +13,10 @@ import (
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
+	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -22,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
+	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -32,6 +35,7 @@ const (
 	endingSession = "waiting-session"
 	endingJob     = "waiting-job"
 	endingResult  = `{"program_id":"program-1","state":"completed","stdout":"done\n"}`
+	stoppedResult = `{"program_id":"program-1","state":"interrupted","stdout":"start\n"}`
 )
 
 // endingFixture is one session, a chat's or a worker's, whose waits the engine's pass asks for.
@@ -85,6 +89,7 @@ func (f *endingFixture) ask(ctx context.Context) error {
 
 func newEndingFixture(t *testing.T, ofWorker bool) *endingFixture {
 	t.Helper()
+	guidance.SetGuidanceRenderer(promptstest.GuidanceRenderer(t))
 	database := testdbfixture.Open(t, "store.db")
 	faults := &testdbfixture.FailOnce{Handle: database}
 	f := &endingFixture{
@@ -221,12 +226,12 @@ func (f *endingFixture) park() tools.ParkedProgram {
 		tools.ToolContext{Identity: identity, Effects: tools.InvocationEffects{Out: &tools.ToolInvocationOut{}}},
 		tools.ProgramPark{
 			ProgramID: "program-1", Reason: "sleep 600", Claim: func() bool { return true },
-			Interrupt: func(context.Context) string {
+			Interrupt: func(context.Context) tools.ProgramReceipt {
 				f.stops++
 				if f.stopping != nil {
 					<-f.stopping
 				}
-				return endingResult
+				return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: stoppedResult}
 			},
 		})
 	testutil.FailErr(f.t, "park the command", err)
@@ -372,46 +377,53 @@ func TestARefusedCommandsJobArrivesAfterTheStoreRefusedIt(t *testing.T) {
 	})
 }
 
-// An instruction that nobody announces again still reaches a worker that waits.
+// An instruction that nobody announces again still reaches a worker that waits,
+// also when the engine restarts before it has woken the worker.
 func TestAnInstructionArrivesAfterTheStoreRefusedToWakeItsWorker(t *testing.T) {
-	for _, program := range []bool{false, true} {
-		for _, instructedFirst := range []bool{false, true} {
-			t.Run(fmt.Sprintf("command=%t/instructed first=%t", program, instructedFirst), func(t *testing.T) {
-				f := newEndingFixture(t, true)
-				var leaseID string
-				wait := func() {
-					if program {
-						leaseID = f.park().LeaseID()
-						return
-					}
-					leaseID = f.armWait(time.Time{})
+	for i := range 8 {
+		program, instructedFirst, restarted := i&1 != 0, i&2 != 0, i&4 != 0
+		t.Run(fmt.Sprintf("command=%t/instructed first=%t/restarted=%t", program, instructedFirst, restarted), func(t *testing.T) {
+			f := newEndingFixture(t, true)
+			var leaseID string
+			wait := func() {
+				if program {
+					leaseID = f.park().LeaseID()
+					return
 				}
-				if instructedFirst {
-					f.instruct()
-					wait()
-				} else {
-					wait()
-					f.pass()
-					if status, _ := f.wait(leaseID); status != "armed" || f.stops != 0 {
-						t.Fatalf("the wait ended without an instruction: %s", status)
-					}
-					f.instruct()
+				leaseID = f.armWait(time.Time{})
+			}
+			if instructedFirst {
+				f.instruct()
+				wait()
+			} else {
+				wait()
+				f.pass()
+				if status, _ := f.wait(leaseID); status != "armed" || f.stops != 0 {
+					t.Fatalf("the wait ended without an instruction: %s", status)
 				}
+				f.instruct()
+			}
+			// A restart loses the command, so its receipts tell how it ended.
+			end, stops := awaitstore.Condition{Outcome: awaitstore.OutcomeInterrupted, Report: stoppedResult}, 1
+			if restarted {
+				f.takeUp()
+				end, stops = awaitstore.Condition{Outcome: awaitstore.OutcomeCompleted, Report: endingResult}, 0
+			} else {
 				f.refused(func() {
 					_, _ = f.queue.ResumeReadyWaits(t.Context())
 					f.join()
 				})
-				f.pass()
-				f.pass()
-				winner := f.continues(leaseID)
-				if program && (winner.Outcome != awaitstore.OutcomeInterrupted || winner.Report != endingResult || f.stops != 1) {
-					t.Fatalf("after %d stops the command ended with %+v", f.stops, winner)
-				}
-				if !program && winner.Kind != "instruction" {
-					t.Fatalf("the wait ended with %+v", winner)
-				}
-			})
-		}
+			}
+			f.pass()
+			f.pass()
+			winner := f.continues(leaseID)
+			if program && (winner.Outcome != end.Outcome || winner.Report != end.Report || f.stops != stops) {
+				t.Fatalf("after %d stops the command ended with %+v", f.stops, winner)
+			}
+			if !program && winner.Kind != "instruction" {
+				t.Fatalf("the wait ended with %+v", winner)
+			}
+		})
 	}
 }
 
@@ -447,7 +459,7 @@ func TestACommandIsStoppedOnceAndJoinedAtClose(t *testing.T) {
 	}
 	close(f.stopping)
 	f.join()
-	if status, winner := f.wait(leaseID); status != "resolved" || winner.Report != endingResult || f.stops != 1 {
+	if status, winner := f.wait(leaseID); status != "resolved" || winner.Report != stoppedResult || f.stops != 1 {
 		t.Fatalf("after %d stops the wait is %s with %+v", f.stops, status, winner)
 	}
 }
@@ -457,7 +469,7 @@ func TestAnInterruptedWaitIsClosedAfterTheStoreRefusedIt(t *testing.T) {
 	for _, ended := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ended before=%t", ended), func(t *testing.T) {
 			forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
-				parked := f.park()
+				parked, result := f.park(), map[bool]string{true: endingResult, false: stoppedResult}[ended]
 				f.refused(func() {
 					if ended {
 						parked.Settle(t.Context(), endingResult, nil)
@@ -468,11 +480,11 @@ func TestAnInterruptedWaitIsClosedAfterTheStoreRefusedIt(t *testing.T) {
 					t.Fatal("the turn opened without the result")
 				}
 				testutil.FailErr(t, "open the turn", f.openTurn(nil))
-				if f.chat[parked.LeaseID()] != endingResult {
+				if f.chat[parked.LeaseID()] != result {
 					t.Fatalf("the chat has %v", f.chat)
 				}
 				f.pass()
-				if status, winner := f.wait(parked.LeaseID()); status != "interrupted" || winner.Report != endingResult {
+				if status, winner := f.wait(parked.LeaseID()); status != "interrupted" || winner.Report != result {
 					t.Fatalf("the wait is %s with %+v", status, winner)
 				}
 				testutil.FailErr(t, "open the next turn", f.openTurn(nil))
@@ -559,13 +571,126 @@ func TestARecoveryTheStoreRefusedIsFinishedByThePass(t *testing.T) {
 	forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
 		leaseID := f.park().LeaseID()
 		f.start()
-		f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (string, error) { return endingResult, nil })
+		f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (tools.ProgramReceipt, error) {
+			return tools.ProgramReceipt{State: api.CommandProgramStateCompleted, Result: endingResult}, nil
+		})
 		f.refused(func() {
 			testutil.FailErr(t, "recover the waits", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
 		})
 		f.pass()
-		if winner := f.continues(leaseID); winner.Outcome != awaitstore.OutcomeInterrupted || !strings.Contains(winner.Report, "done") || f.stops != 0 {
+		if winner := f.continues(leaseID); winner.Outcome != awaitstore.OutcomeCompleted || winner.Report != endingResult || f.stops != 0 {
 			t.Fatalf("after %d stops the lost command ended with %+v", f.stops, winner)
 		}
 	})
+}
+
+// Receipts that cannot be read are asked for again, and only a pass ends the wait
+// without them. A command completed or was interrupted only if they say so.
+func TestALostCommandEndsAsItsReceiptsSay(t *testing.T) {
+	outcomes := map[api.CommandProgramState]awaitstore.Outcome{
+		api.CommandProgramStateCompleted: awaitstore.OutcomeCompleted, api.CommandProgramStateFailed: awaitstore.OutcomeCompleted,
+		api.CommandProgramStateRejected: awaitstore.OutcomeCompleted, api.CommandProgramStateInterrupted: awaitstore.OutcomeInterrupted,
+		api.CommandProgramStateRunning: awaitstore.OutcomeUnavailable, api.CommandProgramStateWaiting: awaitstore.OutcomeUnavailable,
+	}
+	for _, state := range api.AllCommandProgramStateValues() {
+		outcome, ok := outcomes[state]
+		if !ok {
+			t.Fatalf("how a lost command in state %q ends has no case here", state)
+		}
+		// The restart reads, then what happens elsewhere, then the first pass.
+		for unread := range 4 {
+			for _, published := range []bool{true, false} {
+				if !published && state != api.CommandProgramStateCompleted {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/unread=%d/published=%t", state, unread, published), func(t *testing.T) {
+					forChatAndWorker(t, func(t *testing.T, f *endingFixture) {
+						leaseID := f.park().LeaseID()
+						f.start()
+						receipt := tools.ProgramReceipt{State: state}
+						if published {
+							receipt.Result = endingResult
+						}
+						reads := 0
+						f.loop.Subscriptions.SetLostProgramResult(func(context.Context, string, string) (tools.ProgramReceipt, error) {
+							if reads++; reads <= unread {
+								return tools.ProgramReceipt{}, errors.New("the receipts cannot be read")
+							}
+							return receipt, nil
+						})
+						testutil.FailErr(t, "recover the waits", loopwake.RecoverWaitLeases(t.Context(), f.loop.Subscriptions, f.waits))
+						// What ends for another session only asks sooner; it is no pass.
+						f.loop.Waits.InterruptSleep(t.Context(), "another-session")
+						f.join()
+						if status, _ := f.wait(leaseID); (status == "armed") != (unread > 1) {
+							t.Fatalf("with %d failing reads the wait is %s before the pass", unread, status)
+						}
+						f.pass()
+						f.pass()
+						want, code := outcome, ""
+						if unread == 3 {
+							want = awaitstore.OutcomeUnavailable
+						}
+						if want == awaitstore.OutcomeInterrupted {
+							code = policycode.ToolOwnerInterrupted.String()
+						}
+						// Without a known end, what the receipts hold is no result, and the
+						// report says what to check.
+						report := endingResult
+						if want == awaitstore.OutcomeUnavailable || !published {
+							var err error
+							report, err = guidance.RenderGuidance(t.Context(), "utility/command-result-missing", map[string]any{"completed": want == awaitstore.OutcomeCompleted})
+							testutil.FailErr(t, "render the notice", err)
+						}
+						winner := f.continues(leaseID)
+						if winner.Outcome != want || winner.Code != code || winner.Report != report {
+							t.Fatalf("after %d failed reads the lost command ended with %+v", unread, winner)
+						}
+						if reads != min(unread+1, 3) || f.stops != 0 {
+							t.Fatalf("the receipts were read %d times and the command stopped %d times", reads, f.stops)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+// passedQueue says when a pass has asked for all that is over.
+type passedQueue struct {
+	*worker.SQLQueue
+	passed chan struct{}
+}
+
+func (q passedQueue) ResumeReadyWaits(ctx context.Context) (int, error) {
+	defer func() { q.passed <- struct{}{} }()
+	return q.SQLQueue.ResumeReadyWaits(ctx)
+}
+
+// A pass that finds no work asks the store as often as its loop declares: an
+// idle engine is judged by that number.
+func TestAnIdlePassAsksWhatItsLoopDeclares(t *testing.T) {
+	const loop = "worker.LocalWorkerPoller.askAgain"
+	f := newEndingFixture(t, false)
+	queue := passedQueue{SQLQueue: f.queue, passed: make(chan struct{}, 1)}
+	poller := worker.NewLocalWorkerPoller(queue, struct{ worker.WorkerExecutor }{}, worker.DefaultWorkersConfig(), struct{ worker.OutcomeRecorder }{})
+	poller.MaintenanceInterval = time.Hour
+	asked := func() int64 { return workcount.Snapshot()["store_statements_by_loop"][loop] }
+	before := asked()
+
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	ended := make(chan error, 1)
+	go func() { ended <- poller.Run(ctx) }()
+	select {
+	case <-queue.passed:
+	case err := <-ended:
+		t.Fatalf("the poller ended before its first pass: %v", err)
+	}
+	got := asked() - before
+	stop()
+	<-ended
+	if _, _, declared := workcount.PeriodicGauges(); got == 0 || got != declared[loop] {
+		t.Fatalf("an idle pass asked %d times, its loop declares %d", got, declared[loop])
+	}
 }

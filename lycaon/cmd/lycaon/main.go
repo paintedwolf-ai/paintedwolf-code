@@ -18,11 +18,13 @@ import (
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
 	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/descriptors"
 	execpkg "github.com/lycaon/lycaon/internal/exec"
 	"github.com/lycaon/lycaon/internal/gitcredential"
 	"github.com/lycaon/lycaon/internal/hostlock"
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/installbinding"
+	"github.com/lycaon/lycaon/internal/lineage"
 	"github.com/lycaon/lycaon/internal/nativeproxy"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/osprocess"
@@ -44,6 +46,13 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == execpkg.ReaperCommand {
 		os.Exit(execpkg.RunReaper(os.Stdin))
 	}
+	// The log viewer takes this process's place and may open a descriptor the
+	// shell handed over, as in pw logs --file <(zcat FILE).
+	if len(os.Args) > 1 && os.Args[1] == "logs" {
+		os.Exit(reportCLIResult(os.Stderr, runLogs(os.Args[2:])))
+	}
+	// The modes above and in package initialization are handed descriptors on purpose.
+	descriptors.RetainInherited(lineage.InheritedMarker()...)
 	confine.EnableAutoConfine()
 
 	os.Exit(runCLI(os.Args[1:]))
@@ -114,8 +123,6 @@ func run(ctx context.Context, args []string) error {
 		return runOpen(ctx, rest)
 	case "ls":
 		return runLs(ctx, rest)
-	case "logs":
-		return runLogs(rest)
 	case "completion":
 		return runCompletion(rest)
 	case "diagnostics":

@@ -73,12 +73,12 @@ describe("saveBlobWithDialog", () => {
 
     expect(saved).toBe("/Users/x/Downloads/export.zip");
     expect(invoke).toHaveBeenCalledTimes(1);
-    const [command, args] = invoke.mock.calls[0] as [string, Record<string, unknown>];
+    const [command, body, options] = invoke.mock.calls[0] as [string, unknown, { headers: Record<string, string> }];
     expect(command).toBe("save_bytes");
-    expect(args.grant).toBe("handle-abc");
+    // The file crosses as the bytes themselves, not as a value for each byte.
+    expect(body).toEqual(new Uint8Array([1, 2, 3]));
     // The host resolves the path locally.
-    expect(args).not.toHaveProperty("path");
-    expect(JSON.stringify(args)).not.toContain("/Users/x/Downloads/export.zip");
+    expect(options).toEqual({ headers: { "x-save-grant": "handle-abc" } });
   });
 
   it("returns null on cancel without touching the filesystem", async () => {

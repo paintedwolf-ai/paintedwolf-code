@@ -1,0 +1,761 @@
+# Usage examples that `python -m portablepython.help QUERY` prints. The host
+# shows an example only while the image ships the package or standard-library
+# module it names, and matches a query against the id, title, name and tasks.
+# Each snippet runs as it stands once the files it opens exist, and does all
+# that its title and tasks say. A remark is shown only while the image also ships
+# the distribution it is with.
+examples:
+  - id: json5
+    title: "Parse JSON5 config with comments and trailing commas"
+    distribution: json5
+    tasks:
+      - "parse JSON5"
+      - "read config with comments and trailing commas"
+      - "json5"
+    snippet: |-
+      import json5
+      data = json5.loads('// comment\n{"url": "https://example.com", "items": [1, 2,],}')
+  - id: tzdata-zoneinfo
+    title: "Convert dates using named IANA timezones (tzdata + zoneinfo)"
+    distribution: tzdata
+    tasks:
+      - "convert timezones"
+      - "named IANA zones"
+      - "zoneinfo"
+      - "tzdata"
+    snippet: |-
+      from datetime import datetime
+      from zoneinfo import ZoneInfo
+      dt = datetime(2026, 11, 1, 1, 30, fold=1, tzinfo=ZoneInfo('America/New_York'))
+      ktm = dt.astimezone(ZoneInfo('Asia/Kathmandu'))
+  - id: python-dateutil
+    title: "Calculate calendar recurrences and reporting periods"
+    distribution: python-dateutil
+    tasks:
+      - "calendar recurrences"
+      - "reporting periods"
+      - "dateutil"
+      - "rrule"
+      - "relativedelta"
+    snippet: |-
+      from datetime import datetime
+      from dateutil.rrule import rrule, MONTHLY, TU
+      from dateutil.relativedelta import relativedelta
+      thirs = list(rrule(MONTHLY, byweekday=TU(3), count=4, dtstart=datetime(2026, 1, 1)))
+      quarter_start = datetime(2026, 4, 1)
+      quarter_end = quarter_start + relativedelta(months=3, days=-1)
+  - id: sympy
+    title: "Solve and verify exact symbolic math (pure Python)"
+    distribution: sympy
+    tasks:
+      - "exact symbolic math"
+      - "solve equations"
+      - "sympy"
+      - "diff"
+    remark: {with: mpmath, text: "Numeric evaluation to a chosen precision uses `mpmath`."}
+    snippet: |-
+      import sympy as sp
+      x, y = sp.symbols('x y')
+      equations = [sp.Eq(2*x + y, 5), sp.Eq(x - y, 1)]
+      sol = sp.solve(equations, (x, y), dict=True)
+      assert all(eq.subs(sol[0]) for eq in equations)
+      expr = x**3 - 3*x
+      assert sp.diff(expr, x).subs(x, sp.Rational(2, 1)) == 9
+  - id: pillow
+    title: "Inspect, EXIF-transpose, resize and convert PNG/JPEG images"
+    distribution: pillow
+    tasks:
+      - "resize an image"
+      - "convert image"
+      - "exif orientation"
+      - "pillow"
+      - "PIL"
+    snippet: |-
+      from PIL import Image, ImageOps
+      with Image.open('photo.jpg') as im:
+          source_format, size = im.format, im.size
+          out = ImageOps.exif_transpose(im).resize((320, 240), Image.Resampling.LANCZOS)
+          out.save('thumb.png', format='PNG')
+  - id: lxml
+    title: "Query namespaced XML using XPath (local parser, no external fetch)"
+    distribution: lxml
+    tasks:
+      - "query XML with XPath"
+      - "namespaced XML"
+      - "lxml"
+      - "lxml.etree"
+    snippet: |-
+      from lxml import etree
+      parser = etree.XMLParser(resolve_entities=False, no_network=True)
+      root = etree.parse('feed.xml', parser).getroot()
+      nodes = root.xpath('//ns:item/text()', namespaces={'ns': 'urn:example'})
+  - id: python-docx
+    title: "Read, edit and write a Word document (.docx)"
+    distribution: python-docx
+    tasks:
+      - "read or write a Word document"
+      - "edit docx"
+      - "python-docx"
+      - "docx"
+    snippet: |-
+      from docx import Document
+      from docx.shared import Inches
+      doc = Document('input.docx')
+      text = [p.text for p in doc.paragraphs]
+      doc.tables[0].cell(1, 1).text = 'Updated'
+      doc.add_paragraph('Summary')
+      doc.add_picture('chart.png', width=Inches(3.0))
+      doc.save('output.docx')
+  - id: python-pptx
+    title: "Create a slide deck (.pptx) with text, image and chart"
+    distribution: python-pptx
+    tasks:
+      - "write a slide deck"
+      - "create presentation"
+      - "python-pptx"
+      - "pptx"
+    snippet: |-
+      from pptx import Presentation
+      from pptx.chart.data import CategoryChartData
+      from pptx.enum.chart import XL_CHART_TYPE
+      from pptx.util import Inches
+      prs = Presentation()
+      slide = prs.slides.add_slide(prs.slide_layouts[5])
+      slide.shapes.title.text = 'Quarterly revenue'
+      slide.shapes.add_picture('chart.png', Inches(7.25), Inches(1.5), width=Inches(2.5))
+      data = CategoryChartData(); data.categories = ['Q1', 'Q2']; data.add_series('Rev', (10, 14))
+      slide.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1.5), Inches(6), Inches(4), data)
+      prs.save('deck.pptx')
+  - id: fpdf2
+    title: "Lay out a Unicode PDF report with bundled DejaVuSans font"
+    distribution: fpdf2
+    tasks:
+      - "lay out a PDF report"
+      - "make a PDF report"
+      - "make a report in PDF"
+      - "generate PDF"
+      - "fpdf2"
+      - "fpdf"
+    snippet: |-
+      from fpdf import FPDF
+      pdf = FPDF()
+      pdf.add_font('DejaVu', '', '/packages/fonts/DejaVuSans.ttf')
+      pdf.add_font('DejaVu', 'B', '/packages/fonts/DejaVuSans-Bold.ttf')
+      pdf.add_page()
+      pdf.set_font('DejaVu', 'B', 14)
+      pdf.cell(0, 10, 'Quarterly Report — Zurich & Tokyo', new_x='LMARGIN', new_y='NEXT')
+      pdf.output('report.pdf')
+  - id: pypdf-inspect-pdf
+    title: "Inspect PDF page count, text and link URIs read-only with pypdf"
+    distribution: pypdf
+    tasks:
+      - "inspect PDF links"
+      - "verify PDF report"
+      - "extract PDF text"
+      - "check PDF pages"
+      - "pypdf"
+    snippet: |-
+      from pypdf import PdfReader
+      reader = PdfReader('report.pdf')
+      page_count = len(reader.pages)
+      texts = [p.extract_text() or '' for p in reader.pages]
+      links = []
+      for idx, p in enumerate(reader.pages, 1):
+          for ref in p.get('/Annots') or []:
+              obj = ref.get_object()
+              act = obj.get('/A')
+              uri = act.get_object().get('/URI') if act is not None else None
+              if obj.get('/Subtype') == '/Link' and uri:
+                  links.append((idx, str(uri)))
+  - id: pypdf-merge-pdf
+    title: "Merge PDF files in order and rearrange pages with pypdf"
+    distribution: pypdf
+    tasks:
+      - "merge PDF"
+      - "combine PDFs"
+      - "rearrange PDF pages"
+      - "pypdf"
+    snippet: |-
+      from pypdf import PdfWriter
+      writer = PdfWriter()
+      for src in ('part1.pdf', 'part2.pdf'):
+          writer.append(src)
+      with open('merged.pdf', 'wb') as out:
+          writer.write(out)
+      reordered = PdfWriter()
+      for index in (1, 0):
+          reordered.add_page(writer.pages[index])
+      reordered.write('reordered.pdf')
+  - id: reportlab
+    title: "Author a flowing Unicode PDF report with ReportLab Platypus (Canvas for coordinates)"
+    distribution: reportlab
+    tasks:
+      - "reportlab"
+      - "platypus"
+      - "reportlab canvas"
+      - "flowing PDF report"
+      - "repeatRows"
+      - "generate PDF"
+      - "lay out a PDF report"
+    remark: {with: pypdf, text: "Use `pypdf.PdfReader` to verify written pages."}
+    snippet: |-
+      from xml.sax.saxutils import escape
+      from reportlab.lib import colors
+      from reportlab.lib.pagesizes import letter
+      from reportlab.lib.styles import ParagraphStyle
+      from reportlab.pdfbase import pdfmetrics
+      from reportlab.pdfbase.ttfonts import TTFont
+      from reportlab.pdfgen.canvas import Canvas
+      from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Table, TableStyle
+
+      pdfmetrics.registerFont(TTFont('DejaVu', '/packages/fonts/DejaVuSans.ttf'))
+      style = ParagraphStyle('Body', fontName='DejaVu', fontSize=10, leading=13)
+      doc = SimpleDocTemplate('report.pdf', pagesize=letter)
+      rows = [['Region', 'Notes'], [Paragraph(escape('Zurich & Tokyo — Q4 <final>'), style), '14.2%']]
+      tbl = Table(rows, colWidths=[340, 120], repeatRows=1)
+      tbl.setStyle(TableStyle([('FONTNAME', (0, 0), (-1, -1), 'DejaVu'), ('GRID', (0, 0), (-1, -1), 0.5, colors.grey)]))
+      doc.build([Paragraph(escape('Quarterly Summary — Zurich & Tokyo'), style), Image('chart.png', width=180, height=90), tbl])
+      label = Canvas('label.pdf', pagesize=letter)
+      label.setFont('DejaVu', 12)
+      label.drawString(72, 720, 'Zurich & Tokyo')  # points from the bottom left
+      label.save()
+  - id: pygments
+    title: "Tokenize and highlight source code with Pygments"
+    distribution: pygments
+    tasks:
+      - "tokenize source code"
+      - "syntax highlight"
+      - "pygments"
+    snippet: |-
+      from pygments import highlight, lex
+      from pygments.formatters import HtmlFormatter
+      from pygments.lexers import get_lexer_by_name
+      source = 'def f(x): return x + 1\n'
+      tokens = list(lex(source, get_lexer_by_name('python')))
+      html = highlight(source, get_lexer_by_name('python'), HtmlFormatter())
+  - id: charset-normalizer
+    title: "Inspect legacy text encoding candidates with charset-normalizer"
+    distribution: charset-normalizer
+    tasks:
+      - "detect text encoding"
+      - "legacy encoding"
+      - "charset-normalizer"
+      - "charset_normalizer"
+    snippet: |-
+      from charset_normalizer import from_path
+      best = from_path('legacy.txt').best()
+      encoding, decoded = (best.encoding, str(best)) if best else (None, '')
+  - id: sqlite3-join
+    title: "Join CSV and JSONL records in an in-memory sqlite3 database"
+    stdlib_module: sqlite3
+    tasks:
+      - "join CSV and JSONL"
+      - "in-memory SQL"
+      - "sqlite3"
+      - "tabular analysis"
+    snippet: |-
+      import csv, json, sqlite3
+      con = sqlite3.connect(':memory:')
+      con.execute('CREATE TABLE users(id TEXT, name TEXT)')
+      con.execute('CREATE TABLE events(user_id TEXT, amount REAL)')
+      with open('users.csv', encoding='utf-8', newline='') as fh:
+          con.executemany('INSERT INTO users VALUES (:id, :name)', csv.DictReader(fh))
+      with open('events.jsonl', encoding='utf-8') as fh:
+          con.executemany('INSERT INTO events VALUES (:user_id, :amount)', map(json.loads, fh))
+      totals = con.execute('SELECT u.name, SUM(e.amount) FROM users u JOIN events e ON u.id = e.user_id GROUP BY u.id').fetchall()
+  - id: openpyxl-chart
+    title: "Create a data-to-workbook chart with openpyxl"
+    distribution: openpyxl
+    tasks:
+      - "excel chart"
+      - "workbook chart"
+      - "openpyxl chart"
+      - "openpyxl"
+    snippet: |-
+      from openpyxl import Workbook
+      from openpyxl.chart import BarChart, Reference
+      wb = Workbook(); ws = wb.active
+      for row in [('Month', 'Sales'), ('Jan', 10), ('Feb', 15)]: ws.append(row)
+      chart = BarChart()
+      chart.add_data(Reference(ws, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+      chart.set_categories(Reference(ws, min_col=1, min_row=2, max_row=3))
+      ws.add_chart(chart, 'D2'); wb.save('chart.xlsx')
+  - id: ruamel-duplicate-yaml
+    title: "Detect duplicate YAML keys with line numbers (strict ruamel.yaml)"
+    distribution: ruamel-yaml
+    tasks:
+      - "duplicate YAML keys"
+      - "lint YAML duplicates"
+      - "ruamel.yaml"
+      - "yaml line numbers"
+    snippet: |-
+      from ruamel.yaml import YAML
+      from ruamel.yaml.constructor import DuplicateKeyError
+      y = YAML(typ='safe'); y.allow_duplicate_keys = False
+      duplicate_line = None
+      try:
+          with open('config.yaml', encoding='utf-8') as fh:
+              y.load(fh)
+      except DuplicateKeyError as exc:
+          duplicate_line = exc.problem_mark.line + 1
+  - id: pathspec
+    title: "Match repository paths with GitIgnoreSpec"
+    distribution: pathspec
+    tasks:
+      - "gitignore"
+      - "match paths"
+      - "pathspec"
+      - "GitIgnoreSpec"
+    snippet: |-
+      from pathspec import GitIgnoreSpec
+      spec = GitIgnoreSpec.from_lines(['*.log', '/build/', '!important.log'])
+      paths = ['app.log', 'important.log', 'build/out.o', 'src/main.py']
+      ignored = [p for p in paths if spec.match_file(p)]
+  - id: networkx
+    title: "Find dependency cycles and reverse dependents with NetworkX"
+    distribution: networkx
+    tasks:
+      - "graph cycle"
+      - "dependency graph"
+      - "reverse dependents"
+      - "networkx"
+    snippet: |-
+      import networkx as nx
+      g = nx.DiGraph([('a', 'b'), ('b', 'c'), ('c', 'a'), ('d', 'b')])
+      cycles = list(nx.simple_cycles(g))
+      rev_deps = nx.ancestors(g, 'b')
+  - id: unidiff
+    title: "Parse unified diff hunk coordinates with unidiff"
+    distribution: unidiff
+    tasks:
+      - "parse unified diff"
+      - "patch coordinates"
+      - "unidiff"
+    snippet: |-
+      from unidiff import PatchSet
+      patch = PatchSet.from_filename('change.diff', encoding='utf-8')
+      hunks = [(f.path, h.source_start, h.source_length, h.target_start, h.target_length) for f in patch for h in f]
+  - id: croniter
+    title: "Compute next scheduled instants from a cron expression"
+    distribution: croniter
+    tasks:
+      - "cron schedule"
+      - "next cron runs"
+      - "croniter"
+    snippet: |-
+      from datetime import datetime, timezone
+      from croniter import croniter
+      base = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+      it = croniter('*/15 * * * *', base)
+      next_three = [it.get_next(datetime) for _ in range(3)]
+  - id: pyjwt
+    title: "Encode and verify JWT tokens offline with explicit algorithm"
+    distribution: pyjwt
+    tasks:
+      - "jwt"
+      - "verify jwt"
+      - "hs256 token"
+      - "PyJWT"
+    snippet: |-
+      import jwt, secrets
+      secret = secrets.token_bytes(32)
+      token = jwt.encode({'sub': 'u1'}, secret, algorithm='HS256')
+      claims = jwt.decode(token, secret, algorithms=['HS256'])
+  - id: python-dotenv
+    title: "Parse multiline .env content from a stream"
+    distribution: python-dotenv
+    tasks:
+      - "dotenv"
+      - "parse .env"
+      - "env file"
+      - "python-dotenv"
+    snippet: |-
+      import io
+      from dotenv import dotenv_values
+      values = dotenv_values(stream=io.StringIO('KEY=value\nMULTI="line1\nline2"\n'))
+  - id: ftfy
+    title: "Repair mojibake and broken Unicode text with ftfy"
+    distribution: ftfy
+    tasks:
+      - "repair text"
+      - "fix mojibake"
+      - "broken unicode"
+      - "ftfy"
+    snippet: |-
+      import ftfy
+      repaired = ftfy.fix_text('âœ” cafÃ©')
+  - id: sqlparse
+    title: "Split and format SQL statements with sqlparse"
+    distribution: sqlparse
+    tasks:
+      - "split sql"
+      - "format sql"
+      - "sqlparse"
+    snippet: |-
+      import sqlparse
+      stmts = sqlparse.split("select ';' as sep from t where a = 1; select 2;")
+      formatted = [sqlparse.format(s, reindent=True, keyword_case='upper') for s in stmts]
+  - id: xmltodict
+    title: "Parse XML attributes and repeated elements into dicts"
+    distribution: xmltodict
+    tasks:
+      - "xml to dict"
+      - "xml attributes"
+      - "xmltodict"
+    snippet: |-
+      import xmltodict
+      data = xmltodict.parse('<root><item id="1">a</item><item id="2">b</item></root>')
+  - id: jmespath
+    title: "Project nested JSON structures with JMESPath"
+    distribution: jmespath
+    tasks:
+      - "query json"
+      - "project json"
+      - "jmespath"
+    snippet: |-
+      import jmespath
+      payload = {'items': [{'name': 'a', 'active': True}, {'name': 'b', 'active': False}]}
+      names = jmespath.search('items[?active].name', payload)
+  - id: xlrd
+    title: "Read legacy binary Excel (.xls) workbooks with xlrd"
+    distribution: xlrd
+    tasks:
+      - "read .xls"
+      - "legacy excel"
+      - "binary xls"
+      - "xlrd"
+    snippet: |-
+      import xlrd
+      wb = xlrd.open_workbook('legacy.xls')
+      sheet = wb.sheet_by_index(0)
+      rows = [sheet.row_values(r) for r in range(sheet.nrows)]
+  - id: filetype
+    title: "Identify file type by magic bytes regardless of suffix"
+    distribution: filetype
+    tasks:
+      - "identify file bytes"
+      - "magic bytes"
+      - "mime type"
+      - "filetype"
+    snippet: |-
+      import filetype
+      kind = filetype.guess('upload.bin')  # kind.mime, kind.extension; None when unknown
+  - id: icalendar
+    title: "Parse and write ICS calendar files with TZID and recurrence"
+    distribution: icalendar
+    tasks:
+      - "calendar files"
+      - "ics"
+      - "icalendar"
+      - "rrule"
+    snippet: |-
+      from datetime import datetime
+      from zoneinfo import ZoneInfo
+      from icalendar import Calendar, Event
+      cal = Calendar(); ev = Event()
+      ev.add('summary', 'Review')
+      ev.add('dtstart', datetime(2026, 3, 10, 9, 0, tzinfo=ZoneInfo('America/New_York')))
+      ev.add('rrule', {'freq': 'weekly', 'count': 3})
+      cal.add_component(ev)
+      ics_bytes = cal.to_ical()
+      events = Calendar.from_ical(ics_bytes).walk('VEVENT')
+      parsed = [(str(e['summary']), e.decoded('dtstart'), e['rrule']['FREQ']) for e in events]
+  - id: pygal
+    title: "Generate a standalone offline SVG chart with pygal"
+    distribution: pygal
+    tasks:
+      - "svg chart"
+      - "standalone svg"
+      - "chart"
+      - "pygal"
+    snippet: |-
+      import pygal
+      chart = pygal.Bar(js=[])  # standalone SVG with no external JS
+      chart.title = 'Quarterly Revenue'
+      chart.x_labels = ['Q1', 'Q2']
+      chart.add('North', [10, 14])
+      svg_text = chart.render(is_unicode=True)
+  - id: tabulate
+    title: "Render Markdown or grid tables with tabulate"
+    distribution: tabulate
+    tasks:
+      - "markdown table"
+      - "format table"
+      - "tabulate"
+    snippet: |-
+      from tabulate import tabulate
+      md = tabulate([['a', 1], ['b', 2]], headers=['k', 'v'], tablefmt='github')
+      grid = tabulate([['a', 1], ['b', 2]], headers=['k', 'v'], tablefmt='grid')
+  - id: univers
+    title: "Test npm, Maven and RubyGems native dependency ranges with univers"
+    distribution: univers
+    tasks:
+      - "univers"
+      - "npm version range"
+      - "maven range"
+      - "rubygems range"
+      - "vers"
+    snippet: |-
+      from univers.version_range import NpmVersionRange, MavenVersionRange, GemVersionRange
+      from univers.versions import SemverVersion, MavenVersion, RubygemsVersion
+      # Native manifest ranges (distinct from normalized 'vers:...' syntax):
+      assert SemverVersion('1.2.5') in NpmVersionRange.from_native('^1.2.0')
+      assert MavenVersion('2.0') in MavenVersionRange.from_native('[1.0,2.0]')
+      assert RubygemsVersion('1.4.9') in GemVersionRange.from_native('~> 1.4.2')
+  - id: jproperties
+    title: "Read Java .properties files with explicit encoding (ISO-8859-1 or UTF-8)"
+    distribution: jproperties
+    tasks:
+      - "jproperties"
+      - "java properties"
+      - "properties encoding"
+    snippet: |-
+      from jproperties import Properties
+      p = Properties()
+      # Java Properties.load(InputStream) uses ISO-8859-1 by default (use encoding='utf-8' for Java 9+ UTF-8 files)
+      with open('app.properties', 'rb') as fh:
+          p.load(fh, encoding='iso-8859-1')
+      val = p['db.url'].data
+  - id: license-expression
+    title: "Parse and validate compound SPDX license expressions"
+    distribution: license-expression
+    tasks:
+      - "spdx"
+      - "license expression"
+      - "license_expression"
+      - "and or with"
+    snippet: |-
+      from license_expression import get_spdx_licensing
+      licensing = get_spdx_licensing()
+      parsed = licensing.parse('(MIT OR Apache-2.0) AND GPL-2.0-only WITH Classpath-exception-2.0', validate=True)
+  - id: graphql-core
+    title: "Parse and validate a GraphQL operation against a local schema"
+    distribution: graphql-core
+    tasks:
+      - "graphql"
+      - "validate graphql"
+      - "graphql schema"
+      - "graphql-core"
+    snippet: |-
+      from graphql import build_schema, parse, validate
+      schema = build_schema('type Query { user(id: ID!): String }')
+      errors = validate(schema, parse('query($id: ID!) { user(id: $id) }'))
+  - id: tinycss2
+    title: "Parse CSS stylesheets, at-rules and custom properties with tinycss2"
+    distribution: tinycss2
+    tasks:
+      - "css"
+      - "parse css"
+      - "stylesheet"
+      - "tinycss2"
+    snippet: |-
+      import tinycss2
+      media = tinycss2.parse_stylesheet('@media screen { :root { --x: "a;b"; } }', skip_whitespace=True)[0]
+      root = tinycss2.parse_rule_list(media.content, skip_whitespace=True)[0]
+      declarations = tinycss2.parse_declaration_list(root.content, skip_whitespace=True)
+      custom = {d.name: tinycss2.serialize(d.value).strip() for d in declarations}
+  - id: regex
+    title: "Match Unicode text boundaries (\\X graphemes), properties and overlapping spans"
+    distribution: regex
+    tasks:
+      - "Unicode text boundaries"
+      - "grapheme clusters"
+      - "unicode properties"
+      - "overlapping matches"
+      - "regex"
+    snippet: |-
+      import regex
+      clusters = regex.findall(r'\X', 'e\u0301\U0001f469\u200d\U0001f4bb')
+      greek = regex.findall(r'\p{Script=Greek}+', 'alpha \u03b1\u03b2\u03b3 123')
+      spans = [m.span() for m in regex.finditer(r'aba', 'ababa', overlapped=True, timeout=1.0)]
+  - id: python-hcl2
+    title: "Read Terraform blocks and HCL2 expressions with python-hcl2"
+    distribution: python-hcl2
+    tasks:
+      - "read Terraform blocks"
+      - "terraform"
+      - "hcl2"
+      - "python-hcl2"
+    snippet: |-
+      import hcl2
+      with open('main.tf', 'r', encoding='utf-8') as fh:
+          data = hcl2.load(fh)
+      resources = data.get('resource', [])
+  - id: jc-diagnostics
+    title: "Parse saved ss/netstat/dig/clf output with jc"
+    distribution: jc
+    tasks:
+      - "diagnostic output"
+      - "parse ss"
+      - "parse netstat"
+      - "parse dig"
+      - "parse clf"
+      - "jc"
+    snippet: |-
+      import jc
+      from pathlib import Path
+      rows = jc.parse('ss', Path('ss.txt').read_text(), quiet=True)       # Linux ss output
+      netstat = jc.parse('netstat', Path('netstat.txt').read_text(), quiet=True)
+      ans = jc.parse('dig', Path('dig.txt').read_text(), quiet=True)      # DNS dig output
+      logs = jc.parse('clf', Path('access.log').read_text(), quiet=True)  # Common Log Format
+  - id: dpkt-capture
+    title: "Read saved pcap/pcapng timeline with dpkt"
+    distribution: dpkt
+    tasks:
+      - "saved captures"
+      - "pcap"
+      - "pcapng"
+      - "network timeline"
+      - "dpkt"
+    snippet: |-
+      import dpkt
+      with open('capture.pcap', 'rb') as f:
+          r = dpkt.pcap.UniversalReader(f)  # pcap or pcapng, by content
+          assert r.datalink() == dpkt.pcap.DLT_EN10MB
+          timeline = [(ts, type(dpkt.ethernet.Ethernet(buf).data).__name__, len(buf)) for ts, buf in r]
+  - id: dnspython-offline
+    title: "Decode saved DNS wire bytes and zone text offline"
+    distribution: dnspython
+    tasks:
+      - "dns wire"
+      - "dns zone"
+      - "dnspython"
+      - "nxdomain"
+    snippet: |-
+      import dns.message, dns.rcode, dns.zone
+      from pathlib import Path
+      msg = dns.message.from_wire(Path('answer.bin').read_bytes())
+      rcode = dns.rcode.to_text(msg.rcode())  # NOERROR, NXDOMAIN, ...
+      z = dns.zone.from_text(Path('example.zone').read_text(), origin='example.test.', allow_include=False)
+      names = [str(name) for name in z.nodes]
+  - id: asn1crypto-cert
+    title: "Inspect PEM/DER certificate metadata with asn1crypto"
+    distribution: asn1crypto
+    tasks:
+      - "certificate metadata"
+      - "pem"
+      - "der"
+      - "x509"
+      - "asn1crypto"
+    snippet: |-
+      import hashlib
+      from pathlib import Path
+      from asn1crypto import pem, x509
+      raw = Path('cert.pem').read_bytes()
+      if pem.detect(raw): _, _, raw = pem.unarmor(raw)
+      cert = x509.Certificate.load(raw)
+      subject, issuer = cert.subject.human_friendly, cert.issuer.human_friendly
+      validity = cert['tbs_certificate']['validity']
+      not_before, not_after = validity['not_before'].native, validity['not_after'].native
+      spki_sha256 = hashlib.sha256(cert['tbs_certificate']['subject_public_key_info'].dump()).hexdigest()
+  - id: drain3-log-compare
+    title: "Compare before/after unstructured logs in memory with Drain3"
+    distribution: drain3
+    tasks:
+      - "log comparison"
+      - "unstructured logs"
+      - "rare failure"
+      - "drain3"
+    snippet: |-
+      from drain3 import TemplateMiner
+      miner = TemplateMiner(persistence_handler=None)
+      templates = {}
+      for name in ('before.log', 'after.log'):
+          with open(name, encoding='utf-8') as lines:
+              templates[name] = {miner.add_log_message(line.rstrip())['cluster_id'] for line in lines}
+      new = [c.get_template() for c in miner.drain.clusters if c.cluster_id in templates['after.log'] - templates['before.log']]
+  - id: parse-typed-logs
+    title: "Extract typed fields and count unmatched lines with parse"
+    distribution: parse
+    tasks:
+      - "extract typed fields"
+      - "custom log lines"
+      - "parse"
+    snippet: |-
+      import parse
+      pat = parse.compile('[{ts}] status={status:d} elapsed_ms={elapsed:f}')
+      matched, unmatched = [], []
+      with open('app.log', encoding='utf-8') as lines:
+          for lineno, line in enumerate(lines, 1):
+              m = pat.parse(line.rstrip())
+              (matched if m else unmatched).append((lineno, m))
+  - id: pyelftools-inspect
+    title: "Inspect saved ELF architecture, DT_NEEDED and build ID"
+    distribution: pyelftools
+    tasks:
+      - "elf"
+      - "dt_needed"
+      - "build id"
+      - "pyelftools"
+      - "elftools"
+    snippet: |-
+      from elftools.elf.elffile import ELFFile
+      with open('artifact.elf', 'rb') as f:
+          ef = ELFFile(f)
+          machine = ef['e_machine']
+          dynamic = ef.get_section_by_name('.dynamic')
+          needed = [tag.needed for tag in dynamic.iter_tags('DT_NEEDED')] if dynamic else []
+          notes = ef.get_section_by_name('.note.gnu.build-id')
+          build_id = next((n['n_desc'] for n in notes.iter_notes()), None) if notes else None
+  - id: har-timing-json
+    title: "Summarize HAR redirects and non-overlapping timings with json"
+    stdlib_module: json
+    tasks:
+      - "har timing"
+      - "har redirects"
+      - "har"
+    snippet: |-
+      import json
+      with open('session.har', encoding='utf-8') as fh:
+          har = json.load(fh)
+      totals, redirects = [], []
+      for e in har['log']['entries']:
+          t = e['timings']
+          # Exclude unavailable (-1) values and do not double-count ssl inside connect; omit headers/cookies
+          totals.append(sum(t[k] for k in ('blocked', 'dns', 'connect', 'send', 'wait', 'receive') if t.get(k, -1) >= 0))
+          if 300 <= e['response']['status'] < 400:
+              redirects.append((e['response']['status'], e['request']['url'], e['response']['redirectURL']))
+  - id: rotated-compressed-logs
+    title: "Read rotated gzip and bz2 logs with bounded expansion"
+    stdlib_module: bz2
+    tasks:
+      - "rotated logs"
+      - "gzip"
+      - "bz2"
+      - "compressed logs"
+    snippet: |-
+      import bz2, gzip
+      MAX_BYTES = 65536
+      logs = {}
+      for path, opener in (('app.log.1.gz', gzip.open), ('app.log.2.bz2', bz2.open)):
+          with opener(path, 'rb') as f:
+              data = f.read(MAX_BYTES + 1)
+          logs[path] = (data[:MAX_BYTES], len(data) > MAX_BYTES)  # content, truncated
+  - id: numpy-numeric
+    title: "Vectorized numerical computation with NumPy"
+    distribution: numpy
+    tasks:
+      - "numerical arrays"
+      - "linear algebra"
+      - "numpy"
+      - "vectorized"
+    snippet: |-
+      import numpy as np
+      a = np.array([[2.0, 1.0], [1.0, 3.0]])
+      b = np.array([5.0, 7.0])
+      x = np.linalg.solve(a, b)
+      residual = (a * x).sum(axis=1) - b
+  - id: pandas-tabular
+    title: "Typed CSV join and group-by aggregation with pandas"
+    distribution: pandas
+    tasks:
+      - "csv join"
+      - "groupby"
+      - "dataframe"
+      - "tabular analysis"
+      - "pandas"
+    snippet: |-
+      import pandas as pd
+      orders = pd.read_csv('orders.csv', dtype={'region_id': 'string', 'amount': 'float64'})
+      lookup = pd.read_csv('lookup.csv', dtype={'region_id': 'string', 'region': 'string'})
+      summary = orders.merge(lookup, on='region_id').groupby('region', as_index=False)['amount'].sum()

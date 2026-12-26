@@ -69,6 +69,9 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if txn.closed {
 		return nil, errors.New("checkpoint: promotion transaction is closed")
 	}
+	if len(txn.journal.Targets) > 0 {
+		return nil, errAppliedTwice
+	}
 	if req.Preview == nil || len(req.Preview.Conflicts) > 0 {
 		return nil, ErrUnresolvedConflict
 	}
@@ -106,8 +109,11 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 			return nil, err
 		}
 	}
-	changes := txn.canonicalChanges(req.Preview.PlannedChanges)
-	if err := txn.addTargets(changes); err != nil {
+	changes, names, err := txn.canonicalChanges(req.Preview.PlannedChanges)
+	if err != nil {
+		return nil, err
+	}
+	if err := txn.addTargets(changes, names); err != nil {
 		return nil, err
 	}
 	promotions, err := filepath.Abs(pr.cfg.Store.promotionsDir)
@@ -169,8 +175,13 @@ func (pr *Promoter) Reject(_ context.Context, checkpointID, reason string) (*Pro
 
 // RevalidatePreviewTargets checks the bound target facts still hold.
 func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
+	plan := newTargetPlan(pr.targets)
 	for _, obs := range preview.TargetObservations {
-		cur, err := pr.targets.observeTarget(obs.Path)
+		target, err := plan.locate(obs.Path)
+		if err != nil {
+			return err
+		}
+		cur, err := pr.targets.observeTarget(target)
 		if err != nil {
 			return err
 		}
@@ -178,7 +189,7 @@ func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
 			return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
 		}
 	}
-	return nil
+	return plan.names.unknown
 }
 
 func sameTargetObservation(a, b TargetObservation) bool {

@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/llm/cacherefresh"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -41,7 +42,7 @@ type WaitSubscriptions struct {
 	// parkedPrograms holds each session's parked command call.
 	parkedPrograms    sync.Map
 	endings           waitEndings
-	lostProgramResult func(ctx context.Context, sessionID, programID string) (string, error)
+	lostProgramResult func(ctx context.Context, sessionID, programID string) (tools.ProgramReceipt, error)
 	Nudges            *Nudges
 	Facts             *SessionFacts
 	Deliveries        *WaitDeliveries

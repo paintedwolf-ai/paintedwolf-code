@@ -160,7 +160,7 @@ func TestACopyThatPassesItsBudgetMovesOnToTheMount(t *testing.T) {
 
 	binding, err := mgr.CreateWorkerWorkspace(t.Context(), source, "job-overrun")
 	testutil.FailErr(t, "create", err)
-	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	facts := binding.Selection.Selection
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted || !facts.CopyPassedBudget || facts.Reason != adapter.SelectionOverBudgetMounted {
 		t.Fatalf("selection = %+v", binding.Selection)
@@ -200,7 +200,7 @@ func TestTheCostIsDeclaredBeforeTheFirstCopy(t *testing.T) {
 	})
 	binding, err := mgr.CreateWorkerWorkspace(ctx, source, "job-declared")
 	testutil.FailErr(t, "create", err)
-	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() { _ = mgr.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
 	if !declaredBeforeCopy.Load() {
 		t.Fatal("the first copy started before the cost was declared")
 	}
@@ -246,8 +246,6 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	commit := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
 
 	// Nothing in memory crosses a restart.
-	releaseBranchClaimState(root)
-	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "startup recovery", err)
@@ -306,7 +304,7 @@ func TestEvictedMaterializedBranchRebuildsFromItsCheckpoint(t *testing.T) {
 		}
 	}
 
-	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root, "job-evict")
+	rebuilt, err := mgr.RebuildRecoveredBranch(t.Context(), root)
 	testutil.FailErr(t, "rebuild", err)
 	if !rebuilt {
 		t.Fatal("no rebuild")
@@ -341,7 +339,11 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	testutil.FailErr(t, "create", err)
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
-	testutil.FailErr(t, "retain", mgr.SettleForRemoval(t.Context(), "job-cancel", binding.Root, nil))
+	hold, err := HoldBranch(binding.Root)
+	testutil.FailErr(t, "hold", err)
+	_, err = mgr.SettleForRemoval(t.Context(), hold, nil)
+	testutil.FailErr(t, "retain", err)
+	hold.Release()
 	records, err := mgr.recovery.ListInterruptedRecords("job-cancel")
 	testutil.FailErr(t, "list", err)
 	if len(records) != 1 || records[0].UnknownScope || len(records[0].AffectedPaths) != 2 {
@@ -365,7 +367,7 @@ func TestOneMaterializedViewServesEveryRoot(t *testing.T) {
 		{ID: "s", Label: "secondary", Path: secondary},
 	}
 	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
-	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(t.Context(), roots, roots, "p", "job-roots")
+	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "p", "job-roots")
 	testutil.FailErr(t, "create", err)
 	if len(binding.View.Roots) != 2 {
 		t.Fatalf("roots = %+v", binding.View.Roots)
@@ -460,8 +462,6 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	makeAllWritable(filepath.Join(branches, adapterRuntimeDirName))
 	testutil.FailErr(t, "remove adapter runtime stores", os.RemoveAll(filepath.Join(branches, adapterRuntimeDirName)))
 
-	releaseBranchClaimState(root)
-	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
 	_, err = next.RecoverWorkerViews(t.Context())
 	if !errors.Is(err, recovery.ErrIncompleteCheckpoint) {

@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,7 +24,7 @@ type Scans struct {
 	Wait                ScanWaitState
 	Evidence            ScanEvidenceRuns
 	WatchSessions       func(ctx context.Context) ([]string, error)
-	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) bool
+	OnWatchScanFinished func(ctx context.Context, sessionID string, scan api.CodeScan) error
 }
 
 const scanDeltaNoteLimit = 8
@@ -41,8 +42,9 @@ func (m *Scans) Finished(ctx context.Context, scan api.CodeScan) {
 	if m == nil || m.Wait.Requested == nil || !scan.Status.IsTerminal() {
 		return
 	}
-	m.Runtime.CoordinatorLoop().Subscriptions.RecordOrHold(ctx, func(ctx context.Context) error {
-		return m.announceFinished(ctx, scan)
+	m.Runtime.CoordinatorLoop().Subscriptions.RecordOrHold(ctx, watch.Happening{
+		Key:    "scan:" + scan.ID,
+		Record: func(ctx context.Context) error { return m.announceFinished(ctx, scan) },
 	})
 }
 
@@ -76,7 +78,7 @@ func (m *Scans) announceFinished(ctx context.Context, scan api.CodeScan) error {
 			if wokeWait[sessionID] || !requested(sessionID) {
 				continue
 			}
-			m.OnWatchScanFinished(ctx, sessionID, scan)
+			unread = append(unread, m.OnWatchScanFinished(ctx, sessionID, scan))
 		}
 	}
 	return errors.Join(unread...)

@@ -88,7 +88,7 @@ func settledProgramOutcome(t *testing.T, fixture *programtest.Fixture, raw strin
 	result, err := fixture.Runtime.ReceiptResult(t.Context(), fixture.Session, running.ProgramID)
 	testutil.FailErr(t, "read the program's settled receipt", err)
 	var outcome command.ProgramOutcome
-	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(result), &outcome))
+	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(result.Result), &outcome))
 	return outcome
 }
 

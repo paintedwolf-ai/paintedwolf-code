@@ -4,6 +4,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"fmt"
 	"os"
@@ -48,7 +49,7 @@ func TestStressMountedSparseWorkerLifecycleOverALargeSource(t *testing.T) {
 	task := claimLargeSourceWorker(t, fixture, name)
 	t.Logf("prepare elapsed=%s", time.Since(started))
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy scale worker", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+		testutil.FailErr(t, "destroy scale worker", fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 	})
 	view, facts, _, ok := workspace.LookupBranchPreparedView(task.WorkspaceRoot)
 	if !ok || view == nil || view.Core == nil || facts.PreparationKind != adapter.PreparationMounted {
@@ -105,7 +106,7 @@ func TestStressMounted3500FileResultPreviewAndPromoteApplyZeroEntries(t *testing
 	fixture := newLargeSourceWorkerFixture(t, source)
 	task := claimLargeSourceWorker(t, fixture, "probe")
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
+		testutil.FailErr(t, "destroy 3500-file worker", fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}))
 	})
 	view, facts, _, ok := workspace.LookupBranchPreparedView(task.WorkspaceRoot)
 	if !ok || view == nil || view.Core == nil || facts.PreparationKind != adapter.PreparationMounted {

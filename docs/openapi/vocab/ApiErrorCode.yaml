@@ -1231,7 +1231,8 @@ values:
   - id: worker_workspace_disk_full
     status: 507
     comment: >-
-      central worker seed or branch storage exhausted (SSE worker.failure)
+      no room to create, open or restore a worker workspace, or to save its files before it is
+      replaced (HTTP and SSE worker.failure)
   - id: worker_owner_unsettled
     status: 500
     comment: >-

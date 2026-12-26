@@ -580,7 +580,7 @@ var surveyTools = []invariants.Invariant{{
 				continue
 			}
 			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
-				r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk", ref.Object)
+				r.ReportAt(ref.Pos, "raw %s; walk through sandbox.SurveyWalk, or sandbox.WalkEntireTree to leave nothing out", ref.Object)
 			}, walkDirTargets...)
 		}
 	},

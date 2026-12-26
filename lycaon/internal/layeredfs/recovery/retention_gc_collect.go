@@ -23,7 +23,7 @@ func (c *Coordinator) CollectGarbage(ctx context.Context) (*GarbageCollectionRep
 }
 
 func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionReport, error) {
-	refCPs, refBlobs, err := collectReferencedSets(ctx, c)
+	refCPs, refBlobs, err := collectReferencedSets(ctx, c, "")
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +83,15 @@ func collectGarbage(ctx context.Context, c *Coordinator) (*GarbageCollectionRepo
 	return report, nil
 }
 
-func collectReferencedSets(_ context.Context, c *Coordinator) (map[string]bool, map[string]bool, error) {
+// CheckpointOutlives reports that something still names a checkpoint, so collection keeps its content.
+// With a releasedWorker it answers for the time after ReleaseWorkerResult of that worker.
+func (c *Coordinator) CheckpointOutlives(ctx context.Context, checkpointID, releasedWorker string) (bool, error) {
+	named, _, err := collectReferencedSets(ctx, c, releasedWorker)
+	return named[checkpointID], err
+}
+
+// collectReferencedSets leaves out what ReleaseWorkerResult of releasedWorker would drop.
+func collectReferencedSets(_ context.Context, c *Coordinator, releasedWorker string) (map[string]bool, map[string]bool, error) {
 	refCPs := make(map[string]bool)
 	refBlobs := make(map[string]bool)
 
@@ -92,6 +100,9 @@ func collectReferencedSets(_ context.Context, c *Coordinator) (map[string]bool, 
 		return nil, nil, err
 	}
 	for _, cl := range claims {
+		if releasedWorker != "" && cl.WorkerID == releasedWorker && cl.Kind.ReleasedWithWorkerResult() {
+			continue
+		}
 		for _, cpID := range cl.CheckpointIDs {
 			refCPs[cpID] = true
 		}
@@ -108,6 +119,9 @@ func collectReferencedSets(_ context.Context, c *Coordinator) (map[string]bool, 
 				continue
 			}
 			workerID := strings.TrimSuffix(d.Name(), ".json")
+			if workerID == releasedWorker {
+				continue
+			}
 			if j, jErr := c.LoadWorkerJournal(workerID); jErr == nil {
 				if j.LastPublishedCheckpointID != "" {
 					refCPs[j.LastPublishedCheckpointID] = true

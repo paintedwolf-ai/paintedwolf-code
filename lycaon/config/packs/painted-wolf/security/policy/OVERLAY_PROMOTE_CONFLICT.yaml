@@ -3,21 +3,22 @@ id: OVERLAY_PROMOTE_CONFLICT
 kind: policy
 on: tool.rejected
 selector: {}
-requires_facts: [paintedwolf.conflict_count, paintedwolf.next_steps, paintedwolf.overlap_overlay_ids, paintedwolf.overlay_id, paintedwolf.paths, paintedwolf.paths_omitted, paintedwolf.rejection_code, paintedwolf.spill_path, paintedwolf.worker]
+requires_facts: [paintedwolf.conflict_count, paintedwolf.content_conflict_count, paintedwolf.next_steps, paintedwolf.overlap_overlay_ids, paintedwolf.overlay_id, paintedwolf.paths, paintedwolf.paths_omitted, paintedwolf.rejection_code, paintedwolf.shared_file_paths, paintedwolf.shared_file_paths_omitted, paintedwolf.spill_path, paintedwolf.worker]
 when: paintedwolf.rejection_code == "OVERLAY_PROMOTE_CONFLICT"
 effect: block
 x-paintedwolf-category: recoverable
 x-paintedwolf-emit: guard:coordinator
-message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: {{ paintedwolf.conflict_count }} path(s) have unresolved three-way hunks{% if paintedwolf.paths %} on {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}'
+message: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} cannot land: {{ paintedwolf.conflict_count }} path(s) have unresolved conflicts{% if paintedwolf.paths %} on {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}'
 what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} has {{ paintedwolf.conflict_count }} unresolved path conflict(s){% if paintedwolf.paths %}: {{ paintedwolf.paths }}{% if paintedwolf.paths_omitted %} and {{ paintedwolf.paths_omitted }} more{% endif %}{% else %}{% if paintedwolf.paths_omitted %} ({{ paintedwolf.paths_omitted }} omitted from inline list){% endif %}{% endif %}.{% if paintedwolf.spill_path %} Complete assessment is retained at {{ paintedwolf.spill_path }}.{% endif %}'
-cause: '{% if paintedwolf.overlap_overlay_ids %}Pending sibling results {{ paintedwolf.overlap_overlay_ids }} also touch these paths. {% endif %}The current merge assessment requires explicit reconciliation.'
-why: Blind overwrite would destroy reconciled primary work — inspect hunks and reconcile
-fix: '{{ paintedwolf.next_steps }} Inspect the actual hunks and preserve intended primary and branch changes; choose only a resolution supported by the current preview. A conflict tier guides inspection but does not establish that a full-file overwrite is correct. Resolve sibling ordering on shared paths before promotion.'
+cause: '{% if paintedwolf.overlap_overlay_ids %}Pending sibling results {{ paintedwolf.overlap_overlay_ids }} also touch these paths. {% endif %}{% if paintedwolf.shared_file_paths %}The result changes one place in the project in two ways: each of {{ paintedwolf.shared_file_paths }}{% if paintedwolf.shared_file_paths_omitted %} and {{ paintedwolf.shared_file_paths_omitted }} more{% endif %} is the same place as another changed path, or one is a folder the result takes away and the other is in it. {% endif %}The current merge assessment requires explicit reconciliation.'
+why: Blind overwrite would destroy reconciled primary work
+fix: '{{ paintedwolf.next_steps }} {% if paintedwolf.shared_file_paths %}Where two paths are one place, or one is in a folder that the other takes away, choose keep_theirs for the change that lands, a deletion too, and drop for the other. {% endif %}{% if paintedwolf.content_conflict_count %}Inspect the actual changes and preserve what primary and branch intended. A conflict tier guides inspection but does not establish that a full-file overwrite is correct. {% endif %}Choose only a resolution supported by the current preview. Resolve sibling ordering on shared paths before promotion.'
 instead: Reconcile current conflict paths explicitly and preserve already accepted work
 x-paintedwolf-scenarios:
   - id: default
     vars:
       conflict_count: 1
+      content_conflict_count: 1
       overlay_id: result-conflict
       worker: parser-fix
       paths:
@@ -25,15 +26,42 @@ x-paintedwolf-scenarios:
   - id: sibling_overlap
     vars:
       conflict_count: 1
+      content_conflict_count: 1
       overlay_id: result-conflict
       worker: parser-fix
       overlap_overlay_ids:
         - result-sibling
       paths:
         - shared.go
+  - id: shared_file
+    vars:
+      conflict_count: 2
+      overlay_id: result-conflict
+      worker: parser-fix
+      shared_file_paths:
+        - internal/auth/login.go
+        - legacy/auth/login.go
+      paths:
+        - internal/auth/login.go
+        - legacy/auth/login.go
+  - id: shared_file_paths_omitted
+    vars:
+      conflict_count: 12
+      content_conflict_count: 0
+      overlay_id: result-conflict
+      worker: parser-fix
+      shared_file_paths:
+        - internal/auth/login.go
+        - legacy/auth/login.go
+      shared_file_paths_omitted: 10
+      paths:
+        - internal/auth/login.go
+        - legacy/auth/login.go
+      paths_omitted: 10
   - id: paths_omitted
     vars:
       conflict_count: 100
+      content_conflict_count: 100
       overlay_id: result-conflict
       worker: parser-fix
       paths:

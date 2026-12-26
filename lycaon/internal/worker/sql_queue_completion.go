@@ -43,7 +43,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if teardown && !completion.Suspended {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
-	q.changes.byID(ctx, jobID)
+	q.changes.board(ctx, *task)
 	if !completion.Suspended {
 		notifyRoundSettled(ctx, q, task)
 	}
@@ -117,7 +117,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if task != nil && !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
-	q.changes.byID(ctx, claimed.ID)
+	q.changes.board(ctx, *task)
 	notifyRoundSettled(ctx, q, task)
 	return true, nil
 }
@@ -145,7 +145,7 @@ func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, r
 	if err != nil || !won {
 		return won, err
 	}
-	q.changes.byID(ctx, claimed.ID)
+	q.changes.board(ctx, *claimed)
 	q.NotifyRunnable()
 	return true, nil
 }
@@ -161,16 +161,12 @@ func (q *SQLQueue) AttemptsSpent(ctx context.Context, jobID string) (int, bool, 
 
 func (q *SQLQueue) Park(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
 	return admitWorkerTransition(ctx, q, claimed, func() (bool, error) {
-		return q.parkAdmitted(ctx, claimed)
+		won, err := q.store.ParkJob(ctx, claimed)
+		if err == nil && won {
+			q.changes.board(ctx, *claimed)
+		}
+		return won, err
 	})
-}
-
-func (q *SQLQueue) parkAdmitted(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	won, err := q.store.ParkJob(ctx, claimed)
-	if err == nil && won {
-		q.changes.byID(ctx, claimed.ID)
-	}
-	return won, err
 }
 
 // hasLayeredOverlayDivergence answers from a branch's view when it has one: whether the worker changed

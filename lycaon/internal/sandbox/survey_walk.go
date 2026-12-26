@@ -148,11 +148,23 @@ func SurveyWalk(ctx context.Context, root string, opts SurveyOptions, visit func
 	return err
 }
 
+// WalkEntireTree visits everything below root in name order, without following symlinks. It leaves nothing
+// out, not even what the engine hides from surveys, and stops at a directory it cannot read.
+func WalkEntireTree(ctx context.Context, root string, visit func(SurveyEntry) (SurveyAction, error)) error {
+	w := &surveyWalker{ctx: ctx, opts: HumanFilesSurveyOptions(), entire: true, visit: visit, budget: NewWalkBudget(SurveyBudgets{})}
+	err := w.walkDir(".", root, 0)
+	if errors.Is(err, errSurveyStop) {
+		return nil
+	}
+	return err
+}
+
 var errSurveyBudgetSpent = errors.New("sandbox: survey walk budget spent")
 
 type surveyWalker struct {
 	ctx    context.Context
 	opts   SurveyOptions
+	entire bool
 	visit  func(SurveyEntry) (SurveyAction, error)
 	budget *WalkBudget
 }
@@ -209,7 +221,7 @@ func (w *surveyWalker) visitEntries(rel, abs string, depth, dirDepth int, entrie
 		isDir := d.IsDir()
 		isSymlink := d.Type()&fs.ModeSymlink != 0
 		if isDir {
-			if surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs) {
+			if !w.entire && (surveySkipsDir(childRel, name, w.opts) || settingsoverlay.IsRecoveryOnlyDir(childAbs)) {
 				continue
 			}
 			if w.opts.PruneNestedVCS && gitrepo.IsRoot(childAbs) {

@@ -3,6 +3,7 @@
 package confine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -58,6 +59,15 @@ func pinnedFinalTarget(self string, target []string) (string, []string, []uintpt
 	if helperPinnedExecutableFDArg < 0 || helperPinnedCwdFDArg < 0 || helperPinnedReadyFDArg < 0 || helperPinnedReleaseFDArg < 0 {
 		return "", nil, nil, fmt.Errorf("incomplete final native launch descriptor transport")
 	}
+	cwd, err := linuxsandbox.ReopenDirectory(helperPinnedCwdFDArg)
+	if errors.Is(err, linuxsandbox.ErrDirectoryUnavailable) {
+		_, _ = unix.Write(helperPinnedReadyFDArg, []byte{launchStartFolderUnavailable})
+	}
+	if err != nil {
+		return "", nil, nil, err
+	}
+	_ = unix.Close(helperPinnedCwdFDArg)
+	helperPinnedCwdFDArg = cwd
 	files := []uintptr{0, 1, 2, uintptr(helperPinnedCwdFDArg), uintptr(helperPinnedReadyFDArg), uintptr(helperPinnedReleaseFDArg), uintptr(helperPinnedExecutableFDArg)}
 	entry := helperPinnedEntryArg
 	if len(target) > 0 && strings.ContainsRune(target[0], '/') {

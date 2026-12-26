@@ -274,7 +274,7 @@ export function FocusedSessionList(props: Props) {
   const exportRow = (row: SidebarChatRow, format: "md" | "json") => {
     const client = getLycaonClient();
     if (!client) return;
-    void exportSessionTranscript(client, row.sessionId, format);
+    void exportSessionTranscript(client, row.sessionId, format, row.projectId);
   };
 
   const attentionFor = (row: SidebarChatRow) => props.attention?.get(row.sessionId);

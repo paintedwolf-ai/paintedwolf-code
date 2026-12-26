@@ -1,6 +1,7 @@
 package sourcecatalog
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 func TestStructuralDrainClosesUnpinnedHeadWhileKeepingPinnedPredecessor(t *testing.T) {
 	store := checkpointTestStore(t)
 	store.stores.trees = map[string]projectionStore{"lifecycle": store}
-	t.Cleanup(func() { testutil.FailErr(t, "drain lifecycle catalog", store.stores.Drain(t.Context())) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "drain lifecycle catalog", store.stores.Drain(context.WithoutCancel(t.Context())))
+	})
 	first, firstSegment, firstPage := lifecycleGeneration(t, store, 1)
 	store.mu.Lock()
 	store.initializeStructureLocked()

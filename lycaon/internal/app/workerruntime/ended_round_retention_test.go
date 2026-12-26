@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/branchretention"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -903,5 +904,41 @@ func TestARecordedStopFinishesWithADamagedLease(t *testing.T) {
 	testutil.FailErr(t, "recover", err)
 	if got, _ := f.engine.Queue.Get(task.ID); got == nil || got.Status != api.WorkerStatusCanceled {
 		t.Fatalf("the worker is %+v", got)
+	}
+}
+// TestStoppedRoundAfterRepublishedCheckpointCapturesNewEdit verifies that a
+// checkpoint republished at startup (with an empty or prior round owner) is not
+// reused as the result of a running round that edits the folder and is stopped.
+func TestStoppedRoundAfterRepublishedCheckpointCapturesNewEdit(t *testing.T) {
+	f := newEngineFixture(t)
+	f.boot()
+	task := f.claimMaterializedWorker()
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "before restart\n")
+
+	// Publish a checkpoint whose metadata names no round owner (as a lost
+	// checkpoint republished without an owner would leave behind).
+	oldCP, err := workspace.PublishBranchCheckpoint(t.Context(), task.WorkspaceRoot)
+	testutil.FailErr(t, "publish unowned checkpoint", err)
+	if oldCP == "" {
+		t.Fatal("expected non-empty checkpoint")
+	}
+
+	// Simulate restart: boot a fresh engine so the materialized branch is
+	// reopened, make another edit, and stop the round.
+	f.boot()
+	testutil.FailErr(t, "recover views after restart", f.engine.RecoverWorkerViews(t.Context()))
+	const afterEdit = "edited after restart\n"
+	writeTreeFile(t, task.WorkspaceRoot, "app.txt", afterEdit)
+
+	testutil.FailErr(t, "stop round after edit", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+	got, ok := f.engine.Queue.Get(task.ID)
+	if !ok || got.Status != api.WorkerStatusCanceled || got.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("stopped round = %+v, want canceled with pending merge", got)
+	}
+	if got.WorkspaceOverlayPath == oldCP {
+		t.Fatalf("stopped round reused unowned checkpoint %q instead of publishing the new edit", oldCP)
+	}
+	if content := f.keptChange(task, "app.txt"); content != afterEdit {
+		t.Fatalf("stopped result content = %q, want %q", content, afterEdit)
 	}
 }

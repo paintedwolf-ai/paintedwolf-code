@@ -37,35 +37,26 @@ func (m *Service) recordReport(ctx context.Context, sessionID string, fact watch
 	return observed, err
 }
 
-// recordOrHold records something for a session until the store has taken it or
-// the session is gone.
-func (m *Service) recordOrHold(ctx context.Context, sessionID string, record func(context.Context) error) {
+// recordOrHold takes a command's end to the session until all of it is told
+// or the session is gone. record runs again from the start after a failure.
+func (m *Service) recordOrHold(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact, record func(context.Context) error) {
 	if m.watches == nil {
 		_ = record(ctx)
 		return
 	}
-	m.watches.RecordOrHold(ctx, func(ctx context.Context) error {
-		err := record(ctx)
-		if err == nil {
-			return nil
-		}
-		if _, readErr := m.store.Get(ctx, sessionID); errors.Is(readErr, store.ErrSessionNotFound) {
-			return nil
-		}
-		return err
+	m.watches.RecordOrHold(ctx, watch.Happening{
+		Key: "command:" + sessionID + ":" + fact.OccurrenceID, Session: sessionID,
+		Record: func(ctx context.Context) error {
+			err := record(ctx)
+			if err == nil {
+				return nil
+			}
+			if _, readErr := m.store.Get(ctx, sessionID); errors.Is(readErr, store.ErrSessionNotFound) {
+				return nil
+			}
+			return err
+		},
 	})
-}
-
-// recordWatched tells the session's watches that a command finished.
-func (m *Service) recordWatched(ctx context.Context, sessionID string, fact watch.ProcessCompletionFact) (presented watch.ProcessPresentationOutcome) {
-	if m.watches == nil {
-		return presented
-	}
-	m.watches.RecordOrHold(ctx, func(ctx context.Context) (err error) {
-		presented, err = m.watches.RecordProcessCompletion(ctx, sessionID, fact)
-		return err
-	})
-	return presented
 }
 
 // ProcessCompletion reads the terminal fact for one exact session handle.

@@ -721,7 +721,7 @@ func TestMissingHeredocLocationPreservesSettledChildren(t *testing.T) {
 	cold := &command.ProgramRuntime{Recorder: invocation.NewSQLRecorder(reader)}
 	reopened, err := cold.ReceiptResult(t.Context(), f.Session, id)
 	testutil.FailErr(t, "cold.ReceiptResult failed", err)
-	receipt := decodeOutcome(t, reopened)
+	receipt := decodeOutcome(t, reopened.Result)
 	if state != "failed" || code != policycode.ToolOwnerFailed.String() || status == 0 || receipt.StopCode != code || receipt.Status != status || string(receipt.State) != state {
 		t.Fatalf("program=%s %s %d, reopened=%+v", state, code, status, receipt)
 	}

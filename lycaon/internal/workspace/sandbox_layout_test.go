@@ -18,7 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
-func TestCreateWorkerWorkspaceFromSourcesMultiRoot(t *testing.T) {
+func TestCreateWorkerBranchMultiRoot(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "a")
 	secondary := filepath.Join(base, "b")
@@ -32,8 +32,8 @@ func TestCreateWorkerWorkspaceFromSourcesMultiRoot(t *testing.T) {
 		{ID: "s", Label: "b", Path: secondary, IsPrimary: false},
 	}
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, layout, err := mgr.CreateWorkerWorkspaceFromSources(context.Background(), roots, roots, "p", "job-mr")
-	testutil.FailErr(t, "CreateWorkerWorkspaceFromSources", err)
+	binding, layout, err := mgr.CreateWorkerBranch(context.Background(), roots, "p", "job-mr")
+	testutil.FailErr(t, "CreateWorkerBranch", err)
 	primaryDir, err := projectroot.BranchDirForID(layout.Roots[0].ID)
 	testutil.FailErr(t, "primary branch dir", err)
 	secondaryDir, err := projectroot.BranchDirForID(layout.Roots[1].ID)
@@ -100,15 +100,15 @@ func TestConcurrentClaimsReuseOneCompleteBranch(t *testing.T) {
 	}
 }
 
-func TestCreateWorkerWorkspaceFromSourcesSingleRootFlat(t *testing.T) {
+func TestCreateWorkerBranchSingleRootFlat(t *testing.T) {
 	base := t.TempDir()
 	dir := filepath.Join(base, "project")
 	testutil.FailErr(t, "mkdir project", os.MkdirAll(dir, 0o755))
 	testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "only.txt"), []byte("x"), 0o644))
 	roots := []projectroot.RootRef{{ID: "p", Label: "root", Path: dir, IsPrimary: true}}
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(context.Background(), roots, roots, "p", "job-1")
-	testutil.FailErr(t, "CreateWorkerWorkspaceFromSources", err)
+	binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "p", "job-1")
+	testutil.FailErr(t, "CreateWorkerBranch", err)
 	if _, err := os.Stat(filepath.Join(binding.Root, "only.txt")); err != nil {
 		t.Fatalf("flat snapshot missing file: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestCreateWorkerWorkspaceFromSourcesSingleRootFlat(t *testing.T) {
 	}
 }
 
-func TestCreateWorkerWorkspaceFromSourcesMountedClaimZeroLowerWalksAndFormatV2Meta(t *testing.T) {
+func TestCreateWorkerBranchMountedClaimZeroLowerWalksAndFormatV2Meta(t *testing.T) {
 	base := t.TempDir()
 	primary := filepath.Join(base, "primary")
 	secondary := filepath.Join(base, "secondary")
@@ -142,15 +142,9 @@ func TestCreateWorkerWorkspaceFromSourcesMountedClaimZeroLowerWalksAndFormatV2Me
 	sel.Confinement = fixtureConfinement{}
 	mgr := workspace.NewManager(filepath.Join(base, "branches"), sel, workspace.Filesystem{})
 
-	binding, _, err := mgr.CreateWorkerWorkspaceSelected(
-		t.Context(),
-		roots,
-		adapter.WorkspaceSelection{RootIDs: []string{"p", "s"}},
-		[]string{"pkg/code.go"},
-		"p",
-		"job-mounted-v2",
-	)
-	testutil.FailErr(t, "CreateWorkerWorkspaceSelected mounted", err)
+	selected := workspace.WithWorkspaceSelection(t.Context(), adapter.WorkspaceSelection{RootIDs: []string{"p", "s"}}, "pkg/code.go")
+	binding, _, err := mgr.CreateWorkerBranch(selected, roots, "p", "job-mounted-v2")
+	testutil.FailErr(t, "create mounted branch", err)
 	defer func() { _ = mgr.DestroyWorkerWorkspace(t.Context(), binding) }()
 
 	if binding.View == nil || binding.View.Core == nil {

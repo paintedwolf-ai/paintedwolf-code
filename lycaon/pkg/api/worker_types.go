@@ -169,6 +169,7 @@ const (
 	WorkerPromoteReasonBranchMissing      = "overlay_branch_missing"
 	WorkerPromoteReasonArtifact           = "artifact_opaque"
 	WorkerPromoteReasonEncodingChanged    = "encoding_changed"
+	WorkerPromoteReasonSharedTarget       = "shared_target"
 )
 
 // WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.

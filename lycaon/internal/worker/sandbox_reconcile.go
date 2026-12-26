@@ -58,25 +58,13 @@ func retainTaskBranch(retained map[string]struct{}, task api.WorkerTask) {
 func ActiveSandboxBranches(tasks []api.WorkerTask) map[string]struct{} {
 	out := make(map[string]struct{})
 	for _, task := range tasks {
-		if !task.EffectiveScope().IsWrite() {
-			continue
+		live := task.MergeStatus == "" && !task.Status.IsUnsuccessful()
+		if task.EffectiveScope().IsWrite() && (live || task.MergeStatus.IsInFlight()) {
+			retainTaskBranch(out, task)
 		}
-		switch task.MergeStatus {
-		case api.WorkerMergeStatusMerged,
-			api.WorkerMergeStatusOrphaned,
-			api.WorkerMergeStatusRejected:
-			continue
-		case api.WorkerMergeStatusAborted:
-			if task.KeptWorkspace == "" {
-				continue
-			}
-		case api.WorkerMergeStatusPending, api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
-		default:
-			if task.Status.IsUnsuccessful() {
-				continue
-			}
+		if task.MergeStatus == api.WorkerMergeStatusAborted && task.KeptWorkspace != "" {
+			retainTaskBranch(out, task)
 		}
-		retainTaskBranch(out, task)
 	}
 	return out
 }

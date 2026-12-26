@@ -371,7 +371,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 			turnID:  facts.TurnID,
 			reason:  "durable wait lease unreadable",
 		})
-		return l.retrySettlement(sessionID, facts, leaseErr)
+		return l.Nudges.holdSettlement(sessionID, facts, leaseErr)
 	} else if activeLease {
 		loopLogSleepDecision(sessionID, "turn_complete_preserve_lease", sleepLogFields{
 			origin:  facts.Origin,
@@ -395,7 +395,7 @@ func (l *Waits) OnTurnComplete(ctx context.Context, sessionID string, facts Turn
 	obligationsOpen := false
 	if cycleIdle {
 		if obligationsOpen, readErr = l.Facts.workflowObligationsOpen(ctx, sessionID); readErr != nil {
-			return l.retrySettlement(sessionID, facts, readErr)
+			return l.Nudges.holdSettlement(sessionID, facts, readErr)
 		}
 	}
 	if obligationsOpen {
@@ -498,14 +498,7 @@ func (l *Waits) resolveIneligibleTurnComplete(
 		if l.Nudges != nil && l.Nudges.HasPendingLoopWakes(sessionID) {
 			return UserTurnSettleOnQuiescence
 		}
-		if l.Nudges != nil && (l.Nudges.Turns.loopDeps().RunPrompt != nil || l.Nudges.loopDeps().OnStateNeedsRepair != nil) {
-			if facts.ReportedBlocker {
-				return l.Nudges.RetrySettlementCheck(sessionID, cause)
-			}
-			pending := newSettlementWake(facts.RunID)
-			return l.Nudges.retrySettlementRead(sessionID, &pending, cause)
-		}
-		return UserTurnContinues
+		return l.Nudges.holdSettlement(sessionID, facts, cause)
 	}
 	// Only schedule work that has no other wake owner.
 	if l.Nudges != nil && !hasLiveWorkerDependency(elig) && !facts.HasLiveDependency &&
@@ -621,15 +614,7 @@ func (l *Waits) retryIdleSettlementRead(sessionID string, facts TurnSettlementFa
 		turnID:  facts.TurnID,
 		reason:  "idle settlement state unreadable",
 	})
-	return l.retrySettlement(sessionID, facts, cause)
-}
-
-func (l *Waits) retrySettlement(sessionID string, facts TurnSettlementFacts, cause error) UserTurnContinuation {
-	if l.Nudges == nil || (l.Nudges.Turns.loopDeps().RunPrompt == nil && l.Nudges.loopDeps().OnStateNeedsRepair == nil) {
-		return UserTurnContinues
-	}
-	pending := newSettlementWake(facts.RunID)
-	return l.Nudges.retrySettlementRead(sessionID, &pending, cause)
+	return l.Nudges.holdSettlement(sessionID, facts, cause)
 }
 
 func (l *Waits) drainAfterIdleRace(ctx context.Context, sessionID string, facts TurnSettlementFacts, elig workeroutcomes.EligibilityInputs, reason string) UserTurnContinuation {

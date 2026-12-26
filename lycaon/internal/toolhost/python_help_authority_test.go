@@ -1,12 +1,9 @@
 package toolhost
 
 import (
-	"context"
-	"os"
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretcap"
@@ -18,12 +15,7 @@ import (
 )
 
 func TestPythonCommandHelpUsesInvocationAuthority(t *testing.T) {
-	if os.Getenv(portablepython.EnvImageDir) == "" && os.Getenv(pythonruntime.EnvEngineDir) == "" && os.Getenv("PW_REQUIRE_NATIVE_QUAL") != "1" {
-		t.Skip("native Python qualification requires the staged image and engine")
-	}
-	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ScratchRoot: t.TempDir()})
-	testutil.FailErr(t, "stage portable Python", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python", svc.Close(context.Background())) })
+	svc := bundledPythonService(t)
 	ctx := toolexecution.WithSecretBindings(t.Context(), map[string]string{})
 	for _, missing := range []string{"none", "offer", "resolver", "project", "ask", "mutation", "network", "invocation-read-only", "source-read-only", "read-scope-with-branch", "worker-without-branch", "write-worker"} {
 		t.Run(missing, func(t *testing.T) {

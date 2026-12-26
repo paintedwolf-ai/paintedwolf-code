@@ -42,7 +42,9 @@ func TestUserTurnOpensWithTheInterruptedParkedProgram(t *testing.T) {
 	// render. Production parks always carry the program's own deadline.
 	parked, err := loopwake.ProgramParking{Subscriptions: loop.Subscriptions}.ParkProgram(t.Context(),
 		tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID, ToolCallID: "call-1"}},
-		tools.ProgramPark{ProgramID: "program-1", Reason: "sleep 600", Claim: func() bool { return true }, Interrupt: func(context.Context) string { return partial }})
+		tools.ProgramPark{ProgramID: "program-1", Reason: "sleep 600", Claim: func() bool { return true }, Interrupt: func(context.Context) tools.ProgramReceipt {
+			return tools.ProgramReceipt{State: api.CommandProgramStateInterrupted, Result: partial}
+		}})
 	testutil.FailErr(t, "park program", err)
 
 	refuse := func(ddl string) {

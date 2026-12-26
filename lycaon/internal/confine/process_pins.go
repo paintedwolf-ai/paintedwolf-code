@@ -19,6 +19,20 @@ type LaunchPaths interface {
 
 var ErrLaunchIdentityChanged = errors.New("selected launch identity changed")
 
+// StartFolderError reports a folder that the program cannot start in, before
+// the program ran. Without a Cause the folder is still there and the sandbox
+// hides it.
+type StartFolderError struct{ Cause error }
+
+func (e *StartFolderError) Error() string {
+	if e.Cause == nil {
+		return "the start folder is not available inside the sandbox"
+	}
+	return "the start folder is no longer available: " + e.Cause.Error()
+}
+
+func (e *StartFolderError) Unwrap() error { return e.Cause }
+
 // ProcessInputs holds the selected native entry and actual cwd across handoff.
 // Kernel pathname lookup is not atomic with the final current-authority check;
 // these facts do not assert immutable historical executable or interpreter bytes.
@@ -61,14 +75,7 @@ func CaptureProcessInputs(ctx context.Context, path string, paths LaunchPaths, l
 		}
 	}()
 	var err error
-	inputs.cwd, err = paths.OpenCwd(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if inputs.cwd == nil {
-		return nil, fmt.Errorf("cwd authority returned no handle")
-	}
-	inputs.cwdInfo, err = inputs.cwd.Stat()
+	inputs.cwd, inputs.cwdInfo, err = openStartFolder(ctx, paths)
 	if err != nil {
 		return nil, err
 	}
@@ -115,20 +122,13 @@ func (p *ProcessInputs) revalidate(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	cwd, err := p.paths.OpenCwd(ctx)
+	cwd, current, err := openStartFolder(ctx, p.paths)
 	if err != nil {
 		return err
 	}
-	if cwd == nil {
-		return ErrLaunchIdentityChanged
-	}
-	current, err := cwd.Stat()
 	_ = cwd.Close()
-	if err != nil {
-		return err
-	}
 	if !os.SameFile(p.cwdInfo, current) {
-		return ErrLaunchIdentityChanged
+		return &StartFolderError{Cause: ErrLaunchIdentityChanged}
 	}
 	file, err := p.paths.OpenExecutable(ctx, p.entry.path)
 	if err != nil {
@@ -146,6 +146,25 @@ func (p *ProcessInputs) revalidate(ctx context.Context) error {
 		return ErrLaunchIdentityChanged
 	}
 	return nil
+}
+
+// openStartFolder opens the folder the program starts in under the current authority.
+func openStartFolder(ctx context.Context, paths LaunchPaths) (*os.File, os.FileInfo, error) {
+	cwd, err := paths.OpenCwd(ctx)
+	if err == nil && cwd == nil {
+		return nil, nil, fmt.Errorf("cwd authority returned no handle")
+	}
+	var info os.FileInfo
+	if err == nil {
+		if info, err = cwd.Stat(); err == nil {
+			return cwd, info, nil
+		}
+		_ = cwd.Close()
+	}
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
+	}
+	return nil, nil, &StartFolderError{Cause: err}
 }
 
 func (p *ProcessInputs) Close() error {

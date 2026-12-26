@@ -218,11 +218,10 @@ func settleBranchLayeredView(ctx context.Context, branchRoot string, view *branc
 func BranchProcessRecorder(branchRoot string) func(pid int) error {
 	clean := filepath.Clean(branchRoot)
 	return func(pid int) error {
-		raw, ok := sharedBranchViews.Load(clean)
+		st, ok := liveViews(clean)
 		if !ok {
 			return nil
 		}
-		st := raw.(branchViewState)
 		if st.selection.Facts.PreparationKind != adapter.PreparationMounted || len(st.views) == 0 || st.views[0] == nil {
 			return nil
 		}
@@ -258,7 +257,7 @@ func UnsettledCheckpoint(branchRoot, jobID string, settled SettledCheckpoint) (s
 	}
 	recordedJob := strings.TrimSpace(meta.LastPublishedJobID)
 	wantJob := strings.TrimSpace(jobID)
-	if wantJob != "" && recordedJob != "" && recordedJob != wantJob {
+	if wantJob != "" && recordedJob != wantJob {
 		return "", nil
 	}
 	return id, nil
@@ -266,9 +265,7 @@ func UnsettledCheckpoint(branchRoot, jobID string, settled SettledCheckpoint) (s
 
 // BranchHasView reports whether a branch's changes can be captured: its view is live or can be reopened.
 func BranchHasView(branchRoot string) bool {
-	branchClaimsMu.RLock()
-	defer branchClaimsMu.RUnlock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
+	rec, ok := liveClaim(branchRoot)
 	return ok && (rec.layered != nil || rec.reopen != nil)
 }
 
@@ -282,9 +279,7 @@ func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpoint
 // PublishRoundCheckpoint publishes a branch's private changes and records which
 // round jobID produced the checkpoint so a repeated stop reuses it.
 func PublishRoundCheckpoint(ctx context.Context, branchRoot, jobID string) (checkpointID string, err error) {
-	branchClaimsMu.RLock()
-	rec, ok := branchClaimStates[filepath.Clean(branchRoot)]
-	branchClaimsMu.RUnlock()
+	rec, ok := liveClaim(branchRoot)
 	if ok && rec.layered == nil && rec.reopen != nil {
 		layered, err := rec.reopen(ctx)
 		if err != nil {
@@ -449,11 +444,10 @@ type PathInvalidator interface {
 func BranchPathInvalidator(branchRoot string) func(layeredfs.QualifiedPath) {
 	clean := filepath.Clean(branchRoot)
 	return func(qpath layeredfs.QualifiedPath) {
-		raw, ok := sharedBranchViews.Load(clean)
+		st, ok := liveViews(clean)
 		if !ok {
 			return
 		}
-		st := raw.(branchViewState)
 		invalidator, ok := st.selection.Adapter.(PathInvalidator)
 		if !ok || st.selection.Facts.PreparationKind != adapter.PreparationMounted {
 			return

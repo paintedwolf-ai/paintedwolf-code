@@ -65,15 +65,16 @@ func TestSettlingAnUnreleasedViewReportsTheScopeItsWorkingLogNames(t *testing.T)
 			t.Fatalf("record %+v", report.Interrupted)
 		}
 	})
-	t.Run("a_released_view_reports_nothing", func(t *testing.T) {
+	t.Run("a_released_view_reports_no_interruption", func(t *testing.T) {
 		f := newEngineFixture(t)
 		task := f.claimMountedWorker()
 		view := f.liveView(task.WorkspaceRoot)
 		mutate(t, view, "checkpoint-A\n")
 		f.publish(task, view, "cp-A")
 		testutil.FailErr(t, "cancel", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
-		if records, err := f.engine.Recovery.ListInterruptedRecords(task.ID); err != nil || len(records) != 0 {
-			t.Fatalf("records %+v err=%v", records, err)
+		// The only record is the removal's, which keeps the checkpoint nobody decided on.
+		if record := onlyRecord(t, f.engine, task.ID); record.InterruptedOp != "remove_workspace" || record.UnknownScope || !slices.Equal(record.AffectedPaths, []layeredfs.QualifiedPath{primaryPath}) {
+			t.Fatalf("record %+v", record)
 		}
 	})
 }

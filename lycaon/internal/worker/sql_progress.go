@@ -62,6 +62,6 @@ func (q *SQLQueue) PublishWorkerProgress(ctx context.Context, workerJobID string
 			return err
 		}
 	}
-	q.changes.board(ctx, *task, task.ProjectID)
+	q.changes.board(ctx, *task)
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/events"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/promptresult"
 	"github.com/lycaon/lycaon/internal/queue"
 	"github.com/lycaon/lycaon/internal/session"
@@ -34,9 +36,12 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissions"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/oartest"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -645,9 +650,27 @@ func TestStandingWatchNewChatAttachesAmbientWorkflowAndPassesAssertRunnable(t *t
 	}
 }
 
-func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *testing.T) {
+// failingModel answers every request with an error.
+type failingModel struct {
+	asked func(context.Context)
+	err   error
+}
+
+func (m failingModel) Complete(ctx context.Context, _ modelcall.CompletionRequest) (*modelcall.Completion, error) {
+	m.asked(ctx)
+	return nil, m.err
+}
+
+func (m failingModel) Stream(ctx context.Context, _ modelcall.CompletionRequest) (<-chan modelcall.StreamChunk, error) {
+	m.asked(ctx)
+	return nil, m.err
+}
+
+// A run whose turn began and then failed is over and failed, also if its chat
+// is reported idle before the turn returns.
+func TestAStandingWatchRunFailsWithItsTurn(t *testing.T) {
 	ctx := t.Context()
-	database := testdbfixture.Open(t, "watch_standing_idle_race.db")
+	database := testdbfixture.Open(t, "watch_standing_failed_turn.db")
 	rootDir := t.TempDir()
 	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, rootDir)
 	repos := sessionstore.NewSQL(database)
@@ -660,35 +683,26 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 
 	var b *serveBuilder
 	tracker := &standingDispatchTracker{}
-	subs := submissions.New(
-		repos.Sessions, repos.Submissions, repos.People, queue.New(),
-		lifecycle.New(repos.Sessions), nil, nil, nil,
-		&submissionstate.Service{}, &promptstate.MutexRegistry{},
-		func(runCtx context.Context, sid string, _ promptinput.Input, lock *promptstate.Lock) (*promptresult.Result, error) {
-			defer lock.Unlock()
-			submissionstate.MarkTurnStored(runCtx)
-			// Simulate a SessionEvent{Status: idle} (with empty IdleDisposition) arriving
-			// while HostTurnWithAdmission is still in-flight before returning its failure.
-			idleEv, mErr := json.Marshal(api.SessionEvent{
-				ID:     sid,
-				Action: api.SessionEventActionUpdated,
-				Status: api.SessionStatusIdle,
-			})
-			testutil.FailErr(t, "marshal idle event", mErr)
-			observeStandingWatchEvent(runCtx, b, engine, tracker, api.EventEnvelope{
-				Topic: api.EventTopicSession,
-				Data:  idleEv,
-			})
-			return nil, errors.New("coordinator turn failed")
-		},
-		nil, nil, func(context.Context, string) (bool, error) { return false, nil },
-	)
+	var asked atomic.Int32
+	model := failingModel{err: errors.New("the provider failed"), asked: func(ctx context.Context) {
+		asked.Add(1)
+		var sessionID string
+		testutil.FailErr(t, "find the run's chat", database.QueryRowContext(ctx, `SELECT session_id FROM watch_runs`).Scan(&sessionID))
+		idle, err := json.Marshal(api.SessionEvent{ID: sessionID, Action: api.SessionEventActionUpdated, Status: api.SessionStatusIdle})
+		testutil.FailErr(t, "marshal idle event", err)
+		observeStandingWatchEvent(ctx, b, engine, tracker, api.EventEnvelope{Topic: api.EventTopicSession, Data: idle})
+	}}
+	host := session.NewHost(repos, session.Models{Client: model, Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	oartest.InstallCloseoutPolicy(t, host)
+	t.Cleanup(func() {
+		host.BeginEngineShutdown()
+		host.Coordinator.WaitForTurns(context.Background())
+		testutil.FailErr(t, "drain the host", host.WaitForEngineShutdown(context.Background()))
+	})
 	b = &serveBuilder{
-		startup: startupBootstrap{ctx: ctx},
-		storage: persistence.Runtime{Database: database, Sessions: repos},
-		sessions: &sessions.Runtime{
-			Manager: &session.Host{Submissions: subs},
-		},
+		startup:  startupBootstrap{ctx: ctx},
+		storage:  persistence.Runtime{Database: database, Sessions: repos},
+		sessions: &sessions.Runtime{Manager: host},
 	}
 
 	var wg sync.WaitGroup
@@ -702,17 +716,19 @@ func TestStandingWatchIdleEventDuringFailingTurnDoesNotMisSettleCompleted(t *tes
 
 	sw, err := engine.Create(ctx, ownerPerson.ID, watch.StandingWatchInput{
 		ProjectID:  testdbseed.DefaultProjectID,
-		Name:       "idle-race-during-failure",
-		Prompt:     "fail turn after idle event",
+		Name:       "failing",
+		Prompt:     "check",
 		Conditions: []awaitstore.Condition{{Kind: "timer", EveryMinutes: 60}},
 		Target:     &watch.StandingTarget{Kind: "new_chat"},
+		// The host here has no prices, and a run that needs them asks no model.
+		AllowUnpriced: new(true),
 	})
 	testutil.FailErr(t, "create standing watch", err)
 
 	run, err := engine.RunNow(ctx, ownerPerson.ID, testdbseed.DefaultProjectID, sw.WatchID, sw.Revision)
 	testutil.FailErr(t, "run standing watch now", err)
-	if run.Status != watch.RunFailed {
-		t.Fatalf("run.Status = %q, want failed (idle event during in-flight failing turn must not mis-settle as completed)", run.Status)
+	if asked.Load() == 0 || run.Status != watch.RunFailed {
+		t.Fatalf("after %d model requests the run is %s, not failed", asked.Load(), run.Status)
 	}
 }
 

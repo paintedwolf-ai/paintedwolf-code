@@ -152,10 +152,13 @@ type RecoveryReason string
 const (
 	ReasonRecovered            RecoveryReason = ""
 	ReasonUnresolvedSettlement RecoveryReason = "unresolved_settlement"
-	ReasonInvalidMetadata      RecoveryReason = "invalid_recovery_metadata"
-	ReasonNoCheckpoint         RecoveryReason = "no_published_checkpoint"
-	ReasonCheckpointUnusable   RecoveryReason = "checkpoint_unusable"
-	ReasonSalvageFailed        RecoveryReason = "salvage_failed"
+	// ReasonInvalidMetadata means a record is damaged: reading it again gives the same answer.
+	ReasonInvalidMetadata RecoveryReason = "invalid_recovery_metadata"
+	// ReasonRecordsUnread means a record was not read, so what it names may still run.
+	ReasonRecordsUnread      RecoveryReason = "recovery_records_unread"
+	ReasonNoCheckpoint       RecoveryReason = "no_published_checkpoint"
+	ReasonCheckpointUnusable RecoveryReason = "checkpoint_unusable"
+	ReasonSalvageFailed      RecoveryReason = "salvage_failed"
 )
 
 // WorkerRuntimeReport is what startup or pre-deletion settlement established for one worker.
@@ -173,8 +176,9 @@ type WorkerRuntimeReport struct {
 // Deletable reports that nothing recorded can still reach the worker's data.
 func (r WorkerRuntimeReport) Deletable() bool { return r.Disposition == RuntimeSettled }
 
-// OnlyFilesUnsettled reports that the worker's recorded programs have ended, or that no readable record
-// could ever name them, so only its files keep it from being settled.
+// OnlyFilesUnsettled reports that the worker's recorded programs have ended, or that a damaged record
+// can never name them, so only its files keep it from being settled. A record that was not read says
+// nothing about its programs.
 func (r WorkerRuntimeReport) OnlyFilesUnsettled() bool {
 	return r.Reason == ReasonSalvageFailed || r.Reason == ReasonInvalidMetadata
 }
@@ -265,8 +269,17 @@ func (c *Coordinator) validatedLastCheckpoint(ctx context.Context, j WorkerLifec
 	return c.VerifyCheckpointReconstructible(ctx, j.LastPublishedCheckpointID)
 }
 
+// RefusedReport reports a worker whose records could not be used, and whether they are damaged or were
+// not read.
+func RefusedReport(workerID, viewID string, err error) WorkerRuntimeReport {
+	return WorkerRuntimeReport{WorkerID: workerID, ViewID: viewID}.refuse(err)
+}
+
 func (r WorkerRuntimeReport) refuse(err error) WorkerRuntimeReport {
-	r.Disposition, r.Reason, r.Err = RuntimeRefused, ReasonInvalidMetadata, err
+	r.Disposition, r.Reason, r.Err = RuntimeRefused, ReasonRecordsUnread, err
+	if errors.Is(err, ErrCorruptRecoveryMetadata) || errors.Is(err, ErrUnsupportedFormatVersion) || errors.Is(err, adapter.ErrInvalidConnectionRecord) {
+		r.Reason = ReasonInvalidMetadata
+	}
 	return r
 }
 

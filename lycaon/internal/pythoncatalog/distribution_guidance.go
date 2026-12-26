@@ -1,68 +1,92 @@
 package pythoncatalog
 
 import (
-	"bytes"
-	_ "embed"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
-	"sync"
 
-	"gopkg.in/yaml.v3"
+	"github.com/lycaon/lycaon/config"
 )
-
-//go:embed distribution_guidance.yaml
-var distributionGuidanceYAML []byte
-
-// substituteAbsence is how a substitute's diagnostic describes the missing name.
-type substituteAbsence string
-
-const (
-	absenceNotInstalled substituteAbsence = "not_installed"
-	absenceOmitted      substituteAbsence = "omitted"
-)
-
-var absenceWording = map[substituteAbsence]string{
-	absenceNotInstalled: "is not installed in",
-	absenceOmitted:      "is omitted from",
-}
 
 type distributionHelp struct {
 	Text                   string `yaml:"text"`
 	ManagedRequestGuidance string `yaml:"managed_request_guidance"`
 }
 
+// alternative is one thing the image may offer in place of a missing name.
+type alternative struct {
+	Distribution      string `yaml:"distribution"`
+	StdlibModule      string `yaml:"stdlib_module"`
+	Use               string `yaml:"use"`
+	ManagedRequestUse string `yaml:"managed_request_use"`
+}
+
+// remark is a phrase that is true only while the image ships another distribution.
+type remark struct {
+	With string `yaml:"with"`
+	Text string `yaml:"text"`
+}
+
+func (r remark) valid() bool {
+	return r == remark{} || r.With != "" && r.With == NormalizeDistributionName(r.With) && strings.TrimSpace(r.Text) != ""
+}
+
+func (r remark) in(manifest ImageManifest) string {
+	if _, shipped := manifest.FindDistribution(r.With); !shipped {
+		return ""
+	}
+	return r.Text
+}
+
 type substitute struct {
-	Requested                []string          `yaml:"requested"`
-	Absence                  substituteAbsence `yaml:"absence"`
-	AvailableImports         []string          `yaml:"available_imports"`
-	AvailableStdlib          []string          `yaml:"available_stdlib"`
-	Suggestion               string            `yaml:"suggestion"`
-	ManagedRequestSuggestion string            `yaml:"managed_request_suggestion"`
+	Requested    []string      `yaml:"requested"`
+	Omitted      bool          `yaml:"omitted"`
+	Alternatives []alternative `yaml:"alternatives"`
+	Note         string        `yaml:"note"`
 }
 
-// distributionGuidance is the discovery copy distribution_guidance.yaml declares.
+// highlightGroup is one line of the short summary.
+type highlightGroup struct {
+	Title         string   `yaml:"title"`
+	Distributions []string `yaml:"distributions"`
+}
+
+type helpPages struct {
+	Inventory helpPage `yaml:"inventory"`
+	Summary   helpPage `yaml:"summary"`
+	NoMatch   helpPage `yaml:"no_match"`
+	Packages  helpPage `yaml:"packages"`
+	Example   helpPage `yaml:"example"`
+}
+
+// distributionGuidance is the discovery text the pack declares per distribution.
 type distributionGuidance struct {
-	Summaries     map[string]string           `yaml:"summaries"`
-	Guidance      map[string]distributionHelp `yaml:"guidance"`
-	ImportAliases map[string]string           `yaml:"import_aliases"`
-	Substitutes   []substitute                `yaml:"substitutes"`
-	substituteFor map[string]int
+	Summaries      map[string]string           `yaml:"summaries"`
+	SummaryRemarks map[string]remark           `yaml:"summary_remarks"`
+	Guidance       map[string]distributionHelp `yaml:"guidance"`
+	ImportAliases  map[string]string           `yaml:"import_aliases"`
+	Substitutes    []substitute                `yaml:"substitutes"`
+	Highlights     []highlightGroup            `yaml:"highlights"`
+	ExampleQueries []string                    `yaml:"example_queries"`
+	Pages          helpPages                   `yaml:"pages"`
+	Diagnostics    diagnosticTexts             `yaml:"diagnostics"`
+	substituteFor  map[string]int
 }
-
-var loadDistributionGuidance = sync.OnceValues(func() (distributionGuidance, error) {
-	return parseDistributionGuidance(distributionGuidanceYAML)
-})
 
 func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 	var out distributionGuidance
-	decoder := yaml.NewDecoder(bytes.NewReader(data))
-	decoder.KnownFields(true)
-	if err := decoder.Decode(&out); err != nil {
+	if err := config.DecodeYAML(data, &out); err != nil {
 		return distributionGuidance{}, fmt.Errorf("distribution guidance: %w", err)
 	}
 	for name, summary := range out.Summaries {
 		if name != NormalizeDistributionName(name) || strings.TrimSpace(summary) == "" {
 			return distributionGuidance{}, fmt.Errorf("distribution guidance: summary %q needs a normalized name and text", name)
+		}
+	}
+	for name, extra := range out.SummaryRemarks {
+		if out.Summaries[name] == "" || extra == (remark{}) || !extra.valid() {
+			return distributionGuidance{}, fmt.Errorf("distribution guidance: remark on %q needs a summary, a distribution and text", name)
 		}
 	}
 	for name, help := range out.Guidance {
@@ -75,10 +99,22 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 			return distributionGuidance{}, fmt.Errorf("distribution guidance: import alias %q needs a lowercase name and a target", alias)
 		}
 	}
+	for _, group := range out.Highlights {
+		for _, name := range group.Distributions {
+			if out.Summaries[name] == "" {
+				return distributionGuidance{}, fmt.Errorf("distribution guidance: highlight %q needs a summary", name)
+			}
+		}
+	}
 	out.substituteFor = map[string]int{}
 	for i, entry := range out.Substitutes {
-		if _, ok := absenceWording[entry.Absence]; !ok || len(entry.Requested) == 0 || strings.TrimSpace(entry.Suggestion) == "" {
-			return distributionGuidance{}, fmt.Errorf("distribution guidance: substitute %d needs requested names, a declared absence and a suggestion", i)
+		if len(entry.Requested) == 0 || len(entry.Alternatives) == 0 && strings.TrimSpace(entry.Note) == "" {
+			return distributionGuidance{}, fmt.Errorf("distribution guidance: substitute %d needs requested names and an alternative or a note", i)
+		}
+		for _, offer := range entry.Alternatives {
+			if (offer.Distribution == "") == (offer.StdlibModule == "") || offer.Use == "" && out.Summaries[offer.Distribution] == "" {
+				return distributionGuidance{}, fmt.Errorf("distribution guidance: substitute %d needs a distribution or a stdlib_module and its use", i)
+			}
 		}
 		for _, name := range entry.Requested {
 			if _, dup := out.substituteFor[name]; dup || name != strings.ToLower(name) {
@@ -87,23 +123,28 @@ func parseDistributionGuidance(data []byte) (distributionGuidance, error) {
 			out.substituteFor[name] = i
 		}
 	}
+	pages := []helpPage{out.Pages.Inventory, out.Pages.Summary, out.Pages.NoMatch, out.Pages.Packages, out.Pages.Example}
+	for _, page := range append(pages, out.Diagnostics.required()...) {
+		if page.template == nil {
+			return distributionGuidance{}, errors.New("distribution guidance: every help page and diagnostic needs a template")
+		}
+	}
 	return out, nil
 }
 
-// mustDistributionGuidance returns the embedded guidance; it is validated by
-// the package tests, so a load failure is a build defect.
-func mustDistributionGuidance() distributionGuidance {
-	guidance, err := loadDistributionGuidance()
-	if err != nil {
-		panic(err)
+// taskSummary returns the discovery phrase of a normalized distribution name.
+func (g distributionGuidance) taskSummary(manifest ImageManifest, name string) string {
+	summary := g.Summaries[name]
+	if extra := g.SummaryRemarks[name].in(manifest); extra != "" {
+		summary += " " + extra
 	}
-	return guidance
+	return summary
 }
 
 // diagnoseSubstitute reports a requested name the image does not ship that a
 // declared substitute covers.
 func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHelp bool) (Diagnostic, bool) {
-	guidance := mustDistributionGuidance()
+	guidance := mustHelpText().guidance
 	lower := strings.ToLower(trimmed)
 	i, ok := guidance.substituteFor[lower]
 	if !ok {
@@ -116,23 +157,40 @@ func diagnoseSubstitute(manifest ImageManifest, trimmed string, managedRequestHe
 		return Diagnostic{}, false
 	}
 	entry := guidance.Substitutes[i]
-	var available []string
-	for _, name := range entry.AvailableImports {
-		if _, shipped := manifest.FindByImport(name); shipped {
-			available = append(available, name)
+	text := guidance.Diagnostics.Missing
+	if entry.Omitted {
+		text.Message = guidance.Diagnostics.Omitted
+	}
+	out := text.diagnose(DiagnosticMissingDistribution, trimmed, nil)
+	out.ExternalRoute = ExternalPythonRoute
+	var alternatives []map[string]any
+	for _, offer := range entry.Alternatives {
+		name := offer.StdlibModule
+		facts := map[string]any{"use": offer.Use}
+		if offer.Distribution != "" {
+			dist, shipped := manifest.FindDistribution(offer.Distribution)
+			if !shipped {
+				continue
+			}
+			name = dist.Imports[0]
+			if offer.Use == "" {
+				facts["use"] = guidance.taskSummary(manifest, offer.Distribution)
+			}
+		} else if !slices.Contains(manifest.StdlibCapabilities, offer.StdlibModule) {
+			continue
 		}
+		if managedRequestHelp {
+			facts["managed_use"] = offer.ManagedRequestUse
+		}
+		facts["import"] = name
+		out.Available = append(out.Available, name)
+		alternatives = append(alternatives, facts)
 	}
-	available = append(available, entry.AvailableStdlib...)
-	suggestion := entry.Suggestion
-	if managedRequestHelp {
-		suggestion += entry.ManagedRequestSuggestion
+	// Without anything to offer or a note, the general suggestion stays.
+	if len(alternatives) > 0 {
+		out.Suggestion = guidance.Diagnostics.Alternatives.render(map[string]any{"alternatives": alternatives, "note": entry.Note})
+	} else if entry.Note != "" {
+		out.Suggestion = entry.Note
 	}
-	return Diagnostic{
-		Kind:          DiagnosticMissingDistribution,
-		Requested:     trimmed,
-		Message:       fmt.Sprintf("Package or module %q %s the fixed Portable Python image.", trimmed, absenceWording[entry.Absence]),
-		Available:     available,
-		Suggestion:    suggestion,
-		ExternalRoute: ExternalPythonRoute,
-	}, true
+	return out, true
 }

@@ -396,3 +396,60 @@ func TestSameBootEngineExitResumesUnsealedWork(t *testing.T) {
 		}
 	}
 }
+
+func TestPreserveInterruptedWorkingStorageRestoresClosedFolders(t *testing.T) {
+	fx := newRecoveryFixture(t)
+	backingDir := filepath.Join(t.TempDir(), "backing")
+	outer := filepath.Join(backingDir, "outer")
+	inner := filepath.Join(outer, "inner")
+	file := filepath.Join(inner, "edit.txt")
+	testutil.FailErr(t, "mkdir inner", os.MkdirAll(inner, 0o700))
+	testutil.FailErr(t, "write file", os.WriteFile(file, []byte("closed-folder-edit\n"), 0o600))
+	testutil.FailErr(t, "close inner", os.Chmod(inner, 0o000))
+	testutil.FailErr(t, "close outer", os.Chmod(outer, 0o500))
+	t.Cleanup(func() {
+		_ = os.Chmod(outer, 0o700)
+		_ = os.Chmod(inner, 0o700)
+	})
+
+	checkModes := func(stage string) {
+		t.Helper()
+		outerInfo, err := os.Lstat(outer)
+		testutil.FailErr(t, stage+" stat outer", err)
+		if got := outerInfo.Mode().Perm(); got != 0o500 {
+			t.Fatalf("%s outer mode = %o, want 500", stage, got)
+		}
+		innerInfo, err := os.Lstat(inner)
+		testutil.FailErr(t, stage+" stat inner", err)
+		if got := innerInfo.Mode().Perm(); got != 0o000 {
+			t.Fatalf("%s inner mode = %o, want 0", stage, got)
+		}
+	}
+
+	failCopy := true
+	fx.coord.SetFaultHook(func(_ recovery.TransitionPhase, at string) error {
+		if failCopy && (at == "link_changed_file" || at == "copy_changed_file") {
+			return errors.New("injected salvage write failure")
+		}
+		return nil
+	})
+
+	if _, err := fx.coord.PreserveInterruptedWorkingStorage("w-closed", "v-closed", "", backingDir, recovery.PhaseActiveMutation, "edit", nil, true, "test"); err == nil {
+		t.Fatal("expected salvage failure under injected fault")
+	}
+	checkModes("after failed salvage")
+
+	failCopy = false
+	rec, err := fx.coord.PreserveInterruptedWorkingStorage("w-closed", "v-closed", "", backingDir, recovery.PhaseActiveMutation, "edit", nil, true, "test")
+	testutil.FailErr(t, "salvage after fault clears", err)
+	checkModes("after successful salvage")
+
+	saved := filepath.Join(rec.QuarantineDir, "backing", "outer", "inner", "edit.txt")
+	testutil.FailErr(t, "open quarantined outer", os.Chmod(filepath.Join(rec.QuarantineDir, "backing", "outer"), 0o700))
+	testutil.FailErr(t, "open quarantined inner", os.Chmod(filepath.Join(rec.QuarantineDir, "backing", "outer", "inner"), 0o700))
+	got, err := os.ReadFile(saved)
+	testutil.FailErr(t, "read salvaged file", err)
+	if string(got) != "closed-folder-edit\n" {
+		t.Fatalf("salvaged file = %q, want %q", got, "closed-folder-edit\n")
+	}
+}
