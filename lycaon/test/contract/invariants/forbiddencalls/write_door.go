@@ -98,6 +98,7 @@ var doorExemptions = []invariants.Exemption{
 	{Key: "internal/testbaseline/baseline.go", Reason: "disposable test tree: baseline fixture files"},
 	{Key: "internal/testutil/extpackstest/fixtures.go", Reason: "disposable test tree: extension pack contents"},
 	{Key: "internal/testutil/gittest/credentials.go", Reason: "disposable test tree: Git credential helper"},
+	{Key: "internal/testutil/gittest/replaced_file_unix.go", Reason: "disposable test tree: file replacement fixture"},
 	{Key: "internal/testutil/localdatatest/markers.go", Reason: "disposable test tree: protected local data markers"},
 	{Key: "internal/testutil/mappedfile/mappedfile.go", Reason: "disposable test tree: writable memory mapping backing file"},
 	{Key: "internal/testutil/scantest/osv_export.go", Reason: "disposable test tree: OSV archive for the scanner"},
