@@ -3505,7 +3505,7 @@
     "TOOL_OWNER_INTERRUPTED": {
       "category": "recoverable",
       "emit": "guard:tool_owner",
-      "summary": "The operation was interrupted.{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
+      "summary": "{% if paintedwolf.interrupted_before_start %}The host stopped before this tool started; it did not run.{% else %}{% if paintedwolf.interrupted_after_start %}The host stopped after this tool started; it ran, but its result was not kept.{% else %}{% if paintedwolf.interrupted_in_flight %}The host stopped while this tool was in flight; it may have run.{% else %}The operation was interrupted.{% endif %}{% endif %}{% endif %}{% if paintedwolf.jobs_stopped %} Background jobs it started ended with it: {{ paintedwolf.jobs_stopped }}.{% endif %}"
     },
     "TOOL_PROFILE_DENIED": {
       "branch_instruction": "Preserve the profile boundary and report unavailable work",

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -107,10 +106,6 @@ func startEngine(t *testing.T, project, command string, adjust func(*exec.Cmd)) 
 	t.Cleanup(func() { _ = parentInput.Close() })
 	parentDone := startSmokeProcess(t, parent)
 
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	testutil.FailErr(t, "reserve engine address", err)
-	addr := ln.Addr().String()
-	testutil.FailErr(t, "release engine address", ln.Close())
 	apiToken := "lifecycle-" + token
 	dbPath := filepath.Join(work, "store", "engine.db")
 	testutil.FailErr(t, "create store directory", os.MkdirAll(filepath.Dir(dbPath), 0o700))
@@ -121,7 +116,6 @@ func startEngine(t *testing.T, project, command string, adjust func(*exec.Cmd)) 
 		env = withoutEnv(env, name)
 	}
 	env = append(env,
-		"LYCAON_ADDR="+addr,
 		"LYCAON_LLM_MOCK=1",
 		"LYCAON_CONFIG_DIR="+filepath.Join(work, "config"),
 		config.EnvConfigRoot+"="+configRoot,
@@ -138,13 +132,12 @@ func startEngine(t *testing.T, project, command string, adjust func(*exec.Cmd)) 
 	if adjust != nil {
 		adjust(proc)
 	}
-	done := startSmokeProcess(t, proc)
+	done := startSmokeEngine(t, proc)
 	frame := binary.BigEndian.AppendUint32(nil, uint32(len(apiToken)))
 	_, err = stdin.Write(append(frame, apiToken...))
 	testutil.FailErr(t, "hand the engine its bearer", err)
 
-	baseURL := "http://" + addr
-	done.waitForHealth(t, baseURL)
+	baseURL := done.waitForReady(t)
 	projectID := createSmokeProject(t, baseURL, apiToken, project)
 	sessionID := createSmokeSession(t, baseURL, apiToken, projectID)
 	return runningEngine{process: proc.Process, done: done, parent: parent, parentDone: parentDone,

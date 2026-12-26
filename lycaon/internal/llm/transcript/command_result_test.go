@@ -14,7 +14,7 @@ func commandResultMessage(t *testing.T) api.Message {
 	status := 2
 	body, err := json.Marshal(map[string]any{"program_id": "program", "state": "rejected", "status": status, "stdout": "earlier\noutput\n", "stderr": "native\nerror\n", "stdout_ref": "output:stdout", "executed_children": 2, "completed_effects": 1, "uncertain_effects": 0, "refusal": map[string]any{"code": "COMMAND_SYNTAX_INVALID", "feedback": "Rejected: missing quote\nFix: close the string\nCode: COMMAND_SYNTAX_INVALID", "details": map[string]any{"source_line": 2}}})
 	testutil.FailErr(t, "encode command result", err)
-	return api.Message{ID: "message", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: string(body), ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: string(body), Outcome: api.ToolResultOutcomeCompleted, Invocation: &api.InvocationReceipt{ID: "invocation", Tool: "command", ToolCallID: "call", Invoked: true}, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation", State: "rejected", StatusCode: &status, StopCode: "COMMAND_SYNTAX_INVALID"}}}
+	return api.Message{ID: "message", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: string(body), ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: string(body), Outcome: api.ToolResultOutcomeCompleted, Invocation: &api.InvocationReceipt{ID: "invocation", Tool: "command", ToolCallID: "call", Invoked: api.InvocationInvokedPtr(true)}, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation", State: "rejected", StatusCode: &status, StopCode: "COMMAND_SYNTAX_INVALID"}}}
 }
 
 func TestCommandResultProjectionPreservesTextAndCanonicalHistory(t *testing.T) {
@@ -50,7 +50,7 @@ func TestCommandResultProjectionRequiresMatchingHostReceipts(t *testing.T) {
 		func(m *api.Message) { m.ToolResult.Tool = "mcp_command" },
 		func(m *api.Message) { m.ToolResult.ToolCallID = "other" },
 		func(m *api.Message) { m.ToolResult.Invocation.Tool = "other" },
-		func(m *api.Message) { m.ToolResult.Invocation.Invoked = false },
+		func(m *api.Message) { m.ToolResult.Invocation.Invoked = api.InvocationInvokedPtr(false) },
 		func(m *api.Message) { m.ToolResult.CommandProgram.ParentReceiptID = "other" },
 		func(m *api.Message) { m.ToolResult.CommandProgram.ID = "other" },
 		func(m *api.Message) { m.ToolResult.CommandProgram.State = "completed" },
@@ -226,7 +226,7 @@ func TestCommandResultProjectionPreservesChangedFilesMetadata(t *testing.T) {
 			ToolCallID: "call-effects",
 			Content:    string(body),
 			Outcome:    api.ToolResultOutcomeCompleted,
-			Invocation: &api.InvocationReceipt{ID: "inv-effects", Tool: "command", ToolCallID: "call-effects", Invoked: true},
+			Invocation: &api.InvocationReceipt{ID: "inv-effects", Tool: "command", ToolCallID: "call-effects", Invoked: api.InvocationInvokedPtr(true)},
 			CommandProgram: &api.CommandProgramReceipt{
 				ID:              "prog-effects",
 				ParentReceiptID: "inv-effects",

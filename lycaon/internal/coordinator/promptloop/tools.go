@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/agentpresence"
 	"github.com/lycaon/lycaon/internal/curationctx"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -91,10 +90,11 @@ func (p toolResultProjection) withCode(code policycode.Code) toolResultProjectio
 type toolInvocation struct {
 	content string
 	// outputBanner is the host notice the output fit appended to content.
-	outputBanner string
-	facts        guidance.ToolResultFacts
-	reject       *guidance.Refusal
-	invoked      bool
+	outputBanner   string
+	facts          guidance.ToolResultFacts
+	reject         *guidance.Refusal
+	invoked        bool
+	invokedUnknown bool
 	// hostAnswered marks a result produced before the subsystem owner ran.
 	hostAnswered     bool
 	receipt          *api.InvocationReceipt
@@ -154,13 +154,14 @@ func failedInvocation(content string, captures toolCaptures) toolInvocation {
 
 // ownerFailureFromError records a subsystem owner's failure and returns the
 // code it raised.
-func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures) (*api.InvocationFailure, policycode.Code) {
+func ownerFailureFromError(err error, tool string, contract toolcontract.Contract, captures toolCaptures, ownerInvoked bool) (*api.InvocationFailure, policycode.Code) {
 	ownerRef := strings.TrimSpace(captures.ownerRef)
 	if ownerRef == "" {
 		ownerRef = strings.TrimSpace(contract.Owner)
 	}
 	if errors.Is(err, context.Canceled) {
-		return &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: true, OwnerRef: ownerRef}, policycode.ToolOwnerInterrupted
+		retryable := toolcontract.InterruptedRetryable(contract.Recovery(), ownerInvoked)
+		return &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted", Retryable: retryable, OwnerRef: ownerRef}, policycode.ToolOwnerInterrupted
 	}
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		reject = toolrejection.CompleteFailureMetadata(reject, tool, ownerRef)
@@ -287,7 +288,6 @@ func (l *toolInvocations) executeToolCall(
 		return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 	}
 	// Open the ledger row before any pre-invoke outcome.
-	invocationID := uuid.NewString()
 	var receipt *api.InvocationReceipt
 	if l.Deps.Invocations == nil {
 		warnLedgerUnwired()
@@ -300,7 +300,6 @@ func (l *toolInvocations) executeToolCall(
 		if err != nil {
 			return toolInvocation{content: err.Error(), facts: guidance.ToolResultFacts{Outcome: api.ToolResultOutcomeError}.WithCode(policycode.ToolOwnerFailed)}
 		}
-		invocationID = receipt.ID
 	}
 	schema := def.Meta.ArgsSchema
 	if offered, ok := toolCtx.Turn.TurnOfferedToolSchemas[tc.Name]; ok {
@@ -311,6 +310,16 @@ func (l *toolInvocations) executeToolCall(
 	}
 	if l.Deps.BeforeToolRun != nil {
 		if out, skip, err := l.Deps.BeforeToolRun(ctx, sess, history, tc.Name, tc.Args); err != nil {
+			if errors.Is(err, context.Canceled) || ctx.Err() != nil {
+				interrupted := failedInvocation(err.Error(), toolCaptures{})
+				interrupted.receipt, interrupted.contract = receipt, def.Contract
+				interrupted.failure = &api.InvocationFailure{
+					Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted",
+					Retryable: toolcontract.InterruptedRetryable(def.Contract.Recovery(), false), OwnerRef: strings.TrimSpace(def.Contract.Owner),
+				}
+				interrupted.facts = interrupted.facts.WithFeedback(policycode.ToolOwnerInterrupted, nil, nil)
+				return interrupted
+			}
 			// A hook's unrendered rejection takes the same curation as argument checks.
 			if _, rendered := guidance.RefusalFromError(err); !rendered {
 				if reject := toolrejection.AsToolReject(err); reject != nil {
@@ -327,11 +336,10 @@ func (l *toolInvocations) executeToolCall(
 			}
 		}
 	}
-	toolCtx.Invocation = tools.Invocation{
-		ID: invocationID, ProjectID: sess.ProjectID, SessionID: sessionID,
-		MessageID: assistantMessageID, ToolCallID: tc.ID, ToolName: tc.Name,
-		ArgsDigest: argsDigest, ContractDigest: def.Contract.Digest(), Contract: def.Contract,
-	}
+	toolCtx.Invocation = tools.RecordedInvocation(
+		receipt, l.Deps.Invocations,
+		sess.ProjectID, sessionID, assistantMessageID, tc.ID, tc.Name, argsDigest, def.Contract,
+	)
 	activity := l.Projection.beginActivity(ctx, sess, sessionID, api.ActivityKindRunningTool, tc.Name, tc.ID)
 	defer activity.finish()
 	toolCtx.Effects.ReportProgress = activity.report
@@ -410,7 +418,7 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			out.receipt, out.contract = run.receipt, run.contract
 			if typed := toolrejection.AsToolReject(run.runErr); typed != nil {
 				out.invoked = ownerInvoked && !typed.BeforeEffect
-				out.failure, _ = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
+				out.failure, _ = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures, ownerInvoked)
 				out.failure.Code = reject.Code().String()
 			} else {
 				out.failure = rejectionFailure(reject.Code().String(), "policy_rejection", invocationFailureOwner(run.contract, captures), reject.Facts.FeedbackFor(reject.Code()).Details)
@@ -418,10 +426,15 @@ func (l *toolInvocations) finalizeToolRun(ctx context.Context, sess *api.Session
 			return out
 		}
 		out := failedInvocation(content, captures)
-		out.invoked = ownerInvoked
+		if errors.Is(run.runErr, context.Canceled) {
+			out.invoked = false
+			out.invokedUnknown = ownerInvoked
+		} else {
+			out.invoked = ownerInvoked
+		}
 		out.receipt, out.contract = run.receipt, run.contract
 		var code policycode.Code
-		out.failure, code = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures)
+		out.failure, code = ownerFailureFromError(run.runErr, run.call.Name, run.contract, captures, ownerInvoked)
 		out.facts = out.facts.WithFeedback(code, out.failure.Details, nil)
 		return out
 	}
@@ -474,7 +487,7 @@ func (l *toolInvocations) settleInvocation(
 		return run, nil
 	}
 	receipt, err := l.Deps.Invocations.Settle(context.WithoutCancel(ctx), run.receipt.ID, invocation.Settlement{
-		Status: status, Invoked: run.invoked, EvidenceKind: evidenceKind,
+		Status: status, Invoked: run.invoked, InvokedUnknown: run.invokedUnknown, EvidenceKind: evidenceKind,
 		EvidenceRef: evidenceRef, OwnerRef: ownerRef, Failure: run.failure,
 		Isolation:      invocationIsolationOf(run),
 		SourceRevision: run.sourceRevision, SourceRootDigest: run.sourceRootDigest,

@@ -143,7 +143,11 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 			if _, seen := bySession[item.SessionID]; !seen {
 				order = append(order, item.SessionID)
 			}
-			bySession[item.SessionID] = append(bySession[item.SessionID], m.unansweredToolMessage(ctx, item))
+			msg, err := m.unansweredToolMessage(ctx, item)
+			if err != nil {
+				return err
+			}
+			bySession[item.SessionID] = append(bySession[item.SessionID], msg)
 		}
 		for _, sessionID := range order {
 			if err := m.transcript.AppendPlain(ctx, sessionID, bySession[sessionID]...); err != nil {
@@ -158,11 +162,28 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
 // owner left no outcome; a settled refusal keeps only its code.
-func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) api.Message {
+func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) (api.Message, error) {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
-		content := "The host stopped while this tool was in flight."
+		if m.rejects == nil {
+			return api.Message{}, fmt.Errorf("tool recovery reject formatter is required")
+		}
+		data := map[string]any{"tool": rec.Tool}
+		switch {
+		case rec.NotInvoked():
+			data["interrupted_before_start"] = true
+		case rec.WasInvoked():
+			data["interrupted_after_start"] = true
+		default:
+			data["interrupted_in_flight"] = true
+		}
+		content := toolrejection.RenderRejectBlock(
+			policycode.ToolOwnerInterrupted,
+			data,
+			nil,
+			m.rejects,
+		).Error()
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
 			Codes:   []policycode.Code{policycode.ToolOwnerInterrupted},
@@ -180,7 +201,7 @@ func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.Un
 		Content:    toolResult.Content,
 		ToolResult: toolResult,
 		CreatedAt:  time.Now().UTC(),
-	}
+	}, nil
 }
 
 // storedCode resolves a persisted receipt's failure code against the

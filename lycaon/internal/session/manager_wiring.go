@@ -67,6 +67,9 @@ func (m *Host) SetRejectFormatter(f *guidance.StaticRejectFormatter) {
 
 	m.Coordinator.Guards.SetRejects(f, m.Coordinator.Feedback.Rejects)
 	m.Coordinator.Guidance.SetRejectFormatter(f)
+	if m.Stops != nil && m.Stops.Recovery != nil {
+		m.Stops.Recovery.SetRejectFormatter(f)
+	}
 }
 
 // SetPageRegistry wires session-scoped held browser pages.

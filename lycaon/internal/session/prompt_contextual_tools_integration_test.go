@@ -236,7 +236,7 @@ func TestMockLLMRecoversPersistedToolSchemas(t *testing.T) {
 		api.Message{ID: uuid.NewString(), Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			Tool: "request_tools", ToolCallID: callID, AssistantMessageID: assistantID,
 			Outcome: api.ToolResultOutcomeCompleted, Content: `{"need":"run the local service","loaded":["command"]}`,
-			Invocation: &api.InvocationReceipt{Tool: "request_tools", ToolCallID: callID, Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: true},
+			Invocation: &api.InvocationReceipt{Tool: "request_tools", ToolCallID: callID, Owner: "tool_surface", Status: api.InvocationStatusCompleted, Invoked: api.InvocationInvokedPtr(true)},
 		}},
 	))
 	// request_tools records the standing set it produced.

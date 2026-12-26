@@ -254,7 +254,7 @@ func (f *programFixture) call(t *testing.T, ctx context.Context, source string) 
 	tc := tools.ToolContext{Source: tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.dir, IsPrimary: true}}, ActiveRootID: "r1", SourceWorkspaceKind: api.SourceWorkspaceKindProject}}
 	tc.Host.SessionOutputDir = t.TempDir()
 	tc.Identity.Agent, tc.Identity.ProjectID, tc.Identity.SessionID, tc.Identity.ToolCallID = "fixture", testdbseed.DefaultProjectID, f.session, callID
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, f.recorder, testdbseed.DefaultProjectID, f.session, "", callID, "command", parent.ArgsDigest, contract)
 	return f.runtime.Run(ctx, "command", args, tc)
 }
 

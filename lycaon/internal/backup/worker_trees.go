@@ -3,6 +3,7 @@ package backup
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -39,10 +40,18 @@ func unsealedBranchTrees(ctx context.Context, configDir string, database db.DBTX
 			return selection, fmt.Errorf("invalid retained worker branch root")
 		}
 		if configDir != "" {
-			if hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState) {
+			verified, verifyErr := hasVerifiedPublishedCheckpointWithState(ctx, configDir, root, visitState)
+			if verifyErr != nil {
+				return selection, verifyErr
+			}
+			if verified {
 				continue
 			}
-			if !branchTreeExistsOnDisk(configDir, root) && branchDeclaresPublishedCheckpoint(configDir, root) {
+			declares, declErr := branchDeclaresPublishedCheckpoint(ctx, configDir, root)
+			if declErr != nil {
+				return selection, fmt.Errorf("verify published checkpoint for worker %s: %w", root, declErr)
+			}
+			if !branchTreeExistsOnDisk(configDir, root) && declares {
 				continue
 			}
 		}
@@ -70,9 +79,17 @@ func unsealedBranchTreesInFiles(ctx context.Context, configDir string, database 
 			return selection, fmt.Errorf("invalid retained worker branch root")
 		}
 		if configDir != "" {
-			if cid := readBranchPublishedCheckpointIDInFiles(root, files); cid != "" {
-				if verifyCheckpointChainInFiles(ctx, root, cid, files, visitState) == nil {
+			cid, metaErr := readBranchPublishedCheckpointIDInFiles(ctx, root, files)
+			if metaErr != nil {
+				return selection, fmt.Errorf("verify published checkpoint for worker %s: %w", root, metaErr)
+			}
+			if cid != "" {
+				verifyErr := verifyCheckpointChainInFiles(ctx, root, cid, files, visitState)
+				if verifyErr == nil {
 					continue
+				}
+				if !errors.Is(verifyErr, ErrInvalid) {
+					return selection, fmt.Errorf("verify published checkpoint for worker %s: %w", root, verifyErr)
 				}
 				if !branchTreeExistsOnDisk(configDir, root) {
 					continue
@@ -84,20 +101,26 @@ func unsealedBranchTreesInFiles(ctx context.Context, configDir string, database 
 	return selection, rows.Err()
 }
 
-func readBranchPublishedCheckpointIDInFiles(branchRel string, files map[string]archiveSource) string {
+func readBranchPublishedCheckpointIDInFiles(ctx context.Context, branchRel string, files map[string]archiveSource) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	metaSrc, ok := files[branchRel+".meta/state.json"]
 	if !ok || metaSrc.kind != fileKindRegular {
-		return ""
+		return "", nil
 	}
 	raw, err := os.ReadFile(metaSrc.path)
 	if err != nil {
-		return ""
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		return "", err
 	}
 	var meta workerCheckpointMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return ""
+	if err := json.Unmarshal(raw, &meta); err == nil {
+		return strings.TrimSpace(meta.LastPublishedCheckpointID), nil
 	}
-	return strings.TrimSpace(meta.LastPublishedCheckpointID)
+	return "", nil
 }
 
 func branchTreeRoot(rel string) string {

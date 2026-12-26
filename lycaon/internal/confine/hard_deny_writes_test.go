@@ -69,24 +69,21 @@ func TestReviewedWriteRootOverridesBaselineButNotProtectedOrAgentPolicy(t *testi
 	readRoot := filepath.Join(home, "reviewed-read-root")
 	project := t.TempDir()
 	sink := filepath.Join(project, settingsoverlay.DirName(), settingsoverlay.BasenameApprovals)
-	p, err := confine.BuildSeatbeltProfile(confine.Confinement{
+	c := confine.Confinement{
 		Roots: []string{project}, ReadRoots: []string{readRoot},
 		GrantedWriteRoots:    []string{readRoot},
 		ProtectedWriteGrants: []confine.ProtectedPathGrant{{ResolvedPath: sink}},
-	})
-	testutil.FailErr(t, "BuildSeatbeltProfile", err)
-
-	firstDeny, firstDenyAt := profileBlock(t, p, blockDenyWrite, 0)
-	assertBlockCoversPath(t, firstDeny, readRoot, "baseline read-root deny")
-	reviewedAllow, reviewedAllowAt := profileBlock(t, p, blockAllowWrite, firstDenyAt+len(firstDeny))
-	assertBlockCoversPath(t, reviewedAllow, readRoot, "reviewed write-root allow-back")
-	protectedDeny, protectedDenyAt := profileBlock(t, p, blockDenyWrite, reviewedAllowAt+len(reviewedAllow))
-	assertBlockCoversPath(t, protectedDeny, filepath.Join(home, ".aws"), "protected-store re-deny")
+	}
+	rules := confine.BoundaryOf(&c).Filesystem
+	if v := rules.Verdict(confine.AccessWrite, filepath.Join(readRoot, "ok.txt")); !v.Allowed {
+		t.Fatalf("reviewed write root must override baseline read-root deny: %+v", v)
+	}
+	if v := rules.Verdict(confine.AccessWrite, filepath.Join(home, ".aws", "credentials")); v.Allowed || v.Layer != confine.FloorProtected {
+		t.Fatalf("reviewed write root must not override protected store: %+v", v)
+	}
 	// A protected-path grant cannot open agent policy; only a policy grant can.
-	policyDeny, policyDenyAt := profileBlockContaining(t, p, blockDenyWrite, sink)
-	assertBlockMentions(t, policyDeny, sink, "agent-policy deny after protected grants")
-	if !(firstDenyAt < reviewedAllowAt && reviewedAllowAt < protectedDenyAt && protectedDenyAt < policyDenyAt) {
-		t.Fatalf("write authority layers out of order: baseline=%d reviewed=%d protected=%d policy=%d", firstDenyAt, reviewedAllowAt, protectedDenyAt, policyDenyAt)
+	if v := rules.Verdict(confine.AccessWrite, sink); v.Allowed || v.Layer != confine.FloorAgentPolicy {
+		t.Fatalf("protected grant must not override agent policy: %+v", v)
 	}
 }
 

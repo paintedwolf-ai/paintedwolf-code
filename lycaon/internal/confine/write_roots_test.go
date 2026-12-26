@@ -4,26 +4,34 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestWriteRootsForBoundaryMatchesBuildSeatbeltProfile(t *testing.T) {
+func TestWriteRootsForBoundaryMatchesBoundaryOf(t *testing.T) {
 	proj := t.TempDir()
 	t.Setenv("LYCAON_SANDBOX_WRITE_ROOTS", "/opt/customcache-1451")
 	roots, err := confine.WriteRootsForBoundary([]string{proj}, nil, "")
 	testutil.FailErr(t, "admit write roots", err)
-	profile, err := confine.BuildSeatbeltProfile(confine.Confinement{Roots: []string{proj}})
-	testutil.FailErr(t, "BuildSeatbeltProfile", err)
-	// Scoped to the write-allow block: a root that appears only in a deny block is not
-	// a write root, and an unscoped Contains cannot tell the two apart.
-	allowWrite, _ := profileBlock(t, profile, blockAllowWrite, 0)
+	c := confine.Confinement{Roots: []string{proj}}
+	boundary := confine.BoundaryOf(&c)
 	for _, r := range roots {
-		assertBlockCoversPath(t, allowWrite, r, "write-root allow")
+		if !slices.Contains(boundary.WriteRoots, r) {
+			t.Fatalf("write root %q missing from BoundaryOf.WriteRoots: %v", r, boundary.WriteRoots)
+		}
 	}
-	assertBlockCoversPath(t, allowWrite, "/opt/customcache-1451", "LYCAON_SANDBOX_WRITE_ROOTS extra")
+	if !slices.Contains(boundary.WriteRoots, "/opt/customcache-1451") {
+		t.Fatalf("LYCAON_SANDBOX_WRITE_ROOTS extra missing from BoundaryOf.WriteRoots: %v", boundary.WriteRoots)
+	}
+	if v := boundary.Filesystem.Verdict(confine.AccessWrite, filepath.Join(proj, "probe")); !v.Allowed {
+		t.Fatalf("project root refused by Verdict: %+v", v)
+	}
+	if v := boundary.Filesystem.Verdict(confine.AccessWrite, "/opt/customcache-1451/probe"); !v.Allowed {
+		t.Fatalf("LYCAON_SANDBOX_WRITE_ROOTS extra refused by Verdict: %+v", v)
+	}
 }
 
 func TestPathWithinRootsSymlinkParity(t *testing.T) {

@@ -3,21 +3,25 @@
 package confine
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/configdir"
+	"github.com/lycaon/lycaon/internal/confine/linuxsandbox"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/sandboxmark"
 	"github.com/lycaon/lycaon/internal/socketref"
 )
 
 // renderProfile is the Seatbelt profile on this platform, ending with the
-// engine ownership mark.
-func renderProfile(c Confinement) (string, error) {
-	profile, err := renderSeatbeltProfile(c, socketref.Platform())
+// engine ownership mark and optional launch mark.
+func renderProfile(c Confinement, markPath string) (string, error) {
+	var paths sbplPathRuleWriter
+	profile, err := renderSeatbeltProfile(c, socketref.Platform(), &paths)
 	if err != nil {
 		return "", err
 	}
@@ -26,15 +30,63 @@ func renderProfile(c Confinement) (string, error) {
 		return "", err
 	}
 	markers := fspath.CanonicalPath(filepath.Join(root, sandboxmark.DirectoryName))
-	profile += "(deny file-write* (subpath " + sbplString(markers) + "))\n"
+	profile.Source += "(deny file-write* " + paths.pathRule(sbplSubpath, markers) + ")\n"
 	// Last, so no earlier deny overrides it.
-	return profile + sandboxMarkerRule(sandboxmark.OwnPath()), nil
+	profile.Source += sandboxMarkerRule(sandboxmark.OwnPath(), &paths)
+	profile.Source += sandboxMarkerRule(markPath, &paths)
+	profile.Params = paths.params
+	return profile.encode()
+}
+
+// sandboxMarkerRule admits only an individual read-only ownership marker.
+func sandboxMarkerRule(path string, paths *sbplPathRuleWriter) string {
+	if path == "" {
+		return ""
+	}
+	return "(allow file-write-data " + paths.pathRule(sbplLiteral, path) + ")\n"
+}
+
+type sbplProfileWire struct {
+	Source string                 `json:"source"`
+	Params []linuxsandbox.RawPath `json:"params,omitempty"`
+}
+
+func (p sbplProfile) encode() (string, error) {
+	raw, err := json.Marshal(sbplProfileWire{
+		Source: p.Source,
+		Params: linuxsandbox.RawPaths(p.Params),
+	})
+	if err != nil {
+		return "", fmt.Errorf("encode seatbelt profile: %w", err)
+	}
+	return string(raw), nil
+}
+
+func decodeSBPLProfile(raw []byte) (sbplProfile, error) {
+	var w sbplProfileWire
+	if err := json.Unmarshal(raw, &w); err != nil {
+		return sbplProfile{}, fmt.Errorf("decode seatbelt profile: %w", err)
+	}
+	if w.Source == "" {
+		return sbplProfile{}, fmt.Errorf("empty seatbelt profile source")
+	}
+	if len(w.Params)%2 != 0 {
+		return sbplProfile{}, fmt.Errorf("odd seatbelt parameter count %d", len(w.Params))
+	}
+	return sbplProfile{
+		Source: w.Source,
+		Params: linuxsandbox.PlainPaths(w.Params),
+	}, nil
 }
 
 // applyAndExec applies the profile to this process, confirms kernel membership,
 // and replaces the process with the target.
 func applyAndExec(profile []byte, resolved string, target []string) error {
-	if err := applySeatbelt(string(profile)); err != nil {
+	decoded, err := decodeSBPLProfile(profile)
+	if err != nil {
+		return err
+	}
+	if err := applySeatbelt(decoded); err != nil {
 		return err
 	}
 	if err := attestConfined(); err != nil {

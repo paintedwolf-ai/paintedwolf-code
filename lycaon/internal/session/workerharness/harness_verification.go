@@ -57,20 +57,17 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 		if beginErr != nil {
 			return nil, beginErr
 		}
-		tctx.Invocation = tools.Invocation{
-			ID:             receipt.ID,
-			ProjectID:      child.ProjectID,
-			SessionID:      child.ID,
-			MessageID:      tctx.Identity.MessageID,
-			ToolCallID:     tctx.Identity.ToolCallID,
-			ToolName:       "verify",
-			ArgsDigest:     argsDigest,
-			ContractDigest: contract.Digest(),
-			Contract:       contract,
-		}
+		tctx.Invocation = tools.RecordedInvocation(
+			receipt, m.invocations,
+			child.ProjectID, child.ID, tctx.Identity.MessageID, tctx.Identity.ToolCallID,
+			"verify", argsDigest, contract,
+		)
 		defer func() {
+			ownerInvoked := tctx.Effects.Out != nil && tctx.Effects.Out.OwnerInvoked
 			status := api.InvocationStatusCompleted
 			evidenceKind := "source_run"
+			invoked := ownerInvoked
+			invokedUnknown := false
 			var evidenceRef string
 			var failure *api.InvocationFailure
 			var rev, rootDigest, verdict string
@@ -84,7 +81,13 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 				if ctx.Err() != nil {
 					status = api.InvocationStatusInterrupted
 					evidenceKind = "interrupted"
-					failure = &api.InvocationFailure{Code: policycode.ToolOwnerInterrupted.String(), Class: "interrupted"}
+					invoked = false
+					invokedUnknown = ownerInvoked
+					failure = &api.InvocationFailure{
+						Code:      policycode.ToolOwnerInterrupted.String(),
+						Class:     "interrupted",
+						Retryable: toolcontract.InterruptedRetryable(contract.Recovery(), ownerInvoked),
+					}
 				} else {
 					status = api.InvocationStatusError
 					evidenceKind = "error"
@@ -93,7 +96,8 @@ func (m *Service) Verify(ctx context.Context, child *api.Session, job *api.Worke
 			}
 			if _, settleErr := m.invocations.Settle(context.WithoutCancel(ctx), receipt.ID, invocation.Settlement{
 				Status:           status,
-				Invoked:          true,
+				Invoked:          invoked,
+				InvokedUnknown:   invokedUnknown,
 				EvidenceKind:     evidenceKind,
 				EvidenceRef:      evidenceRef,
 				Failure:          failure,

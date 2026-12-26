@@ -324,30 +324,36 @@ func exportBoundary(ctx context.Context, view *managedView, check *checkRepo, in
 	for _, oid := range initial {
 		fallback = append(fallback, oid)
 	}
-	out, code, err := gitexec.Run(ctx, view.trunkDir, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic})
-	if err != nil || code != 0 {
-		return fallback
-	}
 	var query bytes.Buffer
 	seen := map[string]bool{}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if oid := strings.TrimSpace(line); isHexString(oid) && !seen[oid] {
+	_, code, err := gitexec.RunLines(ctx, view.trunkDir, []string{"for-each-ref", "--format=%(objectname)"}, gitexec.Opts{Profile: gitexec.ProfileHermetic}, func(line []byte) error {
+		if oid := strings.TrimSpace(string(line)); isHexString(oid) && !seen[oid] {
 			seen[oid] = true
 			query.WriteString(oid + "\n")
 		}
+		return nil
+	})
+	if err != nil || code != 0 {
+		return fallback
 	}
 	if query.Len() == 0 {
 		return nil
 	}
-	var present bytes.Buffer
-	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, &present); err != nil {
+	var boundary []string
+	sink := gitexec.NewLineWriter(func(line []byte) error {
+		if fields := bytes.Fields(line); len(fields) == 1 {
+			oid := string(fields[0])
+			if isHexString(oid) {
+				boundary = append(boundary, oid)
+			}
+		}
+		return nil
+	})
+	if err := check.run(ctx, []string{"cat-file", "--batch-check=%(objectname)"}, gitexec.Opts{Input: query.Bytes()}, sink); err != nil {
 		return fallback
 	}
-	var boundary []string
-	for line := range strings.SplitSeq(present.String(), "\n") {
-		if fields := strings.Fields(line); len(fields) == 1 && isHexString(fields[0]) {
-			boundary = append(boundary, fields[0])
-		}
+	if err := sink.Flush(); err != nil {
+		return fallback
 	}
 	return boundary
 }

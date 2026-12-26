@@ -1,10 +1,6 @@
 package confine
 
-import (
-	"os"
-
-	"github.com/lycaon/lycaon/internal/socketref"
-)
+import "os"
 
 // LineageMarkerForTest returns the descendant marker a confined launch hands its
 // child, so a test can start a descendant without a full spawn.
@@ -13,13 +9,4 @@ func LineageMarkerForTest(c *Confinement) *os.File {
 		return nil
 	}
 	return c.lineage.ChildFile()
-}
-
-// BuildSeatbeltProfile renders the validated profile for assertions.
-func BuildSeatbeltProfile(c Confinement) (string, error) {
-	c, err := validateProfileInputs(c)
-	if err != nil {
-		return "", err
-	}
-	return renderSeatbeltProfile(c, socketref.Platform())
 }

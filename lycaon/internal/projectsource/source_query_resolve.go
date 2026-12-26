@@ -47,16 +47,24 @@ var sourceCommitID = regexp.MustCompile(`^[0-9a-fA-F]{7,64}$`)
 func checkoutRefs(ctx context.Context, dir, repo string) (map[string]bool, bool) {
 	ctx, cancel := context.WithTimeout(gitexec.WithHostPurpose(ctx, "source_checkout_refs"), sourceRemoteTimeout)
 	defer cancel()
-	git := func(args ...string) []string {
-		out, code, err := gitexec.Run(ctx, dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: sourceRemoteTimeout})
-		if err != nil || code != 0 {
+	gitLines := func(args ...string) ([]string, bool) {
+		var lines []string
+		_, code, err := gitexec.RunLines(ctx, dir, args, gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: sourceRemoteTimeout}, func(line []byte) error {
+			lines = append(lines, string(line))
 			return nil
+		})
+		if err != nil || code != 0 {
+			return nil, false
 		}
-		return strings.Split(strings.TrimSpace(string(out)), "\n")
+		return lines, true
 	}
 	matched := false
 	remotes := map[string]bool{}
-	for _, line := range git("remote", "-v") {
+	remoteLines, ok := gitLines("remote", "-v")
+	if !ok {
+		return nil, false
+	}
+	for _, line := range remoteLines {
 		if fields := strings.Fields(line); len(fields) >= 2 {
 			remotes[fields[0]] = true
 			matched = matched || SourceRemoteRepo(fields[1]) == repo
@@ -66,7 +74,11 @@ func checkoutRefs(ctx context.Context, dir, repo string) (map[string]bool, bool)
 		return nil, false
 	}
 	refs := map[string]bool{}
-	for _, name := range git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes") {
+	refLines, ok := gitLines("for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes")
+	if !ok {
+		return nil, false
+	}
+	for _, name := range refLines {
 		for _, prefix := range []string{"refs/heads/", "refs/tags/", "refs/remotes/"} {
 			short, ok := strings.CutPrefix(name, prefix)
 			if !ok {
