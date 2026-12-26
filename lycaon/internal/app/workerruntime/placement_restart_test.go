@@ -286,3 +286,54 @@ func TestDestroyMissingProject(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkerWaitsForItsOwnVolume(t *testing.T) {
+	volume, ran := testvolume.New(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	f := restartFixture(t, volume.Dir(t, "project"))
+	ctx := t.Context()
+	first := seedPreparation(t, f, "released", "reservation", true)
+	path := enginepaths.WorkerPlacementFolderOf(first)
+	swap := func(from, to string) {
+		t.Helper()
+		fseffect.ReleaseCachedParents(volume.Root)
+		testutil.FailErr(t, "exchange volumes", os.Rename(from, to))
+	}
+	swap(path, path+".first")
+	if err := workerplacement.ForgetBranch(ctx, f.stateRoot, enginepaths.ProjectKey(f.project), "released"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("release on absent volume: %v", err)
+	}
+	task := f.claimDefaultWorker()
+	if enginepaths.WorkerPlacementFolderOf(task.WorkspaceRoot) != path {
+		t.Fatal("second worker did not use the same mount point")
+	}
+	testutil.FailErr(t, "write second worker", os.WriteFile(filepath.Join(task.WorkspaceRoot, "app.txt"), []byte("kept"), 0o600))
+	before, err := workerplacement.Load(f.stateRoot)
+	testutil.FailErr(t, "registered worker", err)
+	swap(path, path+".second")
+	swap(path+".first", path)
+	next := f.boot()
+	testutil.FailErr(t, "startup on earlier volume", next.RecoverWorkerViews(ctx))
+	if _, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(ctx, task.ID); lease != nil || !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
+		if lease != nil {
+			lease.Release()
+		}
+		t.Fatalf("worker on wrong disk: %v", err)
+	}
+	row, err := db.New(f.database).GetWorkerJob(ctx, task.ID)
+	testutil.FailErr(t, "worker on earlier volume", err)
+	after, err := workerplacement.Load(f.stateRoot)
+	testutil.FailErr(t, "read registration", err)
+	if row.CancelRequestedAt.Valid || row.Status != string(task.Status) || !reflect.DeepEqual(before, after) || len(f.script.calls()) != 0 {
+		t.Fatalf("worker changed: status=%s cancel=%v registry=%+v settlements=%v", row.Status, row.CancelRequestedAt.Valid, after, f.script.calls())
+	}
+	swap(path, path+".first")
+	swap(path+".second", path)
+	assertBranchBytes(t, task.WorkspaceRoot, "kept")
+	_, lease, _, err := next.Queue.Branches.EnsureWorkerBranch(ctx, task.ID)
+	testutil.FailErr(t, "resume second worker", err)
+	defer lease.Release()
+	assertBranchBytes(t, lease.Root, "kept")
+}
