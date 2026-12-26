@@ -308,7 +308,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		}
 	}
 	if subjectErr != nil && out.Failure == nil {
-		out.Failure = jobstate.ReviewFailure(nil, subjectErr)
+		out.Failure = jobstate.ReviewFailure(nil, "", subjectErr)
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
 	if err != nil {

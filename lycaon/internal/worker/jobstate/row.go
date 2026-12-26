@@ -3,6 +3,7 @@ package jobstate
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -144,7 +145,7 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 			if claiming {
 				return err
 			}
-			task.Failure = ReviewFailure(task.Failure, err)
+			task.Failure = ReviewFailure(task.Failure, task.Error, err)
 			task.Error = task.Failure.Message
 		} else if review {
 			task.ReviewOf = subject.ResultID
@@ -167,14 +168,18 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 }
 
 // ReviewFailure keeps any earlier execution failure alongside the unreadable assignment.
-func ReviewFailure(previous *api.WorkerFailure, err error) *api.WorkerFailure {
+func ReviewFailure(previous *api.WorkerFailure, raw string, err error) *api.WorkerFailure {
 	var failure api.WorkerFailure
 	if previous != nil {
 		failure = *previous
 	}
+	var messages []string
 	if failure.Message != "" {
-		failure.Message += "\n"
+		messages = append(messages, failure.Message)
 	}
-	failure.Message += err.Error()
+	if raw != "" && raw != failure.Message {
+		messages = append(messages, raw)
+	}
+	failure.Message = strings.Join(append(messages, err.Error()), "\n")
 	return &failure
 }
