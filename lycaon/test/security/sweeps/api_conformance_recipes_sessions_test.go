@@ -684,7 +684,7 @@ func sessionPrepareRestoreWorkspace(ctx context.Context, s *conformanceSweep, _ 
 		if err != nil {
 			return bound{}, err
 		}
-		if _, err := workspace.PublishBranchCheckpoint(ctx, branch.Root); err != nil {
+		if _, err := workspace.PublishRoundCheckpoint(ctx, branch.Root, \"\"); err != nil {
 			return bound{}, err
 		}
 		job, err := s.host.Workers.Queue.Enqueue(ctx, wire.WorkerTask{

@@ -271,15 +271,9 @@ func BranchHasView(branchRoot string) bool {
 	return ok && (rec.layered != nil || rec.reopen != nil)
 }
 
-// PublishBranchCheckpoint publishes a branch's private changes under the adapter's barrier. It runs at
-// worker completion, the boundary every view shares; only a mounted view has any other. The checkpoint is
-// empty only for a branch of an earlier format, whose changes its baseline captures instead.
-func PublishBranchCheckpoint(ctx context.Context, branchRoot string) (checkpointID string, err error) {
-	return PublishRoundCheckpoint(ctx, branchRoot, "")
-}
-
-// PublishRoundCheckpoint publishes a branch's private changes and records which
-// round jobID produced the checkpoint so a repeated stop reuses it.
+// PublishRoundCheckpoint publishes a branch's private changes under the adapter's barrier and records
+// which round jobID produced the checkpoint so a repeated stop reuses it. The checkpoint is empty only
+// for a branch of an earlier format, whose changes its baseline captures instead.
 func PublishRoundCheckpoint(ctx context.Context, branchRoot, jobID string) (checkpointID string, err error) {
 	rec, ok := liveClaim(branchRoot)
 	if ok && rec.layered == nil && rec.reopen != nil {
