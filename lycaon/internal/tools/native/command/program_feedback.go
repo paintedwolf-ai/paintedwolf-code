@@ -179,31 +179,31 @@ func annotateUnstarted(reject *toolrejection.ToolReject, rest bgprocess.Unstarte
 	if reject == nil || rest.Count == 0 {
 		return reject
 	}
-	reject = reject.Clone()
-	reject.Data["program_unstarted"], reject.Data["program_unstarted_first"] = rest.Count, rest.First
-	return reject
+	own := reject.Clone()
+	own.Data["program_unstarted"], own.Data["program_unstarted_first"] = rest.Count, rest.First
+	return own
 }
 
 func annotateAskModeReject(ctx context.Context, run *programRun, reject *toolrejection.ToolReject) *toolrejection.ToolReject {
 	if !run.tc.Source.AskMode || reject == nil {
 		return reject
 	}
-	reject = reject.Clone()
-	if _, ok := reject.Data[commandsurface.RejectSessionMode]; !ok {
-		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
+	own := reject.Clone()
+	if _, ok := own.Data[commandsurface.RejectSessionMode]; !ok {
+		own.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAsk)
 	}
 	if run.sessions == nil {
-		return reject
+		return own
 	}
 	sessionID := run.tc.ChatSessionID()
 	if sessionID == "" {
 		sessionID = run.tc.Identity.SessionID
 	}
 	if sess, sessErr := run.sessions.Get(ctx, sessionID); sessErr == nil && sess != nil && sess.Mode == api.SessionModeAgent {
-		reject.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
-		reject.Data[commandsurface.RejectModeDenied] = true
+		own.Data[commandsurface.RejectSessionMode] = string(api.SessionModeAgent)
+		own.Data[commandsurface.RejectModeDenied] = true
 	}
-	return reject
+	return own
 }
 
 func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.ToolReject, run *programRun) *toolrejection.ToolReject {
@@ -219,12 +219,12 @@ func annotateLiveSecretVariables(ctx context.Context, reject *toolrejection.Tool
 	if err != nil {
 		return reject
 	}
-	reject = reject.Clone()
-	reject.Data["secret_variables"] = names
+	own := reject.Clone()
+	own.Data["secret_variables"] = names
 	if omitted > 0 {
-		reject.Data["secret_variables_omitted"] = omitted
+		own.Data["secret_variables_omitted"] = omitted
 	}
-	return reject
+	return own
 }
 
 // annotateOtherResolvingReferences marks secret_other_references_resolve when
@@ -262,8 +262,9 @@ func annotateOtherResolvingReferences(reject *toolrejection.ToolReject, source s
 		return true
 	})
 	if found {
-		reject = reject.Clone()
-		reject.Data["secret_other_references_resolve"] = true
+		own := reject.Clone()
+		own.Data["secret_other_references_resolve"] = true
+		return own
 	}
 	return reject
 }

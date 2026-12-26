@@ -118,8 +118,20 @@ type rejectValueConstraint interface {
 			source: `func f(r *toolrejection.ToolReject) { clear(r.Data) }`,
 			sites:  1,
 		},
-		"cloned *ToolReject parameter write passes": {
-			source: `func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Data["k"] = 1 }`,
+		"conditional clone then write through parameter violates": {
+			source: `func f(r *toolrejection.ToolReject, copyFirst bool) { if copyFirst { r = r.Clone() }; r.Data["k"] = 1 }`,
+			sites:  1,
+		},
+		"else branch after clone write through parameter violates": {
+			source: `func f(r *toolrejection.ToolReject, copyFirst bool) { if copyFirst { r = r.Clone() } else { r.Data["k"] = 1 } }`,
+			sites:  1,
+		},
+		"copy under its own name passes": {
+			source: `func f(r *toolrejection.ToolReject) { own := r.Clone(); own.Data["k"] = 1 }`,
+		},
+		"write through outer parameter inside closure violates": {
+			source: `func f(r *toolrejection.ToolReject) { func() { r.Data["k"] = 1 }() }`,
+			sites:  1,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

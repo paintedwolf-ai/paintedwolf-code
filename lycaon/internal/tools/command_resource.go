@@ -21,9 +21,21 @@ func commandResourceUnit(id string) string {
 	return ""
 }
 
+func commandLimitExceededReject(id string, maximum, observed int64) *toolrejection.ToolReject {
+	return &toolrejection.ToolReject{
+		Code: policycode.CommandLimitExceeded,
+		Data: map[string]any{
+			"limit_id":      id,
+			"resource_unit": commandResourceUnit(id),
+			"maximum":       maximum,
+			"observed":      observed,
+		},
+	}
+}
+
 // CommandLimitExceeded reports the reached catalog limit and actual counters.
 func CommandLimitExceeded(id string, maximum, observed int64) error {
-	return &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: map[string]any{"limit_id": id, "resource_unit": commandResourceUnit(id), "maximum": maximum, "observed": observed}}
+	return commandLimitExceededReject(id, maximum, observed)
 }
 
 // CommandResourceRejection projects actual evaluator and aggregate limits without
@@ -43,17 +55,12 @@ func CommandResourceRejection(err error) error {
 	if memory.LimitID == "" {
 		return err
 	}
-	data := map[string]any{
-		"limit_id":      memory.LimitID,
-		"resource_unit": commandResourceUnit(memory.LimitID),
-		"maximum":       memory.Maximum,
-		"observed":      memory.Observed,
-	}
+	reject := commandLimitExceededReject(memory.LimitID, memory.Maximum, memory.Observed)
 	if memory.Requested > 0 {
-		data["held_bytes"], data["requested_bytes"] = memory.Held, memory.Requested
+		reject.Data["held_bytes"], reject.Data["requested_bytes"] = memory.Held, memory.Requested
 	}
 	if memory.Phase != "" {
-		data["resource_phase"] = string(memory.Phase)
+		reject.Data["resource_phase"] = string(memory.Phase)
 	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: data})
+	return errors.Join(err, reject)
 }

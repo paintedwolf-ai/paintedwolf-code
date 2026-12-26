@@ -551,39 +551,39 @@ func enrichProgramReject(reject *toolrejection.ToolReject, defaultCommand string
 	if reject == nil {
 		return nil
 	}
-	reject = reject.Clone()
-	if _, ok := reject.Data["tool"]; !ok {
-		reject.Data["tool"] = "command"
+	own := reject.Clone()
+	if _, ok := own.Data["tool"]; !ok {
+		own.Data["tool"] = "command"
 	}
-	cmd := firstStringFact(reject.Data, "command", "native_command", "operation")
+	cmd := firstStringFact(own.Data, "command", "native_command", "operation")
 	if cmd == "" {
 		cmd = defaultCommand
 	}
 	if cmd == "" {
 		cmd = "command"
 	}
-	reject.Data["command"] = cmd
-	word := firstStringFact(reject.Data, "word", "path", "operand", "job", "signal", "pattern")
+	own.Data["command"] = cmd
+	word := firstStringFact(own.Data, "word", "path", "operand", "job", "signal", "pattern")
 	if word != "" {
-		reject.Data["word"] = word
+		own.Data["word"] = word
 	}
-	line := firstIntFact(reject.Data, defaultSpan.Line, "source_line", "operation_source_line")
-	col := firstIntFact(reject.Data, defaultSpan.Column, "source_column", "operation_source_column")
+	line := firstIntFact(own.Data, defaultSpan.Line, "source_line", "operation_source_line")
+	col := firstIntFact(own.Data, defaultSpan.Column, "source_column", "operation_source_column")
 	if line < 1 {
 		line = 1
 	}
 	if col < 1 {
 		col = 1
 	}
-	reject.Data["source_line"] = line
-	reject.Data["source_column"] = col
-	if _, ok := reject.Data["source_start_byte"]; !ok {
-		reject.Data["source_start_byte"] = defaultSpan.StartByte
+	own.Data["source_line"] = line
+	own.Data["source_column"] = col
+	if _, ok := own.Data["source_start_byte"]; !ok {
+		own.Data["source_start_byte"] = defaultSpan.StartByte
 	}
-	if _, ok := reject.Data["source_end_byte"]; !ok {
-		reject.Data["source_end_byte"] = defaultSpan.EndByte
+	if _, ok := own.Data["source_end_byte"]; !ok {
+		own.Data["source_end_byte"] = defaultSpan.EndByte
 	}
-	return reject
+	return own
 }
 
 func firstStringFact(data map[string]any, keys ...string) string {

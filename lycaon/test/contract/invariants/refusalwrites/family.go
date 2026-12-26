@@ -50,7 +50,7 @@ func checkFile(r *invariants.Run, pkg *invariants.TypedPackage, file *ast.File, 
 			}
 			params = collectRejectParams(pkg, node.Recv, node.Type.Params, reject)
 		case *ast.FuncLit:
-			params = collectRejectParams(pkg, nil, node.Type.Params, reject)
+			params = mergeRejectParams(params, collectRejectParams(pkg, nil, node.Type.Params, reject))
 		case *ast.AssignStmt:
 			checkAssign(r, pkg, node, fn, params)
 		case *ast.CallExpr:
@@ -105,6 +105,23 @@ func collectRejectParams(pkg *invariants.TypedPackage, recv, fieldList *ast.Fiel
 	return out
 }
 
+func mergeRejectParams(outer, inner map[*types.Var]bool) map[*types.Var]bool {
+	if len(inner) == 0 {
+		return outer
+	}
+	if len(outer) == 0 {
+		return inner
+	}
+	merged := make(map[*types.Var]bool, len(outer)+len(inner))
+	for v := range outer {
+		merged[v] = true
+	}
+	for v := range inner {
+		merged[v] = true
+	}
+	return merged
+}
+
 func paramVar(pkg *invariants.TypedPackage, expr ast.Expr, params map[*types.Var]bool) *types.Var {
 	if len(params) == 0 {
 		return nil
@@ -124,30 +141,18 @@ func isParamData(pkg *invariants.TypedPackage, expr ast.Expr, params map[*types.
 	return ok && sel.Sel.Name == "Data" && paramVar(pkg, sel.X, params) != nil
 }
 
-func isCloneCall(expr ast.Expr) bool {
-	call, ok := expr.(*ast.CallExpr)
-	if !ok {
-		return false
-	}
-	sel, ok := call.Fun.(*ast.SelectorExpr)
-	return ok && sel.Sel.Name == "Clone" && len(call.Args) == 0
-}
-
 func checkAssign(r *invariants.Run, pkg *invariants.TypedPackage, stmt *ast.AssignStmt, fn string, params map[*types.Var]bool) {
 	if len(params) == 0 {
 		return
 	}
-	for i, lhs := range stmt.Lhs {
+	for _, lhs := range stmt.Lhs {
 		if sel, ok := lhs.(*ast.SelectorExpr); ok && paramVar(pkg, sel.X, params) != nil {
-			r.ReportAt(lhs.Pos(), fn, "%s assigns directly to a *toolrejection.ToolReject parameter field; clone it first", fn)
+			r.ReportAt(lhs.Pos(), fn, "%s assigns directly to a *toolrejection.ToolReject parameter field; copy to a new variable with Clone()", fn)
 			continue
 		}
 		if idx, ok := lhs.(*ast.IndexExpr); ok && isParamData(pkg, idx.X, params) {
-			r.ReportAt(lhs.Pos(), fn, "%s writes directly into a *toolrejection.ToolReject parameter Data map; clone it first", fn)
+			r.ReportAt(lhs.Pos(), fn, "%s writes directly into a *toolrejection.ToolReject parameter Data map; copy to a new variable with Clone()", fn)
 			continue
-		}
-		if v := paramVar(pkg, lhs, params); v != nil && i < len(stmt.Rhs) && isCloneCall(stmt.Rhs[i]) {
-			delete(params, v)
 		}
 	}
 }
