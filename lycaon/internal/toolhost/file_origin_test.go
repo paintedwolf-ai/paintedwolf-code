@@ -472,6 +472,10 @@ func (unreadableOrigins) ExternalCustody(context.Context, string, string) (evide
 	return nil, errOriginsUnreadable
 }
 
+func (unreadableOrigins) EvidenceVersion(context.Context, string) (evidence.CustodyVersion, error) {
+	return evidence.CustodyVersion{}, errOriginsUnreadable
+}
+
 // Without the origin of the source, no file appears or changes, and the agent
 // reads why.
 func TestFilesOfUnreadableOriginStayAsTheyAre(t *testing.T) {

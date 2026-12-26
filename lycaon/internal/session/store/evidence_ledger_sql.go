@@ -31,10 +31,11 @@ type storedLineRangesPayload struct {
 	Surface          string            `json:"surface,omitempty"`
 	ArtifactID       string            `json:"artifact_id,omitempty"`
 	FrameIndex       int               `json:"frame_index,omitempty"`
-	UntrustedContent bool              `json:"untrusted_content,omitempty"`
-	ExternalCustody  bool              `json:"external_custody,omitempty"`
-	CustodyTree      bool              `json:"custody_tree,omitempty"`
-	CustodySeq       int               `json:"custody_seq,omitempty"`
+	UntrustedContent  bool `json:"untrusted_content,omitempty"`
+	ExternalCustody   bool `json:"external_custody,omitempty"`
+	CustodyTree       bool `json:"custody_tree,omitempty"`
+	CustodySeq        int  `json:"custody_seq,omitempty"`
+	CustodyCoversUpTo *int `json:"custody_covers_up_to,omitempty"`
 }
 
 func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {
@@ -53,10 +54,11 @@ func evidenceLineRanges(rec evidence.Record) storedLineRangesPayload {
 		Surface:          rec.Surface,
 		ArtifactID:       rec.ArtifactID,
 		FrameIndex:       rec.FrameIndex,
-		UntrustedContent: aux.UntrustedContent,
-		ExternalCustody:  aux.ExternalCustody,
-		CustodyTree:      aux.CustodyTree,
-		CustodySeq:       aux.CustodySeq,
+		UntrustedContent:  aux.UntrustedContent,
+		ExternalCustody:   aux.ExternalCustody,
+		CustodyTree:       aux.CustodyTree,
+		CustodySeq:        aux.CustodySeq,
+		CustodyCoversUpTo: aux.CustodyCoversUpTo,
 	}
 }
 
@@ -98,10 +100,11 @@ func unmarshalEvidenceLineRanges(raw string, rec *evidence.Record) error {
 		GrepLines:        payload.GrepLines,
 		PathTiers:        payload.PathTiers,
 		PathRoots:        payload.PathRoots,
-		UntrustedContent: payload.UntrustedContent,
-		ExternalCustody:  payload.ExternalCustody,
-		CustodyTree:      payload.CustodyTree,
-		CustodySeq:       payload.CustodySeq,
+		UntrustedContent:  payload.UntrustedContent,
+		ExternalCustody:   payload.ExternalCustody,
+		CustodyTree:       payload.CustodyTree,
+		CustodySeq:        payload.CustodySeq,
+		CustodyCoversUpTo: payload.CustodyCoversUpTo,
 	})
 	rec.Surface = payload.Surface
 	rec.ArtifactID = payload.ArtifactID

@@ -20,10 +20,7 @@ import (
 
 type programCustodyReader interface {
 	ExternalCustody(ctx context.Context, sessionID, projectDir string) (evidence.RecordedOrigins, error)
-}
-
-type programCustodyVersioner interface {
-	EvidenceVersion(ctx context.Context, sessionID string) (int64, error)
+	EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error)
 }
 
 type ProgramProvenance interface {
@@ -47,7 +44,7 @@ type programProvenanceState struct {
 	areas                [2]projectroot.SessionAreas
 	storedMu             sync.Mutex
 	stored               evidence.RecordedOrigins
-	storedVersions       map[string]int64
+	storedVersions       map[string]evidence.CustodyVersion
 	storedSeqs           map[string]int
 	custodyErr           error
 	fallback             programFallbackRecorder

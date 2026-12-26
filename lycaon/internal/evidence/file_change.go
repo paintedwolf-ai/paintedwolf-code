@@ -82,6 +82,13 @@ func BeginFileChanges(ctx context.Context) (func(...FileChange), error) {
 	return func(...FileChange) {}, nil
 }
 
+// CustodyVersion summarizes a session's custody ledger state in O(1) so
+// callers can skip reloading the full ledger when nothing new has arrived.
+type CustodyVersion struct {
+	MaxCustodySeq int
+	HasStaged     bool
+}
+
 // RecordedOrigins is what earlier commands recorded about where files came from.
 type RecordedOrigins interface {
 	// Of returns the outside addresses that a file came from.
@@ -89,12 +96,19 @@ type RecordedOrigins interface {
 	// Within lists the files and folders inside a folder that were recorded by
 	// themselves, by their path in that folder.
 	Within(folder string) []FileOrigin
+	// MaxCustodySeq returns the highest custody sequence number present in this
+	// snapshot of the ledger.
+	MaxCustodySeq() int
 }
 
 // LedgerOrigins reads the origins that a ledger holds.
 type LedgerOrigins struct {
 	Ledger Ledger
 	Roots  CitationRoots
+}
+
+func (l LedgerOrigins) MaxCustodySeq() int {
+	return l.Ledger.MaxCustodySeq()
 }
 
 func (l LedgerOrigins) Of(path string) []string {

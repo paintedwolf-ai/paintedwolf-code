@@ -50,6 +50,10 @@ CREATE TABLE invocation_program_publication_fallbacks (
 CREATE INDEX idx_program_publication_fallbacks_session
     ON invocation_program_publication_fallbacks(session_id);
 
+CREATE INDEX IF NOT EXISTS idx_evidence_records_custody_seq
+    ON evidence_records(session_id, CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER))
+    WHERE json_extract(line_ranges, '$.custody_seq') IS NOT NULL;
+
 CREATE TRIGGER invocation_program_publications_no_abandon_with_fallback
 BEFORE UPDATE OF state ON invocation_program_publications
 WHEN NEW.state = 'abandoned'

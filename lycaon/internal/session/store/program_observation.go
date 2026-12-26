@@ -144,12 +144,7 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	if err != nil {
 		return nil, err
 	}
-	if filtered, err := filterSupersededLocalOrigins(ctx, q, sessionID, roots, prov.Origins); err != nil {
-		return nil, err
-	} else {
-		prov.Origins = filtered
-	}
-	recs := evidence.BuildProgramProvenanceRecords(roots, prov)
+	recs := evidence.BuildProgramProvenanceRecordsForSession(roots, sessionID, prov)
 	var inserted []evidence.Record
 	for i := range recs {
 		rec := &recs[i]
@@ -178,45 +173,26 @@ func (ev *sqlEvidence) writeProgramProvenance(ctx context.Context, q *db.Queries
 	return inserted, nil
 }
 
-// filterSupersededLocalOrigins drops "no outside origin" entries inside the
-// write transaction when another command has already recorded a newer custody
-// entry for the same path since the content was written.
-func filterSupersededLocalOrigins(ctx context.Context, q *db.Queries, sessionID string, roots evidence.CitationRoots, origins []evidence.FileOrigin) ([]evidence.FileOrigin, error) {
-	hasGuarded := false
-	for _, origin := range origins {
-		if len(origin.URLs) == 0 && origin.ObservedCustodySeqs != nil {
-			if _, ok := origin.ObservedCustodySeqs[sessionID]; ok {
-				hasGuarded = true
-				break
-			}
-		}
-	}
-	if !hasGuarded {
-		return origins, nil
-	}
-	metaLedger, err := loadMetadataLedger(ctx, q, sessionID, roots)
+// EvidenceVersion returns the session's highest committed custody_seq and
+// whether any staged program publication holds an uncommitted custody
+// reservation, each via an O(1) covering-index seek.
+func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
+	maxSeq, err := ev.core.queries.MaxCustodySeq(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return evidence.CustodyVersion{}, err
 	}
-	filtered := make([]evidence.FileOrigin, 0, len(origins))
-	for _, origin := range origins {
-		if len(origin.URLs) == 0 && origin.ObservedCustodySeqs != nil {
-			if obsSeq, ok := origin.ObservedCustodySeqs[sessionID]; ok {
-				if metaLedger.LatestCustodySeq(roots, origin.Path, origin.Folder) > obsSeq {
-					continue
-				}
-			}
-		}
-		filtered = append(filtered, origin)
+	primaryStaged, err := ev.core.queries.MaxPrimaryStagedProgramCustodyStart(ctx, sessionID)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
 	}
-	return filtered, nil
-}
-
-// EvidenceVersion returns the count of append-only evidence records for
-// sessionID so callers can check whether new records were written without
-// reloading the full ledger.
-func (ev *sqlEvidence) EvidenceVersion(ctx context.Context, sessionID string) (int64, error) {
-	return ev.core.queries.CountEvidenceRecords(ctx, sessionID)
+	sharedStaged, err := ev.core.queries.MaxSharedStagedProgramCustodyStart(ctx, sessionID)
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	return evidence.CustodyVersion{
+		MaxCustodySeq: int(maxSeq),
+		HasStaged:     primaryStaged > 0 || sharedStaged > 0,
+	}, nil
 }
 
 // ExternalCustody reads the session's record of files that came from outside.

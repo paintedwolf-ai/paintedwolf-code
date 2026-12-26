@@ -3348,6 +3348,9 @@ CREATE INDEX IF NOT EXISTS idx_evidence_records_session_path ON evidence_records
 CREATE INDEX IF NOT EXISTS idx_evidence_records_live ON evidence_records(session_id) WHERE superseded_by IS NULL;
 CREATE INDEX IF NOT EXISTS idx_evidence_records_content_blob
     ON evidence_records(project_id, content_blob_sha256) WHERE content_blob_sha256 != '';
+CREATE INDEX IF NOT EXISTS idx_evidence_records_custody_seq
+    ON evidence_records(session_id, CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER))
+    WHERE json_extract(line_ranges, '$.custody_seq') IS NOT NULL;
 
 CREATE TRIGGER IF NOT EXISTS evidence_records_project_session_insert
 BEFORE INSERT ON evidence_records

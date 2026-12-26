@@ -37,14 +37,12 @@ func (r *programRun) storedCustody(ctx context.Context) (evidence.RecordedOrigin
 	r.provenance.storedMu.Lock()
 	defer r.provenance.storedMu.Unlock()
 	if r.provenance.stored != nil && r.custody != nil {
-		if versioner, ok := r.custody.(programCustodyVersioner); ok {
-			unchanged, err := r.custodyVersionsMatchLocked(ctx, versioner)
-			if err != nil {
-				return nil, nil, err
-			}
-			if unchanged {
-				return r.provenance.stored, maps.Clone(r.provenance.storedSeqs), nil
-			}
+		unchanged, err := r.custodyVersionsMatchLocked(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if unchanged {
+			return r.provenance.stored, maps.Clone(r.provenance.storedSeqs), nil
 		}
 	}
 	stored, versions, seqs, err := r.readStoredCustody(ctx, r.custody)
@@ -67,7 +65,7 @@ func (r *programRun) custodySessionIDs() []string {
 	return ids
 }
 
-func (r *programRun) custodyVersionsMatchLocked(ctx context.Context, versioner programCustodyVersioner) (bool, error) {
+func (r *programRun) custodyVersionsMatchLocked(ctx context.Context) (bool, error) {
 	ids := r.custodySessionIDs()
 	if len(ids) == 0 {
 		return true, nil
@@ -76,11 +74,12 @@ func (r *programRun) custodyVersionsMatchLocked(ctx context.Context, versioner p
 		return false, nil
 	}
 	for _, id := range ids {
-		ver, err := versioner.EvidenceVersion(ctx, id)
+		ver, err := r.custody.EvidenceVersion(ctx, id)
 		if err != nil {
 			return false, err
 		}
-		if prev, ok := r.provenance.storedVersions[id]; !ok || prev != ver {
+		prev, ok := r.provenance.storedVersions[id]
+		if !ok || ver.HasStaged || prev.HasStaged || prev.MaxCustodySeq != ver.MaxCustodySeq {
 			return false, nil
 		}
 	}
@@ -92,33 +91,28 @@ func (r *programRun) storedCustodyFrom(ctx context.Context, store programCustody
 	return stored, seqs, err
 }
 
-func (r *programRun) readStoredCustody(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, map[string]int64, map[string]int, error) {
+func (r *programRun) readStoredCustody(ctx context.Context, store programCustodyReader) (evidence.RecordedOrigins, map[string]evidence.CustodyVersion, map[string]int, error) {
 	var stored sessionOrigins
 	ids := r.custodySessionIDs()
 	if store == nil || len(ids) == 0 {
 		return stored, nil, nil, nil
 	}
-	versioner, hasVersioner := store.(programCustodyVersioner)
-	versions := make(map[string]int64, len(ids))
+	versions := make(map[string]evidence.CustodyVersion, len(ids))
 	seqs := make(map[string]int, len(ids))
 	for _, id := range ids {
-		if hasVersioner {
-			// Read the version before loading the ledger so a concurrent write
-			// during the load leaves an older version cached and triggers a
-			// refresh on the next check.
-			ver, err := versioner.EvidenceVersion(ctx, id)
-			if err != nil {
-				return nil, nil, nil, err
-			}
-			versions[id] = ver
+		// Read the version before loading the ledger so a concurrent write
+		// during the load leaves an older version cached and triggers a
+		// refresh on the next check.
+		ver, err := store.EvidenceVersion(ctx, id)
+		if err != nil {
+			return nil, nil, nil, err
 		}
+		versions[id] = ver
 		origins, err := store.ExternalCustody(ctx, id, r.projectDir())
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if lo, ok := origins.(evidence.LedgerOrigins); ok {
-			seqs[id] = lo.Ledger.MaxCustodySeq()
-		}
+		seqs[id] = origins.MaxCustodySeq()
 		stored = append(stored, origins)
 	}
 	return stored, versions, seqs, nil
@@ -143,25 +137,38 @@ func (s sessionOrigins) Within(folder string) []evidence.FileOrigin {
 	return within
 }
 
+func (s sessionOrigins) MaxCustodySeq() int {
+	var maxSeq int
+	for _, origins := range s {
+		if seq := origins.MaxCustodySeq(); seq > maxSeq {
+			maxSeq = seq
+		}
+	}
+	return maxSeq
+}
+
 // fileChangeObserver follows the origin of files through one operation of a
-// command. Stored origins are verified before any effect and refreshed if new
-// ledger records arrive before the change is recorded.
+// command. Content taken from a file carries the union of origins known before
+// the operation and when it is recorded; a local ("no origin") replacement
+// covers only what was known before the operation started.
 func (r *programRun) fileChangeObserver(ctx context.Context, tracker *opProvenanceTracker) func() (func(...evidence.FileChange), error) {
 	return sync.OnceValues(func() (func(...evidence.FileChange), error) {
-		if _, _, err := r.storedCustody(ctx); err != nil {
+		beforeStored, beforeSeqs, err := r.storedCustody(ctx)
+		if err != nil {
 			return nil, unreadableOrigins(ctx, err)
 		}
 		return func(changes ...evidence.FileChange) {
 			if len(changes) == 0 {
 				return
 			}
-			stored, seqs, err := r.storedCustody(context.WithoutCancel(ctx))
+			afterStored, _, err := r.storedCustody(context.WithoutCancel(ctx))
 			if err != nil {
 				r.recordCustodyError(err)
 				return
 			}
+			combined := sessionOrigins{beforeStored, afterStored}
 			for _, change := range changes {
-				r.recordFileChange(change, tracker, stored, seqs)
+				r.recordFileChange(change, tracker, combined, beforeSeqs)
 			}
 		}, nil
 	})

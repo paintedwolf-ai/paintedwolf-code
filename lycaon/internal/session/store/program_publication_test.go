@@ -552,3 +552,65 @@ func TestProgramPublicationFallbackMergesSameFolderURLs(t *testing.T) {
 		t.Fatalf("recovered custody for out/file.txt = %v, want %v", urls, want)
 	}
 }
+
+func TestEvidenceVersionUsesCoveringIndexPlan(t *testing.T) {
+	ctx := t.Context()
+	st := newSQLTestStore(t)
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	explainPlan := func(query string, args ...any) string {
+		rows, err := st.DB().QueryContext(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+		testutil.FailErr(t, "explain query plan", err)
+		defer func() { _ = rows.Close() }()
+		var lines []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			testutil.FailErr(t, "scan plan", rows.Scan(&id, &parent, &notused, &detail))
+			lines = append(lines, detail)
+		}
+		testutil.FailErr(t, "plan rows err", rows.Err())
+		return strings.Join(lines, "\n")
+	}
+
+	maxSeqPlan := explainPlan(
+		`SELECT CAST(COALESCE(MAX(CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER)), 0) AS INTEGER) AS max_custody_seq
+		 FROM evidence_records
+		 WHERE session_id = ? AND json_extract(line_ranges, '$.custody_seq') IS NOT NULL`,
+		sess.ID,
+	)
+	if !strings.Contains(maxSeqPlan, "USING COVERING INDEX idx_evidence_records_custody_seq") || strings.Contains(maxSeqPlan, "SCAN ") {
+		t.Fatalf("MaxCustodySeq query plan must use covering index without scan:\n%s", maxSeqPlan)
+	}
+
+	ver0, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
+	testutil.FailErr(t, "initial version", err)
+	if ver0.MaxCustodySeq != 0 || ver0.HasStaged {
+		t.Fatalf("initial EvidenceVersion = %+v, want {MaxCustodySeq:0 HasStaged:false}", ver0)
+	}
+
+	const progID = "prog-ver-check"
+	seedPublicationProgram(t, st, sess.ID, progID)
+	target := evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: sess.WorkspacePath}
+	testutil.FailErr(t, "begin", st.Evidence.BeginProgramPublication(ctx, sess.ID, progID))
+	testutil.FailErr(t, "stage", st.Evidence.StageProgramPublication(ctx, target, evidence.ProgramHTTPProvenance{
+		ProgramID:        progID,
+		ObservedURLs:     []string{"https://example.test/doc"},
+		UntrustedContent: true,
+		Origins:          []evidence.FileOrigin{{Path: "doc.txt", URLs: []string{"https://example.test/doc"}}},
+	}))
+
+	verStaged, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
+	testutil.FailErr(t, "staged version", err)
+	if !verStaged.HasStaged {
+		t.Fatalf("staged EvidenceVersion = %+v, want HasStaged=true", verStaged)
+	}
+
+	testutil.FailErr(t, "commit", st.Evidence.CommitProgramPublication(ctx, sess.ID, progID))
+	verCommitted, err := st.Evidence.EvidenceVersion(ctx, sess.ID)
+	testutil.FailErr(t, "committed version", err)
+	if verCommitted.MaxCustodySeq == 0 || verCommitted.HasStaged {
+		t.Fatalf("committed EvidenceVersion = %+v, want MaxCustodySeq>0 and HasStaged=false", verCommitted)
+	}
+}

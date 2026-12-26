@@ -223,6 +223,14 @@ type FileOrigin struct {
 // program: what its output received from outside, and one record for all files,
 // or all folders, that share an origin.
 func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenance) []Record {
+	return BuildProgramProvenanceRecordsForSession(roots, "", prov)
+}
+
+// BuildProgramProvenanceRecordsForSession constructs the ledger records of one
+// command program for sessionID, stamping CoversUpTo on local ("no origin")
+// records from ObservedCustodySeqs[sessionID] so readers never let them cover
+// a concurrent newer origin record.
+func BuildProgramProvenanceRecordsForSession(roots CitationRoots, sessionID string, prov ProgramHTTPProvenance) []Record {
 	var recs []Record
 	if prov.UntrustedContent || len(prov.ObservedURLs) > 0 {
 		rec := programHTTPRecord(prov, prov.ObservedURLs)
@@ -232,8 +240,17 @@ func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenan
 	shared := map[string]int{}
 	for _, origin := range prov.Origins {
 		id := custodyIdentity(roots, origin.Path)
+		var covers *int
+		coversKey := ""
+		if len(origin.URLs) == 0 && sessionID != "" && origin.ObservedCustodySeqs != nil {
+			if obsSeq, ok := origin.ObservedCustodySeqs[sessionID]; ok {
+				v := obsSeq
+				covers = &v
+				coversKey = strconv.Itoa(obsSeq)
+			}
+		}
 		// A record can hold one path of each name, so every root has its own.
-		key := strconv.FormatBool(origin.Folder) + "\n" + id.RootID + "\n" + strings.Join(origin.URLs, "\n")
+		key := strconv.FormatBool(origin.Folder) + "\n" + id.RootID + "\n" + coversKey + "\n" + strings.Join(origin.URLs, "\n")
 		at, ok := shared[key]
 		if !ok {
 			rec := programLocalRecord(prov)
@@ -242,6 +259,7 @@ func BuildProgramProvenanceRecords(roots CitationRoots, prov ProgramHTTPProvenan
 				rec.Custody.External = true
 			}
 			rec.Custody.Tree = origin.Folder
+			rec.Custody.CoversUpTo = covers
 			at = len(recs)
 			shared[key] = at
 			recs = append(recs, rec)

@@ -6,12 +6,12 @@ FROM evidence_records
 WHERE session_id = ?
 ORDER BY ordinal ASC;
 
--- CountEvidenceRecords returns the count of a session's append-only evidence
--- records so callers can detect new writes without reloading the full ledger.
--- name: CountEvidenceRecords :one
-SELECT CAST(COUNT(*) AS INTEGER) AS record_count
+-- MaxCustodySeq returns the highest custody_seq recorded in a session's
+-- evidence ledger via a single covering-index seek.
+-- name: MaxCustodySeq :one
+SELECT CAST(COALESCE(MAX(CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER)), 0) AS INTEGER) AS max_custody_seq
 FROM evidence_records
-WHERE session_id = ?;
+WHERE session_id = ? AND json_extract(line_ranges, '$.custody_seq') IS NOT NULL;
 
 -- name: HasUntrustedEvidence :one
 SELECT EXISTS (

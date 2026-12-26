@@ -25,6 +25,7 @@ import (
 type fakeProvenanceStore struct {
 	mu         sync.Mutex
 	custody    map[string][]string
+	custodySeq int
 	custodyErr error
 }
 
@@ -36,21 +37,35 @@ func (f *fakeProvenanceStore) seed(sessionID, path string, urls ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.custody[sessionID+"\x00"+path] = append([]string(nil), urls...)
+	f.custodySeq++
+}
+
+func (f *fakeProvenanceStore) EvidenceVersion(_ context.Context, _ string) (evidence.CustodyVersion, error) {
+	f.mu.Lock()
+	err := f.custodyErr
+	seq := f.custodySeq
+	f.mu.Unlock()
+	if err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	return evidence.CustodyVersion{MaxCustodySeq: seq}, nil
 }
 
 func (f *fakeProvenanceStore) ExternalCustody(_ context.Context, sessionID, _ string) (evidence.RecordedOrigins, error) {
 	f.mu.Lock()
 	err := f.custodyErr
+	seq := f.custodySeq
 	f.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	return fakeOrigins{store: f, session: sessionID}, nil
+	return fakeOrigins{store: f, session: sessionID, seq: seq}, nil
 }
 
 type fakeOrigins struct {
 	store   *fakeProvenanceStore
 	session string
+	seq     int
 }
 
 func (o fakeOrigins) Of(path string) []string {
@@ -60,6 +75,8 @@ func (o fakeOrigins) Of(path string) []string {
 }
 
 func (fakeOrigins) Within(string) []evidence.FileOrigin { return nil }
+
+func (o fakeOrigins) MaxCustodySeq() int { return o.seq }
 
 func TestOpTrackerContextAndNilSafety(t *testing.T) {
 	//nolint:staticcheck // SA1012: nil Context is the case under test.
@@ -636,6 +653,13 @@ func (c *cancelCheckingProvenance) ExternalCustody(ctx context.Context, sessionI
 		return nil, err
 	}
 	return c.fakeProvenanceStore.ExternalCustody(ctx, sessionID, projectDir)
+}
+
+func (c *cancelCheckingProvenance) EvidenceVersion(ctx context.Context, sessionID string) (evidence.CustodyVersion, error) {
+	if err := ctx.Err(); err != nil {
+		return evidence.CustodyVersion{}, err
+	}
+	return c.fakeProvenanceStore.EvidenceVersion(ctx, sessionID)
 }
 
 func (c *cancelCheckingProvenance) CommitProgramHTTPProvenance(ctx context.Context, _ evidence.ProgramProvenanceTarget, prov evidence.ProgramHTTPProvenance) (string, error) {

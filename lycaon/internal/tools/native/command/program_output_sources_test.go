@@ -109,6 +109,10 @@ func (noopProgramProvenance) ExternalCustody(context.Context, string, string) (e
 	return sessionOrigins{}, nil
 }
 
+func (noopProgramProvenance) EvidenceVersion(context.Context, string) (evidence.CustodyVersion, error) {
+	return evidence.CustodyVersion{}, nil
+}
+
 func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {
 	db := testdbfixture.Open(t, "source-redaction.db")
 	testdbseed.InsertSession(t, db, "sess-redacted", testdbseed.DefaultProjectID)

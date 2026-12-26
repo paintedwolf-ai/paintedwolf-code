@@ -10,21 +10,6 @@ import (
 	"database/sql"
 )
 
-const countEvidenceRecords = `-- name: CountEvidenceRecords :one
-SELECT CAST(COUNT(*) AS INTEGER) AS record_count
-FROM evidence_records
-WHERE session_id = ?
-`
-
-// CountEvidenceRecords returns the count of a session's append-only evidence
-// records so callers can detect new writes without reloading the full ledger.
-func (q *Queries) CountEvidenceRecords(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countEvidenceRecords, sessionID)
-	var record_count int64
-	err := row.Scan(&record_count)
-	return record_count, err
-}
-
 const findSourceDeliveryHandle = `-- name: FindSourceDeliveryHandle :one
 SELECT handle
 FROM evidence_records
@@ -220,6 +205,21 @@ func (q *Queries) MarkEvidenceRecordSuperseded(ctx context.Context, arg MarkEvid
 		arg.Handle_2,
 	)
 	return err
+}
+
+const maxCustodySeq = `-- name: MaxCustodySeq :one
+SELECT CAST(COALESCE(MAX(CAST(json_extract(line_ranges, '$.custody_seq') AS INTEGER)), 0) AS INTEGER) AS max_custody_seq
+FROM evidence_records
+WHERE session_id = ? AND json_extract(line_ranges, '$.custody_seq') IS NOT NULL
+`
+
+// MaxCustodySeq returns the highest custody_seq recorded in a session's
+// evidence ledger via a single covering-index seek.
+func (q *Queries) MaxCustodySeq(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, maxCustodySeq, sessionID)
+	var max_custody_seq int64
+	err := row.Scan(&max_custody_seq)
+	return max_custody_seq, err
 }
 
 const nextEvidenceOrdinalForKind = `-- name: NextEvidenceOrdinalForKind :one

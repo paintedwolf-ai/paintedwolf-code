@@ -8,10 +8,11 @@ type RecordAux struct {
 	URLsShown        []string
 	GrepLines        map[string]map[int]string
 	PathTiers        map[string]string
-	UntrustedContent bool
-	ExternalCustody  bool
-	CustodyTree      bool
-	CustodySeq       int
+	UntrustedContent  bool
+	ExternalCustody   bool
+	CustodyTree       bool
+	CustodySeq        int
+	CustodyCoversUpTo *int
 	// PathRoots maps a stored path key to its root ID for keys whose
 	// root differs from the record's primary RootID; empty values mark
 	// unrooted tokens.
@@ -31,6 +32,10 @@ func CloneRecordForStore(rec Record) RecordAux {
 		CustodyTree:      cloned.Custody.Tree,
 		CustodySeq:       cloned.Custody.Seq,
 		PathRoots:        cloned.rooted.owners,
+	}
+	if cloned.Custody.CoversUpTo != nil {
+		v := *cloned.Custody.CoversUpTo
+		out.CustodyCoversUpTo = &v
 	}
 	if cloned.grepLines != nil {
 		out.GrepLines = make(map[string]map[int]string, len(cloned.grepLines))
@@ -96,5 +101,9 @@ func ApplyRecordAux(rec *Record, aux RecordAux) {
 	}
 	if aux.CustodySeq > 0 {
 		rec.Custody.Seq = aux.CustodySeq
+	}
+	if aux.CustodyCoversUpTo != nil {
+		v := *aux.CustodyCoversUpTo
+		rec.Custody.CoversUpTo = &v
 	}
 }

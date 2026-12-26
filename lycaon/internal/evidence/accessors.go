@@ -345,12 +345,41 @@ func ContentPathsForRecord(rec Record) []string {
 	}
 }
 
-// ExternalCustodyURLs returns external URLs recorded on the latest external-custody
-// record for any of paths, unless replaced by a later whole-file local write or delete.
+type governingCustody struct {
+	rec   Record
+	spec  int
+	order int
+}
+
+func (r governingCustody) covers(e governingCustody) bool {
+	if r.rec.Custody.Seq == e.rec.Custody.Seq {
+		return r.spec > e.spec || (r.spec == e.spec && r.order > e.order)
+	}
+	return r.rec.Custody.Seq > e.rec.Custody.Seq && e.rec.Custody.Seq <= r.rec.EffectiveCoversUpTo()
+}
+
+func (ev Ledger) collectCustody(p string, tree bool, spec int, dst []governingCustody) []governingCustody {
+	handles := ev.byPathOrder[p]
+	if len(handles) == 0 {
+		handles = ev.ByPath[p]
+	}
+	for i, h := range handles {
+		rec, ok := ev.Handles[h]
+		if !ok || rec.SupersededBy != "" || !ReplacesWholeFileCustody(rec) || rec.Custody.Tree != tree {
+			continue
+		}
+		dst = append(dst, governingCustody{rec: rec, spec: spec, order: i})
+	}
+	return dst
+}
+
+// ExternalCustodyURLs returns external URLs from every live external-custody
+// record governing any of paths that has not been covered by a newer (or,
+// within the same custody sequence, more specific) whole-file replacement.
 // Partial local mutations (edit, replace_lines, jq_edit, code_rewrite) preserve
 // existing external custody on the remaining file content, while a whole-file
 // replacement (write, restore_version, delete, or a newer external download)
-// supersedes older custody for that path.
+// supersedes older custody up to its EffectiveCoversUpTo bound.
 func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 	if len(paths) == 0 || len(ev.ByPath) == 0 {
 		return nil
@@ -373,15 +402,26 @@ func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 		if p == "" {
 			continue
 		}
-		decisive, found := ev.latestCustody(p, false)
+		records := ev.collectCustody(p, false, len(p)+1, nil)
 		// A tree covers the directory itself (its listing names what arrived) and every path below it.
 		for dir := p; dir != ""; dir = FolderOfKey(dir) {
-			if tree, ok := ev.latestCustody(dir, true); ok && (!found || tree.Custody.Seq > decisive.Custody.Seq) {
-				decisive, found = tree, true
-			}
+			records = ev.collectCustody(dir, true, len(dir), records)
 		}
-		if found && decisive.Custody.External {
-			for _, u := range ObservedURLsForRecord(decisive) {
+		for i, candidate := range records {
+			if !candidate.rec.Custody.External {
+				continue
+			}
+			covered := false
+			for j, other := range records {
+				if i != j && other.covers(candidate) {
+					covered = true
+					break
+				}
+			}
+			if covered {
+				continue
+			}
+			for _, u := range ObservedURLsForRecord(candidate.rec) {
 				addURL(u)
 			}
 		}
@@ -419,38 +459,6 @@ func (ev Ledger) MaxCustodySeq() int {
 		}
 	}
 	return maxSeq
-}
-
-// LatestCustodySeq returns the highest custody sequence number currently
-// governing rawPath (and, when folder is true, any path recorded inside it).
-func (ev Ledger) LatestCustodySeq(roots CitationRoots, rawPath string, folder bool) int {
-	p := CustodyKey(roots, rawPath)
-	if p == "" {
-		return 0
-	}
-	var seq int
-	if rec, ok := ev.latestCustody(p, false); ok && rec.Custody.Seq > seq {
-		seq = rec.Custody.Seq
-	}
-	for dir := p; dir != ""; dir = FolderOfKey(dir) {
-		if tree, ok := ev.latestCustody(dir, true); ok && tree.Custody.Seq > seq {
-			seq = tree.Custody.Seq
-		}
-	}
-	if folder {
-		for key := range ev.ByPath {
-			if _, ok := KeyInFolder(p, key); !ok {
-				continue
-			}
-			if rec, ok := ev.latestCustody(key, false); ok && rec.Custody.Seq > seq {
-				seq = rec.Custody.Seq
-			}
-			if tree, ok := ev.latestCustody(key, true); ok && tree.Custody.Seq > seq {
-				seq = tree.Custody.Seq
-			}
-		}
-	}
-	return seq
 }
 
 // ReplacesWholeFileCustody reports whether rec replaces whole-file custody on its indexed paths.
