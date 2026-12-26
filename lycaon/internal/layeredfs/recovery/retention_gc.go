@@ -251,7 +251,7 @@ func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, worker
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	proof, err := inspectWorkingStorage(backingDir, manifest)
+	proof, err := c.inspectWorkingStorage(ctx, viewID, backingDir, manifest)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
@@ -29,13 +30,19 @@ func (m *Manager) proveBranchStorage(ctx context.Context, jobID, root string) (*
 	if err != nil {
 		return nil, err
 	}
-	proof, err := services.recovery.ProveWorkerRelease(ctx, jobID)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
-	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
+	}
+	var roots []layeredfs.RootSpec
+	if disconnectedMount(meta) {
+		for _, source := range meta.Roots {
+			roots = append(roots, layeredfs.RootSpec{ID: source.ID, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
+		}
+	}
+	proof, err := services.recovery.ProveWorkerRelease(ctx, jobID, roots)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	if path := proof.BackingDir(); path != "" {
 		initial := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name())
@@ -59,6 +66,13 @@ func verifyMountStorage(root string, meta JobMeta, proof *recovery.WorkingProof)
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && meta.Release != nil {
 		return nil
 	} else if err != nil {
+		return err
+	}
+	return verifyMountTargets(root, meta)
+}
+
+func verifyMountTargets(root string, meta JobMeta) error {
+	if err := RefuseMountedBranch(root); err != nil {
 		return err
 	}
 	layout, err := layoutFromJobMeta(meta)

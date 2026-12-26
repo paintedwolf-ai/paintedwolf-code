@@ -143,12 +143,25 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
-	if err != nil {
-		return SandboxLayout{}, err
+	var binding *Binding
+	if disconnectedMount(meta) {
+		// The previous view can resume only while its working log and files
+		// are intact. Reuse its empty mount targets without replacing metadata.
+		if err := m.checkFolder(ctx, branchRoot); err != nil {
+			return SandboxLayout{}, err
+		}
+		if err := verifyMountTargets(branchRoot, meta); err != nil {
+			return SandboxLayout{}, err
+		}
+		binding = &Binding{ID: jobIDForBranch(branchRoot), Root: branchRoot}
+	} else {
+		binding, err = m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+		if err != nil {
+			return SandboxLayout{}, err
+		}
 	}
 	if err := restore(ctx, layout, binding.Root); err != nil {
-		if kind != adapter.PreparationMaterialized {
+		if kind != adapter.PreparationMaterialized || binding.preparing == "" {
 			return SandboxLayout{}, err
 		}
 		return SandboxLayout{}, errors.Join(err, binding.discardFailedCopy(context.WithoutCancel(ctx)))

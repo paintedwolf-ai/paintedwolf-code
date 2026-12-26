@@ -1,0 +1,73 @@
+package recovery
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
+	"github.com/lycaon/lycaon/internal/projectroot"
+)
+
+// CheckRepository applies the same reconstruction requirements to
+// repositories inside a copy and those served through a mount.
+func CheckRepository(ctx context.Context, source projectroot.RootRef, rel string, state privategit.RepositoryState, m *checkpoint.Manifest, stores []string) error {
+	if m != nil && rel == "." {
+		saved := m.PrivateGit.Roots[source.ID]
+		if source.IsPrimary {
+			saved = checkpoint.RootGitRefs{HeadRef: m.PrivateGit.HeadRef, Refs: m.PrivateGit.Refs}
+		}
+		ok, err := state.RebuildsFrom(ctx, saved.HeadRef, saved.Refs, stores)
+		if err != nil || ok {
+			return err
+		}
+	}
+	dir, common, err := checkpoint.ResolveGitDirs(filepath.Join(source.Path, filepath.FromSlash(rel)), source.Path)
+	if err != nil {
+		return err
+	}
+	current, err := privategit.ReadRepositoryState(ctx, dir, common, true)
+	if err != nil {
+		return err
+	}
+	if current.Digest() != state.Digest() {
+		return ErrEvictUnsealedWorkRefused
+	}
+	return nil
+}
+
+// Only repositories that were accounted for separately may be left out
+// of the path comparison. A new .git tree in the overlay is worker data.
+func (c *Coordinator) accountMountedGit(ctx context.Context, viewID string, m checkpoint.Manifest, changes []layeredfs.ChangeEntry) ([]layeredfs.ChangeEntry, error) {
+	git := c.cfg.GitManager
+	if git == nil || viewID == "" {
+		return changes, nil
+	}
+	stores := []string{git.Store().ObjectsDir()}
+	for _, spec := range m.SelectedRoots {
+		id := viewID
+		if !spec.IsPrimary {
+			id = privategit.SecondaryViewID(viewID, spec.ID)
+		}
+		states, err := git.DisconnectedRepositories(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		source := projectroot.RootRef{ID: spec.ID, Path: spec.TrunkPath, IsPrimary: spec.IsPrimary}
+		for rel, state := range states {
+			if err := CheckRepository(ctx, source, rel, state, &m, stores); err != nil {
+				return nil, err
+			}
+			files := changes[:0]
+			for _, entry := range changes {
+				_, _, metadata := layeredfs.MatchRepoGitMetadataRel(entry.Path.Rel, rel)
+				if entry.Path.RootID != source.ID || !metadata {
+					files = append(files, entry)
+				}
+			}
+			changes = files
+		}
+	}
+	return changes, nil
+}

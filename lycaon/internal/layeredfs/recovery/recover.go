@@ -115,7 +115,7 @@ func recoverWorkerView(ctx context.Context, c *Coordinator, req RecoverRequest) 
 			ErrWorkerIdentityMismatch, manifest.CheckpointID, manifest.WorkerID, req.WorkerID)
 	}
 
-	quarantined, err := salvageIfInterruptedOrUnsealed(c, &j, prevViewID, prevBacking, manifest)
+	quarantined, err := salvageIfInterruptedOrUnsealed(ctx, c, &j, prevViewID, prevBacking, manifest)
 	if err != nil {
 		return nil, err
 	}

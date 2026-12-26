@@ -135,20 +135,28 @@ func readDurableRepoRecord(mgr *Manager, view *managedView, viewID, repoRel stri
 	if err != nil {
 		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: read %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	var rec durableRepoRecord
-	if err := dec.Decode(&rec); err != nil {
-		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: decode %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return durableRepoRecord{}, false, fmt.Errorf("%w: %w: trailing data in %s", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p)
+	rec, err := decodeRepoRecord(p, raw)
+	if err != nil {
+		return durableRepoRecord{}, false, err
 	}
 	if err := validateDurableRepoRecord(mgr, view, viewID, repoRel, rec); err != nil {
 		return durableRepoRecord{}, false, err
 	}
 	return rec, true, nil
+}
+
+func decodeRepoRecord(p string, raw []byte) (durableRepoRecord, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var rec durableRepoRecord
+	if err := dec.Decode(&rec); err != nil {
+		return durableRepoRecord{}, fmt.Errorf("%w: %w: decode %s: %w", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p, err)
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return durableRepoRecord{}, fmt.Errorf("%w: %w: trailing data in %s", layeredfs.ErrGitPending, ErrInvalidRepoStateRecord, p)
+	}
+	return rec, nil
 }
 
 func writeDurableRepoRecord(mgr *Manager, view *managedView, viewID string, rec durableRepoRecord) error {
