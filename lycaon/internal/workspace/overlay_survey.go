@@ -63,12 +63,10 @@ func inventoryItemToSurveyEntry(branchRoot, childRel string, item consumer.Inven
 
 // OverlaySurveyReadDir lists one branch directory.
 func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([]sandbox.SurveyEntry, error) {
-	branchRoot = strings.TrimSpace(branchRoot)
 	if branchRoot == "" || !filepath.IsAbs(branchRoot) {
 		return nil, fmt.Errorf("absolute branch root required")
 	}
 	branchRoot = filepath.Clean(branchRoot)
-	rel = strings.TrimSpace(rel)
 	if filepath.IsAbs(filepath.FromSlash(rel)) || sandbox.HasParentTraversal(rel) {
 		return nil, fmt.Errorf("invalid branch path %q", rel)
 	}
@@ -145,7 +143,7 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 
 // OverlaySurveyWalk walks a branch, using the indexed consumer overlay when available.
 func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.SurveyOptions, fn func(sandbox.SurveyEntry) (sandbox.SurveyAction, error)) error {
-	branchRoot = filepath.Clean(strings.TrimSpace(branchRoot))
+	branchRoot = filepath.Clean(branchRoot)
 	if eng, rootID, scopedRel, ok := consumer.ResolveBranchEnginePath(branchRoot, "."); ok && eng != nil && eng.HasIndex() {
 		prefix := strings.TrimPrefix(scopedRel, ".")
 		res, err := eng.SurveyBranch(ctx, consumer.SurveyOptions{RootIDs: []string{rootID}, PathPrefix: prefix})

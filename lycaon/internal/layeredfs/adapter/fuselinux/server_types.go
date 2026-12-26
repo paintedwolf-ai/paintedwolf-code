@@ -236,7 +236,7 @@ func (s *Server) InvalidateRelPath(rel string) {
 }
 
 func cleanFuseRel(rel string) string {
-	rel = strings.TrimPrefix(path.Clean(strings.ReplaceAll(strings.TrimSpace(rel), "\\", "/")), "/")
+	rel = strings.TrimPrefix(path.Clean(rel), "/")
 	if rel == "" || rel == "." {
 		return "."
 	}

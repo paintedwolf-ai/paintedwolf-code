@@ -123,7 +123,6 @@ func narrowGrantSubroot(g RootGrant, reqSubroot string) (RootGrant, error) {
 }
 
 func cleanSubrootRel(sub string) string {
-	sub = strings.TrimSpace(sub)
 	if sub == "" || sub == "." {
 		return ""
 	}

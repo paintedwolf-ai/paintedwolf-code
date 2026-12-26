@@ -237,7 +237,7 @@ func (c *Core) Symlink(target string, linkPath QualifiedPath) (EntryAttr, error)
 }
 
 func symlinkPath(c *Core, target string, linkPath QualifiedPath) (EntryAttr, error) {
-	if strings.TrimSpace(target) == "" || strings.ContainsRune(target, 0) {
+	if target == "" || strings.ContainsRune(target, 0) {
 		return EntryAttr{}, syscall.EINVAL
 	}
 	if err := c.barrier.enterMutation(); err != nil {

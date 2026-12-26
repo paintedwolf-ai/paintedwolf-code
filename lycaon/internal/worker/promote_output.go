@@ -54,14 +54,12 @@ func projectConflictForOutput(c PromoteConflict, detail string) api.WorkerMergeC
 func buildPathStatus(assessment PromoteAssessment, applied []string, dropped []string) []api.WorkerPromotePathStatus {
 	appliedSet := map[string]struct{}{}
 	for _, p := range applied {
-		p = strings.TrimSpace(p)
 		if p != "" {
 			appliedSet[p] = struct{}{}
 		}
 	}
 	droppedSet := map[string]struct{}{}
 	for _, p := range dropped {
-		p = strings.TrimSpace(p)
 		if p != "" {
 			droppedSet[p] = struct{}{}
 		}

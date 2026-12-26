@@ -127,7 +127,7 @@ func canonicalPolicyNames(names []string) []string {
 	seen := make(map[string]bool, len(names))
 	var out []string
 	for _, n := range names {
-		n = strings.ToLower(strings.TrimSpace(n))
+		n = strings.ToLower(n)
 		if n != "" && !seen[n] {
 			seen[n] = true
 			out = append(out, n)

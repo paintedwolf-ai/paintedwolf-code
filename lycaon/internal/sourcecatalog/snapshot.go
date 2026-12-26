@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -440,14 +439,10 @@ func combineSnapshots(roots []Root, parts []Snapshot) Snapshot {
 func entryKey(rootID, dir string) string { return rootID + "\x00" + normalizeDir(dir) }
 
 func normalizeDir(dir string) string {
-	dir = strings.TrimSpace(filepath.ToSlash(dir))
 	if dir == "" {
 		return "."
 	}
-	if fs.ValidPath(dir) {
-		return dir
-	}
-	return strings.TrimPrefix(path.Clean("/"+dir), "/")
+	return dir
 }
 
 func underDir(candidate, dir string) bool {

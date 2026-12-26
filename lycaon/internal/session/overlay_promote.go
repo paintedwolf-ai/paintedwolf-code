@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -342,7 +341,7 @@ func ResolveWorkerSummaryStatus(ctx context.Context, status api.WorkerSummarySta
 
 // QualifyCheckpointPath formats a checkpoint path as a qualified promote path across multi-root scopes.
 func QualifyCheckpointPath(qpath layeredfs.QualifiedPath, roots []projectroot.RootRef) string {
-	rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(qpath.Rel)))
+	rel := qpath.Rel
 	if rel == "" || rel == "." {
 		return ""
 	}

@@ -52,7 +52,7 @@ func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef
 }
 
 func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res api.WorkerPromoteResolution) (promoteMutation, bool, error) {
-	path := strings.TrimSpace(res.Path)
+	path := res.Path
 	if path == "" {
 		return promoteMutation{}, false, nil
 	}

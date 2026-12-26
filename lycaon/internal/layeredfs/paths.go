@@ -6,29 +6,17 @@ import (
 	"strings"
 )
 
-func sanitizeRelPath(rel string) (string, error) {
-	rel = filepath.ToSlash(strings.TrimSpace(rel))
-	if strings.HasPrefix(rel, "/") {
-		return "", fmt.Errorf("%w: absolute relative path %q", ErrPathEscape, rel)
-	}
-	var stack []string
-	for _, part := range strings.Split(rel, "/") {
-		switch part {
-		case "", ".":
-			continue
-		case "..":
-			if len(stack) == 0 {
-				return "", fmt.Errorf("%w: %q", ErrPathEscape, rel)
-			}
-			stack = stack[:len(stack)-1]
-		default:
-			stack = append(stack, part)
-		}
-	}
-	if len(stack) == 0 {
+// SanitizeRelPath validates a view-relative path. The root has no components.
+// Spaces, including a component made entirely of spaces, belong to the name.
+func SanitizeRelPath(rel string) (string, error) {
+	if rel == "" {
 		return ".", nil
 	}
-	return strings.Join(stack, "/"), nil
+	rel = filepath.ToSlash(rel)
+	if !filepath.IsLocal(rel) || filepath.ToSlash(filepath.Clean(rel)) != rel || strings.IndexByte(rel, 0) >= 0 {
+		return "", fmt.Errorf("%w: %q", ErrPathEscape, rel)
+	}
+	return rel, nil
 }
 
 // IsGitMetadataPath reports a path inside a repository's .git, which only private Git manages.

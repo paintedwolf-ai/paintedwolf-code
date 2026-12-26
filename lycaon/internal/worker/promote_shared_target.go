@@ -94,7 +94,7 @@ func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork,
 // name it, without overriding an existing choice on the same path.
 func addDroppedChoices(choices map[string]checkpoint.ConflictResolution, resolutions []api.WorkerPromoteResolution) {
 	for _, resolution := range resolutions {
-		if path := strings.TrimSpace(resolution.Path); path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
+		if path := resolution.Path; path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
 			if clean := filepath.ToSlash(filepath.Clean(path)); clean != "." {
 				if _, exists := choices[clean]; !exists {
 					choices[clean] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
@@ -114,7 +114,7 @@ func (s *MergeService) keptWithResolutions(ctx context.Context, work promoteWork
 	choices := map[string]checkpoint.ConflictResolution{}
 	addDroppedChoices(choices, resolutions)
 	for _, resolution := range expanded {
-		path := strings.TrimSpace(resolution.Path)
+		path := resolution.Path
 		if _, changed := allowed[path]; !changed {
 			continue
 		}

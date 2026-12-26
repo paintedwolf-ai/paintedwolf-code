@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
@@ -466,11 +467,14 @@ func TestAuthorizedPromoteGitDirsIsRootScoped(t *testing.T) {
 
 // completedWorkerResult runs a worker that changes its own copy of source, and returns the service
 // that lands the result.
-func completedWorkerResult(t *testing.T, source string, work func(branch string)) (*MergeService, string) {
+func completedWorkerResult(t *testing.T, source string, work func(branch string), attached ...projectroot.RootRef) (*MergeService, string) {
 	t.Helper()
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
-	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", source)
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root", source)
+	for _, root := range attached {
+		testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, root.ID, root.Path)
+	}
 	testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
 	dataDir := testbaseline.DataDir(t, database)
 	selector := platform.NewSelector(platform.Config{})
@@ -480,9 +484,12 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	selector.Confinement = nil
 	services := NewSQLServices(database, 4)
 	queue := services.Queue
-	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	projects := project.NewSQLRegistry(database)
+	queue.Branches.SetProjectStore(projects)
+	ledger := sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{})
+	queue.Branches.SetBaselineStore(ledger.Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dataDir, "worker-branches"), selector, workspace.Filesystem{}))
-	id, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "root-id",
+	id, err := queue.Enqueue(ctx, api.WorkerTask{ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: source, WorkspaceRootID: "root",
 		Scope:     &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}},
 		AgentType: "implementer", Prompt: "edit", Brief: "edit",
 	})
@@ -496,7 +503,10 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("complete: won=%v err=%v", won, err)
 	}
-	return &MergeService{Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir}, id
+	return &MergeService{
+		Queue: queue, Branches: queue.Branches, Store: services.Promotions, DataDir: dataDir,
+		SourceLedger: ledger, SourceHistory: ledger.Walk, Projects: projects,
+	}, id
 }
 
 // The project replaces a folder with a link to another while a worker edits a file in both. Neither
