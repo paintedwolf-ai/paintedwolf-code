@@ -56,8 +56,7 @@ var repositoryFiles = []invariants.Invariant{{
 		{Key: "internal/layeredfs/privategit/store_stock.go:scanStoreDiskState", Reason: "objects of the retained store, which only the host writes"},
 		{Key: "internal/layeredfs/privategit/worker_objects.go:requireLooseNames", Reason: "an index the host's own Git wrote into the host's own folder"},
 		{Key: "internal/repochange/repochangetest/settle.go:Settle", Reason: "test helper settling its own fixture folder"},
-		{Key: "internal/repochange/watch_opening_darwin.go:openingAt", Reason: "opens the watched folder itself to record its change floor and volume"},
-		{Key: "internal/repochange/watcher.go:watchMountPoint", Reason: "opens a mount root directory with DirectoryOpenFlags"},
+		{Key: "internal/repochange/watcher.go:openWatchDirectory", Reason: "opens only a directory to observe the watched volume and its change floor"},
 		{Key: "internal/repochange/watcher_adopt.go:adoptCreatedTreeMeasured", Reason: "opens a watched directory with DirectoryOpenFlags"},
 	},
 	Check: func(r *invariants.Run) {
