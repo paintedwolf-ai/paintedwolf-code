@@ -49,7 +49,11 @@ func TestFrozenPostureToolMatrix(t *testing.T) {
 				testutil.FailErr(t, "start plan run", err)
 			}
 			var listed []string
-			for _, meta := range h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, "coordinator") {
+			listedMetas, listErr := h.Sessions.Manager.Coordinator.Guards.Policy().ListForPrompt(ctx, sess, "coordinator")
+			if listErr != nil {
+				t.Fatalf("ListForPrompt: %v", listErr)
+			}
+			for _, meta := range listedMetas {
 				listed = append(listed, meta.Name)
 			}
 			for _, tool := range row.include {

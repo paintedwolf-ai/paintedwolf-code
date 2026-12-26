@@ -139,7 +139,9 @@ func TestListForPromptUsesBoundCoordinatorRootSnapshot(t *testing.T) {
 		},
 	})
 	ctx := WithCoordinatorTurnFrame(context.Background(), &inject.CoordinatorTurnFrame{ProjectRootCount: 2})
-	_ = eng.ListForPrompt(ctx, &api.Session{ID: "s1"}, "coordinator")
+	if _, err := eng.ListForPrompt(ctx, &api.Session{ID: "s1"}, "coordinator"); err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	if invoker.filter.ProjectRootCount != 2 {
 		t.Fatalf("project root count = %d want snapshot value 2", invoker.filter.ProjectRootCount)
 	}
@@ -159,8 +161,8 @@ func TestProjectRootCountErrorPropagatesAndDoesNotSetRootless(t *testing.T) {
 		t.Fatalf("capturePolicyFacts err = %v, want %v", err, readErr)
 	}
 	eng := NewEngine(deps)
-	if listed := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(listed) != 0 {
-		t.Fatalf("ListForPrompt = %d tools when ProjectRootCount errors, want 0", len(listed))
+	if listed, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); !errors.Is(err, readErr) || len(listed) != 0 {
+		t.Fatalf("ListForPrompt = (%d tools, %v) when ProjectRootCount errors, want (0, %v)", len(listed), err, readErr)
 	}
 	if invoker.filter.Rootless {
 		t.Fatalf("ListForPrompt must not set Rootless=true when ProjectRootCount errors: %+v", invoker.filter)
@@ -224,7 +226,9 @@ func TestWithProjectRootCountPreservesDepsPolicyFactsAndYieldsToTurnFrame(t *tes
 	}
 
 	eng := NewEngine(deps)
-	_ = eng.ListForPrompt(ctx, sess, "coordinator")
+	if _, err := eng.ListForPrompt(ctx, sess, "coordinator"); err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	if invoker.filter.ProjectRootCount != 2 || invoker.filter.Rootless {
 		t.Fatalf("ListForPrompt filter = %+v, want ProjectRootCount=2 Rootless=false", invoker.filter)
 	}
@@ -238,7 +242,9 @@ func TestWithProjectRootCountPreservesDepsPolicyFactsAndYieldsToTurnFrame(t *tes
 	if frameFacts.projectRootCount != 3 {
 		t.Fatalf("frame projectRootCount = %d, want 3", frameFacts.projectRootCount)
 	}
-	_ = eng.ListForPrompt(frameCtx, sess, "coordinator")
+	if _, err := eng.ListForPrompt(frameCtx, sess, "coordinator"); err != nil {
+		t.Fatalf("frame ListForPrompt: %v", err)
+	}
 	if invoker.filter.ProjectRootCount != 3 {
 		t.Fatalf("frame ListForPrompt ProjectRootCount = %d, want 3", invoker.filter.ProjectRootCount)
 	}
@@ -253,7 +259,10 @@ func TestListForPromptIncludesDeferredWhenInvokeWouldDeny(t *testing.T) {
 		ToolLister: inv,
 		Rules:      denyMCPInvoke{},
 	})
-	listed := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator")
+	listed, err := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator")
+	if err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	names := make([]string, 0, len(listed))
 	for _, meta := range listed {
 		names = append(names, meta.Name)
@@ -274,15 +283,23 @@ func TestListForPromptFiltersBySessionScope(t *testing.T) {
 	}}
 	eng := NewEngine(EngineDeps{ToolLister: inv})
 
-	addressed := listedNames(eng.ListForPrompt(context.Background(),
-		&api.Session{ID: "s1"}, "explore_readonly"))
+	addressedMetas, err := eng.ListForPrompt(context.Background(),
+		&api.Session{ID: "s1"}, "explore_readonly")
+	if err != nil {
+		t.Fatalf("addressed ListForPrompt: %v", err)
+	}
+	addressed := listedNames(addressedMetas)
 	wantAddressed := []string{"read", "git_checkout"}
 	if !reflect.DeepEqual(addressed, wantAddressed) {
 		t.Fatalf("addressed session listed %v want %v", addressed, wantAddressed)
 	}
 
-	worker := listedNames(eng.ListForPrompt(context.Background(),
-		&api.Session{ID: "s2", ParentSessionID: "s1"}, "explore_readonly"))
+	workerMetas, err := eng.ListForPrompt(context.Background(),
+		&api.Session{ID: "s2", ParentSessionID: "s1"}, "explore_readonly")
+	if err != nil {
+		t.Fatalf("worker ListForPrompt: %v", err)
+	}
+	worker := listedNames(workerMetas)
 	wantWorker := []string{"read", "complete_leg", "request_decision"}
 	if !reflect.DeepEqual(worker, wantWorker) {
 		t.Fatalf("worker child listed %v want %v", worker, wantWorker)
@@ -321,7 +338,10 @@ func TestListForPromptFiltersDeniedTools(t *testing.T) {
 		ToolLister: inv,
 		Rules:      toolNameRuleEvaluator{},
 	})
-	listed := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator")
+	listed, err := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator")
+	if err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	if len(listed) != 1 || listed[0].Name != "read" {
 		t.Fatalf("listed = %+v want read only", listed)
 	}
@@ -338,8 +358,8 @@ func (toolNameRuleEvaluator) Evaluate(_ context.Context, eval rules.EvalContext)
 
 func TestListForPromptNilInvokerReturnsNil(t *testing.T) {
 	eng := NewEngine(EngineDeps{})
-	if got := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator"); got != nil {
-		t.Fatalf("got %v want nil", got)
+	if got, err := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator"); err != nil || got != nil {
+		t.Fatalf("got (%v, %v) want (nil, nil)", got, err)
 	}
 }
 
@@ -349,7 +369,10 @@ func TestListInvokeParityEmptyArgs(t *testing.T) {
 		ToolLister: inv,
 		Rules:      toolNameRuleEvaluator{},
 	})
-	listed := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator")
+	listed, err := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1"}, "coordinator")
+	if err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	for _, meta := range listed {
 		if err := eng.EvaluateInvoke(context.Background(), &api.Session{ID: "s1"}, meta.Name, nil); err != nil {
 			t.Fatalf("listed tool %q failed empty-args invoke: %v", meta.Name, err)
@@ -366,7 +389,10 @@ func TestListSpecHidesPlanFromBlueprint(t *testing.T) {
 			Code:    policycode.ApprovalRuleDenied,
 		}},
 	})
-	listed := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "coordinator")
+	listed, err := eng.ListForPrompt(context.Background(), &api.Session{ID: "s1", Posture: api.SessionPostureSpec}, "coordinator")
+	if err != nil {
+		t.Fatalf("ListForPrompt: %v", err)
+	}
 	for _, meta := range listed {
 		if meta.Name == "plan_from_blueprint" {
 			t.Fatal("plan_from_blueprint should be filtered")
@@ -399,8 +425,8 @@ func TestPromptListingDoesNotFireRejectionRules(t *testing.T) {
 		BlockPlane: bp,
 	})
 	sess := &api.Session{ID: "listing", AgentType: "coordinator", Posture: api.SessionPostureSpec}
-	if got := eng.ListForPrompt(t.Context(), sess, "coordinator"); len(got) != 0 {
-		t.Fatalf("denied tool offered: %v", got)
+	if got, err := eng.ListForPrompt(t.Context(), sess, "coordinator"); err != nil || len(got) != 0 {
+		t.Fatalf("denied tool offered: (%v, %v)", got, err)
 	}
 	if got := bp.Pipeline.Counters().Report(""); len(got) != 0 {
 		t.Fatalf("listing invented an occurrence: %v", got)

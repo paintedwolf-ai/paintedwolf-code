@@ -215,8 +215,8 @@ func TestPromptCacheStableKeyChangesWithEffectiveCapabilitySurface(t *testing.T)
 		Fingerprint: "ask-surface",
 	}
 	deps := eng.deps()
-	deps.EffectivePromptSurface = func(context.Context, *api.Session) prompts.AgentPromptSurface {
-		return surface
+	deps.EffectivePromptSurface = func(context.Context, *api.Session) (prompts.AgentPromptSurface, error) {
+		return surface, nil
 	}
 	eng.SetDeps(withTestTurnReader(deps))
 	sess := &api.Session{

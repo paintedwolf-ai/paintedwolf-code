@@ -12,15 +12,15 @@ import (
 
 // LegToolLister returns prompt-visible tool names for a worker child session.
 type LegToolLister interface {
-	ListLegTools(ctx context.Context, sess *api.Session, profileID string) []string
+	ListLegTools(ctx context.Context, sess *api.Session, profileID string) ([]string, error)
 }
 
 // LegToolListerFunc adapts a function to LegToolLister.
-type LegToolListerFunc func(ctx context.Context, sess *api.Session, profileID string) []string
+type LegToolListerFunc func(ctx context.Context, sess *api.Session, profileID string) ([]string, error)
 
-func (f LegToolListerFunc) ListLegTools(ctx context.Context, sess *api.Session, profileID string) []string {
+func (f LegToolListerFunc) ListLegTools(ctx context.Context, sess *api.Session, profileID string) ([]string, error) {
 	if f == nil {
-		return nil
+		return nil, nil
 	}
 	return f(ctx, sess, profileID)
 }
@@ -36,20 +36,24 @@ func resolveLegTools(
 	agents profiles.AgentProfileResolver,
 	sess *api.Session,
 	agentType string,
-) []string {
+) ([]string, error) {
 	agentType = strings.TrimSpace(agentType)
 	if agentType == "" || agents == nil || sess == nil || lister == nil {
-		return nil
+		return nil, nil
 	}
 	prof, err := agents.Get(agentType)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	profileID := strings.TrimSpace(prof.ToolProfile)
 	if profileID == "" {
-		return nil
+		return nil, nil
 	}
-	return sortedToolNames(lister.ListLegTools(ctx, sess, profileID))
+	names, err := lister.ListLegTools(ctx, sess, profileID)
+	if err != nil {
+		return nil, err
+	}
+	return sortedToolNames(names), nil
 }
 
 func playbookPhaseForWorker(agentType, phaseID string) string {

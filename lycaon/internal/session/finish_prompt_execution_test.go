@@ -193,7 +193,10 @@ func TestStructuredModeExitRestoresImplementTripartiteAndTools(t *testing.T) {
 		t.Fatal("post-exit first implement prompt must load implement investigate mode partial")
 	}
 
-	listed := fix.mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.sess, orchestration.ProfileCoordinator)
+	listed, listErr := fix.mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, fix.sess, orchestration.ProfileCoordinator)
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
 	_ = listed
 }
 

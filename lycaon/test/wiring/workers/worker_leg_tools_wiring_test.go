@@ -46,7 +46,11 @@ func TestWorkerLegToolsMatchListForPrompt(t *testing.T) {
 			// skills_read follows the profile's skill catalog, which the explore
 			// leg test checks against the offered request; compare the rest.
 			var schema []string
-			for _, name := range wiring.SortedToolNamesFromMeta(policy.ListForPrompt(t.Context(), child, prof.ToolProfile)) {
+			listedMetas, listErr := wiring.SortedToolNamesFromMeta(policy.ListForPrompt(t.Context(), child, prof.ToolProfile))
+			if listErr != nil {
+				t.Fatalf("ListForPrompt: %v", listErr)
+			}
+			for _, name := range listedMetas {
 				if name != "skills_read" {
 					schema = append(schema, name)
 				}
@@ -112,7 +116,10 @@ func TestImplementerLegToolsMatchImplementProfile(t *testing.T) {
 	})
 	testutil.FailErr(t, "SpawnChild", err)
 	policy := h.Sessions.Manager.Coordinator.Guards.Policy()
-	schema := wiring.SortedToolNamesFromMeta(policy.ListForPrompt(ctx, child, fixture.ProfileID))
+	schema, listErr := wiring.SortedToolNamesFromMeta(policy.ListForPrompt(ctx, child, fixture.ProfileID))
+	if listErr != nil {
+		t.Fatalf("ListForPrompt: %v", listErr)
+	}
 	want := append([]string(nil), fixture.WantLegTools...)
 	sort.Strings(want)
 	if !slices.Equal(schema, want) {

@@ -72,7 +72,11 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 			matcher = c.MatcherFor(sess)
 		}
 	}
-	out.LegTools = resolveLegTools(ctx, lister, agents, sess, agentType)
+	legTools, legErr := resolveLegTools(ctx, lister, agents, sess, agentType)
+	if legErr != nil {
+		return inject.WorkerLegContext{}, legErr
+	}
+	out.LegTools = legTools
 
 	var legFiles []string
 	runID := ""

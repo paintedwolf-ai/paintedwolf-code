@@ -90,7 +90,10 @@ func (m *Service) Build(ctx context.Context, sess *api.Session, id string, in pr
 	if err != nil {
 		return zero, err
 	}
-	machine := m.Profiles.CompileMachine(ctx, sess, profileID)
+	machine, err := m.Profiles.CompileMachine(ctx, sess, profileID)
+	if err != nil {
+		return zero, err
+	}
 	tctx, err := m.ToolContext.Build(ctx, sess, profileID, machine)
 	if err != nil {
 		return zero, err

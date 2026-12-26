@@ -20,9 +20,9 @@ func (e *promptSurface) effectivePromptSurface(
 	sess *api.Session,
 	frame inject.CoordinatorTurnFrame,
 	turn *TurnAssemblyScratch,
-) (prompts.AgentPromptSurface, bool) {
+) (prompts.AgentPromptSurface, bool, error) {
 	if e == nil || sess == nil {
-		return prompts.AgentPromptSurface{}, false
+		return prompts.AgentPromptSurface{}, false, nil
 	}
 	var surface prompts.AgentPromptSurface
 	switch {
@@ -31,19 +31,23 @@ func (e *promptSurface) effectivePromptSurface(
 	case turn != nil && turn.PromptSurfaceLoaded:
 		surface = turn.PromptSurface
 	case e.deps.EffectivePromptSurface != nil:
-		surface = e.deps.EffectivePromptSurface(ctx, sess)
+		var err error
+		surface, err = e.deps.EffectivePromptSurface(ctx, sess)
+		if err != nil {
+			return prompts.AgentPromptSurface{}, false, err
+		}
 		if turn != nil {
 			turn.PromptSurface = surface
 			turn.PromptSurfaceLoaded = true
 		}
 	default:
-		return prompts.AgentPromptSurface{}, false
+		return prompts.AgentPromptSurface{}, false, nil
 	}
 	if e.deps.Selection != nil {
 		surface.FullCatalog = e.deps.Selection.FullCatalog(sess.ID)
 		surface.Fingerprint = surface.CacheFingerprint()
 	}
-	return surface, true
+	return surface, true, nil
 }
 
 func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
@@ -52,13 +56,16 @@ func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
 	frame inject.CoordinatorTurnFrame,
 	turn *TurnAssemblyScratch,
 	vars map[string]any,
-) {
+) error {
 	if vars == nil {
-		return
+		return nil
 	}
-	surface, ok := e.effectivePromptSurface(ctx, sess, frame, turn)
+	surface, ok, err := e.effectivePromptSurface(ctx, sess, frame, turn)
+	if err != nil {
+		return err
+	}
 	if !ok {
-		return
+		return nil
 	}
 	for key, value := range prompts.AgentPromptSurfaceTemplateVars(surface) {
 		switch value := value.(type) {
@@ -81,6 +88,7 @@ func (e *promptSurface) mergeEffectivePromptSurfaceWithTurn(
 			vars[key] = value
 		}
 	}
+	return nil
 }
 
 func (e *promptSurface) workspaceRootsForTurn(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]map[string]any, int, string, int, bool, error) {

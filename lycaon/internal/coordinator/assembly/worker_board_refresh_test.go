@@ -33,12 +33,12 @@ func TestWorkerBoardUsesCurrentBranchInventory(t *testing.T) {
 	})
 	reader := assemblyTestReader(t, "implement")
 	sess := &api.Session{ID: "worker", ParentSessionID: "parent", ProjectID: "project", WorkspaceRootID: "root", WorkspacePath: t.TempDir()}
-	first, ok := engine.WorkerBoard(t.Context(), sess, reader)
+	first, ok, _ := engine.WorkerBoard(t.Context(), sess, reader)
 	if !ok || !strings.Contains(first, "Repo: 2 files") {
 		t.Fatalf("initial board = %q", first)
 	}
 	builder.files = 3
-	second, ok := engine.WorkerBoard(t.Context(), sess, reader)
+	second, ok, _ := engine.WorkerBoard(t.Context(), sess, reader)
 	if !ok || !strings.Contains(second, "Repo: 3 files") || strings.Contains(second, "Repo: 2 files") {
 		t.Fatalf("board retained inventory from before the write: %q", second)
 	}
