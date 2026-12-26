@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
