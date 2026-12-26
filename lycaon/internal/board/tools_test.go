@@ -578,3 +578,23 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 		t.Fatalf("forensic files/scope.paths not bounded: files=%d+%d scope=%d+%d", len(ft.Files), ft.FilesOmitted, len(ft.Scope.Paths), ft.Scope.PathsOmitted)
 	}
 }
+
+func TestPackBoardToolPropagatesMergePlanError(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	wantErr := errors.New("roster read failed")
+	err := RegisterBoardTools(reg, ToolDeps{
+		Builder: &stubBuilder{
+			snap: &api.BoardSnapshot{},
+		},
+		OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return nil, wantErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterBoardTools: %v", err)
+	}
+	tctx := tools.ToolContext{Identity: tools.InvocationIdentity{SessionID: "sess-1", ProjectID: "proj-1"}}
+	if _, err := reg.Execute(t.Context(), "pack_board", json.RawMessage(`{}`), tctx); !errors.Is(err, wantErr) {
+		t.Fatalf("pack_board err = %v, want %v", err, wantErr)
+	}
+}
