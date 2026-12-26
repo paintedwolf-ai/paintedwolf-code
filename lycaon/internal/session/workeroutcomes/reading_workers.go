@@ -351,16 +351,32 @@ func resolveOverlayDisposition(
 		if _, ok := pendingOverlayByJob[latestJob.ID]; ok {
 			return OverlayPending
 		}
-		switch latestJob.MergeStatus {
-		case api.WorkerMergeStatusPending:
-			if latestJob.HasUndecidedOverlay() {
+		var dispState string
+		var hasCheckpoint bool
+		if summary.LatestResult != nil && summary.LatestResult.JobID == latestJob.ID {
+			dispState = summary.LatestResultDisp.ChangeState
+			hasCheckpoint = summary.LatestResult.CheckpointID != ""
+		} else if summary.LatestChangedSettled != nil && summary.LatestChangedSettled.JobID == latestJob.ID {
+			dispState = summary.LatestChangedDisp.ChangeState
+			hasCheckpoint = summary.LatestChangedSettled.CheckpointID != ""
+		}
+		switch workerstate.RoundChange(workerstate.RoundChangeFacts{
+			HasCheckpoint: hasCheckpoint,
+			ChangeState:   dispState,
+			WriteScope:    latestJob.EffectiveScope().IsWrite(),
+			MergeStatus:   latestJob.MergeStatus,
+		}) {
+		case workerstate.ResultChangeOpen:
+			if latestJob.HasLandableOverlay() {
 				return OverlayPending
 			}
-		case api.WorkerMergeStatusMerged:
+		case workerstate.ResultChangeLanded:
 			return OverlayLanded
-		case api.WorkerMergeStatusRejected:
+		case workerstate.ResultChangeRejected:
 			return OverlayRejected
-		case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted:
+		case workerstate.ResultChangeShelved:
+			return OverlayShelved
+		case workerstate.ResultChangeNone:
 		}
 	}
 	if facts.ShelvedChanges {

@@ -1024,6 +1024,14 @@ type InvocationReceipts struct {
 	SettledAt            sql.NullString `json:"settled_at"`
 }
 
+type LandableWorkerOverlays struct {
+	ID               string         `json:"id"`
+	ProjectID        string         `json:"project_id"`
+	ParentSessionID  sql.NullString `json:"parent_session_id"`
+	WorkspaceRelpath string         `json:"workspace_relpath"`
+	CreatedAt        string         `json:"created_at"`
+}
+
 type LandedChanges struct {
 	ID               string         `json:"id"`
 	WorkerJobID      string         `json:"worker_job_id"`

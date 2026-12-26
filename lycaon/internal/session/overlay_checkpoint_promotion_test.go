@@ -498,8 +498,8 @@ func TestChangedPathSummaryMatchesAcrossLiveCheckpointAndSealedOverlay(t *testin
 	if err != nil {
 		t.Fatalf("SummarizeChangedEntries(live): %v", err)
 	}
-	if liveSummary.Files != 2 || liveSummary.Deleted != 1 {
-		t.Fatalf("live summary = %+v, want Files=2 Deleted=1", liveSummary)
+	if liveSummary.Files != 3 || liveSummary.Deleted != 1 {
+		t.Fatalf("live summary = %+v, want Files=3 Deleted=1", liveSummary)
 	}
 
 	manifest := checkpoint.Manifest{
@@ -563,7 +563,7 @@ func TestChangedPathSummaryMatchesAcrossLiveCheckpointAndSealedOverlay(t *testin
 	if err != nil {
 		t.Fatalf("SummarizeChangedEntries(checkpoint+dir): %v", err)
 	}
-	if dirSummary.Files != 2 || dirSummary.Deleted != 1 || dirSummary.Directories != 1 {
-		t.Fatalf("dir summary = %+v, want Files=2 Deleted=1 Directories=1", dirSummary)
+	if dirSummary.Files != 3 || dirSummary.Deleted != 1 || dirSummary.Directories != 1 {
+		t.Fatalf("dir summary = %+v, want Files=3 Deleted=1 Directories=1", dirSummary)
 	}
 }

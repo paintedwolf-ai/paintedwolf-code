@@ -61,32 +61,28 @@ func (r *TaskReads) ListByWorkspacePath(ctx context.Context, workspacePath strin
 }
 
 // ListPendingOverlayPromote returns write workers with undecided changes on
-// record, however their round ended. Shelved changes stay unlanded on purpose
-// and are not listed.
+// record, however their round ended. Backed directly by undecided_worker_overlays,
+// so shelved and otherwise decided changes are not listed.
 func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {
-	tasks, err := r.ListBySession(ctx, "", sessionID)
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil, nil
+	}
+	ids, err := r.store.queries.ListUndecidedWorkerOverlayIDsBySession(ctx, db.NullString(sessionID))
 	if err != nil {
 		return nil, err
 	}
-	shelvedIDs, err := r.store.queries.ListShelvedWorkerJobs(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	shelved := make(map[string]struct{}, len(shelvedIDs))
-	for _, id := range shelvedIDs {
-		shelved[id] = struct{}{}
-	}
-	var pending []api.WorkerTask
-	for _, task := range tasks {
-		if !task.HasUndecidedOverlay() {
-			continue
+	out := make([]api.WorkerTask, 0, len(ids))
+	for _, id := range ids {
+		task, found, err := r.store.readTask(ctx, id)
+		if err != nil {
+			return nil, err
 		}
-		if _, ok := shelved[task.ID]; ok {
-			continue
+		if found && task != nil {
+			out = append(out, *task)
 		}
-		pending = append(pending, task)
 	}
-	return pending, nil
+	return out, nil
 }
 
 // ListLiveOverlaysForSession returns actionable write overlays, including

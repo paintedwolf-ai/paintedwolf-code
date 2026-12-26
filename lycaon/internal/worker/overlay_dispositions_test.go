@@ -1291,10 +1291,10 @@ func TestUndecidedWorkerOverlaysViewMatchesHasUndecidedOverlayAcrossEveryStatus(
 		if !ok || task == nil {
 			t.Fatalf("Get(%s) missing", tc.id)
 		}
-		gotMethod := task.HasUndecidedOverlay()
+		gotMethod := task.HasLandableOverlay()
 		gotView := inView[tc.id]
 		if gotView != tc.want || gotMethod != tc.want {
-			t.Errorf("%s: view=%v HasUndecidedOverlay=%v, want %v", tc.id, gotView, gotMethod, tc.want)
+			t.Errorf("%s: view=%v HasLandableOverlay=%v, want %v", tc.id, gotView, gotMethod, tc.want)
 		}
 	}
 }
@@ -1328,12 +1328,12 @@ func TestHeldWaitingWorkerWithSamePathExcludedFromUndecidedOverlays(t *testing.T
 	}
 
 	finished, ok := q.reads.Get("job-finished")
-	if !ok || !finished.HasUndecidedOverlay() {
-		t.Fatalf("expected finished worker to have undecided overlay, got ok=%v task=%+v", ok, finished)
+	if !ok || !finished.HasLandableOverlay() {
+		t.Fatalf("expected finished worker to have landable overlay, got ok=%v task=%+v", ok, finished)
 	}
 	waiting, ok := q.reads.Get("job-waiting")
-	if !ok || waiting.HasUndecidedOverlay() {
-		t.Fatalf("expected held waiting worker not to have undecided overlay, got ok=%v task=%+v", ok, waiting)
+	if !ok || waiting.HasLandableOverlay() {
+		t.Fatalf("expected held waiting worker not to have landable overlay, got ok=%v task=%+v", ok, waiting)
 	}
 
 	pending, err := q.reads.ListPendingOverlayPromote(ctx, "parent-shared")
@@ -1352,5 +1352,88 @@ func TestHeldWaitingWorkerWithSamePathExcludedFromUndecidedOverlays(t *testing.T
 	testutil.FailErr(t, "BeginWorkerJobMergeApply waiting", err)
 	if n != 0 {
 		t.Fatalf("BeginWorkerJobMergeApply claimed held waiting worker (rows=%d), want 0", n)
+	}
+}
+
+// TestShelvedOverlaysAcrossTerminalStatusesNotWaitingButLandable verifies that
+// shelving a complete, failed, or canceled worker's result through workerrecords
+// (leaving merge_status = 'pending') removes it from undecided_worker_overlays
+// and ListPendingOverlayPromote while keeping it in landable_worker_overlays so
+// BeginWorkerJobMergeApply can still land it.
+func TestShelvedOverlaysAcrossTerminalStatusesNotWaitingButLandable(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	for _, status := range []api.WorkerStatus{api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled} {
+		t.Run(string(status), func(t *testing.T) {
+			store := testdbfixture.Open(t, "store.db")
+			testdbseed.InsertSession(t, store, "parent-shelve", testdbseed.DefaultProjectID)
+			testdbseed.InsertChildSession(t, store, "child-shelve", "parent-shelve")
+			svcs := NewSQLServices(store, 1)
+			records := workerrecords.New(store)
+			actor := workerrecords.Actor{SessionID: "parent-shelve", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-shelve"}
+			w, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{
+				Name: "fixer", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, ChildSessionID: "child-shelve",
+			})
+			testutil.FailErr(t, "CreateWorker", err)
+
+			now := timelayout.Format(time.Now().UTC())
+			jobID := "job-shelve-" + string(status)
+			resID := "res-shelve-" + string(status)
+			_, err = store.ExecContext(ctx, `
+				INSERT INTO worker_jobs (
+					id, project_id, parent_session_id, child_session_id, agent_type, status,
+					scope_json, workspace_path, workspace_relpath,
+					merge_status, prompt, brief, created_at
+				) VALUES (?, ?, 'parent-shelve', 'child-shelve', 'implementer', ?, '{"mode":"write"}', '/repo', 'worker-branches/shelved', 'pending', 'p', 'b', ?)`,
+				jobID, testdbseed.DefaultProjectID, string(status), now,
+			)
+			testutil.FailErr(t, "seed job", err)
+			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit"}, w.WorkerID, workerrecords.RoundSpec{
+				JobID: jobID, ExecutionTarget: "local", Instruction: "do work",
+			})
+			testutil.FailErr(t, "AdmitRound", err)
+			_, err = store.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES (?, ?, ?, '{"status":"complete"}', ?)`, resID, jobID, string(status), now)
+			testutil.FailErr(t, "insert result", err)
+			_, err = store.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'cp-1' WHERE job_id = ?`, now, jobID)
+			testutil.FailErr(t, "settle round", err)
+
+			// Before shelving: in both undecided_worker_overlays and landable_worker_overlays.
+			pending, err := svcs.Tasks.ListPendingOverlayPromote(ctx, "parent-shelve")
+			testutil.FailErr(t, "ListPendingOverlayPromote before shelve", err)
+			if len(pending) != 1 || pending[0].ID != jobID {
+				t.Fatalf("before shelve: pending = %+v, want [%s]", pending, jobID)
+			}
+
+			// Shelve through the real workerrecords operation (merge_status stays 'pending').
+			_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "shelve"}, resID, workerrecords.Change{
+				State: workerrecords.ChangeShelved, ShelveReason: "deferred",
+			})
+			testutil.FailErr(t, "SetChange shelved", err)
+
+			// After shelving: excluded from undecided_worker_overlays and ListPendingOverlayPromote.
+			pending, err = svcs.Tasks.ListPendingOverlayPromote(ctx, "parent-shelve")
+			testutil.FailErr(t, "ListPendingOverlayPromote after shelve", err)
+			if len(pending) != 0 {
+				t.Fatalf("after shelve: pending = %+v, want empty", pending)
+			}
+			var inUndecided, inLandable int
+			testutil.FailErr(t, "count undecided", store.QueryRowContext(ctx, `SELECT COUNT(*) FROM undecided_worker_overlays WHERE id = ?`, jobID).Scan(&inUndecided))
+			testutil.FailErr(t, "count landable", store.QueryRowContext(ctx, `SELECT COUNT(*) FROM landable_worker_overlays WHERE id = ?`, jobID).Scan(&inLandable))
+			if inUndecided != 0 || inLandable != 1 {
+				t.Fatalf("after shelve: inUndecided=%d inLandable=%d, want 0 and 1", inUndecided, inLandable)
+			}
+
+			// Shelved overlay can still be claimed for landing via BeginWorkerJobMergeApply.
+			n, err := db.New(store).BeginWorkerJobMergeApply(ctx, db.BeginWorkerJobMergeApplyParams{
+				ClaimToken:     db.NullString("tok-land"),
+				HeartbeatAt:    db.NullString(now),
+				LeaseExpiresAt: db.NullString(now),
+				ID:             jobID,
+			})
+			testutil.FailErr(t, "BeginWorkerJobMergeApply shelved", err)
+			if n != 1 {
+				t.Fatalf("BeginWorkerJobMergeApply on shelved overlay claimed %d rows, want 1", n)
+			}
+		})
 	}
 }

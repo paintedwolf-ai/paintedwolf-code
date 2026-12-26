@@ -447,9 +447,10 @@ func ValidateWorkerMergeStatus(status WorkerMergeStatus) error {
 	return fmt.Errorf("unknown worker merge status %q", status)
 }
 
-// HasUndecidedOverlay reports whether an ended write worker has pending
-// changes on record, however its round ended.
-func (t WorkerTask) HasUndecidedOverlay() bool {
+// HasLandableOverlay reports whether an ended write worker has a folder and
+// pending changes that can still be landed (whether or not a disposition has
+// shelved them). It mirrors the landable_worker_overlays SQL view.
+func (t WorkerTask) HasLandableOverlay() bool {
 	return t.Status.IsTerminal() &&
 		t.EffectiveScope().IsWrite() &&
 		strings.TrimSpace(t.WorkspaceRoot) != "" &&

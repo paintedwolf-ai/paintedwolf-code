@@ -8,7 +8,7 @@ SELECT (
                           -- codegen:WorkerStatus.unsettled:end
                         )
                         OR EXISTS (
-                            SELECT 1 FROM undecided_worker_overlays u WHERE u.id = worker_jobs.id
+                            SELECT 1 FROM landable_worker_overlays l WHERE l.id = worker_jobs.id
                         )
                     )
                 )

@@ -2380,8 +2380,9 @@ CREATE INDEX IF NOT EXISTS idx_worker_jobs_lease
 CREATE INDEX IF NOT EXISTS idx_worker_jobs_pending_overlay
     ON worker_jobs(created_at, id) WHERE merge_status = 'pending';
 
--- Undecided worker overlays are ended write workers with a folder and pending changes.
-CREATE VIEW IF NOT EXISTS undecided_worker_overlays AS
+-- Landable worker overlays are ended write workers with a folder and pending changes
+-- (including shelved changes, which can still be landed).
+CREATE VIEW IF NOT EXISTS landable_worker_overlays AS
 SELECT id, project_id, parent_session_id, COALESCE(workspace_relpath, '') AS workspace_relpath, created_at
 FROM worker_jobs
 WHERE status IN (
@@ -2394,6 +2395,18 @@ WHERE status IN (
   AND json_extract(scope_json, '$.mode') = 'write'
   AND TRIM(COALESCE(workspace_relpath, '')) != ''
   AND merge_status = 'pending';
+
+-- Undecided worker overlays are landable overlays with no disposition yet deciding them.
+CREATE VIEW IF NOT EXISTS undecided_worker_overlays AS
+SELECT l.id, l.project_id, l.parent_session_id, l.workspace_relpath, l.created_at
+FROM landable_worker_overlays l
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM worker_results r
+    JOIN worker_result_dispositions d ON d.result_id = r.id
+    WHERE r.worker_job_id = l.id
+      AND COALESCE(d.change_state, '') != ''
+);
 
 -- Durable waits are the source of truth for a parked agent turn. The partial
 -- unique index makes replacing a wait atomic and recovery unambiguous.

@@ -47,7 +47,7 @@ const beginWorkerJobMergeApply = `-- name: BeginWorkerJobMergeApply :execrows
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = ?1, merge_heartbeat_at = ?2,
     merge_lease_expires_at = ?3
-WHERE worker_jobs.id = ?4 AND EXISTS (SELECT 1 FROM undecided_worker_overlays u WHERE u.id = worker_jobs.id)
+WHERE worker_jobs.id = ?4 AND EXISTS (SELECT 1 FROM landable_worker_overlays l WHERE l.id = worker_jobs.id)
 `
 
 type BeginWorkerJobMergeApplyParams struct {
@@ -2006,6 +2006,35 @@ func (q *Queries) ListSessionWorkerPage(ctx context.Context, arg ListSessionWork
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUndecidedWorkerOverlayIDsBySession = `-- name: ListUndecidedWorkerOverlayIDsBySession :many
+SELECT id FROM undecided_worker_overlays
+WHERE parent_session_id = ?1
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListUndecidedWorkerOverlayIDsBySession(ctx context.Context, parentSessionID sql.NullString) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listUndecidedWorkerOverlayIDsBySession, parentSessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

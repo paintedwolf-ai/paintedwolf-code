@@ -308,12 +308,12 @@ func (m *Service) rootDependentsFor(ctx context.Context, projectID string, detac
 				Status:    task.Status,
 			})
 		}
-		allTasks, err := lister.List(ctx, projectID)
+		allTasks, err := lister.List(ctx, projectID, api.WorkerStatusComplete, api.WorkerStatusFailed, api.WorkerStatusCanceled)
 		if err != nil {
 			return RootDependents{}, err
 		}
 		for _, task := range allTasks {
-			if !task.HasUndecidedOverlay() {
+			if !task.HasLandableOverlay() {
 				continue
 			}
 			if !projectroot.WorkerTaskBindsRoot(task, detached, projectRoots) {

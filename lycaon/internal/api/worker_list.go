@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -310,7 +311,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		out.ResultHandle = r.ResultID
 		d := dispMap[r.ResultID]
 		out.ShelveReason = d.ShelveReason
-		switch workerops.RoundChangeForJob(r, job, d) {
+		switch change := workerops.RoundChangeForJob(r, job, d); change {
 		case workerstate.ResultChangeLanded:
 			out.ResultDisposition = wire.WorkerResultLanded
 		case workerstate.ResultChangeRejected:
@@ -319,12 +320,14 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			out.ResultDisposition = wire.WorkerResultShelved
 		case workerstate.ResultChangeOpen:
 			out.ResultDisposition = wire.WorkerResultOpen
-		default:
+		case workerstate.ResultChangeNone:
 			if d.AccountedAt != "" {
 				out.ResultDisposition = wire.WorkerResultAccounted
 			} else {
 				out.ResultDisposition = wire.WorkerResultUnaccounted
 			}
+		default:
+			return wire.WorkerHistoryRound{}, fmt.Errorf("unknown round change %q", change)
 		}
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)

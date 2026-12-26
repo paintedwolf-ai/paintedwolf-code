@@ -470,7 +470,7 @@ WHERE id = ? AND merge_status IN (
 UPDATE worker_jobs SET merge_status = 'applying',
     merge_claim_token = sqlc.arg(claim_token), merge_heartbeat_at = sqlc.arg(heartbeat_at),
     merge_lease_expires_at = sqlc.arg(lease_expires_at)
-WHERE worker_jobs.id = sqlc.arg(id) AND EXISTS (SELECT 1 FROM undecided_worker_overlays u WHERE u.id = worker_jobs.id);
+WHERE worker_jobs.id = sqlc.arg(id) AND EXISTS (SELECT 1 FROM landable_worker_overlays l WHERE l.id = worker_jobs.id);
 
 -- name: RenewWorkerJobMergeClaim :execrows
 UPDATE worker_jobs
@@ -559,6 +559,11 @@ ORDER BY completed_at, created_at, id;
 SELECT id FROM undecided_worker_overlays
 WHERE project_id = sqlc.arg(project_id)
   AND parent_session_id = sqlc.arg(parent_session_id)
+ORDER BY created_at, id;
+
+-- name: ListUndecidedWorkerOverlayIDsBySession :many
+SELECT id FROM undecided_worker_overlays
+WHERE parent_session_id = sqlc.arg(parent_session_id)
 ORDER BY created_at, id;
 
 -- name: HasWorkerOutcomeDelivery :one

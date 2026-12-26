@@ -353,7 +353,7 @@ SELECT prior.job_id
 FROM worker_rounds r
 JOIN worker_rounds prior ON prior.worker_id = r.worker_id AND prior.ordinal < r.ordinal
 JOIN worker_results res ON res.worker_job_id = prior.job_id
-JOIN undecided_worker_overlays u ON u.id = prior.job_id
+JOIN landable_worker_overlays l ON l.id = prior.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND COALESCE(d.change_state, '') IN (
@@ -371,7 +371,7 @@ SELECT later.job_id
 FROM worker_rounds r
 JOIN worker_rounds later ON later.worker_id = r.worker_id AND later.ordinal > r.ordinal
 JOIN worker_results res ON res.worker_job_id = later.job_id
-JOIN undecided_worker_overlays u ON u.id = later.job_id
+JOIN landable_worker_overlays l ON l.id = later.job_id
 LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
 WHERE r.job_id = ?
   AND COALESCE(d.change_state, '') IN (
@@ -426,16 +426,6 @@ ON CONFLICT (result_id) DO UPDATE SET
     accounted_operation_id = excluded.accounted_operation_id,
     accounted_at = excluded.accounted_at
 WHERE worker_result_dispositions.accounted_at IS NULL;
-
--- name: ListShelvedWorkerJobs :many
--- Jobs whose round results the coordinator shelved: their changes stay
--- unlanded on purpose and ask for no promotion.
-SELECT r.job_id
-FROM worker_result_dispositions d
-JOIN worker_results res ON res.id = d.result_id
-JOIN worker_rounds r ON r.job_id = res.worker_job_id
-JOIN workers w ON w.id = r.worker_id
-WHERE w.session_id = sqlc.arg(session_id) AND d.change_state = 'shelved';
 
 -- name: BindWorkerChildByJob :execrows
 -- A worker's first round spawns its child session; the worker keeps that

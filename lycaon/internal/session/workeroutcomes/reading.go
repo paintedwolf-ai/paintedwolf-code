@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -166,9 +167,7 @@ func readParentOnce(
 				return unknownReadFailed(projectID, parentID, "list pending worker overlays", err)
 			}
 			for _, task := range overlays {
-				if task.HasUndecidedOverlay() {
-					pendingOverlayByJob[task.ID] = task
-				}
+				pendingOverlayByJob[task.ID] = task
 			}
 		} else {
 			pending, err := req.Ledger.ListPendingOutcomes(ctx)
@@ -186,9 +185,27 @@ func readParentOnce(
 				return unknownReadFailed(projectID, parentID, "list worker overlays", err)
 			}
 			for _, task := range tasks {
-				if task.HasUndecidedOverlay() {
-					pendingOverlayByJob[task.ID] = task
+				if !task.HasLandableOverlay() {
+					continue
 				}
+				if req.Facts.Records != nil {
+					names, ok, nErr := req.Facts.Records.NamesByJob(ctx, task.ID)
+					if nErr != nil {
+						return unknownReadFailed(projectID, parentID, "read overlay disposition", nErr)
+					}
+					if ok {
+						change := workerstate.RoundChange(workerstate.RoundChangeFacts{
+							HasCheckpoint: false,
+							ChangeState:   names.Change,
+							WriteScope:    task.EffectiveScope().IsWrite(),
+							MergeStatus:   task.MergeStatus,
+						})
+						if change != workerstate.ResultChangeOpen {
+							continue
+						}
+					}
+				}
+				pendingOverlayByJob[task.ID] = task
 			}
 		}
 

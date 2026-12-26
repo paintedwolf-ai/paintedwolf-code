@@ -412,16 +412,21 @@ func TestParentReadingOverlaysAndTerminalDispositions(t *testing.T) {
 			t.Fatalf("older pending overlay = %v, want [%s]", r.PendingOverlayJobs, job1)
 		}
 
-		// Shelve ordinal 1's overlay: must NOT count as pending promotion.
-		_, err := f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_status = '' WHERE id = ?`, job1)
-		testutil.FailErr(t, "clear merge_status on shelve", err)
-		_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
+		// Shelve ordinal 1's overlay through the real operation (leaving merge_status = 'pending'):
+		// must NOT count as pending promotion or wake the coordinator.
+		_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "shelve-1"}, res1, workerrecords.Change{
 			State: workerrecords.ChangeShelved, ShelveReason: "deferred to follow-up",
 		})
 		testutil.FailErr(t, "shelve change", err)
 		r = f.read(t)
 		if r.Work().PendingOverlayCount != 0 || r.Work().ShelvedOverlayCount != 1 {
 			t.Fatalf("shelved overlay should not count as pending promotion: work=%+v", r.Work())
+		}
+		if got := r.WakeableOverlayJobs(); len(got) != 0 {
+			t.Fatalf("shelved overlay should not wake coordinator: %v", got)
+		}
+		if len(r.PendingOverlayJobs) != 0 {
+			t.Fatalf("shelved overlay should not be in PendingOverlayJobs: %v", r.PendingOverlayJobs)
 		}
 	})
 
