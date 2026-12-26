@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,18 +57,32 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 				testutil.FailErr(t, "read checkpoint", err)
 				return manifest
 			}
-			check := func(m checkpoint.Manifest, absent string) {
+			check := func(m checkpoint.Manifest) {
 				t.Helper()
 				for id, refs := range map[string]map[string]string{"p": m.PrivateGit.Refs, "s": m.PrivateGit.Roots["s"].Refs} {
-					if id != absent && refs["refs/heads/work"] != tips[id] {
+					if refs["refs/heads/work"] != tips[id] {
 						t.Errorf("checkpoint %s lost root %s tip %s, got %v", m.CheckpointID, id, tips[id], refs)
 					}
 				}
 			}
 			prior := publish()
-			check(prior, "")
+			check(prior)
 			if missing != "" {
 				testutil.FailErr(t, "remove repository", os.RemoveAll(filepath.Join(folders[missing], ".git")))
+			}
+			refused := func() {
+				t.Helper()
+				handled, err := PublishBranchCheckpoint(ctx, root)
+				var lost *MissingRepositoryError
+				if !handled || !errors.As(err, &lost) || lost.Repository != folders[missing] || lost.Folder != root {
+					t.Fatalf("publish with %s missing: handled %v, error %v", missing, handled, err)
+				}
+				if _, id, ok := BranchCheckpoint(root); !ok || id != prior.CheckpointID {
+					t.Fatalf("checkpoint after refusal = %q, want %q", id, prior.CheckpointID)
+				}
+			}
+			if missing != "" {
+				refused()
 			}
 			for range 2 {
 				releaseBranchClaimState(root)
@@ -75,13 +90,24 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 				next := open()
 				_, err = next.RecoverWorkerViews(ctx)
 				testutil.FailErr(t, "recover worker", err)
-				current := publish()
-				check(current, missing)
+				if missing == "" {
+					prior = publish()
+					check(prior)
+				} else {
+					refused()
+					intact := "job-reopen"
+					if missing == "p" {
+						intact += "-s"
+					}
+					if _, ok := next.privateGit.RepoMetrics(intact, "."); !ok {
+						t.Fatalf("intact view %s not adopted", intact)
+					}
+				}
 				_, err = next.recovery.CollectGarbage(ctx)
 				testutil.FailErr(t, "collect checkpoints", err)
-				_, err = next.recovery.CheckpointStore().LoadManifest(prior.CheckpointID)
-				t.Logf("previous checkpoint %s after collection: %v", prior.CheckpointID, err)
-				prior = current
+				saved, err := next.recovery.CheckpointStore().LoadManifest(prior.CheckpointID)
+				testutil.FailErr(t, "load whole checkpoint after collection", err)
+				check(saved)
 			}
 		})
 	}

@@ -463,7 +463,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	if err := readoptMaterializedRepos(ctx, services, branchRoot, view.Core); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := readoptMaterializedRepos(ctx, services, branchRoot, view.Core); err != nil {
 		return nil, errors.Join(err, rollBackClaim(ctx, services, jobID, viewID))
 	}
 	layered, err := bindMaterializedPublisher(cv, projectID, services)
@@ -552,6 +552,12 @@ func materializedDivergencePaths(ctx context.Context, branchRoot string) ([]stri
 	view, ok, err := materializedViewOf(ctx, branchRoot)
 	if !ok || err != nil {
 		return nil, ok, err
+	}
+	branchClaimsMu.RLock()
+	layered := branchClaimStates[filepath.Clean(branchRoot)].layered
+	branchClaimsMu.RUnlock()
+	if err := checkMaterializedRepositories(branchRoot, layered); err != nil {
+		return nil, true, err
 	}
 	changed, _, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
 	if err != nil {

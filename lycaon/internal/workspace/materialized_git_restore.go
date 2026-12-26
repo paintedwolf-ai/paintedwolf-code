@@ -18,23 +18,33 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
-func readoptMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, core *layeredfs.Core) error {
+func readMaterializedGitRecord(branchRoot string) (materializedGitRecord, error) {
 	recordPath := materializedGitRecordPath(branchRoot)
-	if info, err := os.Lstat(recordPath); err != nil {
-		return err
+	if info, err := os.Lstat(recordPath); errors.Is(err, os.ErrNotExist) {
+		return materializedGitRecord{}, nil
+	} else if err != nil {
+		return materializedGitRecord{}, err
 	} else if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("%w: materialized Git record is a symlink: %s", recovery.ErrIncompleteCheckpoint, recordPath)
+		return materializedGitRecord{}, fmt.Errorf("%w: materialized Git record is a symlink: %s", recovery.ErrIncompleteCheckpoint, recordPath)
 	}
 	raw, err := os.ReadFile(recordPath)
 	if err != nil {
-		return err
+		return materializedGitRecord{}, err
 	}
 	var record materializedGitRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		return fmt.Errorf("%w: decode materialized Git record: %w", recovery.ErrIncompleteCheckpoint, err)
+		return materializedGitRecord{}, fmt.Errorf("%w: decode materialized Git record: %w", recovery.ErrIncompleteCheckpoint, err)
 	}
 	if record.Format != materializedGitFormat {
-		return fmt.Errorf("%w: unsupported materialized Git record format %d", recovery.ErrIncompleteCheckpoint, record.Format)
+		return materializedGitRecord{}, fmt.Errorf("%w: unsupported materialized Git record format %d", recovery.ErrIncompleteCheckpoint, record.Format)
+	}
+	return record, nil
+}
+
+func readoptMaterializedRepos(ctx context.Context, services *layeredServices, branchRoot string, core *layeredfs.Core) error {
+	record, err := readMaterializedGitRecord(branchRoot)
+	if err != nil {
+		return err
 	}
 	for _, gitView := range record.Views {
 		resolvedWT, _, _, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, ".")
@@ -45,7 +55,7 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 		if gitView.BranchDir != "" {
 			gitView.BranchDir = branchRoot
 		}
-		if err := refreshMaterializedRepoAlternates(ctx, services, branchRoot, gitView); err != nil {
+		if err := refreshMaterializedRepoAlternates(ctx, services, branchRoot, &gitView); err != nil {
 			return err
 		}
 		if err := adoptGitView(ctx, services, gitView, core, nil, gitView.Repos); err != nil {
@@ -183,21 +193,30 @@ func collectRepoCurrentTips(gitDir string) ([]string, error) {
 	return tips, nil
 }
 
-func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredServices, branchRoot string, gitView materializedGitView) error {
+func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredServices, branchRoot string, gitView *materializedGitView) error {
 	if services == nil || services.privateGit == nil || services.privateGit.Store() == nil {
 		return fmt.Errorf("%w: private Git store is unavailable", recovery.ErrIncompleteCheckpoint)
 	}
 	store := services.privateGit.Store()
 	adapterRetainedObjects := adapter.RetainedGitObjectsDir(branchRuntimeDir(branchRoot))
 
-	for _, at := range gitView.Repos {
+	// Keep the durable inventory intact. Only repositories present in
+	// this view can acquire leases, independently of the other roots.
+	recorded := gitView.Repos
+	gitView.Repos = nil
+	for _, at := range recorded {
 		target, gitDir, altPath, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
 		if err != nil {
 			return err
 		}
-		if info, statErr := os.Lstat(gitDir); statErr != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%w: materialized repository .git missing or invalid at %s: %w", recovery.ErrIncompleteCheckpoint, gitDir, statErr)
+		if err := checkMaterializedGitDir(branchRoot, gitDir); err != nil {
+			var missing *MissingRepositoryError
+			if errors.As(err, &missing) {
+				continue
+			}
+			return err
 		}
+		gitView.Repos = append(gitView.Repos, at)
 		rawAlt, err := os.ReadFile(altPath)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("%w: read materialized repository alternates %s: %w", recovery.ErrIncompleteCheckpoint, altPath, err)
