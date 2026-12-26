@@ -162,7 +162,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 			"merge_status": string(task.MergeStatus),
 		})
 	}
-	lease, err := s.holdBranch(ctx, jobID)
+	lease, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}

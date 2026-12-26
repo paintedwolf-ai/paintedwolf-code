@@ -48,9 +48,6 @@ func removeWorkerFolder(ctx context.Context, manager WorkerWorkspaceManager, job
 		return nil
 	}
 	return func(root string) error {
-		if err := session.ClearWorkspaceCheckpointMarkForRoot(root); err != nil {
-			return err
-		}
 		return manager.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: jobID, Root: root})
 	}
 }

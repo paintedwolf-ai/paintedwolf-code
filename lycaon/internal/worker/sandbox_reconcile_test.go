@@ -227,7 +227,7 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 }
 
 func TestPromotePreservesLaterWorkerEdits(t *testing.T) {
-	for _, scenario := range []string{"edited", "replacement"} {
+	for _, scenario := range []string{"edited", "replacement", "partial", "conflict"} {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			selector := platform.NewSelector(platform.Config{})
@@ -244,15 +244,28 @@ func TestPromotePreservesLaterWorkerEdits(t *testing.T) {
 				testutil.FailErr(t, "replace", os.Mkdir(task.WorkspaceRoot, 0o700))
 			}
 			testutil.FailErr(t, "write later edit", os.WriteFile(path, []byte("package later\n"), 0o644))
+			var in api.PromoteOverlayInput
+			switch scenario {
+			case "partial":
+				testutil.FailErr(t, "remove other file", os.Remove(filepath.Join(task.WorkspaceRoot, "gone.go")))
+			case "conflict":
+				testutil.FailErr(t, "change project", os.WriteFile(filepath.Join(f.source, "main.go"), []byte("package primary\n"), 0o644))
+				testutil.FailErr(t, "break later file", os.WriteFile(path, []byte("package later\nfunc (\n"), 0o644))
+				in.Resolutions = []api.WorkerPromoteResolution{{Path: "main.go", Action: api.WorkerPromoteResolutionActionKeepTheirs}}
+			}
 			q := NewSQLServices(f.db, 1)
 			q.Queue.Branches.SetWorkerWorkspaceManager(f.manager)
 			svc := &MergeService{Queue: q.Queue.reads, Branches: q.Queue.Branches, Store: q.Promotions, Workspace: f.manager, DataDir: t.TempDir()}
-			out, err := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
-			t.Logf("promotion status=%s err=%v", out.Status, err)
-			assertFileHolds(t, path, "package later\n")
-			if out.Status == api.WorkerMergeStatusMerged {
-				assertFileHolds(t, filepath.Join(f.source, "main.go"), "package sealed\n")
+			out, err := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, in)
+			if scenario == "conflict" {
+				assertFileHolds(t, path, "package later\nfunc (\n")
+			} else {
+				assertFileHolds(t, path, "package later\n")
 			}
+			if err != nil || out.Status != api.WorkerMergeStatusMerged {
+				t.Fatalf("promotion status=%s err=%v", out.Status, err)
+			}
+			assertFileHolds(t, filepath.Join(f.source, "main.go"), "package sealed\n")
 		})
 	}
 }

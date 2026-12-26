@@ -441,12 +441,6 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 
 	// Recreate the integration target at project and promote the restored checkpoint (files + Git refs/objects).
 	svc := &MergeService{Queue: restored.reads, Branches: restored.Branches, Store: restoredServices.Promotions, Workspace: manager, DataDir: newRoot}
-	files, statErr := os.ReadDir(task.WorkspaceRoot)
-	t.Logf("before promotion: %v %v", files, statErr)
-	defer func() {
-		entries, readErr := os.ReadDir(task.WorkspaceRoot)
-		t.Logf("after promotion: %v %v", entries, readErr)
-	}()
 	promoteRestoredCheckpoint(t, svc, project, id, origCheckpointID, workerCommit)
 	testutil.FailErr(t, "destroy", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: id, Root: task.WorkspaceRoot}))
 }
@@ -594,7 +588,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 
 func TestPromotionRequiresBranchProviderBeforeRecovery(t *testing.T) {
 	service := &MergeService{}
-	lease, err := service.holdBranch(t.Context(), "job")
+	lease, err := service.holdBranch(t.Context(), &api.WorkerTask{ID: "job"})
 	if err == nil || lease != nil {
 		t.Fatalf("branch provider absence: lease=%v error=%v", lease, err)
 	}
