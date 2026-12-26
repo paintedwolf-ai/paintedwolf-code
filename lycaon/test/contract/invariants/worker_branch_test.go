@@ -71,7 +71,9 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
-func releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
+type SQLStore struct{}
+func (s SQLStore) releaseFolder(q *db.Queries) { s.releaseVerifiedBranch(q) }
+func (s SQLStore) releaseVerifiedBranch(q *db.Queries) { workerrecords.ReleaseBranchReference(q) }
 `,
 	}
 	for name, body := range map[string]string{
@@ -88,7 +90,11 @@ func reconcileStaleSandboxCandidate() { removeJobSandboxTreeAndMeta() }
 func removeJobSandboxTreeAndMeta() { removeReleasedTree() }
 func reconcileOrphanMetaCandidate() { _ = os.RemoveAll("metadata") }`,
 		"branch_create": "func createBranchSkeleton() { removeReleasedTree() }",
-		"overlay_copy":  "func DestroyWorkerWorkspace() { removeReleasedTree() }",
+		"overlay_copy": `type Manager struct{}
+func (m Manager) DestroyWorkerWorkspace() { m.settleBranchRuntime(); removeReleasedTree() }
+func (m Manager) releaseBranchRuntime() {}`,
+		"reconcile_views": `func (m Manager) SettleBranchRuntime() { m.settleBranchRuntime() }
+func (m Manager) settleBranchRuntime() { m.releaseBranchRuntime() }`,
 		"placement": `import "os"
 func forgetPlacedBranch() { _ = os.RemoveAll("record") }`,
 		"materialized_branch": `import "os"
@@ -114,13 +120,18 @@ func bypass(o other, q *db.Queries) {
 `
 	files["lycaon/internal/workspace/remove.go"] = `package workspace
 import "os"
-func remove() {
+func remove(m Manager) {
 	removeEvictedTree()
 	removeReleasedTree()
 	removeVerifiedTree()
 	drop := os.RemoveAll
 	_ = drop("unchecked")
+	m.releaseBranchRuntime()
+	settle := m.settleBranchRuntime
+	settle()
 }
+`
+	files["lycaon/"+caller] += `func release(s SQLStore) { _ = s.releaseVerifiedBranch }
 `
 	const replay = "internal/layeredfs/recovery/read.go"
 	files["lycaon/"+replay] = `package recovery
@@ -132,7 +143,8 @@ func read(c Coordinator) {
 }
 `
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
-	invariantstest.Expect(t, result, invariantstest.Violates, 11)
+	invariantstest.Expect(t, result, invariantstest.Violates, 14)
+	invariantstest.ExpectSite(t, result.Violations, caller, 23, caller+":release:releaseVerifiedBranch")
 	invariantstest.ExpectSite(t, result.Violations, replay, 3, replay+":read:RecoverWorkerView")
 	invariantstest.ExpectSite(t, result.Violations, replay, 5, replay+":read:ApplyCheckpointToView")
 	invariantstest.ExpectSite(t, result.Violations, replay, 6, replay+":read:applySingleEntryToView")
@@ -140,6 +152,9 @@ func read(c Coordinator) {
 	invariantstest.ExpectSite(t, result.Violations, caller, 17, caller+":bypass")
 	invariantstest.ExpectSite(t, result.Violations, caller, 19, caller+":bypass:ClearWorkerJobWorkspaceRoot")
 	invariantstest.ExpectSite(t, result.Violations, caller, 21, caller+":bypass:ReleaseBranchReference")
+	const remove = "internal/workspace/remove.go"
+	invariantstest.ExpectSite(t, result.Violations, remove, 9, remove+":remove:releaseBranchRuntime")
+	invariantstest.ExpectSite(t, result.Violations, remove, 10, remove+":remove:settleBranchRuntime")
 	for i, method := range []string{"removeEvictedTree", "removeReleasedTree", "removeVerifiedTree", "RemoveAll"} {
 		invariantstest.ExpectSite(t, result.Violations, "internal/workspace/remove.go", 4+i, "internal/workspace/remove.go:remove:"+method)
 	}
