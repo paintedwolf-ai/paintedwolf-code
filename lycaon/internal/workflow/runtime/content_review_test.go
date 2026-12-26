@@ -224,6 +224,7 @@ func TestUnreadWorkflowReviewIsNeverAnAnswer(t *testing.T) {
 			t.Errorf("read %d failed and the answer was %+v, %v", failing, got, err)
 		}
 	}
+	read.left = 0
 	read.phase = "gone"
 	var missing *workflowdef.PhaseMissingError
 	if _, got, err := policy.ContentReview(t.Context(), worker.ID); !errors.As(err, &missing) {
