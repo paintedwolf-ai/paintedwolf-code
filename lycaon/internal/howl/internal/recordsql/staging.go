@@ -296,16 +296,17 @@ func (t *table) authorize(rel recordrelations.Relation, a recordrelations.WriteA
 // column that has no value. Columns in op.HostDefaults may be omitted on insert
 // so the service alone supplies their defaults; an explicit NULL is still
 // refused.
-func (t *table) checkRequired(rel recordrelations.Relation, op recordrelations.WriteOperation, named []string, values map[string]any) error {
+func (t *table) checkRequired(rel recordrelations.Relation, op recordrelations.WriteOperation, row recordrelations.WriteAttempt, position int) error {
+	insert := row.Form == recordrelations.WriteFormInsert || row.Form == recordrelations.WriteFormInsertSelect
 	for _, col := range t.rel.object.Columns {
-		if col.Hidden || !col.Required || rel.Write.IsHostColumn(col.Name) || values[col.Name] != nil {
+		if col.Hidden || !col.Required || rel.Write.IsHostColumn(col.Name) || row.Values[col.Name] != nil {
 			continue
 		}
-		if slices.Contains(op.HostDefaults, col.Name) && !slices.Contains(named, col.Name) {
+		if insert && slices.Contains(op.HostDefaults, col.Name) && !slices.Contains(row.Columns, col.Name) {
 			continue
 		}
 		return t.refuse(&recordrelations.RequestRefusedError{
-			Relation: rel.Name, Position: len(t.m.staging.mutations) + 1, Code: policycode.ToolArgsInvalid,
+			Relation: rel.Name, Position: position, Code: policycode.ToolArgsInvalid,
 			Data: map[string]any{"field": col.Name, "reason": "value_required"},
 		})
 	}
@@ -363,7 +364,8 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 			written[col] = recordrelations.CloneScalar(cols[i])
 		}
 	}
-	op, err := t.authorize(rel, recordrelations.WriteAttempt{Form: t.m.staging.statement.Form, Columns: named, Values: written, TargetRow: written})
+	attempt := recordrelations.WriteAttempt{Form: t.m.staging.statement.Form, Columns: named, Values: written, TargetRow: written}
+	op, err := t.authorize(rel, attempt)
 	if err != nil {
 		return err
 	}
@@ -387,7 +389,8 @@ func (t *table) Insert(cols []vtab.Value, rowid *int64) error {
 		minted = recordrelations.CloneScalar(id)
 		values[op.IDColumn] = minted
 	}
-	if err := t.checkRequired(rel, op, named, values); err != nil {
+	attempt.Values = values
+	if err := t.checkRequired(rel, op, attempt, len(t.m.staging.mutations)+1); err != nil {
 		return err
 	}
 	if err := t.checkCopy(named, values); err != nil {
@@ -422,7 +425,7 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	if len(cols) < len(visible) {
 		return fmt.Errorf("invalid column count for %s", t.rel.object.Name)
 	}
-	before, ok := t.currentRowValues(oldRowid)
+	before, index, ok := t.currentRowValues(oldRowid)
 	if !ok {
 		return fmt.Errorf("row %d not found in %s", oldRowid, t.rel.object.Name)
 	}
@@ -434,7 +437,16 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 			changed = append(changed, col)
 		}
 	}
-	if err := t.checkRequired(rel, recordrelations.WriteOperation{}, nil, after); err != nil {
+	mutations := t.m.staging.mutations
+	attempt := recordrelations.WriteAttempt{Form: recordrelations.WriteFormUpdate, Columns: named, Values: after, Before: before, TargetRow: before}
+	if index < len(mutations) {
+		attempt = mutations[index].amend(named, after)
+	}
+	op, err := t.authorize(rel, attempt)
+	if err != nil {
+		return err
+	}
+	if err := t.checkRequired(rel, op, attempt, index+1); err != nil {
 		return err
 	}
 	if err := t.checkCopy(changed, after); err != nil {
@@ -446,43 +458,36 @@ func (t *table) Update(oldRowid int64, cols []vtab.Value, newRowid *int64) error
 	if newRowid != nil {
 		*newRowid = oldRowid
 	}
-	// A row this transaction already inserted or updated keeps one request. Its
-	// new values may make it another operation, so it is authorized again.
-	for i := range t.m.staging.mutations {
-		mut := &t.m.staging.mutations[i]
-		if !mut.on(t, oldRowid) || mut.Op == recordrelations.RequestDelete {
-			continue
-		}
-		merged := slices.Clone(mut.Columns)
-		for _, c := range changed {
-			if !slices.Contains(merged, c) {
-				merged = append(merged, c)
-			}
-		}
-		attempt := recordrelations.WriteAttempt{Form: mut.form, Columns: merged, Values: after, Before: mut.Before, TargetRow: mut.Before}
-		if mut.Op == recordrelations.RequestInsert {
-			attempt.TargetRow = make(map[string]any, len(merged))
-			for _, c := range merged {
-				attempt.TargetRow[c] = after[c]
-			}
-		}
-		op, err := t.authorize(rel, attempt)
-		if err != nil {
-			return err
-		}
-		mut.Columns, mut.Values = merged, after
+	if index < len(mutations) {
+		mut := &mutations[index]
+		mut.Columns, mut.Values = attempt.Columns, after
 		mut.Copied = mut.Copied || t.mayCopy()
 		mut.fromSaved = mut.fromSaved || t.m.ReadSavedRows(t.rel.object.Name)
 		mut.WriteRequest = t.settledBy(mut.WriteRequest, op)
 		return nil
 	}
-	op, err := t.authorize(rel, recordrelations.WriteAttempt{Form: recordrelations.WriteFormUpdate, Columns: named, Values: after, Before: before, TargetRow: before})
-	if err != nil {
-		return err
-	}
 	r := recordrelations.WriteRequest{Op: recordrelations.RequestUpdate, Columns: named, Values: after, Before: before}
 	t.stage(oldRowid, t.settledBy(r, op), recordrelations.WriteFormUpdate)
 	return nil
+}
+
+// amend keeps the row's original form and every column the statements set,
+// including a NULL assigned to a previously omitted column.
+func (r stagedRow) amend(named []string, after map[string]any) recordrelations.WriteAttempt {
+	merged := slices.Clone(r.Columns)
+	for _, c := range named {
+		if !slices.Contains(merged, c) {
+			merged = append(merged, c)
+		}
+	}
+	target := r.Before
+	if r.Op == recordrelations.RequestInsert {
+		target = make(map[string]any, len(merged))
+		for _, c := range merged {
+			target[c] = after[c]
+		}
+	}
+	return recordrelations.WriteAttempt{Form: r.form, Columns: merged, Values: after, Before: r.Before, TargetRow: target}
 }
 
 // Delete implements vtab.Updater for writable record relations that admit DELETE.
@@ -491,17 +496,15 @@ func (t *table) Delete(oldRowid int64) error {
 	if err != nil {
 		return err
 	}
-	before, ok := t.currentRowValues(oldRowid)
+	before, index, ok := t.currentRowValues(oldRowid)
 	if !ok {
 		return fmt.Errorf("row %d not found in %s", oldRowid, t.rel.object.Name)
 	}
 	// If deleting a row inserted earlier in this same transaction, simply drop it.
-	for i := range t.m.staging.mutations {
-		mut := t.m.staging.mutations[i]
-		if mut.on(t, oldRowid) && mut.Op == recordrelations.RequestInsert {
-			t.m.staging.mutations = slices.Delete(t.m.staging.mutations, i, i+1)
-			return nil
-		}
+	mutations := t.m.staging.mutations
+	if index < len(mutations) && mutations[index].Op == recordrelations.RequestInsert {
+		t.m.staging.mutations = slices.Delete(mutations, index, index+1)
+		return nil
 	}
 	op, err := t.authorize(rel, recordrelations.WriteAttempt{Form: recordrelations.WriteFormDelete, Values: before, Before: before, TargetRow: before})
 	if err != nil {
@@ -530,29 +533,31 @@ func (t *table) stage(rowID int64, r recordrelations.WriteRequest, form recordre
 	t.m.staging.mutations = append(t.m.staging.mutations, stagedRow{alias: t.alias, rowID: rowID, form: form, fromSaved: t.m.ReadSavedRows(t.rel.object.Name), WriteRequest: r})
 }
 
-func (t *table) currentRowValues(rowID int64) (map[string]any, bool) {
+// currentRowValues also returns the row's index among the mutations, or
+// the next free index for a row that has not been changed yet.
+func (t *table) currentRowValues(rowID int64) (map[string]any, int, bool) {
 	visible := t.rel.catalog.Columns
 	// Check staged mutations first (latest wins).
 	for i := len(t.m.staging.mutations) - 1; i >= 0; i-- {
 		mut := t.m.staging.mutations[i]
 		if mut.on(t, rowID) {
 			if mut.Op == recordrelations.RequestDelete {
-				return nil, false
+				return nil, 0, false
 			}
-			return recordrelations.CloneRow(mut.Values), true
+			return recordrelations.CloneRow(mut.Values), i, true
 		}
 	}
 	// Fall back to base row captured during cursor scan.
 	key := stagedRowKey{alias: t.alias, relation: t.rel.object.Name, rowID: rowID}
 	vals, ok := t.m.staging.baseRows[key]
 	if !ok || len(vals) != len(visible) {
-		return nil, false
+		return nil, 0, false
 	}
 	out := make(map[string]any, len(visible))
 	for i, c := range visible {
 		out[c] = recordrelations.CloneScalar(vals[i])
 	}
-	return out, true
+	return out, len(t.m.staging.mutations), true
 }
 
 // overlayStagedRows merges base rows from the backing reader with the current

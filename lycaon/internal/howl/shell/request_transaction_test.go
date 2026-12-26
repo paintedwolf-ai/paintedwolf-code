@@ -575,6 +575,36 @@ func TestRecordsTransactionExplicitNullIsNotTheDefault(t *testing.T) {
 	}
 }
 
+// A staged insert can still leave a required column to the service after
+// another statement edits the row. Naming a NULL makes it the caller's value.
+func TestRecordsTransactionStagedInsertKeepsHostDefaults(t *testing.T) {
+	h := newRecordsHost(t)
+	relations := editFinding(func(op *recordrelations.WriteOperation) {
+		delete(op.Defaults, "ref")
+		op.HostDefaults = []string{"ref"}
+		op.Forms = append(op.Forms, recordrelations.WriteFormSpec{Kind: recordrelations.WriteFormUpdate, Columns: []string{"summary", "body", "ref"}})
+	})
+	const insert = "BEGIN; INSERT INTO shared_findings(summary) VALUES ('draft'); "
+	_, _, err := h.run("explicit", relations, recordsPath, insert+"UPDATE shared_findings SET ref = NULL; COMMIT")
+	refused, ok := RecordsCodedReject(err)
+	if !ok || refused.RejectCode() != policycode.ToolArgsInvalid || refused.RejectData()["field"] != "ref" || refused.RejectData()["database_row"] != 1 || h.bench.Records("explicit") != 0 {
+		t.Fatalf("explicit NULL in a staged insert: %v with %d records", err, h.bench.Records("explicit"))
+	}
+	var committed []recordrelations.WriteRequest
+	h.bench.Refuse = func(_ string, requests []recordrelations.WriteRequest) error {
+		committed = requests
+		return nil
+	}
+	_, _, err = h.run("omitted", relations, recordsPath, insert+"UPDATE shared_findings SET summary = 'final', body = NULL; COMMIT")
+	testutil.FailErr(t, "edit a staged finding", err)
+	if len(committed) != 1 || committed[0].Op != recordrelations.RequestInsert || !slices.Equal(committed[0].Columns, []string{"summary", "body"}) {
+		t.Fatalf("service received %+v, want one insert naming summary and body", committed)
+	}
+	if got := h.bench.Effects(recordcommitstest.Findings, ""); !slices.Equal(got, []string{"final"}) {
+		t.Fatalf("service applied %v, want only the final finding", got)
+	}
+}
+
 // The declaration and the actor's reach decide every row with its own values. A
 // refused row leaves nothing of its statement behind.
 func TestRecordsTransactionAuthorizesEachRow(t *testing.T) {
