@@ -9,7 +9,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -183,13 +182,9 @@ func runMkdir(inv *invocation) error {
 	if len(inv.operands()) == 0 {
 		return inv.usage(inv.name(), "at least one PATH")
 	}
-	mode := os.FileMode(0o755)
-	if value, ok := inv.value("-m"); ok {
-		parsed, err := strconv.ParseUint(value, 8, 32)
-		if err != nil || parsed > 0o777 {
-			return inv.usage(value, "an octal permission mode")
-		}
-		mode = os.FileMode(parsed)
+	mode, modeSet := inv.value("-m")
+	if modeSet && mode == "" {
+		return inv.usage("-m", "an octal permission mode")
 	}
 	parents := inv.flag("-p")
 	return inv.each(inv.operands(), func(operand string) (int, error) {
@@ -554,7 +549,7 @@ func runMktemp(inv *invocation) error {
 	}
 	abs := filepath.Join(dir, name)
 	if inv.flag("-d") {
-		created, err := inv.owners.Operations.Mkdir.Mkdir(inv.ctx, native.MkdirInput{Paths: []string{abs}, Mode: 0o700}, inv.tc)
+		created, err := inv.owners.Operations.Mkdir.Mkdir(inv.ctx, native.MkdirInput{Paths: []string{abs}, Mode: "700"}, inv.tc)
 		inv.effects += created.Effects
 		if err != nil {
 			return err

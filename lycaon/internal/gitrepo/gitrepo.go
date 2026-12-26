@@ -5,7 +5,6 @@ package gitrepo
 import (
 	"errors"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -130,28 +129,13 @@ func IsGitlinkFile(path string) bool {
 	return ok && strings.HasPrefix(line, gitDirPrefix)
 }
 
-const maxMetadataLineBytes = 8192
-
 func readFirstLine(path string) (string, bool) {
-	// #nosec G304 -- path is a discovered .git metadata entry.
-	f, err := os.Open(path)
+	raw, err := File(path).Read(MaxRefBytes)
 	if err != nil {
 		return "", false
 	}
-	defer func() { _ = f.Close() }()
-	var buf [maxMetadataLineBytes + 1]byte
-	n, err := io.ReadFull(f, buf[:])
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", false
-	}
-	raw := string(buf[:n])
-	if idx := strings.IndexByte(raw, '\n'); idx >= 0 {
-		return strings.TrimSuffix(raw[:idx], "\r"), true
-	}
-	if n > maxMetadataLineBytes {
-		return "", false
-	}
-	return strings.TrimSuffix(raw, "\r"), true
+	line, _, _ := strings.Cut(string(raw), "\n")
+	return strings.TrimSuffix(line, "\r"), true
 }
 
 // ScopeIncludesLinkedCheckout reports whether any scoped path under projectDir
@@ -324,25 +308,14 @@ func readCommonDir(gitDir string) string {
 }
 
 func readOptionalSingleLine(path string) (line string, exists, ok bool) {
-	// #nosec G304 -- path is a fixed metadata file inside a discovered git directory.
-	f, err := os.Open(path)
+	raw, err := File(path).Read(MaxRefBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, false
 	}
 	if err != nil {
 		return "", true, false
 	}
-	defer func() { _ = f.Close() }()
-	var buf [maxMetadataLineBytes + 1]byte
-	n, err := io.ReadFull(f, buf[:])
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return "", true, false
-	}
-	if n > maxMetadataLineBytes {
-		return "", true, false
-	}
-	raw := string(buf[:n])
-	first, rest, cut := strings.Cut(raw, "\n")
+	first, rest, cut := strings.Cut(string(raw), "\n")
 	if cut && strings.Trim(rest, "\r\n") != "" {
 		return "", true, false
 	}

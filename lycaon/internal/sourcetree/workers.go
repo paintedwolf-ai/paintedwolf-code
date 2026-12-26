@@ -51,9 +51,10 @@ type MountedWorkerWorkspace struct {
 }
 
 // WorkerWorkspaceResolver acquires live non-touching leases for disclosed worker
-// workspaces.
+// workspaces. The tree names the chat whose workers it shows; callers of the tree
+// may hold their own locks, so a resolver must not ask them for it.
 type WorkerWorkspaceResolver interface {
-	ResolveLive(ctx context.Context, workspaceKey, expectedIncarnation string) (*MountedWorkerWorkspace, error)
+	ResolveLive(ctx context.Context, scope pagedview.Scope, chatID string, workspace WorkerWorkspace) (*MountedWorkerWorkspace, error)
 }
 
 type mountedWorkerRoot struct {
@@ -103,10 +104,10 @@ func (v *View) SetWorkerWorkspaceResolver(resolver WorkerWorkspaceResolver) {
 	v.mu.Unlock()
 }
 
-// ReplaceWorkerWorkspaces updates the tree's Workers section while keeping
+// ReplaceWorkerWorkspaces shows the workers of chatID in the Workers section while keeping
 // project and outside disclosures intact. Workspaces with StateGone are
 // omitted. Collapsed workspaces acquire no leases, scans, or subscriptions.
-func (v *View) ReplaceWorkerWorkspaces(ctx context.Context, workspaces []WorkerWorkspace) (bool, error) {
+func (v *View) ReplaceWorkerWorkspaces(ctx context.Context, chatID string, workspaces []WorkerWorkspace) (bool, error) {
 	visible := make([]WorkerWorkspace, 0, len(workspaces))
 	seen := make(map[string]bool, len(workspaces))
 	for _, ws := range workspaces {
@@ -125,6 +126,7 @@ func (v *View) ReplaceWorkerWorkspaces(ctx context.Context, workspaces []WorkerW
 		v.mu.Unlock()
 		return false, pagedview.ErrExpired
 	}
+	v.workerChat = chatID
 	if workerWorkspacesEqual(v.workerOrder, visible) {
 		v.mu.Unlock()
 		return false, nil
@@ -216,6 +218,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 		}
 	}
 	resolver := v.workerResolver
+	chatID := v.workerChat
 	viewInstanceID := v.instanceID
 	v.mu.Unlock()
 
@@ -223,7 +226,7 @@ func (v *View) ensureWorkerMount(ctx context.Context, workspaceKey string) error
 		return nil
 	}
 
-	mounted, err := resolver.ResolveLive(ctx, workspaceKey, ws.Incarnation)
+	mounted, err := resolver.ResolveLive(ctx, v.scope, chatID, ws)
 	if err != nil {
 		return err
 	}

@@ -2,6 +2,7 @@ package inject
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -63,15 +64,24 @@ func ToolProcedureUnits(renderer *prompts.InjectRenderer, reader prompts.Reader)
 	return out, nil
 }
 
-// ToolProcedureInputs lists the sorted offered tool names that participate in
-// standing:host-tool-procedures for reader, either by attaching a rendered
-// procedures-slot unit or by contributing a typed reader fact that affects the
-// rendered procedures slot output.
-func ToolProcedureInputs(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader) ([]string, error) {
+// ToolProcedureInputs lists, sorted, which of tools the reader is offered and
+// that participate in standing:host-tool-procedures, either by attaching a
+// rendered procedures-slot unit or by moving a reader fact that changes the
+// slot's rendered text. Each tool judged by its facts costs a render.
+func ToolProcedureInputs(ctx context.Context, renderer *prompts.InjectRenderer, reader prompts.Reader, tools []string) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if renderer == nil || !reader.Valid() || len(reader.Offered()) == 0 {
+	if renderer == nil || !reader.Valid() {
+		return nil, nil
+	}
+	judged := make(map[string]bool, len(tools))
+	for _, name := range tools {
+		if name = strings.TrimSpace(name); slices.Contains(reader.Offered(), name) {
+			judged[name] = true
+		}
+	}
+	if len(judged) == 0 {
 		return nil, nil
 	}
 	catalog, err := renderer.UnitCatalog()
@@ -84,39 +94,28 @@ func ToolProcedureInputs(ctx context.Context, renderer *prompts.InjectRenderer, 
 	if len(procUnits) == 0 {
 		return nil, nil
 	}
-	offered := make(map[string]bool, len(reader.Offered()))
-	for _, name := range reader.Offered() {
-		offered[strings.TrimSpace(name)] = true
-	}
 	participating := make(map[string]bool)
 	for _, u := range procUnits {
 		for _, tool := range u.Attaches {
-			tool = strings.TrimSpace(tool)
-			if offered[tool] {
+			if tool = strings.TrimSpace(tool); judged[tool] {
 				participating[tool] = true
 			}
 		}
 	}
-	candidateSet := make(map[string]bool)
-	for _, tools := range reader.FactToolDependencies() {
-		for _, tool := range tools {
-			tool = strings.TrimSpace(tool)
-			if offered[tool] && !participating[tool] {
-				candidateSet[tool] = true
+	candidates := make(map[string]bool)
+	for _, moving := range reader.FactToolDependencies() {
+		for _, tool := range moving {
+			if tool = strings.TrimSpace(tool); judged[tool] && !participating[tool] {
+				candidates[tool] = true
 			}
 		}
 	}
-	if len(candidateSet) > 0 {
-		candidates := make([]string, 0, len(candidateSet))
-		for tool := range candidateSet {
-			candidates = append(candidates, tool)
-		}
-		slices.Sort(candidates)
+	if len(candidates) > 0 {
 		baseline, err := renderProceduresSlot(ctx, renderer, catalog, reader)
 		if err != nil {
 			return nil, err
 		}
-		for _, tool := range candidates {
+		for tool := range candidates {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -133,15 +132,7 @@ func ToolProcedureInputs(ctx context.Context, renderer *prompts.InjectRenderer, 
 			}
 		}
 	}
-	if len(participating) == 0 {
-		return nil, nil
-	}
-	out := make([]string, 0, len(participating))
-	for name := range participating {
-		out = append(out, name)
-	}
-	slices.Sort(out)
-	return out, nil
+	return slices.Sorted(maps.Keys(participating)), nil
 }
 
 func renderProceduresSlot(

@@ -72,7 +72,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
+	releasePrep, err := AcquireBranchPreparation(ctx, BranchName(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}
@@ -93,7 +93,7 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobIDForBranch(branchRoot))
+	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, BranchName(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
 	}

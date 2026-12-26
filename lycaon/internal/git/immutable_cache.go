@@ -3,11 +3,9 @@ package git
 import (
 	"container/list"
 	"context"
-	"fmt"
 	"sync"
-	"time"
 
-	"github.com/lycaon/lycaon/internal/observability"
+	"github.com/lycaon/lycaon/internal/sharedcall"
 )
 
 const immutableCacheBytes = 32 << 20
@@ -59,14 +57,10 @@ func (c *immutableCache[T]) putLocked(key string, value T, bytes int) {
 	}
 }
 
-type immutableFlight[T any] struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	value   T
-	err     error
-}
+type immutableFlight[T any] struct{ read *sharedcall.Call[T] }
 
+// load returns the cached value for key, or joins the read that is acquiring it.
+// The read ends when its last caller leaves.
 func (c *immutableCache[T]) load(ctx context.Context, key string, read func(context.Context) (T, int, error)) (T, string, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
@@ -77,69 +71,42 @@ func (c *immutableCache[T]) load(ctx context.Context, key string, read func(cont
 		c.mu.Unlock()
 		return value, "hit", nil
 	}
-	flight := c.flights[key]
-	disposition := "shared"
-	if flight == nil {
+	flight, disposition := c.flights[key], "shared"
+	if flight == nil || !flight.read.Join() {
 		disposition = "miss"
-		work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second) // #nosec G118 -- Completion or the last reader cancels acquisition.
-		flight = &immutableFlight[T]{done: make(chan struct{}), cancel: cancel}
 		if c.flights == nil {
 			c.flights = make(map[string]*immutableFlight[T])
 		}
+		flight = &immutableFlight[T]{}
 		c.flights[key] = flight
-		go c.acquire(work, key, flight, read)
+		flight.read = sharedcall.Start(ctx, func(ctx context.Context) (T, error) {
+			return c.acquire(ctx, key, flight, read)
+		})
 	}
-	flight.waiters++
 	c.mu.Unlock()
-	defer c.release(key, flight)
-	select {
-	case <-ctx.Done():
-		return zero, disposition, ctx.Err()
-	case <-flight.done:
-		if err := ctx.Err(); err != nil {
-			return zero, disposition, err
-		}
-		if flight.err != nil {
-			return zero, disposition, flight.err
-		}
-		return flight.value, disposition, nil
+	value, err := flight.read.Wait(ctx)
+	if err != nil {
+		return zero, disposition, err
 	}
+	return value, disposition, nil
 }
 
-func (c *immutableCache[T]) acquire(ctx context.Context, key string, flight *immutableFlight[T], read func(context.Context) (T, int, error)) {
-	defer flight.cancel()
-	value, bytes, err := acquireImmutable(ctx, read)
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *immutableCache[T]) acquire(ctx context.Context, key string, flight *immutableFlight[T], read func(context.Context) (T, int, error)) (T, error) {
+	defer func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.flights[key] == flight {
+			delete(c.flights, key)
+		}
+	}()
+	value, bytes, err := read(ctx)
 	if err == nil {
 		err = ctx.Err()
 	}
-	flight.value, flight.err = value, err
-	if c.flights[key] == flight {
-		delete(c.flights, key)
-		if err == nil {
-			c.putLocked(key, value, bytes)
-		}
-	}
-	close(flight.done)
-}
-
-func (c *immutableCache[T]) release(key string, flight *immutableFlight[T]) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	flight.waiters--
-	if flight.waiters == 0 && c.flights[key] == flight {
-		delete(c.flights, key)
-		flight.cancel()
+	if err == nil && c.flights[key] == flight {
+		c.putLocked(key, value, bytes)
 	}
-}
-
-func acquireImmutable[T any](ctx context.Context, read func(context.Context) (T, int, error)) (value T, bytes int, err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			observability.LogRecoveredPanic("git.immutable_cache.acquire", recovered)
-			err = fmt.Errorf("acquiring the Git cache failed")
-		}
-	}()
-	return read(ctx)
+	return value, err
 }

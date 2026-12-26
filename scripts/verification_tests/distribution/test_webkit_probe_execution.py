@@ -43,3 +43,59 @@ class WebKitProbeTests(unittest.TestCase):
         result, summary = self.probe(3, hosted=False)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(summary, "")
+
+
+class WebKitAtspiPrepareTests(unittest.TestCase):
+    def prepare(self, build_status, *, with_progress=True):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            podman = f"""case "$1" in
+  info) exit 0 ;;
+  image) exit 1 ;;
+  build)
+    echo "STEP 1/2: FROM fedora:44"
+    echo "Error: mirror returned 503 Service Unavailable" >&2
+    exit {build_status}
+    ;;
+  *) exit 1 ;;
+esac"""
+            go_stub = 'while [ "$1" != "-o" ]; do shift; done; printf "#!/bin/sh\\nexit 0\\n" > "$2"; chmod +x "$2"'
+            for name, body in {"uname": "echo Linux", "podman": podman, "go": go_stub}.items():
+                executable = root / name
+                executable.write_text(f"#!/bin/sh\n{body}\n")
+                executable.chmod(0o755)
+            environment = {**os.environ, "PATH": f"{root}:{os.environ['PATH']}"}
+            progress = root / "progress.log"
+            if with_progress:
+                environment["PW_TEST_STAGE_PROGRESS"] = str(progress)
+            else:
+                environment.pop("PW_TEST_STAGE_PROGRESS", None)
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/den-webkit-atspi.sh"), "--supervised", "--prepare", "2.54"],
+                env=environment, capture_output=True, text=True,
+            )
+            return result, progress.read_text() if progress.exists() else ""
+
+    def test_failed_image_build_surfaces_output_with_progress_log(self):
+        result, progress = self.prepare(125, with_progress=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("STEP 1/2: FROM fedora:44", result.stderr)
+        self.assertIn("Error: mirror returned 503 Service Unavailable", result.stderr)
+        self.assertIn("could not build the WebKitGTK 2.54 image", result.stderr)
+        self.assertIn("Error: mirror returned 503 Service Unavailable", progress)
+
+    def test_failed_image_build_surfaces_output_without_progress_log(self):
+        result, progress = self.prepare(125, with_progress=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("STEP 1/2: FROM fedora:44", result.stderr)
+        self.assertIn("Error: mirror returned 503 Service Unavailable", result.stderr)
+        self.assertIn("could not build the WebKitGTK 2.54 image", result.stderr)
+        self.assertEqual(progress, "")
+
+    def test_successful_image_build_keeps_logs_in_progress_only(self):
+        result, progress = self.prepare(0, with_progress=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("WebKitGTK 2.54 image ready", result.stdout)
+        self.assertNotIn("STEP 1/2: FROM fedora:44", result.stdout)
+        self.assertNotIn("STEP 1/2: FROM fedora:44", result.stderr)
+        self.assertIn("STEP 1/2: FROM fedora:44", progress)

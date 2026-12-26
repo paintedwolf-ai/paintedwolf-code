@@ -72,6 +72,10 @@ func (a *Mounted) Prepare(ctx context.Context, req adapter.PrepareRequest) (*ada
 		flush:   req.FlushClientHook,
 	}
 	a.mu.Unlock()
+	if err := a.bindGit(req, view); err != nil {
+		_, _ = a.Release(context.WithoutCancel(ctx), req.ViewID)
+		return nil, err
+	}
 	return view, nil
 }
 

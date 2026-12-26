@@ -2482,6 +2482,16 @@
         "./internal/launchguard"
       ]
     },
+    "ocr_engine": {
+      "targets": {
+        "coverage:changes": [],
+        "test:integration:changes": []
+      },
+      "packages": [
+        "./cmd/lycaon",
+        "./internal/visualscreen"
+      ]
+    },
     "notices": {
       "targets": {
         "licenses:notices": []

@@ -76,7 +76,7 @@ func assertCoverageNoticeReceiptLaw(t *testing.T, label string, prev, cur modelc
 	t.Helper()
 	prevNotices := extractObservedNotices(prev.Messages)
 	curNotices := extractObservedNotices(cur.Messages)
-	receipts := cur.Provenance.Receipts
+	facts, receipts := cur.Provenance.History.Transition(prev.Provenance.History, prev.Provenance.History.Present)
 
 	anyNoticeDelta := false
 	for sid, curN := range curNotices {
@@ -94,7 +94,7 @@ func assertCoverageNoticeReceiptLaw(t *testing.T, label string, prev, cur modelc
 			anyNoticeDelta = true
 			if !hasOmissionNoticeReceipt(receipts, sid) {
 				t.Fatalf("%s: coverage notice %s appeared/changed with no ReceiptOmissionInterval (change=%q, receipts=%+v)",
-					label, sid, cur.Debug.HistoryCut.Change, receipts)
+					label, sid, facts.Change, receipts)
 			}
 		}
 	}
@@ -103,11 +103,11 @@ func assertCoverageNoticeReceiptLaw(t *testing.T, label string, prev, cur modelc
 			anyNoticeDelta = true
 			if !hasOmissionNoticeReceipt(receipts, sid) {
 				t.Fatalf("%s: coverage notice %s disappeared with no ReceiptOmissionInterval (change=%q, receipts=%+v)",
-					label, sid, cur.Debug.HistoryCut.Change, receipts)
+					label, sid, facts.Change, receipts)
 			}
 		}
 	}
-	if !anyNoticeDelta && cur.Debug.HistoryCut.Change == "" {
+	if !anyNoticeDelta && facts.Change == "" {
 		for _, rc := range receipts {
 			if rc.Kind == modelcall.ReceiptOmissionInterval {
 				t.Fatalf("%s: plain append emitted unexpected ReceiptOmissionInterval: %+v", label, rc)
@@ -183,8 +183,8 @@ func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
 		api.Message{ID: "cross-2", Role: api.MessageRoleUser, Content: "crossing 2"},
 	)
 	req2 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 3)
-	if req2.Debug.HistoryCut.Change != cutoffTailAdvanced {
-		t.Fatalf("boot 2 send 2: expected change=%q, got %q", cutoffTailAdvanced, req2.Debug.HistoryCut.Change)
+	if facts2, _ := req2.Provenance.History.Transition(req1.Provenance.History, req1.Provenance.History.Present); facts2.Change != cutoffTailAdvanced {
+		t.Fatalf("boot 2 send 2: expected change=%q, got %q", cutoffTailAdvanced, facts2.Change)
 	}
 	if len(extractObservedNotices(req2.Messages)) == 0 {
 		t.Fatal("boot 2 send 2: expected host-history-coverage notice")
@@ -219,8 +219,8 @@ func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
 	}
 	appendAndReload(t, st, sess.ID, extra...)
 	req4 := fitNextSendWithStandingPrompt(t, ctx, boot2, sess, 5)
-	if req4.Debug.HistoryCut.Change != cutoffTailAdvanced {
-		t.Fatalf("boot 2 send 4: expected second tail advance, got change=%q", req4.Debug.HistoryCut.Change)
+	if facts4, _ := req4.Provenance.History.Transition(req3.Provenance.History, req3.Provenance.History.Present); facts4.Change != cutoffTailAdvanced {
+		t.Fatalf("boot 2 send 4: expected second tail advance, got change=%q", facts4.Change)
 	}
 	assertCoverageNoticeReceiptLaw(t, "boot 2 send 4 (second tail advance)", req3, req4)
 	obs4 := ledger.Observe(scope, req4, policy, modelcall.TokenUsage{Present: true, PromptTokens: 3600, CacheReadInputTokens: 200, CacheCreationInputTokens: 3400}, t0.Add(30*time.Second), t0.Add(31*time.Second), false)
@@ -247,8 +247,8 @@ func TestCoverageNoticeReceiptLawTailAdvanceAndRestart(t *testing.T) {
 		t.Fatalf("boot 2 send 5: expected view adoption to clear coverage notice, got %+v", extractObservedNotices(req5.Messages))
 	}
 	assertCoverageNoticeReceiptLaw(t, "boot 2 send 5 (view adoption removes notice)", req4, req5)
-	if !hasOmissionNoticeReceipt(req5.Provenance.Receipts, "history:"+historyCoverageNoticeID) {
-		t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for removed %s, got %+v", historyCoverageNoticeID, req5.Provenance.Receipts)
+	if _, receipts5 := req5.Provenance.History.Transition(req4.Provenance.History, req4.Provenance.History.Present); !hasOmissionNoticeReceipt(receipts5, "history:"+historyCoverageNoticeID) {
+		t.Fatalf("boot 2 send 5: expected ReceiptOmissionInterval for removed %s, got %+v", historyCoverageNoticeID, receipts5)
 	}
 	// Plain append after view adoption emits no omission receipt and passes break ledger.
 	postViewLedger := providerwire.NewPromptCacheLedger()

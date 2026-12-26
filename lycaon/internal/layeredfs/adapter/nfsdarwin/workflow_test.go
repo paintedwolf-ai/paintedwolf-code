@@ -65,6 +65,7 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 
 	prep, err := adp.Prepare(t.Context(), adapter.PrepareRequest{
 		ViewID:          viewID,
+		WorkerID:        workerID,
 		BackingDir:      backingDir,
 		RuntimeDir:      runtimeDir,
 		GitInterceptor:  gitMgr,
@@ -77,10 +78,6 @@ func TestNarrowRealMountedWorkerWorkflowEndToEnd(t *testing.T) {
 	}
 	releaseWhenDone(t, adp, viewID)
 
-	// Bind workerID explicitly via nfsdarwin's production MountedViewBinding producer.
-	if err := adp.BindPrivateGit(viewID, workerID, gitMgr); err != nil {
-		t.Fatalf("adp.BindPrivateGit: %v", err)
-	}
 	if !adp.IsViewActive(viewID) {
 		t.Fatalf("expected IsViewActive(%q)=true while mounted", viewID)
 	}

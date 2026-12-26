@@ -18,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
-const maxStatDigestBytes = 4 << 20
-
 type matchedWorkspaceRoot struct {
 	stateKey string
 	rootID   string
@@ -157,11 +155,11 @@ func buildTrunkChangeFromRepoEvent(rootID, rootPath, rel string, kind repochange
 	if observed := fspath.ObserveFile(info); observed.Known {
 		ev.NewIno, ev.NewDev = observed.Identity.Inode, observed.Identity.Device
 	}
-	if info.Mode().IsRegular() && info.Size() >= 0 && info.Size() <= maxStatDigestBytes {
+	if info.Mode().IsRegular() && info.Size() >= 0 && info.Size() <= layeredfs.MaxObservedDigestBytes {
 		if f, oErr := os.Open(absPath); oErr == nil {
 			defer func() { _ = f.Close() }()
 			h := sha256.New()
-			if n, cErr := io.Copy(h, io.LimitReader(f, maxStatDigestBytes+1)); cErr == nil && n <= maxStatDigestBytes {
+			if n, cErr := io.Copy(h, io.LimitReader(f, layeredfs.MaxObservedDigestBytes+1)); cErr == nil && n <= layeredfs.MaxObservedDigestBytes {
 				ev.NewSHA256 = hex.EncodeToString(h.Sum(nil))
 				ev.NewSize = n
 			}

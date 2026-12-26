@@ -2,6 +2,7 @@ package gitrepo
 
 import (
 	"bufio"
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -316,19 +317,16 @@ func configuredWorktree(commonCanon string) string {
 }
 
 func readCoreConfigValue(configPath, key string) (string, bool) {
-	// #nosec G304 -- configPath is fixed at <commonDir>/config.
-	f, err := os.Open(configPath)
+	raw, err := File(configPath).Read(MaxConfigBytes)
 	if err != nil {
 		return "", false
 	}
-	defer func() { _ = f.Close() }()
-	scanner := bufio.NewScanner(f)
+	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	inCore := false
 	var last string
 	found := false
 	for scanner.Scan() {
-		raw := scanner.Text()
-		trimmed := strings.TrimSpace(raw)
+		trimmed := strings.TrimSpace(scanner.Text())
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
 			continue
 		}

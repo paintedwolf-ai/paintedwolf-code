@@ -57,7 +57,7 @@ func (a *Adapter) syncClientPath(ctx context.Context, path string) (isFile, isDi
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return false, false, nil
 		}
 		return false, false, err
@@ -68,7 +68,7 @@ func (a *Adapter) syncClientPath(ctx context.Context, path string) (isFile, isDi
 	// O_NONBLOCK so a file replaced by a FIFO after the Lstat cannot block the barrier in open.
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, os.ErrPermission) {
 			return false, false, nil
 		}
 		return false, false, err

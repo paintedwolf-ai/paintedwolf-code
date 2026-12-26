@@ -12,17 +12,21 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestReadRulesHoldAnAbsentDeniedPathByItsWay(t *testing.T) {
+func TestReadRulesHoldADeniedPathByItsWay(t *testing.T) {
 	home := t.TempDir()
 	for _, name := range []string{".bashrc", "projects", ".config"} {
 		testutil.FailErr(t, "fixture "+name, os.Mkdir(filepath.Join(home, name), 0o700))
 	}
 	testutil.FailErr(t, "fixture link", os.Symlink("projects", filepath.Join(home, "link")))
-	absent := filepath.Join(home, ".config", "gcloud")
-	rules, err := readRules(Filesystem{Hidden: []string{absent, filepath.Join(home, "present")}})
+	absent, present := filepath.Join(home, ".config", "gcloud"), filepath.Join(home, ".config", "present")
+	testutil.FailErr(t, "fixture present", os.Mkdir(present, 0o700))
+	rules, err := readRules(Filesystem{Hidden: []string{absent, present}})
 	testutil.FailErr(t, "read rules", err)
 	byPath := map[string]uint64{}
 	for _, r := range rules {
+		if (r.path == absent || r.path == present) != r.mountedOnly {
+			t.Errorf("%s is granted without its placeholder: %v", r.path, !r.mountedOnly)
+		}
 		byPath[r.path] = r.access
 	}
 	for _, dir := range []string{"/", home, filepath.Join(home, ".config")} {
@@ -35,28 +39,34 @@ func TestReadRulesHoldAnAbsentDeniedPathByItsWay(t *testing.T) {
 			t.Fatalf("%s beside the way grants %#x, want read and execute", beside, byPath[beside])
 		}
 	}
-	if _, ok := byPath[absent]; ok {
-		t.Fatal("the absent denied path was granted")
-	}
 	if _, ok := byPath[filepath.Join(home, "link")]; ok {
 		t.Fatal("a symlink was ruled; its target is ruled where it lives")
 	}
 }
 
-func TestReadRulesKeepTheWholeTreeWhenEveryDeniedPathExists(t *testing.T) {
-	present := t.TempDir()
-	rules, err := readRules(Filesystem{Hidden: []string{present}})
-	testutil.FailErr(t, "read rules", err)
-	if len(rules) != 1 || rules[0].path != "/" || rules[0].access != landlockReadExecute {
-		t.Fatalf("rules = %+v, want read and execute on /", rules)
-	}
-	// A denied path inside a write root keeps that root's grant.
+func TestReadRulesLeaveADeniedPathInsideAWriteRootToItsGrant(t *testing.T) {
 	root := t.TempDir()
-	rules, err = readRules(Filesystem{Hidden: []string{filepath.Join(root, "absent")}, WriteRoots: []string{root}})
+	rules, err := readRules(Filesystem{Hidden: []string{filepath.Join(root, "absent")}, WriteRoots: []string{root}})
 	testutil.FailErr(t, "read rules", err)
 	if len(rules) != 1 || rules[0].path != "/" {
 		t.Fatalf("rules = %+v, want only /", rules)
 	}
+}
+
+func TestReadRulesPassAFolderThatCannotBeListed(t *testing.T) {
+	above := filepath.Join(t.TempDir(), "above")
+	home := filepath.Join(above, "home")
+	testutil.FailErr(t, "fixture", os.MkdirAll(filepath.Join(home, "projects"), 0o700))
+	testutil.FailErr(t, "close the folder", os.Chmod(above, 0o100))
+	t.Cleanup(func() { _ = os.Chmod(above, 0o700) })
+	rules, err := readRules(Filesystem{Hidden: []string{filepath.Join(home, "keys")}})
+	testutil.FailErr(t, "read rules", err)
+	for _, r := range rules {
+		if r.path == filepath.Join(home, "projects") {
+			return
+		}
+	}
+	t.Fatal("the folder beside the denied path was not granted")
 }
 
 func TestLandlockProbeRefusedSeparatesCreationFromCleanup(t *testing.T) {

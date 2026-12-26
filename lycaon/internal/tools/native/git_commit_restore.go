@@ -19,11 +19,10 @@ import (
 // both after host review, returning the restored paths.
 func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) ([]string, error) {
 	hostRoot := tools.HostWriteRoot(tctx)
-	gitRoot, finish, _, prepErr := privategit.PrepareViewGitOperation(ctx, hostRoot, tctx.Identity.WorkerJobID)
-	if prepErr != nil {
-		return nil, prepErr
+	gitRoot, _, err := privategit.WorkerViewFolder(m.PrivateGit, hostRoot, tools.WorkerFolderName(tctx))
+	if err != nil {
+		return nil, err
 	}
-	defer func() { _ = finish() }()
 	gitPaths := make([]string, 0, len(opts.Paths))
 	restored := make([]string, 0, len(opts.Paths))
 	for _, relPath := range opts.Paths {
@@ -51,9 +50,6 @@ func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts 
 		}
 	}
 	if err := m.Git.Restore(ctx, gitRoot, opts); err != nil {
-		return nil, err
-	}
-	if err := finish(); err != nil {
 		return nil, err
 	}
 	for _, path := range restored {
@@ -102,11 +98,10 @@ type GitCommitRequest struct {
 
 // Commit admits, records and creates or amends one commit.
 func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request GitCommitRequest) (string, git.CommitStaging, error) {
-	cwd, finish, _, prepErr := privategit.PrepareViewGitOperation(ctx, tools.HostWriteRoot(tc), tc.Identity.WorkerJobID)
-	if prepErr != nil {
-		return "", git.CommitStaging{}, prepErr
+	cwd, _, err := privategit.WorkerViewFolder(m.PrivateGit, tools.HostWriteRoot(tc), tools.WorkerFolderName(tc))
+	if err != nil {
+		return "", git.CommitStaging{}, err
 	}
-	defer func() { _ = finish() }()
 	var staging git.CommitStaging
 	switch {
 	case len(request.Paths) > 0:
@@ -146,9 +141,6 @@ func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request 
 		IdentityName: request.IdentityName, IdentityEmail: request.IdentityEmail})
 	if err != nil {
 		return hash, staging, err
-	}
-	if err := finish(); err != nil {
-		return "", git.CommitStaging{}, err
 	}
 	return hash, staging, nil
 }

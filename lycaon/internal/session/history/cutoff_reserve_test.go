@@ -477,17 +477,21 @@ func TestConstrainedWindowsVariableSizesOversizedAndFinalFit(t *testing.T) {
 		budgets := fixedBudgets{window: cfg.ModelContextWindow}
 
 		sawFitAdvance := false
+		var prevHistory modelcall.HistoryCutState
 		for step := range 40 {
 			testutil.FailErr(t, "append exchange", sqlStore.Transcript.AppendMessages(t.Context(), sess.ID, turnExchange(7000+step, body)...))
 			history, err := svc.Load(t.Context(), sess)
 			testutil.FailErr(t, "load", err)
-			fitted, err := svc.FitRequest(t.Context(), sess, history, requestFor(sess, frame, history), budgets, nil)
+			req := requestFor(sess, frame, history)
+			req.Provenance = &modelcall.PromptProvenance{AgentID: "coordinator"}
+			fitted, err := svc.FitRequest(t.Context(), sess, history, req, budgets, nil)
 			testutil.FailErr(t, "fit", err)
 			assertPairedExchanges(t, fitted.Messages)
 			if countID(fitted.Messages, "opener") != 1 {
 				t.Fatalf("step %d: opener lost", step)
 			}
-			facts := fitted.Debug.HistoryCut
+			facts, _ := fitted.Provenance.History.Transition(prevHistory, prevHistory.Present)
+			prevHistory = fitted.Provenance.History
 			if facts.Change == cutoffFitAdvanced {
 				sawFitAdvance = true
 				if facts.FitOrd <= 0 {
