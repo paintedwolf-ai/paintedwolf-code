@@ -50,13 +50,14 @@ type deleteResponse struct {
 // as one reviewed, recoverable operation. A tree exceeding the history
 // owner's recovery byte quota requires explicit permanent-removal review. Force skips operands that do not exist.
 type DeleteInput struct {
-	Memory           *toolcontract.ProgramMemory     `json:"-"`
-	ExpectedRevision *toolcontract.ExecutionRevision `json:"-"`
-	ExpectedLink     bool                            `json:"-"`
-	Paths            []string
-	FilesOnly        bool
-	Recursive        bool
-	Force            bool
+	Memory                *toolcontract.ProgramMemory     `json:"-"`
+	ExpectedRevision      *toolcontract.ExecutionRevision `json:"-"`
+	ExpectedLink          bool                            `json:"-"`
+	Paths                 []string
+	FilesOnly             bool
+	Recursive             bool
+	Force                 bool
+	SaveDraftsAfterReview bool
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -245,8 +246,10 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 						reviewed = append(reviewed, item)
 					}
 				}
-				if err := SaveResolvedDrafts(ctx, tctx, resolved, true); err != nil {
-					return nil, err
+				if in.SaveDraftsAfterReview {
+					if err := SaveResolvedDrafts(ctx, tctx, resolved, true); err != nil {
+						return nil, err
+					}
 				}
 				return reviewed, nil
 			}); err != nil {
@@ -265,7 +268,7 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	} else {
 		removed = removedText(ctx, tctx, resolved, info)
 	}
-	if draftEvidence == nil {
+	if draftEvidence == nil && in.SaveDraftsAfterReview {
 		descendants := info != nil && info.IsDir()
 		beforeRemove = func() (agentFileEvidence, error) {
 			if err := SaveResolvedDrafts(ctx, tctx, resolved, descendants); err != nil {
