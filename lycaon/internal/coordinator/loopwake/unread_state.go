@@ -272,8 +272,12 @@ func (l *WaitSubscriptions) recheckRecoveredWait(ctx context.Context, sessionID 
 	}
 	slog.ErrorContext(ctx, "a recovered wait cannot be judged until its worker state is repaired",
 		"component", loopLogComponent, "session_id", sessionID, "lease_id", lease.ID, "error", err)
+	trigger := WaitTriggerAllWorkersIdle
+	if !waitSubscribesAllWorkersIdle(triggers) {
+		trigger = WaitTriggerNextWorkerDone
+	}
 	winner := awaitstore.Condition{
-		Kind: string(WaitTriggerAllWorkersIdle), Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
+		Kind: string(trigger), Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptUnknown),
 		Code: workerStateUnknownCode, Report: l.waitReports.RecoveryRequired,
 	}
 	l.end(ctx, &waitEnding{lease: lease, status: "resolved", winner: winner, settled: func(ctx context.Context, answer waitAnswer) {

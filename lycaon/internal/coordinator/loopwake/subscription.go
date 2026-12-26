@@ -291,28 +291,16 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 				return awaitstore.Condition{Kind: string(WaitTriggerOverlayPromote), Outcome: awaitstore.OutcomeSatisfied}, true
 			}
 		}
-		_, subAll := set[WaitTriggerAllWorkersIdle]
-		_, subNext := set[WaitTriggerNextWorkerDone]
-		if (subAll || subNext) && (in.NeedsDecision || in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptDecision) {
-			proj := in.WholeSet
+		proj := in.WholeSet
+		if in.NeedsDecision || proj.InterruptReason == workeroutcomes.WaitInterruptDecision {
 			proj.InterruptReason = workeroutcomes.WaitInterruptDecision
 			if len(proj.AskingWorkers) == 0 {
 				proj.AskingWorkers = []workeroutcomes.WorkerRoundKey{{WorkerName: in.workerHandle(in.CompletingJobID)}}
 			}
-			return wholeSetCondition(proj, in.waitReports, WaitTriggerAllWorkersIdle)
+		} else if !proj.Known && !in.wholeSetUnknown() {
+			proj.Satisfied = in.CycleIdle
 		}
-		if strings.TrimSpace(in.CompletingJobID) != "" && handleMatches(in.WorkerHandles, in.workerHandle(in.CompletingJobID)) {
-			if _, ok := set[WaitTriggerNextWorkerDone]; ok {
-				return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{in.workerHandle(in.CompletingJobID)}, Outcome: awaitstore.OutcomeSatisfied}, true
-			}
-		}
-		if subAll && !in.wholeSetUnknown() {
-			proj := in.WholeSet
-			if !proj.Known {
-				proj.Satisfied = in.CycleIdle
-			}
-			return wholeSetCondition(proj, in.waitReports, WaitTriggerAllWorkersIdle)
-		}
+		return workerSubscription(triggers, in.WorkerHandles).condition(proj, in.waitReports, &in)
 	default:
 	}
 	return awaitstore.Condition{}, false

@@ -68,7 +68,6 @@ func resolveConditions(raw any) (waitSubscription, error) {
 	}
 	conditions := make([]awaitstore.Condition, 0, len(items))
 	triggers := make([]WaitTrigger, 0, len(items)+1)
-	var handles []string
 	for _, item := range items {
 		obj, ok := item.(map[string]any)
 		if !ok {
@@ -90,9 +89,6 @@ func resolveConditions(raw any) (waitSubscription, error) {
 				return waitSubscription{}, err
 			}
 			condition.Handles = parsed
-			if trigger == WaitTriggerProcessDone {
-				handles = append(handles, parsed...)
-			}
 		}
 		if trigger == WaitTriggerWatchMatch && (len(condition.Handles) == 0 || len(condition.Handles) > watch.MaxWaitHandles) {
 			return waitSubscription{}, fmt.Errorf("watch_match requires 1 to %d handles", watch.MaxWaitHandles)
@@ -120,7 +116,8 @@ func resolveConditions(raw any) (waitSubscription, error) {
 	}
 	return waitSubscription{
 		Conditions: conditions, Triggers: ensureTimerBackstop(triggers),
-		ProcessHandles: normalizeProcessHandles(handles), WorkerHandles: workerHandlesFromConditions(conditions),
+		ProcessHandles:     conditionTargets(conditions, WaitTriggerProcessDone).filter(),
+		WorkerHandles:      conditionTargets(conditions, WaitTriggerNextWorkerDone).filter(),
 		WatchHandles:       watchHandlesFromConditions(conditions),
 		ExplicitConditions: true,
 	}, nil
@@ -236,26 +233,40 @@ func conditionsFromTriggers(triggers []WaitTrigger, processHandles, workerHandle
 
 func triggersFromConditions(conditions []awaitstore.Condition) ([]WaitTrigger, []string) {
 	triggers := make([]WaitTrigger, 0, len(conditions)+1)
-	var handles []string
 	for _, condition := range conditions {
 		if condition.Kind == watch.ConditionWatchMatch {
 			continue
 		}
 		triggers = append(triggers, WaitTrigger(condition.Kind))
-		if condition.Kind == string(WaitTriggerProcessDone) {
-			handles = append(handles, condition.Handles...)
-		}
 	}
-	return ensureTimerBackstop(triggers), normalizeProcessHandles(handles)
+	return ensureTimerBackstop(triggers), conditionTargets(conditions, WaitTriggerProcessDone).filter()
 }
 
-// workerHandlesFromConditions lists the worker names a next_worker_done wait named.
-func workerHandlesFromConditions(conditions []awaitstore.Condition) []string {
-	var handles []string
+// An unfiltered alternative accepts every event. Keep the named alternatives
+// for validation and the direct check of commands that have already finished.
+type waitTargets struct {
+	named []string
+	any   bool
+}
+
+func conditionTargets(conditions []awaitstore.Condition, trigger WaitTrigger) waitTargets {
+	var targets waitTargets
 	for _, condition := range conditions {
-		if condition.Kind == string(WaitTriggerNextWorkerDone) {
-			handles = append(handles, condition.Handles...)
+		if condition.Kind != string(trigger) {
+			continue
 		}
+		if len(condition.Handles) == 0 {
+			targets.any = true
+		}
+		targets.named = append(targets.named, condition.Handles...)
 	}
-	return normalizeProcessHandles(handles)
+	targets.named = normalizeProcessHandles(targets.named)
+	return targets
+}
+
+func (targets waitTargets) filter() []string {
+	if targets.any {
+		return nil
+	}
+	return targets.named
 }

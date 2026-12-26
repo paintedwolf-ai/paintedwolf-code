@@ -102,12 +102,12 @@ func mapWatchReject(err error) error {
 }
 
 func evaluateDirectCondition(ctx context.Context, loop *WaitSubscriptions, sessionID string, request waitRequest, triggers []WaitTrigger) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
-	if len(request.ProcessHandles) > 0 {
-		if winner, ready := loop.processConditionOutcome(ctx, sessionID, awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: request.ProcessHandles}); ready {
+	if names := conditionTargets(request.Conditions, WaitTriggerProcessDone).named; len(names) > 0 {
+		if winner, ready := loop.processConditionOutcome(ctx, sessionID, awaitstore.Condition{Kind: string(WaitTriggerProcessDone), Handles: names}); ready {
 			return &winner, nil, nil
 		}
 	}
-	workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, sessionID, triggers, request.ExplicitConditions)
+	workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, sessionID, triggers, request)
 	if readErr != nil {
 		return nil, nil, readErr
 	}

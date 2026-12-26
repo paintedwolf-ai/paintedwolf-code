@@ -141,7 +141,7 @@ func (l *WaitSubscriptions) settleDurableWaitWake(
 		// The durable subscription exists before its sleep projection is armed.
 		triggers, processHandles := triggersFromConditions(lease.Conditions)
 		in := l.matchInput(ctx, sessionID, pending)
-		in.ProcessHandles, in.WorkerHandles = processHandles, workerHandlesFromConditions(lease.Conditions)
+		in.ProcessHandles, in.WorkerHandles = processHandles, conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter()
 		in.RefusalHandles = l.Waits.activeRefusalHandles(sessionID)
 		condition, matched := waitConditionForWake(triggers, in)
 		if in.undecided(triggers, matched) {
@@ -270,7 +270,7 @@ func (l *WaitSubscriptions) resolveSubscribedWorkerWait(ctx context.Context, ses
 		}
 		triggers, _ := triggersFromConditions(lease.Conditions)
 		in := l.matchInput(ctx, sessionID, delivered)
-		in.WorkerHandles = workerHandlesFromConditions(lease.Conditions)
+		in.WorkerHandles = conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter()
 		winner, matched := waitConditionForWake(triggers, in)
 		if in.undecided(triggers, matched) {
 			l.Nudges.holdUnread(ctx, sessionID, delivered, in.unread)

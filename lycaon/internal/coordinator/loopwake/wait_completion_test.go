@@ -389,7 +389,7 @@ func TestNextWorkerDoneWaitSelectsNamedTasks(t *testing.T) {
 		t.Fatalf("named worker did not settle the wait: matched=%v condition=%+v", matched, condition)
 	}
 	restored := conditionsFromTriggers(triggers, nil, subscription.WorkerHandles)
-	if got := workerHandlesFromConditions(restored); len(got) != 1 || got[0] != "job-2" {
+	if got := conditionTargets(restored, WaitTriggerNextWorkerDone).filter(); len(got) != 1 || got[0] != "job-2" {
 		t.Fatalf("worker selection lost across the durable lease: %v", got)
 	}
 }

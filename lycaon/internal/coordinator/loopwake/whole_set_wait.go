@@ -3,6 +3,7 @@ package loopwake
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -27,8 +28,45 @@ const (
 	recoveredWholeSetNeedsRecheck
 )
 
-// wholeSetCondition is shared by immediate, live and recovered waits.
-func wholeSetCondition(proj workeroutcomes.WholeSetProjection, reports workeroutcomes.WaitReports, trigger WaitTrigger) (awaitstore.Condition, bool) {
+// A worker wait may select names for the next completion, all workers for
+// idleness, or both. Only the next-completion alternative can narrow the set.
+type workerWait struct {
+	next, all bool
+	handles   []string
+}
+
+func workerSubscription(triggers []WaitTrigger, handles []string) workerWait {
+	return workerWait{next: waitSubscribesNextWorkerDone(triggers), all: waitSubscribesAllWorkersIdle(triggers), handles: handles}
+}
+
+// condition judges the same interruption rules at admission, on a live
+// completion and during recovery. Only a live event can name the worker that
+// just finished. A named snapshot asks about that worker's current round.
+func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports workeroutcomes.WaitReports, event *waitMatchInput) (awaitstore.Condition, bool) {
+	if !w.all && !w.next {
+		return awaitstore.Condition{}, false
+	}
+	if !w.all {
+		proj = proj.SelectInterruptions(w.handles)
+	}
+	if w.next && proj.InterruptReason != workeroutcomes.WaitInterruptDecision {
+		var handle string
+		if event != nil {
+			if strings.TrimSpace(event.CompletingJobID) != "" {
+				handle = event.workerHandle(event.CompletingJobID)
+			}
+		} else if len(w.handles) > 0 {
+			for _, key := range proj.FinishedWorkers {
+				if slices.Contains(w.handles, key.WaitHandle()) {
+					handle = key.WaitHandle()
+					break
+				}
+			}
+		}
+		if handle != "" && handleMatches(w.handles, handle) {
+			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{handle}, Outcome: awaitstore.OutcomeSatisfied}, true
+		}
+	}
 	kind := string(proj.InterruptReason)
 	var report string
 	switch proj.InterruptReason {
@@ -38,11 +76,13 @@ func wholeSetCondition(proj workeroutcomes.WholeSetProjection, reports workerout
 		if !proj.Satisfied {
 			return awaitstore.Condition{}, false
 		}
-		report = reports.AllIdle
-		if trigger == WaitTriggerNextWorkerDone {
-			report = reports.DispatchedFinished
+		if w.all {
+			return awaitstore.Condition{Kind: string(WaitTriggerAllWorkersIdle), Outcome: awaitstore.OutcomeSatisfied, Report: reports.AllIdle}, true
 		}
-		return awaitstore.Condition{Kind: string(trigger), Outcome: awaitstore.OutcomeSatisfied, Report: report}, true
+		if event == nil && len(w.handles) == 0 {
+			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Outcome: awaitstore.OutcomeSatisfied, Report: reports.DispatchedFinished}, true
+		}
+		return awaitstore.Condition{}, false
 	case workeroutcomes.WaitInterruptDecision:
 		kind = workerDecisionNeededKind
 		report = reports.DecisionPending
@@ -58,7 +98,7 @@ func wholeSetCondition(proj workeroutcomes.WholeSetProjection, reports workerout
 }
 
 func conditionDependsOnWorkerGeneration(cond awaitstore.Condition) bool {
-	return cond.Kind == string(WaitTriggerAllWorkersIdle) || cond.Kind == workerDecisionNeededKind || workeroutcomes.WaitInterruptReason(cond.Kind).Interrupts()
+	return cond.Kind == string(WaitTriggerNextWorkerDone) || cond.Kind == string(WaitTriggerAllWorkersIdle) || cond.Kind == workerDecisionNeededKind || workeroutcomes.WaitInterruptReason(cond.Kind).Interrupts()
 }
 
 func wholeSetDirectOutcome(
@@ -66,16 +106,17 @@ func wholeSetDirectOutcome(
 	loop *WaitSubscriptions,
 	sessionID string,
 	triggers []WaitTrigger,
-	explicitConditions bool,
+	request waitRequest,
 ) (*awaitstore.Condition, *awaitstore.ParentGenerationGuard, error) {
 	batchPhase := loop.Policy.coordinatorBatchState(ctx, sessionID).Phase
 	batchClosed := batchPhase == batch.PhaseClosed
-	soloDurationWait := !explicitConditions && batchPhase == batch.PhasePreDispatch
+	soloDurationWait := !request.ExplicitConditions && batchPhase == batch.PhasePreDispatch
 	pendingUserInput := loop.Facts.sessionHasPendingUserInput(ctx, sessionID)
 
-	subscribesNext := !batchClosed && !pendingUserInput && batchPhase != batch.PhasePreDispatch && waitSubscribesNextWorkerDone(triggers)
-	subscribesAll := !batchClosed && !soloDurationWait && !pendingUserInput && waitSubscribesAllWorkersIdle(triggers)
-	if !subscribesNext && !subscribesAll {
+	sub := workerSubscription(triggers, request.WorkerHandles)
+	sub.next = sub.next && batchPhase != batch.PhasePreDispatch
+	sub.all = sub.all && !soloDurationWait
+	if batchClosed || pendingUserInput || (!sub.next && !sub.all) {
 		return nil, nil, nil
 	}
 
@@ -90,18 +131,14 @@ func wholeSetDirectOutcome(
 			Expected:        proj.Generation,
 		}
 	}
-	trigger := WaitTriggerAllWorkersIdle
-	if subscribesNext {
-		trigger = WaitTriggerNextWorkerDone
-	}
-	if cond, ok := wholeSetCondition(proj, loop.waitReports, trigger); ok {
+	if cond, ok := sub.condition(proj, loop.waitReports, nil); ok {
 		return &cond, guard, nil
 	}
 	return nil, guard, nil
 }
 
 func waitImmediateCondition(winner awaitstore.Condition, triggerNames []string) (string, error) {
-	if winner.Kind == string(WaitTriggerAllWorkersIdle) || winner.Kind == string(WaitTriggerNextWorkerDone) {
+	if winner.Kind == string(WaitTriggerAllWorkersIdle) || (winner.Kind == string(WaitTriggerNextWorkerDone) && len(winner.Handles) == 0) {
 		return waitAlreadySatisfied(winner.Kind, winner.Report, triggerNames)
 	}
 	out, err := literaljson.Marshal(WaitToolResult{
@@ -135,7 +172,8 @@ func reconcileRecoveredWholeSetLease(
 	lease awaitstore.Lease,
 	triggers []WaitTrigger,
 ) (recoveredWholeSetOutcome, error) {
-	if strings.TrimSpace(lease.WorkerJobID) != "" || !waitSubscribesAllWorkersIdle(triggers) {
+	sub := workerSubscription(triggers, conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter())
+	if strings.TrimSpace(lease.WorkerJobID) != "" || (!sub.next && !sub.all) {
 		return recoveredWholeSetUnchanged, nil
 	}
 	if recoveryLeaseInactive(ctx, loop, lease) {
@@ -153,7 +191,7 @@ func reconcileRecoveredWholeSetLease(
 			unk := unknownReadError(readErr, proj.Unknown, lease.SessionID, "worker state unknown during wait recovery")
 			return recoveredWholeSetNeedsRecheck, unk
 		}
-		winner, ok := wholeSetCondition(proj, loop.waitReports, WaitTriggerAllWorkersIdle)
+		winner, ok := sub.condition(proj, loop.waitReports, nil)
 		if !ok {
 			return recoveredWholeSetUnchanged, nil
 		}

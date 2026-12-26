@@ -89,6 +89,7 @@ type WholeSetProjection struct {
 	AskingWorkers           []WorkerRoundKey
 	ActionableDependents    []WorkerRoundKey
 	BlockedByInstructions   []WorkerRoundKey
+	FinishedWorkers         []WorkerRoundKey
 	OutstandingWorkers      []WorkerRoundKey
 	OutstandingDeliveryJobs []string
 }
@@ -273,6 +274,11 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 	exclude := strings.TrimSpace(excludingJobID)
 
 	for _, w := range r.Workers {
+		// Only the current round can answer a named wait. A previous result
+		// may still be visible while its successor is running.
+		if w.Key.JobID != "" && w.JobStatus.IsTerminal() && !w.DeliveryOutstanding && !slices.Contains(r.PendingDeliveryJobs, w.Key.JobID) {
+			p.FinishedWorkers = append(p.FinishedWorkers, w.Key)
+		}
 		switch w.State {
 		case workerstate.Working:
 			// Active work (running, queued, approval wait, parked) is always
@@ -303,21 +309,46 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 		p.OutstandingDeliveryJobs = append(p.OutstandingDeliveryJobs, jobID)
 	}
 
+	p.InterruptReason = p.interruption()
+	p.Satisfied = p.InterruptReason == WaitInterruptNone && len(p.OutstandingWorkers) == 0 && len(p.OutstandingDeliveryJobs) == 0
+	return p
+}
+
+func (p WholeSetProjection) interruption() WaitInterruptReason {
 	switch {
 	case len(p.AskingWorkers) > 0:
-		p.InterruptReason = WaitInterruptDecision
-		p.Satisfied = false
+		return WaitInterruptDecision
 	case len(p.BlockedByInstructions) > 0:
-		p.InterruptReason = WaitInterruptInstructions
+		return WaitInterruptInstructions
 	case len(p.ActionableDependents) > 0:
-		p.InterruptReason = WaitInterruptPrerequisiteAction
-		p.Satisfied = false
-	case len(p.OutstandingWorkers) > 0 || len(p.OutstandingDeliveryJobs) > 0:
-		p.Satisfied = false
+		return WaitInterruptPrerequisiteAction
 	default:
-		p.Satisfied = true
+		return WaitInterruptNone
 	}
+}
+
+// SelectInterruptions restricts local problems to the requested workers before
+// choosing a reason. A decision always belongs to the whole chat.
+func (p WholeSetProjection) SelectInterruptions(handles []string) WholeSetProjection {
+	if len(handles) == 0 || !p.InterruptReason.Interrupts() || p.InterruptReason == WaitInterruptDecision {
+		return p
+	}
+	notSelected := func(k WorkerRoundKey) bool { return !slices.Contains(handles, k.WaitHandle()) }
+	p.BlockedByInstructions = slices.DeleteFunc(slices.Clone(p.BlockedByInstructions), notSelected)
+	p.ActionableDependents = slices.DeleteFunc(slices.Clone(p.ActionableDependents), notSelected)
+	p.InterruptReason = p.interruption()
 	return p
+}
+
+// WaitHandle names a worker for waits and watches, including standalone jobs.
+func (k WorkerRoundKey) WaitHandle() string {
+	if name := strings.TrimSpace(k.WorkerName); name != "" {
+		return name
+	}
+	if id := strings.TrimSpace(k.JobID); id != "" {
+		return id
+	}
+	return strings.TrimSpace(k.WorkerID)
 }
 
 // InterruptHandles names each affected worker once, in the order of the parent reading.
@@ -339,13 +370,7 @@ func (p WholeSetProjection) InterruptHandles() []string {
 	seen := make(map[string]struct{}, len(keys))
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		h := strings.TrimSpace(k.WorkerName)
-		if h == "" {
-			h = strings.TrimSpace(k.JobID)
-		}
-		if h == "" {
-			h = strings.TrimSpace(k.WorkerID)
-		}
+		h := k.WaitHandle()
 		if h == "" {
 			continue
 		}

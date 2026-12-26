@@ -117,9 +117,9 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		if len(request.WatchHandles) > 0 {
 			return executeWatchWait(ctx, loop, deps, args, tctx, request)
 		}
-		if len(request.ProcessHandles) > 0 {
+		if names := conditionTargets(request.Conditions, WaitTriggerProcessDone).named; len(names) > 0 {
 			winner, ready := loop.processConditionOutcome(ctx, tctx.Identity.SessionID, awaitstore.Condition{
-				Kind: string(WaitTriggerProcessDone), Handles: request.ProcessHandles,
+				Kind: string(WaitTriggerProcessDone), Handles: names,
 			})
 			if ready {
 				retStatus = "process_done"
@@ -139,7 +139,6 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		conditions := request.Conditions
 		triggers := ensureTimerBackstop(request.Triggers)
 		processHandles := request.ProcessHandles
-		explicitConditions := request.ExplicitConditions
 		triggerNames := make([]string, len(triggers))
 		for i, t := range triggers {
 			triggerNames[i] = string(t)
@@ -168,7 +167,7 @@ func RegisterWaitTool(reg *tools.DefaultRegistry, loop *WaitSubscriptions, deps 
 		var until time.Time
 		var resumed bool
 		for attempt := range maxGenerationCommitAttempts {
-			workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, tctx.Identity.SessionID, triggers, explicitConditions)
+			workerWinner, genGuard, readErr := wholeSetDirectOutcome(ctx, loop, tctx.Identity.SessionID, triggers, request)
 			if readErr != nil {
 				return "", readErr
 			}
@@ -255,7 +254,7 @@ func prepareWaitRequest(ctx context.Context, loop *WaitSubscriptions, deps WaitT
 	if err := validateProfileConditions(tctx.Identity.Agent, request.Conditions, deps.ProfileConditions); err != nil {
 		return waitRequest{}, err
 	}
-	for _, handle := range request.WorkerHandles {
+	for _, handle := range conditionTargets(request.Conditions, WaitTriggerNextWorkerDone).named {
 		if !deps.WorkerKnown(ctx, tctx.Identity.SessionID, handle) {
 			return waitRequest{}, &toolrejection.ToolReject{Code: policycode.WorkerNameUnknown, Data: map[string]any{"tool": "wait", "worker": handle}}
 		}

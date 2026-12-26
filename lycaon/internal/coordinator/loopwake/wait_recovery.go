@@ -48,7 +48,7 @@ func restoreWaitRequest(ctx context.Context, loop *WaitSubscriptions, store *awa
 	if !request.ExplicitConditions {
 		request.Conditions = append([]awaitstore.Condition(nil), lease.Conditions...)
 		request.Triggers, request.ProcessHandles = triggersFromConditions(request.Conditions)
-		request.WorkerHandles = workerHandlesFromConditions(request.Conditions)
+		request.WorkerHandles = conditionTargets(request.Conditions, WaitTriggerNextWorkerDone).filter()
 		request.WatchHandles = watchHandlesFromConditions(request.Conditions)
 	}
 	return nil
@@ -83,13 +83,10 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 			continue
 		}
 		triggers := []WaitTrigger{WaitTriggerTimer}
-		var handles []string
 		for _, condition := range lease.Conditions {
 			triggers = append(triggers, WaitTrigger(condition.Kind))
-			if condition.Kind == string(WaitTriggerProcessDone) {
-				handles = append(handles, condition.Handles...)
-			}
 		}
+		handles := conditionTargets(lease.Conditions, WaitTriggerProcessDone).filter()
 		until := lease.Deadline
 		if strings.TrimSpace(lease.WorkerJobID) != "" {
 			triggers = removeWaitTrigger(triggers, WaitTriggerTimer)
@@ -105,7 +102,7 @@ func RecoverWaitLeases(ctx context.Context, loop *WaitSubscriptions, store *awai
 		}
 		loop.Waits.enterSleep(ctx, lease.SessionID, sleepArm{
 			until: until, untilComplete: lease.UntilComplete, reason: lease.Reason,
-			triggers: triggers, processHandles: handles, workerHandles: workerHandlesFromConditions(lease.Conditions),
+			triggers: triggers, processHandles: handles, workerHandles: conditionTargets(lease.Conditions, WaitTriggerNextWorkerDone).filter(),
 			watchHandles:   watchHandlesFromConditions(lease.Conditions),
 			refusalHandles: loop.watchedCommands(ctx, lease.SessionID, watchHandlesFromConditions(lease.Conditions)),
 			mover:          SleepMoverHost,
