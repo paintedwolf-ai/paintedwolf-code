@@ -92,30 +92,22 @@ func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpoi
 }
 
 func openTaskPublication(ctx context.Context, task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, string, bool, error) {
-	var dir string
-	if checkpointID == "" {
-		selected, err := taskBranchCheckpoint(ctx, task)
-		if err != nil || selected.id == "" {
-			return nil, checkpoint.Manifest{}, selected.start, err != nil, err
+	selected, err := taskBranchCheckpoint(ctx, task)
+	if err != nil {
+		if checkpointID != "" && errors.Is(err, os.ErrNotExist) {
+			err = errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, err)
 		}
-		dir, checkpointID = selected.dir, selected.id
-	} else {
-		if task == nil || task.WorkspaceOverlayPath != "" {
-			return nil, checkpoint.Manifest{}, "", false, checkpoint.ErrStalePreviewCheckpointChanged
-		}
-		var err error
-		dir, _, err = workspace.ReadBranchCheckpoint(task.WorkspaceRoot)
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				err = errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, err)
-			}
-			return nil, checkpoint.Manifest{}, "", true, err
-		}
-		if dir == "" {
-			return nil, checkpoint.Manifest{}, "", false, checkpoint.ErrStalePreviewCheckpointChanged
-		}
+		return nil, checkpoint.Manifest{}, "", true, err
 	}
-	store, err := checkpoint.NewStore(dir)
+	if checkpointID == "" {
+		if selected.id == "" {
+			return nil, checkpoint.Manifest{}, selected.start, false, nil
+		}
+		checkpointID = selected.id
+	} else if selected.dir == "" {
+		return nil, checkpoint.Manifest{}, "", false, checkpoint.ErrStalePreviewCheckpointChanged
+	}
+	store, err := checkpoint.NewStore(selected.dir)
 	if err != nil {
 		return nil, checkpoint.Manifest{}, "", true, err
 	}
