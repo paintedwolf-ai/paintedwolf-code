@@ -316,12 +316,14 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 	}
 }
 
-func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testing.T) {
-	patterns := []struct {
-		name      string
-		spec      orchestration.TopologySpec
-		seedUnits []orchestration.TopologyUnit
-	}{
+type partialBatchCase struct {
+	name      string
+	spec      orchestration.TopologySpec
+	seedUnits []orchestration.TopologyUnit
+}
+
+func partialBatchCases() []partialBatchCase {
+	return []partialBatchCase{
 		{
 			name: "pipeline",
 			spec: orchestration.TopologySpec{
@@ -388,8 +390,10 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 			},
 		},
 	}
+}
 
-	for _, tc := range patterns {
+func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testing.T) {
+	for _, tc := range partialBatchCases() {
 		for stopAfter := 1; stopAfter < len(tc.seedUnits); stopAfter++ {
 			t.Run(fmt.Sprintf("%s/after_%d", tc.name, stopAfter), func(t *testing.T) {
 				ctx := t.Context()

@@ -99,9 +99,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 	supervisorUnit := buildSupervisorUnit(supervisorProfileID, task, phase)
 	keys := make([]string, 1, len(workerProfileIDs)+1)
 	keys[0] = supervisorWorkID
-	for _, profileID := range workerProfileIDs {
-		keys = append(keys, profileID)
-	}
+	keys = append(keys, workerProfileIDs...)
 	batch := TopologyBatch{
 		SessionID:       sessionID,
 		ProjectID:       projectID,
