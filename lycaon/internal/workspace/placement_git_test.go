@@ -50,13 +50,13 @@ func TestPlacedGitRepositoriesSurviveRebuild(t *testing.T) {
 	binding, _, err := f.mgr.CreateWorkerBranch(ctx, roots, "primary", "volume-git")
 	testutil.FailErr(t, "prepare repositories", err)
 	root := binding.Root
-	same, err := fspath.SameFilesystem(root, f.state)
-	testutil.FailErr(t, "compare branch and state volumes", err)
-	if same {
-		t.Fatal("branch was not placed on the second filesystem")
-	}
-	checkRepos := func() {
+	checkRepos := func(root string) {
 		t.Helper()
+		same, err := fspath.SameFilesystem(root, f.state)
+		testutil.FailErr(t, "compare branch and state volumes", err)
+		if same {
+			t.Fatal("branch was not placed on the second filesystem")
+		}
 		meta := enginepaths.MetaDirForBranchRoot(root)
 		for dir, want := range repos {
 			repo := filepath.Join(root, dir)
@@ -70,24 +70,37 @@ func TestPlacedGitRepositoriesSurviveRebuild(t *testing.T) {
 			}
 		}
 	}
-	checkRepos()
+	checkRepos(root)
+	testutil.FailErr(t, "destroy placed branch", f.mgr.DestroyWorkerWorkspace(ctx, binding))
+
+	// Start from a checkpoint made on the data volume. Recover onto a new
+	// placement with the same project and job identities.
+	local := newPlacementFixture(t, Filesystem{CloneFile: func(string, string) (bool, error) { return false, nil }})
+	original, _, err := local.mgr.CreateWorkerBranch(ctx, roots, "primary", "volume-rebuild")
+	testutil.FailErr(t, "prepare local branch", err)
 	dir, err := projectroot.BranchDirForID("library")
 	testutil.FailErr(t, "resolve library", err)
-	edit := filepath.Join(root, dir, "source")
-	testutil.FailErr(t, "edit library", os.WriteFile(edit, []byte("changed"), 0o644))
-	_, err = PublishBranchCheckpoint(ctx, root)
-	testutil.FailErr(t, "publish checkpoint", err)
-	testutil.FailErr(t, "evict branch", f.mgr.EvictWorkerBranch(ctx, root))
-	rebuilt, err := f.mgr.RebuildRecoveredBranch(ctx, root, binding.ID)
+	edit := filepath.Join(dir, "source")
+	testutil.FailErr(t, "edit library", os.WriteFile(filepath.Join(original.Root, edit), []byte("changed"), 0o644))
+	_, err = PublishBranchCheckpoint(ctx, original.Root)
+	testutil.FailErr(t, "publish local checkpoint", err)
+	testutil.FailErr(t, "evict branch", local.mgr.EvictWorkerBranch(ctx, original.Root))
+	next := NewManager(local.mgr.branchRoot, platform.NewSelector(platform.Config{}), Filesystem{CloneFile: testvolume.CopyAsClone})
+	placement, err := next.decidePlacement(ctx, roots, roots)
+	testutil.FailErr(t, "choose recovery placement", err)
+	target := enginepaths.JobBranchDir(placement.Base, roots[0].Path, original.ID)
+	_, err = next.createPlacedSkeleton(ctx, original.Root, target, SandboxLayout{Roots: roots}, original.ID, placement)
+	testutil.FailErr(t, "place recovery metadata", err)
+	rebuilt, err := next.RebuildRecoveredBranch(ctx, target, original.ID)
 	testutil.FailErr(t, "rebuild branch", err)
 	if !rebuilt {
 		t.Fatal("checkpoint was not used")
 	}
-	checkRepos()
-	if body, err := os.ReadFile(edit); err != nil || string(body) != "changed" {
+	checkRepos(target)
+	if body, err := os.ReadFile(filepath.Join(target, edit)); err != nil || string(body) != "changed" {
 		t.Fatalf("recovered library edit = %q, %v", body, err)
 	}
-	testutil.FailErr(t, "destroy rebuilt branch", f.mgr.DestroyWorkerWorkspace(ctx, &Binding{ID: binding.ID, Root: root}))
+	testutil.FailErr(t, "destroy rebuilt branch", next.DestroyWorkerWorkspace(ctx, &Binding{ID: original.ID, Root: target}))
 }
 
 type stopBeforeGitInstall struct {
