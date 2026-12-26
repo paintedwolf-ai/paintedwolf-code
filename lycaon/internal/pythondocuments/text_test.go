@@ -481,7 +481,7 @@ func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
 				filePath := filepath.Join(dir, "doc.bin")
 				testutil.FailErr(t, "write first", os.WriteFile(filePath, firstBytes, 0o600))
 
-				ev := &EvidenceLog{}
+				ev := NewEvidenceLog()
 				store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
 				overlay := NewOverlayAdapter(OverlayConfig{
 					ExecutionID: "exec-reread-" + change + "-" + closeOrder,
@@ -672,7 +672,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 	t.Run("canceled open records no document read", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "a.bin"), make([]byte, textBlockBytes+1), 0o600))
-		ev := &EvidenceLog{}
+		ev := NewEvidenceLog()
 		store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
 		overlay := NewOverlayAdapter(OverlayConfig{
 			ExecutionID: "exec-cancel-open",
