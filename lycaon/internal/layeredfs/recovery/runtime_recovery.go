@@ -302,6 +302,9 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 		return err
 	}
 	if j.BackingDir != "" {
+		if err := injectFault(c, PhaseRelease, "after_storage_withdrawal"); err != nil {
+			return err
+		}
 		return os.Remove(removalPath(j.BackingDir))
 	}
 	return nil

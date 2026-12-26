@@ -216,6 +216,14 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
+	for _, mode := range []string{"copy", "mount", "settled"} {
+		t.Run(mode, func(t *testing.T) {
+			checkLaneResult(t, mode)
+		})
+	}
+}
+
+func checkLaneResult(t *testing.T, mode string) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "eval source", err)
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
@@ -231,7 +239,11 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 	q := services.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
-	manager := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	selector := platform.NewSelector(platform.Config{})
+	if mode != "copy" {
+		selector = fixtureMountedSelector()
+	}
+	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(openFixtureRecovery(t, branches))
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
 	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q.reads)})
@@ -264,7 +276,11 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
 	})
-	testutil.FailErr(t, "write r1", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "r1.txt"), []byte("round-1\n"), 0o644))
+	if mode == "copy" {
+		testutil.FailErr(t, "write r1", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "r1.txt"), []byte("round-1\n"), 0o644))
+	} else {
+		writeThroughClaimedView(t, selector, r1, "r1.txt", "round-1\n")
+	}
 	won, err := q.Complete(t.Context(), r1, api.WorkerResult{Status: "complete"})
 	if err != nil || !won {
 		t.Fatalf("complete r1: won=%v err=%v", won, err)
@@ -276,6 +292,29 @@ func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
 	svc := &MergeService{
 		Queue: q.reads, Branches: q.Branches, Store: services.Promotions,
 		DataDir: testbaseline.DataDir(t, sqlDB), Workspace: manager,
+	}
+	if mode != "copy" {
+		ctx := t.Context()
+		root := r1.WorkspaceRoot
+		_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = ? WHERE id = ?", api.WorkerMergeStatusRejected, r1.ID)
+		testutil.FailErr(t, "reject round", err)
+		if mode == "settled" {
+			testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, root, nil))
+		}
+		testutil.FailErr(t, "release job", services.Promotions.ReleaseDisposedBranch(ctx, r1.ID, manager))
+		if _, err := os.Stat(root); err != nil {
+			t.Fatalf("open lane lost its folder: %v", err)
+		}
+		_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, w.WorkerID, "done")
+		testutil.FailErr(t, "close lane", err)
+		n, err := q.Branches.ReleaseDisposedBranches(ctx)
+		if n != 1 || err != nil {
+			t.Fatalf("last release: %d, %v", n, err)
+		}
+		if _, err := os.Lstat(root); !os.IsNotExist(err) {
+			t.Fatalf("closed lane left a folder: %v", err)
+		}
+		return
 	}
 	testutil.FailErr(t, "surviving edit", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "before.txt"), []byte("before binding\n"), 0o644))
 	r2 := enqueueAndClaim("job-r2", func() {
