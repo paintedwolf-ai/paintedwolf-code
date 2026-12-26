@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
+import { WATCH_RUN_STATUS_GROUPS, isWatchRunStatusUnsettled } from "../api/vocab-groups.generated.ts";
 import { createLycaonClient } from "../api/client-impl.ts";
 import type { ProjectWatchSnapshot, StandingWatch, WatchRun } from "../api/types.ts";
+import { RunWindow } from "./run-window.ts";
 import {
   applyWatchRunUpdatedEvent, applyWatchUpdatedEvent, invalidateWatchesForReconnect,
   projectWatchesFor, refreshProjectWatches, retainProjectWatchesProject,
@@ -122,4 +124,27 @@ it("refreshes after a shared pre-reconnect request settles without further event
   await Promise.all([first, next]);
   await vi.waitFor(() => expect(projectWatchesFor(pid).outstandingRuns).toEqual([running]));
   expect(fetchWindow).toHaveBeenCalledTimes(2);
+});
+
+it("shows every run without an end, under the status the vocabulary ranks highest", () => {
+  const statuses = [...Object.keys(WATCH_RUN_STATUS_GROUPS), "added_later"] as WatchRun["status"][];
+  const open = (status: WatchRun["status"]) => status === "added_later" as string || isWatchRunStatusUnsettled(status);
+  const rank = (status: WatchRun["status"]) => status === "added_later" as string ? -1 : statuses.indexOf(status);
+  const project = (runs: WatchRun[]) => {
+    const window = new RunWindow();
+    for (const run of runs) window.merge(run);
+    const view = window.project([watch], new Set(), () => {});
+    window.dispose();
+    return view;
+  };
+  const run = (status: WatchRun["status"], id: string) =>
+    row(1, status, { run_id: id, ...(open(status) ? {} : { ended_at: new Date().toISOString() }) });
+  for (const a of statuses) {
+    expect(project([run(a, "a")]).outstandingRuns.map((r) => r.status)).toEqual(open(a) ? [a] : []);
+    expect(project([row(1, a, { ended_at: new Date().toISOString() })]).recentlyEndedRuns).toHaveLength(isWatchRunStatusUnsettled(a) ? 0 : 1);
+    for (const b of statuses) {
+      const candidates = [a, b].filter(open).sort((x, y) => rank(y) - rank(x));
+      expect(project([run(a, "a"), run(b, "b")]).standing[0]?.active_run?.status).toBe(candidates[0]);
+    }
+  }
 });

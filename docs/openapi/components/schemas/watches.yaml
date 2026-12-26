@@ -6,6 +6,24 @@ components:
       description: The workflow_id that runs a standing watch with the chat's default workflow. A watch that targets an existing chat always uses it.
       type: string
       const: default
+    DefaultWatchMinGapMinutes:
+      x-wire-constant: true
+      description: The min_gap_minutes of a standing watch whose request names none.
+      type: integer
+      const: 15
+    DefaultWatchRunSpendLimitNanoUsd:
+      x-wire-constant: true
+      x-go-name: DefaultWatchRunSpendLimitNanoUSD
+      description: The run_spend_limit_nano_usd of a standing watch whose request names none.
+      type: integer
+      const: 2000000000
+    DefaultWatchDailyRunCap:
+      x-wire-constant: true
+      description: The daily_run_cap of a standing watch whose request names none.
+      type: integer
+      const: 8
+    WatchRunStatus:
+      $ref: watch-run-status.generated.yaml#/components/schemas/WatchRunStatus
     WatchCalendarSchedule:
       x-go-generate: true
       x-export-bounds: true
@@ -371,21 +389,8 @@ components:
           type: string
           format: uuid
         status:
-          type: string
-          enum:
-          - pending
-          - queued
-          - running
-          - waiting_for_owner
-          - completed
-          - failed
-          - fenced
-          - canceled
-          - skipped_overlap
-          - skipped_unchanged
-          - skipped_daily_cap
-          - skipped_busy
-          - missed
+          x-go-type: "string"
+          $ref: '#/components/schemas/WatchRunStatus'
         scheduled_at:
           type: string
           format: date-time

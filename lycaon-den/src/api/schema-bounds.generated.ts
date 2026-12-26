@@ -38,4 +38,7 @@ export const SCHEMA_BOUNDS = {
 /** Wire values declared by the schemas marked x-wire-constant, by schema. */
 export const SCHEMA_CONSTANTS = {
   DefaultWorkflowId: "default",
+  DefaultWatchMinGapMinutes: 15,
+  DefaultWatchRunSpendLimitNanoUsd: 2000000000,
+  DefaultWatchDailyRunCap: 8,
 } as const;

@@ -6,6 +6,10 @@ import type {
   StandingWatch,
   WatchRun,
 } from "../../api/types.ts";
+import {
+  isWatchRunStatusInSession,
+  isWatchRunStatusNotStarted,
+} from "../../api/vocab-groups.generated.ts";
 import { sessionTitle } from "../../chat/session/session-title.ts";
 import type { ProjectBackgroundChatGroup } from "../../project/project-background-store.ts";
 import { viewerCalendarTimeFormat } from "../../time/calendar-time.ts";
@@ -55,14 +59,14 @@ export function ActivityLiveSection(props: Props) {
   const activeRunBySession = createMemo(() => {
     const linked = new Map<string, WatchRun>();
     for (const run of props.outstandingRuns) {
-      if (run.session_id && (run.status === "running" || run.status === "waiting_for_owner")) {
+      if (run.session_id && isWatchRunStatusInSession(run.status)) {
         linked.set(run.session_id, run);
       }
     }
     return linked;
   });
   const ungrouped = createMemo(() =>
-    props.outstandingRuns.filter((run) => !run.session_id || run.status === "queued" || run.status === "pending"),
+    props.outstandingRuns.filter((run) => !run.session_id || isWatchRunStatusNotStarted(run.status)),
   );
   const sessionIds = createMemo(() => {
     const ordered: string[] = [];
