@@ -13,4 +13,5 @@ invariants:
   - gate_obligations
   - current_phase
   - workflow_id
+  - advance_held
   - advance_held_phase

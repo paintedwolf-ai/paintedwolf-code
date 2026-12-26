@@ -2,7 +2,6 @@ package loopwake
 
 import (
 	"context"
-	"strings"
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/batch"
@@ -96,35 +95,26 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		if deps.HasRequest != nil && !deps.HasRequest(ctx, in.SessionID, msgs) {
 			return api.WakeReasonNoRequest
 		}
-		// A host-held phase whose automatic advance failed must wake the coordinator
-		// only while that run is still running in the held phase.
-		if in.Wake == anchor.PhaseAdvanced && in.Env.Vars != nil {
-			if phase, _ := in.Env.Vars["advance_held_phase"].(string); strings.TrimSpace(phase) != "" {
-				if deps.ActiveRun != nil {
-					run, err := deps.ActiveRun(ctx, in.SessionID)
-					if err != nil {
-						return api.WakeReasonLookupFailed
-					}
-					if run == nil || run.Status != api.WorkflowRunStatusRunning || run.CurrentPhase != strings.TrimSpace(phase) {
-						return api.WakeReasonNonActionable
-					}
+		// A phase-scoped wake (held-step handoff or explicit phase-entry prompt)
+		// applies only while that same run still stands in that phase and revision.
+		if in.Wake == anchor.PhaseAdvanced {
+			target := in.Env.AdvanceHeld
+			if target == nil {
+				target = in.Env.PhaseEntryPrompt
+			}
+			if target != nil {
+				if deps.ActiveRun == nil {
+					return api.WakeReasonLookupFailed
+				}
+				run, err := deps.ActiveRun(ctx, in.SessionID)
+				if err != nil {
+					return api.WakeReasonLookupFailed
+				}
+				if !phaseTargetApplies(run, target) {
+					return api.WakeReasonNonActionable
 				}
 				return ""
 			}
-		}
-		// A completed answer in the preceding phase cannot settle the new phase's explicit request.
-		if prompt := in.Env.PhaseEntryPrompt; in.Wake == anchor.PhaseAdvanced && prompt != nil {
-			if deps.ActiveRun == nil {
-				return api.WakeReasonLookupFailed
-			}
-			run, err := deps.ActiveRun(ctx, in.SessionID)
-			if err != nil {
-				return api.WakeReasonLookupFailed
-			}
-			if run == nil || run.Status != api.WorkflowRunStatusRunning || run.ID != prompt.RunID || run.CurrentPhase != prompt.PhaseID || run.Revision != prompt.Revision {
-				return api.WakeReasonNonActionable
-			}
-			return ""
 		}
 		if deps.WorkflowObligationsOpen != nil && deps.WorkflowObligationsOpen(ctx, in.SessionID) {
 			return ""
@@ -164,4 +154,20 @@ func BuildHostWakeActionable(deps HostWakeActionableDeps) func(ctx context.Conte
 		}
 		return api.WakeReasonNonActionable
 	}
+}
+
+func phaseTargetApplies(run *api.WorkflowRun, target *anchor.PhaseEntryPrompt) bool {
+	if run == nil || target == nil || run.Status != api.WorkflowRunStatusRunning {
+		return false
+	}
+	if run.ID != target.RunID {
+		return false
+	}
+	if target.PhaseID != "" && run.CurrentPhase != target.PhaseID {
+		return false
+	}
+	if target.Revision > 0 && run.Revision != target.Revision {
+		return false
+	}
+	return true
 }

@@ -341,7 +341,10 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 	in := loopwake.HostWakeActionableInput{
 		SessionID: "sess",
 		Wake:      anchor.PhaseAdvanced,
-		Env:       anchor.Envelope{Vars: map[string]any{"advance_held_phase": "hunt"}},
+		Env: anchor.Envelope{
+			AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+			Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
+		},
 	}
 	for _, tc := range []struct {
 		name   string
@@ -350,23 +353,33 @@ func TestBuildHostWakeActionableAdvanceHeldPhase(t *testing.T) {
 		want   api.WakeReason
 	}{
 		{
-			name: "running in held phase is actionable",
-			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt"},
+			name: "running in held phase and revision is actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
 			want: "",
 		},
 		{
+			name: "different run in same phase is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-2", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3},
+			want: api.WakeReasonNonActionable,
+		},
+		{
+			name: "same run second visit of same phase is non-actionable",
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 5},
+			want: api.WakeReasonNonActionable,
+		},
+		{
 			name: "already advanced to another phase is non-actionable",
-			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "triage"},
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "triage", Revision: 4},
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "failed run is non-actionable",
-			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusFailed, CurrentPhase: "hunt"},
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusFailed, CurrentPhase: "hunt", Revision: 3},
 			want: api.WakeReasonNonActionable,
 		},
 		{
 			name: "paused run is non-actionable",
-			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusPaused, CurrentPhase: "hunt"},
+			run:  &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusPaused, CurrentPhase: "hunt", Revision: 3},
 			want: api.WakeReasonNonActionable,
 		},
 		{
@@ -429,7 +442,7 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 		if call == 1 || call == 3 {
 			return nil, errors.New("transient workflow store read failure")
 		}
-		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt"}, nil
+		return &api.WorkflowRun{ID: "run-1", Status: api.WorkflowRunStatusRunning, CurrentPhase: "hunt", Revision: 3}, nil
 	}
 	loop.SetDeps(loopwake.LoopDeps{
 		GetSession: func(_ context.Context, id string) (*api.Session, error) {
@@ -460,7 +473,8 @@ func TestPhaseAdvancedWakeRetriesOnLookupFailureAndDeliversTurn(t *testing.T) {
 	})
 
 	_ = loop.Nudges.Nudge(t.Context(), "sess-1", anchor.PhaseAdvanced, anchor.PhaseAdvanced, "", anchor.Envelope{
-		Vars: map[string]any{"advance_held_phase": "hunt"},
+		AdvanceHeld: &anchor.PhaseEntryPrompt{RunID: "run-1", PhaseID: "hunt", Revision: 3},
+		Vars:        map[string]any{"advance_held": true, "advance_held_phase": "hunt"},
 	})
 
 	select {

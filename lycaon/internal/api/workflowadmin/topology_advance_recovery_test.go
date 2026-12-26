@@ -33,6 +33,7 @@ import (
 type recordingTopologyWorkers struct {
 	orchestration.TopologyWorkers
 	dispatchAndSettle func(context.Context, string, string, wire.WorkerResult) (*orchestration.TopologyUnit, error)
+	dispatchMu        sync.Mutex
 	mu                sync.Mutex
 	order             []string
 }
@@ -45,6 +46,8 @@ func (r *recordingTopologyWorkers) DispatchUnit(ctx context.Context, batchID, un
 	r.mu.Lock()
 	r.order = append(r.order, unit.WorkID)
 	r.mu.Unlock()
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
 	return r.dispatchAndSettle(ctx, batchID, unitID, wire.WorkerResult{
 		Status:  "complete",
 		Summary: "output:" + unit.WorkID,
@@ -763,4 +766,89 @@ func TestCommittedAdvanceToNonPipelinePhaseWithFailingEntryHookWakesAgentOnce(t 
 
 func TestCommittedAdvanceToNonPipelinePhaseWithFailingInvokeChildWakesAgentOnce(t *testing.T) {
 	runNonPipelineEntryFailureScenario(t, "invoke")
+}
+
+func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
+	f := newTopologyAdvanceFixture(t, "transient-advance-err")
+	ctx := t.Context()
+	wfMgr := f.handler.RunControl.Workflows
+	sess := f.sess
+	rec := f.rec
+
+	quiescent := make(chan struct{})
+	var (
+		mu            sync.Mutex
+		prompted      bool
+		quiescentOnce sync.Once
+	)
+	loopDeps := loopwake.LoopDeps{
+		GetSession: f.sessions.Sessions.Get,
+		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
+		IsCoordinatorSession: func(_ context.Context, s *wire.Session) bool {
+			return s != nil && !s.IsWorkerChild()
+		},
+		ParentWorkerReading: func(_ context.Context, s *wire.Session) (workeroutcomes.ParentReading, error) {
+			return workeroutcomes.ParentReading{CoordinatorSessionID: s.ID, Known: true}, nil
+		},
+		WorkflowSource: &loopwake.WorkflowDomains{
+			Runs:        wfMgr.Store.Runs,
+			Approvals:   noHumanApproval{},
+			Obligations: wfMgr.Obligations,
+		},
+		// Always fail ActiveRun lookup so every wake retry attempt is exhausted.
+		HostWakeActionable: loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+			GetMessages: f.sessions.Transcript.GetMessages,
+			ActiveRun: func(context.Context, string) (*wire.WorkflowRun, error) {
+				return nil, errors.New("persistent lookup failure")
+			},
+		}),
+		OnLoopQuiescent: func(context.Context, string) {
+			quiescentOnce.Do(func() { close(quiescent) })
+		},
+		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
+			mu.Lock()
+			prompted = true
+			mu.Unlock()
+			return &promptresult.Result{}, nil
+		},
+	}
+	f.handler.Topology.Sessions.Coordinator.Runtime = coordinator.NewRuntime(coordinator.RuntimeDeps{
+		LoopWakeDeps: func() loopwake.LoopDeps { return loopDeps },
+	})
+
+	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
+		WorkflowID: "bugbash", WorkflowVersion: "1.1.1", Request: "check bugs",
+	})
+	testutil.FailErr(t, "StartHuman bugbash", err)
+
+	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
+
+	select {
+	case <-quiescent:
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for wake retry attempts to exhaust")
+	}
+
+	mu.Lock()
+	gotPrompted := prompted
+	mu.Unlock()
+	if gotPrompted {
+		t.Fatal("expected coordinator prompt to be skipped while ActiveRun lookup always failed")
+	}
+	heldRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "Get run after retry exhaustion", err)
+	if heldRun.CurrentPhase != "hunt" || heldRun.Status != wire.WorkflowRunStatusRunning {
+		t.Fatalf("run after retry exhaustion = (%q, %q), want (hunt, running)", heldRun.CurrentPhase, heldRun.Status)
+	}
+
+	// Simulate restart: RecoverOrchestratedTopologies replays the recorded hunt
+	// stages, advances to triage, and completes through to expand.
+	testutil.FailErr(t, "RecoverOrchestratedTopologies after retry exhaustion", f.handler.Topology.RecoverOrchestratedTopologies(ctx))
+	testutil.WaitFor(t, "restarted run advances through triage to expand", func() bool {
+		cur, getErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		return getErr == nil && cur != nil && cur.CurrentPhase == "expand"
+	})
+	if got := rec.dispatched(); len(got) != 4 {
+		t.Fatalf("dispatched stages after restart = %d (%v), want 4 (hunt not repeated, triage once)", len(got), got)
+	}
 }

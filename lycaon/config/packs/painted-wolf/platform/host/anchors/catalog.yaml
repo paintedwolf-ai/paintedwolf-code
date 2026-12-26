@@ -86,6 +86,7 @@ anchors:
     envelope:
       vars:
         gate_obligations: { type: "object[]" }
+        advance_held: { type: bool }
         advance_held_phase: { type: string }
 
   - id: phase.entered
