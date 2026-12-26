@@ -169,6 +169,7 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				body, err := io.ReadAll(z)
 				testutil.FailErr(t, "read released manifest", err)
 				testutil.FailErr(t, "close compressed manifest", z.Close())
+				testutil.FailErr(t, "remove fresh manifest", os.Remove(baseline))
 				testutil.FailErr(t, "install released manifest", os.WriteFile(baseline, body, 0o600))
 				baseID, err := workspacebaseline.ID(baseline)
 				testutil.FailErr(t, "baseline ID", err)
