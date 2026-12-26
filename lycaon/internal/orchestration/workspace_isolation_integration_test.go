@@ -54,8 +54,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	workers := &isolatedDispatchWorkers{
 		TopologyWorkers: rt,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
-			unit, err := rt.DispatchUnit(dCtx, batchID, unitID)
-			if err != nil {
+			if _, err := rt.DispatchUnit(dCtx, batchID, unitID); err != nil {
 				return nil, err
 			}
 			claimMu.Lock()
