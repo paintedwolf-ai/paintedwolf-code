@@ -218,7 +218,7 @@ func TestRestartRechecksFilesAfterRelease(t *testing.T) {
 				testutil.FailErr(t, "relative workspace", err)
 				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = 'rejected', workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, rel, base, id)
 				testutil.FailErr(t, "end job", err)
-				engine.Queue.Branches.SetWorkerWorkspaceManager(stopAfterRelease{workspace.NewManager(root, nil, workspace.Filesystem{})})
+				engine.Queue.Branches.SetWorkerWorkspaceManager(stopAfterRelease{workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})})
 				_, releaseErr := engine.Queue.Branches.ReleaseDisposedBranches(ctx)
 				testutil.FailErr(t, "release reference", releaseErr)
 				task, found, err := engine.Tasks.ReadTask(ctx, id)
