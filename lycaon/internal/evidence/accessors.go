@@ -351,13 +351,6 @@ type governingCustody struct {
 	order int
 }
 
-func (r governingCustody) covers(e governingCustody) bool {
-	if r.rec.Custody.Seq == e.rec.Custody.Seq {
-		return r.spec > e.spec || (r.spec == e.spec && r.order > e.order)
-	}
-	return r.rec.Custody.Seq > e.rec.Custody.Seq && e.rec.Custody.Seq <= r.rec.EffectiveCoversUpTo()
-}
-
 func (ev Ledger) collectCustody(p string, tree bool, spec int, dst []governingCustody) []governingCustody {
 	handles := ev.byPathOrder[p]
 	if len(handles) == 0 {
@@ -407,23 +400,43 @@ func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 		for dir := p; dir != ""; dir = FolderOfKey(dir) {
 			records = ev.collectCustody(dir, true, len(dir), records)
 		}
-		for i, candidate := range records {
-			if !candidate.rec.Custody.External {
-				continue
+		if len(records) == 0 {
+			continue
+		}
+		sort.Slice(records, func(i, j int) bool {
+			if records[i].rec.Custody.Seq != records[j].rec.Custody.Seq {
+				return records[i].rec.Custody.Seq < records[j].rec.Custody.Seq
 			}
-			covered := false
-			for j, other := range records {
-				if i != j && other.covers(candidate) {
-					covered = true
-					break
+			if records[i].spec != records[j].spec {
+				return records[i].spec < records[j].spec
+			}
+			return records[i].order < records[j].order
+		})
+		hasLater := false
+		maxLaterBound := -1
+		for i := len(records) - 1; i >= 0; {
+			seq := records[i].rec.Custody.Seq
+			// Within one custody sequence, the nearest/latest record (records[i])
+			// covers every shallower/earlier record in the same sequence.
+			winner := records[i]
+			groupBound := winner.rec.EffectiveCoversUpTo()
+			j := i - 1
+			for j >= 0 && records[j].rec.Custody.Seq == seq {
+				if b := records[j].rec.EffectiveCoversUpTo(); b > groupBound {
+					groupBound = b
+				}
+				j--
+			}
+			if (!hasLater || seq > maxLaterBound) && winner.rec.Custody.External {
+				for _, u := range ObservedURLsForRecord(winner.rec) {
+					addURL(u)
 				}
 			}
-			if covered {
-				continue
+			if !hasLater || groupBound > maxLaterBound {
+				maxLaterBound = groupBound
+				hasLater = true
 			}
-			for _, u := range ObservedURLsForRecord(candidate.rec) {
-				addURL(u)
-			}
+			i = j
 		}
 	}
 	return out

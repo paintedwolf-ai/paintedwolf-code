@@ -235,7 +235,7 @@ func BuildProgramProvenanceRecordsForSession(roots CitationRoots, sessionID stri
 		id := custodyIdentity(roots, origin.Path)
 		var covers *int
 		coversKey := ""
-		if len(origin.URLs) == 0 && sessionID != "" && origin.ObservedCustodySeqs != nil {
+		if sessionID != "" && origin.ObservedCustodySeqs != nil {
 			if obsSeq, ok := origin.ObservedCustodySeqs[sessionID]; ok {
 				v := obsSeq
 				covers = &v

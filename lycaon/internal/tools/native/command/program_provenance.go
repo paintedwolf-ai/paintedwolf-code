@@ -263,15 +263,15 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 			r.provenance.printedPages = append(r.provenance.printedPages, *ex.Page)
 			r.provenance.mu.Unlock()
 		}
-		if !ex.External || len(ex.ObservedURLs) == 0 {
-			var seqs map[string]int
-			if len(ex.WrittenFiles) > 0 {
-				if _, currentSeqs, custodyErr := r.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
-					r.recordCustodyError(custodyErr)
-				} else {
-					seqs = currentSeqs
-				}
+		var seqs map[string]int
+		if len(ex.WrittenFiles) > 0 {
+			if _, currentSeqs, custodyErr := r.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
+				r.recordCustodyError(custodyErr)
+			} else {
+				seqs = currentSeqs
 			}
+		}
+		if !ex.External || len(ex.ObservedURLs) == 0 {
 			for _, f := range ex.WrittenFiles {
 				r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), nil, false, seqs)
 			}
@@ -279,7 +279,7 @@ func (r *programRun) finishOpTracker(ctx context.Context, tracker *opProvenanceT
 		}
 		opExternalURLs = appendUniqueProvenanceStrings(opExternalURLs, ex.ObservedURLs...)
 		for _, f := range ex.WrittenFiles {
-			r.provenance.origins.replace(r.normalizeProvenancePath(f), ex.ObservedURLs, false)
+			r.provenance.origins.replaceAt(r.normalizeProvenancePath(f), ex.ObservedURLs, false, seqs)
 		}
 		for _, f := range ex.JoinedFiles {
 			r.provenance.origins.add(r.normalizeProvenancePath(f), ex.ObservedURLs, false)

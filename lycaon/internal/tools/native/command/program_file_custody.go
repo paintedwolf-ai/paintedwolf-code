@@ -384,12 +384,8 @@ func (o *fileOrigins) add(file string, urls []string, folder bool) {
 	o.setLocked(file, entry)
 }
 
-// replace gives a file or folder the origin of its new content alone. Without
-// addresses it has none.
-func (o *fileOrigins) replace(file string, urls []string, folder bool) {
-	o.replaceAt(file, urls, folder, nil)
-}
-
+// replaceAt gives a file or folder the origin of its new content alone,
+// bounded by the custody sequence numbers observed before the write.
 func (o *fileOrigins) replaceAt(file string, urls []string, folder bool, seqs map[string]int) {
 	if file == "" {
 		return
@@ -460,7 +456,7 @@ func (o *fileOrigins) changes(readStored func() (evidence.RecordedOrigins, error
 			continue
 		}
 		origin := evidence.FileOrigin{Path: file, Folder: entry.folder, URLs: append([]string{}, urls...)}
-		if len(urls) == 0 && len(entry.observedSeqs) > 0 {
+		if len(entry.observedSeqs) > 0 {
 			origin.ObservedCustodySeqs = maps.Clone(entry.observedSeqs)
 		}
 		origins = append(origins, origin)

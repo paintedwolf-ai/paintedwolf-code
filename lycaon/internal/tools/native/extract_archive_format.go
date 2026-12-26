@@ -40,11 +40,15 @@ type ExtractResult struct {
 }
 
 // extractMadeEntry records one file or folder committed during extraction.
+// auxiliary marks directories created on the way (destination or parent
+// folders) that represent a filesystem effect without counting as unpacked
+// archive entries.
 type extractMadeEntry struct {
-	rel    string
-	abs    string
-	bytes  int64
-	folder bool
+	rel       string
+	abs       string
+	bytes     int64
+	folder    bool
+	auxiliary bool
 }
 
 // extractBudget meters one extraction. Its ceilings are the catalog's
@@ -113,6 +117,10 @@ func (b *extractBudget) addMade(rel, abs string, n int64, folder bool) {
 	b.made = append(b.made, extractMadeEntry{rel: rel, abs: abs, bytes: n, folder: folder})
 }
 
+func (b *extractBudget) addAuxiliaryDir(rel, abs string) {
+	b.made = append(b.made, extractMadeEntry{rel: rel, abs: abs, folder: true, auxiliary: true})
+}
+
 func (b *extractBudget) hasEffect() bool {
 	return len(b.made) > 0
 }
@@ -120,6 +128,9 @@ func (b *extractBudget) hasEffect() bool {
 func (b *extractBudget) extractedResults() []extractEntryResult {
 	out := make([]extractEntryResult, 0, len(b.made))
 	for _, entry := range b.made {
+		if entry.auxiliary {
+			continue
+		}
 		out = append(out, extractEntryResult{Path: entry.rel, Bytes: entry.bytes})
 	}
 	return out
@@ -129,7 +140,7 @@ func (b *extractBudget) originChanges(archiveAbs string) []evidence.FileChange {
 	changes := make([]evidence.FileChange, 0, len(b.made))
 	from := []string{archiveAbs}
 	for _, entry := range b.made {
-		if entry.folder || entry.abs == "" {
+		if entry.folder || entry.auxiliary || entry.abs == "" {
 			continue
 		}
 		changes = append(changes, evidence.FileChange{
@@ -539,7 +550,17 @@ func (s extractSink) entry(name string, isDir, isLink bool, budget *extractBudge
 			return nil
 		}
 	}
-	if _, err := mkdirAgentPath(s.ctx, s.tctx, s.target(filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))), 0o755); err != nil {
+	parentRel := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
+	parentTarget := s.target(parentRel)
+	createdParents, err := mkdirAgentPath(s.ctx, s.tctx, parentTarget, 0o755)
+	if createdParents > 0 {
+		budget.addAuxiliaryDir(parentRel, parentTarget.Abs)
+	}
+	if err != nil {
+		var appliedErr *sourceeffect.AppliedError
+		if createdParents == 0 && errors.As(err, &appliedErr) {
+			budget.addAuxiliaryDir(parentRel, parentTarget.Abs)
+		}
 		return fmt.Errorf("mkdir parent %s: %w", rel, err)
 	}
 	rc, err := open()

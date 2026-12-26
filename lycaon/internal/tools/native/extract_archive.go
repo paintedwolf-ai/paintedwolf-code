@@ -91,7 +91,7 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 			recordOrigins(changes...)
 		}
 	}()
-	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof)
+	dest, relDest, err := t.prepareDest(ctx, tctx, in.Dest, prof, budget)
 	if err != nil {
 		return ExtractResult{}, err
 	}
@@ -139,6 +139,9 @@ func extractionFailure(cause error, archive, dest string, budget *extractBudget)
 	data["extracted_entries"], data["extracted_bytes"] = budget.entries, budget.bytes
 	paths := make([]string, 0, len(budget.made))
 	for _, entry := range budget.made {
+		if entry.auxiliary {
+			continue
+		}
 		paths = append(paths, filepath.ToSlash(filepath.Join(dest, entry.rel)))
 	}
 	data["extracted_paths"] = paths
@@ -210,7 +213,7 @@ func (t *ExtractArchiveTool) loadArchive(ctx context.Context, tctx tools.ToolCon
 	return resolved, relSlash, info.Size(), nil
 }
 
-func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string) (projectpaths.Resolved, string, error) {
+func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolContext, relPath, profileID string, budget *extractBudget) (projectpaths.Resolved, string, error) {
 	if sandbox.HasParentTraversal(relPath) {
 		return projectpaths.Resolved{}, "", toolkit.PathEscapeReject(relPath)
 	}
@@ -223,8 +226,12 @@ func (t *ExtractArchiveTool) prepareDest(ctx context.Context, tctx tools.ToolCon
 	info, err := os.Lstat(fullPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if _, err := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), 0o755); err != nil {
-				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, err)
+			created, mkErr := mkdirAgentPath(ctx, tctx, resolvedMutationTarget(resolved), 0o755)
+			if created > 0 && budget != nil {
+				budget.addAuxiliaryDir(relSlash, resolved.Abs)
+			}
+			if mkErr != nil {
+				return projectpaths.Resolved{}, "", fmt.Errorf("extract dest %s: %w", relPath, mkErr)
 			}
 			return resolved, relSlash, nil
 		}

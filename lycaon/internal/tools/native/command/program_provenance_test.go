@@ -766,7 +766,8 @@ type interleavingScenario struct {
 	name       string
 	initialF   string // "" if local, URL if outside
 	aFetchURL  string // "" if A overwrites F locally, URL if A fetches F from outside
-	bCopiesToG bool   // true: B copies F->G; false: B overwrites F locally
+	bFetchURL  string // "" if B overwrites F locally or copies, URL if B fetches F from outside
+	bCopiesToG bool   // true: B copies F->G; false: B writes F
 }
 
 func seedInterleavingProgram(t *testing.T, database *db.Store, st *sessionstore.Repositories, sessionID, receiptID, programID string) {
@@ -825,12 +826,14 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 	const (
 		urlInit = "https://init.example/f"
 		urlA    = "https://a.example/f"
+		urlB    = "https://b.example/f"
 	)
 	scenarios := []interleavingScenario{
 		{name: "outside_F_A_overwrites_B_copies", initialF: urlInit, aFetchURL: "", bCopiesToG: true},
 		{name: "outside_F_A_fetches_B_overwrites", initialF: urlInit, aFetchURL: urlA, bCopiesToG: false},
 		{name: "local_F_A_fetches_B_overwrites", initialF: "", aFetchURL: urlA, bCopiesToG: false},
 		{name: "local_F_A_fetches_B_copies", initialF: "", aFetchURL: urlA, bCopiesToG: true},
+		{name: "local_F_A_fetches_B_fetches", initialF: "", aFetchURL: urlA, bFetchURL: urlB, bCopiesToG: false},
 	}
 	orders := allInterleavings(5, 5)
 	if len(orders) != 252 {
@@ -913,16 +916,22 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 							if sc.bCopiesToG {
 								disk["g.txt"] = bRead
 							} else {
-								disk["f.txt"] = ""
+								disk["f.txt"] = sc.bFetchURL
 							}
 						case 2: // record
 							if sc.bCopiesToG {
 								obsB(evidence.FileChange{Kind: evidence.FileWritten, Path: gAbs, From: []string{fAbs}})
+							} else if sc.bFetchURL != "" {
+								obsB(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs, HasURLs: true, URLs: []string{sc.bFetchURL}})
 							} else {
 								obsB(evidence.FileChange{Kind: evidence.FileWritten, Path: fAbs})
 							}
 						case 3: // stage
-							testutil.FailErr(t, "B stage", stageInterleavingRun(ctx, st, runB, sessID, dir, progB, nil))
+							var urls []string
+							if sc.bFetchURL != "" {
+								urls = []string{sc.bFetchURL}
+							}
+							testutil.FailErr(t, "B stage", stageInterleavingRun(ctx, st, runB, sessID, dir, progB, urls))
 						case 4: // commit
 							testutil.FailErr(t, "B commit", st.Evidence.CommitProgramPublication(ctx, sessID, progB))
 						}

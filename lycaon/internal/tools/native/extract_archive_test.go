@@ -339,7 +339,7 @@ func TestExtractEntryLimitPrecedesCommit(t *testing.T) {
 			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
 			archive, _, _, err := tool.loadArchive(t.Context(), tctx, name)
 			testutil.FailErr(t, "load archive", err)
-			dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID())
+			dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID(), nil)
 			testutil.FailErr(t, "prepare destination", err)
 			sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 			budget := &extractBudget{entries: int(archiveLimit("archive_extract_entries")) - 1}
@@ -366,7 +366,7 @@ func TestExtractSizeLimitPrecedesCommit(t *testing.T) {
 	tmpDir := t.TempDir()
 	tctx := nativefixture.Context(tmpDir)
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	dest, _, err := tool.prepareDest(context.Background(), tctx, "out", tctx.ProfileID())
+	dest, _, err := tool.prepareDest(context.Background(), tctx, "out", tctx.ProfileID(), nil)
 	testutil.FailErr(t, "prepare destination", err)
 	sink := extractSink{ctx: context.Background(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 	existing := filepath.Join(tmpDir, "out", "existing.txt")
@@ -404,7 +404,7 @@ func TestExtractArchiveCatalogCeilingsAtBoundaryAndOnePast(t *testing.T) {
 	tmpDir := t.TempDir()
 	tctx := nativefixture.Context(tmpDir)
 	tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
-	dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID())
+	dest, _, err := tool.prepareDest(t.Context(), tctx, "out", tctx.ProfileID(), nil)
 	testutil.FailErr(t, "prepare destination", err)
 	sink := extractSink{ctx: t.Context(), tctx: tctx, dest: resolvedMutationTarget(dest)}
 
@@ -849,4 +849,65 @@ func TestExtractRecordsAllOriginsInOneBatchedCall(t *testing.T) {
 	if recordCalls != 1 || totalChanges != 12 {
 		t.Fatalf("recordOrigins called %d times with %d changes, want 1 call with 12 changes", recordCalls, totalChanges)
 	}
+}
+
+func TestExtractAuxiliaryDirsCountAsEffectWhenFirstEntryFails(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("new_destination_first_entry_fails", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		writeTestZip(t, filepath.Join(tmpDir, "a.zip"), map[string]string{"a.txt": "alpha"})
+		obsCtx := evidence.WithUnpackFilesObserver(ctx, func(_ string, _ []string) error {
+			return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
+		})
+		tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+		_, err := tool.Run(obsCtx, map[string]any{"path": "a.zip", "dest": "brand-new"}, nativefixture.Context(tmpDir))
+		if err == nil {
+			t.Fatal("expected failure on first entry")
+		}
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) {
+			t.Fatalf("expected ToolReject, got %v", err)
+		}
+		if rej.BeforeEffect {
+			t.Fatal("BeforeEffect = true after creating brand-new dest dir, want false")
+		}
+		if entries, _ := rej.Data["extracted_entries"].(int); entries != 0 {
+			t.Fatalf("extracted_entries = %d, want 0", entries)
+		}
+		if paths, _ := rej.Data["extracted_paths"].([]string); len(paths) != 0 {
+			t.Fatalf("extracted_paths = %v, want empty", paths)
+		}
+		if info, statErr := os.Stat(filepath.Join(tmpDir, "brand-new")); statErr != nil || !info.IsDir() {
+			t.Fatalf("expected brand-new dir on disk, stat err=%v", statErr)
+		}
+	})
+
+	t.Run("new_subfolder_for_first_entry_fails", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		testutil.FailErr(t, "precreate out", os.MkdirAll(filepath.Join(tmpDir, "out"), 0o755))
+		// Write a zip whose single entry in a new subfolder exceeds the expansion ratio (100x).
+		writeTestZip(t, filepath.Join(tmpDir, "big.zip"), map[string]string{"sub/big.txt": strings.Repeat("a", 50_000)})
+		tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+		_, err := tool.Run(ctx, map[string]any{"path": "big.zip", "dest": "out"}, nativefixture.Context(tmpDir))
+		if err == nil {
+			t.Fatal("expected ExtractSizeExceeded on first entry in new subfolder")
+		}
+		var rej *toolrejection.ToolReject
+		if !errors.As(err, &rej) || rej.Code != policycode.ExtractSizeExceeded {
+			t.Fatalf("error = %v, want ExtractSizeExceeded", err)
+		}
+		if rej.BeforeEffect {
+			t.Fatal("BeforeEffect = true after creating parent dir out/sub, want false")
+		}
+		if entries, _ := rej.Data["extracted_entries"].(int); entries != 0 {
+			t.Fatalf("extracted_entries = %d, want 0", entries)
+		}
+		if paths, _ := rej.Data["extracted_paths"].([]string); len(paths) != 0 {
+			t.Fatalf("extracted_paths = %v, want empty", paths)
+		}
+		if info, statErr := os.Stat(filepath.Join(tmpDir, "out", "sub")); statErr != nil || !info.IsDir() {
+			t.Fatalf("expected out/sub dir on disk, stat err=%v", statErr)
+		}
+	})
 }
