@@ -244,10 +244,12 @@ type SettledCheckpoint func(checkpointID string) bool
 // belongs to no settled round yet. When jobID is non-empty and the branch
 // recorded a different round for its last checkpoint, it is not reused.
 func UnsettledCheckpoint(branchRoot, jobID string, settled SettledCheckpoint) (string, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	if errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
 		return "", nil
+	} else if err != nil {
+		return "", fmt.Errorf("read worker branch %s: %w", branchRoot, err)
 	}
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
 	if err != nil {
 		return "", fmt.Errorf("read the record of worker branch %s: %w", branchRoot, err)
 	}

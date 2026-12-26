@@ -282,6 +282,23 @@ func markBranchNeedsRebuild(root string) error {
 	return WriteJobMeta(metaDir, meta)
 }
 
+// MountedViewReleased reports positive proof that a mounted branch's recorded
+// view was already released in the recovery journal.
+func (m *Manager) MountedViewReleased(root string) (bool, error) {
+	if m.recovery == nil {
+		return false, nil
+	}
+	name := jobIDForBranch(root)
+	view, recorded, err := recordedViewForBranch(m.branchRoot, name, root)
+	if err != nil {
+		return false, err
+	}
+	if !recorded {
+		return false, nil
+	}
+	return m.recovery.ViewReleased(view.WorkerID, view.ViewID)
+}
+
 // EndBranchWriters stops the recorded writers of a branch's view and leaves the view held.
 func (m *Manager) EndBranchWriters(ctx context.Context, root string) error {
 	if m.recovery == nil || IsMaterializedBranch(root) {

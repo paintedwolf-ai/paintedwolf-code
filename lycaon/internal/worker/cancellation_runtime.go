@@ -20,6 +20,7 @@ var _ SpaceReserveReleaser = (*workspace.Manager)(nil)
 // stop commits. A branch that stays can publish again.
 type StoppedBranchReleaser interface {
 	EndBranchWriters(ctx context.Context, root string) error
+	MountedViewReleased(root string) (bool, error)
 	ReleaseStoppedBranch(ctx context.Context, jobID, root string, stays bool) (workspace.StoppedBranchRelease, error)
 }
 

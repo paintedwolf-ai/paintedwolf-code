@@ -200,10 +200,34 @@ func settleMaterializedBranchView(ctx context.Context, view *branchLayeredView) 
 	return view.services.recovery.ForgetReleasedView(view.workerID, view.viewID)
 }
 
+// BranchKind reports how a branch captures its work, derived from one reading
+// of its job metadata.
+type BranchKind struct {
+	Materialized    bool
+	Mounted         bool
+	UsesCheckpoints bool
+}
+
+// ReadBranchKind reads branchRoot's metadata once and classifies how it
+// captures changes. Missing or unreadable metadata is returned as an error.
+func ReadBranchKind(branchRoot string) (BranchKind, error) {
+	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+	if err != nil {
+		return BranchKind{}, fmt.Errorf("read the record of worker branch %s: %w", branchRoot, err)
+	}
+	mat := meta.PreparationKind == adapter.PreparationMaterialized
+	mnt := meta.PreparationKind == adapter.PreparationMounted
+	return BranchKind{
+		Materialized:    mat,
+		Mounted:         mnt,
+		UsesCheckpoints: mat || mnt || meta.SelectionReason != "",
+	}, nil
+}
+
 // IsMaterializedBranch reports whether a branch is a copy of its sources and not a mounted view.
 func IsMaterializedBranch(branchRoot string) bool {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
+	kind, err := ReadBranchKind(branchRoot)
+	return err == nil && kind.Materialized
 }
 
 // settleEvictedMaterializedView drops the live view of a tree retention just reclaimed.

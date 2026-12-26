@@ -942,3 +942,68 @@ func TestStoppedRoundAfterRepublishedCheckpointCapturesNewEdit(t *testing.T) {
 		t.Fatalf("stopped result content = %q, want %q", content, afterEdit)
 	}
 }
+
+// TestEndedRoundKeepsWorkspaceWhenRecordMissingOrUnreadable verifies that a
+// stopped round whose job metadata is missing or unreadable on restart keeps
+// its workspace, notice, and unsaved reason instead of settling as "nothing to
+// keep", and publishes once the record is restored.
+func TestEndedRoundKeepsWorkspaceWhenRecordMissingOrUnreadable(t *testing.T) {
+	for _, mode := range []string{"missing", "unreadable"} {
+		t.Run(mode, func(t *testing.T) {
+			if mode == "unreadable" && os.Geteuid() == 0 {
+				t.Skip("root reads a closed file")
+			}
+			f := newEngineFixture(t)
+			f.boot()
+			task := f.claimMaterializedWorker()
+			const edit = "unsaved edit across missing record\n"
+			writeTreeFile(t, task.WorkspaceRoot, "app.txt", edit)
+
+			// Make the record unavailable before stopping so keepChanges cannot
+			// classify the folder or publish, leaving the round unsaved.
+			record := filepath.Join(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot), "state.json")
+			savedRecord, err := os.ReadFile(record)
+			testutil.FailErr(t, "read job meta", err)
+			if mode == "missing" {
+				testutil.FailErr(t, "remove job meta", os.Remove(record))
+			} else {
+				testutil.FailErr(t, "close job meta", os.Chmod(record, 0))
+				t.Cleanup(func() { _ = os.Chmod(record, 0o600) })
+			}
+
+			testutil.FailErr(t, "stop round without record", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+			got, ok := f.engine.Queue.Get(task.ID)
+			if !ok || got.Status != api.WorkerStatusCanceled || got.KeptWorkspace == "" || got.Result == nil || got.Result.UnsavedChanges == "" {
+				t.Fatalf("stopped without record = %+v, want kept workspace and unsaved reason", got)
+			}
+
+			// Restart while the record is still missing/unreadable: KeepAllEndedChanges
+			// must NOT treat it as "nothing to keep" or drop KeptWorkspace.
+			f.boot()
+			_ = f.engine.RecoverWorkerViews(t.Context())
+			afterRestart, ok := f.engine.Queue.Get(task.ID)
+			if !ok || afterRestart.KeptWorkspace == "" || afterRestart.MergeStatus != api.WorkerMergeStatusAborted {
+				t.Fatalf("after restart without record = %+v, want kept workspace preserved", afterRestart)
+			}
+			if _, err := os.Lstat(task.WorkspaceRoot); err != nil {
+				t.Fatalf("workspace folder disappeared without record: %v", err)
+			}
+
+			// Restore the record and restart again: now the changes publish.
+			if mode == "missing" {
+				testutil.FailErr(t, "restore job meta", os.WriteFile(record, savedRecord, 0o600))
+			} else {
+				testutil.FailErr(t, "reopen job meta", os.Chmod(record, 0o600))
+			}
+			f.boot()
+			testutil.FailErr(t, "recover views with restored record", f.engine.RecoverWorkerViews(t.Context()))
+			settled, ok := f.engine.Queue.Get(task.ID)
+			if !ok || settled.MergeStatus != api.WorkerMergeStatusPending || settled.WorkspaceOverlayPath == "" {
+				t.Fatalf("after record restored = %+v, want pending checkpoint", settled)
+			}
+			if content := f.keptChange(task, "app.txt"); content != edit {
+				t.Fatalf("published content = %q, want %q", content, edit)
+			}
+		})
+	}
+}

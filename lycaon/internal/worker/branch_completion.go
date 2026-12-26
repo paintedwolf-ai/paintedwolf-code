@@ -109,9 +109,32 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 		return keptChanges{checkpointID: checkpointID}, nil
 	}
 	if !workspace.BranchHasView(task.WorkspaceRoot) {
-		if uses, err := workspace.BranchUsesCheckpoints(task.WorkspaceRoot); err == nil && uses && !workspace.IsMaterializedBranch(task.WorkspaceRoot) {
-			// A mounted view that is gone leaves what it never published to the recovery folder.
-			return keptChanges{}, nil
+		kind, err := workspace.ReadBranchKind(task.WorkspaceRoot)
+		if err != nil {
+			workerWorkspaceLog.Warn("ended round's workspace kind could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+			return keptChanges{unsaved: err}, nil
+		}
+		if kind.Mounted {
+			if releaser, ok := b.stoppedBranchReleaser(); ok {
+				released, relErr := releaser.MountedViewReleased(task.WorkspaceRoot)
+				if relErr != nil {
+					workerWorkspaceLog.Warn("ended round's mount release record could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", relErr)
+					return keptChanges{unsaved: relErr}, nil
+				}
+				if released {
+					// Positive proof that the mounted view was already released; its
+					// unsealed changes were handled by recovery.
+					return keptChanges{}, nil
+				}
+			}
+			err := fmt.Errorf("mounted worker branch %s has no live view and is not recorded as released", task.WorkspaceRoot)
+			workerWorkspaceLog.Warn("ended round's changes stay in its workspace", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+			return keptChanges{unsaved: err}, nil
+		}
+		if kind.Materialized {
+			err := fmt.Errorf("worker branch %s has no view to capture through", task.WorkspaceRoot)
+			workerWorkspaceLog.Warn("ended round's changes stay in its workspace", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+			return keptChanges{unsaved: err}, nil
 		}
 	}
 	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
@@ -139,10 +162,6 @@ func (b *BranchService) KeepEndedChanges(ctx context.Context, root string) error
 	kept, err := b.keepChanges(ctx, task)
 	if err != nil || kept.unsaved != nil {
 		return err
-	}
-	if !kept.any() && workspace.IsMaterializedBranch(root) && !workspace.BranchHasView(root) {
-		// Nothing could look for the changes.
-		return nil
 	}
 	changed, err := b.store.settleKeptChanges(ctx, jobID, kept.checkpointID)
 	if err == nil && changed {
