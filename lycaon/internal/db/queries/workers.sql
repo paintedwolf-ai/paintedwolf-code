@@ -281,7 +281,8 @@ INSERT INTO worker_workspace_preparations (
 
 -- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
-       binding_generation, operation_id, created_at
+       binding_generation, for_job_id, lost_round_job_id, lost_lane_ref,
+       operation_id, created_at
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1;
 
 -- name: InsertWorkerDependency :exec

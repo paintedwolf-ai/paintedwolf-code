@@ -438,29 +438,23 @@ func (q *Queries) GetLatestSettledWorkerResultRound(ctx context.Context, workerI
 
 const getLatestWorkerWorkspacePreparation = `-- name: GetLatestWorkerWorkspacePreparation :one
 SELECT worker_id, generation, source_result_id, preparation_ref,
-       binding_generation, operation_id, created_at
+       binding_generation, for_job_id, lost_round_job_id, lost_lane_ref,
+       operation_id, created_at
 FROM worker_workspace_preparations WHERE worker_id = ? ORDER BY generation DESC LIMIT 1
 `
 
-type GetLatestWorkerWorkspacePreparationRow struct {
-	WorkerID          string         `json:"worker_id"`
-	Generation        int64          `json:"generation"`
-	SourceResultID    sql.NullString `json:"source_result_id"`
-	PreparationRef    string         `json:"preparation_ref"`
-	BindingGeneration int64          `json:"binding_generation"`
-	OperationID       string         `json:"operation_id"`
-	CreatedAt         string         `json:"created_at"`
-}
-
-func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (GetLatestWorkerWorkspacePreparationRow, error) {
+func (q *Queries) GetLatestWorkerWorkspacePreparation(ctx context.Context, workerID string) (WorkerWorkspacePreparations, error) {
 	row := q.db.QueryRowContext(ctx, getLatestWorkerWorkspacePreparation, workerID)
-	var i GetLatestWorkerWorkspacePreparationRow
+	var i WorkerWorkspacePreparations
 	err := row.Scan(
 		&i.WorkerID,
 		&i.Generation,
 		&i.SourceResultID,
 		&i.PreparationRef,
 		&i.BindingGeneration,
+		&i.ForJobID,
+		&i.LostRoundJobID,
+		&i.LostLaneRef,
 		&i.OperationID,
 		&i.CreatedAt,
 	)
