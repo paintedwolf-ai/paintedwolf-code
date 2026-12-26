@@ -195,6 +195,14 @@ func (m *Manager) prepareReserved(ctx context.Context, logical *provisionLock, r
 	if err := snapshotSourceRoots(ctx, m, physical.project, binding, sources.Roots, parentID, decision); err != nil {
 		return nil, err
 	}
+	// A stop must be able to lock the worker even if its disk fills.
+	lock, err := openBranchLock(physical.project, jobID+branchUseLockSuffix)
+	if err != nil {
+		return nil, classifyProvisionError(err)
+	}
+	if err := errors.Join(checkHeldLock(physical.project, lock), lock.Close()); err != nil {
+		return nil, err
+	}
 	binding.preparing = ""
 	return binding, nil
 }

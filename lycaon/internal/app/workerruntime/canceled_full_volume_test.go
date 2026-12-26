@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -50,6 +51,23 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 		f.stateRoot = filepath.Join(volume, "state")
 		f.boot()
 		assertCanceledAndRetained(t, f, claimAndFill(t, f, volume), volume)
+	})
+	t.Run("placed_worker", func(t *testing.T) {
+		volume := t.TempDir()
+		mountSmallVolume(t, volume)
+		project := filepath.Join(volume, "project")
+		testutil.FailErr(t, "create project", os.Mkdir(project, 0o700))
+		f := restartFixture(t, project)
+		task := f.claimMaterializedWorker()
+		if enginepaths.WorkerPlacementFolderOf(task.WorkspaceRoot) == "" || !strings.HasPrefix(task.WorkspaceRoot, volume+string(os.PathSeparator)) {
+			t.Fatalf("worker not placed on the small disk: %s", task.WorkspaceRoot)
+		}
+		fillWorkerDisk(t, task, volume)
+		testutil.FailErr(t, "cancel placed worker", f.engine.Queue.Cancel(t.Context(), task.ID, nil))
+		assertStoppedBranch(t, f, task)
+		testutil.FailErr(t, "make room", os.Remove(filepath.Join(volume, "other")))
+		testutil.FailErr(t, "restart", f.boot().RecoverWorkerViews(t.Context()))
+		assertStoppedBranch(t, f, task)
 	})
 	t.Run("database_on_the_volume", func(t *testing.T) {
 		volume := filepath.Join(t.TempDir(), "volume")
@@ -98,13 +116,18 @@ func TestCancelFinishesOnAFullVolume(t *testing.T) {
 func claimAndFill(t *testing.T, f *engineFixture, volume string) *api.WorkerTask {
 	t.Helper()
 	task := f.claimMaterializedWorker()
+	fillWorkerDisk(t, task, volume)
+	return task
+}
+
+func fillWorkerDisk(t *testing.T, task *api.WorkerTask, volume string) {
+	t.Helper()
 	writeTreeFile(t, task.WorkspaceRoot, "app.txt", "unpromoted edit\n")
 	testutil.FailErr(t, "occupy unrelated space", os.WriteFile(filepath.Join(volume, "other"), make([]byte, 2<<20), 0o600))
 	fillVolume(t, filepath.Join(task.WorkspaceRoot, "filled"), "first")
 	if err := os.WriteFile(filepath.Join(volume, "probe"), []byte("x"), 0o644); !errors.Is(err, syscall.ENOSPC) {
 		t.Fatalf("volume is not full: %v", err)
 	}
-	return task
 }
 
 func assertCanceledAndRetained(t *testing.T, f *engineFixture, task *api.WorkerTask, volume string) {
