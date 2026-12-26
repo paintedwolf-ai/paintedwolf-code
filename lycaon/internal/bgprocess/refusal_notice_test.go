@@ -156,4 +156,18 @@ func TestConfirmRefusalsDeliveredImmediatelyOffersRemainder(t *testing.T) {
 	if _, _, _, ok := r.RefusalObservation(proc.SessionID, "missing"); ok {
 		t.Fatal("missing handle RefusalObservation returned ok=true")
 	}
+	if _, ok := (*Registry)(nil).UnshownRefusalNotice(proc.SessionID, proc.Handle); ok {
+		t.Fatal("nil Registry.UnshownRefusalNotice returned ok=true")
+	}
+	if _, ok := r.UnshownRefusalNotice(proc.SessionID, "missing"); ok {
+		t.Fatal("missing handle UnshownRefusalNotice returned ok=true")
+	}
+	if _, ok := r.UnshownRefusalNotice(proc.SessionID, proc.Handle); ok {
+		t.Fatal("UnshownRefusalNotice returned ok=true when all refusals were already shown")
+	}
+	lease.refuse("network-bind", "/tmp/third.sock", confine.RecoverHostExecution)
+	gotNotice, ok := r.UnshownRefusalNotice(proc.SessionID, proc.Handle)
+	if !ok || gotNotice.Handle != proc.Handle || gotNotice.SessionID != proc.SessionID {
+		t.Fatalf("UnshownRefusalNotice = (%+v, %v), want running job notice", gotNotice, ok)
+	}
 }

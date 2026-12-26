@@ -2,10 +2,12 @@ package loopwake
 
 import (
 	"context"
-	awaitstore "github.com/lycaon/lycaon/internal/await"
-	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"slices"
 	"strings"
 	"time"
+
+	awaitstore "github.com/lycaon/lycaon/internal/await"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 )
 
 func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) {
@@ -66,6 +68,10 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 		reason:     st.reason,
 		until:      st.until,
 	})
+	waitTriggers := st.waitTriggers
+	processHandles := st.processHandles
+	refusalHandles := st.refusalHandles
+	leaseID := st.leaseID
 	l.armSleepTimerLocked(st, wakeCtx, sessionID, arm.reason)
 	st.mu.Unlock()
 	l.sleep.mu.Unlock()
@@ -76,6 +82,37 @@ func (l *Waits) enterSleep(ctx context.Context, sessionID string, arm sleepArm) 
 	if opened.ActivityID != "" {
 		l.publishWaitLease(ctx, opened)
 	}
+	if leaseID != "" {
+		l.checkUnshownProcessRefusals(wakeCtx, sessionID, waitTriggers, processHandles, refusalHandles)
+	}
+}
+
+func (l *Waits) checkUnshownProcessRefusals(
+	ctx context.Context,
+	sessionID string,
+	triggers []WaitTrigger,
+	processHandles []string,
+	refusalHandles []string,
+) {
+	check := l.loopDeps().CheckProcessRefusals
+	if check == nil {
+		return
+	}
+	subscribesProcess := waitSubscribesProcessDone(triggers)
+	anyProcess := subscribesProcess && len(processHandles) == 0
+	var handles []string
+	if subscribesProcess {
+		handles = append(handles, processHandles...)
+	}
+	for _, h := range refusalHandles {
+		if !slices.Contains(handles, h) {
+			handles = append(handles, h)
+		}
+	}
+	if len(handles) == 0 && !anyProcess {
+		return
+	}
+	check(ctx, sessionID, handles, anyProcess)
 }
 func (l *Waits) armSleepTimerLocked(st *sessionSleep, wakeCtx context.Context, sessionID, reason string) {
 	if _, ok := waitTriggerSet(st.waitTriggers)[WaitTriggerTimer]; !ok {

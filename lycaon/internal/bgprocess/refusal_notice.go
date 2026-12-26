@@ -75,14 +75,36 @@ func (r *Output) offerRefusals(ctx context.Context, proc *Process) {
 		r.jobs.mu.Unlock()
 		return
 	}
-	notice := RefusalNotice{
+	notice := refusalNoticeLocked(proc)
+	publish := r.refused
+	r.jobs.mu.Unlock()
+	publish(ctx, notice)
+}
+
+func refusalNoticeLocked(proc *Process) RefusalNotice {
+	return RefusalNotice{
 		Handle: proc.Handle, SessionID: proc.SessionID, ProjectID: proc.ProjectID,
 		OriginTool: proc.originTool, ToolCallID: proc.toolCallID, Mode: proc.mode,
 		StartedAt: proc.startedAt, Stages: append([]hostcmd.StageResult(nil), proc.Stages...),
 	}
-	publish := r.refused
-	r.jobs.mu.Unlock()
-	publish(ctx, notice)
+}
+
+// UnshownRefusalNotice builds a refusal notice for a visible running job that
+// currently has unshown refusals.
+func (r *Registry) UnshownRefusalNotice(sessionID, handle string) (RefusalNotice, bool) {
+	if r == nil {
+		return RefusalNotice{}, false
+	}
+	r.jobs.mu.Lock()
+	defer r.jobs.mu.Unlock()
+	proc := r.jobs.sessions[strings.TrimSpace(sessionID)][strings.TrimSpace(handle)]
+	if proc == nil || proc.silent || proc.discarded || !proc.running {
+		return RefusalNotice{}, false
+	}
+	if len(proc.confinementLocked().Refusals().Refusals) <= proc.refusals.count() {
+		return RefusalNotice{}, false
+	}
+	return refusalNoticeLocked(proc), true
 }
 
 // NoteRefusalsShown advances the delivery watermark after a tool result.

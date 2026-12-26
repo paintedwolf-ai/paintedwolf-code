@@ -3,6 +3,7 @@ package processcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -248,19 +249,60 @@ func (d *refusalDelivery) Observed() bool {
 	return !ok || (total > 0 && unshown <= 0)
 }
 
-// HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
-func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
-	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
-		return
-	}
+func (m *Service) refusalEnvelope(notice bgprocess.RefusalNotice) anchor.Envelope {
 	delivery := &refusalDelivery{bg: m.Background, sessionID: notice.SessionID, handle: notice.Handle}
-	env := anchor.Envelope{
+	return anchor.Envelope{
 		Subject:                strings.TrimSpace(notice.Handle),
 		CommandExitObservation: delivery,
 		CommandRefusal: func(renderCtx context.Context) string {
 			return m.renderCommandRefusal(renderCtx, notice, delivery)
 		},
 	}
+}
+
+// NudgeUnshownProcessRefusal checks once after wait registration whether any
+// watched command already has unshown refusals and, if so, ends the wait via
+// the same refusal-nudge path as a live refusal notice.
+func (m *Service) NudgeUnshownProcessRefusal(ctx context.Context, sessionID string, handles []string, anyProcess bool) {
+	if m == nil || m.Background == nil || m.nudges == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	candidates := append([]string(nil), handles...)
+	if anyProcess {
+		for _, job := range m.Background.ActiveJobs(sessionID) {
+			if h := strings.TrimSpace(job.Handle); h != "" && !slices.Contains(candidates, h) {
+				candidates = append(candidates, h)
+			}
+		}
+	}
+	for _, handle := range candidates {
+		_, _, unshown, ok := m.Background.RefusalObservation(sessionID, handle)
+		if !ok || unshown <= 0 {
+			continue
+		}
+		notice, ok := m.Background.UnshownRefusalNotice(sessionID, handle)
+		if !ok {
+			continue
+		}
+		ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, m.refusalEnvelope(notice))
+		if ticket == nil {
+			continue
+		}
+		if state, _, ok := ticket.State(); ok {
+			switch state {
+			case api.WakeStateRoutedToWait, api.WakeStateQueued, api.WakeStateDeferred, api.WakeStateDelivered, api.WakeStateConsumed:
+				return
+			}
+		}
+	}
+}
+
+// HandleCommandRefusal reports unshown refusals and wakes a matching process wait.
+func (m *Service) HandleCommandRefusal(ctx context.Context, notice bgprocess.RefusalNotice) {
+	if m == nil || strings.TrimSpace(notice.SessionID) == "" {
+		return
+	}
+	env := m.refusalEnvelope(notice)
 	if m.nudges != nil {
 		if ticket := m.nudges.NudgeProcessRefused(ctx, notice.SessionID, notice.Handle, env); ticket != nil {
 			if state, reason, ok := ticket.State(); ok {

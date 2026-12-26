@@ -29,6 +29,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/session/processcontrol"
+	"github.com/lycaon/lycaon/internal/session/promptresult"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -39,6 +40,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -896,5 +898,244 @@ func TestRefusalWhileFirstIsStagedIsImmediatelyOfferedOnAck(t *testing.T) {
 	}
 	if !strings.Contains(delivered, "unshown_refusals=1") {
 		t.Fatalf("remainder delivery missing unshown_refusals=1: %s", delivered)
+	}
+}
+
+func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "refusal-select-or-park.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+	st := store.NewSQL(database)
+	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+	mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+
+	parent, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent session", err)
+	worker, err := st.Sessions.Create(ctx, api.CreateSessionRequest{ParentSessionID: parent.ID}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create worker session", err)
+
+	waitStore := &awaitstore.Store{DB: database}
+	watches := watch.NewStore(database, nil, watch.ProjectRootAuthority(database))
+	mgr.Processes.SetWatches(watches)
+
+	completed := make(chan bgprocess.Completion, 1)
+	bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+		Complete: func(cctx context.Context, c bgprocess.Completion) {
+			mgr.Processes.HandleCommandCompletion(cctx, c)
+			completed <- c
+		},
+	})
+	t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+	bg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
+	mgr.SetBackgroundRegistry(bg)
+
+	loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+	loop.Subscriptions.SetWaitStore(waitStore)
+	loop.Subscriptions.SetWatchStore(watches)
+
+	handle, lease, _ := startRefusalProgram(t, bg, worker.ID)
+	const workerJobID = "worker-job-refusal-race"
+	owner := watch.ScopeOwner(testdbseed.DefaultProjectID, worker.ID, workerJobID)
+	reg, err := watches.Register(ctx, watch.RegisterRequest{
+		Owner:      owner,
+		Conditions: []awaitstore.Condition{{Kind: watch.ConditionProcessDone, Handles: []string{handle}}},
+	})
+	testutil.FailErr(t, "register command watch", err)
+
+	// 1. SelectOrPark stores the durable wait lease before enterSleep registers it.
+	sel, err := watches.SelectOrPark(ctx, watch.SelectRequest{
+		Owner:     owner,
+		Handles:   []string{reg.Handle},
+		AllowPark: true,
+		ParkLease: awaitstore.Lease{
+			SessionID:     worker.ID,
+			RootSessionID: parent.ID,
+			ProjectID:     testdbseed.DefaultProjectID,
+			ToolCallID:    "wait-call-1",
+			WorkerJobID:   workerJobID,
+			Deadline:      time.Now().Add(time.Hour),
+			Conditions:    []awaitstore.Condition{{Kind: watch.ConditionWatchMatch, Handles: []string{reg.Handle}}},
+			Reason:        "waiting for watched command",
+		},
+	})
+	testutil.FailErr(t, "SelectOrPark", err)
+	if !sel.Parked || sel.Lease.ID == "" {
+		t.Fatalf("SelectOrPark = %+v, want parked lease", sel)
+	}
+
+	// 2. Refusal arrives between storing the wait and registering enterSleep.
+	lease.refuse("network-bind", "/tmp/between-park-and-sleep.sock", confine.RecoverHostExecution)
+	mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+		SessionID:  worker.ID,
+		Handle:     handle,
+		OriginTool: "command",
+		Mode:       bgprocess.JobModeBackground,
+		StartedAt:  time.Now(),
+		Stages:     []hostcmd.StageResult{{Command: "sleep 30"}},
+	})
+	if pending := mgr.Coordinator.Guidance.PendingIDs(ctx, worker.ID); len(pending) != 1 {
+		t.Fatalf("expected refusal before enterSleep to queue guidance, got %v", pending)
+	}
+	if _, active, err := waitStore.ForSession(ctx, worker.ID); err != nil || !active {
+		t.Fatalf("expected lease to remain active before enterSleep, active=%v err=%v", active, err)
+	}
+
+	// 3. Registering the sleep checks RefusalObservation once and wakes the worker exactly once.
+	testutil.FailErr(t, "RecoverWaitLeases registers sleep", loopwake.RecoverWaitLeases(ctx, loop.Subscriptions, waitStore))
+	if _, active, err := waitStore.ForSession(ctx, worker.ID); err != nil || active {
+		t.Fatalf("expected lease to settle on unshown refusal, active=%v err=%v", active, err)
+	}
+	resumedLeaseID, winner, ok, err := waitStore.PendingWorkerResume(ctx, workerJobID)
+	testutil.FailErr(t, "PendingWorkerResume", err)
+	if !ok || resumedLeaseID != sel.Lease.ID {
+		t.Fatalf("PendingWorkerResume = (%q, %+v, %v), want lease %q", resumedLeaseID, winner, ok, sel.Lease.ID)
+	}
+	if winner.Outcome != awaitstore.OutcomeRefused || !strings.Contains(winner.Report, "/tmp/between-park-and-sleep.sock") {
+		t.Fatalf("settled winner = %+v, want refused with report", winner)
+	}
+	if got := bg.Output.UnshownRefusals(worker.ID, handle); got != 0 {
+		t.Fatalf("unshown refusals after wake = %d, want 0", got)
+	}
+	routedCount := 0
+	for _, rec := range loop.Outcomes.For(worker.ID).Wakes.Snapshot() {
+		if rec.State == api.WakeStateRoutedToWait {
+			routedCount++
+		}
+	}
+	if routedCount != 1 {
+		t.Fatalf("routed wait wakes = %d, want exactly 1", routedCount)
+	}
+
+	// Queued guidance from step 2 is suppressed because the wait already delivered the refusal.
+	testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, worker.ID))
+	msgs, err := st.Transcript.GetMessages(ctx, worker.ID)
+	testutil.FailErr(t, "get worker transcript", err)
+	for _, m := range msgs {
+		if strings.Contains(m.Content, "/tmp/between-park-and-sleep.sock") {
+			t.Fatalf("duplicate queued refusal delivered after wait wake: %s", m.Content)
+		}
+	}
+
+	// 4. The watch for the command's end continues and matches when the command exits.
+	_, err = bg.Lifecycle.Stop(worker.ID, handle, bgprocess.TerminationStoppedByAgent)
+	testutil.FailErr(t, "stop watched command", err)
+	select {
+	case <-completed:
+	case <-ctx.Done():
+		t.Fatal("command completion did not fire")
+	}
+	selEnd, err := watches.SelectOrPark(ctx, watch.SelectRequest{
+		Owner:     owner,
+		Handles:   []string{reg.Handle},
+		AllowPark: false,
+	})
+	testutil.FailErr(t, "SelectOrPark after command exit", err)
+	if selEnd.Parked || selEnd.Winner.Kind != watch.ConditionWatchMatch {
+		t.Fatalf("watch did not continue to match command end: %+v", selEnd)
+	}
+}
+
+func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args func(handle string) map[string]any
+	}{
+		{
+			name: "explicit_handle",
+			args: func(handle string) map[string]any {
+				return map[string]any{"process_handles": []any{handle}, "timeout_ms": 60000}
+			},
+		},
+		{
+			name: "wildcard_process_done",
+			args: func(string) map[string]any {
+				return map[string]any{"triggers": []any{"process_done"}, "timeout_ms": 60000}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			database := testdbfixture.Open(t, "plain-wait-refusal-"+tc.name+".db")
+			testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
+			st := store.NewSQL(database)
+			mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
+			mgr.SetPromptEngine(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{}))
+
+			sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			waitStore := &awaitstore.Store{DB: database}
+			bg := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+			t.Cleanup(func() { _ = bg.Lifecycle.Close(context.Background()) })
+			mgr.SetBackgroundRegistry(bg)
+
+			var mu sync.Mutex
+			var deliveries []awaitstore.Condition
+			loop := mgr.Coordinator.Runtime.CoordinatorLoop()
+			deps := mgr.Coordinator.Loop.Build()
+			deps.RunWaitResume = func(_ context.Context, _ string, delivery loopwake.WaitDelivery) (*promptresult.Result, error) {
+				if err := delivery.Admitted(); err != nil {
+					return nil, err
+				}
+				mu.Lock()
+				deliveries = append(deliveries, delivery.Condition)
+				mu.Unlock()
+				return &promptresult.Result{}, nil
+			}
+			loop.SetDeps(deps)
+
+			reg := tools.NewRegistry()
+			testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(reg, loop.Subscriptions, loopwake.WaitToolDeps{
+				Store:          waitStore,
+				RuntimeContext: ctx,
+				WorkerKnown:    func(context.Context, string, string) bool { return true },
+			}))
+
+			handle, lease, _ := startRefusalProgram(t, bg, sess.ID)
+			lease.refuse("network-bind", "/tmp/plain-wait-race.sock", confine.RecoverHostExecution)
+			mgr.Processes.HandleCommandRefusal(ctx, bgprocess.RefusalNotice{
+				SessionID:  sess.ID,
+				Handle:     handle,
+				OriginTool: "command",
+				Mode:       bgprocess.JobModeBackground,
+				StartedAt:  time.Now(),
+				Stages:     []hostcmd.StageResult{{Command: "sleep 30"}},
+			})
+
+			tctx := tools.ToolContext{
+				Identity: tools.InvocationIdentity{
+					SessionID:  sess.ID,
+					ProjectID:  testdbseed.DefaultProjectID,
+					ToolCallID: "plain-wait-call",
+				},
+			}
+			_, err = reg.Run(ctx, "wait", tc.args(handle), tctx)
+			testutil.FailErr(t, "run wait tool", err)
+
+			testutil.WaitFor(t, "plain wait resumed on pre-existing refusal", func() bool {
+				mu.Lock()
+				defer mu.Unlock()
+				return len(deliveries) == 1
+			})
+			loop.Turns.WaitForAsyncTurns(ctx)
+
+			mu.Lock()
+			got := append([]awaitstore.Condition(nil), deliveries...)
+			mu.Unlock()
+			if len(got) != 1 || got[0].Outcome != awaitstore.OutcomeRefused || !strings.Contains(got[0].Report, "/tmp/plain-wait-race.sock") {
+				t.Fatalf("deliveries = %+v, want 1 refused delivery with report", got)
+			}
+			if gotUnshown := bg.Output.UnshownRefusals(sess.ID, handle); gotUnshown != 0 {
+				t.Fatalf("unshown refusals after plain wait wake = %d, want 0", gotUnshown)
+			}
+			testutil.FailErr(t, "DeliverPending", mgr.Coordinator.Guidance.DeliverPending(ctx, sess.ID))
+			msgs, err := st.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "get transcript", err)
+			for _, m := range msgs {
+				if strings.Contains(m.Content, "/tmp/plain-wait-race.sock") {
+					t.Fatalf("duplicate queued refusal delivered after plain wait wake: %s", m.Content)
+				}
+			}
+		})
 	}
 }
