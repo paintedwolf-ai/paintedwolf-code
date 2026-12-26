@@ -15,7 +15,7 @@ import (
 func TestImportRepositoryObjectsCancelledContextIsNotCorruptStore(t *testing.T) {
 	t.Parallel()
 	storeRoot := filepath.Join(t.TempDir(), "retained-store")
-	store, err := OpenRetainedObjectStore(t.Context(), storeRoot)
+	store, err := NewRetainedObjectStoreContext(t.Context(), storeRoot)
 	testutil.FailErr(t, "open retained object store", err)
 
 	srcRepo := t.TempDir()

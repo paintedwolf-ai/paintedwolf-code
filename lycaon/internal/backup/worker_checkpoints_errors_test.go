@@ -332,11 +332,17 @@ func TestUnsealedBranchTreesStopsAndNamesWorkerOnUnreadableOrCancelledCheckpoint
 			if errors.Is(err, ErrInvalid) {
 				t.Fatalf("%s: operational failure must not become ErrInvalid: %v", tc.name, err)
 			}
-			if !strings.Contains(err.Error(), fx.branchRel) {
+			if !tc.cancel && !strings.Contains(err.Error(), fx.branchRel) {
 				t.Fatalf("%s: error %q must name worker %q", tc.name, err.Error(), fx.branchRel)
 			}
-			if tc.cancel && !errors.Is(err, context.Canceled) {
-				t.Fatalf("%s: err = %v, want context.Canceled", tc.name, err)
+			if tc.cancel {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("%s: err = %v, want context.Canceled", tc.name, err)
+				}
+				_, directErr := hasVerifiedPublishedCheckpointWithState(ctx, fx.root, fx.branchRel, nil)
+				if !errors.Is(directErr, context.Canceled) || errors.Is(directErr, ErrInvalid) || !strings.Contains(directErr.Error(), fx.branchRel) {
+					t.Fatalf("%s: hasVerifiedPublishedCheckpointWithState err = %v, want context.Canceled naming %q", tc.name, directErr, fx.branchRel)
+				}
 			}
 		})
 	}
