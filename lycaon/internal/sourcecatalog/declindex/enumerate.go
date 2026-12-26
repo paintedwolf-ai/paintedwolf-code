@@ -160,6 +160,15 @@ func (m *Manager) Enumerate(ctx context.Context, key string, req Query) (Declara
 	return m.enumerateStore(ctx, store, req, extractor, parserVersion)
 }
 
+func (m *Manager) syncStorePlace(store *Store, warmOnly bool) {
+	if !warmOnly && m.host.ResolveRoot != nil {
+		m.host.ResolveRoot(store.rootPath)
+	}
+	if m.host.RootPlace != nil {
+		store.syncPlace(m.host.RootPlace(store.rootPath))
+	}
+}
+
 func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, extractor DeclarationExtractor, parserVersion string) (DeclarationResult, error) {
 	subtree := normalizeDir(req.SubtreePrefix)
 	drafts := normalizeDraftOverlay(req.Drafts)
@@ -174,12 +183,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 	defer releaseDB()
 
-	if !req.WarmOnly && m.host.ResolveRoot != nil {
-		m.host.ResolveRoot(store.rootPath)
-	}
-	if m.host.RootPlace != nil {
-		store.syncPlace(m.host.RootPlace(store.rootPath))
-	}
+	m.syncStorePlace(store, req.WarmOnly)
 
 	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
 	// only after successful publication of the affected paths/scope.
