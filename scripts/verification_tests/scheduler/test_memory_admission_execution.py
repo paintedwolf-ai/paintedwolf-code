@@ -651,6 +651,7 @@ class MemoryAdmissionTests(unittest.TestCase):
             q = execution.Queue(self.root / f"q-{tag}", self.root / f"h-{tag}")
             batch_dir = self.root / f"batch-{tag}"
             batch_dir.mkdir()
+            (batch_dir / "s1.log").write_text("", encoding="utf-8")
             cont_path = batch_dir / "cont.json"
             cont_path.write_text(json.dumps({"next": True}), encoding="utf-8")
             executor = types.SimpleNamespace(
