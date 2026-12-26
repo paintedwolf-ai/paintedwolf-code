@@ -103,7 +103,10 @@ func buildDispatchTask(batchCopy orchestration.TopologyBatch, unitCopy orchestra
 	return api.WorkerTask{
 		ParentSessionID:   batchCopy.SessionID,
 		ProjectID:         batchCopy.ProjectID,
-		IsolatedWorkspace: batchCopy.WorkspaceMode == orchestration.WorkspaceIsolated,
+		IsolatedWorkspace: orchestration.TopologyRequiresIsolation(orchestration.TopologySpec{
+			Pattern:       batchCopy.Pattern,
+			WorkspaceMode: batchCopy.WorkspaceMode,
+		}),
 		AgentType:         unitCopy.AgentType,
 		Brief:             brief,
 		Prompt:            prompt,
