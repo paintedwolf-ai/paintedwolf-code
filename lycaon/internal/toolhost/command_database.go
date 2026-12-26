@@ -260,7 +260,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 					outcome.StopCode = cause.Code
 					return outcome, cause
 				}
-				if err = writeRecordOutcomeNotices(streams.Output, result.Records); err != nil {
+				if err := writeRecordOutcomeNotices(streams.Output, result.Records); err != nil {
 					return outcome, err
 				}
 				if result.Partial() {
