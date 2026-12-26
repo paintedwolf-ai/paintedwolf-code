@@ -32,13 +32,6 @@ func IsAdvancePhaseError(err error) bool {
 	return ok
 }
 
-// AdvancePhaseErrorFrom reports whether err came from the host's post-recording
-// advance attempt and returns the phase it tried to leave.
-func AdvancePhaseErrorFrom(err error) (string, bool) {
-	phase, _, ok := AdvancePhaseErrorDetails(err)
-	return phase, ok
-}
-
 // AdvancePhaseErrorDetails reports whether err came from the host's
 // post-recording advance attempt and returns the phase and revision captured at
 // the attempt.
