@@ -151,11 +151,6 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	f.drain()
 
 	jobA := f.worker("worker-a").Rounds[0].JobID
-	taskA, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobA)
-	testutil.FailErr(t, "read task A", err)
-	if !found {
-		t.Fatal("task A not found")
-	}
 
 	// Worker B performs:
 	// 1. Mixed insert (src/b.go free, src/a.go held by A) -> exit 0, b.go reserved, output names src/a.go as held by another.

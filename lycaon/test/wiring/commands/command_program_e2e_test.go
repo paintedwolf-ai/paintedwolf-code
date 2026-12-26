@@ -164,7 +164,14 @@ func (s *commandProgramSession) promptUntilApproval(t *testing.T) (wire.Checkpoi
 	for {
 		select {
 		case err := <-done:
-			t.Fatalf("prompt ended before an approval was announced: %v", err)
+			msgs, _ := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+			var lastTool string
+			for _, m := range msgs {
+				if m.ToolResult != nil {
+					lastTool = m.ToolResult.Tool + ": " + m.ToolResult.Content
+				}
+			}
+			t.Fatalf("prompt ended before an approval was announced: %v (last tool=%s)", err, lastTool)
 		case env := <-stream:
 			if env.Topic != wire.EventTopicCheckpoint {
 				continue
