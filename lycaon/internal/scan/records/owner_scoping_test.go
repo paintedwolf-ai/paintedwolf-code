@@ -643,18 +643,37 @@ func TestRealScanRunsAllStates(t *testing.T) {
 	// 7. pending (unclaimed, no coverage_status yet)
 	insertScan("scan-7-pending", "opengrep")
 
-	_ = store
+	reqRoots := []scanbase.RequiredRoot{{
+		RootID: "root-all-states", Incarnation: "inc-1", ProjectID: "proj-all-states", CanonicalPath: canonicalPath,
+	}}
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-all-states", CanonicalPath: canonicalPath, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: baseTime, RequiredRoots: reqRoots, StartOrder: 1,
+	}))
+	for _, id := range []string{
+		"scan-1-complete",
+		"scan-2-failed",
+		"scan-3-timed-out",
+		"scan-4-canceled",
+		"scan-5-superseded",
+		"scan-6-running",
+		"scan-7-pending",
+	} {
+		bindScanToPass(t, ctx, store, "pass-all-states", canonicalPath, id, baseTime)
+	}
+
 	provider := &scanrecords.Provider{
 		Coordinator: coord,
 		Passes:      sqlStore.FullPasses,
 	}
 	readers := &recordrelations.Readers{}
-	provider.RegisterRoot(readers, scanrecords.RootScope{
-		ProjectID:     "proj-all-states",
-		RootID:        "root-all-states",
-		CanonicalPath: canonicalPath,
-		PathReadable:  allPaths,
-	})
+	provider.BindRoot(readers, scanrecords.RootScope{
+		Readable:        allPaths,
+		ProjectID:       "proj-all-states",
+		RootID:          "root-all-states",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   canonicalPath,
+	}, "sess-all-states")
 
 	allRows, err := runSQL(ctx, readers, false, "SELECT * FROM scan_runs")
 	testutil.FailErr(t, "SELECT * FROM scan_runs", err)
