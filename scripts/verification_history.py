@@ -115,21 +115,26 @@ def read_memory_peaks(queue):
     return read_state(memory_peaks_path(queue))
 
 
-def memory_peak_key(tool, platform_name, width, total_mib=None):
-    base = f"{tool}|{platform_name}|{int(width)}"
-    if type(total_mib) is int and total_mib > 0:
-        return f"{base}|{total_mib}"
-    return base
+def _resolve_total_mib(total_mib):
+    if total_mib is None:
+        from verification_lifecycle.memory import host_memory_mib
+        total_mib = host_memory_mib().get("total_mib")
+    return total_mib if type(total_mib) is int and total_mib > 0 else None
+
+
+def memory_peak_key(tool, platform_name, width, total_mib):
+    if type(total_mib) is not int or total_mib <= 0:
+        return None
+    return f"{tool}|{platform_name}|{int(width)}|{total_mib}"
 
 
 def memory_peak_samples(history, tool, platform_name, width, *, total_mib=None):
     if not isinstance(history, dict) or not tool or not platform_name or type(width) is not int or width < 1:
         return []
-    record = None
-    if type(total_mib) is int and total_mib > 0:
-        record = history.get(memory_peak_key(tool, platform_name, width, total_mib))
-    if record is None:
-        record = history.get(memory_peak_key(tool, platform_name, width))
+    key = memory_peak_key(tool, platform_name, width, _resolve_total_mib(total_mib))
+    if key is None:
+        return []
+    record = history.get(key)
     values = record.get("samples") if isinstance(record, dict) else None
     if not isinstance(values, list):
         return []
@@ -138,14 +143,15 @@ def memory_peak_samples(history, tool, platform_name, width, *, total_mib=None):
 
 
 def record_memory_peak(queue, tool, platform_name, width, peak_mib, *, total_mib=None):
-    """Record a clean aggregate process-tree RSS peak in MiB for (tool, platform, width[, total_mib])."""
+    """Record a clean aggregate process-tree RSS peak in MiB keyed by (tool, platform, width, total_mib)."""
     if (not isinstance(tool, str) or not tool.strip()
             or not isinstance(platform_name, str) or not platform_name.strip()
             or type(width) is not int or width < 1
             or type(peak_mib) not in (int, float) or not math.isfinite(peak_mib) or peak_mib <= 0):
         return
-    sized_total = int(total_mib) if type(total_mib) is int and total_mib > 0 else None
-    key = memory_peak_key(tool.strip(), platform_name.strip(), width, sized_total)
+    key = memory_peak_key(tool.strip(), platform_name.strip(), width, _resolve_total_mib(total_mib))
+    if key is None:
+        return
     sample = math.ceil(peak_mib)
     with queue.locked():
         path = memory_peaks_path(queue)
