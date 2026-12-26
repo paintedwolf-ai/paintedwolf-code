@@ -146,6 +146,7 @@ func (b *Runtime) trackSourceStorage() {
 	if b.SourceLedger == nil || b.SourceLedger.Snapshots == nil {
 		return
 	}
+	b.resources.Track("command-windows", 51, b.SourceLedger.Commands.Close)
 	baselines := b.SourceLedger.Baselines
 	snapshots := b.SourceLedger.Snapshots
 	b.resources.Track("worker-baselines", 81, func(context.Context) error { return baselines.Close() })

@@ -232,14 +232,13 @@ func runCommandForeground(
 		}
 		return RunOutcome{}, nameCatalogAlternates(commandStartError(err), tctx.Host.ExecutableAlternates)
 	}
-	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, releaseHistory)
+	registry.Lifecycle.OnExit(ctx, tctx.Identity.SessionID, handle, func(context.Context) { releaseHistory() })
 	if directIPApplied {
 		tools.EmitDirectIPLifecycle(tctx, tools.DirectIPLifecycleStarted)
 	}
 	registry.Lifecycle.WatchIndex(tctx.Identity.SessionID, handle, index)
 	networkLife := newCommandNetworkLifecycle(tctx, toolName, bound.lease, directIPApplied)
-	exitCtx := context.WithoutCancel(ctx)
-	registry.Lifecycle.OnExit(tctx.Identity.SessionID, handle, func() { networkLife.complete(exitCtx) })
+	registry.Lifecycle.OnExit(ctx, tctx.Identity.SessionID, handle, func(ctx context.Context) { networkLife.complete(ctx) })
 
 	finished, awaitErr := registry.Lifecycle.Await(ctx, tctx.Identity.SessionID, handle, budget)
 	if awaitErr != nil {

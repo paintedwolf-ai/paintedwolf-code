@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -151,7 +152,7 @@ func (w *programWindow) unobserved(ctx context.Context) (func(), error) {
 
 // settle ends the window when evaluation has ended. An open still in flight has
 // no launch left to serve, so it is abandoned.
-func (w *programWindow) settle(ctx context.Context) {
+func (w *programWindow) settle(ctx context.Context, reason bgprocess.TerminationReason) {
 	w.once.Do(func() { close(w.ready) })
 	if w.cancel != nil {
 		w.cancel()
@@ -170,7 +171,13 @@ func (w *programWindow) settle(ctx context.Context) {
 	if missed {
 		w.window.open.NoteMissedLaunch()
 	}
-	w.window.closeNow(ctx)
+	if !reason.EndsOwner() {
+		w.window.closeNow(ctx)
+		return
+	}
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	w.window.close(ended)
 }
 
 // fact states the window on the program's result. An open still in flight or one

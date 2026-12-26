@@ -169,11 +169,16 @@ func commandWindowDue(tctx tools.ToolContext, outside []sourceledger.OutsideRoot
 // closeNow ends the window once the process has exited, detached from the
 // tool's cancellation so an interrupted call still lands its changes.
 func (w commandWindow) closeNow(ctx context.Context) {
+	w.close(context.WithoutCancel(ctx))
+}
+
+// close ends the window within its budget, or at once when ctx ends.
+func (w commandWindow) close(ctx context.Context) {
 	if w.open == nil {
 		invalidateUnobservedLinkedWriteRoots(w.fallbackGitRoots, w.fallbackOutside)
 		return
 	}
-	closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commandWindowCloseBudget)
+	closeCtx, cancel := context.WithTimeout(ctx, commandWindowCloseBudget)
 	defer cancel()
 	if err := w.open.Close(closeCtx); err != nil {
 		slog.WarnContext(ctx, "command window close", "window_id", w.open.ID, "err", err)
@@ -201,8 +206,7 @@ func (w commandWindow) closeOnExit(ctx context.Context, registry *bgprocess.Regi
 		w.closeNow(ctx)
 		return
 	}
-	background := context.WithoutCancel(ctx)
-	registry.Lifecycle.OnExit(sessionID, handle, func() { w.closeNow(background) })
+	registry.Lifecycle.OnExit(ctx, sessionID, handle, w.close)
 }
 
 func attachedGitRoots(tctx tools.ToolContext) []gitrepo.AttachedRoot {
