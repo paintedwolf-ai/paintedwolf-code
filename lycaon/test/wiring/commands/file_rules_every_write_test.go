@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/detectionpack"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/llm"
+	confinefixture "github.com/lycaon/lycaon/internal/testsetup/confine"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -340,15 +341,15 @@ func TestCommandRulesSeeTheStageThatRuns(t *testing.T) {
 func TestNativeGitRestoreAsksForWorktreeNotIndex(t *testing.T) {
 	restoreRule := readShippedRule(t, "structured-action-outcomes", "native-git-restore")
 	for name, tc := range map[string]struct {
-		args    map[string]any
+		program string
 		wantAsk bool
 	}{
 		"worktree restore asks": {
-			args:    map[string]any{"paths": []any{"README.md"}},
+			program: "git restore README.md",
 			wantAsk: true,
 		},
 		"index-only restore does not ask": {
-			args:    map[string]any{"paths": []any{"README.md"}, "staged": true, "worktree": false},
+			program: "git restore --staged README.md",
 			wantAsk: false,
 		},
 	} {
@@ -359,13 +360,8 @@ func TestNativeGitRestoreAsksForWorktreeNotIndex(t *testing.T) {
 			gittest.Run(t, dir, "add", "README.md")
 			testutil.FailErr(t, "worktree edit", os.WriteFile(readme, []byte("dirty\n"), 0o644))
 
-			model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
-				Pattern:      "run the program",
-				ToolCalls:    []llm.MockToolCall{{ID: "restore-1", Name: "git_restore", Args: tc.args}},
-				FollowUpText: "Done.",
-			}}})
 			p := newProgramHost(t, gate.PostureBalanced)
-			s := p.withClientAt(t, dir, model, wire.CreateSessionRequest{}, "")
+			s := p.withClientAt(t, dir, programModel(map[string]any{"command": tc.program}), wire.CreateSessionRequest{}, "")
 			s.h.SeedProgress(t, t.Context(), s.session)
 			cards := allowEveryCard(t, s)
 			if tc.wantAsk {
@@ -393,6 +389,8 @@ func TestNativeGitRestoreAsksForWorktreeNotIndex(t *testing.T) {
 // A refused write to a write-floor path is asked once by the exact-path card:
 // allowing it runs without a second rule card, and declining leaves the file untouched.
 func TestRefusedWriteFloorRetryAsksOnceOnExactPath(t *testing.T) {
+	confinefixture.RequireRefusalReports(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	home := outsideCommandFolder(t)
 	t.Setenv("HOME", home)
 	awsDir := filepath.Join(home, ".aws")
