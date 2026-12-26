@@ -26,8 +26,8 @@ const (
 // record RemovalRefused or overwrite an unread stage state.
 var errPreparedCopyChanged = errors.New("prepared workspace changed; it was preserved")
 
-// stageManifest is written once before StagePath is created (or before a
-// staged copy is removed), recording every planned entry in copy order.
+// The plan written before copying stays intact through removal. Only it
+// distinguishes an empty draft from one emptied after the copy.
 type stageManifest struct {
 	StagePath string               `json:"stage_path"`
 	SourceID  string               `json:"source_id"`
@@ -35,22 +35,14 @@ type stageManifest struct {
 	Entries   []fseffect.TreeEntry `json:"entries"`
 }
 
-// During copying, only the state changes. Removal records the verified subset.
-//
-// Authority between the DB row and stageState:
-//   - The DB row (promotion.Phase and promotion.ManifestSHA256) decides which
-//     phase the promotion is in.
-//   - While Phase == PromotionQueued (ManifestSHA256 == ""), stageManifest +
-//     stageState govern StagePath.
-//   - Once Phase is staged/installed (ManifestSHA256 != ""), ManifestSHA256
-//     governs StagePath unless stageState.Removing is true (an interrupted
-//     removal of a copy already verified against ManifestSHA256).
+// The database digest governs a staged copy until removal starts. A
+// restart then checks the remaining entries against the verified subset.
 type stageState struct {
 	StagePath      string               `json:"stage_path"`
 	StageID        string               `json:"stage_id,omitempty"`
 	TempName       string               `json:"temp_name,omitempty"`
 	GitEntries     []fseffect.TreeEntry `json:"git_entries,omitempty"`
-	Removing       bool                 `json:"removing,omitempty"`
+	Removal        *stageManifest       `json:"removal,omitempty"`
 	RemovalRefused bool                 `json:"removal_refused,omitempty"`
 }
 
@@ -111,9 +103,12 @@ func loadStageManifest(promotion *Promotion) (*stageManifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	var m stageManifest
+	m := stageManifest{RootMode: os.ModeIrregular}
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil, err
+	}
+	if m.StagePath != filepath.Clean(promotion.StagePath) || m.SourceID == "" || m.Entries == nil || m.RootMode != m.RootMode.Perm() {
+		return nil, errors.New("incomplete draft copy plan")
 	}
 	return &m, nil
 }
@@ -155,7 +150,7 @@ func stageRemovalStopped(promotion *Promotion) bool {
 		// Fail closed when the state file exists but cannot be read.
 		return true
 	}
-	return state.Removing || state.RemovalRefused
+	return state.Removal != nil || state.RemovalRefused
 }
 
 func markStageRemovalRefused(promotion *Promotion, hooks *stageTestHooks) {
@@ -180,6 +175,10 @@ func recordStagePlan(promotion *Promotion, source *promotionTree, hooks *stageTe
 		SourceID:  source.identity,
 		RootMode:  source.RootMode,
 		Entries:   source.Entries,
+	}
+	// Store an explicit empty list so a missing field proves nothing.
+	if manifest.Entries == nil {
+		manifest.Entries = []fseffect.TreeEntry{}
 	}
 	if err := writeStageJSON(promotion, stageManifestFilename, manifest, hooks); err != nil {
 		return nil, nil, nil, fmt.Errorf("record staged workspace plan: %w", err)
