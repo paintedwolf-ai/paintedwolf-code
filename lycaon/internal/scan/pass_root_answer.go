@@ -15,7 +15,9 @@ type PassRootAnswer struct {
 	// Running reports that a scan bound to the pass has not finished.
 	Running bool
 	// Complete means every wanted scanner completed with complete coverage.
-	Complete          bool
+	Complete bool
+	// ResultsAvailable means every wanted scanner completed with usable coverage.
+	ResultsAvailable  bool
 	ResultDigest      string
 	InventoryRevision string
 }
@@ -34,7 +36,11 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 	}
 	out.Running = slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.Status.IsActive() })
 	results, missing := passRootResults(wanted, scans)
-	out.Complete = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
+	out.ResultsAvailable = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
+		!slices.ContainsFunc(results, func(s api.CodeScan) bool {
+			return s.CoverageStatus == "" || s.CoverageStatus == api.ScanCoverageUnavailable
+		})
+	out.Complete = out.ResultsAvailable &&
 		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return s.CoverageStatus != api.ScanCoverageComplete })
 	return out, nil
 }

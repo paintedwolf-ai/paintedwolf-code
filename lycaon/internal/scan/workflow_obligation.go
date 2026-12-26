@@ -226,6 +226,9 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		row := map[string]any{
 			"id": s.ID, "scanner_id": s.ScannerID, "status": s.Status, "findings_count": s.FindingsCount,
 		}
+		if s.CoverageStatus != "" {
+			row["coverage_status"] = s.CoverageStatus
+		}
 		if msg := strings.TrimSpace(s.Error); msg != "" {
 			row["error"] = msg
 		}
@@ -234,7 +237,14 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		switch s.Status {
 		case api.CodeScanStatusComplete:
 			terminal++
-			if gate != obligationGateResultsAvailable && s.CoverageStatus != api.ScanCoverageComplete {
+			if gate == obligationGateResultsAvailable {
+				if s.CoverageStatus == "" || s.CoverageStatus == api.ScanCoverageUnavailable {
+					failed = true
+					if errMsg == "" {
+						errMsg = fmt.Sprintf("scanner %s coverage is %s", s.ScannerID, s.CoverageStatus)
+					}
+				}
+			} else if s.CoverageStatus != api.ScanCoverageComplete {
 				failed = true
 				if errMsg == "" {
 					errMsg = fmt.Sprintf("scanner %s coverage is %s", s.ScannerID, s.CoverageStatus)
@@ -277,6 +287,9 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		"scan_ids":       scanIDs,
 		"per_scan":       perScan,
 	}
+	if len(passes) > 0 && passes[0].Finished() {
+		detail["coverage_status"] = passCoverage(passes[0].Members)
+	}
 	switch {
 	case terminal < len(scans) || len(waitingScanners) > 0:
 		out.Status = api.ObligationStatusPending
@@ -294,7 +307,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		out.Error = errMsg
 	default:
 		var unproven *GateProofError
-		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes); {
+		switch err := o.verifyPassGateOnCompletion(ctx, workflowRunID, passes, gate); {
 		case err == nil:
 			out.Status = api.ObligationStatusComplete
 		case errors.As(err, &unproven), errors.Is(err, ErrCorruptPassRoots):
@@ -314,10 +327,11 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 // computed per-root expectations before allowing completion. Missing pass
 // records fail closed. Historical rows without frozen required roots remain
 // distinguishable.
-func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass) error {
+func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, workflowRunID string, passes []FullPass, gate string) error {
 	if len(passes) == 0 {
 		return nil
 	}
+	allowPartial := gate == obligationGateResultsAvailable
 	records, err := o.Passes.ListAllPasses(ctx)
 	if err != nil {
 		return err
@@ -377,7 +391,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 			if audience != "" && sp.Audience != audience {
 				continue
 			}
-			if sp.Complete || sp.Withheld {
+			if sp.Complete || sp.Withheld || (allowPartial && sp.ProofDigest != "") {
 				settled++
 			}
 			proofs = append(proofs, PassProof{
@@ -418,7 +432,11 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 				}
 				expectedResults[req.RootID] = answer.ResultDigest
 				expectedRevisions[req.RootID] = answer.InventoryRevision
-				if !answer.Complete {
+				satisfied := answer.Complete
+				if allowPartial {
+					satisfied = answer.ResultsAvailable
+				}
+				if !satisfied {
 					uncovered = req.RootID
 				}
 			}
@@ -428,6 +446,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 			Audience:              audience,
 			ExpectedRootResults:   expectedResults,
 			ExpectedRootRevisions: expectedRevisions,
+			AllowPartialCoverage:  allowPartial,
 		}); err != nil {
 			return err
 		}
