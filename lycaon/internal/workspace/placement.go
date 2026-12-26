@@ -89,7 +89,7 @@ func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string
 	return workerplacement.Decision{Clonable: true}, nil
 }
 
-func (m *Manager) decidePlacement(ctx context.Context, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
+func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
 	if strings.TrimSpace(m.branchRoot) == "" {
 		return workerplacement.Decision{}, fmt.Errorf("worker branch root is unavailable")
 	}
@@ -97,7 +97,10 @@ func (m *Manager) decidePlacement(ctx context.Context, roots, sources []projectr
 	for _, source := range sources {
 		sourcePaths = append(sourcePaths, source.Path)
 	}
+	projectKey, jobID := branchIdentity(logicalRoot)
 	return workerplacement.Decide(ctx, workerplacement.Request{
+		ProjectKey:    projectKey,
+		JobID:         jobID,
 		StateRoot:     m.stateRoot,
 		StateBranches: m.branchRoot,
 		AttachedRoots: placementRoots(roots, sources),
@@ -149,25 +152,15 @@ func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (stri
 	return "", nil
 }
 
-// createPlacedSkeleton records the placement before any tree exists there, so
-// nothing placed is ever unknown to the registry. A placed branch also keeps a
-// layout record under its logical address: backups retain it, and on another
-// device, where no registry names the volume, the job rebuilds from it.
-func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, jobID string, decision workerplacement.Decision) (*Binding, error) {
-	if decision.Folder != nil {
-		projectKey, _ := branchIdentity(logicalRoot)
-		if err := workerplacement.RecordBranch(ctx, m.stateRoot, decision.Folder.ID, projectKey, jobID); err != nil {
+// Keep a layout under the logical address so a backup can rebuild
+// the branch on a device without the placement registry.
+func (m *Manager) createPlacedSkeleton(ctx context.Context, logicalRoot, branchRoot string, layout SandboxLayout, jobID string) (*Binding, error) {
+	if logicalRoot != branchRoot {
+		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
 			return nil, err
 		}
-		if err := WriteJobMeta(enginepaths.MetaDirForBranchRoot(logicalRoot), jobMetaFromLayout(layout)); err != nil {
-			return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
-		}
 	}
-	binding, err := m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
-	if err != nil {
-		return nil, errors.Join(err, forgetPlacedBranch(ctx, m.stateRoot, branchRoot))
-	}
-	return binding, nil
+	return m.createBranchSkeleton(ctx, branchRoot, layout, jobID)
 }
 
 func branchIdentity(branchRoot string) (projectKey, jobID string) {

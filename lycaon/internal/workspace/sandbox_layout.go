@@ -189,28 +189,32 @@ func createWorkerWorkspaceFromSources(
 		}
 		return b, layout, nil
 	}
-	decision, err := m.decidePlacement(ctx, layout.Roots, sources.Roots)
+	decision, err := m.decidePlacement(ctx, logicalRoot, layout.Roots, sources.Roots)
 	if err != nil {
 		return nil, SandboxLayout{}, classifyProvisionError(err)
 	}
 	branchRoot := enginepaths.JobBranchDir(decision.Base, keyPath, jobID)
 	if err := workerplacement.AssertOutsideRoots(branchRoot, placementRoots(layout.Roots, sources.Roots)); err != nil {
-		return nil, SandboxLayout{}, err
+		return nil, SandboxLayout{}, errors.Join(err, decision.Rollback(ctx, m.stateRoot))
 	}
 	if branchRoot != logicalRoot {
 		releasePlaced, err := acquireWorkspaceProvisionLock(ctx, branchRoot)
 		if err != nil {
-			return nil, SandboxLayout{}, err
+			return nil, SandboxLayout{}, errors.Join(err, decision.Rollback(ctx, m.stateRoot))
 		}
 		defer releasePlaced()
 	}
-	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, jobID, decision)
+	binding, err := m.createPlacedSkeleton(ctx, logicalRoot, branchRoot, layout, jobID)
 	if err != nil {
+		if branchRoot != logicalRoot {
+			removeBranchLocks(branchRoot)
+			return nil, SandboxLayout{}, errors.Join(err, forgetPlacedBranch(context.WithoutCancel(ctx), m.stateRoot, branchRoot))
+		}
 		return nil, SandboxLayout{}, err
 	}
 	binding.Preparation = placementPreparation(decision)
 	if err := snapshotSourceRoots(ctx, m, binding, sources.Roots, parentCheckpointID, decision); err != nil {
-		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(ctx, binding))
+		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding))
 	}
 	return binding, layout, nil
 }

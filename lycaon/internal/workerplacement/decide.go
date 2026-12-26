@@ -43,7 +43,9 @@ var ErrInsideAttachedRoot = errors.New("worker branch placement is inside an att
 
 // Request carries the facts of one worker's placement.
 type Request struct {
-	StateRoot string
+	StateRoot  string
+	ProjectKey string
+	JobID      string
 	// StateBranches is the branch base in the state folder.
 	StateBranches string
 	// AttachedRoots are every project and source root of the worker.
@@ -57,10 +59,11 @@ type Request struct {
 // Decision says where a branch goes and whether it is expected to clone.
 type Decision struct {
 	// Base is the branch base: the state folder's or a placement folder's.
-	Base     string
-	Folder   *Folder
-	Clonable bool
-	Reason   NotClonableReason
+	Base           string
+	Folder         *Folder
+	Clonable       bool
+	Reason         NotClonableReason
+	reservedBranch string
 }
 
 // AssertOutsideRoots is the one rule every placement passes.
@@ -121,7 +124,7 @@ func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Vol
 	if insideAny(path, req.AttachedRoots) {
 		return notClonable(ctx, req, stateBase, ReasonVolumeRootInRoot)
 	}
-	folder, created, err := reserve(ctx, req.StateRoot, path, volume.Root, KindVolumeRoot)
+	decision, err := reserve(ctx, req, path, KindVolumeRoot)
 	switch {
 	case errors.Is(err, ErrVolumeIgnoresOwnership):
 		return notClonable(ctx, req, stateBase, ReasonVolumeIgnoresOwnership)
@@ -132,27 +135,22 @@ func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Vol
 	case err != nil:
 		return Decision{}, err
 	}
-	if err := os.MkdirAll(folder.BranchesRoot(), 0o700); err != nil {
-		return Decision{}, err
-	}
-	supported, err := req.Probe(ctx, folder.BranchesRoot())
+	supported, err := req.Probe(ctx, decision.Base)
 	if err != nil {
-		return Decision{}, errors.Join(err, releaseIfCreated(ctx, req.StateRoot, folder, created))
+		return Decision{}, errors.Join(err, decision.Rollback(ctx, req.StateRoot))
 	}
 	if !supported {
-		if err := releaseIfCreated(ctx, req.StateRoot, folder, created); err != nil {
+		if decision.reservedBranch == "" {
+			decision.Reason = ReasonVolumeCannotClone
+			return decision, nil
+		}
+		if err := decision.Rollback(ctx, req.StateRoot); err != nil {
 			return Decision{}, err
 		}
 		return notClonable(ctx, req, stateBase, ReasonVolumeCannotClone)
 	}
-	return Decision{Base: folder.BranchesRoot(), Folder: &folder, Clonable: true}, nil
-}
-
-func releaseIfCreated(ctx context.Context, stateRoot string, folder Folder, created bool) error {
-	if !created {
-		return nil
-	}
-	return release(context.WithoutCancel(ctx), stateRoot, folder)
+	decision.Clonable = true
+	return decision, nil
 }
 
 func unwritable(err error) bool {
@@ -173,17 +171,15 @@ func notClonable(ctx context.Context, req Request, stateBase string, reason NotC
 		if insideAny(path, req.AttachedRoots) || isSiblingOfRoot(path, req.AttachedRoots) || filesystemIsVolatile(parent) {
 			continue
 		}
-		folder, _, err := reserve(ctx, req.StateRoot, path, parent, KindOutsideRoots)
+		decision, err := reserve(ctx, req, path, KindOutsideRoots)
 		if err != nil {
 			if unwritable(err) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrFolderNotPrivate) || errors.Is(err, ErrVolumeIgnoresOwnership) {
 				continue
 			}
 			return Decision{}, err
 		}
-		if err := os.MkdirAll(folder.BranchesRoot(), 0o700); err != nil {
-			return Decision{}, err
-		}
-		return Decision{Base: folder.BranchesRoot(), Folder: &folder, Reason: reason}, nil
+		decision.Reason = reason
+		return decision, nil
 	}
 	return Decision{}, fmt.Errorf("%w: %v", ErrNoLocationOutsideRoots, req.AttachedRoots)
 }

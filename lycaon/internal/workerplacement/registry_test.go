@@ -23,7 +23,7 @@ func TestUnknownRegistryFormatIsRefusedUnchanged(t *testing.T) {
 	if _, err := Purge(context.Background(), state); !errors.Is(err, ErrUnknownRegistryFormat) {
 		t.Fatalf("purge err = %v", err)
 	}
-	if err := RecordBranch(context.Background(), state, "x", "k", "j"); !errors.Is(err, ErrUnknownRegistryFormat) {
+	if _, err := reserve(t.Context(), testRequest(state, "j"), filepath.Join(t.TempDir(), "folder"), KindVolumeRoot); !errors.Is(err, ErrUnknownRegistryFormat) {
 		t.Fatalf("record err = %v", err)
 	}
 	after, err := os.ReadFile(path)
@@ -33,33 +33,33 @@ func TestUnknownRegistryFormatIsRefusedUnchanged(t *testing.T) {
 	}
 }
 
-func placedFolder(t *testing.T, state string) Folder {
+func testRequest(state, job string) Request {
+	return Request{StateRoot: state, StateBranches: enginepaths.WorkerBranchesRootUnder(state), ProjectKey: "k", JobID: job}
+}
+
+func placedFolder(t *testing.T, state, job string) Folder {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
-	folder, created, err := reserve(context.Background(), state, path, filepath.Dir(path), KindVolumeRoot)
+	placement, err := reserve(t.Context(), testRequest(state, job), path, KindVolumeRoot)
 	testutil.FailErr(t, "reserve", err)
-	if !created {
-		t.Fatal("reserve did not create the folder")
-	}
-	return folder
+	return *placement.Folder
 }
 
 func TestRecordAndResolveAcrossLogicalAndPhysical(t *testing.T) {
 	state := t.TempDir()
-	folder := placedFolder(t, state)
-	testutil.FailErr(t, "record", RecordBranch(context.Background(), state, folder.ID, "abc", "job"))
+	folder := placedFolder(t, state, "j")
 
-	root, placed, err := PhysicalBranchRoot(state, "abc", "job")
+	root, placed, err := PhysicalBranchRoot(state, "k", "j")
 	testutil.FailErr(t, "physical", err)
-	if !placed || root != filepath.Join(folder.BranchesRoot(), "abc", "job") {
+	if !placed || root != filepath.Join(folder.BranchesRoot(), "k", "j") {
 		t.Fatalf("root = %s, placed = %v", root, placed)
 	}
 	logical, ok, err := LogicalFromPhysical(state, root)
 	testutil.FailErr(t, "logical", err)
-	if !ok || logical != "worker-branches/abc/job" {
+	if !ok || logical != "worker-branches/k/j" {
 		t.Fatalf("logical = %s, %v", logical, ok)
 	}
-	if _, ok, err := LogicalFromPhysical(state, filepath.Join(t.TempDir(), "worker-branches", "abc", "job")); err != nil || ok {
+	if _, ok, err := LogicalFromPhysical(state, filepath.Join(t.TempDir(), "worker-branches", "k", "j")); err != nil || ok {
 		t.Fatalf("unregistered path resolved: %v, %v", ok, err)
 	}
 	unrecorded, err := PhysicalFromLogical(state, "worker-branches/abc/other")
@@ -71,11 +71,11 @@ func TestRecordAndResolveAcrossLogicalAndPhysical(t *testing.T) {
 
 func TestLastForgottenBranchRemovesTheFolder(t *testing.T) {
 	state := t.TempDir()
-	folder := placedFolder(t, state)
+	folder := placedFolder(t, state, "j")
 	ctx := context.Background()
-	testutil.FailErr(t, "record a", RecordBranch(ctx, state, folder.ID, "k", "a"))
-	testutil.FailErr(t, "record b", RecordBranch(ctx, state, folder.ID, "k", "b"))
-	testutil.FailErr(t, "forget a", ForgetBranch(ctx, state, "k", "a"))
+	_, err := reserve(ctx, testRequest(state, "b"), folder.Path, KindVolumeRoot)
+	testutil.FailErr(t, "reserve second branch", err)
+	testutil.FailErr(t, "forget a", ForgetBranch(ctx, state, "k", "j"))
 	if !Reachable(folder) {
 		t.Fatal("folder removed while a branch remains")
 	}
@@ -90,8 +90,8 @@ func TestLastForgottenBranchRemovesTheFolder(t *testing.T) {
 
 func TestPurgeLeavesAFolderItCannotReachRecorded(t *testing.T) {
 	state := t.TempDir()
-	reachable := placedFolder(t, state)
-	absent := placedFolder(t, state)
+	reachable := placedFolder(t, state, "j")
+	absent := placedFolder(t, state, "other")
 	testutil.FailErr(t, "hide", os.Rename(absent.Path, absent.Path+"-away"))
 	ctx := context.Background()
 	report, err := Purge(ctx, state)
@@ -111,7 +111,7 @@ func TestPurgeLeavesAFolderItCannotReachRecorded(t *testing.T) {
 
 func TestPurgeRefusesAFolderWhoseMarkerDoesNotMatch(t *testing.T) {
 	state := t.TempDir()
-	folder := placedFolder(t, state)
+	folder := placedFolder(t, state, "j")
 	testutil.FailErr(t, "foreign marker", writeMarker(folder.Path, "someone-else", state))
 	report, err := Purge(context.Background(), state)
 	testutil.FailErr(t, "purge", err)
@@ -125,15 +125,14 @@ func TestPurgeRefusesAFolderWhoseMarkerDoesNotMatch(t *testing.T) {
 
 func TestFolderFoundAtANewMountPointKeepsItsIdentity(t *testing.T) {
 	state := t.TempDir()
-	folder := placedFolder(t, state)
+	folder := placedFolder(t, state, "j")
 	ctx := context.Background()
-	testutil.FailErr(t, "record", RecordBranch(ctx, state, folder.ID, "k", "j"))
 	moved := filepath.Join(t.TempDir(), filepath.Base(folder.Path))
 	testutil.FailErr(t, "move", os.Rename(folder.Path, moved))
-	again, created, err := reserve(ctx, state, moved, filepath.Dir(moved), KindVolumeRoot)
+	again, err := reserve(ctx, testRequest(state, "j"), moved, KindVolumeRoot)
 	testutil.FailErr(t, "reserve", err)
-	if created || again.ID != folder.ID {
-		t.Fatalf("again = %+v, created = %v", again, created)
+	if again.Folder.ID != folder.ID {
+		t.Fatalf("again = %+v", again)
 	}
 	root, placed, err := PhysicalBranchRoot(state, "k", "j")
 	testutil.FailErr(t, "physical", err)
@@ -144,8 +143,8 @@ func TestFolderFoundAtANewMountPointKeepsItsIdentity(t *testing.T) {
 
 func TestAnotherInstallationsFolderIsNotAdopted(t *testing.T) {
 	first, second := t.TempDir(), t.TempDir()
-	folder := placedFolder(t, first)
-	if _, _, err := reserve(context.Background(), second, folder.Path, filepath.Dir(folder.Path), KindVolumeRoot); err == nil {
+	folder := placedFolder(t, first, "j")
+	if _, err := reserve(t.Context(), testRequest(second, "job"), folder.Path, KindVolumeRoot); err == nil {
 		t.Fatal("reserved another installation's folder")
 	}
 }
@@ -156,7 +155,7 @@ func TestAFolderWithAnUnreadableMarkerIsNotTakenOver(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.Mkdir(path, 0o700))
 	marker := filepath.Join(path, markerFileName)
 	testutil.FailErr(t, "write marker", os.WriteFile(marker, []byte(`{"format_version":99}`), 0o600))
-	if _, _, err := reserve(context.Background(), state, path, filepath.Dir(path), KindVolumeRoot); !unwritable(err) {
+	if _, err := reserve(t.Context(), testRequest(state, "job"), path, KindVolumeRoot); !unwritable(err) {
 		t.Fatalf("reserve err = %v", err)
 	}
 	raw, err := os.ReadFile(marker)

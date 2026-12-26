@@ -35,7 +35,7 @@ func TestReserveRefusesAFolderThatIsNotPrivateAndWritesNothing(t *testing.T) {
 			state := t.TempDir()
 			path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
 			arrange(t, path)
-			_, _, err := reserve(context.Background(), state, path, filepath.Dir(path), KindOutsideRoots)
+			_, err := reserve(t.Context(), testRequest(state, "job"), path, KindOutsideRoots)
 			if !errors.Is(err, ErrFolderNotPrivate) {
 				t.Fatalf("reserve err = %v", err)
 			}
@@ -64,7 +64,7 @@ func TestForgedMarkerInAForeignFolderIsNotTrusted(t *testing.T) {
 	testutil.FailErr(t, "mkdir", os.Mkdir(path, 0o700))
 	testutil.FailErr(t, "forge marker", writeMarker(path, "forged", state))
 	testutil.FailErr(t, "open the folder", os.Chmod(path, 0o777))
-	_, _, err := reserve(context.Background(), state, path, filepath.Dir(path), KindOutsideRoots)
+	_, err := reserve(t.Context(), testRequest(state, "job"), path, KindOutsideRoots)
 	if !errors.Is(err, ErrFolderNotPrivate) {
 		t.Fatalf("reserve err = %v", err)
 	}
@@ -98,7 +98,7 @@ func TestDecideTakesTheNotClonablePathForAFolderThatIsNotPrivate(t *testing.T) {
 	volume, err := volumeOf(source)
 	testutil.FailErr(t, "volume", err)
 	decision, err := atVolumeRoot(context.Background(), Request{
-		StateRoot: state, StateBranches: filepath.Join(state, "worker-branches"),
+		StateRoot: state, StateBranches: filepath.Join(state, "worker-branches"), ProjectKey: "k", JobID: "j",
 		SourceRoots: []string{source}, AttachedRoots: []string{source},
 		Probe: func(context.Context, string) (bool, error) { return true, nil },
 	}, filepath.Join(state, "worker-branches"), Volume{ID: volume.ID, Root: plantedRoot(t, state)})
