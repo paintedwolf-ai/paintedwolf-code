@@ -120,6 +120,27 @@ type DeclarationResult struct {
 	Revision          uint64
 }
 
+// ScanCouldHelp reports whether running another index scan could resolve any
+// reason this result is incomplete (missing, stale, or still-owed files).
+// A running scan, an unproven folder, or a lasting parse, size, or draft
+// problem on the current file revisions cannot be resolved by scanning again
+// until a file changes.
+func (r DeclarationResult) ScanCouldHelp() bool {
+	if !r.Incomplete {
+		return false
+	}
+	for _, reason := range r.IncompleteReasons {
+		switch reason {
+		case ReasonUncovered, ReasonUncoveredFile, ReasonConcurrentModification:
+			return true
+		case ReasonWarming, ReasonUnproven,
+			ReasonParseOrReadError, ReasonFileOversized, ReasonDraftParseError,
+			ReasonDiscoveryError, ReasonPermissionDenied, ReasonAuthorityRevoked, ReasonNotRegular:
+		}
+	}
+	return false
+}
+
 // Scope selects audience and hidden-file admission for declaration queries.
 type Scope struct {
 	HumanAudience bool
@@ -320,17 +341,8 @@ func PathInSubtree(rel, subtree string) bool {
 	return rel == subtree || strings.HasPrefix(rel, subtree+"/")
 }
 
-func normalizeRelPath(raw string) string {
-	cleaned := path.Clean(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")))
-	cleaned = strings.TrimPrefix(cleaned, "./")
-	if cleaned == "" || cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.HasPrefix(cleaned, "/") {
-		return ""
-	}
-	return cleaned
-}
-
 func normalizeDir(dir string) string {
-	dir = strings.TrimSpace(filepath.ToSlash(dir))
+	dir = filepath.ToSlash(dir)
 	if dir == "" {
 		return "."
 	}
@@ -345,9 +357,8 @@ func normalizeDraftOverlay(drafts DeclarationDraftOverlay) map[string][]byte {
 		return nil
 	}
 	out := make(map[string][]byte, len(drafts))
-	for raw, data := range drafts {
-		rel := normalizeRelPath(raw)
-		if rel == "" {
+	for rel, data := range drafts {
+		if rel == "." || !fs.ValidPath(rel) {
 			continue
 		}
 		out[rel] = data

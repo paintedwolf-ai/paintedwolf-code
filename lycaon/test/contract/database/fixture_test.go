@@ -3,10 +3,14 @@ package database
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -147,4 +151,45 @@ func databaseCacheBudget(t *testing.T) relation.Budget {
 	mem, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(t, "program memory", err)
 	return projectpaths.DatabaseBudget{Memory: mem}
+}
+
+func recordsFixture(t *testing.T, labels []string) (*databaseFixture, string, *workspace.Frame, *atomic.Int32) {
+	t.Helper()
+	f := newComposedProgramFixture(t)
+	reg := &databaseRegistry{workspace.Inventory{Scope: workspace.Scope{Project: "p", Session: f.Session, Actor: "agent"}}}
+	var sources []projectroot.RootRef
+	for i, label := range labels {
+		id := "r" + string(rune('1'+i))
+		dir := f.Dir
+		if i > 0 {
+			dir = t.TempDir()
+		}
+		testutil.FailErr(t, "root source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() { helper() }\n\nfunc helper() {}\n"), 0600))
+		reg.Roots = append(reg.Roots, workspace.Root{ID: id, Label: label, Variable: label, Authority: id, Visible: true})
+		sources = append(sources, projectroot.RootRef{ID: id, Label: label, Path: dir, IsPrimary: i == 0})
+	}
+	private := filepath.Join(t.TempDir(), "databases", "session")
+	testutil.FailErr(t, "private directory", os.MkdirAll(private, 0700))
+	d := workspace.NewDirectory(private, nil)
+	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
+	frame, err := d.Capture(t.Context(), reg, reg.Scope)
+	testutil.FailErr(t, "capture", err)
+	var launches atomic.Int32
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Host.Databases = frame
+		if len(sources) > 0 {
+			tc.Source.Roots = sources
+		}
+		tc.Source.RecordViewProcess = func(int) error { launches.Add(1); return nil }
+	}
+	return f, private, frame, &launches
+}
+
+func expectedGuestRefusal(err error) string {
+	stop := projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{})
+	code := stop.Code.String()
+	if reason, ok := stop.Data["database_reason"].(string); ok {
+		return code + ": " + reason
+	}
+	return code
 }
