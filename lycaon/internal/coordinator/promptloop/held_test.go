@@ -99,7 +99,7 @@ func (f *heldRealFixture) invokeAndSettle(ctx context.Context) (toolInvocation, 
 		Identity: tools.InvocationIdentity{ProjectID: f.sess.ProjectID, SessionID: f.sess.ID, ToolCallID: tc.ID},
 		Effects:  tools.InvocationEffects{Out: &tools.ToolInvocationOut{}},
 	}
-	run := f.loop.Tools.runToolCall(ctx, f.sess, f.sess.ID, "asst-1", nil, tc, tctx, 0)
+	run := f.loop.Tools.executeToolCall(ctx, f.sess, f.sess.ID, "", nil, tc, tctx, nil, 0, "asst-1", api.CoordinatorRunContext{})
 	var settled toolInvocation
 	var err error
 	if run.reject != nil {
