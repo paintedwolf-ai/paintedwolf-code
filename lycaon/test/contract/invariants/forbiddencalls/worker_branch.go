@@ -9,13 +9,14 @@ import (
 
 var workerBranchOwnership = []invariants.Invariant{{
 	Name:  "worker-folder-ownership",
-	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries.",
+	Claim: "Both worker folder sweeps read the same durable references. Only their owner releases them after the last user settles, and only branch inspection proves disposal. Only rebuilding a view writes its checkpoint entries.",
 	Anchors: []invariants.Anchor{
 		invariants.Func("internal/workspace", "ReconcileStaleSandboxes"),
 		invariants.Func("internal/workspace", "ReconcileSandboxRoots"),
 		invariants.Func("internal/workerrecords", "Store.ReferencedBranchNames"),
 		invariants.Func("internal/workerrecords", "ReleaseBranchReference"),
 		invariants.Func("internal/workspace", "InspectBranch"),
+		invariants.Func("internal/workspace", "Manager.DestroyWorkerWorkspace"),
 		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
@@ -44,6 +45,10 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
+		{Key: "internal/worker/branch_disposal.go:releaseFolder:releaseVerifiedBranch", Reason: "settles the last owner through workspace destruction under exclusive use"},
+		{Key: "internal/workspace/overlay_copy.go:DestroyWorkerWorkspace:settleBranchRuntime", Reason: "closes the recorded runtime before the release transaction"},
+		{Key: "internal/workspace/reconcile_views.go:SettleBranchRuntime:settleBranchRuntime", Reason: "uses the same settlement for cancellation and sweeps"},
+		{Key: "internal/workspace/reconcile_views.go:settleBranchRuntime:releaseBranchRuntime", Reason: "settles the live adapter under the recorded view"},
 		{Key: "internal/worker/branch_disposal.go:releaseVerifiedBranch:ReleaseBranchReference", Reason: "holds exclusive use from inspection through the final job release"},
 		{Key: "internal/workspace/evict.go:evictTree:removeEvictedTree", Reason: "verifies the saved files under exclusive use"},
 		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:removeJobSandboxTreeAndMeta", Reason: "rechecks references and settles the live project branch"},
@@ -71,6 +76,9 @@ func checkBranchOwnership(r *invariants.Run) {
 		{Pkg: workspace, Name: "viewChanges"},
 		{Pkg: workspace, Name: "accountBranchFiles"},
 		{Pkg: records, Name: "ReleaseBranchReference"},
+		{Pkg: internalPath + "worker", Recv: "SQLStore", Name: "releaseVerifiedBranch"},
+		{Pkg: workspace, Recv: "Manager", Name: "settleBranchRuntime"},
+		{Pkg: workspace, Recv: "Manager", Name: "releaseBranchRuntime"},
 		{Pkg: workspace, Name: "removeEvictedTree"},
 		{Pkg: workspace, Name: "removeReleasedTree"},
 		{Pkg: workspace, Name: "removeVerifiedTree"},
