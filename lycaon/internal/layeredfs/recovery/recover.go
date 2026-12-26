@@ -27,7 +27,7 @@ type RecoveryResult struct {
 	WorkerID             string
 	ViewID               string
 	ParentCheckpointIDs  []string
-	RestoredCheckpointID string
+	CurrentCheckpointID  string
 	Manifest             checkpoint.Manifest
 	PreparedView         *adapter.PreparedView
 	QuarantinedWork      *InterruptedWorkingRecord
@@ -157,7 +157,7 @@ func finishRecovery(
 		WorkerID:             req.WorkerID,
 		ViewID:               view.ViewID,
 		ParentCheckpointIDs:  j.ParentCheckpointIDs,
-		RestoredCheckpointID: manifest.CheckpointID,
+		CurrentCheckpointID:  j.LastPublishedCheckpointID,
 		Manifest:             manifest,
 		PreparedView:         view,
 		QuarantinedWork:      quarantined,

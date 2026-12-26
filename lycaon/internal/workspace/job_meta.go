@@ -197,12 +197,12 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 	return nil
 }
 
-func markSnapshotComplete(metaDir string) error {
+func updateJobMeta(metaDir string, update func(*JobMeta)) error {
 	meta, err := LoadJobMeta(metaDir)
 	if err != nil {
 		return err
 	}
-	meta.finishSnapshot()
+	update(&meta)
 	return WriteJobMeta(metaDir, meta)
 }
 

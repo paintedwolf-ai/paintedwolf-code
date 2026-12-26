@@ -99,15 +99,11 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 		}
 		recRes, rErr = coord.RecoverWorkerView(rCtx, req)
 		return rErr
-	}, func(_ string) error {
+	}, func(branchRoot string) error {
 		m.recordBranchViews(branchRoot, choice, recRes.PreparedView)
-		// A resumed mount keeps its own record and did not replay a checkpoint.
-		if recRes.RestoredCheckpointID != "" {
-			if err := recordBranchCheckpoint(branchRoot, coord.CheckpointStore(), recRes.RestoredCheckpointID); err != nil {
-				return err
-			}
-		}
-		return markSnapshotCompleteWithClaim(branchRoot, choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
+		return recordBranchCheckpoint(branchRoot, coord.CheckpointStore(), recRes.CurrentCheckpointID, func(meta *JobMeta) {
+			meta.markSnapshotCompleteWithClaim(choice, recRes.PreparedView, "", recRes.ParentCheckpointIDs, nil)
+		})
 	})
 	return recRes, layout, err
 }

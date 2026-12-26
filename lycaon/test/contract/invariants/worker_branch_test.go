@@ -131,7 +131,7 @@ func (branchStorage) checkStorage() { recovery.Coordinator{}.ProveWorkerRelease(
 func releaseFolder() { removeReleasedTree(); Manager{}.releaseBranchRetention(); removeBranchMetadata() }`,
 		"evict": `import "os"
 func evictTree() { removeEvictedTree() }
-func (m Manager) rebuildWorkerWorkspace() { branchStorage{}.evictCheckpointStorage(); removeEvictedTree() }
+func (m Manager) rebuildWorkerWorkspace(next *JobMeta) { next.ParentCheckpointIDs = nil; branchStorage{}.evictCheckpointStorage(); removeEvictedTree() }
 func removeEvictedTree() { finishTreeRemoval(); removeVerifiedTree(); _ = os.RemoveAll("base"); new(folderRelease).Evicted = true }
 func discardFailedCopy() { removeReleasedTree() }`,
 		"reconcile": `func reconcileStaleSandboxCandidate() { sweepFolder() }

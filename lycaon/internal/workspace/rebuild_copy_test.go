@@ -78,7 +78,10 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 				stop := errors.New("interrupted restore")
 				_, err = mgr.rebuildWorkerWorkspace(ctx, b.Root, adapter.PreparationMaterialized, coord, func(context.Context, SandboxLayout, string) error {
 					return stop
-				}, markSnapshotComplete)
+				}, func(string) error {
+					t.Fatal("completed interrupted recovery")
+					return nil
+				})
 				if !errors.Is(err, stop) {
 					t.Fatalf("interrupt reconstruction: %v", err)
 				}
@@ -103,7 +106,7 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 }
 
 func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
-	for _, failure := range []string{"read", "cancel", "connection", "replacement"} {
+	for _, failure := range []string{"read", "cancel", "connection", "replacement", "record"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -119,6 +122,8 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 			want := os.ErrNotExist
 			_, err := mgr.rebuildWorkerWorkspace(ctx, root, kind, nil, func(ctx context.Context, _ SandboxLayout, target string) error {
 				switch failure {
+				case "record":
+					return os.WriteFile(filepath.Join(target, "unserved"), []byte("copy"), 0o600)
 				case "replacement":
 					testutil.FailErr(t, "move copy", os.Rename(target, target+".old"))
 					testutil.FailErr(t, "replace copy", os.Mkdir(target, 0o750))
@@ -129,7 +134,12 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 				}
 				_, err := os.ReadFile(filepath.Join(target, "absent"))
 				return err
-			}, markSnapshotComplete)
+			}, func(string) error {
+				if failure != "record" {
+					t.Fatal("completed failed restore")
+				}
+				return want
+			})
 			if !errors.Is(err, want) {
 				t.Fatalf("restore error=%v want %v", err, want)
 			}

@@ -42,6 +42,7 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_release.go:removeVerifiedTree:finishTreeRemoval", Reason: "stages the tree before storage"},
 		{Key: "internal/workspace/branch_release.go:removeReleasedTree:finishTreeRemoval", Reason: "finishes a staged release"},
 		{Key: "internal/workspace/evict.go:removeEvictedTree:finishTreeRemoval", Reason: "finishes a staged eviction"},
+		{Key: "internal/workspace/evict.go:rebuildWorkerWorkspace:ParentCheckpointIDs", Reason: "carries the checked parent chain through interrupted preparation"},
 		{Key: "internal/workspace/evict.go:rebuildWorkerWorkspace:removeEvictedTree", Reason: "finishes prior eviction before reusing the address"},
 		{Key: "internal/workspace/evict.go:rebuildWorkerWorkspace:evictCheckpointStorage", Reason: "completes interrupted retirement under the provision lock"},
 		{Key: "internal/workspace/branch_release.go:finishTreeRemoval:MoveToRemoving", Reason: "moves working storage before clearing either location"},
