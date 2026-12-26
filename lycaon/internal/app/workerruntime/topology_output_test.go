@@ -1,9 +1,11 @@
 package workerruntime
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -138,7 +140,10 @@ func TestOptionsJudgeKeepsStageResultDespiteUnrelatedFinishedWorker(t *testing.T
 			makeMgr := func() (*workflow.RunManager, *runstate.Repository, *store.Repositories) {
 				sessStore := store.NewSQL(sqlDB)
 				wfStore := workflowpersistence.New(sqlDB)
+				bpMgr := blueprint.NewManager(blueprint.NewFileStore(func(context.Context, string) (string, error) { return dir, nil }))
 				mgr := workflow.NewManager(wfStore, sessStore, reg, nil)
+				mgr.Blueprints.Getter = bpMgr
+				mgr.Blueprints.Creator = blueprint.WorkflowBlueprintCreator{Manager: bpMgr}
 				condReg, regErr := conditions.NewDefaultRegistry(conditionstest.Dependencies())
 				testutil.FailErr(t, "conditions.NewDefaultRegistry", regErr)
 				mgr.SetConditionRegistry(condReg)
