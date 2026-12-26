@@ -2602,6 +2602,8 @@ func TestRealCallWithPortGrantBetweenPrepareAndPublishStillAsksForSecret(t *test
 	executor.Boundary.SetSessionLoopbackGrant(func(_ context.Context, session, _ string) (bool, []uint16) {
 		return loopbackRT.SessionPorts(session)
 	})
+	executor.Capabilities.SetLocalListenGate(netBroker.ListenGate())
+	executor.Capabilities.SetLoopbackConnectGate(netBroker.LoopbackGate())
 	executor.Capabilities.SetLocalNetworkGate(netBroker)
 
 	database := testdbfixture.Open(t, "store.db")
