@@ -18,20 +18,8 @@ var queryRules = []invariants.Invariant{
 	{
 		Name:    "sql-queries-guard-json-extract-with-json-valid",
 		Anchors: []invariants.Anchor{invariants.Dir(queriesDir)},
-		Exempt: []invariants.Exemption{
-			{Key: "approval_review.sql:ApprovalReviewSuppressed", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "briefing_evidence.sql:BriefingActionOutput", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "briefing_evidence.sql:BriefingCallResult", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "briefing_evidence.sql:BriefingResultsBetween", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "briefing_evidence.sql:BriefingWorkerFinalOutput", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "briefings.sql:BriefingApprovedRationale", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "evidence_records.sql:FindSourceDeliveryHandle", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "finding_ledger.sql:CountFindingLedger", Reason: "extracts from bound sqlc.arg filter JSON rather than a stored column"},
-			{Key: "finding_ledger.sql:ListFindingLedger", Reason: "extracts from bound sqlc.arg filter JSON rather than a stored column"},
-			{Key: "session_workflows.sql:ListUnfinishedBlueprintLaunches", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-			{Key: "turn_recovery.sql:ListUnpublishedTurnAttempts", Reason: "pre-existing SQL query outside worker_jobs tracked for follow-up"},
-		},
-		Check: sqlQueriesGuardJSONExtractWithJSONValid,
+		Exempt:  reviewedExtractions(),
+		Check:   sqlQueriesGuardJSONExtractWithJSONValid,
 	},
 }
 
