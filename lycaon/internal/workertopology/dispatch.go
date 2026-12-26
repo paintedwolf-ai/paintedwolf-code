@@ -35,7 +35,7 @@ func (r *Runtime) DispatchUnit(ctx context.Context, batchID, unitID string, bind
 	}
 	r.mu.Unlock()
 	if !ok || !foundUnit {
-		return nil, fmt.Errorf("topology unit %q not found in batch %q", unitID, batchID)
+		return nil, fmt.Errorf("topology unit %q not found in batch %q: %w", unitID, batchID, orchestration.ErrTopologyUnitNotFound)
 	}
 	if batchCopy.WorkspaceMode == orchestration.WorkspaceIsolated && (binding == nil || strings.TrimSpace(binding.ID) == "" || strings.TrimSpace(binding.Root) == "") {
 		return nil, fmt.Errorf("isolated topology unit %q missing workspace binding", unitID)

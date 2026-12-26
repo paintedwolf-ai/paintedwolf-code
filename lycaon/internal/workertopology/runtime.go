@@ -165,6 +165,9 @@ func (r *Runtime) BatchByWorkflowRun(ctx context.Context, workflowRunID string) 
 		if existing.WorkspacePath != "" {
 			batch.WorkspacePath = existing.WorkspacePath
 		}
+		if existing.WorkspaceMode != "" {
+			batch.WorkspaceMode = existing.WorkspaceMode
+		}
 		if existing.Task != "" {
 			batch.Task = existing.Task
 		}
