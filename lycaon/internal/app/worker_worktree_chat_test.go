@@ -236,6 +236,7 @@ func TestWorktreeChatWorker_RealPath(t *testing.T) {
 	t.Run("stacked_round2_after_zero_edit_tracks_base_on_reject", testWorktreeChatStackedRound2TracksBaseOnReject)
 	t.Run("stacked_round2_after_zero_edit_tracks_base_on_land_and_clears_on_fresh_lane", testWorktreeChatStackedRound2TracksBaseOnLandAndClearsOnFreshLane)
 	t.Run("damaged_workspace_roots_refused_at_claim_and_landing", testWorktreeChatDamagedWorkspaceRootsRefusedAtClaimAndLanding)
+	t.Run("stacked_zero_edit_after_base_rejected_recreates_lane_and_drops_dependency", testWorktreeChatStackedZeroEditAfterBaseRejectedRecreatesLane)
 }
 
 func requireWorktreeRejectCode(t *testing.T, err error, want policycode.Code) *toolrejection.ToolReject {
@@ -1461,5 +1462,40 @@ func testWorktreeChatDamagedWorkspaceRootsRefusedAtClaimAndLanding(t *testing.T)
 				t.Fatalf("expected promote_overlay to refuse damaged workspace_roots_json (%s)", tc.name)
 			}
 		})
+	}
+}
+
+func testWorktreeChatStackedZeroEditAfterBaseRejectedRecreatesLane(t *testing.T) {
+	f := newWorktreeChatWorkerFixture(t, false)
+	baseHandle := f.spawnBaseResult(t, "rej-zero")
+
+	_, eff1, err := f.runTool(t, "task", "call-zrej-r1", map[string]any{
+		"agent_type": "implementer",
+		"name":       "stacked-zero-rej",
+		"scope":      map[string]any{"mode": "write", "base_overlay_id": baseHandle},
+		"brief":      worktreeBrief("round 1 changes nothing"),
+	})
+	testutil.FailErr(t, "spawn stacked r1", err)
+	c1 := f.claimNextAndBranch(t, eff1.Dispatch.WorkerID)
+	if !fileExists(filepath.Join(c1.WorkspaceRoot, "base-only.txt")) {
+		t.Fatalf("round 1 did not start from base result")
+	}
+	_ = f.completeAndHandle(t, c1)
+
+	if _, _, rejErr := f.runTool(t, "reject_overlay", "call-zrej-drop-base", map[string]any{"overlay_id": baseHandle, "reason": "drop rejected base"}); rejErr != nil {
+		t.Fatalf("reject base failed: %v", rejErr)
+	}
+
+	eff2, err := f.instructWorker(t, "stacked-zero-rej", 1, "call-zrej-r2", "round 2 after base rejected")
+	testutil.FailErr(t, "instruct stacked r2", err)
+	c2 := f.claimNextAndBranch(t, eff2.Dispatch.WorkerID)
+	if c2.WorkspaceRoot == c1.WorkspaceRoot {
+		t.Fatalf("round 2 reused lane on rejected base (%q) instead of recreating from current source", c2.WorkspaceRoot)
+	}
+	if fileExists(filepath.Join(c2.WorkspaceRoot, "base-only.txt")) {
+		t.Fatalf("round 2 lane still contains rejected base file base-only.txt")
+	}
+	if baseRes, err := f.app.Workers.Records.BaseResultByJob(t.Context(), c2.ID); err != nil || baseRes != "" {
+		t.Fatalf("BaseResultByJob(c2) = (%q, %v), want empty after base dependency dropped", baseRes, err)
 	}
 }

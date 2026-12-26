@@ -4,11 +4,13 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/enginepaths"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 )
 
 func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
@@ -101,6 +103,57 @@ func TestAdmitChecksLaneWorkspaceFolders(t *testing.T) {
 		}
 		if mismatch.LanePath == "" || mismatch.RequestedPath == "" {
 			t.Fatalf("mismatch paths incomplete: %+v", mismatch)
+		}
+	})
+
+	t.Run("second_folder_mismatch_names_differing_folder", func(t *testing.T) {
+		f := newRoundFixture(t)
+		prep, ok, err := f.records.LatestPreparation(ctx, f.actor, f.workerID)
+		testutil.FailErr(t, "LatestPreparation", err)
+		if !ok {
+			t.Fatal("expected prepared lane")
+		}
+		dirPrimary := t.TempDir()
+		dirSecondA := t.TempDir()
+		dirSecondB := t.TempDir()
+		laneRoots := []projectroot.RootRef{
+			{ID: "r1", Label: "primary", Path: dirPrimary, IsPrimary: true},
+			{ID: "r2", Label: "secondary", Path: dirSecondA},
+		}
+		reqRoots := []projectroot.RootRef{
+			{ID: "r1", Label: "primary", Path: dirPrimary, IsPrimary: true},
+			{ID: "r2", Label: "secondary", Path: dirSecondB},
+		}
+		if matched, gotLane, gotReq := workerlane.SameRootSet(laneRoots, reqRoots); matched || gotLane.Path != dirSecondA || gotReq.Path != dirSecondB {
+			t.Fatalf("SameRootSet = (%v, %+v, %+v), want (false, %q, %q)", matched, gotLane, gotReq, dirSecondA, dirSecondB)
+		}
+		testutil.FailErr(t, "record multi-root branch", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(prep.PreparationRef), workspace.JobMeta{
+			SnapshotComplete: true,
+			Roots: []workspace.JobMetaRoot{
+				{ID: "r1", Label: "primary", Path: dirPrimary, IsPrimary: true},
+				{ID: "r2", Label: "secondary", Path: dirSecondA},
+			},
+		}))
+
+		_, err = f.lanes.Admit(ctx, workerlane.Request{
+			Actor:    f.actor,
+			Op:       workerrecords.Op{ID: "admit-second-mismatch"},
+			WorkerID: f.workerID,
+			Facts: workerlane.Facts{
+				Write:        true,
+				HasLane:      true,
+				LastChange:   workerlane.ChangeNone,
+				LastResultID: "result-1",
+			},
+			Roots:        reqRoots,
+			ActiveRootID: "r1",
+		})
+		var mismatch *workerlane.WorkspaceMismatchError
+		if !errors.As(err, &mismatch) || !errors.Is(err, workerlane.ErrWorkspaceMismatch) {
+			t.Fatalf("Admit(second folder mismatch) = %v, want WorkspaceMismatchError", err)
+		}
+		if mismatch.LanePath != dirSecondA || mismatch.RequestedPath != dirSecondB || mismatch.LaneLabel != "secondary" {
+			t.Fatalf("mismatch = %+v, want lane=%q req=%q label=%q", mismatch, dirSecondA, dirSecondB, "secondary")
 		}
 	})
 

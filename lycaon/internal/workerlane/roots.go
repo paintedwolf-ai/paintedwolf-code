@@ -10,28 +10,41 @@ import (
 )
 
 // SameRootSet reports whether a and b describe the same non-outside workspace
-// folders (comparing canonicalized paths per root ID).
-func SameRootSet(a, b []projectroot.RootRef) bool {
-	mapOf := func(roots []projectroot.RootRef) map[string]string {
-		out := make(map[string]string, len(roots))
+// folders (comparing canonicalized paths per root ID). When they differ, it
+// returns the first differing pair (fromA, fromB).
+func SameRootSet(a, b []projectroot.RootRef) (bool, projectroot.RootRef, projectroot.RootRef) {
+	mapOf := func(roots []projectroot.RootRef) map[string]projectroot.RootRef {
+		out := make(map[string]projectroot.RootRef, len(roots))
 		for _, r := range roots {
-			if r.Outside || strings.TrimSpace(r.ID) == "" || strings.TrimSpace(r.Path) == "" {
+			id := strings.TrimSpace(r.ID)
+			if r.Outside || id == "" || strings.TrimSpace(r.Path) == "" {
 				continue
 			}
-			out[strings.TrimSpace(r.ID)] = CanonicalRootPath(r.Path)
+			out[id] = r
 		}
 		return out
 	}
 	ma, mb := mapOf(a), mapOf(b)
-	if len(ma) != len(mb) {
-		return false
-	}
-	for id, pa := range ma {
-		if mb[id] != pa {
-			return false
+	for _, ra := range a {
+		id := strings.TrimSpace(ra.ID)
+		if ra.Outside || id == "" || strings.TrimSpace(ra.Path) == "" {
+			continue
+		}
+		rb, ok := mb[id]
+		if !ok || CanonicalRootPath(ra.Path) != CanonicalRootPath(rb.Path) {
+			return false, ra, rb
 		}
 	}
-	return true
+	for _, rb := range b {
+		id := strings.TrimSpace(rb.ID)
+		if rb.Outside || id == "" || strings.TrimSpace(rb.Path) == "" {
+			continue
+		}
+		if _, ok := ma[id]; !ok {
+			return false, projectroot.RootRef{}, rb
+		}
+	}
+	return true, projectroot.RootRef{}, projectroot.RootRef{}
 }
 
 // LaneMatchesRoots compares a lane branch's recorded folders against requested.
@@ -47,7 +60,8 @@ func LaneMatchesRoots(branchRoot string, requested []projectroot.RootRef) (bool,
 	if len(laneRoots) == 0 {
 		return false, nil, fmt.Errorf("lane %q recorded no workspace folders", branchRoot)
 	}
-	return SameRootSet(laneRoots, requested), laneRoots, nil
+	matched, _, _ := SameRootSet(laneRoots, requested)
+	return matched, laneRoots, nil
 }
 
 // RootLabel returns a human-readable label for a workspace root.
@@ -86,8 +100,16 @@ func CanonicalRootPath(p string) string {
 }
 
 func workspaceMismatchForFacts(laneRoots, requested []projectroot.RootRef, facts Facts) *WorkspaceMismatchError {
+	_, diffLane, diffReq := SameRootSet(laneRoots, requested)
 	lanePath, laneLabel := FirstNonOutsideRoot(laneRoots)
+	if strings.TrimSpace(diffLane.Path) != "" {
+		lanePath = filepath.Clean(strings.TrimSpace(diffLane.Path))
+		laneLabel = RootLabel(diffLane)
+	}
 	reqPath, _ := FirstNonOutsideRoot(requested)
+	if strings.TrimSpace(diffReq.Path) != "" {
+		reqPath = filepath.Clean(strings.TrimSpace(diffReq.Path))
+	}
 	baseID := ""
 	if facts.HasUnlandedBase() {
 		baseID = facts.BaseResultID

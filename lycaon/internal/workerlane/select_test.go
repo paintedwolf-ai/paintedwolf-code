@@ -13,6 +13,8 @@ func TestSelectFollowsTheWorkspaceTable(t *testing.T) {
 		{"stacked first round", Facts{Write: true, BaseCheckpoint: "cp-base"}, Selection{Action: ActionPrepare, FromCheckpoint: "cp-base"}},
 		{"corrections keep the lane", Facts{Write: true, HasLane: true}, Selection{Action: ActionKeep}},
 		{"shelved keeps the lane", Facts{Write: true, HasLane: true, LastChange: ChangeShelved}, Selection{Action: ActionKeep}},
+		{"rejected base with no own changes refreshes", Facts{Write: true, HasLane: true, BaseResultID: "res-a", BaseChange: ChangeRejected}, Selection{Action: ActionRefresh}},
+		{"rejected base with own changes keeps lane", Facts{Write: true, HasLane: true, LastResultID: "res-b", BaseResultID: "res-a", BaseChange: ChangeRejected}, Selection{Action: ActionKeep}},
 		{"landed refreshes", Facts{Write: true, HasLane: true, LastChange: ChangeLanded}, Selection{Action: ActionRefresh}},
 		{"refreshed lane is kept", Facts{Write: true, HasLane: true, LastChange: ChangeLanded, RefreshDone: true}, Selection{Action: ActionKeep}},
 		{"rejected resets to the prior result", Facts{Write: true, HasLane: true, LastChange: ChangeRejected, PriorCheckpoint: "cp-1"}, Selection{Action: ActionReset, FromCheckpoint: "cp-1"}},

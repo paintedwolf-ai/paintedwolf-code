@@ -115,6 +115,12 @@ func Select(f Facts) Selection {
 		}
 		return Selection{Action: ActionReset, FromCheckpoint: f.PriorCheckpoint}
 	case ChangeNone, ChangeShelved:
+		// If the base this lane was created from was rejected and the worker has
+		// no changes of its own in the lane, recreate the lane anew from current
+		// source and drop the base dependency.
+		if f.LastChange == ChangeNone && f.LastResultID == "" && f.BaseResultID != "" && f.BaseChange == ChangeRejected {
+			return Selection{Action: ActionRefresh}
+		}
 		// Corrections, shelved changes, a zero-edit or failed round that
 		// recovered: the lane keeps its work.
 		return Selection{Action: ActionKeep}
