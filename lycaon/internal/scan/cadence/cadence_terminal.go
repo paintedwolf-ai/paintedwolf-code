@@ -67,11 +67,18 @@ func (p seriesPlanner) settleSeriesLocked(ctx context.Context, scan api.CodeScan
 }
 
 // recordPassRootProofsLocked persists the scanned root's proofs for every pass
-// the scan answers, including passes that reused it. A pass whose proofs could
-// not be stored is queued for reconciliation.
+// the scan answers, including passes that reused it. Any proof that could not
+// be stored remains owed in the database for reconciliation.
 func (p seriesPlanner) recordPassRootProofsLocked(ctx context.Context, scan api.CodeScan) error {
 	if p.c.fullPasses == nil {
 		return nil
+	}
+	if p.c.PassIDsReadHook != nil {
+		if err := p.c.PassIDsReadHook(ctx, scan.ID); err != nil {
+			slog.WarnContext(ctx, "read passes for scan; owed proofs stay in store",
+				"scan_id", scan.ID, "path", scan.CanonicalPath, "error", err)
+			return err
+		}
 	}
 	passIDs, err := p.c.fullPasses.PassIDsForScan(ctx, scan.ID)
 	if err != nil {
@@ -83,12 +90,8 @@ func (p seriesPlanner) recordPassRootProofsLocked(ctx context.Context, scan api.
 			fallbackSession = scan.SessionID
 		}
 		if err := p.c.recordProofsForPassPath(ctx, passID, scan.CanonicalPath, fallbackSession, false); err != nil {
-			slog.WarnContext(ctx, "record pass root proof; queued for reconciliation",
+			slog.WarnContext(ctx, "record pass root proof; owed proof stays in store",
 				"pass_id", passID, "path", scan.CanonicalPath, "error", err)
-			if p.c.pendingProofPasses == nil {
-				p.c.pendingProofPasses = make(map[string]bool)
-			}
-			p.c.pendingProofPasses[passID] = true
 		}
 	}
 	return nil
@@ -120,23 +123,18 @@ func (c *Service) ReconcilePassRootProofs(ctx context.Context, passID string) er
 	return firstErr
 }
 
-func (c *Service) reconcilePendingProofs(ctx context.Context) {
-	c.mu.Lock()
-	if len(c.pendingProofPasses) == 0 {
-		c.mu.Unlock()
+func (c *Service) reconcileOwedProofs(ctx context.Context) {
+	if c == nil || c.fullPasses == nil {
 		return
 	}
-	pending := make([]string, 0, len(c.pendingProofPasses))
-	for id := range c.pendingProofPasses {
-		pending = append(pending, id)
+	owed, err := c.fullPasses.PassIDsOwingProofs(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "list passes owing proofs", "error", err)
+		return
 	}
-	c.mu.Unlock()
-
-	for _, passID := range pending {
-		if err := c.ReconcilePassRootProofs(ctx, passID); err == nil {
-			c.mu.Lock()
-			delete(c.pendingProofPasses, passID)
-			c.mu.Unlock()
+	for _, passID := range owed {
+		if err := c.ReconcilePassRootProofs(ctx, passID); err != nil {
+			slog.WarnContext(ctx, "reconcile owed pass proofs", "pass_id", passID, "error", err)
 		}
 	}
 }
@@ -160,6 +158,15 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 	passScans, err := c.fullPasses.PassScans(ctx, passID)
 	if err != nil {
 		return err
+	}
+	if c.series != nil {
+		series, err := c.series.ListSeriesForPath(ctx, canonicalPath)
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(series, func(row scanbase.SeriesRow) bool { return row.OwesPass(passID) }) {
+			return nil
+		}
 	}
 	rootScans := slices.DeleteFunc(passScans, func(s api.CodeScan) bool { return s.CanonicalPath != canonicalPath })
 	answer, err := scanbase.AnswerPassRoot(passID, root.WantedScanners(request.Scanners), rootScans)
