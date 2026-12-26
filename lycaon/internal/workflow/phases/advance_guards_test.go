@@ -98,7 +98,7 @@ func TestPauseBetweenTopologyStageSettleAndAdvanceHoldsRun(t *testing.T) {
 	route := transitionRoute{manifest: manifest, phase: manifest.PhaseDefs[0], target: "done"}
 	run := h.start(t, route)
 
-	// Arm a pause that fires right after MarkTopologyStageComplete stamps the
+	// Arm a pause that fires right after RecordTopologyStages stamps the
 	// stage and before its host advance reads the run under the lock.
 	baseRuns := h.mgr.Phases.Runs
 	hooked := &pauseBeforeNextReadRuns{
