@@ -61,7 +61,7 @@ func (m *SQLManager) Reserve(ctx context.Context, sessionID string, paths []stri
 // worker holds is blocked.
 func (m *SQLManager) ReserveTx(ctx context.Context, tx *sql.Tx, h Holder, paths []string) (*ReservationResult, error) {
 	store := m.store.within(tx)
-	out := &ReservationResult{ProjectDir: h.ProjectDir}
+	out := &ReservationResult{}
 	for _, raw := range paths {
 		path, err := NormalizeRelativePath(raw)
 		if err != nil {

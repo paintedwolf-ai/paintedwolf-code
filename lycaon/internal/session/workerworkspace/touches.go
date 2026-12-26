@@ -8,10 +8,15 @@ import (
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 )
 
+type touchFileKey struct {
+	rootID string
+	path   string
+}
+
 type overlapKey struct {
 	worker string
 	other  string
-	path   string
+	file   touchFileKey
 }
 
 // TouchLedger records live repo-relative paths touched by in-flight worker jobs.
@@ -19,8 +24,8 @@ type TouchLedger struct {
 	mu sync.RWMutex
 	// Released: ClearJob drops a job's paths when the job ends or is rewound
 	// away, which is the only point at which they stop describing live work.
-	byJob           map[string]map[string]struct{}            // jobID -> repo-relative paths
-	byProject       map[string]map[string]map[string]struct{} // projectKey -> path -> jobIDs
+	byJob           map[string]map[string]struct{}                  // jobID -> repo-relative paths
+	byProject       map[string]map[touchFileKey]map[string]struct{} // projectID -> (rootID, exactPath) -> jobIDs
 	overlapNotified map[overlapKey]struct{}
 }
 
@@ -31,20 +36,22 @@ func NewTouchLedger() *TouchLedger {
 
 // RecordTouch records a repo-relative path touched by a worker job.
 func (l *TouchLedger) RecordTouch(jobID, relPath string) {
-	l.RecordProjectTouch("", jobID, relPath)
+	l.RecordTouchAndOthers("", "", relPath, jobID)
 }
 
-// RecordProjectTouch records a repo-relative path touched by a worker job
-// within projectKey (a canonical project directory or ID).
-func (l *TouchLedger) RecordProjectTouch(projectKey, jobID, relPath string) {
+// RecordTouchAndOthers atomically records jobID touching (rootID, exactPath)
+// within projectID and returns the sorted live worker job IDs other than jobID
+// that have already touched that same file in projectID.
+func (l *TouchLedger) RecordTouchAndOthers(projectID, rootID, exactPath, jobID string) []string {
 	if l == nil {
-		return
+		return nil
 	}
-	projectKey = strings.TrimSpace(projectKey)
+	projectID = strings.TrimSpace(projectID)
+	rootID = strings.TrimSpace(rootID)
 	jobID = strings.TrimSpace(jobID)
-	relPath = sessioncheckpoint.NormalizePath(relPath)
-	if jobID == "" || relPath == "" {
-		return
+	exactPath = sessioncheckpoint.NormalizePath(exactPath)
+	if jobID == "" || exactPath == "" {
+		return nil
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -54,62 +61,48 @@ func (l *TouchLedger) RecordProjectTouch(projectKey, jobID, relPath string) {
 	if l.byJob[jobID] == nil {
 		l.byJob[jobID] = make(map[string]struct{})
 	}
-	l.byJob[jobID][relPath] = struct{}{}
-	if projectKey != "" {
-		if l.byProject == nil {
-			l.byProject = make(map[string]map[string]map[string]struct{})
-		}
-		if l.byProject[projectKey] == nil {
-			l.byProject[projectKey] = make(map[string]map[string]struct{})
-		}
-		if l.byProject[projectKey][relPath] == nil {
-			l.byProject[projectKey][relPath] = make(map[string]struct{})
-		}
-		l.byProject[projectKey][relPath][jobID] = struct{}{}
-	}
-}
-
-// OtherJobs returns sorted live worker job IDs other than jobID that have
-// touched relPath in projectKey.
-func (l *TouchLedger) OtherJobs(projectKey, relPath, jobID string) []string {
-	if l == nil {
+	l.byJob[jobID][exactPath] = struct{}{}
+	if projectID == "" {
 		return nil
 	}
-	projectKey = strings.TrimSpace(projectKey)
-	jobID = strings.TrimSpace(jobID)
-	relPath = sessioncheckpoint.NormalizePath(relPath)
-	if projectKey == "" || relPath == "" {
-		return nil
+	fileKey := touchFileKey{rootID: rootID, path: exactPath}
+	if l.byProject == nil {
+		l.byProject = make(map[string]map[touchFileKey]map[string]struct{})
 	}
-	l.mu.RLock()
-	defer l.mu.RUnlock()
-	jobs := l.byProject[projectKey][relPath]
-	if len(jobs) == 0 {
-		return nil
+	if l.byProject[projectID] == nil {
+		l.byProject[projectID] = make(map[touchFileKey]map[string]struct{})
 	}
-	var out []string
+	jobs := l.byProject[projectID][fileKey]
+	var others []string
 	for other := range jobs {
 		if other != "" && other != jobID {
-			out = append(out, other)
+			others = append(others, other)
 		}
 	}
-	sort.Strings(out)
-	return out
+	if jobs == nil {
+		jobs = make(map[string]struct{})
+		l.byProject[projectID][fileKey] = jobs
+	}
+	jobs[jobID] = struct{}{}
+	sort.Strings(others)
+	return others
 }
 
 // MarkOverlapNotified records that worker has been told about an overlap with
-// other on relPath, returning true only the first time for that triple.
-func (l *TouchLedger) MarkOverlapNotified(worker, other, relPath string) bool {
+// other on (rootID, exactPath), returning true only the first time for that
+// triple.
+func (l *TouchLedger) MarkOverlapNotified(worker, other, rootID, exactPath string) bool {
 	if l == nil {
 		return false
 	}
 	worker = strings.TrimSpace(worker)
 	other = strings.TrimSpace(other)
-	relPath = sessioncheckpoint.NormalizePath(relPath)
-	if worker == "" || other == "" || worker == other || relPath == "" {
+	rootID = strings.TrimSpace(rootID)
+	exactPath = sessioncheckpoint.NormalizePath(exactPath)
+	if worker == "" || other == "" || worker == other || exactPath == "" {
 		return false
 	}
-	key := overlapKey{worker: worker, other: other, path: relPath}
+	key := overlapKey{worker: worker, other: other, file: touchFileKey{rootID: rootID, path: exactPath}}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.overlapNotified == nil {

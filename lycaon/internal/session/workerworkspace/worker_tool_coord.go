@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -231,48 +232,66 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 	m.RecordUpperWrite(jobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
 	sessionID := strings.TrimSpace(tctx.Identity.HandoffSessionID)
 	agent := strings.TrimSpace(tctx.Identity.HandoffAgentID)
+	projectID := strings.TrimSpace(tctx.Identity.ProjectID)
 	var res *call.ReservationResult
 	if sessionID != "" && agent != "" && m.calls != nil {
+		if projectID == "" {
+			return fmt.Errorf("worker write requires project_id")
+		}
 		var err error
 		res, err = m.calls.Reserve(ctx, sessionID, []string{relPath}, agent)
 		if err != nil {
 			return err
 		}
 	}
-	projectKey := ""
-	if res != nil && strings.TrimSpace(res.ProjectDir) != "" {
-		projectKey = strings.TrimSpace(res.ProjectDir)
-	} else if pid := strings.TrimSpace(tctx.Identity.ProjectID); pid != "" {
-		projectKey = pid
-	} else if root := strings.TrimSpace(tctx.ActiveRootPath()); root != "" {
-		projectKey = root
+	rootID := strings.TrimSpace(tctx.Source.ActiveRootID)
+	exactPath := relPath
+	if len(tctx.Source.Roots) > 0 {
+		if abs, root, err := projectroot.ResolveAbs(tctx.Source.Roots, tctx.Source.ActiveRootID, relPath); err == nil {
+			rootID = strings.TrimSpace(root.ID)
+			if rel, relErr := filepath.Rel(root.Path, abs); relErr == nil {
+				exactPath = filepath.ToSlash(rel)
+			}
+		}
 	}
 	var others []string
 	if m.Touches != nil {
-		others = m.Touches.OtherJobs(projectKey, relPath, jobID)
-		m.Touches.RecordProjectTouch(projectKey, jobID, relPath)
+		others = m.Touches.RecordTouchAndOthers(projectID, rootID, exactPath, jobID)
 	}
+	blocked := false
 	if res != nil {
-		if holder := strings.TrimSpace(res.BlockedBy[relPath]); holder != "" && holder != jobID && !slices.Contains(others, holder) {
-			others = append(others, holder)
-		} else if len(others) == 0 && slices.Contains(res.Blocked, relPath) {
-			others = append(others, "other")
+		if holder := strings.TrimSpace(res.BlockedBy[relPath]); holder != "" && holder != jobID {
+			blocked = true
+			if !slices.Contains(others, holder) {
+				others = append(others, holder)
+			}
+		} else if slices.Contains(res.Blocked, relPath) {
+			blocked = true
+			if len(others) == 0 {
+				others = append(others, "other")
+			}
 		}
 	}
-	notify := false
-	for _, other := range others {
-		if m.Touches == nil || m.Touches.MarkOverlapNotified(jobID, other, relPath) {
-			notify = true
+	if len(others) > 0 && tctx.Effects.Out != nil {
+		notify := false
+		for _, other := range others {
+			if m.Touches == nil || m.Touches.MarkOverlapNotified(jobID, other, rootID, exactPath) {
+				notify = true
+			}
 		}
-	}
-	if notify && tctx.Effects.Out != nil {
-		tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-			out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
-				Relation: string(recordrelations.PathReservations),
-				RowID:    relPath,
-				Outcome:  "blocked",
+		if notify {
+			outcome := "overlap_reserved"
+			if blocked {
+				outcome = "blocked"
+			}
+			tctx.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+				out.Facts = out.Facts.WithRecordOutcomeNotices(guidance.RecordOutcomeNotice{
+					Relation: string(recordrelations.PathReservations),
+					RowID:    relPath,
+					Outcome:  outcome,
+				})
 			})
-		})
+		}
 	}
 	return nil
 }

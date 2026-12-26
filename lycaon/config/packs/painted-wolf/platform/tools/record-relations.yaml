@@ -395,6 +395,7 @@ relations:
       outcome_notices:
         blocked: "held by another worker; not reserved"
         reserved_normalized: "stored under normalized path"
+        overlap_reserved: "another live worker also changed this file; reserved for you and both versions will be compared at landing"
       columns:
         path: agent
         task_id: host
