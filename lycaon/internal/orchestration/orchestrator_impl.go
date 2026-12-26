@@ -691,6 +691,9 @@ func (o *OrchestratorImpl) executePipelineStage(
 				return pipelineStageResult{}, err
 			}
 			if _, err := o.workers.DispatchUnit(ctx, batchID, unitID, nil); err != nil {
+				if errors.Is(err, ErrTopologyUnitNotFound) {
+					return pipelineStageResult{}, nil
+				}
 				return pipelineStageResult{}, err
 			}
 		case api.LegStatusComplete:
