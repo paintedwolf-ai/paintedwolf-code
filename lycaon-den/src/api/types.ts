@@ -13032,7 +13032,10 @@ export interface components {
             evidence_policy: components["schemas"]["InvocationEvidencePolicy"];
             recovery_policy: components["schemas"]["InvocationRecoveryPolicy"];
             status: components["schemas"]["InvocationStatus"];
-            invoked: boolean;
+            /** @description True once the host recorded that control was about to enter the tool handler. */
+            owner_started?: boolean;
+            /** @description Whether the tool began its work. False also covers a tool that refused before changing anything; true means it began its work; absent means not known. Use owner_started for whether control was about to enter the tool handler. */
+            invoked?: boolean;
             evidence: components["schemas"]["InvocationEvidence"];
             failure?: components["schemas"]["InvocationFailure"];
             isolation?: components["schemas"]["InvocationIsolation"];

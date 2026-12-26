@@ -851,7 +851,7 @@ func TestNoteRepairBoundedEvidenceWindowFeedback(t *testing.T) {
 	// in the evidence ledger so the bounded window is exercised.
 	status := 0
 	for i := 1; i <= 70; i++ {
-		inv := &wire.InvocationReceipt{ID: "seed-inv-" + strconv.Itoa(i), Tool: "command", ToolCallID: "seed-call-" + strconv.Itoa(i), Invoked: true}
+		inv := &wire.InvocationReceipt{ID: "seed-inv-" + strconv.Itoa(i), Tool: "command", ToolCallID: "seed-call-" + strconv.Itoa(i), Invoked: wire.InvocationInvokedPtr(true)}
 		rcpt := &wire.CommandProgramReceipt{ID: "seed-prog-" + strconv.Itoa(i), ParentReceiptID: inv.ID, State: "completed", StatusCode: &status}
 		_, err := h.Store.Evidence.CommitProgramObservation(t.Context(), sess.ID, "command", rcpt, fmt.Sprintf(`{"program_id":%q,"stdout":"seed-%d"}`, rcpt.ID, i))
 		testutil.FailErr(t, "seed evidence "+strconv.Itoa(i), err)

@@ -222,7 +222,7 @@ func promoteReplayCommand(t *testing.T, ctx context.Context, h *terminalWaitHarn
 	}
 	tc.Effects.Out = &tools.ToolInvocationOut{}
 	tc.Effects.ReportProgress = func(api.ToolProgress) { gate.hold(ctx) }
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, recorder, h.sess.ProjectID, h.sess.ID, "", "replay-command", "command", parent.ArgsDigest, contract)
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = scratch, t.TempDir()
 	type callResult struct {
 		raw string

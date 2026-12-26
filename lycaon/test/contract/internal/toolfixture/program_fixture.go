@@ -64,7 +64,7 @@ func (f *ProgramFixture) InvokeTool(t *testing.T, tool string, args map[string]a
 	if tc.Identity.Agent == "" {
 		tc.Identity.Agent = "implement"
 	}
-	tc.Invocation.ID = parent.ID
+	tc.Invocation = tools.RecordedInvocation(parent, f.Seed.Recorder, testdbseed.DefaultProjectID, f.Seed.Session, tc.Identity.MessageID, callID, tool, parent.ArgsDigest, contract)
 	tc.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tc.Host.SessionScratchDir, tc.Host.SessionOutputDir = f.Seed.ScratchDir, f.Seed.OutputDir
 	return f.Host.Executor.Invoke(t.Context(), tool, args, tc)

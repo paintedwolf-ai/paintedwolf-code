@@ -184,8 +184,8 @@ func seedPublicationProgram(t *testing.T, st *Repositories, sessionID, programID
 	receiptID := "receipt-" + programID
 	_, err := st.DB().ExecContext(t.Context(), `INSERT INTO invocation_receipts
 		(id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest, owner, lifecycle,
-		reversibility, evidence_policy, recovery_policy, status, started_at)
-		VALUES (?, ?, ?, ?, 'command', '', '', 'command', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', '')`,
+		reversibility, evidence_policy, recovery_policy, status, owner_started, started_at)
+		VALUES (?, ?, ?, ?, 'command', '', '', 'command', 'effect_attempt', 'irreversible', 'result', 'abandon', 'running', 1, '')`,
 		receiptID, testdbseed.DefaultProjectID, sessionID, programID)
 	testutil.FailErr(t, "seed invocation receipt", err)
 	_, err = st.DB().ExecContext(t.Context(), `INSERT INTO invocation_programs

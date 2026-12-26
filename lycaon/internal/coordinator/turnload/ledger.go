@@ -645,7 +645,7 @@ func replayLoads(history []api.Message) (requested map[string]string, used map[s
 			continue
 		}
 		receipt := result.Invocation
-		if receipt == nil || receipt.Tool != "request_tools" || receipt.Owner != "tool_surface" || receipt.Status != api.InvocationStatusCompleted || !receipt.Invoked {
+		if receipt == nil || receipt.Tool != "request_tools" || receipt.Owner != "tool_surface" || receipt.Status != api.InvocationStatusCompleted || !receipt.WasInvoked() {
 			continue
 		}
 		var payload RequestToolsResult

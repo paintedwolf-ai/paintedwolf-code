@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -156,13 +157,41 @@ func (m *Recovery) recoverUnansweredPages(ctx context.Context, list func(context
 	}
 }
 
+var (
+	stockRejectFmtOnce sync.Once
+	stockRejectFmt     *guidance.StaticRejectFormatter
+)
+
+func stockRejectFormatter() *guidance.StaticRejectFormatter {
+	stockRejectFmtOnce.Do(func() {
+		if hints, err := guidance.LoadHintConfigStock(); err == nil && hints != nil {
+			stockRejectFmt = guidance.NewStaticRejectFormatter(hints)
+		}
+	})
+	return stockRejectFmt
+}
+
 // unansweredToolMessage projects the receipt's recorded outcome. An interrupted
 // owner left no outcome; a settled refusal keeps only its code.
 func (m *Recovery) unansweredToolMessage(ctx context.Context, item invocation.UnansweredReceipt) api.Message {
 	rec := item.Receipt
 	var toolResult *api.ToolResult
 	if rec.Status == api.InvocationStatusInterrupted {
-		content := "The host stopped while this tool was in flight."
+		data := map[string]any{"tool": rec.Tool}
+		switch {
+		case rec.NotInvoked():
+			data["interrupted_before_start"] = true
+		case rec.WasInvoked():
+			data["interrupted_after_start"] = true
+		default:
+			data["interrupted_in_flight"] = true
+		}
+		content := toolrejection.RenderRejectBlock(
+			policycode.ToolOwnerInterrupted,
+			data,
+			nil,
+			stockRejectFormatter(),
+		).Error()
 		toolResult = guidance.ComposeToolResult(content, guidance.ToolResultFacts{
 			Outcome: api.ToolResultOutcomeError,
 			Codes:   []policycode.Code{policycode.ToolOwnerInterrupted},

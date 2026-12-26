@@ -26,7 +26,7 @@ func receiptMessage(spec receiptSpec) api.Message {
 		}
 	}
 	receipt := &api.InvocationReceipt{ID: "receipt-" + spec.call, Tool: spec.tool, ToolCallID: spec.call, ArgsDigest: spec.digest, Status: status,
-		Invoked: status == api.InvocationStatusCompleted, SourceVerdict: spec.verdict, SourceRevision: spec.revision, SourceRootDigest: spec.root}
+		Invoked: api.InvocationInvokedPtr(status == api.InvocationStatusCompleted), SourceVerdict: spec.verdict, SourceRevision: spec.revision, SourceRootDigest: spec.root}
 	if spec.code != "" {
 		receipt.Failure = &api.InvocationFailure{Code: spec.code}
 	}
@@ -394,10 +394,10 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 	}
 
 	got := projectExecutionState([]api.Message{rejectedCmd}, "")
-	if !got.Recovery || len(got.Operations) != 1 || got.Operations[0].Status != string(api.InvocationStatusRejected) || got.Operations[0].Code != "PROGRESS_MISSING" || got.Operations[0].Invoked || got.Operations[0].Command != `"mkdir -p tic-tac-toe"` {
+	if !got.Recovery || len(got.Operations) != 1 || got.Operations[0].Status != string(api.InvocationStatusRejected) || got.Operations[0].Code != "PROGRESS_MISSING" || got.Operations[0].wasInvoked() || got.Operations[0].Command != `"mkdir -p tic-tac-toe"` {
 		t.Fatalf("expected pre-execution rejected command program in operations and recovery: %+v", got)
 	}
-	if len(got.Executions) != 1 || got.Executions[0].Status != string(api.InvocationStatusRejected) || got.Executions[0].Code != "PROGRESS_MISSING" || got.Executions[0].Invoked {
+	if len(got.Executions) != 1 || got.Executions[0].Status != string(api.InvocationStatusRejected) || got.Executions[0].Code != "PROGRESS_MISSING" || got.Executions[0].wasInvoked() {
 		t.Fatalf("expected pre-execution rejected command program in executions: %+v", got.Executions)
 	}
 
@@ -447,7 +447,7 @@ func TestRejectedCommandProgramProjectsRejectionAndChecklistPrerequisite(t *test
 	}
 	gotOversize := projectExecutionState([]api.Message{oversizeReject}, "")
 	wantSubject := quotedExecutionValue("cat <<EOF ... > run_game_capture.py")
-	if len(gotOversize.Operations) != 1 || gotOversize.Operations[0].Command != wantSubject || gotOversize.Operations[0].Invoked {
+	if len(gotOversize.Operations) != 1 || gotOversize.Operations[0].Command != wantSubject || gotOversize.Operations[0].wasInvoked() {
 		t.Fatalf("expected activity subject fallback on oversize rejected command: %+v", gotOversize.Operations)
 	}
 	oversizeRetry := receiptMessage(receiptSpec{
@@ -478,12 +478,12 @@ func TestRejectedProgramKeepsReceiptInvocationFact(t *testing.T) {
 	for _, invoked := range []bool{true, false} {
 		result := &api.ToolResult{
 			Tool: "command",
-			Invocation: &api.InvocationReceipt{ID: "bound", Tool: "command", Status: api.InvocationStatusRejected, Invoked: invoked,
+			Invocation: &api.InvocationReceipt{ID: "bound", Tool: "command", Status: api.InvocationStatusRejected, Invoked: api.InvocationInvokedPtr(invoked),
 				Failure: &api.InvocationFailure{Code: "COMMAND_OPTION_UNSUPPORTED"}},
 			CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "bound", State: "rejected", StopCode: "COMMAND_OPTION_UNSUPPORTED"},
 		}
 		row := newExecutionStateRow(result, 0, "")
-		if row.Invoked != invoked || row.Status != string(api.InvocationStatusRejected) || row.Code != "COMMAND_OPTION_UNSUPPORTED" {
+		if row.wasInvoked() != invoked || row.Status != string(api.InvocationStatusRejected) || row.Code != "COMMAND_OPTION_UNSUPPORTED" {
 			t.Fatalf("execution reminder changed the invocation fact: %+v", row)
 		}
 	}

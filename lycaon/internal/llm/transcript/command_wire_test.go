@@ -21,7 +21,7 @@ func recoveryWireMessage(t *testing.T) api.Message {
 	status := 2
 	raw, err := json.Marshal(map[string]any{"program_id": "program", "state": "rejected", "status": status, "stdout": "", "stderr": "earlier output\n", "refusal": map[string]any{"code": "COMMAND_SYNTAX_INVALID", "feedback": "Rejected: shell syntax error\nFix: close the string\nCode: COMMAND_SYNTAX_INVALID"}})
 	testutil.FailErr(t, "encode recovery result", err)
-	return api.Message{ID: "tool-result", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: string(raw), ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: string(raw), Invocation: &api.InvocationReceipt{ID: "invocation", Tool: "command", ToolCallID: "call", Status: "completed", Invoked: true}, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation", State: "rejected", StatusCode: &status, StopCode: "COMMAND_SYNTAX_INVALID"}}}
+	return api.Message{ID: "tool-result", Role: api.MessageRoleTool, Origin: api.MessageOriginTool, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierUntrusted, Content: string(raw), ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "call", Content: string(raw), Invocation: &api.InvocationReceipt{ID: "invocation", Tool: "command", ToolCallID: "call", Status: "completed", Invoked: api.InvocationInvokedPtr(true)}, CommandProgram: &api.CommandProgramReceipt{ID: "program", ParentReceiptID: "invocation", State: "rejected", StatusCode: &status, StopCode: "COMMAND_SYNTAX_INVALID"}}}
 }
 
 func TestCommandRecoverySurvivesCompactionRoundTrips(t *testing.T) {

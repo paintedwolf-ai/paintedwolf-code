@@ -250,3 +250,221 @@ func TestRevision5ClaimWithoutItsShapeIsRefusedWithoutMutation(t *testing.T) {
 		t.Fatalf("revision 5 claim planned: %v", err)
 	}
 }
+
+func TestRevision5UpgradesRunningAndInterruptedInvocationReceipts(t *testing.T) {
+	t.Run("mid_call_running_rows", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "store.db")
+		source := releasedRevision4Store(t, path)
+		_, err := source.ExecContext(t.Context(), `
+			INSERT INTO invocation_receipts (
+				id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest,
+				owner, lifecycle, reversibility, evidence_policy, recovery_policy,
+				status, invoked, failure_retryable, started_at
+			) VALUES
+				('run-read', 'fixture-project', 'fixture-session', 'tc-1', 'read', 'cd', 'ad', 'filesystem', 'read_only', 'reversible', 'result', 'none', 'running', 0, 0, '2026-01-01T00:00:01Z'),
+				('run-write', 'fixture-project', 'fixture-session', 'tc-2', 'write', 'cd', 'ad', 'filesystem', 'effect_attempt', 'reversible', 'attempt', 'abandon', 'running', 0, 0, '2026-01-01T00:00:02Z'),
+				('done-write', 'fixture-project', 'fixture-session', 'tc-3', 'write', 'cd', 'ad', 'filesystem', 'effect_attempt', 'reversible', 'attempt', 'abandon', 'completed', 1, 0, '2026-01-01T00:00:03Z'),
+				('rej-write', 'fixture-project', 'fixture-session', 'tc-4', 'write', 'cd', 'ad', 'filesystem', 'effect_attempt', 'reversible', 'attempt', 'abandon', 'rejected', 0, 0, '2026-01-01T00:00:04Z')`)
+		testutil.FailErr(t, "seed running receipts", err)
+		testutil.FailErr(t, "close source", source.Close())
+
+		testutil.FailErr(t, "upgrade released store", UpgradeStaged(t.Context(), path))
+		upgraded, err := sql.Open("sqlite", path)
+		testutil.FailErr(t, "open upgraded store", err)
+		defer upgraded.Close()
+
+		q := New(upgraded)
+		for _, id := range []string{"run-read", "run-write"} {
+			row, err := q.GetInvocationReceipt(t.Context(), id)
+			testutil.FailErr(t, "read upgraded running "+id, err)
+			if row.OwnerStarted != 1 || row.Invoked.Valid {
+				t.Fatalf("%s after upgrade = (owner_started=%d, invoked=%+v), want (1, NULL)", id, row.OwnerStarted, row.Invoked)
+			}
+		}
+		doneRow, err := q.GetInvocationReceipt(t.Context(), "done-write")
+		testutil.FailErr(t, "read done-write", err)
+		if doneRow.OwnerStarted != 1 || !doneRow.Invoked.Valid || doneRow.Invoked.Int64 != 1 {
+			t.Fatalf("done-write = (owner_started=%d, invoked=%+v), want (1, 1)", doneRow.OwnerStarted, doneRow.Invoked)
+		}
+		rejRow, err := q.GetInvocationReceipt(t.Context(), "rej-write")
+		testutil.FailErr(t, "read rej-write", err)
+		if rejRow.OwnerStarted != 0 || !rejRow.Invoked.Valid || rejRow.Invoked.Int64 != 0 {
+			t.Fatalf("rej-write = (owner_started=%d, invoked=%+v), want (0, 0)", rejRow.OwnerStarted, rejRow.Invoked)
+		}
+
+		// Boot recovery after upgrade settles both running rows with unknown invoked
+		// and retryability from each row's recovery_policy.
+		count, err := q.InterruptRunningInvocationReceipts(t.Context(), sql.NullString{String: "2026-01-01T00:01:00Z", Valid: true})
+		testutil.FailErr(t, "interrupt upgraded running receipts", err)
+		if count != 2 {
+			t.Fatalf("interrupted = %d, want 2", count)
+		}
+		readRow, err := q.GetInvocationReceipt(t.Context(), "run-read")
+		testutil.FailErr(t, "read recovered run-read", err)
+		if readRow.Status != "interrupted" || readRow.OwnerStarted != 1 || readRow.Invoked.Valid || readRow.FailureRetryable != 1 {
+			t.Fatalf("run-read after recovery = %+v, want interrupted owner_started=1 invoked=NULL retryable=1", readRow)
+		}
+		writeRow, err := q.GetInvocationReceipt(t.Context(), "run-write")
+		testutil.FailErr(t, "read recovered run-write", err)
+		if writeRow.Status != "interrupted" || writeRow.OwnerStarted != 1 || writeRow.Invoked.Valid || writeRow.FailureRetryable != 0 {
+			t.Fatalf("run-write after recovery = %+v, want interrupted owner_started=1 invoked=NULL retryable=0", writeRow)
+		}
+	})
+
+	t.Run("already_recovered_interrupted_rows", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "store.db")
+		source := releasedRevision4Store(t, path)
+		_, err := source.ExecContext(t.Context(), `
+			INSERT INTO invocation_receipts (
+				id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest,
+				owner, lifecycle, reversibility, evidence_policy, recovery_policy,
+				status, invoked, evidence_kind, failure_code, failure_class, failure_retryable,
+				failure_owner_ref, started_at, settled_at
+			) VALUES
+				('int-read', 'fixture-project', 'fixture-session', 'tc-1', 'read', 'cd', 'ad', 'filesystem', 'read_only', 'reversible', 'result', 'none', 'interrupted', 0, 'recovery', 'TOOL_OWNER_INTERRUPTED', 'interrupted', 1, 'filesystem', '2026-01-01T00:00:01Z', '2026-01-01T00:00:05Z'),
+				('int-write', 'fixture-project', 'fixture-session', 'tc-2', 'write', 'cd', 'ad', 'filesystem', 'effect_attempt', 'reversible', 'attempt', 'abandon', 'interrupted', 0, 'recovery', 'TOOL_OWNER_INTERRUPTED', 'interrupted', 1, 'filesystem', '2026-01-01T00:00:02Z', '2026-01-01T00:00:05Z')`)
+		testutil.FailErr(t, "seed interrupted receipts", err)
+		testutil.FailErr(t, "close source", source.Close())
+
+		testutil.FailErr(t, "upgrade released store", UpgradeStaged(t.Context(), path))
+		upgraded, err := sql.Open("sqlite", path)
+		testutil.FailErr(t, "open upgraded store", err)
+		defer upgraded.Close()
+
+		q := New(upgraded)
+		readRow, err := q.GetInvocationReceipt(t.Context(), "int-read")
+		testutil.FailErr(t, "read upgraded int-read", err)
+		if readRow.OwnerStarted != 1 || readRow.Invoked.Valid || readRow.FailureRetryable != 1 {
+			t.Fatalf("int-read after upgrade = %+v, want owner_started=1 invoked=NULL retryable=1", readRow)
+		}
+		writeRow, err := q.GetInvocationReceipt(t.Context(), "int-write")
+		testutil.FailErr(t, "read upgraded int-write", err)
+		if writeRow.OwnerStarted != 1 || writeRow.Invoked.Valid || writeRow.FailureRetryable != 0 {
+			t.Fatalf("int-write after upgrade = %+v, want owner_started=1 invoked=NULL retryable=0", writeRow)
+		}
+	})
+}
+
+func TestRevision5UpgradesInterruptedRepeatFlagForRanCalls(t *testing.T) {
+	type caseSpec struct {
+		name             string
+		status           string
+		recoveryPolicy   string
+		failureCode      string
+		failureClass     string
+		invoked          int
+		initialRetryable int
+		wantInvoked      int64
+		wantRetryable    int64
+	}
+	cases := []caseSpec{
+		{
+			name: "ran_interrupted_write", status: "interrupted", recoveryPolicy: "abandon",
+			failureCode: "TOOL_OWNER_INTERRUPTED", failureClass: "interrupted",
+			invoked: 1, initialRetryable: 1, wantInvoked: 1, wantRetryable: 0,
+		},
+		{
+			name: "ran_interrupted_none", status: "interrupted", recoveryPolicy: "none",
+			failureCode: "TOOL_OWNER_INTERRUPTED", failureClass: "interrupted",
+			invoked: 1, initialRetryable: 1, wantInvoked: 1, wantRetryable: 1,
+		},
+		{
+			name: "refusal_keeps_flag", status: "rejected", recoveryPolicy: "abandon",
+			failureCode: "APPROVAL_REQUIRED", failureClass: "host_rejection",
+			invoked: 0, initialRetryable: 1, wantInvoked: 0, wantRetryable: 1,
+		},
+		{
+			name: "error_with_interrupted_code", status: "error", recoveryPolicy: "abandon",
+			failureCode: "TOOL_OWNER_INTERRUPTED", failureClass: "interrupted",
+			invoked: 1, initialRetryable: 1, wantInvoked: 1, wantRetryable: 0,
+		},
+	}
+
+	path := filepath.Join(t.TempDir(), "store.db")
+	source := releasedRevision4Store(t, path)
+	ord := 1
+	insertMsg := func(id, raw string) {
+		t.Helper()
+		_, err := source.ExecContext(t.Context(), `
+			INSERT INTO session_entries(id, session_id, ord, resource_kind, resource_id, created_at)
+			VALUES(?, 'fixture-session', ?, 'utterance', ?, '2026-01-01T00:00:05Z')`,
+			id, ord, id)
+		testutil.FailErr(t, "seed entry "+id, err)
+		_, err = source.ExecContext(t.Context(), `
+			INSERT INTO messages(id, entry_id, session_id, role, content, tool_result_json, origin, authority, trust_tier, ord, seq, ts)
+			VALUES(?, ?, 'fixture-session', 'tool', 'result', ?, 'tool', 'none', 'untrusted', ?, ?, '2026-01-01T00:00:05Z')`,
+			id, id, raw, ord, ord)
+		testutil.FailErr(t, "seed message "+id, err)
+		ord++
+	}
+	encodeResult := func(receiptID string, c caseSpec) string {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"content": "result",
+			"tool":    "write",
+			"invocation": map[string]any{
+				"id":              receiptID,
+				"status":          c.status,
+				"invoked":         c.invoked == 1,
+				"recovery_policy": c.recoveryPolicy,
+				"failure": map[string]any{
+					"code":      c.failureCode,
+					"class":     c.failureClass,
+					"retryable": c.initialRetryable == 1,
+				},
+			},
+		})
+		testutil.FailErr(t, "marshal tool_result_json "+receiptID, err)
+		return string(raw)
+	}
+	for _, c := range cases {
+		receiptID := "rcpt-" + c.name
+		_, err := source.ExecContext(t.Context(), `
+			INSERT INTO invocation_receipts (
+				id, project_id, session_id, tool_call_id, tool_name, contract_digest, args_digest,
+				owner, lifecycle, reversibility, evidence_policy, recovery_policy,
+				status, invoked, evidence_kind, failure_code, failure_class, failure_retryable,
+				failure_owner_ref, started_at, settled_at
+			) VALUES (
+				?, 'fixture-project', 'fixture-session', ?, 'write', 'cd', 'ad',
+				'filesystem', 'effect_attempt', 'reversible', 'attempt', ?,
+				?, ?, 'recovery', ?, ?, ?, 'filesystem', '2026-01-01T00:00:01Z', '2026-01-01T00:00:05Z'
+			)`, receiptID, "tc-"+c.name, c.recoveryPolicy, c.status, c.invoked, c.failureCode, c.failureClass, c.initialRetryable)
+		testutil.FailErr(t, "seed receipt "+c.name, err)
+		insertMsg("msg-matched-"+c.name, encodeResult(receiptID, c))
+		insertMsg("msg-orphan-"+c.name, encodeResult("gone-"+c.name, c))
+	}
+	testutil.FailErr(t, "close source", source.Close())
+
+	testutil.FailErr(t, "upgrade released store", UpgradeStaged(t.Context(), path))
+	upgraded, err := sql.Open("sqlite", path)
+	testutil.FailErr(t, "open upgraded store", err)
+	defer upgraded.Close()
+
+	q := New(upgraded)
+	wantBoolType := func(v int64) string {
+		if v == 1 {
+			return "true"
+		}
+		return "false"
+	}
+	for _, c := range cases {
+		row, err := q.GetInvocationReceipt(t.Context(), "rcpt-"+c.name)
+		testutil.FailErr(t, "read receipt "+c.name, err)
+		if !row.Invoked.Valid || row.Invoked.Int64 != c.wantInvoked || row.FailureRetryable != c.wantRetryable {
+			t.Errorf("%s receipt = (invoked=%+v, retryable=%d), want (%d, %d)",
+				c.name, row.Invoked, row.FailureRetryable, c.wantInvoked, c.wantRetryable)
+		}
+		for _, prefix := range []string{"msg-matched-", "msg-orphan-"} {
+			var invokedType, retryableType string
+			testutil.FailErr(t, "read "+prefix+c.name, upgraded.QueryRow(`
+				SELECT COALESCE(json_type(tool_result_json, '$.invocation.invoked'), ''),
+				       COALESCE(json_type(tool_result_json, '$.invocation.failure.retryable'), '')
+				FROM messages WHERE id = ?`, prefix+c.name).Scan(&invokedType, &retryableType))
+			if invokedType != wantBoolType(c.wantInvoked) || retryableType != wantBoolType(c.wantRetryable) {
+				t.Errorf("%s%s = (invoked=%q, retryable=%q), want (%q, %q)",
+					prefix, c.name, invokedType, retryableType, wantBoolType(c.wantInvoked), wantBoolType(c.wantRetryable))
+			}
+		}
+	}
+}

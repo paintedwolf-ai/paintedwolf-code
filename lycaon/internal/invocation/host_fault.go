@@ -29,9 +29,9 @@ func (e *SettlementRefusedError) Unwrap() error { return e.Violation }
 
 // refuseSettlement closes the receipt as a host fault. The owner's invoked
 // fact stands; the stated outcome is what the host could not record.
-func (r *SQLRecorder) refuseSettlement(ctx context.Context, id string, invoked bool, violation error) error {
+func (r *SQLRecorder) refuseSettlement(ctx context.Context, id string, invoked, invokedUnknown bool, violation error) error {
 	receipt, err := r.writeSettlement(ctx, id, Settlement{
-		Status: api.InvocationStatusError, Invoked: invoked, EvidenceKind: EvidenceKindHostFault,
+		Status: api.InvocationStatusError, Invoked: invoked, InvokedUnknown: invokedUnknown, EvidenceKind: EvidenceKindHostFault,
 		Failure: &api.InvocationFailure{Code: policycode.InvocationSettlementRefused.String(), Class: api.FailureClassHostFault},
 	})
 	if err != nil {
