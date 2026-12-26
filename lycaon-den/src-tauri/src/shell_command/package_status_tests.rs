@@ -43,6 +43,15 @@ fn status_accepts_exact_package_wrappers_without_bundle_links() {
 }
 
 #[test]
+fn every_manifest_size_the_package_may_have_is_admitted() {
+    let (directory, location) = stage();
+    let manifest = directory.path().join("opt/manifest.json");
+    crate::sidecar::manifest::assert_reader_shares_the_limit(&manifest, || {
+        status_with(&location, Err("no bundle".into())).installed
+    });
+}
+
+#[test]
 fn directories_nonexecutables_foreign_links_and_missing_helpers_are_not_installed() {
     for condition in ["directory", "nonexecutable", "foreign-link", "dangling-link", "missing-helper", "changed-wrapper", "manifest", "v1-manifest-without-payload", "v1-manifest-with-payload", "v2-manifest-without-payload", "future-v3-manifest"] {
         let (directory, location) = stage();

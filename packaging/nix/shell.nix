@@ -16,6 +16,7 @@ let
       (sourcePath + "/lycaon/internal/presence/unlock-lifetime.json")
       (lib.fileset.maybeMissing (sourcePath + "/lycaon/internal/shellcontract/contract.json"))
       (sourcePath + "/packaging/update-limits.json")
+      (sourcePath + "/packaging/linux/manifest/limits.json")
       (sourcePath + "/packaging/update-keys.json")
       (sourcePath + "/packaging/release-platforms.json")
     ];

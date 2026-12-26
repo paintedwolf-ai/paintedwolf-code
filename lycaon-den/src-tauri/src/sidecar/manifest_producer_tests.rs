@@ -1,4 +1,4 @@
-use super::{Manifest, MANIFEST_LIMIT};
+use super::Manifest;
 use std::{io::Cursor, path::Path};
 
 #[test]
@@ -6,10 +6,10 @@ fn shared_packaging_producer_manifest_is_admitted_and_executables_are_verified()
     let corpus =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/linux/manifest/testdata");
     for architecture in ["x86_64", "aarch64"] {
-        let raw = std::fs::read(corpus.join(format!("{architecture}.json"))).unwrap();
-        let manifest = Manifest::from_reader(
-            Cursor::new(&raw),
-            MANIFEST_LIMIT,
+        let path = corpus.join(format!("{architecture}.json"));
+        let raw = std::fs::read(&path).unwrap();
+        let manifest = Manifest::from_file(
+            &std::fs::File::open(&path).unwrap(),
             Path::new("/opt/painted-wolf-code"),
         )
         .unwrap();

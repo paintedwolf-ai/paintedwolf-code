@@ -2,59 +2,104 @@
 //! Unprotected native packages refuse fresh child work when package replacement
 //! changes the running desktop's installation.
 
-use super::manifest::{Manifest, VerifyError, MANIFEST_LIMIT};
-use std::io::Read;
+use super::manifest::{Manifest, DESKTOP};
+use super::SidecarStartError;
+use crate::linux_install::Ownership;
+use std::fs::File;
 use std::path::Path;
 
-use super::SidecarStartError;
-use crate::linux_install::{Ownership, QueryReason};
-
-pub(super) const RESTART_GUIDANCE: &str = "The installed package changed while this desktop was running. Quit Painted Wolf Code, finish any package operation, then open it from the installed desktop launcher. Your saved credentials are preserved.";
-pub(super) const UNVERIFIED_GUIDANCE: &str = "Painted Wolf Code could not confirm which package owns this installation, so it did not start new engine work. Wait for any package operation to finish, then try again. Your saved credentials are preserved.";
-
+/// What the person can do about an installed package that does not verify.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum RestartReason {
-    ManifestUnavailable,
-    DesktopIdentityChanged,
-    RunningImageUnavailable,
-    /// Not a restart requirement: the replacement check could not run, and a retry asks again.
-    OwnershipUnknown(QueryReason),
+pub(crate) enum PackageRefusal {
+    /// Another desktop is installed than the one that runs.
+    Replaced,
+    /// The running desktop is the installed one. Its package is damaged, or a package
+    /// operation has replaced only some of its files.
+    Unverifiable,
 }
 
-impl RestartReason {
-    pub(super) fn guidance(self) -> String {
-        let (copy, code) = match self {
-            Self::ManifestUnavailable => (RESTART_GUIDANCE, "manifest_unavailable"),
-            Self::DesktopIdentityChanged => (RESTART_GUIDANCE, "desktop_identity_changed"),
-            Self::RunningImageUnavailable => (RESTART_GUIDANCE, "running_image_unavailable"),
-            Self::OwnershipUnknown(_) => (UNVERIFIED_GUIDANCE, "package_ownership_unknown"),
-        };
-        format!("{copy} ({code})")
-    }
+/// Why no engine may start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Refusal {
+    Package(PackageRefusal),
+    /// The replacement check could not run, and a retry asks again.
+    OwnershipUnknown,
+}
 
-    pub(super) fn restart_required(self) -> bool {
-        !matches!(self, Self::OwnershipUnknown(_))
-    }
+/// Den says what to do from the kind. The cause is for the engine log.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Refused<Kind> {
+    pub(super) kind: Kind,
+    pub(super) cause: String,
+}
 
-    pub(super) fn start_error(self) -> SidecarStartError {
-        if self.restart_required() {
-            SidecarStartError::DesktopRestartRequired(self.guidance())
+impl PackageRefusal {
+    /// The advice depends on which desktop is installed now, not on what failed to verify.
+    pub(super) fn now(root: &Path, running: &File) -> Self {
+        if same_file(&root.join(DESKTOP), running) {
+            Self::Unverifiable
         } else {
-            SidecarStartError::InstallationUnverified(self.guidance())
+            Self::Replaced
         }
     }
 }
 
+impl Refusal {
+    pub(super) fn custody_mode(self) -> &'static str {
+        match self {
+            Self::Package(PackageRefusal::Replaced) => "restart_required",
+            Self::Package(PackageRefusal::Unverifiable) => "reinstall_required",
+            Self::OwnershipUnknown => "installation_unverified",
+        }
+    }
+}
+
+impl Refused<Refusal> {
+    fn unverifiable(cause: String) -> Self {
+        Self { kind: Refusal::Package(PackageRefusal::Unverifiable), cause }
+    }
+
+    pub(super) fn start_error(self) -> SidecarStartError {
+        match self.kind {
+            Refusal::Package(PackageRefusal::Replaced) => SidecarStartError::DesktopRestartRequired(self.cause),
+            Refusal::Package(PackageRefusal::Unverifiable) => SidecarStartError::DesktopReinstallRequired(self.cause),
+            Refusal::OwnershipUnknown => SidecarStartError::InstallationUnverified(self.cause),
+        }
+    }
+}
+
+/// The person is told what to do; the engine log keeps the reason.
+pub(crate) fn record_refusal(cause: &str) {
+    if let Some(path) = super::logging::engine_log_path() {
+        let line = format!("--- installation refused: {cause} ---\n");
+        let _ = crate::diagnostic_log::append(&path, line.as_bytes());
+    }
+}
+
+#[cfg(unix)]
+fn same_file(installed: &Path, running: &File) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(installed), Ok(running)) = (installed.metadata(), running.metadata()) else {
+        return false;
+    };
+    (installed.dev(), installed.ino()) == (running.dev(), running.ino())
+}
+
+#[cfg(not(unix))]
+fn same_file(_installed: &Path, _running: &File) -> bool {
+    false
+}
+
 /// Use the selected protected generation, or verify a mutable native package
 /// against the running desktop before admitting child work.
-pub(super) fn ensure_current() -> Result<(), RestartReason> {
+pub(super) fn ensure_current() -> Result<(), Refused<Refusal>> {
     selected_generation_current(crate::protected_launch::generation(), || {
         if !cfg!(target_os = "linux") {
             return Ok(());
         }
         match crate::linux_generation::running() {
             Ok(Some(_)) => return Ok(()),
-            Err(_) => return Err(RestartReason::RunningImageUnavailable),
+            Err(cause) => return Err(Refused::unverifiable(cause)),
             Ok(None) => {}
         }
         admit(crate::linux_install::installed(), || {
@@ -62,6 +107,7 @@ pub(super) fn ensure_current() -> Result<(), RestartReason> {
             verify_root(root, Path::new("/proc/self/exe"))
         })
     })
+    .inspect_err(|refused| record_refusal(&refused.cause))
 }
 
 fn selected_generation_current(
@@ -69,9 +115,9 @@ fn selected_generation_current(
         Option<crate::protected_launch::Generation>,
         crate::protected_launch::GenerationError,
     >,
-    mutable_package: impl FnOnce() -> Result<(), RestartReason>,
-) -> Result<(), RestartReason> {
-    match generation.map_err(|_| RestartReason::RunningImageUnavailable)? {
+    mutable_package: impl FnOnce() -> Result<(), Refused<Refusal>>,
+) -> Result<(), Refused<Refusal>> {
+    match generation.map_err(|error| Refused::unverifiable(error.to_string()))? {
         Some(_) => Ok(()),
         None => mutable_package(),
     }
@@ -80,47 +126,45 @@ fn selected_generation_current(
 /// Unknown ownership fails closed: the replacement check cannot be skipped by a slow database.
 fn admit(
     ownership: Ownership,
-    verify_package: impl FnOnce() -> Result<(), RestartReason>,
-) -> Result<(), RestartReason> {
+    verify_package: impl FnOnce() -> Result<(), Refused<PackageRefusal>>,
+) -> Result<(), Refused<Refusal>> {
     match ownership {
-        Ownership::Package(_) => verify_package(),
+        Ownership::Package(_) => verify_package().map_err(|refused| Refused {
+            kind: Refusal::Package(refused.kind),
+            cause: refused.cause,
+        }),
         Ownership::Unpackaged => Ok(()),
-        Ownership::Unknown(reason) => Err(RestartReason::OwnershipUnknown(reason)),
+        Ownership::Unknown(reason) => Err(Refused {
+            kind: Refusal::OwnershipUnknown,
+            cause: format!("package ownership unknown: {reason:?}"),
+        }),
     }
 }
 
-fn verify_root(root: &Path, running_exe: &Path) -> Result<(), RestartReason> {
-    let manifest = std::fs::File::open(root.join("manifest.json"))
-        .map_err(|_| RestartReason::ManifestUnavailable)?;
-    let running =
-        std::fs::File::open(running_exe).map_err(|_| RestartReason::RunningImageUnavailable)?;
-    verify_current(root, manifest, running)
-}
-
-fn verify_current(
-    root: &Path,
-    manifest: impl Read,
-    running: impl Read,
-) -> Result<(), RestartReason> {
-    let manifest = Manifest::from_reader(manifest, MANIFEST_LIMIT, root)
-        .map_err(|_| RestartReason::ManifestUnavailable)?;
-    if manifest.architecture != std::env::consts::ARCH {
-        return Err(RestartReason::ManifestUnavailable);
-    }
-    let desktop = root.join("bin/painted-wolf-code");
-    let expected = manifest
-        .executable(&desktop)
-        .ok_or(RestartReason::ManifestUnavailable)?;
-    expected.verify_reader(running).map_err(|err| match err {
-        VerifyError::ReadFailed => RestartReason::RunningImageUnavailable,
-        VerifyError::IdentityMismatch => RestartReason::DesktopIdentityChanged,
+fn verify_root(root: &Path, running_exe: &Path) -> Result<(), Refused<PackageRefusal>> {
+    let running = File::open(running_exe).map_err(|error| Refused {
+        kind: PackageRefusal::Unverifiable,
+        cause: format!("running desktop unreadable: {error}"),
+    })?;
+    verify_running(root, &running).map_err(|cause| Refused {
+        kind: PackageRefusal::now(root, &running),
+        cause,
     })
+}
+
+fn verify_running(root: &Path, running: &File) -> Result<(), String> {
+    let manifest = File::open(root.join("manifest.json"))
+        .map_err(|error| format!("manifest unreadable: {error}"))?;
+    Manifest::from_file(&manifest, root)?.verify_running(running)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sidecar::manifest::fixture_json;
+    use crate::linux_install::QueryReason;
+    use crate::sidecar::manifest::{assert_reader_shares_the_limit, fixture_json, oversized};
+    use crate::test_support::TempDir;
+    use std::path::PathBuf;
 
     #[test]
     fn selected_protected_generation_never_uses_package_ownership_for_admission() {
@@ -132,129 +176,166 @@ mod tests {
             Ok(())
         );
         assert_eq!(
-            selected_generation_current(
+            advice(selected_generation_current(
                 Err(crate::protected_launch::GenerationError::FrameUnavailable),
                 || panic!("package fallback ran")
-            ),
-            Err(RestartReason::RunningImageUnavailable)
+            )),
+            Some(Refusal::Package(PackageRefusal::Unverifiable))
         );
     }
 
     #[test]
     fn unprotected_admission_preserves_mutable_package_refusals() {
         assert_eq!(selected_generation_current(Ok(None), || Ok(())), Ok(()));
-        assert_eq!(
-            selected_generation_current(Ok(None), || Err(RestartReason::DesktopIdentityChanged)),
-            Err(RestartReason::DesktopIdentityChanged)
-        );
+        for kind in [PackageRefusal::Replaced, PackageRefusal::Unverifiable].map(Refusal::Package) {
+            let refused = || Err(Refused { kind, cause: "refused".into() });
+            assert_eq!(advice(selected_generation_current(Ok(None), refused)), Some(kind));
+        }
     }
 
-    fn manifest_for(root: &Path, image: &[u8]) -> Vec<u8> {
-        let desktop = root.join("bin/painted-wolf-code");
-        serde_json::to_vec(&fixture_json(
-            root,
-            std::env::consts::ARCH,
-            &[(&desktop, image)],
-            &[],
-        ))
-        .unwrap()
+    fn advice<Kind>(result: Result<(), Refused<Kind>>) -> Option<Kind> {
+        result.err().map(|refused| refused.kind)
     }
 
-    fn manifest(image: &[u8]) -> Vec<u8> {
-        manifest_for(Path::new("/opt/painted-wolf-code"), image)
+    fn manifest_for(root: &Path, image: &[u8]) -> serde_json::Value {
+        let desktop = root.join(DESKTOP);
+        fixture_json(root, std::env::consts::ARCH, &[(&desktop, image)], &[])
     }
 
-    fn stage_generation(root: &Path, image: &[u8]) -> std::path::PathBuf {
+    fn write_manifest(root: &Path, manifest: &serde_json::Value) {
+        std::fs::write(root.join("manifest.json"), serde_json::to_vec(manifest).unwrap()).unwrap();
+    }
+
+    /// Installs like a package manager: a new file takes the desktop's name.
+    fn install_desktop(root: &Path, image: &[u8]) -> PathBuf {
         std::fs::create_dir_all(root.join("bin")).unwrap();
-        let desktop = root.join("bin/painted-wolf-code");
-        std::fs::write(&desktop, image).unwrap();
-        std::fs::write(root.join("manifest.json"), manifest_for(root, image)).unwrap();
+        let desktop = root.join(DESKTOP);
+        let unpacked = root.join("bin/unpacked");
+        std::fs::write(&unpacked, image).unwrap();
+        std::fs::rename(&unpacked, &desktop).unwrap();
+        desktop
+    }
+
+    fn install(root: &Path, image: &[u8]) -> PathBuf {
+        let desktop = install_desktop(root, image);
+        write_manifest(root, &manifest_for(root, image));
         desktop
     }
 
     #[test]
     fn fresh_install_with_sealed_manifest_starts_without_restart() {
-        let dir = crate::test_support::TempDir::new("fresh-install-v2");
-        let desktop = stage_generation(dir.path(), b"fresh desktop image");
+        let dir = TempDir::new("fresh-install-v2");
+        let desktop = install(dir.path(), b"fresh desktop image");
         assert_eq!(verify_root(dir.path(), &desktop), Ok(()));
     }
 
     #[test]
-    fn old_parent_is_refused_after_package_replacement_and_new_parent_succeeds() {
-        let root = Path::new("/opt/painted-wolf-code");
-        let current = manifest(b"desktop B");
-        assert_eq!(
-            verify_current(root, current.as_slice(), b"desktop A".as_slice()),
-            Err(RestartReason::DesktopIdentityChanged)
-        );
-        assert_eq!(
-            verify_current(root, current.as_slice(), b"desktop B".as_slice()),
-            Ok(())
-        );
-        assert_eq!(
-            verify_current(root, current.as_slice(), b"tampered".as_slice()),
-            Err(RestartReason::DesktopIdentityChanged)
-        );
-    }
-
-    #[test]
-    fn incomplete_or_wrong_installation_is_recoverable() {
-        let root = Path::new("/opt/painted-wolf-code");
-        for raw in [b"{".as_slice(), b"{}".as_slice()] {
-            assert_eq!(
-                verify_current(root, raw, b"desktop".as_slice()),
-                Err(RestartReason::ManifestUnavailable)
-            );
-        }
-        assert_eq!(
-            verify_current(
-                Path::new("/other"),
-                manifest(b"desktop").as_slice(),
-                b"desktop".as_slice()
-            ),
-            Err(RestartReason::ManifestUnavailable)
-        );
+    fn every_manifest_size_the_package_may_have_is_admitted() {
+        let dir = TempDir::new("installation-manifest-limit");
+        let desktop = install(dir.path(), b"desktop");
+        assert_reader_shares_the_limit(&dir.path().join("manifest.json"), || {
+            verify_root(dir.path(), &desktop).is_ok()
+        });
     }
 
     #[test]
     fn unknown_ownership_refuses_without_skipping_to_unpackaged_admission() {
-        let refused = admit(Ownership::Unknown(QueryReason::TimedOut), || panic!("no package to verify"));
-        assert_eq!(refused, Err(RestartReason::OwnershipUnknown(QueryReason::TimedOut)));
-        let reason = refused.unwrap_err();
-        assert!(!reason.restart_required());
+        let refused = admit(Ownership::Unknown(QueryReason::TimedOut), || panic!("no package to verify"))
+            .unwrap_err();
+        assert_eq!(refused.kind, Refusal::OwnershipUnknown);
         assert!(matches!(
-            reason.start_error(),
+            refused.start_error(),
             SidecarStartError::InstallationUnverified(_)
         ));
         assert_eq!(admit(Ownership::Unpackaged, || panic!("no package to verify")), Ok(()));
-        let changed = RestartReason::DesktopIdentityChanged;
-        assert!(matches!(
-            changed.start_error(),
-            SidecarStartError::DesktopRestartRequired(_)
-        ));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_advice_follows_which_desktop_is_installed_whatever_does_not_verify() {
+        type Damage = fn(&Path);
+        let damages: [(&str, Damage); 5] = [
+            ("missing", |root| std::fs::remove_file(root.join("manifest.json")).unwrap()),
+            ("not JSON", |root| std::fs::write(root.join("manifest.json"), b"{").unwrap()),
+            ("too large", |root| {
+                std::fs::write(root.join("manifest.json"), oversized()).unwrap()
+            }),
+            ("other architecture", |root| {
+                let mut manifest = manifest_for(root, b"desktop A");
+                manifest["architecture"] = serde_json::json!("other");
+                write_manifest(root, &manifest);
+            }),
+            ("other desktop", |root| write_manifest(root, &manifest_for(root, b"other"))),
+        ];
+        for (name, damage) in damages {
+            let dir = TempDir::new("installation-advice");
+            let root = dir.path();
+            let running = File::open(install(root, b"desktop A")).unwrap();
+            damage(root);
+            assert!(verify_running(root, &running).is_err(), "{name}");
+            assert_eq!(PackageRefusal::now(root, &running), PackageRefusal::Unverifiable, "{name}");
+            install(root, b"desktop B");
+            damage(root);
+            assert!(verify_running(root, &running).is_err(), "{name}");
+            assert_eq!(PackageRefusal::now(root, &running), PackageRefusal::Replaced, "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_half_replaced_package_is_refused_alike_whichever_file_came_first() {
+        let dir = TempDir::new("half-replaced-package");
+        let root = dir.path();
+        let admission = |running: &File| {
+            verify_running(root, running).map_err(|_| PackageRefusal::now(root, running))
+        };
+        let opened = || File::open(root.join(DESKTOP)).unwrap();
+
+        // The new manifest is there, the new desktop is not.
+        install(root, b"desktop A");
+        let old = opened();
+        write_manifest(root, &manifest_for(root, b"desktop B"));
+        assert_eq!(admission(&old), Err(PackageRefusal::Unverifiable));
+        install_desktop(root, b"desktop B");
+        assert_eq!(admission(&old), Err(PackageRefusal::Replaced));
+        assert_eq!(admission(&opened()), Ok(()));
+
+        // The new desktop is there and was opened, the new manifest is not.
+        install_desktop(root, b"desktop C");
+        let new = opened();
+        assert_eq!(admission(&new), Err(PackageRefusal::Unverifiable));
+        write_manifest(root, &manifest_for(root, b"desktop C"));
+        assert_eq!(admission(&new), Ok(()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_desktop_is_refused_until_the_installed_one_runs() {
+        let dir = TempDir::new("package-replacement");
+        let running = File::open(install(dir.path(), b"desktop A")).unwrap();
+        let installed = File::open(install(dir.path(), b"desktop B")).unwrap();
+        assert!(verify_running(dir.path(), &running).is_err());
+        assert_eq!(PackageRefusal::now(dir.path(), &running), PackageRefusal::Replaced);
+        assert_eq!(verify_running(dir.path(), &installed), Ok(()));
+    }
+
+    #[cfg(unix)]
     #[test]
     fn unknown_versions_and_mismatched_or_unsealed_payloads_are_refused() {
-        let root = Path::new("/opt/painted-wolf-code");
-        let desktop = root.join("bin/painted-wolf-code");
-        let base = fixture_json(root, std::env::consts::ARCH, &[(&desktop, b"desktop")], &[]);
+        let dir = TempDir::new("installation-shapes");
+        let root = dir.path();
+        let desktop = install(root, b"desktop");
+        let base = manifest_for(root, b"desktop");
+        let refused = |manifest: &serde_json::Value| {
+            write_manifest(root, manifest);
+            assert_eq!(advice(verify_root(root, &desktop)), Some(PackageRefusal::Unverifiable));
+        };
         for version in [0u32, 1, 3, 99] {
             let mut bad = base.clone();
             bad["format_version"] = serde_json::json!(version);
-            let raw = serde_json::to_vec(&bad).unwrap();
-            assert_eq!(
-                verify_current(root, raw.as_slice(), b"desktop".as_slice()),
-                Err(RestartReason::ManifestUnavailable)
-            );
-            if version != 1 {
-                bad.as_object_mut().unwrap().remove("payload");
-                let raw_no_payload = serde_json::to_vec(&bad).unwrap();
-                assert_eq!(
-                    verify_current(root, raw_no_payload.as_slice(), b"desktop".as_slice()),
-                    Err(RestartReason::ManifestUnavailable)
-                );
-            }
+            refused(&bad);
+            bad.as_object_mut().unwrap().remove("payload");
+            refused(&bad);
         }
         for mutate in [
             |m: &mut serde_json::Value| {
@@ -272,54 +353,34 @@ mod tests {
             |m: &mut serde_json::Value| {
                 m["unknown_field"] = serde_json::json!(true);
             },
+            |m: &mut serde_json::Value| {
+                m["install_root"] = serde_json::json!("/other");
+            },
         ] {
             let mut bad = base.clone();
             mutate(&mut bad);
-            let raw = serde_json::to_vec(&bad).unwrap();
-            assert_eq!(
-                verify_current(root, raw.as_slice(), b"desktop".as_slice()),
-                Err(RestartReason::ManifestUnavailable)
-            );
+            refused(&bad);
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn comparison_reads_the_open_image_after_its_path_is_replaced() {
-        let directory = crate::test_support::TempDir::new("package-replacement");
-        let desktop = stage_generation(directory.path(), b"desktop A");
-        let running = std::fs::File::open(&desktop).unwrap();
-        std::fs::remove_file(&desktop).unwrap();
-        stage_generation(directory.path(), b"desktop B");
-        let current = std::fs::File::open(directory.join("manifest.json")).unwrap();
-        assert_eq!(
-            verify_current(directory.path(), current, running),
-            Err(RestartReason::DesktopIdentityChanged)
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn protected_launch_view_keeps_running_across_host_package_upgrade() {
-        let directory = crate::test_support::TempDir::new("protected-launch-upgrade");
+        let directory = TempDir::new("protected-launch-upgrade");
         let protected_view = directory.join("protected-opt");
         let host_mutable_root = directory.join("host-opt");
-        let launched_desktop = stage_generation(&protected_view, b"generation A desktop");
-        stage_generation(&host_mutable_root, b"generation A desktop");
+        let launched_desktop = install(&protected_view, b"generation A desktop");
+        install(&host_mutable_root, b"generation A desktop");
 
         // Host upgrades `/opt/painted-wolf-code` in the host mount namespace to generation B,
         // while the protected desktop's private mount namespace keeps its `/opt/painted-wolf-code`
         // view bound to the immutable generation A directory it started from.
-        stage_generation(&host_mutable_root, b"generation B desktop");
+        install(&host_mutable_root, b"generation B desktop");
 
         assert_eq!(verify_root(&protected_view, &launched_desktop), Ok(()));
         assert_eq!(
-            verify_current(
-                &host_mutable_root,
-                std::fs::File::open(host_mutable_root.join("manifest.json")).unwrap(),
-                std::fs::File::open(&launched_desktop).unwrap(),
-            ),
-            Err(RestartReason::DesktopIdentityChanged)
+            advice(verify_root(&host_mutable_root, &launched_desktop)),
+            Some(PackageRefusal::Replaced)
         );
     }
 }

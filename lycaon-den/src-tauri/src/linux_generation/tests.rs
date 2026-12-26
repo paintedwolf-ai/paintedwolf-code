@@ -63,6 +63,16 @@ fn generation_requires_sealed_format_2_and_refuses_other_versions() {
 }
 
 #[test]
+fn every_manifest_size_the_package_may_have_is_admitted() {
+    let temporary = crate::test_support::TempDir::new("nix-manifest-limit");
+    let desktop = fixture(&temporary, b"desktop", b"\x7fELFhelper");
+    let root = desktop.parent().unwrap().parent().unwrap();
+    crate::sidecar::manifest::assert_reader_shares_the_limit(&root.join("manifest.json"), || {
+        capture(&desktop, File::open(&desktop).unwrap()).is_ok()
+    });
+}
+
+#[test]
 fn generation_is_bound_to_the_running_descriptor_after_profile_switch() {
     let temporary = crate::test_support::TempDir::new("nix-generation");
     let first = fixture(&temporary.join("A"), b"desktop A", b"\x7fELFhelper A");

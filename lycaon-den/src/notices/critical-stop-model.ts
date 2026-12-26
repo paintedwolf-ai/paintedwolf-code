@@ -102,8 +102,8 @@ export const ENGINE_STOPPED_STOP_CODE = "engine_stopped";
 export function engineStoppedCriticalStop(
   engine: Extract<EngineState, { state: "stopped" }>,
 ): CriticalStopSpec {
-  if (engine.restart_required) {
-    return offlineCriticalStop("desktop_restart_required");
+  if (engine.installation) {
+    return offlineCriticalStop(engine.installation);
   }
   const copy = CLIENT_NOTICES.engine_stopped;
   const exited = `The engine ${engine.exit.description}.`;
