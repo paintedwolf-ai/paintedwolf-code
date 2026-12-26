@@ -2510,6 +2510,9 @@ func TestPortGrantBetweenPrepareAndPublishNeverApprovesSecret(t *testing.T) {
 		broker, cp, _ := newPortDecisionBroker(t)
 		key, err := approvalstate.PortAskKey(perm.Key(listenAxisKey))
 		testutil.FailErr(t, "PortAskKey shared", err)
+		cp.mu.Lock()
+		cp.states["cp-shared"] = &hitl.CheckpointResponse{CheckpointID: "cp-shared", Status: hitl.DecisionStatusPending}
+		cp.mu.Unlock()
 		broker.Listen.RegisterPending("sess-1", key, "cp-shared")
 
 		done := make(chan tools.LocalListenResult, 1)
@@ -2524,7 +2527,7 @@ func TestPortGrantBetweenPrepareAndPublishNeverApprovesSecret(t *testing.T) {
 			}
 			done <- res
 		}()
-		testutil.WaitFor(t, "joiner polls open shared card", func() bool { return cp.pollCount("cp-shared") >= 1 })
+		testutil.WaitFor(t, "joiner polls open shared card", func() bool { return cp.pollCount("cp-shared") >= 2 })
 		cp.resolve("cp-shared", &hitl.CheckpointResponse{
 			Status: hitl.DecisionStatusApproved, Result: &hitl.DecisionResult{Approved: true},
 		})
