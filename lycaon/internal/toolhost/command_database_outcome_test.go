@@ -1,20 +1,16 @@
 package toolhost
 
 import (
-	"bytes"
-	"errors"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/recordcommits"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 )
 
-type failingWriter struct{ err error }
-
-func (f failingWriter) Write([]byte) (int, error) { return 0, f.err }
-
-func TestWriteRecordOutcomeNotices(t *testing.T) {
+func TestRecordOutcomeNoticesCollectedAndRenderedFromCatalog(t *testing.T) {
 	t.Parallel()
 
 	records := []recordcommits.Record{
@@ -47,38 +43,69 @@ func TestWriteRecordOutcomeNotices(t *testing.T) {
 		},
 	}
 
-	var buf bytes.Buffer
-	if err := writeRecordOutcomeNotices(&buf, records); err != nil {
-		t.Fatalf("writeRecordOutcomeNotices: %v", err)
+	raw := recordcommits.OutcomeNotices(records)
+	facts := make([]guidance.RecordOutcomeNotice, len(raw))
+	for i, n := range raw {
+		facts[i] = guidance.RecordOutcomeNotice{Relation: string(n.Relation), RowID: n.RowID, Outcome: n.Outcome}
 	}
-	got := buf.String()
-	for _, want := range []string{
-		"path_reservations src/a.go: held by another worker; not reserved\n",
-		"path_reservations src/c.go: stored under normalized path\n",
-		"path_reservations: held by another worker; not reserved\n",
-		"path_reservations src/d.go: held by another worker; not reserved\n",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("output missing %q:\n%s", want, got)
-		}
+	lines := guidance.RenderRecordOutcomeNotices(facts)
+	want := []string{
+		"path_reservations src/a.go: held by another worker; not reserved",
+		"path_reservations src/c.go: stored under normalized path",
+		"path_reservations: held by another worker; not reserved",
+		"path_reservations src/d.go: held by another worker; not reserved",
 	}
-	for _, unwanted := range []string{"src/b.go", "src/skip.go", "unknown_relation", "src/refused.go"} {
-		if strings.Contains(got, unwanted) {
-			t.Fatalf("output unexpectedly contained %q:\n%s", unwanted, got)
-		}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("RenderRecordOutcomeNotices = %#v, want %#v", lines, want)
 	}
+}
 
-	wantErr := errors.New("write failed")
-	if err := writeRecordOutcomeNotices(failingWriter{err: wantErr}, records[:1]); !errors.Is(err, wantErr) {
-		t.Fatalf("write error with RowID = %v, want %v", err, wantErr)
+// Every relation declaring outcome_notices in the catalog has every declared
+// outcome collected by recordcommits.OutcomeNotices and rendered by
+// guidance.RenderRecordOutcomeNotices for every write-admitting context.
+func TestEveryRelationOutcomeNoticeIsCollectedAndRendered(t *testing.T) {
+	t.Parallel()
+	writeContexts := []recordrelations.WriteContext{
+		recordrelations.WriteContextForegroundSQLite,
+		recordrelations.WriteContextForegroundPython,
 	}
-	noRowID := []recordcommits.Record{{
-		CommitOutcome: &recordcommits.Outcome{
-			Status: recordcommits.StatusUnchanged,
-			Rows:   []recordcommits.RowResult{{Relation: recordrelations.PathReservations, Outcome: "blocked"}},
-		},
-	}}
-	if err := writeRecordOutcomeNotices(failingWriter{err: wantErr}, noRowID); !errors.Is(err, wantErr) {
-		t.Fatalf("write error without RowID = %v, want %v", err, wantErr)
+	for _, ctx := range writeContexts {
+		if !ctx.AdmitsWrite() {
+			t.Fatalf("expected %s to admit writes", ctx)
+		}
+	}
+	checked := 0
+	for _, rel := range recordrelations.All() {
+		if rel.Write == nil || len(rel.Write.OutcomeNotices) == 0 {
+			continue
+		}
+		for outcome, wantText := range rel.Write.OutcomeNotices {
+			checked++
+			for _, partKind := range []string{"commit", "end"} {
+				rec := recordcommits.Record{}
+				o := &recordcommits.Outcome{
+					Status: recordcommits.StatusUnchanged,
+					Rows:   []recordcommits.RowResult{{Relation: rel.Name, RowID: "row-1", Outcome: outcome}},
+				}
+				if partKind == "commit" {
+					rec.CommitOutcome = o
+				} else {
+					rec.EndOutcome = o
+				}
+				collected := recordcommits.OutcomeNotices([]recordcommits.Record{rec})
+				if len(collected) != 1 || collected[0].Relation != rel.Name || collected[0].RowID != "row-1" || collected[0].Outcome != outcome {
+					t.Fatalf("%s/%s (%s): OutcomeNotices = %+v", rel.Name, outcome, partKind, collected)
+				}
+				rendered := guidance.RenderRecordOutcomeNotices([]guidance.RecordOutcomeNotice{{
+					Relation: string(collected[0].Relation), RowID: collected[0].RowID, Outcome: collected[0].Outcome,
+				}})
+				if len(rendered) != 1 || !strings.Contains(rendered[0], "row-1") || !strings.Contains(rendered[0], strings.TrimSpace(wantText)) {
+					t.Fatalf("%s/%s (%s): RenderRecordOutcomeNotices = %#v, want %q", rel.Name, outcome, partKind, rendered, wantText)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one relation with declared outcome_notices")
 	}
 }

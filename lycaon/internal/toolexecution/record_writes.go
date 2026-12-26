@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -53,6 +54,35 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 		},
 	}
 	return host
+}
+
+// collectOutcomeNotices gathers declared relation outcome notices across all
+// record commits settled for this tool call (sqlite3, Python, or End) and
+// records them on the tool result's structured facts.
+func (r *Records) collectOutcomeNotices(ctx context.Context, tc tools.ToolContext) {
+	if r == nil || r.writes.Store == nil || tc.Effects.Out == nil {
+		return
+	}
+	sessionID := strings.TrimSpace(tc.Identity.SessionID)
+	toolCallID := strings.TrimSpace(tc.Identity.ToolCallID)
+	if sessionID == "" || toolCallID == "" {
+		return
+	}
+	notices, err := r.writes.Store.CallOutcomeNotices(context.WithoutCancel(ctx), sessionID, toolCallID)
+	if err != nil || len(notices) == 0 {
+		return
+	}
+	facts := make([]guidance.RecordOutcomeNotice, len(notices))
+	for i, n := range notices {
+		facts[i] = guidance.RecordOutcomeNotice{
+			Relation: string(n.Relation),
+			RowID:    n.RowID,
+			Outcome:  n.Outcome,
+		}
+	}
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		out.Facts = out.Facts.WithRecordOutcomeNotices(facts...)
+	})
 }
 
 // writeMode is the mode for record writes. A read scope is about files. A worker

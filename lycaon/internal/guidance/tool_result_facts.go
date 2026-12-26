@@ -1,14 +1,17 @@
 package guidance
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/indexwatch"
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,6 +42,54 @@ type ToolResultFacts struct {
 	// IndexWatch is the Git index a command started with; post-invoke guidance
 	// releases it.
 	IndexWatch indexwatch.Snapshot
+	// RecordOutcomeNotices holds committed row outcomes whose relation declares
+	// a caller-facing notice in its YAML specification.
+	RecordOutcomeNotices []RecordOutcomeNotice
+}
+
+// RecordOutcomeNotice identifies one committed row outcome to surface in tool
+// result feedback.
+type RecordOutcomeNotice struct {
+	Relation string `json:"relation"`
+	RowID    string `json:"row"`
+	Outcome  string `json:"outcome"`
+}
+
+// WithRecordOutcomeNotices appends unique record outcome notices in order.
+func (f ToolResultFacts) WithRecordOutcomeNotices(notices ...RecordOutcomeNotice) ToolResultFacts {
+	if len(notices) == 0 {
+		return f
+	}
+	out := slices.Clone(f.RecordOutcomeNotices)
+	for _, notice := range notices {
+		if !slices.Contains(out, notice) {
+			out = append(out, notice)
+		}
+	}
+	f.RecordOutcomeNotices = out
+	return f
+}
+
+// RenderRecordOutcomeNotices renders each declared outcome notice from its
+// relation's YAML outcome_notices specification.
+func RenderRecordOutcomeNotices(notices []RecordOutcomeNotice) []string {
+	var lines []string
+	for _, n := range notices {
+		rel, ok := recordrelations.Lookup(n.Relation)
+		if !ok || rel.Write == nil {
+			continue
+		}
+		text := strings.TrimSpace(rel.Write.OutcomeNotice(n.Outcome))
+		if text == "" {
+			continue
+		}
+		if n.RowID != "" {
+			lines = append(lines, fmt.Sprintf("%s %s: %s", n.Relation, n.RowID, text))
+		} else {
+			lines = append(lines, fmt.Sprintf("%s: %s", n.Relation, text))
+		}
+	}
+	return lines
 }
 
 // PythonReferencePlaces identifies one portable execution so repeated facts
@@ -227,6 +278,7 @@ func (f ToolResultFacts) Merge(other ToolResultFacts) ToolResultFacts {
 	}
 	next = next.WithPythonReferencePlaces(other.PythonUnresolvedPlaces...)
 	next = next.WithPythonOutsidePaths(other.PythonOutsidePaths)
+	next = next.WithRecordOutcomeNotices(other.RecordOutcomeNotices...)
 	next.Confine = f.Confine.Merge(other.Confine)
 	next.CommandExitedZero = f.CommandExitedZero || other.CommandExitedZero
 	if other.IndexWatch.Active() {

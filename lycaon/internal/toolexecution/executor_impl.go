@@ -34,6 +34,7 @@ func (e *Executor) Invoke(ctx context.Context, qualifiedName string, args map[st
 	args = capabilityrequest.CanonicalArguments(args)
 	tc.BeginInvocation()
 	defer func() {
+		e.Records.collectOutcomeNotices(ctx, tc)
 		tc.Effects.Secrets.Finish(ctx)
 		if tc.Effects.Out != nil {
 			_ = tc.Effects.Out.CloseChangedFilesSpool()

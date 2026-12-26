@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // TestImplementerReservesAndReleasesPathsAsRows proves an implementer worker
@@ -142,17 +144,22 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	f.seed("src/c.go", "package src\n")
 	f.seed("src/d.go", "package src\n")
 
-	commandResult := func(sessionID, callID string) command.ProgramOutcome {
+	toolContent := func(sessionID, callID string) string {
 		t.Helper()
 		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
 		testutil.FailErr(t, "load worker transcript", err)
 		for _, msg := range messages {
 			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
-				return f.h.SettledCommandOutcome(t, sessionID, msg.ToolResult.Content)
+				return msg.ToolResult.Content
 			}
 		}
 		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
-		return command.ProgramOutcome{}
+		return ""
+	}
+	commandResult := func(sessionID, callID string) (command.ProgramOutcome, string) {
+		t.Helper()
+		raw := toolContent(sessionID, callID)
+		return f.h.SettledCommandOutcome(t, sessionID, raw), raw
 	}
 
 	// Worker A reserves src/a.go.
@@ -189,23 +196,26 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 		t.Fatal("task B not found")
 	}
 
-	mixedOut := commandResult(taskB.ChildSessionID, mixedCall.ID)
+	mixedOut, mixedRaw := commandResult(taskB.ChildSessionID, mixedCall.ID)
 	if mixedOut.Status != 0 {
 		t.Fatalf("mixed insert status = %d, want 0 (out=%+v)", mixedOut.Status, mixedOut)
 	}
-	if !strings.Contains(mixedOut.Stdout, "src/a.go") || !strings.Contains(mixedOut.Stdout, "held by another worker") {
-		t.Fatalf("mixed insert stdout = %q, want src/a.go named as held by another worker", mixedOut.Stdout)
+	if strings.TrimSpace(mixedOut.Stdout) != "" || strings.TrimSpace(mixedOut.Stderr) != "" {
+		t.Fatalf("mixed insert must not add notice to stdout/stderr: stdout=%q stderr=%q", mixedOut.Stdout, mixedOut.Stderr)
 	}
-	if strings.Contains(mixedOut.Stdout, "src/b.go") {
-		t.Fatalf("mixed insert stdout = %q, must not report free path src/b.go as blocked", mixedOut.Stdout)
+	if strings.Count(mixedRaw, "path_reservations src/a.go: held by another worker; not reserved") != 1 {
+		t.Fatalf("mixed insert tool result = %q, want src/a.go named once as held by another worker", mixedRaw)
+	}
+	if strings.Contains(mixedRaw, "path_reservations src/b.go:") {
+		t.Fatalf("mixed insert tool result = %q, must not report free path src/b.go as blocked", mixedRaw)
 	}
 
-	freeOut := commandResult(taskB.ChildSessionID, freeCall.ID)
+	freeOut, freeRaw := commandResult(taskB.ChildSessionID, freeCall.ID)
 	if freeOut.Status != 0 {
 		t.Fatalf("all-free insert status = %d, want 0 (out=%+v)", freeOut.Status, freeOut)
 	}
-	if strings.TrimSpace(freeOut.Stdout) != "" {
-		t.Fatalf("all-free insert stdout = %q, want empty", freeOut.Stdout)
+	if strings.TrimSpace(freeOut.Stdout) != "" || strings.Contains(freeRaw, "held by another worker") {
+		t.Fatalf("all-free insert stdout=%q raw=%q, want clean", freeOut.Stdout, freeRaw)
 	}
 
 	// Verify partial success: b.go and c.go are reserved by B, a.go stays held by A.
@@ -250,13 +260,16 @@ func TestPathReservationCommandReportsBlockedOutcomes(t *testing.T) {
 	f.run("instruct_worker", map[string]any{"worker": "worker-b", "instructions": "Reserve src/d.go"})
 	f.drain()
 
-	staleOut := commandResult(taskB.ChildSessionID, staleInsertCall.ID)
+	staleOut, staleRaw := commandResult(taskB.ChildSessionID, staleInsertCall.ID)
 	if staleOut.Status != 0 {
 		t.Fatalf("stale-board insert status = %d, want 0 (out=%+v)", staleOut.Status, staleOut)
 	}
-	if !strings.Contains(staleOut.Stdout, "src/d.go") || !strings.Contains(staleOut.Stdout, "held by another worker") {
+	if strings.TrimSpace(staleOut.Stdout) != "" {
+		t.Fatalf("stale-board insert stdout = %q, want empty", staleOut.Stdout)
+	}
+	if strings.Count(staleRaw, "path_reservations src/d.go: held by another worker; not reserved") != 1 {
 		heldAfterStale, _ := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
-		t.Fatalf("stale-board insert stdout = %q, want src/d.go named as held by another worker (heldBefore=%+v heldAfter=%+v roundsB=%+v)", staleOut.Stdout, heldBeforeStale, heldAfterStale, f.worker("worker-b").Rounds)
+		t.Fatalf("stale-board insert tool result = %q, want src/d.go named once as held by another worker (heldBefore=%+v heldAfter=%+v roundsB=%+v)", staleRaw, heldBeforeStale, heldAfterStale, f.worker("worker-b").Rounds)
 	}
 }
 
@@ -271,17 +284,22 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	f.seed("src/b.go", "package src\n")
 	f.seed("src/c.go", "package src\n")
 
-	commandResult := func(sessionID, callID string) command.ProgramOutcome {
+	toolContent := func(sessionID, callID string) string {
 		t.Helper()
 		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
 		testutil.FailErr(t, "load worker transcript", err)
 		for _, msg := range messages {
 			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
-				return f.h.SettledCommandOutcome(t, sessionID, msg.ToolResult.Content)
+				return msg.ToolResult.Content
 			}
 		}
 		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
-		return command.ProgramOutcome{}
+		return ""
+	}
+	commandResult := func(sessionID, callID string) (command.ProgramOutcome, string) {
+		t.Helper()
+		raw := toolContent(sessionID, callID)
+		return f.h.SettledCommandOutcome(t, sessionID, raw), raw
 	}
 
 	// Two separate commands in Worker A's round:
@@ -303,14 +321,17 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	if !found {
 		t.Fatal("task A not found")
 	}
-	insertOut := commandResult(taskA.ChildSessionID, insertCall.ID)
+	insertOut, insertRaw := commandResult(taskA.ChildSessionID, insertCall.ID)
 	if insertOut.Status != 0 {
 		t.Fatalf("normalized insert status = %d, want 0 (out=%+v)", insertOut.Status, insertOut)
 	}
+	if strings.TrimSpace(insertOut.Stdout) != "" {
+		t.Fatalf("normalized insert stdout = %q, want empty", insertOut.Stdout)
+	}
 
-	// Verify Command 1's stdout answer names each stored normalized path.
+	// Verify Command 1's tool result feedback names each stored normalized path.
 	var stored []string
-	for _, line := range strings.Split(strings.TrimSpace(insertOut.Stdout), "\n") {
+	for _, line := range strings.Split(strings.TrimSpace(insertRaw), "\n") {
 		line = strings.TrimSpace(line)
 		const prefix = "path_reservations "
 		if !strings.HasPrefix(line, prefix) {
@@ -324,10 +345,10 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	}
 	wantStored := []string{"src/a.go", "src/b.go", "src/c.go"}
 	if len(stored) != len(wantStored) || stored[0] != wantStored[0] || stored[1] != wantStored[1] || stored[2] != wantStored[2] {
-		t.Fatalf("stored paths parsed from insert stdout = %v, want %v (stdout=%q)", stored, wantStored, insertOut.Stdout)
+		t.Fatalf("stored paths parsed from insert result = %v, want %v (raw=%q)", stored, wantStored, insertRaw)
 	}
 
-	deleteOut := commandResult(taskA.ChildSessionID, deleteCall.ID)
+	deleteOut, _ := commandResult(taskA.ChildSessionID, deleteCall.ID)
 	if deleteOut.Status != 0 {
 		t.Fatalf("release status = %d, want 0 (out=%+v)", deleteOut.Status, deleteOut)
 	}
@@ -347,9 +368,9 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 	if !found {
 		t.Fatal("task B not found")
 	}
-	claimOut := commandResult(taskB.ChildSessionID, claimCall.ID)
-	if claimOut.Status != 0 || strings.TrimSpace(claimOut.Stdout) != "" {
-		t.Fatalf("worker B claim = (status=%d, stdout=%q), want (0, empty)", claimOut.Status, claimOut.Stdout)
+	claimOut, claimRaw := commandResult(taskB.ChildSessionID, claimCall.ID)
+	if claimOut.Status != 0 || strings.TrimSpace(claimOut.Stdout) != "" || strings.Contains(claimRaw, "path_reservations ") {
+		t.Fatalf("worker B claim = (status=%d, stdout=%q, raw=%q), want clean", claimOut.Status, claimOut.Stdout, claimRaw)
 	}
 	held, err := f.h.Boards.Calls.ListActiveReservations(f.ctx, f.sess.ID)
 	testutil.FailErr(t, "list active reservations for B", err)
@@ -360,5 +381,104 @@ func TestPathReservationCommandReportsNormalizedPathForRelease(t *testing.T) {
 		if r.Agent != jobB {
 			t.Fatalf("reservation %q held by %q, want %q", r.Path, r.Agent, jobB)
 		}
+	}
+}
+
+// TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython proves that blocked
+// and normalized outcome notices are reported once in tool-result feedback
+// across sqlite3 -json, pipes, and Python without corrupting stdout or stderr.
+func TestPathReservationNoticesAcrossSQLiteJSONPipeAndPython(t *testing.T) {
+	f := newWorkerFlow(t, "path-reservations-all-entries")
+	testutil.FailErr(t, "mkdir src", os.MkdirAll(filepath.Join(f.dir, "src"), 0o755))
+	for _, file := range []string{"src/a.go", "src/b.go", "src/c.go", "src/d.go", "src/e.go", "src/f.go", "src/g.go"} {
+		f.seed(file, "package src\n")
+	}
+
+	toolContent := func(sessionID, callID string) string {
+		t.Helper()
+		messages, err := f.h.Store.Transcript.GetMessages(f.ctx, sessionID)
+		testutil.FailErr(t, "load worker transcript", err)
+		for _, msg := range messages {
+			if msg.ToolResult != nil && msg.ToolResult.ToolCallID == callID {
+				return msg.ToolResult.Content
+			}
+		}
+		t.Fatalf("missing tool result for call %s in session %s", callID, sessionID)
+		return ""
+	}
+
+	// Worker A holds src/a.go.
+	f.scripts.Push("implementer",
+		commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/a.go')"`),
+		delivers("complete", "Reserved src/a.go"),
+	)
+	f.start("worker-a", "implementer", "Reserve src/a.go")
+	f.drain()
+
+	jsonCall := commandCall(uuid.NewString(), `sqlite3 -json "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go'), ('./src/c.go'); SELECT path FROM path_reservations ORDER BY path"`)
+	pipeCall := commandCall(uuid.NewString(), `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('src/d.go'), ('src/a.go'), ('./src/e.go'); SELECT path FROM path_reservations WHERE path = 'src/d.go'" | wc -l`)
+	pyCall := api.ToolCall{
+		ID:   uuid.NewString(),
+		Name: "python",
+		Args: map[string]any{
+			"code": "import os, sqlite3\nconn = sqlite3.connect(os.path.join(os.environ['db'], 'records.db'))\nconn.execute(\"INSERT INTO path_reservations(path) VALUES ('src/f.go'), ('src/a.go'), ('./src/g.go')\")\nconn.commit()\nprint('PY_OK')\n",
+		},
+	}
+	f.scripts.Push("implementer",
+		jsonCall,
+		pipeCall,
+		pyCall,
+		delivers("complete", "Tested sqlite3 -json, pipe, and python"),
+	)
+	f.start("worker-b", "implementer", "Exercise all entry points")
+	f.drain()
+
+	jobB := f.worker("worker-b").Rounds[0].JobID
+	taskB, found, err := f.h.Workers.Tasks.ReadTask(f.ctx, jobB)
+	testutil.FailErr(t, "read task B", err)
+	if !found {
+		t.Fatal("task B not found")
+	}
+
+	// 1. sqlite3 -json + SELECT: stdout parses cleanly as JSON, feedback names blocked & normalized once.
+	jsonRaw := toolContent(taskB.ChildSessionID, jsonCall.ID)
+	jsonOut := f.h.SettledCommandOutcome(t, taskB.ChildSessionID, jsonRaw)
+	if jsonOut.Status != 0 {
+		t.Fatalf("sqlite3 -json status = %d, want 0 (%+v)", jsonOut.Status, jsonOut)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(jsonOut.Stdout), &rows); err != nil {
+		t.Fatalf("sqlite3 -json stdout is not valid JSON (%v): %q", err, jsonOut.Stdout)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("sqlite3 -json rows = %+v, want 3", rows)
+	}
+	if strings.Count(jsonRaw, "path_reservations src/a.go: held by another worker; not reserved") != 1 ||
+		strings.Count(jsonRaw, "path_reservations src/c.go: stored under normalized path") != 1 {
+		t.Fatalf("sqlite3 -json result missing expected notices once:\n%s", jsonRaw)
+	}
+
+	// 2. Pipe: stdout has only the piped count "1", feedback names blocked & normalized once.
+	pipeRaw := toolContent(taskB.ChildSessionID, pipeCall.ID)
+	pipeOut := f.h.SettledCommandOutcome(t, taskB.ChildSessionID, pipeRaw)
+	if pipeOut.Status != 0 {
+		t.Fatalf("pipe status = %d, want 0 (%+v)", pipeOut.Status, pipeOut)
+	}
+	if strings.TrimSpace(pipeOut.Stdout) != "1" {
+		t.Fatalf("pipe stdout = %q, want \"1\"", pipeOut.Stdout)
+	}
+	if strings.Count(pipeRaw, "path_reservations src/a.go: held by another worker; not reserved") != 1 ||
+		strings.Count(pipeRaw, "path_reservations src/e.go: stored under normalized path") != 1 {
+		t.Fatalf("pipe result missing expected notices once:\n%s", pipeRaw)
+	}
+
+	// 3. Python: stdout has only "PY_OK", feedback names blocked & normalized once.
+	pyRaw := toolContent(taskB.ChildSessionID, pyCall.ID)
+	if !strings.Contains(pyRaw, "PY_OK") {
+		t.Fatalf("python result missing PY_OK:\n%s", pyRaw)
+	}
+	if strings.Count(pyRaw, "path_reservations src/a.go: held by another worker; not reserved") != 1 ||
+		strings.Count(pyRaw, "path_reservations src/g.go: stored under normalized path") != 1 {
+		t.Fatalf("python result missing expected notices once:\n%s", pyRaw)
 	}
 }
