@@ -29,6 +29,9 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 				"..x": "two", ".x": "one", "x": "none",
 				"two words": "a b", "changed": "old", "deleted": "gone",
 			}
+			for _, dir := range []string{"sub", "sub "} {
+				files[dir] = dir + ".txt"
+			}
 			for dir, file := range files {
 				testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, dir), 0o755))
 				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, dir, file), []byte(dir), 0o644))
