@@ -188,11 +188,11 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			}
 		}
 		if enterErr != nil {
-			return nil, enterErr
+			return &before, enterErr
 		}
 		if terminalSink {
 			if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
-				return nil, err
+				return &before, err
 			}
 		}
 		return run, nil
@@ -205,7 +205,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		run.EndMessageID = msg.ID
 	}
 	if err := m.Journal.Commit(ctx, run, command.Kind, command.Payload, vars, endBoundary, "", runstate.WorkerMutation{}, nil); err != nil {
-		return nil, err
+		return &before, err
 	}
 	if releaseVars != nil {
 		releaseVars()
@@ -215,7 +215,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	}
 	if run.Status == api.WorkflowRunStatusComplete {
 		if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
-			return nil, err
+			return &before, err
 		}
 	}
 	if auto {
