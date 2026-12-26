@@ -2,6 +2,9 @@ package toolhost
 
 import (
 	"context"
+	"encoding/base64"
+	"github.com/lycaon/lycaon/internal/hostcmd"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,8 +30,8 @@ type pathEvidence struct {
 
 func (p *pathEvidence) Evaluate(ctx context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult,error) {
 	p.files = append(p.files, fmt.Sprintf("files=%q resolved=%q", action.Invocation.Files, action.Invocation.ResolvedFiles))
-	for i, change := range action.Mutations.FileChanges {
-		p.reviews = append(p.reviews, action.Invocation.Files[i]+"=>"+change.Path)
+	for _, change := range action.Mutations.FileChanges {
+		p.reviews = append(p.reviews, change.Path)
 	}
 	return p.ApprovalGate.Evaluate(ctx,action)
 }
@@ -106,5 +109,41 @@ func TestWorkerCommandNames(t *testing.T) {
 				if !ok {t.Errorf("cmd=%q cwd=%q status=%d stdout=%q stderr=%q got=%q read=%v touches=%q reservations=%q reviews=%q action=%q",tt.command,cwd,result.Status,result.Stdout,result.Stderr,body,readErr,touches,reservations,reviews,gate.files)}
 			})
 		}
+	}
+}
+
+
+func TestFullSnapshotEntry(t *testing.T) {
+	f := newOutputDeliveryFixture(t)
+	cmd := &command.CommandTool{Runner:hostcmd.NewRunner(), Boundary:f.Boundary, Background:f.Background, Programs:f.Runtime}
+	testutil.FailErr(t, "register", f.Runtime.Registry.Register("command",cmd.Run))
+store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(),"approvals.yaml"))
+				testutil.FailErr(t,"approval policy",err)
+				gate := &pathEvidence{ApprovalGate:settings.NewRuleApprovalGate(store,settingstest.EmptySources())}
+				exec := f.Runtime.Executor
+				exec.Metadata.SetPolicy(toolexecution.NewApprovalPolicyEngine(toolprofiles.NewProfilePolicyEngine(f.Runtime.Boundary),gate))
+				exec.Approvals.SetCheckpointManager(t.Context(),nil,gate)
+				defer func(){testutil.FailErr(t,"release approval resolver",exec.Approvals.ReleaseEgressResolver(t.Context()))}()
+				
+	root := f.Dir
+	cwd := "sub "
+	for _,name := range []string{"sub","sub "} {
+		d:=filepath.Join(root,name)
+		testutil.FailErr(t,"mkdir",os.Mkdir(d,0755))
+		testutil.FailErr(t,"seed destination",os.WriteFile(filepath.Join(d,"marker"),[]byte("original"),0644))
+		testutil.FailErr(t,"seed input",os.WriteFile(filepath.Join(d,"input"),[]byte(name+"-input"),0644))
+	}
+	png,_:=base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+	testutil.FailErr(t,"png",os.WriteFile(filepath.Join(root,"pic.png"),png,0644))
+	testutil.FailErr(t,"script",os.WriteFile(filepath.Join(root,"capture.sh"),[]byte("pwd\ncat\ncp ../pic.png \"$APP_SNAPSHOT\"\n"),0755))
+	args:=map[string]any{"command":"/bin/sh ../capture.sh < input > marker","snapshot_capture":map[string]any{},"cwd":cwd}
+	raw, err:=f.Invoke(t,t.Context(),"command",args,func(ctx context.Context,args map[string]any,tc tools.ToolContext)(string,error){
+		return f.Runtime.Executor.Invoke(ctx,"command",args,tc)
+	})
+	for _,name:= range []string{"sub","sub "}{
+		body,e:=os.ReadFile(filepath.Join(root,name,"marker"))
+		want:="original"
+		if name==cwd { want=filepath.Join(root,cwd)+"\n"+cwd+"-input"}
+		if e!=nil||string(body)!=want||err!=nil { t.Errorf("cwd=%q at %q bytes=%q read=%v run=%v approval=%q reviews=%q result=%q",cwd,name,body,e,err,gate.files,gate.reviews,raw) }
 	}
 }
