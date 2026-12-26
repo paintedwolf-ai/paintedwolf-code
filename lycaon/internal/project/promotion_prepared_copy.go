@@ -12,7 +12,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
 
@@ -30,14 +29,12 @@ var errPreparedCopyChanged = errors.New("prepared workspace changed; it was pres
 // stageManifest is written once before StagePath is created (or before a
 // staged copy is removed), recording every planned entry in copy order.
 type stageManifest struct {
-	StagePath string                `json:"stage_path"`
-	RootMode  os.FileMode           `json:"root_mode,omitempty"`
+	StagePath string               `json:"stage_path"`
+	RootMode  os.FileMode          `json:"root_mode"`
 	Entries   []fseffect.TreeEntry `json:"entries"`
 }
 
-// stageState holds the small O(1) mutable lifecycle flags for StagePath (and
-// the bounded .git entries when InitGit runs) so state transitions never
-// rewrite the full manifest.
+// During copying, only the state changes. Removal records the verified subset.
 //
 // Authority between the DB row and stageState:
 //   - The DB row (promotion.Phase and promotion.ManifestSHA256) decides which
@@ -48,7 +45,7 @@ type stageManifest struct {
 //     governs StagePath unless stageState.Removing is true (an interrupted
 //     removal of a copy already verified against ManifestSHA256).
 type stageState struct {
-	StagePath      string                `json:"stage_path"`
+	StagePath      string               `json:"stage_path"`
 	StageID        string                `json:"stage_id,omitempty"`
 	TempName       string                `json:"temp_name,omitempty"`
 	GitEntries     []fseffect.TreeEntry `json:"git_entries,omitempty"`
@@ -144,7 +141,7 @@ func clearStageRecord(promotion *Promotion) {
 	}
 }
 
-func stageRemovalRefused(promotion *Promotion) bool {
+func stageRemovalStopped(promotion *Promotion) bool {
 	if promotion == nil {
 		return false
 	}
@@ -156,7 +153,7 @@ func stageRemovalRefused(promotion *Promotion) bool {
 		// Fail closed when the state file exists but cannot be read.
 		return true
 	}
-	return state.RemovalRefused
+	return state.Removing || state.RemovalRefused
 }
 
 func markStageRemovalRefused(promotion *Promotion, hooks *stageTestHooks) {

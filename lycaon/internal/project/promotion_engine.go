@@ -545,7 +545,7 @@ func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string
 	if tree.digest != promotion.SourceSHA256 {
 		return false, nil
 	}
-	if err := tree.remove(); err != nil {
+	if err := tree.remove(""); err != nil {
 		if errors.Is(err, fseffect.ErrPostcondition) {
 			return false, nil
 		}
