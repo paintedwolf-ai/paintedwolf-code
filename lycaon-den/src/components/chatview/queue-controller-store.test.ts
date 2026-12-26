@@ -217,7 +217,7 @@ describe("createQueueController with real store and queue actions", () => {
       // unsaved edit first (advancing revision to 8) and then sends.
       expect(appStore.state.queueDraft?.revision).toBe(7);
       expect(await queue.send()).toBe(true);
-      expect(calls.at(-1)).toEqual({ op: "send", expected_revision: kind === "edit" ? 8 : 7 });
+      expect(calls.at(-1)).toEqual({ op: "send", expected_revision: kind === "move" ? 7 : 8 });
       expect(onSend).toHaveBeenCalledTimes(1);
 
       dispose();

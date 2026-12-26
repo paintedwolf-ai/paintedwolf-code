@@ -30,7 +30,15 @@ function makeController(hold = false, onSend?: () => void) {
     onTestFinished(dispose);
     return createQueueController({
       appStore: {
-        state: { queueDraft: { queue_items: [], hold, sending: false, revision: 1 } },
+        state: {
+          queueDraft: {
+            queue_items: [{ id: "a", submitted_by: "u1", text: "alpha", created_at: "2026-01-01T00:00:00Z" }],
+            hold,
+            arranging: false,
+            sending: false,
+            revision: 1,
+          },
+        },
       } as unknown as AppStore,
       sessionId: () => "sess-1",
       onSend,
@@ -154,45 +162,45 @@ describe("createQueueController", () => {
     queue.setPaused(true);
     flush(() => queue.endArrange());
     await flushPromises();
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      1,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      true,
+      true,
+      1,
+    );
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      2,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      true,
+      false,
+      2,
+    );
+    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
+      3,
+      expect.anything(),
+      expect.anything(),
+      "sess-1",
+      false,
+      true,
+      3,
+    );
     mocks.setQueueHold.mockReset();
     mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient) => {
       const draft = (store as { state?: { queueDraft?: { arranging?: boolean } } })?.state?.queueDraft;
       if (draft && transient) draft.arranging = Boolean(hold);
       return undefined;
     });
-    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
-      1,
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-      true,
-      true,
-      1,
-    );
-    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
-      2,
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-      true,
-      false,
-      2,
-    );
-    expect(mocks.setQueueHold).toHaveBeenNthCalledWith(
-      3,
-      expect.anything(),
-      expect.anything(),
-      "sess-1",
-      false,
-      true,
-      3,
-    );
   });
 
   it("serializes edit/reorder and endArrange so release sees the updated revision", async () => {
     mocks.setQueueHold.mockClear();
     mocks.updateQueueItem.mockClear();
-    const state = { queueDraft: { queue_items: [], hold: false, sending: false, revision: 1 } };
+    const state = { queueDraft: { queue_items: [], hold: false, arranging: false, sending: false, revision: 1 } };
     let resolveUpdate!: () => void;
     const seenRevisions: string[] = [];
     mocks.updateQueueItem.mockImplementationOnce(
@@ -207,6 +215,7 @@ describe("createQueueController", () => {
     );
     mocks.setQueueHold.mockImplementation(
       async (_s: unknown, _c: unknown, _sid: unknown, hold: unknown, transient: unknown) => {
+        if (transient) state.queueDraft.arranging = Boolean(hold);
         seenRevisions.push(`hold(${String(hold)},${Boolean(transient)}):${state.queueDraft.revision}`);
       },
     );
@@ -228,7 +237,11 @@ describe("createQueueController", () => {
     resolveUpdate();
     await flushPromises();
     expect(seenRevisions).toEqual(["hold(true,true):1", "update:1", "hold(false,true):2"]);
-    mocks.setQueueHold.mockImplementation(async () => undefined);
+    mocks.setQueueHold.mockImplementation(async (store, _c, _sid, hold, transient) => {
+      const draft = (store as { state?: { queueDraft?: { arranging?: boolean } } })?.state?.queueDraft;
+      if (draft && transient) draft.arranging = Boolean(hold);
+      return undefined;
+    });
   });
 
   it("send reports intent once when dispatched, and cancel does not report it", async () => {

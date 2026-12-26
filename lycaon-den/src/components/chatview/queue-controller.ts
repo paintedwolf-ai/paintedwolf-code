@@ -112,7 +112,8 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
 
   const draftFor = (sid: string, draftOverride?: QueueDraft | null): QueueDraft | null => {
     if (draftOverride !== undefined) return draftOverride;
-    return sid === deps.sessionId() ? (deps.appStore.state.queueDraft ?? null) : null;
+    const draftSessionId = deps.appStore.state.currentSession?.id ?? deps.sessionId();
+    return sid === draftSessionId ? (deps.appStore.state.queueDraft ?? null) : null;
   };
 
   const confirmedGoal = (sid: string, itemId: string, fallback?: string, draftOverride?: QueueDraft | null): ItemGoal | undefined => {
