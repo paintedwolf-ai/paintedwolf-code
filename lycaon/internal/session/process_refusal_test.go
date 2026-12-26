@@ -911,7 +911,7 @@ func TestRefusalBetweenSelectOrParkAndEnterSleepWakesWorkerOnceAndKeepsWatch(t *
 
 	parent, err := st.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent session", err)
-	worker, err := st.Sessions.Create(ctx, api.CreateSessionRequest{ParentSessionID: parent.ID}, testdbseed.DefaultProjectID)
+	worker, err := st.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 	testutil.FailErr(t, "create worker session", err)
 
 	waitStore := &awaitstore.Store{DB: database}
@@ -1084,7 +1084,7 @@ func TestPlainProcessWaitWakesOnceWhenRefusalArrivedBeforeWait(t *testing.T) {
 			}
 			loop.SetDeps(deps)
 
-			reg := tools.NewRegistry()
+			reg := tools.NewDefaultRegistry()
 			testutil.FailErr(t, "register wait tool", loopwake.RegisterWaitTool(reg, loop.Subscriptions, loopwake.WaitToolDeps{
 				Store:          waitStore,
 				RuntimeContext: ctx,
