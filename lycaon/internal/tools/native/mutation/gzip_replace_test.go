@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -278,6 +279,7 @@ func (p postPublishHook) AfterWorkerWrite(_ context.Context, _ tools.ToolContext
 func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
 	h := newHarness(t, map[string]string{"a.txt": "original content\n"})
 	mutated := false
+	h.tc.Identity.WorkerJobID = "worker-test"
 	h.tc.Source.WorkerCoord = postPublishHook{
 		onAfter: func(relPath string) {
 			if !mutated && relPath == "a.txt.gz" {
@@ -345,7 +347,7 @@ func TestGzipAndGunzipPreserveUnsavedEditorText(t *testing.T) {
 	}
 	unsavedText := "saved line\nunsaved typed line\n"
 	_, err = svc.ReplaceSnapshot(ctx, opened.ID, h.project.ID, editordoc.SnapshotReplacement{
-		DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: "op-gzip-unsaved", ExpectedRevision: opened.Revision},
+		DocumentCommand: editordoc.DocumentCommand{ClientID: "window-1", OperationID: uuid.NewString(), ExpectedRevision: opened.Revision},
 		Content:         unsavedText,
 		EOL:             "lf",
 	})
