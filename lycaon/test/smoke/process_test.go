@@ -66,7 +66,8 @@ func startSmokeEngine(t *testing.T, proc *exec.Cmd) *smokeProcess {
 		env = os.Environ()
 	}
 	env = withoutEnv(withoutEnv(env, "LYCAON_ADDR"), startupprotocol.ProtocolEnv)
-	proc.Env = append(env, "LYCAON_ADDR=127.0.0.1:0", startupprotocol.ProtocolEnv+"=1")
+	env = append(env, "LYCAON_ADDR=127.0.0.1:0", startupprotocol.ProtocolEnv+"=1")
+	proc.Env = env
 
 	path := filepath.Join(t.TempDir(), "sidecar.log")
 	log, err := os.Create(path)
