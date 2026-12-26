@@ -50,7 +50,7 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 			}
 			sampleRetention(root, fmt.Sprintf("inspection-%d", use), evidence.Checkpoint != nil, outcome)
 		}()
-	}()
+	}
 	if err := ctx.Err(); err != nil {
 		return BranchChanges{}, err
 	}

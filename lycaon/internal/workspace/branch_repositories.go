@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -106,8 +107,10 @@ func accountRepository(ctx context.Context, root string, source projectroot.Root
 			reason = "stash"
 		case saved.HeadRef == "" || saved.HeadRef != state.Head:
 			reason = "head"
+		case !maps.Equal(saved.Refs, state.Refs):
+			reason = "refs"
 		default:
-			reason = "refs-or-index"
+			reason = "index-or-missing-tip"
 		}
 		if err != nil || ok {
 			return err
