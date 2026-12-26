@@ -122,7 +122,7 @@ func revisionedEventTopicsNeverRegress(r *invariants.Run) {
 					loc = loc[idx:]
 				}
 				if keyArg == nil || !keySetsEntityRevision(pkg, keyArg, nearestFuncBody(stack), funcDecls) {
-					r.Report("%s:%d publishes revisioned topic %q without setting PublishKey.EntityRevision", loc, pos.Line, topic)
+					r.ReportAt(call.Pos(), topic, "publishes revisioned topic %q without setting PublishKey.EntityRevision", topic)
 				}
 				if sel.Sel.Name == "Publish" {
 					if pkg.Types.Path() == "github.com/lycaon/lycaon/internal/events" {
