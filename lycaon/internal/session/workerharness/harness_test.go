@@ -418,7 +418,7 @@ func TestWorkerHarnessVerifyAndReadCrashSweep(t *testing.T) {
 				}
 
 				f := &preparationFixture{t: t, retain: true}
-				svc := New(f, f, f, reg, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+				svc := New(f, f, f, f, f, f, reg, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
 					return workercompletion.WorkerCompletionProof{SourceRevision: r.Revision, SourceRootDigest: r.RootDigest}.WithSourceRuns(runs), nil
 				})
 				svc.SetInvocations(rec)
