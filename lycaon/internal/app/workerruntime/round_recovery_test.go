@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -138,5 +139,62 @@ func (f *engineFixture) checkHeldRound(task *api.WorkerTask, other string) {
 	bound, err := q.Branches.ClaimWorkerBranch(ctx, next.ID)
 	if err == nil && !workspace.BranchTreePresent(bound.WorkspaceRoot) {
 		t.Fatalf("job %s received an absent folder after detaching", next.ID)
+	}
+}
+
+func TestRestartBetweenMountAndJobSettlement(t *testing.T) {
+	for _, saved := range []bool{false, true} {
+		name := "unpublished"
+		if saved {
+			name = "checkpoint"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			task := f.claimMountedRound()
+			view := f.liveView(task.WorkspaceRoot)
+			if saved {
+				mutate(t, view, "published\n")
+				handled, err := workspace.PublishBranchCheckpoint(ctx, task.WorkspaceRoot)
+				testutil.FailErr(t, "publish round", err)
+				if !handled {
+					t.Fatal("round did not publish a checkpoint")
+				}
+			}
+			mutate(t, view, "interrupted\n")
+			// The first process settles the mount and dies before touching the job.
+			reports, err := f.boot().Workspace.RecoverWorkerViews(ctx, nil)
+			testutil.FailErr(t, "settle mount", err)
+			if len(reports) != 1 || !reports[0].HadRuntime || !reports[0].Deletable() {
+				t.Fatalf("mount not settled: %+v", reports)
+			}
+			engine := f.boot()
+			testutil.FailErr(t, "restart", engine.RecoverWorkerViews(ctx))
+			records, err := engine.Recovery.ListInterruptedRecords(string(enginepaths.BranchNameOf(task.WorkspaceRoot)))
+			testutil.FailErr(t, "read interrupted changes", err)
+			if len(records) != 1 || !quarantineHolds(t, records[0].QuarantineDir, "interrupted\n") {
+				t.Fatalf("missing interrupted work: %+v", records)
+			}
+			row, err := db.New(f.database).GetWorkerJob(ctx, task.ID)
+			testutil.FailErr(t, "read round", err)
+			if !saved && row.Status == string(api.WorkerStatusFailed) {
+				return
+			}
+			bound, err := engine.Queue.Branches.ClaimWorkerBranch(ctx, task.ID)
+			if !saved {
+				var loss *worker.ViewRecoveryError
+				if !errors.As(err, &loss) || loss.Reason != recovery.ReasonNoCheckpoint {
+					t.Fatalf("claim after lost mount = %v, want no checkpoint", err)
+				}
+				return
+			}
+			testutil.FailErr(t, "resume round", err)
+			if row.Status != string(api.WorkerStatusRunning) || !workspace.BranchTreePresent(bound.WorkspaceRoot) {
+				t.Fatalf("round %s does not have a complete folder", row.Status)
+			}
+			if got := f.readBranch(bound.WorkspaceRoot, "app.txt"); got != "published\n" {
+				t.Fatalf("resumed work = %q", got)
+			}
+		})
 	}
 }
