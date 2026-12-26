@@ -220,7 +220,8 @@ func TestStandingDebounceByAlternativeSurvivesEditAndGap(t *testing.T) {
 	testutil.FailErr(t, "finish initial", h.engine.SettleRunByID(ctx, initial.RunID, initial.SessionID, RunCompleted))
 	for i, alt := range []int{0, 1, 0} {
 		h.clock.Advance(time.Minute)
-		_, err := recordStandingSourceTrigger(ctx, h.engine, progressRegistration(t, h, sw), MatchInput{Alternative: alt, SourceKind: sw.Conditions[alt].Kind, OccurrenceID: fmt.Sprint(i), Evidence: map[string]any{"sequence": i}}, nil)
+		sample := beginSample(progressRegistration(t, h, sw), alt)
+		_, err := sample.commit(ctx, h.store, &MatchInput{SourceKind: sw.Conditions[alt].Kind, OccurrenceID: fmt.Sprint(i), Evidence: map[string]any{"sequence": i}}, nil)
 		testutil.FailErr(t, "observe", err)
 	}
 	edited, err := h.engine.Update(ctx, h.ownerID, h.projectID, sw.WatchID, sw.Revision, StandingWatchPatch{Name: new("renamed")})

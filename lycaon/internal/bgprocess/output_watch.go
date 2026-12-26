@@ -6,6 +6,7 @@ import (
 )
 
 // ProcessOutputState summarizes screened retained-output cursors for a process_output watch.
+// ProcessEndCursor is the end of the last bytes the command itself wrote.
 type ProcessOutputState struct {
 	Lost             bool
 	Running          bool
@@ -14,7 +15,6 @@ type ProcessOutputState struct {
 	Head             int64
 	NextCursor       int64
 	ProcessEndCursor int64
-	HasProcessBytes  bool
 	Truncated        bool
 }
 
@@ -49,7 +49,7 @@ func (r *Output) notifyWatchOutput(ctx context.Context, sessionID, handle string
 }
 
 // InspectProcessOutput screens retained output for handle and reports process-origin cursor progress.
-func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle string, since int64) (ProcessOutputState, error) {
+func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle string) (ProcessOutputState, error) {
 	if r == nil {
 		return ProcessOutputState{Lost: true}, nil
 	}
@@ -72,24 +72,16 @@ func (r *Output) InspectProcessOutput(ctx context.Context, sessionID, handle str
 		ExitCode:   exitCode,
 		Head:       projection.Head,
 		NextCursor: projection.Next,
-		Truncated:  projection.Truncated || since < projection.Head,
+		Truncated:  projection.Truncated,
 	}
 	if !projection.Screened || projection.Empty {
 		return state, nil
 	}
-	floor := max(since, projection.Head)
 	for _, chunk := range projection.Chunks {
 		if chunk.HostOrigin || chunk.Text == "" {
 			continue
 		}
-		end := chunk.Cursor + int64(len(chunk.Text))
-		if end <= floor {
-			continue
-		}
-		state.HasProcessBytes = true
-		if end > state.ProcessEndCursor {
-			state.ProcessEndCursor = end
-		}
+		state.ProcessEndCursor = max(state.ProcessEndCursor, chunk.Cursor+int64(len(chunk.Text)))
 	}
 	return state, nil
 }

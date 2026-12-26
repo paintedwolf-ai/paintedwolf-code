@@ -62,33 +62,6 @@ func wholeSetInterruptOccurrenceID(altIdx, ep int, sig string) string {
 	return fmt.Sprintf("all_workers_idle_interrupt:%d:ep%d:%s", altIdx, ep, sig)
 }
 
-func updateWatchCursorsIfGeneration(
-	s *Store,
-	ctx context.Context,
-	watchID string,
-	updates map[string]string,
-	guard *awaitstore.ParentGenerationGuard,
-) error {
-	if len(updates) == 0 {
-		return nil
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := verifyWatchParentGenerationTx(ctx, tx, guard); err != nil {
-		return err
-	}
-	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
-	for key, val := range updates {
-		if _, err := tx.ExecContext(ctx, updateWatchCursorSQL, "$."+key, val, nowStr, watchID); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
 func commitRegisteredWatchTx(
 	ctx context.Context,
 	s *Store,
@@ -182,111 +155,63 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 	return match, cursors, true
 }
 
-func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration, altIdx int, ev WorkerWatchEvent) (bool, error) {
-	reason := ev.WholeSetInterruptReason
+func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, watchID string, altIdx int, ev WorkerWatchEvent) (bool, error) {
 	if ev.WholeSetUnknown {
 		return false, nil
 	}
-	switch reason {
+	switch ev.WholeSetInterruptReason {
 	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction:
 	default:
 		// Unknown and undeclared reasons never certify the set.
 		return false, nil
 	}
-	var guard *awaitstore.ParentGenerationGuard
-	if ev.HasParentGeneration && strings.TrimSpace(reg.Owner.SessionID) != "" {
-		guard = &awaitstore.ParentGenerationGuard{
-			ParentSessionID: strings.TrimSpace(reg.Owner.SessionID),
-			Expected:        ev.ParentGeneration,
+	_, ok, err := observe(ctx, s, watchID, func(stored Registration) observation {
+		seen := observeWholeSet(stored, altIdx, ev)
+		if parent := strings.TrimSpace(stored.Owner.SessionID); ev.HasParentGeneration && parent != "" {
+			seen.generation = &awaitstore.ParentGenerationGuard{ParentSessionID: parent, Expected: ev.ParentGeneration}
 		}
-	}
-	armedKey := levelArmedCursorKey("all_workers_idle", altIdx)
-	intSigKey := levelInterruptSigCursorKey(altIdx)
-	intEpKey := levelInterruptEpCursorKey(altIdx)
-	if reason != workeroutcomes.WaitInterruptNone {
-		sig := wholeSetInterruptSignature(reason, ev.WholeSetInterruptHandles)
-		if reg.Cursors[intSigKey] == sig {
-			return false, nil
-		}
-		intEp, _ := strconv.Atoi(reg.Cursors[intEpKey])
-		intEp++
-		// Rearm the idle level cursor atomically inside the generation-guarded
-		// interrupt match transaction so a delayed stale interrupt can neither
-		// rearm the cursor nor emit a stale match.
-		cursorUpdates := map[string]string{
-			intSigKey: sig,
-			intEpKey:  strconv.Itoa(intEp),
-		}
-		if reg.Cursors[armedKey] == "false" {
-			cursorUpdates[armedKey] = "true"
-		}
-		sourceKind := wholeSetInterruptSourceKind(reason)
-		occID := wholeSetInterruptOccurrenceID(altIdx, intEp, sig)
-		_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-			SourceKind:            sourceKind,
-			OccurrenceID:          occID,
-			Outcome:               awaitstore.Outcome(reason),
-			ParentGenerationGuard: guard,
-			Evidence: map[string]any{
-				"kind":    sourceKind,
-				"outcome": string(reason),
-				"workers": ev.WholeSetInterruptHandles,
-			},
-		}, cursorUpdates)
-		if errors.Is(err, awaitstore.ErrGenerationMismatch) {
-			return false, nil
-		}
-		return ok, err
-	}
-	if !ev.AllWorkersIdle {
-		cursorUpdates := map[string]string{}
-		if reg.Cursors[armedKey] == "false" {
-			cursorUpdates[armedKey] = "true"
-		}
-		if reg.Cursors[intSigKey] != "" {
-			cursorUpdates[intSigKey] = ""
-		}
-		if len(cursorUpdates) > 0 {
-			if err := updateWatchCursorsIfGeneration(s, ctx, reg.WatchID, cursorUpdates, guard); err != nil {
-				if errors.Is(err, awaitstore.ErrGenerationMismatch) {
-					return false, nil
-				}
-				return false, err
-			}
-		}
-		return false, nil
-	}
-	epKey := levelEpisodeCursorKey("all_workers_idle", altIdx)
-	if reg.Cursors[armedKey] == "false" {
-		if reg.Cursors[intSigKey] != "" {
-			if err := updateWatchCursorsIfGeneration(s, ctx, reg.WatchID, map[string]string{intSigKey: ""}, guard); err != nil {
-				if errors.Is(err, awaitstore.ErrGenerationMismatch) {
-					return false, nil
-				}
-				return false, err
-			}
-		}
-		return false, nil
-	}
-	ep, _ := strconv.Atoi(reg.Cursors[epKey])
-	ep++
-	occID := fmt.Sprintf("all_workers_idle:%d:ep%d", altIdx, ep)
-	cursorUpdates := map[string]string{
-		armedKey: "false",
-		epKey:    strconv.Itoa(ep),
-	}
-	if reg.Cursors[intSigKey] != "" {
-		cursorUpdates[intSigKey] = ""
-	}
-	_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-		SourceKind:            "all_workers_idle",
-		OccurrenceID:          occID,
-		Outcome:               "satisfied",
-		ParentGenerationGuard: guard,
-		Evidence:              map[string]any{"kind": "all_workers_idle"},
-	}, cursorUpdates)
+		return seen
+	}, nil)
 	if errors.Is(err, awaitstore.ErrGenerationMismatch) {
 		return false, nil
 	}
 	return ok, err
+}
+
+// An interrupt of the set arms the idle state again, so that the idle set after
+// it is reported.
+func observeWholeSet(stored Registration, altIdx int, ev WorkerWatchEvent) observation {
+	idle := levelCursorsOf("all_workers_idle", altIdx)
+	intSigKey := levelInterruptSigCursorKey(altIdx)
+	intEpKey := levelInterruptEpCursorKey(altIdx)
+	if reason := ev.WholeSetInterruptReason; reason != workeroutcomes.WaitInterruptNone {
+		sig := wholeSetInterruptSignature(reason, ev.WholeSetInterruptHandles)
+		if stored.Cursors[intSigKey] == sig {
+			return observation{}
+		}
+		intEp, _ := strconv.Atoi(stored.Cursors[intEpKey])
+		intEp++
+		sourceKind := wholeSetInterruptSourceKind(reason)
+		return observation{
+			match: &MatchInput{
+				SourceKind:   sourceKind,
+				OccurrenceID: wholeSetInterruptOccurrenceID(altIdx, intEp, sig),
+				Outcome:      awaitstore.Outcome(reason),
+				Evidence: map[string]any{
+					"kind":    sourceKind,
+					"outcome": string(reason),
+					"workers": ev.WholeSetInterruptHandles,
+				},
+			},
+			cursors: map[string]string{intSigKey: sig, intEpKey: strconv.Itoa(intEp), idle.armed: "true"},
+		}
+	}
+	seen := idle.observe(stored, ev.AllWorkersIdle, "all_workers_idle", altIdx, nil)
+	if stored.Cursors[intSigKey] != "" {
+		if seen.cursors == nil {
+			seen.cursors = map[string]string{}
+		}
+		seen.cursors[intSigKey] = ""
+	}
+	return seen
 }

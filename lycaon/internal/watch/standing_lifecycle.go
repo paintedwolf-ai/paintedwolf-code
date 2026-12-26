@@ -63,12 +63,12 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, fmt.Errorf("watch store is not configured")
 	}
 	actorPersonID, projectID, watchID = strings.TrimSpace(actorPersonID), strings.TrimSpace(projectID), strings.TrimSpace(watchID)
-	current, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, projectID, watchID, baseRevision, resumeWatch)
+	reviewed, err := e.reviewedWatch(ctx, e.store.db, actorPersonID, projectID, watchID, baseRevision, resumeWatch)
 	if err != nil {
 		return StandingWatch{}, err
 	}
-	if current.Target.Kind == api.StandingWatchTargetKindExistingChat {
-		exists, _, tErr := checkSessionTarget(ctx, e, projectID, current.Target.SessionID)
+	if reviewed.Target.Kind == api.StandingWatchTargetKindExistingChat {
+		exists, _, tErr := checkSessionTarget(ctx, e, projectID, reviewed.Target.SessionID)
 		if tErr != nil {
 			return StandingWatch{}, tErr
 		}
@@ -83,7 +83,8 @@ func (e *StandingEngine) Resume(ctx context.Context, actorPersonID, projectID, w
 		return StandingWatch{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, resumeWatch); err != nil {
+	current, err := e.reviewedWatch(ctx, tx, actorPersonID, projectID, watchID, baseRevision, resumeWatch)
+	if err != nil {
 		return StandingWatch{}, err
 	}
 	nextRev := current.Revision + 1

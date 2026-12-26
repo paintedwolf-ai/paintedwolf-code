@@ -27,8 +27,8 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 	}
 	defer func() { _ = tx.Rollback() }()
 	now := e.store.clock.Now()
-	var status string
-	err = tx.QueryRowContext(ctx, reservableStandingRunSQL, run.RunID, sw.Revision).Scan(&status)
+	var status, runSession string
+	err = tx.QueryRowContext(ctx, reservableStandingRunSQL, run.RunID, sw.Revision).Scan(&status, &runSession)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -40,7 +40,7 @@ func reserveStandingRun(ctx context.Context, e *StandingEngine, sw StandingWatch
 	}
 	target := sw.Target.SessionID
 	if sw.Target.Kind == api.StandingWatchTargetKindNewChat {
-		target = run.SessionID
+		target = runSession
 	}
 	var occupied bool
 	if err := tx.QueryRowContext(ctx, standingRunOccupiedSQL, sw.WatchID, target).Scan(&occupied); err != nil || occupied {

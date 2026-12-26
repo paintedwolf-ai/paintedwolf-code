@@ -250,6 +250,42 @@ func earliestWatchTimer(reg Registration, now time.Time) (int, time.Time) {
 	return idx, earliest
 }
 
+// dueTimer collects the ticks of one timer that are due and not yet reported.
+// Only the earliest timer of a watch that ends with its first match counts.
+func dueTimer(reg Registration, index int, now time.Time) (observation, error) {
+	if !reg.Lifecycle.Repeat {
+		if winner, _ := earliestWatchTimer(reg, now); winner != index {
+			return observation{}, nil
+		}
+	}
+	anchor := watchTimerAnchor(reg, now)
+	after := anchor
+	if raw := strings.TrimSpace(reg.Cursors[timerCursorKey(index)]); raw != "" {
+		if parsed, err := time.Parse(time.RFC3339Nano, raw); err == nil && parsed.After(after) {
+			after = parsed.UTC()
+		}
+	}
+	due, err := collectDueTimerTicks(reg.Conditions[index], anchor, after, now, reg.Lifecycle.ExpiresAt, reg.Lifecycle.Repeat)
+	if err != nil || len(due) == 0 {
+		return observation{}, err
+	}
+	first, last := due[0].UTC().Format(time.RFC3339Nano), due[len(due)-1].UTC().Format(time.RFC3339Nano)
+	missed := len(due) - 1
+	evidence := map[string]any{"kind": "timer", "scheduled_at": last, "tick_count": len(due), "missed_ticks": missed}
+	if missed > 0 {
+		evidence["first_due_at"], evidence["last_due_at"] = first, last
+	}
+	return observation{
+		match: &MatchInput{
+			SourceKind:   "timer",
+			OccurrenceID: fmt.Sprintf("timer:%d:%s", index, last),
+			Outcome:      awaitstore.OutcomeSatisfied,
+			Evidence:     evidence,
+		},
+		cursors: map[string]string{timerCursorKey(index): last},
+	}, nil
+}
+
 func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -270,57 +306,21 @@ func fireWatchTimer(ctx context.Context, s *Store, watchID string, now time.Time
 		return expireWatch(ctx, s, watchID, now)
 	}
 
-	anchor := watchTimerAnchor(reg, now)
-	winner := -1
-	if !reg.Lifecycle.Repeat {
-		winner, _ = earliestWatchTimer(reg, now)
-	}
 	for i, cond := range reg.Conditions {
-		if !reg.Lifecycle.Repeat && i != winner {
-			continue
-		}
 		if cond.Kind != "timer" {
 			continue
 		}
-		after := anchor
-		if raw := strings.TrimSpace(reg.Cursors[timerCursorKey(i)]); raw != "" {
-			if parsed, pErr := time.Parse(time.RFC3339Nano, raw); pErr == nil && parsed.After(after) {
-				after = parsed.UTC()
-			}
-		}
-		dueTicks, err := collectDueTimerTicks(cond, anchor, after, now, reg.Lifecycle.ExpiresAt, reg.Lifecycle.Repeat)
-		if err != nil {
+		due := false
+		var judged error
+		_, _, err := observe(ctx, s, watchID, func(stored Registration) observation {
+			seen, err := dueTimer(stored, i, now)
+			due, judged = seen.match != nil, err
+			return seen
+		}, nil)
+		if err := errors.Join(judged, err); err != nil {
 			return err
 		}
-		if len(dueTicks) == 0 {
-			continue
-		}
-		firstTick := dueTicks[0]
-		lastTick := dueTicks[len(dueTicks)-1]
-		missed := len(dueTicks) - 1
-		occID := fmt.Sprintf("timer:%d:%s", i, lastTick.UTC().Format(time.RFC3339Nano))
-		ev := map[string]any{
-			"kind":         "timer",
-			"scheduled_at": lastTick.UTC().Format(time.RFC3339Nano),
-			"tick_count":   len(dueTicks),
-			"missed_ticks": missed,
-		}
-		if missed > 0 {
-			ev["first_due_at"] = firstTick.UTC().Format(time.RFC3339Nano)
-			ev["last_due_at"] = lastTick.UTC().Format(time.RFC3339Nano)
-		}
-		cursorUpdates := map[string]string{
-			timerCursorKey(i): lastTick.UTC().Format(time.RFC3339Nano),
-		}
-		if _, _, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-			SourceKind:   "timer",
-			OccurrenceID: occID,
-			Outcome:      awaitstore.OutcomeSatisfied,
-			Evidence:     ev,
-		}, cursorUpdates); err != nil {
-			return err
-		}
-		if !reg.Lifecycle.Repeat {
+		if due && !reg.Lifecycle.Repeat {
 			return nil
 		}
 	}

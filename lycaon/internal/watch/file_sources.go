@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -286,9 +285,6 @@ func reconcileFileChangeAlternative(s *Store, ctx context.Context, reg Registrat
 		if !changed && input != nil {
 			// A rename can already have been presented by its other selector.
 			changed, err = sample.advance(ctx, s, updates)
-			if changed {
-				maps.Copy(sample.reg.Cursors, updates)
-			}
 			input = nil
 		}
 		if err != nil || !changed {

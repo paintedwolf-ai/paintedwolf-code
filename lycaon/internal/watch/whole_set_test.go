@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/watchkind"
 )
 
 func bumpWatchParentGen(t *testing.T, database *db.Store, parentID string) int64 {
@@ -456,5 +457,64 @@ func TestWorkerRecoveryPreservesIndependentFacts(t *testing.T) {
 		if len(matches) != 1 || matches[0].OccurrenceID != "scan_done:done" || len(cursors) != 0 {
 			t.Fatalf("repeat=%v, matches=%+v, cursors=%v", repeat, matches, cursors)
 		}
+	}
+}
+
+// While a worker's end is stored for the first condition, another event says
+// that the state of the second no longer holds. The end must then report the
+// state again.
+func TestAWorkerStateIsJudgedOnTheWatchAsItIsStored(t *testing.T) {
+	for _, kind := range []string{awaitstore.AllWorkersIdle, awaitstore.OverlayPromotePending} {
+		t.Run(kind, func(t *testing.T) {
+			database := testdbfixture.Open(t, "watch_state_as_stored.db")
+			testdbseed.InsertSession(t, database, "parent-state", testdbseed.DefaultProjectID)
+			owner := Owner{Kind: OwnerSession, ProjectID: testdbseed.DefaultProjectID, SessionID: "parent-state"}
+			var between func()
+			roots := ProjectRootAuthority(database)
+			store := NewStore(database, nil, func(ctx context.Context, reg Registration) (bool, AuthorityReason, error) {
+				if run := between; run != nil {
+					between = nil
+					run()
+				}
+				return roots(ctx, reg)
+			})
+			reg, err := store.Register(t.Context(), RegisterRequest{
+				Owner:      owner,
+				Conditions: []awaitstore.Condition{{Kind: "next_worker_done"}, {Kind: kind}},
+				Repeat:     true,
+				ExpiresAt:  time.Now().UTC().Add(5 * time.Minute),
+			})
+			testutil.FailErr(t, "register", err)
+			event := func(job string, holds bool) WorkerWatchEvent {
+				ev := WorkerWatchEvent{Kind: watchkind.WorkerEventState, AllWorkersIdle: holds, OverlayPromotePending: holds}
+				if job != "" {
+					ev.Kind, ev.JobID, ev.Outcome = watchkind.WorkerEventTerminal, job, string(awaitstore.OutcomeSatisfied)
+				}
+				return ev
+			}
+			record := func(ev WorkerWatchEvent) {
+				t.Helper()
+				_, err := store.RecordWorkerEvent(t.Context(), owner.SessionID, ev)
+				testutil.FailErr(t, "record event", err)
+			}
+			record(event("first", true))
+			between = func() { record(event("", false)) }
+			record(event("second", true))
+			if between != nil {
+				t.Fatal("the second end was stored without an authority check")
+			}
+
+			selected, err := store.SelectOrPark(t.Context(), SelectRequest{Owner: owner, Handles: []string{reg.Handle}})
+			testutil.FailErr(t, "select", err)
+			reported := 0
+			for _, match := range selected.Matches {
+				if match.SourceKind == kind {
+					reported++
+				}
+			}
+			if reported != 2 {
+				t.Fatalf("%s was reported %d times, want once for each time it became true: %+v", kind, reported, selected.Matches)
+			}
+		})
 	}
 }

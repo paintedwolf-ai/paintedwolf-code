@@ -124,14 +124,6 @@ func reconcileSourceWatchByID(s *Store, ctx context.Context, watchID string) (bo
 	return reconcileSourceWatch(s, ctx, reg)
 }
 
-func emitSourceWatchMatch(s *Store, ctx context.Context, reg Registration, match MatchInput, cursorUpdates map[string]string) (bool, error) {
-	if reg.Owner.Kind == OwnerPerson {
-		return recordStandingSourceTrigger(ctx, s.Standing(), reg, match, cursorUpdates)
-	}
-	_, recorded, err := s.RecordMatch(ctx, reg.WatchID, match, cursorUpdates)
-	return recorded, err
-}
-
 func markSourceWatchUnavailable(s *Store, ctx context.Context, reg Registration) error {
 	if reg.Owner.Kind == OwnerPerson {
 		sw, err := s.Standing().Get(ctx, reg.Owner.ProjectID, reg.WatchID)

@@ -14,8 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/bgprocess"
 )
 
-// ProcessOutputLookup screens retained command output for handle past since.
-type ProcessOutputLookup func(ctx context.Context, sessionID, handle string, since int64) (bgprocess.ProcessOutputState, error)
+// ProcessOutputLookup screens the retained output of the command behind handle.
+type ProcessOutputLookup func(ctx context.Context, sessionID, handle string) (bgprocess.ProcessOutputState, error)
 
 func processOutputCursorKey(handle string) string {
 	return "process_output:" + strings.TrimSpace(handle)
@@ -33,7 +33,7 @@ func collectInitialProcessOutputMatches(ctx context.Context, s *Store, req *Regi
 		}
 		key := processOutputCursorKey(handle)
 		if cond.Cursor == nil {
-			state, ok, err := lookupProcessOutput(s, ctx, req.Owner.SessionID, handle, 0)
+			state, ok, err := lookupProcessOutput(s, ctx, req.Owner.SessionID, handle)
 			if err != nil {
 				return nil, err
 			}
@@ -47,21 +47,15 @@ func collectInitialProcessOutputMatches(ctx context.Context, s *Store, req *Regi
 
 		since := max(0, *cond.Cursor)
 		req.Cursors[key] = strconv.FormatInt(since, 10)
-		state, ok, err := lookupProcessOutput(s, ctx, req.Owner.SessionID, handle, since)
+		state, ok, err := lookupProcessOutput(s, ctx, req.Owner.SessionID, handle)
 		if err != nil {
 			return nil, err
 		}
-		if !ok || state.Lost || !state.HasProcessBytes || state.ProcessEndCursor <= since {
+		if !ok || state.Lost || state.ProcessEndCursor <= since {
 			continue
 		}
 		req.Cursors[key] = strconv.FormatInt(state.ProcessEndCursor, 10)
-		ev := buildProcessOutputEvidence(handle, since, state)
-		out = append(out, MatchInput{
-			SourceKind:   "process_output",
-			OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
-			Outcome:      awaitstore.OutcomeSatisfied,
-			Evidence:     ev,
-		})
+		out = append(out, processOutputMatch(handle, since, state))
 		if !req.Repeat {
 			return out, nil
 		}
@@ -69,7 +63,7 @@ func collectInitialProcessOutputMatches(ctx context.Context, s *Store, req *Regi
 	return out, nil
 }
 
-func buildProcessOutputEvidence(handle string, fromCursor int64, state bgprocess.ProcessOutputState) map[string]any {
+func processOutputMatch(handle string, fromCursor int64, state bgprocess.ProcessOutputState) MatchInput {
 	ev := map[string]any{
 		"kind":        "process_output",
 		"handle":      handle,
@@ -78,13 +72,18 @@ func buildProcessOutputEvidence(handle string, fromCursor int64, state bgprocess
 		"running":     state.Running,
 		"exited":      state.HasExit,
 	}
-	if state.Truncated {
+	if state.Truncated || fromCursor < state.Head {
 		ev["truncated"] = true
 	}
 	if state.HasExit {
 		ev["exit_code"] = state.ExitCode
 	}
-	return ev
+	return MatchInput{
+		SourceKind:   "process_output",
+		OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, fromCursor, state.ProcessEndCursor),
+		Outcome:      awaitstore.OutcomeSatisfied,
+		Evidence:     ev,
+	}
 }
 
 // NotifyProcessOutput evaluates retained-output advancement, exit, and handle loss for process_output watches.
@@ -149,9 +148,7 @@ func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle str
 	} else if !ok {
 		return nil
 	}
-	key := processOutputCursorKey(handle)
-	since, _ := strconv.ParseInt(reg.Cursors[key], 10, 64)
-	state, ok, err := lookupProcessOutput(s, ctx, reg.Owner.SessionID, handle, since)
+	state, ok, err := lookupProcessOutput(s, ctx, reg.Owner.SessionID, handle)
 	if err != nil || !ok {
 		return err
 	}
@@ -161,21 +158,27 @@ func reconcileOutput(ctx context.Context, s *Store, reg Registration, handle str
 		}
 		return nil
 	}
-	if state.HasProcessBytes && state.ProcessEndCursor > since {
-		_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-			SourceKind:   "process_output",
-			OccurrenceID: fmt.Sprintf("process_output:%s:%d..%d", handle, since, state.ProcessEndCursor),
-			Outcome:      awaitstore.OutcomeSatisfied,
-			Evidence:     buildProcessOutputEvidence(handle, since, state),
-		}, map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)})
+	key := processOutputCursorKey(handle)
+	if _, _, err := observe(ctx, s, reg.WatchID, func(stored Registration) observation {
+		since := handledOutput(stored, handle)
+		if state.ProcessEndCursor <= since {
+			return observation{}
+		}
+		match := processOutputMatch(handle, since, state)
+		return observation{match: &match, cursors: map[string]string{key: strconv.FormatInt(state.ProcessEndCursor, 10)}}
+	}, nil); err != nil {
 		return err
 	}
-	if !state.Running && state.HasExit && reg.Lifecycle.State == StateLive && len(reg.Conditions) == 1 {
-		if err := completeSilentExitedOutputWatch(s, ctx, reg.WatchID); err != nil {
-			return err
-		}
+	if !state.Running && state.HasExit && len(reg.Conditions) == 1 {
+		return completeExitedOutputWatch(ctx, s, reg.WatchID, handle, state.ProcessEndCursor)
 	}
 	return nil
+}
+
+// handledOutput is the position up to which the watch has reported output.
+func handledOutput(reg Registration, handle string) int64 {
+	position, _ := strconv.ParseInt(reg.Cursors[processOutputCursorKey(handle)], 10, 64)
+	return position
 }
 
 // Coalesce and insert under the same writer lock. Another observer may
@@ -241,7 +244,9 @@ func coalesceOutputTx(ctx context.Context, s *Store, tx *sql.Tx, reg Registratio
 	return true, nil
 }
 
-func completeSilentExitedOutputWatch(s *Store, ctx context.Context, watchID string) error {
+// completeExitedOutputWatch ends the watch of an exited command once it has
+// reported the command's last output, whoever recorded that.
+func completeExitedOutputWatch(ctx context.Context, s *Store, watchID, handle string, end int64) error {
 	now := s.clock.Now()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -255,6 +260,9 @@ func completeSilentExitedOutputWatch(s *Store, ctx context.Context, watchID stri
 	}
 	if expiredAgent(reg, now) {
 		return commitExpiry(ctx, s, tx, reg, now)
+	}
+	if handledOutput(reg, handle) < end {
+		return nil
 	}
 	return commitTerminalObservation(ctx, s, tx, reg, OutcomeCompleted, now)
 }

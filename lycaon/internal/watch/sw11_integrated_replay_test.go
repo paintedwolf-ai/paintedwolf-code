@@ -301,8 +301,8 @@ func TestSW11StalledTurnHostTrailerAndQuietCollection(t *testing.T) {
 	reg.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 	t.Cleanup(func() { _ = reg.Lifecycle.Close(context.Background()) })
 
-	store.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string, since int64) (bgprocess.ProcessOutputState, error) {
-		return reg.Output.InspectProcessOutput(ctx, sessionID, handle, since)
+	store.SetProcessOutputLookup(func(ctx context.Context, sessionID, handle string) (bgprocess.ProcessOutputState, error) {
+		return reg.Output.InspectProcessOutput(ctx, sessionID, handle)
 	})
 	reg.Output.SetWatchOutputHook(t.Context(), func(ctx context.Context, sessionID, handle string) {
 		_ = store.NotifyProcessOutput(ctx, sessionID, handle)

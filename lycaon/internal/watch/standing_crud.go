@@ -508,12 +508,17 @@ func commitStandingUpdate(
 		gateStr = string(gb)
 	}
 	nextRev := reg.Lifecycle.Revision + 1
-	if _, err := tx.ExecContext(ctx, `UPDATE watch_registrations
+	// The edit was prepared from the watch at baseRevision, before this transaction.
+	edited, err := tx.ExecContext(ctx, `UPDATE watch_registrations
 		SET owner_person_id = ?, authority_json = ?, conditions_json = ?, cursors_json = ?, state = ?, state_reason = NULLIF(?, ''),
 		    revision = ?, updated_at = ?
-		WHERE watch_id = ?`,
-		newOwner, string(authBytes), string(condBytes), string(cursorBytes), string(newState), newReason, nextRev, nowStr, current.WatchID); err != nil {
+		WHERE watch_id = ? AND revision = ?`,
+		newOwner, string(authBytes), string(condBytes), string(cursorBytes), string(newState), newReason, nextRev, nowStr, current.WatchID, baseRevision)
+	if err != nil {
 		return err
+	}
+	if n, err := edited.RowsAffected(); err != nil || n == 0 {
+		return errors.Join(err, &RevisionConflictError{WatchID: current.WatchID, CurrentRevision: reg.Lifecycle.Revision})
 	}
 	if gateChanged || prepared.Gate == nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE standing_watch_settings
