@@ -37,7 +37,7 @@ func TestSplitIndexPublishedAfterTheMetadataSurvey(t *testing.T) {
 	if before == after || gittest.Run(t, source, "rev-parse", "--shared-index-path") == "" {
 		t.Fatal("expected a new staged version in a split index")
 	}
-	_, err = stageCapturedIndex(from, to, allowIncomplete, indexCaptureHooks{})
+	_, err = stageCapturedIndex(from, to, names["index"], allowIncomplete, indexCaptureHooks{})
 	testutil.FailErr(t, "capture index", err)
 	if got := state(copyDir); got != before && got != after {
 		t.Fatalf("copied staged state %q, expected %q or %q", got, before, after)

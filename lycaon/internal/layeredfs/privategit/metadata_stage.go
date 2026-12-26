@@ -92,7 +92,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 	}()
 	go func() {
 		defer wg.Done()
-		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, requirement, hooks)
+		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, gitNames["index"], requirement, hooks)
 		if iErr != nil {
 			setErr(iErr)
 			return
@@ -122,7 +122,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 	}()
 	go func() {
 		defer wg.Done()
-		locked, rErr := stageRefsAndPackedRefs(commonRoot, stageRoot, commonNames["refs"], requirement, hooks, setDigest)
+		locked, rErr := stageRefsAndPackedRefs(commonRoot, stageRoot, commonNames, requirement, hooks, setDigest)
 		if locked {
 			mu.Lock()
 			hasLock = true
@@ -135,7 +135,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 		go func() {
 			defer wg.Done()
 			if commonNames["logs"] {
-				if lErr := copyMetadataTreeFromRoot(commonRoot, "logs", stageRoot); lErr != nil {
+				if lErr := copyMetadataTreeFromRoot(commonRoot, "logs", stageRoot, requirement); lErr != nil {
 					setErr(lErr)
 					return
 				}
@@ -161,7 +161,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 
 func stageRefsAndPackedRefs(
 	commonRoot, stageRoot *os.Root,
-	hasRefs bool,
+	listed map[string]bool,
 	requirement metadataRequirement,
 	hooks indexCaptureHooks,
 	setDigest func(k, v string),
@@ -169,8 +169,8 @@ func stageRefsAndPackedRefs(
 	// Read loose refs before packed-refs so any ref packed and unlinked
 	// during the loose walk is still captured from packed-refs below.
 	hasLock := false
-	if hasRefs {
-		walkErr := walkUserRepoTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+	if listed["refs"] {
+		walkErr := requirement.walk(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 			if d.IsDir() {
 				if err := stageRoot.MkdirAll(rel, 0o755); err != nil {
 					return err
@@ -194,7 +194,7 @@ func stageRefsAndPackedRefs(
 			}
 			raw, _, readErr := readBoundedRegularFromRoot(commonRoot, rel, gitrepo.MaxRefBytes)
 			if readErr != nil {
-				if errors.Is(readErr, fs.ErrNotExist) {
+				if requirement == allowIncomplete && errors.Is(readErr, fs.ErrNotExist) {
 					return nil
 				}
 				return metadataReadError(rel, readErr)
@@ -213,7 +213,7 @@ func stageRefsAndPackedRefs(
 	}
 	prBytes, _, pErr := readBoundedRegularFromRoot(commonRoot, "packed-refs", maxGitMetadataBytes)
 	if pErr != nil {
-		if errors.Is(pErr, fs.ErrNotExist) {
+		if (requirement == allowIncomplete || !listed["packed-refs"]) && errors.Is(pErr, fs.ErrNotExist) {
 			setDigest("packed-refs", "absent")
 			return hasLock, nil
 		}

@@ -101,8 +101,8 @@ func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntr
 	return walkRootTreeMode(root, relDir, false, false, fn)
 }
 
-func walkUserRepoTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
-	return walkRootTreeMode(root, relDir, true, false, fn)
+func (requirement metadataRequirement) walk(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
+	return walkRootTreeMode(root, relDir, requirement == allowIncomplete, false, fn)
 }
 
 func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bool, fn func(rel string, d fs.DirEntry) error) error {
@@ -210,7 +210,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequir
 			defer wg.Done()
 			raw, _, hErr := readBoundedRegularFromRoot(root, name, maxBytes)
 			if hErr != nil {
-				if os.IsNotExist(hErr) {
+				if requirement == allowIncomplete && os.IsNotExist(hErr) {
 					setDigest(key, "absent")
 					return
 				}
@@ -224,7 +224,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequir
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			walkErr := walkUserRepoTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+			walkErr := requirement.walk(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 				if d.IsDir() {
 					return nil
 				}
@@ -252,7 +252,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequir
 				mu.Unlock()
 				return nil
 			})
-			if walkErr != nil && !os.IsNotExist(walkErr) && !errors.Is(walkErr, fs.SkipAll) {
+			if walkErr != nil && !errors.Is(walkErr, fs.SkipAll) {
 				setErr(walkErr)
 			}
 		}()
@@ -260,6 +260,11 @@ func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequir
 	wg.Wait()
 	if firstErr != nil {
 		return nil, false, firstErr
+	}
+	if requirement == requireComplete && !hasLock {
+		if err := digestStash(commonRoot, digests); err != nil {
+			return nil, false, err
+		}
 	}
 	return digests, hasLock, nil
 }
@@ -283,7 +288,23 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 	defer func() { _ = stageRoot.Close() }()
 
 	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, config, requirement, indexCaptureHooks{})
+	if err == nil && !locked && requirement == requireComplete {
+		err = digestStash(stageRoot, capture.digests)
+	}
 	return capture.digests, locked, err
+}
+
+// Unlike other reflogs, older stash entries contribute to the saved state.
+func digestStash(root *os.Root, digests map[string]string) error {
+	raw, _, err := readBoundedRegularFromRoot(root, filepath.Join("logs", "refs", "stash"), maxGitMetadataBytes)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	digests["logs/refs/stash"] = sha256HexBytes(raw)
+	return nil
 }
 
 func copyOptionalStageFileFromRoot(srcRoot, dstRoot *os.Root, rel string, maxBytes int64) error {
@@ -329,12 +350,12 @@ func copyMetadataTree(srcDir, dstDir string) error {
 		return err
 	}
 	defer func() { _ = dstRoot.Close() }()
-	return copyMetadataTreeFromRoot(srcRoot, ".", dstRoot)
+	return copyMetadataTreeFromRoot(srcRoot, ".", dstRoot, requireComplete)
 }
 
-func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root) error {
+func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root, requirement metadataRequirement) error {
 	if _, err := srcRoot.Lstat(relDir); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if requirement == allowIncomplete && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		return metadataReadError(relDir, err)
@@ -344,18 +365,14 @@ func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root)
 			return err
 		}
 	}
-	walk := walkRootTree
-	if relDir == "logs" {
-		walk = walkUserRepoTree
-	}
-	return walk(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
+	return requirement.walk(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
 		if d.IsDir() {
 			return dstRoot.MkdirAll(rel, 0o755)
 		}
 		if strings.HasSuffix(d.Name(), ".lock") {
 			return nil
 		}
-		if relDir == "logs" {
+		if requirement == allowIncomplete {
 			return copyOptionalStageFileFromRoot(srcRoot, dstRoot, rel, maxGitMetadataBytes)
 		}
 		raw, _, readErr := readBoundedRegularFromRoot(srcRoot, rel, maxGitMetadataBytes)
