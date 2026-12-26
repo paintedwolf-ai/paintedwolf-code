@@ -24,6 +24,12 @@ var workerBranchOwnership = []invariants.Invariant{{
 		{Key: "internal/workspace/branch_inspection.go:accountBranchFiles:VerifyDisposal", Reason: "checks every materialized file before release"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:viewChanges", Reason: "selects the evidence for this use of the folder"},
 		{Key: "internal/workspace/branch_inspection.go:InspectBranch:accountBranchFiles", Reason: "selects the evidence for this use of the folder"},
+		{Key: "internal/worker/branch_disposal.go:releaseBranch:ReleaseBranchReference", Reason: "holds exclusive use from inspection through the final job release"},
+		{Key: "internal/worker/branch_disposal.go:releaseRetiredPreparation:ReleaseBranchReference", Reason: "checks a retired preparation under exclusive use"},
+		{Key: "internal/workspace/evict.go:EvictJobTree:removeEvictedTree", Reason: "verifies the saved files under exclusive use"},
+		{Key: "internal/workspace/evict_checkpoint.go:EvictVerifiedCheckpointBranch:removeEvictedTree", Reason: "verifies the checkpoint before discarding its working material"},
+		{Key: "internal/workspace/reconcile.go:reconcileStaleSandboxCandidate:removeJobSandboxTreeAndMeta", Reason: "rechecks references and settles the live project branch"},
+		{Key: "internal/workspace/reconcile_roots.go:removeUnownedBranch:removeJobSandboxTreeAndMeta", Reason: "rechecks references and settles the detached project branch"},
 	},
 	Check: checkBranchOwnership,
 }}
@@ -39,6 +45,9 @@ func checkBranchOwnership(r *invariants.Run) {
 		{Pkg: internalPath + "workspacebaseline", Name: "VerifyDisposal"},
 		{Pkg: workspace, Name: "viewChanges"},
 		{Pkg: workspace, Name: "accountBranchFiles"},
+		{Pkg: records, Name: "ReleaseBranchReference"},
+		{Pkg: workspace, Name: "removeEvictedTree"},
+		{Pkg: workspace, Name: "removeJobSandboxTreeAndMeta"},
 	}
 	reader := invariants.Identity{Pkg: records, Recv: "Store", Name: "ReferencedBranchNames"}
 	sweeps := []invariants.Identity{
