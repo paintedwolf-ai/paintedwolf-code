@@ -1024,26 +1024,7 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 			// because Retain already opened the backing FD, reading still returns
 			// the bytes of the first reading.
 			if size > 0 {
-				for _, kind := range []string{"replace", "delete"} {
-					testutil.FailErr(t, "restore before "+kind, os.WriteFile(abs, first, 0o600))
-					testutil.FailErr(t, "retain before "+kind, txt.Retain())
-					activeRefs++
-					testutil.FailErr(t, "remove for "+kind, os.Remove(abs))
-					if kind == "replace" {
-						testutil.FailErr(t, "write replacement", os.WriteFile(abs, []byte("other"), 0o600))
-					}
-					buf := make([]byte, min(64, size))
-					n, rerr := txt.ReadAt(buf, 0)
-					if rerr != nil && !errors.Is(rerr, io.EOF) {
-						t.Fatalf("ReadAt after open+%s = %v, want first bytes", kind, rerr)
-					}
-					if !bytes.Equal(buf[:n], first[:n]) {
-						t.Fatalf("ReadAt after open+%s returned wrong bytes", kind)
-					}
-					testutil.FailErr(t, "release after open+"+kind, txt.Release())
-					activeRefs--
-					checkInvariants("after-open-" + kind)
-				}
+				verifyOpenBeforeExternalMutation(t, txt, abs, first, size, &activeRefs, checkInvariants)
 			}
 
 			// External replacement cases while released (Retain opens via fseffect rules).
@@ -1099,6 +1080,30 @@ func TestTextLifecycleRuleInvariants(t *testing.T) {
 				verifyFirstReadStampChanges(t, root, size)
 			}
 		})
+	}
+}
+
+func verifyOpenBeforeExternalMutation(t *testing.T, txt *Text, abs string, first []byte, size int, activeRefs *int, checkInvariants func(string)) {
+	t.Helper()
+	for _, kind := range []string{"replace", "delete"} {
+		testutil.FailErr(t, "restore before "+kind, os.WriteFile(abs, first, 0o600))
+		testutil.FailErr(t, "retain before "+kind, txt.Retain())
+		*activeRefs++
+		testutil.FailErr(t, "remove for "+kind, os.Remove(abs))
+		if kind == "replace" {
+			testutil.FailErr(t, "write replacement", os.WriteFile(abs, []byte("other"), 0o600))
+		}
+		buf := make([]byte, min(64, size))
+		n, rerr := txt.ReadAt(buf, 0)
+		if rerr != nil && !errors.Is(rerr, io.EOF) {
+			t.Fatalf("ReadAt after open+%s = %v, want first bytes", kind, rerr)
+		}
+		if !bytes.Equal(buf[:n], first[:n]) {
+			t.Fatalf("ReadAt after open+%s returned wrong bytes", kind)
+		}
+		testutil.FailErr(t, "release after open+"+kind, txt.Release())
+		*activeRefs--
+		checkInvariants("after-open-" + kind)
 	}
 }
 
