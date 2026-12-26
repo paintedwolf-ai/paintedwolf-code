@@ -181,7 +181,7 @@ func TestFailedRestoreReleasesOnlyItsOwnCopy(t *testing.T) {
 }
 
 func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
-	for _, point := range []string{"directory", "record", "first root", "second root", "restore", "finish", "foreign file"} {
+	for _, point := range []string{"directory", "record", "first root", "second root", "restore", "finish", "foreign file", "second directory", "second foreign file"} {
 		for _, stop := range []string{"restart", "error"} {
 			t.Run(point+"/"+stop, func(t *testing.T) {
 				ctx, branches := t.Context(), t.TempDir()
@@ -210,7 +210,21 @@ func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
 				testutil.FailErr(t, "publish child", err)
 				preparePreviouslyEvictedCopy(t, m, root)
 				testutil.FailErr(t, "finish interrupted eviction", m.EvictWorkerBranch(ctx, root, nil))
-				interruptChildRebuild(t, m, child, layout, parent, point, stop)
+				if strings.HasPrefix(point, "second ") {
+					interruptChildRebuild(t, m, child, layout, parent, "restore", "error")
+					// Occupy any inode freed by the first withdrawal.
+					testutil.FailErr(t, "another directory", os.Mkdir(root+".other", 0o700))
+					interruptChildRebuild(t, m, child, layout, parent, strings.TrimPrefix(point, "second "), "restart")
+					saved, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+					testutil.FailErr(t, "read interrupted preparation", err)
+					current, err := fspath.EntryIdentity(root)
+					testutil.FailErr(t, "second directory", err)
+					if saved.Preparing == "" || fspath.SameEntryAcrossRestart(saved.Preparing, current) {
+						t.Fatalf("need distinct preparations: %q and %q", saved.Preparing, current)
+					}
+				} else {
+					interruptChildRebuild(t, m, child, layout, parent, point, stop)
+				}
 				if stop == "restart" {
 					m.CloseRecovery()
 					m = open()
@@ -219,7 +233,7 @@ func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
 				}
 				defer m.CloseRecovery()
 				built, err := m.RebuildRecoveredBranch(ctx, root)
-				if point == "foreign file" {
+				if strings.HasSuffix(point, "foreign file") {
 					got, readErr := os.ReadFile(filepath.Join(root, "foreign"))
 					if built || err == nil || readErr != nil || string(got) != "keep" {
 						t.Fatalf("unexpected replacement built=%v err=%v file=%q read=%v", built, err, got, readErr)
