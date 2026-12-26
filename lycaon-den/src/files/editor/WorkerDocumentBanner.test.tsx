@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { createRoot, createSignal } from "solid-js";
+import { createRoot, createSignal, flush } from "solid-js";
 import { render, fireEvent, screen, waitFor } from "@solidjs/testing-library";
 import { LycaonApiError } from "../../api/http.ts";
 import type { ProjectRoot, RestoreWorkerWorkspaceResponse } from "../../api/types.ts";
@@ -25,6 +25,8 @@ import {
   notifyWorkerSourceChanges,
   recordWorkerTreeRows,
   recordWorkerWorkspaces,
+  restoreWorkerWorkspace,
+  workerRestoreState,
 } from "../source/worker-workspaces.ts";
 import { openSourceInFilesStage } from "../components/project-files-open.ts";
 
@@ -62,7 +64,12 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     addToChat.mockClear();
   });
 
-  it("removes the previous job action when an idle folder takes its place", () => {
+  it("removes the previous job action when an idle folder takes its place", async () => {
+    const previous = {
+      workspace_key: "ws-1", worker_record_id: "rec-1", label: "Audit imports",
+      binding_job_id: "job-1", state: "ready" as const, incarnation: "inc-1", roots: [],
+    };
+    recordWorkerWorkspaces("p1", [previous]);
     const buffer = openWorkerBuffer();
     const onOpenWorker = vi.fn();
     render(() => (
@@ -70,10 +77,20 @@ describe("WorkerDocumentBanner & read-only worker chrome", () => {
     ));
     fireEvent.click(screen.getByTestId("files-editor-worker-open-worker"));
     expect(onOpenWorker).toHaveBeenCalledWith("job-1");
+    const client = stubClient({
+      restoreWorkerWorkspace: async () => ({
+        descriptor: previous, restored: true, incarnation: "inc-1",
+        unavailable_files: ["old.bin"], substituted_files: [],
+      }),
+    });
+    const stale = restoreWorkerWorkspace(client, "p1", "chat-1", "ws-1");
     recordWorkerWorkspaces("p1", [{
       workspace_key: "ws-1", worker_record_id: "rec-1", label: "Audit imports",
       state: "ready", incarnation: "inc-2", roots: [],
     }]);
+    await expect(stale).rejects.toMatchObject({ name: "AbortError" });
+    flush();
+    expect(workerRestoreState("p1", "ws-1").report).toBeNull();
     expect(screen.queryByTestId("files-editor-worker-open-worker")).toBeNull();
     expect(screen.getByTestId("files-editor-worker-copy-path")).toBeTruthy();
   });

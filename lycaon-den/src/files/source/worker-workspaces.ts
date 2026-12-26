@@ -186,7 +186,11 @@ export function recordWorkerWorkspaces(
     ) {
       changed = true;
     }
-    if (
+    if (prev && prev.binding_job_id !== ws.binding_job_id) {
+      state.restore.delete(ws.workspace_key);
+      state.inFlightRestore.delete(ws.workspace_key);
+      clearWorkspaceFileChanges(state, ws.workspace_key);
+    } else if (
       ws.state !== WORKER_WORKSPACE_STATE.READY ||
       (prev &&
         (prev.incarnation !== ws.incarnation ||
@@ -201,6 +205,8 @@ export function recordWorkerWorkspaces(
   for (const key of [...state.descriptors.keys()]) {
     if (!nextKeys.has(key)) {
       state.descriptors.delete(key);
+      state.restore.delete(key);
+      state.inFlightRestore.delete(key);
       clearWorkspaceFileChanges(state, key);
       changed = true;
     }
@@ -380,15 +386,19 @@ export function restoreWorkerWorkspace(
   const existing = state.inFlightRestore.get(workspaceKey);
   if (existing) return existing;
   const current = state.restore.get(workspaceKey);
-  state.restore.set(workspaceKey, {
+  const pending = {
     restoring: true,
     error: null,
     report: current?.report ?? null,
-  });
+  };
+  state.restore.set(workspaceKey, pending);
   bump();
   const promise = (async () => {
     try {
       const response = await client.restoreWorkerWorkspace(sessionId, workspaceKey);
+      if (state.restore.get(workspaceKey) !== pending) {
+        throw new DOMException("Workspace changed", "AbortError");
+      }
       if (response.descriptor) {
         state.descriptors.set(workspaceKey, response.descriptor);
         if (!state.order.includes(workspaceKey)) state.order.push(workspaceKey);
@@ -407,6 +417,7 @@ export function restoreWorkerWorkspace(
       requestWorkerWorkspacesRefresh();
       return response;
     } catch (error: unknown) {
+      if (state.restore.get(workspaceKey) !== pending) throw error;
       const message =
         error instanceof Error && error.message.trim()
           ? error.message.trim()
