@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -219,7 +220,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "review", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
+	for _, mode := range []string{"copy", "mount", "settled", "review", "conflict", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -254,7 +255,7 @@ func checkLaneResult(t *testing.T, mode string) {
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
 	selector := platform.NewSelector(platform.Config{})
-	if mode != "copy" && mode != "review" {
+	if mode != "copy" && mode != "review" && mode != "conflict" {
 		selector = fixtureMountedSelector()
 	}
 	recovery := openFixtureRecovery(t, branches)
@@ -281,8 +282,8 @@ func checkLaneResult(t *testing.T, mode string) {
 		testutil.FailErr(t, "admit r1", err)
 	})
 	switch mode {
-	case "review":
-		f.review(t, r1)
+	case "review", "conflict":
+		f.review(t, r1, mode)
 	case "copy", "mount", "settled":
 		f.publish(t, mode, r1)
 	default:
@@ -322,7 +323,7 @@ func (f laneRounds) complete(t *testing.T, task *api.WorkerTask) {
 	}
 }
 
-func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask) {
+func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 	sqlDB, q, coord, records := f.database, f.services.Queue, f.coord, f.records
 	ctx := t.Context()
 	testutil.FailErr(t, "edit subject", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte("package updated\n"), 0o644))
@@ -360,6 +361,32 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask) {
 	f.complete(t, next)
 	_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, reader.WorkerID, "done")
 	testutil.FailErr(t, "close reader", err)
+	if mode == "conflict" {
+		fixture := layeredWorkerFixture{source: f.dir, queue: q}
+		other := fixture.claim(t)
+		const edit = "package later\n"
+		fixture.completeWithChange(t, other, func() {
+			testutil.FailErr(t, "edit other", os.WriteFile(filepath.Join(other.WorkspaceRoot, "main.go"), []byte(edit), 0o644))
+		})
+		_, id, err := workspace.ReadBranchCheckpoint(other.WorkspaceRoot)
+		testutil.FailErr(t, "read other checkpoint", err)
+		dir := enginepaths.MetaDirForBranchRoot(next.WorkspaceRoot)
+		meta, err := workspace.LoadJobMeta(dir)
+		testutil.FailErr(t, "reader metadata", err)
+		if len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != checkpoint || id == checkpoint || id == "" {
+			t.Fatal("expected two distinct published parents")
+		}
+		meta.ParentCheckpointIDs = []string{id}
+		testutil.FailErr(t, "record different parent", workspace.WriteJobMeta(dir, meta))
+		path := filepath.Join(next.WorkspaceRoot, "main.go")
+		testutil.FailErr(t, "edit after close", os.WriteFile(path, []byte(edit), 0o644))
+		n, err := q.Branches.ReleaseDisposedBranches(ctx)
+		assertFileHolds(t, path, edit)
+		if n != 0 {
+			t.Fatalf("released with conflicting preparation: %d, %v", n, err)
+		}
+		return
+	}
 	n, err := q.Branches.ReleaseDisposedBranches(ctx)
 	if n != 1 || err != nil {
 		t.Fatalf("review folder not released: %d, %v", n, err)
