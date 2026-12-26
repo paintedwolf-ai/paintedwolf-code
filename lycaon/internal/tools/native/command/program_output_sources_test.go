@@ -93,8 +93,8 @@ func (noopProgramProvenance) ListRecoverableProgramPublications(context.Context,
 	return nil, nil
 }
 
-func (noopProgramProvenance) ExternalCustodyURLsForPaths(context.Context, string, string, []string) ([]string, error) {
-	return nil, nil
+func (noopProgramProvenance) ExternalCustody(context.Context, string, string) (evidence.RecordedOrigins, error) {
+	return sessionOrigins{}, nil
 }
 
 func TestBeginProgramRedactedSourceClearsSourceExact(t *testing.T) {

@@ -77,8 +77,8 @@ func bindProgramRunOwners(
 ) (context.Context, ProgramOwners, *commandFailureAttempt, *programVerificationSource, error) {
 	run.windows = &tools.ProgramWindows{}
 	ctx = tools.WithProgramWindows(ctx, run.windows)
-	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, root, path string) error {
-		run.observeProvenanceFileRead(ctx, root, path)
+	ctx = tools.WithCommandReadObserver(ctx, func(ctx context.Context, path string) error {
+		run.observeProvenanceFileRead(ctx, path)
 		return nil
 	})
 	failureAttempt, verification, err := beginProgramAttempt(ctx, r.FailureTracker, tc, args, paths.Cwd().Abs)

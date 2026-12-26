@@ -172,7 +172,6 @@
         "cp-option-c",
         "cp-option-X"
       ],
-      "custody": "copy",
       "activity": [
         {
           "when": "mutation",
@@ -297,7 +296,6 @@
         "mv-option-n",
         "mv-option-v-verbose"
       ],
-      "custody": "move",
       "activity": [
         {
           "when": "mutation",
@@ -591,7 +589,6 @@
         "rm-option-v-verbose",
         "rm-option-d-dir"
       ],
-      "custody": "remove",
       "activity": [
         {
           "when": "mutation",

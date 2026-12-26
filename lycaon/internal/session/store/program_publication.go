@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
@@ -16,7 +17,6 @@ import (
 const (
 	maxProgramPublicationIntentBytes = 1 << 20
 	maxProgramPublicationPage        = 256
-	programCustodyRecordSlots        = 3
 )
 
 // programPublicationState is the durable publication step of one program.
@@ -34,7 +34,7 @@ type programPublicationIntent struct {
 }
 
 func (i programPublicationIntent) affectsCustody() bool {
-	return len(i.Provenance.CustodyPaths)+len(i.Provenance.CustodyTrees)+len(i.Provenance.ClearedPaths) > 0
+	return len(i.Provenance.Origins) > 0
 }
 
 func (i programPublicationIntent) sharesCustody() bool {
@@ -45,13 +45,40 @@ func (i programPublicationIntent) lock(s *sqlCore) func() {
 	return s.lockProvenanceTarget(i.Target.SessionID, i.Target.ChatSessionID, i.sharesCustody())
 }
 
+// requireStatedOrigins refuses an origin that is missing instead of stated.
+func (i programPublicationIntent) requireStatedOrigins() error {
+	if i.Provenance.Origins == nil {
+		return fmt.Errorf("program publication intent has no list of file origins")
+	}
+	for _, origin := range i.Provenance.Origins {
+		if origin.Path == "" || origin.URLs == nil {
+			return fmt.Errorf("program publication intent has an incomplete origin for %q", origin.Path)
+		}
+	}
+	return nil
+}
+
+func decodeProgramPublicationIntent(data string) (programPublicationIntent, error) {
+	var intent programPublicationIntent
+	decoder := json.NewDecoder(strings.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&intent); err != nil {
+		return intent, fmt.Errorf("read program publication intent: %w", err)
+	}
+	return intent, intent.requireStatedOrigins()
+}
+
 func (i programPublicationIntent) encode() (string, error) {
+	if err := i.requireStatedOrigins(); err != nil {
+		return "", err
+	}
 	p := i.Provenance
 	remaining := maxProgramPublicationIntentBytes
-	for _, group := range [][]string{
-		{i.Target.SessionID, i.Target.ChatSessionID, i.Target.ProjectDir, p.ProgramID},
-		p.ObservedURLs, p.CustodyPaths, p.CustodyTrees, p.ClearedPaths,
-	} {
+	groups := [][]string{{i.Target.SessionID, i.Target.ChatSessionID, i.Target.ProjectDir, p.ProgramID}, p.ObservedURLs}
+	for _, origin := range p.Origins {
+		groups = append(groups, []string{origin.Path}, origin.URLs)
+	}
+	for _, group := range groups {
 		for _, value := range group {
 			if !utf8.ValidString(value) {
 				return "", fmt.Errorf("program publication intent is not valid UTF-8")
@@ -172,8 +199,8 @@ func (ev *sqlEvidence) CommitProgramPublication(ctx context.Context, sessionID, 
 	if programPublicationIntentDigest(row.IntentJson) != row.IntentDigest {
 		return fmt.Errorf("program publication intent digest mismatch")
 	}
-	var intent programPublicationIntent
-	if err := json.Unmarshal([]byte(row.IntentJson), &intent); err != nil {
+	intent, err := decodeProgramPublicationIntent(row.IntentJson)
+	if err != nil {
 		return err
 	}
 	if intent.Target.SessionID != sessionID || intent.Provenance.ProgramID != programID {

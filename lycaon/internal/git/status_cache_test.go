@@ -237,9 +237,10 @@ func TestManager_RestoreNotifiesWorktreeChanged(t *testing.T) {
 	mgr := git.NewManager()
 	path := filepath.Join(dir, "a.txt")
 	testutil.FailErr(t, "dirty", writeFile(path, "dirty\n"))
-	testutil.FailErr(t, "restore", mgr.Restore(context.Background(), dir, git.GitRestoreOpts{
+	_, err := mgr.Restore(context.Background(), dir, git.GitRestoreOpts{
 		Paths: []string{"a.txt"}, Source: "HEAD", Staged: true, Worktree: true,
-	}))
+	})
+	testutil.FailErr(t, "restore", err)
 	if got != repochange.WorktreeChanged {
 		t.Fatalf("kind = %v want WorktreeChanged", got)
 	}

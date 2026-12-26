@@ -27,7 +27,7 @@ func TestRestoreReviewBoundsCombinedText(t *testing.T) {
 		testutil.FailErr(t, "seed current file", os.WriteFile(filepath.Join(dir, path), []byte("local"), 0o644))
 	}
 	declined := errors.New("review only")
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"."}, Review: func(_ context.Context, files []RestoreFile) error {
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"."}, Review: func(_ context.Context, files []RestoreFile) error {
 		if len(files) != 2 {
 			t.Fatalf("review omitted a file: %d", len(files))
 		}
@@ -62,7 +62,7 @@ func TestRestoreReviewExpandsDirectoryAndFreezesSource(t *testing.T) {
 	gittest.Run(t, dir, "commit", "-m", "Seed instructions")
 	testutil.FailErr(t, "write pending changes", os.WriteFile(path, []byte("working\n"), 0o644))
 	reviewed := false
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"pkg"}, Review: func(_ context.Context, files []RestoreFile) error {
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"pkg"}, Review: func(_ context.Context, files []RestoreFile) error {
 		reviewed = true
 		if len(files) != 1 || files[0].Path != "pkg/AGENTS.md" || string(files[0].Before.Bytes) != "working\n" || string(files[0].After.Bytes) != "committed\n" {
 			t.Fatalf("restore preview = %+v", files)
@@ -98,7 +98,7 @@ func TestRestoreReviewRejectsAndPreservesConcurrentEdits(t *testing.T) {
 			gittest.Run(t, dir, "commit", "-m", "Seed instructions")
 			testutil.FailErr(t, "write changes", os.WriteFile(path, []byte("working\n"), 0o644))
 			want := "working\n"
-			err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"AGENTS.md"}, Review: func(context.Context, []RestoreFile) error {
+			_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"AGENTS.md"}, Review: func(context.Context, []RestoreFile) error {
 				if !race {
 					return errors.New("declined")
 				}
@@ -129,7 +129,7 @@ func TestRestoreIndexPreviewUsesStoredBytes(t *testing.T) {
 	testutil.FailErr(t, "write staged instructions", os.WriteFile(path, []byte("staged\r\n"), 0o644))
 	gittest.Run(t, dir, "add", "AGENTS.md")
 	reviewed := false
-	err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"AGENTS.md"}, Staged: true, Review: func(_ context.Context, files []RestoreFile) error {
+	_, err := NewManager().Restore(t.Context(), dir, GitRestoreOpts{Paths: []string{"AGENTS.md"}, Staged: true, Review: func(_ context.Context, files []RestoreFile) error {
 		reviewed = true
 		if len(files) != 1 || !files[0].IndexOnly || string(files[0].Before.Bytes) != "staged\n" || string(files[0].After.Bytes) != "committed\n" {
 			t.Fatalf("index preview used checkout bytes: %+v", files)
