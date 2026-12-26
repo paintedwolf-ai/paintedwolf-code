@@ -372,8 +372,14 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 				const path = "app.go"
 				const id = "claimed"
 				f := overlayNewSQLFixture(t, map[string][]byte{path: []byte(original)})
-				branch, _ := f.seedPendingWorker(t, id, []string{path}, map[string][]byte{path: []byte(content)}, nil)
-				if source == "sealed" {
+				if source == "live" {
+					f.seedPendingWorker(t, id, []string{path}, map[string][]byte{path: []byte(content)}, nil)
+				} else {
+					_, err := f.svcs.Queue.Enqueue(ctx, api.WorkerTask{ID: id, ParentSessionID: f.parent, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.primary, AgentType: "implementer", Prompt: "edit", Brief: "edit", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+					testutil.FailErr(t, "enqueue", err)
+					branch := filepath.Join(f.dataDir, "worker-branches", id)
+					testutil.FailErr(t, "make branch", os.MkdirAll(branch, 0755))
+					baseline := testbaseline.Durable(t, "primary", f.sqlDB, id, f.primary)
 					store := openRecoveryCheckpointStore(t)
 					core, err := layeredfs.New(layeredfs.Config{ViewID: "view", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: f.primary, IsPrimary: true}}})
 					testutil.FailErr(t, "open worker", err)
@@ -385,6 +391,9 @@ func TestKeepTheirsChecksTheSourceItLands(t *testing.T) {
 					_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: "sealed", Trigger: checkpoint.TriggerWorkerCompletion})
 					testutil.FailErr(t, "publish", err)
 					bindRecoveryCheckpoint(t, branch, f.primary, store, "sealed")
+					_, err = NewSQLStore(f.sqlDB).SetWorkerWorkspace(ctx, id, branch, baseline)
+					testutil.FailErr(t, "bind worker", err)
+					testutil.FailErr(t, "pending", f.svcs.Promotions.SetMergeStatus(ctx, id, api.WorkerMergeStatusPending))
 					if syntax == "superseded" {
 						_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: path}, []byte("package app\nfunc Later() {}\n"), 0644)
 						testutil.FailErr(t, "later work", err)
