@@ -80,9 +80,9 @@ func TestV102CancelledInMiddleBecomesUnknownInReceiptMessageExportAndReplay(t *t
 	_, err = source.ExecContext(t.Context(), `
 		INSERT INTO messages(id,entry_id,session_id,role,content,tool_result_json,origin,authority,trust_tier,ord,seq,ts)
 		VALUES
-			('m-asst-1','m-asst-1','s1','assistant','','','model','none','trusted',1,1,'2026-01-01T00:00:01Z'),
+			('m-asst-1','m-asst-1','s1','assistant','',NULL,'model','none','trusted',1,1,'2026-01-01T00:00:01Z'),
 			('m-tool-1','m-tool-1','s1','tool','interrupted',?,'tool','none','untrusted',2,2,'2026-01-01T00:00:02Z'),
-			('m-asst-2','m-asst-2','s1','assistant','','','model','none','trusted',3,3,'2026-01-01T00:00:03Z'),
+			('m-asst-2','m-asst-2','s1','assistant','',NULL,'model','none','trusted',3,3,'2026-01-01T00:00:03Z'),
 			('m-tool-2','m-tool-2','s1','tool','wrote a.txt',?,'tool','none','untrusted',4,4,'2026-01-01T00:00:04Z');`,
 		string(toolResult1), string(toolResult2))
 	testutil.FailErr(t, "seed messages", err)
