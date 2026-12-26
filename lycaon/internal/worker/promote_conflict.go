@@ -93,9 +93,9 @@ func (a PromoteAssessment) review() *session.TaskCheckpointReview {
 }
 
 type promotionSibling struct {
-	reclaimed bool
-	task      *api.WorkerTask
-	promote   PromoteRoots
+	sealed  bool
+	task    *api.WorkerTask
+	promote PromoteRoots
 }
 
 // Each assessment uses the same pending jobs and files for overlap and order.
@@ -164,7 +164,7 @@ func (s *promotionSibling) readChanges(ctx context.Context, add func(layeredfs.Q
 	// A sibling read must not rebuild or overwrite another worker's folder.
 	if task.Status == api.WorkerStatusComplete && task.MergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		if _, err := os.Lstat(task.WorkspaceRoot); os.IsNotExist(err) {
-			s.reclaimed = true
+			s.sealed = true
 			return workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(ch workspacebaseline.OverlayChange) error {
 				if ch.Rel != strings.TrimSpace(ch.Rel) {
 					return fmt.Errorf("ambiguous worker path %q", ch.Rel)
@@ -182,6 +182,7 @@ func (s *promotionSibling) readChanges(ctx context.Context, add func(layeredfs.Q
 	if err != nil {
 		return err
 	}
+	s.sealed = inspection.CheckpointID != ""
 	for _, rel := range inspection.Paths {
 		identity, err := s.promote.locateIdentity(task, rel)
 		if err != nil {
@@ -233,12 +234,7 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 		}
 		return nil
 	}
-	order, promoteAfter, blockedBy, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
-	if order != api.WorkerPromoteOrderIndependent || len(promoteAfter) > 0 || len(blockedBy) > 0 {
-		out.PromoteOrder = order
-		out.PromoteAfter = promoteAfter
-		out.BlockedBy = blockedBy
-	}
+	out.PromoteOrder, out.PromoteAfter, out.BlockedBy = aggregateOverlayPromoteOrder(assessment.PathOrders)
 	return nil
 }
 

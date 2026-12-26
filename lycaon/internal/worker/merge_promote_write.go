@@ -385,7 +385,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, promote, &out, nil); err != nil {
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, promote, &out, nil, nil); err != nil {
 		return PromoteAssessment{}, true, err
 	}
 	return out, true, nil

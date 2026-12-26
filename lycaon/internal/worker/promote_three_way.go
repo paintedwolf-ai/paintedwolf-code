@@ -19,6 +19,7 @@ type promotePathVerdict struct {
 	conflict   PromoteConflict
 	isConflict bool
 	merged     string
+	branchText string
 	encoding   string
 	// noop keeps unchanged paths visible in the merge result.
 	noop bool
@@ -91,9 +92,18 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 			}
 		}
 	}
-	verdict := assessPromotePathWithContent(ctx,
-		mergeEntry{primaryText.content, primary.exists}, mergeEntry{branchText.content, branchPresent}, rel, baseline,
-	)
+	return assessPromoteText(ctx, mergeEntry{primaryText.content, primary.exists}, branchText, branchPresent, rel, baseline)
+}
+
+func assessPromoteText(ctx context.Context, project mergeEntry, branchText promoteText, branchPresent bool, rel string, baseline *workspacebaseline.Reader) promotePathVerdict {
+	verdict := assessPromotePathWithContent(ctx, project, mergeEntry{branchText.content, branchPresent}, rel, baseline)
+	if verdict.noop {
+		verdict.merged = project.content
+	}
+	if branchPresent {
+		verdict.branchText = branchText.content
+		verdict.encoding = branchText.encoding
+	}
 	if verdict.isConflict || verdict.noop || verdict.isDelete || !branchPresent {
 		return verdict
 	}
@@ -101,7 +111,6 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		textfile.LimitsForRaw(promoteConflictMaxFileBytes)); err != nil {
 		return promotePathVerdict{isConflict: true, conflict: artifactConflict(rel)}
 	}
-	verdict.encoding = branchText.encoding
 	return verdict
 }
 
@@ -162,9 +171,11 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	}
 	defer func() { _ = baseline.Close() }()
 	out := PromoteAssessment{worker: make(map[string]promotionVersion, len(mergePaths))}
+	verdicts := make(map[string]promotePathVerdict, len(mergePaths))
 	seenClean := map[string]struct{}{}
 	for _, rel := range mergePaths {
 		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
+		verdicts[rel] = verdict
 		if out.primary == nil {
 			out.primary = make(map[string]promotePrimarySnapshot, len(mergePaths))
 		}
@@ -193,7 +204,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	if err := out.refuseSharedTargets(promote, task); err != nil {
 		return PromoteAssessment{}, err
 	}
-	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, promote, &out, baseline); err != nil {
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, promote, &out, baseline, verdicts); err != nil {
 		return PromoteAssessment{}, err
 	}
 	return out, nil

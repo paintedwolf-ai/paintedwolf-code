@@ -31,7 +31,7 @@ func TestPromotionAdviceAgainstLanding(t *testing.T) {
 		{"three_clean_alone", "now", []edit{{"a", "now", "mine"}, rival, restore}, api.WorkerPromoteOrderSequential},
 		{"cannot_read_text", "now", []edit{own, {"b", "now", "\x00\x01\x00"}}, api.WorkerPromoteOrderSequential},
 		{"both_conflict", "now", []edit{own, {"b", "base", "theirs"}}, api.WorkerPromoteOrderSequential},
-		{"no_change_to_primary", "now", []edit{own, {"b", "base", "now"}, restore}, api.WorkerPromoteOrderCleanAfter},
+		{"no_change_to_primary", "now", []edit{own, {"b", "base", "now"}, restore}, api.WorkerPromoteOrderSequential},
 	} {
 		orders := [][]int{{0}}
 		if len(tc.changes) == 2 {

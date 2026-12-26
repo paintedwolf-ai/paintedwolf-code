@@ -34,19 +34,6 @@ func PromoteRootsForTask(task *api.WorkerTask, roots []projectroot.RootRef) Prom
 	}
 }
 
-// ReadPairBytes loads exact primary and branch bytes for a qualified promote path.
-func (p PromoteRoots) ReadPairBytes(task *api.WorkerTask, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
-	qualifiedPath = filepath.ToSlash(strings.TrimSpace(qualifiedPath))
-	if qualifiedPath == "" {
-		return nil, nil, false, nil
-	}
-	id, err := p.locateIdentity(task, qualifiedPath)
-	if err != nil {
-		return nil, nil, false, err
-	}
-	return p.ReadPairBytesAt(task, id.RootID, id.ScopeRel)
-}
-
 // ReadPairBytesAt loads exact primary and branch bytes for a structured root
 // identity without re-resolving display strings.
 func (p PromoteRoots) ReadPairBytesAt(task *api.WorkerTask, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {

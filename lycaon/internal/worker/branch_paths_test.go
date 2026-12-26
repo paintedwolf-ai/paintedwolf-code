@@ -45,7 +45,7 @@ func TestPromoteRootsMapsNonPrimaryRoot(t *testing.T) {
 		WorkspaceRootID: "p",
 	}
 	promote := worker.PromoteRootsForTask(task, roots)
-	primaryBytes, branchBytes, present, err := promote.ReadPairBytes(task, "@b/"+rel)
+	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(task, "s", rel)
 	testutil.FailErr(t, "ReadPair", err)
 	if !present || string(primaryBytes) != "primary\n" || string(branchBytes) != "branch\n" {
 		t.Fatalf("pair = (%q, %q, %v)", primaryBytes, branchBytes, present)

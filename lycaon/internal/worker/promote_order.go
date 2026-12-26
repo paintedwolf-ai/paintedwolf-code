@@ -1,10 +1,10 @@
 package worker
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"sort"
-	"strings"
+	"slices"
 
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -21,130 +21,51 @@ type PromotePathOrder struct {
 	PromoteOrderNote string
 }
 
-func (s promotionSibling) verdict(ctx context.Context, identity promoteIdentity) (promotePathVerdict, bool) {
-	if s.reclaimed {
-		return promotePathVerdict{}, false
-	}
-	task := s.task
-	rel := projectroot.BaselineDisplayPath(s.promote.Roots, identity.RootID, identity.ScopeRel)
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
-	if err != nil {
-		return promotePathVerdict{}, false
-	}
-	defer func() { _ = baseline.Close() }()
-	return assessPromotePath3Way(ctx, s.promote, task, rel, baseline), true
-}
-
-func (promote PromoteRoots) computePathPromoteOrder(
-	ctx context.Context,
-	identity promoteIdentity,
-	pending promotionSiblings,
-	task *api.WorkerTask,
-	rel string,
-	baseline *workspacebaseline.Reader,
-	verdict promotePathVerdict,
-	siblingIDs []string,
-) PromotePathOrder {
-	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-	siblingIDs = idset.UnionSorted(nil, siblingIDs)
-	if len(siblingIDs) == 0 {
-		return out
-	}
-
-	_, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
-	if err != nil || !branchPresent {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	branchText, ok := openPromoteText(branchRaw)
-	if !ok {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	branch := branchText.content
-
-	if verdict.isConflict {
-		return simulateCleanAfter(ctx, identity, pending, rel, baseline, branch, siblingIDs)
-	}
-	if verdict.noop {
-		return out
-	}
-
-	var blockedBy []string
-	inconclusive := false
-	for _, sibID := range siblingIDs {
-		sibVerdict, ok := pending.byID[sibID].verdict(ctx, identity)
-		if !ok {
-			inconclusive = true
-			continue
-		}
-		if sibVerdict.noop {
-			continue
-		}
-		if sibVerdict.isConflict {
-			inconclusive = true
-			continue
-		}
-		after := assessPromotePathWithContent(ctx, mergeEntry{sibVerdict.merged, !sibVerdict.isDelete}, mergeEntry{branch, true}, rel, baseline)
-		if after.isConflict {
-			blockedBy = append(blockedBy, sibID)
-		}
-	}
-	blockedBy = idset.UnionSorted(nil, blockedBy)
-	if len(blockedBy) > 0 {
-		out.Order = api.WorkerPromoteOrderCleanIfFirst
-		out.BlockedBy = blockedBy
-		out.PromoteOrderNote = "clean vs current primary; promote before the results in blocked_by or re-preview after they land"
-		return out
-	}
-	if inconclusive {
-		return tierAPathOrder(rel, siblingIDs)
-	}
-	out.PromoteOrderNote = "clean vs current primary; sibling order does not change outcome"
-	return out
-}
-
-func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
+func sequentialOrder(rel string) PromotePathOrder {
 	return PromotePathOrder{
-		Path:             rel,
-		Order:            api.WorkerPromoteOrderSequential,
-		PromoteAfter:     append([]string(nil), siblingIDs...),
+		Path: rel, Order: api.WorkerPromoteOrderSequential,
 		PromoteOrderNote: fmt.Sprintf("shares `%s` with pending siblings — promote sequentially and re-preview after each landing", rel),
 	}
 }
 
-func simulateCleanAfter(
-	ctx context.Context,
-	identity promoteIdentity,
-	pending promotionSiblings,
-	rel string,
-	baseline *workspacebaseline.Reader,
-	branch string,
-	siblingIDs []string,
-) PromotePathOrder {
-	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
-
-	var simulated mergeEntry
-	var promoteAfter []string
-	for _, sibID := range siblingIDs {
-		sibVerdict, ok := pending.byID[sibID].verdict(ctx, identity)
-		if !ok {
-			return tierAPathOrder(rel, siblingIDs)
-		}
-		if sibVerdict.noop || sibVerdict.isConflict {
-			continue
-		}
-		simulated = mergeEntry{sibVerdict.merged, !sibVerdict.isDelete}
-		promoteAfter = append(promoteAfter, sibID)
+// A pair can be independent only when both orders reach the same text.
+func (s promotionSibling) pairOrder(ctx context.Context, identity promoteIdentity, rel string, baseline *workspacebaseline.Reader, current promotePathVerdict) PromotePathOrder {
+	otherRel := projectroot.BaselineDisplayPath(s.promote.Roots, identity.RootID, identity.ScopeRel)
+	otherBase, err := workspacebaseline.Open(ctx, s.task.WorkspaceBaselinePath, workspacebaseline.ContentStore(s.task.WorkspaceBaselinePath))
+	if err != nil {
+		return sequentialOrder(rel)
 	}
-	if len(promoteAfter) == 0 {
+	defer func() { _ = otherBase.Close() }()
+	other := assessPromotePath3Way(ctx, s.promote, s.task, otherRel, otherBase)
+	if other.isConflict || other.noop || other.isDelete || other.encoding != current.encoding || other.primary.exists != current.primary.exists || !bytes.Equal(other.primary.content, current.primary.content) {
+		return sequentialOrder(rel)
+	}
+	after := assessPromoteText(ctx, mergeEntry{other.merged, true}, promoteText{current.branchText, current.encoding}, true, rel, baseline)
+	out := PromotePathOrder{Path: rel}
+	if current.isConflict {
+		if after.isConflict {
+			return sequentialOrder(rel)
+		}
+		out.Order = api.WorkerPromoteOrderCleanAfter
+		out.PromoteAfter = []string{s.task.ID}
+		out.PromoteOrderNote = "conflict vs current primary; clean once the results in promote_after land"
 		return out
 	}
-	after := assessPromotePathWithContent(ctx, simulated, mergeEntry{branch, true}, rel, baseline)
-	if after.isConflict || after.noop {
+	if after.isConflict {
+		if after.conflict.Reason != api.WorkerPromoteReasonThreeWayUnresolved {
+			return sequentialOrder(rel)
+		}
+		out.Order = api.WorkerPromoteOrderCleanIfFirst
+		out.BlockedBy = []string{s.task.ID}
+		out.PromoteOrderNote = "clean vs current primary; promote before the results in blocked_by or re-preview after they land"
 		return out
 	}
-	out.Order = api.WorkerPromoteOrderCleanAfter
-	out.PromoteAfter = idset.UnionSorted(nil, promoteAfter)
-	out.PromoteOrderNote = "conflict vs current primary; clean once the results in promote_after land"
+	reverse := assessPromoteText(ctx, mergeEntry{current.merged, true}, promoteText{other.branchText, other.encoding}, true, otherRel, otherBase)
+	if reverse.isConflict || reverse.merged != after.merged {
+		return sequentialOrder(rel)
+	}
+	out.Order = api.WorkerPromoteOrderIndependent
+	out.PromoteOrderNote = "clean vs current primary; sibling order does not change outcome"
 	return out
 }
 
@@ -156,6 +77,7 @@ func enrichAssessmentPromoteOrders(
 	promote PromoteRoots,
 	assessment *PromoteAssessment,
 	baseline *workspacebaseline.Reader,
+	verdicts map[string]promotePathVerdict,
 ) error {
 	if len(assessment.CleanPaths) == 0 && len(assessment.Conflicts) == 0 {
 		return nil
@@ -169,12 +91,6 @@ func enrichAssessmentPromoteOrders(
 		return nil
 	}
 
-	var opened *workspacebaseline.Reader
-	defer func() {
-		if opened != nil {
-			_ = opened.Close()
-		}
-	}()
 	addOrder := func(rel string, conflict *PromoteConflict) error {
 		identity, err := promote.locateIdentity(task, rel)
 		if err != nil {
@@ -191,25 +107,13 @@ func enrichAssessmentPromoteOrders(
 		if pending.unknown != nil {
 			return nil
 		}
-		// Only two edits to the same file can be simulated as a text merge.
-		if !nested && baseline == nil && task.WorkspaceBaselinePath != "" {
-			opened, err = workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
-			if err != nil {
-				return err
-			}
-			baseline = opened
+		order := sequentialOrder(rel)
+		// A listed change matching the project today can start writing again
+		// after another result lands. Only a single pair admits simulation.
+		current := verdicts[rel]
+		if !nested && len(siblings) == 1 && !pending.byID[siblings[0]].sealed && current.encoding != "" && !current.noop && (conflict == nil || conflict.Reason == api.WorkerPromoteReasonThreeWayUnresolved) {
+			order = pending.byID[siblings[0]].pairOrder(ctx, identity, rel, baseline, current)
 		}
-		if baseline == nil || nested {
-			assessment.PathOrders = append(assessment.PathOrders, tierAPathOrder(rel, siblings))
-			return nil
-		}
-		var verdict promotePathVerdict
-		if conflict != nil {
-			verdict = promotePathVerdict{isConflict: true, conflict: *conflict}
-		} else {
-			verdict = assessPromotePath3Way(ctx, promote, task, rel, baseline)
-		}
-		order := promote.computePathPromoteOrder(ctx, identity, pending, task, rel, baseline, verdict, siblings)
 		assessment.PathOrders = append(assessment.PathOrders, order)
 		return nil
 	}
@@ -238,35 +142,28 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 	return out
 }
 
-func aggregateOverlayPromoteOrder(orders []PromotePathOrder) (api.WorkerPromoteOrderKind, []string, []string, string) {
-	if len(orders) == 0 {
-		return api.WorkerPromoteOrderIndependent, nil, nil, ""
-	}
-	rank := map[api.WorkerPromoteOrderKind]int{
-		api.WorkerPromoteOrderIndependent:  0,
-		api.WorkerPromoteOrderSequential:   1,
-		api.WorkerPromoteOrderCleanAfter:   2,
-		api.WorkerPromoteOrderCleanIfFirst: 3,
-	}
-	best := api.WorkerPromoteOrderIndependent
-	var promoteAfter, blockedBy []string
-	var notes []string
+func aggregateOverlayPromoteOrder(orders []PromotePathOrder) (api.WorkerPromoteOrderKind, []string, []string) {
+	var after, before []string
+	var kind api.WorkerPromoteOrderKind
 	for _, row := range orders {
-		if rank[row.Order] > rank[best] {
-			best = row.Order
+		if row.Order == api.WorkerPromoteOrderSequential {
+			return row.Order, nil, nil
 		}
-		promoteAfter = idset.UnionSorted(promoteAfter, row.PromoteAfter)
-		blockedBy = idset.UnionSorted(blockedBy, row.BlockedBy)
-		if note := strings.TrimSpace(row.PromoteOrderNote); note != "" {
-			notes = append(notes, note)
+		if kind == "" || row.Order != api.WorkerPromoteOrderIndependent {
+			kind = row.Order
+		}
+		after = idset.UnionSorted(after, row.PromoteAfter)
+		before = idset.UnionSorted(before, row.BlockedBy)
+	}
+	for _, id := range before {
+		if slices.Contains(after, id) {
+			return api.WorkerPromoteOrderSequential, nil, nil
 		}
 	}
-	sort.Strings(notes)
-	note := strings.Join(notes, "; ")
-	if len(notes) > 2 {
-		note = notes[0] + "; …"
+	if len(before) > 0 {
+		kind = api.WorkerPromoteOrderCleanIfFirst
 	}
-	return best, promoteAfter, blockedBy, note
+	return kind, after, before
 }
 
 func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOrder) api.WorkerPromotePathStatus {
