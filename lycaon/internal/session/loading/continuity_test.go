@@ -221,7 +221,7 @@ func TestBeginPropagatesRootCountAndContextErrors(t *testing.T) {
 
 	// Worker child without a resolvable worker task enters an undecided turn cleanly.
 	workerSess := &api.Session{ID: "w-1", ParentSessionID: "parent-1"}
-	got, err := svc.Begin(t.Context(), workerSess, promptinput.Input{Text: "do work"}, nil, nil, "implement_investigate", "implementer", "u1")
+	got, err := svc.Begin(t.Context(), workerSess, promptinput.Input{Text: "do work"}, nil, nil, "implement_investigate", "implementer", "")
 	if err != nil || got != nil {
 		t.Fatalf("worker undecided Begin = (%v, %v), want (nil, nil)", got, err)
 	}
