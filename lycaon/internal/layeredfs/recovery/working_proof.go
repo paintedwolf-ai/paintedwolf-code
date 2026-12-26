@@ -18,6 +18,7 @@ type WorkingProof struct {
 	view       string
 	backing    string
 	owner      *Coordinator
+	removing   bool
 }
 
 func inspectWorkingStorage(backing string, manifest checkpoint.Manifest) (*WorkingProof, error) {
@@ -66,6 +67,14 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string) (
 	if j.ActivePhase != "" || j.ActiveUnknownScope {
 		return nil, ErrUnresolvedSettlement
 	}
+	if staged, err := removingBacking(j.BackingDir); err != nil {
+		return nil, err
+	} else if staged != nil {
+		return &WorkingProof{
+			owner: c, worker: workerID, view: j.ViewID, checkpoint: j.LastPublishedCheckpointID,
+			backing: j.BackingDir, dir: staged, removing: true,
+		}, nil
+	}
 	m, err := c.validatedLastCheckpoint(ctx, j)
 	if err != nil {
 		return nil, err
@@ -82,9 +91,12 @@ func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string) (
 }
 
 // CoversMount ties the observation to the branch being surrendered.
-func (p *WorkingProof) CoversMount(view, checkpointID, backing string) bool {
-	return p != nil && p.dir != nil && p.view == view && p.checkpoint == checkpointID && p.backing == backing
+func (p *WorkingProof) CoversMount(view, checkpointID string) bool {
+	return p != nil && p.dir != nil && p.view == view && p.checkpoint == checkpointID
 }
+
+// BackingDir names the exact storage inspected, including after a rebuild.
+func (p *WorkingProof) BackingDir() string { return p.backing }
 
 func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
 	if j.WorkerID != p.worker || j.ViewID != p.view || j.LastPublishedCheckpointID != p.checkpoint ||
@@ -92,7 +104,11 @@ func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
 		return ErrUnresolvedSettlement
 	}
 	if p.backing != "" {
-		info, err := os.Lstat(p.backing)
+		path := p.backing
+		if p.removing {
+			path = removalPath(path)
+		}
+		info, err := os.Lstat(path)
 		if err != nil {
 			return err
 		}
@@ -101,45 +117,4 @@ func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
 		}
 	}
 	return nil
-}
-
-// Remove ancillary data first. A refusal there must leave the journal
-// and working files together for the next inspection.
-func (p *WorkingProof) removeBacking() error {
-	dir, err := os.OpenRoot(p.backing)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = dir.Close() }()
-	info, err := dir.Stat(".")
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(info, p.dir) {
-		return ErrUnresolvedSettlement
-	}
-	list, err := dir.Open(".")
-	if err != nil {
-		return err
-	}
-	names, err := list.Readdirnames(-1)
-	_ = list.Close()
-	if err != nil {
-		return err
-	}
-	for _, name := range names {
-		switch name {
-		case "journal", "working", "bases":
-			continue
-		}
-		if err := dir.RemoveAll(name); err != nil {
-			return err
-		}
-	}
-	for _, name := range []string{"working", "bases", "journal"} {
-		if err := dir.RemoveAll(name); err != nil {
-			return err
-		}
-	}
-	return os.Remove(p.backing)
 }

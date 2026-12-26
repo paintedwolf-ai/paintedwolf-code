@@ -67,7 +67,9 @@ func removeBranchMetadata(ctx context.Context, root string, use metadataUse, rel
 	}
 	defer func() { _ = parent.Close() }()
 	for _, entry := range entries {
-		if entry.IsDir() {
+		if entry.Name() == enginepaths.WorkerRemoving.Name() {
+			err = parent.Remove(entry.Name())
+		} else if entry.IsDir() {
 			err = parent.RemoveAll(entry.Name())
 		} else {
 			err = parent.Remove(entry.Name())

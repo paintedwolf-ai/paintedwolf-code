@@ -13,6 +13,10 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
 
+func recoveredBacking(runtimeDir, viewID string) string {
+	return filepath.Join(runtimeDir, viewID+".backing")
+}
+
 func disconnectedMount(meta JobMeta) bool {
 	return meta.folderState() == folderSettled && meta.PreparationKind == adapter.PreparationMounted
 }
@@ -33,6 +37,13 @@ func (m *Manager) proveBranchStorage(ctx context.Context, jobID, root string) (*
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
+	if path := proof.BackingDir(); path != "" {
+		initial := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name())
+		if path != initial && (meta.ViewID == "" || filepath.Base(meta.ViewID) != meta.ViewID ||
+			path != recoveredBacking(workerRuntimeDir(m.branchRoot, root), meta.ViewID)) {
+			return nil, fmt.Errorf("%w: unexpected backing storage for %s", ErrBranchRetained, root)
+		}
+	}
 	if disconnectedMount(meta) {
 		if err := verifyMountStorage(root, meta, proof); err != nil {
 			return nil, err
@@ -42,9 +53,13 @@ func (m *Manager) proveBranchStorage(ctx context.Context, jobID, root string) (*
 }
 
 func verifyMountStorage(root string, meta JobMeta, proof *recovery.WorkingProof) error {
-	backing := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name())
-	if !proof.CoversMount(meta.ViewID, meta.LastPublishedCheckpointID, backing) {
+	if !proof.CoversMount(meta.ViewID, meta.LastPublishedCheckpointID) {
 		return fmt.Errorf("%w: no matching working storage for %s", ErrBranchRetained, root)
+	}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && meta.Release != nil {
+		return nil
+	} else if err != nil {
+		return err
 	}
 	layout, err := layoutFromJobMeta(meta)
 	if err != nil {

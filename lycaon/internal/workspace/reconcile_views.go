@@ -349,7 +349,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 		viewID := fmt.Sprintf("%s-%s", jobID, uuid.NewString()[:8])
 		runtimeDir := workerRuntimeDir(m.branchRoot, root)
 		req := adapter.PrepareRequest{
-			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: filepath.Join(runtimeDir, viewID+".backing"),
+			ViewID: viewID, RuntimeDir: runtimeDir, BackingDir: recoveredBacking(runtimeDir, viewID),
 			PristineDir: enginepaths.PristineTreeForBranchRoot(root), StatManifestPath: enginepaths.StatManifestForBranchRoot(root),
 			CopyBudget: choice.CopyBudget, SelectionFacts: choice.Selection, CloneFile: m.filesystem.CloneFile,
 			HiddenPaths: m.hiddenEnginePaths(),

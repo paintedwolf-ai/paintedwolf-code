@@ -57,6 +57,11 @@ func recoverWorkerView(ctx context.Context, c *Coordinator, req RecoverRequest) 
 		return nil, err
 	}
 
+	if staged, err := removingBacking(j.BackingDir); err != nil {
+		return nil, err
+	} else if staged != nil {
+		return nil, ErrUnresolvedSettlement
+	}
 	prevViewID := req.PreviousViewID
 	if prevViewID == "" {
 		prevViewID = j.ViewID

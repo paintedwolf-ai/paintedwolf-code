@@ -13,6 +13,7 @@ const (
 	WorkerGit
 	WorkerReadCache
 	WorkerSourceSnapshot
+	WorkerRemoving
 )
 
 var workerMetadata = [...]struct {
@@ -28,6 +29,7 @@ var workerMetadata = [...]struct {
 	WorkerGit:            {"materialized-git.json", false},
 	WorkerReadCache:      {"read", true},
 	WorkerSourceSnapshot: {"source-snapshot.json", false},
+	WorkerRemoving:       {"removing", true},
 }
 
 func (part WorkerMetadata) Name() string { return workerMetadata[part].name }
