@@ -165,8 +165,9 @@ func captureAgentFile(ctx context.Context, f *os.File, memory *toolcontract.Prog
 	defer release()
 	h := sha256.New()
 	captured := revisionCapture{ctx: ctx, memory: memory}
+	retainBody = retainBody && info.Size() <= sourceblob.MaxRevisionContentBytes
 	var output io.Writer = h
-	if retainBody && info.Size() <= sourceblob.MaxRevisionContentBytes {
+	if retainBody {
 		output = io.MultiWriter(h, &captured)
 	}
 	scratch := make([]byte, 32<<10)
