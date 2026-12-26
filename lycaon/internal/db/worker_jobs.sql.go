@@ -1261,6 +1261,41 @@ func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expi
 	return items, nil
 }
 
+const listLandableOverlayWorkerJobs = `-- name: ListLandableOverlayWorkerJobs :many
+SELECT id, parent_session_id FROM landable_worker_overlays
+ORDER BY created_at, id
+`
+
+type ListLandableOverlayWorkerJobsRow struct {
+	ID              string         `json:"id"`
+	ParentSessionID sql.NullString `json:"parent_session_id"`
+}
+
+// ListLandableOverlayWorkerJobs names finished write jobs whose overlay can
+// still be landed (including shelved results), for restoring ready cards at startup.
+func (q *Queries) ListLandableOverlayWorkerJobs(ctx context.Context) ([]ListLandableOverlayWorkerJobsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLandableOverlayWorkerJobs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLandableOverlayWorkerJobsRow
+	for rows.Next() {
+		var i ListLandableOverlayWorkerJobsRow
+		if err := rows.Scan(&i.ID, &i.ParentSessionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLandedPathDeltas = `-- name: ListLandedPathDeltas :many
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
@@ -1400,40 +1435,6 @@ func (q *Queries) ListParkedWorkerWaits(ctx context.Context) ([]ListParkedWorker
 			&i.WorkerJobID,
 			&i.ConditionsJson,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listPendingOverlayWorkerJobs = `-- name: ListPendingOverlayWorkerJobs :many
-SELECT id, parent_session_id FROM undecided_worker_overlays
-ORDER BY created_at, id
-`
-
-type ListPendingOverlayWorkerJobsRow struct {
-	ID              string         `json:"id"`
-	ParentSessionID sql.NullString `json:"parent_session_id"`
-}
-
-// ListPendingOverlayWorkerJobs names jobs whose overlay awaits a decision.
-func (q *Queries) ListPendingOverlayWorkerJobs(ctx context.Context) ([]ListPendingOverlayWorkerJobsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingOverlayWorkerJobs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListPendingOverlayWorkerJobsRow
-	for rows.Next() {
-		var i ListPendingOverlayWorkerJobsRow
-		if err := rows.Scan(&i.ID, &i.ParentSessionID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
