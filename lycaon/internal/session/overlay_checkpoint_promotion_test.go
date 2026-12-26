@@ -505,6 +505,7 @@ func TestChangedPathSummaryMatchesAcrossLiveCheckpointAndSealedOverlay(t *testin
 	manifest := checkpoint.Manifest{
 		CheckpointID: "cp-1",
 		Entries: []checkpoint.ManifestEntry{
+			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg"}, Kind: layeredfs.EntryDir},
 			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg/added.go"}, Kind: layeredfs.EntryRegular},
 			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "changed.go"}, Kind: layeredfs.EntryRegular},
 			{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "deleted.go"}, Kind: layeredfs.EntryAbsent, Base: layeredfs.BaseCapture{Kind: layeredfs.EntryRegular}, Deleted: true},

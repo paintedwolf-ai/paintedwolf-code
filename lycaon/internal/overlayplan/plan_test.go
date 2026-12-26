@@ -496,7 +496,7 @@ func TestBuildOverlayMergePlanMarksSingleUnreadableResultWithoutDroppingOthers(t
 				PromoteAfter: []string{"job-a"},
 			}, true
 		}
-		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderClean}, true
+		return overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderIndependent}, true
 	}
 
 	plan, err := overlayplan.Build("sess-1", tasks, overlayplan.Inputs{

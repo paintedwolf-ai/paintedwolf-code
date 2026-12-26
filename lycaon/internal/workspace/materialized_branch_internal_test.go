@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
@@ -510,7 +511,7 @@ func TestMaterializedDivergenceEntriesHandlesFolderReplacedByFileDeletesAndStatE
 	testutil.FailErr(t, "write gone-dir file", os.WriteFile(filepath.Join(source, "gone-dir", "f.txt"), []byte("x\n"), 0o644))
 	testutil.FailErr(t, "symlink", os.Symlink("main.go", filepath.Join(source, "gone-link")))
 
-	mgr := newMaterializedManager(t)
+	mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
 	roots := []projectroot.RootRef{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}
 	binding, _, err := mgr.CreateWorkerBranch(t.Context(), roots, "primary", "job-div-kinds")
 	testutil.FailErr(t, "create branch", err)

@@ -1384,14 +1384,16 @@ func TestShelvedOverlaysAcrossTerminalStatusesNotWaitingButLandable(t *testing.T
 					id, project_id, parent_session_id, child_session_id, agent_type, status,
 					scope_json, workspace_path, workspace_relpath,
 					merge_status, prompt, brief, created_at
-				) VALUES (?, ?, 'parent-shelve', 'child-shelve', 'implementer', ?, '{"mode":"write"}', '/repo', 'worker-branches/shelved', 'pending', 'p', 'b', ?)`,
-				jobID, testdbseed.DefaultProjectID, string(status), now,
+				) VALUES (?, ?, 'parent-shelve', 'child-shelve', 'implementer', 'running', '{"mode":"write"}', '/repo', 'worker-branches/shelved', 'pending', 'p', 'b', ?)`,
+				jobID, testdbseed.DefaultProjectID, now,
 			)
 			testutil.FailErr(t, "seed job", err)
 			_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit"}, w.WorkerID, workerrecords.RoundSpec{
 				JobID: jobID, ExecutionTarget: "local", Instruction: "do work",
 			})
 			testutil.FailErr(t, "AdmitRound", err)
+			_, err = store.ExecContext(ctx, `UPDATE worker_jobs SET status = ? WHERE id = ?`, string(status), jobID)
+			testutil.FailErr(t, "finish job", err)
 			_, err = store.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at) VALUES (?, ?, ?, '{"status":"complete"}', ?)`, resID, jobID, string(status), now)
 			testutil.FailErr(t, "insert result", err)
 			_, err = store.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = ?, checkpoint_id = 'cp-1' WHERE job_id = ?`, now, jobID)
