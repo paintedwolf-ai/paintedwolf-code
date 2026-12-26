@@ -227,6 +227,10 @@ func (in waitMatchInput) wholeSetUnknown() bool {
 }
 
 func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
+	// The timer wakes the host. It has no worker or process condition.
+	if in.Wake == anchor.WaitTimerFired {
+		return slices.Contains(triggers, WaitTriggerTimer)
+	}
 	// A new decision wakes the coordinator even outside a worker subscription.
 	if (in.Wake == anchor.WorkerTaskFinished || in.Wake == anchor.LegFinished) && in.NeedsDecision && !in.CompletionNotOwed {
 		return true

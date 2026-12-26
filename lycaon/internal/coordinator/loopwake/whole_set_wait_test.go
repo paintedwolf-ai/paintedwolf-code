@@ -11,6 +11,7 @@ import (
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/coordinator/batch"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -793,5 +794,107 @@ func TestUnreadableInstructionsInterruptWholeSetWait(t *testing.T) {
 				t.Fatalf("writer wait=%+v", result)
 			}
 		})
+	}
+}
+
+func TestWaitSelectionAcrossWorkerTransitions(t *testing.T) {
+	next := func(name string) any {
+		cond := map[string]any{"kind": string(WaitTriggerNextWorkerDone)}
+		if name != "" {
+			cond["handles"] = []any{name}
+		}
+		return cond
+	}
+	all := map[string]any{"kind": string(WaitTriggerAllWorkersIdle)}
+	for _, sub := range []struct {
+		name         string
+		raw          []any
+		selects, all bool
+	}{
+		{"named", []any{next("reader")}, true, false},
+		{"other", []any{next("writer")}, false, false},
+		{"any", []any{next("")}, true, false},
+		{"union", []any{next("writer"), next("")}, true, false},
+		{"all", []any{all}, true, true},
+		{"both", []any{next("writer"), all}, true, true},
+	} {
+		for _, stage := range []string{"direct", "live", "recovered"} {
+			for _, disposition := range []string{"damaged", "prerequisite", "finished", "decision"} {
+				t.Run(sub.name+"/"+stage+"/"+disposition, func(t *testing.T) {
+					h := newWholeSetHarness(t, "parent-selection")
+					ctx := t.Context()
+					h.setWorkflow(workflowFixturePorts(StubLoopWF{run: &api.WorkflowRun{ID: "work", Status: api.WorkflowRunStatusRunning, CurrentPhase: "work"}, vars: map[string]any{"coordinator_batch": map[string]any{"phase": batch.PhaseDispatch, "seq": 1}}}))
+					reader := idleWorkerReading(h.sessionID, "reader", "current", "complete")
+					want := string(workeroutcomes.WaitInterruptInstructions)
+					switch disposition {
+					case "damaged":
+						reader.State, reader.Reason, reader.Queued, reader.JobStatus = workerstate.Recovering, workerstate.ReasonUnreadable, true, api.WorkerStatusPending
+					case "prerequisite":
+						reader.State, reader.JobStatus = workerstate.Waiting, api.WorkerStatusHeld
+						reader.Prerequisite = workeroutcomes.PrerequisiteState{Held: true, ActionableFailure: true}
+						want = string(workeroutcomes.WaitInterruptPrerequisiteAction)
+					case "decision":
+						reader.State, reader.JobStatus = workerstate.Asking, api.WorkerStatusHeld
+						want = workerDecisionNeededKind
+					case "finished":
+						want = string(WaitTriggerNextWorkerDone)
+						if sub.all {
+							want = string(WaitTriggerAllWorkersIdle)
+						}
+					}
+					read := workeroutcomes.ParentReading{Known: true, Generation: h.bumpGen(), ProjectID: h.projectID, CoordinatorSessionID: h.sessionID, Workers: []workeroutcomes.WorkerReading{reader}}
+					if !sub.selects || disposition != "finished" || sub.name == "named" {
+						read.Workers = append(read.Workers, parkedWorkerReading(h.sessionID, "writer", "other"))
+					}
+					if !sub.selects && disposition != "decision" {
+						want = ""
+					}
+					h.setReading(read, nil)
+					selection, err := resolveConditions(sub.raw)
+					testutil.FailErr(t, "selection", err)
+					var got string
+					switch stage {
+					case "direct":
+						result, err := h.callWait(map[string]any{"conditions": sub.raw, "timeout_ms": 60000})
+						testutil.FailErr(t, "wait", err)
+						if result.Status != "parked" {
+							got = result.Status
+						}
+					case "live":
+						in := waitMatchInput{Wake: anchor.WorkerTaskFinished, WholeSet: read.WholeSetWait(""), WorkerHandles: selection.WorkerHandles}
+						if disposition == "finished" {
+							in.Worker = "reader"
+							in.CompletingJobID = "current"
+						}
+						if winner, ok := waitConditionForWake(selection.Triggers, in); ok {
+							got = winner.Kind
+						}
+					case "recovered":
+						_, err := h.awaitDB.Arm(ctx, awaitstore.Lease{SessionID: h.sessionID, ProjectID: h.projectID, ProfileID: "coordinator", Deadline: time.Now().UTC().Add(10 * time.Minute), Conditions: selection.Conditions, Reason: "wait"})
+						testutil.FailErr(t, "arm", err)
+						testutil.FailErr(t, "recover", RecoverWaitLeases(ctx, h.loop.Subscriptions, h.awaitDB))
+						_, active, err := h.awaitDB.ForSession(ctx, h.sessionID)
+						testutil.FailErr(t, "active lease", err)
+						if !active {
+							got = testutil.Receive(t, "recovered wait", h.resumeCh).Condition.Kind
+						}
+					}
+					if got != want {
+						t.Fatalf("winning condition = %q, want %q (empty keeps the wait)", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestProcessAlternativesKeepUnfilteredSubscription(t *testing.T) {
+	selection, err := resolveConditions([]any{map[string]any{"kind": "process_done", "handles": []any{"one"}}, map[string]any{"kind": "process_done"}})
+	testutil.FailErr(t, "selection", err)
+	triggers, restored := triggersFromConditions(selection.Conditions)
+	for _, handles := range [][]string{selection.ProcessHandles, restored} {
+		if !waitEventMatches(triggers, waitMatchInput{Wake: anchor.ProcessFinished, Subject: "other", ProcessHandles: handles}) {
+			t.Fatalf("process alternative suppressed by %v", handles)
+		}
 	}
 }
