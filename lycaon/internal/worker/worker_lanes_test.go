@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
@@ -222,7 +220,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "review", "conflict", "git-review", "git-edit", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
+	for _, mode := range []string{"copy", "mount", "settled", "review", "sequences", "git-review", "git-edit", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "null", "duplicate", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -263,11 +261,12 @@ func checkLaneResult(t *testing.T, mode string) {
 		selector.BudgetFor = adaptertest.ZeroBudget
 		skipWithoutMount(t, selector)
 		gittest.InitCommit(t, dir, "initial")
-	} else if mode != "copy" && mode != "review" && mode != "conflict" {
+	} else if mode != "copy" && mode != "review" && mode != "sequences" {
 		selector = fixtureMountedSelector()
 	}
-	recovery := openFixtureRecovery(t, branches)
-	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(recovery)
+	manager := workspace.NewManager(branches, selector, workspace.Filesystem{})
+	recovery, err := manager.CheckpointCoordinator()
+	testutil.FailErr(t, "use workspace checkpoints", err)
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
 	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, Checkpoints: recovery, State: workerlane.NewM14State(q.reads)})
@@ -290,7 +289,9 @@ func checkLaneResult(t *testing.T, mode string) {
 		testutil.FailErr(t, "admit r1", err)
 	})
 	switch mode {
-	case "review", "conflict", "git-review", "git-edit":
+	case "sequences":
+		f.reviewSequences(t, r1)
+	case "review", "git-review", "git-edit":
 		f.review(t, r1, mode)
 	case "copy", "mount", "settled":
 		f.publish(t, mode, r1)
@@ -328,107 +329,6 @@ func (f laneRounds) complete(t *testing.T, task *api.WorkerTask) {
 	got, ok, err := q.reads.ReadTask(t.Context(), task.ID)
 	if err != nil || !ok || got.Status != api.WorkerStatusComplete {
 		t.Fatalf("poller completion for %s: %+v, %v", task.ID, got, err)
-	}
-}
-
-func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
-	sqlDB, q, coord, records := f.database, f.services.Queue, f.coord, f.records
-	ctx := t.Context()
-	testutil.FailErr(t, "edit subject", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "main.go"), []byte("package updated\n"), 0o644))
-	var head string
-	if mode == "git-review" || mode == "git-edit" {
-		defer func() { testutil.FailErr(t, "settle writer", f.manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil)) }()
-		gittest.CommitAll(t, r1.WorkspaceRoot, "review this")
-		head = gittest.Run(t, r1.WorkspaceRoot, "rev-parse", "HEAD")
-	}
-	f.complete(t, r1)
-	_, checkpoint, err := workspace.ReadBranchCheckpoint(r1.WorkspaceRoot)
-	testutil.FailErr(t, "read subject checkpoint", err)
-	names, found, err := records.NamesByJob(ctx, r1.ID)
-	if !found || err != nil {
-		t.Fatalf("read subject result: %v", err)
-	}
-	subject, err := json.Marshal(workerrecords.ReviewSubject{ResultID: names.Handle, WorkerID: f.workerID, JobID: r1.ID, CheckpointID: checkpoint})
-	testutil.FailErr(t, "seal subject", err)
-	child, agent, scope := "reader-child", "reviewer", api.TaskScopeModeRead
-	testdbseed.InsertChildSession(t, sqlDB, child, "coord")
-	reader, err := records.CreateWorker(ctx, coord, workerrecords.Op{ID: "reader"}, workerrecords.WorkerSpec{
-		Name: "reader", AgentType: agent, ScopeMode: workerrecords.ScopeRead, ChildSessionID: child,
-	})
-	testutil.FailErr(t, "create reader", err)
-	first := f.claimAs(t, "read-1", child, agent, scope, func() {
-		_, err := records.AdmitRound(ctx, coord, workerrecords.Op{ID: "first"}, reader.WorkerID, workerrecords.RoundSpec{
-			JobID: "read-1", ExecutionTarget: "local", ReviewSubject: subject,
-		})
-		testutil.FailErr(t, "admit review", err)
-	})
-	if head != "" {
-		defer func() {
-			if mounted, err := differentDevice(first.WorkspaceRoot); err == nil && mounted {
-				testutil.FailErr(t, "settle reader", f.manager.SettleBranchRuntime(ctx, first.WorkspaceRoot, nil))
-			}
-		}()
-		if mounted, err := differentDevice(first.WorkspaceRoot); !mounted || err != nil {
-			t.Fatalf("review mount: %v, %v", mounted, err)
-		}
-		if got := gittest.Run(t, first.WorkspaceRoot, "rev-parse", "HEAD"); got != head {
-			t.Fatalf("reader started at %q, want %q", got, head)
-		}
-	}
-	f.complete(t, first)
-	next := f.claimAs(t, "read-2", child, agent, scope, func() {
-		_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "again"}, reader.WorkerID, workerrecords.RoundStart{
-			JobID: "read-2", ExecutionTarget: "local", ReviewSubject: subject, Instruction: "review again",
-		})
-		testutil.FailErr(t, "continue review", err)
-	})
-	if first.WorkspaceRoot == "" || first.WorkspaceRoot != next.WorkspaceRoot || first.WorkspaceRoot == r1.WorkspaceRoot {
-		t.Fatal("review did not reuse its sealed folder")
-	}
-	f.complete(t, next)
-	if mode == "git-edit" {
-		gittest.Run(t, next.WorkspaceRoot, "branch", "after-review")
-	}
-	_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, reader.WorkerID, "done")
-	testutil.FailErr(t, "close reader", err)
-	if mode == "conflict" {
-		fixture := layeredWorkerFixture{source: f.dir, queue: q}
-		other := fixture.claim(t)
-		const edit = "package later\n"
-		fixture.completeWithChange(t, other, func() {
-			testutil.FailErr(t, "edit other", os.WriteFile(filepath.Join(other.WorkspaceRoot, "main.go"), []byte(edit), 0o644))
-		})
-		_, id, err := workspace.ReadBranchCheckpoint(other.WorkspaceRoot)
-		testutil.FailErr(t, "read other checkpoint", err)
-		dir := enginepaths.MetaDirForBranchRoot(next.WorkspaceRoot)
-		meta, err := workspace.LoadJobMeta(dir)
-		testutil.FailErr(t, "reader metadata", err)
-		if len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != checkpoint || id == checkpoint || id == "" {
-			t.Fatal("expected two distinct published parents")
-		}
-		meta.ParentCheckpointIDs = []string{id}
-		testutil.FailErr(t, "record different parent", workspace.WriteJobMeta(dir, meta))
-		path := filepath.Join(next.WorkspaceRoot, "main.go")
-		testutil.FailErr(t, "edit after close", os.WriteFile(path, []byte(edit), 0o644))
-		n, err := q.Branches.ReleaseDisposedBranches(ctx)
-		assertFileHolds(t, path, edit)
-		if n != 0 {
-			t.Fatalf("released with conflicting preparation: %d, %v", n, err)
-		}
-		return
-	}
-	n, err := q.Branches.ReleaseDisposedBranches(ctx)
-	if mode == "git-edit" {
-		if n != 0 {
-			t.Fatalf("removed changed repository: %d, %v", n, err)
-		}
-		return
-	}
-	if n != 1 || err != nil {
-		t.Fatalf("review folder not released: %d, %v", n, err)
-	}
-	if head == "" {
-		assertFileHolds(t, filepath.Join(r1.WorkspaceRoot, "main.go"), "package updated\n")
 	}
 }
 
