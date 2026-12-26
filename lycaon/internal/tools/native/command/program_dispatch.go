@@ -146,7 +146,7 @@ func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.O
 	if err := request.Validate(); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
-	request, err = d.bindReachedDirectory(request)
+	request, err = bindReachedDirectory(d.paths, d.run.tc, request)
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
@@ -204,7 +204,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	if err := request.Validate(); err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
-	request, err = d.bindReachedDirectory(request)
+	request, err = bindReachedDirectory(d.paths, d.run.tc, request)
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}

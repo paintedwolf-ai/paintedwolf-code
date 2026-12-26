@@ -90,7 +90,7 @@ func (r *programRun) controlDefinitions() (map[string]toolcontract.OperationDefi
 // InvokeEvaluator admits the evaluator's local owner under its real execution
 // identity. It does not create a model tool call or grant child effects.
 func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
-	request, err = d.bindReachedDirectory(request)
+	request, err = bindReachedDirectory(d.paths, d.run.tc, request)
 	if err != nil {
 		return refusedResult(policycode.CommandOperandInvalid), err
 	}
