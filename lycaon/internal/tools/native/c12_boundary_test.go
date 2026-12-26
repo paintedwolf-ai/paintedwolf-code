@@ -106,9 +106,7 @@ func TestSourceWriteDoorsBoundary(t *testing.T) {
 	}
 	target := mutationTarget{Abs: escapeLink, Location: fseffect.Location{Root: root, Rel: "escape-link.txt"}}
 	approved, err := admitMutation(t.Context(), tctx, target)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "admit replacement at link location", err)
 	if err := setAsideUnversionedFile(t.Context(), tctx, approved, &mut); err != nil {
 		t.Fatalf("setAsideUnversionedFile(symlink) unexpected err = %v", err)
 	}
