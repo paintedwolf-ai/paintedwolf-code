@@ -267,7 +267,7 @@ func (m *Manager) forgetBranchViews(branchRoot string) {
 
 // releaseBranchViews releases the adapter views recorded for a branch and names the ones it settled.
 // A view that fails stays recorded with its data in custody, and the caller keeps the branch.
-func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error) {
+func (m *Manager) releaseBranchViews(ctx context.Context, branchRoot string) (map[string]bool, error) {
 	key := filepath.Clean(branchRoot)
 	m.viewsMu.Lock()
 	st, ok := m.views[key]
@@ -282,7 +282,7 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 		if v == nil {
 			continue
 		}
-		if err := releaseAdapterView(st.selection.Adapter, v.ViewID); err != nil {
+		if err := releaseAdapterView(ctx, st.selection.Adapter, v.ViewID); err != nil {
 			errs = append(errs, err)
 			remaining = append(remaining, v)
 			continue
@@ -309,8 +309,8 @@ func (m *Manager) releaseBranchViews(branchRoot string) (map[string]bool, error)
 
 // releaseAdapterView releases one view and requires proof it settled. A view the adapter no longer
 // holds has nothing left to release.
-func releaseAdapterView(adp adapter.Adapter, viewID string) error {
-	receipt, err := adp.Release(context.Background(), viewID)
+func releaseAdapterView(ctx context.Context, adp adapter.Adapter, viewID string) error {
+	receipt, err := adp.Release(context.WithoutCancel(ctx), viewID)
 	var adapterErr *adapter.AdapterError
 	if errors.As(err, &adapterErr) && adapterErr.ReasonCode == adapter.ReasonViewNotFound {
 		return nil

@@ -397,9 +397,10 @@ func TestReleaseFollowsServingViewWithAnotherActiveRoot(t *testing.T) {
 					id.Connections = append(id.Connections, rec)
 				}
 			}
-			if source == "saved" {
+			switch source {
+			case "saved":
 				testutil.FailErr(t, "preserve serving identity", f.engine.Recovery.RecordMountIdentity(id))
-			} else if source == "unrecorded" {
+			case "unrecorded":
 				testutil.FailErr(t, "remove identity", f.engine.Recovery.RemoveMountIdentity(b.ID, id.ViewID))
 			}
 			engine := f.boot()

@@ -59,6 +59,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 	}
 	if readErr == nil {
 		switch meta.folderState() {
+		case folderCleared, folderMaterialized, folderSettled:
 		case folderUnknown, folderUnfinished, folderMounted:
 			return ErrBranchRetained
 		}
@@ -77,13 +78,12 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 		return err
 	}
 	if readErr == nil {
-		switch meta.folderState() {
-		case folderCleared:
+		state := meta.folderState()
+		if state == folderCleared {
 			return fmt.Errorf("%w: worker folder %s appeared after eviction", ErrBranchRetained, root)
-		case folderSettled:
-			if fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
-				return removeVerifiedTree(tree)
-			}
+		}
+		if state == folderSettled && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
+			return removeVerifiedTree(tree)
 		}
 	}
 	repos, err := repositoryEvidence(ctx, root, nil, nil, false)

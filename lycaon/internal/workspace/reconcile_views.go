@@ -42,6 +42,7 @@ func recordedViewForBranch(coord *recovery.Coordinator, jobID, root string, load
 	}
 	if !found {
 		switch meta.folderState() {
+		case folderCleared, folderMaterialized, folderSettled:
 		case folderUnknown:
 			if meta.FormatVersion != 0 {
 				return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata

@@ -136,6 +136,7 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 		return BranchChanges{}, err
 	}
 	switch meta.folderState() {
+	case folderMaterialized, folderMounted, folderSettled:
 	case folderUnknown, folderUnfinished:
 		return BranchChanges{}, ErrBranchRetained
 	case folderCleared:
