@@ -396,12 +396,6 @@ class BatchAdmissionIoTests(unittest.TestCase):
                         "name": "verification batch", "members": ["00000000000000000009-req"],
                         "queued_at": 60.0, "started_at": 60.0, "workers": 1,
                     }
-                    changes["00000000000000000009-cap.resource"] = {
-                        "ticket": "00000000000000000009-cap", "batch": "00000000000000000009-batch",
-                        "name": "Source capture", "state": "running", "workers": 1,
-                        "locks": ["snapshot"], "shared_locks": [], "order": int(60.0 * 1e9), "started_at": 60.0,
-                        "memory_mib": 2048, "memory_source": "worker_default",
-                    }
                 lines.append(json.dumps({
                     "at": at, "monotonic_delta": at, "changes": changes,
                     "pressure": {"available_memory_mib": 110 * MIB_PER_GIB, "io_some_avg60": avg60},
@@ -409,16 +403,20 @@ class BatchAdmissionIoTests(unittest.TestCase):
             lines.append(json.dumps({
                 "at": 61.0, "monotonic_delta": 61.0,
                 "changes": {
-                    "00000000000000000009-cap.resource": None,
-                    "00000000000000000009-stage.resource": {
-                        "ticket": "00000000000000000009-stage", "batch": "00000000000000000009-batch",
+                    "00000000000000000009-batch.lease": {
+                        "ticket": "00000000000000000009-batch", "kind": "batch", "state": "running", "phase": "execution",
+                        "name": "verification batch", "members": ["00000000000000000009-req"],
+                        "queued_at": 60.0, "started_at": 60.0, "workers": 1,
+                    },
+                    "s9-stage.resource": {
+                        "ticket": "s9-stage", "batch": "00000000000000000009-batch",
                         "name": "comments:check", "state": "running", "workers": 1,
                         "locks": ["docs"], "shared_locks": ["docs"], "order": int(61.0 * 1e9), "started_at": 61.0,
                         "memory_mib": 2048, "memory_source": "worker_default",
                     },
                 },
             }))
-            # Batch 1 finishes at t=80; batch 9 finishes at t=90.
+            # Batch 1 finishes at t=80; batch 9 finishes at t=100.
             lines.append(json.dumps({
                 "at": 80.0, "monotonic_delta": 80.0,
                 "changes": {
@@ -428,7 +426,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
             }))
             lines.append(json.dumps({
                 "at": 100.0, "monotonic_delta": 100.0,
-                "changes": {"00000000000000000009-stage.resource": None, "00000000000000000009-batch.lease": None},
+                "changes": {"s9-stage.resource": None, "00000000000000000009-batch.lease": None},
             }))
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
             return path
