@@ -876,3 +876,100 @@ func TestInterruptedLeaseStagingDoesNotBlockGCAndNextLeaseTakesNumber(t *testing
 		t.Fatalf("expected abandoned staging file to be removed, stat err = %v", statErr)
 	}
 }
+
+func TestConsolidateCheckpointLeasesMergesAllReposAndSurvivesStop(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	seedLegacyMultiRepoStore := func(t *testing.T) (string, string, string, string) {
+		t.Helper()
+		storeRoot := filepath.Join(t.TempDir(), "retained-store")
+		_, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "init store", err)
+
+		oidRepo1 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		oidRepo2 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		oidUnref := "cccccccccccccccccccccccccccccccccccccccc"
+		for _, oid := range []string{oidRepo1, oidRepo2, oidUnref} {
+			objPath := filepath.Join(storeRoot, "objects", oid[:2], oid[2:])
+			testutil.FailErr(t, "mkdir object dir", os.MkdirAll(filepath.Dir(objPath), 0o755))
+			testutil.FailErr(t, "write loose object", os.WriteFile(objPath, []byte("obj-"+oid), 0o644))
+		}
+		packsDir := filepath.Join(storeRoot, "objects", "pack")
+		testutil.FailErr(t, "mkdir packs", os.MkdirAll(packsDir, 0o755))
+		for _, packBase := range []string{"pack-repo1", "pack-repo2"} {
+			testutil.FailErr(t, "write pack", os.WriteFile(filepath.Join(packsDir, packBase+".pack"), []byte("PACK"), 0o644))
+			testutil.FailErr(t, "write idx", os.WriteFile(filepath.Join(packsDir, packBase+".idx"), []byte("IDX"), 0o644))
+		}
+
+		// Write 3 separate leases for the same checkpoint ID as main did for a 2-repo checkpoint:
+		// lease 1 holds repo 1, lease 2 holds repo 2, lease 3 holds both OIDs.
+		leasesDir := filepath.Join(storeRoot, "leases")
+		writeLease := func(id, body string) {
+			testutil.FailErr(t, "write "+id, os.WriteFile(filepath.Join(leasesDir, id+".json"), []byte(body), 0o600))
+		}
+		writeLease("lease-checkpoint-000001", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000001","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":["pack-repo1"]}`, oidRepo1))
+		writeLease("lease-checkpoint-000002", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000002","kind":"checkpoint","holder":"cp-multi","oids":[%q],"packs":["pack-repo2"]}`, oidRepo2))
+		writeLease("lease-checkpoint-000003", fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000003","kind":"checkpoint","holder":"cp-multi","oids":[%q,%q]}`, oidRepo1, oidRepo2))
+		return storeRoot, oidRepo1, oidRepo2, oidUnref
+	}
+
+	t.Run("merges_objects_and_packs_of_all_leases_before_gc", func(t *testing.T) {
+		t.Parallel()
+		storeRoot, oidRepo1, oidRepo2, oidUnref := seedLegacyMultiRepoStore(t)
+
+		store, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "open store", err)
+		testutil.FailErr(t, "reconcile", store.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
+			return cpID == "cp-multi", nil
+		}))
+		if got := store.ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after consolidation = %d, want 1", got)
+		}
+		_, err = store.CollectGarbage(ctx)
+		testutil.FailErr(t, "CollectGarbage", err)
+		if !store.HasObject(oidRepo1) || !store.HasObject(oidRepo2) {
+			t.Fatalf("expected both repo objects retained: repo1=%v repo2=%v", store.HasObject(oidRepo1), store.HasObject(oidRepo2))
+		}
+		if !store.HasObject("pack:pack-repo1") || !store.HasObject("pack:pack-repo2") {
+			t.Fatalf("expected both repo packs retained: pack1=%v pack2=%v", store.HasObject("pack:pack-repo1"), store.HasObject("pack:pack-repo2"))
+		}
+		if store.HasObject(oidUnref) {
+			t.Fatalf("expected unreferenced object %s to be collected", oidUnref)
+		}
+	})
+
+	t.Run("stop_between_persisting_merged_lease_and_releasing_extras_finishes_on_reopen", func(t *testing.T) {
+		t.Parallel()
+		storeRoot, oidRepo1, oidRepo2, _ := seedLegacyMultiRepoStore(t)
+
+		store1, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "open store1", err)
+		store1.mu.Lock()
+		store1.removeLeaseRecordFn = func(_ string) error {
+			return errors.New("simulated stop before extra lease removal")
+		}
+		store1.mu.Unlock()
+
+		if err := store1.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
+			return cpID == "cp-multi", nil
+		}); err == nil {
+			t.Fatal("expected error when releasing extra leases is blocked")
+		}
+
+		// Reopen anew and run cleanup again: merged lease 1 already persisted, extras are released cleanly.
+		store2, err := NewRetainedObjectStoreContext(ctx, storeRoot)
+		testutil.FailErr(t, "reopen store2", err)
+		testutil.FailErr(t, "reconcile on reopen", store2.ReleaseOrphanedCheckpointLeases(func(cpID string) (bool, error) {
+			return cpID == "cp-multi", nil
+		}))
+		if got := store2.ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after reopen reconcile = %d, want 1", got)
+		}
+		_, err = store2.CollectGarbage(ctx)
+		testutil.FailErr(t, "CollectGarbage after reopen", err)
+		if !store2.HasObject(oidRepo1) || !store2.HasObject(oidRepo2) || !store2.HasObject("pack:pack-repo1") || !store2.HasObject("pack:pack-repo2") {
+			t.Fatalf("expected all merged repo objects and packs retained after reopen")
+		}
+	})
+}

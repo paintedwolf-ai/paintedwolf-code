@@ -239,38 +239,74 @@ func retainCheckpointLease(s *RetainedObjectStore, checkpointID string, oids []s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	oidSet, packSet := resolveLeaseTargetsLocked(s, oids)
-	var existing *leaseRecord
-	for _, rec := range s.leases {
+	return consolidateCheckpointLeasesLocked(s, checkpointID, oidSet, packSet, true)
+}
+
+// consolidateCheckpointLeasesLocked merges every existing checkpoint lease for
+// checkpointID together with extraOIDs/extraPacks into the canonical lowest-ID
+// surviving lease, persists the surviving lease first, and only then releases
+// any extra leases for checkpointID. If persisting fails, nothing is released.
+func consolidateCheckpointLeasesLocked(
+	s *RetainedObjectStore,
+	checkpointID string,
+	extraOIDs, extraPacks map[string]struct{},
+	createIfMissing bool,
+) (string, error) {
+	var ids []string
+	for id, rec := range s.leases {
 		if rec != nil && rec.kind == LeaseCheckpoint && rec.holder == checkpointID {
-			if existing == nil || rec.id < existing.id {
-				existing = rec
-			}
+			ids = append(ids, id)
 		}
 	}
-	if existing == nil {
-		return createStoreLeaseLocked(s, LeaseCheckpoint, checkpointID, oidSet, packSet)
+	slices.Sort(ids)
+	if len(ids) == 0 {
+		if !createIfMissing {
+			return "", nil
+		}
+		return createStoreLeaseLocked(s, LeaseCheckpoint, checkpointID, extraOIDs, extraPacks)
 	}
-	updated := &leaseRecord{
-		id:     existing.id,
-		kind:   existing.kind,
-		holder: existing.holder,
-		oids:   maps.Clone(existing.oids),
-		packs:  maps.Clone(existing.packs),
+	surviving := s.leases[ids[0]]
+	mergedOIDs := maps.Clone(surviving.oids)
+	if mergedOIDs == nil {
+		mergedOIDs = make(map[string]struct{}, len(extraOIDs))
 	}
-	if updated.oids == nil {
-		updated.oids = make(map[string]struct{}, len(oidSet))
+	mergedPacks := maps.Clone(surviving.packs)
+	if mergedPacks == nil {
+		mergedPacks = make(map[string]struct{}, len(extraPacks))
 	}
-	if updated.packs == nil {
-		updated.packs = make(map[string]struct{}, len(packSet))
+	for _, extraID := range ids[1:] {
+		extra := s.leases[extraID]
+		if extra == nil {
+			continue
+		}
+		maps.Copy(mergedOIDs, extra.oids)
+		maps.Copy(mergedPacks, extra.packs)
 	}
-	maps.Copy(updated.oids, oidSet)
-	maps.Copy(updated.packs, packSet)
-	if err := persistStoreLeaseRecordLocked(s, updated); err != nil {
-		return "", err
+	maps.Copy(mergedOIDs, extraOIDs)
+	maps.Copy(mergedPacks, extraPacks)
+
+	needsWrite := len(ids) > 1 || len(mergedOIDs) != len(surviving.oids) || len(mergedPacks) != len(surviving.packs)
+	if needsWrite {
+		updated := &leaseRecord{
+			id:     surviving.id,
+			kind:   surviving.kind,
+			holder: surviving.holder,
+			oids:   mergedOIDs,
+			packs:  mergedPacks,
+		}
+		if err := persistStoreLeaseRecordLocked(s, updated); err != nil {
+			return "", err
+		}
+		s.leases[surviving.id] = updated
+		delete(s.releasedLeases, surviving.id)
 	}
-	s.leases[existing.id] = updated
-	delete(s.releasedLeases, existing.id)
-	return existing.id, nil
+	var errs []error
+	for _, extraID := range ids[1:] {
+		if err := releaseLeaseLocked(s, extraID); err != nil && !errors.Is(err, ErrLeaseNotFound) {
+			errs = append(errs, err)
+		}
+	}
+	return surviving.id, errors.Join(errs...)
 }
 
 func createStoreLease(s *RetainedObjectStore, kind LeaseKind, holder string, oids []string) (string, error) {
