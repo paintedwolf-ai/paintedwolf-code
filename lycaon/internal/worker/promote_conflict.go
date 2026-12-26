@@ -81,7 +81,7 @@ type PromoteAssessment struct {
 	PathOrders        []PromotePathOrder        `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
-	worker            map[string]workerVersion
+	worker            map[string]promotionVersion
 	primary           map[string]promotePrimarySnapshot
 }
 
@@ -205,17 +205,6 @@ func (s promotionSiblings) overlap(identity promoteIdentity) (ids []string, nest
 		}
 	}
 	return ids, nested
-}
-
-func readPromoteFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	return os.ReadFile(path)
 }
 
 func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) error {

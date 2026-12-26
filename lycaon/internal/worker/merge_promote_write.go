@@ -175,7 +175,7 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 
 type promoteFinishInput struct {
 	tx            *promoteTransaction
-	worker        map[string]workerVersion
+	worker        map[string]promotionVersion
 	roots         []projectroot.RootRef
 	sessionID     string
 	task          *api.WorkerTask

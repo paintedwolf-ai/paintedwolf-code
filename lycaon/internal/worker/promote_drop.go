@@ -1,11 +1,8 @@
 package worker
 
 import (
-	"errors"
-	"os"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -206,20 +203,28 @@ func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) (map
 		if err != nil {
 			return nil, err
 		}
-		branch, err := promoteEntry(identity.Branch)
+		dir, err := branchAbsFor(promote, identity.RootID, ".")
 		if err != nil {
 			return nil, err
 		}
-		if branch != nil && branch.IsDir() {
+		_, branch, err := readPromotionEntry(dir, identity.ScopeRel, entryKind)
+		if err != nil {
+			return nil, err
+		}
+		if branch.mode.IsDir() {
 			out[p] = promoteDirPresent
 			continue
 		}
-		primary, err := promoteEntry(identity.Primary)
+		dir, err = promote.primaryRootAt(work.task, identity)
 		if err != nil {
 			return nil, err
 		}
-		if primary != nil && primary.IsDir() {
-			if branch == nil {
+		_, primary, err := readPromotionEntry(dir, identity.ScopeRel, entryKind)
+		if err != nil {
+			return nil, err
+		}
+		if primary.mode.IsDir() {
+			if !branch.exists {
 				out[p] = promoteDirDeleted
 			} else {
 				out[p] = promoteDirReplaced
@@ -227,15 +232,6 @@ func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) (map
 		}
 	}
 	return out, nil
-}
-
-// A directory replaced by a file leaves its children absent too.
-func promoteEntry(name string) (os.FileInfo, error) {
-	info, err := os.Lstat(name)
-	if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-		return nil, nil
-	}
-	return info, err
 }
 
 func partitionPromoteResolutions(validated []string, resolutionByPath map[string]api.WorkerPromoteResolution) (applied, dropped []string) {

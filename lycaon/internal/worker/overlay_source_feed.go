@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
-
 	"fmt"
-
 	"os"
 	"path/filepath"
 	"strings"
@@ -334,7 +332,7 @@ func orderAppliedByFirstWrite(
 
 // Source records describe regular files, never the destinations of links.
 func readForLedger(target promoteTarget) ([]byte, string, error) {
-	body, version, err := readPromotionEntry(target.dir, target.relPath)
+	body, version, err := readPromotionEntry(target.dir, target.relPath, ledgerBody)
 	// A directory replaced with a link no longer holds any files. Changes
 	// behind the link have separate identities in the transaction.
 	if errors.Is(err, errPromotionParentLink) {

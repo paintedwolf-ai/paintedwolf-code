@@ -105,11 +105,7 @@ func (p PromoteRoots) qualifiedTarget(task *api.WorkerTask, path string) (layere
 	if err != nil {
 		return layeredfs.QualifiedPath{}, "", err
 	}
-	rootDir := task.WorkspacePath
-	if len(p.Roots) > 1 {
-		rootDir = id.Root.Path
-	}
-	rootDir, err = filepath.Abs(rootDir)
+	rootDir, err := p.primaryRootAt(task, id)
 	if err != nil {
 		return layeredfs.QualifiedPath{}, "", err
 	}

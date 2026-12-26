@@ -89,14 +89,11 @@ func recoverShippedPromoteJournal(dataDir, jobID string, promote PromoteRoots, t
 	}
 	restores := make([]shippedPromoteRestore, 0, len(journal.Mutations))
 	for _, mutation := range journal.Mutations {
-		identity, err := promote.locateIdentity(task, mutation.Path)
-		if err != nil {
-			return true, err
+		entry := readPromotePrimary(promote, task, mutation.Path)
+		if entry.unread || entry.exists && !entry.mode.IsRegular() {
+			return true, fmt.Errorf("cannot verify project file %q for recovery", mutation.Path)
 		}
-		current, exists, mode, err := readOptionalPromoteFile(identity.Primary)
-		if err != nil {
-			return true, err
-		}
+		current, exists, mode := entry.content, entry.exists, entry.mode
 		if promoteStateMatches(exists, mode, current, mutation.OriginalExists, os.FileMode(mutation.OriginalMode), contentSHA256(mutation.Original)) {
 			continue
 		}

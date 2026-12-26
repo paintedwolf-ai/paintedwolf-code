@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -27,131 +25,7 @@ type promotePathVerdict struct {
 	// isDelete distinguishes tombstones from absent create intents.
 	isDelete bool
 	primary  promotePrimarySnapshot
-	worker   *workerVersion
-}
-
-// A missing file and an empty one are distinct. The version comes from
-// the bytes used for the plan, never from another read after planning.
-type workerVersion struct {
-	exists bool
-	mode   os.FileMode
-	digest string
-}
-
-func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, workerVersion, error) {
-	dir, err := branchAbsFor(promote, id.RootID, ".")
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	return readPromotionEntry(dir, id.ScopeRel)
-}
-
-var errPromotionParentLink = errors.New("link above promotion path")
-
-// Each ancestor must be a real directory. A link is an entry in its own
-// right, never the contents of its destination.
-func readPromotionEntry(dir, rel string) ([]byte, workerVersion, error) {
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	if !info.IsDir() {
-		return nil, workerVersion{}, fmt.Errorf("promotion root unavailable: %s", dir)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	defer func(r *os.Root) { _ = r.Close() }(root)
-	current, err := root.Stat(".")
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	if !os.SameFile(info, current) {
-		return nil, workerVersion{}, fmt.Errorf("promotion root changed: %s", dir)
-	}
-	if !filepath.IsLocal(rel) {
-		return nil, workerVersion{}, fmt.Errorf("invalid promotion path %q", rel)
-	}
-	name := filepath.FromSlash(filepath.Clean(rel))
-	for {
-		part, rest, found := strings.Cut(name, string(filepath.Separator))
-		if !found {
-			break
-		}
-		info, err := root.Lstat(part)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, workerVersion{}, nil
-		}
-		if err != nil {
-			return nil, workerVersion{}, err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, workerVersion{}, fmt.Errorf("%w %q", errPromotionParentLink, rel)
-		}
-		if !info.IsDir() {
-			return nil, workerVersion{}, nil
-		}
-		child, err := root.OpenRoot(part)
-		if err != nil {
-			return nil, workerVersion{}, err
-		}
-		defer func() { _ = child.Close() }()
-		held, err := child.Stat(".")
-		if err != nil {
-			return nil, workerVersion{}, err
-		}
-		if !os.SameFile(held, info) {
-			return nil, workerVersion{}, fmt.Errorf("parent changed for %q", rel)
-		}
-		root = child
-		name = rest
-	}
-	entry, err := root.Lstat(name)
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-		return nil, workerVersion{}, nil
-	}
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	version := workerVersion{exists: true, mode: entry.Mode()}
-	if entry.Mode()&os.ModeSymlink != 0 {
-		target, err := root.Readlink(name)
-		version.digest = contentSHA256([]byte(target))
-		return []byte(target), version, err
-	}
-	if entry.IsDir() {
-		return nil, version, nil
-	}
-	if !entry.Mode().IsRegular() {
-		return nil, workerVersion{}, fmt.Errorf("unsupported promotion path %q", name)
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	defer func() { _ = f.Close() }()
-	opened, err := f.Stat()
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	if !os.SameFile(entry, opened) {
-		return nil, workerVersion{}, fmt.Errorf("promotion file changed: %s", name)
-	}
-	body, err := io.ReadAll(f)
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	after, err := f.Stat()
-	if err != nil {
-		return nil, workerVersion{}, err
-	}
-	if after.Size() != int64(len(body)) || opened.Size() != after.Size() || !after.ModTime().Equal(opened.ModTime()) || after.Mode() != opened.Mode() {
-		return nil, workerVersion{}, fmt.Errorf("promotion file changed: %s", name)
-	}
-	version.mode = opened.Mode()
-	version.digest = contentSHA256(body)
-	return body, version, nil
+	worker   *promotionVersion
 }
 
 // A live directory can create its own entry or use an identical one.
@@ -287,7 +161,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 		return PromoteAssessment{}, fmt.Errorf("worker %s has no valid workspace baseline: %w", task.ID, err)
 	}
 	defer func() { _ = baseline.Close() }()
-	out := PromoteAssessment{worker: make(map[string]workerVersion, len(mergePaths))}
+	out := PromoteAssessment{worker: make(map[string]promotionVersion, len(mergePaths))}
 	seenClean := map[string]struct{}{}
 	for _, rel := range mergePaths {
 		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)

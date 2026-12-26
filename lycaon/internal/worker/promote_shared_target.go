@@ -160,7 +160,7 @@ func readProjectEntry(promote PromoteRoots, task *api.WorkerTask, place layeredf
 		}
 		dir = root.Path
 	}
-	body, version, err := readPromotionEntry(dir, place.Rel)
+	body, version, err := readPromotionEntry(dir, place.Rel, entryBody)
 	return promotePrimarySnapshot{place: place, content: body, exists: version.exists, mode: version.mode, unread: err != nil}
 }
 

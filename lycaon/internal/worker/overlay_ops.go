@@ -82,7 +82,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 // promotePlans are the file effects a promotion validates. A checkpoint lands them itself, so its
 // transaction is given only the choices, and one plan orders everything that is written.
 type promotePlans struct {
-	worker  map[string]workerVersion
+	worker  map[string]promotionVersion
 	all     []promoteMutation
 	primary map[string]promotePrimarySnapshot
 	preview *checkpoint.PromotionPreview
@@ -213,7 +213,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	if assessment.worker == nil && work.inspection.CheckpointID == "" {
-		assessment.worker = make(map[string]workerVersion)
+		assessment.worker = make(map[string]promotionVersion)
 	}
 	if assessment.primary == nil {
 		assessment.primary = make(map[string]promotePrimarySnapshot)

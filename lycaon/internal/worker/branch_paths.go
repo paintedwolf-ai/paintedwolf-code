@@ -54,20 +54,26 @@ func (p PromoteRoots) ReadPairBytesAt(task *api.WorkerTask, rootID, scopeRel str
 	if err != nil {
 		return nil, nil, false, err
 	}
-	primaryData, err := readPromoteFile(id.Primary)
-	if err != nil && !os.IsNotExist(err) {
+	branchRel, err := filepath.Rel(p.BranchRoot, id.Branch)
+	if err != nil {
 		return nil, nil, false, err
 	}
-	branchData, branchErr := readPromoteFile(id.Branch)
-	switch {
-	case branchErr == nil:
-		branchPresent = true
-	case os.IsNotExist(branchErr):
-		branchPresent = false
-	default:
-		return nil, nil, false, branchErr
+	dir, err := p.primaryRootAt(task, id)
+	if err != nil {
+		return nil, nil, false, err
 	}
-	return primaryData, branchData, branchPresent, nil
+	primaryData, project, err := readPromotionEntry(dir, id.ScopeRel, entryBody)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	branchData, worker, err := readPromotionEntry(p.BranchRoot, branchRel, entryBody)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if !project.mode.IsRegular() || !worker.mode.IsRegular() {
+		return nil, nil, false, fmt.Errorf("promotion path %q does not name regular files", scopeRel)
+	}
+	return primaryData, branchData, worker.exists, nil
 }
 
 // promoteIdentity is the structured location of one promote path: the root it
@@ -222,6 +228,9 @@ func (p PromoteRoots) primaryRootAt(task *api.WorkerTask, id promoteIdentity) (s
 		return "", projectroot.ErrNoProjectRoots
 	}
 	if len(p.Roots) <= 1 {
+		if task.WorkspacePath == "" {
+			return "", projectroot.ErrNoProjectRoots
+		}
 		return filepath.Abs(task.WorkspacePath)
 	}
 	if id.RootID == "" {

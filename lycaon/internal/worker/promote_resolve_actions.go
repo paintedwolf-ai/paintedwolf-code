@@ -1,13 +1,10 @@
 package worker
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"sort"
 	"strings"
-	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -202,29 +199,6 @@ func applyHunkResolutionsToBytes(data []byte, path string, hunks []api.WorkerPro
 		lines = out
 	}
 	return textfile.EncodeBounded(joinMergeLines(lines), doc.Encoding(), resolvedTextLimits(data))
-}
-
-func readOptionalPromoteFile(path string) ([]byte, bool, os.FileMode, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
-			return nil, false, 0, nil
-		}
-		return nil, false, 0, err
-	}
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, false, 0, err
-	}
-	if info.IsDir() {
-		return nil, false, 0, os.ErrNotExist
-	}
-	raw, err := io.ReadAll(f)
-	if err != nil {
-		return nil, false, 0, err
-	}
-	return raw, true, info.Mode().Perm(), nil
 }
 
 func promoteMutationPaths(plans []promoteMutation) []string {
