@@ -3137,10 +3137,10 @@ func verifyUncleanDiscardedTargetsOnce(t *testing.T, ctx context.Context, seed i
 	}
 	rep, err := uov.Settle(ctx, false)
 	testutil.FailErr(t, "unclean settle", err)
-	seenDiscarded := make(map[string]bool, len(rep.DiscardedTargets))
-	for _, dt := range rep.DiscardedTargets {
+	seenDiscarded := make(map[string]bool, len(rep.Discarded))
+	for _, dt := range rep.Discarded {
 		if seenDiscarded[dt.RelPath] {
-			t.Fatalf("seed %d: duplicate discarded path %q in %+v", seed, dt.RelPath, rep.DiscardedTargets)
+			t.Fatalf("seed %d: duplicate discarded path %q in %+v", seed, dt.RelPath, rep.Discarded)
 		}
 		seenDiscarded[dt.RelPath] = true
 	}
@@ -3152,7 +3152,7 @@ func verifyUncleanDiscardedTargetsOnce(t *testing.T, ctx context.Context, seed i
 		if initBody, ok := initFiles[rel]; !ok || initBody != body {
 			parentDir := strings.Split(rel, "/")[0]
 			if !seenDiscarded[rel] && !seenDiscarded[parentDir] {
-				t.Fatalf("seed %d: changed path %q missing from discarded list %+v", seed, rel, rep.DiscardedTargets)
+				t.Fatalf("seed %d: changed path %q missing from discarded list %+v", seed, rel, rep.Discarded)
 			}
 		}
 	}
