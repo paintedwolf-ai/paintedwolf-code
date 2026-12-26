@@ -1,6 +1,8 @@
 package toolhost
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -79,10 +82,11 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(coordinator).WithPrivateGit(privateGit)
 	// A worker keeps one folder over its rounds, and each round runs under a job of its own.
 	const folder, job = "worker.1", "job-of-a-round"
-	binding, layout, err := manager.CreateWorkerBranch(t.Context(), sources, sourceIDs[0], folder)
+	ctx := t.Context()
+	binding, layout, err := manager.CreateWorkerBranch(ctx, sources, sourceIDs[0], folder)
 	testutil.FailErr(t, "create worker folder", err)
 	t.Cleanup(func() {
-		testutil.FailErr(t, "destroy worker folder", manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: folder, Root: binding.Root}))
+		testutil.FailErr(t, "settle worker folder", manager.SettleBranchRuntime(context.WithoutCancel(ctx), binding.Root, nil))
 	})
 	if got := binding.Selection.Facts.PreparationKind == adapter.PreparationMounted; got != mounted {
 		t.Fatalf("mounted = %t, want %t: %+v", got, mounted, binding.Selection)
@@ -110,6 +114,11 @@ func (w *workerFolder) rebuild() {
 	}
 	if w.mounted {
 		testutil.FailErr(w.t, "settle the mounted folder", w.manager.SettleBranchRuntime(w.t.Context(), w.root, nil))
+	} else {
+		if err := w.manager.EvictWorkerBranch(w.t.Context(), w.root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+			w.t.Fatalf("evict published copy: %v", err)
+		}
+		testbaseline.StageCopyEviction(w.t, w.manager, w.root)
 	}
 	testutil.FailErr(w.t, "take the folder away", w.manager.EvictWorkerBranch(w.t.Context(), w.root, nil))
 	if rebuilt, err := w.manager.RebuildRecoveredBranch(w.t.Context(), w.root); err != nil || !rebuilt {
