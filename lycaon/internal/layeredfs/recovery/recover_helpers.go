@@ -71,7 +71,11 @@ func salvageIfInterruptedOrUnsealed(
 	proof, inspectionErr := c.inspectWorkingStorage(ctx, prevViewID, prevBacking, manifest)
 	hasUnsealed := proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
-		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
+		existing, err := c.ListInterruptedRecords(j.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		if len(existing) > 0 {
 			last := existing[len(existing)-1]
 			if prevViewID == "" || last.ViewID == prevViewID {
 				return &last, nil
