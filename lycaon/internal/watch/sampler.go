@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	_ "embed"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -357,8 +356,8 @@ func applyProbeGroupResult(s *Store, ctx context.Context, snapshot *probeGroup, 
 	return nil
 }
 
-func readinessCursorKeys(altIdx int) (armedKey, epKey string) {
-	return fmt.Sprintf("ready:armed:%d", altIdx), fmt.Sprintf("ready:ep:%d", altIdx)
+func readinessCursors(altIdx int) levelCursors {
+	return levelCursors{fmt.Sprintf("ready:armed:%d", altIdx), fmt.Sprintf("ready:ep:%d", altIdx)}
 }
 
 func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscriber, cond awaitstore.Condition, out probeOutcome) (bool, error) {
@@ -392,22 +391,6 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		return false, nil
 	}
 
-	armedKey, epKey := readinessCursorKeys(sub.altIdx)
-	armed := reg.Cursors[armedKey] != "false"
-
-	if !out.Satisfied {
-		if !armed {
-			return true, updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true")
-		}
-		return false, nil
-	}
-	if !armed {
-		return false, nil
-	}
-
-	ep, _ := strconv.Atoi(reg.Cursors[epKey])
-	ep++
-	occID := fmt.Sprintf("%s:%d:ep%d", cond.Kind, sub.altIdx, ep)
 	ev := map[string]any{
 		"kind": cond.Kind,
 	}
@@ -419,24 +402,15 @@ func applySubscriberProbeOutcome(s *Store, ctx context.Context, sub probeSubscri
 		ev["host"] = cond.Host
 		ev["port"] = cond.Port
 	}
-	_, _, err = s.RecordMatch(ctx, reg.WatchID, MatchInput{
-		SourceKind:   cond.Kind,
-		OccurrenceID: occID,
-		Outcome:      awaitstore.OutcomeSatisfied,
-		Evidence:     ev,
-	}, map[string]string{
-		armedKey: "false",
-		epKey:    strconv.Itoa(ep),
-	})
+	judge := func(stored Registration) observation {
+		return readinessCursors(sub.altIdx).observe(stored, out.Satisfied, cond.Kind, sub.altIdx, ev)
+	}
+	// The next probe asks again, so an unchanged state needs no write transaction.
+	if len(judge(reg).cursors) == 0 {
+		return false, nil
+	}
+	_, _, err = observe(ctx, s, reg.WatchID, judge, nil)
 	return true, err
-}
-
-func updateWatchCursor(s *Store, ctx context.Context, watchID, key, val string) error {
-	nowStr := s.clock.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.db.ExecContext(ctx,
-		updateWatchCursorSQL,
-		"$."+key, val, nowStr, watchID)
-	return err
 }
 
 func executeReadinessProbe(ctx context.Context, grp *probeGroup) probeOutcome {
@@ -586,6 +560,3 @@ func samplerPortCovered(auth Authority, port uint16) bool {
 	}
 	return auth.LoopbackGranted
 }
-
-//go:embed update_watch_cursor.sql
-var updateWatchCursorSQL string

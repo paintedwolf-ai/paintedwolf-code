@@ -120,6 +120,38 @@ func levelEpisodeCursorKey(kind string, altIdx int) string {
 	return fmt.Sprintf("level:%s:ep:%d", kind, altIdx)
 }
 
+// levelCursors names where a watch keeps a state that it reports once each time
+// the state becomes true.
+type levelCursors struct{ armed, episode string }
+
+func levelCursorsOf(kind string, altIdx int) levelCursors {
+	return levelCursors{levelArmedCursorKey(kind, altIdx), levelEpisodeCursorKey(kind, altIdx)}
+}
+
+func (l levelCursors) observe(stored Registration, holds bool, kind string, altIdx int, evidence map[string]any) observation {
+	armed := stored.Cursors[l.armed] != "false"
+	switch {
+	case holds && armed:
+		episode, _ := strconv.Atoi(stored.Cursors[l.episode])
+		episode++
+		if evidence == nil {
+			evidence = map[string]any{"kind": kind}
+		}
+		return observation{
+			match: &MatchInput{
+				SourceKind:   kind,
+				OccurrenceID: fmt.Sprintf("%s:%d:ep%d", kind, altIdx, episode),
+				Outcome:      awaitstore.OutcomeSatisfied,
+				Evidence:     evidence,
+			},
+			cursors: map[string]string{l.armed: "false", l.episode: strconv.Itoa(episode)},
+		}
+	case !holds && !armed:
+		return observation{cursors: map[string]string{l.armed: "true"}}
+	}
+	return observation{}
+}
+
 func needsCoordinatorFacts(conditions []awaitstore.Condition) bool {
 	for _, cond := range conditions {
 		if watchkind.Is(cond.Kind, watchkind.NeedsCoordinatorSnapshot) {
@@ -440,7 +472,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					}
 				}
 			case "all_workers_idle":
-				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg, altIdx, ev)
+				ok, err := evaluateAllWorkersIdleEvent(s, ctx, reg.WatchID, altIdx, ev)
 				if err != nil {
 					return claimed, err
 				}
@@ -448,7 +480,7 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 					claimed = true
 				}
 			case "overlay_promote_pending":
-				ok, err := evaluateLevelCondition(s, ctx, reg, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
+				ok, err := evaluateLevelCondition(s, ctx, reg.WatchID, altIdx, "overlay_promote_pending", ev.OverlayPromotePending)
 				if err != nil {
 					return claimed, err
 				}
@@ -461,31 +493,10 @@ func (s *Store) RecordWorkerEvent(ctx context.Context, parentSessionID string, e
 	return claimed, nil
 }
 
-func evaluateLevelCondition(s *Store, ctx context.Context, reg Registration, altIdx int, kind string, satisfied bool) (bool, error) {
-	armedKey := levelArmedCursorKey(kind, altIdx)
-	epKey := levelEpisodeCursorKey(kind, altIdx)
-	armed := reg.Cursors[armedKey] != "false"
-	if !satisfied {
-		if !armed {
-			_ = updateWatchCursor(s, ctx, reg.WatchID, armedKey, "true")
-		}
-		return false, nil
-	}
-	if !armed {
-		return false, nil
-	}
-	ep, _ := strconv.Atoi(reg.Cursors[epKey])
-	ep++
-	occID := fmt.Sprintf("%s:%d:ep%d", kind, altIdx, ep)
-	_, ok, err := s.RecordMatch(ctx, reg.WatchID, MatchInput{
-		SourceKind:   kind,
-		OccurrenceID: occID,
-		Outcome:      awaitstore.OutcomeSatisfied,
-		Evidence:     map[string]any{"kind": kind},
-	}, map[string]string{
-		armedKey: "false",
-		epKey:    strconv.Itoa(ep),
-	})
+func evaluateLevelCondition(s *Store, ctx context.Context, watchID string, altIdx int, kind string, satisfied bool) (bool, error) {
+	_, ok, err := observe(ctx, s, watchID, func(stored Registration) observation {
+		return levelCursorsOf(kind, altIdx).observe(stored, satisfied, kind, altIdx, nil)
+	}, nil)
 	return ok, err
 }
 
