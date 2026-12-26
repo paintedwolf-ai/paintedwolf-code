@@ -44,7 +44,7 @@ func ReadRepositoryState(ctx context.Context, dir, common string, requireObjects
 	}
 	defer func() { _ = os.RemoveAll(tmp) }()
 	layout := sourceRepoLayout{gitDir: dir, commonDir: common, worktreeDir: filepath.Dir(dir)}
-	ok, err := tryCaptureSourceMetadataOnce(layout, tmp, CopiedWorktree, requireComplete, 0, nil)
+	ok, err := tryCaptureSourceMetadataOnce(ctx, layout, tmp, CopiedWorktree, requireComplete, 0, nil)
 	if err != nil {
 		return RepositoryState{}, err
 	}

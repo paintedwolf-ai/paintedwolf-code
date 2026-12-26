@@ -2,6 +2,7 @@ package privategit
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -23,31 +24,28 @@ const (
 	allowIncomplete
 )
 
-func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
+func tryCaptureSourceMetadataOnce(ctx context.Context, layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
 	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir, config, requirement)
-	if err != nil {
+	reject := func(err error) (bool, error) {
 		_ = os.RemoveAll(stageGitDir)
 		if errors.Is(err, fs.ErrNotExist) {
 			return false, nil
 		}
 		return false, err
 	}
-	if hasLock {
-		_ = os.RemoveAll(stageGitDir)
-		return false, nil
+	if err != nil || hasLock {
+		return reject(err)
 	}
 	if hook != nil {
 		hook(layout.worktreeDir, attempt)
 	}
-	after, hasLockAfter, err := snapshotMetadataDigests(layout, requirement)
+	after, hasLockAfter, err := snapshotMetadataDigests(ctx, layout, requirement)
 	if err != nil || hasLockAfter || len(before) != len(after) {
-		_ = os.RemoveAll(stageGitDir)
-		return false, err
+		return reject(err)
 	}
 	for k, v := range before {
 		if after[k] != v {
-			_ = os.RemoveAll(stageGitDir)
-			return false, nil
+			return reject(nil)
 		}
 	}
 	return true, nil
@@ -147,7 +145,7 @@ func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bo
 	return nil
 }
 
-func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequirement) (map[string]string, bool, error) {
+func snapshotMetadataDigests(ctx context.Context, layout sourceRepoLayout, requirement metadataRequirement) (map[string]string, bool, error) {
 	gitRoot, commonRoot, closeRoots, err := openLayoutRoots(layout)
 	if err != nil {
 		return nil, false, err
@@ -163,6 +161,13 @@ func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequir
 		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, requirement)
 		if err != nil || hasLock {
 			return nil, hasLock, err
+		}
+	}
+	if obs, ok := ctx.(indexCaptureObserver); ok && gitNames["index"] {
+		if opening := obs.indexCaptureHooks().opening; opening != nil {
+			if err := opening(); err != nil {
+				return nil, false, err
+			}
 		}
 	}
 	digests := make(map[string]string, 8)
