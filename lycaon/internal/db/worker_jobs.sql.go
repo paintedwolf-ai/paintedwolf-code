@@ -1052,6 +1052,73 @@ func (q *Queries) ListInterruptedWorkerCancellationIDs(ctx context.Context, expi
 	return items, nil
 }
 
+const listKeptWorkerWorkspaces = `-- name: ListKeptWorkerWorkspaces :many
+SELECT job.id, job.workspace_relpath, r.ordinal AS round_ordinal
+FROM worker_jobs AS job
+LEFT JOIN worker_rounds AS r ON r.job_id = job.id
+WHERE job.workspace_relpath IS NOT NULL AND TRIM(job.workspace_relpath) != ''
+  AND job.merge_status = 'aborted' AND job.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS live
+    WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_jobs AS later
+    LEFT JOIN worker_rounds AS lr ON lr.job_id = later.id
+    WHERE later.workspace_relpath = job.workspace_relpath
+      AND later.merge_status = 'aborted' AND later.status IN (
+            -- codegen:WorkerStatus.unsuccessful:start
+            'failed', 'canceled'
+            -- codegen:WorkerStatus.unsuccessful:end
+      )
+      AND (
+        (lr.ordinal IS NOT NULL AND r.ordinal IS NULL)
+        OR (lr.ordinal IS NOT NULL AND r.ordinal IS NOT NULL AND lr.ordinal > r.ordinal)
+        OR (lr.ordinal IS NULL AND r.ordinal IS NULL AND later.id > job.id)
+      )
+  )
+ORDER BY job.workspace_relpath ASC
+`
+
+type ListKeptWorkerWorkspacesRow struct {
+	ID               string         `json:"id"`
+	WorkspaceRelpath sql.NullString `json:"workspace_relpath"`
+	RoundOrdinal     sql.NullInt64  `json:"round_ordinal"`
+}
+
+// Every workspace with an ended round that kept changes and no live round
+// running there, returning one row per workspace ordered by round ordinal.
+func (q *Queries) ListKeptWorkerWorkspaces(ctx context.Context) ([]ListKeptWorkerWorkspacesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listKeptWorkerWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListKeptWorkerWorkspacesRow
+	for rows.Next() {
+		var i ListKeptWorkerWorkspacesRow
+		if err := rows.Scan(&i.ID, &i.WorkspaceRelpath, &i.RoundOrdinal); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLandedPathDeltas = `-- name: ListLandedPathDeltas :many
 SELECT changed_paths_json, deleted_paths_json
 FROM landed_changes
