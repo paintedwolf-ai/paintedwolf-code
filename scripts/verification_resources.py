@@ -16,7 +16,7 @@ from verification_lifecycle.io_pressure import (
 )
 from verification_lifecycle.terminal import UNSETTLED, retained
 from verification_history import estimate, package_durations, read_history, read_memory_peaks
-from verification_plan import stage_key
+from verification_plan import RESOURCE_PROFILE_FIELDS, stage_key
 
 if os.name != "nt":
     import fcntl
@@ -190,15 +190,9 @@ def stage_profile(queue, stage, catalog, requested, environment, packages=None):
     return phase_spec(spec, workers, packages=packages, bounds=env, durations=history)
 
 
-_COMBINABLE_FIELDS = frozenset({
-    "locks", "workers", "shared_locks", "progress",
-    "browser_artifacts", "continuable", "floor", "ceiling", "build_caches",
-})
-
-
 def combine(specs):
     """One reservation covering several declarations: every lock, shared only where all holders share it."""
-    unknown = sorted({key for spec in specs for key in spec if key not in _COMBINABLE_FIELDS})
+    unknown = sorted({key for spec in specs for key in spec if key not in RESOURCE_PROFILE_FIELDS})
     if unknown:
         raise ValueError(f"cannot combine resource field(s): {', '.join(unknown)}")
     locks = sorted({lock for spec in specs for lock in spec["locks"]})

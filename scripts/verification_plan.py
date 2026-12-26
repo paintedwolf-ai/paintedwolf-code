@@ -134,6 +134,12 @@ def valid_input_declarations(section_name, entries, allow_worktree_fields=False)
                 raise ValueError(f"{section_name} {name} consumer {consumer} needs non-empty bins or packages")
 
 
+RESOURCE_PROFILE_FIELDS = frozenset({
+    "locks", "workers", "shared_locks", "progress",
+    "browser_artifacts", "continuable", "floor", "ceiling", "build_caches",
+})
+
+
 def catalog():
     value = json.loads(CATALOG.read_text())
     if set(value) != {"groups", "go", "tasks", "private", "selection", "passthrough_arguments", "resources",
@@ -207,7 +213,7 @@ def catalog():
         # Catalog stages and invocations outside the catalog declare resources by Task name.
         if name in value["groups"] or name in value["go"]:
             raise ValueError(f"resources describe executed stages, not {name}")
-        if (set(spec) - {"locks", "workers", "shared_locks", "progress", "browser_artifacts", "continuable", "floor", "ceiling", "build_caches"}
+        if (set(spec) - RESOURCE_PROFILE_FIELDS
                 or ("build_caches" in spec and not (
                     isinstance(spec["build_caches"], list) and bool(spec["build_caches"])
                     and all(isinstance(c, str) and c in COMPILER_CACHES for c in spec["build_caches"])
