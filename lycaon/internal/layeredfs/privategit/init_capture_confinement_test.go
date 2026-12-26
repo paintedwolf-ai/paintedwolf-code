@@ -170,3 +170,20 @@ func TestResolvedRepositoryRefusesAReplacedAncestor(t *testing.T) {
 		t.Fatalf("open through a replaced parent returned %v", err)
 	}
 }
+
+func TestProjectGitFolderRejectsLinksAtTheLastComponent(t *testing.T) {
+	parent := t.TempDir()
+	folder := filepath.Join(parent, "real")
+	testutil.FailErr(t, "create repository", os.Mkdir(folder, 0o700))
+	link := filepath.Join(parent, "alias")
+	testutil.FailErr(t, "link repository", os.Symlink(folder, link))
+	for _, suffix := range []string{"", "/", "/."} {
+		root, err := OpenProjectGitFolder(link + suffix)
+		if err == nil {
+			_ = root.Close()
+		}
+		if !errors.Is(err, ErrUnauthorizedGitTarget) {
+			t.Errorf("link with suffix %q returned %v", suffix, err)
+		}
+	}
+}
