@@ -12,12 +12,12 @@ import (
 	"github.com/lycaon/lycaon/internal/app/persistence"
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
-	"github.com/lycaon/lycaon/internal/testbaseline"
-
 	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -250,6 +250,7 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 				child, err := store.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
 				testutil.FailErr(t, "create child", err)
 				host := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+				host.SetProjectRegistry(project.NewSQLRegistry(database))
 				probe := &projectFileProbe{}
 				host.Workers.WorkspaceCheck = probe
 				runtime := New(database, nil, worker.WorkersConfig{})
@@ -283,6 +284,9 @@ func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
 					api.Message{ID: "tool", WorkerID: id, Role: api.MessageRoleTool, Content: primary, ToolResult: &api.ToolResult{Tool: "command", ToolCallID: "check", AssistantMessageID: "assistant", Outcome: api.ToolResultOutcomeCompleted, Content: primary}}))
 				input, err := runtime.workerReportInput(ctx, task, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}, workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Finished.", FilesModified: []string{"claimed.txt"}})
 				testutil.FailErr(t, "assemble report", err)
+				if input.ProjectDir == "" || len(input.ChildMessages) != 2 || input.WorkspaceCheck != probe {
+					t.Fatalf("report project %q, messages %d, workspace probe %T", input.ProjectDir, len(input.ChildMessages), input.WorkspaceCheck)
+				}
 				result, err := workercompletion.EvaluateWorkerSummary(ctx, input)
 				testutil.FailErr(t, "judge report", err)
 				want := api.CitationGroundingCheckStatusAdvisory
