@@ -165,6 +165,39 @@ func (f *twoFolderFixture) completeScan(t *testing.T, scan *api.CodeScan, covera
 	f.svc.OnTerminal(t.Context(), *done)
 }
 
+func (f *twoFolderFixture) completeScanWithFailingPassLookup(t *testing.T, scan *api.CodeScan, coverage api.ScanCoverageStatus) {
+	t.Helper()
+	won, err := f.store.Runs.FinalizeCompleteJSON(t.Context(), scan, []byte("{}"), nil, nil, coverage)
+	testutil.FailErr(t, "FinalizeCompleteJSON", err)
+	if !won {
+		t.Fatalf("FinalizeCompleteJSON lost for %s", scan.ID)
+	}
+	done, err := f.store.Reads.Get(t.Context(), scan.ID)
+	testutil.FailErr(t, "Get completed scan", err)
+	f.onTerminalWithFailingPassLookup(t, *done)
+}
+
+func (f *twoFolderFixture) failScanWithFailingPassLookup(t *testing.T, scan *api.CodeScan, msg string) {
+	t.Helper()
+	won, err := f.store.Runs.FinalizeFailure(t.Context(), scan, api.CodeScanStatusFailed, "scanner_failed", msg)
+	testutil.FailErr(t, "FinalizeFailure", err)
+	if !won {
+		t.Fatalf("FinalizeFailure lost for %s", scan.ID)
+	}
+	done, err := f.store.Reads.Get(t.Context(), scan.ID)
+	testutil.FailErr(t, "Get failed scan", err)
+	f.onTerminalWithFailingPassLookup(t, *done)
+}
+
+func (f *twoFolderFixture) onTerminalWithFailingPassLookup(t *testing.T, done api.CodeScan) {
+	t.Helper()
+	_, err := f.database.ExecContext(t.Context(), `CREATE TEMP VIEW assessment_scan_bindings AS SELECT json('not-json') AS assessment_id, '' AS scan_id`)
+	testutil.FailErr(t, "create failing temp view", err)
+	f.svc.OnTerminal(t.Context(), done)
+	_, err = f.database.ExecContext(t.Context(), `DROP VIEW temp.assessment_scan_bindings`)
+	testutil.FailErr(t, "drop failing temp view", err)
+}
+
 func (f *twoFolderFixture) failScan(t *testing.T, scan *api.CodeScan, msg string) {
 	t.Helper()
 	won, err := f.store.Runs.FinalizeFailure(t.Context(), scan, api.CodeScanStatusFailed, "scanner_failed", msg)
@@ -418,8 +451,8 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 	slices.Sort(scanIDsBeforeRestart)
 
 	// Fail storing once for the host and once for the chat on root-a,
-	// and fail reading the passes of the scan once on root-b's last scan.
-	hostFailed, chatFailed, readFailed := false, false, false
+	// and fail the PassIDsForScan SQL lookup once on root-b's last scan.
+	hostFailed, chatFailed := false, false
 	f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
 		if proof.PassID != p2.ID || proof.RootID != "root-a" {
 			return nil
@@ -435,19 +468,14 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 		return nil
 	}
 	lastRootBScan := p2Scans[pairKey{f.pathB, "lycaon-secrets"}]
-	f.svc.PassIDsReadHook = func(_ context.Context, scanID string) error {
-		if scanID == lastRootBScan.ID && !readFailed {
-			readFailed = true
-			return errors.New("transient pass-id lookup error")
-		}
-		return nil
-	}
 
 	f.completeScan(t, p2Scans[pairKey{f.pathA, "lycaon-sast"}], api.ScanCoverageComplete)
 	f.completeScan(t, p2Scans[pairKey{f.pathB, "lycaon-sast"}], api.ScanCoverageComplete)
-	f.completeScan(t, lastRootBScan, api.ScanCoverageComplete)
-	if !hostFailed || !chatFailed || !readFailed {
-		t.Fatalf("faults injected: host=%v chat=%v read=%v, want all true", hostFailed, chatFailed, readFailed)
+	// Shadow assessment_scan_bindings on this connection with a failing temp view
+	// so PassIDsForScan itself fails during OnTerminal without altering main tables.
+	f.completeScanWithFailingPassLookup(t, lastRootBScan, api.ScanCoverageComplete)
+	if !hostFailed || !chatFailed {
+		t.Fatalf("faults injected: host=%v chat=%v, want all true", hostFailed, chatFailed)
 	}
 
 	// Restart with fresh in-memory state; owed proofs must come from the database.
@@ -592,7 +620,7 @@ func TestOwedPassProofsInvariantAcrossSequences(t *testing.T) {
 			}
 			slices.Sort(scanIDs)
 
-			var hostDropped, chatDropped, readDropped bool
+			var hostDropped, chatDropped bool
 			f.svc.ProofPersistHook = func(_ context.Context, proof scanbase.PassRootProof) error {
 				if proof.PassID != pass.ID || proof.RootID != "root-a" {
 					return nil
@@ -608,18 +636,17 @@ func TestOwedPassProofsInvariantAcrossSequences(t *testing.T) {
 				return nil
 			}
 			lastB := scans[pairKey{f.pathB, "lycaon-secrets"}]
-			f.svc.PassIDsReadHook = func(_ context.Context, scanID string) error {
-				if tc.dropReadB && scanID == lastB.ID && !readDropped {
-					readDropped = true
-					return errors.New("injected read fault")
-				}
-				return nil
-			}
 
 			f.completeScan(t, scans[pairKey{f.pathA, "lycaon-sast"}], api.ScanCoverageComplete)
 			f.completeScan(t, scans[pairKey{f.pathB, "lycaon-sast"}], api.ScanCoverageComplete)
 			if tc.failB {
-				f.failScan(t, lastB, "secondary failed")
+				if tc.dropReadB {
+					f.failScanWithFailingPassLookup(t, lastB, "secondary failed")
+				} else {
+					f.failScan(t, lastB, "secondary failed")
+				}
+			} else if tc.dropReadB {
+				f.completeScanWithFailingPassLookup(t, lastB, tc.coverageB)
 			} else {
 				f.completeScan(t, lastB, tc.coverageB)
 			}
@@ -627,7 +654,6 @@ func TestOwedPassProofsInvariantAcrossSequences(t *testing.T) {
 				f.restart(t)
 			}
 			f.svc.ProofPersistHook = nil
-			f.svc.PassIDsReadHook = nil
 
 			assertAgreement := func(phase string) []scanbase.OwedPassProof {
 				t.Helper()

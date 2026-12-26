@@ -139,8 +139,7 @@ func passCoverage(members []FullPassMember) api.ScanCoverageStatus {
 	established := false
 	for _, member := range members {
 		coverage := api.ScanCoveragePartial
-		if scan := member.Scan; scan != nil && scan.Status == api.CodeScanStatusComplete &&
-			scan.CoverageStatus != "" && scan.CoverageStatus != api.ScanCoverageUnavailable {
+		if scan := member.Scan; scan != nil && scan.Status == api.CodeScanStatusComplete && CoverageUsable(scan.CoverageStatus) {
 			coverage = scan.CoverageStatus
 			established = true
 		}

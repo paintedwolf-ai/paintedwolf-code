@@ -109,10 +109,14 @@ func proofBoolToken(b bool) string {
 }
 
 // VerifyProjectWideGate checks that every frozen required root of pass has
-// exactly one complete, unwithheld, non-subtotal host proof bound to the
-// independently owned operation, host result digest, bound recipient audience,
-// pass, baseline, and inventory revision. Missing expected results, optional
-// expectations, substituted, duplicate, or agent-computed evidence are rejected.
+// exactly one unwithheld host proof bound to the independently owned operation,
+// host result digest, bound recipient audience, pass, baseline, and inventory
+// revision. Unless expected.AllowPartialCoverage is set, the pass must be
+// complete and each proof must be complete and non-subtotal; with
+// AllowPartialCoverage set, a settled pass's partial/subtotal proofs are
+// accepted while folder, incarnation, audience, digests, and visibility remain
+// enforced. Missing expected results, optional expectations, substituted,
+// duplicate, or agent-computed evidence are rejected.
 func VerifyProjectWideGate(pass PassRecord, proofs []PassProof, expected GateExpectation) error {
 	if strings.TrimSpace(pass.PassID) == "" || len(pass.RequiredRoots) == 0 {
 		return &GateProofError{Reason: "no_required_roots"}
