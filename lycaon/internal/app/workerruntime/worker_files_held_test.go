@@ -149,7 +149,7 @@ func (w *keptWorker) startRound() *api.WorkerTask {
 		return nil
 	}
 	testutil.FailErr(w.t, "claim branch "+id, err)
-	task.ClaimToken = claimed.ClaimToken
+	task.ClaimLease.ClaimToken = claimed.ClaimLease.ClaimToken
 	if w.kind.mounted && w.view(task) == nil {
 		w.t.Fatalf("%s got a mounted workspace without its view", id)
 	}

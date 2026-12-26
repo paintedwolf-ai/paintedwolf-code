@@ -977,7 +977,7 @@ func TestRestartBoundaryAroundReportValidation(t *testing.T) {
 			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		testutil.FailErr(t, "claim attempt 2", err)
-		if claimed2.ID != id || claimed2.ClaimToken == claimed1.ClaimToken {
+		if claimed2.ID != id || claimed2.ClaimLease.ClaimToken == claimed1.ClaimLease.ClaimToken {
 			t.Fatalf("reclaimed = %+v, want new claim token for %s", claimed2, id)
 		}
 
@@ -1054,7 +1054,7 @@ func assertOverlayReportRestartBeforeCommit(t *testing.T, ctx context.Context,
 		ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller-2", ExecutionTarget: api.ExecutionTargetLocal,
 	})
 	testutil.FailErr(t, "claim attempt 2", err)
-	if claimed2.ID != id || claimed2.ClaimToken == claimed1.ClaimToken {
+	if claimed2.ID != id || claimed2.ClaimLease.ClaimToken == claimed1.ClaimLease.ClaimToken {
 		t.Fatalf("reclaimed = %+v, want new claim token for %s", claimed2, id)
 	}
 

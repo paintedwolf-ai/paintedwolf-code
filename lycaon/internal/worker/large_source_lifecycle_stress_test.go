@@ -207,7 +207,7 @@ func claimLargeSourceWorker(t *testing.T, f *layeredWorkerFixture, name string) 
 	}
 	task, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "prepare scale worker", err)
-	task.ClaimToken = next.ClaimToken
+	task.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 	return task
 }
 

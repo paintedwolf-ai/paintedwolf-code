@@ -61,7 +61,7 @@ func TestNeedsDecisionRoundTrip(t *testing.T) {
 
 	status, err := h.Sessions.Manager.Workers.Summaries.Append(ctx, sess.ID, workeroutcomes.SummaryInput{
 		JobID:          jobID,
-		Attempt:        claimed.Attempt,
+		Attempt:        claimed.ClaimLease.Attempt,
 		ChildSessionID: child.ID,
 		AgentType:      "implementer",
 		Status:         "complete",

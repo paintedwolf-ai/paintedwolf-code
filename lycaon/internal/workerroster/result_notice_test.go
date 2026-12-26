@@ -21,12 +21,12 @@ func TestResultNoticeIncludesLiveDispositionAndAcknowledged(t *testing.T) {
 	if notice, _, err := f.source.ResultNotice(t.Context(), "job-1"); err == nil || notice != nil {
 		t.Fatal("known round lost its worker job without a retryable error")
 	}
-	task.Attempt = 3
+	task.ClaimLease.Attempt = 3
 	f.jobs["job-1"] = task
 	notice, attempt, err := f.source.ResultNotice(t.Context(), "job-1")
 	testutil.FailErr(t, "ResultNotice pending", err)
-	if notice == nil || attempt != task.Attempt {
-		t.Fatalf("result notice attempt=%d, want %d", attempt, task.Attempt)
+	if notice == nil || attempt != task.ClaimLease.Attempt {
+		t.Fatalf("result notice attempt=%d, want %d", attempt, task.ClaimLease.Attempt)
 	}
 	if notice["disposition"] != "pending" || notice["acknowledged"] != false {
 		t.Fatalf("pending notice = %#v, want disposition=pending acknowledged=false", notice)

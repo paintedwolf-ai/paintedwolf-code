@@ -62,7 +62,7 @@ func (f *layeredWorkerFixture) claimChild(t *testing.T, baseID string) *api.Work
 	if !ok {
 		t.Fatal("stacked job not found")
 	}
-	child.ClaimToken = next.ClaimToken
+	child.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 	return child
 }
 

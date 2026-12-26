@@ -217,7 +217,7 @@ func (q *SQLQueue) RequestCancellation(ctx context.Context, jobID string) (bool,
 
 // RequestClaimCancellation preserves a stopped attempt when runtime cleanup must be retried.
 func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	if claimed == nil || claimed.ClaimToken == "" {
+	if claimed == nil || claimed.ClaimLease.ClaimToken == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	var won bool
@@ -230,7 +230,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 			if err != nil {
 				return err
 			}
-			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimToken || job.CancelRequestedAt.Valid {
+			if api.WorkerStatus(job.Status) != api.WorkerStatusRunning || db.StringFromNull(job.ClaimToken) != claimed.ClaimLease.ClaimToken || job.CancelRequestedAt.Valid {
 				return nil
 			}
 			n, err := queries.RequestWorkerCancellation(ctx, db.RequestWorkerCancellationParams{

@@ -72,8 +72,8 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		WorkflowPhase:    r.WorkflowPhase,
 		WorkflowWorkID:   r.WorkflowWorkID,
 		RunnerID:         db.StringFromNull(r.RunnerID),
-		WorkerClaimLease: api.WorkerClaimLease{
-			ClaimedBy:  db.StringFromNull(r.ClaimedBy),
+		ClaimedBy:        db.StringFromNull(r.ClaimedBy),
+		ClaimLease: api.WorkerClaimLease{
 			ClaimToken: db.StringFromNull(r.ClaimToken),
 			Attempt:    int(r.Attempt),
 		},
@@ -137,8 +137,8 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		into *(*time.Time)
 		from sql.NullString
 	}{
-		{&task.StartedAt, r.StartedAt}, {&task.HeartbeatAt, r.HeartbeatAt},
-		{&task.LeaseExpiresAt, r.LeaseExpiresAt}, {&task.CompletedAt, r.CompletedAt},
+		{&task.StartedAt, r.StartedAt}, {&task.ClaimLease.HeartbeatAt, r.HeartbeatAt},
+		{&task.ClaimLease.LeaseExpiresAt, r.LeaseExpiresAt}, {&task.CompletedAt, r.CompletedAt},
 	} {
 		if *at.into, err = db.TimePtrFromNull(at.from); err != nil {
 			damage = errors.Join(damage, err)

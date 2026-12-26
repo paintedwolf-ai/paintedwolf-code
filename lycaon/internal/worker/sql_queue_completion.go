@@ -19,7 +19,7 @@ func (q *SQLQueue) Complete(ctx context.Context, claimed *api.WorkerTask, result
 }
 
 func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask, result api.WorkerResult) (bool, error) {
-	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimLease.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	if _, declared := result.DeclaredStatus(); !declared {
@@ -33,7 +33,7 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
 	jobID := claimed.ID
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
-	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
+	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimLease.ClaimToken, mergeStatus, teardown, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
 	}
@@ -73,14 +73,14 @@ func (q *SQLQueue) Fail(ctx context.Context, claimed *api.WorkerTask, runErr err
 }
 
 func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, runErr error) (bool, error) {
-	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimLease.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	// An attempt that lost its claim shares its workspace with the one that replaced it, so it must not
 	// publish from it. Renewing asks and holds the claim until the failure commits.
 	var current bool
 	err := q.Branches.retryOnFullDisk(func() (err error) {
-		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimToken)
+		current, err = q.store.RenewClaim(ctx, claimed.ID, claimed.ClaimLease.ClaimToken)
 		return err
 	})
 	if err != nil || !current {
@@ -94,7 +94,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			return false, fmt.Errorf("read worker %s to keep its changes: %w", claimed.ID, err)
 		}
 		if ok {
-			loaded.ClaimToken = claimed.ClaimToken
+			loaded.ClaimLease.ClaimToken = claimed.ClaimLease.ClaimToken
 			task = loaded
 		}
 	}
@@ -130,7 +130,7 @@ func (q *SQLQueue) Retry(ctx context.Context, claimed *api.WorkerTask, runErr er
 }
 
 func (q *SQLQueue) retryAdmitted(ctx context.Context, claimed *api.WorkerTask, runErr error) (bool, error) {
-	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimLease.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	msg, failure, outage := executionFailure(q.failureCatalog, runErr)

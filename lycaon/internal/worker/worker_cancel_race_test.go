@@ -178,7 +178,7 @@ func TestCancelBeforeClaim(t *testing.T) {
 	}
 
 	got, ok := q.Get(jobID)
-	if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 0 {
+	if !ok || got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 0 {
 		t.Fatalf("job after pre-claim cancel = %+v (ok=%v), want canceled attempt=0", got, ok)
 	}
 
@@ -314,7 +314,7 @@ func TestCancelMidRound(t *testing.T) {
 	}
 
 	got, ok := q.Get(jobID)
-	if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
+	if !ok || got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 1 {
 		t.Fatalf("final job = %+v, want canceled attempt=1", got)
 	}
 	resCount, resStatuses := roundsCountResults(t, database, jobID)
@@ -836,7 +836,7 @@ func TestRaceCancelVsProviderResponse(t *testing.T) {
 			poller.inflight.Wait()
 
 			got, ok := q.Get(jobID)
-			if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
+			if !ok || got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 1 {
 				t.Fatalf("job after provider race = %+v, want canceled attempt=1", got)
 			}
 			resCount, resStatuses := roundsCountResults(t, database, jobID)
@@ -854,8 +854,8 @@ func TestStaleAttemptCannotCompleteReplacement(t *testing.T) {
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 
 	stale := roundsClaimNext(t, q)
-	if stale.Attempt != 1 {
-		t.Fatalf("initial attempt = %d, want 1", stale.Attempt)
+	if stale.ClaimLease.Attempt != 1 {
+		t.Fatalf("initial attempt = %d, want 1", stale.ClaimLease.Attempt)
 	}
 	retried, err := q.Retry(t.Context(), stale, errors.New("transient attempt 1 failure"))
 	testutil.FailErr(t, "retry attempt 1", err)
@@ -864,7 +864,7 @@ func TestStaleAttemptCannotCompleteReplacement(t *testing.T) {
 	}
 
 	replacement := roundsClaimNext(t, q)
-	if replacement.Attempt != 2 || replacement.ClaimToken == stale.ClaimToken {
+	if replacement.ClaimLease.Attempt != 2 || replacement.ClaimLease.ClaimToken == stale.ClaimLease.ClaimToken {
 		t.Fatalf("replacement = %+v, want attempt=2 with new claim token", replacement)
 	}
 
@@ -877,7 +877,7 @@ func TestStaleAttemptCannotCompleteReplacement(t *testing.T) {
 
 	// Replacement must remain running with its own claim token.
 	mid, ok := q.Get(jobID)
-	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimToken != replacement.ClaimToken || mid.Attempt != 2 {
+	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimLease.ClaimToken != replacement.ClaimLease.ClaimToken || mid.ClaimLease.Attempt != 2 {
 		t.Fatalf("job after stale complete = %+v, want running replacement attempt=2", mid)
 	}
 
@@ -925,7 +925,7 @@ func TestStaleAttemptCannotFailReplacement(t *testing.T) {
 	}
 
 	mid, ok := q.Get(jobID)
-	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimToken != replacement.ClaimToken || mid.Attempt != 2 {
+	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimLease.ClaimToken != replacement.ClaimLease.ClaimToken || mid.ClaimLease.Attempt != 2 {
 		t.Fatalf("job after stale fail/retry = %+v, want running replacement attempt=2", mid)
 	}
 
@@ -973,7 +973,7 @@ func TestStaleAttemptCannotCancelReplacement(t *testing.T) {
 	}
 
 	mid, ok := q.Get(jobID)
-	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimToken != replacement.ClaimToken || mid.Attempt != 2 {
+	if !ok || mid.Status != api.WorkerStatusRunning || mid.ClaimLease.ClaimToken != replacement.ClaimLease.ClaimToken || mid.ClaimLease.Attempt != 2 {
 		t.Fatalf("job after stale cancel = %+v, want running replacement attempt=2", mid)
 	}
 
@@ -995,8 +995,8 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 	jobID := roundsEnqueueTask(t, q, api.WorkerTask{})
 
 	attempt1 := roundsClaimNext(t, q)
-	if attempt1.Attempt != 1 {
-		t.Fatalf("attempt1 = %d, want 1", attempt1.Attempt)
+	if attempt1.ClaimLease.Attempt != 1 {
+		t.Fatalf("attempt1 = %d, want 1", attempt1.ClaimLease.Attempt)
 	}
 
 	testutil.FailErr(t, "bind child session", q.SetChildSessionID(t.Context(), jobID, "rounds-child-retry"))
@@ -1027,10 +1027,10 @@ func TestRetryReusesJobChildSessionAndWorkspace(t *testing.T) {
 	if attempt2.ID != jobID {
 		t.Fatalf("attempt2.ID = %q, want %q", attempt2.ID, jobID)
 	}
-	if attempt2.Attempt != 2 {
-		t.Fatalf("attempt2.Attempt = %d, want 2", attempt2.Attempt)
+	if attempt2.ClaimLease.Attempt != 2 {
+		t.Fatalf("attempt2.ClaimLease.Attempt = %d, want 2", attempt2.ClaimLease.Attempt)
 	}
-	if attempt2.ClaimToken == attempt1.ClaimToken {
+	if attempt2.ClaimLease.ClaimToken == attempt1.ClaimLease.ClaimToken {
 		t.Fatal("attempt2 reused attempt1 ClaimToken")
 	}
 	if attempt2.ChildSessionID != "rounds-child-retry" {
@@ -1169,8 +1169,8 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		database, qBeforeRestart := roundsOpenQueue(t, 1)
 		jobID := roundsEnqueueTask(t, qBeforeRestart, api.WorkerTask{})
 		claimed := roundsClaimNext(t, qBeforeRestart)
-		if claimed.Attempt != 1 {
-			t.Fatalf("attempt before restart = %d, want 1", claimed.Attempt)
+		if claimed.ClaimLease.Attempt != 1 {
+			t.Fatalf("attempt before restart = %d, want 1", claimed.ClaimLease.Attempt)
 		}
 
 		// Persist cancellation intent and simulate process crash before runtime cleanup/settlement.
@@ -1196,7 +1196,7 @@ func TestTypedRefusalsAndRestartMidCancellation(t *testing.T) {
 		}
 
 		got, ok := qAfterRestart.Get(jobID)
-		if !ok || got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
+		if !ok || got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 1 {
 			t.Fatalf("job after restart recovery = %+v, want canceled attempt=1", got)
 		}
 		resCount, resStatuses := roundsCountResults(t, database, jobID)

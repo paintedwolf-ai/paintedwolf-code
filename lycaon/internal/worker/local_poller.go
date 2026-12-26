@@ -390,7 +390,7 @@ func (p *LocalWorkerPoller) renewClaim(ctx context.Context, jobID, claimToken st
 
 func (p *LocalWorkerPoller) registerExecution(parent context.Context, task *api.WorkerTask) (context.Context, *pollerExecution) {
 	ctx, cancel := context.WithCancelCause(parent)
-	execution := &pollerExecution{claimToken: task.ClaimToken, cancel: cancel, done: make(chan struct{})}
+	execution := &pollerExecution{claimToken: task.ClaimLease.ClaimToken, cancel: cancel, done: make(chan struct{})}
 	p.cancelMu.Lock()
 	if previous := p.cancels[task.ID]; previous != nil {
 		previous.cancel(context.Canceled)
@@ -438,7 +438,7 @@ func (p *LocalWorkerPoller) fanOutRecovered(ctx context.Context, recovered []api
 func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerTask) {
 	defer p.recoverExecute(parentCtx, task)
 	// A missing token cannot sustain the execution lease.
-	if task.ClaimToken == "" {
+	if task.ClaimLease.ClaimToken == "" {
 		workerPollerLog.Warn("worker claimed without a lease token", "job_id", task.ID)
 		return
 	}
@@ -448,7 +448,7 @@ func (p *LocalWorkerPoller) execute(parentCtx context.Context, task *api.WorkerT
 		p.settleCancellation(settleCtx, task, nil)
 		return
 	}
-	renewed, err := p.Queue.RenewClaim(parentCtx, task.ID, task.ClaimToken)
+	renewed, err := p.Queue.RenewClaim(parentCtx, task.ID, task.ClaimLease.ClaimToken)
 	if err != nil || !renewed {
 		canceled, readErr := p.isCancellationRequested(parentCtx, task)
 		if canceled {
@@ -550,7 +550,7 @@ func (p *LocalWorkerPoller) settleFailedAttempt(ctx context.Context, task *api.W
 	switch {
 	case !won:
 	case returned:
-		workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.Attempt)
+		workerPollerLog.Info("worker attempt returned to queue", "job_id", task.ID, "agent_type", task.AgentType, "attempt", task.ClaimLease.Attempt)
 	default:
 		p.publishCommittedOutcome(ctx, task.ID)
 	}
@@ -566,7 +566,7 @@ func (p *LocalWorkerPoller) settleCancellation(ctx context.Context, task *api.Wo
 	}
 	ctx = bgprocess.WithTerminationReason(ctx, abortReason)
 	// An active Abort call that is still waiting on this execution owns inline runtime release and settlement.
-	if execution := p.activeExecutionForClaim(task.ID, task.ClaimToken); execution != nil && execution.claimInlineJoin() {
+	if execution := p.activeExecutionForClaim(task.ID, task.ClaimLease.ClaimToken); execution != nil && execution.claimInlineJoin() {
 		if requested, err := p.isCancellationRequested(ctx, task); requested || err != nil {
 			return
 		}
@@ -606,7 +606,7 @@ func (p *LocalWorkerPoller) claimCancellationSettlement(ctx context.Context, tas
 	if err != nil || !ok {
 		return false, err
 	}
-	if cur.Status != api.WorkerStatusRunning || cur.ClaimToken != task.ClaimToken {
+	if cur.Status != api.WorkerStatusRunning || cur.ClaimLease.ClaimToken != task.ClaimLease.ClaimToken {
 		return false, nil
 	}
 	return isJobCancellationRequested(ctx, p.Queue, task.ID)
@@ -692,7 +692,7 @@ func (p *LocalWorkerPoller) workerClaimContext(parent context.Context, task *api
 				return
 			case <-ticker.C:
 				tick.Wake()
-				if ended := p.renewClaim(ctx, task.ID, task.ClaimToken); ended != nil {
+				if ended := p.renewClaim(ctx, task.ID, task.ClaimLease.ClaimToken); ended != nil {
 					cancel(ended)
 					return
 				}

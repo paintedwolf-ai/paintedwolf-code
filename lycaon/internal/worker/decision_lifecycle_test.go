@@ -78,8 +78,8 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 		}
 		bridge.scheduleParentWake(ctx, input, held.ID, string(status))
 		env := sink.terminalEnvelope
-		if env.Subject != held.ID || env.WorkerAttempt != claim.Attempt || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
-			t.Fatalf("attempt %d guidance = %+v", claim.Attempt, env)
+		if env.Subject != held.ID || env.WorkerAttempt != claim.ClaimLease.Attempt || env.HasWorkerDecision() != (status == api.WorkerSummaryStatusNeedsDecision) {
+			t.Fatalf("attempt %d guidance = %+v", claim.ClaimLease.Attempt, env)
 		}
 	}
 	deliver(api.WorkerSummaryStatusNeedsDecision, held)
@@ -93,7 +93,7 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 		if reads == 1 {
 			testutil.FailErr(t, "answer decision", resolver.Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "A"}))
 		}
-		return map[string]any{"leg_status": api.WorkerTaskLegStatus(*task)}, task.Attempt, nil
+		return map[string]any{"leg_status": api.WorkerTaskLegStatus(*task)}, task.ClaimLease.Attempt, nil
 	})
 	obs, err := results.ObserveCompletion(ctx, held.ParentSessionID, held.ID)
 	testutil.FailErr(t, "observe resumed job", err)
@@ -115,8 +115,8 @@ func verifyResumedOutcome(t *testing.T, queue *SQLQueue, decisions sessiondecisi
 	testutil.FailErr(t, "reclaim worker", err)
 	after, err := queue.ParentReads.ParentGeneration(ctx, held.ParentSessionID)
 	testutil.FailErr(t, "read claim generation", err)
-	if claim == nil || claim.ID != held.ID || held.Attempt <= 0 || claim.Attempt <= held.Attempt || after <= before {
-		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.Attempt, before, after)
+	if claim == nil || claim.ID != held.ID || held.ClaimLease.Attempt <= 0 || claim.ClaimLease.Attempt <= held.ClaimLease.Attempt || after <= before {
+		t.Fatalf("resumed claim=%+v prior attempt=%d generation=%d→%d", claim, held.ClaimLease.Attempt, before, after)
 	}
 	won, err := queue.Complete(ctx, claim, api.WorkerResult{Status: "complete", Summary: "Answered"})
 	testutil.FailErr(t, "complete resumed claim", err)

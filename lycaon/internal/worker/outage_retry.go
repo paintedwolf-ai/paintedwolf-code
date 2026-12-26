@@ -58,7 +58,7 @@ func executionFailure(renderer ExecuteFailureRenderer, err error) (msg string, r
 func outagePause(claimed *api.WorkerTask, spent int, err error) time.Duration {
 	base := 10 * time.Second << min(max(spent-1, 0), 2)
 	h := fnv.New32a()
-	_, _ = h.Write([]byte(claimed.ClaimToken))
+	_, _ = h.Write([]byte(claimed.ClaimLease.ClaimToken))
 	jitter := time.Duration(h.Sum32()%2001) * time.Millisecond
 	return max(base+jitter, failure.DeclaredRetryAfter(err))
 }

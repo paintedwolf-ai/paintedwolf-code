@@ -200,7 +200,7 @@ func (m *Results) TaskByID(ctx context.Context, jobID string) (SummaryInput, boo
 	}
 	out := SummaryInput{
 		JobID:           task.ID,
-		Attempt:         task.Attempt,
+		Attempt:         task.ClaimLease.Attempt,
 		AgentType:       task.AgentType,
 		DelegationID:    task.DelegationID,
 		LegID:           task.LegID,

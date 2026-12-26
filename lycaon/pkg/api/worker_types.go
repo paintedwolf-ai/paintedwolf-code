@@ -352,9 +352,10 @@ type WorkerTask struct {
 	Status            WorkerStatus            `json:"status"`
 	ExecutionTarget   ExecutionTarget         `json:"execution_target,omitempty"`
 	RunnerID          string                  `json:"runner_id,omitempty"`
+	ClaimedBy         string                  `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
-	WorkerClaimLease
-	SpawnReason SpawnReason `json:"spawn_reason,omitempty"`
+	ClaimLease  WorkerClaimLease `json:"-"`
+	SpawnReason SpawnReason      `json:"spawn_reason,omitempty"`
 	Prompt      string      `json:"-"`
 	// Brief is the worker card title.
 	Brief         string            `json:"brief,omitempty"`
@@ -392,10 +393,9 @@ type WorkerTask struct {
 	CompletedAt          *time.Time            `json:"completed_at,omitempty"`
 }
 
-// WorkerClaimLease holds the active claim's ownership, fencing token, attempt,
+// WorkerClaimLease holds the active claim's fencing token, attempt counter,
 // and lease timestamps for one durable attempt.
 type WorkerClaimLease struct {
-	ClaimedBy      string     `json:"claimed_by,omitempty"`
 	ClaimToken     string     `json:"-"`
 	Attempt        int        `json:"-"`
 	HeartbeatAt    *time.Time `json:"-"`

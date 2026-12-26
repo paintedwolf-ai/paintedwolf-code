@@ -101,7 +101,7 @@ func fenceUnresolvedTask(ctx context.Context, queue WorkerQueue, jobID string) e
 }
 
 func failRecoveredTask(ctx context.Context, queue WorkerQueue, task *api.WorkerTask, failure *ViewRecoveryError) error {
-	if task.Status == api.WorkerStatusRunning && strings.TrimSpace(task.ClaimToken) != "" {
+	if task.Status == api.WorkerStatusRunning && strings.TrimSpace(task.ClaimLease.ClaimToken) != "" {
 		_, err := queue.Fail(ctx, task, failure)
 		return err
 	}

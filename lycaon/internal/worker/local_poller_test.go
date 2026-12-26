@@ -459,11 +459,11 @@ func TestPollerTransitionsToRetryWhenCompletionCommitFailsWithAttemptsRemaining(
 
 	testutil.WaitFor(t, "the task reaches its second attempt", func() bool {
 		task, ok := queue.Get(id)
-		return ok && task.Attempt >= 2
+		return ok && task.ClaimLease.Attempt >= 2
 	})
 	task, ok := queue.Get(id)
-	if !ok || task.Attempt < 2 {
-		t.Fatalf("task attempt = %d want >= 2", task.Attempt)
+	if !ok || task.ClaimLease.Attempt < 2 {
+		t.Fatalf("task attempt = %d want >= 2", task.ClaimLease.Attempt)
 	}
 	cancel()
 	<-done
@@ -475,7 +475,7 @@ func TestPollerTransitionsToFailureWhenCompletionCommitFailsExhausted(t *testing
 	id, err := queue.EnqueueWithProjectID(t.Context(), testdbseed.DefaultProjectID, api.WorkerTask{AgentType: "implementer",
 		Prompt: "fixture", Brief: "fixture", ParentSessionID: "parent",
 		ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
-		WorkerClaimLease: api.WorkerClaimLease{Attempt: 3},
+		ClaimLease: api.WorkerClaimLease{Attempt: 3},
 	})
 	testutil.FailErr(t, "enqueue worker", err)
 

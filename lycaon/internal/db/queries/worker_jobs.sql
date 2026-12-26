@@ -379,7 +379,11 @@ UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = ?;
 -- name: LastWorkerJobKeptInWorkspace :one
 SELECT job.id FROM worker_jobs AS job
 WHERE job.workspace_relpath = CAST(sqlc.arg(workspace_relpath) AS TEXT)
-  AND job.merge_status = 'aborted' AND job.status IN ('failed', 'canceled')
+  AND job.merge_status = 'aborted' AND job.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
   AND NOT EXISTS (
     SELECT 1 FROM worker_jobs AS live
     WHERE live.workspace_relpath = job.workspace_relpath AND live.status NOT IN (
@@ -397,7 +401,11 @@ UPDATE worker_jobs
 SET merge_status = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN 'pending' ELSE merge_status END,
     workspace_relpath = CASE WHEN CAST(sqlc.arg(kept_checkpoint) AS TEXT) != '' THEN workspace_relpath ELSE NULL END
 WHERE id = sqlc.arg(id) AND workspace_relpath IS NOT NULL
-  AND merge_status = 'aborted' AND status IN ('failed', 'canceled')
+  AND merge_status = 'aborted' AND status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
   AND NOT EXISTS (
     SELECT 1 FROM worker_jobs AS live
     WHERE live.workspace_relpath = worker_jobs.workspace_relpath AND live.status NOT IN (
@@ -410,7 +418,11 @@ WHERE id = sqlc.arg(id) AND workspace_relpath IS NOT NULL
 -- A round's checkpoint holds what earlier rounds left in the same workspace.
 -- name: ReleaseCarriedWorkerJobWorkspaces :exec
 UPDATE worker_jobs SET workspace_relpath = NULL
-WHERE worker_jobs.id != sqlc.arg(id) AND worker_jobs.merge_status = 'aborted' AND worker_jobs.status IN ('failed', 'canceled')
+WHERE worker_jobs.id != sqlc.arg(id) AND worker_jobs.merge_status = 'aborted' AND worker_jobs.status IN (
+        -- codegen:WorkerStatus.unsuccessful:start
+        'failed', 'canceled'
+        -- codegen:WorkerStatus.unsuccessful:end
+  )
   AND worker_jobs.workspace_relpath = (SELECT carrier.workspace_relpath FROM worker_jobs AS carrier WHERE carrier.id = sqlc.arg(id));
 
 -- SetWorkerJobMergeStatus is the unconditioned merge-state write; any explicit

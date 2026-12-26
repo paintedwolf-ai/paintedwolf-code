@@ -226,7 +226,7 @@ func prepareOverlay(ctx context.Context, queue worker.WorkerQueue, branches *wor
 	if err := queue.MarkOutcomeDelivered(ctx, id); err != nil {
 		return PreparedOverlay{}, err
 	}
-	branch.ClaimToken = claimed.ClaimToken
+	branch.ClaimLease.ClaimToken = claimed.ClaimLease.ClaimToken
 	completed, err := queue.Complete(ctx, branch, api.WorkerResult{
 		Status: string(status), Summary: overlay.Label,
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: status, FilesModified: paths,

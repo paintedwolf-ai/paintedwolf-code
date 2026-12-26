@@ -111,7 +111,7 @@ func (f *layeredWorkerFixture) claim(t *testing.T) *api.WorkerTask {
 	testutil.FailErr(t, "ClaimNext", err)
 	claimed, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "ClaimWorkerBranch", err)
-	claimed.ClaimToken = next.ClaimToken
+	claimed.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 	return claimed
 }
 

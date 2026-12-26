@@ -114,11 +114,11 @@ func (m *queueMachine) claim(rt *rapid.T) {
 	if err != nil {
 		rt.Fatalf("claim: %v", err)
 	}
-	if claimed.ID != want.id || claimed.ClaimedBy != claimant || claimed.ClaimToken == "" || claimed.ClaimToken == want.token {
+	if claimed.ID != want.id || claimed.ClaimedBy != claimant || claimed.ClaimLease.ClaimToken == "" || claimed.ClaimLease.ClaimToken == want.token {
 		rt.Fatalf("claimed %s by %q token %q; want %s by %s with a fresh token (previous %q)",
-			claimed.ID, claimed.ClaimedBy, claimed.ClaimToken, want.id, claimant, want.token)
+			claimed.ID, claimed.ClaimedBy, claimed.ClaimLease.ClaimToken, want.id, claimant, want.token)
 	}
-	want.status, want.token = api.WorkerStatusRunning, claimed.ClaimToken
+	want.status, want.token = api.WorkerStatusRunning, claimed.ClaimLease.ClaimToken
 	want.attempt++
 	m.held = append(m.held, *claimed)
 }
@@ -137,13 +137,13 @@ func (job *modelJob) claimCurrent(token string) bool {
 }
 
 func settleClaim(rt *rapid.T, task *api.WorkerTask, job *modelJob, name string, to api.WorkerStatus, call func(*api.WorkerTask) (bool, error)) {
-	want := job.claimCurrent(task.ClaimToken)
+	want := job.claimCurrent(task.ClaimLease.ClaimToken)
 	won, err := call(task)
 	if err != nil {
 		rt.Fatalf("%s %s: %v", name, task.ID, err)
 	}
 	if won != want {
-		rt.Fatalf("%s %s with token %q won=%v; want %v (model %+v)", name, task.ID, task.ClaimToken, won, want, *job)
+		rt.Fatalf("%s %s with token %q won=%v; want %v (model %+v)", name, task.ID, task.ClaimLease.ClaimToken, won, want, *job)
 	}
 	if won {
 		job.status, job.token = to, ""
@@ -168,12 +168,12 @@ func (m *queueMachine) settle(rt *rapid.T) {
 			return m.queue.Retry(ctx, task, errors.New("fixture retry"))
 		})
 	case "renew":
-		won, err := m.queue.RenewClaim(ctx, task.ID, task.ClaimToken)
-		if err != nil || won != job.claimCurrent(task.ClaimToken) {
+		won, err := m.queue.RenewClaim(ctx, task.ID, task.ClaimLease.ClaimToken)
+		if err != nil || won != job.claimCurrent(task.ClaimLease.ClaimToken) {
 			rt.Fatalf("renew %s won=%v err=%v; model %+v", task.ID, won, err, *job)
 		}
 	case "fenceClaim":
-		want := job.claimCurrent(task.ClaimToken)
+		want := job.claimCurrent(task.ClaimLease.ClaimToken)
 		won, err := m.queue.RequestClaimCancellation(ctx, task)
 		if err != nil || won != want {
 			rt.Fatalf("claim fence %s won=%v err=%v; want %v (model %+v)", task.ID, won, err, want, *job)
@@ -254,8 +254,8 @@ func (m *queueMachine) check(rt *rapid.T) {
 		if !ok {
 			rt.Fatalf("job %s missing", job.id)
 		}
-		if got.Status != job.status || got.Attempt != job.attempt || got.ClaimToken != job.token {
-			rt.Fatalf("job %s = status %s attempt %d token %q; model %+v", job.id, got.Status, got.Attempt, got.ClaimToken, *job)
+		if got.Status != job.status || got.ClaimLease.Attempt != job.attempt || got.ClaimLease.ClaimToken != job.token {
+			rt.Fatalf("job %s = status %s attempt %d token %q; model %+v", job.id, got.Status, got.ClaimLease.Attempt, got.ClaimLease.ClaimToken, *job)
 		}
 		if got.Status == api.WorkerStatusRunning {
 			running++

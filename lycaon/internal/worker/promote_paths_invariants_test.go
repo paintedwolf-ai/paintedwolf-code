@@ -87,7 +87,7 @@ func newDropTestHarnessIn(t *testing.T, source string, seedSource func(source st
 	testutil.FailErr(t, "claim next", err)
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
 	testutil.FailErr(t, "claim branch", err)
-	task.ClaimToken = next.ClaimToken
+	task.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 
 	if mutateWorker != nil {
 		mutateWorker(task.WorkspaceRoot)

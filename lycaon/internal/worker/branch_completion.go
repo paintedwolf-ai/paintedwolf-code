@@ -26,7 +26,7 @@ func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, claime
 			return nil, "", false, err
 		}
 		if ok {
-			loaded.ClaimToken = claimed.ClaimToken
+			loaded.ClaimLease.ClaimToken = claimed.ClaimLease.ClaimToken
 			task = loaded
 		}
 	}

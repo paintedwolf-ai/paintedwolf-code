@@ -57,7 +57,7 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 			{"fail", func() (bool, error) { return q.Fail(ctx, task, errors.New("provider failed")) }},
 			{"park", func() (bool, error) { return q.Park(ctx, task) }},
 			{"self cancel", func() (bool, error) { return q.RequestClaimCancellation(ctx, task) }},
-			{"renew", func() (bool, error) { return q.RenewClaim(ctx, id, task.ClaimToken) }},
+			{"renew", func() (bool, error) { return q.RenewClaim(ctx, id, task.ClaimLease.ClaimToken) }},
 		}
 		for _, a := range actions {
 			won, err := a.run()
@@ -73,7 +73,7 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 	testutil.FailErr(t, "cancel worker", q.Cancel(t.Context(), id, result))
 	testutil.FailErr(t, "repeat cancellation settlement", q.FinishCanceled(t.Context(), id, &api.WorkerResult{Status: "canceled", Summary: "Duplicate settlement"}))
 	got, _ := q.Get(id)
-	if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 || got.Error != "" || got.Failure != nil || got.Result.Summary != result.Summary {
+	if got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 1 || got.Error != "" || got.Failure != nil || got.Result.Summary != result.Summary {
 		t.Fatalf("canceled worker: %+v", got)
 	}
 
@@ -123,7 +123,7 @@ func TestBatchStopFencesEveryWorkerBeforeJoining(t *testing.T) {
 			}
 			for _, task := range claims {
 				got, _ := q.Get(task.ID)
-				if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
+				if got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 1 {
 					t.Fatalf("batch worker: %+v", got)
 				}
 			}
@@ -141,7 +141,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 		t.Fatalf("claim during stop: %v", err)
 	}
 	got, _ := q.Get(id)
-	if got.Attempt != 0 {
+	if got.ClaimLease.Attempt != 0 {
 		t.Fatalf("stop created attempt: %+v", got)
 	}
 	setter.SetSessionAdmission(nil)
@@ -215,7 +215,7 @@ func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
 			q := cancellationQueue(t)
 			id := enqueueCancellationWorker(t, q)
 			task := claimCancellationWorker(t, q)
-			for task.Attempt < attempt {
+			for task.ClaimLease.Attempt < attempt {
 				_, err := q.Retry(t.Context(), task, errors.New("transient failure"))
 				testutil.FailErr(t, "advance worker attempt", err)
 				task = claimCancellationWorker(t, q)
@@ -225,7 +225,7 @@ func TestLeaseRecoveryHonorsSessionStop(t *testing.T) {
 			recovered, err := q.RecoverExpiredClaims(t.Context())
 			testutil.FailErr(t, "recover lease during stop", err)
 			got, _ := q.Get(id)
-			if len(recovered) != 1 || got.Status != api.WorkerStatusCanceled || got.Attempt != attempt || got.Error != "" {
+			if len(recovered) != 1 || got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != attempt || got.Error != "" {
 				t.Fatalf("stopped lease recovery=%+v task=%+v", recovered, got)
 			}
 		})
@@ -264,7 +264,7 @@ func TestPollerCancellationOutranksProviderOutcome(t *testing.T) {
 			poller := NewLocalWorkerPoller(q, executor, DefaultWorkersConfig(), discardOutcomeRecorder{})
 			poller.execute(ctx, task)
 			got, _ := q.Get(id)
-			if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 {
+			if got.Status != api.WorkerStatusCanceled || got.ClaimLease.Attempt != 1 {
 				t.Fatalf("canceled outcome: %+v", got)
 			}
 		})

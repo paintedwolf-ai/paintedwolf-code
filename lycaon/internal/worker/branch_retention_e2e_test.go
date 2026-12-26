@@ -314,7 +314,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	testutil.FailErr(t, "claim next", err)
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
 	testutil.FailErr(t, "claim branch", err)
-	task.ClaimToken = next.ClaimToken
+	task.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 	gittest.Run(t, task.WorkspaceRoot, "checkout", "-b", "feature/worker-branch")
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package after\n"), 0o644))
 	gittest.Run(t, task.WorkspaceRoot, "add", "main.go")

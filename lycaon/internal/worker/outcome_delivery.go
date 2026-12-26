@@ -165,7 +165,7 @@ func (b *SessionOutcomeBridge) scheduleParentWake(ctx context.Context, task work
 		return
 	}
 	env := b.Results.EnvelopeForTerminal(ctx, parentID, jobID)
-	env.WorkerAttempt = task.Attempt
+	env.WorkerAttempt = task.ClaimLease.Attempt
 	b.Workers.AfterTerminal(ctx, parentID, jobID, env)
 }
 

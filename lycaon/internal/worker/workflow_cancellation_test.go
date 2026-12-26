@@ -46,7 +46,7 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 			}
 			testutil.FailErr(t, "commit workflow stop intent", err)
 			got, _ := q.Get(running.ID)
-			if got.Status != api.WorkerStatusRunning || got.ClaimToken != running.ClaimToken || got.Result != nil {
+			if got.Status != api.WorkerStatusRunning || got.ClaimLease.ClaimToken != running.ClaimLease.ClaimToken || got.Result != nil {
 				t.Fatalf("workflow prematurely settled running claim: %+v", got)
 			}
 			won, err := q.Retry(t.Context(), running, errors.New("late provider response"))
@@ -68,7 +68,7 @@ func TestWorkflowCancellationPreservesClaimsUntilRuntimeSettlement(t *testing.T)
 				}
 			}
 			var attemptStatus string
-			testutil.FailErr(t, "inspect canceled attempt", database.QueryRowContext(t.Context(), "SELECT status FROM worker_attempts WHERE claim_token = ?", running.ClaimToken).Scan(&attemptStatus))
+			testutil.FailErr(t, "inspect canceled attempt", database.QueryRowContext(t.Context(), "SELECT status FROM worker_attempts WHERE claim_token = ?", running.ClaimLease.ClaimToken).Scan(&attemptStatus))
 			if attemptStatus != "canceled" {
 				t.Fatalf("workflow left attempt %q", attemptStatus)
 			}

@@ -51,7 +51,7 @@ func TestSQLStoreFailureJSONRoundtrip(t *testing.T) {
 		SuggestedAction: "Retry with a narrower task() brief.",
 	}
 	stale := *claimed
-	stale.ClaimToken = "stale"
+	stale.ClaimLease.ClaimToken = "stale"
 	won, err := store.FailJob(context.Background(), &stale, "stale failure", failure, keptChanges{}, "")
 	testutil.FailErr(t, "store.FailJob stale", err)
 	if won {

@@ -82,7 +82,7 @@ func (s Source) ResultNotice(ctx context.Context, jobID string) (map[string]any,
 		bodies = append(bodies, clip(m.Body))
 	}
 	notice["not_applied"] = bodies
-	return notice, job.Attempt, nil
+	return notice, job.ClaimLease.Attempt, nil
 }
 
 func (s Source) loadResultDisposition(

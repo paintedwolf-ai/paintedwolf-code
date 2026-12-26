@@ -71,7 +71,7 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 		}
 		branch, err := q.Branches.ClaimWorkerBranch(t.Context(), id)
 		testutil.FailErr(t, "branch "+id, err)
-		branch.ClaimToken = claimed.ClaimToken
+		branch.ClaimLease.ClaimToken = claimed.ClaimLease.ClaimToken
 		return branch
 	}
 
@@ -263,7 +263,7 @@ func TestI6SecondRoundClaimClearsMarkAndCompleteMarksNewCheckpoint(t *testing.T)
 		testutil.FailErr(t, "claim "+id, err)
 		branch, err := q.Branches.ClaimWorkerBranch(t.Context(), id)
 		testutil.FailErr(t, "branch "+id, err)
-		branch.ClaimToken = next.ClaimToken
+		branch.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 		return branch
 	}
 

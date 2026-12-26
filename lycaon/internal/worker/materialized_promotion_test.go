@@ -55,7 +55,7 @@ func TestMaterializedWorkerPromotesThreeWayFromItsPristineBase(t *testing.T) {
 	testutil.FailErr(t, "claim next", err)
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
 	testutil.FailErr(t, "claim branch", err)
-	task.ClaimToken = next.ClaimToken
+	task.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 
 	worker := append([]string(nil), lines...)
 	worker[0] = "ONE"
@@ -140,7 +140,7 @@ func setupLinkedWorktreePromoteFixture(t *testing.T, editWorker bool) linkedWork
 	testutil.FailErr(t, "claim next", err)
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, jobID)
 	testutil.FailErr(t, "claim branch", err)
-	task.ClaimToken = next.ClaimToken
+	task.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 
 	if editWorker {
 		testutil.FailErr(t, "worker edit app.txt", os.WriteFile(filepath.Join(task.WorkspaceRoot, "app.txt"), []byte("worker-edit\n"), 0o644))
@@ -491,7 +491,7 @@ func completedWorkerResult(t *testing.T, source string, work func(branch string)
 	testutil.FailErr(t, "claim next", err)
 	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
 	testutil.FailErr(t, "claim branch", err)
-	task.ClaimToken = next.ClaimToken
+	task.ClaimLease.ClaimToken = next.ClaimLease.ClaimToken
 	work(task.WorkspaceRoot)
 	if won, err := queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("complete: won=%v err=%v", won, err)

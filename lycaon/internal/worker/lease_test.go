@@ -35,7 +35,7 @@ func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 	}))
 	claimed, err := queue.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller"})
 	testutil.FailErr(t, "claim", err)
-	if claimed.ClaimToken == "" || claimed.Attempt != 1 {
+	if claimed.ClaimLease.ClaimToken == "" || claimed.ClaimLease.Attempt != 1 {
 		t.Fatalf("claim = %+v", claimed)
 	}
 	testdbseed.InsertSession(t, sqlDB, "child-1", testdbseed.DefaultProjectID)
@@ -59,7 +59,7 @@ func TestExpiredWorkerClaimRetriesAvailableAttempt(t *testing.T) {
 		t.Fatalf("recovered = %+v", recovered)
 	}
 	retried, ok := queue.Get(claimed.ID)
-	if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimToken != "" ||
+	if !ok || retried.Status != api.WorkerStatusPending || retried.ClaimLease.ClaimToken != "" ||
 		retried.ChildSessionID != "child-1" || retried.WorkspaceRoot != branchRoot {
 		t.Fatalf("retried = %+v", retried)
 	}
@@ -84,8 +84,8 @@ func TestExpiredWorkerClaimFailsAfterAttemptBudget(t *testing.T) {
 			ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller",
 		})
 		testutil.FailErr(t, "claim", claimErr)
-		if claimed.Attempt != attempt {
-			t.Fatalf("attempt = %d want %d", claimed.Attempt, attempt)
+		if claimed.ClaimLease.Attempt != attempt {
+			t.Fatalf("attempt = %d want %d", claimed.ClaimLease.Attempt, attempt)
 		}
 		_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_jobs SET lease_expires_at = ? WHERE id = ?`, timelayout.Format(time.Now().Add(-time.Minute)), claimed.ID)
 		testutil.FailErr(t, "expire", err)
@@ -152,7 +152,7 @@ func TestAcceptedReportOutlivesTheAttemptThatDeliveredIt(t *testing.T) {
 					id := enqueueCancellationWorker(t, q)
 					testutil.FailErr(t, "bind child", q.SetChildSessionID(t.Context(), id, "child"))
 					task := claimCancellationWorker(t, q)
-					for task.Attempt < last {
+					for task.ClaimLease.Attempt < last {
 						_, err := q.Retry(t.Context(), task, errors.New("transient"))
 						testutil.FailErr(t, "retry", err)
 						task = claimCancellationWorker(t, q)
@@ -336,7 +336,7 @@ func TestProviderOutageDelaysWorkerClaimsAcrossRestart(t *testing.T) {
 	}
 	for _, id := range ids {
 		job, _ := q.Get(id)
-		if job.Attempt != 1 {
+		if job.ClaimLease.Attempt != 1 {
 			t.Fatalf("budget spent: %+v", job)
 		}
 	}

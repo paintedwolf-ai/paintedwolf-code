@@ -153,7 +153,7 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 // FailJob atomically fails the active claim and records what became of the
 // round's changes.
 func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, kept keptChanges, criteriaOutcomesJSON string) (bool, error) {
-	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimLease.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	failureJSON, err := db.MarshalJSON(failure)
@@ -202,7 +202,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		KeptCheckpoint: kept.checkpointID,
 		KeepWorkspace:  keepWorkspace,
 		ID:             claimed.ID,
-		ClaimToken:     db.NullString(claimed.ClaimToken),
+		ClaimToken:     db.NullString(claimed.ClaimLease.ClaimToken),
 	})
 	if err != nil || n != 1 {
 		return n == 1, err
@@ -210,7 +210,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	attemptRows, err := q.CompleteWorkerAttempt(ctx, db.CompleteWorkerAttemptParams{
 		Status: "terminal_failed", Error: errMsg, FailureJson: failureJSON,
 		CompletedAt: sql.NullString{String: completedAt, Valid: true},
-		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimToken,
+		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimLease.ClaimToken,
 	})
 	if err != nil {
 		return false, err
@@ -222,7 +222,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 	if err := q.InsertWorkerResult(ctx, db.InsertWorkerResultParams{
 		ID: resultID, WorkerJobID: claimed.ID, Status: "failed",
 		ResultJson: resultJSON, Error: errMsg, FailureJson: failureJSON,
-		CreatedAt: completedAt, ClaimToken: claimed.ClaimToken,
+		CreatedAt: completedAt, ClaimToken: claimed.ClaimLease.ClaimToken,
 	}); err != nil {
 		return false, err
 	}
@@ -251,7 +251,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 
 // RetryJob closes one attempt and returns its semantic job to pending.
 func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure) (bool, error) {
-	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimLease.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	failureJSON, err := db.MarshalJSON(failure)
@@ -266,7 +266,7 @@ func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg
 	q := s.queries.WithTx(tx)
 	rows, err := q.RetryWorkerJob(ctx, db.RetryWorkerJobParams{
 		Error: db.NullString(errMsg), FailureJson: failureJSON,
-		ID: claimed.ID, ClaimToken: db.NullString(claimed.ClaimToken),
+		ID: claimed.ID, ClaimToken: db.NullString(claimed.ClaimLease.ClaimToken),
 	})
 	if err != nil || rows != 1 {
 		return rows == 1, err
@@ -275,7 +275,7 @@ func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg
 	attemptRows, err := q.CompleteWorkerAttempt(ctx, db.CompleteWorkerAttemptParams{
 		Status: "retryable_failed", Error: errMsg, FailureJson: failureJSON,
 		CompletedAt: sql.NullString{String: completedAt, Valid: true},
-		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimToken,
+		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimLease.ClaimToken,
 	})
 	if err != nil {
 		return false, err
@@ -295,7 +295,7 @@ func (s *SQLStore) RetryJob(ctx context.Context, claimed *api.WorkerTask, errMsg
 
 // ParkJob closes the active attempt without completing the semantic job.
 func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, error) {
-	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
+	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimLease.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -306,7 +306,7 @@ func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, 
 	now := timelayout.Format(time.Now().UTC())
 	q := s.queries.WithTx(tx)
 	rows, err := q.ParkWorkerJob(ctx, db.ParkWorkerJobParams{
-		ID: claimed.ID, ClaimToken: sql.NullString{String: claimed.ClaimToken, Valid: true},
+		ID: claimed.ID, ClaimToken: sql.NullString{String: claimed.ClaimLease.ClaimToken, Valid: true},
 	})
 	if err != nil {
 		return false, err
@@ -316,7 +316,7 @@ func (s *SQLStore) ParkJob(ctx context.Context, claimed *api.WorkerTask) (bool, 
 	}
 	attemptRows, err := q.SuspendWorkerAttempt(ctx, db.SuspendWorkerAttemptParams{
 		CompletedAt: sql.NullString{String: now, Valid: true},
-		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimToken,
+		WorkerJobID: claimed.ID, ClaimToken: claimed.ClaimLease.ClaimToken,
 	})
 	if err != nil {
 		return false, err
