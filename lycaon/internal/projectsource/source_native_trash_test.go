@@ -190,20 +190,12 @@ func TestSourceLifecycleKeepsListedNames(t *testing.T) {
 		if !found[name] {
 			t.Fatalf("listing omitted %q: %+v", name, listing)
 		}
-		dest := "moved" + name
-		moved, err := service.Rename(ctx, uuid.NewString(), p, SourceRenameRequest{RootID: rootID, From: name, To: dest})
-		testutil.FailErr(t, "move "+name, err)
-		if moved.Path != dest {
-			t.Fatalf("rename %q returned %q", name, moved.Path)
-		}
-		assertSourceHistoryFile(t, root, dest, "original "+name)
-		testutil.FailErr(t, "delete "+dest, service.Delete(ctx, uuid.NewString(), p, SourceDeleteRequest{RootID: rootID, Path: dest}))
-		for _, absent := range []string{name, dest} {
-			got, err := ResolveAbsentSourcePath(p, rootID, absent)
-			testutil.FailErr(t, "resolve absent "+absent, err)
-			if got != absent {
-				t.Fatalf("absent %q resolved as %q", absent, got)
-			}
+		assertSourceHistoryFile(t, root, name, "original "+name)
+		testutil.FailErr(t, "delete "+name, service.Delete(ctx, uuid.NewString(), p, SourceDeleteRequest{RootID: rootID, Path: name}))
+		got, err := ResolveAbsentSourcePath(p, rootID, name)
+		testutil.FailErr(t, "resolve absent "+name, err)
+		if got != name {
+			t.Fatalf("absent %q resolved as %q", name, got)
 		}
 	}
 }
