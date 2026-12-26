@@ -157,15 +157,6 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 	if err := m.Records.CommitBlueprintApproval(ctx, run, projectDir, vars, approvalDigest, channel); err != nil {
 		return nil, err
 	}
-	if run.Status == api.WorkflowRunStatusPaused && m.State != nil {
-		run.Status = api.WorkflowRunStatusRunning
-		run.PauseReason = ""
-		run.PausedAt = nil
-		run.UpdatedAt = time.Now().UTC()
-		if err := m.State.Update(ctx, run); err != nil {
-			return nil, err
-		}
-	}
 	unlockVars()
 	varsUnlocked = true
 	return m.Phases.TryAutoAdvance(runstate.WithoutExpectedRevision(ctx), runID)

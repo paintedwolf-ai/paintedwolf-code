@@ -30,21 +30,21 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 	spec TopologySpec,
 	projectDir, batchID string,
 	unitIDs []string,
-) ([]*workspace.Binding, error) {
+) (map[string]*workspace.Binding, error) {
 	if !TopologyRequiresIsolation(spec) {
 		return nil, nil
 	}
 	if err := o.ensureWorkspaceManager(); err != nil {
 		return nil, err
 	}
-	bindings := make([]*workspace.Binding, 0, len(unitIDs))
+	bindings := make(map[string]*workspace.Binding, len(unitIDs))
 	for _, unitID := range unitIDs {
 		unit, err := o.workers.GetUnit(ctx, batchID, unitID)
 		if err != nil {
 			o.destroyBindings(ctx, bindings)
 			return nil, err
 		}
-		if unit.Status != api.LegStatusPending || unit.WorkspaceID != "" {
+		if unit.Status != api.LegStatusPending {
 			continue
 		}
 		binding, err := o.workspaces.CreateWorkerWorkspace(ctx, projectDir, unitID)
@@ -52,18 +52,12 @@ func (o *OrchestratorImpl) bindUnitWorkspacesIfIsolated(
 			o.destroyBindings(ctx, bindings)
 			return nil, err
 		}
-		unit.WorkspaceRoot = binding.Root
-		unit.WorkspaceID = binding.ID
-		if err := o.workers.UpdateUnit(ctx, batchID, *unit); err != nil {
-			o.destroyBindings(ctx, append(bindings, binding))
-			return nil, err
-		}
-		bindings = append(bindings, binding)
+		bindings[unitID] = binding
 	}
 	return bindings, nil
 }
 
-func (o *OrchestratorImpl) destroyBindings(ctx context.Context, bindings []*workspace.Binding) {
+func (o *OrchestratorImpl) destroyBindings(ctx context.Context, bindings map[string]*workspace.Binding) {
 	if o == nil || o.workspaces == nil {
 		return
 	}

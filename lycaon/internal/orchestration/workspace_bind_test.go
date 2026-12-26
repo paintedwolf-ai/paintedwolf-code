@@ -36,16 +36,6 @@ func (s *stubWorkspaceBinder) DestroyWorkerWorkspace(_ context.Context, b *works
 	return nil
 }
 
-// failingUpdateWorkers forces the UpdateUnit error path while every other worker
-// operation behaves like the memory store.
-type failingUpdateWorkers struct {
-	*orchestration.MemoryTopologyWorkers
-}
-
-func (s *failingUpdateWorkers) UpdateUnit(context.Context, string, orchestration.TopologyUnit) error {
-	return errors.New("update unit forced failure")
-}
-
 func TestBindLegWorkspacesSharedSkips(t *testing.T) {
 	workers := orchestration.NewMemoryTopologyWorkers()
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{Workers: workers})
@@ -55,7 +45,7 @@ func TestBindLegWorkspacesSharedSkips(t *testing.T) {
 	}
 }
 
-func TestBindLegWorkspacesIsolatedUpdatesLeg(t *testing.T) {
+func TestBindLegWorkspacesIsolatedReturnsBinding(t *testing.T) {
 	binder := &stubWorkspaceBinder{}
 	workers := orchestration.NewMemoryTopologyWorkers()
 	ctx := context.Background()
@@ -69,13 +59,9 @@ func TestBindLegWorkspacesIsolatedUpdatesLeg(t *testing.T) {
 		WorkspaceMode: orchestration.WorkspaceIsolated,
 	}, dir, created.ID, []string{"unit-1"})
 	testutil.FailErr(t, "orch.BindUnitWorkspacesIfIsolatedForTest failed", err)
-	if len(bindings) != 1 {
-		t.Fatalf("bindings = %d", len(bindings))
-	}
-	got, err := workers.GetUnit(ctx, created.ID, "unit-1")
-	testutil.FailErr(t, "workers.GetUnit failed", err)
-	if got.WorkspaceRoot == "" || got.WorkspaceID == "" {
-		t.Fatalf("unit workspace = %+v", got)
+	b := bindings["unit-1"]
+	if len(bindings) != 1 || b == nil || b.Root == "" || b.ID == "" {
+		t.Fatalf("bindings = %+v", bindings)
 	}
 }
 
@@ -86,13 +72,12 @@ func TestBindLegWorkspacesPreservesRecoveryBindings(t *testing.T) {
 	units := []orchestration.TopologyUnit{
 		{ID: "running", WorkID: "r", Status: api.LegStatusRunning, WorkspaceID: "existing", WorkspaceRoot: "/existing"},
 		{ID: "complete", WorkID: "c", Status: api.LegStatusComplete},
-		{ID: "bound", WorkID: "b", Status: api.LegStatusPending, WorkspaceID: "prepared", WorkspaceRoot: "/prepared"},
 	}
 	dir := t.TempDir()
 	created, _, err := workers.CreateBatch(ctx, orchestration.TopologyBatch{SessionID: "session", ProjectID: "project", WorkspacePath: dir, Task: "task"}, units)
 	testutil.FailErr(t, "create batch", err)
 	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{Workers: workers, Workspaces: binder})
-	bindings, err := orch.BindUnitWorkspacesIfIsolatedForTest(ctx, orchestration.TopologySpec{Pattern: orchestration.TopologyPack, WorkspaceMode: orchestration.WorkspaceIsolated}, dir, created.ID, []string{"running", "complete", "bound"})
+	bindings, err := orch.BindUnitWorkspacesIfIsolatedForTest(ctx, orchestration.TopologySpec{Pattern: orchestration.TopologyPack, WorkspaceMode: orchestration.WorkspaceIsolated}, dir, created.ID, []string{"running", "complete"})
 	testutil.FailErr(t, "restore workspace bindings", err)
 	if len(bindings) != 0 || len(binder.created) != 0 {
 		t.Fatal("recovery registered existing workspaces for replacement or cleanup")
@@ -140,22 +125,6 @@ func TestBindLegWorkspacesDestroysBindingsWhenCreateFails(t *testing.T) {
 	}
 }
 
-func TestBindLegWorkspacesDestroysBindingsWhenLegUpdateFails(t *testing.T) {
-	binder := &stubWorkspaceBinder{}
-	workers := &failingUpdateWorkers{MemoryTopologyWorkers: orchestration.NewMemoryTopologyWorkers()}
-	ctx := context.Background()
-	dir := t.TempDir()
-	created, _, err := workers.CreateBatch(ctx, orchestration.TopologyBatch{SessionID: "sess", ProjectID: "proj-1", WorkspacePath: dir, Task: "t"}, []orchestration.TopologyUnit{{ID: "unit-1", WorkID: "probe-0", Status: api.LegStatusPending}})
-	testutil.FailErr(t, "create batch", err)
-	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{Workers: workers, Workspaces: binder})
-	if _, err := orch.BindUnitWorkspacesIfIsolatedForTest(ctx, orchestration.TopologySpec{Pattern: orchestration.TopologyPack, WorkspaceMode: orchestration.WorkspaceIsolated}, dir, created.ID, []string{"unit-1"}); err == nil {
-		t.Fatal("expected the forced update failure to fail the bind")
-	}
-	if len(binder.destroyed) != 1 || binder.destroyed[0].ID != "unit-1" {
-		t.Fatalf("destroyed = %v want the created unit-1 binding", binder.destroyed)
-	}
-}
-
 var errDispatchRefused = errors.New("dispatch refused by test")
 
 // refusingDispatchWorkers stops a run at its first dispatch so a test can
@@ -164,7 +133,7 @@ type refusingDispatchWorkers struct {
 	*orchestration.MemoryTopologyWorkers
 }
 
-func (s *refusingDispatchWorkers) DispatchUnit(context.Context, string, string) (*orchestration.TopologyUnit, error) {
+func (s *refusingDispatchWorkers) DispatchUnit(context.Context, string, string, *workspace.Binding) (*orchestration.TopologyUnit, error) {
 	return nil, errDispatchRefused
 }
 

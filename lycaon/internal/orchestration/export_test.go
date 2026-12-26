@@ -13,7 +13,7 @@ func (o *OrchestratorImpl) BindUnitWorkspacesIfIsolatedForTest(
 	spec TopologySpec,
 	projectDir, batchID string,
 	unitIDs []string,
-) ([]*workspace.Binding, error) {
+) (map[string]*workspace.Binding, error) {
 	return o.bindUnitWorkspacesIfIsolated(ctx, spec, projectDir, batchID, unitIDs)
 }
 

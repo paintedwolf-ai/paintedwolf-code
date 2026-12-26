@@ -52,7 +52,7 @@ func TestTopologyRecoveryReusesStoredUnits(t *testing.T) {
 			}
 			for _, unitID := range resumedUnits {
 				if pattern == "fan_out" || pattern == "pack" {
-					err = o.dispatchPendingUnit(ctx, id, unitID, wf.runID)
+					err = o.dispatchPendingUnit(ctx, id, unitID, wf.runID, false, nil)
 				}
 				testutil.FailErr(t, "reuse already dispatched unit", err)
 			}

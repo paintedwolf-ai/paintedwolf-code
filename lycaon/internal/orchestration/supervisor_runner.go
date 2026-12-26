@@ -127,7 +127,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 	supervisorUnitID := allUnitIDs[0]
 	workerUnitIDs := allUnitIDs[1:]
 
-	if err := o.dispatchPendingUnit(ctx, batchID, supervisorUnitID, workflowRunID); err != nil {
+	if err := o.dispatchPendingUnit(ctx, batchID, supervisorUnitID, workflowRunID, false, nil); err != nil {
 		return nil, err
 	}
 
@@ -138,7 +138,7 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 		}
 	case TeamStrategySequential:
 		for _, unitID := range workerUnitIDs {
-			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID, false, nil); err != nil {
 				return nil, err
 			}
 		}
@@ -240,7 +240,7 @@ func (o *OrchestratorImpl) dispatchSupervisorWorkersParallel(
 				observability.LogRecoveredPanic("orchestration.supervisor_unit", r, "unit_id", unitID)
 				errCh <- fmt.Errorf("unit %s panicked: %v", unitID, r)
 			}()
-			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID); err != nil {
+			if err := o.dispatchPendingUnit(ctx, batchID, unitID, workflowRunID, false, nil); err != nil {
 				errCh <- err
 			}
 		}(unitID)

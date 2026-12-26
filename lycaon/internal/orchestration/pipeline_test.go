@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -260,7 +261,7 @@ type recordingWorkers struct {
 	barrierSeen       int
 }
 
-func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
 	unit, err := r.GetUnit(ctx, batchID, unitID)
 	if err != nil {
 		return nil, err
@@ -309,7 +310,7 @@ func (r *recordingWorkers) DispatchUnit(ctx context.Context, batchID, unitID str
 	if !ok {
 		return nil, fmt.Errorf("topology fixture cannot settle outcomes")
 	}
-	if _, err := fixture.DispatchUnit(ctx, batchID, unitID); err != nil {
+	if _, err := fixture.DispatchUnit(ctx, batchID, unitID, binding); err != nil {
 		return nil, err
 	}
 	updated, err := fixture.SettleUnit(batchID, unitID, result)

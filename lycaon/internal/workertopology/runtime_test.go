@@ -84,7 +84,7 @@ func TestRuntimeBatchDispatchAndReload(t *testing.T) {
 		t.Fatalf("settledRead = %+v", settledRead)
 	}
 
-	dispatchedWrite, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID)
+	dispatchedWrite, err := rt.DispatchUnit(ctx, batch.ID, units[1].ID, nil)
 	testutil.FailErr(t, "DispatchUnit", err)
 	if dispatchedWrite.Status != api.LegStatusDispatched || dispatchedWrite.JobID == "" {
 		t.Fatalf("dispatchedWrite = %+v", dispatchedWrite)
@@ -172,7 +172,7 @@ func TestUnitIsNotFinishedByAFailedJobRead(t *testing.T) {
 		WorkflowRunID: runID, Pattern: orchestration.TopologyPack,
 	}, []orchestration.TopologyUnit{{WorkID: "scan", AgentType: "path-explorer", Prompt: "Scan", Phase: "triage"}})
 	testutil.FailErr(t, "CreateBatch", err)
-	unit, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID)
+	unit, err := rt.DispatchUnit(ctx, batch.ID, units[0].ID, nil)
 	testutil.FailErr(t, "DispatchUnit", err)
 	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID})
 	testutil.FailErr(t, "ClaimNext", err)

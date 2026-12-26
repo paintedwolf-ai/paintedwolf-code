@@ -128,18 +128,67 @@ func TestServeRecoveryHoldsEditedPlanRunWhileHealthyRunContinuesAndReapproves(t 
 		t.Fatalf("run1 pause_reason = %q, want %q", got1.PauseReason, runstate.ErrInheritedBlueprintNotApproved.Error())
 	}
 
-	// After a new approval of the edited blueprint, run1 resumes and starts its child.
+	// After a new approval of the edited blueprint, run1 stays paused until
+	// explicitly resumed; Resume then advances and starts its child.
 	_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run1.ID, dir)
 	testutil.FailErr(t, "re-approve run1 blueprint", err)
-	got1After, err := wfStore.Runs.Get(ctx, run1.ID)
+	got1Approved, err := wfStore.Runs.Get(ctx, run1.ID)
 	testutil.FailErr(t, "get run1 after re-approval", err)
+	if got1Approved.Status != api.WorkflowRunStatusPaused {
+		t.Fatalf("run1 status after re-approval = %q, want paused until resumed", got1Approved.Status)
+	}
+	_, err = mgr.Controls.Resume(ctx, run1.ID)
+	testutil.FailErr(t, "resume run1 after re-approval", err)
+	got1After, err := wfStore.Runs.Get(ctx, run1.ID)
+	testutil.FailErr(t, "get run1 after resume", err)
 	if got1After.Status != api.WorkflowRunStatusPausedOnChild {
-		t.Fatalf("run1 status after re-approval = %q, want paused_on_child", got1After.Status)
+		t.Fatalf("run1 status after resume = %q, want paused_on_child", got1After.Status)
 	}
 	child1, err := wfStore.Runs.LatestChildByParentRunID(ctx, run1.ID)
-	testutil.FailErr(t, "get run1 child after re-approval", err)
+	testutil.FailErr(t, "get run1 child after resume", err)
 	if child1 == nil || child1.WorkflowID != "implement" || child1.Status != api.WorkflowRunStatusRunning {
-		t.Fatalf("run1 child after re-approval = %+v, want running implement", child1)
+		t.Fatalf("run1 child after resume = %+v, want running implement", child1)
+	}
+}
+
+func TestApprovalPreservesUserPause(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "approval-preserves-user-pause.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	blueprintStore := blueprinttest.NewFileStore(dir)
+	blueprintMgr := blueprint.NewManager(blueprintStore)
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "RegistryFromDirs", err)
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	WireBlueprintDepsForTest(mgr, dir)
+	setTestRegistry(t, mgr, blueprintMgr, conditionstest.DependenciesWithEvidence())
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "pause before approve",
+	})
+	testutil.FailErr(t, "start plan", err)
+	run = completePlanIntakeT(ctx, t, mgr, run)
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	run, err = advancePlanToApprovePhase(ctx, mgr, run)
+	testutil.FailErr(t, "advance to approve", err)
+
+	_, err = mgr.Controls.Pause(ctx, run.ID, "user paused before approving")
+	testutil.FailErr(t, "user pause", err)
+
+	_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run.ID, dir)
+	testutil.FailErr(t, "approve while user-paused", err)
+	got, err := wfStore.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get run after approval", err)
+	if got.Status != api.WorkflowRunStatusPaused || got.PauseReason != "user paused before approving" {
+		t.Fatalf("approval altered user pause: status=%q reason=%q", got.Status, got.PauseReason)
+	}
+	if child, err := wfStore.Runs.LatestChildByParentRunID(ctx, run.ID); err != nil || child != nil {
+		t.Fatalf("child started while user-paused: child=%+v err=%v", child, err)
 	}
 }
 
@@ -339,5 +388,61 @@ func TestRecoveryHoldPreservesSavedVarsWhenVarsReadFails(t *testing.T) {
 	testutil.FailErr(t, "get scaffold vars after resume", err)
 	if reqState, ok := runstate.RequestStateFromVars(varsResumed); !ok || reqState.Text != "preserve saved values" {
 		t.Fatalf("saved request lost after recovery hold: ok=%v req=%+v", ok, reqState)
+	}
+}
+
+func TestInvokeChildLeavesEmptyRequestPending(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "invoke-child-empty-request.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	parentManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "parent-no-req",
+		Version: "1.0.0",
+		Name:    "Parent No Request",
+		Phases:  []string{"work", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	childManifest := workflowdef.FinalizeManifest(workflowdef.Manifest{
+		ID:      "child-needs-req",
+		Version: "1.0.0",
+		Name:    "Child Needs Request",
+		Request: &workflowdef.ManifestRequest{Question: "What should I do?"},
+		Phases:  []string{"work", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	reg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+		workflowdef.ManifestKey(parentManifest.ID, parentManifest.Version): parentManifest,
+		workflowdef.ManifestKey(childManifest.ID, childManifest.Version):   childManifest,
+	})
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	WireBlueprintDepsForTest(mgr, dir)
+	setTestRegistry(t, mgr, nil, conditionstest.DependenciesWithEvidence())
+
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	parent, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "parent-no-req", WorkflowVersion: "1.0.0",
+	})
+	testutil.FailErr(t, "start parent", err)
+
+	child, err := mgr.Children.InvokeChild(ctx, parent.ID, workflowdef.InvokeWorkflowSpec{
+		WorkflowID: "child-needs-req", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+	})
+	testutil.FailErr(t, "invoke child with empty request", err)
+	childVars, err := wfStore.Runs.GetScaffoldVars(ctx, child.ID)
+	testutil.FailErr(t, "get child vars", err)
+	reqState, ok := runstate.RequestStateFromVars(childVars)
+	if !ok || reqState.Status != runstate.RequestStatusPending || reqState.Text != "" {
+		t.Fatalf("child request state = (%v, %+v), want pending empty request", ok, reqState)
 	}
 }
