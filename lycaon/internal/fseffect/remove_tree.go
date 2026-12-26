@@ -1,15 +1,30 @@
 package fseffect
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"io"
 	"os"
 )
+
+// TreeEntry is one planned entry in a tree snapshot, in deterministic copy order.
+type TreeEntry struct {
+	Rel    string      `json:"rel"`
+	Kind   string      `json:"kind"`
+	Mode   os.FileMode `json:"mode,omitempty"`
+	SHA256 string      `json:"sha256,omitempty"`
+	Size   int64       `json:"size,omitempty"`
+	Target string      `json:"target,omitempty"`
+}
 
 // TreeRemoval deletes a tree through held directories without following links.
 type TreeRemoval struct {
 	// ContinuePastFailures removes every entry it can and reports the rest,
 	// for storage that a later pass finishes.
 	ContinuePastFailures bool
+	// Entries, when supplied, permits only the listed descendants and content.
+	Entries map[string]TreeEntry
 }
 
 // RemoveTreeGuarded deletes a tree that is still expected and stops at the
@@ -26,6 +41,33 @@ func (r TreeRemoval) keep(kept *error, err error) error {
 	}
 	if !errors.Is(err, os.ErrNotExist) {
 		*kept = errors.Join(*kept, err)
+	}
+	return nil
+}
+
+func (r TreeRemoval) permitsDirectory(rel string) bool {
+	return r.Entries == nil || rel == "." || r.Entries[rel].Kind == "dir"
+}
+
+func (entry TreeEntry) verifyFile(target Target) error {
+	info, err := target.Lstat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != entry.Size || info.Mode().Perm() != entry.Mode {
+		return ErrPostcondition
+	}
+	f, err := target.Open()
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	n, readErr := io.Copy(h, f)
+	if err := errors.Join(readErr, f.Close()); err != nil {
+		return err
+	}
+	if n != entry.Size || hex.EncodeToString(h.Sum(nil)) != entry.SHA256 {
+		return ErrPostcondition
 	}
 	return nil
 }

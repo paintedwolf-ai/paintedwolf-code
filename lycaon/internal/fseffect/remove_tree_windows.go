@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 	"unsafe"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -31,18 +32,21 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	if !fspath.SameEntryAcrossRestart(expected, identity) {
 		return ErrPostcondition
 	}
-	if err := r.removeHandle(handle); err != nil {
+	if err := r.removeHandle(handle, "."); err != nil {
 		return err
 	}
 	return windows.FlushFileBuffers(parent.handle)
 }
 
-func (r TreeRemoval) removeHandle(handle windows.Handle) error {
+func (r TreeRemoval) removeHandle(handle windows.Handle, rel string) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err
 	}
 	if info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 && info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+		if !r.permitsDirectory(rel) {
+			return ErrPostcondition
+		}
 		var duplicate windows.Handle
 		process := windows.CurrentProcess()
 		if err := windows.DuplicateHandle(process, handle, process, &duplicate, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
@@ -56,7 +60,7 @@ func (r TreeRemoval) removeHandle(handle windows.Handle) error {
 			for _, name := range names {
 				child, removeErr := ntOpenLeaf(handle, name, windows.DELETE|windows.FILE_GENERIC_READ)
 				if removeErr == nil {
-					removeErr = r.removeHandle(child)
+					removeErr = r.removeHandle(child, path.Join(rel, name))
 					_ = windows.CloseHandle(child)
 				}
 				if err := r.keep(&kept, removeErr); err != nil {
@@ -72,6 +76,24 @@ func (r TreeRemoval) removeHandle(handle windows.Handle) error {
 		}
 		if kept != nil {
 			return kept
+		}
+	} else if r.Entries != nil {
+		entry := r.Entries[rel]
+		switch {
+		case entry.Kind == "symlink" && info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0:
+			target, err := readWindowsSymlinkTarget(handle)
+			if err != nil {
+				return err
+			}
+			if entry.Target != target {
+				return ErrPostcondition
+			}
+		case entry.Kind == "file" && info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT == 0:
+			if err := entry.verifyFile(windowsHandleTarget{handle: handle, path: rel}); err != nil {
+				return err
+			}
+		default:
+			return ErrPostcondition
 		}
 	}
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS | windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
