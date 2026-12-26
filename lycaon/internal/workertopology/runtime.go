@@ -102,7 +102,7 @@ func (r *Runtime) CreateBatch(
 
 	r.mu.Lock()
 	stored := batch
-	if existing, ok := r.batches[stored.ID]; ok && strings.TrimSpace(stored.WorkflowRunID) != "" {
+	if existing, ok := r.batches[stored.ID]; ok {
 		r.units[stored.ID] = append(r.units[stored.ID], createdUnits...)
 		if stored.WorkspacePath != "" {
 			existing.WorkspacePath = stored.WorkspacePath
