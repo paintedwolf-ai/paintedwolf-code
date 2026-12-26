@@ -117,6 +117,7 @@ func (l *WorkerCycles) WorkerCycleIsIdle(ctx context.Context, sessionID string) 
 func workerWakeProjectionAdmissible(proj workeroutcomes.WholeSetProjection) bool {
 	return proj.Satisfied ||
 		proj.InterruptReason == workeroutcomes.WaitInterruptDecision ||
+		proj.InterruptReason == workeroutcomes.WaitInterruptInstructions ||
 		proj.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction
 }
 

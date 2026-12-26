@@ -183,3 +183,27 @@ func TestPromptVarsThroughVarsFailsClosed(t *testing.T) {
 		unreadableFiles: invariantstest.With(readerFactsTree, map[string]string{promptsDir + "broken.go": "package prompts\n\nfunc broken( {\n"}),
 	}.run(t)
 }
+
+func TestWorkerFactsHaveOneReader(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, closure.Family, "worker-facts-have-one-reader")
+	base := map[string]string{
+		"lycaon/internal/workerstate/state.go": "package workerstate\ntype Facts struct{}\n",
+		"lycaon/internal/workerops/observation/state.go": `package observation
+import state "github.com/lycaon/lycaon/internal/workerstate"
+type Reader struct{}
+func (Reader) Observe() state.Facts { return state.Facts{} }
+`,
+		"lycaon/internal/wait/other.go": "package wait\ntype Facts struct{}\nvar _ = Facts{}\n",
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, base), rule), invariantstest.Passes, 0)
+	const path = "internal/wait/alias.go"
+	files := invariantstest.With(base, map[string]string{"lycaon/" + path: `package wait
+import state "github.com/lycaon/lycaon/internal/workerstate"
+type Copy = state.Facts
+var _ = []Copy{{}}
+`})
+	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 1)
+	invariantstest.ExpectSite(t, result.Violations, path, 4, "")
+}

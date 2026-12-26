@@ -123,11 +123,21 @@ func Derive(f Facts) View {
 		}
 		return View{State: Closed, Reason: reason, Ops: []Operation{OpHistory}}
 	case f.InstructionsUnreadable:
-		stop := OpWithdraw
-		if r := f.Latest; r != nil && !r.Settled && !r.Held {
-			stop = OpCancel
+		v := View{State: Recovering, Reason: ReasonUnreadable, Ops: []Operation{OpWithdraw, OpHistory}}
+		if r := f.Latest; r != nil && !r.Settled {
+			switch {
+			case r.DecisionPending:
+				v.State = Asking
+				v.Ops = []Operation{OpAnswer, OpCancel, OpHistory}
+			case r.Held:
+			case r.Queued:
+				v.Ops = []Operation{OpCancel, OpHistory}
+			default:
+				v.State = Working
+				v.Ops = []Operation{OpCancel, OpHistory}
+			}
 		}
-		return View{State: Recovering, Reason: ReasonUnreadable, Ops: []Operation{stop, OpHistory}}
+		return v
 	case f.Recovery:
 		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:

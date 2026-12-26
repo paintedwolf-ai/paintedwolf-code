@@ -54,7 +54,7 @@ func TestDamagedWorkerInstructions(t *testing.T) {
 						t.Errorf("peer lost instructions: %+v", snap)
 					}
 				case f.workerID:
-					if snap.View.State != workerstate.Recovering || snap.View.Reason != workerstate.ReasonUnreadable || len(snap.View.Ops) != 2 || !snap.View.Admits(workerstate.OpHistory) || !snap.View.Admits(workerstate.OpCancel) {
+					if snap.View.State != workerstate.Working || snap.View.Reason != workerstate.ReasonUnreadable || len(snap.View.Ops) != 2 || !snap.View.Admits(workerstate.OpHistory) || !snap.View.Admits(workerstate.OpCancel) {
 						t.Errorf("damaged state %+v", snap.View)
 					}
 				default:

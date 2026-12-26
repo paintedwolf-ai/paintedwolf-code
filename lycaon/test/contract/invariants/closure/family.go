@@ -28,6 +28,7 @@ import (
 
 // Family is the closure rule table.
 var Family = invariants.Family{Name: "closure", Invariants: []invariants.Invariant{
+	{Name: "worker-facts-have-one-reader", Anchors: []invariants.Anchor{invariants.Decl("internal/workerstate", "Facts"), invariants.Func("internal/workerops/observation", "Reader.Observe")}, Check: workerFactsHaveOneReader},
 	{Name: "capture-scripts-name-only-catalog-files", Anchors: []invariants.Anchor{invariants.Func("internal/debugpaths", "Files")}, Check: captureScriptsNameOnlyCatalogFiles},
 	{Name: "evidence-producers-match-fingerprint-arms", Anchors: []invariants.Anchor{invariants.Func("internal/evidence", "buildEvidenceRecord")}, Check: evidenceProducersMatchFingerprintArms},
 	{Name: "summarize-caps-are-read", Anchors: []invariants.Anchor{invariants.Decl("internal/summarize", "Caps")}, Exempt: []invariants.Exemption{
@@ -321,4 +322,27 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	slices.Sort(keys)
 	return keys
+}
+
+// Worker operations and coordinator waits must not reconstruct different facts.
+func workerFactsHaveOneReader(r *invariants.Run) {
+	facts := r.TypedPackage("internal/workerstate").Types.Scope().Lookup("Facts").Type()
+	owned := 0
+	for _, pkg := range r.TypedPackages("internal") {
+		for _, file := range pkg.Files {
+			ast.Inspect(file.Syntax(), func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok || !types.Identical(pkg.Info.TypeOf(lit), facts) {
+					return true
+				}
+				if fn := file.EnclosingFunc(lit.Pos()); file.Dir == "internal/workerops/observation" && fn != nil && invariants.FuncName(fn) == "Reader.Observe" {
+					owned++
+				} else {
+					r.ReportAt(lit.Pos(), "derive worker facts through observation.Reader.Observe")
+				}
+				return true
+			})
+		}
+	}
+	r.Expect(owned, "worker facts built by Reader.Observe")
 }

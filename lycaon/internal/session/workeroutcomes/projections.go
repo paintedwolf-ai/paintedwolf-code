@@ -18,6 +18,7 @@ const (
 	WaitInterruptNone               WaitInterruptReason = ""
 	WaitInterruptUnknown            WaitInterruptReason = "unknown"
 	WaitInterruptDecision           WaitInterruptReason = "decision_pending"
+	WaitInterruptInstructions       WaitInterruptReason = WaitInterruptReason(workerstate.ReasonUnreadable)
 	WaitInterruptPrerequisiteAction WaitInterruptReason = "prerequisite_action_required"
 )
 
@@ -67,6 +68,7 @@ type WholeSetProjection struct {
 	InterruptReason         WaitInterruptReason
 	AskingWorkers           []WorkerRoundKey
 	ActionableDependents    []WorkerRoundKey
+	BlockedByInstructions   []WorkerRoundKey
 	OutstandingWorkers      []WorkerRoundKey
 	OutstandingDeliveryJobs []string
 }
@@ -129,6 +131,11 @@ type EligibilityInputs struct {
 	LatestEffectiveOutcomes []WorkerOutcomeFact
 }
 
+// A damaged record with a settled or absent round needs no intervention to end a wait.
+func (w WorkerReading) blockedByInstructions() bool {
+	return w.State == workerstate.Recovering && w.Reason == workerstate.ReasonUnreadable && (w.Queued || w.Prerequisite.Held)
+}
+
 // Work derives the work-state counts from r.
 func (r ParentReading) Work() WorkProjection {
 	p := WorkProjection{
@@ -167,7 +174,9 @@ func (r ParentReading) Work() WorkProjection {
 			if isPartialOrFailedOutcome(w) {
 				p.IdlePartialOrFailedCount++
 			}
-		case workerstate.Planned, workerstate.Closed, workerstate.Recovering:
+		case workerstate.Recovering:
+			workerOutstanding = w.blockedByInstructions()
+		case workerstate.Planned, workerstate.Closed:
 		}
 		if len(w.UnaccountedJobs) > 0 {
 			p.UnaccountedCount += len(w.UnaccountedJobs)
@@ -258,7 +267,12 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 			if w.Prerequisite.ActionableFailure && !w.Prerequisite.HasActiveProducer {
 				p.ActionableDependents = append(p.ActionableDependents, w.Key)
 			}
-		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Closed, workerstate.Recovering:
+		case workerstate.Recovering:
+			if w.blockedByInstructions() {
+				p.BlockedByInstructions = append(p.BlockedByInstructions, w.Key)
+				p.OutstandingWorkers = append(p.OutstandingWorkers, w.Key)
+			}
+		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Closed:
 		}
 	}
 
@@ -273,6 +287,8 @@ func (r ParentReading) WholeSetWait(excludingJobID string) WholeSetProjection {
 	case len(p.AskingWorkers) > 0:
 		p.InterruptReason = WaitInterruptDecision
 		p.Satisfied = false
+	case len(p.BlockedByInstructions) > 0:
+		p.InterruptReason = WaitInterruptInstructions
 	case len(p.ActionableDependents) > 0:
 		p.InterruptReason = WaitInterruptPrerequisiteAction
 		p.Satisfied = false
@@ -308,7 +324,9 @@ func (r ParentReading) Obligations() ObligationsProjection {
 					p.ActionableDependentJobIDs = append(p.ActionableDependentJobIDs, id)
 				}
 			}
-		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Recovering, workerstate.Closed:
+		case workerstate.Recovering:
+			p.HasActiveWork = p.HasActiveWork || w.blockedByInstructions()
+		case workerstate.Planned, workerstate.Delivered, workerstate.Idle, workerstate.Failed, workerstate.Closed:
 		}
 		if len(w.UnaccountedJobs) > 0 {
 			p.HasUnaccountedResults = true

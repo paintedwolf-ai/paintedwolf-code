@@ -18,6 +18,8 @@ import (
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -828,7 +830,72 @@ func TestDamagedQueuedWorkerCannotSustainWholeSetWait(t *testing.T) {
 	}
 	r := f.read(t)
 	wait := r.WholeSetWait("")
-	if wait.Satisfied || wait.InterruptReason == workeroutcomes.WaitInterruptNone || r.Work().QueuedCount != 0 {
+	if wait.Satisfied || wait.InterruptReason != workeroutcomes.WaitInterruptInstructions || r.Work().QueuedCount != 0 {
 		t.Fatalf("unclaimable job: work=%+v wait=%+v", r.Work(), wait)
+	}
+}
+
+func TestDamagedRoundRosterAndWait(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      api.WorkerStatus
+		state       workerstate.State
+		op          workerstate.Operation
+		interrupt   workeroutcomes.WaitInterruptReason
+		open, slots int
+	}{
+		{"running", api.WorkerStatusRunning, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"approval", api.WorkerStatusRunning, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 1},
+		{"parked", api.WorkerStatusWaiting, workerstate.Working, workerstate.OpCancel, workeroutcomes.WaitInterruptNone, 1, 0},
+		{"asking", api.WorkerStatusHeld, workerstate.Asking, workerstate.OpAnswer, workeroutcomes.WaitInterruptDecision, 1, 0},
+		{"held", api.WorkerStatusHeld, workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"queued", api.WorkerStatusPending, workerstate.Recovering, workerstate.OpCancel, workeroutcomes.WaitInterruptInstructions, 1, 0},
+		{"settled", api.WorkerStatusRunning, workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+		{"absent", "", workerstate.Recovering, workerstate.OpWithdraw, workeroutcomes.WaitInterruptNone, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLifecycleFixture(t)
+			ctx := t.Context()
+			w := f.createWorker(t, "reader", "child", "path-explorer", "read", "")
+			if tc.status != "" {
+				f.enqueueAndAdmit(t, w, "job", tc.status, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+			}
+			switch tc.name {
+			case "settled":
+				f.settleJob(t, w, 1, "job", api.WorkerStatusComplete, "complete", "", "", true)
+			case "approval":
+				f.approvals["child"] = true
+			case "asking":
+				f.decisions.byChild["child"] = api.WorkerDecisionRequest{WorkerID: "job", Question: "Proceed?"}
+			}
+			_, err := f.db.ExecContext(ctx, "UPDATE workers SET files_json='[null]' WHERE id=?", w.ID)
+			testutil.FailErr(t, "damage files", err)
+			reader := workerops.Reader{Records: f.records, Jobs: f.queue, Decisions: f.decisions, ApprovalWait: func(_ context.Context, id string) bool { return f.approvals[id] }}
+			roster, err := (workerroster.Source{Reader: reader}).Build(ctx, f.parentID)
+			testutil.FailErr(t, "roster", err)
+			r := f.read(t)
+			if len(roster.Rows) != 1 || len(r.Workers) != 1 {
+				t.Fatalf("roster=%+v wait=%+v", roster, r)
+			}
+			row, wr := roster.Rows[0], r.Workers[0]
+			if wr.State != tc.state || wr.Reason != workerstate.ReasonUnreadable || row.State != wr.State || row.Reason != wr.Reason || wr.Reusable || slices.Contains(wr.Ops, workerstate.OpInstruct) || !slices.Contains(wr.Ops, tc.op) || !slices.Contains(wr.Ops, workerstate.OpHistory) {
+				t.Fatalf("roster=%+v worker=%+v", row, wr)
+			}
+			if tc.name == "asking" {
+				id, unlock, err := (&workerops.Service{Reader: reader}).Asking(ctx, f.actor, w.Name)
+				testutil.FailErr(t, "answer admission", err)
+				unlock()
+				if id != "job" {
+					t.Fatalf("answer targets %q", id)
+				}
+			}
+			work, wait := r.Work(), r.WholeSetWait("")
+			if wait.InterruptReason != tc.interrupt || wait.Satisfied != (tc.open == 0) || work.OutstandingCount != tc.open || r.Capacity().OccupiedSlots != tc.slots || (tc.interrupt == workeroutcomes.WaitInterruptInstructions && (work.RunnableCount != 0 || len(wait.BlockedByInstructions) != 1 || !r.Obligations().HasActiveWork)) {
+				t.Fatalf("work=%+v wait=%+v capacity=%+v", work, wait, r.Capacity())
+			}
+			if tc.name == "settled" && !r.Obligations().HasUnaccountedResults {
+				t.Fatal("lost prior result")
+			}
+		})
 	}
 }

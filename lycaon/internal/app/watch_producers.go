@@ -308,6 +308,8 @@ func coordinatorLevelFacts(b *serveBuilder, ctx context.Context, sessionID, excl
 	switch proj.InterruptReason {
 	case workeroutcomes.WaitInterruptDecision:
 		handles = watchHandlesFromWorkerKeys(proj.AskingWorkers)
+	case workeroutcomes.WaitInterruptInstructions:
+		handles = watchHandlesFromWorkerKeys(proj.BlockedByInstructions)
 	case workeroutcomes.WaitInterruptPrerequisiteAction:
 		handles = watchHandlesFromWorkerKeys(proj.ActionableDependents)
 	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptUnknown:

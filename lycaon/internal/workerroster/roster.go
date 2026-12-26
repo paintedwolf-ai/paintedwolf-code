@@ -229,11 +229,9 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 	if latest, has := snap.Latest(); has {
 		row.LatestJobID = latest.JobID
 		row.Round = int(latest.Ordinal)
-		if s.Reader.Jobs != nil {
-			if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil {
-				row.ParkedReason = job.ParkedReason
-				row.ParkedUntilAt = job.ParkedUntilAt
-			}
+		if job := snap.LatestJob; job != nil {
+			row.ParkedReason = job.ParkedReason
+			row.ParkedUntilAt = job.ParkedUntilAt
 		}
 	}
 	unread, err := s.Reader.Records.UnreadCoordinatorCount(ctx, actor, w.ID)
@@ -262,10 +260,8 @@ func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workero
 		d := snap.Dispositions[round.ResultID]
 		disp := workerrecords.ResultDisposition(d.ChangeState, round.CheckpointID, d.AccountedAt)
 		status := ""
-		if s.Reader.Jobs != nil {
-			if job, found := s.Reader.Jobs.Get(round.JobID); found && job != nil {
-				status = string(api.WorkerTaskLegStatus(*job))
-			}
+		if job := snap.LatestResultJob; job != nil {
+			status = string(api.WorkerTaskLegStatus(*job))
 		}
 		row.Result = &Result{Handle: round.ResultID, Status: status, Disposition: disp}
 		row.DispositionLabel = dispositionLabel(disp)
@@ -297,8 +293,8 @@ func (s Source) workspaceState(ctx context.Context, actor workerrecords.Actor, s
 	if err != nil {
 		return "", err
 	}
-	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" && s.Reader.Jobs != nil {
-		if job, found := s.Reader.Jobs.Get(latest.JobID); found && job != nil && job.WorkspacePreparation != nil {
+	if latest, ok := snap.Latest(); ok && latest.SettledAt == "" {
+		if job := snap.LatestJob; job != nil && job.WorkspacePreparation != nil {
 			return api.WorkerRosterWorkspaceStatePreparing, nil
 		}
 	}

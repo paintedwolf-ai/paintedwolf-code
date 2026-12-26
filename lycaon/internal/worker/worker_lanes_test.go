@@ -29,10 +29,18 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// A write worker's rounds run in one lane: what a round left there, landed
-// or not, is still there when the worker is sent back, and a job that runs no
-// worker round keeps its own branch.
-func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
+type claimedLane struct {
+	queue    *SQLQueue
+	records  *workerrecords.Store
+	coord    workerrecords.Actor
+	workerID string
+	first    *api.WorkerTask
+	enqueue  func(string)
+	claim    func(string) *api.WorkerTask
+}
+
+func newClaimedLane(t *testing.T) claimedLane {
+	t.Helper()
 	dir := t.TempDir()
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	sqlDB := testdbfixture.Open(t, "store.db")
@@ -80,7 +88,16 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 	testutil.FailErr(t, "admit round 1", err)
 	first := claim("job-1")
 	testutil.FailErr(t, "leave notes", os.WriteFile(filepath.Join(first.WorkspaceRoot, "notes.txt"), []byte("found the encoder\n"), 0o644))
-	won, err := q.Fail(t.Context(), first, os.ErrDeadlineExceeded)
+	return claimedLane{q, records, coord, w.WorkerID, first, enqueue, claim}
+}
+
+// A write worker's rounds run in one lane: what a round left there, landed
+// or not, is still there when the worker is sent back, and a job that runs no
+// worker round keeps its own branch.
+func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
+	lane := newClaimedLane(t)
+	first := lane.first
+	won, err := lane.queue.Fail(t.Context(), first, os.ErrDeadlineExceeded)
 	if err != nil || !won {
 		t.Fatalf("fail round 1: won=%v err=%v", won, err)
 	}
@@ -88,10 +105,10 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 		t.Fatalf("a failed round destroyed its worker's lane: %v", err)
 	}
 
-	enqueue("job-2")
-	_, err = records.StartRound(t.Context(), coord, workerrecords.Op{ID: "start-2"}, w.WorkerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
+	lane.enqueue("job-2")
+	_, err = lane.records.StartRound(t.Context(), lane.coord, workerrecords.Op{ID: "start-2"}, lane.workerID, workerrecords.RoundStart{JobID: "job-2", ExecutionTarget: "local", Instruction: "finish the fix"})
 	testutil.FailErr(t, "start round 2", err)
-	second := claim("job-2")
+	second := lane.claim("job-2")
 	if second.WorkspaceRoot != first.WorkspaceRoot {
 		t.Fatalf("round 2 moved the lane: %s -> %s", first.WorkspaceRoot, second.WorkspaceRoot)
 	}
@@ -99,8 +116,8 @@ func TestWorkerRoundsShareTheirLaneThroughTheClaimPath(t *testing.T) {
 		t.Fatalf("round 2 lost what round 1 left: %v", err)
 	}
 
-	enqueue("job-solo")
-	solo := claim("job-solo")
+	lane.enqueue("job-solo")
+	solo := lane.claim("job-solo")
 	if solo.WorkspaceRoot == first.WorkspaceRoot {
 		t.Fatal("a job outside any worker round took the worker's lane")
 	}

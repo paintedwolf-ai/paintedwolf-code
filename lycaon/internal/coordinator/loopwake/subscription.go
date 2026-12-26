@@ -292,7 +292,7 @@ func waitEventMatches(triggers []WaitTrigger, in waitMatchInput) bool {
 			if in.wholeSetUnknown() {
 				return false
 			}
-			if in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
+			if _, interrupted := wholeSetInterruptCondition(in.WholeSet); interrupted {
 				return true
 			}
 			if in.wholeSetSatisfied() {
@@ -378,13 +378,8 @@ func waitConditionForWake(triggers []WaitTrigger, in waitMatchInput) (awaitstore
 			if in.wholeSetUnknown() {
 				return awaitstore.Condition{}, false
 			}
-			if in.WholeSet.InterruptReason == workeroutcomes.WaitInterruptPrerequisiteAction {
-				return awaitstore.Condition{
-					Kind:    string(workeroutcomes.WaitInterruptPrerequisiteAction),
-					Outcome: awaitstore.Outcome(workeroutcomes.WaitInterruptPrerequisiteAction),
-					Handles: workerRoundHandles(in.WholeSet.ActionableDependents),
-					Report:  prerequisiteActionRequiredReport,
-				}, true
+			if condition, interrupted := wholeSetInterruptCondition(in.WholeSet); interrupted {
+				return condition, true
 			}
 			if in.wholeSetSatisfied() {
 				return awaitstore.Condition{

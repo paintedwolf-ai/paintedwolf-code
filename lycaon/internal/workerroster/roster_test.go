@@ -449,7 +449,7 @@ func TestDamagedWorkerAndPeerShareBoard(t *testing.T) {
 		states[row.WorkerID] = row
 	}
 	damaged := states[workerID]
-	if damaged.State != api.WorkerStateRecovering || damaged.Reason != api.WorkerStateReasonInstructionsUnreadable || damaged.LatestJobID != "active" || states[peer].State != api.WorkerStateIdle {
+	if damaged.State != api.WorkerStateWorking || damaged.Reason != api.WorkerStateReasonInstructionsUnreadable || damaged.LatestJobID != "active" || states[peer].State != api.WorkerStateIdle {
 		t.Fatalf("board = %+v", rows)
 	}
 }

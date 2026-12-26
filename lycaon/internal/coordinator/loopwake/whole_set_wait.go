@@ -64,6 +64,12 @@ func wholeSetInterruptCondition(proj workeroutcomes.WholeSetProjection) (awaitst
 			Handles: workerRoundHandles(proj.AskingWorkers),
 			Report:  workerDecisionPendingReport,
 		}, true
+	case workeroutcomes.WaitInterruptInstructions:
+		return awaitstore.Condition{
+			Kind:    string(proj.InterruptReason),
+			Outcome: awaitstore.Outcome(proj.InterruptReason),
+			Handles: workerRoundHandles(proj.BlockedByInstructions),
+		}, true
 	case workeroutcomes.WaitInterruptPrerequisiteAction:
 		return awaitstore.Condition{
 			Kind:    string(workeroutcomes.WaitInterruptPrerequisiteAction),
@@ -78,7 +84,7 @@ func wholeSetInterruptCondition(proj workeroutcomes.WholeSetProjection) (awaitst
 
 func conditionDependsOnWorkerGeneration(cond awaitstore.Condition) bool {
 	switch cond.Kind {
-	case string(WaitTriggerAllWorkersIdle), workerDecisionNeededKind, string(workeroutcomes.WaitInterruptPrerequisiteAction):
+	case string(WaitTriggerAllWorkersIdle), workerDecisionNeededKind, string(workeroutcomes.WaitInterruptInstructions), string(workeroutcomes.WaitInterruptPrerequisiteAction):
 		return true
 	default:
 		return false

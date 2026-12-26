@@ -144,23 +144,23 @@ func initialAllWorkersIdleMatch(sessionID string, snap WorkerWatchStateSnapshot,
 	}
 	switch reason := snap.WholeSetInterruptReason; reason {
 	case workeroutcomes.WaitInterruptNone:
-	case workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction:
+	case workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction, workeroutcomes.WaitInterruptInstructions:
 		sourceKind := wholeSetInterruptSourceKind(reason)
 		sig := wholeSetInterruptSignature(reason, snap.WholeSetInterruptHandles)
 		return MatchInput{
-			SourceKind:            sourceKind,
-			OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
-			Outcome:               awaitstore.Outcome(reason),
-			ParentGenerationGuard: guard,
-			Evidence: map[string]any{
-				"kind":    sourceKind,
-				"outcome": string(reason),
-				"workers": snap.WholeSetInterruptHandles,
-			},
-		}, map[string]string{
-			levelInterruptSigCursorKey(altIdx): sig,
-			levelInterruptEpCursorKey(altIdx):  "1",
-		}, true
+				SourceKind:            sourceKind,
+				OccurrenceID:          wholeSetInterruptOccurrenceID(altIdx, 1, sig),
+				Outcome:               awaitstore.Outcome(reason),
+				ParentGenerationGuard: guard,
+				Evidence: map[string]any{
+					"kind":    sourceKind,
+					"outcome": string(reason),
+					"workers": snap.WholeSetInterruptHandles,
+				},
+			}, map[string]string{
+				levelInterruptSigCursorKey(altIdx): sig,
+				levelInterruptEpCursorKey(altIdx):  "1",
+			}, true
 	default:
 		// Unknown and undeclared reasons never certify the set.
 		return MatchInput{}, nil, false
@@ -188,7 +188,7 @@ func evaluateAllWorkersIdleEvent(s *Store, ctx context.Context, reg Registration
 		return false, nil
 	}
 	switch reason {
-	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction:
+	case workeroutcomes.WaitInterruptNone, workeroutcomes.WaitInterruptDecision, workeroutcomes.WaitInterruptPrerequisiteAction, workeroutcomes.WaitInterruptInstructions:
 	default:
 		// Unknown and undeclared reasons never certify the set.
 		return false, nil
