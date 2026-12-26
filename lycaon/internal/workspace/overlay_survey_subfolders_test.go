@@ -33,6 +33,8 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 				testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, dir), 0o755))
 				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, dir, file), []byte(dir), 0o644))
 			}
+			testutil.FailErr(t, "seed overlay", os.Mkdir(filepath.Join(root, ".paintedwolf"), 0o755))
+			testutil.FailErr(t, "seed overlay file", os.WriteFile(filepath.Join(root, ".paintedwolf", "settings"), []byte("overlay"), 0o644))
 			roots := []layeredfs.RootSpec{{ID: "r", TrunkPath: root, IsPrimary: true}}
 			core, err := layeredfs.New(layeredfs.Config{ViewID: "subfolders", BackingDir: t.TempDir(), Roots: roots})
 			testutil.FailErr(t, "create view", err)
@@ -69,6 +71,15 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 				})
 			}
 			t.Run("root", func(t *testing.T) { checkSurveyFolder(t, root, all) })
+
+			for _, dir := range []string{".github", "github", "d"} {
+				_, err = core.Mkdir(path(dir+"/nested"), 0o755)
+				testutil.FailErr(t, "create nested folder", err)
+				_, err = core.WriteFile(path(dir+"/nested/private"), []byte(dir), 0o644)
+				testutil.FailErr(t, "add private descendant", err)
+				all[dir+"/nested"], all[dir+"/nested/private"] = true, false
+			}
+			checkPrunedSurvey(t, root, all)
 		})
 	}
 }
@@ -89,5 +100,86 @@ func checkSurveyFolder(t *testing.T, dir string, want map[string]bool) {
 	testutil.FailErr(t, "walk folder", err)
 	if !maps.Equal(seen, want) {
 		t.Errorf("walked %q, got %v, want %v", dir, seen, want)
+	}
+}
+
+func checkPrunedSurvey(t *testing.T, root string, all map[string]bool) {
+	t.Helper()
+	for _, rule := range []string{"hidden", "denied", "skipped", "depth"} {
+		t.Run(rule, func(t *testing.T) {
+			prune := func(rel string) bool {
+				if rule == "hidden" {
+					return strings.HasPrefix(rel, ".")
+				}
+				if rule == "depth" {
+					return true
+				}
+				return rel == "github" || rel == "d"
+			}
+			want := maps.Clone(all)
+			for rel := range all {
+				parent, _, nested := strings.Cut(rel, "/")
+				if prune(parent) && (nested || (rule != "skipped" && rule != "depth")) {
+					delete(want, rel)
+				}
+			}
+			opts := sandbox.SurveyOptions{IncludeHidden: rule != "hidden"}
+			if rule == "depth" {
+				opts.MaxDepth = 1
+			}
+			if rule == "denied" {
+				opts.Admit = func(rel, _ string, _ bool) bool { return !prune(rel) }
+			}
+			seen := make(map[string]bool)
+			err := OverlaySurveyWalk(t.Context(), root, opts, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+				if _, duplicate := seen[entry.Rel]; duplicate || len(seen) >= len(all) {
+					t.Fatalf("unexpected visit to %q after %v", entry.Rel, seen)
+				}
+				seen[entry.Rel] = entry.IsDir
+				if rule == "skipped" && prune(entry.Rel) {
+					return sandbox.SurveySkipDir, nil
+				}
+				return sandbox.SurveyContinue, nil
+			})
+			testutil.FailErr(t, "walk with filter", err)
+			if !maps.Equal(seen, want) {
+				t.Errorf("got %v, want %v", seen, want)
+			}
+		})
+	}
+}
+
+func TestSurveyFiltersPrivateChildrenBeforeIndexHasParents(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve root", err)
+	roots := []layeredfs.RootSpec{{ID: "r", TrunkPath: root, IsPrimary: true}}
+	for _, dir := range []string{".hidden", "blocked", "open"} {
+		testutil.FailErr(t, "seed directory", os.Mkdir(filepath.Join(root, dir), 0o755))
+	}
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "warming", BackingDir: t.TempDir(), Roots: roots})
+	testutil.FailErr(t, "create view", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	index := newCatalogSourceIndex(t.Name(), []adapter.PreparedRoot{{RootID: "r", SourcePath: root}})
+	engine, err := consumer.NewEngine(consumer.EngineConfig{
+		Core: core, Roots: roots, MountedRootPaths: map[string]string{"r": root}, Index: index,
+	})
+	testutil.FailErr(t, "register view", err)
+	t.Cleanup(func() { consumer.UnregisterEngine(engine) })
+	for _, dir := range []string{".hidden", "blocked", "open"} {
+		_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "r", Rel: dir + "/file"}, []byte(dir), 0o644)
+		testutil.FailErr(t, "create private file", err)
+	}
+	opts := sandbox.SurveyOptions{Admit: func(rel, _ string, _ bool) bool { return rel != "blocked" }}
+	var files []string
+	err = OverlaySurveyWalk(t.Context(), root, opts, func(entry sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		t.Logf("visited %q directory %v", entry.Rel, entry.IsDir)
+		if !entry.IsDir {
+			files = append(files, entry.Rel)
+		}
+		return sandbox.SurveyContinue, nil
+	})
+	testutil.FailErr(t, "walk during warmup", err)
+	if len(files) != 1 || files[0] != "open/file" {
+		t.Errorf("got files %v, want only open/file", files)
 	}
 }
