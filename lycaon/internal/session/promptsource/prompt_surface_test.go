@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/loading"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
@@ -91,7 +92,7 @@ func TestAssemblyPromptSurfacePropagatesMachineCompileError(t *testing.T) {
 	projects := &stubPromptSurfaceProjects{err: readErr}
 	scopeSvc := sessionscope.New(nil)
 	scopeSvc.SetProjects(projects)
-	profSvc := profiles.New(nil, nil, scopeSvc)
+	profSvc := profiles.New(nil, &sessioncatalog.Service{}, scopeSvc)
 	asm := &Assembly{Profiles: profSvc}
 	sess := &api.Session{ID: "coord-1", ProjectID: "proj-1", WorkspacePath: t.TempDir()}
 

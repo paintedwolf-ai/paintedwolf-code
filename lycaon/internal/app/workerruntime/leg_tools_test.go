@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/project"
+	sessioncatalog "github.com/lycaon/lycaon/internal/session/catalog"
 	"github.com/lycaon/lycaon/internal/session/profiles"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -84,7 +85,7 @@ func TestListLegToolsPropagatesPolicyAndMachineErrors(t *testing.T) {
 	projects := &stubLegProjects{err: machineErr}
 	scopeSvc := sessionscope.New(nil)
 	scopeSvc.SetProjects(projects)
-	profSvc := profiles.New(nil, nil, scopeSvc)
+	profSvc := profiles.New(nil, &sessioncatalog.Service{}, scopeSvc)
 
 	if _, err := listLegTools(t.Context(), policy, profSvc, noWatches, sess, "explore_readonly"); !errors.Is(err, rootErr) {
 		t.Fatalf("policy error = %v, want %v", err, rootErr)
