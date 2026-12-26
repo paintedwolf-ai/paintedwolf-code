@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -405,5 +406,10 @@ func normalizeWorkerInstructions(task *api.WorkerTask) error {
 	if task.Brief == "" {
 		return fmt.Errorf("worker brief required")
 	}
+	files, err := workerrecords.TextList(task.Files)
+	if err != nil {
+		return fmt.Errorf("worker files: %w", err)
+	}
+	task.Files = files
 	return nil
 }

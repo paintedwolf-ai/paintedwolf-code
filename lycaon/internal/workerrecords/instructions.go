@@ -43,11 +43,11 @@ func (w *Worker) readInstructions(row db.Workers) *InstructionDamage {
 	if err != nil {
 		return &InstructionDamage{row.ID, "charter", err}
 	}
-	files, err := storedList(row.FilesJson)
+	files, err := StoredTextList(row.FilesJson)
 	if err != nil {
 		return &InstructionDamage{row.ID, "files", err}
 	}
-	criteria, err := storedList(row.CriteriaJson)
+	criteria, err := StoredTextList(row.CriteriaJson)
 	if err != nil {
 		return &InstructionDamage{row.ID, "criteria", err}
 	}
@@ -55,7 +55,9 @@ func (w *Worker) readInstructions(row db.Workers) *InstructionDamage {
 	return nil
 }
 
-func storedList(raw string) ([]string, error) {
+// StoredTextList decodes a worker or job list without treating bad entries
+// as omitted instructions.
+func StoredTextList(raw string) ([]string, error) {
 	if raw == "" {
 		return nil, nil
 	}

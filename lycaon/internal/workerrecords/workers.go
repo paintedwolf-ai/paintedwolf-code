@@ -447,17 +447,19 @@ func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID str
 		if err != nil {
 			return Worker{}, err
 		}
-		if _, err := workerFromRow(w); err != nil {
-			return Worker{}, err
-		}
-		w.CharterJson, err = encodeCharter(charter)
+		record, err := workerFromRow(w)
 		if err != nil {
 			return Worker{}, err
 		}
-		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: w.CharterJson, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
+		raw, err := encodeCharter(charter)
+		if err != nil {
 			return Worker{}, err
 		}
-		return workerFromRow(w)
+		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: w.AgentType, ScopeMode: w.ScopeMode, CharterJson: raw, UpdatedAt: s.stamp(), ID: w.ID}); err != nil {
+			return Worker{}, err
+		}
+		record.Charter = charter
+		return record, nil
 	})
 }
 

@@ -215,7 +215,6 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			return RoundStartReceipt{}, err
 		}
 		now := s.stamp()
-		charterJSON := w.CharterJson
 		if start.Goal != "" || start.AgentType != "" {
 			agent, mode := w.AgentType, w.ScopeMode
 			if start.AgentType != "" {
@@ -223,10 +222,10 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 			}
 			if start.Goal != "" {
 				record.Charter = api.WorkerTaskCharter{Goal: start.Goal}
-				charterJSON, err = encodeCharter(record.Charter)
-				if err != nil {
-					return RoundStartReceipt{}, err
-				}
+			}
+			charterJSON, err := encodeCharter(record.Charter)
+			if err != nil {
+				return RoundStartReceipt{}, err
 			}
 			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
 				return RoundStartReceipt{}, err

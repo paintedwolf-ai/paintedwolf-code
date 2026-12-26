@@ -3,6 +3,7 @@ package sqlschema
 import (
 	"go/ast"
 	"go/token"
+	"go/types"
 	"regexp"
 	"strings"
 
@@ -10,6 +11,14 @@ import (
 )
 
 var queryRules = []invariants.Invariant{
+	{
+		Name: "worker-instructions-have-one-reader-per-row",
+		Anchors: []invariants.Anchor{
+			invariants.Func("internal/workerrecords", "Worker.readInstructions"),
+			invariants.Func("internal/worker/jobstate", "Reader.FromRow"),
+		},
+		Check: workerInstructionReaders,
+	},
 	{
 		Name: "only-the-effective-worker-round-decides-producer-readiness",
 		Anchors: []invariants.Anchor{
@@ -224,5 +233,48 @@ func workerOutputOwner(r *invariants.Run) {
 	}
 	for _, name := range []string{"WorkerOutputState", "WorkerPrerequisiteStates", "LatestAcceptedWorkerReport"} {
 		r.Expect(reads[name], name+" observations")
+	}
+}
+
+// Match the generated fields themselves, so aliases, embedded rows and
+// pointers cannot introduce a second reader with different damage handling.
+func workerInstructionReaders(r *invariants.Run) {
+	database := r.TypedPackage("internal/db").Types
+	owners := map[types.Object]*ast.FuncDecl{}
+	register := func(row string, owner *ast.FuncDecl, fields ...string) {
+		obj := database.Scope().Lookup(row)
+		if obj == nil {
+			r.Fatalf("missing row %s", row)
+		}
+		for _, name := range fields {
+			field, _, _ := types.LookupFieldOrMethod(obj.Type(), false, database, name)
+			if field == nil {
+				r.Fatalf("missing field %s.%s", row, name)
+			}
+			owners[field] = owner
+		}
+	}
+	register("Workers", r.FuncDecl("internal/workerrecords", "Worker.readInstructions"), "CharterJson", "FilesJson", "CriteriaJson")
+	register("WorkerJobs", r.FuncDecl("internal/worker/jobstate", "Reader.FromRow"), "FilesJson")
+	reads := map[types.Object]int{}
+	for _, pkg := range r.TypedPackages("internal") {
+		if pkg.Types == database {
+			continue
+		}
+		for sel, use := range pkg.Info.Selections {
+			field := use.Obj()
+			owner := owners[field]
+			if owner == nil {
+				continue
+			}
+			if sel.Pos() < owner.Pos() || sel.Pos() >= owner.End() {
+				r.ReportAt(sel.Pos(), "%s bypasses %s", field.Name(), owner.Name.Name)
+				continue
+			}
+			reads[field]++
+		}
+	}
+	for field, owner := range owners {
+		r.Expect(reads[field], owner.Name.Name+" reads "+field.Name())
 	}
 }

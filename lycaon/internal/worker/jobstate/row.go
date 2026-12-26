@@ -82,9 +82,9 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
 	var damage []error
-	if r.FilesJson.Valid && r.FilesJson.String != "" && r.FilesJson.String != "null" {
-		var files []string
-		if err := db.UnmarshalJSON(r.FilesJson, &files); err != nil {
+	if r.FilesJson.Valid {
+		files, err := workerrecords.StoredTextList(r.FilesJson.String)
+		if err != nil {
 			damage = append(damage, fmt.Errorf("files: %w", err))
 		} else {
 			task.Files = files

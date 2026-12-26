@@ -212,3 +212,41 @@ func read(q db.Queries) {
 		invariantstest.ExpectSite(t, result.Violations, "internal/roster/roster.go", line, "")
 	}
 }
+
+func TestWorkerInstructionReaders(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, sqlschema.Family, "worker-instructions-have-one-reader-per-row")
+	files := map[string]string{
+		"lycaon/internal/db/db.go": `package db
+type Workers struct{ CharterJson, FilesJson, CriteriaJson string }
+type WorkerJobs struct{ FilesJson string }
+`,
+		"lycaon/internal/workerrecords/read.go": `package workerrecords
+import "github.com/lycaon/lycaon/internal/db"
+type Worker struct{}
+func (*Worker) readInstructions(row db.Workers) { _, _, _ = row.CharterJson, row.FilesJson, row.CriteriaJson }
+`,
+		"lycaon/internal/worker/jobstate/read.go": `package jobstate
+import "github.com/lycaon/lycaon/internal/db"
+type Reader struct{}
+func (Reader) FromRow(row db.WorkerJobs) { _ = row.FilesJson }
+`,
+	}
+	invariantstest.Expect(t, invariants.Evaluate(invariantstest.Fixture(t, files), rule), invariantstest.Passes, 0)
+	files["lycaon/internal/other/read.go"] = `package other
+import "github.com/lycaon/lycaon/internal/db"
+type Alias = db.Workers
+type nested struct { db.WorkerJobs }
+func read(w *Alias, job nested) {
+	_ = w.CharterJson
+	_ = w.FilesJson
+	_ = w.CriteriaJson
+	_ = job.FilesJson
+}
+`
+	result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+	invariantstest.Expect(t, result, invariantstest.Violates, 4)
+	for line := 6; line <= 9; line++ {
+		invariantstest.ExpectSite(t, result.Violations, "internal/other/read.go", line, "")
+	}
+}
