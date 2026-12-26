@@ -343,7 +343,7 @@ func TestLateResultOfSupersededWorkerMarksNothing(t *testing.T) {
 	testutil.FailErr(t, "late RecordTopologyStages", f.wfMgr.Phases.RecordTopologyStages(
 		ctx, run.ID,
 		map[string]string{"build": "stale-visit-1"},
-		map[string]string{"build": firstBuildWorkerID},
+		map[string][]string{"build": {firstBuildWorkerID}},
 		"",
 	))
 	vars, err := f.wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)

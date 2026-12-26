@@ -2,6 +2,7 @@ package phases_test
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/authzcontext"
@@ -50,7 +51,28 @@ func testManager(t *testing.T) (*workflow.RunManager, *store.Repositories, *blue
 	mgr.Blueprints.Getter = blueprintMgr
 	mgr.Presentation.BlueprintGetter = blueprintMgr
 	mgr.Approvals.Getter = blueprintMgr
+	testManagerDBs.Store(mgr, sqlDB)
+	t.Cleanup(func() { testManagerDBs.Delete(mgr) })
 	return mgr, sessStore, blueprintMgr, projectDir
+}
+
+var testManagerDBs sync.Map
+
+func seedStageWorkers(t *testing.T, mgr *workflow.RunManager, runID string, stages ...string) map[string][]string {
+	t.Helper()
+	raw, ok := testManagerDBs.Load(mgr)
+	if !ok {
+		t.Fatalf("no test DB registered for manager")
+	}
+	sqlDB := raw.(db.Handle)
+	out := make(map[string][]string, len(stages))
+	for _, stage := range stages {
+		wid := "w-" + runID + "-" + stage
+		_, err := sqlDB.ExecContext(t.Context(), `INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, workflow_run_id, operation_id, created_at, updated_at) SELECT ?, project_id, session_id, ?, 'implementer', 'read', id, ?, created_at, updated_at FROM workflow_runs WHERE id = ?`, wid, wid, "op-"+wid, runID)
+		testutil.FailErr(t, "seed stage worker "+stage, err)
+		out[stage] = []string{wid}
+	}
+	return out
 }
 
 func seedValidPlanContent(t *testing.T, blueprintMgr *blueprint.Manager, blueprintPath string) {

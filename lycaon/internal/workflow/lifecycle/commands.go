@@ -291,8 +291,15 @@ func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, 
 	}
 	m.Publication.PublishSession(ctx, run)
 	unlock()
-	// Work may settle while paused without another completion event after resume.
+	// Work or a child run may have settled while paused without another completion event after resume.
 	resumeCtx := runstate.WithoutExpectedRevision(ctx)
+	if child, childErr := m.Runs.LatestChildByParentRunID(resumeCtx, run.ID); childErr != nil {
+		return nil, childErr
+	} else if child != nil && child.Status.IsTerminal() && m.Settlement != nil {
+		if err := m.Settlement.ReconcileTerminalRun(resumeCtx, child); err != nil {
+			return nil, err
+		}
+	}
 	resumed, err := m.Phases.TryAutoAdvance(resumeCtx, run.ID)
 	if err != nil {
 		return nil, err

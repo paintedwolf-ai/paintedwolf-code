@@ -74,10 +74,29 @@ func workflowFieldsFromState(wf *workflowRunContext) (workflowID, workflowVersio
 	return strings.TrimSpace(wf.id), strings.TrimSpace(wf.version), strings.TrimSpace(wf.runID)
 }
 
+func settledWorkerIDs(units []*TopologyUnit) []string {
+	ids := make([]string, 0, len(units))
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		wid := strings.TrimSpace(u.WorkerID)
+		if wid == "" {
+			wid = strings.TrimSpace(u.ID)
+		}
+		if wid != "" {
+			ids = append(ids, wid)
+		}
+	}
+	return ids
+}
+
 func (o *OrchestratorImpl) markTopologyPatternComplete(
 	ctx context.Context,
 	state *runState,
-	stage, output, designForkCriterion string,
+	stage, output string,
+	workerIDs []string,
+	designForkCriterion string,
 ) error {
 	if o == nil || o.workflows == nil || state == nil {
 		return nil
@@ -86,7 +105,7 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if runID == "" {
 		return nil
 	}
-	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, nil, designForkCriterion); err != nil {
+	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, map[string][]string{stage: workerIDs}, designForkCriterion); err != nil {
 		return err
 	}
 	return o.advanceAfterTopologyRecord(ctx, runID)

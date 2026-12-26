@@ -429,7 +429,7 @@ func TestCanceledRunTakesNoStageResult(t *testing.T) {
 		end(f)
 		before, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
 		testutil.FailErr(t, "read the run", err)
-		if err := f.mgr.Phases.RecordTopologyStages(t.Context(), f.run.ID, map[string]string{orchestration.TopologyBindStagePack: "half a result"}, nil, ""); !isEnded(err) {
+		if err := f.mgr.Phases.RecordTopologyStages(t.Context(), f.run.ID, map[string]string{orchestration.TopologyBindStagePack: "half a result"}, map[string][]string{orchestration.TopologyBindStagePack: {f.units[0].ID}}, ""); !isEnded(err) {
 			t.Errorf("a stage result for a canceled run = %v, want it refused as ended", err)
 		}
 		after, err := f.mgr.Store.Runs.GetScaffoldVars(t.Context(), f.run.ID)
@@ -482,7 +482,7 @@ func (r *readRuns) ActiveBySession(ctx context.Context, sessionID string) (*api.
 func TestStopOfASessionEndsARunThatChangedMeanwhile(t *testing.T) {
 	f := newCanceledRun(t, 1)
 	f.mgr.Controls.Runs = &readRuns{RunReader: f.mgr.Controls.Runs, after: func(read *api.WorkflowRun) {
-		testutil.FailErr(t, "write between", f.mgr.Phases.RecordTopologyStages(t.Context(), read.ID, map[string]string{orchestration.TopologyBindStagePack: "a result"}, nil, ""))
+		testutil.FailErr(t, "write between", f.mgr.Phases.RecordTopologyStages(t.Context(), read.ID, map[string]string{orchestration.TopologyBindStagePack: "a result"}, map[string][]string{orchestration.TopologyBindStagePack: {f.units[0].ID}}, ""))
 		written, err := f.mgr.Store.Runs.Get(t.Context(), read.ID)
 		testutil.FailErr(t, "read the run", err)
 		if written.Revision == read.Revision {

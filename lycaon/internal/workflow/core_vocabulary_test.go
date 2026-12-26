@@ -105,7 +105,7 @@ func TestAdvanceBlockedUntilTopologyStageComplete(t *testing.T) {
 	if _, err := mgr.Phases.Advance(ctx, run.ID); err == nil {
 		t.Fatal("expected gate block before topology stage complete")
 	}
-	if err := mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"implement": ""}, nil, ""); err != nil {
+	if err := mgr.Phases.RecordTopologyStages(ctx, run.ID, map[string]string{"implement": ""}, seedStageWorkers(t, mgr, run.ID, "implement"), ""); err != nil {
 		testutil.FailErr(t, "mgr.Phases.RecordTopologyStages failed", err)
 	}
 	run, err = mgr.Phases.Advance(ctx, run.ID)

@@ -101,7 +101,7 @@ func (o *OrchestratorImpl) runFanOut(ctx context.Context, req RunRequest, wf *wo
 	if err != nil {
 		return nil, err
 	}
-	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageFanOut, finalOutput, req.Topology.Criterion); err != nil {
+	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageFanOut, finalOutput, settledWorkerIDs(settled), req.Topology.Criterion); err != nil {
 		return nil, err
 	}
 	return &RunResult{
