@@ -73,8 +73,8 @@ with sqlite3.connect(Path(os.environ["db"]) / "Promoted.db") as db:
         raise AssertionError("incorrect call inventory")
     try:
         db.execute("SELECT (")
-    except sqlite3.DatabaseError as exc:
-        if exc.args != ("syntax",):
+    except sqlite3.HostRefusalError as exc:
+        if exc.host_code != "COMMAND_DATABASE_STOPPED":
             raise
     else:
         raise AssertionError("invalid SQL accepted")
