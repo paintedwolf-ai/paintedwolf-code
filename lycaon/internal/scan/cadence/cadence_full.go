@@ -306,7 +306,9 @@ func (f fullPassAdmission) preemptPathScans(ctx context.Context, canonical, pass
 	}
 	members := make(map[string]bool, len(pass.Members))
 	for _, m := range pass.Members {
-		members[m.ScannerID] = true
+		if m.CanonicalPath == "" || m.CanonicalPath == canonical {
+			members[m.ScannerID] = true
+		}
 	}
 	open, err := f.c.reads.OpenScansForPath(ctx, canonical)
 	if err != nil {

@@ -101,6 +101,47 @@ func passRootResults(wanted []string, scans []api.CodeScan) (results []api.CodeS
 	return results, missing
 }
 
+// FullPassTarget names one folder and scanner a pass owes.
+type FullPassTarget struct {
+	CanonicalPath string
+	ScannerID     string
+}
+
+// PassTargets returns the (folder, scanner) pairs a pass owes, asking
+// WantedScanners for each frozen root, or primaryPath and passScanners when no
+// roots were frozen.
+func PassTargets(primaryPath string, passScanners []string, requiredRoots []RequiredRoot) []FullPassTarget {
+	if len(requiredRoots) == 0 {
+		out := make([]FullPassTarget, 0, len(passScanners))
+		for _, scannerID := range passScanners {
+			out = append(out, FullPassTarget{CanonicalPath: primaryPath, ScannerID: scannerID})
+		}
+		return out
+	}
+	ordered := make([]RequiredRoot, 0, len(requiredRoots))
+	for _, r := range requiredRoots {
+		if primaryPath != "" && r.CanonicalPath == primaryPath {
+			ordered = append(ordered, r)
+		}
+	}
+	for _, r := range requiredRoots {
+		if primaryPath == "" || r.CanonicalPath != primaryPath {
+			ordered = append(ordered, r)
+		}
+	}
+	var out []FullPassTarget
+	for _, r := range ordered {
+		path := r.CanonicalPath
+		if path == "" && len(requiredRoots) == 1 {
+			path = primaryPath
+		}
+		for _, scannerID := range r.WantedScanners(passScanners) {
+			out = append(out, FullPassTarget{CanonicalPath: path, ScannerID: scannerID})
+		}
+	}
+	return out
+}
+
 // WantedScanners are the scanners a pass owes this root.
 func (r RequiredRoot) WantedScanners(passScanners []string) []string {
 	if len(r.Scanners) > 0 {

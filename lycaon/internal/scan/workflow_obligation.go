@@ -207,6 +207,8 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			case api.FullPassMemberStarted:
 			}
 		}
+		waitingScanners = UniqueSortedStrings(waitingScanners)
+		missingScanners = UniqueSortedStrings(missingScanners)
 	}
 	var (
 		findings       int

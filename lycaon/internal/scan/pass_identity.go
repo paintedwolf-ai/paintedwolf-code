@@ -236,14 +236,10 @@ func (s *FullPassStore) RequiredRootsForPass(ctx context.Context, passID string)
 	return roots, len(roots) > 0, err
 }
 
-// frozenRoots reads the roots a pass was recorded with, none for an unknown pass.
-func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]RequiredRoot, error) {
-	raw, err := queries.GetFullPassRequiredRoots(ctx, passID)
-	if errors.Is(err, sql.ErrNoRows) {
+// parseRequiredRoots decodes and validates a pass's frozen required_roots_json.
+func parseRequiredRoots(passID, raw string) ([]RequiredRoot, error) {
+	if strings.TrimSpace(raw) == "" {
 		return nil, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
@@ -254,6 +250,18 @@ func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]Req
 		return nil, fmt.Errorf("pass %s: %w", passID, err)
 	}
 	return validated, nil
+}
+
+// frozenRoots reads the roots a pass was recorded with, none for an unknown pass.
+func frozenRoots(ctx context.Context, queries *db.Queries, passID string) ([]RequiredRoot, error) {
+	raw, err := queries.GetFullPassRequiredRoots(ctx, passID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return parseRequiredRoots(passID, raw)
 }
 
 // RecordPassRootProof persists one root's proof completion state for passID.
@@ -475,13 +483,9 @@ func (s *FullPassStore) passRecords(ctx context.Context, scope db.ListFullPasses
 	}
 	out := make([]PassRecord, 0, len(raw))
 	for _, r := range raw {
-		var parsed []RequiredRoot
-		if err := json.Unmarshal([]byte(r.RequiredRootsJson), &parsed); err != nil {
-			return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, r.ID, err)
-		}
-		reqRoots, err := ValidateRequiredRoots(parsed)
+		reqRoots, err := parseRequiredRoots(r.ID, r.RequiredRootsJson)
 		if err != nil {
-			return nil, fmt.Errorf("pass %s: %w", r.ID, err)
+			return nil, err
 		}
 		hasFrozen := len(reqRoots) > 0
 		var scanners []string
