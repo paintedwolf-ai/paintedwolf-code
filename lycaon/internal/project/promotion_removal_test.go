@@ -133,7 +133,7 @@ func TestRemovalPreservesLateChanges(t *testing.T) {
 }
 
 func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
-	for _, change := range []string{"added", "edited", "replaced", "saved folder gone", "saved folder deleted"} {
+	for _, change := range []string{"added", "edited", "replaced", "saved folder gone", "saved folder deleted", "Finder only"} {
 		t.Run(change, func(t *testing.T) {
 			f, draft := newCommittedSave(t, true)
 			reg := f.reopen(t)
@@ -161,6 +161,9 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 					}
 				}
 				switch change {
+				case "Finder only":
+					leaveOnlyFinderMetadata(t, f.destination)
+					return
 				case "saved folder deleted":
 					testutil.FailErr(t, "delete saved folder", os.RemoveAll(f.destination))
 					return
@@ -176,7 +179,7 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 				testutil.FailErr(t, "write while reader holds archive", os.WriteFile(late, []byte("late"), 0o600))
 			}()
 			err := <-done
-			if change == "saved folder gone" || change == "saved folder deleted" {
+			if change == "saved folder gone" || change == "saved folder deleted" || change == "Finder only" {
 				var step *PromotionStepError
 				if !errors.As(err, &step) || step.Code != PromotionRecoveryCleanupFailed {
 					t.Errorf("missing installed copy returned %v", err)
@@ -186,7 +189,7 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 				if got != f.digest {
 					t.Fatalf("remaining draft digest %q, want %q", got, f.digest)
 				}
-				if change == "saved folder deleted" {
+				if change != "saved folder gone" {
 					return
 				}
 				testutil.FailErr(t, "restore saved folder", os.Rename(f.destination+".aside", f.destination))
@@ -255,7 +258,7 @@ func TestRemovalRecoversBetweenRenameAndUnlink(t *testing.T) {
 }
 
 func TestRemovalChecksTheDraftAfterRecordingThePlan(t *testing.T) {
-	for _, change := range []string{"moved", "deleted", "replaced"} {
+	for _, change := range []string{"moved", "deleted", "replaced", "Finder only"} {
 		t.Run(change, func(t *testing.T) {
 			f, reg := newPromotionCrashFixture(t)
 			stopPromotionAt(t, f, reg, string(PromotionStaged), true)
@@ -266,6 +269,10 @@ func TestRemovalChecksTheDraftAfterRecordingThePlan(t *testing.T) {
 					return
 				}
 				changed = true
+				if change == "Finder only" {
+					leaveOnlyFinderMetadata(t, f.source)
+					return
+				}
 				if change == "deleted" {
 					testutil.FailErr(t, "delete original", os.RemoveAll(f.source))
 					return
@@ -290,4 +297,14 @@ func TestRemovalChecksTheDraftAfterRecordingThePlan(t *testing.T) {
 			}
 		})
 	}
+}
+
+func leaveOnlyFinderMetadata(t *testing.T, path string) {
+	t.Helper()
+	names, err := os.ReadDir(path)
+	testutil.FailErr(t, "list surviving folder", err)
+	for _, entry := range names {
+		testutil.FailErr(t, "empty folder in place", os.RemoveAll(filepath.Join(path, entry.Name())))
+	}
+	testutil.FailErr(t, "write Finder metadata", os.WriteFile(filepath.Join(path, ".DS_Store"), []byte("view"), 0o600))
 }
