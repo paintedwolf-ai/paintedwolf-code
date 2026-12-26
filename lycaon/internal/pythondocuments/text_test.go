@@ -481,7 +481,7 @@ func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
 				filePath := filepath.Join(dir, "doc.bin")
 				testutil.FailErr(t, "write first", os.WriteFile(filePath, firstBytes, 0o600))
 
-				ev := NewMemoryEvidenceSink()
+				ev := &EvidenceLog{}
 				store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
 				overlay := NewOverlayAdapter(OverlayConfig{
 					ExecutionID: "exec-reread-" + change + "-" + closeOrder,
@@ -526,7 +526,7 @@ func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
 					t.Fatalf("r2 read = (n=%d, errno=%v, match=%t), want secondBytes", n, errno, bytes.Equal(buf2[:n], secondBytes))
 				}
 
-				reads := ev.DocumentReads()
+				reads := ev.Reads()
 				if len(reads) != 2 {
 					t.Fatalf("expected 2 document read records, got %d", len(reads))
 				}
@@ -581,7 +581,7 @@ func TestSecondOpenSeesChangedFileAndMatchingReceipt(t *testing.T) {
 		}
 		_ = w.Close()
 
-		report, err := overlay.Settle(t.Context(), true)
+		report, err := publishChanges(t.Context(), overlay)
 		if !errors.Is(err, ErrRevisionConflict) {
 			t.Fatalf("expected ErrRevisionConflict, got %v (report=%+v)", err, report)
 		}
@@ -672,7 +672,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 	t.Run("canceled open records no document read", func(t *testing.T) {
 		dir := t.TempDir()
 		testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "a.bin"), make([]byte, textBlockBytes+1), 0o600))
-		ev := NewMemoryEvidenceSink()
+		ev := &EvidenceLog{}
 		store := NewHostDocumentStore([]HostRootConfig{{ID: "r", Dir: dir}}, nil, nil)
 		overlay := NewOverlayAdapter(OverlayConfig{
 			ExecutionID: "exec-cancel-open",
@@ -687,7 +687,7 @@ func TestReadFileTextStopsOnContextCancelAndBoundsGrowth(t *testing.T) {
 		if _, errno := overlay.Open(ctx, pythonruntime.OpenRequest{Path: "/work/a.bin", Flags: pythonruntime.OpenRead}); errno == pythonruntime.ErrnoSuccess {
 			t.Fatalf("expected canceled Open to fail")
 		}
-		if reads := ev.DocumentReads(); len(reads) != 0 {
+		if reads := ev.Reads(); len(reads) != 0 {
 			t.Fatalf("expected 0 document reads on canceled open, got %d", len(reads))
 		}
 	})
