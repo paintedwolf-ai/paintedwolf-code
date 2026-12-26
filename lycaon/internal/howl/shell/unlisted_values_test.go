@@ -169,3 +169,54 @@ func TestUnlistedValueFromJoinedTableAndParameters(t *testing.T) {
 		t.Fatalf("named parameter reported %+v, want role", found)
 	}
 }
+
+// A reader returning a value outside a closed column's declared list fails the
+// read instead of letting the host claim the value never occurs.
+func TestReaderReturningUnlistedClosedColumnValueFails(t *testing.T) {
+	calls := 0
+	readers := countingReaders(&calls)
+	readers.Messages = func(context.Context, recordrelations.Request) ([]recordrelations.MessagesRow, []recordrelations.Incomplete, error) {
+		calls++
+		return []recordrelations.MessagesRow{{
+			MessageId: "m1",
+			Ord:       1,
+			Role:      "model",
+			CreatedAt: "2026-01-01T00:00:00Z",
+			Body:      "hello",
+		}}, nil, nil
+	}
+	h := graphHost(t)
+	h.records = readers
+	reader, err := OpenReader(t.Context(), Invocation{
+		Args:        []string{recordsPath},
+		Broker:      creditRecordsHost{testHost: h, readers: readers},
+		Budget:      h,
+		OperationID: "unlisted-bad-reader",
+	})
+	if err != nil {
+		t.Fatalf("open reader: %v", err)
+	}
+	defer func() { _ = reader.Close() }()
+	cur, err := reader.Execute("SELECT body FROM messages WHERE role = 'model'", Parameters{})
+	if err == nil {
+		for {
+			row, nextErr := cur.Next()
+			if nextErr != nil {
+				err = nextErr
+				break
+			}
+			if row == nil {
+				break
+			}
+		}
+		if closeErr := cur.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if calls == 0 {
+		t.Fatal("counting reader was not called")
+	}
+	if err == nil {
+		t.Fatal("reader returning unlisted role value succeeded; want validation error")
+	}
+}

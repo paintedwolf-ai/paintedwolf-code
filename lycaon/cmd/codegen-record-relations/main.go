@@ -187,9 +187,7 @@ func tableColumns(ctx context.Context, db *sql.DB, table, namespace string) ([]r
 type columnType struct {
 	importPath string
 	goType     string
-	// allowed lists the permitted values when the vocabulary's Go package
-	// cannot be imported by recordrelations without an import cycle.
-	allowed []string
+	allowed    []string
 }
 
 // cyclePackages lists vocabulary packages that transitively import
@@ -199,10 +197,9 @@ var cyclePackages = map[string]bool{
 	"lycaon/internal/capabilitygrants": true,
 }
 
-// columnTypes gives every column whose CHECK lists a typed vocabulary that
-// vocabulary's Go type, so a reader cannot return a value the CHECK lacks.
-// Vocabularies whose package would form an import cycle with recordrelations
-// record their allowed values so the generated row validates them on read.
+// columnTypes gives every column whose CHECK lists a vocabulary its allowed
+// values and, where a typed Go package can be imported without a cycle, that
+// vocabulary's Go type.
 func columnTypes(vocabDir string) (map[string]map[string]columnType, error) {
 	out := map[string]map[string]columnType{}
 	for relation, columns := range schema.Vocabularies() {
@@ -223,14 +220,11 @@ func columnTypes(vocabDir string) (map[string]map[string]columnType, error) {
 			if err := yaml.Unmarshal(raw, &def); err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
-			if def.Untyped {
-				continue
+			allowed := make([]string, 0, len(def.Values))
+			for _, v := range def.Values {
+				allowed = append(allowed, v.ID)
 			}
-			if cyclePackages[def.Package] {
-				allowed := make([]string, 0, len(def.Values))
-				for _, v := range def.Values {
-					allowed = append(allowed, v.ID)
-				}
+			if def.Untyped || cyclePackages[def.Package] {
 				out[relation][column] = columnType{allowed: allowed}
 				continue
 			}
@@ -242,6 +236,7 @@ func columnTypes(vocabDir string) (map[string]map[string]columnType, error) {
 			out[relation][column] = columnType{
 				importPath: importPath,
 				goType:     pkgName + "." + cmp.Or(def.Type, name),
+				allowed:    allowed,
 			}
 		}
 	}
@@ -258,7 +253,8 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			}
 			if ct := types[string(r.Name)][c.Name]; ct.importPath != "" {
 				importSet[ct.importPath] = true
-			} else if len(ct.allowed) > 0 {
+			}
+			if len(types[string(r.Name)][c.Name].allowed) > 0 {
 				hasRowValidation = true
 			}
 		}
@@ -301,6 +297,7 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			field    string
 			col      string
 			required bool
+			typed    bool
 			allowed  []string
 		}
 		var checks []colCheck
@@ -317,7 +314,17 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 				goType, wrap = "int64", "integer"
 			}
 			field := ident(c.Name)
-			if closed := types[string(r.Name)][c.Name]; closed.goType != "" {
+			closed := types[string(r.Name)][c.Name]
+			if len(closed.allowed) > 0 {
+				checks = append(checks, colCheck{
+					field:    field,
+					col:      c.Name,
+					required: c.Required,
+					typed:    closed.goType != "",
+					allowed:  closed.allowed,
+				})
+			}
+			if closed.goType != "" {
 				if c.Required {
 					fmt.Fprintf(&b, "\t%s %s\n", field, closed.goType)
 					values = append(values, "string(r."+field+")")
@@ -326,8 +333,6 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 					values = append(values, "text(r."+field+")")
 				}
 				continue
-			} else if len(closed.allowed) > 0 {
-				checks = append(checks, colCheck{field: field, col: c.Name, required: c.Required, allowed: closed.allowed})
 			}
 			if c.Required {
 				fmt.Fprintf(&b, "\t%s %s\n", field, goType)
@@ -354,11 +359,19 @@ func render(relations []recordrelations.Relation, tables map[recordrelations.Nam
 			fmt.Fprintf(&b, "func (r %sRow) validate() error {\n", id)
 			for _, chk := range checks {
 				if chk.required {
-					fmt.Fprintf(&b, "\tif !slices.Contains(%s, r.%s) {\n\t\treturn fmt.Errorf(\"record relation %s.%s: unlisted value %%q\", r.%s)\n\t}\n",
-						strs(chk.allowed), chk.field, r.Name, chk.col, chk.field)
+					val := "r." + chk.field
+					if chk.typed {
+						val = "string(" + val + ")"
+					}
+					fmt.Fprintf(&b, "\tif !slices.Contains(%s, %s) {\n\t\treturn fmt.Errorf(\"record relation %s.%s: unlisted value %%q\", %s)\n\t}\n",
+						strs(chk.allowed), val, r.Name, chk.col, val)
 				} else {
-					fmt.Fprintf(&b, "\tif r.%s != nil && !slices.Contains(%s, *r.%s) {\n\t\treturn fmt.Errorf(\"record relation %s.%s: unlisted value %%q\", *r.%s)\n\t}\n",
-						chk.field, strs(chk.allowed), chk.field, r.Name, chk.col, chk.field)
+					val := "*r." + chk.field
+					if chk.typed {
+						val = "string(" + val + ")"
+					}
+					fmt.Fprintf(&b, "\tif r.%s != nil && !slices.Contains(%s, %s) {\n\t\treturn fmt.Errorf(\"record relation %s.%s: unlisted value %%q\", %s)\n\t}\n",
+						chk.field, strs(chk.allowed), val, r.Name, chk.col, val)
 				}
 			}
 			b.WriteString("\treturn nil\n}\n")
