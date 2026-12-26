@@ -1622,12 +1622,14 @@ func newOverlapBrokerWithAuthority(t *testing.T) (*WriteRootCheckpointBroker, *c
 	t.Cleanup(authority.Close)
 	rt := approvalstate.NewSandboxPathGrantRuntime()
 	rt.SetPathGrantsSource(authority.PathGrants, pathgrant.AccessWrite)
+	readRT := approvalstate.NewSandboxPathGrantRuntime()
+	readRT.SetPathGrantsSource(authority.PathGrants, pathgrant.AccessRead)
 	cp := newControllablePendingCheckpoints()
 	projectDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve project dir", err)
 	outsideDir, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve outside dir", err)
-	broker := &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt, Authority: authority}
+	broker := &WriteRootCheckpointBroker{Checkpoints: cp, Runtime: rt, ReadRuntime: readRT, Authority: authority}
 	return broker, cp, authority, projectDir, outsideDir
 }
 
@@ -2019,7 +2021,7 @@ func newPortDecisionBroker(t *testing.T) (*LocalNetworkCheckpointBroker, *contro
 	return broker, cp, addGrants
 }
 
-func TestDecisionBetweenPrepareAndPublishPortsAndControlPlane(t *testing.T) {
+func TestDecisionBetweenPrepareAndPublishPorts(t *testing.T) {
 	for _, approve := range []bool{true, false} {
 		label := "declined"
 		if approve {
@@ -2146,14 +2148,22 @@ func TestDecisionBetweenPrepareAndPublishPortsAndControlPlane(t *testing.T) {
 				t.Fatalf("opened %d cards, want 0", cp.count())
 			}
 		})
+	}
+}
+
+func TestDecisionBetweenPrepareAndPublishControlPlane(t *testing.T) {
+	for _, approve := range []bool{true, false} {
+		label := "declined"
+		if approve {
+			label = "approved"
+		}
 
 		t.Run("control_plane/"+label, func(t *testing.T) {
 			broker, cp, _, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
 			target := filepath.Join(outsideDir, "config.yaml")
-			binding := confine.ControlPlaneAccessBinding{
-				Path: target, ResolvedPath: target, Access: confine.AccessRead,
-				Subject: confine.ControlPlaneStateTree, ParentIdentity: "parent-1", EntryIdentity: "inode:1",
-			}
+			testutil.FailErr(t, "write control-plane fixture", os.WriteFile(target, []byte("k: v\n"), 0o600))
+			binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
+			testutil.FailErr(t, "CaptureControlPlaneAccess", err)
 			in := controlPlaneReviewInput{
 				identity:   confine.ControlPlaneInvocation{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-cp", ExecutionID: "exec-cp"},
 				chatID:     "sess-1",
@@ -2253,10 +2263,14 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 			broker, cp, projectDir, outsideDir := newPendingCoalesceBroker(t)
 			missingDir := filepath.Join(outsideDir, "new-folder")
 			done := make(chan []confine.AccessReview, 2)
-			go func() { done <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-1")) }()
+			go func() {
+				done <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-1"))
+			}()
 			testutil.WaitFor(t, "first missing-folder call opens cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
 			polled := cp.pollCount("cp-1")
-			go func() { done <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-2")) }()
+			go func() {
+				done <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-2"))
+			}()
 			testutil.WaitFor(t, "second missing-folder call joins cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
 			if cp.count() != 1 {
 				t.Fatalf("concurrent missing-folder calls opened %d cards, want 1", cp.count())
@@ -2276,9 +2290,13 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 		missingDir := filepath.Join(outsideDir, "separate-folder")
 		doneCreate := make(chan []confine.AccessReview, 1)
 		doneWrite := make(chan []confine.AccessReview, 1)
-		go func() { doneCreate <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-sep")) }()
+		go func() {
+			doneCreate <- broker.ReviewPathRefusals(t.Context(), awaitedCreateDirectoryReview(projectDir, missingDir, "mkdir-sep"))
+		}()
 		testutil.WaitFor(t, "create-dir opens cp-1", func() bool { return cp.pollCount("cp-1") >= 1 })
-		go func() { doneWrite <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, missingDir, "write-sep")) }()
+		go func() {
+			doneWrite <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, missingDir, "write-sep"))
+		}()
 		testutil.WaitFor(t, "plain write opens separate cp-2", func() bool { return cp.count() >= 2 })
 		if cp.count() != 2 {
 			t.Fatalf("create-dir + plain write opened %d cards, want 2", cp.count())
@@ -2317,7 +2335,9 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 		// A concurrent call using only the symlink spelling joins the same card.
 		polled := cp.pollCount("cp-1")
 		done2 := make(chan []confine.AccessReview, 1)
-		go func() { done2 <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, linkTarget, "sym-link")) }()
+		go func() {
+			done2 <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, linkTarget, "sym-link"))
+		}()
 		testutil.WaitFor(t, "symlink spelling joins cp-1", func() bool { return cp.pollCount("cp-1") > polled+1 })
 		if cp.count() != 1 {
 			t.Fatalf("two spellings opened %d cards, want 1", cp.count())
@@ -2334,10 +2354,9 @@ func TestTypedAskKeysMissingFolderSymlinkAndControlPlane(t *testing.T) {
 	t.Run("control_plane_concurrent_calls_do_not_share_card", func(t *testing.T) {
 		broker, cp, _, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
 		target := filepath.Join(outsideDir, "host-config.yaml")
-		binding := confine.ControlPlaneAccessBinding{
-			Path: target, ResolvedPath: target, Access: confine.AccessRead,
-			Subject: confine.ControlPlaneStateTree, ParentIdentity: "parent-1", EntryIdentity: "inode:2",
-		}
+		testutil.FailErr(t, "write control-plane fixture", os.WriteFile(target, []byte("k: v\n"), 0o600))
+		binding, err := confine.CaptureControlPlaneAccess(target, confine.AccessRead, confine.ControlPlaneAccessScope{})
+		testutil.FailErr(t, "CaptureControlPlaneAccess", err)
 		mkInput := func(callID string) controlPlaneReviewInput {
 			return controlPlaneReviewInput{
 				identity:   confine.ControlPlaneInvocation{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: callID, ExecutionID: "exec-" + callID},
