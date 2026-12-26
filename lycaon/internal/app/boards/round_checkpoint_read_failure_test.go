@@ -135,13 +135,14 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 	// The migration records the number of owners before any of their
 	// references can be released. Only a sole owner can use the folder ID.
 	for _, owners := range []int{1, 2} {
-		_, err := database.ExecContext(ctx, `UPDATE worker_rounds SET checkpoint_id = NULL,
-			legacy_folder_owners = ? WHERE job_id = ?`, owners, job2)
-		testutil.FailErr(t, "load migrated round", err)
 		migrated := *round1Task
-		migrated.ID = job2
+		migrated.ID = enqueue(fmt.Sprintf("migrated with %d owners", owners))
+		_, err := database.ExecContext(ctx, `INSERT INTO worker_rounds
+			(worker_id, ordinal, job_id, execution_target, operation_id, created_at, settled_at, legacy_folder_owners)
+			VALUES (?, ?, ?, 'local', ?, ?, ?, ?)`, receipt.WorkerID, 3+owners, migrated.ID, "upgrade-"+migrated.ID, stamp, stamp, owners)
+		testutil.FailErr(t, "load migrated round", err)
 		_, manifest, found, readErr := session.OpenTaskCheckpointStore(ctx, &migrated, "")
-		releaseErr := workerrecords.CheckBranchRelease(ctx, queries, job2)
+		releaseErr := workerrecords.CheckBranchRelease(ctx, queries, migrated.ID)
 		if owners == 1 {
 			if readErr != nil || !found || manifest.CheckpointID != "chk-round-2" || releaseErr != nil {
 				t.Fatalf("sole owner: checkpoint=%q found=%v read=%v release=%v", manifest.CheckpointID, found, readErr, releaseErr)
