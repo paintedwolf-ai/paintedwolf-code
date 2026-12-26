@@ -43862,10 +43862,11 @@ components:
     OverlayMergePlan:
       x-go-generate: true
       type: object
-      required:
-        - pending_count
       additionalProperties: false
       properties:
+        unreadable:
+          type: string
+          description: Reason the pending results are unavailable. No counts or paths accompany it.
         pending_count:
           type: integer
           minimum: 0
