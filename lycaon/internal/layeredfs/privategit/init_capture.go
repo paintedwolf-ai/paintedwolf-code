@@ -321,7 +321,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 	}()
 	go func() {
 		defer wg.Done()
-		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, gitNames)
+		digest, iErr := stageCapturedIndex(gitRoot, stageRoot)
 		if iErr != nil {
 			setErr(iErr)
 			return

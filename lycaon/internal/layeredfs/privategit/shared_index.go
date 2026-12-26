@@ -2,6 +2,7 @@ package privategit
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +17,7 @@ func CopyIndex(gitDir, stageDir string) error {
 		return err
 	}
 	defer func() { _ = source.Close() }()
-	names, locked, err := readDirEntryNamesFromRoot(source)
+	_, locked, err := readDirEntryNamesFromRoot(source)
 	if err != nil {
 		return err
 	}
@@ -28,51 +29,68 @@ func CopyIndex(gitDir, stageDir string) error {
 		return err
 	}
 	defer func() { _ = stage.Close() }()
-	_, err = stageCapturedIndex(source, stage, names)
+	_, err = stageCapturedIndex(source, stage)
 	return err
 }
 
-func stageCapturedIndex(source, stage *os.Root, names map[string]bool) (string, error) {
-	if !names["index"] {
+func stageCapturedIndex(source, stage *os.Root) (string, error) {
+	if _, err := source.Lstat("index"); os.IsNotExist(err) {
 		return "absent", nil
+	} else if err != nil {
+		return "", err
 	}
-	// Git resolves a split index against its shared files beside the index.
-	for name := range names {
-		if strings.HasPrefix(name, "sharedindex.") {
-			if _, err := copyIndexFile(source, stage, name); err != nil {
-				return "", err
-			}
-		}
-	}
-	raw, err := copyIndexFile(source, stage, "index")
+	// Git publishes shared files before the index naming them. Take the index
+	// first, then discover its siblings, and install it only once they are staged.
+	index, info, err := readIndexFile(source, "index")
 	if err != nil {
 		return "", err
 	}
-	return sha256HexBytes(raw), nil
+	entries, err := fs.ReadDir(source.FS(), ".")
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, "sharedindex.") {
+			continue
+		}
+		raw, shared, err := readIndexFile(source, name)
+		if err != nil {
+			return "", err
+		}
+		if err := writeIndexFile(stage, raw, shared); err != nil {
+			return "", err
+		}
+	}
+	if err := writeIndexFile(stage, index, info); err != nil {
+		return "", err
+	}
+	return sha256HexBytes(index), nil
 }
 
-func copyIndexFile(source, stage *os.Root, name string) ([]byte, error) {
+func readIndexFile(source *os.Root, name string) ([]byte, fs.FileInfo, error) {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, `/\`) {
-		return nil, ErrUnauthorizedGitTarget
+		return nil, nil, ErrUnauthorizedGitTarget
 	}
 	raw, opened, err := readBoundedRegularFromRoot(source, name, maxGitIndexBytes)
 	if err != nil {
-		return nil, err
+		return nil, nil, &fs.PathError{Op: "read", Path: name, Err: err}
 	}
 	current, err := source.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !os.SameFile(opened, current) || !opened.ModTime().Equal(current.ModTime()) ||
 		opened.Size() != current.Size() || int64(len(raw)) != current.Size() {
-		return nil, fmt.Errorf("%w: source Git index changed during capture", layeredfs.ErrGitPending)
+		return nil, nil, fmt.Errorf("%w: source Git index %s changed during capture", layeredfs.ErrGitPending, name)
 	}
-	if err := stage.WriteFile(name, raw, 0o600); err != nil {
-		return nil, err
+	return raw, opened, nil
+}
+
+func writeIndexFile(stage *os.Root, raw []byte, info fs.FileInfo) error {
+	if err := stage.WriteFile(info.Name(), raw, 0o600); err != nil {
+		return err
 	}
 	// Git checks racy entries against the timestamp of the index it read.
-	if err := stage.Chtimes(name, opened.ModTime(), opened.ModTime()); err != nil {
-		return nil, err
-	}
-	return raw, nil
+	return stage.Chtimes(info.Name(), info.ModTime(), info.ModTime())
 }
