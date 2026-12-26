@@ -181,6 +181,16 @@ func TestMaterializedStackedChainReachesAGrandchild(t *testing.T) {
 	fixture.completeWithChange(t, child, func() {
 		testutil.FailErr(t, "add in child", os.WriteFile(filepath.Join(child.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
 	})
+	root, ctx := child.WorkspaceRoot, t.Context()
+	for range 2 {
+		testutil.FailErr(t, "evict child", fixture.manager.EvictWorkerBranch(ctx, root, nil))
+		rebuilt, err := fixture.manager.RebuildRecoveredBranch(ctx, root)
+		if err != nil || !rebuilt {
+			t.Fatalf("restore child: rebuilt=%v, %v", rebuilt, err)
+		}
+		assertFileHolds(t, filepath.Join(root, "main.go"), "package parent\n")
+		assertFileHolds(t, filepath.Join(root, "child.go"), "package child\n")
+	}
 	grandchild := fixture.claimChild(t, child.ID)
 	assertFileHolds(t, filepath.Join(grandchild.WorkspaceRoot, "main.go"), "package parent\n")
 	assertFileHolds(t, filepath.Join(grandchild.WorkspaceRoot, "child.go"), "package child\n")
