@@ -36,7 +36,7 @@ func TestReviewAdmissionRejectsIncompleteSubjectsBeforeJobInsertion(t *testing.T
 	for i, raw := range []string{"{", "null", "{}", `{"result_id":"result"}`, `{"checkpoint_id":"checkpoint"}`} {
 		job := fmt.Sprintf("review-%d", i)
 		spec := workerrecords.RoundSpec{JobID: job, ExecutionTarget: "local", ReviewSubject: []byte(raw)}
-		_, _, err := f.store.StartWorkerRound(t.Context(), f.coord, op("create-"+job), op("start-"+job), w.WorkerID, workerrecords.WorkerSpec{}, spec, func(context.Context, *sql.Tx) error {
+		_, _, err := f.store.StartWorkerRound(t.Context(), f.coord, op("create-"+job), op("start-"+job), op("review-"+job), w.WorkerID, workerrecords.WorkerSpec{}, spec, func(context.Context, *sql.Tx) error {
 			t.Fatalf("inserted job for unreadable subject %s", raw)
 			return nil
 		})

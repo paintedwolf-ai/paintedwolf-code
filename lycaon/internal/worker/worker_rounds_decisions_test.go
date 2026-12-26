@@ -1151,3 +1151,141 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		t.Fatalf("explicit cancel job proofs=%d wakes=%d, want 1 and 0", harness.proofs[cancelJobID], harness.wakes[cancelJobID])
 	}
 }
+
+// TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice proves
+// that starting a review worker accounts for the reviewed result in the same
+// SQLite transaction as worker, held job, and round creation, survives two
+// consecutive SettleLeftHeldJobs restarts, and leaves an unrelated held job
+// untouched.
+func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *testing.T) {
+	ctx := t.Context()
+	f := roundsNewRoundsFixture(t, 4)
+	var accountedJobs []string
+	f.ops.Accounted = func(_ string, jobIDs []string) {
+		accountedJobs = append(accountedJobs, jobIDs...)
+	}
+
+	f.insertChildSession(t, "rev-atomic-prod-child", "implementer")
+	prod, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-rev-atomic-prod"}, workerrecords.WorkerSpec{
+		Name: "producer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "rev-atomic-prod-child",
+	})
+	testutil.FailErr(t, "create producer", err)
+	testutil.FailErr(t, "insert producer job", f.queue.store.InsertTask(ctx, api.WorkerTask{
+		ID: "rev-atomic-prod-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord", ChildSessionID: "rev-atomic-prod-child",
+		AgentType: "implementer", Status: api.WorkerStatusRunning, ExecutionTarget: api.ExecutionTargetLocal,
+		Prompt: "work", Brief: "work",
+	}))
+	_, err = f.records.AdmitRound(ctx, f.coord, workerrecords.Op{ID: "admit-rev-atomic-prod"}, prod.WorkerID, workerrecords.RoundSpec{
+		JobID: "rev-atomic-prod-job", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit producer round", err)
+	reviewHandle := f.settleJobWithCheckpoint(t, "rev-atomic-prod-job", "cp-rev-atomic")
+
+	// Seed an unrelated held job (held for decision) beside the review starts.
+	testutil.FailErr(t, "insert unrelated held job", f.queue.store.InsertTask(ctx, api.WorkerTask{
+		ID: "unrelated-held-job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "rounds-coord",
+		AgentType: "implementer", Status: api.WorkerStatusHeld, HoldReason: string(workerstate.HeldForDecision),
+		ExecutionTarget: api.ExecutionTargetLocal, Prompt: "wait", Brief: "wait",
+	}))
+
+	execSQL := func(stmt string) {
+		t.Helper()
+		_, err := f.db.ExecContext(ctx, stmt)
+		testutil.FailErr(t, stmt, err)
+	}
+	restartTwice := func(stage string) {
+		t.Helper()
+		testutil.FailErr(t, stage+" restart 1", f.queue.SettleLeftHeldJobs(ctx))
+		testutil.FailErr(t, stage+" restart 2", f.queue.SettleLeftHeldJobs(ctx))
+		unrelated, ok := f.queue.reads.Get("unrelated-held-job")
+		if !ok || unrelated.Status != api.WorkerStatusHeld || unrelated.HoldReason != string(workerstate.HeldForDecision) {
+			t.Fatalf("%s: unrelated held job = %+v (ok=%v), want held/decision", stage, unrelated, ok)
+		}
+	}
+	isAccounted := func() bool {
+		t.Helper()
+		var count int
+		testutil.FailErr(t, "check disposition", f.db.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM worker_result_dispositions WHERE result_id = ? AND accounted_at IS NOT NULL AND accounted_at != ''`,
+			reviewHandle).Scan(&count))
+		return count > 0
+	}
+	callReview := func(callID, name string) (string, error) {
+		raw, _, err := f.runTool(t, "task", callID, map[string]any{
+			"agent_type": "repo-researcher",
+			"name":       name,
+			"scope":      map[string]any{"mode": "read"},
+			"review_of":  reviewHandle,
+			"brief":      roundsBrief("review producer changes"),
+		}, false)
+		return raw, err
+	}
+
+	// Step 1: break off before worker_jobs insert -> rolls back completely.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_job BEFORE INSERT ON worker_jobs BEGIN SELECT RAISE(ABORT, 'crash before job'); END;`)
+	if _, err := callReview("rev-call-job-1", "rev-alpha"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_job")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_job;`)
+	restartTwice("crash_before_job")
+	if isAccounted() {
+		t.Fatal("review source was accounted despite crash before job")
+	}
+	if _, err := f.records.Resolve(ctx, f.coord, "rev-alpha"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		t.Fatalf("rev-alpha after crash before job = %v, want ErrWorkerNotFound", err)
+	}
+
+	// Step 2: break off before worker_rounds insert -> rolls back completely.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_round BEFORE INSERT ON worker_rounds BEGIN SELECT RAISE(ABORT, 'crash before round'); END;`)
+	if _, err := callReview("rev-call-round-1", "rev-beta"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_round")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_round;`)
+	restartTwice("crash_before_round")
+	if isAccounted() {
+		t.Fatal("review source was accounted despite crash before round")
+	}
+	if _, err := f.records.Resolve(ctx, f.coord, "rev-beta"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		t.Fatalf("rev-beta after crash before round = %v, want ErrWorkerNotFound", err)
+	}
+
+	// Step 3: break off before worker_result_dispositions insert -> rolls back completely.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_account BEFORE INSERT ON worker_result_dispositions BEGIN SELECT RAISE(ABORT, 'crash before account'); END;`)
+	if _, err := callReview("rev-call-account-1", "rev-gamma"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_account")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_account;`)
+	restartTwice("crash_before_account")
+	if isAccounted() {
+		t.Fatal("review source was accounted despite crash before account")
+	}
+	if _, err := f.records.Resolve(ctx, f.coord, "rev-gamma"); !errors.Is(err, workerrecords.ErrWorkerNotFound) {
+		t.Fatalf("rev-gamma after crash before account = %v, want ErrWorkerNotFound", err)
+	}
+
+	// Step 4: break off after transaction commits, before StartHeldJob/ReleaseAdmitted.
+	// Both restarts release rev-delta to pending and preserve the committed accounting.
+	execSQL(`CREATE TEMP TRIGGER rev_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
+	if _, err := callReview("rev-call-release-1", "rev-delta"); err == nil {
+		t.Fatal("review task succeeded despite rev_crash_before_release")
+	}
+	execSQL(`DROP TRIGGER rev_crash_before_release;`)
+	restartTwice("crash_before_release")
+	if !isAccounted() {
+		t.Fatal("review source was NOT accounted after transaction committed and restart settled rev-delta")
+	}
+	deltaWorker, err := f.records.Resolve(ctx, f.coord, "rev-delta")
+	testutil.FailErr(t, "resolve rev-delta", err)
+	deltaRounds, err := f.records.Rounds(ctx, f.coord, deltaWorker.ID)
+	testutil.FailErr(t, "rev-delta rounds", err)
+	if len(deltaRounds) != 1 {
+		t.Fatalf("rev-delta rounds = %d, want 1", len(deltaRounds))
+	}
+	deltaJob, ok := f.queue.reads.Get(deltaRounds[0].JobID)
+	if !ok || deltaJob.Status != api.WorkerStatusPending {
+		t.Fatalf("rev-delta job after restart = %+v (ok=%v), want pending", deltaJob, ok)
+	}
+	if len(accountedJobs) == 0 {
+		t.Fatal("in-memory Accounted hook did not fire after transaction commit")
+	}
+}

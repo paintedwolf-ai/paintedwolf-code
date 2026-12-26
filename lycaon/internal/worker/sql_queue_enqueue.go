@@ -23,7 +23,7 @@ func (q *SQLQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, er
 
 // EnqueueWithProjectID enqueues a task scoped to a project id.
 func (q *SQLQueue) EnqueueWithProjectID(ctx context.Context, projectID string, task api.WorkerTask) (string, error) {
-	return q.enqueueWithInsert(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, _ func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	return q.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, _ func(ctx context.Context, tx *sql.Tx) error) (string, error) {
 		return prepared.ID, q.store.InsertTask(ctx, prepared)
 	})
 }
@@ -37,18 +37,13 @@ func (q *SQLQueue) EnqueueWithTx(
 	task api.WorkerTask,
 	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
 ) (string, error) {
-	return q.enqueueWithInsert(ctx, projectID, task, write)
-}
-
-func (q *SQLQueue) enqueueWithInsert(
-	ctx context.Context,
-	projectID string,
-	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
-) (string, error) {
 	var jobID string
 	err := q.WithTaskAdmission(ctx, task, func() error {
-		if current, ok := q.idempotentTask(ctx, task); ok {
+		current, ok, err := q.idempotentTask(ctx, task)
+		if err != nil {
+			return err
+		}
+		if ok {
 			err := compareTaskReceipt(current, task)
 			if err == nil && current.Status == api.WorkerStatusPending {
 				q.NotifyRunnable()
@@ -63,7 +58,11 @@ func (q *SQLQueue) enqueueWithInsert(
 			return insertTask(ctx, q.store.queries.WithTx(tx), task)
 		})
 		if err != nil {
-			if current, ok := q.idempotentTask(ctx, task); ok {
+			current, ok, lookupErr := q.idempotentTask(ctx, task)
+			if lookupErr != nil {
+				return errors.Join(err, lookupErr)
+			}
+			if ok {
 				receiptErr := compareTaskReceipt(current, task)
 				if receiptErr == nil && current.Status == api.WorkerStatusPending {
 					q.NotifyRunnable()
@@ -82,12 +81,15 @@ func (q *SQLQueue) enqueueWithInsert(
 	return jobID, err
 }
 
-func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool) {
+func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool, error) {
 	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceToolCallID) == "" {
-		return nil, false
+		return nil, false, nil
 	}
 	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceToolCallID)
-	return current, err == nil && current != nil
+	if err != nil {
+		return nil, false, err
+	}
+	return current, current != nil, nil
 }
 
 func compareTaskReceipt(current *api.WorkerTask, proposed api.WorkerTask) error {
