@@ -1,104 +1,98 @@
-package worker_test
+package worker
 
 import (
-	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func loadTasks(tasks []api.WorkerTask) func(context.Context) ([]api.WorkerTask, error) {
-	return func(context.Context) ([]api.WorkerTask, error) { return tasks, nil }
-}
+func TestSettlementWithoutDisposalEvidence(t *testing.T) {
+	for _, end := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
+		for _, fault := range []string{"metadata", "parent", "project"} {
+			t.Run(string(end)+"/"+fault, func(t *testing.T) {
+				ctx := t.Context()
+				selector := platform.NewSelector(platform.Config{})
+				selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
+					return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
+				}
+				selector.Confinement = nil
+				f := newLayeredWorkerFixture(t, selector)
+				f.manager.WithRecovery(openFixtureRecovery(t, f.branches))
+				task := f.claim(t)
+				q := f.queue
+				root := task.WorkspaceRoot
+				dir := enginepaths.MetaDirForBranchRoot(root)
+				meta, err := workspace.LoadJobMeta(dir)
+				testutil.FailErr(t, "read branch", err)
+				switch fault {
+				case "metadata":
+					testutil.FailErr(t, "damage branch record", os.WriteFile(filepath.Join(dir, "state.json"), []byte("{"), 0o600))
+				case "parent":
+					testutil.FailErr(t, "release live parent layers", f.manager.SettleBranchRuntime(ctx, task.ID, root))
+					orphan := meta
+					orphan.ParentCheckpointIDs = []string{"absent"}
+					testutil.FailErr(t, "record disconnected parent", workspace.WriteJobMeta(dir, orphan))
+				case "project":
+					testutil.FailErr(t, "disconnect project", os.Rename(f.source, f.source+".offline"))
+				}
 
-func TestReconcileProjectSandboxesRetainsActiveWriteSandboxes(t *testing.T) {
-	sandboxRoot := t.TempDir()
-	primary := t.TempDir()
-	live := enginepaths.JobBranchDir(sandboxRoot, primary, "live-run")
-	merged := enginepaths.JobBranchDir(sandboxRoot, primary, "merged")
-	for _, dir := range []string{live, merged} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			testutil.FailErr(t, "mkdir sandbox", err)
+				switch end {
+				case api.WorkerStatusFailed:
+					if won, err := q.Fail(ctx, task, errors.New("interrupted")); !won || err != nil {
+						t.Fatalf("fail: won=%v err=%v", won, err)
+					}
+				case api.WorkerStatusCanceled:
+					err := q.Cancel(ctx, task.ID, &api.WorkerResult{Status: "canceled"})
+					if (err != nil) != (fault == "metadata") {
+						t.Fatalf("cancel: %v", err)
+					}
+				case api.WorkerStatusComplete:
+					won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
+					if fault == "project" {
+						if !won || err != nil {
+							t.Fatalf("complete disconnected branch: won=%v err=%v", won, err)
+						}
+					} else if won || err == nil {
+						t.Fatalf("accepted unreadable branch: won=%v err=%v", won, err)
+					} else if won, err = q.Fail(ctx, task, err); !won || err != nil {
+						t.Fatalf("settle failed completion: won=%v err=%v", won, err)
+					}
+				}
+
+				fresh := NewSQLServices(f.db, 4).Queue
+				got, ok, err := fresh.reads.ReadTask(ctx, task.ID)
+				if err != nil || !ok || got.WorkspaceRoot != root || got.MergeStatus == api.WorkerMergeStatusPending {
+					t.Fatalf("lost or published branch: job=%+v err=%v", got, err)
+				}
+				assertFileHolds(t, filepath.Join(root, "main.go"), "package main\n")
+				if fault == "project" {
+					testutil.FailErr(t, "reconnect project", os.Rename(f.source+".offline", f.source))
+				} else {
+					testutil.FailErr(t, "restore branch record", workspace.WriteJobMeta(dir, meta))
+				}
+				testutil.FailErr(t, "release runtime", f.manager.SettleBranchRuntime(ctx, task.ID, root))
+				f.reconcileAttachedProject(t, fresh)
+				paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, got.WorkspaceRoot)
+				if !handled || err != nil || len(paths) != 0 {
+					t.Fatalf("reopen: paths=%v handled=%v err=%v", paths, handled, err)
+				}
+			})
 		}
 	}
-
-	tasks := []api.WorkerTask{
-		{ID: "live-run", Status: api.WorkerStatusRunning, WorkspaceRoot: live, Scope: writeScope()},
-		{ID: "merged", Status: api.WorkerStatusComplete, WorkspaceRoot: merged, Scope: writeScope(), MergeStatus: api.WorkerMergeStatusMerged},
-	}
-
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
-	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
-	if removed != 1 {
-		t.Fatalf("removed = %d want 1 terminal sandbox", removed)
-	}
-	if _, err := os.Stat(live); err != nil {
-		testutil.FailErr(t, "live sandbox", err)
-	}
-	if _, err := os.Stat(merged); !os.IsNotExist(err) {
-		t.Fatal("merged sandbox should be removed")
-	}
 }
 
-func TestReconcileProjectSandboxesRetainsWorkersFromOtherProjectID(t *testing.T) {
-	sandboxRoot := t.TempDir()
-	primary := t.TempDir()
-	live := enginepaths.JobBranchDir(sandboxRoot, primary, "live-run")
-	if err := os.MkdirAll(live, 0o755); err != nil {
-		testutil.FailErr(t, "mkdir sandbox", err)
-	}
-
-	tasks := []api.WorkerTask{{
-		ID:            "live-run",
-		ProjectID:     "other-project-id",
-		Status:        api.WorkerStatusRunning,
-		WorkspacePath: primary,
-		WorkspaceRoot: live,
-		Scope:         writeScope(),
-	}}
-
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), nil)
-	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
-	if removed != 0 {
-		t.Fatalf("removed = %d want 0 when active write worker retains sandbox", removed)
-	}
-	if _, err := os.Stat(live); err != nil {
-		testutil.FailErr(t, "live sandbox", err)
-	}
-}
-
-// An open worker's current lane and the lane a pending result names survive
-// reconciliation although no job is named for them; a lane no state names is
-// removed.
-func TestReconcileProjectSandboxesRetainsWorkerLanes(t *testing.T) {
-	sandboxRoot := t.TempDir()
-	primary := t.TempDir()
-	current := enginepaths.JobBranchDir(sandboxRoot, primary, "worker-a.2")
-	pending := enginepaths.JobBranchDir(sandboxRoot, primary, "worker-a.1")
-	stale := enginepaths.JobBranchDir(sandboxRoot, primary, "worker-b.1")
-	for _, dir := range []string{current, pending, stale} {
-		testutil.FailErr(t, "mkdir lane", os.MkdirAll(dir, 0o755))
-	}
-	tasks := []api.WorkerTask{{
-		ID: "job-1", Status: api.WorkerStatusComplete, WorkspaceRoot: pending, Scope: writeScope(), MergeStatus: api.WorkerMergeStatusPending,
-	}}
-	lanes := func(context.Context) ([]string, error) { return []string{current}, nil }
-
-	removed, err := worker.ReconcileProjectSandboxes(context.Background(), sandboxRoot, primary, nil, loadTasks(tasks), lanes)
-	testutil.FailErr(t, "ReconcileProjectSandboxes", err)
-	if removed != 1 {
-		t.Fatalf("removed = %d want only the unnamed lane", removed)
-	}
-	for _, kept := range []string{current, pending} {
-		if _, err := os.Stat(kept); err != nil {
-			testutil.FailErr(t, "retained lane", err)
-		}
-	}
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Fatal("a lane no state names should be removed")
+func (f *layeredWorkerFixture) reconcileAttachedProject(t *testing.T, fresh *SQLQueue) {
+	t.Helper()
+	removed, err := workspace.ReconcileStaleSandboxes(t.Context(), f.branches, f.source, f.manager.SettleBranchRuntime, fresh.Branches.ReferencedBranchNames)
+	if err != nil || removed != 0 {
+		t.Fatalf("reconcile attached project: removed=%d err=%v", removed, err)
 	}
 }

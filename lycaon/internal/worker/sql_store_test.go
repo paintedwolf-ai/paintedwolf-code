@@ -115,52 +115,6 @@ func TestSQLStoreProgressIsScopedToWorkerJob(t *testing.T) {
 	}
 }
 
-func TestSQLStoreListByWorkspacePathMatchesSandboxBucket(t *testing.T) {
-	sqlDB := testdbfixture.Open(t, "store.db")
-
-	store := NewSQLStore(sqlDB)
-	dir := t.TempDir()
-	testdbseed.InsertProject(t, sqlDB, "project-a")
-	testdbseed.InsertProject(t, sqlDB, "project-b")
-	ctx := context.Background()
-
-	task := api.WorkerTask{
-		ProjectID:       "project-a",
-		WorkspacePath:   dir,
-		AgentType:       "implementer",
-		Prompt:          "fixture",
-		Brief:           "fixture",
-		ExecutionTarget: api.ExecutionTargetLocal,
-		Status:          api.WorkerStatusRunning,
-		Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"src"}},
-	}
-	if err := store.InsertTask(ctx, task); err != nil {
-		testutil.FailErr(t, "InsertTask", err)
-	}
-
-	task.ID = "unrelated"
-	task.WorkspacePath = t.TempDir()
-	testutil.FailErr(t, "insert unrelated workspace", store.InsertTask(ctx, task))
-	_, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[1]' WHERE id = 'unrelated'`)
-	testutil.FailErr(t, "isolate workspace payload", err)
-	filtered, err := store.ListByWorkspacePath(ctx, dir, api.WorkerStatusComplete)
-	testutil.FailErr(t, "filter workspace status", err)
-	if len(filtered) != 0 {
-		t.Fatalf("completed jobs = %+v", filtered)
-	}
-
-	byPath, err := store.ListByWorkspacePath(ctx, dir+"/")
-	testutil.FailErr(t, "ListByWorkspacePath", err)
-	if len(byPath) != 1 {
-		t.Fatalf("byPath len = %d want 1", len(byPath))
-	}
-	byOtherProject, err := store.List(ctx, "project-b")
-	testutil.FailErr(t, "List project-b", err)
-	if len(byOtherProject) != 0 {
-		t.Fatalf("project-b list = %d want 0", len(byOtherProject))
-	}
-}
-
 func TestInsertTaskRejectsUnknownStatus(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "store.db")
 	store := NewSQLStore(sqlDB)

@@ -144,7 +144,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SecretIgnores: deps.Approvals.SecretIgnores, ManagedSecrets: deps.Approvals.ManagedSecrets, MutationGate: deps.Core.MutationGate, Registry: deps.Core.Projects,
 		ProjectRules: deps.Source.ProjectRules, ScanCadence: deps.Scans.ScanCadence, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
 		Settings: deps.Core.Settings, WorkerBranchRoot: s.workerBranchRoot,
-		Tasks: deps.Workflow.Tasks, Sources: &s.Sources, Git: &s.Admin.Git,
+		Branches: deps.Workflow.Branches, Sources: &s.Sources, Git: &s.Admin.Git,
 	})
 	s.Admin.HomeStart = homestartadmin.New(&s.responses, &s.background, homestartadmin.Deps{
 		Prepare: deps.Core.Sessions.FocusHomePreparation,

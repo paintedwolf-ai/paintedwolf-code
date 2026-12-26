@@ -1260,39 +1260,6 @@ func (q *Queries) LatestRoundJobForJob(ctx context.Context, jobID string) (strin
 	return job_id, err
 }
 
-const listOpenWorkerLaneRefs = `-- name: ListOpenWorkerLaneRefs :many
-SELECT p.preparation_ref
-FROM worker_workspace_preparations p
-JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
-`
-
-// The current lane of every open worker.
-func (q *Queries) ListOpenWorkerLaneRefs(ctx context.Context) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, listOpenWorkerLaneRefs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []string
-	for rows.Next() {
-		var preparation_ref string
-		if err := rows.Scan(&preparation_ref); err != nil {
-			return nil, err
-		}
-		items = append(items, preparation_ref)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listPendingCoordinatorMessageWorkers = `-- name: ListPendingCoordinatorMessageWorkers :many
 SELECT w.id, w.name, CAST(COALESCE(MIN(m.created_at), '') AS TEXT) AS oldest_unread_at
 FROM workers w
@@ -1369,6 +1336,45 @@ func (q *Queries) ListRecentSettledWorkerResultIDsBefore(ctx context.Context, ar
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReferencedWorkerBranches = `-- name: ListReferencedWorkerBranches :many
+WITH terminal AS (SELECT CAST(?1 AS TEXT) AS statuses)
+SELECT p.preparation_ref
+FROM worker_workspace_preparations p
+JOIN workers w ON w.id = p.worker_id
+WHERE w.closed_at IS NULL
+  AND p.preparation_ref != ''
+  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id)
+UNION ALL
+SELECT COALESCE(NULLIF(workspace_relpath, ''), id)
+FROM worker_jobs, terminal
+WHERE COALESCE(workspace_relpath, '') != ''
+   OR status NOT IN (SELECT value FROM json_each(terminal.statuses))
+`
+
+// Read job bindings and lanes in one snapshot. Before publication the job's own ID names its tree.
+func (q *Queries) ListReferencedWorkerBranches(ctx context.Context, terminalStatuses string) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listReferencedWorkerBranches, terminalStatuses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var preparation_ref string
+		if err := rows.Scan(&preparation_ref); err != nil {
+			return nil, err
+		}
+		items = append(items, preparation_ref)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
