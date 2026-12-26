@@ -153,10 +153,11 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		if err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
+		if result, err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
 			reportMetadataOnce(ctx, enginepaths.MetaDirForBranchRoot(logical), err)
+		} else if result == metadataGone {
+			removeBranchLocks(stateRoot, logical)
 		}
-		removeBranchLocks(stateRoot, logical)
 	} else if err != nil {
 		return err
 	}
@@ -165,52 +166,50 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 
 // Placement writes only a layout here. It has no authority over a
 // restored checkpoint, another worker's record or additional files.
-func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string) error {
+func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string) (metadataResult, error) {
 	dir := enginepaths.MetaDirForBranchRoot(logical)
 	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return metadataGone, nil
 	}
 	if err != nil {
-		return err
+		return metadataKept, err
 	}
 	if !info.IsDir() {
-		return ErrBranchRetained
+		return metadataKept, ErrBranchRetained
 	}
 	path := jobMetaPath(dir)
 	info, err = os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		_, removeErr := removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
-		return removeErr
+		return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
 	}
 	if err != nil {
-		return err
+		return metadataKept, err
 	}
 	if !info.Mode().IsRegular() {
-		return ErrBranchRetained
+		return metadataKept, ErrBranchRetained
 	}
 	key, job := branchIdentity(logical)
 	root, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, key, job)
 	if err != nil {
-		return err
+		return metadataKept, err
 	}
 	if !placed || root != physical {
-		return ErrBranchRetained
+		return metadataKept, ErrBranchRetained
 	}
 	meta, err := readJobRecord(dir)
 	if err != nil {
-		return err
+		return metadataKept, err
 	}
 	if !reflect.DeepEqual(meta, JobMeta{FormatVersion: JobMetaFormatV1, Roots: meta.Roots}) {
-		return ErrBranchRetained
+		return metadataKept, ErrBranchRetained
 	}
 	for _, source := range meta.Roots {
 		if enginepaths.ProjectKey(source.Path) == key {
-			_, removeErr := removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
-			return removeErr
+			return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
 		}
 	}
-	return ErrBranchRetained
+	return metadataKept, ErrBranchRetained
 }
 
 // placedTreeSuperseded reports a placed tree that restore replaced with one in
