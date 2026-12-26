@@ -132,6 +132,11 @@ func inspectLiveOverlayChanges(ctx context.Context, task *api.WorkerTask, roots 
 		}
 		return promotionstate.FilterOverlayPromoteCandidatePaths(paths), nil
 	}
+	return InspectBaselineChanges(ctx, task, roots)
+}
+
+// InspectBaselineChanges compares the branch to the baseline recorded when this round began.
+func InspectBaselineChanges(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) ([]string, error) {
 	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 	if err != nil {
 		return nil, err
@@ -263,56 +268,6 @@ func OverlayAwaitingPromote(ctx context.Context, task *api.WorkerTask) bool {
 	defer cancel()
 	paths, err := InspectOverlayChanges(ctx, task, nil, "")
 	return err != nil || len(paths) > 0
-}
-
-// OverlayWorkspaceDivergencePaths compares the overlay or published checkpoint with the live project.
-func OverlayWorkspaceDivergencePaths(task *api.WorkerTask, roots []projectroot.RootRef) []string {
-	if task == nil || !task.EffectiveScope().IsWrite() {
-		return nil
-	}
-	if _, manifest, hasCheckpoint, err := OpenTaskCheckpointStore(task, ""); err == nil && hasCheckpoint {
-		return checkpointManifestChangedPaths(manifest, roots)
-	}
-	overlay := strings.TrimSpace(task.WorkspaceRoot)
-	if overlay == "" || !OverlayWorkspaceAvailable(task) {
-		return nil
-	}
-	if paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(context.Background(), overlay); handled && err == nil {
-		if len(roots) > 1 {
-			return FilterOverlayPromoteCandidatePathsForRoots(roots, paths)
-		}
-		return promotionstate.FilterOverlayPromoteCandidatePaths(paths)
-	}
-	if len(roots) > 1 {
-		projSnap, err := SnapshotWorkspaceFromRoots(roots)
-		if err != nil {
-			return nil
-		}
-		changed := DiffBranchWorkspaceSnapshot(roots, overlay, projSnap)
-		return FilterOverlayPromoteCandidatePathsForRoots(roots, changed)
-	}
-	projDir := task.WorkspacePath
-	if len(roots) == 1 {
-		projDir = roots[0].Path
-	}
-	projSnap, err := SnapshotWorkspace(projDir)
-	if err != nil {
-		return nil
-	}
-	var changed []string
-	if len(projSnap) == 0 {
-		overlaySnap, err := SnapshotWorkspace(overlay)
-		if err != nil {
-			return nil
-		}
-		changed = make([]string, 0, len(overlaySnap))
-		for rel := range overlaySnap {
-			changed = append(changed, rel)
-		}
-	} else {
-		changed = DiffWorkspaceSnapshot(overlay, projSnap)
-	}
-	return promotionstate.FilterOverlayPromoteCandidatePaths(changed)
 }
 
 // ResolveWorkerSummaryStatus keeps completed work open until its overlay is resolved.

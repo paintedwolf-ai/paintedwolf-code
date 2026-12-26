@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/session"
@@ -12,35 +13,30 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (b *BranchService) resolveWriteCompletionTarget(ctx context.Context, task *api.WorkerTask, result api.WorkerResult) (api.WorkerMergeStatus, bool, error) {
-	if !task.EffectiveScope().IsWrite() || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
-		return "", false, nil
+// RoundChanges carries the evidence used to settle a round to its criteria evaluation.
+type RoundChanges struct {
+	Paths []string
+	Err   error
+}
+
+func inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	if root == "" || !task.EffectiveScope().IsWrite() {
+		return RoundChanges{}
 	}
-	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-		paths, handled, err := workspace.OverlayWorkspaceDivergencePaths(ctx, root)
-		if err != nil {
-			return "", false, fmt.Errorf("worker %s: inspect changes: %w", task.ID, err)
-		}
-		if handled {
-			if len(paths) > 0 {
-				return api.WorkerMergeStatusPending, false, nil
-			}
-			return api.WorkerMergeStatusAborted, true, nil
-		}
+	layout, err := workspace.LoadBranchLayout(root)
+	if err != nil {
+		return RoundChanges{Err: err}
 	}
-	switch {
-	case session.OverlayAwaitingPromote(ctx, task):
-		return api.WorkerMergeStatusPending, false, nil
-	case b.overlayDivergesFromProject(ctx, task):
-		workerWorkspaceLog.Warn("write overlay retained despite empty baseline diff",
-			"job_id", task.ID, "branch_root", strings.TrimSpace(task.WorkspaceRoot))
-		return api.WorkerMergeStatusPending, false, nil
-	default:
-		return api.WorkerMergeStatusAborted, true, nil
+	paths, handled, err := workspace.InspectSettlingBranch(ctx, root)
+	if err == nil && !handled {
+		paths, err = session.InspectBaselineChanges(ctx, task, layout.Roots)
 	}
+	return RoundChanges{Paths: paths, Err: err}
 }
 
 type branchCompletion struct {
+	changes      RoundChanges
 	task         *api.WorkerTask
 	mergeStatus  api.WorkerMergeStatus
 	teardown     bool
@@ -53,17 +49,23 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if err != nil {
 		return branchCompletion{}, err
 	}
-	mergeStatus, teardown, err := b.resolveWriteCompletionTarget(ctx, task, result)
-	if err != nil {
-		return branchCompletion{}, err
+	changes := inspectRound(ctx, task)
+	if !task.EffectiveScope().IsWrite() || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
+		return branchCompletion{task: task, changes: changes}, nil
 	}
-	if teardown && b.keepWorkspace(ctx, task) {
-		teardown = false
+	if changes.Err != nil {
+		return branchCompletion{}, fmt.Errorf("worker %s: inspect changes: %w", task.ID, changes.Err)
+	}
+	if len(changes.Paths) == 0 {
+		return branchCompletion{
+			task: task, changes: changes, mergeStatus: api.WorkerMergeStatusAborted,
+			teardown: !b.keepWorkspace(ctx, task),
+		}, nil
 	}
 	overlayPath, checkpointID := "", ""
 	// Checkpoint-backed views publish directly; baseline-backed branches capture their delta.
 	// A budget-exceeded overlay stays unsealed for review.
-	if mergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
+	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
 		checkpointID, err = publishRound(ctx, task)
 		if err != nil {
 			return branchCompletion{}, fmt.Errorf("worker %s: publish checkpoint: %w", task.ID, err)
@@ -82,12 +84,13 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 			}
 		}
 	}
-	return branchCompletion{task: task, mergeStatus: mergeStatus, teardown: teardown, overlayPath: overlayPath, checkpointID: checkpointID}, nil
+	return branchCompletion{task: task, changes: changes, mergeStatus: api.WorkerMergeStatusPending, overlayPath: overlayPath, checkpointID: checkpointID}, nil
 }
 
 // Only a published checkpoint makes changes pending. Unsaved work and
 // shared lanes keep their folder without offering it for promotion.
 type keptChanges struct {
+	changes      RoundChanges
 	checkpointID string
 	unsaved      error
 	held         bool
@@ -113,7 +116,22 @@ func (b *BranchService) keepWorkspace(ctx context.Context, task *api.WorkerTask)
 		workerWorkspaceLog.Warn("keeping workspace because its round could not be read", "job_id", task.ID, "error", err)
 		return true
 	}
-	return held
+	if held || task.WorkspaceRoot == "" {
+		return held
+	}
+	// A disconnected project may leave the branch as the only accessible copy.
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	if err != nil {
+		return true
+	}
+	for _, root := range roots {
+		dir, err := os.OpenRoot(root.Path)
+		if err != nil {
+			return true
+		}
+		_ = dir.Close()
+	}
+	return false
 }
 
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) keptChanges {
@@ -121,12 +139,12 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 		return keptChanges{}
 	}
 	if task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
-		status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{})
-		if err != nil {
-			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", err)
-			return keptChanges{unsaved: err}
+		changes := inspectRound(ctx, task)
+		if changes.Err != nil {
+			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
+			return keptChanges{changes: changes, unsaved: changes.Err}
 		}
-		if status == api.WorkerMergeStatusPending {
+		if len(changes.Paths) != 0 {
 			id, err := publishRound(ctx, task)
 			if err == nil && id == "" {
 				err = fmt.Errorf("worker %s has changes without a checkpoint publisher", task.ID)
@@ -134,7 +152,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 			if err != nil {
 				workerWorkspaceLog.Warn("ended round kept its branch without a checkpoint", "job_id", task.ID, "error", err)
 			}
-			return keptChanges{checkpointID: id, unsaved: err}
+			return keptChanges{changes: changes, checkpointID: id, unsaved: err}
 		}
 	}
 	return keptChanges{held: b.keepWorkspace(ctx, task)}

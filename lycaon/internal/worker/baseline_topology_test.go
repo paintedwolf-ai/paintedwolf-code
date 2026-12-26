@@ -123,6 +123,10 @@ func TestSealedRoundCanLandAfterAnUnchangedRoundOnTheSameBranch(t *testing.T) {
 			t.Fatalf("complete %s: won=%v err=%v", id, won, err)
 		}
 		assertFileHolds(t, filepath.Join(branch, "main.go"), edit)
+		got, ok, err := f.queue.reads.ReadTask(ctx, id)
+		if err != nil || !ok || (got.MergeStatus == api.WorkerMergeStatusPending) != (id == "first") {
+			t.Fatalf("round %s = %+v, err=%v", id, got, err)
+		}
 	}
 	svc := newMergeServiceForFixture(t, f)
 	svc.Lanes = lanes

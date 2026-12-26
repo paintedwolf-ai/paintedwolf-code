@@ -60,10 +60,6 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	if len(changed) != 2 || changed[0] != "checkpointed.go" || changed[1] != "deleted.go" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [checkpointed.go deleted.go]", changed)
 	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
-	if len(div) != 2 || div[0] != "checkpointed.go" || div[1] != "deleted.go" {
-		t.Fatalf("OverlayWorkspaceDivergencePaths = %v, want [checkpointed.go deleted.go]", div)
-	}
 }
 
 func TestCheckpointRefImportValidatesReachableObjectsConflictsAndWorktreeGitdir(t *testing.T) {
@@ -454,10 +450,6 @@ func TestOverlayPromoteConsultsLayeredConsumerDivergenceWithoutFullBaseline(t *t
 		t.Fatalf("InspectOverlayChanges = %v, want %v", changed, want)
 	}
 
-	div := session.OverlayWorkspaceDivergencePaths(task, rootRefs)
-	if !reflect.DeepEqual(div, want) {
-		t.Fatalf("OverlayWorkspaceDivergencePaths = %v, want %v", div, want)
-	}
 	if !session.OverlayAwaitingPromote(ctx, task) {
 		t.Fatalf("expected OverlayAwaitingPromote=true when layered view has private changes")
 	}
