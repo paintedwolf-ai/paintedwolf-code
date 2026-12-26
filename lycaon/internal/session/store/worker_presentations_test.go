@@ -281,7 +281,7 @@ func TestWorkerPresentationSummaryStandingInHistory(t *testing.T) {
 	execTurn, err := st.Turns.BeginTurn(ctx, TurnStart{
 		SessionID: sess.ID,
 		ProjectID: testdbseed.DefaultProjectID,
-		Origin:    TurnOriginUserPrompt,
+		Origin:    TurnOriginUser,
 		InputJSON: "{}",
 	})
 	testutil.FailErr(t, "begin turn", err)

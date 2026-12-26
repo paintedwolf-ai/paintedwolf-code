@@ -1,7 +1,6 @@
 package progressclosure_test
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -88,7 +87,7 @@ func runProgressClosureProperty(t *testing.T, pipeline *oar.GuardPipeline, seed 
 	turnExec, err := repos.Turns.BeginTurn(ctx, sessionstore.TurnStart{
 		SessionID: sessID,
 		ProjectID: testdbseed.DefaultProjectID,
-		Origin:    sessionstore.TurnOriginUserPrompt,
+		Origin:    sessionstore.TurnOriginUser,
 		InputJSON: "{}",
 	})
 	testutil.FailErr(t, "begin turn", err)

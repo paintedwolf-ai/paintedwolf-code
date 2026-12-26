@@ -580,8 +580,6 @@ func (f *workerToolsFixture) settleRound(t *testing.T, workerID, jobID string) {
 // rounds keep that subject while its agent stays sealed.
 func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	f := newWorkerToolsFixture(t)
-	var accounted []string
-	f.ops.Accounted = func(_ string, jobs []string) { accounted = append(accounted, jobs...) }
 	testutil.FailErr(t, "register task", RegisterTaskTool(f.reg, TaskToolDeps{
 		Queue: f.queue, Agents: orchestrationtest.Registry(t), Workers: DefaultWorkersConfig(),
 		WorkerRecords: f.records, Reviews: f.ops, Plan: plantest.New(t, plantest.Deps(f.records)),
@@ -621,8 +619,8 @@ func TestTaskStartsAReviewerOnASealedResult(t *testing.T) {
 	for _, d := range ds {
 		reviewedAccounted = reviewedAccounted || (d.ResultID == "result-job-1" && d.AccountedAt != "")
 	}
-	if !reviewedAccounted || len(accounted) != 1 || accounted[0] != "job-1" {
-		t.Fatalf("review did not account for its subject: %+v %v", ds, accounted)
+	if !reviewedAccounted {
+		t.Fatalf("review did not account for its subject: %+v", ds)
 	}
 
 	// The reviewer's next round reads the same result; its agent is sealed.

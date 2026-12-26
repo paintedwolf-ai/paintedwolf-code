@@ -13,37 +13,38 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
 	"github.com/lycaon/lycaon/internal/prompts"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func newClosureGuardManager(t *testing.T, store progress.Store) *Host {
+func newClosureGuardManager(t *testing.T, store progress.Store) (*Host, *sessionstore.Repositories) {
 	t.Helper()
 	guidance.SetGuidanceRenderer(prompts.NewGuidanceRenderer(prompts.NewFileTemplateEngineLayers(prompts.PromptLayers{})))
 	hints, err := guidance.LoadHintConfigStock()
 	testutil.FailErr(t, "load hint registry", err)
 	rejectFmt := guidance.NewStaticRejectFormatter(hints)
-	mgr, _ := newTestManager(t)
+	mgr, repos := newTestManager(t)
 	mgr.SetRejectFormatter(rejectFmt)
 	mgr.SetProgressStore(store)
 	mgr.SetOARPipeline(testCoordinatorPreInvokePipeline(t), oar.NewRenderer(rejectFmt, nil))
-	return mgr
+	return mgr, repos
 }
 
-func seedPresentedWorkerResult(t *testing.T, mgr *Host, rootID, workerName, jobID, handle string) {
+func seedPresentedWorkerResult(t *testing.T, repos *sessionstore.Repositories, rootID, workerName, jobID, handle string) {
 	t.Helper()
 	ctx := t.Context()
-	db := mgr.DB
+	db := repos.DB()
 	_, _ = db.ExecContext(ctx, `INSERT OR IGNORE INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, root_session_id)
 VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?)`,
 		rootID, testdbseed.DefaultProjectID, rootID)
 	_, err := db.ExecContext(ctx, `
 INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
 VALUES (?, ?, ?, 'implementer', 'complete', 'do work', 'do work', '2026-01-01T00:00:00Z');
-INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, created_at, updated_at)
-VALUES (?, ?, ?, ?, 'implementer', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, created_at, updated_at)
+VALUES (?, ?, ?, ?, 'implementer', 'write', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
 INSERT INTO worker_rounds (worker_id, ordinal, job_id, brief, operation_id, created_at, settled_at)
 VALUES (?, COALESCE((SELECT MAX(ordinal)+1 FROM worker_rounds WHERE worker_id = ?), 1), ?, 'do work', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
 INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
@@ -103,10 +104,10 @@ func TestProgressClosureRejectWhenOwedAndNothingClosed(t *testing.T) {
 		progress.RowSpec{Label: "step b"},
 		progress.RowSpec{Label: "step c"},
 	)
-	mgr := newClosureGuardManager(t, store)
+	mgr, repos := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
 
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 	skip, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
 	if err == nil || skip {
 		t.Fatalf("skip=%v err=%v", skip, err)
@@ -132,9 +133,9 @@ func TestProgressClosureAccumulatesCompletedWork(t *testing.T) {
 		progress.RowSpec{Label: "step a"},
 		progress.RowSpec{Label: "step b"},
 	)
-	mgr := newClosureGuardManager(t, store)
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
-	seedPresentedWorkerResult(t, mgr, "root-1", "second", "job-2", "second#1")
+	mgr, repos := newClosureGuardManager(t, store)
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "second", "job-2", "second#1")
 	rec, err := mgr.Coordinator.ProgressClosure.Reconciliation(t.Context(), "root-1")
 	testutil.FailErr(t, "reconciliation", err)
 	if rec == nil || len(rec.Jobs) != 2 || rec.Jobs[0] != "job-1" || rec.Jobs[1] != "job-2" || len(rec.Settled) != 2 {
@@ -145,9 +146,9 @@ func TestProgressClosureAccumulatesCompletedWork(t *testing.T) {
 func TestProgressClosureRejectBlocksWriteWhenOwed(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
+	mgr, repos := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 	skip, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "write")
 	if err == nil || skip {
 		t.Fatalf("write should reject when owed; skip=%v err=%v", skip, err)
@@ -157,9 +158,9 @@ func TestProgressClosureRejectBlocksWriteWhenOwed(t *testing.T) {
 func TestProgressClosureRejectAllowsReadWhenOwed(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
+	mgr, repos := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "read")
 	if err != nil || block {
 		t.Fatalf("read must allow; block=%v err=%v", block, err)
@@ -172,9 +173,9 @@ func TestProgressClosureAllowsDispatchAfterAccount(t *testing.T) {
 		progress.RowSpec{Label: "step a", State: "done"},
 		progress.RowSpec{Label: "step b"},
 	)
-	mgr := newClosureGuardManager(t, store)
+	mgr, repos := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 	actor := workerrecords.Actor{SessionID: "root-1", Role: workerrecords.RoleCoordinator, PrincipalID: "root-1"}
 	_, err := mgr.WorkerRecords.AccountResult(t.Context(), actor, workerrecords.Op{ID: "ack-1"}, "first#1")
 	testutil.FailErr(t, "account result", err)
@@ -191,7 +192,7 @@ func TestProgressClosureAllowsDispatchAfterAccount(t *testing.T) {
 func TestProgressClosureRejectSilentWhenNothingOwed(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
+	mgr, _ := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
 	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
 	if err != nil || block {
@@ -209,9 +210,9 @@ func TestProgressClosureAllowsWhenNoOpenSteps(t *testing.T) {
 		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
 	)
 
-	mgr := newClosureGuardManager(t, store)
+	mgr, repos := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "root-1"}
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
 	if err != nil || block {
 		t.Fatalf("zero open steps must allow; block=%v err=%v", block, err)
@@ -221,9 +222,9 @@ func TestProgressClosureAllowsWhenNoOpenSteps(t *testing.T) {
 func TestProgressClosureRejectSkipsWorkerChild(t *testing.T) {
 	store := progresstest.New(t, "root-1")
 	progresstest.SeedRows(t, store, "root-1", progress.RowSpec{Label: "step a"})
-	mgr := newClosureGuardManager(t, store)
+	mgr, repos := newClosureGuardManager(t, store)
 	sess := &api.Session{ID: "child-1", ParentSessionID: "root-1"}
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 	block, err := closureGuardPreInvoke(t, mgr, sess, "root-1", "task")
 	if err != nil || block {
 		t.Fatalf("worker child must allow; block=%v err=%v", block, err)
@@ -236,8 +237,8 @@ func TestProgressClosureRowEditsDoNotClearWithoutHandleAck(t *testing.T) {
 		progress.RowSpec{Label: "step a"},
 		progress.RowSpec{Label: "step b"},
 	)
-	mgr := newClosureGuardManager(t, store)
-	seedPresentedWorkerResult(t, mgr, "root-1", "first", "job-1", "first#1")
+	mgr, repos := newClosureGuardManager(t, store)
+	seedPresentedWorkerResult(t, repos, "root-1", "first", "job-1", "first#1")
 
 	progresstest.UpdateRows(t, store, "root-1",
 		progress.UpdateRowSpec{ID: seeded.Rows[0].ID, State: progresstest.State("done")},
