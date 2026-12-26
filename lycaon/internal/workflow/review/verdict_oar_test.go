@@ -1,7 +1,9 @@
 package review
 
 import (
+	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -58,7 +60,8 @@ func TestWorkflowVerdictRefusalsRetainPolicyOccurrenceAndStructuredCause(t *test
 			}
 			failure := plane.RejectObservation(ctx, "submit_verdict", "coordinator", nil, reject)
 			refusal, ok := guidance.RefusalFromError(failure)
-			if !ok || refusal.Code().String() != code || toolrejection.AsToolReject(failure) != reject || !carriesRuleCopy(refusal.Copy) {
+			got := toolrejection.AsToolReject(failure)
+			if !ok || refusal.Code().String() != code || !errors.Is(failure, reject) || got == nil || got.Code != reject.Code || !reflect.DeepEqual(got.Data, reject.Data) || !carriesRuleCopy(refusal.Copy) {
 				t.Fatalf("lost evaluated refusal or original cause: %v", failure)
 			}
 			if count := pipeline.Counters().Get(t.Name(), rule.Qualified(), oar.CounterFire); count != 1 {

@@ -15,7 +15,7 @@ const refusalPackage = "internal/toolrejection"
 // Family is the rule table for refusal extraction.
 var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.Invariant{{
 	Name:    "refusals-are-changed-only-as-copies",
-	Claim:   "Outside internal/toolrejection, code extracts *toolrejection.ToolReject from errors only through toolrejection.AsToolReject so every caller receives an isolated copy.",
+	Claim:   "Outside internal/toolrejection, code extracts *toolrejection.ToolReject from errors only through toolrejection.AsToolReject (which returns a Clone) and does not assign directly through a *ToolReject parameter or receiver.",
 	Anchors: []invariants.Anchor{invariants.Decl(refusalPackage, "ToolReject"), invariants.Func(refusalPackage, "AsToolReject")},
 	Check: func(r *invariants.Run) {
 		rejectPkg := r.TypedPackage(refusalPackage).Types
@@ -37,8 +37,8 @@ var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.I
 
 func checkFile(r *invariants.Run, pkg *invariants.TypedPackage, file *ast.File, reject *types.Named) {
 	funcName := pkg.Types.Path()
-	var walk func(ast.Node, string)
-	walk = func(n ast.Node, fn string) {
+	var walk func(ast.Node, string, map[*types.Var]bool)
+	walk = func(n ast.Node, fn string, params map[*types.Var]bool) {
 		if n == nil {
 			return
 		}
@@ -48,8 +48,13 @@ func checkFile(r *invariants.Run, pkg *invariants.TypedPackage, file *ast.File, 
 			if node.Recv != nil && len(node.Recv.List) > 0 {
 				fn = pkg.Types.Path() + "." + receiverName(node.Recv.List[0].Type) + "." + node.Name.Name
 			}
+			params = collectRejectParams(pkg, node.Recv, node.Type.Params, reject)
+		case *ast.FuncLit:
+			params = collectRejectParams(pkg, nil, node.Type.Params, reject)
+		case *ast.AssignStmt:
+			checkAssign(r, pkg, node, fn, params)
 		case *ast.CallExpr:
-			checkCall(r, pkg, node, fn, reject)
+			checkCall(r, pkg, node, fn, reject, params)
 		case *ast.TypeAssertExpr:
 			if node.Type != nil && matchesToolRejectPtr(pkg.Info.TypeOf(node.Type), reject) {
 				r.ReportAt(node.Pos(), fn, "%s extracts *toolrejection.ToolReject by type assertion; use toolrejection.AsToolReject", fn)
@@ -71,16 +76,91 @@ func checkFile(r *invariants.Run, pkg *invariants.TypedPackage, file *ast.File, 
 			if child == nil || child == n {
 				return true
 			}
-			walk(child, fn)
+			walk(child, fn, params)
 			return false
 		})
 	}
-	walk(file, funcName)
+	walk(file, funcName, nil)
 }
 
-func checkCall(r *invariants.Run, pkg *invariants.TypedPackage, call *ast.CallExpr, fn string, reject *types.Named) {
+func collectRejectParams(pkg *invariants.TypedPackage, recv, fieldList *ast.FieldList, reject *types.Named) map[*types.Var]bool {
+	var out map[*types.Var]bool
+	add := func(fl *ast.FieldList) {
+		if fl == nil {
+			return
+		}
+		for _, field := range fl.List {
+			for _, name := range field.Names {
+				if v, ok := pkg.Info.Defs[name].(*types.Var); ok && matchesToolRejectPtr(v.Type(), reject) {
+					if out == nil {
+						out = map[*types.Var]bool{}
+					}
+					out[v] = true
+				}
+			}
+		}
+	}
+	add(recv)
+	add(fieldList)
+	return out
+}
+
+func paramVar(pkg *invariants.TypedPackage, expr ast.Expr, params map[*types.Var]bool) *types.Var {
+	if len(params) == 0 {
+		return nil
+	}
+	id, ok := expr.(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	if v, ok := pkg.Info.Uses[id].(*types.Var); ok && params[v] {
+		return v
+	}
+	return nil
+}
+
+func isParamData(pkg *invariants.TypedPackage, expr ast.Expr, params map[*types.Var]bool) bool {
+	sel, ok := expr.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Data" && paramVar(pkg, sel.X, params) != nil
+}
+
+func isCloneCall(expr ast.Expr) bool {
+	call, ok := expr.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "Clone" && len(call.Args) == 0
+}
+
+func checkAssign(r *invariants.Run, pkg *invariants.TypedPackage, stmt *ast.AssignStmt, fn string, params map[*types.Var]bool) {
+	if len(params) == 0 {
+		return
+	}
+	for i, lhs := range stmt.Lhs {
+		if sel, ok := lhs.(*ast.SelectorExpr); ok && paramVar(pkg, sel.X, params) != nil {
+			r.ReportAt(lhs.Pos(), fn, "%s assigns directly to a *toolrejection.ToolReject parameter field; clone it first", fn)
+			continue
+		}
+		if idx, ok := lhs.(*ast.IndexExpr); ok && isParamData(pkg, idx.X, params) {
+			r.ReportAt(lhs.Pos(), fn, "%s writes directly into a *toolrejection.ToolReject parameter Data map; clone it first", fn)
+			continue
+		}
+		if v := paramVar(pkg, lhs, params); v != nil && i < len(stmt.Rhs) && isCloneCall(stmt.Rhs[i]) {
+			delete(params, v)
+		}
+	}
+}
+
+func checkCall(r *invariants.Run, pkg *invariants.TypedPackage, call *ast.CallExpr, fn string, reject *types.Named, params map[*types.Var]bool) {
 	id := callIdent(call.Fun)
 	if id == nil {
+		return
+	}
+	if builtin, ok := pkg.Info.Uses[id].(*types.Builtin); ok && (builtin.Name() == "delete" || builtin.Name() == "clear") {
+		if len(call.Args) >= 1 && isParamData(pkg, call.Args[0], params) {
+			r.ReportAt(call.Pos(), fn, "%s mutates a *toolrejection.ToolReject parameter Data map with %s; clone it first", fn, builtin.Name())
+		}
 		return
 	}
 	obj, ok := pkg.Info.Uses[id].(*types.Func)

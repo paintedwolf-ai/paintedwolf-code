@@ -20,7 +20,7 @@ import (
 )
 
 // ToolReject carries a structured tool-failure observation.
-// Functions taking *ToolReject as a parameter read it.
+// Functions outside toolrejection do not assign directly through a *ToolReject parameter or receiver.
 type ToolReject struct {
 	// FindingBreakerBlocked is set only by the finding audit on a blocking escalation.
 	FindingBreakerBlocked bool                                 `json:"-"`
@@ -279,7 +279,8 @@ func RenderRejectBlock(
 	return guidance.NewRefusal(code, block).WithDetails(data, nil).WithCause(cause)
 }
 
-// Clone returns a refusal that shares nothing changeable with the original.
+// Clone deep-copies the refusal, its Data map, and nested maps, slices, and
+// structs via hostfact.CloneValue; pointers stored inside Data remain shared.
 // Its Data is never nil.
 func (e *ToolReject) Clone() *ToolReject {
 	clone := *e
@@ -334,7 +335,7 @@ func Restate(cause, refusal error) error {
 
 func (r *restated) Unwrap() []error { return []error{r.refusal, r.error} }
 
-// AsToolReject returns a deep copy of the structured refusal carried by err.
+// AsToolReject returns a Clone of the structured refusal carried by err.
 func AsToolReject(err error) *ToolReject {
 	if err == nil {
 		return nil

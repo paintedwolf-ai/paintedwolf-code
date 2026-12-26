@@ -2,12 +2,10 @@ package toolfeedback
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/policycode"
-	"github.com/lycaon/lycaon/internal/testutil/testpath"
-	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools"
+	"errors"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,8 +13,12 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/testpath"
+	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -128,11 +130,12 @@ func TestHTTPRejectCopyPreservesReasonAndRetryDecision(t *testing.T) {
 		for _, reason := range []string{"remote ended the response", "fixture permanently unavailable"} {
 			reject := &toolrejection.ToolReject{Code: policycode.HttpRequestFailed, Retryable: retryable, Data: map[string]any{"reason": reason, "retryable": retryable}}
 			err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "http_request", "implement", nil, reject)
-			if err == nil || !strings.Contains(err.Error(), reason) || toolrejection.AsToolReject(err) != reject {
+			got := toolrejection.AsToolReject(err)
+			if err == nil || !strings.Contains(err.Error(), reason) || !errors.Is(err, reject) || got == nil || got.Code != reject.Code || !reflect.DeepEqual(got.Data, reject.Data) {
 				t.Fatalf("lost failure facts: %v", err)
 			}
 			refusal, ok := guidance.RefusalFromError(err)
-			if !ok || refusal.Copy == nil || toolrejection.AsToolReject(err).Retryable != retryable {
+			if !ok || refusal.Copy == nil || got.Retryable != retryable {
 				t.Fatalf("lost retry metadata or frozen recovery: %v", err)
 			}
 			recoveries[retryable] = refusal.Copy["fix"]
@@ -143,7 +146,8 @@ func TestHTTPRejectCopyPreservesReasonAndRetryDecision(t *testing.T) {
 	}
 	reject := &toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"reason": "loopback address was not authorized"}}
 	err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "http_request", "implement", nil, reject)
-	if err == nil || !strings.Contains(err.Error(), "loopback address was not authorized") || toolrejection.AsToolReject(err) != reject {
+	got := toolrejection.AsToolReject(err)
+	if err == nil || !strings.Contains(err.Error(), "loopback address was not authorized") || !errors.Is(err, reject) || got == nil || got.Code != reject.Code || !reflect.DeepEqual(got.Data, reject.Data) {
 		t.Fatalf("lost destination denial reason: %v", err)
 	}
 }
@@ -160,7 +164,7 @@ func TestFileRejectsPreserveObservedFailure(t *testing.T) {
 			if !strings.Contains(err.Error(), "Code: READ_PATH_NOT_FOUND") || !strings.Contains(err.Error(), "src/missing.py") {
 				t.Fatalf("missing path misreported: %v", err)
 			}
-			if toolrejection.AsToolReject(err) != reject {
+			if got := toolrejection.AsToolReject(err); !errors.Is(err, reject) || got == nil || got.Code != reject.Code || !reflect.DeepEqual(got.Data, reject.Data) {
 				t.Fatalf("typed cause changed: %v", err)
 			}
 		})
@@ -204,7 +208,7 @@ func TestArgumentCheckFactsExcludeOperationalFailures(t *testing.T) {
 		t.Fatal("[OAR-FACT-10] operational failure was reported as an argument check")
 	}
 	err := bp.RejectFromObservation(t.Context(), oar.AnchorToolRejected, "http_request", "implement", nil, operational)
-	if err == nil || toolrejection.AsToolReject(err) != operational || !strings.Contains(err.Error(), "response transfer interrupted") {
+	if got := toolrejection.AsToolReject(err); err == nil || !errors.Is(err, operational) || got == nil || got.Code != operational.Code || !reflect.DeepEqual(got.Data, operational.Data) || !strings.Contains(err.Error(), "response transfer interrupted") {
 		t.Fatalf("lost operational diagnostics or typed cause: %v", err)
 	}
 }

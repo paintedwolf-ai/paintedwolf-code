@@ -102,6 +102,25 @@ type rejectValueConstraint interface {
 		"errors.As implementation target.(**ToolReject) passes": {
 			source: `func f(target any) bool { _, ok := target.(**toolrejection.ToolReject); return ok }`,
 		},
+		"direct field assignment on *ToolReject parameter violates": {
+			source: `func f(r *toolrejection.ToolReject) { r.Data = map[string]any{} }`,
+			sites:  1,
+		},
+		"direct Data map write on *ToolReject parameter violates": {
+			source: `func f(r *toolrejection.ToolReject) { r.Data["k"] = 1 }`,
+			sites:  1,
+		},
+		"delete on *ToolReject parameter Data violates": {
+			source: `func f(r *toolrejection.ToolReject) { delete(r.Data, "k") }`,
+			sites:  1,
+		},
+		"clear on *ToolReject parameter Data violates": {
+			source: `func f(r *toolrejection.ToolReject) { clear(r.Data) }`,
+			sites:  1,
+		},
+		"cloned *ToolReject parameter write passes": {
+			source: `func f(r *toolrejection.ToolReject) { r = r.Clone(); r.Data["k"] = 1 }`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
