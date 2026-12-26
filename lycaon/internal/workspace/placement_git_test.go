@@ -3,12 +3,18 @@
 package workspace
 
 import (
+	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -50,8 +56,14 @@ func TestPlacedGitRepositoriesSurviveRebuild(t *testing.T) {
 	}
 	checkRepos := func() {
 		t.Helper()
+		meta := enginepaths.MetaDirForBranchRoot(root)
 		for dir, want := range repos {
 			repo := filepath.Join(root, dir)
+			same, err := fspath.SameFilesystem(meta, filepath.Join(repo, ".git"))
+			testutil.FailErr(t, "compare placed metadata and Git volumes", err)
+			if !same {
+				t.Fatalf("metadata %q and repository %q are on different filesystems", meta, repo)
+			}
 			if got := strings.TrimSpace(gittest.Run(t, repo, "show", "HEAD:source")); got != want {
 				t.Fatalf("repository %s contains %q, want %q", dir, got, want)
 			}
@@ -75,4 +87,78 @@ func TestPlacedGitRepositoriesSurviveRebuild(t *testing.T) {
 		t.Fatalf("recovered library edit = %q, %v", body, err)
 	}
 	testutil.FailErr(t, "destroy rebuilt branch", f.mgr.DestroyWorkerWorkspace(ctx, &Binding{ID: binding.ID, Root: root}))
+}
+
+type stopBeforeGitInstall struct {
+	adapter.Adapter
+	record string
+}
+
+const seedPreparedExit = 73
+
+func (a stopBeforeGitInstall) Prepare(ctx context.Context, req adapter.PrepareRequest) (*adapter.PreparedView, error) {
+	view, err := a.Adapter.Prepare(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	for _, repo := range view.SeededGitRepos {
+		if err := os.WriteFile(a.record, []byte(repo.PrivateMetaDir), 0o600); err != nil {
+			return nil, err
+		}
+		// Leave the placement exactly as an engine exit before adoption would.
+		os.Exit(seedPreparedExit)
+	}
+	return view, nil
+}
+
+func TestPlacedGitPreparationRestartsBeforeInstall(t *testing.T) {
+	const job = "interrupted-git"
+	if state := os.Getenv("PW_GIT_SEED_TEST_STATE"); state != "" {
+		selector := platform.NewSelector(platform.Config{})
+		selector.MaterializedAdapter = stopBeforeGitInstall{selector.MaterializedAdapter, filepath.Join(state, "seed-path")}
+		mgr := NewManager(enginepaths.WorkerBranchesRootUnder(state), selector, Filesystem{CloneFile: testvolume.CopyAsClone})
+		_, err := mgr.CreateWorkerWorkspace(t.Context(), os.Getenv("PW_GIT_SEED_TEST_PROJECT"), job)
+		t.Fatalf("worker did not stop before install: %v", err)
+	}
+
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	project := volume.Dir(t, "source")
+	writeTree(t, project, map[string]string{"file": "first"})
+	gittest.InitCommit(t, project, "first")
+	f := newPlacementFixture(t, Filesystem{CloneFile: testvolume.CopyAsClone})
+	exe, err := os.Executable()
+	testutil.FailErr(t, "locate test binary", err)
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestPlacedGitPreparationRestartsBeforeInstall$")
+	cmd.Env = append(os.Environ(), "PW_GIT_SEED_TEST_STATE="+f.state, "PW_GIT_SEED_TEST_PROJECT="+project)
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != seedPreparedExit {
+		t.Fatalf("interrupted preparation: %v, %s", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.state, "seed-path"))
+	testutil.FailErr(t, "locate interrupted seed", err)
+	seed := string(raw)
+	_, err = os.Stat(filepath.Join(seed, "HEAD"))
+	testutil.FailErr(t, "read interrupted seed", err)
+	writeTree(t, project, map[string]string{"file": "second"})
+	gittest.CommitAll(t, project, "second")
+
+	_, err = f.mgr.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "recover on restart", err)
+	binding, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, job)
+	testutil.FailErr(t, "restart preparation", err)
+	meta := enginepaths.MetaDirForBranchRoot(binding.Root)
+	if !fspath.NewRootMatcher(meta).Contains(seed) {
+		t.Fatalf("seed %q was outside placed metadata %q", seed, meta)
+	}
+	if _, err := os.Lstat(seed); !os.IsNotExist(err) {
+		t.Fatalf("interrupted seed still present: %v", err)
+	}
+	if got := strings.TrimSpace(gittest.Run(t, binding.Root, "show", "HEAD:file")); got != "second" {
+		t.Fatalf("worker used stale repository: %q", got)
+	}
+	testutil.FailErr(t, "destroy restarted branch", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 }
