@@ -481,10 +481,9 @@ def native_wea_selection(changed):
     return sorted({NATIVE_WEA_SOURCES[path] for path in changed if path in NATIVE_WEA_SOURCES})
 
 
-def prepare_native_wea(scope):
-    if not native_wea_selection(python_coverage.sources(ROOT, scope.paths)):
+def prepare_native_wea(selection, location):
+    if not selection:
         return
-    location = os.environ.get("PW_WEA_COVERAGE_STATE", "")
     if not Path(location).is_absolute():
         raise RuntimeError("native WEA preparation needs an absolute PW_WEA_COVERAGE_STATE")
     if change_report.git(ROOT, "status", "--porcelain").stdout:
@@ -498,6 +497,16 @@ def prepare_native_wea(scope):
         document_sha256 = hashlib.file_digest(document_core, "sha256").hexdigest()
     source = change_report.git(ROOT, "rev-parse", "HEAD").stdout.strip()
     receipt.write_text(json.dumps({"source": source, "document_core_sha256": document_sha256}), encoding="utf-8")
+
+
+def native_wea_environment(selection):
+    """What the selected families' suite reads. CI prepares the state before its lane goes offline."""
+    environment = {"PW_WEA_COVERAGE_SELECTION": ",".join(selection)}
+    if selection and not os.environ.get("PW_WEA_COVERAGE_STATE"):
+        location = str(artifact_root(ROOT) / "coverage" / "native-wea")
+        prepare_native_wea(selection, location)
+        environment["PW_WEA_COVERAGE_STATE"] = location
+    return environment
 
 
 def run_python(scope):
@@ -521,7 +530,7 @@ def run_python(scope):
     measured = f"{len(changed)} changed file(s)"
     measurements = python_coverage.measure(ROOT, changed, coverage_policy.python_suites(),
                                            artifact_root(ROOT) / "coverage" / "changes-python",
-                                           suite_env={"PW_WEA_COVERAGE_SELECTION": ",".join(native_wea_selection(changed))})
+                                           suite_env=native_wea_environment(native_wea_selection(changed)))
     if measurements is None:
         return [Finding("error", "python", "tests failed, so changed coverage was not measured; fix the tests above")], \
             True, measured
@@ -567,7 +576,8 @@ def main(arguments):
     if options.provision:
         return provision_go(scope)
     if options.prepare_native_wea:
-        prepare_native_wea(scope)
+        prepare_native_wea(native_wea_selection(python_coverage.sources(ROOT, scope.paths)),
+                           os.environ.get("PW_WEA_COVERAGE_STATE", ""))
         return 0
     findings, failed, measured = run(scope)
     if findings is None:

@@ -173,8 +173,10 @@ limits. Large `lycaon/internal` directories declare their character in
 modifies, against floors in [`coverage-policy.json`](../scripts/coverage-policy.json).
 Code a change does not touch never fails it. Go credits coverage from the
 packages that import a changed package and from child processes built with
-coverage; Python measures every interpreter its suites launch. Aggregate floors
-are local reports; changed coverage is the gate.
+coverage; Python measures every interpreter its suites launch. A change to the
+benchmark runners for workers or approvals is measured by running them against
+an engine built from the same commit, so commit it first. Aggregate floors are
+local reports; changed coverage is the gate.
 
 ### Structural defects
 
