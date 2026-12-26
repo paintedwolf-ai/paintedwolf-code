@@ -114,9 +114,6 @@ func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected s
 	if epoch == v.epoch && (initial || (v.watched && repochange.Coverage(v.Root.Path).Complete)) {
 		return nil
 	}
-	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests, completeListing); err != nil {
-		return err
-	}
 	v.epoch = epoch
 	return nil
 }
