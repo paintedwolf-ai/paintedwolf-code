@@ -308,7 +308,7 @@ func removeAgentPathExpected(ctx context.Context, tctx tools.ToolContext, target
 	return removeAgentPathWithExpected(ctx, tctx, target, memory, expected, nil)
 }
 
-func currentDiskRevision(role toolcontract.RevisionRole, rootID, rel, sha string, size int64) toolcontract.ExecutionRevision {
+func currentDiskRevision(role toolcontract.ExecutionRevisionRole, rootID, rel, sha string, size int64) toolcontract.ExecutionRevision {
 	return toolcontract.ExecutionRevision{
 		Role:           role,
 		Mode:           toolcontract.PublishedDiskRevision,
