@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"testing"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
@@ -56,14 +55,12 @@ func TestOverlayCaptureRebuildsTheBranchExactly(t *testing.T) {
 
 	// The worker's changes: an edit, a large edit, a deletion, a new file, a
 	// mode change, and a retargeted symlink.
-	later := time.Now().Add(time.Minute)
 	writeFile(t, filepath.Join(branch, "edit.txt"), []byte("after\n"), 0o644)
 	bigEdited := append(append([]byte(nil), large...), 'X')
 	writeFile(t, filepath.Join(branch, "big-edit.bin"), bigEdited, 0o644)
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(branch, "gone.txt")))
 	writeFile(t, filepath.Join(branch, "new/added.txt"), []byte("added\n"), 0o600)
 	testutil.FailErr(t, "chmod", os.Chmod(filepath.Join(branch, "tool.sh"), 0o644))
-	testutil.FailErr(t, "touch tool", os.Chtimes(filepath.Join(branch, "tool.sh"), later, later))
 	testutil.FailErr(t, "retarget", os.Remove(filepath.Join(branch, "alias")))
 	testutil.FailErr(t, "retarget", os.Symlink("edit.txt", filepath.Join(branch, "alias")))
 

@@ -66,8 +66,10 @@ func TestBaselineEvidence(t *testing.T) {
 			detail, detailErr := reader.ComparePath(ctx, roots, branch, "item")
 			overlay, sealErr := store.CaptureOverlay(ctx, "overlay", manifest, roots, branch)
 			if edit == "unknown" {
-				if deltaErr == nil || len(delta) != 0 || detailErr == nil || detail.Kind != "" || sealErr == nil || overlay.Path != "" {
-					t.Fatalf("missing evidence gave changes %v (%v), detail %v (%v), overlay %v (%v)", delta, deltaErr, detail, detailErr, overlay, sealErr)
+				testutil.FailErr(t, "seal legacy branch", sealErr)
+				dropErr := reader.EachChange(ctx, roots, branch, func(path string) error { t.Errorf("reported %q without evidence", path); return nil })
+				if dropErr == nil || len(delta) != 0 || detail.Kind != "" || overlay.Path == "" || overlay.Changed != 0 {
+					t.Fatalf("disposal error %v, missing evidence gave changes %v (%v), detail %v (%v), overlay %v (%v)", dropErr, delta, deltaErr, detail, detailErr, overlay, sealErr)
 				}
 				return
 			}
@@ -90,11 +92,36 @@ func BenchmarkCaptureOversized(b *testing.B) {
 	root, branch := b.TempDir(), b.TempDir()
 	store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(root, "source-content")), filepath.Join(root, "manifests"))
 	const size = 64 << 20
-	testutil.FailErr(b, "create large file", os.WriteFile(filepath.Join(branch, "large"), make([]byte, size), 0o644))
-	b.SetBytes(size)
-	b.ResetTimer()
-	for range b.N {
-		_, err := store.Capture(b.Context(), "job", workspacebaseline.Branch(singleRoots(), branch))
-		testutil.FailErr(b, "capture", err)
+	for _, name := range []string{"a", "b", "c", "d"} {
+		testutil.FailErr(b, "create large file", os.WriteFile(filepath.Join(branch, name), make([]byte, size/4), 0o644))
 	}
+	capture := func(b *testing.B) string {
+		manifest, err := store.Capture(b.Context(), "job", workspacebaseline.Branch(singleRoots(), branch))
+		testutil.FailErr(b, "capture", err)
+		return manifest
+	}
+	b.Run("capture", func(b *testing.B) {
+		for b.Loop() {
+			capture(b)
+		}
+	})
+	manifest := capture(b)
+	reader, err := workspacebaseline.Open(b.Context(), manifest, workspacebaseline.ContentStore(manifest))
+	testutil.FailErr(b, "open", err)
+	defer func() { _ = reader.Close() }()
+	b.Run("inspect", func(b *testing.B) {
+		for b.Loop() {
+			changes, err := reader.ChangeSet(b.Context(), singleRoots(), branch)
+			testutil.FailErr(b, "inspect", err)
+			if len(changes) != 0 {
+				b.Fatalf("unchanged files reported: %v", changes)
+			}
+		}
+	})
+	b.Run("seal", func(b *testing.B) {
+		for b.Loop() {
+			_, err := store.CaptureOverlay(b.Context(), "job", manifest, singleRoots(), branch)
+			testutil.FailErr(b, "seal", err)
+		}
+	})
 }
