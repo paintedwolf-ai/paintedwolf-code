@@ -2,6 +2,7 @@ package survey
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"maps"
 	"slices"
@@ -39,6 +40,7 @@ type DatabaseView struct {
 	blockedAtPin  bool
 	epoch         repochange.Epoch
 	watched       bool
+	rootIdentity  fs.FileInfo
 	history       *historyView
 	index         []graph.File
 	indexErr      error
@@ -128,6 +130,27 @@ func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, 
 	return v.scan(ctx, name)
 }
 
+type scanCollection struct {
+	files         []graph.File
+	added         map[string]databaseCapture
+	moduleItem    databaseCapture
+	manifests     manifestState
+	pinModule     bool
+	moduleBlocked bool
+	partial       bool
+	revoked       bool
+	walkErr       error
+}
+
+func (c *scanCollection) closeTentative() {
+	for _, s := range c.added {
+		s.close()
+	}
+	if c.moduleItem.close != nil {
+		c.moduleItem.close()
+	}
+}
+
 func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File, error) {
 	// Resolve the profile once per admitted scan. Recheck its scope before
 	// the first open. The graph retains the original context for every
@@ -140,7 +163,11 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		return nil, err
 	}
 	v.ensureScope()
-	if v.files == nil {
+	initial := v.files == nil
+	if initial {
+		if err := v.pinRootIdentity(); err != nil {
+			return nil, err
+		}
 		v.epoch = repochange.CurrentEpoch(v.Root.Path)
 		v.watched = repochange.Coverage(v.Root.Path).Complete
 		drafts, blocked, err := v.drafts(ctx)
@@ -152,10 +179,8 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		v.draftsAtPin = drafts
 		v.blockedAtPin = blocked
 		v.module.blocked = blocked
-	} else if !v.watched || !repochange.Coverage(v.Root.Path).Complete || !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		// A second materialization needs affirmative continuity. Reusing an
-		// already pinned path is safe even when full watch coverage is absent.
-		return nil, graph.ErrRevoked
+	} else if err := v.prepareContinuation(ctx); err != nil {
+		return nil, err
 	}
 	drafts := map[string]tools.EditorDocumentState{}
 	if selected == "" {
@@ -165,18 +190,70 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	}
 	moduleDraft := drafts["go.mod"]
 	delete(drafts, "go.mod")
-	pinModule := moduleDraft.Absent
-	var files []graph.File
-	partial := false
-	err = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
+	res := v.collectScan(ctx, selected, drafts, moduleDraft)
+	if res.revoked || errors.Is(res.walkErr, fs.ErrNotExist) {
+		res.closeTentative()
+		return nil, graph.ErrRevoked
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		res.closeTentative()
+		return nil, ctxErr
+	}
+	if selected == "" && res.pinModule && !res.partial && res.walkErr == nil {
+		for _, file := range res.files {
+			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
+				res.moduleItem, res.moduleBlocked = v.captureModule(ctx, moduleDraft, res.moduleBlocked)
+				break
+			}
+		}
+	}
+	complete := !res.partial && res.walkErr == nil
+	confirmSelected := ""
+	if complete {
+		confirmSelected = selected
+	}
+	if confirmErr := v.confirmRead(ctx, initial, confirmSelected, res.added, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
+		res.closeTentative()
+		return nil, confirmErr
+	}
+	maps.Copy(v.files, res.added)
+	v.module.blocked = res.moduleBlocked
+	if res.moduleItem.close != nil {
+		v.module.item = res.moduleItem
+	}
+	if selected != "" {
+		if res.walkErr != nil || res.partial {
+			v.narrow[selected] = graph.ErrInventoryPartial
+		} else {
+			v.narrow[selected] = nil
+		}
+		return res.files, v.narrow[selected]
+	}
+	return v.remember(ctx, res.files, res.walkErr != nil || res.partial)
+}
+
+func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
+	res := scanCollection{
+		added:         map[string]databaseCapture{},
+		pinModule:     moduleDraft.Absent,
+		moduleBlocked: v.module.blocked,
+	}
+	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
 		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
-		if selected == "" && (e.Path == "go.work" || e.Path == "vendor") {
-			v.module.blocked = true
+		if selected == "" {
+			switch e.Path {
+			case "go.work":
+				res.manifests.goWork = true
+				res.moduleBlocked = true
+			case "vendor":
+				res.manifests.vendor = true
+				res.moduleBlocked = true
+			}
 		}
 		if e.Path == "go.mod" && moduleDraft.Absent {
-			v.module.blocked = true
+			res.moduleBlocked = true
 		}
 		if e.IsSymlink || !v.admitsEntry(e.Path, e.IsDir) {
 			return sourcecatalog.WalkSkip
@@ -188,78 +265,76 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 			return sourcecatalog.WalkSkip
 		}
 		if selected == "" && e.Path == "go.mod" {
-			pinModule = e.Size <= moduleLimit
+			res.manifests.goMod = true
+			res.pinModule = e.Size <= moduleLimit
 			return sourcecatalog.WalkContinue
 		}
 		if !databaseLanguage(e.Path) {
 			return sourcecatalog.WalkContinue
 		}
-		if len(files) >= graph.MaxFiles {
-			partial = true
+		if len(res.files) >= graph.MaxFiles {
+			res.partial = true
 			return sourcecatalog.WalkStop
 		}
 		draft := drafts[e.Path]
 		delete(drafts, e.Path)
 		if e.Size > graph.MaxFileBytes && draft.ID == "" {
-			partial = true
+			res.partial = true
 			return sourcecatalog.WalkContinue
 		}
-		source, err := v.pin(ctx, e.Path, draft)
-		if err != nil {
-			partial = true
+		source, isNew, pinErr := v.pin(ctx, e.Path, draft, res.added)
+		if pinErr != nil {
+			if errors.Is(pinErr, graph.ErrRevoked) || errors.Is(pinErr, fs.ErrNotExist) {
+				res.revoked = true
+				return sourcecatalog.WalkStop
+			}
+			res.partial = true
 			return sourcecatalog.WalkContinue
 		}
-		v.files[e.Path] = source
-		files = append(files, source.file)
+		if isNew {
+			res.added[e.Path] = source
+		}
+		res.files = append(res.files, source.file)
 		return sourcecatalog.WalkContinue
 	})
+	if res.revoked {
+		return res
+	}
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
 		state := drafts[name]
-		if !state.Absent || len(files) >= graph.MaxFiles {
-			partial = true
+		if !state.Absent || len(res.files) >= graph.MaxFiles {
+			res.partial = true
 			continue
 		}
-		source, err := v.pin(ctx, name, state)
-		if err != nil {
-			partial = true
-			continue
-		}
-		v.files[name] = source
-		files = append(files, source.file)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if selected == "" && pinModule && !partial && err == nil {
-		for _, file := range files {
-			if file.Lang == "go" && !strings.Contains(file.Path, "/") {
-				v.module.capture(ctx, v, moduleDraft)
+		source, isNew, pinErr := v.pin(ctx, name, state, res.added)
+		if pinErr != nil {
+			if errors.Is(pinErr, graph.ErrRevoked) {
+				res.revoked = true
 				break
 			}
+			res.partial = true
+			continue
 		}
-	}
-	if !repochange.EpochCurrent(v.Root.Path, v.epoch) {
-		return nil, graph.ErrRevoked
-	}
-	if selected != "" {
-		if err != nil || partial {
-			v.narrow[selected] = graph.ErrInventoryPartial
-		} else {
-			v.narrow[selected] = nil
+		if isNew {
+			res.added[name] = source
 		}
-		return files, v.narrow[selected]
+		res.files = append(res.files, source.file)
 	}
-	return v.remember(ctx, files, err != nil || partial)
+	return res
 }
 
-func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState) (databaseCapture, error) {
+func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorDocumentState, added map[string]databaseCapture) (databaseCapture, bool, error) {
 	if item, ok := v.files[name]; ok {
-		return item, nil
+		return item, false, nil
 	}
-	if _, missing := v.narrow[name]; missing {
-		return databaseCapture{}, graph.ErrRevoked
+	if item, ok := added[name]; ok {
+		return item, false, nil
 	}
-	return v.capture(ctx, name, state)
+	if v.provedAbsent(name) {
+		return databaseCapture{}, false, graph.ErrRevoked
+	}
+	source, err := v.capture(ctx, name, state)
+	return source, err == nil, err
 }
 
 func (v *DatabaseView) ensureScope() {
@@ -306,6 +381,8 @@ func (v *DatabaseView) Close() {
 	v.module.close()
 	v.files = nil
 	v.loaded = false
+	v.watched = false
+	v.rootIdentity = nil
 	v.narrow = nil
 	v.draftsAtPin = nil
 	v.index = nil
