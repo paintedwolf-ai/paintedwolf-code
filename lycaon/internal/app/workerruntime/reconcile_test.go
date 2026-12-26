@@ -1,8 +1,8 @@
 package workerruntime
 
 import (
-	"context"
 	"bytes"
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -125,7 +125,7 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 }
 
 func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
-	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned} {
+	for _, status := range []api.WorkerMergeStatus{api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusOrphaned, api.WorkerMergeStatusAborted} {
 		t.Run(string(status), func(t *testing.T) {
 			ctx := t.Context()
 			database := testdbfixture.Open(t, "release.db")
@@ -159,6 +159,18 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				testutil.FailErr(t, "stored path", err)
 				_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete', merge_status = ?, workspace_relpath = ?, workspace_baseline_id = ? WHERE id = ?`, status, rel, baseID, id)
 				testutil.FailErr(t, "store ended job", err)
+				if !modified {
+					// Stop after settlement, then after committing release but before removal.
+					runtime := New(database, nil, worker.WorkersConfig{})
+					testutil.FailErr(t, "release after settlement", runtime.Queue.Branches.ReleaseDisposedBranches(ctx))
+					task, found, err := runtime.Tasks.ReadTask(ctx, id)
+					if err != nil || !found || task.WorkspaceRoot != "" {
+						t.Fatalf("release left a job reference: %+v %v", task, err)
+					}
+					if _, err := os.Stat(path); err != nil {
+						t.Fatalf("release removed the tree before the sweep: %v", err)
+					}
+				}
 				for start := range 2 {
 					engine := New(database, nil, worker.WorkersConfig{})
 					engine.BranchRoot = root
