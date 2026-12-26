@@ -723,8 +723,13 @@ class BatchAdmissionIoTests(unittest.TestCase):
             # Combined call with one warm part (go) and one cold part (document-core) counts as cold.
             combined_spec = combine([data["resources"]["build"], data["resources"]["build:document-core"]])
             self.assertEqual(combined_spec["build_caches"], ["document-core", "go"])
-            combined_entry = allocated_resources(combined_spec, workers=demand(combined_spec, 12))
-            go_path = str(io_pressure.compiler_cache_path("go"))
+            comb_go = self.root / "comb-go"
+            comb_cc = self.root / "comb-cc"
+            comb_go.mkdir()
+            (comb_cc / "document-core").mkdir(parents=True)
+            comb_env = {"GOCACHE": str(comb_go), "PW_COMPILER_CACHE_DIR": str(comb_cc)}
+            combined_entry = allocated_resources(combined_spec, workers=demand(combined_spec, 12), environment=comb_env)
+            go_path = str(comb_go.resolve())
             self.assertTrue(io_pressure.is_cold_build(
                 combined_entry, warm_builds={go_path}, cache_present=True,
             ))
@@ -1066,8 +1071,10 @@ class BatchAdmissionIoTests(unittest.TestCase):
             self.assertFalse(io_pressure.is_cold_build(adm_go_a, warm_builds=warm))
             self.assertFalse(io_pressure.is_cold_build(adm_go_b, warm_builds=warm))
 
-            running_den_a = {**adm_den_a, "ticket": "r-den-a", "state": "running", "order": 1, "memory_mib": 2048}
-            running_den_b = {**adm_den_b, "ticket": "r-den-b", "state": "running", "order": 1, "memory_mib": 2048}
+            running_den_a = {**adm_den_a, "ticket": "r-den-a", "state": "running", "order": 1,
+                             "memory_mib": 2048, "cold_build": False}
+            running_den_b = {**adm_den_b, "ticket": "r-den-b", "state": "running", "order": 1,
+                             "memory_mib": 2048, "cold_build": True}
             running_cap = {
                 "ticket": "r-cap", "name": "Source capture", "state": "running", "workers": 1,
                 "locks": ["snapshot"], "shared_locks": [], "memory_mib": 2048, "order": 1,
@@ -1198,6 +1205,194 @@ class BatchAdmissionIoTests(unittest.TestCase):
             self.assertGreaterEqual(replay_blocked["wait"], 5.0)
             self.assertIsNone(replay_allowed["first_blocker"])
             self.assertEqual(replay_allowed["wait"], 0.0)
+
+    def test_cleared_recreated_folder_is_cold_and_decided_cold_build_holds_through_first_file_and_failure(self):
+        import os
+        import shutil
+        from verification_plan import catalog
+
+        mem_64 = _mem(64, 60)
+        pressured = _eval_samples([{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux")
+        cache_root = self.root / "inode-cache"
+        den_dir = cache_root / "den"
+        den_dir.mkdir(parents=True)
+        (den_dir / "initial").write_text("ok", encoding="utf-8")
+        env = {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared", "PW_COMPILER_CACHE_DIR": str(cache_root)}
+        den_spec = dict(catalog()["resources"]["den:test:rust"])
+
+        with patch.dict(os.environ, env):
+            # 1. Successful build warms this folder's (dev, ino).
+            warm_entry = resources.allocated_resources(den_spec, workers=1, environment=env)
+            io_pressure.record_warm_builds(self.queue, warm_entry)
+            warm = io_pressure.read_warm_builds(self.queue)
+            self.assertFalse(io_pressure.is_cold_build(warm_entry, warm_builds=warm))
+
+            # 2. Clear and recreate the folder -> new (dev, ino) -> cold even after a file is written.
+            shutil.rmtree(den_dir)
+            den_dir.mkdir(parents=True)
+            self.assertTrue(io_pressure.is_cold_build(warm_entry, warm_builds=warm))
+
+            # 3. Admit the cold build under IO pressure: cold_build=True is recorded on its running entry.
+            from verification_lifecycle.admission import memory_context
+            mem_ctx = memory_context(memory=mem_64, dedicated=False)
+            with patch.object(resources, "record_io_sample", return_value=pressured):
+                with resources.Reservation(
+                    self.queue, execution.lock_file, "b1", "den:test:rust", den_spec, 12,
+                    order=1, environment=env,
+                ) as res:
+                    self.assertTrue(res.try_acquire(mem_ctx=mem_ctx))
+                    self.assertIs(res.entry["cold_build"], True)
+
+                    # Write the first file into the recreated folder while the build is still running.
+                    (den_dir / "first-output").write_text("partial", encoding="utf-8")
+                    # A second disk-heavy job (Source capture) must STILL wait until this cold build finishes!
+                    cap_cand = {
+                        "ticket": "q-cap", "name": "Source capture", "state": "queued",
+                        "workers": 1, "locks": ["snapshot"], "shared_locks": [], "order": 2,
+                    }
+                    blocked = decide_operation(
+                        cap_cand, [res.entry], capacity_limit=12, memory=mem_64,
+                        io_state=pressured, warm_builds=warm, dedicated=False, platform_name="linux", now=10.0,
+                    )
+                    self.assertEqual(blocked["admission_state"], "blocked")
+                    self.assertEqual(blocked["first_blocker"]["kind"], "io_pressure")
+
+            # 4. After a failed new build (never calls record_warm_builds), the recreated folder is STILL cold.
+            self.assertTrue(io_pressure.is_cold_build(warm_entry, warm_builds=io_pressure.read_warm_builds(self.queue)))
+
+    def test_trace_records_decided_cold_build_and_replay_matches_for_warm_cold_and_unreadable_warm_list(self):
+        import io
+        import os
+        from contextlib import redirect_stdout
+        from verification_lifecycle import queue_trace
+        from verification_plan import expand
+
+        cache_root = self.root / "trace-cache"
+        warm_dir = cache_root / "den"
+        warm_dir.mkdir(parents=True)
+        (warm_dir / "crate").write_text("warm", encoding="utf-8")
+        cold_dir = self.root / "trace-cold-cache" / "den"
+        den_plan = {"names": ["den:test:rust"], "stages": expand(["den:test:rust"])}
+
+        def _record_and_replay(tag, *, warm_build):
+            qdir = self.root / f"rec-246-{tag}"
+            hdir = self.root / f"hist-246-{tag}"
+            qdir.mkdir()
+            hdir.mkdir()
+            q = execution.Queue(qdir, hdir)
+            with q.locked():
+                io_pressure.record_io_sample(q, now=5.0, avg60=14.0, platform_name="linux", dedicated=False)
+            folder = str((warm_dir if warm_build else cold_dir).resolve())
+            if warm_build:
+                io_pressure.record_warm_build(q, folder, now=1.0)
+            req_build = {
+                "ticket": "00000000000000000001-req", "kind": "request", "state": "sharing",
+                "name": "den:test:rust", "compatibility": "c-b", "queued_at": 5.0, "workers": 2,
+                "admissions": [{"locks": ["rust"], "shared_locks": [], "workers": 2,
+                                "build_cache_paths": [folder]}],
+                "plan": den_plan,
+            }
+            batch_build = {
+                "ticket": "00000000000000000001-batch", "kind": "batch", "state": "running",
+                "phase": "execution", "name": "verification batch", "members": [req_build["ticket"]],
+                "queued_at": 5.0, "started_at": 5.0, "workers": 2,
+            }
+            stage_build = {
+                "ticket": "00000000000000000001-stage", "batch": batch_build["ticket"],
+                "name": "den:test:rust", "state": "running", "workers": 2,
+                "locks": ["rust"], "shared_locks": [], "order": 1, "started_at": 5.0,
+                "memory_mib": 4096, "memory_source": "worker_default",
+                "build_cache_paths": [folder], "cold_build": not warm_build,
+            }
+            (qdir / f"{req_build['ticket']}.lease").write_text(json.dumps(req_build), encoding="utf-8")
+            (qdir / f"{batch_build['ticket']}.lease").write_text(json.dumps(batch_build), encoding="utf-8")
+            (qdir / f"{stage_build['ticket']}.resource").write_text(json.dumps(stage_build), encoding="utf-8")
+
+            req_cap = {
+                "ticket": "00000000000000000002-req", "kind": "request", "state": "queued",
+                "name": "comments:check", "compatibility": "c-c", "queued_at": 10.0, "workers": 1,
+                "admissions": [{"locks": ["docs"], "shared_locks": ["docs"], "workers": 1}],
+                "plan": {"names": ["comments:check"], "stages": [{"kind": "task", "name": "comments:check"}]},
+            }
+            batch_cap = {
+                "ticket": "00000000000000000002-batch", "kind": "batch", "state": "running",
+                "phase": "capture", "name": "verification batch", "members": [req_cap["ticket"]],
+                "queued_at": 10.0, "started_at": 10.0, "workers": 1,
+            }
+
+            times = [5.0, 10.0, 11.0, 15.0, 16.0]
+            idx = {"n": 0}
+            mono = {"n": 0}
+
+            def _mono():
+                c = mono["n"]
+                mono["n"] += 1
+                return 5.0 if c == 0 else times[min(c - 1, len(times) - 1)]
+
+            def _wall():
+                return times[min(idx["n"], len(times) - 1)]
+
+            def _sleep(_dt):
+                idx["n"] += 1
+                if idx["n"] == 1:
+                    (qdir / f"{req_cap['ticket']}.lease").write_text(json.dumps(req_cap), encoding="utf-8")
+                    (qdir / f"{batch_cap['ticket']}.lease").write_text(json.dumps(batch_cap), encoding="utf-8")
+                elif idx["n"] == 2:
+                    (qdir / f"{req_cap['ticket']}.lease").write_text(
+                        json.dumps({**req_cap, "state": "sharing"}), encoding="utf-8",
+                    )
+                    (qdir / f"{batch_cap['ticket']}.lease").write_text(
+                        json.dumps({**batch_cap, "phase": "execution"}), encoding="utf-8",
+                    )
+                elif idx["n"] == 3:
+                    (qdir / f"{stage_build['ticket']}.resource").unlink()
+                    (qdir / f"{batch_build['ticket']}.lease").unlink()
+                    (qdir / f"{req_build['ticket']}.lease").unlink()
+                elif idx["n"] == 4:
+                    (qdir / f"{batch_cap['ticket']}.lease").unlink()
+                    (qdir / f"{req_cap['ticket']}.lease").unlink()
+
+            buf = io.StringIO()
+            with patch.dict(os.environ, {"PW_TEST_EXECUTION_ROOT": str(qdir), "PW_TEST_CAPACITY": "12",
+                                         "PW_TEST_HOST": "shared"}), \
+                    patch.object(sys, "platform", "linux"), \
+                    patch("verification_lifecycle.queue_trace.host_memory_mib",
+                          return_value={"total_mib": 64 * MIB_PER_GIB}), \
+                    patch("verification_lifecycle.queue_trace.read_io_some_avg60", return_value=14.0), \
+                    patch("verification_lifecycle.queue_trace.time.monotonic", side_effect=_mono), \
+                    patch("verification_lifecycle.queue_trace.time.time", side_effect=_wall), \
+                    patch("verification_lifecycle.queue_trace.time.sleep", side_effect=_sleep), \
+                    redirect_stdout(buf):
+                queue_trace.record(11.0, history_root=hdir)
+            lines = [line for line in buf.getvalue().splitlines() if line.strip()]
+            return replay(lines)[req_cap["ticket"]]
+
+        # Warm build + capture run side by side under IO pressure when recorded and replayed.
+        warm_row = _record_and_replay("warm", warm_build=True)
+        self.assertIsNone(warm_row["first_blocker"])
+        self.assertEqual(warm_row["wait"], 0.0)
+
+        # Cold build + capture: capture waits until the cold build finishes in both.
+        cold_row = _record_and_replay("cold", warm_build=False)
+        self.assertEqual(cold_row["first_blocker"]["kind"], "io_pressure")
+        self.assertGreaterEqual(cold_row["wait"], 5.0)
+
+        # Unreadable warm-builds.json -> read_warm_builds returns None, project omits cold_build,
+        # and is_cold_build returns None (unknown, never guesses cold).
+        bad_hist = self.root / "bad-warm-hist"
+        bad_hist.mkdir()
+        (bad_hist / io_pressure.WARM_BUILD_FILE).write_text("{corrupt json", encoding="utf-8")
+        bad_q = execution.Queue(self.root / "bad-warm-q", bad_hist)
+        warm_none = io_pressure.read_warm_builds(bad_q)
+        self.assertIsNone(warm_none)
+        waiting_entry = {
+            "ticket": "00000000000000000009-wait", "name": "den:test:rust", "state": "queued",
+            "workers": 2, "locks": ["rust"], "shared_locks": [],
+            "build_cache_paths": [str(warm_dir.resolve())],
+        }
+        projected = queue_trace.project(waiting_entry, warm_builds=warm_none, record_cold=True)
+        self.assertNotIn("cold_build", projected)
+        self.assertIsNone(io_pressure.is_cold_build(projected, warm_builds=None))
 
 
 if __name__ == "__main__":

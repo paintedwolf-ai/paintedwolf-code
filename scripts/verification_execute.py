@@ -859,11 +859,14 @@ class Executor:
                 break
             if admissible:
                 # Later candidates in this pass see the capacity, memory, and locks this stage will hold.
-                records = [*records, {**candidate, "workers": decision["planned_grant"],
-                                      "memory_mib": decision["planned_memory_mib"],
-                                      "memory_source": decision["memory_source"],
-                                      "ticket": f"~{key}", "state": "running",
-                                      "started_at": time.time()}]
+                speculative = {**candidate, "workers": decision["planned_grant"],
+                               "memory_mib": decision["planned_memory_mib"],
+                               "memory_source": decision["memory_source"],
+                               "ticket": f"~{key}", "state": "running",
+                               "started_at": time.time()}
+                if isinstance(decision.get("cold_build"), bool):
+                    speculative["cold_build"] = decision["cold_build"]
+                records = [*records, speculative]
             elif not unschedulable:
                 waiting = True
         return chosen

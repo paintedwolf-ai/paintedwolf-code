@@ -11,9 +11,11 @@ Sources of truth:
 - Disk-heavy classification (captures and cold builds): `is_cold_build()` / `is_disk_heavy()`.
 """
 
+import json
 import math
 import os
 from pathlib import Path
+import stat
 import sys
 import time
 
@@ -29,6 +31,7 @@ IO_RESTORE_AVG60 = 5.0
 IO_HEALTHY_WINDOW_SECONDS = 60.0
 IO_MAX_SAMPLE_GAP_SECONDS = 15.0
 WARM_BUILD_MAX_KEYS = 256
+WARM_BUILD_FILE = "warm-builds.json"
 
 VALID_BUILD_CACHES = COMPILER_CACHES
 
@@ -40,7 +43,7 @@ def io_pressure_path(queue):
 
 
 def warm_builds_path(queue):
-    return queue.history / "warm-builds.json"
+    return queue.history / WARM_BUILD_FILE
 
 
 def initial_io_state():
@@ -267,33 +270,67 @@ def build_keys_for(entry):
     return entry_build_cache_paths(entry)
 
 
-def read_warm_builds(queue):
-    """Return the set of locally observed successful build cache folders."""
-    raw = read_state(warm_builds_path(queue))
-    keys = raw.get("keys") if isinstance(raw, dict) else None
+def _dir_identity(path):
+    """Return (st_dev, st_ino) for an existing directory, or None when absent or unreadable."""
+    try:
+        st = Path(path).stat()
+        return (st.st_dev, st.st_ino) if stat.S_ISDIR(st.st_mode) else None
+    except OSError:
+        return None
+
+
+def read_warm_builds_path(path):
+    """Return `{folder: (dev, ino)}` from `path`, `{}` when absent, or `None` when unreadable."""
+    path = Path(path)
+    if not path.exists():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    keys = raw.get("keys")
     if not isinstance(keys, dict):
-        return set()
-    return {k for k in keys if isinstance(k, str) and k}
+        return None
+    warm = {}
+    for folder, meta in keys.items():
+        if (isinstance(folder, str) and folder and isinstance(meta, dict)
+                and type(meta.get("dev")) is int and type(meta.get("ino")) is int):
+            warm[folder] = (meta["dev"], meta["ino"])
+    return warm
+
+
+def read_warm_builds(queue):
+    """Return `{folder: (dev, ino)}` of locally observed warm build folders, or `None` if unreadable."""
+    return read_warm_builds_path(warm_builds_path(queue))
 
 
 def record_warm_build(queue, key, *, now=None):
-    """Persist one successful local build cache folder under the queue lock."""
+    """Persist one successful local build folder with its `(dev, ino)` identity under the queue lock."""
     if not isinstance(key, str) or not key.strip():
+        return
+    folder = key.strip()
+    ident = _dir_identity(folder)
+    if ident is None:
         return
     at = time.time() if now is None else float(now)
     with queue.locked():
         path = warm_builds_path(queue)
         raw = read_state(path)
         keys = dict(raw.get("keys") or {}) if isinstance(raw, dict) else {}
-        keys[key.strip()] = at
+        keys[folder] = {"at": at, "dev": ident[0], "ino": ident[1]}
         if len(keys) > WARM_BUILD_MAX_KEYS:
-            ranked = sorted(keys.items(), key=lambda item: item[1], reverse=True)
+            def _rank(item):
+                val = item[1]
+                return val.get("at", 0.0) if isinstance(val, dict) else (val if isinstance(val, (int, float)) else 0.0)
+            ranked = sorted(keys.items(), key=_rank, reverse=True)
             keys = dict(ranked[:WARM_BUILD_MAX_KEYS])
         write_json(path, {"keys": keys, "updated_at": at})
 
 
 def record_warm_builds(queue, entry, *, now=None):
-    """Persist warm-build keys for every resolved cache folder carried by `entry`."""
+    """Persist warm-build folder identities for every resolved cache folder carried by `entry`."""
     for key in build_keys_for(entry):
         record_warm_build(queue, key, now=now)
 
@@ -313,26 +350,40 @@ def cache_present_for(entry):
     return all(_non_empty_dir(path) for path in paths)
 
 
-def is_cold_build(entry, *, warm_builds=None, cache_present=None, trust_recorded=False):
-    """Return True when any resolved build cache folder of `entry` is cold (absent or unobserved)."""
+def is_cold_build(entry, *, warm_builds=None, cache_present=None):
+    """Return True if cold, False if warm, or None if unknown (unreadable warm list without recorded state).
+
+    For running/finished entries (and trace rows with a recorded decision), returns `entry["cold_build"]`
+    directly. For waiting entries, checks folder existence and `(dev, ino)` identity against `warm_builds`.
+    """
     if not is_build_operation(entry):
         return False
-    if trust_recorded and isinstance(entry.get("cold_build"), bool):
+    if isinstance(entry.get("cold_build"), bool):
         return entry["cold_build"]
     if cache_present is False:
         return True
+    if warm_builds is None:
+        return None
+    keys = build_keys_for(entry)
+    if not keys:
+        return False
     if cache_present is None and not cache_present_for(entry):
         return True
-    keys = build_keys_for(entry)
-    if not keys or warm_builds is None:
-        return True
-    return any(key not in warm_builds for key in keys)
+    if isinstance(warm_builds, dict):
+        for path in keys:
+            recorded = warm_builds.get(path)
+            if recorded is None:
+                return True
+            if cache_present is None and _dir_identity(path) != recorded:
+                return True
+        return False
+    return any(path not in warm_builds for path in keys)
 
 
-def is_disk_heavy(entry, *, warm_builds=None, cache_present=None, trust_recorded=False):
+def is_disk_heavy(entry, *, warm_builds=None, cache_present=None):
     """Return True for source captures and cold builds that contend heavily on disk IO."""
     if not isinstance(entry, dict):
         return False
-    return is_capture_operation(entry) or is_cold_build(
-        entry, warm_builds=warm_builds, cache_present=cache_present, trust_recorded=trust_recorded,
+    return is_capture_operation(entry) or (
+        is_cold_build(entry, warm_builds=warm_builds, cache_present=cache_present) is True
     )

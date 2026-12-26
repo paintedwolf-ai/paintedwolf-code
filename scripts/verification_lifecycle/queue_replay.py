@@ -214,8 +214,6 @@ def _replay_with_capacity(trace, *, parsed_trace=None, operations_fn=None):
             )
             extra_kw["io_state"] = io_state
             extra_kw["platform_name"] = replay_platform
-            if "trust_recorded_cold" in inspect.signature(admission.decide_operation).parameters:
-                extra_kw["trust_recorded_cold"] = True
         for job in running.copy():
             finish = transitions.get((job["ticket"], "end"), end)
             if finish <= now:
@@ -278,6 +276,8 @@ def _replay_with_capacity(trace, *, parsed_trace=None, operations_fn=None):
                     job["memory_mib"] = decision["planned_memory_mib"]
                 if decision.get("memory_source") is not None:
                     job["memory_source"] = decision["memory_source"]
+                if isinstance(decision.get("cold_build"), bool):
+                    job["cold_build"] = decision["cold_build"]
             else:
                 candidate = _legacy_replay_admit(job, records, limit, now, resources)
                 if candidate is None:

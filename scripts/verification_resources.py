@@ -477,6 +477,8 @@ class Reservation:
                 if decision.get("memory_source") is not None:
                     update["memory_source"] = decision["memory_source"]
                     update["admitted_memory_source"] = decision["memory_source"]
+                if isinstance(decision.get("cold_build"), bool):
+                    update["cold_build"] = decision["cold_build"]
                 self.entry.update(update, state="running", started_at=time.time(), blocked_on=None,
                                   admitted_workers=workers)
             self.write()

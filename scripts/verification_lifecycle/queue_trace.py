@@ -8,13 +8,16 @@ import sys
 import time
 
 from verification_lifecycle.admission import batch_limit, host_memory_mib
+from artifact_paths import user_cache_base
 from verification_lifecycle.grants import minimum
 from verification_lifecycle.io_pressure import (
+    WARM_BUILD_FILE,
     advance_io_state,
     is_build_operation,
     is_cold_build,
     read_io_some_avg60,
     read_stored_io_state_path,
+    read_warm_builds_path,
 )
 from verification_lifecycle.thinmint import scheduler_revision
 from verification_plan import stage_key
@@ -34,8 +37,12 @@ def project(entry, *, warm_builds=None, record_cold=False):
     if type(row.get("workers")) is int and row["workers"] > 0:
         row.setdefault("requested_max", row["workers"])
         row.setdefault("effective_min", minimum(row))
-    if record_cold and is_build_operation(row):
-        row["cold_build"] = is_cold_build(row, warm_builds=warm_builds)
+    # Running/finished entries already carry their admission-time `cold_build` decision verbatim.
+    # For waiting entries, evaluate with the same warm-build list; omit when unreadable (None).
+    if record_cold and row.get("state") not in ("running", "finished") and is_build_operation(row):
+        cold = is_cold_build(row, warm_builds=warm_builds)
+        if isinstance(cold, bool):
+            row["cold_build"] = cold
     if entry.get("kind") == "request":
         admissions = []
         for spec in entry.get("admissions", []):
@@ -44,7 +51,9 @@ def project(entry, *, warm_builds=None, record_cold=False):
                 projected.setdefault("requested_max", projected["workers"])
                 projected.setdefault("effective_min", minimum(projected))
             if record_cold and is_build_operation(projected):
-                projected["cold_build"] = is_cold_build(projected, warm_builds=warm_builds)
+                cold = is_cold_build(projected, warm_builds=warm_builds)
+                if isinstance(cold, bool):
+                    projected["cold_build"] = cold
             admissions.append(projected)
         row["admissions"] = admissions
         row["stages"] = [stage["name"] for stage in entry["plan"]["stages"]]
@@ -82,8 +91,10 @@ def _sample_pressure(root=None, *, now=None, fallback_state=None):
     return sample, io_state
 
 
-def observations(root, seconds, *, include_pressure=False):
+def observations(root, seconds, *, include_pressure=False, history_root=None):
     """Publish an initial snapshot, changes and a final boundary, including any paused intervals."""
+    root = Path(root)
+    warm_path = (Path(history_root) if history_root is not None else user_cache_base() / "verification") / WARM_BUILD_FILE
     start_mono = time.monotonic()
     until = start_mono + seconds
     previous = {}
@@ -95,6 +106,7 @@ def observations(root, seconds, *, include_pressure=False):
     while True:
         current = {}
         current_assignments = {}
+        warm_builds = read_warm_builds_path(warm_path) if include_pressure else None
         for path in root.glob("*"):
             is_assignment = path.name.endswith(".batch.json")
             if (path.suffix not in {".lease", ".resource"} and not is_assignment) or path.is_symlink():
@@ -107,7 +119,7 @@ def observations(root, seconds, *, include_pressure=False):
                 if stamp != stamps.get(key):
                     raw = json.loads(path.read_bytes())
                     target[key] = (project_assignment(raw) if is_assignment
-                                   else project(raw, record_cold=include_pressure))
+                                   else project(raw, warm_builds=warm_builds, record_cold=include_pressure))
                     stamps[key] = stamp
                 elif key in prev_target:
                     target[key] = prev_target[key]
@@ -148,7 +160,7 @@ def observations(root, seconds, *, include_pressure=False):
         time.sleep(min(.1, remaining))
 
 
-def record(seconds):
+def record(seconds, *, history_root=None):
     default = f"/tmp/test-execution-{os.getuid()}"
     root = Path(os.environ.get("PW_TEST_EXECUTION_ROOT", default))
     cap = capacity()
@@ -169,7 +181,7 @@ def record(seconds):
     if mem["total_mib"] is not None:
         header["memory_total_mib"] = mem["total_mib"]
     print(json.dumps(header), flush=True)
-    for row in observations(root, seconds, include_pressure=True):
+    for row in observations(root, seconds, include_pressure=True, history_root=history_root):
         print(json.dumps(row, separators=(",", ":")), flush=True)
 
 

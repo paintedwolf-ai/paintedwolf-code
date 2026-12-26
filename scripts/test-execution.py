@@ -434,6 +434,8 @@ class Lease:
                     if decision.get("memory_source") is not None:
                         update["memory_source"] = decision["memory_source"]
                         update["admitted_memory_source"] = decision["memory_source"]
+                    if isinstance(decision.get("cold_build"), bool):
+                        update["cold_build"] = decision["cold_build"]
                     reservation.entry.update(update)
                     reservation.write()
                     self.entry.update(workers=workers, state="running", started_at=started)
