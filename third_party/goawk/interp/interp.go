@@ -83,6 +83,8 @@ type interp struct {
 	outputStreams  map[string]outputStream
 	noExec         bool
 	budget         Budget
+	lineBytes      int
+	heldBytes      []int
 	maxInputRecord int
 	arrayHighWater []int
 	noFileWrites   bool
@@ -652,11 +654,25 @@ func validCSVSeparator(r rune) bool {
 	return r != 0 && r != '"' && r != '\r' && r != '\n' && utf8.ValidRune(r) && r != utf8.RuneError
 }
 
-func (p *interp) executeAll() (int, error) {
+func (p *interp) executeAll() (status int, err error) {
+	defer func() {
+		if stopped := recover(); stopped != nil {
+			refused, ok := stopped.(refusal)
+			if !ok {
+				panic(stopped)
+			}
+			status, err = 0, refused.cause
+			if p.checkCtx {
+				if ctxErr := p.checkContextNow(); ctxErr != nil {
+					err = ctxErr
+				}
+			}
+		}
+	}()
 	defer p.closeAll()
 
 	// Execute the program: BEGIN, then pattern/actions, then END
-	err := p.execute(p.program.Compiled.Begin)
+	err = p.execute(p.program.Compiled.Begin)
 	if err != nil && err != errExit {
 		if p.checkCtx {
 			ctxErr := p.checkContextNow()
@@ -859,12 +875,13 @@ func (p *interp) setVarByName(name, value string) error {
 
 // Set special variable by index to given value
 func (p *interp) setSpecial(index int, v value) error {
-	if v.backing != "" {
+	if v.backing != "" || v.record {
 		if err := p.allocate(len(v.s)); err != nil {
 			return err
 		}
 		v.s = strings.Clone(v.s)
 		v.backing = ""
+		v.record = false
 	}
 	switch index {
 	case ast.V_NF:
@@ -884,11 +901,14 @@ func (p *interp) setSpecial(index int, v value) error {
 			p.fields = p.fields[:numFields]
 			p.fieldsIsTrueStr = p.fieldsIsTrueStr[:numFields]
 		}
-		for i := len(p.fields); i < numFields; i++ {
-			p.fields = append(p.fields, "")
-			p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, false)
+		if err := p.growFields(numFields, false); err != nil {
+			return err
 		}
-		p.line = p.joinFields(p.fields)
+		line, err := p.joinFields(p.fields)
+		if err != nil {
+			return err
+		}
+		p.line = line
 		p.lineIsTrueStr = true
 	case ast.V_NR:
 		p.lineNum = v
@@ -1010,9 +1030,9 @@ func (p *interp) setArrayValue(scope resolver.Scope, arrayIndex int, index strin
 func (p *interp) getField(index int) value {
 	if index == 0 {
 		if p.lineIsTrueStr {
-			return str(p.line)
+			return recordValue(str(p.line))
 		} else {
-			return numStr(p.line)
+			return recordValue(numStr(p.line))
 		}
 	}
 	p.ensureFields()
@@ -1026,10 +1046,10 @@ func (p *interp) getField(index int) value {
 		return str("")
 	}
 	if p.fieldsIsTrueStr[index-1] {
-		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
+		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 		return v
 	} else {
-		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
+		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 		v.typ = typeNumStr
 		return v
 	}
@@ -1075,28 +1095,46 @@ func (p *interp) setField(index int, value string) error {
 			return nil
 		}
 	}
-	for i := len(p.fields); i < index; i++ {
-		p.fields = append(p.fields, "")
-		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, true)
+	if err := p.growFields(index, true); err != nil {
+		return err
 	}
 	p.fields[index-1] = value
 	p.fieldsIsTrueStr[index-1] = true
 	p.numFields = num(float64(len(p.fields)))
-	p.line = p.joinFields(p.fields)
+	line, err := p.joinFields(p.fields)
+	if err != nil {
+		return err
+	}
+	p.line = line
 	p.lineIsTrueStr = true
 	return nil
 }
 
-func (p *interp) joinFields(fields []string) string {
+func (p *interp) joinFields(fields []string) (string, error) {
 	switch p.outputMode {
 	case CSVMode, TSVMode:
+		// A quote doubles, and a field adds two quotes and a separator.
+		n := 6 * len(fields)
+		for _, field := range fields {
+			n += 2 * len(field)
+		}
+		if err := p.allocateLine(2 * n); err != nil {
+			return "", err
+		}
 		p.csvJoinFieldsBuf.Reset()
 		_ = p.writeCSV(&p.csvJoinFieldsBuf, fields)
 		line := p.csvJoinFieldsBuf.Bytes()
 		line = line[:len(line)-lenNewline(line)]
-		return string(line)
+		return string(line), nil
 	default:
-		return strings.Join(fields, p.outputFieldSep)
+		n := len(p.outputFieldSep) * len(fields)
+		for _, field := range fields {
+			n += len(field)
+		}
+		if err := p.allocateLine(n); err != nil {
+			return "", err
+		}
+		return strings.Join(fields, p.outputFieldSep), nil
 	}
 }
 
@@ -1130,6 +1168,10 @@ func (p *interp) numToString(n float64, f numFormat) string {
 		// A format such as "%d" or "%c" that needs the number converted to
 		// something other than a float: hand it to sprintf.
 		return p.formatNum(f, num(n))
+	}
+	if needsNumFormat(n) {
+		// The number itself is short; the format sets the length.
+		p.mustAllocate(formatBound(f.goFormat, nil))
 	}
 	return numToStr(n, f.goFormat)
 }

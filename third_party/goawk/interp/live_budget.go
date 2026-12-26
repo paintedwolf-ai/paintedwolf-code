@@ -28,7 +28,7 @@ func (p *interp) retainLiveValues() error {
 		copy(high, p.arrayHighWater)
 		p.arrayHighWater = high
 	}
-	bytes := cap(p.arrays)*8 + cap(p.localArrays)*24 + cap(p.globals)*48 + cap(p.stack)*48 + cap(p.fields)*16 + cap(p.fieldsIsTrueStr) + cap(p.arrayHighWater)*8
+	bytes := cap(p.arrays)*8 + cap(p.localArrays)*24 + cap(p.globals)*48 + cap(p.stack)*48 + cap(p.fields)*16 + cap(p.fieldsIsTrueStr) + cap(p.arrayHighWater)*8 + cap(p.heldBytes)*8
 	count := func(values []value) {
 		for _, v := range values {
 			bytes += len(v.s) + len(v.backing)
@@ -59,6 +59,10 @@ func (p *interp) retainLiveValues() error {
 	}
 	for key := range p.formatCache {
 		bytes += len(key)
+	}
+	p.lineBytes = 0
+	for i := range p.heldBytes {
+		p.heldBytes[i] = 0
 	}
 	return p.budget.Retain(bytes)
 }

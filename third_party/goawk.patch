@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/interp/budget.go
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,199 @@
 +package interp
 +
 +import "strings"
@@ -30,11 +30,25 @@
 +	return p.budget.Allocate(n)
 +}
 +
-+// assignElement charges a new element's key and value before storing it.
++// refusal carries a budget error out of a place that returns no error.
++// executeAll recovers it and ends the program with its cause.
++type refusal struct{ cause error }
++
++func (p *interp) mustAllocate(n int) {
++	if err := p.allocate(n); err != nil {
++		panic(refusal{err})
++	}
++}
++
++// assignElement charges a new element's key and value before storing it. In an
++// element that exists, a record takes the place of the value before, so only
++// growth is charged; any other string was charged when it was made.
 +func (p *interp) assignElement(array map[string]value, key string, v value) error {
 +	n := len(key)
-+	if _, exists := array[key]; !exists {
++	if old, exists := array[key]; !exists {
 +		n += elementOverhead + len(v.s) + len(v.backing)
++	} else if growth := v.uncharged() - old.uncharged(); growth > 0 {
++		n += growth
 +	}
 +	if err := p.allocate(n); err != nil {
 +		return err
@@ -51,6 +65,79 @@
 +		}
 +	}
 +	return v, nil
++}
++
++// growFields adds empty fields until there are n, charging their storage
++// first: NF = n and $n = value name a number of fields, not their content.
++func (p *interp) growFields(n int, trueStr bool) error {
++	if n > cap(p.fields) || n > cap(p.fieldsIsTrueStr) {
++		capacity := 2 * len(p.fields)
++		if capacity < n {
++			capacity = n
++		}
++		if err := p.allocate(capacity * fieldBytes); err != nil {
++			return err
++		}
++		p.fields = append(make([]string, 0, capacity), p.fields...)
++		p.fieldsIsTrueStr = append(make([]bool, 0, capacity), p.fieldsIsTrueStr...)
++	}
++	for i := len(p.fields); i < n; i++ {
++		p.fields = append(p.fields, "")
++		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, trueStr)
++	}
++	return nil
++}
++
++// fieldBytes is one field's string header and its string flag.
++const fieldBytes = 17
++
++// chargeHeldRecords runs before a new record is made or read. It charges the
++// records that globals and the stack still hold: locals, arguments and
++// operands of every active call. A slot holds one value at a time, so only
++// growth past the largest it has held is charged. An array element charges a
++// record when it is stored.
++func (p *interp) chargeHeldRecords() error {
++	if p.budget == nil {
++		return nil
++	}
++	n := 0
++	if slots := len(p.globals) + p.sp; slots > len(p.heldBytes) {
++		n += 8 * (2*slots - len(p.heldBytes))
++		grown := make([]int, 2*slots)
++		copy(grown, p.heldBytes)
++		p.heldBytes = grown
++	}
++	hold := func(held []int, values []value) {
++		for i, v := range values {
++			if size := v.uncharged(); size > held[i] {
++				n += size - held[i]
++				held[i] = size
++			}
++		}
++	}
++	hold(p.heldBytes, p.globals)
++	hold(p.heldBytes[len(p.globals):], p.stack[:p.sp])
++	if n == 0 {
++		return nil
++	}
++	return p.allocate(n)
++}
++
++// allocateLine charges a record rebuilt from its fields. The record before is
++// charged by whatever still holds it, so only growth past the longest rebuilt
++// one is charged here.
++func (p *interp) allocateLine(n int) error {
++	if err := p.chargeHeldRecords(); err != nil {
++		return err
++	}
++	if n <= p.lineBytes {
++		return nil
++	}
++	if err := p.allocate(n - p.lineBytes); err != nil {
++		return err
++	}
++	p.lineBytes = n
++	return nil
 +}
 +
 +// elementOverhead covers one map entry and value header beyond its bytes.
@@ -115,7 +202,7 @@
 +}
 --- /dev/null
 +++ b/interp/budget_test.go
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,234 @@
 +package interp_test
 +
 +import (
@@ -201,6 +288,100 @@
 +	}
 +}
 +
++// A field number asks for that many fields and separators, whatever the
++// record holds; both are charged before they exist.
++func TestBudgetMetersFieldsBeforeCreatingThem(t *testing.T) {
++	const fields = 1000
++	for _, c := range []struct {
++		src    string
++		charge int
++	}{
++		{fmt.Sprintf(`{ NF = %d }`, fields), 17*fields + fields},
++		{fmt.Sprintf(`{ $%d = "x" }`, fields), 17*fields + fields},
++		{fmt.Sprintf(`BEGIN { OFS = sprintf("%%50s", "") } { NF = %d }`, fields), 17*fields + 50*fields},
++		{fmt.Sprintf(`BEGIN { OUTPUTMODE = "csv" } { NF = %d }`, fields), 17*fields + fields},
++	} {
++		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: c.charge - 1}); !errors.Is(err, errBudget) {
++			t.Errorf("%s ran on less than %d bytes: %v", c.src, c.charge, err)
++		}
++		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: 8 * c.charge}); err != nil {
++			t.Errorf("%s: %v", c.src, err)
++		}
++	}
++	// Assigning every field in turn rebuilds the record without charging each
++	// replaced copy.
++	rebuild := `{ NF = 1000 } { for (i = 1; i <= NF; i++) $i = "x" }`
++	if _, err := run(t, rebuild, &countingBudget{maxSteps: 1 << 20, maxBytes: 64 * fields}); err != nil {
++		t.Errorf("%s: %v", rebuild, err)
++	}
++}
++
++// A record rebuilt from its fields is charged by whatever goes on holding it,
++// once for each holder. A program that lets go of each one pays for one.
++func TestBudgetMetersTheRecordsAProgramKeeps(t *testing.T) {
++	const size, records = 10000, 100
++	// The second field holds the bytes, so that a new first one keeps them.
++	record := fmt.Sprintf(`$0 = sprintf("x %%0%dd", 1)`, size)
++	loop := func(body string) string {
++		return fmt.Sprintf(`BEGIN { %s; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { $1 = i; %s } }`, record, records, records, body)
++	}
++	recursion := func(function string) string {
++		return fmt.Sprintf(`%s BEGIN { %s; r(%d) }`, function, record, records)
++	}
++	globals := make([]string, records)
++	for i := range globals {
++		globals[i] = fmt.Sprintf("$1 = %d; x%d = $0", i, i)
++	}
++	for _, c := range []struct {
++		name, src string
++		kept      bool
++	}{
++		{"new elements", loop("b[i] = $0"), true},
++		{"existing elements", loop("a[i] = $0"), true},
++		{"parts of the record", loop("a[i] = substr($0, 1, 1)"), true},
++		{"elements through a variable", loop("x = $0; a[i] = x"), true},
++		{"globals", fmt.Sprintf(`BEGIN { %s; %s }`, record, strings.Join(globals, "; ")), true},
++		{"locals", recursion(`function r(n, x) { $1 = n; x = $0; if (n) r(n - 1) }`), true},
++		{"arguments", recursion(`function r(n, x) { $1 = n; if (n) r(n - 1, $0) }`), true},
++		{"operands", recursion(`function r(n) { $1 = n; return n ? $0 == r(n - 1) : 0 }`), true},
++		{"fields", loop("$(i + 2) = $0"), true},
++		{"nothing", loop(""), false},
++		{"nothing after a look", loop("n += length($0)"), false},
++		{"the last in a global", loop("x = $0"), false},
++		{"the last in an element", loop("a[0] = $0"), false},
++		{"the last in a local", "function f(x) { x = $0 } " + loop("f()"), false},
++	} {
++		t.Run(c.name, func(t *testing.T) {
++			_, err := run(t, c.src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * records / 2})
++			if c.kept && !errors.Is(err, errBudget) {
++				t.Errorf("%s kept %d records of %d bytes on half of that: %v", c.src, records, size, err)
++			}
++			if !c.kept && err != nil {
++				t.Errorf("%s: %v", c.src, err)
++			}
++		})
++	}
++}
++
++// CONVFMT and OFMT set the length of a number's text, so a program pays for it
++// wherever a number becomes text, and a refusal ends the program.
++func TestBudgetMetersNumbersThatBecomeText(t *testing.T) {
++	const size, texts = 10000, 100
++	for _, format := range []string{"%%%df", "%%.%df", "%%%dd", "%%%dc"} {
++		format = fmt.Sprintf(format, size)
++		for _, use := range []string{
++			`x = n ""`, `print n`, `x = length(n)`, `x = tolower(n)`, `b[n]`, `$1 = n`,
++			`a[i] = substr(n, 1)`, `a[i] = substr(n, 1, 1)`, `b[i] = substr(n, 1, 1)`,
++		} {
++			src := fmt.Sprintf(`BEGIN { CONVFMT = OFMT = "%s"; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { n = i + .5; %s }; print "end" }`, format, texts, texts, use)
++			out, err := run(t, src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * texts / 2})
++			if !errors.Is(err, errBudget) || strings.Contains(out, "end") {
++				t.Errorf("%s made %d texts of %d bytes on half of that: %v", src, texts, size, err)
++			}
++		}
++	}
++}
++
 +func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 +	cases := []struct {
 +		source string
@@ -272,16 +453,10 @@
  	array := make(map[string]value, len(parts))
  	for i, part := range parts {
 -		array[strconv.Itoa(i+1)] = numStr(part)
--	}
--	p.arrays[p.arrayIndex(scope, index)] = array
 +		array[strconv.Itoa(i+1)] = numStr(strings.Clone(part))
-+	}
-+	arrayIndex := p.arrayIndex(scope, index)
-+	p.arrays[arrayIndex] = array
-+	if arrayIndex < len(p.arrayHighWater) {
-+		p.arrayHighWater[arrayIndex] = len(array)
-+	}
- 	return len(array), nil
+ 	}
+-	p.arrays[p.arrayIndex(scope, index)] = array
+-	return len(array), nil
 -}
 -
 -// Guts of the sub() and gsub() functions
@@ -289,7 +464,11 @@
 -	re, err := p.compileRegex(regex)
 -	if err != nil {
 -		return "", 0, err
--	}
++	arrayIndex := p.arrayIndex(scope, index)
++	p.arrays[arrayIndex] = array
++	if arrayIndex < len(p.arrayHighWater) {
++		p.arrayHighWater[arrayIndex] = len(array)
+ 	}
 -	count := 0
 -	out = re.ReplaceAllStringFunc(in, func(s string) string {
 -		// Only do the first replacement for sub(), or all for gsub()
@@ -324,10 +503,21 @@
 -		return string(r)
 -	})
 -	return out, count, nil
++	return len(array), nil
  }
  
  type cachedFormat struct {
-@@ -515,6 +484,9 @@
+@@ -459,6 +428,9 @@
+ func (p *interp) formatNum(f numFormat, v value) string {
+ 	s, err := p.sprintf(f.format, []value{v})
+ 	if err != nil {
++		if _, invalid := err.(*Error); !invalid {
++			panic(refusal{err})
++		}
+ 		// Format is invalid or needs more than one argument. Other AWKs
+ 		// raise an error here; we use the format as a literal string, which
+ 		// is what Gawk does for an invalid conversion.
+@@ -515,6 +487,9 @@
  		}
  		converted = append(converted, v)
  	}
@@ -339,7 +529,7 @@
  
 --- a/interp/interp.go
 +++ b/interp/interp.go
-@@ -70,25 +70,28 @@
+@@ -70,25 +70,30 @@
  
  type interp struct {
  	// Input/output
@@ -375,6 +565,8 @@
 +	outputStreams  map[string]outputStream
 +	noExec         bool
 +	budget         Budget
++	lineBytes      int
++	heldBytes      []int
 +	maxInputRecord int
 +	arrayHighWater []int
 +	noFileWrites   bool
@@ -387,7 +579,7 @@
  
  	// Scalars, arrays, and function state
  	globals       []value
-@@ -109,6 +112,7 @@
+@@ -109,6 +114,7 @@
  	lineNum         value
  	fileLineNum     value
  	fields          []string
@@ -395,19 +587,19 @@
  	fieldsIsTrueStr []bool
  	numFields       value
  	haveFields      bool
-@@ -258,6 +262,11 @@
- 	NoExec       bool
+@@ -259,6 +265,11 @@
  	NoFileWrites bool
  	NoFileReads  bool
-+
+ 
 +	// Budget, when set, meters work and allocation for an embedding host.
 +	Budget Budget
 +	// MaxInputRecord bounds one record; zero retains the upstream default.
 +	MaxInputRecord int
- 
++
  	// Exec args used to run system shell. Typically, this will
  	// be {"/bin/sh", "-c"}
-@@ -576,6 +585,11 @@
+ 	ShellCommand []string
+@@ -576,6 +587,11 @@
  
  	// Set up I/O structures
  	p.noExec = config.NoExec
@@ -419,7 +611,35 @@
  	p.noFileWrites = config.NoFileWrites
  	p.noFileReads = config.NoFileReads
  	p.stdin = config.Stdin
-@@ -704,6 +718,9 @@
+@@ -638,11 +654,25 @@
+ 	return r != 0 && r != '"' && r != '\r' && r != '\n' && utf8.ValidRune(r) && r != utf8.RuneError
+ }
+ 
+-func (p *interp) executeAll() (int, error) {
++func (p *interp) executeAll() (status int, err error) {
++	defer func() {
++		if stopped := recover(); stopped != nil {
++			refused, ok := stopped.(refusal)
++			if !ok {
++				panic(stopped)
++			}
++			status, err = 0, refused.cause
++			if p.checkCtx {
++				if ctxErr := p.checkContextNow(); ctxErr != nil {
++					err = ctxErr
++				}
++			}
++		}
++	}()
+ 	defer p.closeAll()
+ 
+ 	// Execute the program: BEGIN, then pattern/actions, then END
+-	err := p.execute(p.program.Compiled.Begin)
++	err = p.execute(p.program.Compiled.Begin)
+ 	if err != nil && err != errExit {
+ 		if p.checkCtx {
+ 			ctxErr := p.checkContextNow()
+@@ -704,6 +734,9 @@
  	var inRange []bool
  lineLoop:
  	for {
@@ -429,21 +649,22 @@
  		// Read and setup next line of input
  		line, err := p.nextLine()
  		if err == io.EOF {
-@@ -842,6 +859,13 @@
+@@ -842,6 +875,14 @@
  
  // Set special variable by index to given value
  func (p *interp) setSpecial(index int, v value) error {
-+	if v.backing != "" {
++	if v.backing != "" || v.record {
 +		if err := p.allocate(len(v.s)); err != nil {
 +			return err
 +		}
 +		v.s = strings.Clone(v.s)
 +		v.backing = ""
++		v.record = false
 +	}
  	switch index {
  	case ast.V_NF:
  		numFields := int(v.num())
-@@ -854,6 +878,9 @@
+@@ -854,14 +895,20 @@
  		p.ensureFields()
  		p.numFields = v
  		if numFields < len(p.fields) {
@@ -453,22 +674,49 @@
  			p.fields = p.fields[:numFields]
  			p.fieldsIsTrueStr = p.fieldsIsTrueStr[:numFields]
  		}
-@@ -999,9 +1026,12 @@
+-		for i := len(p.fields); i < numFields; i++ {
+-			p.fields = append(p.fields, "")
+-			p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, false)
++		if err := p.growFields(numFields, false); err != nil {
++			return err
++		}
++		line, err := p.joinFields(p.fields)
++		if err != nil {
++			return err
+ 		}
+-		p.line = p.joinFields(p.fields)
++		p.line = line
+ 		p.lineIsTrueStr = true
+ 	case ast.V_NR:
+ 		p.lineNum = v
+@@ -983,9 +1030,9 @@
+ func (p *interp) getField(index int) value {
+ 	if index == 0 {
+ 		if p.lineIsTrueStr {
+-			return str(p.line)
++			return recordValue(str(p.line))
+ 		} else {
+-			return numStr(p.line)
++			return recordValue(numStr(p.line))
+ 		}
+ 	}
+ 	p.ensureFields()
+@@ -999,9 +1046,12 @@
  		return str("")
  	}
  	if p.fieldsIsTrueStr[index-1] {
 -		return str(p.fields[index-1])
-+		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
++		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 +		return v
  	} else {
 -		return numStr(p.fields[index-1])
-+		v := borrowedString(p.fields[index-1], str(p.fieldBacking))
++		v := borrowedString(p.fields[index-1], recordValue(str(p.fieldBacking)))
 +		v.typ = typeNumStr
 +		return v
  	}
  }
  
-@@ -1026,6 +1056,10 @@
+@@ -1026,6 +1076,10 @@
  
  // Sets a single field, equivalent to "$index = value"
  func (p *interp) setField(index int, value string) error {
@@ -479,7 +727,72 @@
  	if index == 0 {
  		p.setLine(value, true)
  		return nil
-@@ -1112,7 +1146,7 @@
+@@ -1041,28 +1095,46 @@
+ 			return nil
+ 		}
+ 	}
+-	for i := len(p.fields); i < index; i++ {
+-		p.fields = append(p.fields, "")
+-		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, true)
++	if err := p.growFields(index, true); err != nil {
++		return err
+ 	}
+ 	p.fields[index-1] = value
+ 	p.fieldsIsTrueStr[index-1] = true
+ 	p.numFields = num(float64(len(p.fields)))
+-	p.line = p.joinFields(p.fields)
++	line, err := p.joinFields(p.fields)
++	if err != nil {
++		return err
++	}
++	p.line = line
+ 	p.lineIsTrueStr = true
+ 	return nil
+ }
+ 
+-func (p *interp) joinFields(fields []string) string {
++func (p *interp) joinFields(fields []string) (string, error) {
+ 	switch p.outputMode {
+ 	case CSVMode, TSVMode:
++		// A quote doubles, and a field adds two quotes and a separator.
++		n := 6 * len(fields)
++		for _, field := range fields {
++			n += 2 * len(field)
++		}
++		if err := p.allocateLine(2 * n); err != nil {
++			return "", err
++		}
+ 		p.csvJoinFieldsBuf.Reset()
+ 		_ = p.writeCSV(&p.csvJoinFieldsBuf, fields)
+ 		line := p.csvJoinFieldsBuf.Bytes()
+ 		line = line[:len(line)-lenNewline(line)]
+-		return string(line)
++		return string(line), nil
+ 	default:
+-		return strings.Join(fields, p.outputFieldSep)
++		n := len(p.outputFieldSep) * len(fields)
++		for _, field := range fields {
++			n += len(field)
++		}
++		if err := p.allocateLine(n); err != nil {
++			return "", err
++		}
++		return strings.Join(fields, p.outputFieldSep), nil
+ 	}
+ }
+ 
+@@ -1097,6 +1169,10 @@
+ 		// something other than a float: hand it to sprintf.
+ 		return p.formatNum(f, num(n))
+ 	}
++	if needsNumFormat(n) {
++		// The number itself is short; the format sets the length.
++		p.mustAllocate(formatBound(f.goFormat, nil))
++	}
+ 	return numToStr(n, f.goFormat)
+ }
+ 
+@@ -1112,7 +1188,7 @@
  	re.Longest() // other awks use leftmost-longest matching
  	// Dumb, non-LRU cache: just cache the first N regexes
  	if len(p.regexCache) < maxCachedRegexes {
@@ -574,7 +887,7 @@
  		}
 --- /dev/null
 +++ b/interp/live_budget.go
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,68 @@
 +package interp
 +
 +import "fmt"
@@ -605,7 +918,7 @@
 +		copy(high, p.arrayHighWater)
 +		p.arrayHighWater = high
 +	}
-+	bytes := cap(p.arrays)*8 + cap(p.localArrays)*24 + cap(p.globals)*48 + cap(p.stack)*48 + cap(p.fields)*16 + cap(p.fieldsIsTrueStr) + cap(p.arrayHighWater)*8
++	bytes := cap(p.arrays)*8 + cap(p.localArrays)*24 + cap(p.globals)*48 + cap(p.stack)*48 + cap(p.fields)*16 + cap(p.fieldsIsTrueStr) + cap(p.arrayHighWater)*8 + cap(p.heldBytes)*8
 +	count := func(values []value) {
 +		for _, v := range values {
 +			bytes += len(v.s) + len(v.backing)
@@ -637,47 +950,35 @@
 +	for key := range p.formatCache {
 +		bytes += len(key)
 +	}
++	p.lineBytes = 0
++	for i := range p.heldBytes {
++		p.heldBytes[i] = 0
++	}
 +	return p.budget.Retain(bytes)
 +}
 --- a/interp/newexecute.go
 +++ b/interp/newexecute.go
-@@ -107,6 +107,8 @@
+@@ -107,6 +107,10 @@
  	p.lineNum = num(0)
  	p.fileLineNum = num(0)
  	p.fields = nil
 +	p.fieldBacking = ""
++	p.lineBytes = 0
++	p.heldBytes = nil
 +	p.arrayHighWater = nil
  	p.fieldsIsTrueStr = nil
  	p.numFields = num(0)
  	p.haveFields = false
 --- /dev/null
 +++ b/interp/replacement.go
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,68 @@
 +package interp
-+
-+type replacementAbort struct{ cause error }
 +
 +// Guts of the sub() and gsub() functions
 +func (p *interp) sub(regex, repl, in string, global bool) (out string, num int, err error) {
-+	// Only this callback's admission abort is recovered. No result is assigned
-+	// by the VM until this complete replacement returns successfully.
-+	defer func() {
-+		if stopped := recover(); stopped != nil {
-+			if refused, ok := stopped.(replacementAbort); ok {
-+				out, num, err = "", 0, refused.cause
-+				return
-+			}
-+			panic(stopped)
-+		}
-+	}()
-+	admit := func(n int) {
-+		if err := p.allocate(n); err != nil {
-+			panic(replacementAbort{err})
-+		}
-+	}
 +	// Unmatched bytes and old/new result growth overlap; callback-local small
 +	// replacement scratch is reused. Expansion is admitted at each match.
-+	admit(4*len(in) + 64)
++	p.mustAllocate(4*len(in) + 64)
 +	re, err := p.compileRegex(regex)
 +	if err != nil {
 +		return "", 0, err
@@ -689,7 +990,7 @@
 +			return s
 +		}
 +		if err := p.step(); err != nil {
-+			panic(replacementAbort{err})
++			panic(refusal{err})
 +		}
 +		count++
 +		size := 0
@@ -710,7 +1011,7 @@
 +		}
 +		// Replacement builder capacity, conversion and aggregate result growth
 +		// may overlap. This conservative charge precedes every such allocation.
-+		admit(8 * size)
++		p.mustAllocate(8 * size)
 +		// Handle & (ampersand) properly in replacement string
 +		r := make([]byte, 0, 64) // Up to 64 byte replacement won't require heap allocation
 +		for i := 0; i < len(repl); i++ {
@@ -741,7 +1042,7 @@
 +}
 --- a/interp/value.go
 +++ b/interp/value.go
-@@ -20,9 +20,10 @@
+@@ -20,9 +20,11 @@
  
  // An AWK value (these are passed around by value)
  type value struct {
@@ -749,13 +1050,14 @@
 -	s   string    // String value (for typeStr and typeNumStr)
 -	n   float64   // Numeric value (for typeNum)
 +	typ     valueType // Type of value
++	record  bool      // Storage came with a record or getline, not charged when made
 +	s       string    // String value (for typeStr and typeNumStr)
 +	backing string    // Full backing retained by a field or substring
 +	n       float64   // Numeric value (for typeNum)
  }
  
  // Create a new null value
-@@ -304,3 +305,22 @@
+@@ -304,3 +306,50 @@
  func isHexDigit(c byte) bool {
  	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
  }
@@ -769,6 +1071,34 @@
 +	}
 +	v := str(text)
 +	v.backing = backing
++	v.record = source.record
++	return v
++}
++
++// recordValue is a value whose storage nothing has charged yet. Whoever keeps
++// it past the next record does.
++func recordValue(v value) value {
++	v.record = true
++	return v
++}
++
++// uncharged is the size of the storage v keeps and nothing charged when it
++// was made.
++func (v value) uncharged() int {
++	if !v.record {
++		return 0
++	}
++	if v.backing != "" {
++		return len(v.backing)
++	}
++	return len(v.s)
++}
++
++// asText is v once converted: a number's text s is storage of its own.
++func (v value) asText(s string) value {
++	if v.typ == typeNum {
++		return str(s)
++	}
 +	return v
 +}
 +
@@ -1046,12 +1376,39 @@
  			p.arrays = p.arrays[:oldArraysLen]
  
  			if r, ok := err.(returnValue); ok {
+@@ -865,7 +954,7 @@
+ 				return err
+ 			}
+ 			if ret == 1 {
+-				p.globals[index] = numStr(line)
++				p.globals[index] = recordValue(numStr(line))
+ 			}
+ 			p.push(num(ret))
+ 
+@@ -879,7 +968,7 @@
+ 				return err
+ 			}
+ 			if ret == 1 {
+-				p.frame[index] = numStr(line)
++				p.frame[index] = recordValue(numStr(line))
+ 			}
+ 			p.push(num(ret))
+ 
+@@ -893,7 +982,7 @@
+ 				return err
+ 			}
+ 			if ret == 1 {
+-				err := p.setSpecial(int(index), numStr(line))
++				err := p.setSpecial(int(index), recordValue(numStr(line)))
+ 				if err != nil {
+ 					return err
+ 				}
 @@ -913,7 +1002,9 @@
  			index := p.toString(p.peekTop())
  			if ret == 1 {
  				array := p.array(resolver.Scope(arrayScope), int(arrayIndex))
 -				array[index] = numStr(line)
-+				if err := p.assignElement(array, index, numStr(line)); err != nil {
++				if err := p.assignElement(array, index, recordValue(numStr(line))); err != nil {
 +					return err
 +				}
  			}
@@ -1092,7 +1449,7 @@
  			substr = s[pos-1 : pos-1+length]
  		}
 -		p.replaceTop(str(substr))
-+		p.replaceTop(borrowedString(substr, sValue))
++		p.replaceTop(borrowedString(substr, sValue.asText(s)))
  
  	case compiler.BuiltinSubstrLength:
  		posValue, lengthValue := p.popTwo()
@@ -1109,11 +1466,11 @@
  			substr = s[pos-1 : pos-1+length]
  		}
 -		p.replaceTop(str(substr))
-+		p.replaceTop(borrowedString(substr, sValue))
++		p.replaceTop(borrowedString(substr, sValue.asText(s)))
  
  	case compiler.BuiltinSystem:
  		if p.noExec {
-@@ -1147,25 +1245,21 @@
+@@ -1147,27 +1245,23 @@
  		p.replaceTop(num(float64(exitCode)))
  
  	case compiler.BuiltinTolower:
@@ -1134,8 +1491,8 @@
  	}
  
  	return nil
--}
--
+ }
+ 
 -// Fetch the value at the given index from array. This handles the strange
 -// POSIX behavior of creating a null entry for non-existent array elements.
 -// Per the POSIX spec, "Any other reference to a nonexistent array element
@@ -1146,9 +1503,21 @@
 -		array[index] = v
 -	}
 -	return v
- }
- 
+-}
+-
  // Stack operations follow. These should be inlined. Instead of just push and
+ // pop, for efficiency we have custom operations for when we're replacing the
+ // top of stack without changing the stack pointer. Primarily this avoids the
+@@ -1244,6 +1338,9 @@
+ // of a line, and returns the result. If the result is 1 (success in AWK), the
+ // caller will set the target to the returned string.
+ func (p *interp) getline(redirect lexer.Token) (float64, string, error) {
++	if err := p.chargeHeldRecords(); err != nil {
++		return 0, "", err
++	}
+ 	switch redirect {
+ 	case lexer.PIPE: // redirect from command
+ 		name := p.toString(p.pop())
 --- /dev/null
 +++ b/parser/inspect.go
 @@ -0,0 +1,86 @@

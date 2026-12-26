@@ -1,28 +1,10 @@
 package interp
 
-type replacementAbort struct{ cause error }
-
 // Guts of the sub() and gsub() functions
 func (p *interp) sub(regex, repl, in string, global bool) (out string, num int, err error) {
-	// Only this callback's admission abort is recovered. No result is assigned
-	// by the VM until this complete replacement returns successfully.
-	defer func() {
-		if stopped := recover(); stopped != nil {
-			if refused, ok := stopped.(replacementAbort); ok {
-				out, num, err = "", 0, refused.cause
-				return
-			}
-			panic(stopped)
-		}
-	}()
-	admit := func(n int) {
-		if err := p.allocate(n); err != nil {
-			panic(replacementAbort{err})
-		}
-	}
 	// Unmatched bytes and old/new result growth overlap; callback-local small
 	// replacement scratch is reused. Expansion is admitted at each match.
-	admit(4*len(in) + 64)
+	p.mustAllocate(4*len(in) + 64)
 	re, err := p.compileRegex(regex)
 	if err != nil {
 		return "", 0, err
@@ -34,7 +16,7 @@ func (p *interp) sub(regex, repl, in string, global bool) (out string, num int, 
 			return s
 		}
 		if err := p.step(); err != nil {
-			panic(replacementAbort{err})
+			panic(refusal{err})
 		}
 		count++
 		size := 0
@@ -55,7 +37,7 @@ func (p *interp) sub(regex, repl, in string, global bool) (out string, num int, 
 		}
 		// Replacement builder capacity, conversion and aggregate result growth
 		// may overlap. This conservative charge precedes every such allocation.
-		admit(8 * size)
+		p.mustAllocate(8 * size)
 		// Handle & (ampersand) properly in replacement string
 		r := make([]byte, 0, 64) // Up to 64 byte replacement won't require heap allocation
 		for i := 0; i < len(repl); i++ {

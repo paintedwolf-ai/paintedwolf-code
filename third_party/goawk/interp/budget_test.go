@@ -83,6 +83,100 @@ func TestBudgetMetersCreatedValues(t *testing.T) {
 	}
 }
 
+// A field number asks for that many fields and separators, whatever the
+// record holds; both are charged before they exist.
+func TestBudgetMetersFieldsBeforeCreatingThem(t *testing.T) {
+	const fields = 1000
+	for _, c := range []struct {
+		src    string
+		charge int
+	}{
+		{fmt.Sprintf(`{ NF = %d }`, fields), 17*fields + fields},
+		{fmt.Sprintf(`{ $%d = "x" }`, fields), 17*fields + fields},
+		{fmt.Sprintf(`BEGIN { OFS = sprintf("%%50s", "") } { NF = %d }`, fields), 17*fields + 50*fields},
+		{fmt.Sprintf(`BEGIN { OUTPUTMODE = "csv" } { NF = %d }`, fields), 17*fields + fields},
+	} {
+		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: c.charge - 1}); !errors.Is(err, errBudget) {
+			t.Errorf("%s ran on less than %d bytes: %v", c.src, c.charge, err)
+		}
+		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: 8 * c.charge}); err != nil {
+			t.Errorf("%s: %v", c.src, err)
+		}
+	}
+	// Assigning every field in turn rebuilds the record without charging each
+	// replaced copy.
+	rebuild := `{ NF = 1000 } { for (i = 1; i <= NF; i++) $i = "x" }`
+	if _, err := run(t, rebuild, &countingBudget{maxSteps: 1 << 20, maxBytes: 64 * fields}); err != nil {
+		t.Errorf("%s: %v", rebuild, err)
+	}
+}
+
+// A record rebuilt from its fields is charged by whatever goes on holding it,
+// once for each holder. A program that lets go of each one pays for one.
+func TestBudgetMetersTheRecordsAProgramKeeps(t *testing.T) {
+	const size, records = 10000, 100
+	// The second field holds the bytes, so that a new first one keeps them.
+	record := fmt.Sprintf(`$0 = sprintf("x %%0%dd", 1)`, size)
+	loop := func(body string) string {
+		return fmt.Sprintf(`BEGIN { %s; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { $1 = i; %s } }`, record, records, records, body)
+	}
+	recursion := func(function string) string {
+		return fmt.Sprintf(`%s BEGIN { %s; r(%d) }`, function, record, records)
+	}
+	globals := make([]string, records)
+	for i := range globals {
+		globals[i] = fmt.Sprintf("$1 = %d; x%d = $0", i, i)
+	}
+	for _, c := range []struct {
+		name, src string
+		kept      bool
+	}{
+		{"new elements", loop("b[i] = $0"), true},
+		{"existing elements", loop("a[i] = $0"), true},
+		{"parts of the record", loop("a[i] = substr($0, 1, 1)"), true},
+		{"elements through a variable", loop("x = $0; a[i] = x"), true},
+		{"globals", fmt.Sprintf(`BEGIN { %s; %s }`, record, strings.Join(globals, "; ")), true},
+		{"locals", recursion(`function r(n, x) { $1 = n; x = $0; if (n) r(n - 1) }`), true},
+		{"arguments", recursion(`function r(n, x) { $1 = n; if (n) r(n - 1, $0) }`), true},
+		{"operands", recursion(`function r(n) { $1 = n; return n ? $0 == r(n - 1) : 0 }`), true},
+		{"fields", loop("$(i + 2) = $0"), true},
+		{"nothing", loop(""), false},
+		{"nothing after a look", loop("n += length($0)"), false},
+		{"the last in a global", loop("x = $0"), false},
+		{"the last in an element", loop("a[0] = $0"), false},
+		{"the last in a local", "function f(x) { x = $0 } " + loop("f()"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			_, err := run(t, c.src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * records / 2})
+			if c.kept && !errors.Is(err, errBudget) {
+				t.Errorf("%s kept %d records of %d bytes on half of that: %v", c.src, records, size, err)
+			}
+			if !c.kept && err != nil {
+				t.Errorf("%s: %v", c.src, err)
+			}
+		})
+	}
+}
+
+// CONVFMT and OFMT set the length of a number's text, so a program pays for it
+// wherever a number becomes text, and a refusal ends the program.
+func TestBudgetMetersNumbersThatBecomeText(t *testing.T) {
+	const size, texts = 10000, 100
+	for _, format := range []string{"%%%df", "%%.%df", "%%%dd", "%%%dc"} {
+		format = fmt.Sprintf(format, size)
+		for _, use := range []string{
+			`x = n ""`, `print n`, `x = length(n)`, `x = tolower(n)`, `b[n]`, `$1 = n`,
+			`a[i] = substr(n, 1)`, `a[i] = substr(n, 1, 1)`, `b[i] = substr(n, 1, 1)`,
+		} {
+			src := fmt.Sprintf(`BEGIN { CONVFMT = OFMT = "%s"; for (i = 0; i < %d; i++) a[i] = ""; for (i = 0; i < %d; i++) { n = i + .5; %s }; print "end" }`, format, texts, texts, use)
+			out, err := run(t, src, &countingBudget{maxSteps: 1 << 20, maxBytes: size * texts / 2})
+			if !errors.Is(err, errBudget) || strings.Contains(out, "end") {
+				t.Errorf("%s made %d texts of %d bytes on half of that: %v", src, texts, size, err)
+			}
+		}
+	}
+}
+
 func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 	cases := []struct {
 		source string
