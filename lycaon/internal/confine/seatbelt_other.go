@@ -12,7 +12,7 @@ func SupportedRoutes() RouteSupport {
 	return RouteSupport{}
 }
 
-func renderProfile(Confinement, string) (string, error) {
+func renderProfile(Confinement, sbplProfile) (string, error) {
 	return "", fmt.Errorf("per-command sandbox not implemented on this platform")
 }
 

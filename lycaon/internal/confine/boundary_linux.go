@@ -149,7 +149,7 @@ func helperProbeRunner() func(*exec.Cmd) error {
 }
 
 // renderProfile is the boundary plan the Linux helper applies.
-func renderProfile(c Confinement, _ string) (string, error) {
+func renderProfile(c Confinement, _ sbplProfile) (string, error) {
 	if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
 		return "", err
 	}

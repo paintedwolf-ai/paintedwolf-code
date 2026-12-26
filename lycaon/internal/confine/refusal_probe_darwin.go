@@ -25,7 +25,7 @@ func (logStreamSource) probe(ctx context.Context, tag string) error {
 	source := "(version 1)\n" +
 		"(deny default (with message " + sbplString(refusalTagPrefix+tag) + "))\n" +
 		"(allow process-exec*)\n(allow file-read*)\n(allow sysctl-read)\n" +
-		"(allow file-write-data " + paths.literal("/dev/dtracehelper") + ")\n"
+		"(allow file-write-data " + paths.pathRule(sbplLiteral, "/dev/dtracehelper") + ")\n"
 	profile, err := sbplProfile{Source: source, Params: paths.params}.encode()
 	if err != nil {
 		return err

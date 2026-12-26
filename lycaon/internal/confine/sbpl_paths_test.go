@@ -10,20 +10,20 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestSBPLPathRuleWriterAndCodec(t *testing.T) {
+func TestSBPLPathRuleWriter(t *testing.T) {
 	t.Parallel()
 
 	var w sbplPathRuleWriter
 	special := `/tmp/a${x-$(echo 1)}9/"quote"\back` + "\n" + `[a](a)$b`
-	sub := w.subpath(special)
+	sub := w.pathRule(sbplSubpath, special)
 	if sub != `(subpath (param "P0"))` {
 		t.Fatalf("subpath = %q, want (subpath (param \"P0\"))", sub)
 	}
-	lit := w.literal(special)
+	lit := w.pathRule(sbplLiteral, special)
 	if lit != `(literal (param "P0"))` {
 		t.Fatalf("literal duplicate = %q, want reuse of P0", lit)
 	}
-	other := w.literal("/tmp/other")
+	other := w.pathRule(sbplLiteral, "/tmp/other")
 	if other != `(literal (param "P1"))` {
 		t.Fatalf("second literal = %q, want P1", other)
 	}
@@ -31,34 +31,22 @@ func TestSBPLPathRuleWriterAndCodec(t *testing.T) {
 		t.Fatalf("unexpected params = %q", w.params)
 	}
 
-	p := sbplProfile{Source: "(version 1)\n(allow file-write* " + sub + ")\n", Params: w.params}
-	encoded, err := p.encode()
-	testutil.FailErr(t, "encode", err)
-	decoded, err := decodeSBPLProfile([]byte(encoded))
-	testutil.FailErr(t, "decode", err)
-	if decoded.Source != p.Source || len(decoded.Params) != len(p.Params) {
-		t.Fatalf("round-trip mismatch: got %+v, want %+v", decoded, p)
+	var prefixed sbplPathRuleWriter
+	prefixed.prefix = "L"
+	if got := sandboxMarkerRule("", &prefixed); got != "" {
+		t.Fatalf("empty marker rule = %q, want empty", got)
+	}
+	if got := sandboxMarkerRule("/tmp/mark", &prefixed); got != "(allow file-write-data (literal (param \"L0\")))\n" {
+		t.Fatalf("marker rule = %q", got)
 	}
 
-	expanded := decoded.expandForInspection()
+	p := sbplProfile{Source: "(version 1)\n(allow file-write* " + sub + ")\n", Params: w.params}
+	expanded := p.expandForInspection()
 	if !strings.Contains(expanded, "(subpath "+sbplString(special)+")") {
 		t.Fatalf("expanded profile missing quoted literal: %s", expanded)
 	}
 	if got := (sbplProfile{Source: "(version 1)\n"}).expandForInspection(); got != "(version 1)\n" {
 		t.Fatalf("empty-param expand = %q", got)
-	}
-
-	for _, bad := range []struct {
-		name string
-		raw  string
-	}{
-		{"invalid json", "{"},
-		{"empty source", `{"source":""}`},
-		{"odd params", `{"source":"(version 1)\n","params":["P0"]}`},
-	} {
-		if _, err := decodeSBPLProfile([]byte(bad.raw)); err == nil {
-			t.Errorf("decodeSBPLProfile(%s) succeeded, want error", bad.name)
-		}
 	}
 }
 
@@ -72,7 +60,7 @@ func TestRenderSeatbeltProfileKeepsSpecialPathsOutOfSource(t *testing.T) {
 		ReadRoots: []string{special},
 		Network:   NetworkDeny,
 	}
-	p, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: false})
+	p, err := renderSeatbeltProfile(c, socketref.Adapter{CommandEndpoint: false}, nil)
 	testutil.FailErr(t, "renderSeatbeltProfile", err)
 	if strings.Contains(p.Source, "${x-") {
 		t.Fatalf("SBPL source must not embed path bytes directly:\n%s", p.Source)

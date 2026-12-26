@@ -280,9 +280,9 @@ func (r FilesystemRules) render(b *strings.Builder, paths *sbplPathRuleWriter, d
 func (m fsMatch) render(b *strings.Builder, paths *sbplPathRuleWriter, indent string) {
 	switch {
 	case m.literal != "":
-		b.WriteString(indent + paths.literal(m.literal) + "\n")
+		b.WriteString(indent + paths.pathRule(sbplLiteral, m.literal) + "\n")
 	case m.regex != "" && m.subpath != "":
-		b.WriteString(indent + "(require-all\n" + indent + "  " + paths.subpath(m.subpath) + "\n")
+		b.WriteString(indent + "(require-all\n" + indent + "  " + paths.pathRule(sbplSubpath, m.subpath) + "\n")
 		b.WriteString(indent + "  (regex " + sbplString(m.regex) + ")\n" + indent + ")\n")
 	case m.regex != "":
 		b.WriteString(indent + "(regex " + sbplString(m.regex) + ")\n")
@@ -290,17 +290,17 @@ func (m fsMatch) render(b *strings.Builder, paths *sbplPathRuleWriter, indent st
 		if strings.TrimSpace(m.subpath) == "" {
 			return
 		}
-		b.WriteString(indent + paths.subpath(m.subpath) + "\n")
+		b.WriteString(indent + paths.pathRule(sbplSubpath, m.subpath) + "\n")
 	default:
 		if strings.TrimSpace(m.subpath) == "" {
 			return
 		}
-		b.WriteString(indent + "(require-all\n" + indent + "  " + paths.subpath(m.subpath) + "\n")
+		b.WriteString(indent + "(require-all\n" + indent + "  " + paths.pathRule(sbplSubpath, m.subpath) + "\n")
 		for _, path := range m.except {
 			if strings.TrimSpace(path) == "" {
 				continue
 			}
-			b.WriteString(indent + "  (require-not " + paths.subpath(path) + ")\n")
+			b.WriteString(indent + "  (require-not " + paths.pathRule(sbplSubpath, path) + ")\n")
 		}
 		b.WriteString(indent + ")\n")
 	}

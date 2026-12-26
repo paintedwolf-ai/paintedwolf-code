@@ -71,13 +71,33 @@ func checkSBPLPathRules(r *invariants.Run) {
 
 		for _, cg := range f.Syntax().Comments {
 			for _, c := range cg.List {
-				if strings.Contains(c.Text, "sandbox_init(") {
+				if containsIdentCall(c.Text, "sandbox_init") {
 					r.ReportAt(c.Pos(), "sandbox_init expands ${...} in path filters; use sandbox_init_with_parameters in internal/confine/seatbelt_darwin.go")
 				}
-				if !isSeatbelt && strings.Contains(c.Text, "sandbox_init_with_parameters(") {
+				if !isSeatbelt && containsIdentCall(c.Text, "sandbox_init_with_parameters") {
 					r.ReportAt(c.Pos(), "sandbox_init_with_parameters outside internal/confine/seatbelt_darwin.go")
 				}
 			}
 		}
 	}
+}
+
+func containsIdentCall(text, ident string) bool {
+	needle := ident + "("
+	for start := 0; start < len(text); {
+		idx := strings.Index(text[start:], needle)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		if pos == 0 || !isIdentChar(text[pos-1]) {
+			return true
+		}
+		start = pos + len(needle)
+	}
+	return false
+}
+
+func isIdentChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
 }

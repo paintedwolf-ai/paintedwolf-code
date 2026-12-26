@@ -367,35 +367,29 @@ func validateProfileInputs(c Confinement) (Confinement, error) {
 	return c, nil
 }
 
-func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter) (sbplProfile, error) {
-	var paths sbplPathRuleWriter
-	source, err := renderSeatbeltProfileWithWriter(c, sockets, &paths)
-	if err != nil {
-		return sbplProfile{}, err
+func renderSeatbeltProfile(c Confinement, sockets socketref.Adapter, paths *sbplPathRuleWriter) (sbplProfile, error) {
+	if paths == nil {
+		paths = &sbplPathRuleWriter{}
 	}
-	return sbplProfile{Source: source, Params: paths.params}, nil
-}
-
-func renderSeatbeltProfileWithWriter(c Confinement, sockets socketref.Adapter, paths *sbplPathRuleWriter) (string, error) {
 	if sockets.CommandEndpoint {
 		if err := validateSocketRealization(c.SocketGrants, socketref.RetainedObject); err != nil {
-			return "", err
+			return sbplProfile{}, err
 		}
 		if err := c.SocketError(); err != nil {
-			return "", err
+			return sbplProfile{}, err
 		}
 		for _, grant := range c.SocketGrants {
 			if c.socketEndpoints[socketEndpointKey(grant.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(grant.Binding, "unixgram")] == "" {
-				return "", &SocketResolveError{Code: SocketResolveChanged, Path: grant.ApprovedPath, Err: socketref.ErrUnbound}
+				return sbplProfile{}, &SocketResolveError{Code: SocketResolveChanged, Path: grant.ApprovedPath, Err: socketref.ErrUnbound}
 			}
 		}
 		for _, own := range c.OwnSockets {
 			if own.Binding.Mode() != socketref.RetainedObject || c.socketEndpoints[socketEndpointKey(own.Binding, "unix")] == "" || c.socketEndpoints[socketEndpointKey(own.Binding, "unixgram")] == "" {
-				return "", &SocketResolveError{Code: SocketResolveChanged, Path: own.Path, Err: socketref.ErrUnbound}
+				return sbplProfile{}, &SocketResolveError{Code: SocketResolveChanged, Path: own.Path, Err: socketref.ErrUnbound}
 			}
 		}
 	} else if err := validateSocketRealization(c.SocketGrants, socketref.KernelPathname); err != nil {
-		return "", err
+		return sbplProfile{}, err
 	}
 	var b strings.Builder
 	deny := denyReport(c.refusalTag, "")
@@ -407,14 +401,14 @@ func renderSeatbeltProfileWithWriter(c Confinement, sockets socketref.Adapter, p
 		writeBrowserAllows(&b)
 	}
 	if err := writeFilesystemRules(&b, paths, c, deny, denyDir); err != nil {
-		return "", err
+		return sbplProfile{}, err
 	}
 	if err := writeNetworkRules(&b, paths, c); err != nil {
-		return "", err
+		return sbplProfile{}, err
 	}
 	writeViewListenerDenials(&b, c.View, deny)
 	writeHostCapabilityDenials(&b, deny)
-	return b.String(), nil
+	return sbplProfile{Source: b.String(), Params: paths.params}, nil
 }
 
 // denyReport is the modifier a deny rule carries so the kernel's report of

@@ -20,10 +20,10 @@ func writeNetworkRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinem
 		if root == "" || !filepath.IsAbs(root) || filepath.Dir(root) == root {
 			return fmt.Errorf("invalid session scratch directory %q", c.Workspaces.SessionScratch)
 		}
-		b.WriteString("(allow network-bind network-inbound " + paths.subpath(root) + ")\n")
+		b.WriteString("(allow network-bind network-inbound " + paths.pathRule(sbplSubpath, root) + ")\n")
 	}
 	for _, root := range reviewedSocketDirectories(c) {
-		b.WriteString("(allow network-bind network-inbound " + paths.subpath(root) + ")\n")
+		b.WriteString("(allow network-bind network-inbound " + paths.pathRule(sbplSubpath, root) + ")\n")
 	}
 	if c.Network == NetworkDirectIP || c.Browser {
 		writeLocalListenRules(b)
@@ -51,7 +51,7 @@ func writeNetworkRules(b *strings.Builder, paths *sbplPathRuleWriter, c Confinem
 	}
 	writeSocketGrantRules(b, paths, c)
 	for _, path := range c.HostServicePaths {
-		b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
+		b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 	}
 	return nil
 }
@@ -139,7 +139,7 @@ var systemResolverSocketPaths = []string{
 func writeSystemResolverRule(b *strings.Builder, paths *sbplPathRuleWriter) {
 	b.WriteString("; system resolver: names for direct IP, which already reaches any resolver\n")
 	for _, path := range systemResolverSocketPaths {
-		b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
+		b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 	}
 }
 
@@ -148,12 +148,12 @@ func writeSocketGrantRules(b *strings.Builder, paths *sbplPathRuleWriter, c Conf
 		b.WriteString("; exact AF_UNIX socket grants\n")
 		for _, g := range c.SocketGrants {
 			if len(c.socketEndpoints) == 0 {
-				b.WriteString("(allow network-outbound " + paths.literal(g.ResolvedPath) + ")\n")
+				b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, g.ResolvedPath) + ")\n")
 				continue
 			}
 			for _, network := range []string{"unix", "unixgram"} {
 				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(g.Binding, network)])
-				b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
+				b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 			}
 		}
 	}
@@ -163,7 +163,7 @@ func writeSocketGrantRules(b *strings.Builder, paths *sbplPathRuleWriter, c Conf
 			for _, network := range []string{"unix", "unixgram"} {
 				path := fspath.CanonicalPath(c.socketEndpoints[socketEndpointKey(own.Binding, network)])
 				if path != "" {
-					b.WriteString("(allow network-outbound " + paths.literal(path) + ")\n")
+					b.WriteString("(allow network-outbound " + paths.pathRule(sbplLiteral, path) + ")\n")
 				}
 			}
 		}

@@ -16,9 +16,9 @@ import (
 
 // renderProfile is the Seatbelt profile on this platform, ending with the
 // engine ownership mark.
-func renderProfile(c Confinement, markPath string) (string, error) {
+func renderProfile(c Confinement, launch sbplProfile) (string, error) {
 	var paths sbplPathRuleWriter
-	profile, err := renderSeatbeltProfileWithWriter(c, socketref.Platform(), &paths)
+	profile, err := renderSeatbeltProfile(c, socketref.Platform(), &paths)
 	if err != nil {
 		return "", err
 	}
@@ -27,11 +27,12 @@ func renderProfile(c Confinement, markPath string) (string, error) {
 		return "", err
 	}
 	markers := fspath.CanonicalPath(filepath.Join(root, sandboxmark.DirectoryName))
-	profile += "(deny file-write* " + paths.subpath(markers) + ")\n"
+	profile.Source += "(deny file-write* " + paths.pathRule(sbplSubpath, markers) + ")\n"
 	// Last, so no earlier deny overrides it.
-	profile += sandboxMarkerRule(sandboxmark.OwnPath(), &paths)
-	profile += sandboxMarkerRule(markPath, &paths)
-	return sbplProfile{Source: profile, Params: paths.params}.encode()
+	profile.Source += sandboxMarkerRule(sandboxmark.OwnPath(), &paths)
+	profile.Source += launch.Source
+	profile.Params = append(paths.params, launch.Params...)
+	return profile.encode()
 }
 
 // applyAndExec applies the profile to this process, confirms kernel membership,

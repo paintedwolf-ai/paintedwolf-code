@@ -416,7 +416,7 @@ func TestCompileFilesystemPlanReadsMountedViewPolicyFilesFromItsInventory(t *tes
 func TestRenderProfileBuildsDenyProxyAndBrowserPlans(t *testing.T) {
 	t.Setenv("LYCAON_CONFIG_DIR", t.TempDir())
 	proj := t.TempDir()
-	raw, err := renderProfile(Confinement{Roots: []string{proj}, Network: NetworkDeny, EgressOff: EgressOffOverride}, "")
+	raw, err := renderProfile(Confinement{Roots: []string{proj}, Network: NetworkDeny, EgressOff: EgressOffOverride}, sbplProfile{})
 	testutil.FailErr(t, "render deny plan", err)
 	plan, err := linuxsandbox.DecodePlan([]byte(raw))
 	testutil.FailErr(t, "decode", err)
@@ -432,14 +432,14 @@ func TestRenderProfileBuildsDenyProxyAndBrowserPlans(t *testing.T) {
 		t.Fatalf("network mode %q", plan.Network.Mode)
 	}
 
-	raw, err = renderProfile(Confinement{Roots: []string{proj}, Network: NetworkProxyOnly, ProxyAddr: "127.0.0.1:1"}, "")
+	raw, err = renderProfile(Confinement{Roots: []string{proj}, Network: NetworkProxyOnly, ProxyAddr: "127.0.0.1:1"}, sbplProfile{})
 	testutil.FailErr(t, "proxy-only plan", err)
 	proxied, err := linuxsandbox.DecodePlan([]byte(raw))
 	testutil.FailErr(t, "decode proxy-only plan", err)
 	if proxied.Network.Mode != linuxsandbox.NetworkProxyOnly || proxied.Network.ProxyAddr != "127.0.0.1:1" {
 		t.Fatalf("proxy-only plan network %+v", proxied.Network)
 	}
-	raw, err = renderProfile(Confinement{Roots: []string{proj}, Network: NetworkDeny, Browser: true, LoopbackConnect: true}, "")
+	raw, err = renderProfile(Confinement{Roots: []string{proj}, Network: NetworkDeny, Browser: true, LoopbackConnect: true}, sbplProfile{})
 	testutil.FailErr(t, "browser plan", err)
 	browser, err := linuxsandbox.DecodePlan([]byte(raw))
 	testutil.FailErr(t, "decode browser plan", err)
@@ -535,7 +535,7 @@ func TestLinuxCredentialStorePlanAdmitsDBusSocketAndKeyringsReadOnly(t *testing.
 
 	proj := fspath.CanonicalPath(t.TempDir())
 	base := Confinement{Roots: []string{proj}, Network: NetworkDeny, EgressOff: EgressOffOverride}
-	rawBase, err := renderProfile(base, "")
+	rawBase, err := renderProfile(base, sbplProfile{})
 	testutil.FailErr(t, "render base plan", err)
 	planBase, err := linuxsandbox.DecodePlan([]byte(rawBase))
 	testutil.FailErr(t, "decode base plan", err)
@@ -553,7 +553,7 @@ func TestLinuxCredentialStorePlanAdmitsDBusSocketAndKeyringsReadOnly(t *testing.
 	withCred, release, err := prepareCredentialSocket(withCred)
 	testutil.FailErr(t, "retain credential bus", err)
 	defer release()
-	rawCred, err := renderProfile(withCred, "")
+	rawCred, err := renderProfile(withCred, sbplProfile{})
 	testutil.FailErr(t, "render credential_store plan", err)
 	planCred, err := linuxsandbox.DecodePlan([]byte(rawCred))
 	testutil.FailErr(t, "decode credential_store plan", err)
@@ -576,7 +576,7 @@ func TestLinuxCredentialStorePlanAdmitsDBusSocketAndKeyringsReadOnly(t *testing.
 // The plan cannot refuse one loopback port, so a boundary naming one fails closed rather than
 // running without it.
 func TestLinuxPlanRefusesADeniedLoopbackPort(t *testing.T) {
-	_, err := renderProfile(Confinement{Roots: []string{t.TempDir()}, View: ViewBoundary{DeniedLoopbackPorts: []uint16{2049}}}, "")
+	_, err := renderProfile(Confinement{Roots: []string{t.TempDir()}, View: ViewBoundary{DeniedLoopbackPorts: []uint16{2049}}}, sbplProfile{})
 	var unsupported *linuxsandbox.Unsupported
 	if !errors.As(err, &unsupported) || unsupported.Code != linuxsandbox.UnsupportedNetworkGrant {
 		t.Fatalf("err = %v", err)
