@@ -256,13 +256,13 @@ func TestOutstandingLookupsUseIndexes(t *testing.T) {
 			args: []any{"w1", "worker", "child-1", "child-1"},
 		},
 		{
-			name: "CountUnreadCoordinatorWorkerMessages",
+			name: "CountUnreadWorkerMessagesByRole",
 			sql: `EXPLAIN QUERY PLAN
 				SELECT COUNT(*) FROM worker_messages m
-				WHERE m.worker_id = ? AND m.recipient_role = 'coordinator'
+				WHERE m.worker_id = ? AND m.recipient_role = ?
 				  AND NOT EXISTS (SELECT 1 FROM worker_message_reads r WHERE r.worker_id = m.worker_id AND r.seq = m.seq AND r.reader_session_id = ?)
 				  AND NOT EXISTS (SELECT 1 FROM worker_message_blocks b WHERE b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = ?)`,
-			args: []any{"w1", "coord", "coord"},
+			args: []any{"w1", "coordinator", "coord", "coord"},
 		},
 		{
 			name: "ListPendingCoordinatorMessageWorkers",
@@ -335,5 +335,65 @@ func TestListOutstandingFitsMaxFramedMessage(t *testing.T) {
 	testutil.FailErr(t, "list outstanding under framed size", err)
 	if len(under.Messages) != 0 || !under.More {
 		t.Fatalf("budget=%d returned len=%d more=%v, want 0 (more=true)", maxFramedBytes-1, len(under.Messages), under.More)
+	}
+}
+
+// CountUnreadWorkerMessagesByRole agrees with len(ListOutstandingWorkerMessages)
+// over read, blocked, and unread messages on both coordinator and worker sides,
+// including when read inside ReadWorkerHistory's single transaction.
+func TestUnreadCountMatchesOutstandingBothSides(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	w, child := f.workerWithRound(t, "counts-parity", "child-1", "job-1")
+
+	// Send 3 messages to the worker (1 read, 1 blocked, 1 new) and 3 to the
+	// coordinator (1 read, 1 blocked, 1 new).
+	wRead, err := f.store.AppendMessage(ctx, f.coord, op("w-read"), w.WorkerID, workerrecords.MessageSpec{Body: "to worker 1"})
+	testutil.FailErr(t, "append w-read", err)
+	wBlock, err := f.store.AppendMessage(ctx, f.coord, op("w-block"), w.WorkerID, workerrecords.MessageSpec{Body: "to worker 2"})
+	testutil.FailErr(t, "append w-block", err)
+	_, err = f.store.AppendMessage(ctx, f.coord, op("w-new"), w.WorkerID, workerrecords.MessageSpec{Body: "to worker 3"})
+	testutil.FailErr(t, "append w-new", err)
+
+	cRead, err := f.store.AppendMessage(ctx, child, op("c-read"), w.WorkerID, workerrecords.MessageSpec{Body: "to coord 1"})
+	testutil.FailErr(t, "append c-read", err)
+	cBlock, err := f.store.AppendMessage(ctx, child, op("c-block"), w.WorkerID, workerrecords.MessageSpec{Body: "to coord 2"})
+	testutil.FailErr(t, "append c-block", err)
+	_, err = f.store.AppendMessage(ctx, child, op("c-new"), w.WorkerID, workerrecords.MessageSpec{Body: "to coord 3"})
+	testutil.FailErr(t, "append c-new", err)
+
+	_, err = f.store.Messages.RecordOutcomes(ctx, child, workerrecords.MessageOutcomes{
+		Queried:  []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: wRead.Seq}},
+		Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: wBlock.Seq}},
+	}, "worker-read")
+	testutil.FailErr(t, "record worker outcomes", err)
+	_, err = f.store.Messages.RecordOutcomes(ctx, f.coord, workerrecords.MessageOutcomes{
+		Queried:  []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: cRead.Seq}},
+		Screened: []workerrecords.MessageRef{{WorkerID: w.WorkerID, Seq: cBlock.Seq}},
+	}, "coord-read")
+	testutil.FailErr(t, "record coord outcomes", err)
+
+	opts := workerrecords.OutstandingOptions{Limit: workerrecords.MaxPageMessages, MaxBytes: workerrecords.MaxHistoryPageBytes}
+	for _, tc := range []struct {
+		name  string
+		actor workerrecords.Actor
+		pick  func(workerrecords.MessageCounts) int
+	}{
+		{"coordinator", f.coord, func(c workerrecords.MessageCounts) int { return c.UnreadCoordinatorCount }},
+		{"worker", child, func(c workerrecords.MessageCounts) int { return c.UnreadWorkerCount }},
+	} {
+		out, err := f.store.Messages.ListOutstanding(ctx, tc.actor, w.WorkerID, opts)
+		testutil.FailErr(t, tc.name+" list outstanding", err)
+		counts, err := f.store.MessageCounts(ctx, tc.actor, w.WorkerID)
+		testutil.FailErr(t, tc.name+" MessageCounts", err)
+		hist, err := f.store.ReadWorkerHistory(ctx, tc.actor, w.WorkerID, workerrecords.HistoryReadSpec{
+			SkipMessages:         true,
+			IncludeMessageCounts: true,
+		})
+		testutil.FailErr(t, tc.name+" ReadWorkerHistory", err)
+		if want := len(out.Messages); want != 1 || tc.pick(counts) != want || tc.pick(hist.MessageCounts) != want {
+			t.Fatalf("%s: outstanding=%d MessageCounts=%d ReadWorkerHistory=%d, want all 1",
+				tc.name, want, tc.pick(counts), tc.pick(hist.MessageCounts))
+		}
 	}
 }

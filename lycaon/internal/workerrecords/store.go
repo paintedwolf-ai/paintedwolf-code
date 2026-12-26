@@ -159,6 +159,7 @@ type HistoryReadSpec struct {
 	IncludeMessageStates bool
 	IncludeStateSummary  bool
 	IncludeDispositions  bool
+	IncludeMessageCounts bool
 }
 
 // WorkerSnapshot holds a consistent point-in-time view of one worker's stored
@@ -172,6 +173,7 @@ type WorkerSnapshot struct {
 	MessageStates map[int64]MessageState
 	StateSummary  StateSummary
 	Dispositions  []Disposition
+	MessageCounts MessageCounts
 }
 
 // MessageCounts reads a worker's unread count, waiting-reply count, and
@@ -197,8 +199,8 @@ func (s *Store) MessageCounts(ctx context.Context, actor Actor, workerID string)
 func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w db.Workers, sd side, hook func(string)) (MessageCounts, error) {
 	var counts MessageCounts
 	if sd == sideCoordinator {
-		n, err := q.CountUnreadCoordinatorWorkerMessages(ctx, db.CountUnreadCoordinatorWorkerMessagesParams{
-			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		n, err := q.CountUnreadWorkerMessagesByRole(ctx, db.CountUnreadWorkerMessagesByRoleParams{
+			WorkerID: w.ID, RecipientRole: RoleCoordinator, ReaderSessionID: actor.SessionID,
 		})
 		if err != nil {
 			return MessageCounts{}, err
@@ -213,8 +215,8 @@ func messageCountsWithQueries(ctx context.Context, q *db.Queries, actor Actor, w
 		}
 		counts.RepliesWaiting = int(rw)
 	} else {
-		n, err := q.CountUnreadWorkerMessages(ctx, db.CountUnreadWorkerMessagesParams{
-			WorkerID: w.ID, ReaderSessionID: actor.SessionID,
+		n, err := q.CountUnreadWorkerMessagesByRole(ctx, db.CountUnreadWorkerMessagesByRoleParams{
+			WorkerID: w.ID, RecipientRole: RoleWorker, ReaderSessionID: actor.SessionID,
 		})
 		if err != nil {
 			return MessageCounts{}, err
@@ -250,13 +252,19 @@ func (s *Store) ReadWorkerHistory(ctx context.Context, actor Actor, workerID str
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
-	w, _, err := loadWorker(ctx, q, actor, workerID)
+	w, sd, err := loadWorker(ctx, q, actor, workerID)
 	if err != nil {
 		return WorkerSnapshot{}, err
 	}
 	snap := WorkerSnapshot{Worker: workerFromRow(w)}
 	if spec.IncludeStateSummary {
 		snap.StateSummary, err = readStateSummaryWithQueries(ctx, q, w)
+		if err != nil {
+			return WorkerSnapshot{}, err
+		}
+	}
+	if spec.IncludeMessageCounts {
+		snap.MessageCounts, err = messageCountsWithQueries(ctx, q, actor, w, sd, s.snapshotHook)
 		if err != nil {
 			return WorkerSnapshot{}, err
 		}

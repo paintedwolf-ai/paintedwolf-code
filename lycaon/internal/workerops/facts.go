@@ -58,6 +58,7 @@ type Snapshot struct {
 	View                 workerstate.View
 	LatestResultRound    *workerrecords.Round
 	LatestChangedSettled *workerrecords.Round
+	MessageCounts        workerrecords.MessageCounts
 }
 
 // Latest returns the worker's latest round, if any.
@@ -166,29 +167,31 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 func (r Reader) ReadBounded(ctx context.Context, actor workerrecords.Actor, w workerrecords.Worker, recentLimit int) (Snapshot, error) {
 	if recentLimit > 0 {
 		hist, err := r.Records.ReadWorkerHistory(ctx, actor, w.ID, workerrecords.HistoryReadSpec{
-			RoundLimit:          recentLimit,
-			SkipMessages:        true,
-			IncludeStateSummary: true,
+			RoundLimit:           recentLimit,
+			SkipMessages:         true,
+			IncludeStateSummary:  true,
+			IncludeMessageCounts: true,
 		})
 		if err != nil {
 			return Snapshot{}, err
 		}
-		return r.snapshotFromSummary(ctx, actor, hist.StateSummary, hist.Rounds)
+		return r.snapshotFromSummary(ctx, actor, hist.StateSummary, hist.Rounds, hist.MessageCounts)
 	}
 	summary, err := r.Records.ReadStateSummary(ctx, actor, w.ID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return r.snapshotFromSummary(ctx, actor, summary, nil)
+	return r.snapshotFromSummary(ctx, actor, summary, nil, workerrecords.MessageCounts{})
 }
 
-func (r Reader) snapshotFromSummary(ctx context.Context, actor workerrecords.Actor, summary workerrecords.StateSummary, recentRounds []workerrecords.Round) (Snapshot, error) {
+func (r Reader) snapshotFromSummary(ctx context.Context, actor workerrecords.Actor, summary workerrecords.StateSummary, recentRounds []workerrecords.Round, counts workerrecords.MessageCounts) (Snapshot, error) {
 	w := summary.Worker
 	snap := Snapshot{
 		Worker:               w,
 		Dispositions:         map[string]workerrecords.Disposition{},
 		LatestResultRound:    summary.LatestResult,
 		LatestChangedSettled: summary.LatestChangedSettled,
+		MessageCounts:        counts,
 	}
 	if summary.LatestResult != nil {
 		snap.Dispositions[summary.LatestResult.ResultID] = summary.LatestResultDisp
