@@ -231,10 +231,6 @@ func (t *Text) Bytes() ([]byte, error) {
 	if t == nil {
 		return nil, nil
 	}
-	if err := t.Retain(); err != nil {
-		return nil, err
-	}
-	defer func() { _ = t.Release() }()
 	data := make([]byte, t.size)
 	if _, err := t.ReadAt(data, 0); err != nil {
 		return nil, err

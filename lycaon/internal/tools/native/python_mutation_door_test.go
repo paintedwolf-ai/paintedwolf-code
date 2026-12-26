@@ -764,24 +764,3 @@ func (l *postCommitHookLedger) Record(ctx context.Context, input sourceledger.Re
 	}
 	return err
 }
-
-func (l *postCommitHookLedger) Prepare(ctx context.Context, inputs []sourceledger.RecordInput) (sourceledger.PreparedRecording, error) {
-	prep, err := l.fakeSourceLedger.Prepare(ctx, inputs)
-	if err != nil {
-		return nil, err
-	}
-	return &postCommitPrepared{PreparedRecording: prep, afterCommit: l.afterCommit}, nil
-}
-
-type postCommitPrepared struct {
-	sourceledger.PreparedRecording
-	afterCommit func()
-}
-
-func (p *postCommitPrepared) Commit(ctx context.Context) error {
-	err := p.PreparedRecording.Commit(ctx)
-	if p.afterCommit != nil {
-		p.afterCommit()
-	}
-	return err
-}
