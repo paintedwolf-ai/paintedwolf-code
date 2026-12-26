@@ -11,6 +11,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -34,7 +36,11 @@ func TestRenameContinuesInALaterCall(t *testing.T) {
 							// A distinct line keeps every case's file, and so its plan, its own.
 							before := renameSource + "// " + strings.ReplaceAll(t.Name(), "/", " ") + "\n"
 							testutil.FailErr(t, "seed source", os.WriteFile(source, []byte(before), 0o600))
-							id, _ := r.query(t, first, "SELECT id FROM definitions WHERE name='Callee'")
+							repochangetest.Touch(t, r.f.Dir)
+							id, idOK := r.query(t, first, "SELECT id FROM definitions WHERE name='Callee'")
+							if !idOK {
+								t.Fatalf("read Callee id: %s", id)
+							}
 							request := fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT snapshot_id,'%s','Next' FROM snapshot", id)
 							if via == "plan" {
 								if out, ok := r.query(t, first, fmt.Sprintf("INSERT INTO rename_requests(snapshot_id,definition_id,new_name,preview) SELECT snapshot_id,'%s','Next',1 FROM snapshot", id)); !ok {
@@ -54,6 +60,7 @@ func TestRenameContinuesInALaterCall(t *testing.T) {
 							if moved {
 								want = "// moved\n" + before
 								testutil.FailErr(t, "change source", os.WriteFile(source, []byte(want), 0o600))
+								repochangetest.Touch(t, r.f.Dir)
 							}
 							if restart {
 								r.restart(t)
@@ -79,6 +86,7 @@ func TestRenameContinuesInALaterCall(t *testing.T) {
 func newRenameSession(t *testing.T) *registrySession {
 	t.Helper()
 	r := newRegistrySession(t, false)
+	repochangetest.ControlStream(t, r.f.Dir, repochange.SettleQuiet)
 	r.setMode(t, api.SessionModeAgent)
 	r.f.Host.Commands.SetPortablePython(openGuest(t))
 	ledger := sourceledger.New(r.f.Database, t.TempDir(), sourceledger.Timing{})
@@ -113,6 +121,7 @@ func TestOneStatementRenamesTogether(t *testing.T) {
 					want, reasons = before, "other_target_refused|unsafe_rename"
 				}
 				testutil.FailErr(t, "seed source", os.WriteFile(source, []byte(before), 0o600))
+				repochangetest.Touch(t, r.f.Dir)
 				out, ok := r.query(t, tool, "INSERT INTO rename_requests(snapshot_id,definition_id,new_name) SELECT s.snapshot_id,d.id,'Next'||d.name FROM definitions d CROSS JOIN snapshot s WHERE d.name IN ('Caller','Callee')")
 				if ok != safe {
 					t.Fatalf("accepted=%t: %s", ok, out)
