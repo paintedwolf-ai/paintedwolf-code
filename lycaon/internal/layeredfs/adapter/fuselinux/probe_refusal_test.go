@@ -78,3 +78,12 @@ func TestOnlyACheckedConditionRefusesTheProbe(t *testing.T) {
 		})
 	}
 }
+
+func TestPrepareRefusesUnsupportedPlatformAndMissingDirectories(t *testing.T) {
+	if _, err := fuselinux.New(fuselinux.Config{HostOS: "darwin"}).Prepare(t.Context(), adapter.PrepareRequest{}); !errors.Is(err, adapter.ErrRefused) {
+		t.Fatalf("Prepare on darwin err = %v, want ErrRefused", err)
+	}
+	if _, err := fuselinux.New(fuselinux.Config{HostOS: "linux"}).Prepare(t.Context(), adapter.PrepareRequest{}); !errors.Is(err, adapter.ErrRefused) {
+		t.Fatalf("Prepare with empty dirs err = %v, want ErrRefused", err)
+	}
+}
