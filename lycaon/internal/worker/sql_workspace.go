@@ -92,18 +92,25 @@ func (s *SQLStore) ClearWorkerWorkspace(ctx context.Context, jobID string) error
 	})
 }
 
-// lastRoundKeptInWorkspace names the last ended round whose changes only the workspace at root has. It is
-// empty when there is none or another round runs there.
+// lastRoundKeptInWorkspace names the last ended round whose changes only the workspace at root has,
+// ordered by worker_rounds.ordinal (never by wall clock). A workspace without rounds has at most one
+// kept job; more than one is an error.
 func (s *SQLStore) lastRoundKeptInWorkspace(ctx context.Context, root string) (string, error) {
 	_, relpath, err := s.workspaceIdentity(root, "")
 	if err != nil {
 		return "", err
 	}
-	jobID, err := s.queries.LastWorkerJobKeptInWorkspace(ctx, relpath)
-	if db.IsNoRows(err) {
-		return "", nil
+	rows, err := s.queries.ListWorkerJobsKeptInWorkspace(ctx, relpath)
+	if err != nil || len(rows) == 0 {
+		return "", err
 	}
-	return jobID, err
+	if rows[0].RoundOrdinal.Valid {
+		return rows[0].ID, nil
+	}
+	if len(rows) > 1 {
+		return "", fmt.Errorf("workspace %s has %d kept jobs without round ordinals", root, len(rows))
+	}
+	return rows[0].ID, nil
 }
 
 // settleKeptChanges records what became of changes that only a workspace had: a checkpoint keeps them

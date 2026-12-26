@@ -375,9 +375,12 @@ WHERE id = sqlc.arg(id) AND (workspace_relpath IS NULL OR TRIM(workspace_relpath
 UPDATE worker_jobs SET workspace_relpath = NULL WHERE id = ?;
 
 -- An ended round whose changes no checkpoint could take still names the
--- workspace that has them, until no other round runs there.
--- name: LastWorkerJobKeptInWorkspace :one
-SELECT job.id FROM worker_jobs AS job
+-- workspace that has them, until no other round runs there. Ordered by
+-- worker_rounds.ordinal rather than wall clock.
+-- name: ListWorkerJobsKeptInWorkspace :many
+SELECT job.id, r.ordinal AS round_ordinal
+FROM worker_jobs AS job
+LEFT JOIN worker_rounds AS r ON r.job_id = job.id
 WHERE job.workspace_relpath = CAST(sqlc.arg(workspace_relpath) AS TEXT)
   AND job.merge_status = 'aborted' AND job.status IN (
         -- codegen:WorkerStatus.unsuccessful:start
@@ -392,7 +395,7 @@ WHERE job.workspace_relpath = CAST(sqlc.arg(workspace_relpath) AS TEXT)
         -- codegen:WorkerStatus.terminal:end
     )
   )
-ORDER BY job.created_at DESC, job.id DESC LIMIT 1;
+ORDER BY (r.ordinal IS NULL) ASC, r.ordinal DESC, job.id DESC;
 
 -- A later checkpoint keeps such changes pending under their result; without
 -- changes the workspace is given up.

@@ -520,3 +520,55 @@ func TestEditsAfterPublishedCheckpointAreCapturedOnEnd(t *testing.T) {
 		}
 	}
 }
+
+// TestKeptWorkspaceSelectsLastRoundByOrdinalNotClock verifies that when two
+// rounds in the same workspace both fail to publish and have reversed
+// created_at timestamps, recovery selects the second round by its round
+// ordinal so only the second round holds and lands the changes.
+func TestKeptWorkspaceSelectsLastRoundByOrdinalNotClock(t *testing.T) {
+	full := true
+	f := newEngineFixture(t)
+	f.selector = materializedSelector()
+	f.faults = func(phase recovery.TransitionPhase, _ string) error {
+		if full && phase == recovery.PhasePublication {
+			return syscall.ENOSPC
+		}
+		return nil
+	}
+	f.boot()
+	w := f.newLaneWorker()
+
+	round1 := w.startRound("job-1")
+	writeTreeFile(t, round1.WorkspaceRoot, "app.txt", "round 1 edit\n")
+	testutil.FailErr(t, "stop round 1", w.engine.Queue.Cancel(t.Context(), round1.ID, nil))
+
+	round2 := w.startRound("job-2")
+	writeTreeFile(t, round2.WorkspaceRoot, "app.txt", "round 2 edit\n")
+	testutil.FailErr(t, "stop round 2", w.engine.Queue.Cancel(t.Context(), round2.ID, nil))
+
+	// Reverse created_at so round 1 appears newer by wall clock than round 2.
+	_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = '2026-12-26T12:00:00Z' WHERE id = ?`, round1.ID)
+	testutil.FailErr(t, "set round 1 created_at later", err)
+	_, err = w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET created_at = '2026-12-26T11:00:00Z' WHERE id = ?`, round2.ID)
+	testutil.FailErr(t, "set round 2 created_at earlier", err)
+
+	full = false
+	w.boot()
+	w.bindRecords()
+	testutil.FailErr(t, "recover after restart", w.engine.RecoverWorkerViews(t.Context()))
+
+	got1, _ := w.engine.Queue.Get(round1.ID)
+	got2, _ := w.engine.Queue.Get(round2.ID)
+	if got1.MergeStatus != api.WorkerMergeStatusAborted || got1.KeptWorkspace != "" {
+		t.Fatalf("round 1 after recovery = %+v, want aborted with cleared kept workspace", got1)
+	}
+	if got2.MergeStatus != api.WorkerMergeStatusPending || got2.KeptWorkspace != "" {
+		t.Fatalf("round 2 after recovery = %+v, want pending merge", got2)
+	}
+	if _, err := w.merges(w.lanes).PromoteOverlay(t.Context(), round1.ParentSessionID, round1.ID, api.PromoteOverlayInput{}); err == nil {
+		t.Fatal("round 1 landing succeeded, want refusal")
+	}
+	if got := w.land(w.lanes, round2); got != "round 2 edit\n" {
+		t.Fatalf("round 2 landed %q, want %q", got, "round 2 edit\n")
+	}
+}
