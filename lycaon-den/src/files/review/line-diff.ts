@@ -7,17 +7,9 @@ export type DiffLineHunk =
   | { kind: "equal"; beforeStart: number; beforeEnd: number; afterStart: number; afterEnd: number }
   | { kind: "change"; beforeStart: number; beforeEnd: number; afterStart: number; afterEnd: number };
 
-/** CRLF and LF compare as the same line ending. */
-function stripTrailingCR(lines: string[]): string[] {
-  return lines.map((line) => (line.endsWith("\r") ? line.slice(0, -1) : line));
-}
-
-export function computeDiffHunks(before: string, after: string): DiffLineHunk[] {
-  if (before === after) return [];
-  const a = Text.of(stripTrailingCR(before.split("\n")));
-  const b = Text.of(stripTrailingCR(after.split("\n")));
-  const changes = Chunk.build(a, b, SOURCE_DIFF_CONFIG);
-  return diffHunksFromChunks(a, b, changes);
+export function computeDiffHunks(before: Text, after: Text): DiffLineHunk[] {
+  if (before.eq(after)) return [];
+  return diffHunksFromChunks(before, after, Chunk.build(before, after, SOURCE_DIFF_CONFIG));
 }
 
 /** Restore controls use the same chunks that the editor paints. */
@@ -70,30 +62,22 @@ function lineEndIndex(doc: Text, from: number, to: number): number {
   return doc.lineAt(Math.min(Math.max(from, to - 1), doc.length)).number;
 }
 
-function lineOffset(text: string, lineIndex: number): number {
-  if (lineIndex <= 0) return 0;
-  let offset = 0;
-  for (let line = 0; line < lineIndex; line++) {
-    const newline = text.indexOf("\n", offset);
-    if (newline < 0) return text.length;
-    offset = newline + 1;
-  }
-  return offset;
-}
-
-export function applyHunkReject(
-  currentAfter: string,
-  before: string,
+/** The edit that puts a hunk's original lines back and touches no other line. */
+export function hunkRestoreChange(
+  doc: Text,
+  original: Text,
   hunk: DiffLineHunk,
-): string {
-  if (hunk.kind !== "change") return currentAfter;
-  const afterFrom = lineOffset(currentAfter, hunk.afterStart);
-  const afterTo = lineOffset(currentAfter, hunk.afterEnd);
-  const beforeFrom = lineOffset(before, hunk.beforeStart);
-  const beforeTo = lineOffset(before, hunk.beforeEnd);
-  return currentAfter.slice(0, afterFrom) +
-    before.slice(beforeFrom, beforeTo) +
-    currentAfter.slice(afterTo);
+): { from: number; to: number; insert: Text } {
+  const lines: string[] = [];
+  for (let line = hunk.beforeStart; line < hunk.beforeEnd; line++) lines.push(original.line(line + 1).text);
+  // A line goes with the break after it, and the last line with the break before it.
+  if (hunk.afterEnd < doc.lines) {
+    return { from: doc.line(hunk.afterStart + 1).from, to: doc.line(hunk.afterEnd + 1).from,
+      insert: lines.length ? Text.of([...lines, ""]) : Text.empty };
+  }
+  if (hunk.afterStart === 0) return { from: 0, to: doc.length, insert: lines.length ? Text.of(lines) : Text.empty };
+  return { from: doc.line(hunk.afterStart).to, to: doc.length,
+    insert: lines.length ? Text.of(["", ...lines]) : Text.empty };
 }
 
 /** Includes a deletion at the requested after-side line. */

@@ -1,4 +1,3 @@
-import { filesBufferBase } from "../documents/files-buffer-state.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import type { SourceFileVersion, SourceTip } from "../../api/types.ts";
 import {
@@ -16,11 +15,9 @@ import {
 } from "./file-version.ts";
 import {
   type FileMutationOutcome,
-  type FileUndo,
   restoreCommitState,
   restoreFileVersion,
 } from "../commands/file-mutations.ts";
-import { fileBasename } from "../review/review-model.ts";
 import { sourceContentNotice } from "../source/source-content-availability.ts";
 
 function fileVersionIsRestorable(version: FileVersionView): boolean {
@@ -149,7 +146,7 @@ export async function restoreRetainedVersion(args: {
       error: "Reload the working file before restoring.",
     };
   }
-  const result = await restoreFileVersion(
+  return restoreFileVersion(
     args.client,
     args.projectId,
     {
@@ -160,27 +157,8 @@ export async function restoreRetainedVersion(args: {
       base,
     },
     args.sessionId,
+    (name) => `Restored ${name} from version history`,
   );
-  if (!result.ok) return result;
-  const response = result.response;
-  const restored: SourceTip = response.state === SOURCE_TIP_STATE.CONTENT
-    ? { state: "content", sha256: response.sha256 }
-    : { state: "absent" };
-  const undo: FileUndo | undefined = response.previous_version_id
-    ? {
-        kind: "version",
-        versionId: response.previous_version_id,
-        fileId: response.file_id,
-        rootId: response.root_id,
-        path: response.path,
-        base: restored,
-      }
-    : restoreUndoWithoutVersion(args.buffer, base, restored);
-  return {
-    ok: true,
-    undo,
-    label: `Restored ${fileBasename(response.path)} from version history`,
-  };
 }
 
 /** Restores a listed commit from verified object bytes. */
@@ -201,7 +179,7 @@ export async function restoreListedCommit(args: {
       error: "Reload the working file before restoring.",
     };
   }
-  const result = await restoreCommitState(
+  return restoreCommitState(
     args.client,
     args.projectId,
     {
@@ -215,54 +193,4 @@ export async function restoreListedCommit(args: {
     },
     args.sessionId,
   );
-  if (!result.ok) return result;
-  const response = result.response;
-  const restored: SourceTip = response.state === SOURCE_TIP_STATE.CONTENT
-    ? { state: "content", sha256: response.sha256 }
-    : { state: "absent" };
-  const undo: FileUndo | undefined = response.previous_version_id
-    ? {
-        kind: "version",
-        versionId: response.previous_version_id,
-        fileId: response.file_id,
-        rootId: response.root_id,
-        path: response.path,
-        base: restored,
-      }
-    : restoreUndoWithoutVersion(args.buffer, base, restored);
-  return {
-    ok: true,
-    undo,
-    label: `Restored ${fileBasename(response.path)} from commit ${response.commit.slice(0, 7)}`,
-  };
-}
-
-function restoreUndoWithoutVersion(
-  buffer: FileBuffer,
-  base: SourceTip,
-  restored: SourceTip,
-): FileUndo | undefined {
-  if (base.state === SOURCE_TIP_STATE.ABSENT) {
-    return { kind: "delete", rootId: buffer.rootId, path: buffer.path };
-  }
-  if (!buffer.encoding) {
-    return undefined;
-  }
-  if (restored.state === SOURCE_TIP_STATE.ABSENT) {
-    return {
-      kind: "create",
-      rootId: buffer.rootId,
-      path: buffer.path,
-      content: filesBufferBase(buffer),
-      encoding: buffer.encoding,
-    };
-  }
-  return {
-    kind: "put",
-    rootId: buffer.rootId,
-    path: buffer.path,
-    content: filesBufferBase(buffer),
-    encoding: buffer.encoding,
-    baseSha256: restored.sha256 ?? "",
-  };
 }

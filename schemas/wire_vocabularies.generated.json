@@ -2792,7 +2792,8 @@
         ],
         "restorable": [
           "available",
-          "absent"
+          "absent",
+          "binary"
         ],
         "text_comparable": [
           "available",

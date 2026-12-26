@@ -198,6 +198,8 @@ var facts = map[string]FactSpec{
 	"file_summaries_known": {Plane: PlaneShell},
 	// The active Files editor shows a retained or committed past version.
 	"files_version_historical": {Plane: PlaneShell},
+	// The caret of the active editable document is in a change that can be restored.
+	"files_lines_restorable": {Plane: PlaneShell},
 	// Peer-window observables.
 	"peer_open_available": {Plane: PlaneShell},
 	"peer_views_present":  {Plane: PlaneShell},

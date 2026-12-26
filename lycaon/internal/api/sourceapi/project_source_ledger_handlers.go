@@ -175,22 +175,9 @@ func (s *Mutations) HandleRestoreProjectSourceVersion(w http.ResponseWriter, r *
 		s.responses.FailReason(w, wire.ApiErrorCodeInvalidRequest, "file_id, root_id, and path are required")
 		return
 	}
-	version, err := s.SourceLedger.History.ReadRestorableVersion(r.Context(), p.ID, versionID)
-	blobUnavailable := errors.Is(err, sourceledger.ErrVersionUnavailable)
-	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionNotFound, "source version not found")
-		return
-	}
-	if err != nil && !blobUnavailable {
-		s.responses.InternalError(w, r, err)
-		return
-	}
-	// Repository-caused states use verified repository bytes.
-	if fromGit, ok := s.Comparisons.gitSourcedVersion(r.Context(), p, versionID); ok {
-		version, blobUnavailable = fromGit, false
-	}
-	if blobUnavailable {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionUnavailable, "exact content for this version is unavailable")
+	version, err := s.Comparisons.restorableVersion(r.Context(), p, versionID)
+	if err != nil {
+		s.writeRestoreError(w, r, err)
 		return
 	}
 	sessionID, turn := s.Workspace.UserSourceChatAffiliation(r)
@@ -198,16 +185,8 @@ func (s *Mutations) HandleRestoreProjectSourceVersion(w http.ResponseWriter, r *
 		Version: version, FileID: strings.TrimSpace(req.FileID), RootID: strings.TrimSpace(req.RootID),
 		Path: req.Path, Base: req.Base, SessionID: sessionID, Turn: turn,
 	})
-	if errors.Is(err, sourceledger.ErrHistoryNotFound) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionNotFound, "source version not found")
-		return
-	}
-	if errors.Is(err, sourceledger.ErrVersionUnavailable) {
-		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionUnavailable, "exact content for this version is unavailable")
-		return
-	}
 	if err != nil {
-		s.Workspace.WriteProjectSourceError(w, r, err)
+		s.writeRestoreError(w, r, err)
 		return
 	}
 	httpio.WriteJSON(w, http.StatusOK, wire.SourceVersionRestoreResponse{
@@ -215,6 +194,30 @@ func (s *Mutations) HandleRestoreProjectSourceVersion(w http.ResponseWriter, r *
 		FileID: result.FileID, RootID: result.RootID,
 		Path: result.Path, State: result.State, Sha256: result.SHA256, Changed: result.Changed,
 	})
+}
+
+func (s *Mutations) writeRestoreError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, sourceledger.ErrHistoryNotFound):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionNotFound, "source version not found")
+	case errors.Is(err, sourceledger.ErrVersionUnavailable):
+		s.responses.Fail(w, wire.ApiErrorCodeSourceVersionUnavailable, "exact content for this version is unavailable")
+	default:
+		s.Workspace.WriteProjectSourceError(w, r, err)
+	}
+}
+
+// restorableVersion reads a retained state's exact bytes. Repository-caused
+// states use verified repository bytes.
+func (s *Comparisons) restorableVersion(ctx context.Context, p *project.Project, versionID string) (sourceledger.RestorableVersion, error) {
+	version, err := s.SourceLedger.History.ReadRestorableVersion(ctx, p.ID, versionID)
+	if err != nil && !errors.Is(err, sourceledger.ErrVersionUnavailable) {
+		return sourceledger.RestorableVersion{}, err
+	}
+	if fromGit, ok := s.gitSourcedVersion(ctx, p, versionID); ok {
+		return fromGit, nil
+	}
+	return version, err
 }
 
 // gitSourcedVersion resolves and verifies repository-caused bytes.

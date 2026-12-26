@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { FileVersionTarget } from "../commands/file-mutations.ts";
 import {
   FILE_UNDO_TOAST_MS,
   dismissFileUndoToast,
@@ -7,6 +8,10 @@ import {
   showFileUndoToast,
   subscribeFileUndoToast,
 } from "./file-undo-toast.ts";
+
+const version = (path: string): FileVersionTarget => ({
+  versionId: "version-1", fileId: "file-1", rootId: "r", path, base: { state: "absent" },
+});
 
 afterEach(() => {
   resetFileUndoToastForTests();
@@ -17,25 +22,16 @@ describe("file-undo-toast", () => {
     showFileUndoToast({
       projectId: "p1",
       label: "Restored a.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "a.ts" }],
+      undo: version("a.ts"),
     });
     const first = getFileUndoToast("p1");
     expect(first?.label).toBe("Restored a.ts");
     showFileUndoToast({
       projectId: "p1",
-      label: "Rejected hunk in a.ts",
-      undo: [
-        {
-          kind: "put",
-          rootId: "r",
-          path: "a.ts",
-          content: "x\n",
-          encoding: "utf-8",
-          baseSha256: "s",
-        },
-      ],
+      label: "Reverted a.ts",
+      undo: version("a.ts"),
     });
-    expect(getFileUndoToast("p1")?.label).toBe("Rejected hunk in a.ts");
+    expect(getFileUndoToast("p1")?.label).toBe("Reverted a.ts");
     expect(getFileUndoToast("p1")?.id).not.toBe(first?.id);
   });
 
@@ -43,7 +39,7 @@ describe("file-undo-toast", () => {
     showFileUndoToast({
       projectId: "p1",
       label: "Restored a.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "a.ts" }],
+      undo: version("a.ts"),
     });
     expect(getFileUndoToast("p2")).toBeNull();
   });
@@ -52,12 +48,12 @@ describe("file-undo-toast", () => {
     const p1 = showFileUndoToast({
       projectId: "p1",
       label: "Restored a.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "a.ts" }],
+      undo: version("a.ts"),
     });
     showFileUndoToast({
       projectId: "p2",
       label: "Restored b.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "b.ts" }],
+      undo: version("b.ts"),
     });
     expect(getFileUndoToast("p1")?.id).toBe(p1.id);
     expect(getFileUndoToast("p2")?.label).toBe("Restored b.ts");
@@ -68,13 +64,13 @@ describe("file-undo-toast", () => {
     showFileUndoToast({
       projectId: "p1",
       label: "Restored a.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "a.ts" }],
+      undo: version("a.ts"),
     });
     vi.advanceTimersByTime(FILE_UNDO_TOAST_MS / 2);
     showFileUndoToast({
       projectId: "p2",
       label: "Restored b.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "b.ts" }],
+      undo: version("b.ts"),
     });
     vi.advanceTimersByTime(FILE_UNDO_TOAST_MS / 2 + 1);
     expect(getFileUndoToast("p1")).toBeNull();
@@ -91,14 +87,14 @@ describe("file-undo-toast", () => {
     const toast = showFileUndoToast({
       projectId: "p1",
       label: "Restored a.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "a.ts" }],
+      undo: version("a.ts"),
     });
     dismissFileUndoToast("p1", toast.id);
     expect(getFileUndoToast("p1")).toBeNull();
     showFileUndoToast({
       projectId: "p1",
       label: "Restored b.ts",
-      undo: [{ kind: "delete", rootId: "r", path: "b.ts" }],
+      undo: version("b.ts"),
     });
     vi.advanceTimersByTime(FILE_UNDO_TOAST_MS);
     expect(getFileUndoToast("p1")).toBeNull();

@@ -727,6 +727,10 @@ export const API_OPERATIONS = {
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
   ] },
+  restoreProjectSourceComparison: { method: "POST", path: "/v1/projects/{id}/source/comparison/restore", query: [
+    {"name":"session_id","type":"string"},
+    {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
+  ] },
   restoreProjectSourceVersion: { method: "POST", path: "/v1/projects/{id}/source/versions/{version_id}/restore", query: [
     {"name":"session_id","type":"string"},
     {"name":"worktree_id","type":"string","repeatable":true,"maxItems":64},
@@ -1186,6 +1190,7 @@ export type OperationPathParameters = {
   resolveWorkflowSecret: { id: string | number; phase_id: string | number; };
   restoreBackup: Record<string, never>;
   restoreProjectSourceCommitState: { id: string | number; commit_sha: string | number; };
+  restoreProjectSourceComparison: { id: string | number; };
   restoreProjectSourceVersion: { id: string | number; version_id: string | number; };
   restoreRecoverySnapshot: Record<string, never>;
   restoreWorkerWorkspace: { id: string | number; workspace_key: string | number; };

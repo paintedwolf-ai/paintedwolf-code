@@ -379,6 +379,8 @@ paths:
     $ref: paths/projects/source-comparison.yaml#/paths/~1v1~1projects~1{id}~1source~1pins
   /v1/projects/{id}/source/pins/{pin_id}:
     $ref: paths/projects/source-comparison.yaml#/paths/~1v1~1projects~1{id}~1source~1pins~1{pin_id}
+  /v1/projects/{id}/source/comparison/restore:
+    $ref: paths/projects/source-comparison.yaml#/paths/~1v1~1projects~1{id}~1source~1comparison~1restore
   /v1/projects/{id}/source/comparison:
     $ref: paths/projects/source-comparison.yaml#/paths/~1v1~1projects~1{id}~1source~1comparison
   /v1/projects/{id}/source/attribution:

@@ -8,6 +8,8 @@ import type {
   SourceVersionRestoreResponse,
   SourceCommitRestoreRequest,
   SourceCommitRestoreResponse,
+  SourceComparisonRestoreRequest,
+  SourceComparisonRestoreResponse,
   FileBriefingRequest,
   FileBriefingResponse,
   SourcePresentationCompletion,
@@ -89,6 +91,11 @@ export interface SourceHistoryClient {
     req: SourceCommitRestoreRequest,
     sessionId?: string,
   ): Promise<SourceCommitRestoreResponse>;
+  restoreProjectSourceComparison(
+    projectId: string,
+    req: SourceComparisonRestoreRequest,
+    sessionId?: string,
+  ): Promise<SourceComparisonRestoreResponse>;
   getFileBriefing(
     projectId: string,
     opts: Omit<FileBriefingRequest, "trigger">,
@@ -224,6 +231,11 @@ export function createSourceHistoryClient(j: JsonRequester): SourceHistoryClient
     restoreProjectSourceCommitState: (projectId, commit, req, sessionId) =>
       j(
         `/v1/projects/${projectId}/source/commits/${encodeURIComponent(commit)}/restore${formatQuery({ session_id: sessionId })}`,
+        { method: "POST", body: JSON.stringify(req) },
+      ),
+    restoreProjectSourceComparison: (projectId, req, sessionId) =>
+      j(
+        `/v1/projects/${projectId}/source/comparison/restore${formatQuery({ session_id: sessionId })}`,
         { method: "POST", body: JSON.stringify(req) },
       ),
     getFileBriefing: (projectId, opts, sessionId) =>

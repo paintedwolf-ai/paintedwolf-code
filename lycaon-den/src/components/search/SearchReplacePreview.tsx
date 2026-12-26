@@ -7,7 +7,7 @@ import type {
   SearchReplaceFilePreview,
   SearchReplacePreviewResponse,
 } from "../../api/types.ts";
-import type { FileBatchReport } from "../../files/commands/file-mutations.ts";
+import type { ReplaceRevertReport } from "../../search/replace-revert.ts";
 import {
   countHunksByContext,
   replaceSelectionCounts,
@@ -52,7 +52,7 @@ type Props = {
   onSearchAgain: () => void;
   applyAllDisabled: boolean;
   renameFrom?: string | null;
-  onRevertBatch?: (summary: ReplaceApplySummary) => Promise<FileBatchReport>;
+  onRevertBatch?: (summary: ReplaceApplySummary) => Promise<ReplaceRevertReport>;
 };
 
 function hunkLineLabel(
@@ -125,7 +125,7 @@ export function SearchReplacePreview(props: Props) {
       <Show when={props.applySummary} keyed>
         {(summary) => {
           const [reverting, setReverting] = createSignal(false);
-          const [revertReport, setRevertReport] = createSignal<FileBatchReport | null>(null);
+          const [revertReport, setRevertReport] = createSignal<ReplaceRevertReport | null>(null);
           const revert = async () => {
             if (!props.onRevertBatch || reverting()) return;
             setReverting(true);

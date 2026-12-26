@@ -26,6 +26,8 @@ type ComparisonSide struct {
 	Availability api.SourceContentAvailability
 	Reason       string
 	Content      string
+	// GitObject names the blob behind a side that no version retains.
+	GitObject string
 }
 
 type Comparison struct {

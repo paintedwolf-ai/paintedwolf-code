@@ -7,6 +7,8 @@ import { filesCommandContext } from "./files-command-context.ts";
 import { beginFilesEditorAttach, completeFilesEditorAttach, mountedFilesEditorView,
   notifyFilesEditorViewChanged, resetFilesEditorHostForTests, setFilesEditorPresented,
   softDetachFilesEditor } from "../editor/files-editor-host.ts";
+import { restorableAtCaret } from "../../components/source/annotations/line-gutter.ts";
+import { applyEditorScopeDiff } from "../../components/source/diff/scope-diff.ts";
 import { createSourceEditorState } from "../../components/source/editor/codemirror-theme.ts";
 
 const buffer = { key: "file", kind: "text" as const, rootId: "root", path: "orchard.ts", documentRevision: 7, writable: true };
@@ -46,6 +48,29 @@ describe("editor command targets", () => {
       view.dispatch({ selection: { anchor: 7 } });
       flush();
       expect(selected()).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+  it("knows whether the caret is in lines that can be restored as the caret and the comparison change", () => {
+    const { view } = attach("one\nTWO\nthree");
+    const { restorable, dispose } = createRoot((dispose) => ({
+      dispose,
+      restorable: createMemo(() => {
+        const mounted = mountedFilesEditorView("project", buffer.key);
+        return mounted !== null && restorableAtCaret(mounted) !== null;
+      }),
+    }));
+    try {
+      view.dispatch({ selection: { anchor: 5 } });
+      flush();
+      expect(restorable()).toBe(false);
+      applyEditorScopeDiff(view, { original: "one\ntwo\nthree" });
+      flush();
+      expect(restorable()).toBe(true);
+      view.dispatch({ selection: { anchor: 0 } });
+      flush();
+      expect(restorable()).toBe(false);
     } finally {
       dispose();
     }

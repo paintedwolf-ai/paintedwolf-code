@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { createSignal, flush } from "solid-js";
 import { afterEach, expect, it, vi } from "vitest";
 import { SearchReplacePreview, type ReplaceApplySummary } from "./SearchReplacePreview.tsx";
-import type { FileBatchReport } from "../../files/commands/file-mutations.ts";
+import type { ReplaceRevertReport } from "../../search/replace-revert.ts";
 
 afterEach(cleanup);
 
@@ -15,8 +15,8 @@ function summary(batchId: string): ReplaceApplySummary {
 }
 
 it("keeps revert state with its batch, including late completions", async () => {
-  let finish!: (report: FileBatchReport) => void;
-  const revert = vi.fn(() => new Promise<FileBatchReport>((resolve) => { finish = resolve; }));
+  let finish!: (report: ReplaceRevertReport) => void;
+  const revert = vi.fn(() => new Promise<ReplaceRevertReport>((resolve) => { finish = resolve; }));
   const [current, setCurrent] = createSignal<ReplaceApplySummary | null>(summary("a"));
   render(() => <SearchReplacePreview
     preview={null} selection={null} onSelectionChange={() => {}}
@@ -31,12 +31,12 @@ it("keeps revert state with its batch, including late completions", async () => 
   setCurrent(summary("b"));
   flush();
   expect(assertNamedControl(screen.getByTestId("search-replace-revert"), "button").hasAttribute("disabled")).toBe(false);
-  finish({ ok: 1, skipped: [], undos: [] });
+  finish({ ok: 1, skipped: [] });
   await Promise.resolve();
   expect(screen.queryByTestId("search-replace-revert-report")).toBeNull();
   fireEvent.click(assertNamedControl(screen.getByTestId("search-replace-revert"), "button"));
   await waitFor(() => expect(revert).toHaveBeenCalledTimes(2));
-  finish({ ok: 1, skipped: [], undos: [] });
+  finish({ ok: 1, skipped: [] });
   await waitFor(() => expect(screen.getByTestId("search-replace-revert-report").textContent).toContain("Reverted 1 file"));
   setCurrent(null);
   flush();
