@@ -56,6 +56,9 @@ func (e *Engine) SurveyBranch(ctx context.Context, opts SurveyOptions) (SurveyRe
 		return SurveyResult{}, err
 	}
 	prefix := strings.Trim(strings.TrimSpace(opts.PathPrefix), "/")
+	if prefix == "." {
+		prefix = ""
+	}
 	var idxRes SourceIndexResult
 	if e.index != nil {
 		idxRes, err = e.index.QueryIndex(ctx, SourceIndexQuery{
@@ -190,13 +193,9 @@ func (e *Engine) attrToInventoryEntry(nq layeredfs.QualifiedPath, attr layeredfs
 }
 
 func (e *Engine) listCheckpointDirectory(ctx context.Context, nq layeredfs.QualifiedPath, ckptID string) ([]InventoryEntry, error) {
-	prefix := ""
-	if nq.Rel != "." {
-		prefix = nq.Rel
-	}
 	survey, err := e.SurveyBranch(ctx, SurveyOptions{
 		RootIDs:      []string{nq.RootID},
-		PathPrefix:   prefix,
+		PathPrefix:   nq.Rel,
 		CheckpointID: ckptID,
 	})
 	if err != nil {
@@ -204,15 +203,9 @@ func (e *Engine) listCheckpointDirectory(ctx context.Context, nq layeredfs.Quali
 	}
 	children := make(map[string]InventoryEntry)
 	for _, entry := range survey.Entries {
-		if entry.Path.Rel == nq.Rel {
+		relToDir, below := DescendantRel(entry.Path.Rel, nq.Rel)
+		if !below {
 			continue
-		}
-		relToDir := entry.Path.Rel
-		if nq.Rel != "." {
-			if !strings.HasPrefix(entry.Path.Rel, nq.Rel+"/") {
-				continue
-			}
-			relToDir = strings.TrimPrefix(entry.Path.Rel, nq.Rel+"/")
 		}
 		parts := strings.SplitN(relToDir, "/", 2)
 		childRel := parts[0]

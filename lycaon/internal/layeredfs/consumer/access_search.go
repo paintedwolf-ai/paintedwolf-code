@@ -205,8 +205,10 @@ func (e *Engine) ReadCheckpointEntry(ctx context.Context, checkpointID string, q
 				Source: AccessSourceCheckpointStore, StoredInCheckpoint: true, VisibilityMode: observation.VisibilityFixed,
 			}, nil
 		}
-		if (entry.DirectoryReplaced || entry.Deleted) && entry.Path.RootID == nq.RootID && isDescendantRel(nq.Rel, entry.Path.Rel) {
-			return EvidenceReadResult{}, fs.ErrNotExist
+		if (entry.DirectoryReplaced || entry.Deleted) && entry.Path.RootID == nq.RootID {
+			if _, below := DescendantRel(nq.Rel, entry.Path.Rel); below {
+				return EvidenceReadResult{}, fs.ErrNotExist
+			}
 		}
 	}
 	if !allowLiveFallback {

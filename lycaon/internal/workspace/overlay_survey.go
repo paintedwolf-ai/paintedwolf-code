@@ -147,8 +147,7 @@ func OverlaySurveyReadDir(branchRoot, rel string, opts sandbox.SurveyOptions) ([
 func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.SurveyOptions, fn func(sandbox.SurveyEntry) (sandbox.SurveyAction, error)) error {
 	branchRoot = filepath.Clean(strings.TrimSpace(branchRoot))
 	if eng, rootID, scopedRel, ok := consumer.ResolveBranchEnginePath(branchRoot, "."); ok && eng != nil && eng.HasIndex() {
-		prefix := strings.TrimPrefix(scopedRel, ".")
-		res, err := eng.SurveyBranch(ctx, consumer.SurveyOptions{RootIDs: []string{rootID}, PathPrefix: prefix})
+		res, err := eng.SurveyBranch(ctx, consumer.SurveyOptions{RootIDs: []string{rootID}, PathPrefix: scopedRel})
 		if err != nil {
 			return err
 		}
@@ -157,11 +156,8 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			rel := item.Path.Rel
-			if prefix != "" {
-				rel = strings.TrimPrefix(rel, prefix+"/")
-			}
-			if rel == "" || rel == "." || hasAnySkippedPrefix(rel, skipped) {
+			rel, below := consumer.DescendantRel(item.Path.Rel, scopedRel)
+			if !below || hasAnySkippedPrefix(rel, skipped) {
 				continue
 			}
 			entry := inventoryItemToSurveyEntry(branchRoot, rel, item)
@@ -219,7 +215,7 @@ func OverlaySurveyWalk(ctx context.Context, branchRoot string, opts sandbox.Surv
 
 func hasAnySkippedPrefix(rel string, skipped []string) bool {
 	for _, sp := range skipped {
-		if strings.HasPrefix(rel, sp+"/") {
+		if _, below := consumer.DescendantRel(rel, sp); below {
 			return true
 		}
 	}

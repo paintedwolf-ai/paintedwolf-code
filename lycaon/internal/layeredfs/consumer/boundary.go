@@ -249,11 +249,13 @@ func hasPathPrefix(target, prefix string) bool {
 	return target == prefix || strings.HasPrefix(target, prefix+string(filepath.Separator))
 }
 
-func isDescendantRel(rel, ancestor string) bool {
-	if ancestor == "." || ancestor == "" {
-		return rel != "." && rel != ""
+// DescendantRel returns the path below a directory for canonical branch paths.
+// The directory itself is not one of its descendants.
+func DescendantRel(rel, dir string) (string, bool) {
+	if dir == "." || dir == "" {
+		return rel, rel != "." && rel != ""
 	}
-	return strings.HasPrefix(rel, ancestor+"/")
+	return strings.CutPrefix(rel, dir+"/")
 }
 
 func sortInventoryEntries(entries []InventoryEntry) {
