@@ -106,7 +106,6 @@ func (s *stubLiveEditorDocuments) VisitUnsavedDocuments(
 			Revision:   doc.Revision,
 			BaseSHA256: doc.BaseSHA256,
 			Absent:     doc.Absent,
-			Dirty:      doc.Dirty,
 			DraftBytes: int64(len(doc.Text)),
 		}); err != nil {
 			return err
