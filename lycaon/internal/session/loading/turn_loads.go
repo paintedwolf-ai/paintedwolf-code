@@ -209,8 +209,11 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 func (m *Service) Begin(
 	ctx context.Context, sess *api.Session, in promptinput.Input, source, history []api.Message, surfaceID, profileID, openingMessageID string,
 ) (*Decision, error) {
-	if m == nil || m.Ledger == nil || sess == nil || ctx.Err() != nil {
+	if m == nil || m.Ledger == nil || sess == nil {
 		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	sessionID := sess.ID
 	rootCount, rootErr := m.Workspace.RootCount(ctx, sess)

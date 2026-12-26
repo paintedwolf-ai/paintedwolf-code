@@ -134,7 +134,7 @@ func TestTurnOptimizationRunsWithoutWorkflowOptIn(t *testing.T) {
 		mgr.Coordinator.Loading.SetLedger(turnload.NewLedger())
 		mgr.Coordinator.Loading.SetPolicy(func() toolpolicy.Engine { return loadablePolicy{tools: noFolderLoadable(t)} })
 		decision, beginErr := mgr.Coordinator.Loading.Begin(t.Context(), sess, promptinput.Input{TurnKind: turnkind.User, Text: "inspect the logs"}, nil, nil, "implement_investigate", "coordinator", "u1")
-	testutil.FailErr(t, "begin turn loading", beginErr)
+		testutil.FailErr(t, "begin turn loading", beginErr)
 		if decision == nil {
 			t.Fatal("ordinary turn skipped optimization without a workflow declaration")
 		}
