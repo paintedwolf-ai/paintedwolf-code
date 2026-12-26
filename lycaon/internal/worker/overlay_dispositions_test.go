@@ -907,18 +907,14 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 				claimed.WorkspaceBaselinePath = baseline
 
 				settleWithChanges := func() {
-					comp, err := h.svcs.Queue.store.CompleteJob(ctx, claimed, &api.WorkerResult{
-						Status: "complete", Summary: "edited main.go",
-						Overlay: &api.WorkerOverlayMetadata{
-							Status: api.WorkerMergeStatusPending, WorkspaceRoot: branch,
-							BaselinePath: baseline, FilesChanged: []string{"main.go"},
-						},
-					})
+					comp, err := h.svcs.Queue.store.CompleteJob(
+						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
+						claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
+					)
 					testutil.FailErr(t, "CompleteJob", err)
-					if !comp {
-						t.Fatal("CompleteJob returned false")
+					if !comp.Committed {
+						t.Fatal("CompleteJob did not commit")
 					}
-					h.publishOverlayCheckpoint(t, jobID)
 				}
 
 				if !runningAtReentry {
