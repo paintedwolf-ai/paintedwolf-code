@@ -1,6 +1,8 @@
 package workers
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -152,4 +155,55 @@ func bindLegToolsJob(t *testing.T, h *wiring.Harness, child *api.Session, agentT
 	})
 	testutil.FailErr(t, "bind worker tool catalog job", err)
 	return jobID
+}
+
+type promptJobs struct {
+	task  *api.WorkerTask
+	err   error
+	reads int
+}
+
+func (j *promptJobs) ReadTask(context.Context, string) (*api.WorkerTask, bool, error) {
+	j.reads++
+	return j.task, j.task != nil, j.err
+}
+
+func (j *promptJobs) Get(id string) (*api.WorkerTask, bool) {
+	task, found, err := j.ReadTask(context.Background(), id)
+	return task, found && err == nil
+}
+
+func TestWorkerPromptUsesOneJobObservation(t *testing.T) {
+	h := wiring.BuildForTest(t, wiring.WithDecider(decide.Absent{}))
+	dir := t.TempDir()
+	parent, err := h.CreateHarnessSession(t, api.CreateSessionRequest{}, dir)
+	testutil.FailErr(t, "create parent", err)
+	m := h.Sessions.Manager
+	child, err := m.Workers.SpawnChild(t.Context(), parent.ID, api.SpawnChildRequest{
+		AgentType: orchestration.ProfileImplementer, Prompt: "implement scaffold",
+	})
+	testutil.FailErr(t, "create child", err)
+	id := bindLegToolsJob(t, h, child, child.AgentType, dir)
+	ctx := workercontext.WithJob(t.Context(), id)
+	fault := errors.New("task storage unavailable")
+	jobs := &promptJobs{err: fault}
+	m.Workers.Workspaces.SetTasks(jobs)
+	if _, err := m.ReaderFacts.Observe(ctx, child); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
+		t.Errorf("reader observations=%d err=%v", jobs.reads, err)
+	}
+	jobs.reads = 0
+	if _, err := h.Workers.ContextLoader.BuildWorkerPromptContext(ctx, child.ID, child); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
+		t.Errorf("leg observations=%d err=%v", jobs.reads, err)
+	}
+	jobs.reads = 0
+	if _, err := m.Coordinator.Context.NextRequestReader(ctx, child, nil); !errors.Is(err, workerworkspace.ErrTaskUnread) || !errors.Is(err, fault) || jobs.reads != 1 {
+		t.Errorf("request observations=%d err=%v", jobs.reads, err)
+	}
+	jobs.err, jobs.reads = nil, 0
+	jobs.task = &api.WorkerTask{ID: id, WorkspaceRoot: dir, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+	obs, err := m.ReaderFacts.Observe(ctx, child)
+	testutil.FailErr(t, "observe repaired task", err)
+	if jobs.reads != 1 || obs.BranchRoot != dir || !obs.OnWorkerBranch || !obs.PythonSource.OnBranch || obs.PythonSource.ReadOnly {
+		t.Fatalf("repaired observations=%d branch=%q source=%+v", jobs.reads, obs.BranchRoot, obs.PythonSource)
+	}
 }
