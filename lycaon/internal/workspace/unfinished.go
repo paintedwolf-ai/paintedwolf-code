@@ -33,23 +33,25 @@ func requireAbsentTree(project *os.Root, name string) error {
 
 // Only a published binding permits reuse. An empty reservation may resume.
 func (m *Manager) checkVacancy(logical *os.Root, jobID string) error {
-	if err := requireAbsentTree(logical, jobID); err != nil {
-		return err
-	}
 	key := filepath.Base(filepath.Clean(logical.Name()))
 	path, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, key, jobID)
-	if err != nil || !placed {
-		return err
-	}
-	project, err := openBranchProject(m.stateRoot, path, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
 	if err != nil {
 		return err
 	}
-	defer func() { _ = project.Close() }()
-	return requireAbsentTree(project, jobID)
+	if placed {
+		// The logical record alone cannot say whether the disk is available.
+		project, err := openBranchProject(m.stateRoot, path, false)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil {
+			defer func() { _ = project.Close() }()
+			if err := requireAbsentTree(project, jobID); err != nil {
+				return err
+			}
+		}
+	}
+	return requireAbsentTree(logical, jobID)
 }
 
 // rollbackPreparation runs under the logical provision lock. A failed
