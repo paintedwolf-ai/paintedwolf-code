@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"maps"
 	"slices"
 	"strings"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 )
 
 // Destructive changes never wait for a person with a SQLite transaction open.
@@ -24,14 +24,17 @@ type WriteChallenge struct {
 	Parameters            int
 	Impacts               []WriteImpact
 	Generation            int64
+	Origin                relation.Origin
+	Statement             string
 	key, actor, authority string
 	granted               bool
 	peers                 map[string]int64
 	peerAuthority         string
 }
 
-// WriteImpact is the entire table-level projection presented for review.
-// SQL, literals, parameter names and values remain solely in the command.
+// WriteImpact is the table-level projection presented for review.
+// Parameter values remain solely in the command; SQL is attached on the
+// challenge only when it is not visible in the command itself.
 type WriteImpact struct {
 	Table  string
 	Effect schema.WriteEffect
@@ -205,16 +208,33 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 // stdin), typed parameters and the pre-write generation. A prefix is eligible
 // to retry only if a later challenge rolled back the entire transaction.
 type WriteGate struct {
-	frame   *Frame
-	entry   Entry
-	budget  relation.Budget
-	chain   string
-	claimed []WriteChallenge
+	frame            *Frame
+	entry            Entry
+	budget           relation.Budget
+	chain            string
+	origin           relation.Origin
+	visibleInCommand bool
+	claimed          []WriteChallenge
 }
 
 // WriteGate reads the databases that waiting changes depend on within budget.
 func (f *Frame) WriteGate(e Entry, args []string, budget relation.Budget) *WriteGate {
 	return &WriteGate{frame: f, entry: e, budget: budget, chain: opaque(args...)}
+}
+
+// WithOrigin attaches the calling command's origin and whether the SQL
+// statement is visible in the command itself.
+func (g *WriteGate) WithOrigin(origin relation.Origin, visibleInCommand bool) *WriteGate {
+	g.origin = origin
+	g.visibleInCommand = visibleInCommand
+	return g
+}
+
+func (g *WriteGate) challengeStatement(sql string) string {
+	if g.visibleInCommand && g.origin.SessionID != "" && g.origin.ToolCallID != "" {
+		return ""
+	}
+	return strings.TrimSpace(sql)
 }
 
 func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
@@ -261,13 +281,30 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 				q.items = append(q.items[:i], q.items[i+1:]...)
 				return nil
 			}
+			if g.origin != (relation.Origin{}) {
+				q.items[i].Origin = g.origin
+			}
+			q.items[i].Statement = g.challengeStatement(w.SQL)
 			return ErrReviewRequired
 		}
 		var nonce [32]byte
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return ErrUnavailable
 		}
-		if err := q.add(WriteChallenge{ID: hex.EncodeToString(nonce[:]), Digest: digest, Parameters: len(w.Parameters), Impacts: impacts, key: e.Key, authority: authority, actor: f.area.scope.Principal, Generation: w.Generation, peers: maps.Clone(w.Peers), peerAuthority: peerAuthority}); err != nil {
+		if err := q.add(WriteChallenge{
+			ID:            hex.EncodeToString(nonce[:]),
+			Digest:        digest,
+			Parameters:    len(w.Parameters),
+			Impacts:       impacts,
+			Origin:        g.origin,
+			Statement:     g.challengeStatement(w.SQL),
+			key:           e.Key,
+			authority:     authority,
+			actor:         f.area.scope.Principal,
+			Generation:    w.Generation,
+			peers:         maps.Clone(w.Peers),
+			peerAuthority: peerAuthority,
+		}); err != nil {
 			return err
 		}
 		return ErrReviewRequired

@@ -420,12 +420,14 @@ WHERE p.id IN (
     SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?1 AS TEXT)
   )
   AND (?2 IS NULL
-    OR EXISTS (
-      SELECT 1 FROM json_each(p.required_roots_json) AS root
-      WHERE json_extract(root.value, '$.project_id') = ?2
-        AND (CAST(?3 AS TEXT) = '' OR json_extract(root.value, '$.root_id') = CAST(?3 AS TEXT))
-        AND (CAST(?4 AS TEXT) = '' OR json_extract(root.value, '$.incarnation') = CAST(?4 AS TEXT))
-    )
+    OR (json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND EXISTS (
+        SELECT 1 FROM json_each(p.required_roots_json) AS root
+        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = ?2
+          AND (CAST(?3 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(?3 AS TEXT))
+          AND (CAST(?4 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(?4 AS TEXT))
+      ))
     OR p.canonical_path = ?5 AND p.required_roots_json = '[]')
 ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
 `
@@ -493,8 +495,8 @@ WITH input AS (
 candidate_roots AS (
   SELECT p.id AS pass_id,
          p.start_order,
-         CAST(json_extract(root.value, '$.root_id') AS TEXT) AS root_id,
-         CAST(json_extract(root.value, '$.canonical_path') AS TEXT) AS canonical_path
+         CAST(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END AS TEXT) AS root_id,
+         CAST(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END AS TEXT) AS canonical_path
   FROM security_full_passes AS p
   CROSS JOIN input
   CROSS JOIN json_each(p.required_roots_json) AS root
@@ -503,8 +505,9 @@ candidate_roots AS (
     AND p.required_roots_json != '[]'
     AND json_valid(p.required_roots_json)
     AND json_type(p.required_roots_json) = 'array'
-    AND CAST(COALESCE(json_extract(root.value, '$.root_id'), '') AS TEXT) != ''
-    AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
+    AND root.type = 'object'
+    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END, '') AS TEXT) != ''
+    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END, '') AS TEXT) != ''
 ),
 missing_proofs AS (
   SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path, input.host_audience AS audience

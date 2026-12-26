@@ -45,7 +45,18 @@ func (v databaseReviewer) sourcePlan(ctx context.Context, item workspace.Review)
 }
 
 func (v databaseReviewer) writePlan(ctx context.Context, c workspace.WriteChallenge, state workspace.ReviewState) (wire.DatabasePlan, error) {
-	plan := wire.DatabasePlan{ProposalID: c.ID, Digest: c.Digest, Operation: string(workspace.OperationSQL), State: string(state), Generation: c.Generation, ParameterCount: c.Parameters}
+	plan := wire.DatabasePlan{
+		ProposalID:     c.ID,
+		Digest:         c.Digest,
+		Operation:      string(workspace.OperationSQL),
+		State:          string(state),
+		Generation:     c.Generation,
+		ParameterCount: c.Parameters,
+		SessionID:      c.Origin.SessionID,
+		MessageID:      c.Origin.MessageID,
+		ToolCallID:     c.Origin.ToolCallID,
+		Statement:      c.Statement,
+	}
 	for _, impact := range c.Impacts {
 		plan.Impacts = append(plan.Impacts, wire.DatabaseImpact{Table: impact.Table, Effect: string(impact.Effect), ExistingRows: impact.Rows})
 	}

@@ -58,8 +58,18 @@ func (s *stubCoordinator) Summary(ctx context.Context, id string) (*api.CodeScan
 	return s.Get(ctx, id)
 }
 
-func (s *stubCoordinator) PreviousComplete(_ context.Context, scan api.CodeScan) (*api.CodeScan, error) {
-	return s.prevByID[scan.ID], nil
+func (s *stubCoordinator) PreviousComplete(ctx context.Context, scan api.CodeScan, visible scanbase.ScanVisible) (*api.CodeScan, error) {
+	prev := s.prevByID[scan.ID]
+	if prev != nil && visible != nil {
+		ok, err := visible(ctx, *prev)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, nil
+		}
+	}
+	return prev, nil
 }
 
 func (s *stubCoordinator) Compare(_ context.Context, oldID, newID string) (*scanbase.Comparison, error) {
@@ -244,6 +254,7 @@ func TestScanRelationsParityAndCodedErrors(t *testing.T) {
 		Status:            api.CodeScanStatusComplete,
 		CoverageStatus:    api.ScanCoverageComplete,
 		FingerprintScheme: "v1",
+		FindingSetID:      "set-1",
 		SourceSnapshotID:  "snap-1",
 		FindingsCount:     1,
 		FindingsByLevel:   map[string]int{"high": 1},

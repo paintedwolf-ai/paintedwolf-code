@@ -410,4 +410,60 @@ describe("project request ordering", () => {
     await old;
     expect(store.state.projects.map((project) => project.id)).toEqual(["new"]);
   });
+
+  it("drops a stale single-project read when an event deletes the project", async () => {
+    const { bus, emit } = createBus();
+    const host = { ...wireProject("/a", "p1"), leftover_draft_path: "/drafts/p1" };
+    let answer!: (project: Project) => void;
+    const getProject = vi.fn().mockImplementationOnce(() => new Promise<Project>((resolve) => { answer = resolve; }));
+    const client = stubClient({ getProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([host]);
+    const reading = store.refreshProject("p1");
+    emit({ id: "p1", action: "deleted" });
+    answer(host);
+    await reading;
+    expect(store.byId("p1")).toBeUndefined();
+    expect(getProject).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads a single project when an event ends cleanup before getProject returns", async () => {
+    const { bus, emit } = createBus();
+    const host = { ...wireProject("/a", "p1"), leftover_draft_path: "/drafts/p1" };
+    const { leftover_draft_path: _, ...cleaned } = host;
+    let answer!: (project: Project) => void;
+    const getProject = vi.fn()
+      .mockImplementationOnce(() => new Promise<Project>((resolve) => { answer = resolve; }))
+      .mockResolvedValueOnce(cleaned);
+    const client = stubClient({ getProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([host]);
+    const reading = store.refreshProject("p1");
+    emit({ id: "p1", action: "updated", project: cleaned });
+    answer(host);
+    await reading;
+    expect(store.byId("p1")?.leftover_draft_path).toBeUndefined();
+    expect(getProject).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads a single project when an unrelated project event arrives while getProject waits", async () => {
+    const { bus, emit } = createBus();
+    const p1 = { ...wireProject("/a", "p1"), leftover_draft_path: "/drafts/p1" };
+    const { leftover_draft_path: _, ...p1Cleaned } = p1;
+    const p2 = wireProject("/b", "p2");
+    let answer!: (project: Project) => void;
+    const getProject = vi.fn()
+      .mockImplementationOnce(() => new Promise<Project>((resolve) => { answer = resolve; }))
+      .mockResolvedValueOnce(p1Cleaned);
+    const client = stubClient({ getProject });
+    const store = createProjectsStore(() => client, bus);
+    store.load([p1, p2]);
+    const reading = store.refreshProject("p1");
+    emit({ id: "p2", action: "updated", project: { ...p2, name: "Renamed" } });
+    answer(p1Cleaned);
+    await reading;
+    expect(store.byId("p1")?.leftover_draft_path).toBeUndefined();
+    expect(store.byId("p2")?.name).toBe("Renamed");
+    expect(getProject).toHaveBeenCalledTimes(2);
+  });
 });

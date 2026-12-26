@@ -5,6 +5,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -277,5 +278,19 @@ func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
 	tr, code := resolvePythonTerminalReject(copyResp, tc, f.Boundary)
 	if tr == nil || code != policycode.CommandRecordsCopyRefused.String() || tr.DatabaseRecovery == nil {
 		t.Fatalf("host-proven CopyRefused stop = (%+v, %q), want COMMAND_RECORDS_COPY_REFUSED with DatabaseRecovery", tr, code)
+	}
+}
+
+func TestDatabaseGuestRefusalUsesPolicyCauseSentence(t *testing.T) {
+	code, text := databaseGuestRefusal(context.Canceled)
+	if code != "COMMAND_DATABASE_STOPPED" {
+		t.Fatalf("code = %q, want COMMAND_DATABASE_STOPPED", code)
+	}
+	want := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.Interrupted)})
+	if want == "" || text != want {
+		t.Fatalf("text = %q, want policy cause %q", text, want)
+	}
+	if readOnly := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.ReadOnly)}); readOnly == "" || strings.Contains(readOnly, "COMMAND_DATABASE_STOPPED") {
+		t.Fatalf("read_only policy cause = %q, want sentence", readOnly)
 	}
 }

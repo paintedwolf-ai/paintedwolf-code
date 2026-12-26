@@ -82,6 +82,12 @@ func TestDarwinRootLstat(t *testing.T) {
 	if _, ok := fb.(*rootStatInfo); ok || !sameRootFile(fb, fresh) {
 		t.Fatal("root fallback failed")
 	}
+	if _, e := lstatInRoot(root, o, "parentlink/f"); !errors.Is(e, syscall.ELOOP) {
+		t.Errorf("fallback parentlink/f: got %v, want ELOOP", e)
+	}
+	if _, e := lstatInRoot(root, o, "sub/f/child"); !errors.Is(e, syscall.ENOTDIR) {
+		t.Errorf("fallback sub/f/child: got %v, want ENOTDIR", e)
+	}
 	if statModeToFileMode(syscall.S_IFWHT) != os.ModeDevice {
 		t.Fatal("whiteout must not appear regular")
 	}

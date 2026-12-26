@@ -135,7 +135,8 @@ func TestModuleEvidence(t *testing.T) {
 				t.Fatalf("stale requirement %v", updated)
 			}
 			checkWitness(src, test.name == "draft")
-			if opened > 1 || test.name == "draft" && opened != 0 {
+			// Unwatched first scan captures go.mod once and verifies it once; later loads reuse the pin.
+			if opened > 2 || test.name == "draft" && opened != 0 {
 				t.Fatalf("pin violated opens=%d", opened)
 			}
 		})
