@@ -102,6 +102,9 @@ func TestScannerWithoutABaselineIsAlwaysDue(t *testing.T) {
 					j.cadence.Tick(t.Context())
 					requireWorkDue(t, j.store, j.canonical, name+" and a schedule pass")
 				}
+				for _, scan := range endOpenScans(t, j.store, api.CodeScanStatusComplete) {
+					j.cadence.OnTerminal(t.Context(), scan)
+				}
 				requireNextChangeScanned(t, j.cadence, j.store, clock, j.dir)
 			})
 		}
