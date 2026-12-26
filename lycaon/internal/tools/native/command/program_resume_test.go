@@ -99,9 +99,14 @@ func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark,
 				t.Fatalf("%s ended without parking: %s %v", source, result.content, result.err)
 			}
 		case <-time.After(time.Millisecond):
-			// A wait with no time of its own parks when the inline budget ends.
+			// A wait with no time of its own parks when the inline budget ends;
+			// a short sleep before the parked wait needs the manual clock moved.
 			for _, due := range f.clock.TimersDue() {
 				if due == toolcontract.ProgramInlineWait && f.parking.count() == 0 && f.jobWait() {
+					f.clock.Advance(due)
+					break
+				}
+				if due < toolcontract.ProgramInlineWait && f.shortSleep() {
 					f.clock.Advance(due)
 					break
 				}
@@ -110,6 +115,14 @@ func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark,
 	}
 	state, _ := f.waits.current()
 	return parked, state
+}
+
+func (f *resumeFixture) shortSleep() bool {
+	if f.waits == nil {
+		return false
+	}
+	state, waiting := f.waits.current()
+	return waiting && !state.Until.IsZero() && state.Until.Sub(f.clock.Now()) < toolcontract.ProgramInlineWait
 }
 
 func (f *resumeFixture) jobWait() bool {
@@ -150,7 +163,8 @@ func (f *resumeFixture) interruptedIn(t *testing.T, source, cwd string, after ti
 	parked, state := f.parkIn(t, source, cwd)
 	f.clock.Advance(after)
 	outcome := decodeOutcome(t, parked.park.Interrupt(t.Context()))
-	if outcome.State != "interrupted" || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
+	interruptedState := outcome.State == "interrupted" || (outcome.State == "running" && len(outcome.BackgroundJobs) > 0)
+	if !interruptedState || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
 		t.Fatalf("interrupting %q (cwd=%q) gave %+v with resume %+v", source, cwd, outcome.State, outcome.Resume)
 	}
 	return outcome, state

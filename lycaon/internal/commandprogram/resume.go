@@ -245,7 +245,11 @@ func rootCommands(statements []commandsurface.Statement, source string) []rootCo
 			add(binary.Right, binary.Operator)
 			return
 		}
-		out = append(out, rootCommand{statement: s, connector: connector, text: source[s.Span.StartByte:s.Span.EndByte]})
+		out = append(out, rootCommand{
+			statement: s,
+			connector: connector,
+			text:      strings.TrimRight(source[s.Span.StartByte:s.Span.EndByte], " \t\r\n;"),
+		})
 	}
 	for _, s := range statements {
 		add(s, ";")
