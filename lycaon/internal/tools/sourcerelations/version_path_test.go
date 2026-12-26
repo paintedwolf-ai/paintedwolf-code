@@ -15,7 +15,82 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestStageExternalVersionArgsPathBoundariesAndExactNames(t *testing.T) {
+func TestStageExternalVersionArgsPathBoundaries(t *testing.T) {
+	store, _, outputDir, tctx := newLedgerFixture(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+
+	testutil.FailErr(t, "record a.txt", store.Record(ctx, sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "a.txt", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      "p1",
+		Op:             api.SourceChangeOpCreate,
+		Origin:         api.SourceChangeOriginUser,
+		SessionID:      "s1",
+		Turn:           1,
+		After:          []byte("plain-a\n"),
+		TS:             at,
+	}))
+	vPlain, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+	testutil.FailErr(t, "resolve a.txt", err)
+
+	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	authCtx := allowAll.context(tctx)
+
+	spellings := []struct {
+		name   string
+		prefix string
+	}{
+		{"at-output", "@output/"},
+		{"dollar-output", "$output/"},
+		{"braced-output", "${output}/"},
+		{"abs-output", outputDir + "/"},
+	}
+
+	t.Run("escapes out of versions are not version addresses", func(t *testing.T) {
+		escapes := []string{
+			"versions/../x.txt",
+			"versions/../../x.txt",
+			"versions/" + vPlain.VersionID + "/../../x.txt",
+			"versions/" + vPlain.VersionID + "/app/../../../x.txt",
+		}
+		for _, sp := range spellings {
+			for _, rel := range escapes {
+				arg := sp.prefix + rel
+				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", arg})
+				testutil.FailErr(t, "stage "+sp.name+" "+rel, err)
+				cleanup()
+				if argv[1] != arg {
+					t.Fatalf("escape arg %q was rewritten to %q, want untouched", arg, argv[1])
+				}
+			}
+		}
+	})
+
+	t.Run("ordinary versions across all spellings and tidied forms stage exact content", func(t *testing.T) {
+		rel := "versions/" + vPlain.VersionID + "/app/a.txt"
+		cases := make([]struct{ name, arg string }, 0, len(spellings)*2+2)
+		for _, sp := range spellings {
+			cases = append(cases, struct{ name, arg string }{sp.name, sp.prefix + rel})
+			cases = append(cases, struct{ name, arg string }{sp.name + "-reenter", sp.prefix + "versions/../" + rel})
+		}
+		cases = append(cases,
+			struct{ name, arg string }{"abs-dot", outputDir + "/./" + rel},
+			struct{ name, arg string }{"abs-double-slash", outputDir + "//" + rel},
+		)
+		for _, tc := range cases {
+			argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", tc.arg})
+			testutil.FailErr(t, "stage ordinary "+tc.name, err)
+			data, readErr := os.ReadFile(argv[1])
+			cleanup()
+			testutil.FailErr(t, "read staged "+tc.name, readErr)
+			if string(data) != "plain-a\n" {
+				t.Fatalf("%s staged content = %q, want %q", tc.name, string(data), "plain-a\n")
+			}
+		}
+	})
+}
+
+func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 	store, _, outputDir, tctx := newLedgerFixture(t)
 	ctx := t.Context()
 	at := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
@@ -49,48 +124,42 @@ func TestStageExternalVersionArgsPathBoundariesAndExactNames(t *testing.T) {
 	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
 	authCtx := allowAll.context(tctx)
 
-	spellings := []struct {
-		name   string
-		prefix string
-	}{
-		{"at-output", "@output/"},
-		{"dollar-output", "$output/"},
-		{"braced-output", "${output}/"},
-		{"abs-output", outputDir + "/"},
-	}
-
-	t.Run("escapes out of versions are not version addresses", func(t *testing.T) {
-		escapes := []string{
-			"versions/../x.txt",
-			"versions/../../x.txt",
-			"versions/" + vPlain.VersionID + "/../../x.txt",
-			"versions/" + vPlain.VersionID + "/app/../../../x.txt",
-			"versions/../versions/" + vPlain.VersionID + "/app/a.txt",
+	t.Run("reserved versions directories cannot be read even after prior materialization", func(t *testing.T) {
+		// Materialize a real file under outputDir/versions/<v>/app/a.txt first,
+		// as happens when an earlier read materializes a version into @output.
+		auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, authCtx)
+		matPath, _, err := sourcerelations.MaterializeVersionFile(ctx, authCtx, auth, outputDir, "versions/"+vPlain.VersionID+"/app/a.txt")
+		testutil.FailErr(t, "materialize prior version under outputDir", err)
+		if _, statErr := os.Stat(matPath); statErr != nil {
+			t.Fatalf("expected prior materialized file to exist at %q: %v", matPath, statErr)
 		}
-		for _, sp := range spellings {
-			for _, rel := range escapes {
+
+		reservedRels := []string{
+			"versions",
+			"versions/" + vPlain.VersionID,
+			"versions/" + vPlain.VersionID + "/app",
+		}
+		for _, sp := range []struct{ name, prefix string }{
+			{"at-output", "@output/"},
+			{"abs-output", outputDir + "/"},
+		} {
+			for _, rel := range reservedRels {
 				arg := sp.prefix + rel
-				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", arg})
-				testutil.FailErr(t, "stage "+sp.name+" "+rel, err)
-				cleanup()
-				if argv[1] != arg {
-					t.Fatalf("escape arg %q was rewritten to %q, want untouched", arg, argv[1])
+				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"ls", arg})
+				testutil.FailErr(t, "stage reserved "+sp.name+" "+rel, err)
+				if argv[1] == arg {
+					cleanup()
+					t.Fatalf("reserved arg %q was left untouched", arg)
 				}
-			}
-		}
-	})
-
-	t.Run("ordinary version across all spellings stages exact content", func(t *testing.T) {
-		rel := "versions/" + vPlain.VersionID + "/app/a.txt"
-		for _, sp := range spellings {
-			arg := sp.prefix + rel
-			argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", arg})
-			testutil.FailErr(t, "stage ordinary "+sp.name, err)
-			data, readErr := os.ReadFile(argv[1])
-			cleanup()
-			testutil.FailErr(t, "read staged "+sp.name, readErr)
-			if string(data) != "plain-a\n" {
-				t.Fatalf("%s staged content = %q, want %q", sp.name, string(data), "plain-a\n")
+				if _, statErr := os.Stat(argv[1]); !os.IsNotExist(statErr) {
+					cleanup()
+					t.Fatalf("stat(%q) for reserved %q = %v, want os.ErrNotExist", argv[1], arg, statErr)
+				}
+				if _, readErr := os.ReadFile(filepath.Join(argv[1], "a.txt")); !os.IsNotExist(readErr) {
+					cleanup()
+					t.Fatalf("reading a.txt under reserved %q = %v, want os.ErrNotExist", arg, readErr)
+				}
+				cleanup()
 			}
 		}
 	})
