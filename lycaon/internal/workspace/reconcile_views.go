@@ -19,9 +19,9 @@ const adapterRuntimeDirName = ".adapter"
 
 // discoveredView joins a recorded view to the branch it serves, when one exists.
 type discoveredView struct {
-	view         recovery.RecordedView
-	root         string
-	materialized bool
+	view    recovery.RecordedView
+	root    string
+	rebuild bool
 }
 
 var errMissingIdentity = errors.New("worker view identity is unavailable")
@@ -233,7 +233,7 @@ func (c *startupConnections) recoverFolder(ctx context.Context, stateRoot string
 	}
 	report := coord.RecoverWorkerRuntime(ctx, v.WorkerID)
 	if report.Deletable() {
-		if !found.materialized {
+		if found.rebuild {
 			if err := markBranchNeedsRebuild(stateRoot, found.root); err != nil {
 				report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
 				return report

@@ -99,17 +99,11 @@ func (c *startupConnections) resume(m *Manager, root string, d *deferredWorker) 
 			}
 		}
 	}
-	meta, err := ReadBranchMeta(m.stateRoot, root)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	view, ok, err := idx.identify(coord, m.stateRoot, job, root)
+	found, err := idx.discoverFolder(coord, m.stateRoot, job, root)
 	if err != nil {
 		return err
 	}
-	if !ok {
-		view.WorkerID = job
-	}
+	view := found.view
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for dir, set := range idx.dirs {
@@ -126,7 +120,7 @@ func (c *startupConnections) resume(m *Manager, root string, d *deferredWorker) 
 		}
 	}
 	delete(idx.offline, root)
-	c.pending[root] = discoveredView{view: view, root: root, materialized: meta.folderState() == folderMaterialized}
+	c.pending[root] = found
 	return nil
 }
 
