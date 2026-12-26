@@ -205,22 +205,16 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 	proof := workspacebaseline.DisposalProof{
 		Baseline: evidence.Baseline, Overlay: evidence.Overlay, Landed: use == ReleaseLandedBranch,
 	}
-	if m := evidence.Checkpoint; m != nil {
-		proof.Checkpoint = make(map[workspacebaseline.ProvenFile]bool, len(m.Entries))
-		for _, entry := range m.Entries {
-			if entry.Deleted {
-				continue
-			}
-			body := entry.Final.SHA256
-			if entry.Final.Mode&os.ModeSymlink != 0 {
-				body = entry.Final.LinkTarget
-			}
-			proof.Checkpoint[workspacebaseline.ProvenFile{
-				RootID: entry.Path.RootID, Rel: entry.Path.Rel, Mode: entry.Final.Mode, Body: body,
-			}] = true
-		}
+	parents, err := evidence.Storage.PreparedManifests(ctx, meta.ParentCheckpointIDs)
+	if err != nil {
+		return BranchChanges{}, err
 	}
-	proof.Repositories, err = repositoryEvidence(ctx, root, layout.Roots, evidence.Checkpoint, true)
+	proof.Checkpoint = checkpointFiles(evidence.Checkpoint, parents)
+	repository := evidence.Checkpoint
+	if repository == nil && len(parents) > 0 {
+		repository = &parents[0]
+	}
+	proof.Repositories, err = repositoryEvidence(ctx, root, layout.Roots, repository, true)
 	if err != nil {
 		return BranchChanges{}, err
 	}
@@ -238,4 +232,35 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 		return BranchChanges{}, err
 	}
 	return BranchChanges{verified: tree, Roots: layout.Roots}, nil
+}
+
+// A nearer change, including a deletion, hides the older version.
+func checkpointFiles(current *checkpoint.Manifest, parents []checkpoint.Manifest) map[workspacebaseline.ProvenFile]bool {
+	files := make(map[workspacebaseline.ProvenFile]bool)
+	seen := make(map[layeredfs.QualifiedPath]bool)
+	add := func(m *checkpoint.Manifest) {
+		for _, entry := range m.Entries {
+			if seen[entry.Path] {
+				continue
+			}
+			seen[entry.Path] = true
+			if entry.Deleted {
+				continue
+			}
+			body := entry.Final.SHA256
+			if entry.Final.Mode&os.ModeSymlink != 0 {
+				body = entry.Final.LinkTarget
+			}
+			files[workspacebaseline.ProvenFile{
+				RootID: entry.Path.RootID, Rel: entry.Path.Rel, Mode: entry.Final.Mode, Body: body,
+			}] = true
+		}
+	}
+	if current != nil {
+		add(current)
+	}
+	for i := range parents {
+		add(&parents[i])
+	}
+	return files
 }
