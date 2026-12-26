@@ -123,11 +123,15 @@ func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanb
 }
 
 func owedPathsForTerminal(row *scanbase.SeriesRow, scan api.CodeScan) []string {
-	owed := row.DispatchPaths
-	if scan.TargetKind == api.ScanTargetPaths {
-		owed = unionOwedPaths(owed, unionSorted(scan.TargetPaths, scan.DeletedPaths))
+	if hasWholeTreePath(row.DispatchPaths) {
+		return []string{wholeTreeOwedPath}
 	}
-	return owed
+	if scan.TargetKind == api.ScanTargetPaths {
+		if expanded := unionSorted(scan.TargetPaths, scan.DeletedPaths); len(expanded) > 0 {
+			return expanded
+		}
+	}
+	return row.DispatchPaths
 }
 
 func (p seriesPlanner) scanGenerationBehind(ctx context.Context, scan api.CodeScan) bool {

@@ -422,8 +422,8 @@ func TestManualFullScanFailurePreservesPreBaselineOwedPaths(t *testing.T) {
 			if len(scans) != wantBefore {
 				t.Fatalf("scans after manual pass dispatch = %d, want %d", len(scans), wantBefore)
 			}
-			if scans[len(scans)-1].TargetKind != api.ScanTargetFull {
-				t.Fatalf("manual pass target kind = %s, want full", scans[len(scans)-1].TargetKind)
+			if scans[0].TargetKind != api.ScanTargetFull {
+				t.Fatalf("manual pass target kind = %s, want full", scans[0].TargetKind)
 			}
 
 			if tc.restartAfter {
@@ -450,7 +450,7 @@ func TestManualFullScanFailurePreservesPreBaselineOwedPaths(t *testing.T) {
 			if len(scans) != wantBefore+1 {
 				t.Fatalf("scans after retry tick = %d, want %d", len(scans), wantBefore+1)
 			}
-			retry := scans[len(scans)-1]
+			retry := scans[0]
 			if !slices.Equal(retry.TargetPaths, []string{"edited.go"}) {
 				t.Fatalf("retry scan target paths = %v, want [edited.go]", retry.TargetPaths)
 			}
