@@ -120,7 +120,7 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 // statChange compares one baseline entry with the tree by metadata alone.
 func statChange(abs string, before File) (ChangeKind, error) {
 	after, err := os.Lstat(abs)
-	if pathGone(err) {
+	if PathGone(err) {
 		return ChangeDeleted, nil
 	}
 	if err != nil {
@@ -135,9 +135,9 @@ func statChange(abs string, before File) (ChangeKind, error) {
 	return "", nil
 }
 
-// pathGone includes a parent that became a file, which reports ENOTDIR.
-func pathGone(err error) bool {
-	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
+// PathGone includes a parent that became a file, which reports ENOTDIR.
+func PathGone(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
 // PathComparison is one path's change with the text of each side. Kind is empty
@@ -172,7 +172,7 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 		}
 	} else {
 		info, err := os.Lstat(abs)
-		if err != nil && !pathGone(err) {
+		if err != nil && !PathGone(err) {
 			return PathComparison{}, err
 		}
 		out.Absent = err != nil

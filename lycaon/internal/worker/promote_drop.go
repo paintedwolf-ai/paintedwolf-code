@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -11,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -223,7 +223,7 @@ func promoteDirectoryEntries(ctx context.Context, work promoteWork, allowed map[
 			return nil, err
 		}
 		branch, err := os.Lstat(identity.Branch)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !workspacebaseline.PathGone(err) {
 			return nil, err
 		}
 		if branch != nil && branch.IsDir() {
@@ -231,7 +231,7 @@ func promoteDirectoryEntries(ctx context.Context, work promoteWork, allowed map[
 			continue
 		}
 		primary, err := os.Lstat(identity.Primary)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err != nil && !workspacebaseline.PathGone(err) {
 			return nil, err
 		}
 		if primary != nil && primary.IsDir() {
