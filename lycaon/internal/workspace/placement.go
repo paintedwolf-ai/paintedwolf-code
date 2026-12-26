@@ -165,8 +165,12 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		_ = os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical))
+		if err := os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical)); err != nil {
+			return err
+		}
 		removeBranchLocks(logical)
+	} else if err != nil {
+		return err
 	}
 	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
 }
@@ -195,20 +199,18 @@ func branchBases(stateRoot, branchRoot string) []string {
 	return bases
 }
 
-func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxListing, error) {
-	var out sandboxListing
+func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) ([]sandboxDir, error) {
+	var out []sandboxDir
 	for _, base := range branchBases(stateRoot, branchRoot) {
 		listing, err := listSandboxEntries(base, primaryDir)
 		if err != nil {
-			return sandboxListing{}, err
+			return nil, err
 		}
-		out.jobs = append(out.jobs, listing.jobs...)
-		for _, meta := range listing.metas {
-			// A placed branch's layout record goes with the branch, not on its own.
-			if base == branchRoot && branchIsPlaced(stateRoot, strings.TrimSuffix(meta.root, enginepaths.JobMetaDirSuffix)) {
+		for _, dir := range listing {
+			if dir.metadataOnly && base == branchRoot && branchIsPlaced(stateRoot, dir.root) {
 				continue
 			}
-			out.metas = append(out.metas, meta)
+			out = append(out, dir)
 		}
 	}
 	return out, nil

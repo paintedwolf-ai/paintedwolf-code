@@ -475,11 +475,9 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 			f.script.set(adapter.ConnectionDetached)
 			testutil.FailErr(t, "restart after detach", f.boot().RecoverWorkerViews(ctx))
 			if view != job {
-				retained()
-				if len(f.script.calls()) != 0 {
-					t.Fatalf("claimed a rebuilt view by name: %v", f.script.calls())
+				if _, err := f.engine.Recovery.LoadWorkerJournal(view); !os.IsNotExist(err) {
+					t.Fatalf("assigned an unowned connection by name: %v", err)
 				}
-				return
 			}
 			if len(f.script.calls()) < 2 {
 				t.Fatalf("missing settlement after detach: %v", f.script.calls())

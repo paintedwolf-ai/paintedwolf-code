@@ -53,6 +53,16 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
+	}
+	if readErr == nil {
+		switch meta.folderState() {
+		case folderUnknown, folderUnfinished, folderMounted:
+			return ErrBranchRetained
+		}
+	}
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -66,14 +76,8 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager) error 
 	if err := tree.validate(); err != nil {
 		return err
 	}
-	meta, readErr := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
-	}
 	if readErr == nil {
 		switch meta.folderState() {
-		case folderUnknown, folderUnfinished:
-			return ErrBranchRetained
 		case folderCleared:
 			return fmt.Errorf("%w: worker folder %s appeared after eviction", ErrBranchRetained, root)
 		case folderSettled:

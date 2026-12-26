@@ -304,6 +304,9 @@ func (m *Manager) createBranchSkeleton(
 	layout SandboxLayout,
 	jobID string,
 ) (*Binding, error) {
+	if err := m.foreignMounts.check(branchRoot); err != nil {
+		return nil, err
+	}
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return nil, err
 	}
@@ -341,7 +344,7 @@ func (m *Manager) createBranchSkeleton(
 		}
 	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot}, nil
+	return &Binding{ID: jobID, Root: branchRoot, preparing: identity}, nil
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

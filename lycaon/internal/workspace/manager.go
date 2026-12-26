@@ -134,7 +134,7 @@ func reportPreparation(ctx context.Context, progress PreparationProgress) {
 type Binding struct {
 	// Only the creating call can unwind an incomplete claim under its
 	// original provision lock. Reopened bindings need recorded evidence.
-	preparing bool
+	preparing string
 
 	ID          string
 	Root        string
@@ -173,14 +173,15 @@ type Filesystem struct {
 type Manager struct {
 	branchRoot string
 	// stateRoot holds the placement registry; branchRoot sits directly under it.
-	stateRoot    string
-	filesystem   Filesystem
-	selector     *adapter.Selector
-	recovery     *recovery.Coordinator
-	incarnations *branchgen.Registry
-	viewsMu      sync.Mutex
-	views        map[string]branchViewState
-	privateGit   *privategit.Manager
+	stateRoot     string
+	filesystem    Filesystem
+	selector      *adapter.Selector
+	recovery      *recovery.Coordinator
+	incarnations  *branchgen.Registry
+	foreignMounts connectionHolds
+	viewsMu       sync.Mutex
+	views         map[string]branchViewState
+	privateGit    *privategit.Manager
 
 	layeredOnce sync.Once
 	services    *layeredServices
