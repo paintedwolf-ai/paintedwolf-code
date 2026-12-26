@@ -260,10 +260,14 @@ func recordMaterializedGit(services *layeredServices, view *adapter.PreparedView
 		if err != nil {
 			return err
 		}
+		repos, err := services.privateGit.MaterializedReposOf(bound.ViewID)
+		if err != nil {
+			return err
+		}
 		record.Views = append(record.Views, materializedGitView{
 			ViewID: bound.ViewID, WorkerID: bound.WorkerID, CoreViewID: bound.CoreViewID, RootID: bound.RootID,
 			TrunkDir: bound.TrunkDir, WorktreeDir: bound.WorktreeDir, WorktreeRel: worktreeRel, BranchDir: bound.BranchDir,
-			Repos: services.privateGit.MaterializedReposOf(bound.ViewID),
+			Repos: repos,
 		})
 	}
 	raw, err := json.Marshal(record)
