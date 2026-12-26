@@ -22,18 +22,19 @@ func disconnectedMount(meta JobMeta) bool {
 	return meta.folderState() == folderSettled && meta.PreparationKind == adapter.PreparationMounted
 }
 
-func (m *Manager) proveBranchStorage(ctx context.Context, jobID, root string) (*recovery.WorkingProof, error) {
-	if m.branchRoot == "" {
-		return nil, nil
-	}
-	services, err := m.layered() //nolint:contextcheck // The coordinator is shared across jobs.
-	if err != nil {
-		return nil, err
-	}
-	return m.checkStorage(ctx, services.recovery, jobID, root)
+// A branch can live on a different disk from its recovered storage.
+type branchStorage struct {
+	root       string
+	runtimeDir string
+	coord      *recovery.Coordinator
 }
 
-func (m *Manager) checkStorage(ctx context.Context, coord *recovery.Coordinator, jobID, root string) (*recovery.WorkingProof, error) {
+func storageForBranch(stateRoot, root string, coord *recovery.Coordinator) branchStorage {
+	return branchStorage{root: root, runtimeDir: workerRuntimeDir(stateRoot, root), coord: coord}
+}
+
+func (s branchStorage) checkStorage(ctx context.Context) (*recovery.WorkingProof, error) {
+	root := s.root
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
@@ -44,14 +45,14 @@ func (m *Manager) checkStorage(ctx context.Context, coord *recovery.Coordinator,
 			roots = append(roots, layeredfs.RootSpec{ID: source.ID, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
 		}
 	}
-	proof, err := coord.ProveWorkerRelease(ctx, jobID, roots)
+	proof, err := s.coord.ProveWorkerRelease(ctx, jobIDForBranch(root), roots)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	if path := proof.BackingDir(); path != "" {
 		initial := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerBacking.Name())
 		if path != initial && (meta.ViewID == "" || filepath.Base(meta.ViewID) != meta.ViewID ||
-			path != recoveredBacking(workerRuntimeDir(m.branchRoot, root), meta.ViewID)) {
+			path != recoveredBacking(s.runtimeDir, meta.ViewID)) {
 			return nil, fmt.Errorf("%w: unexpected backing storage for %s", ErrBranchRetained, root)
 		}
 	}
@@ -132,7 +133,17 @@ func (m *Manager) PrepareFolderRelease(ctx context.Context, binding *Binding) (F
 	if err := RefuseMountedBranch(root); err != nil {
 		return FolderRelease{}, &SettlementError{Err: err}
 	}
-	proof, err := m.proveBranchStorage(ctx, id, root)
+	if m.branchRoot == "" {
+		return FolderRelease{manager: m}, nil
+	}
+	services, err := m.layered() //nolint:contextcheck // The coordinator is shared across jobs.
+	if err != nil {
+		return FolderRelease{}, err
+	}
+	if services == nil || services.recovery == nil {
+		return FolderRelease{}, ErrBranchRetained
+	}
+	proof, err := storageForBranch(m.branchRoot, root, services.recovery).checkStorage(ctx)
 	return FolderRelease{manager: m, proof: proof}, err
 }
 

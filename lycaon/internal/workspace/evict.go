@@ -158,7 +158,7 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	}
 	if meta.Release != nil && coord != nil {
 		if _, err := os.Lstat(branchRoot); errors.Is(err, os.ErrNotExist) {
-			if err := m.evictCheckpointStorage(ctx, branchRoot, coord, func(evidence BranchEvidence) error {
+			if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, func(evidence BranchEvidence) error {
 				return removeEvictedTree(verifiedTree{root: branchRoot, identity: meta.Release.Identity}, evidence.Storage)
 			}); err != nil {
 				return SandboxLayout{}, err

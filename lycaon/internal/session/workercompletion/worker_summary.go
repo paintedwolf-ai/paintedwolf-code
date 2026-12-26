@@ -166,6 +166,9 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	}
 
 	if isImplementerAgent(in.AgentType) && !api.CompletionLegStatus(report.LegStatus).IsUnfinished() {
+		if in.WorkspaceChanges != nil && in.WorkspaceChanges.Err != nil {
+			return WorkerSummaryEvalResult{}, fmt.Errorf("inspect worker changes: %w", in.WorkspaceChanges.Err)
+		}
 		proof := childHadImplementerArtifact(ctx, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
 		if !audit.recordImplementerArtifactCheck(proof) {
 			obs.NoArtifact = true

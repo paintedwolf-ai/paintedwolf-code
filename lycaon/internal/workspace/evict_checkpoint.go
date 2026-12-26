@@ -51,7 +51,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	if err := evictTree(ctx, branchRoot, func(clear func(BranchEvidence) error) error {
-		return m.evictCheckpointStorage(ctx, branchRoot, coord, clear)
+		return storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear)
 	}); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
@@ -67,12 +67,12 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 
 // The provision lock covers removal and finishing an interrupted eviction
 // before reusing the address. Only the journal identifies the working storage.
-func (m *Manager) evictCheckpointStorage(ctx context.Context, root string, coord *recovery.Coordinator, clear func(BranchEvidence) error) error {
-	proof, err := m.checkStorage(ctx, coord, jobIDForBranch(root), root)
+func (s branchStorage) evictCheckpointStorage(ctx context.Context, clear func(BranchEvidence) error) error {
+	proof, err := s.checkStorage(ctx)
 	if err != nil {
 		return err
 	}
-	_, err = coord.EvictDisposableWorkingMaterial(ctx, proof, func(manifest checkpoint.Manifest) error {
+	_, err = s.coord.EvictDisposableWorkingMaterial(ctx, proof, func(manifest checkpoint.Manifest) error {
 		return clear(BranchEvidence{Checkpoint: &manifest, Storage: proof})
 	})
 	return err
