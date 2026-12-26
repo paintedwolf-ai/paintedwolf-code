@@ -22,7 +22,8 @@ import (
 const (
 	declarationFileSuffix = ".db"
 	defaultMaxOpenStores  = 8
-	defaultTouchInterval  = 24 * time.Hour
+	// DefaultTouchInterval bounds how often an open stamps last use on a store file.
+	DefaultTouchInterval = 24 * time.Hour
 )
 
 // Manager owns per-root declaration stores, default extractor registration, and
@@ -85,11 +86,7 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 }
 
 // StoreFor returns or creates the declaration Store for a canonical root key.
-func (m *Manager) StoreFor(key, projectID, rootID, rootPath string) (*Store, error) {
-	return m.storeFor(context.Background(), key, projectID, rootID, rootPath)
-}
-
-func (m *Manager) storeFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
+func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -967,13 +964,9 @@ func (s *Store) acquireDB(ctx context.Context, parserVersion string) (*sql.DB, m
 }
 
 func (s *Store) touchIfDue() {
-	interval := defaultTouchInterval
-	if s.manager != nil && s.manager.host.TouchInterval > 0 {
-		interval = s.manager.host.TouchInterval
-	}
 	now := time.Now()
 	s.mu.Lock()
-	if !s.touched.IsZero() && now.Sub(s.touched) < interval {
+	if !s.touched.IsZero() && now.Sub(s.touched) < DefaultTouchInterval {
 		s.mu.Unlock()
 		return
 	}
