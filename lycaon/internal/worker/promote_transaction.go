@@ -18,9 +18,10 @@ import (
 
 // promoteTransaction runs a promotion's exact byte plans through the one promotion transaction.
 type promoteTransaction struct {
-	txn   *checkpoint.Transaction
-	plans []promoteMutation
-	kept  map[string]promotePrimarySnapshot
+	txn     *checkpoint.Transaction
+	plans   []promoteMutation
+	kept    map[string]promotePrimarySnapshot
+	preview *checkpoint.PromotionPreview
 	// afterCommit closes what the promotion joined, once its commit fact is durable.
 	afterCommit func() error
 }

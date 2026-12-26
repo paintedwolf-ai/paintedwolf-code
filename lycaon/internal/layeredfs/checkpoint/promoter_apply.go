@@ -181,7 +181,7 @@ func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
 		if err != nil {
 			return err
 		}
-		if obs.target.RootID != "" && obs.target != target {
+		if obs.target.RootID != "" && !plan.names.samePlace(obs.target, target) {
 			return fmt.Errorf("%w: destination of %s changed", ErrStalePreviewTargetChanged, pathKey(obs.Path))
 		}
 		cur, err := pr.targets.observeTarget(target)

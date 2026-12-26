@@ -425,7 +425,7 @@ func enrichMergeChangedPaths(out *api.WorkerMergeResult, task api.WorkerTask, de
 // applyPromoteEffects lands a checkpoint with the choices made for it, or the plans of a task
 // without one.
 func (s *MergeService) applyPromoteEffects(ctx context.Context, tx *promoteTransaction, promote PromoteRoots, work promoteWork, plans promotePlans) error {
-	tx.kept = plans.primary
+	tx.kept, tx.preview = plans.primary, plans.preview
 	if work.inspection.CheckpointID == "" {
 		for _, plan := range tx.plans {
 			delete(tx.kept, plan.path)

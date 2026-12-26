@@ -113,8 +113,11 @@ func (txn *Transaction) recordPostimage(path layeredfs.QualifiedPath, file *os.F
 
 // VerifyPostimages checks the journal's promised entries, including parents
 // the transaction created along the way, before the caller commits its result.
-func (txn *Transaction) VerifyPostimages(ctx context.Context) error {
-	if len(txn.journal.Targets) == 0 {
+func (txn *Transaction) VerifyPostimages(ctx context.Context, preview *PromotionPreview) error {
+	if preview != nil && len(preview.PlannedChanges) > 0 && len(txn.journal.Targets) == 0 {
+		return fmt.Errorf("%w: landing has no recorded targets", ErrStalePreviewTargetChanged)
+	}
+	if len(txn.journal.Roots) == 0 {
 		return nil
 	}
 	txn.targets.holdRoots()
@@ -125,6 +128,26 @@ func (txn *Transaction) VerifyPostimages(ctx context.Context) error {
 	}
 	if !maps.EqualFunc(roots, txn.journal.Roots, sameRoot) {
 		return ErrStalePreviewTargetChanged
+	}
+	if preview != nil {
+		plan := newTargetPlan(txn.targets)
+		for _, obs := range preview.TargetObservations {
+			// If a path reached another place through a folder link, the
+			// journal protects that place. Its name must still lead there.
+			if obs.target.RootID == "" || plan.names.samePlace(obs.target, obs.Path) {
+				continue
+			}
+			at, err := plan.locate(obs.Path)
+			if err != nil {
+				return err
+			}
+			if !plan.names.samePlace(at, obs.target) {
+				return fmt.Errorf("%w: destination of %s changed", ErrStalePreviewTargetChanged, pathKey(obs.Path))
+			}
+		}
+		if plan.names.unknown != nil {
+			return plan.names.unknown
+		}
 	}
 	for _, target := range txn.journal.Targets {
 		if err := context.Cause(ctx); err != nil {

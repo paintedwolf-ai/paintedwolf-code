@@ -255,7 +255,7 @@ func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteF
 	if err := verifyPromoteOriginals(ctx, PromoteRootsForTask(in.task, in.roots), in.task, in.tx.kept); err != nil {
 		return err
 	}
-	if err := in.tx.txn.VerifyPostimages(ctx); err != nil {
+	if err := in.tx.txn.VerifyPostimages(ctx, in.tx.preview); err != nil {
 		return err
 	}
 	in.facts.stageDocuments(ctx)

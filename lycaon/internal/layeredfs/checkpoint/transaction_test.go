@@ -568,7 +568,7 @@ func TestVerifyLandedEntries(t *testing.T) {
 				changes = append(changes, PlannedChange{Path: path("b"), Action: ActionHardLink, HardLinkSource: &first})
 			}
 			testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"project": primary}, changes))
-			testutil.FailErr(t, "verify", tx.VerifyPostimages(t.Context()))
+			testutil.FailErr(t, "verify", tx.VerifyPostimages(t.Context(), nil))
 			folder := filepath.Join(primary, "parent")
 			switch scenario {
 			case "regular":
@@ -583,7 +583,7 @@ func TestVerifyLandedEntries(t *testing.T) {
 			default:
 				testutil.FailErr(t, "change mode", os.Chmod(folder, 0700))
 			}
-			if err := tx.VerifyPostimages(t.Context()); !errors.Is(err, ErrStalePreviewTargetChanged) {
+			if err := tx.VerifyPostimages(t.Context(), nil); !errors.Is(err, ErrStalePreviewTargetChanged) {
 				t.Fatalf("postimage error %v", err)
 			}
 		})

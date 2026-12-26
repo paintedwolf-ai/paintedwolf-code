@@ -46,6 +46,8 @@ func readPromotionInput(promote PromoteRoots, id promoteIdentity) ([]byte, worke
 	return readPromotionEntry(dir, id.ScopeRel)
 }
 
+var errPromotionParentLink = errors.New("link above promotion path")
+
 // Each ancestor must be a real directory. A link is an entry in its own
 // right, never the contents of its destination.
 func readPromotionEntry(dir, rel string) ([]byte, workerVersion, error) {
@@ -85,7 +87,7 @@ func readPromotionEntry(dir, rel string) ([]byte, workerVersion, error) {
 			return nil, workerVersion{}, err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return nil, workerVersion{}, fmt.Errorf("link above promotion path %q", rel)
+			return nil, workerVersion{}, fmt.Errorf("%w %q", errPromotionParentLink, rel)
 		}
 		if !info.IsDir() {
 			return nil, workerVersion{}, nil
