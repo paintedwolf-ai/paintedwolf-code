@@ -50,11 +50,12 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 		}
 	}
 
+	service := rel.Write.Operations[0].Service
 	call := bench.Store.Begin("s", "call-outcome-1", "worker")
 	reqs := []recordrelations.WriteRequest{
-		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
-		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
-		{Relation: recordrelations.PathReservations, Operation: "path_reservations.reserve", Values: map[string]any{"path": "./src/c.go"}},
+		{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+		{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
+		{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "./src/c.go"}},
 	}
 	prop, err := call.Propose(t.Context(), "op-1", reqs, recordcommits.Admission{})
 	testutil.FailErr(t, "propose", err)
