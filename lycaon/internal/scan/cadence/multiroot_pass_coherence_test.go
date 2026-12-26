@@ -191,15 +191,12 @@ func (f *twoFolderFixture) failScanWithFailingPassLookup(t *testing.T, scan *api
 
 func (f *twoFolderFixture) onTerminalWithFailingPassLookup(t *testing.T, done api.CodeScan) {
 	t.Helper()
-	_, err := f.database.ExecContext(t.Context(), `PRAGMA legacy_alter_table = ON`)
-	testutil.FailErr(t, "enable legacy_alter_table", err)
-	_, err = f.database.ExecContext(t.Context(), `ALTER TABLE assessment_scan_bindings RENAME TO assessment_scan_bindings_held`)
-	testutil.FailErr(t, "hide assessment_scan_bindings", err)
+	closedDB := testdbfixture.Open(t, "closed-pass-lookup.db")
+	testutil.FailErr(t, "close temp db", closedDB.Close())
+	saved := f.svc.fullPasses
+	f.svc.fullPasses = scanbase.NewSQLStore(closedDB).FullPasses
 	f.svc.OnTerminal(t.Context(), done)
-	_, err = f.database.ExecContext(t.Context(), `ALTER TABLE assessment_scan_bindings_held RENAME TO assessment_scan_bindings`)
-	testutil.FailErr(t, "restore assessment_scan_bindings", err)
-	_, err = f.database.ExecContext(t.Context(), `PRAGMA legacy_alter_table = OFF`)
-	testutil.FailErr(t, "disable legacy_alter_table", err)
+	f.svc.fullPasses = saved
 }
 
 func (f *twoFolderFixture) failScan(t *testing.T, scan *api.CodeScan, msg string) {
