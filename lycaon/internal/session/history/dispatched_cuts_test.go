@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"math/rand"
+	"strings"
 	"testing"
 	"time"
 
@@ -541,5 +542,142 @@ func TestDispatchedCutsDetectsInvalidationWatermarkAuthorityAndRetainedMutations
 	tracker.clearAnchors("s")
 	if tracker.hasSession("s") {
 		t.Fatal("clearAnchors did not remove held anchors")
+	}
+}
+
+// TestSummaryPublishedAndWorkingSetAdvancedBetweenSameTwoSends verifies the
+// combined transition (no restart) where a new compaction summary is published
+// AND the active turn's working set advances between the same two sends,
+// asserting zero unattributed edits in providerwire.PromptCacheLedger and
+// explicit summary receipts for both replaced and new summaries.
+func TestSummaryPublishedAndWorkingSetAdvancedBetweenSameTwoSends(t *testing.T) {
+	ctx := t.Context()
+	cfg := compaction.DefaultCompactionConfig()
+	cfg = limitstest.Budget(t, cfg, limitstest.Window{
+		Tokens:         32768,
+		TriggerPct:     80,
+		HardCeilingPct: 90,
+		TargetPct:      70,
+	})
+	svc, st := newCompactionManager(t, cfg)
+	disableBackgroundCompaction(svc, cfg)
+
+	sess, err := st.Sessions.Create(ctx, api.CreateSessionRequest{ProviderID: "mock", Model: "mock"}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+
+	// Seed an initial earlier turn + active turn opener + tool exchanges.
+	seed := []api.Message{
+		{ID: "u-old", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Earlier task.", ContentParts: []api.MessageContentPart{{Content: "Earlier task.", Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser}}},
+		{ID: "a-old", Role: api.MessageRoleAssistant, Content: "Earlier done."},
+		{ID: "u-cur", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser, Content: "Long implementation turn.", ContentParts: []api.MessageContentPart{{Content: "Long implementation turn.", Origin: api.MessageOriginUser, Authority: api.ContentAuthorityUser}}},
+	}
+	appendAndReload(t, st, sess.ID, seed...)
+	body := "working-set pressure payload " + strings.Repeat("0123456789abcdef ", 40)
+	for i := 1; i <= 4; i++ {
+		appendAndReload(t, st, sess.ID, turnExchange(i, body)...)
+	}
+	canonical, err := st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read canonical 1", err)
+
+	// Publish generation 1 covering through ord 2.
+	testutil.FailErr(t, "put view 1", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        1,
+		CoveredThroughOrd: canonical[1].Ord,
+		CoveredThroughID:  canonical[1].ID,
+		SourceSeq:         canonical[len(canonical)-1].Seq,
+		Messages:          []api.Message{makeCompactionSummaryMsg("sum-ws-1", "Summary generation 1.")},
+	}))
+
+	standing := api.Message{
+		ID:                    "standing",
+		Role:                  api.MessageRoleSystem,
+		Content:               "Standing prompt.",
+		ContextPinned:         true,
+		PromptCacheBreakpoint: api.PromptCacheTierStanding,
+	}
+	buildReq := func(hist []api.Message, seq uint64) modelcall.CompletionRequest {
+		msgs := make([]api.Message, 0, len(hist)+1)
+		msgs = append(msgs, standing)
+		for i, m := range hist {
+			if i == len(hist)-1 {
+				m.PromptCacheBreakpoint = api.PromptCacheTierHistory
+			}
+			msgs = append(msgs, m)
+		}
+		return modelcall.CompletionRequest{
+			Model:    sess.Model,
+			Messages: msgs,
+			Provenance: &modelcall.PromptProvenance{
+				AgentID:     "coordinator",
+				DispatchSeq: seq,
+				AttemptID:   fmt.Sprintf("ws-att-%d", seq),
+			},
+		}
+	}
+
+	policy := providerprofile.PromptCachePolicy{
+		Mode:      providerprofile.PromptCacheExplicitBreakpoints,
+		ColdAfter: providerprofile.CacheDuration(5 * time.Minute),
+	}
+	scope := observability.PromptCacheScope{SessionID: sess.ID, AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
+	ledger := providerwire.NewPromptCacheLedger()
+	t0 := time.Date(2026, 12, 26, 1, 0, 0, 0, time.UTC)
+
+	// Send 1 under generation 1.
+	hist1, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "load 1", err)
+	req1, err := svc.FitRequest(ctx, sess, hist1, buildReq(hist1, 1), &dispatchedHookBudgets{window: 32768}, nil)
+	testutil.FailErr(t, "fit 1", err)
+	obs1 := ledger.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1000, CacheCreationInputTokens: 1000}, t0, t0.Add(time.Second), false)
+	testutil.FailErr(t, "validate send 1", providerwire.ValidateBreakLedger(obs1))
+
+	// Between send 1 and send 2: append enough active-turn exchanges to force a
+	// working-set advance AND publish generation 2 replacing sum-ws-1 with sum-ws-2.
+	for i := 5; i <= 40; i++ {
+		appendAndReload(t, st, sess.ID, turnExchange(i, body)...)
+	}
+	canonical, err = st.Transcript.GetMessages(ctx, sess.ID)
+	testutil.FailErr(t, "read canonical 2", err)
+	var maxSeq int64
+	for _, m := range canonical {
+		if m.Seq > maxSeq {
+			maxSeq = m.Seq
+		}
+	}
+	testutil.FailErr(t, "put view 2", st.Compaction.PutCompactionView(ctx, sess.ID, store.CompactionView{
+		Generation:        2,
+		CoveredThroughOrd: canonical[5].Ord,
+		CoveredThroughID:  canonical[5].ID,
+		SourceSeq:         maxSeq,
+		Messages:          []api.Message{makeCompactionSummaryMsg("sum-ws-2", "Summary generation 2.")},
+	}))
+
+	// Send 2: both summary replacement and working-set advance occur together.
+	hist2, err := svc.Load(ctx, sess)
+	testutil.FailErr(t, "load 2", err)
+	req2, err := svc.FitRequest(ctx, sess, hist2, buildReq(hist2, 2), &dispatchedHookBudgets{window: 32768}, nil)
+	testutil.FailErr(t, "fit 2", err)
+	if req2.Provenance.History.WorkingSetOrd <= req1.Provenance.History.WorkingSetOrd {
+		t.Fatalf("expected working set to advance between send 1 (%d) and send 2 (%d)",
+			req1.Provenance.History.WorkingSetOrd, req2.Provenance.History.WorkingSetOrd)
+	}
+	obs2 := ledger.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 1200, CacheReadInputTokens: 200, CacheCreationInputTokens: 1000}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
+	if obs2.UnattributedEdits != 0 {
+		t.Fatalf("send 2 reported %d unattributed edits: %+v", obs2.UnattributedEdits, obs2.SemanticChanges)
+	}
+	testutil.FailErr(t, "validate send 2", providerwire.ValidateBreakLedger(obs2))
+
+	_, receipts2 := req2.Provenance.History.Transition(req1.Provenance.History, true)
+	if !hasSummaryReceiptFor(receipts2, "history:summary:sum-ws-1") || !hasSummaryReceiptFor(receipts2, "history:summary:sum-ws-2") {
+		t.Fatalf("send 2 missing summary receipts for sum-ws-1 and sum-ws-2: %+v", receipts2)
+	}
+	sawWorkAdv := false
+	for _, r := range receipts2 {
+		if r.Kind == modelcall.ReceiptWorkingSetAdvanced {
+			sawWorkAdv = true
+		}
+	}
+	if !sawWorkAdv {
+		t.Fatalf("send 2 missing ReceiptWorkingSetAdvanced: %+v", receipts2)
 	}
 }
