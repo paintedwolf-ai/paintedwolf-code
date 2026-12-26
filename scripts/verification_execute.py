@@ -17,10 +17,11 @@ from ci_policy.timings import measured_packages, valid_seconds
 from verification_batch import active_members, child_options, stop_child, write_lease
 from verification_history import estimate, package_durations, read_history, record_duration, record_package_durations
 from verification_plan import catalog, digest_command, expand, flag_tags, resolve_request, stage_key, unscoped
-from verification_resources import (Reservation, allocated_resources, blocked_reason, bounded_environment, capacity,
+from verification_resources import (Reservation, allocated_resources, bounded_environment, capacity,
                                     demand, entries, go_stage_environment, order_of, profile, bounded_profile, stage_profile)
 from verification_health import identity
-from verification_lifecycle.grants import allocated, limited_git
+from verification_lifecycle.admission import decide_operation
+from verification_lifecycle.grants import limited_git
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle import go_scratch, wait_advisory
 from verification_lifecycle.package_workers import PackageTail, allocate
@@ -886,8 +887,9 @@ class Executor:
                 break
             peers = shared_peers([item, *(other for other in ready if other is not item)])
             packages = sorted({p for _, _, ps, _ in peers for p in ps})
-            candidate = allocated(self.candidate(item[0], item[1], packages), records, capacity())
-            admissible = blocked_reason(candidate, records) is None
+            raw_candidate = self.candidate(item[0], item[1], packages)
+            decision = decide_operation(raw_candidate, records)
+            admissible = decision["admission_state"] == "admissible"
             if waiting and not admissible:
                 continue
             chosen.append(peers)
@@ -895,6 +897,9 @@ class Executor:
             if exclusive or len(pending) + len(chosen) >= capacity():
                 break
             if admissible:
+                granted = decision["planned_grant"]
+                candidate = (raw_candidate if granted == raw_candidate["workers"]
+                             else {**raw_candidate, "workers": granted, "estimate": None})
                 # Later candidates in this pass see the capacity and locks this stage will hold.
                 records = [*records, {**candidate, "ticket": f"~{key}", "state": "running",
                                       "started_at": time.time()}]
