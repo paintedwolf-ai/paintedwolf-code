@@ -1091,6 +1091,7 @@ func TestPendingPathRefusalReviewOverlapAndOwnership(t *testing.T) {
 			},
 		})
 		cp.mu.Lock()
+		cp.transientErr = sessionRealSQLiteBusyError(t)
 		cp.pollErrors["cp-1"] = 1
 		cp.mu.Unlock()
 		done := make(chan command.SandboxWriteRootResult, 1)
