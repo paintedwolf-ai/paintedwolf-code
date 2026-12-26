@@ -106,7 +106,7 @@ func TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker(t *t
 	if len(rounds) != 1 {
 		t.Fatalf("gamma rounds = %d, want 1", len(rounds))
 	}
-	job, ok := worker.NewSQLServices(sqlDB, 4).Reads.Get(rounds[0].JobID)
+	job, ok := worker.NewSQLServices(sqlDB, 4).Tasks.Get(rounds[0].JobID)
 	if !ok {
 		t.Fatalf("gamma job %s not found after restart", rounds[0].JobID)
 	}
