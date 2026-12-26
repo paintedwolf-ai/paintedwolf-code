@@ -36,10 +36,36 @@ func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfi
 		},
 	})
 	if err != nil {
-		return pythondocuments.PublishResult{Conflict: conflict}, err
+		if staged.Publication.Committed() {
+			sha := staged.SHA256
+			if sha == "" {
+				sha = pythondocuments.SHA256Hex(req.Bytes)
+			}
+			backingID, modNano, hasMod := observeBackingMeta(target.Abs)
+			return pythondocuments.PublishResult{
+				Outcome: pythondocuments.PublishOutcomeChanged,
+				CommittedRevision: pythondocuments.DocumentRevision{
+					RootID:           req.Target.RootID,
+					Branch:           req.Target.Branch,
+					DocumentRevision: "disk:" + sha,
+					DiskSHA256:       sha,
+					BackingIdentity:  backingID,
+					ModTimeUnixNano:  modNano,
+					HasModTime:       hasMod,
+				},
+				BytesWritten: int64(len(req.Bytes)),
+				Conflict:     conflict,
+			}, err
+		}
+		outcome := pythondocuments.PublishOutcomeUnknown
+		if staged.Publication == fseffect.PublicationNotCommitted {
+			outcome = pythondocuments.PublishOutcomeNotChanged
+		}
+		return pythondocuments.PublishResult{Outcome: outcome, Conflict: conflict}, err
 	}
 	backingID, modNano, hasMod := observeBackingMeta(target.Abs)
 	return pythondocuments.PublishResult{
+		Outcome: pythondocuments.PublishOutcomeChanged,
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           req.Target.RootID,
 			Branch:           req.Target.Branch,
@@ -55,16 +81,17 @@ func (d *PythonMutationDoor) applyStagingFile(root pythondocuments.HostRootConfi
 
 func (d *PythonMutationDoor) removeStagingPath(root pythondocuments.HostRootConfig, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
 	if req.StagingKind == pythondocuments.StagingOriginal {
-		return pythondocuments.PublishResult{}, fmt.Errorf("refusing to remove original staging entry %s", req.Target.RelPath)
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, fmt.Errorf("refusing to remove original staging entry %s", req.Target.RelPath)
 	}
 	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
-		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged, Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	if err := removeInternalStagingFile(target.Location); err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: errorPublishOutcome(err)}, err
 	}
 	return pythondocuments.PublishResult{
+		Outcome: pythondocuments.PublishOutcomeChanged,
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID: req.Target.RootID,
 			Branch: req.Target.Branch,
@@ -112,7 +139,7 @@ func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythond
 	// leaves every original path untouched on disk.
 	for _, pair := range req.CycleReviewMoves {
 		if err := d.reviewCycleMovePair(ctx, root, pair); err != nil {
-			return pythondocuments.PublishResult{}, err
+			return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
 		}
 	}
 	from := d.mutationTargetFor(root, req.Source.RelPath)
@@ -122,11 +149,11 @@ func (d *PythonMutationDoor) renameStagingPath(ctx context.Context, root pythond
 		var err error
 		identity, err = fspath.EntryIdentity(from.Abs)
 		if err != nil {
-			return pythondocuments.PublishResult{}, err
+			return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, err
 		}
 	}
 	if err := fseffect.RelocateGuarded(from.Location, to.Location, identity); err != nil {
-		return pythondocuments.PublishResult{}, err
+		return pythondocuments.PublishResult{Outcome: errorPublishOutcome(err)}, err
 	}
 	return movedPublishResult(req.Target, to, req.SourceBaseRevision.DiskSHA256)
 }
@@ -210,6 +237,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget,
 	if info, statErr := os.Lstat(to.Abs); statErr == nil {
 		if info.IsDir() {
 			return pythondocuments.PublishResult{
+				Outcome: pythondocuments.PublishOutcomeChanged,
 				CommittedRevision: pythondocuments.DocumentRevision{
 					RootID:           target.RootID,
 					Branch:           target.Branch,
@@ -228,6 +256,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget,
 				sha = pythondocuments.SHA256Hex([]byte(linkTarget))
 			}
 			return pythondocuments.PublishResult{
+				Outcome: pythondocuments.PublishOutcomeChanged,
 				CommittedRevision: pythondocuments.DocumentRevision{
 					RootID:           target.RootID,
 					Branch:           target.Branch,
@@ -252,6 +281,7 @@ func movedPublishResult(target pythonruntime.CanonicalTarget, to mutationTarget,
 		_ = f.Close()
 	}
 	return pythondocuments.PublishResult{
+		Outcome: pythondocuments.PublishOutcomeChanged,
 		CommittedRevision: pythondocuments.DocumentRevision{
 			RootID:           target.RootID,
 			Branch:           target.Branch,

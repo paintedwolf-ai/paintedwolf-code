@@ -171,12 +171,19 @@ func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest)
 		},
 	})
 	if err != nil {
-		return PublishResult{Conflict: conflict}, err
+		outcome := PublishOutcomeNotChanged
+		if res.Publication.Committed() {
+			outcome = PublishOutcomeChanged
+		} else if res.Publication == fseffect.PublicationUncertain {
+			outcome = PublishOutcomeUnknown
+		}
+		return PublishResult{Outcome: outcome, Conflict: conflict}, err
 	}
 	d.mu.Lock()
 	d.recorded = append(d.recorded, "apply:"+rel)
 	d.mu.Unlock()
 	return PublishResult{
+		Outcome: PublishOutcomeChanged,
 		CommittedRevision: DocumentRevision{
 			RootID:           req.Target.RootID,
 			Branch:           req.Target.Branch,
@@ -190,12 +197,12 @@ func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest)
 func (d *testMutationDoor) RemovePath(_ context.Context, req PublishDeleteRequest) (PublishResult, error) {
 	rel := cleanRelPath(req.Target.RelPath)
 	if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)}}); err != nil {
-		return PublishResult{}, err
+		return PublishResult{Outcome: PublishOutcomeUnknown}, err
 	}
 	d.mu.Lock()
 	d.recorded = append(d.recorded, "remove:"+rel)
 	d.mu.Unlock()
-	return PublishResult{CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, Absent: true}}, nil
+	return PublishResult{Outcome: PublishOutcomeChanged, CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, Absent: true}}, nil
 }
 
 func (d *testMutationDoor) RenamePath(ctx context.Context, req PublishMoveRequest) (PublishResult, error) {
@@ -210,12 +217,12 @@ func (d *testMutationDoor) RenamePath(ctx context.Context, req PublishMoveReques
 func (d *testMutationDoor) MkdirPath(_ context.Context, req PublishMkdirRequest) (PublishResult, error) {
 	rel := cleanRelPath(req.Target.RelPath)
 	if _, err := fseffect.MkdirAll(fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)}, 0o755); err != nil {
-		return PublishResult{}, err
+		return PublishResult{Outcome: PublishOutcomeUnknown}, err
 	}
 	d.mu.Lock()
 	d.recorded = append(d.recorded, "mkdir:"+rel)
 	d.mu.Unlock()
-	return PublishResult{CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "dir:created"}}, nil
+	return PublishResult{Outcome: PublishOutcomeChanged, CommittedRevision: DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "dir:created"}}, nil
 }
 
 func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRequest) (PublishResult, error) {
@@ -225,7 +232,7 @@ func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRe
 		Access:   req.Access,
 		Modify:   req.Modify,
 	}); err != nil {
-		return PublishResult{}, err
+		return PublishResult{Outcome: PublishOutcomeUnknown}, err
 	}
 	d.mu.Lock()
 	d.recorded = append(d.recorded, "set_times:"+rel)
@@ -234,7 +241,7 @@ func (d *testMutationDoor) SetTimesPath(_ context.Context, req PublishSetTimesRe
 	if !rev.HasIdentity() {
 		rev = DocumentRevision{RootID: req.Target.RootID, Branch: req.Target.Branch, DocumentRevision: "meta:set_times"}
 	}
-	return PublishResult{CommittedRevision: rev, BytesWritten: 0}, nil
+	return PublishResult{Outcome: PublishOutcomeChanged, CommittedRevision: rev, BytesWritten: 0}, nil
 }
 
 func TestHostDocumentStoreRealDiskAndEditorDraftLifecycle(t *testing.T) {

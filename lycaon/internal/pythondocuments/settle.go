@@ -84,22 +84,8 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		return report, nil
 	}
 
-	for _, chk := range preChecks {
-		conflict, checkErr := verifyTargetRevision(ctx, a.store, chk.target, chk.base)
-		if checkErr != nil {
-			report.CleanCompletion = false
-			report.PartialFailure = checkErr
-			report.PartialFailureError = checkErr.Error()
-			return report, checkErr
-		}
-		if conflict != nil {
-			conflictErr := &RevisionConflictError{Conflict: *conflict}
-			report.CleanCompletion = false
-			report.Conflicts = append(report.Conflicts, *conflict)
-			report.PartialFailure = conflictErr
-			report.PartialFailureError = conflictErr.Error()
-			return report, conflictErr
-		}
+	if err := verifyPlanPreChecks(ctx, a.store, preChecks, report); err != nil {
+		return report, err
 	}
 
 	mutations := make([]survivingMutation, len(plan))
@@ -133,6 +119,9 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			parentOpID = m.parentOpID
 		}
 		if err != nil {
+			if !step.internalStaging && activeStaging != nil && res.Outcome != PublishOutcomeNotChanged {
+				activeStaging.firstRealReplaced = true
+			}
 			activeStaging = rollbackUnusedStaging(ctx, a.store, activeStaging)
 			err = recordSettleStepFailure(a, report, activeStaging, m, res, baseRev, parentOpID, err)
 			return report, err
@@ -374,13 +363,13 @@ func recordSettleStepFailure(
 		a.recordPublication(activeStaging.parentOpID, stMut, activeStaging.baseRev, &activeStaging.committed, activeStaging.bytesWritten, nil, true)
 		err = fmt.Errorf("%w (staging path %s holds content for %s)", err, stMut.target.RelPath, activeStaging.step.stagingFor.RelPath)
 	}
-	// If a two-step operation (such as a modified-bytes move) committed
-	// the destination before failing on source cleanup, record the
-	// committed destination change so reported effects match disk state.
-	if res.CommittedRevision.HasIdentity() {
+	// Record any change that actually took effect (e.g. post-rename sync or
+	// journal failure, or modified-bytes move failing on source cleanup) so
+	// reported effects always agree with disk state.
+	if res.Outcome == PublishOutcomeChanged {
 		committed := res.CommittedRevision
 		partialOp := m.op
-		if partialOp == pythonruntime.WorkspaceMove {
+		if partialOp == pythonruntime.WorkspaceMove && m.hasModifiedBytes {
 			if baseRev.Absent {
 				partialOp = pythonruntime.WorkspaceCreate
 			} else {
@@ -457,4 +446,25 @@ func rollbackUnusedStaging(ctx context.Context, store DocumentStore, activeStagi
 		}
 	}
 	return activeStaging
+}
+
+func verifyPlanPreChecks(ctx context.Context, store DocumentStore, preChecks []planVersionCheck, report *pythonruntime.SettlementReport) error {
+	for _, chk := range preChecks {
+		conflict, checkErr := verifyTargetRevision(ctx, store, chk.target, chk.base)
+		if checkErr != nil {
+			report.CleanCompletion = false
+			report.PartialFailure = checkErr
+			report.PartialFailureError = checkErr.Error()
+			return checkErr
+		}
+		if conflict != nil {
+			conflictErr := &RevisionConflictError{Conflict: *conflict}
+			report.CleanCompletion = false
+			report.Conflicts = append(report.Conflicts, *conflict)
+			report.PartialFailure = conflictErr
+			report.PartialFailureError = conflictErr.Error()
+			return conflictErr
+		}
+	}
+	return nil
 }

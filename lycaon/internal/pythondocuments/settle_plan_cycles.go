@@ -127,9 +127,9 @@ func buildDirCycleSteps(
 	heldFor := origAt0.target
 	reviewMoves := make([]PublishMovePair, 0, m)
 	for _, e := range cyc {
-		if e.hasEffectiveOrigin {
+		if e.sourceKind == entrySourceExplicit {
 			reviewMoves = append(reviewMoves, PublishMovePair{
-				Source: *e.effectiveOrigin,
+				Source: e.sourcePath,
 				Target: e.target,
 			})
 		}
@@ -146,7 +146,7 @@ func buildDirCycleSteps(
 			parentOpID: origAt0.parentOpID,
 		},
 		targetBase:         absentDocumentRevision(stagingTarget),
-		sourceBase:         origPin(*origAt0.origin),
+		sourceBase:         origPin(origAt0.diskOrigin),
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
@@ -156,8 +156,8 @@ func buildDirCycleSteps(
 	})
 	for i := 0; i < m-1; i++ {
 		e := cyc[i]
-		src := *e.effectiveOrigin
-		srcBase := origPin(*e.origin)
+		src := e.sourcePath
+		srcBase := origPin(e.diskOrigin)
 		out = append(out, plannedStep{
 			survivingMutation: survivingMutation{
 				key:              e.key,
@@ -190,7 +190,7 @@ func buildDirCycleSteps(
 			target:           last.target,
 			source:           &stagingSrc,
 			data:             last.data,
-			hasModifiedBytes: !movesOnDisk(last.kind) && (last.modified || origPin(*last.origin).UnsavedDraft),
+			hasModifiedBytes: !movesOnDisk(last.kind) && (last.modified || origPin(last.diskOrigin).UnsavedDraft),
 			mode:             last.mode,
 			isDir:            last.kind == nodeDir,
 			parentOpID:       last.parentOpID,

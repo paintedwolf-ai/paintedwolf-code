@@ -11,19 +11,19 @@ import (
 )
 
 type planGraphNode struct {
-	id                 int
-	seq                uint64
-	relPath            string
-	targetKey          CanonicalKey
-	originKey          CanonicalKey
-	hasOrigin          bool
-	timing             originTiming
-	dependsOnDirTarget *CanonicalKey
-	isDelete           bool
-	isDir              bool
-	entry              *endStateEntry
-	deleteItem         *endStateEntry
-	cycle              []*endStateEntry
+	id                     int
+	seq                    uint64
+	relPath                string
+	targetKey              CanonicalKey
+	sourceKey              CanonicalKey
+	sourceKind             entrySourceKind
+	sourceBeforeFolderMove bool
+	dependsOnDirTarget     *CanonicalKey
+	isDelete               bool
+	isDir                  bool
+	entry                  *endStateEntry
+	deleteItem             *endStateEntry
+	cycle                  []*endStateEntry
 }
 
 func (n *planGraphNode) targets() []CanonicalKey {
@@ -87,14 +87,14 @@ func (n *planGraphNode) preMoveOrigins() []CanonicalKey {
 	if len(n.cycle) > 0 {
 		out := make([]CanonicalKey, 0, len(n.cycle))
 		for _, e := range n.cycle {
-			if e.hasEffectiveOrigin && e.timing == originBeforeFolderMove {
-				out = append(out, e.effectiveOriginKey)
+			if e.sourceKind == entrySourceExplicit && e.sourceBeforeFolderMove {
+				out = append(out, e.sourceKey)
 			}
 		}
 		return out
 	}
-	if n.hasOrigin && n.timing == originBeforeFolderMove {
-		return []CanonicalKey{n.originKey}
+	if n.sourceKind == entrySourceExplicit && n.sourceBeforeFolderMove {
+		return []CanonicalKey{n.sourceKey}
 	}
 	return nil
 }
@@ -103,49 +103,51 @@ func (n *planGraphNode) dirDiskOrigins() []CanonicalKey {
 	if len(n.cycle) > 0 {
 		var out []CanonicalKey
 		for _, e := range n.cycle {
-			if e.kind == nodeDir && e.hasOrigin && e.originKey != e.key {
-				out = append(out, e.originKey)
+			if e.kind == nodeDir && e.sourceKind == entrySourceExplicit {
+				out = append(out, e.diskOriginKey)
 			}
 		}
 		return out
 	}
-	if !n.isDelete && n.isDir && n.entry != nil && n.entry.hasOrigin && n.entry.originKey != n.entry.key {
-		return []CanonicalKey{n.entry.originKey}
+	if !n.isDelete && n.isDir && n.entry != nil && n.entry.sourceKind == entrySourceExplicit {
+		return []CanonicalKey{n.entry.diskOriginKey}
 	}
 	return nil
 }
 
-// resolveMovedOrigins settles once per entry whether its origin is read before
-// or after an enclosing moved folder relocates (or carried in place with no
-// step), before any entry is omitted or ordered.
+// resolveMovedOrigins settles once per entry its sourceKind (none, carried
+// with folder, or explicit source at step time), before any entry is omitted
+// or ordered.
 func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.CanonicalTarget) CanonicalKey) {
 	movedDirByOrig := make(map[CanonicalKey]*endStateEntry)
 	for _, e := range st.entries {
-		if e.kind == nodeDir && e.hasOrigin && e.originKey != e.key {
+		if e.kind == nodeDir && e.origin != nil && e.originKey != e.key {
 			movedDirByOrig[e.originKey] = e
 		}
 	}
 	for k, e := range st.entries {
-		if !e.hasOrigin {
-			e.timing = originNone
+		if e.origin == nil {
+			e.sourceKind = entrySourceNone
 			continue
 		}
-		ancDir, suffix, hasMovedAnc := deepestMovedDirAncestor(e.originKey, movedDirByOrig)
+		diskOrig := *e.origin
+		diskOrigKey := e.originKey
+		ancDir, suffix, hasMovedAnc := deepestMovedDirAncestor(diskOrigKey, movedDirByOrig)
 		if !hasMovedAnc {
-			if e.originKey == e.key {
+			if diskOrigKey == e.key {
 				if !e.modified && !e.created {
 					delete(st.entries, k)
 					continue
 				}
-				e.hasOrigin = false
-				e.hasEffectiveOrigin = false
-				e.timing = originNone
+				e.sourceKind = entrySourceNone
 				continue
 			}
-			e.timing = originBeforeFolderMove
-			e.effectiveOrigin = e.origin
-			e.effectiveOriginKey = e.originKey
-			e.hasEffectiveOrigin = true
+			e.sourceKind = entrySourceExplicit
+			e.sourcePath = diskOrig
+			e.sourceKey = diskOrigKey
+			e.diskOrigin = diskOrig
+			e.diskOriginKey = diskOrigKey
+			e.sourceBeforeFolderMove = true
 			continue
 		}
 		if !isStrictDescendantKey(e.key, ancDir.key) && e.key != ancDir.key {
@@ -155,26 +157,29 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 			eff.EntryID = ""
 			effKey := keyFn(eff)
 			dep := ancDir.key
-			e.timing = originAfterFolderMove
 			e.dependsOnDirTarget = &dep
+			e.diskOrigin = diskOrig
+			e.diskOriginKey = diskOrigKey
 			if effKey == e.key {
 				if !e.modified && !e.created {
 					delete(st.entries, k)
 					continue
 				}
-				e.carriedInPlace = true
-				e.hasEffectiveOrigin = false
+				e.sourceKind = entrySourceCarriedWithFolder
 				continue
 			}
-			e.effectiveOrigin = &eff
-			e.effectiveOriginKey = effKey
-			e.hasEffectiveOrigin = true
+			e.sourceKind = entrySourceExplicit
+			e.sourcePath = eff
+			e.sourceKey = effKey
+			e.sourceBeforeFolderMove = false
 			continue
 		}
-		e.timing = originBeforeFolderMove
-		e.effectiveOrigin = e.origin
-		e.effectiveOriginKey = e.originKey
-		e.hasEffectiveOrigin = true
+		e.sourceKind = entrySourceExplicit
+		e.sourcePath = diskOrig
+		e.sourceKey = diskOrigKey
+		e.diskOrigin = diskOrig
+		e.diskOriginKey = diskOrigKey
+		e.sourceBeforeFolderMove = true
 	}
 }
 
@@ -213,8 +218,8 @@ func targetBaseForEntry(
 	if vacatedByDiskMove[e.key] || deletedBeforeEntry[e.key] {
 		return absentDocumentRevision(e.target)
 	}
-	if e.carriedInPlace && e.hasOrigin {
-		return origPin(*e.origin)
+	if e.sourceKind == entrySourceCarriedWithFolder {
+		return origPin(e.diskOrigin)
 	}
 	hostTarget, ok := hostOriginFromEndStateAncestors(st, e.target, keyFn)
 	if !ok || deletedBeforeEntry[keyFn(hostTarget)] {
@@ -246,8 +251,8 @@ func hostOriginFromEndStateAncestors(
 				if entry.created {
 					return pythonruntime.CanonicalTarget{}, false
 				}
-				if entry.hasOrigin {
-					mapped := *entry.origin
+				if entry.sourceKind == entrySourceExplicit {
+					mapped := entry.diskOrigin
 					mapped.RelPath = joinRelPath(cleanRelPath(mapped.RelPath), strings.TrimPrefix(rel, parent+"/"))
 					return mapped, true
 				}
@@ -286,13 +291,13 @@ func findOriginCycles(entries map[CanonicalKey]*endStateEntry, sortedKeys []Cano
 			indexInStack[cur] = len(stack)
 			stack = append(stack, cur)
 			e := entries[cur]
-			if !e.hasEffectiveOrigin {
+			if e.sourceKind != entrySourceExplicit {
 				break
 			}
-			if _, ok := entries[e.effectiveOriginKey]; !ok {
+			if _, ok := entries[e.sourceKey]; !ok {
 				break
 			}
-			cur = e.effectiveOriginKey
+			cur = e.sourceKey
 		}
 		for _, sk := range stack {
 			visited[sk] = 2
@@ -314,26 +319,26 @@ func orderCondensedNodes(
 
 	for _, k := range sortedKeys {
 		e := st.entries[k]
-		if e.hasOrigin {
-			subsumedDeleteOrigins[e.originKey] = true
+		if e.sourceKind != entrySourceNone {
+			subsumedDeleteOrigins[e.diskOriginKey] = true
 		}
 		if inCycle[k] {
 			continue
 		}
-		if e.hasEffectiveOrigin && (!st.filled[e.effectiveOriginKey] || movesOnDisk(e.kind)) {
-			subsumedDeletes[e.effectiveOriginKey] = true
+		if e.sourceKind == entrySourceExplicit && (!st.filled[e.sourceKey] || movesOnDisk(e.kind)) {
+			subsumedDeletes[e.sourceKey] = true
 		}
 		gn := &planGraphNode{
-			id:                 len(nodes),
-			seq:                e.seq,
-			relPath:            k.RelPath,
-			targetKey:          k,
-			originKey:          e.effectiveOriginKey,
-			hasOrigin:          e.hasEffectiveOrigin,
-			timing:             e.timing,
-			dependsOnDirTarget: e.dependsOnDirTarget,
-			isDir:              e.kind == nodeDir,
-			entry:              e,
+			id:                     len(nodes),
+			seq:                    e.seq,
+			relPath:                k.RelPath,
+			targetKey:              k,
+			sourceKey:              e.sourceKey,
+			sourceKind:             e.sourceKind,
+			sourceBeforeFolderMove: e.sourceBeforeFolderMove,
+			dependsOnDirTarget:     e.dependsOnDirTarget,
+			isDir:                  e.kind == nodeDir,
+			entry:                  e,
 		}
 		nodes = append(nodes, gn)
 		entryNodeByTarget[k] = gn
@@ -363,7 +368,7 @@ func orderCondensedNodes(
 	emittedDeletes := make(map[CanonicalKey]bool)
 	delKeys := make([]CanonicalKey, 0, len(st.deletes))
 	for k, d := range st.deletes {
-		if subsumedDeletes[k] || (d.hasOrigin && subsumedDeleteOrigins[d.originKey]) {
+		if subsumedDeletes[k] || subsumedDeleteOrigins[d.diskOriginKey] {
 			continue
 		}
 		if e, ok := st.entries[k]; ok && !inCycle[k] && d.mode&fs.ModeDir == 0 && d.mode&fs.ModeSymlink == 0 && e.kind == nodeFile {
@@ -444,8 +449,8 @@ func buildCondensedEdges(nodes []*planGraphNode, entryNodeByTarget map[Canonical
 			continue
 		}
 
-		if len(u.cycle) == 0 && u.hasOrigin {
-			if v, ok := entryNodeByTarget[u.originKey]; ok {
+		if len(u.cycle) == 0 && u.sourceKind == entrySourceExplicit {
+			if v, ok := entryNodeByTarget[u.sourceKey]; ok {
 				addEdge(u.id, v.id)
 			}
 		}

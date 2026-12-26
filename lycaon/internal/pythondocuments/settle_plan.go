@@ -28,35 +28,43 @@ type plannedStep struct {
 	cycleReviewMoves   []PublishMovePair              // non-empty on dir/symlink cycle step 0: real moves to review first
 }
 
-type originTiming uint8
+type entrySourceKind uint8
 
 const (
-	originNone originTiming = iota
-	originBeforeFolderMove
-	originAfterFolderMove
+	// entrySourceNone means the entry's content does not come from another
+	// workspace entry (created or edited in place).
+	entrySourceNone entrySourceKind = iota
+	// entrySourceCarriedWithFolder means the entry moves along with an
+	// enclosing renamed folder; its version is checked at the target after the
+	// folder arrives.
+	entrySourceCarriedWithFolder
+	// entrySourceExplicit means the entry's content comes from sourcePath
+	// (the path it holds when the step runs), pinned against diskOrigin.
+	entrySourceExplicit
 )
 
 type endStateEntry struct {
-	key                CanonicalKey
-	seq                uint64
-	kind               nodeKind
-	target             pythonruntime.CanonicalTarget
-	origin             *pythonruntime.CanonicalTarget
-	originKey          CanonicalKey
-	hasOrigin          bool
-	timing             originTiming
-	effectiveOrigin    *pythonruntime.CanonicalTarget
-	effectiveOriginKey CanonicalKey
-	hasEffectiveOrigin bool
-	dependsOnDirTarget *CanonicalKey
-	carriedInPlace     bool
-	data               []byte
-	modified           bool
-	created            bool
-	mode               fs.FileMode
-	parentOpID         string
-	writeOriginFrame   *pythonruntime.DeclaredFrame
-	flushCloseFrame    *pythonruntime.DeclaredFrame
+	key        CanonicalKey
+	seq        uint64
+	kind       nodeKind
+	target     pythonruntime.CanonicalTarget
+	origin     *pythonruntime.CanonicalTarget // raw overlay origin, resolved once by resolveMovedOrigins
+	originKey  CanonicalKey
+	// Resolved once by resolveMovedOrigins; read by planning, ordering, and step builders.
+	sourceKind             entrySourceKind
+	sourcePath             pythonruntime.CanonicalTarget
+	sourceKey              CanonicalKey
+	diskOrigin             pythonruntime.CanonicalTarget
+	diskOriginKey          CanonicalKey
+	sourceBeforeFolderMove bool
+	dependsOnDirTarget     *CanonicalKey
+	data                   []byte
+	modified               bool
+	created                bool
+	mode                   fs.FileMode
+	parentOpID             string
+	writeOriginFrame       *pythonruntime.DeclaredFrame
+	flushCloseFrame        *pythonruntime.DeclaredFrame
 }
 
 func movesOnDisk(kind nodeKind) bool {
@@ -167,14 +175,13 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 		}
 
 		st.filled[k] = true
+		hasOrigin := origin != nil
 		var originCopy *pythonruntime.CanonicalTarget
 		var originKey CanonicalKey
-		hasOrigin := false
-		if origin != nil {
+		if hasOrigin {
 			c := *origin
 			originCopy = &c
 			originKey = a.canonicalKey(c)
-			hasOrigin = true
 		}
 
 		hasMutation := (kind == nodeDir && (hasOrigin || created)) ||
@@ -187,7 +194,6 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 				target:           target,
 				origin:           originCopy,
 				originKey:        originKey,
-				hasOrigin:        hasOrigin,
 				data:             data,
 				modified:         modified,
 				created:          created,
@@ -224,9 +230,8 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 			seq:              d.seq,
 			kind:             nodeTombstone,
 			target:           d.origin,
-			origin:           &orig,
-			originKey:        k,
-			hasOrigin:        true,
+			diskOrigin:       orig,
+			diskOriginKey:    k,
 			mode:             d.mode,
 			parentOpID:       d.parentOpID,
 			writeOriginFrame: d.writeOriginFrame,
@@ -275,8 +280,8 @@ func buildSettlementPlan(
 
 	vacatedByDiskMove := make(map[CanonicalKey]bool)
 	for k, e := range st.entries {
-		if !inCycle[k] && movesOnDisk(e.kind) && e.hasEffectiveOrigin {
-			vacatedByDiskMove[e.effectiveOriginKey] = true
+		if !inCycle[k] && movesOnDisk(e.kind) && e.sourceKind == entrySourceExplicit {
+			vacatedByDiskMove[e.sourceKey] = true
 		}
 	}
 
@@ -297,8 +302,8 @@ func buildSettlementPlan(
 				return nil, nil, err
 			}
 			for _, e := range gn.cycle {
-				if e.hasOrigin {
-					_ = origPin(*e.origin)
+				if e.sourceKind != entrySourceNone {
+					_ = origPin(e.diskOrigin)
 				}
 				_ = origPin(e.target)
 			}
@@ -316,10 +321,7 @@ func buildSettlementPlan(
 			}
 		case gn.isDelete:
 			d := gn.deleteItem
-			delBase := origPin(d.target)
-			if d.hasOrigin {
-				delBase = origPin(*d.origin)
-			}
+			delBase := origPin(d.diskOrigin)
 			steps = append(steps, plannedStep{
 				survivingMutation: survivingMutation{
 					key:              d.key,
@@ -358,8 +360,8 @@ func buildNonCycleStep(
 	targetBase := targetBaseForEntry(st, e, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
 
 	if e.kind == nodeDir {
-		if e.hasEffectiveOrigin {
-			src := *e.effectiveOrigin
+		if e.sourceKind == entrySourceExplicit {
+			src := e.sourcePath
 			return plannedStep{
 				survivingMutation: survivingMutation{
 					key:              e.key,
@@ -374,7 +376,7 @@ func buildNonCycleStep(
 					flushCloseFrame:  e.flushCloseFrame,
 				},
 				targetBase:         targetBase,
-				sourceBase:         origPin(*e.origin),
+				sourceBase:         origPin(e.diskOrigin),
 				targetBaseFromStep: -1,
 				sourceBaseFromStep: -1,
 			}
@@ -397,8 +399,8 @@ func buildNonCycleStep(
 		}
 	}
 
-	if e.kind == nodeSymlink && e.hasEffectiveOrigin {
-		src := *e.effectiveOrigin
+	if e.kind == nodeSymlink && e.sourceKind == entrySourceExplicit {
+		src := e.sourcePath
 		return plannedStep{
 			survivingMutation: survivingMutation{
 				key:              e.key,
@@ -412,7 +414,7 @@ func buildNonCycleStep(
 				flushCloseFrame:  e.flushCloseFrame,
 			},
 			targetBase:         targetBase,
-			sourceBase:         origPin(*e.origin),
+			sourceBase:         origPin(e.diskOrigin),
 			targetBaseFromStep: -1,
 			sourceBaseFromStep: -1,
 		}
@@ -420,9 +422,9 @@ func buildNonCycleStep(
 
 	// A regular file whose old name is filled again is never the source of a
 	// removal or disk move.
-	if e.hasEffectiveOrigin && !st.filled[e.effectiveOriginKey] {
-		src := *e.effectiveOrigin
-		srcBase := origPin(*e.origin)
+	if e.sourceKind == entrySourceExplicit && !st.filled[e.sourceKey] {
+		src := e.sourcePath
+		srcBase := origPin(e.diskOrigin)
 		return plannedStep{
 			survivingMutation: survivingMutation{
 				key:              e.key,
@@ -450,13 +452,10 @@ func buildNonCycleStep(
 	}
 	var contentSource *pythonruntime.CanonicalTarget
 	var contentSourceBase DocumentRevision
-	if !e.carriedInPlace && e.hasOrigin && e.originKey != e.key {
-		src := *e.origin
-		if e.hasEffectiveOrigin {
-			src = *e.effectiveOrigin
-		}
+	if e.sourceKind == entrySourceExplicit {
+		src := e.sourcePath
 		contentSource = &src
-		contentSourceBase = origPin(*e.origin)
+		contentSourceBase = origPin(e.diskOrigin)
 	}
 	return plannedStep{
 		survivingMutation: survivingMutation{
@@ -466,7 +465,7 @@ func buildNonCycleStep(
 			target:           e.target,
 			data:             e.data,
 			hasModifiedBytes: true,
-			replaceMode:      e.hasOrigin || e.created,
+			replaceMode:      e.sourceKind != entrySourceNone || e.created,
 			mode:             e.mode,
 			parentOpID:       e.parentOpID,
 			writeOriginFrame: e.writeOriginFrame,

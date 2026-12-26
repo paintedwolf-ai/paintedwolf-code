@@ -237,8 +237,21 @@ type PublishSetTimesRequest struct {
 	IsDir        bool
 }
 
+// PublishOutcome states what became of the target on disk or in the editor.
+// Its zero value is PublishOutcomeUnknown so any adapter that returns an error
+// without explicitly certifying PublishOutcomeNotChanged is treated safely as
+// unknown.
+type PublishOutcome uint8
+
+const (
+	PublishOutcomeUnknown PublishOutcome = iota
+	PublishOutcomeNotChanged
+	PublishOutcomeChanged
+)
+
 // PublishResult reports the authoritative outcome of a host publication call.
 type PublishResult struct {
+	Outcome           PublishOutcome
 	CommittedRevision DocumentRevision
 	BytesWritten      int64
 	Conflict          *pythonruntime.RevisionConflict
@@ -706,7 +719,7 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 			Bytes:     append([]byte(nil), req.Bytes...),
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	s.ensureParentDirsLocked(k.RootID, k.Branch, k.RelPath)
@@ -739,6 +752,7 @@ func (s *MemoryDocumentStore) PublishWrite(_ context.Context, req PublishWriteRe
 		Bytes:     append([]byte(nil), req.Bytes...),
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(req.Bytes)),
 	}, nil
@@ -763,7 +777,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 			Target:    req.Target,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	delete(s.entries, k)
@@ -774,6 +788,7 @@ func (s *MemoryDocumentStore) PublishDelete(_ context.Context, req PublishDelete
 		Target:    req.Target,
 	})
 	return PublishResult{
+		Outcome: PublishOutcomeChanged,
 		CommittedRevision: DocumentRevision{
 			RootID:           k.RootID,
 			Branch:           k.Branch,
@@ -806,7 +821,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 			Source:    &srcCopy,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	curDst := s.currentRevisionLocked(dstKey)
@@ -823,12 +838,12 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 			Source:    &srcCopy,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	srcEntry, ok := s.entries[srcKey]
 	if !ok {
-		return PublishResult{}, fmt.Errorf("move source %s does not exist", req.Source.RelPath)
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, fmt.Errorf("move source %s does not exist", req.Source.RelPath)
 	}
 	delete(s.entries, srcKey)
 	s.tombstoneRev[srcKey] = fmt.Sprintf("r%d", s.allocRev())
@@ -861,6 +876,7 @@ func (s *MemoryDocumentStore) PublishMove(_ context.Context, req PublishMoveRequ
 		Bytes:     append([]byte(nil), moved.savedBytes...),
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: committed,
 		BytesWritten:      int64(len(moved.savedBytes)),
 	}, nil
@@ -885,7 +901,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 			Target:    req.Target,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 
 	s.ensureParentDirsLocked(k.RootID, k.Branch, k.RelPath)
@@ -908,6 +924,7 @@ func (s *MemoryDocumentStore) PublishMkdir(_ context.Context, req PublishMkdirRe
 		Target:    req.Target,
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: s.revisionLocked(k, e),
 	}, nil
 }
@@ -931,11 +948,11 @@ func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetT
 			Target:    req.Target,
 			Conflict:  true,
 		})
-		return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
+		return PublishResult{Outcome: PublishOutcomeNotChanged, Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 	}
 	e, ok := s.entries[k]
 	if !ok {
-		return PublishResult{}, pythonruntime.ErrnoENOENT
+		return PublishResult{Outcome: PublishOutcomeNotChanged}, pythonruntime.ErrnoENOENT
 	}
 	if req.Modify != nil {
 		e.modTime = req.Modify.UTC()
@@ -946,6 +963,7 @@ func (s *MemoryDocumentStore) PublishSetTimes(_ context.Context, req PublishSetT
 		Target:    req.Target,
 	})
 	return PublishResult{
+		Outcome:           PublishOutcomeChanged,
 		CommittedRevision: s.revisionLocked(k, e),
 		BytesWritten:      0,
 	}, nil
