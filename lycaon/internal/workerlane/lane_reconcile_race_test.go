@@ -24,6 +24,10 @@ type barrierWorkspaces struct {
 	onCreated func(viewID string, binding *workspace.Binding) error
 }
 
+func (w *barrierWorkspaces) DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error {
+	return w.inner.DiscardUnboundBranch(ctx, roots, activeID, jobID, confirm)
+}
+
 func (w *barrierWorkspaces) CreateWorkerBranch(ctx context.Context, roots []projectroot.RootRef, activeRootID, viewID string) (*workspace.Binding, workspace.SandboxLayout, error) {
 	binding, layout, err := w.inner.CreateWorkerBranch(ctx, roots, activeRootID, viewID)
 	if err != nil {

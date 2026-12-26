@@ -5,7 +5,6 @@ package workerplacement
 import (
 	"errors"
 	"os"
-	"path/filepath"
 )
 
 func volumeOf(string) (Volume, error) {
@@ -20,13 +19,14 @@ func filesystemIsVolatile(string) bool { return false }
 
 func volumeIgnoresOwnership(string) bool { return false }
 
-func verifyPrivateFolder(path string) error {
-	_, err := os.Stat(path)
-	return err
+func privateOwner(os.FileInfo, int) bool { return true }
+
+func openPrivateFile(folder *os.Root, name string) (*os.File, error) {
+	return folder.Open(name)
 }
 
-func readPrivateFile(folder, name string) ([]byte, error) {
-	return os.ReadFile(filepath.Join(folder, name))
-}
+func excludeFromBackupsAndIndexing(*os.Root) error { return nil }
 
-func excludeFromBackupsAndIndexing(string) error { return nil }
+func exclusionFiles() map[string]string {
+	return map[string]string{}
+}

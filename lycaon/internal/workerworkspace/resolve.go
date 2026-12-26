@@ -141,7 +141,7 @@ func (s *Service) resolveLive(ctx context.Context, b *laneBinding, expectedIncar
 			Message: "worker workspace is not ready yet",
 		}
 	}
-	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
+	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{StateRoot: s.dataDir, Touch: false})
 	if err != nil {
 		return nil, mapBranchLeaseError(err)
 	}
@@ -197,7 +197,7 @@ func (s *Service) resolveRestore(ctx context.Context, b *laneBinding) (*Resolved
 	// Acquire a non-touching lease on the now-present tree so callers hold a
 	// proper lease, and verify the lease matches the incarnation produced by
 	// the restore flight.
-	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{Touch: false})
+	lease, err := worker.LeaseExistingBranch(ctx, b.bindingTask, worker.BranchLeaseOptions{StateRoot: s.dataDir, Touch: false})
 	if err != nil {
 		return nil, mapBranchLeaseError(err)
 	}

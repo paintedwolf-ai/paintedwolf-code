@@ -192,3 +192,25 @@ func TestSandboxWithAMountBoundaryIsNeverRemoved(t *testing.T) {
 		t.Fatalf("absent tree: %v", err)
 	}
 }
+
+func TestOrphanMetadataRequiresAMissingTree(t *testing.T) {
+	for _, step := range []int{1, 2} {
+		base, primary := t.TempDir(), t.TempDir()
+		job, meta := seedSandboxPair(t, base, primary, "lost")
+		testutil.FailErr(t, "evict tree", os.RemoveAll(job))
+		testutil.FailErr(t, "keep metadata", os.WriteFile(filepath.Join(meta, "record"), []byte("kept"), 0o600))
+		reads := 0
+		load := func(context.Context) (map[string]struct{}, error) {
+			reads++
+			if reads == step {
+				testutil.FailErr(t, "replace absent tree", os.WriteFile(job, []byte("new"), 0o600))
+			}
+			return nil, nil
+		}
+		removed, err := workspace.ReconcileStaleSandboxes(t.Context(), base, primary, nil, load)
+		data, readErr := os.ReadFile(filepath.Join(meta, "record"))
+		if removed != 0 || err == nil || readErr != nil || string(data) != "kept" {
+			t.Fatalf("unexpected file on read %d: removed=%d err=%v record=%q read=%v", step, removed, err, data, readErr)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 const (
@@ -86,6 +87,10 @@ func cleanBranchRoot(branchRoot string) (string, error) {
 
 // WriteJobMeta creates or replaces job meta on disk.
 func WriteJobMeta(metaDir string, meta JobMeta) error {
+	return writeJobMeta(metaDir, meta, "")
+}
+
+func writeJobMeta(metaDir string, meta JobMeta, identity string) error {
 	metaDir = strings.TrimSpace(metaDir)
 	if metaDir == "" {
 		return fmt.Errorf("job meta dir required")
@@ -105,18 +110,21 @@ func WriteJobMeta(metaDir string, meta JobMeta) error {
 	if meta.FormatVersion == JobMetaFormatV1 && (meta.PreparationKind == adapter.PreparationMounted || meta.VisibilityMode == adapter.VisibilityLive) {
 		return fmt.Errorf("format v1 worker metadata cannot declare mounted or live view")
 	}
-	if err := os.MkdirAll(metaDir, 0o700); err != nil {
-		return err
+	if identity == "" {
+		if err := os.MkdirAll(metaDir, 0o700); err != nil {
+			return err
+		}
 	}
 	raw, err := json.MarshalIndent(meta, "", "  ")
 	if err != nil {
 		return err
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(jobMetaPath(metaDir)),
-		Source:   bytes.NewReader(append(raw, '\n')),
-		Mode:     0o600,
-		DirMode:  0o700,
+		Location:               fseffect.PathLocation(jobMetaPath(metaDir)),
+		ExpectedParentIdentity: identity,
+		Source:                 bytes.NewReader(append(raw, '\n')),
+		Mode:                   0o600,
+		DirMode:                0o700,
 	})
 	return err
 }
@@ -127,6 +135,27 @@ func LoadJobMeta(metaDir string) (JobMeta, error) {
 	if err != nil {
 		return JobMeta{}, err
 	}
+	return decodeJobMeta(raw)
+}
+
+func loadHeldMeta(dir *os.Root) (JobMeta, error) {
+	raw, err := workerplacement.ReadPrivateFile(dir, jobMetaFileName)
+	if err != nil {
+		return JobMeta{}, err
+	}
+	return decodeJobMeta(raw)
+}
+
+func setSnapshotComplete(dir *os.Root, complete bool) error {
+	meta, err := loadHeldMeta(dir)
+	if err != nil || meta.SnapshotComplete == complete {
+		return err
+	}
+	meta.SnapshotComplete = complete
+	return writeHeldMeta(dir, meta)
+}
+
+func decodeJobMeta(raw []byte) (JobMeta, error) {
 	var meta JobMeta
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
@@ -180,15 +209,6 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 		}
 	}
 	return nil
-}
-
-func markSnapshotComplete(metaDir string) error {
-	meta, err := LoadJobMeta(metaDir)
-	if err != nil {
-		return err
-	}
-	meta.SnapshotComplete = true
-	return WriteJobMeta(metaDir, meta)
 }
 
 func jobMetaFromLayout(layout SandboxLayout) JobMeta {

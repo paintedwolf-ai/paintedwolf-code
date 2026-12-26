@@ -69,6 +69,12 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 		report.Trees++
 		report.AllocatedBytes += tree.AllocatedBytes
 		if state, ok := jobs[tree.JobID]; ok && state.Sealed {
+			// The age of an unstamped mount is unknown, even if it
+			// unmounts before eviction can take the lease.
+			if tree.LastUsed.IsZero() {
+				report.Skipped++
+				continue
+			}
 			candidates = append(candidates, tree)
 		}
 	}

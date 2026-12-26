@@ -37,7 +37,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 		t.Fatal("fresh branch must read as present")
 	}
 
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), root))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), "", root))
 	if _, err := os.Stat(root); !os.IsNotExist(err) {
 		t.Fatalf("tree survived eviction: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 	if _, err := workspace.LoadBranchLayout(root); err != nil {
 		testutil.FailErr(t, "layout after rebuild", err)
 	}
-	if workspace.BranchLastUsed(root).IsZero() {
+	if stamp, err := os.Stat(filepath.Join(enginepaths.MetaDirForBranchRoot(root), "LAST_USED")); err != nil || stamp.ModTime().IsZero() {
 		t.Fatal("rebuild must stamp last use")
 	}
 }
@@ -79,13 +79,13 @@ func TestEvictJobTreeKeepsRecordAndRebuildRestores(t *testing.T) {
 func TestEvictJobTreeRefusesWhileLeased(t *testing.T) {
 	mgr := workspace.NewManager(t.TempDir(), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	_, root := createBranch(t, mgr, "job-lease")
-	release, err := workspace.AcquireBranchUse(context.Background(), root)
+	release, err := workspace.AcquireBranchUse(context.Background(), "", root)
 	testutil.FailErr(t, "lease", err)
-	if err := workspace.EvictJobTree(context.Background(), root); !errors.Is(err, workspace.ErrBranchInUse) {
+	if err := workspace.EvictJobTree(context.Background(), "", root); !errors.Is(err, workspace.ErrBranchInUse) {
 		t.Fatalf("evict under lease = %v want ErrBranchInUse", err)
 	}
 	release()
-	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), root))
+	testutil.FailErr(t, "evict after release", workspace.EvictJobTree(context.Background(), "", root))
 }
 
 func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
@@ -94,10 +94,10 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	_, kept := createBranch(t, mgr, "job-kept")
 	_, evicted := createBranch(t, mgr, "job-evicted")
 	old := time.Now().Add(-48 * time.Hour)
-	workspace.TouchBranchUse(kept)
+	workspace.TouchBranchUse("", kept)
 	stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(kept), "LAST_USED")
 	testutil.FailErr(t, "age stamp", os.Chtimes(stamp, old, old))
-	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), evicted))
+	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), "", evicted))
 
 	trees, err := workspace.ListJobTrees(context.Background(), branches)
 	testutil.FailErr(t, "list", err)
@@ -169,7 +169,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	// Unsealed mutation refuses EvictVerifiedCheckpointBranch.
 	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "main.go"}, []byte("package main // unsealed\n"), 0o644)
 	testutil.FailErr(t, "WriteFile unsealed", err)
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), "", root, coord, "job-cp-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused, got %v", err)
 	}
 
@@ -178,7 +178,7 @@ func TestEvictVerifiedCheckpointBranchAndRebuildWithLocalDataInventory(t *testin
 	testutil.FailErr(t, "Publish cp-2", err)
 	testutil.FailErr(t, "RecordTransition", coord.RecordTransition("job-cp-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-2", "publish", nil, false))
 
-	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
+	if _, err := workspace.EvictVerifiedCheckpointBranch(t.Context(), "", root, coord, "job-cp-evict", view.ViewID, view.BackingDir); err != nil {
 		testutil.FailErr(t, "EvictVerifiedCheckpointBranch", err)
 	}
 	recRes, _, err := mgr.RebuildWorkerWorkspaceFromCheckpoint(t.Context(), root, coord, recovery.RecoverRequest{

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 var sharedBranchViews sync.Map // map[string]branchViewState
@@ -38,7 +39,7 @@ func (e *BranchUnreadableError) Unwrap() error { return e.Err }
 
 // branchUnreadable classifies why a branch could not be opened again. A call that ended, a full disk
 // and an absent volume say nothing about the branch.
-func branchUnreadable(ctx context.Context, branchRoot string, err error) error {
+func branchUnreadable(ctx context.Context, stateRoot, branchRoot string, err error) error {
 	err = classifyProvisionError(err)
 	if err == nil || errors.Is(err, ErrWorkspaceStorageExhausted) {
 		return err
@@ -46,7 +47,10 @@ func branchUnreadable(ctx context.Context, branchRoot string, err error) error {
 	if ended := ctx.Err(); ended != nil {
 		return errors.Join(ended, err)
 	}
-	if absent := branchVolumeAvailable(branchRoot); absent != nil {
+	if errors.Is(err, ErrBranchVolumeUnavailable) || (stateRoot == "" && enginepaths.WorkerPlacementFolderOf(branchRoot) != "") {
+		return err
+	}
+	if absent := BranchVolumeAvailable(stateRoot, branchRoot); absent != nil {
 		return errors.Join(absent, err)
 	}
 	return &BranchUnreadableError{Root: branchRoot, Err: err}
@@ -84,7 +88,7 @@ type PreparationProgress struct {
 	TotalBytes        int64
 	TotalEntries      int64
 	UnreadableEntries int64
-	NotClonableReason workerplacement.NotClonableReason
+	NotClonableReason api.WorkspaceNotClonableReason
 }
 
 type (
@@ -173,7 +177,7 @@ type Binding struct {
 // empty for a binding that reused an already complete branch.
 type Preparation struct {
 	Clonable          bool
-	NotClonableReason workerplacement.NotClonableReason
+	NotClonableReason api.WorkspaceNotClonableReason
 	PlacementFolder   string
 	Materialized      adapter.MaterializeStats
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 const adapterRuntimeDirName = ".adapter"
@@ -25,7 +26,7 @@ type discoveredView struct {
 
 // discoverRecordedViews reads durable job metadata and adapter connection records. Every
 // result names one recorded identity; nothing is inferred from mount paths or the kernel.
-func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recovery.Coordinator) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	trees, err := ListJobTrees(ctx, branchRoot)
 	if err != nil {
 		return nil, nil, err
@@ -33,8 +34,22 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
+	unknown := make(map[string]bool)
 	for _, tree := range trees {
-		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root)
+		meta, err := readBranchMeta(filepath.Dir(branchRoot), tree.Root)
+		if errors.Is(err, ErrBranchVolumeUnavailable) {
+			if identityErr := keepOfflineViews(coord, tree.JobID, seen); identityErr != nil {
+				// Without a complete identity list, no connection in this
+				// project can safely be declared an orphan.
+				unknown[tree.ProjectKey] = true
+				err = errors.Join(err, identityErr)
+			}
+			refused = append(refused, recovery.WorkerRuntimeReport{
+				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable, Err: err,
+			})
+			continue
+		}
+		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root, meta, err)
 		if err != nil {
 			refused = append(refused, recovery.WorkerRuntimeReport{
 				WorkerID: tree.JobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -47,16 +62,36 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 			seen[view.ViewID] = struct{}{}
 		}
 	}
-	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen)
+	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen, unknown)
 	if err != nil {
 		return nil, nil, err
 	}
 	return append(views, orphans...), append(refused, orphanRefused...), nil
 }
 
+// A rebuild may choose a different view ID. The job, its journal and
+// earlier recorded connections all stay in custody while the disk is away.
+func keepOfflineViews(coord *recovery.Coordinator, jobID string, seen map[string]struct{}) error {
+	seen[jobID] = struct{}{}
+	journal, err := coord.LoadWorkerJournal(jobID)
+	if err == nil {
+		seen[journal.ViewID] = struct{}{}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	mounts, err := coord.ListMountIdentities(jobID)
+	if err != nil {
+		return err
+	}
+	for _, mount := range mounts {
+		seen[mount.ViewID] = struct{}{}
+	}
+	return nil
+}
+
 // discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
 // id doubles as the worker id, as the claim path assigns it.
-func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+func discoverOrphanConnections(branchRoot string, seen map[string]struct{}, unknown map[string]bool) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	runtimeBase := filepath.Join(branchRoot, adapterRuntimeDirName)
 	projects, err := os.ReadDir(runtimeBase)
 	if errors.Is(err, os.ErrNotExist) {
@@ -68,7 +103,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	for _, project := range projects {
-		if !project.IsDir() {
+		if !project.IsDir() || unknown[project.Name()] {
 			continue
 		}
 		entries, err := os.ReadDir(filepath.Join(runtimeBase, project.Name()))
@@ -76,7 +111,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 			return nil, nil, err
 		}
 		for _, entry := range entries {
-			if !entry.IsDir() {
+			if !entry.IsDir() || !validBranchName(entry.Name()) {
 				continue
 			}
 			if _, known := seen[entry.Name()]; known {
@@ -113,8 +148,7 @@ func connectionMountPaths(connections []adapter.RecordedConnection) []string {
 
 // recordedViewForBranch reports a branch's mounted view from its job metadata. Materialized
 // trees need no settlement: nothing but their own tree holds their state.
-func recordedViewForBranch(branchRoot, jobID, root string) (recovery.RecordedView, bool, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+func recordedViewForBranch(branchRoot, jobID, root string, meta JobMeta, err error) (recovery.RecordedView, bool, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return recovery.RecordedView{}, false, nil
 	}
@@ -179,7 +213,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	if coord == nil {
 		return nil, nil
 	}
-	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot)
+	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot, coord)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +246,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 		report := coord.RecoverWorkerRuntime(ctx, workerID)
 		if report.Deletable() && report.HadRuntime {
 			if root, ok := roots[workerID]; ok {
-				if err := markBranchNeedsRebuild(root); err != nil {
+				if err := markBranchNeedsRebuild(m.stateRoot, root); err != nil {
 					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
 				}
 			}
@@ -234,17 +268,13 @@ func logWorkerRecovery(ctx context.Context, report recovery.WorkerRuntimeReport)
 }
 
 // markBranchNeedsRebuild records that a mounted tree's content left with its mount.
-func markBranchNeedsRebuild(root string) error {
-	metaDir := enginepaths.MetaDirForBranchRoot(root)
-	meta, err := LoadJobMeta(metaDir)
+func markBranchNeedsRebuild(stateRoot, root string) error {
+	dir, err := openBranchMeta(stateRoot, root)
 	if err != nil {
 		return err
 	}
-	if !meta.SnapshotComplete {
-		return nil
-	}
-	meta.SnapshotComplete = false
-	return WriteJobMeta(metaDir, meta)
+	defer func() { _ = dir.Close() }()
+	return setSnapshotComplete(dir, false)
 }
 
 // SettleBranchRuntime proves a worker's runtime is gone before its data may be deleted. A view
@@ -253,10 +283,11 @@ func (m *Manager) SettleBranchRuntime(ctx context.Context, jobID, root string) e
 	if m.recovery == nil {
 		return nil
 	}
-	if isMaterializedBranch(root) {
+	meta, err := readBranchMeta(m.stateRoot, root)
+	if err == nil && meta.PreparationKind == adapter.PreparationMaterialized {
 		return m.settleMaterializedRuntime(ctx, root)
 	}
-	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root)
+	view, recorded, err := recordedViewForBranch(m.branchRoot, jobID, root, meta, err)
 	if err != nil {
 		return &recovery.RuntimeBlockedError{Report: recovery.WorkerRuntimeReport{
 			WorkerID: jobID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: err,
@@ -324,7 +355,12 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 	if journal.LastPublishedCheckpointID == "" {
 		return false, nil
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+	project, err := openBranchProject(m.stateRoot, root, false)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = project.Close() }()
+	meta, err := readProjectMeta(project, filepath.Base(root))
 	if err != nil {
 		return false, err
 	}
@@ -367,7 +403,7 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			return true, nil
 		}
 		m.recordBranchViews(root, choice, result.PreparedView)
-		if err := markSnapshotCompleteWithClaim(root, choice, result.PreparedView, nil, nil); err != nil {
+		if err := markSnapshotCompleteWithClaim(project, root, choice, result.PreparedView, nil, nil); err != nil {
 			return false, err
 		}
 		if journal.LastPublishedCheckpointID != "" {
@@ -375,7 +411,13 @@ func (m *Manager) RebuildRecoveredBranch(ctx context.Context, root, jobID string
 			if err != nil {
 				return false, err
 			}
-			if err := recordBranchCheckpoint(root, coord.CheckpointStore(), manifest); err != nil {
+			dir, err := workerplacement.OpenDirectory(project, BranchName(root)+enginepaths.JobMetaDirSuffix)
+			if err != nil {
+				return false, err
+			}
+			err = recordBranchCheckpoint(dir, root, coord.CheckpointStore(), manifest)
+			_ = dir.Close()
+			if err != nil {
 				return false, err
 			}
 		}

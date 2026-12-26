@@ -71,6 +71,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, Worktrees: deps.Source.Worktrees, DataDir: s.dataDir,
 	})
 	workerWorkspaces := workerworkspace.New(workerworkspace.Dependencies{
+		DataDir:      s.dataDir,
 		Database:     deps.Core.Database,
 		Sessions:     deps.Core.Store.Sessions,
 		Workers:      deps.Workflow.Workers,

@@ -5,7 +5,7 @@ package workerplacement
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
+	"os"
 
 	"golang.org/x/sys/unix"
 )
@@ -54,9 +54,18 @@ const backupExcludeAttribute = "com.apple.metadata:com_apple_backup_excludeItem"
 
 // The .noindex name and this file keep Spotlight out; the attribute keeps Time
 // Machine out. Backup tools that ignore the attribute are outside this adapter.
-func excludeFromBackupsAndIndexing(folder string) error {
+func excludeFromBackupsAndIndexing(folder *os.Root) error {
+	dir, err := folder.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
 	return errors.Join(
-		unix.Setxattr(folder, backupExcludeAttribute, backupExcludeValue, 0),
-		writeFolderFile(filepath.Join(folder, ".metadata_never_index"), nil),
+		unix.Fsetxattr(int(dir.Fd()), backupExcludeAttribute, backupExcludeValue, 0),
+		writeExclusions(folder),
 	)
+}
+
+func exclusionFiles() map[string]string {
+	return map[string]string{".metadata_never_index": ""}
 }

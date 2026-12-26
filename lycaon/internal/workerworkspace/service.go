@@ -19,7 +19,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -104,6 +103,7 @@ type BackgroundRunner interface {
 
 // Dependencies supplies the stores and services used by Service.
 type Dependencies struct {
+	DataDir        string
 	Database       db.Handle
 	FamilyStore    FamilyStore
 	Sessions       SessionReader
@@ -117,6 +117,7 @@ type Dependencies struct {
 
 // Service lists and resolves worker workspaces for a session family.
 type Service struct {
+	dataDir        string
 	queries        FamilyStore
 	sessions       SessionReader
 	workers        worker.WorkerQueue
@@ -171,6 +172,7 @@ func New(deps Dependencies) *Service {
 	}
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	return &Service{
+		dataDir:        deps.DataDir,
 		queries:        q,
 		sessions:       deps.Sessions,
 		workers:        deps.Workers,
@@ -348,24 +350,10 @@ func (s *Service) familyBindings(ctx context.Context, person people.Person, proj
 	}
 
 	sort.Strings(groupOrder)
-	volCache := make(map[string]bool)
-	volumePresent := func(branchRoot string) bool {
-		volKey := enginepaths.WorkerPlacementFolderOf(branchRoot)
-		if volKey == "" {
-			return true
-		}
-		if ok, cached := volCache[volKey]; cached {
-			return ok
-		}
-		ok := workspace.BranchVolumeAvailable(branchRoot) == nil
-		volCache[volKey] = ok
-		return ok
-	}
-
 	bindings := make([]laneBinding, 0, len(groupOrder))
 	for _, gk := range groupOrder {
 		g := groupsByKey[gk]
-		b, bErr := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks, volumePresent)
+		b, bErr := s.buildLaneBinding(ctx, projectID, g.workerRecordID, g.tasks)
 		if bErr != nil {
 			return nil, bErr
 		}
@@ -415,7 +403,6 @@ func (s *Service) buildLaneBinding(
 	ctx context.Context,
 	projectID, workerRecordID string,
 	tasks []wire.WorkerTask,
-	volumePresent func(branchRoot string) bool,
 ) (laneBinding, error) {
 	// Order tasks oldest to newest by round / CreatedAt / ID so tasks[len-1] is latest.
 	sort.Slice(tasks, func(i, j int) bool {
@@ -459,8 +446,14 @@ func (s *Service) buildLaneBinding(
 	}
 
 	taskCopy := bindingTask
-	state, incarnation := s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen, volumePresent)
-	roots := s.descriptorRoots(ctx, &taskCopy, branchRoot)
+	state, incarnation := StateVolumeUnavailable, ""
+	var roots []Root
+	if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err == nil {
+		state, incarnation = s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen)
+		roots = s.descriptorRoots(ctx, &taskCopy, branchRoot)
+	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
+		return laneBinding{}, err
+	}
 
 	desc := Descriptor{
 		WorkspaceKey:   workeridentity.WorkspaceKey(projectID, workerRecordID, latest.ID),
@@ -483,7 +476,6 @@ func (s *Service) classifyLaneState(
 	latest, bindingTask *wire.WorkerTask,
 	branchRoot string,
 	laneGen int64,
-	volumePresent func(branchRoot string) bool,
 ) (State, string) {
 	if branchRoot != "" {
 		if snap, _, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
@@ -493,9 +485,6 @@ func (s *Service) classifyLaneState(
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
 		return StatePreparing, ""
-	}
-	if branchRoot != "" && !volumePresent(branchRoot) {
-		return StateVolumeUnavailable, ""
 	}
 	if branchRoot != "" && workspace.BranchTreePresent(branchRoot) {
 		return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)

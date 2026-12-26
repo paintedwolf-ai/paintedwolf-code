@@ -80,7 +80,8 @@ type engineFixture struct {
 	engine    *Runtime
 	views     *adapter.ActiveViewRegistry
 	// selector is the next boot's workspace selector; nil means this host's unenforced selector.
-	selector *adapter.Selector
+	selector   *adapter.Selector
+	filesystem workspace.Filesystem
 }
 
 func newEngineFixture(t *testing.T) *engineFixture {
@@ -90,7 +91,11 @@ func newEngineFixture(t *testing.T) *engineFixture {
 
 func newEngineFixtureOn(t *testing.T, database *db.Store) *engineFixture {
 	t.Helper()
-	project := t.TempDir()
+	return newEngineFixtureAt(t, database, t.TempDir())
+}
+
+func newEngineFixtureAt(t *testing.T, database *db.Store, project string) *engineFixture {
+	t.Helper()
 	testutil.FailErr(t, "seed app", os.WriteFile(filepath.Join(project, "app.txt"), []byte("trunk\n"), 0o644))
 	testutil.FailErr(t, "seed keep", os.WriteFile(filepath.Join(project, "keep.txt"), []byte("keep\n"), 0o644))
 	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", project)
@@ -132,7 +137,7 @@ func (f *engineFixture) bindWorkspace(selector *adapter.Selector) {
 		selector = platform.NewSelector(platform.Config{})
 	}
 	f.views = selector.Registry
-	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, workspace.Filesystem{}).WithRecovery(f.engine.Recovery)
+	f.engine.Workspace = workspace.NewManager(f.engine.BranchRoot, selector, f.filesystem).WithRecovery(f.engine.Recovery)
 	f.engine.Queue.Branches.SetWorkerWorkspaceManager(f.engine.Workspace)
 }
 
@@ -255,6 +260,13 @@ func mutate(t *testing.T, view *adapter.PreparedView, content string) {
 // claimDefaultWorker takes the ordinary claim path with this host's default selection.
 func (f *engineFixture) claimDefaultWorker() *api.WorkerTask {
 	f.t.Helper()
+	claimed, err := f.engine.Queue.Branches.ClaimWorkerBranch(f.t.Context(), f.claimJob().ID)
+	testutil.FailErr(f.t, "claim branch", err)
+	return claimed
+}
+
+func (f *engineFixture) claimJob() *api.WorkerTask {
+	f.t.Helper()
 	ctx := f.t.Context()
 	_, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: "root-id",
@@ -264,8 +276,6 @@ func (f *engineFixture) claimDefaultWorker() *api.WorkerTask {
 	testutil.FailErr(f.t, "enqueue", err)
 	claimed, err := f.engine.Queue.ClaimNext(ctx, worker.ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(f.t, "claim next", err)
-	claimed, err = f.engine.Queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
-	testutil.FailErr(f.t, "claim branch", err)
 	return claimed
 }
 

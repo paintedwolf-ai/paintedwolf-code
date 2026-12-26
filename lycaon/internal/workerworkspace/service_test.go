@@ -185,11 +185,12 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 	testutil.FailErr(t, "enqueue", err)
 	workertest.BindBranch(t, database, jobID, branch)
 
-	workspace.TouchBranchUse(branch)
+	workspace.TouchBranchUse("", branch)
 	oldStamp := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
 	lastUsedPath := filepath.Join(enginepaths.MetaDirForBranchRoot(branch), "LAST_USED")
 	testutil.FailErr(t, "backdate LAST_USED", os.Chtimes(lastUsedPath, oldStamp, oldStamp))
-	before := workspace.BranchLastUsed(branch)
+	before, err := os.Stat(lastUsedPath)
+	testutil.FailErr(t, "read use stamp before access", err)
 
 	reg := branchgen.New()
 	svc := workerworkspace.New(workerworkspace.Dependencies{
@@ -204,9 +205,10 @@ func TestLiveReadsDoNotRenewRetentionAfter50Reads(t *testing.T) {
 		}
 		resolved.Release()
 	}
-	after := workspace.BranchLastUsed(branch)
-	if !after.Equal(before) {
-		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before, after)
+	after, err := os.Stat(lastUsedPath)
+	testutil.FailErr(t, "read use stamp after access", err)
+	if !after.ModTime().Equal(before.ModTime()) {
+		t.Fatalf("retention last-use changed after 50 live reads: before=%v after=%v", before.ModTime(), after.ModTime())
 	}
 }
 
@@ -370,7 +372,7 @@ func TestRestoreSingleFlightNoOpAndCancellation(t *testing.T) {
 		t.Fatalf("cancel+waiter restore called EnsureWorkerBranch %d times, want 1", got)
 	}
 	// Eviction succeeds immediately, proving zero leaked leases.
-	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), bCancel.Root))
+	testutil.FailErr(t, "evict after waiter release", workspace.EvictJobTree(t.Context(), "", bCancel.Root))
 }
 
 func TestAllIncarnationCommitPoints(t *testing.T) {
@@ -914,7 +916,7 @@ func TestRestoreCloseCancelsFlightAndLeavesNoLease(t *testing.T) {
 	if got := counter.calls.Load(); got != 1 {
 		t.Fatalf("EnsureWorkerBranch calls = %d, want 1", got)
 	}
-	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), b.Root))
+	testutil.FailErr(t, "evict after Close proves zero leaked leases", workspace.EvictJobTree(t.Context(), "", b.Root))
 }
 
 func TestDescriptorLabelNamesTheWorkspaceForPeople(t *testing.T) {

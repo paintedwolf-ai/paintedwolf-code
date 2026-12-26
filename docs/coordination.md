@@ -14,6 +14,8 @@ A worker is a durable named collaborator whose rounds each settle an immutable r
 
 Each worker has its own child session and, for write work, its own private workspace, kept across rounds. Workers share no transcript scratch, no write tree and no authority merely because the coordinator has it; what the coordinator needs comes back in the result or a message.
 
+Private workspaces can share a storage folder on a volume. Each worker reserves its place before preparation, so cancelling one worker leaves the others’ files in place.
+
 Write workers change private views, and the host lands observed changes only after verification and conflict review. Task paths name the assignment's focus and never grant, restrict or filter anything: permissions come from the tool profile and confinement, and promotion uses the changes the host observed.
 
 ## Four planes

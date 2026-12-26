@@ -31,7 +31,7 @@ func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) m
 		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(project, "payload.bin"), make([]byte, tree.bytes), 0o644))
 		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", tree.jobID)
 		testutil.FailErr(t, "create "+tree.jobID, err)
-		workspace.TouchBranchUse(binding.Root)
+		workspace.TouchBranchUse("", binding.Root)
 		stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(binding.Root), "LAST_USED")
 		testutil.FailErr(t, "age "+tree.jobID, os.Chtimes(stamp, tree.lastUsed, tree.lastUsed))
 		paths[tree.jobID] = binding.Root
@@ -71,7 +71,7 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		},
 		Evict: func(ctx context.Context, root string) error {
 			evicted = append(evicted, filepath.Base(root))
-			return workspace.EvictJobTree(ctx, root)
+			return workspace.EvictJobTree(ctx, "", root)
 		},
 		Now: func() time.Time { return now },
 	}
@@ -106,7 +106,7 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 	paths := plantTrees(t, branchRoot, t.TempDir(), []fixtureTree{
 		{jobID: "held", lastUsed: now.Add(-30 * 24 * time.Hour), bytes: 1024},
 	})
-	release, err := workspace.AcquireBranchUse(context.Background(), paths["held"])
+	release, err := workspace.AcquireBranchUse(context.Background(), "", paths["held"])
 	testutil.FailErr(t, "lease", err)
 	defer release()
 	deps := Deps{
@@ -114,8 +114,10 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 		Jobs: func(context.Context) (map[string]JobState, error) {
 			return map[string]JobState{"held": {Sealed: true}}, nil
 		},
-		Evict: workspace.EvictJobTree,
-		Now:   func() time.Time { return now },
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, filepath.Dir(branchRoot), root)
+		},
+		Now: func() time.Time { return now },
 	}
 	report, err := Sweep(context.Background(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1, SweepInterval: time.Hour})
 	testutil.FailErr(t, "sweep", err)
@@ -146,4 +148,33 @@ func TestSweepLoopCountsScheduledWakes(t *testing.T) {
 			t.Fatalf("sweeps = %d, want startup and two periodic passes", passes)
 		}
 	})
+}
+
+func TestSweepRequiresKnownAge(t *testing.T) {
+	base, project := t.TempDir(), t.TempDir()
+	now := time.Now()
+	old := now.Add(-48 * time.Hour)
+	tree := plantTrees(t, base, project, []fixtureTree{{jobID: "sealed", lastUsed: now, bytes: 16}})["sealed"]
+	stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(tree), "LAST_USED")
+	testutil.FailErr(t, "age tree", os.Chtimes(tree, old, old))
+	testutil.FailErr(t, "remove stamp", os.Remove(stamp))
+	testutil.FailErr(t, "substitute invalid stamp", os.Symlink("LAST_USED", stamp))
+	deps := Deps{
+		BranchRoot: base,
+		Jobs: func(context.Context) (map[string]JobState, error) {
+			return map[string]JobState{"sealed": {Sealed: true}}, nil
+		},
+		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, "", root) },
+		Now:   func() time.Time { return now },
+	}
+	cfg := Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour}
+	report, err := Sweep(t.Context(), deps, cfg)
+	if err == nil || report.EvictedIdle != 0 || !workspace.BranchTreePresent(tree) {
+		t.Fatalf("unknown age: %+v err=%v", report, err)
+	}
+	testutil.FailErr(t, "restore absence", os.Remove(stamp))
+	report, err = Sweep(t.Context(), deps, cfg)
+	if err != nil || report.EvictedIdle != 1 || workspace.BranchTreePresent(tree) {
+		t.Fatalf("unstamped tree: %+v err=%v", report, err)
+	}
 }

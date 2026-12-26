@@ -223,11 +223,6 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 	return nil
 }
 
-func isMaterializedBranch(branchRoot string) bool {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.PreparationKind == adapter.PreparationMaterialized
-}
-
 // settleEvictedMaterializedView drops the live view of a tree retention just reclaimed.
 func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot string) error {
 	clean := filepath.Clean(branchRoot)
@@ -243,7 +238,12 @@ func (m *Manager) settleEvictedMaterializedView(ctx context.Context, branchRoot 
 	}
 	m.forgetBranchViews(clean)
 	releaseBranchClaimState(clean)
-	return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(clean), "backing"))
+	dir, err := openBranchMeta(m.stateRoot, clean)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.RemoveAll("backing")
 }
 
 const materializedGitFormat = 1
@@ -311,7 +311,7 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		clean := filepath.Clean(tree.Root)
 		branchClaimsMu.Lock()
 		if _, known := branchClaimStates[clean]; !known {
-			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
+			meta, err := readBranchMeta(m.stateRoot, clean)
 			if err != nil {
 				branchClaimsMu.Unlock()
 				slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
@@ -321,7 +321,8 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 			branchClaimStates[clean] = branchClaimRecord{
 				state: snapshotFromJobMeta(clean, meta),
 				reopen: func(c context.Context) (*branchLayeredView, error) {
-					return m.reopenMaterializedBranch(c, root, jobID)
+					view, err := m.reopenMaterializedBranch(c, root, jobID)
+					return view, branchUnreadable(c, m.stateRoot, root, err)
 				},
 			}
 		}
@@ -342,8 +343,12 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 // published again: under the same id, which the round's result is asked for by, if the tree still holds
 // what that checkpoint held, and under a new one if not.
 func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string) error {
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+	dir, err := openBranchMeta(m.stateRoot, branchRoot)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	meta, err := loadHeldMeta(dir)
 	if err != nil || meta.LastPublishedCheckpointID == "" {
 		return err
 	}
@@ -357,7 +362,7 @@ func (m *Manager) republishLostCheckpoint(ctx context.Context, branchRoot string
 		}
 		if storeDir != meta.CheckpointStoreDir {
 			meta.CheckpointStoreDir = storeDir
-			if err := WriteJobMeta(metaDir, meta); err != nil {
+			if err := writeHeldMeta(dir, meta); err != nil {
 				return err
 			}
 		}
@@ -402,8 +407,13 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	if err != nil {
 		return nil, err
 	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	meta, err := LoadJobMeta(metaDir)
+	dir, err := openBranchMeta(m.stateRoot, branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = dir.Close() }()
+	metaDir := filepath.Clean(dir.Name())
+	meta, err := loadHeldMeta(dir)
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +424,7 @@ func (m *Manager) reopenMaterializedBranch(ctx context.Context, branchRoot, jobI
 	eager := adapter.NewEagerCopyAdapter()
 	// The tree holds the result; the old backing only held what the last capture derived from it.
 	backing := filepath.Join(metaDir, "backing")
-	if err := os.RemoveAll(backing); err != nil {
+	if err := dir.RemoveAll("backing"); err != nil {
 		return nil, err
 	}
 	layout, err := layoutFromJobMeta(meta)
@@ -511,7 +521,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 	}
 	if ok && rec.reopen != nil {
 		if _, err := rec.reopen(ctx); err != nil {
-			return nil, true, branchUnreadable(ctx, clean, err)
+			return nil, true, err
 		}
 		return materializedViewOf(ctx, clean)
 	}
@@ -520,7 +530,7 @@ func materializedViewOf(ctx context.Context, branchRoot string) (*adapter.Prepar
 		return nil, false, nil
 	}
 	view, err := reopenForRead(ctx, clean, manifest)
-	return view, true, branchUnreadable(ctx, clean, err)
+	return view, true, branchUnreadable(ctx, "", clean, err)
 }
 
 func reopenForRead(ctx context.Context, branchRoot, manifest string) (*adapter.PreparedView, error) {

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 const markerFileName = "placement.json"
@@ -26,7 +27,16 @@ type marker struct {
 }
 
 func readMarker(folder string) (marker, error) {
-	raw, err := readPrivateFile(folder, markerFileName)
+	root, err := openPrivateFolder(folder, os.Geteuid())
+	if err != nil {
+		return marker{}, err
+	}
+	defer func() { _ = root.Close() }()
+	return markerIn(root)
+}
+
+func markerIn(root *os.Root) (marker, error) {
+	raw, err := ReadPrivateFile(root, markerFileName)
 	if err != nil {
 		return marker{}, err
 	}
@@ -40,194 +50,205 @@ func readMarker(folder string) (marker, error) {
 	return out, nil
 }
 
-func writeMarker(folder, id, stateRoot string) error {
+func writeMarker(root *os.Root, id, stateRoot string) error {
 	raw, err := json.Marshal(marker{FormatVersion: registryFormat, ID: id, StateKey: enginepaths.ProjectKey(stateRoot)})
 	if err != nil {
 		return err
 	}
-	return writeFolderFile(filepath.Join(folder, markerFileName), raw)
+	return writeFolderFile(root, markerFileName, raw)
 }
 
-func writeFolderFile(path string, raw []byte) error {
-	_, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.PathLocation(path),
-		Source:   bytes.NewReader(raw),
-		Mode:     0o600,
-		DirMode:  0o700,
+func writeFolderFile(root *os.Root, name string, raw []byte) error {
+	dir, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	identity, err := fspath.FileIdentity(dir)
+	if err != nil {
+		return err
+	}
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location:               fseffect.Location{Root: filepath.Clean(root.Name()), Rel: name},
+		ExpectedParentIdentity: identity,
+		Source:                 bytes.NewReader(raw),
+		Mode:                   0o600,
 	})
 	return err
 }
 
-// reserve registers the folder before its first byte so a crash cannot leave one
-// the registry does not name. It creates one directory and nothing above it, so
-// a read-only or foreign volume root simply fails. The name is predictable and the
-// parent may be shared, so a folder is trusted only once it proves private to this
-// user; anything else is refused with nothing written. A folder found here with
-// this installation's marker was the same one before its volume moved mount points.
-func reserve(ctx context.Context, stateRoot, path, volumeRoot string, kind Kind) (folder Folder, created bool, err error) {
+// BranchAvailable checks the disk at use time. Resolving a saved address
+// must still work while its disk is away, even if another disk is there.
+func BranchAvailable(stateRoot, root string) (bool, error) {
+	if enginepaths.WorkerPlacementFolderOf(root) == "" {
+		return true, nil
+	}
+	folder, found, err := BranchFolder(stateRoot, root)
+	return found && Reachable(folder), err
+}
+
+// A failed save can follow the registry rename. A fallback could then
+// prepare the same job at a second address.
+var errReservation = errors.New("could not commit worker placement")
+
+// reserve binds a branch before its probe can share the folder. The
+// registry lock also excludes a last user's cleanup while we read the marker.
+func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision, error) {
+	if req.ProjectKey == "" || req.JobID == "" {
+		return Decision{}, errors.New("worker placement requires a project and job")
+	}
 	if volumeIgnoresOwnership(filepath.Dir(path)) {
-		return Folder{}, false, ErrVolumeIgnoresOwnership
+		return Decision{}, ErrVolumeIgnoresOwnership
 	}
-	existing, readErr := readMarker(path)
-	if errors.Is(readErr, ErrFolderNotPrivate) {
-		return Folder{}, false, readErr
-	}
-	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
-		return Folder{}, false, fmt.Errorf("placement marker is unreadable: %w: %w", fs.ErrPermission, readErr)
-	}
-	if readErr == nil {
-		if existing.StateKey != enginepaths.ProjectKey(stateRoot) {
-			return Folder{}, false, fmt.Errorf("placement folder belongs to another installation: %w", fs.ErrPermission)
+	var decision Decision
+	err := mutate(ctx, req.StateRoot, func(registry *Registry) error {
+		folder, setup, err := registry.resolveFolder(req.StateRoot, path, kind)
+		if err != nil {
+			return err
 		}
-		folder = Folder{ID: existing.ID, Path: path, VolumeRoot: volumeRoot, Kind: kind}
-		return folder, false, mutate(ctx, stateRoot, func(registry *Registry) error {
-			for i := range registry.Folders {
-				if registry.Folders[i].ID == folder.ID {
-					registry.Folders[i] = folder
-					return nil
+		key := BranchKey(req.ProjectKey, req.JobID)
+		prior, present := registry.Branches[key]
+		if present && prior != folder.ID {
+			return fmt.Errorf("branch %s already belongs to another folder", key)
+		}
+		if setup != folderReady {
+			if err := save(req.StateRoot, *registry); err != nil {
+				return errors.Join(errReservation, err)
+			}
+			created, err := folder.initialize(ctx, req.StateRoot, setup == folderInterrupted)
+			if err != nil {
+				if created {
+					return err
 				}
-			}
-			registry.Folders = append(registry.Folders, folder)
-			return nil
-		})
-	}
-	folder = Folder{ID: uuid.NewString(), Path: path, VolumeRoot: volumeRoot, Kind: kind}
-	if err := mutate(ctx, stateRoot, func(registry *Registry) error {
-		registry.Folders = append(registry.Folders, folder)
-		return nil
-	}); err != nil {
-		return Folder{}, false, err
-	}
-	undo := func(cause error) (Folder, bool, error) {
-		return Folder{}, false, errors.Join(cause, dropFolder(context.WithoutCancel(ctx), stateRoot, folder.ID))
-	}
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return undo(err)
-	}
-	// Someone else may have made it first, or swapped it after this check; reading
-	// the marker back proves the private folder holds what this call wrote.
-	if err := verifyPrivateFolder(path); err != nil {
-		return undo(err)
-	}
-	if err := writeMarker(path, folder.ID, stateRoot); err != nil {
-		return undo(err)
-	}
-	if written, err := readMarker(path); err != nil || written.ID != folder.ID {
-		return undo(errors.Join(ErrFolderNotPrivate, err))
-	}
-	if err := excludeFromBackupsAndIndexing(path); err != nil {
-		slog.WarnContext(ctx, "exclude worker placement folder from backups and indexing", "path", path, "err", err)
-	}
-	return folder, true, nil
-}
-
-func dropFolder(ctx context.Context, stateRoot, id string) error {
-	return mutate(ctx, stateRoot, func(registry *Registry) error {
-		kept := registry.Folders[:0]
-		for _, folder := range registry.Folders {
-			if folder.ID != id {
-				kept = append(kept, folder)
+				if cleanup := registry.dropFolder(req.StateRoot, folder.ID); cleanup != nil {
+					return errors.Join(errReservation, err, cleanup)
+				}
+				if errors.Is(err, fs.ErrExist) {
+					return errors.Join(errReservation, ErrFolderUnrecognized, err)
+				}
+				return err
 			}
 		}
-		registry.Folders = kept
-		for key, owner := range registry.Branches {
-			if owner == id {
-				delete(registry.Branches, key)
-			}
+		registry.Branches[key] = folder.ID
+		if err := save(req.StateRoot, *registry); err != nil {
+			return errors.Join(errReservation, err)
+		}
+		decision = Decision{Base: folder.BranchesRoot(), Folder: &folder}
+		if !present {
+			decision.reservedBranch = key
+		}
+		root, err := OpenFolder(folder)
+		if err != nil {
+			return errors.Join(errReservation, err)
+		}
+		defer func() { _ = root.Close() }()
+		if err := root.Mkdir(enginepaths.WorkerBranchesDirName, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			return errors.Join(errReservation, err)
+		}
+		base, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		if err != nil {
+			return errors.Join(errReservation, err)
+		}
+		if err := base.Close(); err != nil {
+			return errors.Join(errReservation, err)
 		}
 		return nil
 	})
-}
-
-// release removes a folder this decision created and no branch uses.
-func release(ctx context.Context, stateRoot string, folder Folder) error {
-	return errors.Join(removeMarkedFolder(folder), dropFolder(ctx, stateRoot, folder.ID))
-}
-
-// removeMarkedFolder deletes only a folder that proves it is the registered one.
-func removeMarkedFolder(folder Folder) error {
-	if !enginepaths.IsWorkerPlacementDirName(filepath.Base(folder.Path)) {
-		return fmt.Errorf("refusing to remove unrecognized placement folder")
-	}
-	if !Reachable(folder) {
-		return fmt.Errorf("refusing to remove unavailable placement folder")
-	}
-	return os.RemoveAll(folder.Path)
-}
-
-// FolderPresent reports whether path still holds a placement marker. It answers
-// for code that has only a branch path, before anything creates directories there.
-func FolderPresent(path string) bool {
-	_, err := readMarker(path)
-	return err == nil
-}
-
-// RecordBranch binds a job's logical address to a folder.
-func RecordBranch(ctx context.Context, stateRoot, folderID, projectKey, jobID string) error {
-	return mutate(ctx, stateRoot, func(registry *Registry) error {
-		if _, ok := registry.folder(folderID); !ok {
-			return fmt.Errorf("worker placement folder %s is not registered", folderID)
-		}
-		registry.Branches[BranchKey(projectKey, jobID)] = folderID
-		return nil
-	})
-}
-
-// ForgetBranch drops a job's record and removes a folder nothing else uses. A
-// folder on an absent volume keeps its record until the volume returns.
-func ForgetBranch(ctx context.Context, stateRoot, projectKey, jobID string) error {
-	var emptied *Folder
-	err := mutate(ctx, stateRoot, func(registry *Registry) error {
-		key := BranchKey(projectKey, jobID)
-		id, ok := registry.Branches[key]
-		if !ok {
-			return nil
-		}
-		delete(registry.Branches, key)
-		for _, other := range registry.Branches {
-			if other == id {
-				return nil
-			}
-		}
-		if folder, found := registry.folder(id); found && Reachable(folder) {
-			emptied = &folder
-		}
-		return nil
-	})
-	if err != nil || emptied == nil {
-		return err
-	}
-	return release(ctx, stateRoot, *emptied)
-}
-
-// PurgeReport says what a purge removed and what it could not reach.
-type PurgeReport struct {
-	Removed     []string
-	Unavailable []string
-}
-
-// Purge removes every reachable folder and its records. A folder on an absent
-// volume stays recorded, so a later purge can still find it.
-func Purge(ctx context.Context, stateRoot string) (PurgeReport, error) {
-	registry, err := Load(stateRoot)
 	if err != nil {
-		return PurgeReport{}, err
+		return Decision{}, errors.Join(err, decision.Rollback(ctx, req.StateRoot))
 	}
-	var report PurgeReport
+	return decision, nil
+}
+
+type folderSetup uint8
+
+const (
+	folderReady folderSetup = iota
+	folderNew
+	folderInterrupted
+)
+
+// An idle record permits cleanup of an interrupted first write. Its
+// marker may still be on another disk, so only a marker supplies an ID.
+func (r *Registry) resolveFolder(stateRoot, path string, kind Kind) (Folder, folderSetup, error) {
+	m, err := readMarker(path)
+	missing := errors.Is(err, fs.ErrNotExist)
+	switch {
+	case missing:
+		setup := folderNew
+		if _, err := os.Lstat(path); err == nil {
+			if !r.hasIdleFolder(path) {
+				return Folder{}, folderReady, fmt.Errorf("%w: no marker in %s", ErrFolderUnrecognized, path)
+			}
+			setup = folderInterrupted
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return Folder{}, folderReady, err
+		}
+		folder := Folder{ID: uuid.NewString(), Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
+		r.Folders = append(r.Folders, folder)
+		return folder, setup, nil
+	case errors.Is(err, ErrFolderNotPrivate):
+		return Folder{}, folderReady, err
+	case err != nil:
+		return Folder{}, folderReady, fmt.Errorf("%w: unreadable marker in %s: %w", ErrFolderUnrecognized, path, err)
+	case m.StateKey != enginepaths.ProjectKey(stateRoot) || m.ID == "":
+		return Folder{}, folderReady, fmt.Errorf("%w: another installation in %s", ErrFolderUnrecognized, path)
+	}
+	folder := Folder{ID: m.ID, Path: path, VolumeRoot: filepath.Dir(path), Kind: kind}
+	for i, old := range r.Folders {
+		if old.ID == m.ID {
+			r.Folders[i] = folder
+			return folder, folderReady, nil
+		}
+	}
+	r.Folders = append(r.Folders, folder)
+	return folder, folderReady, nil
+}
+
+func (r Registry) hasIdleFolder(path string) bool {
+	for _, old := range r.Folders {
+		if old.Path == path && !r.inUse(old.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// Once the directory exists, retain its registration even if publishing
+// the marker fails. A fresh attempt must recognize any partial write.
+func (f Folder) initialize(ctx context.Context, stateRoot string, repair bool) (created bool, err error) {
+	if repair {
+		if filepath.Base(f.Path) != enginepaths.WorkerPlacementDirName(os.Getuid(), stateRoot) {
+			return false, ErrFolderUnrecognized
+		}
+		if err := removeFirstWrite(f.Path); err != nil {
+			return false, err
+		}
+	}
+	if err := os.Mkdir(f.Path, 0o700); err != nil {
+		return false, err
+	}
+	root, err := openPrivateFolder(f.Path, os.Geteuid())
+	if err != nil {
+		return true, err
+	}
+	defer func() { _ = root.Close() }()
+	if err := writeMarker(root, f.ID, stateRoot); err != nil {
+		return true, err
+	}
+	if m, err := markerIn(root); err != nil || m.ID != f.ID {
+		return true, ErrFolderNotPrivate
+	}
+	if err := excludeFromBackupsAndIndexing(root); err != nil {
+		slog.WarnContext(ctx, "exclude worker placement folder from backups and indexing", "path", f.Path, "err", err)
+	}
+	return true, nil
+}
+
+func writeExclusions(folder *os.Root) error {
 	var errs []error
-	for _, folder := range registry.Folders {
-		if err := ctx.Err(); err != nil {
-			return report, err
-		}
-		if !Reachable(folder) {
-			report.Unavailable = append(report.Unavailable, folder.Path)
-			continue
-		}
-		if err := release(ctx, stateRoot, folder); err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		report.Removed = append(report.Removed, folder.Path)
+	for name, content := range exclusionFiles() {
+		errs = append(errs, writeFolderFile(folder, name, []byte(content)))
 	}
-	return report, errors.Join(errs...)
+	return errors.Join(errs...)
 }
