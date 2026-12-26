@@ -28,10 +28,10 @@ const (
 // Manager owns per-root declaration stores, default extractor registration, and
 // coordinated lifecycle/invalidation operations.
 type Manager struct {
-	host        Host
-	mu          sync.Mutex
-	stores      map[string]*Store
-	extractor   DeclarationExtractor
+	host         Host
+	mu           sync.Mutex
+	stores       map[string]*Store
+	extractor    DeclarationExtractor
 	openDBCount  atomic.Int64
 	beforeOpen   func(fsPath string) error
 	readMetaHook func(context.Context, *sql.DB) (metaRecord, error)
