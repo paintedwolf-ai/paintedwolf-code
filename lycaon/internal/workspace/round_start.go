@@ -33,7 +33,7 @@ func RoundStart(ctx context.Context, root string) (string, error) {
 	return id, err
 }
 
-func changesSincePublication(ctx context.Context, root, id string) ([]layeredfs.QualifiedPath, error) {
+func changesSincePublication(ctx context.Context, root, id string) (paths []layeredfs.QualifiedPath, err error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
 	if err != nil {
 		return nil, err
@@ -67,12 +67,6 @@ func changesSincePublication(ctx context.Context, root, id string) ([]layeredfs.
 		if err := checkMaterializedRepositories(root, layered); err != nil {
 			return nil, err
 		}
-	}
-	return comparePublication(ctx, view, start)
-}
-
-func comparePublication(ctx context.Context, view *adapter.PreparedView, start checkpoint.Manifest) (paths []layeredfs.QualifiedPath, err error) {
-	if view.Facts.PreparationKind == adapter.PreparationMaterialized {
 		var release func() error
 		_, release, err = adapter.NewEagerCopyAdapter().CheckpointBarrier(ctx, view.ViewID)
 		if err != nil {

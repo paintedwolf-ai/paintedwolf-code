@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -51,14 +52,26 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string, save
 		return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 	}
 	if err := evictTree(ctx, branchRoot, func(clear func(BranchEvidence) error) error {
-		return storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear)
+		// Recovery registers a connection even for a copy. Settle it
+		// under exclusive use before asking for disconnected storage.
+		materialized := isMaterializedBranch(branchRoot)
+		if materialized {
+			if err := m.settleMaterializedRuntime(ctx, branchRoot); err != nil {
+				return err
+			}
+		}
+		if err := storageForBranch(m.branchRoot, branchRoot, coord).evictCheckpointStorage(ctx, clear); err != nil {
+			return err
+		}
+		releaseBranchClaimState(branchRoot)
+		if materialized {
+			return os.RemoveAll(filepath.Join(enginepaths.MetaDirForBranchRoot(branchRoot), enginepaths.WorkerBacking.Name()))
+		}
+		return nil
 	}); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
-		return err
-	}
-	if err := m.settleEvictedMaterializedView(ctx, branchRoot); err != nil {
 		return err
 	}
 	m.advanceIncarnation(branchRoot)
