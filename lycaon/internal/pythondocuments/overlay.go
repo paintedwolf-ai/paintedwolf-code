@@ -201,7 +201,7 @@ func (a *OverlayAdapter) Pins() *RevisionPinTable {
 // keepTextLocked makes Close responsible for a file-backed text while a handle
 // is open on it.
 func (a *OverlayAdapter) keepTextLocked(text *Text) *Text {
-	if text != nil && text.isFileBacked() {
+	if text != nil && text.reopen != nil {
 		a.texts[text] = struct{}{}
 	}
 	return text
