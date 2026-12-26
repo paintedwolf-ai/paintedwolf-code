@@ -177,7 +177,7 @@ func TestPlacedGitPreparationRestartsBeforeInstall(t *testing.T) {
 	testutil.FailErr(t, "destroy restarted branch", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 }
 
-func TestPlacedGitRejectsSplitTargetsWithoutRemovingAnotherSeed(t *testing.T) {
+func TestPlacedGitRejectsSplitPlacementWithoutRemovingAnotherSeed(t *testing.T) {
 	volume, ran := testvolume.Shared(t, testvolume.Movable)
 	if ran {
 		return
@@ -198,12 +198,21 @@ func TestPlacedGitRejectsSplitTargetsWithoutRemovingAnotherSeed(t *testing.T) {
 	before := volumeListing(t, meta)
 	req.ViewID = "split"
 	req.PristineDir = filepath.Join(meta, "split")
-	req.TargetRootDirs = map[string]string{"one": volume.Dir(t, "other"), "two": t.TempDir()}
-	req.Grants = append(req.Grants, adapter.RootGrant{RootID: "two", SourcePath: source})
+	req.TargetRootDirs = map[string]string{"one": t.TempDir()}
 	_, err = adp.Prepare(t.Context(), req)
 	var refusal *adapter.AdapterError
 	if !errors.As(err, &refusal) || refusal.ReasonCode != adapter.ReasonInvalidSelection {
-		t.Fatalf("split targets: %v", err)
+		t.Fatalf("split placement: %v", err)
+	}
+	req.ViewID = "failed"
+	req.PristineDir = filepath.Join(meta, "failed")
+	req.TargetRootDirs = map[string]string{"one": volume.Dir(t, "other")}
+	fail := errors.New("seed interrupted")
+	req.SeedGitInit = func(context.Context, adapter.SeedGitRepoSpec) (adapter.SeedGitInitResult, error) {
+		return adapter.SeedGitInitResult{}, fail
+	}
+	if _, err := adp.Prepare(t.Context(), req); !errors.Is(err, fail) {
+		t.Fatalf("interrupted seed: %v", err)
 	}
 	if after := volumeListing(t, meta); !maps.Equal(before, after) {
 		t.Fatalf("metadata before and after failed preparation: %v, %v", before, after)
