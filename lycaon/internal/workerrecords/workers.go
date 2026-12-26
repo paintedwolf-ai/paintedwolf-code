@@ -71,7 +71,7 @@ func workerFromRow(w db.Workers) (Worker, error) {
 func roster(rows []db.Workers) ([]Worker, error) {
 	out := make([]Worker, 0, len(rows))
 	for _, row := range rows {
-		w, err := identity(workerFromRow(row))
+		w, err := projectIdentity(workerFromRow(row))
 		if err != nil {
 			return nil, err
 		}
@@ -300,7 +300,7 @@ func (s *Store) ResolveHistoryIdentity(ctx context.Context, actor Actor, identit
 	if err != nil {
 		return Worker{}, err
 	}
-	return identity(s.Worker(ctx, actor, id))
+	return projectIdentity(s.Worker(ctx, actor, id))
 }
 
 // Resolve finds a worker by name in the actor's own session.
@@ -320,10 +320,10 @@ func (s *Store) Resolve(ctx context.Context, actor Actor, name string) (Worker, 
 
 // ResolveIdentity keeps a damaged worker addressable for stop and history.
 func (s *Store) ResolveIdentity(ctx context.Context, actor Actor, name string) (Worker, error) {
-	return identity(s.Resolve(ctx, actor, name))
+	return projectIdentity(s.Resolve(ctx, actor, name))
 }
 
-func identity(w Worker, err error) (Worker, error) {
+func projectIdentity(w Worker, err error) (Worker, error) {
 	if w.Damage != nil && err == w.Damage {
 		return w, nil
 	}
