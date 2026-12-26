@@ -241,7 +241,7 @@ var detectionPacks = []invariants.Invariant{{
 				continue
 			}
 			det, _ := raw["detection"].(map[string]any)
-			var hasToolList, hasTargetFile bool
+			var hasToolList, hasTargetFile, hasWrittenFile bool
 			for key, value := range det {
 				sel, ok := value.(map[string]any)
 				if key == "condition" || !ok {
@@ -252,6 +252,9 @@ var detectionPacks = []invariants.Invariant{{
 					if base == "TargetFile" {
 						hasTargetFile = true
 					}
+					if base == "WrittenFile" {
+						hasWrittenFile = true
+					}
 					if base == "Tool" {
 						if list, ok := v.([]any); ok && len(list) > 1 {
 							hasToolList = true
@@ -261,6 +264,11 @@ var detectionPacks = []invariants.Invariant{{
 			}
 			if hasToolList && hasTargetFile {
 				r.Report("%s pairs a Tool list with TargetFile; select WrittenFile instead", f.Rel)
+			}
+			if strings.Contains(f.Rel, "/credential-stores/rules/") || strings.Contains(f.Rel, "/key-material/rules/") {
+				if hasTargetFile || !hasWrittenFile {
+					r.Report("%s is a floor write rule and must select on WrittenFile rather than TargetFile", f.Rel)
+				}
 			}
 		}
 	},

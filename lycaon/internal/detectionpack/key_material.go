@@ -8,8 +8,8 @@ import (
 )
 
 // KeyMaterialPackID names the pack that catalogues private keys and the stores
-// that decrypt them. Any pack may match on TargetFile; only this one answers
-// "what is key material".
+// that decrypt them. Any pack may match on WrittenFile or TargetFile; only this
+// one answers "what is key material".
 const KeyMaterialPackID = "key-material"
 
 // BundledKeyMaterialPaths returns the home-relative paths the shipped
@@ -59,7 +59,7 @@ func osCredentialStoresFromRules(rules []Rule) (OSCredentialStores, error) {
 			readable = append(readable, rule)
 		}
 	}
-	return OSCredentialStores{Paths: targetFilePathsFromRules(stores), Readable: targetFilePathsFromRules(readable)}, nil
+	return OSCredentialStores{Paths: floorFilePathsFromRules(stores), Readable: floorFilePathsFromRules(readable)}, nil
 }
 
 // bundledFloorPaths loads a write-floor pack whole: a rule that does not parse
@@ -69,9 +69,9 @@ func bundledFloorPaths(packID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := targetFilePathsFromRules(pack.Rules)
+	paths := floorFilePathsFromRules(pack.Rules)
 	if len(paths) == 0 {
-		return nil, fmt.Errorf("bundled %s pack names no TargetFile paths", packID)
+		return nil, fmt.Errorf("bundled %s pack names no WrittenFile or TargetFile paths", packID)
 	}
 	return paths, nil
 }

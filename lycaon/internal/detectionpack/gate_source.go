@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -156,6 +157,11 @@ func writtenFiles(action hitl.ProposedAction) []string {
 	for _, file := range action.ActionFiles() {
 		if file.Change != hitl.FileRead && file.Change != hitl.FileStaging {
 			written = append(written, file.Named, file.Path)
+		}
+	}
+	for _, access := range action.Invocation.ApprovedFileAccess {
+		if access.Access == pathgrant.AccessWrite && access.Path != "" {
+			written = append(written, access.Path)
 		}
 	}
 	return written

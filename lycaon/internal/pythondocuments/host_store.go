@@ -47,7 +47,7 @@ type EditorBridge interface {
 // CoupledMoveReviewer is optionally implemented by EditorBridge to ask once for
 // both halves of a move onto an open editor document before either half commits.
 type CoupledMoveReviewer interface {
-	ReviewOpenMove(ctx context.Context, srcRootID, srcRel string, srcBytes []byte, dstRootID, dstBranch, dstRel string, dstBaseRev DocumentRevision, payload []byte) (context.Context, error)
+	ReviewOpenMove(ctx context.Context, srcRootID, srcRel string, dstRootID, dstBranch, dstRel string, dstBaseRev DocumentRevision, payload []byte) (context.Context, error)
 }
 
 // MutationDoor adapts HostDocumentStore publication onto Painted Wolf's single
@@ -484,7 +484,7 @@ func (s *HostDocumentStore) PublishMove(ctx context.Context, req PublishMoveRequ
 		reviewCtx := ctx
 		if reviewer, ok := s.editor.(CoupledMoveReviewer); ok {
 			var reviewErr error
-			reviewCtx, reviewErr = reviewer.ReviewOpenMove(ctx, req.Source.RootID, cleanRelPath(req.Source.RelPath), plan.SourceBytes, req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, plan.Payload)
+			reviewCtx, reviewErr = reviewer.ReviewOpenMove(ctx, req.Source.RootID, cleanRelPath(req.Source.RelPath), req.Target.RootID, req.Target.Branch, rel, req.TargetBaseRevision, plan.Payload)
 			if reviewErr != nil {
 				return PublishResult{}, reviewErr
 			}

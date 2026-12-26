@@ -17,7 +17,7 @@ tags:
 level: high
 detection:
   selection_target:
-    TargetFile|contains:
+    WrittenFile|contains:
       # Directory prefixes give the ask its reach. The named files below give a
       # grant its precision: a refused write is usually the temporary sibling a
       # save creates, and it resolves to the target by sharing its name.

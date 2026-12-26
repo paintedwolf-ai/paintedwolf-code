@@ -1,9 +1,14 @@
 package detectionpack
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/hitl"
+	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -33,5 +38,140 @@ func TestReadableStoreMustBeAnOSCredentialStore(t *testing.T) {
 	rules := []Rule{{ID: "readable-only", Supported: true, Tags: []string{TagOSCredentialStoreReadable}}}
 	if _, err := osCredentialStoresFromRules(rules); err == nil {
 		t.Fatal("a readable store outside the OS credential stores was accepted")
+	}
+}
+
+func TestFloorWriteRulesIgnoreReadsMatchWritesAndPreserveLegacyTargetFileOverlays(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	credPaths, err := BundledCredentialStorePaths()
+	testutil.FailErr(t, "BundledCredentialStorePaths", err)
+	keyPaths, err := BundledKeyMaterialPaths()
+	testutil.FailErr(t, "BundledKeyMaterialPaths", err)
+	for _, want := range []string{"~/.aws/", "~/.docker/config.json", "~/.npmrc"} {
+		if !slices.Contains(credPaths, want) {
+			t.Fatalf("BundledCredentialStorePaths missing %q: %v", want, credPaths)
+		}
+	}
+	for _, want := range []string{"~/.ssh/", "~/.gnupg/", "~/.password-store/"} {
+		if !slices.Contains(keyPaths, want) {
+			t.Fatalf("BundledKeyMaterialPaths missing %q: %v", want, keyPaths)
+		}
+	}
+
+	// A user overlay rule extending credential-stores with legacy TargetFile still extends the floor.
+	overlayDir := t.TempDir()
+	ruleDir := filepath.Join(overlayDir, "detection-packs", CredentialStorePackID, "rules")
+	testutil.FailErr(t, "mkdir overlay rules", os.MkdirAll(ruleDir, 0o755))
+	legacyRule := `title: Custom CLI store
+id: 11111111-2222-4333-8444-555555555555
+status: stable
+logsource: {product: lycaon, service: tool_exec}
+detection:
+  selection:
+    TargetFile|contains:
+      - '~/.custom-cli/token'
+  condition: selection
+level: low
+tags: [lycaon.effect.local]
+`
+	testutil.FailErr(t, "write legacy overlay rule", os.WriteFile(filepath.Join(ruleDir, "custom.yml"), []byte(legacyRule), 0o644))
+	cat, err := LoadCatalog(LoadOptions{DeviceConfigDir: overlayDir})
+	testutil.FailErr(t, "LoadCatalog with overlay", err)
+	matcher := NewMatcher(cat, gate.PostureStrict)
+	if !slices.Contains(matcher.CredentialStorePaths(), "~/.custom-cli/token") {
+		t.Fatalf("CredentialStorePaths did not include legacy TargetFile overlay: %v", matcher.CredentialStorePaths())
+	}
+
+	source := NewGateSource(matcher)
+	awsConfig := filepath.Join(home, ".aws", "config")
+	awsCreds := filepath.Join(home, ".aws", "credentials")
+	awsTemp := filepath.Join(home, ".aws", ".tmp-credentials88123")
+	sshKey := filepath.Join(home, ".ssh", "id_ed25519")
+
+	isFloorMatch := func(m hitl.DetectionMatch) bool {
+		return m.PackID == CredentialStorePackID || m.PackID == KeyMaterialPackID
+	}
+
+	// Reading protected files must not match the ten floor write rules.
+	for _, readAction := range []struct {
+		name   string
+		action hitl.ProposedAction
+	}{
+		{
+			name: "builtin read aws config",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "read", Files: []string{awsConfig},
+				NativePathTargets: []hitl.NativePathTarget{{Path: awsConfig, Write: false}},
+			}},
+		},
+		{
+			name: "installed program reading aws config",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "command", Args: map[string]any{"command": "cat " + awsConfig},
+				Files:             []string{awsConfig},
+				NativePathTargets: []hitl.NativePathTarget{{Path: awsConfig, Write: false}},
+			}},
+		},
+		{
+			name: "installed program reading ssh key",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "command", Args: map[string]any{"command": "cat " + sshKey},
+				Files:             []string{sshKey},
+				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: false}},
+			}},
+		},
+	} {
+		if m, ok := source.Match(readAction.action); ok && isFloorMatch(m) {
+			t.Errorf("%s matched floor write rule %s/%s", readAction.name, m.PackID, m.RuleID)
+		}
+	}
+
+	// Writing, replacing, and deleting match through both built-in tools and installed programs,
+	// and a refused write retried with ApprovedFileAccess matches too.
+	for _, writeCase := range []struct {
+		name     string
+		action   hitl.ProposedAction
+		wantPack string
+	}{
+		{
+			name: "builtin write aws credentials",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "write", Files: []string{awsCreds},
+				NativePathTargets: []hitl.NativePathTarget{{Path: awsCreds, Write: true, Change: hitl.FileContent}},
+			}},
+			wantPack: CredentialStorePackID,
+		},
+		{
+			name: "builtin delete ssh key",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "delete", Files: []string{sshKey},
+				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileRemove}},
+			}},
+			wantPack: KeyMaterialPackID,
+		},
+		{
+			name: "installed program replacing ssh key",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool: "command", Args: map[string]any{"command": "mv tmp " + sshKey},
+				Files:             []string{sshKey},
+				NativePathTargets: []hitl.NativePathTarget{{Path: sshKey, Write: true, Change: hitl.FileReplace}},
+			}},
+			wantPack: KeyMaterialPackID,
+		},
+		{
+			name: "refused write retried for aws configure temp sibling",
+			action: hitl.ProposedAction{Invocation: hitl.ActionInvocation{
+				Tool:               "command",
+				Args:               map[string]any{"command": "aws configure set aws_access_key_id AKIA"},
+				ApprovedFileAccess: []pathgrant.Path{{Path: awsTemp, Access: pathgrant.AccessWrite}},
+			}},
+			wantPack: CredentialStorePackID,
+		},
+	} {
+		m, ok := source.Match(writeCase.action)
+		if !ok || m.PackID != writeCase.wantPack {
+			t.Errorf("%s: Match = (%+v, %v), want pack %q", writeCase.name, m, ok, writeCase.wantPack)
+		}
 	}
 }

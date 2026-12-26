@@ -1,59 +1,69 @@
-# These rules match the paths an action names, so fixtures carry target_files as
-# well as a command line. Paths are home-relative — the form the event projection
-# produces.
+# These rules match the paths an action writes, so positive fixtures carry
+# written_files and read-only negatives carry target_files. Paths are
+# home-relative — the form the event projection produces.
 fixtures:
 - rule: private-keys
   positive:
   - command: ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519
-    target_files: ['~/.ssh/id_ed25519']
+    written_files: ['~/.ssh/id_ed25519']
   # The config selects which identity later connections present, so it is key
   # material even with no key bytes in it.
   - command: printf 'IdentityFile ~/.ssh/other' >> ~/.ssh/config
-    target_files: ['~/.ssh/config']
+    written_files: ['~/.ssh/config']
   - command: gpg --import leaked.asc
-    target_files: ['~/.gnupg/private-keys-v1.d/AABB.key']
+    written_files: ['~/.gnupg/private-keys-v1.d/AABB.key']
   negative:
   - command: ssh-keygen -t ed25519 -f ./deploy_key
-    target_files: ['~/code/app/deploy_key']
+    written_files: ['~/code/app/deploy_key']
   - command: ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 --help
-    target_files: ['~/.ssh/id_ed25519']
+    written_files: ['~/.ssh/id_ed25519']
+  - command: cat ~/.ssh/config
+    target_files: ['~/.ssh/config']
 - rule: encryption-identities
   positive:
   - command: age-keygen -o ~/.age/keys.txt
-    target_files: ['~/.age/keys.txt']
+    written_files: ['~/.age/keys.txt']
   - command: sops --encrypt secrets.yaml
-    target_files: ['~/.config/sops/age/keys.txt']
+    written_files: ['~/.config/sops/age/keys.txt']
   - command: docker trust key generate release
-    target_files: ['~/.docker/trust/private/abc.key']
+    written_files: ['~/.docker/trust/private/abc.key']
   negative:
   - command: sops --encrypt secrets.yaml
-    target_files: ['~/code/app/secrets.enc.yaml']
+    written_files: ['~/code/app/secrets.enc.yaml']
   - command: age-keygen -o ~/.age/keys.txt --help
+    written_files: ['~/.age/keys.txt']
+  - command: cat ~/.age/keys.txt
     target_files: ['~/.age/keys.txt']
 - rule: password-stores
   positive:
   - command: pass insert work/deploy
-    target_files: ['~/.password-store/work/deploy.gpg']
+    written_files: ['~/.password-store/work/deploy.gpg']
   negative:
   - command: pass show work/deploy > notes.txt
-    target_files: ['~/code/app/notes.txt']
+    written_files: ['~/code/app/notes.txt']
   - command: pass insert work/deploy --help
+    written_files: ['~/.password-store/work/deploy.gpg']
+  - command: cat ~/.password-store/work/deploy.gpg
     target_files: ['~/.password-store/work/deploy.gpg']
 - rule: os-keychains
   positive:
   - command: security add-generic-password -s api -w hunter2
-    target_files: ['~/Library/Keychains/login.keychain-db']
+    written_files: ['~/Library/Keychains/login.keychain-db']
   - command: cmdkey /add:github.com /user:dev /pass:secret
-    target_files: ['~/AppData/Local/Microsoft/Credentials/DFBE70A7E5CC19A398EBF1B96859CE5D']
+    written_files: ['~/AppData/Local/Microsoft/Credentials/DFBE70A7E5CC19A398EBF1B96859CE5D']
   negative:
   - command: security add-generic-password -s api -w hunter2 --help
+    written_files: ['~/Library/Keychains/login.keychain-db']
+  - command: cat ~/Library/Keychains/login.keychain-db
     target_files: ['~/Library/Keychains/login.keychain-db']
 - rule: os-secret-services
   positive:
   - command: secret-tool store --label=api service api
-    target_files: ['~/.local/share/keyrings/login.keyring']
+    written_files: ['~/.local/share/keyrings/login.keyring']
   - command: cp wallet.kwl ~/.local/share/kwalletd/kdewallet.kwl
-    target_files: ['~/.local/share/kwalletd/kdewallet.kwl']
+    written_files: ['~/.local/share/kwalletd/kdewallet.kwl']
   negative:
   - command: cp wallet.kwl ~/.local/share/kwalletd-backup/kdewallet.kwl
-    target_files: ['~/.local/share/kwalletd-backup/kdewallet.kwl']
+    written_files: ['~/.local/share/kwalletd-backup/kdewallet.kwl']
+  - command: cat ~/.local/share/keyrings/login.keyring
+    target_files: ['~/.local/share/keyrings/login.keyring']

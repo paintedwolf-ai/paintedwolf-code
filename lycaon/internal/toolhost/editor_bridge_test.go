@@ -25,8 +25,9 @@ import (
 type pythonEditorDocsStub struct {
 	mu        sync.Mutex
 	docs      map[string]*tools.EditorDocumentText
-	pubErr    error
-	saved     bool
+	pubErr     error
+	previewErr error
+	saved      bool
 	applied   int
 	applyHook func(tools.EditorDocumentEdit) (tools.EditorDocumentApplied, error)
 }
@@ -87,6 +88,9 @@ func (*pythonEditorDocsStub) AgentReadBase(context.Context, string, string, stri
 func (s *pythonEditorDocsStub) PreviewAgentEdits(_ context.Context, _ string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.previewErr != nil {
+		return nil, s.previewErr
+	}
 	out := make([]tools.EditorDocumentPreview, 0, len(edits))
 	for _, edit := range edits {
 		for _, doc := range s.docs {
@@ -756,5 +760,78 @@ func TestPublishDraftReceiptMatchesCaptureAcrossUnsavedNewFileAndCRLF(t *testing
 				t.Fatalf("after second write: receipt %+v != capture %+v (Matches=%v)", rev2, fresh2, rev2.Matches(fresh2))
 			}
 		})
+	}
+}
+
+func TestReviewOpenMoveReportsRevisionConflictWhenTargetSavedExternally(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	srcPath := filepath.Join(dir, "src.txt")
+	dstPath := filepath.Join(dir, "dst.txt")
+	testutil.FailErr(t, "seed src", os.WriteFile(srcPath, []byte("from-src\n"), 0o644))
+	testutil.FailErr(t, "seed dst", os.WriteFile(dstPath, []byte("old-disk\n"), 0o644))
+
+	oldSHA := pythondocuments.SHA256Hex([]byte("old-disk\n"))
+	newSHA := pythondocuments.SHA256Hex([]byte("externally-saved\n"))
+
+	docs := newPythonEditorDocsStub()
+	docs.docs["r1/dst.txt"] = &tools.EditorDocumentText{
+		ID:         "doc-dst",
+		RootID:     "r1",
+		Path:       "dst.txt",
+		Revision:   2,
+		BaseSHA256: oldSHA,
+		Text:       "old-disk\n",
+	}
+	docs.previewErr = &tools.EditorFileChanged{
+		RootID:          "r1",
+		DocumentID:      "doc-dst",
+		CurrentRevision: 3,
+		DiskSHA256:      newSHA,
+	}
+
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{ProjectID: "proj-1", SessionID: "sess-1", ToolCallID: "call-move-conflict"},
+		Source: tools.InvocationSource{
+			SourceWorkspaceKind: api.SourceWorkspaceKindProject,
+			ActiveRootID:        "r1",
+			Roots:               []projectroot.RootRef{{ID: "r1", Path: dir, IsPrimary: true}},
+			EditorDocuments:     docs,
+		},
+	}
+	bridge := NewEditorDocumentsBridge(tc).(pythondocuments.CoupledMoveReviewer)
+	expectedRev := pythondocuments.DocumentRevision{
+		RootID:           "r1",
+		DocumentID:       "doc-dst",
+		DocumentRevision: "2",
+		DiskSHA256:       oldSHA,
+	}
+
+	_, err := bridge.ReviewOpenMove(ctx, "r1", "src.txt", "r1", "", "dst.txt", expectedRev, []byte("from-src\n"))
+	var conflictErr *pythondocuments.RevisionConflictError
+	if !errors.As(err, &conflictErr) {
+		t.Fatalf("ReviewOpenMove err = %v, want *pythondocuments.RevisionConflictError", err)
+	}
+	if conflictErr.Conflict.Target.RelPath != "dst.txt" || conflictErr.Conflict.Target.DocumentID != "doc-dst" {
+		t.Fatalf("conflict target = %+v, want dst.txt / doc-dst", conflictErr.Conflict.Target)
+	}
+	if conflictErr.Conflict.ExpectedRevision != expectedRev.Identity() {
+		t.Fatalf("expected revision = %q, want %q", conflictErr.Conflict.ExpectedRevision, expectedRev.Identity())
+	}
+	wantActual := (pythondocuments.DocumentRevision{
+		RootID:           "r1",
+		DocumentID:       "doc-dst",
+		DocumentRevision: "3",
+		DiskSHA256:       newSHA,
+	}).Identity()
+	if conflictErr.Conflict.ActualRevision != wantActual {
+		t.Fatalf("actual revision = %q, want %q", conflictErr.Conflict.ActualRevision, wantActual)
+	}
+	// Both source and destination remain untouched on disk.
+	if got, rErr := os.ReadFile(srcPath); rErr != nil || string(got) != "from-src\n" {
+		t.Fatalf("src.txt = %q, %v", got, rErr)
+	}
+	if got, rErr := os.ReadFile(dstPath); rErr != nil || string(got) != "old-disk\n" {
+		t.Fatalf("dst.txt = %q, %v", got, rErr)
 	}
 }

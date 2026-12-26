@@ -100,23 +100,7 @@ func (b *editorDocumentsBridge) PublishDraft(
 	}
 	res, beforeDoc, err := b.applyReviewed(ctx, rootID, relPath, edit, pythondocuments.SHA256Hex(data))
 	if err != nil {
-		var fileChanged *tools.EditorFileChanged
-		if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
-			return pythondocuments.DocumentRevision{}, true, &pythondocuments.RevisionConflictError{
-				Conflict: pythonruntime.RevisionConflict{
-					Target: pythonruntime.CanonicalTarget{
-						Namespace:  pythonruntime.NamespaceWorkspace,
-						RootID:     rootID,
-						Branch:     branch,
-						DocumentID: doc.ID,
-						RelPath:    relPath,
-					},
-					ExpectedRevision: baseRev.Identity(),
-					ActualRevision:   conflictActualRevision(doc.ID, err),
-				},
-			}
-		}
-		return pythondocuments.DocumentRevision{}, true, err
+		return pythondocuments.DocumentRevision{}, true, editorRefusalAsConflict(rootID, branch, relPath, doc.ID, baseRev, err)
 	}
 	if _, ok := native.DecodeEditableText(data); ok {
 		var before *string
@@ -140,7 +124,6 @@ func (b *editorDocumentsBridge) PublishDraft(
 func (b *editorDocumentsBridge) ReviewOpenMove(
 	ctx context.Context,
 	srcRootID, srcRel string,
-	_ []byte,
 	dstRootID, dstBranch, dstRel string,
 	dstBaseRev pythondocuments.DocumentRevision,
 	payload []byte,
@@ -165,7 +148,7 @@ func (b *editorDocumentsBridge) ReviewOpenMove(
 	dstResolved := projectpaths.Resolved{Abs: filepath.Join(dstRoot.Path, filepath.FromSlash(dstRel)), DisplayPath: dstRel, ScopeRel: dstRel, Root: dstRoot}
 	previews, err := b.docs.PreviewAgentEdits(ctx, b.projectID, []tools.EditorDocumentEdit{edit})
 	if err != nil {
-		return ctx, err
+		return ctx, editorRefusalAsConflict(dstRootID, dstBranch, dstRel, doc.ID, dstBaseRev, err)
 	}
 	if err := verifyPreviewMatchesBytes(previews[0], pythondocuments.SHA256Hex(payload)); err != nil {
 		return ctx, err
@@ -266,6 +249,29 @@ func (b *editorDocumentsBridge) applyReviewed(ctx context.Context, rootID, relPa
 	edit.ReviewedRevision = previews[0].Before.Revision
 	applied, err := b.docs.ApplyAgentEdit(ctx, b.projectID, edit)
 	return applied, previews[0].Before, err
+}
+
+func editorRefusalAsConflict(rootID, branch, relPath, docID string, baseRev pythondocuments.DocumentRevision, err error) error {
+	if err == nil {
+		return nil
+	}
+	var fileChanged *tools.EditorFileChanged
+	if errors.Is(err, tools.ErrEditorDocumentMoved) || errors.Is(err, tools.ErrEditorExecutionConflict) || errors.As(err, &fileChanged) {
+		return &pythondocuments.RevisionConflictError{
+			Conflict: pythonruntime.RevisionConflict{
+				Target: pythonruntime.CanonicalTarget{
+					Namespace:  pythonruntime.NamespaceWorkspace,
+					RootID:     rootID,
+					Branch:     branch,
+					DocumentID: docID,
+					RelPath:    relPath,
+				},
+				ExpectedRevision: baseRev.Identity(),
+				ActualRevision:   conflictActualRevision(docID, err),
+			},
+		}
+	}
+	return err
 }
 
 func conflictActualRevision(fallbackDocID string, err error) string {
