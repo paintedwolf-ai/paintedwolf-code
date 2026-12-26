@@ -51,8 +51,8 @@ INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, 
 VALUES ('worker-one', ?, 'root', 'researcher', 'complete', 'inspect', 'inspect', '2026-01-01T00:00:00Z');
 INSERT INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
 VALUES ('w-1', ?, 'root', 'scout', 'researcher', 'read', 'op-w-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-INSERT INTO worker_rounds (worker_id, ordinal, job_id, brief, operation_id, created_at, settled_at)
-VALUES ('w-1', 1, 'worker-one', 'inspect', 'op-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, brief, operation_id, created_at, settled_at)
+VALUES ('w-1', 1, 'worker-one', 'local', 'inspect', 'op-1', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
 INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
 VALUES ('scout#1', 'worker-one', 'complete', '{"status":"complete","summary":"found it"}', '2026-01-01T00:00:01Z');
 INSERT INTO worker_result_presentations (result_id, notice_id) VALUES ('scout#1', 'notice-1');

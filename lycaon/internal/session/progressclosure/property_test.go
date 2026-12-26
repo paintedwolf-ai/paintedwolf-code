@@ -151,7 +151,7 @@ func runProgressClosureProperty(t *testing.T, pipeline *oar.GuardPipeline, seed 
 		attemptStatus := "succeeded"
 		switch status {
 		case "failed":
-			jobRowStatus, resRowStatus, attemptStatus = "failed", "failed", "failed"
+			jobRowStatus, resRowStatus, attemptStatus = "failed", "failed", "terminal_failed"
 		case "canceled":
 			jobRowStatus, resRowStatus, attemptStatus = "canceled", "canceled", "canceled"
 		}
@@ -358,10 +358,10 @@ func runProgressClosureProperty(t *testing.T, pipeline *oar.GuardPipeline, seed 
 			viaSummary := rng.IntN(2) == 0
 			finishWorker(st, damaged, viaSummary)
 
-		case 2: // present subset of unpresented jobs with a settled reply
+		case 2: // present subset of unpresented jobs whose message is still in history
 			var unpresented []*trackedJob
 			for _, j := range jobs {
-				if !j.presented {
+				if !j.presented && (j.noticeID != "" || j.summaryID != "") {
 					unpresented = append(unpresented, j)
 				}
 			}

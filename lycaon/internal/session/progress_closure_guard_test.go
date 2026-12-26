@@ -37,16 +37,18 @@ func seedPresentedWorkerResult(t *testing.T, repos *sessionstore.Repositories, r
 	t.Helper()
 	ctx := t.Context()
 	db := repos.DB()
-	_, _ = db.ExecContext(ctx, `INSERT OR IGNORE INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, root_session_id)
-VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?)`,
-		rootID, testdbseed.DefaultProjectID, rootID)
+	var exists int
+	_ = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE id = ?`, rootID).Scan(&exists)
+	if exists == 0 {
+		testdbseed.InsertSession(t, db, rootID, testdbseed.DefaultProjectID)
+	}
 	_, err := db.ExecContext(ctx, `
 INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
 VALUES (?, ?, ?, 'implementer', 'complete', 'do work', 'do work', '2026-01-01T00:00:00Z');
 INSERT OR IGNORE INTO workers (id, project_id, session_id, name, agent_type, scope_mode, operation_id, created_at, updated_at)
 VALUES (?, ?, ?, ?, 'implementer', 'write', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-INSERT INTO worker_rounds (worker_id, ordinal, job_id, brief, operation_id, created_at, settled_at)
-VALUES (?, COALESCE((SELECT MAX(ordinal)+1 FROM worker_rounds WHERE worker_id = ?), 1), ?, 'do work', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
+INSERT INTO worker_rounds (worker_id, ordinal, job_id, execution_target, brief, operation_id, created_at, settled_at)
+VALUES (?, COALESCE((SELECT MAX(ordinal)+1 FROM worker_rounds WHERE worker_id = ?), 1), ?, 'local', 'do work', ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z');
 INSERT INTO worker_results (id, worker_job_id, status, result_json, created_at)
 VALUES (?, ?, 'complete', '{"status":"complete","summary":"finished"}', '2026-01-01T00:00:01Z');
 INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, ?);
