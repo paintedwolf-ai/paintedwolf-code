@@ -68,15 +68,26 @@ func newResumeFixture(t *testing.T) *resumeFixture {
 		f.waits, ports.Waits = waits, waits
 		return commandprogram.Evaluate(ctx, plan, ports)
 	}
-	testutil.FailErr(t, "create a directory to enter", os.Mkdir(filepath.Join(f.Dir, "sub"), 0o755))
+	testutil.FailErr(t, "create a directory to enter", os.MkdirAll(filepath.Join(f.Dir, "sub", "a"), 0o755))
+	testutil.FailErr(t, "create a second directory to enter", os.MkdirAll(filepath.Join(f.Dir, "sub", "b"), 0o755))
 	return f
 }
 
 // park runs source until its call parks, and returns what it waits for.
 func (f *resumeFixture) park(t *testing.T, source string) (*recordedPark, commandprogram.WaitState) {
 	t.Helper()
+	return f.parkIn(t, source, "")
+}
+
+// parkIn runs source with optional cwd until its call parks.
+func (f *resumeFixture) parkIn(t *testing.T, source, cwd string) (*recordedPark, commandprogram.WaitState) {
+	t.Helper()
 	f.waits = nil
-	done := f.start(t, map[string]any{"command": source})
+	args := map[string]any{"command": source}
+	if cwd != "" {
+		args["cwd"] = cwd
+	}
+	done := f.start(t, args)
 	var parked *recordedPark
 	for parked == nil {
 		select {
@@ -131,11 +142,16 @@ func (f *resumeFixture) end(t *testing.T, parked *recordedPark) command.ProgramO
 // was in and the way to continue it.
 func (f *resumeFixture) interrupted(t *testing.T, source string, after time.Duration) (command.ProgramOutcome, commandprogram.WaitState) {
 	t.Helper()
-	parked, state := f.park(t, source)
+	return f.interruptedIn(t, source, "", after)
+}
+
+func (f *resumeFixture) interruptedIn(t *testing.T, source, cwd string, after time.Duration) (command.ProgramOutcome, commandprogram.WaitState) {
+	t.Helper()
+	parked, state := f.parkIn(t, source, cwd)
 	f.clock.Advance(after)
 	outcome := decodeOutcome(t, parked.park.Interrupt(t.Context()))
 	if outcome.State != "interrupted" || outcome.Resume == nil || (outcome.Resume.Command == "") == (outcome.Resume.Unavailable == "") {
-		t.Fatalf("interrupting %q gave %+v with resume %+v", source, outcome.State, outcome.Resume)
+		t.Fatalf("interrupting %q (cwd=%q) gave %+v with resume %+v", source, cwd, outcome.State, outcome.Resume)
 	}
 	return outcome, state
 }
@@ -145,23 +161,31 @@ func (f *resumeFixture) interrupted(t *testing.T, source string, after time.Dura
 // print and return what the program does undisturbed.
 func requireResumes(t *testing.T, source string, after time.Duration) {
 	t.Helper()
+	requireResumesIn(t, source, "", after)
+}
+
+func requireResumesIn(t *testing.T, source, cwd string, after time.Duration) {
+	t.Helper()
 	whole := newResumeFixture(t)
-	parked, _ := whole.park(t, source)
+	parked, _ := whole.parkIn(t, source, cwd)
 	want := whole.end(t, parked)
 
 	f := newResumeFixture(t)
-	first, waited := f.interrupted(t, source, after)
+	first, waited := f.interruptedIn(t, source, cwd, after)
 	if first.Resume.Command == "" {
-		t.Fatalf("%q has no resume command: %s", source, first.Resume.Unavailable)
+		t.Fatalf("%q (cwd=%q) has no resume command: %s", source, cwd, first.Resume.Unavailable)
 	}
-	resumed, state := f.park(t, first.Resume.Command)
+	if first.Resume.Cwd != cwd {
+		t.Fatalf("%q (cwd=%q) resume.cwd = %q, want %q", source, cwd, first.Resume.Cwd, cwd)
+	}
+	resumed, state := f.parkIn(t, first.Resume.Command, first.Resume.Cwd)
 	if !slices.Equal(state.Jobs, waited.Jobs) || !state.Until.Equal(waited.Until) {
 		t.Fatalf("%q waited for %+v, but %q waits for %+v", source, waited, first.Resume.Command, state)
 	}
 	rest := f.end(t, resumed)
 	got := strings.ReplaceAll(first.Stdout+rest.Stdout, f.Dir, whole.Dir)
 	if got != want.Stdout || rest.Status != want.Status || rest.State != want.State {
-		t.Fatalf("%q resumed by %q:\ngot %q status %d %s\nwant %q status %d %s", source, first.Resume.Command, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
+		t.Fatalf("%q (cwd=%q) resumed by %q (cwd=%q):\ngot %q status %d %s\nwant %q status %d %s", source, cwd, first.Resume.Command, first.Resume.Cwd, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
 	}
 }
 
@@ -190,14 +214,10 @@ var resumableWaits = []string{
 	`sleep 700 & sleep 900 & wait %1 %2`,
 	`sleep 700 & sleep 900 & wait`,
 	`sleep 900 & timeout 600 wait %1`,
-	`sleep 900 & sleep 600; wait $!`,
-	`sleep 900 & sleep 600; wait`,
 	`sleep 900 | read -t 600 v`,
 	`d=900; s=600; timeout $d sleep $s`,
 	`sleep 900 & job=$!; sleep 600; wait "$job"`,
-	`sleep 900 & wait $!; echo "a & b $!"`,
-	"sleep 900 & wait $!; cat <<'EOF'\na & b\nEOF\necho \"$!\"",
-	"sleep 900 & wait $!; echo hi # &\necho \"$!\"",
+	`sleep 900 & true; sleep 600; echo done`,
 }
 
 func TestInterruptedWaitResumesWithTheTimeLeft(t *testing.T) {
@@ -215,7 +235,7 @@ func TestInterruptedProgramResumesWithItsState(t *testing.T) {
 	}
 	after := []string{
 		`echo "${x-none}"`, `echo "$PWD ${OLDPWD-none}"`, `cd -`, `echo "${a[1]-none}"`, `f() { echo again; }; f`,
-		`sleep 100; echo later`, `false; echo reached`, `echo "$?"`, `y=a:b; echo $y`, `sleep 50 & wait $!; echo done`,
+		`sleep 100; echo later`, `false; echo reached`, `echo "$?"`, `y=a:b; echo $y`, `echo done`,
 	}
 	for seed := range int64(40) {
 		t.Run(fmt.Sprint(seed), func(t *testing.T) {
@@ -252,6 +272,12 @@ func TestInterruptedProgramStatesWhyItCannotResume(t *testing.T) {
 		`sleep 900 & sleep 600; if false; then sleep 1 & fi; wait $!`:      commandprogram.ResumeGapState,
 		`sleep 900 & sleep 600; (sleep 1 &); wait $!`:                      commandprogram.ResumeGapState,
 		`sleep 900 & sleep 600; while false; do sleep 1 & done; wait $!`:   commandprogram.ResumeGapState,
+		`sleep 900 & sleep 600; wait $!`:                                   commandprogram.ResumeGapState,
+		`sleep 900 & sleep 600; wait`:                                      commandprogram.ResumeGapState,
+		`f() { sleep 10 & }; sleep 900 & sleep 600; f; wait $!`:            commandprogram.ResumeGapState,
+		`sleep 600; jobs`:                                                  commandprogram.ResumeGapState,
+		`sleep 600; eval 'echo hi'`:                                        commandprogram.ResumeGapState,
+		`sleep 900 & wait $!; echo "a & b $!"`:                             commandprogram.ResumeGapState,
 		"read v <<E; sleep 600\nbody\nE\necho $v":                          commandprogram.ResumeGapSource,
 		`x=` + strings.Repeat("long", 2<<10) + `; sleep 600; echo "${#x}"`: commandprogram.ResumeGapLength,
 	} {
@@ -278,8 +304,8 @@ func TestLostProgramResumesFromItsLatestWait(t *testing.T) {
 		{`until test -e made; do sleep 600; done; echo made`, 3, commandprogram.Resume{Command: `sleep 500s; until test -e made; do sleep 600; done; echo made`}},
 		{`sleep 900 & wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
 		{`sleep 900 & job=$!; sleep 600; wait "$job"`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
-		{`sleep 900 & sleep 600; wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
-		{`sleep 900 & sleep 600; wait`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapJobs}},
+		{`sleep 900 & sleep 600; wait $!`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapState}},
+		{`sleep 900 & sleep 600; wait`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapState}},
 		{`sleep 900 & true; sleep 600; echo done`, 1, commandprogram.Resume{Command: `sleep 500s; echo done`}},
 		{`{ sleep 600; echo in; }`, 1, commandprogram.Resume{Unavailable: commandprogram.ResumeGapPosition}},
 	} {
@@ -332,18 +358,15 @@ func (f *resumeFixture) lost(t *testing.T, parked *recordedPark, stored json.Raw
 	return decodeOutcome(t, raw).Resume
 }
 
-// Generated job programs (from starts, $!, bare/named wait, &&, ||, braces,
-// subshells, if, loops, and earlier-call jobs) either resume with output and
-// status matching the undisturbed run or return no line; after a restart, no
-// line is ever returned that depends on a lost job.
+// Generated job and directory programs either resume with output and status
+// matching the undisturbed run or return no line; after a restart, no line is
+// ever returned that depends on a lost job.
 func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
-	// 1. Earlier-call job waited on by bare or named wait in a later call:
-	//    must resume with exact job handle without restart, and refuse with
-	//    ResumeGapJobs after a restart.
-	for _, waitCmd := range []string{"wait; echo done", "wait %1; echo done"} {
+	// 1. Earlier-call job waited on by bare wait, named wait, or sleep-then-wait:
+	//    must resume without restart, and refuse with ResumeGapJobs after restart.
+	for _, waitCmd := range []string{"wait; echo done", "wait %1; echo done", "sleep 600; wait %1; echo done"} {
 		t.Run("earlier_call/"+waitCmd, func(t *testing.T) {
 			f := newResumeFixture(t)
-			// Start a background job in an earlier call.
 			done := f.start(t, map[string]any{"command": "sleep 900 & true"})
 			res := <-done
 			testutil.FailErr(t, "start earlier job", res.err)
@@ -362,7 +385,31 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 		})
 	}
 
-	// 2. Generated combinations of job starts, connectors, compounds, and waits.
+	// 2. Cwd and directory-movement cases (including bare cd and cd -).
+	for _, tc := range []struct {
+		name   string
+		cwd    string
+		source string
+	}{
+		{"cwd_bare_cd", "sub", `sleep 600; cd; pwd`},
+		{"cwd_cd_dash_unset", "sub", `sleep 600; cd -; echo "status $?"`},
+		{"cwd_move_then_cd_dash", "sub", `cd a; sleep 600; cd -; pwd`},
+		{"cwd_move_twice_then_cd_dash", "sub", `cd a; cd ../b; sleep 600; cd -; pwd`},
+		{"root_move_then_cd_dash", "", `cd sub; sleep 600; cd -; pwd`},
+		{"root_move_back_then_cd_dash", "", `cd sub; cd -; sleep 600; cd -; pwd`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireResumesIn(t, tc.source, tc.cwd, 100*time.Second)
+		})
+	}
+
+	// 3. Generated combinations of job starts, functions, directories, and waits.
+	cwds := []string{"", "sub"}
+	prefixes := []string{
+		"",
+		"cd a; ",
+		"f() { sleep 50 & }; ",
+	}
 	middles := []string{
 		`sleep 50 &`,
 		`{ sleep 50 & }`,
@@ -371,6 +418,9 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 		`(sleep 50 &)`,
 		`if false; then sleep 50 & fi`,
 		`while false; do sleep 50 & done`,
+		`f`,
+		`cd; pwd`,
+		`cd -; echo "$?"`,
 		`echo "a & b"`,
 	}
 	ends := []string{
@@ -381,16 +431,24 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 	}
 	random := rand.New(rand.NewSource(4122))
 	for i := range 24 {
+		cwd := cwds[random.Intn(len(cwds))]
+		prefix := prefixes[random.Intn(len(prefixes))]
+		if cwd == "" && prefix == "cd a; " {
+			prefix = "cd sub; "
+		}
 		mid := middles[random.Intn(len(middles))]
+		if mid == "f" && !strings.Contains(prefix, "f()") {
+			prefix = "f() { sleep 50 & }; " + prefix
+		}
 		end := ends[random.Intn(len(ends))]
-		source := fmt.Sprintf("sleep 900 & sleep 600; %s; %s", mid, end)
+		source := fmt.Sprintf("%ssleep 900 & sleep 600; %s; %s", prefix, mid, end)
 		t.Run(fmt.Sprintf("gen_%02d", i), func(t *testing.T) {
 			whole := newResumeFixture(t)
-			parkedWhole, _ := whole.park(t, source)
+			parkedWhole, _ := whole.parkIn(t, source, cwd)
 			want := whole.end(t, parkedWhole)
 
 			f := newResumeFixture(t)
-			parked, _ := f.park(t, source)
+			parked, _ := f.parkIn(t, source, cwd)
 			kept := parked.kept()
 			f.clock.Advance(100 * time.Second)
 			first := decodeOutcome(t, parked.park.Interrupt(t.Context()))
@@ -398,11 +456,11 @@ func TestGeneratedJobProgramsResumeOrRefuseSafely(t *testing.T) {
 				t.Fatalf("%q: nil resume", source)
 			}
 			if first.Resume.Command != "" {
-				resumed, _ := f.park(t, first.Resume.Command)
+				resumed, _ := f.parkIn(t, first.Resume.Command, first.Resume.Cwd)
 				rest := f.end(t, resumed)
 				got := strings.ReplaceAll(first.Stdout+rest.Stdout, f.Dir, whole.Dir)
 				if got != want.Stdout || rest.Status != want.Status || rest.State != want.State {
-					t.Fatalf("%q resumed by %q:\ngot %q status %d %s\nwant %q status %d %s", source, first.Resume.Command, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
+					t.Fatalf("%q (cwd=%q) resumed by %q (cwd=%q):\ngot %q status %d %s\nwant %q status %d %s", source, cwd, first.Resume.Command, first.Resume.Cwd, got, rest.Status, rest.State, want.Stdout, want.Status, want.State)
 				}
 			}
 			// After restart, if end touches jobs ($! or wait), never return a line.

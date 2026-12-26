@@ -14,16 +14,6 @@ func WalkSimpleCommands(stmts []Statement, visit func(SimpleCommand)) {
 	w.walkStmts(stmts)
 }
 
-// WalkStatements visits every Statement anywhere in stmts, including nested
-// compound commands and substitutions.
-func WalkStatements(stmts []Statement, visit func(Statement)) {
-	if visit == nil {
-		return
-	}
-	w := simpleCommandWalker{visitStmt: visit}
-	w.walkStmts(stmts)
-}
-
 // WalkWordNodes visits every WordNode anywhere in stmts, including redirects,
 // here-documents, assignments, tests, arithmetic, and nested substitutions.
 func WalkWordNodes(stmts []Statement, visit func(WordNode)) {
@@ -71,7 +61,6 @@ func appendStaticWordPart(b *strings.Builder, node WordNode) bool {
 
 type simpleCommandWalker struct {
 	visitSimple func(SimpleCommand)
-	visitStmt   func(Statement)
 	visitWord   func(WordNode)
 }
 
@@ -82,9 +71,6 @@ func (w simpleCommandWalker) walkStmts(list []Statement) {
 }
 
 func (w simpleCommandWalker) walkStmt(stmt Statement) {
-	if w.visitStmt != nil {
-		w.visitStmt(stmt)
-	}
 	for _, redir := range stmt.Redirects {
 		w.walkWord(redir.Target)
 		if redir.HereDocument != nil {

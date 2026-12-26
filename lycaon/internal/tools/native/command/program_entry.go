@@ -154,8 +154,8 @@ type programRun struct {
 	root          toolcontract.OperationInvocation
 	parentReceipt string
 	source        string
-	// directoryNamed reports that the call chose its directory.
-	directoryNamed bool
+	// cwd is the working directory argument the call named, if any.
+	cwd string
 	sourcesMu      sync.RWMutex
 	sources        map[string]string
 	catalog        toolcontract.LanguageCatalog
@@ -359,7 +359,7 @@ func buildProgramEvaluationPorts(
 		Memory:              memory,
 		Clock:               clock,
 		Source:              run.source,
-		DirectoryNamed:      run.directoryNamed,
+		Cwd:                 run.cwd,
 		ResourceLimits:      confineLimits{},
 		Environment:         run.launch.environment,
 		ShellVariables:      paths.FolderVariables(),
@@ -421,7 +421,7 @@ func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
 func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, args map[string]any, catalogDigest string) (*projectpaths.ProgramPaths, error) {
 	tc := run.tc
 	cwd, _ := args["cwd"].(string)
-	run.directoryNamed = cwd != ""
+	run.cwd = cwd
 	scratchOnly := tc.Files.ResolveProtectedAttachment != nil && len(tc.Source.Roots) == 0 &&
 		tc.Source.WorkerBranchRoot == "" && tc.Host.SessionScratchDir != ""
 	if scratchOnly && cwd == "" {

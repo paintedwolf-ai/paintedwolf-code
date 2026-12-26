@@ -64,9 +64,8 @@ type EvaluationPorts struct {
 	// Source is the submitted text, from which an interrupted program states how
 	// to continue. Empty states nothing.
 	Source string
-	// DirectoryNamed reports that the call chose the directory the program
-	// started in, so a resume command has to enter it.
-	DirectoryNamed bool
+	// Cwd is the working directory argument the call named, if any.
+	Cwd string
 	// Clock times time reports; nil is the system clock.
 	Clock Clock
 	// ResourceLimits is the host's resource-limit owner; nil provides none.

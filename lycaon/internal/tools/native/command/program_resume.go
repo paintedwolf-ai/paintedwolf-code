@@ -19,7 +19,11 @@ func (r *ProgramRuntime) screenResume(ctx context.Context, run *programRun, resu
 	}
 	screening := run.capture.Screening
 	screening.Policy = secretmatch.StreamPolicy{ManagedEchoes: true}
-	screened, err := r.Projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(resume.Command), io.Discard, screening)
+	text := resume.Command
+	if resume.Cwd != "" {
+		text += "\n" + resume.Cwd
+	}
+	screened, err := r.Projector.ScreenStream(ctx, run.capture.Scope, "capture.native", strings.NewReader(text), io.Discard, screening)
 	if err != nil || screened.Redacted {
 		return &commandprogram.Resume{Unavailable: commandprogram.ResumeGapWithheld}
 	}

@@ -79,6 +79,7 @@ type commandResultMetadata struct {
 // commandResume is how to continue an interrupted command, or why it cannot be.
 type commandResume struct {
 	Command     string `json:"command,omitempty"`
+	Cwd         string `json:"cwd,omitempty"`
 	Unavailable string `json:"unavailable,omitempty"`
 }
 

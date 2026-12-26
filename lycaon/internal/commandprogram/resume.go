@@ -40,10 +40,11 @@ const (
 )
 
 // Resume is the command that continues an interrupted program: the command it
-// waited at, with the time left, and everything after it. Exactly one field is
-// set.
+// waited at, with the time left, and everything after it, plus the call's cwd
+// when one was named. Command and Unavailable are mutually exclusive.
 type Resume struct {
 	Command     string    `json:"command,omitempty"`
+	Cwd         string    `json:"cwd,omitempty"`
 	Unavailable ResumeGap `json:"unavailable,omitempty"`
 }
 
@@ -51,6 +52,7 @@ type Resume struct {
 // end, so that it can be stated at any later time.
 type ResumePlan struct {
 	Parts []ResumePart `json:"parts,omitempty"`
+	Cwd   string       `json:"cwd,omitempty"`
 	// Jobs reports a command that names jobs of this host process.
 	Jobs        bool      `json:"jobs,omitempty"`
 	Unavailable ResumeGap `json:"unavailable,omitempty"`
@@ -69,7 +71,7 @@ func (p ResumePlan) At(now time.Time) *Resume {
 	if p.Unavailable != "" {
 		return &Resume{Unavailable: p.Unavailable}
 	}
-	return &Resume{Command: renderParts(p.Parts, now)}
+	return &Resume{Command: renderParts(p.Parts, now), Cwd: p.Cwd}
 }
 
 func renderParts(parts []ResumePart, now time.Time) string {
@@ -139,7 +141,7 @@ func (e *evaluation) planResume(ctx context.Context, root *frame, plan commandsu
 	if gap != "" {
 		return ResumePlan{Unavailable: gap}
 	}
-	return ResumePlan{Parts: parts, Jobs: jobs}
+	return ResumePlan{Parts: parts, Cwd: e.ports.Cwd, Jobs: jobs}
 }
 
 func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commandsurface.ProgramSnapshot, held []*heldWords) ([]ResumePart, bool, ResumeGap) {
@@ -155,7 +157,7 @@ func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commands
 	if gap != "" {
 		return nil, false, gap
 	}
-	jobs, usesJobs, gap := e.resumeJobs(root, tail, edits, held)
+	usesJobs, gap := e.resumeJobs(root, tail, edits, held)
 	if gap != "" {
 		return nil, false, gap
 	}
@@ -168,7 +170,7 @@ func (e *evaluation) resumeParts(ctx context.Context, root *frame, plan commands
 		parts = append(parts, ResumePart{Text: statement + "; "})
 	}
 	parts = append(parts, prelude...)
-	edited, ok := applyEdits(strings.TrimRight(tail.source, " \t\r\n"), append(edits, jobs...))
+	edited, ok := applyEdits(strings.TrimRight(tail.source, " \t\r\n"), edits)
 	if !ok {
 		return nil, false, ResumeGapWordForm
 	}
@@ -442,172 +444,137 @@ func onceRunWords(s commandsurface.Statement) []commandsurface.DeferredWord {
 	return out
 }
 
-// resumeJobs names the jobs the program started wherever the remainder reaches
-// them through the program itself: by $! and by a wait without operands.
-// usesJobs reports whether the plan depends on jobs (either held by the live
-// wait, including jobs from an earlier call, or started by this program and
-// reachable by the remainder).
-func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourceEdit, held []*heldWords) ([]sourceEdit, bool, ResumeGap) {
+// resumeJobs checks the remainder and any restored functions for job
+// dependencies. Only the interrupted live wait (covered by held/restated) is
+// rewritten; everything after it is left untouched. Any un-restated $!, bare
+// wait, jobs, eval, or source produces no resume command; any explicit job
+// reference (named wait/kill/fg/bg/disown) marks the plan as job-dependent
+// even when this program started no jobs itself.
+func (e *evaluation) resumeJobs(root *frame, tail *programTail, restated []sourceEdit, held []*heldWords) (bool, ResumeGap) {
 	heldJobs := slices.ContainsFunc(held, func(entry *heldWords) bool { return entry.jobs })
-	if !root.state.hasJob {
-		return nil, heldJobs, ""
+	tailStmts := make([]commandsurface.Statement, len(tail.commands))
+	for i, cmd := range tail.commands {
+		tailStmts[i] = cmd.statement
 	}
-	e.mu.Lock()
-	jobs := slices.Clone(e.jobs)
-	e.mu.Unlock()
-	if !plainToken(root.state.lastJob) || slices.ContainsFunc(jobs, func(job string) bool { return !plainToken(job) }) {
-		return nil, false, ResumeGapState
+	tailUsesJobs, gap := inspectStatementsForJobs(tailStmts, restated)
+	if gap != "" {
+		return false, gap
 	}
-	const (
-		jobNone = iota
-		jobCertain
-		jobUncertain
-	)
-	var edits []sourceEdit
-	jobState := jobNone
-	for cmdIdx, command := range tail.commands {
-		certain, possible, opaque := statementStartsJob(command.statement)
-		if opaque {
-			// eval and source parse their body at runtime, so the parsed form cannot show jobs or $!.
-			return nil, false, ResumeGapState
+	if len(root.state.functions) > 0 {
+		fnStmts := make([]commandsurface.Statement, 0, len(root.state.functions))
+		for _, fn := range root.state.functions {
+			fnStmts = append(fnStmts, fn.decl.Body)
 		}
-		// Only a & directly in the list or in braces reached by ; alone is certain.
-		if cmdIdx > 0 && command.connector != ";" {
-			certain = false
+		fnUsesJobs, fnGap := inspectStatementsForJobs(fnStmts, nil)
+		if fnGap != "" {
+			return false, fnGap
 		}
-		before, lastJob, unresolved := len(edits), 0, false
-		commandsurface.WalkSimpleCommands([]commandsurface.Statement{command.statement}, func(simple commandsurface.SimpleCommand) {
-			for i, word := range simple.Words {
-				for _, span := range lastJobSpans(word.Parts) {
-					lastJob++
-					if !slices.ContainsFunc(restated, func(edit sourceEdit) bool { return within(edit.span, span) }) {
-						edits = append(edits, sourceEdit{span: span, parts: []ResumePart{{Text: root.state.lastJob}}})
-					}
-				}
-				if name, literal := commandsurface.StaticWordText(word); !literal || name != "wait" || waitNamesJob(simple.Words[i+1:]) {
-					continue
-				}
-				if slices.ContainsFunc(restated, func(edit sourceEdit) bool { return within(edit.span, word.Span) }) {
-					continue
-				}
-				if len(simple.Words) > 1 || len(simple.Assignments) > 0 {
-					unresolved = true
-					continue
-				}
-				// A wait without operands is status 0 whatever its jobs returned.
-				edits = append(edits, sourceEdit{span: word.Span, parts: []ResumePart{{Text: "{ wait " + strings.Join(jobs, " ") + " || true; }"}}})
-				unresolved = unresolved || jobState != jobNone || possible
-			}
-		})
-		reads := countLastJobReads(command.statement)
-		if reads > 0 {
-			switch {
-			case possible || jobState == jobUncertain:
-				return nil, false, ResumeGapState
-			case jobState == jobCertain:
-				// $! is a job the remainder certainly started itself.
-				edits = edits[:before]
-			case reads > lastJob:
-				return nil, false, ResumeGapState
-			}
-		}
-		if unresolved {
-			return nil, false, ResumeGapState
-		}
-		if certain {
-			jobState = jobCertain
-		} else if possible && jobState == jobNone {
-			jobState = jobUncertain
-		}
+		return heldJobs || tailUsesJobs || fnUsesJobs, ""
 	}
-	usesJobs := heldJobs || len(edits) > 0 || remainderActsOnJobs(root, tail)
-	return edits, usesJobs, ""
+	return heldJobs || tailUsesJobs, ""
 }
 
-// statementStartsJob inspects the parsed statement tree for background jobs.
-// certain is true only when s unconditionally starts a background job directly
-// or in a non-isolated { ... } group reached by ; alone; possible is true when
-// any nested statement (subshell, group, loop, branch, substitution) has
-// Background; opaque is true for eval/source whose body is not visible in the
-// parsed form.
-func statementStartsJob(s commandsurface.Statement) (certain, possible, opaque bool) {
-	certain = statementCertainlyStartsJob(s)
-	commandsurface.WalkStatements([]commandsurface.Statement{s}, func(stmt commandsurface.Statement) {
-		if stmt.Background {
-			possible = true
-		}
-	})
-	commandsurface.WalkSimpleCommands([]commandsurface.Statement{s}, func(simple commandsurface.SimpleCommand) {
-		if len(simple.Words) == 0 {
+func inspectStatementsForJobs(stmts []commandsurface.Statement, restated []sourceEdit) (bool, ResumeGap) {
+	var gap ResumeGap
+	commandsurface.WalkWordNodes(stmts, func(node commandsurface.WordNode) {
+		if gap != "" {
 			return
 		}
-		if name, literal := commandsurface.StaticWordText(simple.Words[0]); literal && (name == "eval" || name == "source") {
-			opaque = true
-		}
-	})
-	return certain, possible, opaque
-}
-
-func statementCertainlyStartsJob(s commandsurface.Statement) bool {
-	if s.Background {
-		return true
-	}
-	if group, ok := s.Command.(commandsurface.StatementGroup); ok && !group.Isolated {
-		for _, inner := range group.Statements {
-			if statementCertainlyStartsJob(inner) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// countLastJobReads counts $! parameter references anywhere in the parsed statement.
-func countLastJobReads(s commandsurface.Statement) int {
-	reads := 0
-	commandsurface.WalkWordNodes([]commandsurface.Statement{s}, func(node commandsurface.WordNode) {
 		if param, ok := node.(commandsurface.ParameterPart); ok && param.Name == "!" {
-			reads++
+			if !withinAnyEdit(restated, param.Span) {
+				gap = ResumeGapState
+			}
 		}
 	})
-	return reads
-}
-
-// remainderActsOnJobs reports whether any statement in the remainder or a
-// restored function invokes job-control commands or references jobs.
-func remainderActsOnJobs(root *frame, tail *programTail) bool {
-	stmts := make([]commandsurface.Statement, 0, len(tail.commands)+len(root.state.functions))
-	for _, cmd := range tail.commands {
-		stmts = append(stmts, cmd.statement)
+	if gap != "" {
+		return false, gap
 	}
-	for _, fn := range root.state.functions {
-		stmts = append(stmts, fn.decl.Body)
-	}
-	acts := false
-	for _, s := range stmts {
-		if countLastJobReads(s) > 0 {
-			return true
-		}
-	}
+	usesJobs := false
 	commandsurface.WalkSimpleCommands(stmts, func(simple commandsurface.SimpleCommand) {
-		if acts || len(simple.Words) == 0 {
+		if gap != "" {
 			return
 		}
-		if name, literal := commandsurface.StaticWordText(simple.Words[0]); literal {
-			switch name {
-			case "wait", "jobs", "kill", "eval", "source":
-				acts = true
-				return
-			}
+		words := unwrapCommandPrefix(simple.Words)
+		if len(words) == 0 {
+			return
 		}
-		for _, word := range simple.Words[1:] {
-			if text, literal := commandsurface.StaticWordText(word); literal && strings.HasPrefix(text, "%") {
-				acts = true
+		name, literal := commandsurface.StaticWordText(words[0])
+		if !literal {
+			return
+		}
+		switch name {
+		case "jobs", "eval", "source", ".":
+			gap = ResumeGapState
+		case "wait":
+			if withinAnyEdit(restated, words[0].Span) {
 				return
 			}
+			if !waitNamesJob(words[1:]) {
+				gap = ResumeGapState
+				return
+			}
+			usesJobs = true
+		case "kill", "fg", "bg", "disown":
+			usesJobs = true
 		}
 	})
-	return acts
+	if gap != "" {
+		return false, gap
+	}
+	return usesJobs, ""
+}
+
+func withinAnyEdit(edits []sourceEdit, span toolcontract.SourceSpan) bool {
+	return slices.ContainsFunc(edits, func(edit sourceEdit) bool { return within(edit.span, span) })
+}
+
+// unwrapCommandPrefix strips leading prefix wrappers (command, builtin, timeout)
+// so nested job-control commands like "timeout 600 wait" are inspected directly.
+func unwrapCommandPrefix(words []commandsurface.DeferredWord) []commandsurface.DeferredWord {
+	for len(words) > 0 {
+		name, literal := commandsurface.StaticWordText(words[0])
+		if !literal {
+			return words
+		}
+		switch name {
+		case "command", "builtin":
+			i := 1
+			for i < len(words) {
+				text, lit := commandsurface.StaticWordText(words[i])
+				if !lit || !strings.HasPrefix(text, "-") || text == "-" {
+					break
+				}
+				i++
+				if text == "--" {
+					break
+				}
+			}
+			words = words[i:]
+		case "timeout":
+			i := 1
+			for i < len(words) {
+				text, lit := commandsurface.StaticWordText(words[i])
+				if !lit || !strings.HasPrefix(text, "-") || text == "-" {
+					break
+				}
+				i++
+				if text == "--" {
+					break
+				}
+				if text == "-k" || text == "-s" {
+					i++
+				}
+			}
+			// Skip the duration operand.
+			if i >= len(words) {
+				return nil
+			}
+			words = words[i+1:]
+		default:
+			return words
+		}
+	}
+	return words
 }
 
 func waitNamesJob(words []commandsurface.DeferredWord) bool {
@@ -615,21 +582,6 @@ func waitNamesJob(words []commandsurface.DeferredWord) bool {
 		text, literal := commandsurface.StaticWordText(word)
 		return !literal || !strings.HasPrefix(text, "-")
 	})
-}
-
-func lastJobSpans(parts []commandsurface.WordNode) []toolcontract.SourceSpan {
-	var spans []toolcontract.SourceSpan
-	for _, part := range parts {
-		switch part := part.(type) {
-		case commandsurface.DoubleQuotedPart:
-			spans = append(spans, lastJobSpans(part.Parts)...)
-		case commandsurface.ParameterPart:
-			if part.Name == "!" && part.Operator == "" && !part.Length && part.Slice == nil {
-				spans = append(spans, part.Span)
-			}
-		}
-	}
-	return spans
 }
 
 // hadEffects reports whether an execution under span may have changed
@@ -676,8 +628,4 @@ func applyEdits(source string, edits []sourceEdit) ([]ResumePart, bool) {
 
 func within(outer, inner toolcontract.SourceSpan) bool {
 	return inner.StartByte >= outer.StartByte && inner.EndByte <= outer.EndByte
-}
-
-func plainToken(text string) bool {
-	return text != "" && text[0] != '-' && strings.Trim(text, "-_.0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == ""
 }

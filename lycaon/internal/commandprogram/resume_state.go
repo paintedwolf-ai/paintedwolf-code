@@ -120,7 +120,7 @@ func (e *evaluation) restoreState(ctx context.Context, root *frame) ([]string, b
 		}
 		text := e.ports.Source[function.decl.Span.StartByte:function.decl.Span.EndByte]
 		// A here-document's body stands outside its function's own text.
-		if strings.Contains(text, "<<") || state.hasJob && (strings.Contains(text, "$!") || strings.Contains(text, "${!")) {
+		if strings.Contains(text, "<<") {
 			return nil, false
 		}
 		out = append(out, text)
@@ -146,12 +146,15 @@ func (e *evaluation) restoreDirectory(state *frameState, initial *Variables) ([]
 	before, had := initial.Variable("OLDPWD")
 	previous, has := state.vars.Variable("OLDPWD")
 	moved := state.directory != e.directory || had != has || before != previous
-	if !moved && !e.ports.DirectoryNamed {
+	if !moved {
 		return nil, true
+	}
+	if !has {
+		return nil, false
 	}
 	var out []string
 	for i, directory := range []string{previous, state.directory} {
-		if i == 0 && (!moved || previous == e.directory && !e.ports.DirectoryNamed) {
+		if i == 0 && previous == e.directory {
 			continue
 		}
 		quoted, err := syntax.Quote(directory, syntax.LangBash)
