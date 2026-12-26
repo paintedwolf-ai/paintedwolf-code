@@ -370,8 +370,23 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	switch code {
 	case 0:
 		return true, false, nil
-	case 1, 128:
+	case 1:
 		return false, false, nil
+	case 128:
+		// Exit 128 can mean either that sha is absent or that Git could not
+		// read the tip or history objects. Ask Git whether it has sha as a
+		// commit; only a confirmed absence (exit 1) answers "not reachable".
+		_, existsCode, existsErr := r.runBounded(ctx, repoRoot, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"})
+		if existsErr != nil {
+			if isFatalError(ctx, existsErr) {
+				return false, false, existsErr
+			}
+			return false, true, nil
+		}
+		if existsCode == 1 {
+			return false, false, nil
+		}
+		return false, true, nil
 	default:
 		return false, true, nil
 	}
