@@ -31,7 +31,19 @@ func TestVetKeysFindingsBySymbolAndAnalyzer(t *testing.T) {
 	if _, err := archlint.Vet("testdata/vetmod", []string{"./..."}, []*analysis.Analyzer{{Name: "invalid", Doc: "has no Run"}}); err == nil {
 		t.Fatal("an invalid analyzer must fail")
 	}
+	if _, err := archlint.Vet("testdata/vetmod", []string{"./..."}, []*analysis.Analyzer{{
+		Name:      "withfacts",
+		Doc:       "declares facts",
+		Run:       func(*analysis.Pass) (any, error) { return nil, nil },
+		FactTypes: []analysis.Fact{(*testFact)(nil)},
+	}}); err == nil {
+		t.Fatal("an analyzer declaring FactTypes must fail")
+	}
 }
+
+type testFact struct{}
+
+func (*testFact) AFact() {}
 
 // A working directory reached through a symlink keeps its logical spelling in
 // PWD, while go list reports symlink-resolved file names.

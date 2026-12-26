@@ -41,6 +41,10 @@ func scanConfig(prog *ssa.Program, res *rta.Result, cfg Config) configFlow {
 		}
 	}
 	flow.unread = flow.judge(prog, cfg)
+	// Release go/types references once unread keys are judged so pass does
+	// not pin the package type graph across GOOS iterations.
+	flow.targets = nil
+	flow.fieldReads = nil
 	return flow
 }
 

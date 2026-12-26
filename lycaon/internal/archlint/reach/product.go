@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/callgraph/rta"
-	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 )
 
@@ -35,23 +34,6 @@ var reflectionCodecPackages = map[string]bool{"encoding/json": true, yamlPackage
 
 // decoderPackages fill a struct they receive by address through reflection.
 var decoderPackages = reflectionCodecPackages
-
-func productMains(lc *packages.Config, pkgs []*ssa.Package, patterns []string) ([]*ssa.Function, error) {
-	paths, err := mainPaths(lc, patterns)
-	if err != nil {
-		return nil, err
-	}
-	var roots []*ssa.Function
-	for _, pkg := range pkgs {
-		if pkg != nil && paths[pkg.Pkg.Path()] && pkg.Pkg.Name() == "main" {
-			roots = append(roots, pkg.Func("init"), pkg.Func("main"))
-		}
-	}
-	if len(roots) == 0 {
-		return nil, fmt.Errorf("no product main packages in %v", patterns)
-	}
-	return roots, nil
-}
 
 func scanProduct(prog *ssa.Program, res *rta.Result, cfg Config) productFlow {
 	flow := productFlow{
