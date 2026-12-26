@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -236,6 +237,8 @@ func TestIncompletePromotionKeepsTheWorkerFolder(t *testing.T) {
 type promotionJobs struct {
 	chosen, other *api.WorkerTask
 	stage         string
+	pending       []api.WorkerTask
+	listed        func()
 }
 
 func (j promotionJobs) Get(id string) (*api.WorkerTask, bool) {
@@ -253,7 +256,8 @@ func (j promotionJobs) ListPendingOverlayPromote(context.Context, string) ([]api
 	case "pending":
 		return nil, os.ErrPermission
 	case "sibling":
-		return []api.WorkerTask{*j.other}, nil
+		j.listed()
+		return j.pending, nil
 	}
 	return nil, nil
 }
@@ -291,8 +295,31 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 			if stage == "plan" {
 				fail(jobs.chosen)
 			}
-			if stage == "sibling" || stage == "child" {
+			if stage == "child" {
 				fail(jobs.other)
+			}
+			if stage == "sibling" {
+				known := makeTask("overlap")
+				jobs.other.WorkerName = "broken"
+				fail(jobs.other)
+				ambiguous := makeTask("space")
+				ambiguous.WorkerName = "ambiguous"
+				testutil.FailErr(t, "edit ambiguous path", os.WriteFile(filepath.Join(ambiguous.WorkspaceRoot, "edit.txt "), []byte("other"), 0644))
+				gone := makeTask("lost")
+				gone.WorkerName = "gone"
+				earlier := *jobs.other
+				earlier.ID = "earlier"
+				unnamed := *jobs.other
+				unnamed.ID = "unknown-name"
+				unnamed.WorkerName = ""
+				jobs.pending = []api.WorkerTask{*jobs.other, *known, *ambiguous, *gone, earlier, unnamed}
+				moved := false
+				jobs.listed = func() {
+					if !moved {
+						testutil.FailErr(t, "lose listed sibling", os.Rename(gone.WorkspaceRoot, gone.WorkspaceRoot+".held"))
+						moved = true
+					}
+				}
 			}
 			store := &promotionClaimStore{mergeStoreStub: &mergeStoreStub{status: api.WorkerMergeStatusPending}, onClaim: func() {
 				if stage == "empty" {
@@ -301,7 +328,26 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 			}}
 			dirs := &promotionFolders{}
 			svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			check := func(out api.WorkerMergeResult, err error) {
+				t.Helper()
+				if err != nil {
+					t.Errorf("healthy worker blocked: %v", err)
+					return
+				}
+				unknown := out.UnknownOverlap
+				if unknown == nil || !slices.Equal(unknown.Workers, []string{"ambiguous", "broken", "gone"}) || unknown.UnnamedCount != 1 || !slices.Equal(out.OverlapJobIDs, []string{"overlap"}) || out.PromoteOrder != api.WorkerPromoteOrderUnknown || len(out.PathStatus) != 1 || out.PathStatus[0].PromoteOrder != api.WorkerPromoteOrderUnknown {
+					t.Errorf("unknown %+v overlaps %v order %q statuses %+v", unknown, out.OverlapJobIDs, out.PromoteOrder, out.PathStatus)
+				}
+			}
+			if stage == "sibling" {
+				check(svc.PreviewForSession(t.Context(), jobs.chosen.ParentSessionID, jobs.chosen.ID, "summary", nil))
+			}
 			out, err := svc.PromoteOverlay(t.Context(), jobs.chosen.ParentSessionID, jobs.chosen.ID, api.PromoteOverlayInput{})
+			if stage == "sibling" {
+				check(out, err)
+				assertFileContent(t, file, "chosen")
+				return
+			}
 			wantClaim := stage == "child" || stage == "empty"
 			if err == nil || store.claimed != wantClaim || store.released != wantClaim || store.status != api.WorkerMergeStatusPending || dirs.released != "" || out.OverlayPromotion != nil {
 				t.Fatalf("claimed %v released %v status %s folder %q result %s error %v", store.claimed, store.released, store.status, dirs.released, out.Status, err)
