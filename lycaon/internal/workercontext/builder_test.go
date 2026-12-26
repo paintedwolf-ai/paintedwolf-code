@@ -70,10 +70,11 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	testutil.FailErr(t, "create worker record", err)
 
 	var seenPaths []string
+	job := &api.WorkerTask{ID: "job-1", ChildSessionID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer", Files: []string{"chosen.go"}}
 	c := &workercontext.CompositeWorkerContext{
 		Records: records,
 		PromptJob: func(context.Context, *api.Session) (*api.WorkerTask, error) {
-			return &api.WorkerTask{ID: "job-1", ChildSessionID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer"}, nil
+			return job, nil
 		},
 		Runs:     runLookup{},
 		Topology: func(string) string { return "parallel" },
@@ -94,8 +95,20 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	if len(got.CompletionCriteria) != 1 || got.CompletionCriteria[0] != "file_modified: internal/api.go" {
 		t.Fatalf("criteria = %v", got.CompletionCriteria)
 	}
-	if !reflect.DeepEqual(seenPaths, []string{"internal/api.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || got.AgentsMDMessage.Content != "scoped policy" {
+	if !reflect.DeepEqual(seenPaths, []string{"chosen.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || got.AgentsMDMessage.Content != "scoped policy" {
 		t.Fatalf("paths=%v review=(%q,%q) policy=%q", seenPaths, got.ReviewWorker, got.ReviewHandle, got.AgentsMDMessage.Content)
+	}
+	job.Files = []string{}
+	_, err = c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+	testutil.FailErr(t, "explicitly empty job files", err)
+	if len(seenPaths) != 0 {
+		t.Errorf("empty job files replaced by %v", seenPaths)
+	}
+	job = nil
+	_, err = c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+	testutil.FailErr(t, "record without an active job", err)
+	if !reflect.DeepEqual(seenPaths, []string{"internal/api.go"}) {
+		t.Errorf("record paths=%v", seenPaths)
 	}
 }
 

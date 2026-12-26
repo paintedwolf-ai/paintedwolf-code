@@ -89,7 +89,7 @@ func TestWorkerDamagedRecordStopsClaimsAndModel(t *testing.T) {
 	testutil.FailErr(t, "claim repaired job", err)
 	_, err = exec.Execute(ctx, *task, worker.RunContextForTask(*task, dir))
 	testutil.FailErr(t, "execute repaired job", err)
-	if len(rec.AllRequests()) == 0 || !slices.Equal(observed, []string{"plan.go"}) {
+	if len(rec.AllRequests()) == 0 || !slices.Equal(observed, []string{"job.go"}) {
 		t.Fatalf("repaired requests=%d paths=%q", len(rec.AllRequests()), observed)
 	}
 	leg, err := loader.BuildWorkerPromptContext(workercontext.WithJob(ctx, id), child.ID, child)

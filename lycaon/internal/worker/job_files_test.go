@@ -60,3 +60,30 @@ func TestWorkerJobFileListIntegrity(t *testing.T) {
 		t.Fatalf("repaired task %+v", row)
 	}
 }
+
+func TestContinuationPreservesJobFilesApartFromScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, plan, job string
+		want            []string
+	}{
+		{"explicit", `["plan.go"]`, `["chosen.go"]`, []string{"chosen.go"}},
+		{"empty", `["plan.go"]`, `[]`, nil},
+		{"unplanned", `[]`, `["chosen.go"]`, []string{"chosen.go"}},
+		{"planned", `["plan.go"]`, `["plan.go"]`, []string{"plan.go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			f.deliver(t, "job-1")
+			_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET files_json=? WHERE id=?", tc.plan, f.workerID)
+			testutil.FailErr(t, "plan files", err)
+			_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET files_json=?, scope_json='{"mode":"read","paths":["docs"]}' WHERE id='job-1'`, tc.job)
+			testutil.FailErr(t, "job files", err)
+			_, err = f.run(t, InstructWorkerTool, "continue", map[string]any{"worker": "surveyor", "instructions": "go on"})
+			testutil.FailErr(t, "continue", err)
+			next, ok := f.queue.Get(latestJob(t, f.db))
+			if !ok || next.ID == "job-1" || !slices.Equal(next.Files, tc.want) || !slices.Equal(next.EffectiveScope().Paths, []string{"docs"}) {
+				t.Fatalf("continuation %+v, want files %v and docs scope", next, tc.want)
+			}
+		})
+	}
+}
