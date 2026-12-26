@@ -1,0 +1,85 @@
+//go:build darwin || linux
+
+package workspacebaseline_test
+
+import (
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
+	"golang.org/x/sys/unix"
+)
+
+func TestBaselineEvidence(t *testing.T) {
+	for _, edit := range []string{"untouched", "mode", "body", "link", "unknown"} {
+		t.Run(edit, func(t *testing.T) {
+			ctx, branch, root := t.Context(), t.TempDir(), t.TempDir()
+			path := filepath.Join(branch, "item")
+			stamp := time.Unix(1700000000, 0)
+			link := func(target string) {
+				testutil.FailErr(t, "link item", os.Symlink(target, path))
+				ts := unix.NsecToTimeval(stamp.UnixNano())
+				testutil.FailErr(t, "stamp link", unix.Lutimes(path, []unix.Timeval{ts, ts}))
+			}
+			put := func(body string) {
+				writeFile(t, path, []byte(body), 0o644)
+				testutil.FailErr(t, "stamp file", os.Chtimes(path, stamp, stamp))
+			}
+			if edit == "link" {
+				link("old")
+			} else {
+				put("old")
+			}
+			blobs := sourceblob.New(filepath.Join(root, "source-content"))
+			store := workspacebaseline.New(nil, blobs, filepath.Join(root, "manifests"))
+			roots := singleRoots()
+			manifest, err := store.Capture(ctx, "job", workspacebaseline.Branch(roots, branch))
+			testutil.FailErr(t, "capture baseline", err)
+			want := workspacebaseline.ChangeModified
+			switch edit {
+			case "untouched":
+				want = ""
+			case "mode":
+				testutil.FailErr(t, "make executable", os.Chmod(path, 0o755))
+			case "link":
+				testutil.FailErr(t, "remove link", os.Remove(path))
+				link("new")
+			case "body":
+				put("new")
+			case "unknown":
+				db, err := sql.Open("sqlite", manifest)
+				testutil.FailErr(t, "open manifest", err)
+				_, err = db.ExecContext(ctx, "UPDATE files SET opaque=1, sha256=''")
+				testutil.FailErr(t, "represent an unpinned file without a digest", err)
+				testutil.FailErr(t, "close manifest", db.Close())
+			}
+			reader, err := workspacebaseline.Open(ctx, manifest, blobs)
+			testutil.FailErr(t, "open baseline", err)
+			t.Cleanup(func() { _ = reader.Close() })
+			delta, deltaErr := reader.ChangeSet(ctx, roots, branch)
+			detail, detailErr := reader.ComparePath(ctx, roots, branch, "item")
+			overlay, sealErr := store.CaptureOverlay(ctx, "overlay", manifest, roots, branch)
+			if edit == "unknown" {
+				if deltaErr == nil || len(delta) != 0 || detailErr == nil || detail.Kind != "" || sealErr == nil || overlay.Path != "" {
+					t.Fatalf("missing evidence gave changes %v (%v), detail %v (%v), overlay %v (%v)", delta, deltaErr, detail, detailErr, overlay, sealErr)
+				}
+				return
+			}
+			testutil.FailErr(t, "inspect branch", deltaErr)
+			testutil.FailErr(t, "inspect path", detailErr)
+			testutil.FailErr(t, "seal changes", sealErr)
+			expected := 1
+			if want == "" {
+				expected = 0
+			}
+			if detail.Kind != want || len(delta) != expected || overlay.Changed != expected || expected == 1 && (delta[0].Path != "item" || delta[0].Kind != want) {
+				t.Fatalf("want %q, got changes %v, detail %v, overlay %v", want, delta, detail, overlay)
+			}
+		})
+	}
+}
