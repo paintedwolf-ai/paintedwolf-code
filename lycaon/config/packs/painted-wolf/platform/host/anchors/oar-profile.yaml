@@ -304,6 +304,24 @@ host_facts:
  - name: paintedwolf.unfinished_clones
    type: list<string>
    observation: Project folders of those names whose repository has a commit but was never checked out; empty when none.
+ - name: paintedwolf.approved_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose review was approved before its result was published; empty when none.
+ - name: paintedwolf.approved_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose review was approved before its result was published; empty when none.
+ - name: paintedwolf.declined_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.declined_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose review was declined before its result was published; empty when none.
+ - name: paintedwolf.pending_write_paths
+   type: list<string>
+   observation: Paths refused for writing during the call whose approval card is still open without an answer; empty when none.
+ - name: paintedwolf.pending_read_paths
+   type: list<string>
+   observation: Paths refused for reading during the call whose approval card is still open without an answer; empty when none.
  - name: paintedwolf.socket_path_references
    type: string
    observation: Bound endpoint reference syntax for the observed socket paths.
@@ -1063,6 +1081,26 @@ host_facts:
  - name: paintedwolf.grep_pattern_literal
    type: bool
    observation: True when every record is searched by byte comparison.
+   diagnostic: true
+ - name: paintedwolf.snapshot_env_var
+   type: string
+   observation: Environment variable that named the snapshot path of a snapshot_capture command still running at the end of its wait.
+   diagnostic: true
+ - name: paintedwolf.snapshot_path
+   type: string
+   observation: Path the snapshot_capture command was given for its image.
+   diagnostic: true
+ - name: paintedwolf.snapshot_file_present
+   type: bool
+   observation: True when a nonempty regular file existed at the snapshot path at the end of the wait.
+   diagnostic: true
+ - name: paintedwolf.snapshot_file_empty
+   type: bool
+   observation: True when an empty regular file existed at the snapshot path at the end of the wait.
+   diagnostic: true
+ - name: paintedwolf.snapshot_file_missing
+   type: bool
+   observation: True when stat confirmed no file existed at the snapshot path at the end of the wait.
    diagnostic: true
  - name: paintedwolf.grep_stopped_count
    type: int

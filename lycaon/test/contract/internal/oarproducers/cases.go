@@ -136,6 +136,8 @@ var confineFacts = []string{
 	"paintedwolf.refused_capability_families",
 	"paintedwolf.git_transport_cause", "paintedwolf.git_transport_outside_sandbox",
 	"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_failure_outside_sandbox", "paintedwolf.ssh_agent_socket",
+	"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+	"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
 }
 
 // ConfineFacts lists the facts ObserveConfine publishes only for a confined
@@ -169,6 +171,56 @@ var generatedRefusalSets = append(slices.Clone(sandboxRefusalSets),
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "mkdir", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}}}},
 	[]confine.SandboxRefusal{{Operation: "file-write-create", Target: "/work/project/.agents", Process: "git", Count: 1, Recovery: confine.RecoverNone, CreatesDirectory: true, ProjectFolder: &confine.ProjectFolderRefusal{Made: []string{"/work/project/.agents"}, UnfinishedClone: "/work/project"}}},
 )
+
+// AccessReviewSets are the outcomes a review of refused paths can produce:
+// every mix of approved, declined, and still-pending read and write paths,
+// with and without direction.
+var AccessReviewSets = func() [][]confine.AccessReview {
+	answers := []confine.AccessReviewAnswer{"", confine.AccessApproved, confine.AccessDeclined, confine.AccessPending}
+	var out [][]confine.AccessReview
+	for _, write := range answers {
+		for _, read := range answers {
+			for _, guidance := range []string{"", "Use the project folder."} {
+				if guidance != "" && write != confine.AccessDeclined && read != confine.AccessDeclined {
+					continue
+				}
+				var set []confine.AccessReview
+				for _, review := range []confine.AccessReview{
+					{Access: confine.AccessWrite, Path: "/opt/x", Answer: write},
+					{Access: confine.AccessRead, Path: "/opt/r", Answer: read},
+				} {
+					if review.Answer == "" {
+						continue
+					}
+					if review.Answer == confine.AccessDeclined {
+						review.Guidance = guidance
+					}
+					set = append(set, review)
+				}
+				out = append(out, set)
+			}
+		}
+	}
+	return out
+}()
+
+// SnapshotStates are the outcomes of a snapshot command that outlives its wait.
+var SnapshotStates = []string{"", "missing", "empty", "present", "unreadable"}
+
+// SnapshotFacts supplies a snapshot state to the production post-tool hook.
+func SnapshotFacts(state string) guidance.ToolResultFacts {
+	if state == "" {
+		return guidance.ToolResultFacts{}
+	}
+	return guidance.ToolResultFacts{}.WithFeedback(policycode.SnapshotPending, map[string]any{
+		"snapshot_env_var":      "APP_SNAPSHOT",
+		"snapshot_path":         "/tmp/scratch/snapshot.png",
+		"snapshot_file_state":   state,
+		"snapshot_file_present": state == "present",
+		"snapshot_file_empty":   state == "empty",
+		"snapshot_file_missing": state == "missing",
+	}, nil)
+}
 
 // credentialValues are assigned literals whose secretmint measurements
 // differ in length, word count, character runs and listing.
@@ -699,6 +751,29 @@ func confineKnobs(sources []string, sshCauses []confine.SSHFailureCause) []caseg
 			Name: "confine.ssh_failure", Facts: []string{"paintedwolf.ssh_failure_cause", "paintedwolf.ssh_agent_socket", "paintedwolf.ssh_failure_outside_sandbox"}, Values: causes,
 		})
 	}
+	if reads(sources, "paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+		"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+		"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths") {
+		sets := make([]any, 0, len(AccessReviewSets))
+		for _, set := range AccessReviewSets {
+			sets = append(sets, set)
+		}
+		knobs = append(knobs, casegen.Knob{Name: "confine.reviews", Facts: []string{
+			"paintedwolf.approved_write_paths", "paintedwolf.approved_read_paths",
+			"paintedwolf.declined_write_paths", "paintedwolf.declined_read_paths",
+			"paintedwolf.pending_write_paths", "paintedwolf.pending_read_paths", "paintedwolf.user_guidance",
+		}, Values: sets})
+	}
+	if reads(sources, "paintedwolf.snapshot_env_var") {
+		vals := make([]any, 0, len(SnapshotStates))
+		for _, state := range SnapshotStates {
+			vals = append(vals, state)
+		}
+		knobs = append(knobs, casegen.Knob{Name: "snapshot", Facts: []string{
+			"paintedwolf.snapshot_env_var", "paintedwolf.snapshot_path",
+			"paintedwolf.snapshot_file_present", "paintedwolf.snapshot_file_empty", "paintedwolf.snapshot_file_missing",
+		}, Values: vals, Labels: []string{"none"}})
+	}
 	for i, set := range generatedRefusalSets {
 		knobs = append(knobs, casegen.Knob{Name: fmt.Sprintf("refusal.%d", i), Facts: refusalFacts(set), Values: []any{false, true}})
 	}
@@ -790,6 +865,7 @@ type occurrence struct {
 	pythonOutsideAttempts int32
 	pythonOutsideRoute    oar.PythonOutsideReadRoute
 	referenceStream       string
+	snapshot              string
 	count                 int
 	content               string
 	harvested             bool
@@ -864,6 +940,10 @@ func (p *CaseProducer) occurrence(rule *oar.Rule, recipient string, knobs []case
 				i, _ := strconv.Atoi(strings.TrimPrefix(name, "refusal."))
 				o.refusals = append(o.refusals, i)
 			}
+		case name == "confine.reviews":
+			o.confine.Reviews = v.([]confine.AccessReview)
+		case name == "snapshot":
+			o.snapshot = v.(string)
 		case name == "doom.count":
 			o.doomCount = v.(int)
 		case name == "doom.code":
@@ -1032,7 +1112,8 @@ func (p *CaseProducer) deliver(ctx context.Context, entry caseEntry, o *occurren
 			})
 			return nil
 		}
-		facts := guidance.ToolResultFacts{Confine: o.confine}
+		facts := SnapshotFacts(o.snapshot)
+		facts.Confine = o.confine
 		if o.pythonOutsideAttempts > 0 {
 			facts = facts.WithPythonOutsidePaths(&guidance.PythonOutsidePaths{
 				Summary: &pythonruntime.OutsidePathSummary{

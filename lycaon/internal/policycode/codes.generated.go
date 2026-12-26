@@ -423,6 +423,9 @@ var (
 	ReviewOfNotAdmitted                         = Code{"REVIEW_OF_NOT_ADMITTED", api.ToolResultUiVisibilityBenign}
 	ReviewVerdictMissingBeforeCloseout          = Code{"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	RootNotAttached                             = Code{"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessApproved                       = Code{"SANDBOX_ACCESS_APPROVED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessDeclined                       = Code{"SANDBOX_ACCESS_DECLINED", api.ToolResultUiVisibilityBenign}
+	SandboxAccessPending                        = Code{"SANDBOX_ACCESS_PENDING", api.ToolResultUiVisibilityBenign}
 	SandboxApprovalUnavailable                  = Code{"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SandboxBoundaryRefused                      = Code{"SANDBOX_BOUNDARY_REFUSED", api.ToolResultUiVisibilityBenign}
 	SandboxCapabilityRequestInvalid             = Code{"SANDBOX_CAPABILITY_REQUEST_INVALID", api.ToolResultUiVisibilityBenign}
@@ -513,6 +516,7 @@ var (
 	SkillTemplateInvalid                        = Code{"SKILL_TEMPLATE_INVALID", api.ToolResultUiVisibilityBenign}
 	SkillUnknown                                = Code{"SKILL_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	SnapshotFileNotProduced                     = Code{"SNAPSHOT_FILE_NOT_PRODUCED", api.ToolResultUiVisibilityBenign}
+	SnapshotPending                             = Code{"SNAPSHOT_PENDING", api.ToolResultUiVisibilityBenign}
 	SourceAnalysisUnavailable                   = Code{"SOURCE_ANALYSIS_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	SourceEvidenceUnmetBeforeCloseout           = Code{"SOURCE_EVIDENCE_UNMET_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	SourceHistoryModeInvalid                    = Code{"SOURCE_HISTORY_MODE_INVALID", api.ToolResultUiVisibilityBenign}

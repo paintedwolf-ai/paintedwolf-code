@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -177,5 +178,45 @@ func TestCommandSnapshotCaptureUnderControlPlaneSessionScratch(t *testing.T) {
 	testutil.FailErr(t, "run snapshot capture in session scratch", err)
 	if tctx.Effects.Out.Visual == nil {
 		t.Fatal("expected captured visual artifact")
+	}
+}
+
+func TestRunningSnapshotCommandStatesWhetherItsImageExists(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		script    string
+		wait      float64
+		wantState string
+	}{
+		{"missing", "", 50, "missing"},
+		{"empty", ": > \"$APP_SNAPSHOT\"\nexec sleep 30\n", 3000, "empty"},
+		{"present", "printf image > \"$APP_SNAPSHOT\"\nexec sleep 30\n", 3000, "present"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd, reg := newCommandTool(t)
+			root := t.TempDir()
+			tctx := commandToolContext(root, "sess-1", "")
+			tctx.Effects.Out = &tools.ToolInvocationOut{}
+			t.Cleanup(func() {
+				_ = reg.Lifecycle.DisposeSession(context.Background(), "sess-1", bgprocess.TerminationChatDeleted)
+			})
+			line := "sleep 30"
+			if tc.script != "" {
+				script := filepath.Join(root, "snapshot_app.sh")
+				testutil.FailErr(t, "write app", os.WriteFile(script, []byte(tc.script), 0o600))
+				line = "/bin/sh " + script
+			}
+			_, err := cmd.Run(t.Context(), map[string]any{
+				"command": line, "wait_ms": tc.wait, "snapshot_capture": map[string]any{},
+			}, tctx)
+			testutil.FailErr(t, "run snapshot command", err)
+			if !tctx.Effects.Out.Facts.HasCode(policycode.SnapshotPending) {
+				t.Fatalf("a running snapshot command reported nothing about its image: %+v", tctx.Effects.Out.Facts.Codes)
+			}
+			details := tctx.Effects.Out.Facts.FeedbackFor(policycode.SnapshotPending).Details
+			if details["snapshot_env_var"] != "APP_SNAPSHOT" || details["snapshot_file_state"] != tc.wantState {
+				t.Fatalf("snapshot state = %+v, want state=%q", details, tc.wantState)
+			}
+		})
 	}
 }
