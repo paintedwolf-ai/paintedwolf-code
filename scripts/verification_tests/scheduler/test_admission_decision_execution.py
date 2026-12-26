@@ -475,9 +475,8 @@ class UnifiedAdmissionDecisionTests(unittest.TestCase):
     def test_single_source_of_truth_admission_invariant(self):
         """Structural invariant: only admission.py (and named legacy replay helpers) call low-level admission checks."""
         guarded = {"explain_block", "blocked_reason", "allocated", "check_memory_fit", "choose_grant"}
-        # Primitives in verification_resources.py and the one legacy-checkout replay exception.
+        # Only the legacy-checkout replay exception may call legacy admission helpers.
         allowed_scopes = {
-            "verification_resources.py": {"explain_block", "blocked_reason"},
             "verification_lifecycle/queue_replay.py": {"_legacy_replay_admit", "_legacy_bind_blocked_reason"},
         }
         violations = []
