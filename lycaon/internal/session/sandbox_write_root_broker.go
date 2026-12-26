@@ -299,6 +299,11 @@ func (b *WriteRootCheckpointBroker) raiseWriteRootCard(
 		ReservationID: in.ReviewExecutionID,
 		ProjectID:     in.ProjectID, Tool: "write_root",
 		AskFamily: authzledger.AskFamilyWriteRoot, CheckpointLabel: "write-root",
+		AlreadyAuthorized: func() bool {
+			grants := b.Runtime.SessionWriteRoots(rootSessionID, in.ProjectID)
+			_, ok := b.coveringWriteGrant(rootSessionID, in.ProjectID, proposed, subject.Kind, grants)
+			return ok
+		},
 		BuildCard: func() (sandboxAskCard, error) {
 			return b.buildWriteRootCard(in, invokingSessionID, rootSessionID, projectDir, pathSubject, subject, decision, approvalMatches, creations)
 		},

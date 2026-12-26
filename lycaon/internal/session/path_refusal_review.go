@@ -1,8 +1,10 @@
 package session
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
@@ -59,7 +61,11 @@ func (b *WriteRootCheckpointBroker) ReviewPathRefusals(ctx context.Context, in c
 		req.ApprovalMatches = plan.Presentation.ApprovalRules
 		req.ReviewKeys = hitl.PreparedReviewKeys(approvals)
 
-		checkpointID, waitDone, err := b.publishPathReview(ctx, reviews, req)
+		checkpointID, waitDone, retry, err := b.publishPathReview(ctx, in, reviews, req)
+		if retry {
+			releaseClaims()
+			continue
+		}
 		if waitDone != nil {
 			releaseClaims()
 			if !in.Await {
@@ -106,37 +112,7 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 		seen[key] = true
 		before := len(reviews)
 		review := confine.AccessReview{Access: refusal.ReviewAccess(), Path: path}
-		var authorized bool
-		var denial isolation.PathDenialCause
-		switch refusal.Recovery {
-		case confine.RecoverReadPath:
-			subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessRead, false)
-			if subErr != nil {
-				continue
-			}
-			result, _ := b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
-				AfterRefusal: true, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, ProjectID: in.ProjectID,
-				ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, ToolName: in.ToolName, Command: in.Command,
-				SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
-				ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths,
-			}, reviews.prepare)
-			authorized, denial = result.Authorized, result.DenialCause
-		case confine.RecoverWriteRoot:
-			subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessWrite, refusal.ReviewsDirectoryCreation())
-			if subErr != nil {
-				continue
-			}
-			ask := in.SandboxWriteRootAsk
-			ask.AfterRefusal = true
-			ask.ProposedWriteRoot = subject.Path
-			ask.Subject = &subject
-			ask.CreateDirectory = refusal.ReviewsDirectoryCreation()
-			result, _ := b.authorizeWriteRoot(ctx, ask, reviews.prepare)
-			authorized, denial = result.Authorized, result.DenialCause
-		case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
-			confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
-			continue
-		}
+		authorized, denial := b.checkPathRefusal(ctx, in, refusal, reviews.prepare)
 		// Only refusals the run's own confinement rules denied carry RecoverWriteRoot
 		// or RecoverReadPath, so being authorized now means access opened during the run.
 		switch {
@@ -150,6 +126,7 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 		if len(reviews) == before {
 			continue
 		}
+		reviews[len(reviews)-1].refusal = refusal
 		claim := strings.Join([]string{in.SessionID, in.ToolCallID, string(refusal.Recovery), path}, "\x00")
 		if _, exists := b.pathReviewClaims.LoadOrStore(claim, struct{}{}); exists {
 			reviews = reviews[:before]
@@ -161,6 +138,43 @@ func (b *WriteRootCheckpointBroker) preparePathRefusals(ctx context.Context, in 
 	return reviews, asked, answered, claims
 }
 
+func (b *WriteRootCheckpointBroker) checkPathRefusal(ctx context.Context, in command.PathRefusalReview, refusal confine.SandboxRefusal, review sandboxPathReview) (authorized bool, denial isolation.PathDenialCause) {
+	path := refusal.ReviewPath()
+	if path == "" {
+		return false, isolation.PathDenialNone
+	}
+	switch refusal.Recovery {
+	case confine.RecoverReadPath:
+		subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessRead, false)
+		if subErr != nil {
+			return false, isolation.PathDenialNone
+		}
+		result, _ := b.authorizeReadPath(ctx, command.SandboxReadPathAsk{
+			AfterRefusal: true, SessionID: in.SessionID, ParentSessionID: in.ParentSessionID, ProjectID: in.ProjectID,
+			ToolCallID: in.ToolCallID, ProjectDir: in.ProjectDir, ToolName: in.ToolName, Command: in.Command,
+			SessionScratchRoot: in.SessionScratchRoot, SessionOutputRoot: in.SessionOutputRoot,
+			ProposedReadPath: subject.Path, Subject: &subject, ReadDenyPaths: in.ReadDenyPaths,
+		}, review)
+		return result.Authorized, result.DenialCause
+	case confine.RecoverWriteRoot:
+		subject, subErr := pathgrant.BoundaryRefusalSubject(path, pathgrant.AccessWrite, refusal.ReviewsDirectoryCreation())
+		if subErr != nil {
+			return false, isolation.PathDenialNone
+		}
+		ask := in.SandboxWriteRootAsk
+		ask.AfterRefusal = true
+		ask.ProposedWriteRoot = subject.Path
+		ask.Subject = &subject
+		ask.CreateDirectory = refusal.ReviewsDirectoryCreation()
+		result, _ := b.authorizeWriteRoot(ctx, ask, review)
+		return result.Authorized, result.DenialCause
+	case confine.RecoverCredentialStore, confine.RecoverSocketPath, confine.RecoverLocalListen,
+		confine.RecoverProcessControl, confine.RecoverOutboundPort, confine.RecoverHostExecution, confine.RecoverNone:
+		return false, isolation.PathDenialNone
+	}
+	return false, isolation.PathDenialNone
+}
+
 // checkpointPending reports whether checkpointID was read and is still pending.
 func (b *WriteRootCheckpointBroker) checkpointPending(ctx context.Context, checkpointID string) bool {
 	if b == nil || b.Checkpoints == nil || strings.TrimSpace(checkpointID) == "" {
@@ -170,41 +184,93 @@ func (b *WriteRootCheckpointBroker) checkpointPending(ctx context.Context, check
 	return err == nil && resp != nil && resp.Status == hitl.DecisionStatusPending
 }
 
+func (b *WriteRootCheckpointBroker) lockPathReviewPublish(reviews preparedPathReviews) func() {
+	type lockTarget struct {
+		gate      approvalstate.AskGate
+		gateOrder int
+		sessionID string
+		key       string
+	}
+	targets := make([]lockTarget, 0, len(reviews))
+	seen := make(map[string]bool, len(reviews))
+	for _, r := range reviews {
+		if r.gate == nil || r.key == "" {
+			continue
+		}
+		order := 0
+		if r.gate == b.ReadRuntime {
+			order = 1
+		}
+		dedup := strings.Join([]string{string(rune('0' + order)), r.invokingSessionID, r.key}, "\x00")
+		if seen[dedup] {
+			continue
+		}
+		seen[dedup] = true
+		targets = append(targets, lockTarget{gate: r.gate, gateOrder: order, sessionID: r.invokingSessionID, key: r.key})
+	}
+	slices.SortFunc(targets, func(a, b lockTarget) int {
+		if c := cmp.Compare(a.gateOrder, b.gateOrder); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.sessionID, b.sessionID); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.key, b.key)
+	})
+	unlocks := make([]func(), 0, len(targets))
+	for _, t := range targets {
+		unlocks = append(unlocks, t.gate.LockPublish(t.sessionID, t.key))
+	}
+	return func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}
+}
+
 // publishPathReview opens the card, joins the one already open for the same
-// path, or returns the waitable end of an active unshareable ask.
-func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, waitDone <-chan struct{}, err error) {
+// path, returns the waitable end of an active unshareable ask, or requests a
+// retry when a decision arrived before the publish lock was acquired.
+func (b *WriteRootCheckpointBroker) publishPathReview(ctx context.Context, in command.PathRefusalReview, reviews preparedPathReviews, req hitl.CheckpointRequest) (checkpointID string, waitDone <-chan struct{}, retry bool, err error) {
 	// Single-path post-refusal reviews without single-use ("Allow once") scope
 	// share the exact scope, lifetime, and grant authority of a pre-execution ask
 	// for the same normalized key (directory-creation reviews use a distinct
 	// "create-directory:" key and stay separate). Serialize publication per key
 	// so overlapping asks publish at most one card.
+	unlock := b.lockPathReviewPublish(reviews)
+	defer unlock()
 	var singleReview *preparedPathReview
 	if len(reviews) == 1 && reviews[0].gate != nil && reviews[0].key != "" && !planOffersSingleUse(req.ApprovalPlan) {
 		singleReview = &reviews[0]
-		unlock := singleReview.gate.LockPublish(singleReview.invokingSessionID, singleReview.key)
-		defer unlock()
 		begin, existing := beginSandboxAsk(ctx, singleReview.gate, b.Checkpoints, singleReview.invokingSessionID, singleReview.key, "")
 		switch begin {
 		case approvalstate.SandboxAskNoChat:
-			return "", nil, approvalstate.ErrNoChatSession
+			return "", nil, false, approvalstate.ErrNoChatSession
 		case approvalstate.SandboxAskJoin:
-			return existing, nil, nil
+			return existing, nil, false, nil
 		case approvalstate.SandboxAskMint, approvalstate.SandboxAskSkipToolCall:
 		}
 		if tracker, ok := singleReview.gate.(approvalstate.ActiveAskTracker); ok {
 			if done := tracker.ActiveAskDone(singleReview.invokingSessionID, singleReview.key); done != nil {
-				return "", done, nil
+				return "", done, false, nil
 			}
+		}
+	}
+	for _, r := range reviews {
+		var recheck preparedPathReviews
+		authorized, denial := b.checkPathRefusal(ctx, in, r.refusal, recheck.prepare)
+		if authorized || denial == isolation.PathDenialPriorUserDeclined || len(recheck) == 0 {
+			return "", nil, true, nil
 		}
 	}
 	resp, err := b.Checkpoints.RequestCheckpoint(ctx, req)
 	if err != nil || resp == nil || resp.CheckpointID == "" {
-		return "", nil, err
+		return "", nil, false, err
 	}
 	if singleReview != nil {
 		singleReview.gate.RegisterPending(singleReview.invokingSessionID, singleReview.key, resp.CheckpointID)
 	}
-	return resp.CheckpointID, nil, nil
+	return resp.CheckpointID, nil, false, nil
 }
 
 // pendingReviews marks the paths of an open card whose wait ended before an answer.

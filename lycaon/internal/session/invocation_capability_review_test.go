@@ -685,8 +685,9 @@ type controllablePendingCheckpoints struct {
 	pollErrors    map[string]int
 	transientErr  error
 	permanentErrs map[string]error
-	suppressed    map[string]bool
-	polls         map[string]int
+	suppressed       map[string]bool
+	suppressedChecks int
+	polls            map[string]int
 }
 
 func newControllablePendingCheckpoints() *controllablePendingCheckpoints {
@@ -724,7 +725,14 @@ func sessionRealSQLiteBusyError(t *testing.T) error {
 func (c *controllablePendingCheckpoints) ApprovalReviewSuppressed(_ context.Context, _, key string) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.suppressedChecks++
 	return c.suppressed[key], nil
+}
+
+func (c *controllablePendingCheckpoints) suppressedCheckCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.suppressedChecks
 }
 
 func (c *controllablePendingCheckpoints) RequestCheckpoint(_ context.Context, req hitl.CheckpointRequest) (*hitl.CheckpointResponse, error) {
@@ -1844,4 +1852,118 @@ func TestPathRefusalReviewDistinguishesGrantDuringRunFromAlreadyOpen(t *testing.
 			t.Fatalf("cards opened = %d, want 0", cp.count())
 		}
 	})
+}
+
+func applyWriteDecisionBetweenPrepareAndPublish(t *testing.T, auth *settings.RuleApprovalGate, cp *controllablePendingCheckpoints, projectDir, target string, approve bool) {
+	t.Helper()
+	if approve {
+		grant := autoPathChatGrant(hitl.ProposedAction{
+			Scope: hitl.ActionScope{SessionID: "sess-1", RootSessionID: "sess-1", ProjectID: "proj-1", ProjectDir: projectDir},
+		}, target, pathgrant.AccessWrite, false)
+		grant.GrantedByPersonID = testutil.HostOwner().ID
+		_, err := auth.ApplyGrant(grant)
+		testutil.FailErr(t, "apply chat grant", err)
+		return
+	}
+	cp.mu.Lock()
+	cp.suppressed["sandbox:"+authzledger.AskFamilyWriteRoot+":"+pathgrant.Canonical(target)] = true
+	cp.mu.Unlock()
+}
+
+func TestDecisionBetweenPrepareAndPublishOpensNoSecondCard(t *testing.T) {
+	for _, approve := range []bool{true, false} {
+		label := "declined"
+		wantReview := confine.AccessDeclined
+		if approve {
+			label = "approved"
+			wantReview = confine.AccessApproved
+		}
+
+		t.Run("post_refusal_single_path/"+label, func(t *testing.T) {
+			broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+			target := filepath.Join(outsideDir, "single.bin")
+
+			unlock := broker.Runtime.LockPublish("sess-1", target)
+			done := make(chan []confine.AccessReview, 1)
+			go func() {
+				done <- broker.ReviewPathRefusals(t.Context(), awaitedWriteReview(projectDir, target, "call-single"))
+			}()
+			testutil.WaitFor(t, "prepare completed before LockPublish", func() bool { return cp.suppressedCheckCount() >= 1 })
+			applyWriteDecisionBetweenPrepareAndPublish(t, auth, cp, projectDir, target, approve)
+			unlock()
+
+			got := <-done
+			want := []confine.AccessReview{{Access: confine.AccessWrite, Path: target, Answer: wantReview}}
+			if !slices.Equal(got, want) {
+				t.Fatalf("answers = %+v, want %+v", got, want)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards after decision arrived before publish, want 0", cp.count())
+			}
+		})
+
+		t.Run("post_refusal_multi_path/"+label, func(t *testing.T) {
+			broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+			targetA := filepath.Join(outsideDir, "a.bin")
+			targetB := filepath.Join(outsideDir, "b.bin")
+
+			unlockA := broker.Runtime.LockPublish("sess-1", targetA)
+			in := awaitedWriteReview(projectDir, targetA, "call-multi")
+			in.Observation.Refusals.Refusals = append(in.Observation.Refusals.Refusals, confine.SandboxRefusal{
+				Operation: "file-write-create", Layer: confine.FloorOutsideWriteRoots,
+				Recovery: confine.RecoverWriteRoot, Target: targetB, Count: 1,
+			})
+			done := make(chan []confine.AccessReview, 1)
+			go func() { done <- broker.ReviewPathRefusals(t.Context(), in) }()
+			testutil.WaitFor(t, "multi-path prepare completed before LockPublish", func() bool { return cp.suppressedCheckCount() >= 2 })
+			applyWriteDecisionBetweenPrepareAndPublish(t, auth, cp, projectDir, targetA, approve)
+			applyWriteDecisionBetweenPrepareAndPublish(t, auth, cp, projectDir, targetB, approve)
+			unlockA()
+
+			got := <-done
+			want := []confine.AccessReview{
+				{Access: confine.AccessWrite, Path: targetA, Answer: wantReview},
+				{Access: confine.AccessWrite, Path: targetB, Answer: wantReview},
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("answers = %+v, want %+v", got, want)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards after multi-path decision arrived before publish, want 0", cp.count())
+			}
+		})
+
+		t.Run("pre_run_authorize/"+label, func(t *testing.T) {
+			broker, cp, auth, projectDir, outsideDir := newOverlapBrokerWithAuthority(t)
+			target := filepath.Join(outsideDir, "prerun.bin")
+
+			unlock := broker.Runtime.LockPublish("sess-1", target)
+			done := make(chan command.SandboxWriteRootResult, 1)
+			go func() {
+				res, err := broker.Authorize(t.Context(), command.SandboxWriteRootAsk{
+					SessionID: "sess-1", ProjectID: "proj-1", ToolCallID: "call-prerun",
+					ProjectDir: projectDir, ToolName: "command", Command: "build",
+					ProposedWriteRoot: target,
+				})
+				if err != nil {
+					t.Errorf("Authorize error: %v", err)
+				}
+				done <- res
+			}()
+			testutil.WaitFor(t, "pre-run check completed before LockPublish", func() bool { return cp.suppressedCheckCount() >= 1 })
+			applyWriteDecisionBetweenPrepareAndPublish(t, auth, cp, projectDir, target, approve)
+			unlock()
+
+			res := <-done
+			if approve && (!res.Authorized || res.Denied) {
+				t.Fatalf("Authorize after approval = %+v, want Authorized=true", res)
+			}
+			if !approve && (res.Authorized || !res.Denied || res.DenialCause != isolation.PathDenialPriorUserDeclined) {
+				t.Fatalf("Authorize after decline = %+v, want prior user declined", res)
+			}
+			if cp.count() != 0 {
+				t.Fatalf("opened %d cards after pre-run decision arrived before publish, want 0", cp.count())
+			}
+		})
+	}
 }

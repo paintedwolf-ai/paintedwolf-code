@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/isolation"
 	"github.com/lycaon/lycaon/internal/session/approvalstate"
@@ -13,6 +14,7 @@ type preparedPathReview struct {
 	gate              approvalstate.AskGate
 	invokingSessionID string
 	key               string
+	refusal           confine.SandboxRefusal
 }
 
 type preparedPathReviews []preparedPathReview

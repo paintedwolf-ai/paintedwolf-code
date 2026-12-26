@@ -55,6 +55,8 @@ type sandboxAskRequest struct {
 	AskFamily string
 	// CheckpointLabel prefixes the error when RequestCheckpoint fails.
 	CheckpointLabel string
+	// AlreadyAuthorized re-checks under LockPublish whether a reusable grant now covers the ask.
+	AlreadyAuthorized func() bool
 
 	BuildCard func() (sandboxAskCard, error)
 }
@@ -99,18 +101,8 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		return out, err
 	}
 	checkpoint := req.checkpoint(card)
-	for _, key := range checkpoint.ReviewKeys {
-		suppressed, err := req.Checkpoints.ApprovalReviewSuppressed(ctx, req.InvokingSessionID, key)
-		if err != nil {
-			return out, err
-		}
-		if suppressed {
-			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCausePriorDeny)
-			return sandboxAskResolution{
-				Answered: true, Raised: true, Denied: true,
-				DenialCause: isolation.PathDenialPriorUserDeclined,
-			}, nil
-		}
+	if res, suppressed, err := checkSandboxAskSuppressed(ctx, req, checkpoint); err != nil || suppressed {
+		return res, err
 	}
 	reservationID := req.ReservationID
 	if reservationID == "" {
@@ -123,6 +115,13 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	if planOffersSingleUse(card.Plan) {
 		unlock := req.Gate.LockPublish(req.InvokingSessionID, req.Key)
 		begin, existing := beginSandboxAsk(ctx, req.Gate, req.Checkpoints, req.InvokingSessionID, req.Key, reservationID)
+		if begin == approvalstate.SandboxAskMint {
+			if res, decided, err := recheckSandboxAskDecided(ctx, req, checkpoint); err != nil || decided {
+				req.Gate.AbortMint(req.InvokingSessionID, reservationID)
+				unlock()
+				return res, err
+			}
+		}
 		unlock()
 		switch begin {
 		case approvalstate.SandboxAskSkipToolCall:
@@ -163,6 +162,11 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 		return out, approvalstate.ErrNoChatSession
 	case approvalstate.SandboxAskMint:
 	}
+	if res, decided, err := recheckSandboxAskDecided(ctx, req, checkpoint); err != nil || decided {
+		req.Gate.AbortMint(req.InvokingSessionID, reservationID)
+		unlock()
+		return res, err
+	}
 
 	if err := hitl.PrepareApproval(ctx, checkpoint); err != nil {
 		req.Gate.AbortMint(req.InvokingSessionID, reservationID)
@@ -178,6 +182,30 @@ func awaitSandboxAsk(ctx context.Context, req sandboxAskRequest) (sandboxAskReso
 	req.Gate.RegisterPending(req.InvokingSessionID, req.Key, resp.CheckpointID)
 	unlock()
 	return settleSandboxAsk(ctx, req.Checkpoints, resp.CheckpointID)
+}
+
+func checkSandboxAskSuppressed(ctx context.Context, req sandboxAskRequest, checkpoint hitl.CheckpointRequest) (sandboxAskResolution, bool, error) {
+	for _, key := range checkpoint.ReviewKeys {
+		suppressed, err := req.Checkpoints.ApprovalReviewSuppressed(ctx, req.InvokingSessionID, key)
+		if err != nil {
+			return sandboxAskResolution{}, false, err
+		}
+		if suppressed {
+			recordSandboxAskSuppressed(ctx, req, authzledger.AskSuppressedCausePriorDeny)
+			return sandboxAskResolution{
+				Answered: true, Raised: true, Denied: true,
+				DenialCause: isolation.PathDenialPriorUserDeclined,
+			}, true, nil
+		}
+	}
+	return sandboxAskResolution{}, false, nil
+}
+
+func recheckSandboxAskDecided(ctx context.Context, req sandboxAskRequest, checkpoint hitl.CheckpointRequest) (sandboxAskResolution, bool, error) {
+	if req.AlreadyAuthorized != nil && req.AlreadyAuthorized() {
+		return sandboxAskResolution{Answered: true, Authorized: true}, true, nil
+	}
+	return checkSandboxAskSuppressed(ctx, req, checkpoint)
 }
 
 func (req sandboxAskRequest) checkpoint(card sandboxAskCard) hitl.CheckpointRequest {
