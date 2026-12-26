@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -380,12 +381,13 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 				t.Fatalf("stored job %s missing", jobID)
 			}
 			_, statErr := os.Stat(branched.WorkspaceRoot)
+			assertNoPendingOverlaysForSession(t, ctx, f)
 			if !mutated {
 				if !os.IsNotExist(statErr) {
 					t.Fatalf("unchanged isolated read folder %q still exists: %v", branched.WorkspaceRoot, statErr)
 				}
-				if stored.MergeStatus != api.WorkerMergeStatusAborted {
-					t.Fatalf("unchanged merge_status = %q, want aborted", stored.MergeStatus)
+				if stored.MergeStatus != "" {
+					t.Fatalf("unchanged read-only merge_status = %q, want empty", stored.MergeStatus)
 				}
 				if stored.Result == nil || stored.Result.ChangeReport == nil || len(stored.Result.ChangeReport.ChangedPaths) != 0 {
 					t.Fatalf("unchanged result change_report = %+v, want empty", stored.Result)
@@ -396,8 +398,8 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			if statErr != nil {
 				t.Fatalf("mutated isolated read folder %q was removed: %v", branched.WorkspaceRoot, statErr)
 			}
-			if stored.MergeStatus != api.WorkerMergeStatusPending {
-				t.Fatalf("mutated merge_status = %q, want pending", stored.MergeStatus)
+			if stored.MergeStatus != "" {
+				t.Fatalf("mutated read-only merge_status = %q, want empty (never pending)", stored.MergeStatus)
 			}
 			if stored.Result == nil || stored.Result.ChangeReport == nil || !stored.Result.ChangeReport.WorkspaceDirty {
 				t.Fatalf("mutated result change_report = %+v, want dirty report", stored.Result)
@@ -405,6 +407,104 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			if !slices.Contains(stored.Result.ChangeReport.ChangedPaths, "unexpected.txt") {
 				t.Fatalf("mutated changed_paths = %v, want unexpected.txt", stored.Result.ChangeReport.ChangedPaths)
 			}
+		})
+	}
+}
+
+func assertNoPendingOverlaysForSession(t *testing.T, ctx context.Context, f *reworkFixture) {
+	t.Helper()
+	q := db.New(f.sqlDB)
+	pendingJobs, err := q.ListPendingOverlayWorkerJobs(ctx)
+	testutil.FailErr(t, "ListPendingOverlayWorkerJobs", err)
+	if len(pendingJobs) != 0 {
+		t.Fatalf("pending overlay worker jobs = %d, want 0", len(pendingJobs))
+	}
+	pendingIDs, err := q.ListPendingWorkerOverlayIDsByParent(ctx, db.ListPendingWorkerOverlayIDsByParentParams{
+		ProjectID:       f.sess.ProjectID,
+		ParentSessionID: db.NullString(f.sess.ID),
+	})
+	testutil.FailErr(t, "ListPendingWorkerOverlayIDsByParent", err)
+	if len(pendingIDs) != 0 {
+		t.Fatalf("pending overlay IDs for parent = %v, want empty", pendingIDs)
+	}
+}
+
+func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *testing.T) {
+	for _, terminal := range []string{"completed", "failed", "canceled"} {
+		t.Run(terminal, func(t *testing.T) {
+			ctx := t.Context()
+			f := newReworkFixture(t)
+			testutil.FailErr(t, "seed state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
+
+			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
+			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+			sqlQueue := f.queue.(*worker.SQLQueue)
+			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
+			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+				Lanes:   workerlane.New(wsMgr, f.records),
+				Records: f.records,
+				State:   workerlane.NewM14State(f.tasks),
+			})
+
+			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
+				ParentSessionID:   f.sess.ID,
+				ProjectID:         f.sess.ProjectID,
+				WorkspacePath:     f.dir,
+				IsolatedWorkspace: true,
+				AgentType:         orchestration.ProfilePathExplorer,
+				Brief:             "isolated read terminal " + terminal,
+				Prompt:            "inspect workspace",
+				Files:             []string{"**/*"},
+				Scope:             &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}},
+				ExecutionTarget:   api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "enqueue isolated read job", err)
+
+			claimed, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{
+				ProjectID:       f.sess.ProjectID,
+				ClaimedBy:       "isolated-terminal-test",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			testutil.FailErr(t, "claim isolated read job", err)
+			branched, err := sqlQueue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+			testutil.FailErr(t, "claim isolated branch", err)
+			branched.ClaimToken = claimed.ClaimToken
+
+			testutil.FailErr(t, "write file in isolated read folder",
+				os.WriteFile(filepath.Join(branched.WorkspaceRoot, "unexpected.txt"), []byte("changed\n"), 0o644))
+
+			switch terminal {
+			case "completed":
+				won, err := f.queue.Complete(ctx, branched, api.WorkerResult{Status: "complete", Summary: "done"})
+				testutil.FailErr(t, "Complete", err)
+				if !won {
+					t.Fatal("Complete did not commit")
+				}
+			case "failed":
+				won, err := f.queue.Fail(ctx, branched, errors.New("boom"))
+				testutil.FailErr(t, "Fail", err)
+				if !won {
+					t.Fatal("Fail did not commit")
+				}
+			case "canceled":
+				err := sqlQueue.Cancel(ctx, branched.ID, &api.WorkerResult{Status: "canceled", Summary: "stopped"})
+				testutil.FailErr(t, "Cancel", err)
+			}
+
+			if _, statErr := os.Stat(branched.WorkspaceRoot); statErr != nil {
+				t.Fatalf("%s isolated read folder %q was removed: %v", terminal, branched.WorkspaceRoot, statErr)
+			}
+			stored, ok, err := f.tasks.ReadTask(ctx, jobID)
+			testutil.FailErr(t, "ReadTask", err)
+			if !ok || stored == nil {
+				t.Fatalf("stored job %s missing", jobID)
+			}
+			if stored.MergeStatus != "" {
+				t.Fatalf("%s isolated read merge_status = %q, want empty", terminal, stored.MergeStatus)
+			}
+			assertNoPendingOverlaysForSession(t, ctx, f)
 		})
 	}
 }
