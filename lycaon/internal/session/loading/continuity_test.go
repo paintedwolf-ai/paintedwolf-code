@@ -205,7 +205,9 @@ func TestWorkerOpeningSharesOneWorkspaceObservationWithSkillSelection(t *testing
 	svc := &Service{
 		Ledger:    turnload.NewLedger(),
 		turnStore: &decisionReceiptStore{},
-		implement: func(context.Context, *api.Session) surface.ImplementSessionState { return surface.ImplementSessionState{} },
+		implement: func(context.Context, *api.Session) surface.ImplementSessionState {
+			return surface.ImplementSessionState{}
+		},
 	}
 	svc.Ledger.BeginTurn(child.ID, turnload.TurnOpening{OpeningMessageID: "prior"}, turnload.Decision{})
 	assignment := api.Message{

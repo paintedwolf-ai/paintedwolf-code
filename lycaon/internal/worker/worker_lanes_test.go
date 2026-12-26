@@ -45,6 +45,14 @@ type claimedLane struct {
 
 func newClaimedLane(t *testing.T) claimedLane {
 	t.Helper()
+	lane := newAdmittedLane(t, nil)
+	lane.first = lane.claim("job-1")
+	testutil.FailErr(t, "leave notes", os.WriteFile(filepath.Join(lane.first.WorkspaceRoot, "notes.txt"), []byte("found the encoder\n"), 0o644))
+	return lane
+}
+
+func newAdmittedLane(t *testing.T, created func() error) claimedLane {
+	t.Helper()
 	dir := t.TempDir()
 	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644))
 	sqlDB := testdbfixture.Open(t, "store.db")
@@ -60,7 +68,11 @@ func newClaimedLane(t *testing.T) claimedLane {
 	manager := workspace.NewManager(filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
 	q.Branches.SetWorkerWorkspaceManager(manager)
 	records := workerrecords.New(sqlDB)
-	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(manager, records), Records: records, State: workerlane.NewM14State(q)})
+	var views workerlane.Workspaces = manager
+	if created != nil {
+		views = observedLaneCreation{Workspaces: manager, created: created}
+	}
+	q.Branches.SetWorkerLanes(&WorkerLanes{Lanes: workerlane.New(views, records), Records: records, State: workerlane.NewM14State(q)})
 
 	coord := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
 	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "create"}, workerrecords.WorkerSpec{Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child"})
@@ -90,9 +102,7 @@ func newClaimedLane(t *testing.T) claimedLane {
 	enqueue("job-1")
 	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit round 1", err)
-	first := claim("job-1")
-	testutil.FailErr(t, "leave notes", os.WriteFile(filepath.Join(first.WorkspaceRoot, "notes.txt"), []byte("found the encoder\n"), 0o644))
-	return claimedLane{q, records, coord, w.WorkerID, first, enqueue, claim}
+	return claimedLane{queue: q, records: records, coord: coord, workerID: w.WorkerID, enqueue: enqueue, claim: claim}
 }
 
 // A write worker's rounds run in one lane: what a round left there, landed
