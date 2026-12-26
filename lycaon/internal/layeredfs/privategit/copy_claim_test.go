@@ -33,7 +33,7 @@ func claimCopy(t *testing.T, ctx context.Context, source string) (string, claim.
 	t.Helper()
 	manager, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: t.TempDir()})
 	testutil.FailErr(t, "open retained store", err)
-	coordinator := claim.NewCoordinator(nil)
+	coordinator := claim.NewCoordinator()
 	req := claim.ClaimRequest{
 		Identity:        claim.ClaimIdentity{ViewID: "copy", WorkerID: "worker", ProjectID: "project", SourceGeneration: 1},
 		Storage:         claim.ClaimStorage{RuntimeDir: t.TempDir()},
@@ -41,9 +41,7 @@ func claimCopy(t *testing.T, ctx context.Context, source string) (string, claim.
 		Materialization: claim.ClaimMaterialization{GitObjectStore: manager.Store()},
 		Hooks:           claim.ClaimHooks{PrivateGit: manager},
 	}
-	view, _, err := coordinator.ClaimSelectedView(ctx, req, adapter.NewEagerCopyAdapter(), adapter.ProbeResult{})
-	state, lookupErr := coordinator.StateSnapshot(req.Identity.ViewID)
-	testutil.FailErr(t, "look up claim", lookupErr)
+	view, state, err := coordinator.ClaimSelectedView(ctx, req, adapter.NewEagerCopyAdapter(), adapter.ProbeResult{})
 	if err != nil {
 		if view != nil || state.Readiness != claim.StateFailedPreparation {
 			t.Fatalf("failed claim published a view: %+v", state)
