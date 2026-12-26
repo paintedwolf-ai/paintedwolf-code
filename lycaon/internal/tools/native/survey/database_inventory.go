@@ -3,12 +3,20 @@ package survey
 import (
 	"context"
 	"errors"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
 )
 
@@ -81,4 +89,277 @@ func (v *DatabaseView) walkSources(ctx context.Context, visit func(sourcecatalog
 			return sandbox.SurveyContinue, nil
 		}
 	})
+}
+
+func (v *DatabaseView) prepareContinuation(ctx context.Context) error {
+	currentDrafts, currentBlocked, err := v.drafts(ctx)
+	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+		return graph.ErrRevoked
+	}
+	return ctx.Err()
+}
+
+type manifestState struct {
+	goMod  bool
+	goWork bool
+	vendor bool
+}
+
+// confirmRead refuses to mix states of the project: what earlier statements and
+// this one read must still be on disk. An unmoved change counter spares the
+// comparison where it may be trusted. A moved one says nothing about the files
+// read, because a report can arrive long after its write.
+func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+	epoch := repochange.CurrentEpoch(v.Root.Path)
+	if epoch == v.epoch && (initial || (v.watched && repochange.Coverage(v.Root.Path).Complete)) {
+		return nil
+	}
+	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests, completeListing); err != nil {
+		return err
+	}
+	v.epoch = epoch
+	return nil
+}
+
+// verifyRead compares every file, absent path and complete listing of this view
+// with the disk.
+func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+	currentDrafts, currentBlocked, err := v.drafts(ctx)
+	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
+		return graph.ErrRevoked
+	}
+	root, err := v.openVerifiedRoot()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	module := map[string]databaseCapture{}
+	if moduleItem.close != nil {
+		module["go.mod"] = moduleItem
+	}
+	for _, pinned := range []map[string]databaseCapture{v.files, added, module} {
+		for name, prev := range pinned {
+			if _, isDraft := v.draftsAtPin[name]; isDraft {
+				continue
+			}
+			if err := v.verifyPinned(ctx, name, prev); err != nil {
+				return err
+			}
+		}
+	}
+	if err := v.verifyAbsentPaths(ctx, root, selected, added); err != nil {
+		return err
+	}
+	if completeListing {
+		if err := v.verifyListings(ctx, added, manifests); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned databaseCapture) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	fresh, err := v.capture(ctx, name, tools.EditorDocumentState{})
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	defer fresh.close()
+	if fresh.file != pinned.file {
+		return graph.ErrRevoked
+	}
+	return nil
+}
+
+// verifyListings proves that no admitted source file or module manifest has
+// joined or left a complete listing on disk. Files that left or changed are
+// caught by their own pins.
+func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]databaseCapture, manifests manifestState) error {
+	joined := false
+	var seen manifestState
+	err := sandbox.SurveyWalk(ctx, v.Root.Path, sandbox.SurveyOptions{IncludeHidden: true}, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
+		info, err := item.DirEntry.Info()
+		if err != nil {
+			return sandbox.SurveyStop, err
+		}
+		switch item.Rel {
+		case "go.work":
+			seen.goWork = true
+		case "vendor":
+			seen.vendor = true
+		}
+		if item.IsSymlink || !v.admitsEntry(item.Rel, item.IsDir) {
+			return sandbox.SurveySkipDir, nil
+		}
+		if item.IsDir {
+			return sandbox.SurveyContinue, nil
+		}
+		if !info.Mode().IsRegular() {
+			return sandbox.SurveyContinue, nil
+		}
+		if item.Rel == "go.mod" {
+			seen.goMod = true
+			return sandbox.SurveyContinue, nil
+		}
+		if !databaseLanguage(item.Rel) {
+			return sandbox.SurveyContinue, nil
+		}
+		if _, ok := v.files[item.Rel]; ok {
+			return sandbox.SurveyContinue, nil
+		}
+		if _, ok := added[item.Rel]; ok {
+			return sandbox.SurveyContinue, nil
+		}
+		joined = true
+		return sandbox.SurveyStop, nil
+	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil || joined || seen != manifests {
+		return graph.ErrRevoked
+	}
+	return nil
+}
+
+// Only a completed path lookup with no capture establishes absence.
+func (v *DatabaseView) provedAbsent(name string) bool {
+	err, seen := v.narrow[name]
+	_, captured := v.files[name]
+	return seen && err == nil && !captured
+}
+
+func (v *DatabaseView) verifyAbsentPaths(ctx context.Context, root *os.Root, selected string, added map[string]databaseCapture) error {
+	for name := range v.narrow {
+		if v.provedAbsent(name) && v.acceptsSource(name) {
+			if err := verifyAbsent(ctx, root, name); err != nil {
+				return err
+			}
+		}
+	}
+	if _, captured := added[selected]; selected != "" && !captured && v.acceptsSource(selected) {
+		return verifyAbsent(ctx, root, selected)
+	}
+	return nil
+}
+
+// A case-insensitive lookup can resolve a different spelling. Match the
+// directory entries used by the source walk before trusting a positive lookup.
+func listedName(ctx context.Context, dir *os.Root, name string) (bool, error) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = f.Close() }()
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		names, err := f.Readdirnames(256)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if slices.Contains(names, name) {
+			return true, nil
+		}
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+	}
+}
+
+// verifyAbsent proves that name still leads to no regular file. It holds each
+// directory open while it looks at the next component, so replacing an
+// ancestor cannot redirect the check, and it never follows a symbolic link.
+func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
+	parts := strings.Split(name, "/")
+	dir := root
+	defer func() {
+		if dir != root {
+			_ = dir.Close()
+		}
+	}()
+	for i, part := range parts {
+		info, err := dir.Lstat(part)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		listed, err := listedName(ctx, dir, part)
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		if !listed {
+			return nil
+		}
+		if i == len(parts)-1 {
+			if info.Mode().IsRegular() {
+				return graph.ErrRevoked
+			}
+			return nil
+		}
+		if !info.IsDir() {
+			return nil
+		}
+		next, err := openSameDirectory(dir.OpenRoot, part, info)
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		if dir != root {
+			_ = dir.Close()
+		}
+		dir = next
+	}
+	return nil
+}
+
+// pinRootIdentity records which directory was admitted as the root without
+// holding it open between statements.
+func (v *DatabaseView) pinRootIdentity() error {
+	root, err := os.OpenRoot(v.Root.Path)
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(".")
+	if err != nil {
+		return graph.ErrRevoked
+	}
+	v.rootIdentity = info
+	return nil
+}
+
+// openVerifiedRoot opens the root only while its path still names the
+// directory that was admitted.
+func (v *DatabaseView) openVerifiedRoot() (*os.Root, error) {
+	if v.rootIdentity == nil {
+		return nil, graph.ErrRevoked
+	}
+	root, err := openSameDirectory(os.OpenRoot, v.Root.Path, v.rootIdentity)
+	if err != nil {
+		return nil, graph.ErrRevoked
+	}
+	return root, nil
+}
+
+var errDirectoryReplaced = errors.New("directory was replaced")
+
+func openSameDirectory(open func(string) (*os.Root, error), name string, want fs.FileInfo) (*os.Root, error) {
+	dir, err := open(name)
+	if err != nil {
+		return nil, err
+	}
+	got, err := dir.Stat(".")
+	if err == nil && !os.SameFile(got, want) {
+		err = errDirectoryReplaced
+	}
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	return dir, nil
 }
