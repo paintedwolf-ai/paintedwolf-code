@@ -350,6 +350,15 @@ func recheckChunk(
 	var pubErrors []DeclarationFileError
 	var pubReasons []IncompleteReason
 	for i, u := range updates {
+		if u.transient {
+			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: u.errorMsg})
+			reason := u.transientReason
+			if reason == "" {
+				reason = ReasonParseOrReadError
+			}
+			pubReasons = appendUniqueReason(pubReasons, reason)
+			continue
+		}
 		if recheckErrs[i] != nil {
 			pubErrors = append(pubErrors, DeclarationFileError{Path: u.path, Error: recheckErrs[i].Error()})
 			pubReasons = appendUniqueReason(pubReasons, recheckReasons[i])
@@ -447,6 +456,16 @@ func validateRecheckedMetadata(
 	return "", nil
 }
 
+func readErrorReason(err error) IncompleteReason {
+	if errors.Is(err, os.ErrPermission) {
+		return ReasonPermissionDenied
+	}
+	if isSymlinkOrEscapeErr(err) {
+		return ReasonNotRegular
+	}
+	return ReasonParseOrReadError
+}
+
 // scanOneFile performs a root-relative held read bounded by maxBytes, verifying
 // non-symlink regular file identity and never certifying oversized or errored
 // files as empty/complete.
@@ -464,30 +483,36 @@ func scanOneFile(
 	lstatInfo, err := lstatInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: f.RevisionKey,
-			state:       DeclarationStateError,
-			errorMsg:    err.Error(),
-			writeGen:    writeGen,
+			path:            f.Path,
+			revisionKey:     f.RevisionKey,
+			state:           DeclarationStateError,
+			errorMsg:        err.Error(),
+			writeGen:        writeGen,
+			transient:       true,
+			transientReason: readErrorReason(err),
 		}
 	}
 	if lstatInfo.Mode()&os.ModeSymlink != 0 || !lstatInfo.Mode().IsRegular() {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
-			state:       DeclarationStateError,
-			errorMsg:    "symlink or non-regular file refused",
-			writeGen:    writeGen,
+			path:            f.Path,
+			revisionKey:     FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
+			state:           DeclarationStateError,
+			errorMsg:        "symlink or non-regular file refused",
+			writeGen:        writeGen,
+			transient:       true,
+			transientReason: ReasonNotRegular,
 		}
 	}
 	file, err := openRegularInRoot(osRoot, opener, fsPath)
 	if err != nil {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
-			state:       DeclarationStateError,
-			errorMsg:    err.Error(),
-			writeGen:    writeGen,
+			path:            f.Path,
+			revisionKey:     FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
+			state:           DeclarationStateError,
+			errorMsg:        err.Error(),
+			writeGen:        writeGen,
+			transient:       true,
+			transientReason: readErrorReason(err),
 		}
 	}
 	defer func() { _ = file.Close() }()
@@ -495,21 +520,25 @@ func scanOneFile(
 	openedInfo, err := file.Stat()
 	if err != nil {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
-			state:       DeclarationStateError,
-			errorMsg:    err.Error(),
-			writeGen:    writeGen,
+			path:            f.Path,
+			revisionKey:     FormatRevisionKey(lstatInfo, stampOf(lstatInfo)),
+			state:           DeclarationStateError,
+			errorMsg:        err.Error(),
+			writeGen:        writeGen,
+			transient:       true,
+			transientReason: readErrorReason(err),
 		}
 	}
 	revKey := FormatRevisionKey(openedInfo, stampOf(openedInfo))
 	if !openedInfo.Mode().IsRegular() || !sameRootFile(lstatInfo, openedInfo) {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateError,
-			errorMsg:    "file identity changed during open",
-			writeGen:    writeGen,
+			path:            f.Path,
+			revisionKey:     revKey,
+			state:           DeclarationStateError,
+			errorMsg:        "file identity changed during open",
+			writeGen:        writeGen,
+			transient:       true,
+			transientReason: ReasonConcurrentModification,
 		}
 	}
 
@@ -518,11 +547,13 @@ func scanOneFile(
 	data, err := readFileBounded(file, openedInfo.Size(), maxBytes)
 	if err != nil {
 		return fileUpdate{
-			path:        f.Path,
-			revisionKey: revKey,
-			state:       DeclarationStateError,
-			errorMsg:    err.Error(),
-			writeGen:    writeGen,
+			path:            f.Path,
+			revisionKey:     revKey,
+			state:           DeclarationStateError,
+			errorMsg:        err.Error(),
+			writeGen:        writeGen,
+			transient:       true,
+			transientReason: readErrorReason(err),
 		}
 	}
 	if int64(len(data)) > maxBytes {
