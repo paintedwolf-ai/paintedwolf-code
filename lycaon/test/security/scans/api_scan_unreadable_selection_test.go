@@ -85,3 +85,51 @@ func TestAPIUnreadableScannerSelection(t *testing.T) {
 		t.Errorf("overview with a file broken again = %+v, want the %d scanners and the file", got, len(before.Scanners))
 	}
 }
+
+// When a project has multiple folders and the second folder's scanner settings
+// cannot be read, HandleStartFullScan reports the unread reason on that pass
+// without affecting the primary folder's pass.
+func TestAPIStartFullScanReportsUnreadSelectionForSecondFolder(t *testing.T) {
+	h := wiring.BuildForTest(t, wiring.WithBundledScanners())
+	firstDir := t.TempDir()
+	secondDir := t.TempDir()
+	project := security.CreateProjectHTTP(t, h.Server, firstDir)
+
+	attachBody, err := json.Marshal(map[string]string{"path": secondDir})
+	testutil.FailErr(t, "marshal attach second root", err)
+	attachReq := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/roots", strings.NewReader(string(attachBody)))
+	attachReq.Header.Set("Content-Type", "application/json")
+	attachW := httptest.NewRecorder()
+	h.Server.ServeHTTP(attachW, attachReq)
+	if attachW.Code != http.StatusCreated && attachW.Code != http.StatusOK {
+		t.Fatalf("attach second root = %d %s", attachW.Code, attachW.Body.String())
+	}
+	testutil.FailErr(t, "settle project attachment", h.Server.WaitForBackground(t.Context()))
+
+	// Break only the second folder's scanners.yaml after both folders are baselined.
+	secondSettings := scancatalog.ProjectScannersPath(secondDir)
+	testutil.FailErr(t, "mkdir second settings", os.MkdirAll(filepath.Dir(secondSettings), 0o755))
+	testutil.FailErr(t, "write broken second scanners.yaml", os.WriteFile(secondSettings, []byte("scanners:\n\t- id: lycaon-secrets\n"), 0o600))
+
+	req := security.AuthedRequest(t, http.MethodPost, "/v1/projects/"+project.ID+"/scans", strings.NewReader("{}"))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	h.Server.ServeHTTP(w, req)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("start full scan = %d %s, want 202", w.Code, w.Body.String())
+	}
+	var resp wire.FullScanResponse
+	testutil.FailErr(t, "decode FullScanResponse", json.Unmarshal(w.Body.Bytes(), &resp))
+	if len(resp.Passes) != 2 {
+		t.Fatalf("passes len = %d, want 2", len(resp.Passes))
+	}
+	if resp.Passes[0].SelectionUnread != "" {
+		t.Errorf("primary pass SelectionUnread = %q, want empty", resp.Passes[0].SelectionUnread)
+	}
+	if !strings.Contains(resp.Passes[1].SelectionUnread, "scanners.yaml") {
+		t.Errorf("second pass SelectionUnread = %q, want mention of scanners.yaml", resp.Passes[1].SelectionUnread)
+	}
+	if resp.Overview.SelectionUnread != "" {
+		t.Errorf("primary overview SelectionUnread = %q, want empty", resp.Overview.SelectionUnread)
+	}
+}

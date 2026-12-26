@@ -74,6 +74,12 @@ describe("SecurityCoverage", () => {
     expect(withScanners).toContain(reason);
     expect(withoutScanners).toContain(reason);
     expect(withScanners).not.toBe(withoutScanners);
+    const fromPass = mount({
+      ...overview,
+      running: { ...runningOverview.running!, selection_unread_reason: reason },
+    });
+    expect(note()).toContain(reason);
+    fromPass.unmount();
     mount(overview);
     expect(note()).toBe("");
   });

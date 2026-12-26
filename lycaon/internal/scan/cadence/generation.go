@@ -48,29 +48,22 @@ func (d rootDispatcher) dispatchTargetSelections(ctx context.Context, claimed []
 			out[row.ScannerID] = dispatchSelection{target: &selection}
 			continue
 		}
-		if store == nil || row.LastCoveredSnapshotID == "" {
-			selection, err := baselineSelection(ctx, store, snapshot, row.DispatchPaths)
-			if err != nil {
-				return nil, err
-			}
-			out[row.ScannerID] = selection
-			continue
-		}
 		// Execution changes preserve the source baseline for exact deltas.
 		// Coverage marks prior findings stale until a full scan refreshes them.
 		generation, diffed := generations[row.LastCoveredSnapshotID]
 		if !diffed {
-			previous, err := store.Get(ctx, row.LastCoveredSnapshotID)
-			if errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
+			previous, state, err := lookupBaselineSnapshot(ctx, store, row.LastCoveredSnapshotID)
+			switch state {
+			case baselineGone:
 				selection, selErr := baselineSelection(ctx, store, snapshot, row.DispatchPaths)
 				if selErr != nil {
 					return nil, selErr
 				}
 				out[row.ScannerID] = selection
 				continue
-			}
-			if err != nil {
+			case baselineUnknown:
 				return nil, fmt.Errorf("load prior source generation: %w", err)
+			case baselineThere:
 			}
 			if generation, err = scanbase.DiffSourceGenerations(ctx, store, previous, snapshot); err != nil {
 				return nil, err
@@ -136,16 +129,29 @@ func baselineSelection(ctx context.Context, store *sourcesnapshot.Store, snapsho
 	return dispatchSelection{target: &selection}, nil
 }
 
-func (p seriesPlanner) hasValidBaseline(ctx context.Context, snapshotID string) bool {
-	if snapshotID == "" {
-		return false
+type baselineState int
+
+const (
+	baselineThere baselineState = iota
+	baselineGone
+	baselineUnknown
+)
+
+// lookupBaselineSnapshot is the single baseline existence check shared by
+// dispatch and terminal settlement: it distinguishes a present baseline from
+// an absent/evicted one and from a transient lookup error.
+func lookupBaselineSnapshot(ctx context.Context, store *sourcesnapshot.Store, snapshotID string) (sourcesnapshot.Snapshot, baselineState, error) {
+	if store == nil || snapshotID == "" {
+		return sourcesnapshot.Snapshot{}, baselineGone, nil
 	}
-	store := p.c.Coordinator.SnapshotStore()
-	if store == nil {
-		return true
+	previous, err := store.Get(ctx, snapshotID)
+	if errors.Is(err, sourcesnapshot.ErrSnapshotNotFound) {
+		return sourcesnapshot.Snapshot{}, baselineGone, nil
 	}
-	_, err := store.Get(ctx, snapshotID)
-	return !errors.Is(err, sourcesnapshot.ErrSnapshotNotFound)
+	if err != nil {
+		return sourcesnapshot.Snapshot{}, baselineUnknown, err
+	}
+	return previous, baselineThere, nil
 }
 
 // A nil target with baseline set records a delta base without running a scanner.
@@ -202,6 +208,9 @@ func assessmentTarget(snapshot sourcesnapshot.Snapshot, rows []scanbase.SeriesRo
 		selection := selections[row.ScannerID].target
 		if selection == nil {
 			continue
+		}
+		if selection.Kind == api.ScanTargetFull {
+			return scanbase.FullTargetSelection(snapshot)
 		}
 		union.Paths = unionSorted(union.Paths, selection.Paths)
 		union.DeletedPaths = unionSorted(union.DeletedPaths, selection.DeletedPaths)

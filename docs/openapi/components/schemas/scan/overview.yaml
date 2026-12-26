@@ -88,6 +88,12 @@ components:
           $ref: execution.yaml#/components/schemas/ScanCoverageStatus
         trigger:
           $ref: execution.yaml#/components/schemas/ScanTrigger
+        selection_unread_reason:
+          x-go-name: "SelectionUnread"
+          type: string
+          description: >-
+            Set when this folder's scanner selection could not be read at pass
+            admission, so the pass ran with the scanners selected before.
         members:
           type: array
           items:

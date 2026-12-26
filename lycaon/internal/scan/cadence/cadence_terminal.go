@@ -51,7 +51,9 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			row.DesiredTrigger = api.ScanTriggerAuthorityRefresh
 		}
 	case api.CodeScanStatusFailed, api.CodeScanStatusTimedOut:
-		p.requeueOwedBaselineLocked(ctx, row, scan)
+		if err := p.requeueOwedBaselineLocked(ctx, row, scan); err != nil {
+			return err
+		}
 	case api.CodeScanStatusCanceled:
 		switch {
 		case row.DesiredPassID != "":
@@ -59,13 +61,22 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 			row.DesiredPaths = nil
 		case scan.FailureCode == scanbase.FailureInterrupted:
 			// Interrupted by host shutdown: keep owed work for the next start.
-			p.requeueOwedBaselineLocked(ctx, row, scan)
+			if err := p.requeueOwedBaselineLocked(ctx, row, scan); err != nil {
+				return err
+			}
 		default:
 			// Stopped by a person: record this generation as baseline so the
 			// canceled scan does not restart by itself.
-			if !p.hasValidBaseline(ctx, row.LastCoveredSnapshotID) && scan.SourceSnapshotID != "" {
-				row.LastCoveredSnapshotID = scan.SourceSnapshotID
-				row.LastCoveredExecutionFingerprint = scan.ExecutionFingerprint
+			_, state, err := lookupBaselineSnapshot(ctx, p.c.Coordinator.SnapshotStore(), row.LastCoveredSnapshotID)
+			switch state {
+			case baselineUnknown:
+				return err
+			case baselineGone:
+				if scan.SourceSnapshotID != "" {
+					row.LastCoveredSnapshotID = scan.SourceSnapshotID
+					row.LastCoveredExecutionFingerprint = scan.ExecutionFingerprint
+				}
+			case baselineThere:
 			}
 		}
 	case api.CodeScanStatusSuperseded:
@@ -77,17 +88,22 @@ func (p seriesPlanner) settleTerminal(ctx context.Context, scan api.CodeScan) er
 	return p.storeLocked(ctx, row)
 }
 
-func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) {
+func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanbase.SeriesRow, scan api.CodeScan) error {
 	if row.DesiredPassID != "" {
 		row.DesiredPaths = nil
-		return
+		return nil
 	}
-	if p.hasValidBaseline(ctx, row.LastCoveredSnapshotID) {
-		return
+	_, state, err := lookupBaselineSnapshot(ctx, p.c.Coordinator.SnapshotStore(), row.LastCoveredSnapshotID)
+	switch state {
+	case baselineUnknown:
+		return err
+	case baselineThere:
+		return nil
+	case baselineGone:
 	}
 	owed := owedPathsFromScan(scan)
 	if len(owed) == 0 {
-		return
+		return nil
 	}
 	row.DesiredPaths = unionOwedPaths(row.DesiredPaths, owed)
 	trigger := api.ScanTriggerWriteBurst
@@ -97,6 +113,7 @@ func (p seriesPlanner) requeueOwedBaselineLocked(ctx context.Context, row *scanb
 	row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, trigger)
 	row.ConsecutiveFailures++
 	p.arm(row, nowUTC(p.c), dispatchBackoff(cadenceCfg(p.c), row.ConsecutiveFailures))
+	return nil
 }
 
 func owedPathsFromScan(scan api.CodeScan) []string {

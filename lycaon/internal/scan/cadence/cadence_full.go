@@ -33,7 +33,7 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	}
 	admission := fullPassAdmission{c: c}
 	c.mu.Lock()
-	passID, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger)
+	passID, selectionUnread, err := admission.admitLocked(ctx, canonical, scannerIDs, trigger)
 	if err == nil {
 		// Bound before dispatch can start the pass, so its scans carry the binding.
 		err = c.fullPasses.BindFullPassRequester(ctx, passID, bind)
@@ -51,43 +51,50 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 	if pass == nil {
 		return scanbase.FullPass{}, fmt.Errorf("full pass %s was not recorded", passID)
 	}
+	pass.SelectionUnread = selectionUnread
 	return *pass, nil
 }
 
-func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger) (string, error) {
-	series, err := keepStoredWhenUnread(seriesPlanner(f).syncLocked(ctx, canonical))
-	if err != nil {
-		return "", err
+func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, scannerIDs []string, trigger api.ScanTrigger) (string, string, error) {
+	series, syncErr := seriesPlanner(f).syncLocked(ctx, canonical)
+	var unread *scancatalog.UnreadSelectionError
+	selectionUnread := ""
+	if len(series) > 0 && errors.As(syncErr, &unread) {
+		selectionUnread = unread.Error()
+		syncErr = nil
+	}
+	if syncErr != nil {
+		return "", "", syncErr
 	}
 	members, err := f.members(ctx, canonical, series, scannerIDs)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	passes, err := f.c.fullPasses.FullPassesForPath(ctx, canonical)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if open := newestUnfinishedPass(passes); open != nil {
 		if !passStarting(*open, series) {
 			widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			if widened {
-				return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
+				return open.ID, selectionUnread, f.oweLocked(ctx, series, members, open.ID, trigger)
 			}
 		}
 		if open.Covers(members) {
-			return open.ID, nil
+			return open.ID, selectionUnread, nil
 		}
 	}
 	id := uuid.NewString()
 	if err := f.c.fullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
 		ID: id, CanonicalPath: canonical, Scanners: members, Trigger: trigger, RequestedAt: nowUTC(f.c),
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return id, f.oweLocked(ctx, series, members, id, trigger)
+	return id, selectionUnread, f.oweLocked(ctx, series, members, id, trigger)
 }
 
 // members validates named scanners or selects all runnable scanners when unnamed.

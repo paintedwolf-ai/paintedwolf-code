@@ -301,3 +301,77 @@ func TestMissingSnapshotRetainsFailedOwedPathsAndExpandsChangedFolder(t *testing
 		t.Fatalf("LastCoveredSnapshotID after retry = %q, want new snapshot", row.LastCoveredSnapshotID)
 	}
 }
+
+// When the baseline snapshot lookup fails with a non-missing error during
+// terminal settlement, settleTerminal returns the error without mutating the
+// row so reconcileActive settles it later.
+func TestBaselineLookupErrorDuringSettlementDefersToReconcileActive(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      api.CodeScanStatus
+		failureCode string
+		wantRescan  bool
+	}{
+		{name: "failed_scan_retains_owed_path", status: api.CodeScanStatusFailed, failureCode: scanbase.FailureEngine, wantRescan: true},
+		{name: "person_stopped_scan_does_not_restart", status: api.CodeScanStatusCanceled, failureCode: "SCAN_CANCELED", wantRescan: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			clock := newTestClock()
+			cadence, store := newTestCadence(t, clock)
+			dir := t.TempDir()
+			seedNonEmptyProject(t, dir)
+			testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package main\n"), 0o644))
+			canonical, err := scanbase.CanonicalPath(dir)
+			testutil.FailErr(t, "CanonicalPath", err)
+
+			testutil.FailErr(t, "BaselineRoot", cadence.BaselineRoot(ctx, dir))
+			row, err := store.Series.GetSeries(ctx, canonical, "lycaon-sast")
+			testutil.FailErr(t, "GetSeries", err)
+			row.LastCoveredSnapshotID = "snapshot-no-longer-present"
+			testutil.FailErr(t, "UpsertSeries gone snapshot", store.Series.UpsertSeries(ctx, *row))
+
+			testutil.FailErr(t, "NoteWrites a.go", noteCadenceWrites(ctx, cadence, dir, []string{"a.go"}))
+			clock.Advance(5 * time.Second)
+			cadence.Tick(ctx)
+			sastScans := scansForScanner(t, store, canonical, "lycaon-sast")
+			if len(sastScans) != 1 || !slices.Equal(sastScans[0].TargetPaths, []string{"a.go"}) {
+				t.Fatalf("initial scan = %+v, want 1 scan for a.go", sastScans)
+			}
+
+			var ended api.CodeScan
+			for _, s := range endOpenScans(t, store, tc.status) {
+				if s.ScannerID == "lycaon-sast" {
+					s.FailureCode = tc.failureCode
+					ended = s
+				}
+			}
+			// Simulate a transient lookup failure during settlement via a canceled context.
+			canceledCtx, cancel := context.WithCancel(ctx)
+			cancel()
+			if err := (seriesPlanner{c: cadence}).settleTerminal(canceledCtx, ended); err == nil {
+				t.Fatal("settleTerminal succeeded despite transient snapshot lookup error")
+			}
+			row, err = store.Series.GetSeries(ctx, canonical, "lycaon-sast")
+			testutil.FailErr(t, "GetSeries after deferred settlement", err)
+			if row.ActiveScanID != ended.ID {
+				t.Fatalf("ActiveScanID after failed lookup = %q, want %q retained for reconcileActive", row.ActiveScanID, ended.ID)
+			}
+
+			// Later reconcileActive succeeds and settles the scan properly.
+			(seriesPlanner{c: cadence}).reconcileActive(ctx)
+			clock.Advance(time.Minute)
+			cadence.Tick(ctx)
+
+			sastScans = scansForScanner(t, store, canonical, "lycaon-sast")
+			if tc.wantRescan {
+				if len(sastScans) != 2 {
+					t.Fatalf("scans after deferred failed settlement = %d, want 2 (retried a.go)", len(sastScans))
+				}
+				completeCadenceScans(t, cadence, store)
+			} else if len(sastScans) != 1 {
+				t.Fatalf("person-stopped scan restarted after deferred settlement: count=%d, want 1", len(sastScans))
+			}
+		})
+	}
+}
