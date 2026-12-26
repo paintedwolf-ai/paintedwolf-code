@@ -309,21 +309,36 @@ func leaveOnlyFinderMetadata(t *testing.T, path string) {
 	testutil.FailErr(t, "write Finder metadata", os.WriteFile(filepath.Join(path, ".DS_Store"), []byte("view"), 0o600))
 }
 
+type unsupportedDraftMove struct{ diskPromotionFiles }
+
+func (unsupportedDraftMove) MoveDraft(string, string, string) error {
+	return fseffect.ErrUnsupported
+}
+
 func TestSaveCompletesWhenCleanupCannotRenameExclusively(t *testing.T) {
-	f, reg := newPromotionCrashFixture(t)
-	engine := NewPromotionEngine(reg, nil)
-	engine.stageHooks = &stageTestHooks{removeTree: func(string) error { return fseffect.ErrUnsupported }}
-	p, err := engine.Run(t.Context(), f.projectID)
-	testutil.FailErr(t, "save with restricted cleanup", err)
-	moved := promotedDraftRemovalPath(f.source)
-	if p.IsDraft || p.Promotion != nil || !SamePath(p.LeftoverDraft, moved) || !SamePath(f.leftover(t), moved) {
-		t.Fatalf("save did not finish with its retained draft at %q", moved)
-	}
-	for _, path := range []string{moved, f.destination} {
-		got, err := workspace.TreeSHA256(t.Context(), path)
-		testutil.FailErr(t, "read saved content", err)
-		if got != f.digest {
-			t.Fatalf("digest of %s = %q, want %q", path, got, f.digest)
-		}
+	for _, step := range []string{"move draft", "remove entry"} {
+		t.Run(step, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			engine := NewPromotionEngine(reg, nil)
+			kept := f.source
+			if step == "move draft" {
+				engine.files = unsupportedDraftMove{}
+			} else {
+				kept = promotedDraftRemovalPath(f.source)
+				engine.stageHooks = &stageTestHooks{removeTree: func(string) error { return fseffect.ErrUnsupported }}
+			}
+			p, err := engine.Run(t.Context(), f.projectID)
+			testutil.FailErr(t, "save with restricted cleanup", err)
+			if p.IsDraft || p.Promotion != nil || !SamePath(p.LeftoverDraft, kept) || !SamePath(f.leftover(t), kept) {
+				t.Fatalf("save did not finish with its retained draft at %q", kept)
+			}
+			for _, path := range []string{kept, f.destination} {
+				got, err := workspace.TreeSHA256(t.Context(), path)
+				testutil.FailErr(t, "read saved content", err)
+				if got != f.digest {
+					t.Fatalf("digest of %s = %q, want %q", path, got, f.digest)
+				}
+			}
+		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 // orderedFiles records the steps of a save on the disk, and fails the one named
 // by failing.
 type orderedFiles struct {
+	diskPromotionFiles
 	f       *promotionCrashFixture
 	steps   *[]string
 	failing string

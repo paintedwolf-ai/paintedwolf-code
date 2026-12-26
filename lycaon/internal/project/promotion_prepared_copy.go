@@ -148,7 +148,8 @@ func stageRemovalStopped(promotion *Promotion) bool {
 	}
 	state, err := loadStageState(promotion)
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		// A queued folder with no recorded creator may belong to someone else.
+		return promotion.Phase == PromotionQueued
 	}
 	if err != nil {
 		// Fail closed when the state file exists but cannot be read.
