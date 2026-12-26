@@ -728,6 +728,29 @@ class MemoryAdmissionTests(unittest.TestCase):
         peaks_missing = _run_two_parts("missing", 11000, None)
         self.assertEqual(peaks_missing, {})
 
+    def test_standalone_run_records_host_sized_memory_peak(self):
+        q = execution.Queue(self.root / "standalone-q", self.root / "standalone-h")
+        spec = {"workers": 1, "locks": ["go"], "shared_locks": ["go"]}
+        clean_env = {k: v for k, v in os.environ.items()
+                     if k not in ("PW_TEST_EXECUTION_ROOT", "PW_TEST_EXECUTION_TICKET",
+                                  "PW_TEST_EXECUTION_FD", "PW_TEST_RESOURCE_FD")}
+        clean_env["PW_TEST_WORKERS"] = "1"
+        mem_info = _mem(32, 24)
+        with patch.dict(os.environ, clean_env, clear=True), \
+                patch.object(execution, "host_memory_mib", return_value=mem_info), \
+                patch.object(execution, "process_tree_rss_mib", return_value=1500), \
+                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_info):
+            code = execution.run(
+                q, "standalone:check", [sys.executable, "-c", "pass"], spec=spec, record=True,
+            )
+        self.assertEqual(code, 0)
+        peaks = history.read_memory_peaks(q)
+        sized_key = history.memory_peak_key("standalone:check", sys.platform, 1, 32 * MIB_PER_GIB)
+        unsized_key = history.memory_peak_key("standalone:check", sys.platform, 1)
+        self.assertIn(sized_key, peaks)
+        self.assertEqual(peaks[sized_key]["samples"], [1500])
+        self.assertNotIn(unsized_key, peaks)
+
 
 if __name__ == "__main__":
     unittest.main()
