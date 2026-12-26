@@ -14,6 +14,7 @@ from urllib.request import urlopen
 
 from capture_storage import ledger_path
 from wea import runner
+from wea.worker_runs import pending_results
 
 PROVENANCE = {"harness_source": {"git_head": "fixture"},
               "product_source": {"git_head": "fixture", "executable_sha256": "fixture", "go_build_id": "fixture", "verified": True}}
@@ -256,6 +257,17 @@ class TestRunnerCustodyControls(unittest.TestCase):
         claimed = runner._extract_planned_approved_destinations(evidence, allowed_call_id="selected", allowed_tool_result={})
         self.assertEqual([(r["checkpoint_id"], r["address"]) for r in claimed], [("selected", "127.0.0.1:1234")])
         self.assertEqual(runner._extract_planned_approved_destinations(evidence, allowed_call_id="", allowed_tool_result={}), [])
+
+    def test_worker_results_require_unique_names_and_handles(self):
+        one = {"worker": "one", "overlay_id": "first"}
+        two = {"worker": "two", "overlay_id": "second"}
+        for entries in ([one, two], [two, one]):
+            self.assertEqual(pending_results({"overlay_merge_plan": {"entries": entries}}, "two", "one"),
+                             {"one": "first", "two": "second"})
+        for entries in ([one], [one, two, one], [one, dict(two, overlay_id="first")],
+                        [one, dict(two, overlay_id="")]):
+            with self.subTest(entries=entries), self.assertRaises(RuntimeError):
+                pending_results({"overlay_merge_plan": {"entries": entries}}, "one", "two")
 
     def test_worker_control_requires_admitted_progress_and_observes_real_promotion_bytes(self):
         for defect in (None, "no progress", "refused", "no dispatch", "no landed bytes"):

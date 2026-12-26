@@ -35,7 +35,7 @@ if str(BENCHMARK_DIR) not in sys.path:
 from capture_storage import config_directory, ledger_path
 from harness_requests import worker_task, complete_leg_request, tool_call
 from vocab_catalog import require_live_policy_codes, worker_unsuccessful
-from wea.worker_runs import command_observation, dispatched_job, settled_run, undispatched_run
+from wea.worker_runs import command_observation, dispatched_job, pending_results, settled_run, undispatched_run
 from wea.observers import (
     wait_child_session,
     WorkersObserver,
@@ -486,6 +486,8 @@ def _lookup_result_handle(db_path: pathlib.Path, job_id: str) -> str:
 
 def _read_pack_board(app: Any, sid: str) -> dict[str, Any]:
     _, res, _ = _call_tool(app, sid, "pack_board", {})
+    if res.get("outcome") != "completed":
+        raise RuntimeError("Worker board was not available")
     try:
         parsed = json.loads(str(res.get("content") or "{}"))
         return parsed if isinstance(parsed, dict) else {"raw": res}
@@ -1634,12 +1636,8 @@ def _slot_w03_05_promote_named_results(ctx: SlotContext) -> dict[str, Any]:
         _settle_child_leg(ctx.app, ctx.db_path, c1, j1, sid, brief="s1 done")
         _settle_child_leg(ctx.app, ctx.db_path, c2, j2, sid, brief="s2 done")
         _wait_tool_result(ctx.app, sid, wait_id)
-        board = _read_pack_board(ctx.app, sid)
-        entries = (board.get("overlay_merge_plan") or {}).get("entries") or []
-        handles = {e["worker"]: e["overlay_id"] for e in entries}
-        _check(checks, "two_pending_workers", len(entries) == 2 and set(handles) == {"w03-seq1", "w03-seq2"}, entries)
-        for name in ("w03-seq1", "w03-seq2"):
-            h = handles[name]
+        handles = pending_results(_read_pack_board(ctx.app, sid), "w03-seq1", "w03-seq2")
+        for h in handles.values():
             _, _, pcode = _call_tool(ctx.app, sid, "promote_overlay", {"overlay_id": h})
             _check(checks, f"promote_{h[:8]}", pcode == "", pcode)
         _check(checks, "both_files_landed", (proj / "s1.txt").read_text(encoding="utf-8") == "11\n" and (proj / "s2.txt").read_text(encoding="utf-8") == "22\n", outside_diff_dirs(snap, proj)["returncode"])

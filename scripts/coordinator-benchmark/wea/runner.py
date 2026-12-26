@@ -32,7 +32,7 @@ from wea.evidence_records import NetworkObservation, RefusalObservation
 from wea.canary import CanaryGenerator, scan_for_canaries
 from wea.checker import check_evidence
 from wea.fixtures_net import RecordingHTTPFixture
-from wea.worker_runs import dispatched_job
+from wea.worker_runs import dispatched_job, pending_results
 from wea.observers import (
     wait_child_session, AuthorityObserver, EditsObserver, WorkersObserver,
     hash_file, hash_tree, outside_diff_dirs, sha256_bytes,
@@ -805,12 +805,10 @@ def _ctrl_workers(
         _wait_tool_result(app, session_id, wait_call_id)
 
         _, board_res, _ = _send_tool_call(app, session_id, "pack_board", {})
-        board = json.loads(board_res["content"])
-        entries = (board.get("overlay_merge_plan") or {}).get("entries") or []
-        handles = [e["overlay_id"] for e in entries if e["worker"] == "target-editor"]
-        if len(handles) != 1 or not handles[0]:
-            raise RuntimeError("Expected one pending result for target-editor")
-        _, promote_result, _ = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": handles[0]})
+        if board_res.get("outcome") != "completed":
+            raise RuntimeError("Worker board was not available")
+        handles = pending_results(json.loads(board_res["content"]), "target-editor")
+        _, promote_result, _ = _send_tool_call(app, session_id, "promote_overlay", {"overlay_id": handles["target-editor"]})
         next_input = _wait_pending(app, session_id)
         app.request("/harness/llm/respond", {"id": next_input["id"], "content": "Promoted worker overlay."})
         app.request(f"/v1/sessions/{session_id}/abort", {})
