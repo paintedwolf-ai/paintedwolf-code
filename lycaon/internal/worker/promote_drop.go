@@ -2,7 +2,6 @@ package worker
 
 import (
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -37,8 +36,8 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 			nonDrops = append(nonDrops, res)
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(p)), "/")
-		if clean == "" || clean == "." {
+		clean := normalizeOverlayFilterPath(p)
+		if clean == "" {
 			continue
 		}
 		if _, ok := allowed[clean]; ok {
@@ -112,8 +111,8 @@ func closeDroppedDirectoriesWithKinds(
 		if api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action))) != api.WorkerPromoteResolutionActionDrop {
 			continue
 		}
-		clean := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(res.Path)), "/")
-		if clean == "" || clean == "." {
+		clean := normalizeOverlayFilterPath(res.Path)
+		if clean == "" {
 			continue
 		}
 		for parent := slashParent(clean); parent != ""; parent = slashParent(parent) {

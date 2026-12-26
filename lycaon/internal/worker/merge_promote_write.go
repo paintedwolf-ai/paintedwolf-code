@@ -291,7 +291,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 
 	wanted := make(map[string]struct{}, len(mergePaths))
 	for _, p := range mergePaths {
-		wanted[filepath.ToSlash(filepath.Clean(p))] = struct{}{}
+		wanted[p] = struct{}{}
 	}
 	promote := PromoteRootsForTask(task, roots)
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
@@ -343,8 +343,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		}
 		out.Conflicts = append(out.Conflicts, pc)
 	}
-	for _, raw := range mergePaths {
-		rel := filepath.ToSlash(filepath.Clean(raw))
+	for _, rel := range mergePaths {
 		if rel != "" && !seen[rel] {
 			seen[rel] = true
 			out.CleanPaths = append(out.CleanPaths, rel)

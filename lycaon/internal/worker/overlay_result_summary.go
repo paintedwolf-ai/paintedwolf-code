@@ -780,7 +780,7 @@ func taskSuggestedPaths(task *api.WorkerTask) []string {
 
 func normalizeOverlayFilterPath(raw string) string {
 	p := filepath.ToSlash(raw)
-	for strings.HasPrefix(p, "./") {
+	for strings.HasPrefix(p, "./") && !strings.HasPrefix(p, "./@") {
 		p = strings.TrimPrefix(p, "./")
 	}
 	p = strings.TrimRight(p, "/")

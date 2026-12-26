@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -94,12 +93,12 @@ func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork,
 // name it, without overriding an existing choice on the same path.
 func addDroppedChoices(choices map[string]checkpoint.ConflictResolution, resolutions []api.WorkerPromoteResolution) {
 	for _, resolution := range resolutions {
-		if path := resolution.Path; path != "" && resolution.Action == api.WorkerPromoteResolutionActionDrop {
-			if clean := filepath.ToSlash(filepath.Clean(path)); clean != "." {
-				if _, exists := choices[clean]; !exists {
-					choices[clean] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
-				}
-			}
+		path := normalizeOverlayFilterPath(resolution.Path)
+		if path == "" || resolution.Action != api.WorkerPromoteResolutionActionDrop {
+			continue
+		}
+		if _, exists := choices[path]; !exists {
+			choices[path] = checkpoint.ConflictResolution{Choice: checkpoint.ResolutionKeepTarget}
 		}
 	}
 }
