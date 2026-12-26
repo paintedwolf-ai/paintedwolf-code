@@ -105,7 +105,7 @@ func TestOfflineWorkerStartup(t *testing.T) {
 func TestChangedPreparationReportsTheRetainedFolder(t *testing.T) {
 	ctx := t.Context()
 	f := restartFixture(t, t.TempDir())
-	testdbseed.InsertSessionWithRoot(t, f.database, "parent", testdbseed.DefaultProjectID, f.project)
+	testdbseed.InsertSession(t, f.database, "parent", testdbseed.DefaultProjectID)
 	id, err := f.engine.Queue.Enqueue(ctx, api.WorkerTask{
 		ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.project, WorkspaceRootID: fixtureRootID,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, AgentType: "implementer", Prompt: "Edit", Brief: "Edit",
