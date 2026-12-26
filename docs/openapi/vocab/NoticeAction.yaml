@@ -17,3 +17,9 @@ values:
   - id: prompt_rewind_and_retry
     comment: >-
       reverts project files and transcript suffix to before the prompt, then restarts it.
+  - id: open_file
+    comment: >-
+      opens the file named by `open_target` in the editor.
+  - id: create_overlay_format
+    comment: >-
+      creates the project root's `.paintedwolf/overlay.yaml` with the current overlay format.

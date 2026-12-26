@@ -663,7 +663,9 @@ func TestCT11LiveDirectAndCommandPythonSyntaxHealth(t *testing.T) {
 	}
 	svc, err := portablepython.NewService(t.Context(), cfg)
 	testutil.FailErr(t, "open portable Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close portable Python service", svc.Close(t.Context())) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "close portable Python service", svc.Close(context.WithoutCancel(t.Context())))
+	})
 
 	const cleanGo = "package p\n\nfunc Ok() int {\n\treturn 1\n}\n"
 

@@ -178,6 +178,7 @@ func (b *serveBuilder) wireWorkflowConditions() error {
 			},
 		}
 		b.execution.Host.Mutations.SetContentApply(contentApply)
+		b.execution.Host.Executor.Boundary.SetContentReview(contentApply.ReviewsFileChange)
 	}
 	if b.execution.Host != nil && b.workflows.Manager != nil {
 		releaseBlueprintObserver := b.execution.Host.Mutations.SetBlueprintWriteObserver(b.workflows.Manager.Blueprints)

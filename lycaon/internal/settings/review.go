@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ type ReviewConfig struct {
 
 // ReviewStore loads bundled, global, and project review overlays.
 type ReviewStore struct {
+	writeMu      sync.Mutex
 	mu           sync.RWMutex
 	globalPath   string
 	bundled      ReviewConfig
@@ -178,9 +180,43 @@ func (s *ReviewStore) MergedFrom(scope llm.SettingsScope, projectDir string) []s
 	return layers
 }
 
+func (s *ReviewStore) layerReviewPaths(scope llm.SettingsScope, projectDir string) ([]ContentReviewRule, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if scope == llm.SettingsScopeGlobal {
+		if s.global == nil {
+			return nil, nil
+		}
+		return append([]ContentReviewRule(nil), s.global.ReviewPaths...), nil
+	}
+	if projectDir == "" {
+		return nil, nil
+	}
+	if cached, ok := s.projectCache[projectDir]; ok {
+		return append([]ContentReviewRule(nil), cached.ReviewPaths...), nil
+	}
+	proj, ok, rejected := readProjectFile(projectDir, settingsoverlay.BasenameReview, loadReviewFile)
+	if rejected != nil {
+		return nil, ErrProjectSettingsNeedRepair
+	}
+	if ok {
+		return proj.ReviewPaths, nil
+	}
+	return nil, nil
+}
+
 // PutGlobal persists global user review overlay.
 func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	cfg = normalizeReviewConfig(cfg)
+	stored, err := s.layerReviewPaths(llm.SettingsScopeGlobal, "")
+	if err != nil {
+		return err
+	}
+	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(stored)); err != nil {
+		return err
+	}
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
 		return err
@@ -197,10 +233,16 @@ func (s *ReviewStore) PutGlobal(cfg ReviewConfig) error {
 
 // PutProject persists project overlay at <overlay>/review.yaml.
 func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
-	if len(s.ProjectRejected(projectDir)) > 0 {
-		return ErrProjectSettingsNeedRepair
-	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	cfg = normalizeReviewConfig(cfg)
+	stored, err := s.layerReviewPaths(llm.SettingsScopeProject, projectDir)
+	if err != nil {
+		return err
+	}
+	if err := refuseNewRetiredRules(reviewRuleTools(cfg.ReviewPaths), reviewRuleTools(stored)); err != nil {
+		return err
+	}
 	path := projectReviewPath(projectDir)
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
@@ -215,12 +257,13 @@ func (s *ReviewStore) PutProject(projectDir string, cfg ReviewConfig) error {
 	return nil
 }
 
-// MatchesReviewPath reports whether tool/path requires human edit review.
+// MatchesReviewPath reports whether a change of path requires human edit
+// review. names are the tool names a rule may use for the change.
 // A rule paused by DisabledUntil is inert until that instant passes.
-func (cfg ReviewConfig) MatchesReviewPath(tool, path string) bool {
+func (cfg ReviewConfig) MatchesReviewPath(names []string, path string) bool {
 	now := time.Now()
 	for _, r := range cfg.ReviewPaths {
-		if r.Tool != "" && r.Tool != tool {
+		if r.Tool != "" && !slices.Contains(names, r.Tool) {
 			continue
 		}
 		if r.DisabledUntil != nil && r.DisabledUntil.After(now) {

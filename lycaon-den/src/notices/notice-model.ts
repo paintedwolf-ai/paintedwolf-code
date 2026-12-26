@@ -1,4 +1,4 @@
-import type { SessionHostError } from "../api/types.ts";
+import type { NavigationTarget, SessionHostError } from "../api/types.ts";
 import { LycaonApiError } from "../api/http.ts";
 import { isBackendUnreachableError } from "../platform/connection/request-connectivity.ts";
 import { PresenceError } from "../platform/presence.ts";
@@ -31,6 +31,8 @@ export type AppNotice = {
   code?: string;
   suggestedAction?: string;
   actions?: readonly string[];
+  /** The file the open_file action opens. */
+  openTarget?: NavigationTarget;
   interaction?: NoticeInteraction;
   createdAt: number;
   scope: NoticeScope;
@@ -59,6 +61,7 @@ type NoticeWire = {
   message?: string;
   suggested_action?: string;
   actions?: readonly string[];
+  open_target?: NavigationTarget;
   scope?: string;
   resolution?: string;
 };
@@ -91,6 +94,7 @@ export function noticeFromWire(w: NoticeWire, callSite: NoticeScope): AppNotice 
       code,
       suggestedAction,
       actions,
+      openTarget: w.open_target,
       createdAt: Date.now(),
       scope,
       resolution,
@@ -105,6 +109,7 @@ export function noticeFromWire(w: NoticeWire, callSite: NoticeScope): AppNotice 
     code,
     suggestedAction,
     actions,
+    openTarget: w.open_target,
     createdAt: Date.now(),
     scope,
     resolution,
@@ -131,6 +136,7 @@ export function noticeFromHostError(
         message: host.message,
         suggested_action: host.suggested_action,
         actions: host.actions,
+        open_target: host.open_target,
         scope: host.scope,
         resolution: host.resolution,
       },
@@ -161,6 +167,7 @@ export function noticeFromUnknown(err: unknown, callSite: NoticeScope): AppNotic
         message: err.message,
         suggested_action: err.suggestedAction,
         actions: err.actions,
+        open_target: err.openTarget,
         scope: err.scope,
         resolution: err.resolution,
       },

@@ -17,12 +17,12 @@ instead: Do not request or invoke this operation as a separate tool.
 x-paintedwolf-scenarios:
   - id: retired_operation
     vars:
-      need: edit
+      need: delete
       command_operation_reachable: true
-      admitted_command_forms: [edit]
+      admitted_command_forms: [rm]
   - id: forbidden_or_unreachable_operation
     vars:
-      need: edit
+      need: delete
       command_operation_reachable: false
       admitted_command_forms: []
   - id: partial_multi_form_operation

@@ -37,8 +37,10 @@ type WorkerSummaryEvalInput struct {
 	ProjectRoots     []projectroot.RootRef
 	ActiveRootID     string
 	WorkspaceChanges *WorkspaceChangeObservation
-	WorkspaceCheck   WorkspaceChangeChecker
-	Ledger           guidance.EvidenceLedgerReader
+	// RecordedChanges is what source history holds for this worker job.
+	RecordedChanges RecordedChanges
+	WorkspaceCheck  WorkspaceChangeChecker
+	Ledger          guidance.EvidenceLedgerReader
 	// Hints is the loaded guidance registry. The audit reads evidence metadata
 	// (UI label / check id) from it; nil falls back to a humanized code.
 	Hints *guidance.HintConfig
@@ -166,7 +168,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 	}
 
 	if isImplementerAgent(in.AgentType) && !api.CompletionLegStatus(report.LegStatus).IsUnfinished() {
-		proof := childHadImplementerArtifact(ctx, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
+		proof := childHadImplementerArtifact(ctx, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges, in.RecordedChanges)
 		if !audit.recordImplementerArtifactCheck(proof) {
 			obs.NoArtifact = true
 			obs.RejectDataCodes = append(obs.RejectDataCodes, policycode.WorkerSummaryNoArtifact.String())

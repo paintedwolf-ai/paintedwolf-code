@@ -14,6 +14,7 @@ import (
 const (
 	FactBoundaryEgress         = "boundary.egress"
 	FactBoundaryExecution      = "boundary.execution"
+	FactContentReview          = "content.review"
 	FactSecretIssuerUnverified = "secret.issuer_unverified"
 )
 
@@ -93,7 +94,7 @@ func loadReuseCatalog(raw []byte) (reuseDecls, error) {
 	}
 	for key, row := range doc.Facts {
 		switch key {
-		case FactBoundaryEgress, FactBoundaryExecution, FactSecretIssuerUnverified:
+		case FactBoundaryEgress, FactBoundaryExecution, FactContentReview, FactSecretIssuerUnverified:
 		default:
 			return reuseDecls{}, fmt.Errorf("gate reuse catalog: unknown fact %q", key)
 		}

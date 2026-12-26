@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/oarcore"
+	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -66,7 +67,7 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		err,
 		policycode.ApprovalRuleDenied.String(),
 		"field github.com/lycaon/lycaon/internal/toolfeedback.BlockPlane.Renderer",
-		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolfeedback.BlockPlane)(nil), "Evaluate"), Target: rejectinventory.DecisionIdentity(toolrejection.FormatDecisionReject), Branch: "if =="},
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolfeedback.BlockPlane)(nil), "renderBlock"), Target: rejectinventory.DecisionIdentity(toolrejection.FormatDecisionReject), Branch: "if =="},
 	)
 
 	postTurnRule := &oar.Rule{
@@ -173,5 +174,38 @@ func collectBatch8AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.ProcessAuthority)(nil), "reviewExecutionCapabilities"), Target: rejectCarrier},
 	)
 
+	edits := tools.NewDefaultRegistry()
+	before := "old\n"
+	if err := edits.Register("command", func(ctx context.Context, _ map[string]any, tc tools.ToolContext) (string, error) {
+		return "", tc.ReviewFileChanges(ctx, tools.ProposedText("notes.txt", &before, "new\n"))
+	}); err != nil {
+		t.Fatalf("register editing command: %v", err)
+	}
+	_, err = toolexecution.NewExecutor(retiredEditorDenied{}, edits, "implement").Invoke(ctx, "command", map[string]any{
+		"command": "sed -i s/old/new/ notes.txt",
+	}, tools.ToolContext{
+		Invocation: tools.Invocation{Contract: cmdContract},
+		Identity:   tools.InvocationIdentity{SessionID: "b8-chat", ToolCallID: "call-b8-edit"},
+	})
+	recordReject(
+		"edit under a profile that denies a retired editor",
+		err,
+		policycode.CommandOperationNotAllowed.String(),
+		"(*github.com/lycaon/lycaon/internal/toolexecution.Metadata).explicitToolDenied",
+		rejectinventory.Source{Function: "(*github.com/lycaon/lycaon/internal/toolexecution.Executor).checkRetiredEdit", Target: rejectCarrier},
+	)
+
 	return witnesses
+}
+
+// retiredEditorDenied allows every call under a profile that denies one
+// retired editing tool.
+type retiredEditorDenied struct{}
+
+func (retiredEditorDenied) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
+	return &platform.PolicyDecision{Allowed: true}, nil
+}
+
+func (retiredEditorDenied) ExplicitToolDenied(_ context.Context, _, tool string) (bool, error) {
+	return tool == toolcontract.RetiredEditors()[0], nil
 }

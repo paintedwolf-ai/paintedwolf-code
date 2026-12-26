@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/orchestration"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,17 +73,25 @@ type artifactProof int
 const (
 	// artifactAbsent means the probe ran and found no artifact.
 	artifactAbsent artifactProof = iota
-	// artifactPresent means a mutation ledger or workspace change proves one.
+	// artifactPresent means a recorded change or workspace change proves one.
 	artifactPresent
 	// artifactUndetermined means the workspace probe could not answer.
 	artifactUndetermined
 )
 
-// childHadImplementerArtifact checks for mutation ledger records or workspace modifications.
-func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {
-	if childHadSuccessfulMutationTool(msgs) {
+// childHadImplementerArtifact checks for recorded changes or workspace modifications.
+func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation, recorded RecordedChanges) artifactProof {
+	if len(recorded.Tools) > 0 {
 		return artifactPresent
 	}
+	proof := workspaceArtifact(ctx, projectDir, baseRevision, msgs, wc, changes)
+	if proof == artifactAbsent && recorded.Err != nil {
+		return artifactUndetermined
+	}
+	return proof
+}
+
+func workspaceArtifact(ctx context.Context, projectDir, baseRevision string, msgs []api.Message, wc WorkspaceChangeChecker, changes *WorkspaceChangeObservation) artifactProof {
 	if changes != nil {
 		if changes.Err != nil {
 			return artifactUndetermined
@@ -110,36 +117,6 @@ func childHadImplementerArtifact(ctx context.Context, projectDir, baseRevision s
 		return artifactPresent
 	}
 	return artifactAbsent
-}
-
-// childHadSuccessfulMutationTool scans history for a successful file-content mutation.
-func childHadSuccessfulMutationTool(msgs []api.Message) bool {
-	pending := map[string]string{}
-	for _, msg := range msgs {
-		switch msg.Role {
-		case api.MessageRoleAssistant:
-			pending = map[string]string{}
-			for _, tc := range msg.ToolCalls {
-				id := strings.TrimSpace(tc.ID)
-				if id == "" {
-					continue
-				}
-				pending[id] = strings.TrimSpace(tc.Name)
-			}
-		case api.MessageRoleTool:
-			if msg.ToolResult == nil {
-				continue
-			}
-			id := strings.TrimSpace(msg.ToolResult.ToolCallID)
-			name, called := pending[id]
-			delete(pending, id)
-			if called && !toolMessageFailed(msg) && toolcontract.RecordedFileChange(name) {
-				return true
-			}
-		case api.MessageRoleUser, api.MessageRoleSystem:
-		}
-	}
-	return false
 }
 
 // childHadAnySuccessfulTool returns true when the worker executed at least one

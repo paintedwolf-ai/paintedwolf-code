@@ -15,6 +15,7 @@ type LycaonApiErrorOptions = {
   retryable?: ApiErrorResponse["retryable"];
   suggestedAction?: ApiErrorResponse["suggested_action"];
   actions?: ApiErrorResponse["actions"];
+  openTarget?: ApiErrorResponse["open_target"];
   tier?: ApiErrorResponse["tier"];
   scope?: ApiErrorResponse["scope"];
   resolution?: ApiErrorResponse["resolution"];
@@ -30,6 +31,8 @@ export class LycaonApiError extends Error {
   readonly retryable?: ApiErrorResponse["retryable"];
   readonly suggestedAction?: ApiErrorResponse["suggested_action"];
   readonly actions?: ApiErrorResponse["actions"];
+  /** The file the open_file action opens. */
+  readonly openTarget?: ApiErrorResponse["open_target"];
   readonly tier?: ApiErrorResponse["tier"];
   /** Host-declared notice placement. */
   readonly scope?: ApiErrorResponse["scope"];
@@ -52,6 +55,7 @@ export class LycaonApiError extends Error {
     this.retryable = opts?.retryable;
     this.suggestedAction = opts?.suggestedAction;
     this.actions = opts?.actions;
+    this.openTarget = opts?.openTarget;
     this.tier = opts?.tier;
     this.scope = opts?.scope;
     this.resolution = opts?.resolution;
@@ -212,6 +216,7 @@ async function apiErrorFromResponse(res: Response): Promise<LycaonApiError> {
     retryable: body.retryable ?? (res.status >= 500 || res.status === 429),
     suggestedAction: body.suggested_action,
     actions: body.actions,
+    openTarget: body.open_target,
     tier: body.tier,
     scope: body.scope,
     resolution: body.resolution,

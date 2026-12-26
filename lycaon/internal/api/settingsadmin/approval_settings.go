@@ -100,6 +100,19 @@ func ProjectSettingsWriteError(responses *httpio.Responder, w http.ResponseWrite
 	return true
 }
 
+// retiredRuleError answers a new rule that names a retired tool. field is the
+// request list the rule came from. Reports whether it handled err.
+func retiredRuleError(responses *httpio.Responder, w http.ResponseWriter, field string, err error) bool {
+	var retired *settings.RetiredRuleError
+	if !errors.As(err, &retired) {
+		return false
+	}
+	responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest,
+		map[string]any{"field": fmt.Sprintf("%s[%d]", field, retired.Index), "retired_tool": retired.Tool, "successor": retired.Use},
+		retired.Error())
+	return true
+}
+
 // requestedPosture parses a present, non-null approval_posture.
 func requestedPosture(token *string) (gate.Posture, bool) {
 	if token == nil {
@@ -198,7 +211,7 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			NeverAsk:    neverAsk,
 		}
 		if err := s.Service.Approvals.PutProject(projectDir, cfg); err != nil {
-			if !ProjectApprovalsWriteError(s.responses, w, err) {
+			if !retiredRuleError(s.responses, w, "rules", err) && !ProjectApprovalsWriteError(s.responses, w, err) {
 				s.responses.InternalError(w, r, err)
 			}
 			return
@@ -254,7 +267,9 @@ func (s *Handler) HandleUpdateApprovals(w http.ResponseWriter, r *http.Request) 
 			NeverAsk:    &neverAsk,
 		}
 		if err := s.Service.Approvals.PutGlobal(cfg); err != nil {
-			s.responses.InternalError(w, r, err)
+			if !retiredRuleError(s.responses, w, "rules", err) {
+				s.responses.InternalError(w, r, err)
+			}
 			return
 		}
 		confine.SetEgressPosture(s.Service.Approvals.EgressPosture())

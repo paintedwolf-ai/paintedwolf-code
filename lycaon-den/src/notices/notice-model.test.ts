@@ -67,6 +67,17 @@ describe("noticeFromHostError", () => {
   });
 });
 
+it("carries the file to open from a failed turn and from a refused request", () => {
+  const target = { project_id: "p1", root_id: "r1", path: ".paintedwolf/overlay.yaml", entry_kind: "file" as const };
+  const copy = { title: "Needs a repair", message: "overlay.yaml", actions: ["open_file" as const] };
+  const host = noticeFromHostError({ code: "overlay_format_invalid", ...copy, open_target: target }, APP_SCOPE);
+  const refused = noticeFromUnknown(
+    new LycaonApiError(copy.message, 409, "overlay_format_invalid", { title: copy.title, actions: copy.actions, openTarget: target }),
+    APP_SCOPE,
+  );
+  expect([host.openTarget, refused.openTarget]).toEqual([target, target]);
+});
+
 describe("noticeFromUnknown", () => {
   it("reads LycaonApiError wire fields", () => {
     const notice = noticeFromUnknown(

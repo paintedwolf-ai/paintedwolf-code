@@ -185,6 +185,12 @@ func validateNativeManifest(cfg nativemanifest.Config, retirements map[string]to
 	if err := cfg.ValidateRetiredToolClasses(retired, known); err != nil {
 		return err
 	}
+	// A rule a person wrote for a retired tool applies by what the tool did.
+	for tool, retirement := range retirements {
+		if _, classified := cfg.RetiredToolClasses[tool]; !known(tool) && !classified && retirement.PriorEffect == "" {
+			return fmt.Errorf("retired tool %s states neither prior_tool_effects nor retired_tool_classes", tool)
+		}
+	}
 	// Path mutations include host-produced tools without model schemas.
 	knownOrHostProduced := func(tool string) bool {
 		return known(tool) || cfg.HasHostProducedTool(tool)

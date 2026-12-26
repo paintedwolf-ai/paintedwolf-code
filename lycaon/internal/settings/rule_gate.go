@@ -343,7 +343,7 @@ func ruleMatches(r ApprovalRule, action hitl.ProposedAction) bool {
 	switch r.Category {
 	case ApprovalCategoryTool:
 		entry := action.Invocation.EntryTool
-		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry)
+		return matchToolPattern(r.Pattern, action.Invocation.Tool) || entry != "" && matchToolPattern(r.Pattern, entry) || retiredRuleMatches(r.Pattern, action)
 	case ApprovalCategoryMCP:
 		if !ingestion.IsMCPToolName(strings.TrimSpace(action.Invocation.Tool)) {
 			return false

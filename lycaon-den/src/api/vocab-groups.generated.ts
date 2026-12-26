@@ -178,6 +178,7 @@ export const API_ERROR_CODE_GROUPS = {
   extension_suggestion_invalid: [],
   overlay_format_unsupported: [],
   overlay_format_invalid: [],
+  overlay_format_unreadable: [],
   project_settings_need_repair: [],
   project_limits_device_only: [],
   project_spend_looser: [],

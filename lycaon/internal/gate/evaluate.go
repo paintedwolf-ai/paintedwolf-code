@@ -2,6 +2,7 @@ package gate
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -810,6 +811,24 @@ func userRule(f Facts) (bool, []Fact, string) {
 		cited = append(cited, fact("rule.matched", f.UserRule.Subject, "approval_rules"))
 	}
 	return true, cited, f.UserRule.Category + ":" + f.UserRule.Pattern
+}
+
+// WithContentReview adds a review rule's question about the change at path to
+// decision, the approval rules' own question. Without one, the review rule is
+// the only reason to ask.
+func WithContentReview(decision *Decision, path string) *Decision {
+	if decision == nil {
+		rule := UserRule{Category: string(ModeWrite), Pattern: path}
+		_, cited, subject := userRule(Facts{UserRule: &rule})
+		segment := string(api.GateUserRule) + ":" + subject
+		decision = &Decision{Primary: api.GateUserRule, Cited: stampFacts(api.GateUserRule, cited), ReasonKey: segment, Posture: PostureLight}
+		if reason, ok := ParseReasonSegment(segment); ok {
+			decision.Reasons = []Reason{reason}
+		}
+	}
+	reviewed := *decision
+	reviewed.Cited = append(slices.Clone(decision.Cited), stampFacts(decision.Primary, []Fact{fact(FactContentReview, path, "review_rules")})...)
+	return &reviewed
 }
 
 func endpointLabel(e Endpoint) string {

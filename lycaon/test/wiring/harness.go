@@ -109,6 +109,7 @@ func BuildForTestAt(t *testing.T, dir string, opts ...Option) *Harness {
 	}
 	// Install packs before the builder resolves the catalog.
 	installHarnessPacks(t, o.installedPackDirs)
+	holdReleasedPacks(t, o.releasedPackDirs)
 	testDir := dir
 	// Restore read-only snapshots before the directory is removed.
 	t.Cleanup(func() { restoreTreePermissions(filepath.Join(testDir, "source-snapshots")) })

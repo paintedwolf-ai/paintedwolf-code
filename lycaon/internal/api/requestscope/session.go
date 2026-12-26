@@ -33,10 +33,22 @@ type Sessions interface {
 
 // SessionProject resolves roots for session-scoped and checkout-scoped filesystem and Git access.
 type SessionProject struct {
-	Project   *project.Project
-	Roots     []projectroot.RootRef
-	Binding   *store.WorktreeBinding
-	Checkouts []worktrees.Checkout
+	Project        *project.Project
+	Roots          []projectroot.RootRef
+	Binding        *store.WorktreeBinding
+	Checkouts      []worktrees.Checkout
+	WorktreeByRoot map[string]string
+}
+
+// LocateFormatError attaches project, root, and checkout worktree identity from
+// the resolved request scope to an overlay format error.
+func (sp SessionProject) LocateFormatError(err error) error {
+	if sp.Project == nil {
+		return err
+	}
+	return project.LocateWorktreeFormatError(err, sp.Project.ID, func(rootID string) string {
+		return sp.WorktreeByRoot[rootID]
+	}, sp.Roots)
 }
 
 func checkoutPathAdmitted(worktreePath string) bool {
@@ -116,10 +128,21 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 		if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
 			return SessionProject{}, sessionscope.ErrWorktreeStale
 		}
-		roots = project.SubstituteWorktreeRoots(roots, binding)
+		next := project.SubstituteWorktreeRoots(roots, binding)
+		worktreeByRoot := map[string]string{}
+		if binding.ID != "" {
+			for i := range next {
+				if i < len(roots) && next[i].Path != roots[i].Path {
+					worktreeByRoot[next[i].ID] = binding.ID
+				}
+			}
+		}
 		scope.Project = project.WithWorktree(p, binding)
-		scope.Roots = roots
+		scope.Roots = next
 		scope.Binding = row
+		if len(worktreeByRoot) > 0 {
+			scope.WorktreeByRoot = worktreeByRoot
+		}
 		return scope, nil
 	}
 
@@ -153,6 +176,17 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 		checkouts = append(checkouts, checkout)
 	}
 
+	worktreeByRoot := map[string]string{}
+	recordSubstituted := func(before, after []projectroot.RootRef, wtID string) {
+		if wtID == "" {
+			return
+		}
+		for i := range after {
+			if i < len(before) && after[i].Path != before[i].Path {
+				worktreeByRoot[after[i].ID] = wtID
+			}
+		}
+	}
 	curProject := p
 	if bound && row != nil {
 		rowTop := gitrepo.CanonicalDir(row.Toplevel)
@@ -168,7 +202,9 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 			if err := git.NewManager().ValidateWorktree(ctx, binding.Toplevel, binding.WorktreePath, binding.Branch); err != nil {
 				return SessionProject{}, sessionscope.ErrWorktreeStale
 			}
-			roots = project.SubstituteWorktreeRoots(roots, binding)
+			next := project.SubstituteWorktreeRoots(roots, binding)
+			recordSubstituted(roots, next, binding.ID)
+			roots = next
 			curProject = project.WithWorktree(curProject, binding)
 			scope.Binding = row
 		} else {
@@ -189,13 +225,18 @@ func ResolveSessionProjectWithWorktrees(storeReader Sessions, ctx context.Contex
 			Branch:       checkout.Branch,
 			BaseBranch:   checkout.BaseBranch,
 		}
-		roots = project.SubstituteWorktreeRoots(roots, binding)
+		next := project.SubstituteWorktreeRoots(roots, binding)
+		recordSubstituted(roots, next, binding.ID)
+		roots = next
 		curProject = project.WithWorktree(curProject, binding)
 	}
 
 	scope.Project = curProject
 	scope.Roots = roots
 	scope.Checkouts = checkouts
+	if len(worktreeByRoot) > 0 {
+		scope.WorktreeByRoot = worktreeByRoot
+	}
 	return scope, nil
 }
 

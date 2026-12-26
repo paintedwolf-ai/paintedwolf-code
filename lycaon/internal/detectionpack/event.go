@@ -53,6 +53,7 @@ const (
 // Event is the synthetic tool-execution record rules match against.
 type Event struct {
 	Tool                  string
+	FormerTools           []string // retired tools whose work the action does; a rule for one still matches
 	Image                 []string // one entry per stage, wrapper-resolved; any-element match
 	CommandLine           string   // this process only — each line and pipe stage is its own event
 	PipelineCommandLine   string   // the whole connected pipeline this process belongs to
@@ -104,6 +105,8 @@ const (
 type ActionObservation struct {
 	BoundStages                                        []toolcontract.ExecutionStage
 	Tool, CommandLine, ProjectDir, SessionID, ActionID string
+	FormerTools                                        []string
+	EditsExisting                                      bool
 	Image, Argv, APIActions                            []string
 	ActionEffects, TargetScopes                        []string
 	PrincipalScopes, CredentialPersistence             []string
@@ -527,6 +530,7 @@ func applyObservationFields(ev *Event, in ActionObservation) {
 	ev.BulkAction = ProjectPresence(in.BulkAction)
 	ev.AmountPresent = ProjectPresence(in.AmountPresent)
 	ev.TargetPresent = ProjectPresence(in.TargetPresent)
+	ev.FormerTools = in.FormerTools
 	ev.ActionID = strings.TrimSpace(in.ActionID)
 	ev.FSJailed = boolString(in.Boundary.FSJailed)
 	ev.RootsDigest = rootsDigest(in.Boundary.Roots)
@@ -703,7 +707,7 @@ func (ev Event) lookup(field string) (any, bool) {
 
 // toolExecFieldValues are the rule-matchable fields of Event and how each is read.
 var toolExecFieldValues = map[string]func(Event) any{
-	"Tool":                  func(ev Event) any { return ev.Tool },
+	"Tool":                  func(ev Event) any { return append([]string{ev.Tool}, ev.FormerTools...) },
 	"Image":                 func(ev Event) any { return ev.Image },
 	"CommandLine":           func(ev Event) any { return ev.CommandLine },
 	"PipelineCommandLine":   func(ev Event) any { return ev.PipelineCommandLine },

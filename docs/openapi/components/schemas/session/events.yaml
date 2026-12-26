@@ -17,6 +17,10 @@ components:
           type: array
           items:
             $ref: '../notice-action.generated.yaml#/components/schemas/NoticeAction'
+        open_target:
+          x-go-pointer: true
+          $ref: './navigation.yaml#/components/schemas/NavigationTarget'
+          description: The file the `open_file` action opens.
         tier:
           $ref: '../notice-tier.generated.yaml#/components/schemas/NoticeTier'
           description: >-

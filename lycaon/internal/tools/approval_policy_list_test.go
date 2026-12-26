@@ -18,10 +18,10 @@ func TestApprovalPolicyEvaluateForListDelegatesAskTools(t *testing.T) {
 	t.Parallel()
 	boundary := sandbox.NewBoundary(fixtureSandboxConfig(), fixtureToolProfiles(t))
 	approvalStore := isolatedApprovalStore(t)
-	// Standard auto-approves contained delete; assert delegation by explicitly asking on it.
+	// Standard auto-approves contained write; assert delegation by explicitly asking on it.
 	testutil.FailErr(t, "PutGlobal", approvalStore.PutGlobal(settings.ApprovalConfig{
 		Rules: []settings.ApprovalRule{
-			{Category: settings.ApprovalCategoryTool, Pattern: "delete", Effect: settings.ApprovalEffectAsk},
+			{Category: settings.ApprovalCategoryTool, Pattern: "write", Effect: settings.ApprovalEffectAsk},
 		},
 	}))
 	gate := settings.NewRuleApprovalGate(approvalStore, settingstest.EmptySources())
@@ -30,18 +30,18 @@ func TestApprovalPolicyEvaluateForListDelegatesAskTools(t *testing.T) {
 	ctx := context.Background()
 	eval := platform.PolicyContext{
 		ProfileID: "implement",
-		ToolName:  "delete",
+		ToolName:  "write",
 	}
 	listDecision, err := wrapped.EvaluateForList(ctx, eval)
 	testutil.FailErr(t, "EvaluateForList", err)
 	if listDecision == nil || !listDecision.Allowed {
-		t.Fatalf("delete should be list-visible on profile; got %+v", listDecision)
+		t.Fatalf("write should be list-visible on profile; got %+v", listDecision)
 	}
 
 	invokeDecision, err := wrapped.Evaluate(ctx, eval)
 	testutil.FailErr(t, "Evaluate", err)
 	if invokeDecision == nil || invokeDecision.Allowed || !invokeDecision.RequiresApproval {
-		t.Fatalf("delete invoke should require approval; got %+v", invokeDecision)
+		t.Fatalf("write invoke should require approval; got %+v", invokeDecision)
 	}
 }
 

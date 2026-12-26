@@ -372,15 +372,9 @@ func TestManagedWriteExecuteYqGuardedRotationAndInvariants(t *testing.T) {
 
 var _ = sandbox.Boundary{}
 
-func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
+func TestUnsupportedVariantFailsClosed(t *testing.T) {
 	t.Parallel()
 
-	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindGuardedLineReplace, Command: "sed"}).LegacyDeniedTools(); !ok || len(got) != 3 || got[0] != "write" || got[1] != "edit" || got[2] != "replace_lines" {
-		t.Fatalf("sed guarded line replace = (%v, %v), want ([write edit replace_lines], true)", got, ok)
-	}
-	if got, ok := (&managedwrite.Request{Kind: managedwrite.KindScalarAssign, Command: "yq"}).LegacyDeniedTools(); !ok || len(got) != 2 || got[0] != "write" || got[1] != "jq_edit" {
-		t.Fatalf("yq scalar assign = (%v, %v), want ([write jq_edit], true)", got, ok)
-	}
 	for _, bad := range []*managedwrite.Request{
 		nil,
 		{Kind: managedwrite.KindGuardedLineReplace, Command: "yq"},
@@ -388,8 +382,8 @@ func TestLegacyDeniedToolsAndUnsupportedVariantFailClosed(t *testing.T) {
 		{Kind: managedwrite.KindGuardedLineReplace, Command: "awk"},
 		{Kind: "unknown_kind", Command: "sed"},
 	} {
-		if got, ok := bad.LegacyDeniedTools(); ok || len(got) != 0 {
-			t.Fatalf("unsupported request %+v: LegacyDeniedTools = (%v, %v), want (nil, false)", bad, got, ok)
+		if bad.Supported() {
+			t.Fatalf("request %+v is supported", bad)
 		}
 		if bad != nil {
 			if req := bad.ToToolRequest(); req != nil {

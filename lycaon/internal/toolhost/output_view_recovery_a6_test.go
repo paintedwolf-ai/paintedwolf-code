@@ -196,7 +196,7 @@ func TestOutputViewsA6ActualPythonGuestBothCallersAfterRestart(t *testing.T) {
 
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "create Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(context.WithoutCancel(t.Context()))) })
 
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()
@@ -455,7 +455,7 @@ func TestOutputViewsA6SameSessionOutputAuthorityRemoval(t *testing.T) {
 
 	svc, err := portablepython.NewService(t.Context(), portablepython.ServiceConfig{ImageDir: image, ScratchRoot: t.TempDir()})
 	testutil.FailErr(t, "create Python service", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(t.Context())) })
+	t.Cleanup(func() { testutil.FailErr(t, "close Python service", svc.Close(context.WithoutCancel(t.Context()))) })
 
 	f := programtest.New(t, programtest.Options{})
 	dataDir := t.TempDir()

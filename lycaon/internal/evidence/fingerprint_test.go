@@ -75,7 +75,7 @@ func TestBuildLedgerFromTranscript_readAndGrep(t *testing.T) {
 	}
 }
 
-func TestBuildLedgerFromTranscript_commandStdoutIgnoresTracebackTokens(t *testing.T) {
+func TestBuildLedgerFromTranscript_externalToolOutputIgnoresTracebackTokens(t *testing.T) {
 	root := t.TempDir()
 	traceback := `$PATH (most) -c -m 1 8 <module>
 File "/Users/example/work/space/game.py", line 8, in <module>
@@ -84,7 +84,7 @@ File "/Users/example/work/space/game.py", line 8, in <module>
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{Name: "command", ID: "c1", Args: map[string]any{"command": "python game.py"}},
+				{Name: "mcp_custom_run", ID: "c1", Args: map[string]any{}},
 			},
 		},
 		{
@@ -102,76 +102,29 @@ File "/Users/example/work/space/game.py", line 8, in <module>
 	}
 }
 
-func TestBuildLedgerFromTranscript_commandJSONIndexesFileCommandPath(t *testing.T) {
-	root := t.TempDir()
-	doc := filepath.Join(root, "docs", "coordinator-execution-modes.md")
-	testutil.FailErr(t, "MkdirAll", os.MkdirAll(filepath.Dir(doc), 0o755))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(doc, []byte("# Coordinator execution modes\n\n**SSOT** for orchestrate.\n"), 0o644))
-
-	body := `{"stages":[{"command":"file docs/coordination.md","exit_code":0}],"exit_code":0,"tail":"docs/coordination.md: Unicode text, UTF-8 text\n","ok":true,"timed_out":false}`
-	msgs := []api.Message{
-		{
-			Role: api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{
-				{Name: "command", ID: "c1", Args: map[string]any{"command": "file docs/coordination.md"}},
-			},
-		},
-		{
-			Role:       api.MessageRoleTool,
-			Content:    body,
-			ToolResult: &api.ToolResult{Content: body, Outcome: api.ToolResultOutcomeCompleted},
-		},
+func TestCommandTextNamesNoObservedFile(t *testing.T) {
+	const command = `cat docs/a.md; sed -n 1p docs/b.md; python3 -c "open('docs/c.md').read()"`
+	body := `{"stages":[{"command":` + strconv.Quote(command) + `,"exit_code":0}],"exit_code":0,"tail":"docs/d.md: text\n","ok":true}`
+	ev := ledgertest.BuildFromMessages(t.TempDir(), []api.Message{
+		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{Name: "command", ID: "c1", Args: map[string]any{"command": command}}}},
+		{Role: api.MessageRoleTool, Content: body, ToolResult: &api.ToolResult{Content: body, Outcome: api.ToolResultOutcomeCompleted}},
+	})
+	if paths := evidence.ObservedPathsSorted(ev); len(paths) != 0 {
+		t.Fatalf("command text became observed files: %v", paths)
 	}
-	ev := ledgertest.BuildFromMessages(root, msgs)
-	if !slices.Contains(evidence.ObservedPathsSorted(ev), "docs/coordination.md") {
-		t.Fatalf("expected file command path in evidence, got %v", evidence.ObservedPathsSorted(ev))
-	}
-	for _, junk := range evidence.ObservedPathsSorted(ev) {
-		if strings.Contains(junk, "ExitCode") || strings.Contains(junk, `"`) {
-			t.Fatalf("command JSON debris must not become observed path: %q in %v", junk, evidence.ObservedPathsSorted(ev))
-		}
-	}
-	rec, ok := evidence.ResolveHandle(ev, "command#1")
-	if !ok || rec.Path != "docs/coordination.md" {
-		t.Fatalf("command#1 record = %+v ok=%v", rec, ok)
+	if _, ok := evidence.ResolveHandle(ev, "command#1"); !ok {
+		t.Fatal("command outcome handle missing")
 	}
 }
 
-func TestBuildLedgerFromTranscript_commandJSONIndexesPythonOpenPath(t *testing.T) {
-	root := t.TempDir()
-	doc := filepath.Join(root, "docs", "sample.md")
-	testutil.FailErr(t, "MkdirAll", os.MkdirAll(filepath.Dir(doc), 0o755))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(doc, []byte("# Sample\n"), 0o644))
-
-	cmd := `python3 -c "d=open('docs/sample.md','rb').read(); print(d[:20].decode())"`
-	body := `{"stages":[{"command":` + strconv.Quote(cmd) + `,"exit_code":0}],"exit_code":0,"tail":"# Sample\n","ok":true,"timed_out":false}`
-	msgs := []api.Message{
-		{
-			Role: api.MessageRoleAssistant,
-			ToolCalls: []api.ToolCall{
-				{Name: "command", ID: "c1", Args: map[string]any{"command": cmd}},
-			},
-		},
-		{
-			Role:       api.MessageRoleTool,
-			Content:    body,
-			ToolResult: &api.ToolResult{Content: body, Outcome: api.ToolResultOutcomeCompleted},
-		},
-	}
-	ev := ledgertest.BuildFromMessages(root, msgs)
-	if !slices.Contains(evidence.ObservedPathsSorted(ev), "docs/sample.md") {
-		t.Fatalf("expected python open() path in evidence, got %v", evidence.ObservedPathsSorted(ev))
-	}
-}
-
-func TestBuildLedgerFromTranscript_commandStdoutRegistersGitStatusPath(t *testing.T) {
+func TestBuildLedgerFromTranscript_externalToolOutputRegistersPath(t *testing.T) {
 	root := t.TempDir()
 	out := " M internal/session/worker_cycle.go"
 	msgs := []api.Message{
 		{
 			Role: api.MessageRoleAssistant,
 			ToolCalls: []api.ToolCall{
-				{Name: "command", ID: "c1", Args: map[string]any{"command": "git status --short"}},
+				{Name: "mcp_custom_status", ID: "c1", Args: map[string]any{}},
 			},
 		},
 		{
@@ -183,7 +136,7 @@ func TestBuildLedgerFromTranscript_commandStdoutRegistersGitStatusPath(t *testin
 
 	ev := ledgertest.BuildFromMessages(root, msgs)
 	if !slices.Contains(evidence.ObservedPathsSorted(ev), "internal/session/worker_cycle.go") {
-		t.Fatalf("expected git status path in evidence, got %v", evidence.ObservedPathsSorted(ev))
+		t.Fatalf("expected printed path in evidence, got %v", evidence.ObservedPathsSorted(ev))
 	}
 }
 

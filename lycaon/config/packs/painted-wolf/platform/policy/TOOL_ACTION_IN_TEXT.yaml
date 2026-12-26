@@ -37,7 +37,7 @@ x-paintedwolf-scenarios:
     vars:
       offenders_sample: write
       text_action_fenced: true
-      text_action_command_forms: [tee, edit]
+      text_action_command_forms: [tee, sed]
       can_command: true
       offered_tools: [command, update_progress]
   - id: fenced-unavailable

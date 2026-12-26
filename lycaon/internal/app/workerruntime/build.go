@@ -76,6 +76,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		Events:        deps.Sessions.Manager.Coordinator.Workers,
 		Reject:        deps.Execution.Rejections,
 		Reports: worker.ChangeReportDeps{
+			RecordedChanges: deps.Storage.SourceLedger.JobChangeTools,
 			Messages: func(c context.Context, childSessionID string) ([]wire.Message, error) {
 				return deps.Storage.Sessions.Transcript.GetMessages(c, childSessionID)
 			},

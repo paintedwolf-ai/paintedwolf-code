@@ -16,6 +16,8 @@ import (
 type Unconvertible struct {
 	Field  string
 	Reason string
+	// RemovedFact names the fact the rule reads and the host no longer publishes.
+	RemovedFact string
 }
 
 func (e *Unconvertible) Error() string {
@@ -92,6 +94,9 @@ func upgrade(doc *yaml.Node) error {
 		rename(doc, "x-paintedwolf-message", "message")
 	}
 	rename(doc, "counter_scope", "x-paintedwolf-counter-scope")
+	if err := upgradeFacts(doc); err != nil {
+		return err
+	}
 	for key := range dropped {
 		remove(doc, key)
 	}

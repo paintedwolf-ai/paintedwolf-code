@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -129,6 +130,16 @@ func (e *EffectiveCatalog) WithOmitted(ctx context.Context, reasons map[string]s
 	}
 	in.Omitted = merged
 	return Resolve(ctx, in), true
+}
+
+// WithDiagnostics returns the same catalog reporting diags as well.
+func (e *EffectiveCatalog) WithDiagnostics(diags []Diagnostic) *EffectiveCatalog {
+	if e == nil || len(diags) == 0 {
+		return e
+	}
+	next := *e
+	next.Diagnostics = StampSeverities(append(slices.Clone(e.Diagnostics), diags...))
+	return &next
 }
 
 func disabledSetFrom(desired DesiredState) map[string]struct{} {

@@ -3,7 +3,9 @@ package catalogview
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -22,8 +24,10 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmint"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolvocab"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // View holds registries derived from one EffectiveCatalog.
@@ -46,6 +50,9 @@ type View struct {
 	// VocabularyNotes name a rule whose remedy another author's profile cannot
 	// reach. The authoring gate prints them; nothing here fails for one.
 	VocabularyNotes []string
+	// RetiredUses are the retired tools installed packs name. The rest of each
+	// pack applies.
+	RetiredUses []toolvocab.RetiredUse
 
 	// Detection packs compile only when requested.
 	detectionOnce  sync.Once
@@ -85,6 +92,7 @@ func (v *View) WithRules(rules *oar.RuleSet) *View {
 		Contributions:   v.Contributions,
 		CredentialSlots: v.CredentialSlots,
 		VocabularyNotes: v.VocabularyNotes,
+		RetiredUses:     v.RetiredUses,
 	}
 }
 
@@ -109,6 +117,7 @@ func (v *View) WithToolProfiles(profiles []sandbox.ToolProfile) *View {
 		Contributions:   v.Contributions,
 		CredentialSlots: v.CredentialSlots,
 		VocabularyNotes: v.VocabularyNotes,
+		RetiredUses:     v.RetiredUses,
 	}
 }
 
@@ -196,7 +205,7 @@ func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalo
 	if err := validatePersonaCoverage(personaContract, agentProfiles); err != nil {
 		return nil, fmt.Errorf("catalogview persona contract: %w", err)
 	}
-	vocabNotes, err := checkToolVocabulary(eff, toolProfiles, agentProfiles, rules)
+	vocabNotes, retiredUses, err := checkToolVocabulary(eff, toolProfiles, agentProfiles, rules, approvalRules)
 	if err != nil {
 		return nil, fmt.Errorf("catalogview tool vocabulary: %w", err)
 	}
@@ -235,6 +244,7 @@ func Build(ctx context.Context, moduleRoot string, eff *extpacks.EffectiveCatalo
 		Contributions:   contributions,
 		CredentialSlots: credentialSlots,
 		VocabularyNotes: vocabNotes,
+		RetiredUses:     retiredUses,
 	}, nil
 }
 
@@ -297,41 +307,71 @@ func checkToolVocabulary(
 	toolProfiles []sandbox.ToolProfile,
 	agentProfiles []agentdef.Profile,
 	rules *oar.RuleSet,
-) ([]string, error) {
+	approvalRules []extpacks.ApprovalRuleUnit,
+) ([]string, []toolvocab.RetiredUse, error) {
 	// Malformed skills already surface as catalog diagnostics; this reads the
 	// ones that loaded.
 	loaded, _ := extpacks.LoadEffectiveSkills(eff)
-	if err := toolvocab.RetiredNames(toolProfiles, rules, loaded); err != nil {
-		return nil, err
-	}
-	schemas, _, err := extpacks.LoadEffectiveToolSchemas(eff)
+	provenance := unitProvenance(eff)
+	schemas, schemaDiags, err := extpacks.LoadEffectiveToolSchemas(eff)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	catalog, err := toolvocab.NewCatalog(schemas, toolProfiles, unitProvenance(eff))
+	retired := toolvocab.RetiredUses(provenance, toolProfiles, rules, loaded)
+	retired = append(retired, retiredUnits(approvalRules, schemaDiags)...)
+	var bundled []toolvocab.RetiredUse
+	for _, use := range retired {
+		if use.Pack == "" {
+			bundled = append(bundled, use)
+		}
+	}
+	if err := toolvocab.RefuseRetired(bundled); err != nil {
+		return nil, nil, err
+	}
+	catalog, err := toolvocab.NewCatalog(schemas, toolProfiles, provenance)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := toolvocab.ValidateProfiles(catalog, toolProfiles); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	agents, surfaces, err := toolvocab.AgentSurfaces(agentProfiles, toolProfiles)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	notes, err := toolvocab.CheckRules(catalog, surfaces, rules)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	templateNotes, err := prompts.CheckTemplateVocabulary(eff)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	notes = append(notes, templateNotes...)
 	if isBundledStockOnly(eff) {
-		return notes, nil
+		return notes, nil, nil
 	}
-	return notes, toolvocab.ValidateSkills(catalog, agents, loaded)
+	return notes, retired, toolvocab.ValidateSkills(catalog, agents, loaded)
+}
+
+// retiredUnits lists the approval rules and tool schemas that name a retired
+// tool.
+func retiredUnits(rules []extpacks.ApprovalRuleUnit, schemas []extpacks.Diagnostic) []toolvocab.RetiredUse {
+	var out []toolvocab.RetiredUse
+	for _, rule := range rules {
+		var named *toolcontract.RetiredToolError
+		if rule.Category == api.ApprovalCategoryTool && errors.As(toolcontract.RetiredUse(rule.UnitID, rule.Pattern), &named) {
+			out = append(out, toolvocab.RetiredUse{Pack: rule.PackID, Err: named})
+		}
+	}
+	for _, diag := range schemas {
+		tool := path.Base(diag.UnitID)
+		if retirement, ok := toolcontract.Retired(tool); ok && diag.Code == extpacks.DiagRetiredToolNamed {
+			named := &toolcontract.RetiredToolError{Site: diag.UnitID, Tool: tool, Retirement: retirement}
+			out = append(out, toolvocab.RetiredUse{Pack: diag.PackID, Err: named})
+		}
+	}
+	return out
 }
 
 // isBundledStockOnly reports whether every contributing pack in eff is an
@@ -369,5 +409,6 @@ func unitProvenance(eff *extpacks.EffectiveCatalog) toolvocab.Provenance {
 		ToolSchema:  func(tool string) string { return author("tools/schemas/" + tool) },
 		ToolProfile: func(id string) string { return author("tools/profiles/" + id) },
 		Rule:        func(id string) string { return author("policy/" + id) },
+		Skill:       func(name string) string { return author("skills/" + name) },
 	}
 }

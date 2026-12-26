@@ -12,6 +12,58 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// testHookBeforeCreateCommit is nil in production; tests use it to race a
+// concurrent file creation immediately before the atomic NoReplace rename.
+var testHookBeforeCreateCommit func() error
+
+// CreateCurrentFormat creates the missing format marker with MaxFormat.
+// Unlike EnsureCurrentFormat, it never modifies an existing file: NoReplace
+// refuses to clobber a file that appears before rename, and CheckFormat
+// reports the file's present state.
+func CreateCurrentFormat(root string) error {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return fmt.Errorf("%w: an overlay root is required", ErrFormatInvalid)
+	}
+	path := FormatPath(root)
+	_, existed, err := readFormatFile(path)
+	if err != nil {
+		return attachMinimum(root, err)
+	}
+	if existed {
+		return CheckFormat(root)
+	}
+	var body bytes.Buffer
+	doc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "overlay_format"},
+		{Kind: yaml.ScalarNode, Tag: "!!int", Value: fmt.Sprint(MaxFormat)},
+	}}}}
+	encoder := yaml.NewEncoder(&body)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&doc); err != nil {
+		return err
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	req := fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: root, Rel: Rel(FormatFileName)}, Source: &body,
+		Mode: 0o644, PreserveMode: true, DirMode: 0o750, NoReplace: true,
+	}
+	if testHookBeforeCreateCommit != nil {
+		hook := testHookBeforeCreateCommit
+		req.BeforeCommit = func(fseffect.Target, fseffect.Result) error { return hook() }
+	}
+	_, err = fseffect.Replace(req)
+	if errors.Is(err, os.ErrExist) {
+		return CheckFormat(root)
+	}
+	if err != nil {
+		return err
+	}
+	return CheckFormat(root)
+}
+
 // EnsureCurrentFormat publishes the marker before a current-format artifact is written.
 func EnsureCurrentFormat(root string) error {
 	root = strings.TrimSpace(root)
@@ -19,19 +71,18 @@ func EnsureCurrentFormat(root string) error {
 		return fmt.Errorf("%w: an overlay root is required", ErrFormatInvalid)
 	}
 	path := FormatPath(root)
-	before, err := os.ReadFile(path)
-	existed := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+	before, existed, err := readFormatFile(path)
+	if err != nil {
+		return attachMinimum(root, err)
 	}
 	doc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
 	if existed {
-		format, err := parseFormat(before)
+		format, err := parseFormat(path, before)
 		if err != nil {
-			return err
+			return attachMinimum(root, err)
 		}
 		if format > MaxFormat {
-			return ErrFormatTooNew
+			return attachMinimum(root, &FormatError{Path: path, Fault: FormatFaultTooNew, Found: format})
 		}
 		if format == MaxFormat {
 			return nil
@@ -41,9 +92,6 @@ func EnsureCurrentFormat(root string) error {
 		}
 	}
 	mapping := doc.Content[0]
-	if mapping.Kind != yaml.MappingNode {
-		return fmt.Errorf("%w: %s must be a mapping", ErrFormatInvalid, path)
-	}
 	var marker *yaml.Node
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		if mapping.Content[i].Value == "overlay_format" {

@@ -42,6 +42,7 @@ type Service struct {
 	projects          Projects
 	loopbackProv      tools.LoopbackEndpointObserver
 	SourceLedger      sourceledger.Recorder
+	callChanges       CallChangeReader
 	outsideReads      sourceledger.ChatFileRecorder
 	history           tools.SourceHistory
 	commands          sourceledger.CommandWindowOpener

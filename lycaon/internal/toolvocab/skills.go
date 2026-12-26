@@ -247,8 +247,8 @@ func skillVocabularyProblems(c *Catalog, skill skills.Skill) []string {
 				skill.Name, name))
 		}
 	}
-	for _, tool := range skill.AnyOfTools() {
-		if c.KnownName(tool) {
+	for _, tool := range currentTools(skill.AnyOfTools()) {
+		if c.KnownName(tool) || c.retired(tool) {
 			continue
 		}
 		problems = append(problems, fmt.Sprintf(

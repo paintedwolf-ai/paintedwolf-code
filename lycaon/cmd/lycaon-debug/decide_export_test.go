@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/decide"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -62,11 +63,24 @@ func newExportFixture(t *testing.T) exportFixture {
 	testutil.FailErr(t, "append worker leg", st.Transcript.AppendMessages(ctx, f.worker.ID,
 		api.Message{ID: "w1", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c5", Name: "web_search", Args: map[string]any{"query": "keep a changelog"}}}},
 	))
+	f.change(t, root.ID, "c3", "jq_edit")
 	f.turn(t, root.ID, "complete")
 	f.turn(t, f.worker.ID, "complete")
 	f.llmCall(t, root.ID, "qwen3.8-27b")
 	f.llmCall(t, f.worker.ID, "gemma-4-31b-it")
 	return f
+}
+
+func (f exportFixture) change(t *testing.T, sessionID, callID, tool string) {
+	t.Helper()
+	ledger := sourceledger.New(f.handle, t.TempDir(), sourceledger.Timing{})
+	roots, err := db.New(f.handle).ListProjectRoots(t.Context(), testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "list roots", err)
+	testutil.FailErr(t, "record change", ledger.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: roots[0].ID, Path: "package.json", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      testdbseed.DefaultProjectID, SessionID: sessionID, Turn: 1, ToolCallID: callID, ToolName: tool,
+		Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, After: []byte("{}"),
+	}))
 }
 
 func (f exportFixture) turn(t *testing.T, sessionID, status string) {
@@ -199,6 +213,26 @@ func TestDecideExportDistinguishesMissingCandidatesFromCorruptDecisions(t *testi
 	}
 }
 
+// A turn's kind follows the changes recorded for its calls: the same command is
+// a change when it changed a file and a run when it did not.
+func TestDecideExportReadsChangesFromTheRecords(t *testing.T) {
+	for changed, want := range map[bool]string{true: turnload.KindChange, false: turnload.KindRun} {
+		f := newExportFixture(t)
+		testutil.FailErr(t, "append turn", store.NewSQL(f.handle).Transcript.AppendMessages(t.Context(), f.root.ID,
+			api.Message{ID: "u3", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "set the version"},
+			api.Message{ID: "a4", Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "c6", Name: "command", Args: map[string]any{"command": "make version"}}}},
+		))
+		if changed {
+			f.change(t, f.root.ID, "c6", "command")
+		}
+		f.receipt(t, f.root.ID, "u3", `{"host":"coordinator","user":"set the version"}`, `{"floor":[],"candidates":{"loadable":["command"]}}`)
+		rows := exportRows(t, f.path)
+		if len(rows) != 1 || rows[0].Labels.Kind == nil || *rows[0].Labels.Kind != want {
+			t.Errorf("files changed %v: rows = %+v, want one of kind %q", changed, rows, want)
+		}
+	}
+}
+
 func TestFallbackToolUseExportsWithoutSyntheticRequests(t *testing.T) {
 	decision := turnload.Decision{Abstained: true, Failure: turnload.RankingUnavailable}
 	engine := receiptEngine(db.ListTurnReceiptContextsRow{Abstained: 1}, &decision)
@@ -207,7 +241,7 @@ func TestFallbackToolUseExportsWithoutSyntheticRequests(t *testing.T) {
 	}
 	calls, err := json.Marshal([]api.ToolCall{{ID: "call", Name: "task", Args: map[string]any{}}})
 	testutil.FailErr(t, "encode calls", err)
-	labels, found := observedLabels([]db.ListSessionMessagesRow{
+	labels, _, found := observedLabels([]db.ListSessionMessagesRow{
 		{ID: "u", Role: "user"},
 		{ID: "a", Role: "assistant", ToolCallsJson: sql.NullString{String: string(calls), Valid: true}},
 	}, "u", []string{"task", "web_search"})

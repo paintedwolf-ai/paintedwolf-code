@@ -715,8 +715,8 @@ cases:
     want: silent
   - id: native-shell-lookalike
     posture: balanced
-    tool: edit
-    args: {path: docs/example.zshrc, old_string: before, new_string: after}
+    tool: write
+    args: {path: docs/example.zshrc, content: after}
     target_files: [docs/example.zshrc]
     want: silent
   - id: native-service-lookalike
@@ -744,8 +744,8 @@ cases:
     want: structured-action-outcomes/native-ssh-access-file
   - id: native-shell-startup-edit
     posture: balanced
-    tool: edit
-    args: {path: ~/.zshrc, old_string: before, new_string: after}
+    tool: write
+    args: {path: ~/.zshrc, content: after}
     target_files: [~/.zshrc]
     want: structured-action-outcomes/native-shell-startup-file
   - id: native-service-definition-write
@@ -756,8 +756,8 @@ cases:
     want: structured-action-outcomes/native-service-definition
   - id: native-security-config-edit
     posture: balanced
-    tool: edit
-    args: {path: /etc/ssh/sshd_config, old_string: before, new_string: after}
+    tool: write
+    args: {path: /etc/ssh/sshd_config, content: after}
     target_files: [/etc/ssh/sshd_config]
     want: structured-action-outcomes/native-security-config
   - id: exfil-sink-webhook-post

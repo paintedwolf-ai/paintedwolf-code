@@ -448,7 +448,7 @@ func executionStateCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase,
 			if knobValue[int](knobs, set, "declared") == 1 {
 				declared = "./task check"
 			}
-			msg := inject.RenderExecutionStateMessage(ctx, e.inj, "sess-exec", window, declared)
+			msg := inject.RenderExecutionStateMessage(ctx, e.inj, "sess-exec", window, declared, nil)
 			return e.unscopedRender(msg.Content), nil
 		},
 	}}, nil

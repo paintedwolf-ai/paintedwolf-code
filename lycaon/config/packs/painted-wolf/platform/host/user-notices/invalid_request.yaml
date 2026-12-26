@@ -8,13 +8,38 @@ context_schema:
     - role
     - model
     - provider_id
+    - retired_tool
+    - successor
 title: This request was not valid
 message: >-
-  {% if reason %}{{ reason }}{% else %}Something in the request could not be accepted.{% endif %}
-suggested_action: Check the fields and try again.
+  {% if retired_tool -%}
+  A rule names {{ retired_tool }}, a tool Painted Wolf Code has retired.
+  {%- elif reason -%}
+  {{ reason }}
+  {%- else -%}
+  Something in the request could not be accepted.
+  {%- endif %}
+suggested_action: >-
+  {% if retired_tool and successor -%}
+  Use {% for name in successor %}{{ name }}{% if not forloop.Last %} or {% endif %}{% endfor %}
+  instead of {{ retired_tool }}, then try again.
+  {%- elif retired_tool -%}
+  Remove the rule, then try again.
+  {%- else -%}
+  Check the fields and try again.
+  {%- endif %}
 scenarios:
   - id: default
     vars: {}
   - id: reason
     vars:
       reason: project_id is required
+  - id: retired_tool
+    vars:
+      field: rules[0]
+      retired_tool: replace_lines
+      successor: [write]
+  - id: retired_tool_without_successor
+    vars:
+      field: rules[0]
+      retired_tool: summarize

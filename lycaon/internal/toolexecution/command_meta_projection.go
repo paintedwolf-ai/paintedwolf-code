@@ -87,14 +87,8 @@ func (e *Metadata) ProfileScratchWriteAllowed(ctx context.Context, filter platfo
 	if err != nil || !allowed.Allows(commandEffectMutation) {
 		return false
 	}
-	checker, ok := e.policy.(interface {
-		ExplicitToolDenied(context.Context, string, string) (bool, error)
-	})
-	if !ok {
-		return false
-	}
-	denied, err := checker.ExplicitToolDenied(frozenCtx, filter.ProfileID, "write")
-	return err == nil && !denied
+	denied, known, err := e.explicitToolDenied(frozenCtx, filter.ProfileID, "write")
+	return known && err == nil && !denied
 }
 
 func (e *Metadata) commandEffectsForFilter(ctx context.Context, filter platform.ToolFilter) toolcontract.CommandEffects {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ErrToolNotAllowedByProfile classifies a profile allow-list rejection.
@@ -266,6 +267,11 @@ func (b *Boundary) AssertToolAllowed(ctx context.Context, profileID, toolName st
 	}
 	if prof.ToolDenied(toolName) {
 		return fmt.Errorf("tool %q denied by profile %q", toolName, profileID)
+	}
+	for _, former := range toolcontract.FormerTools(toolName, false) {
+		if prof.ToolDenied(former) {
+			return fmt.Errorf("tool %q denied by profile %q", former, profileID)
+		}
 	}
 	if access == ToolAccessAll {
 		return nil

@@ -11,7 +11,7 @@ import {
 import { beginSourceNavigation } from "./source-navigation-intent.ts";
 import type { LycaonClient } from "../../api/client.ts";
 import { LycaonApiError } from "../../api/http.ts";
-import type { NavigationEntryKind, SourceDirListing } from "../../api/types.ts";
+import type { NavigationEntryKind, NavigationReference, NavigationTarget, SourceDirListing } from "../../api/types.ts";
 import { API_ERROR_CODE, NAVIGATION_ENTRY_KIND } from "../../api/vocab.generated.ts";
 
 export type SourceNavigationAction = "open" | "reveal";
@@ -369,6 +369,32 @@ export async function openSourceLocation(
 
   dispatchInApp(req, navigation.current);
   return { status: "opened-in-app" };
+}
+
+/** Opens the location a host navigation target names; throws when it cannot be opened. */
+export async function openNavigationTarget(
+  target: NavigationTarget & Pick<NavigationReference, "line" | "end_line">,
+  how: Pick<OpenSourceLocationArgs, "action" | "focus">,
+): Promise<void> {
+  const result = await openSourceLocation({
+    projectId: target.project_id,
+    rootId: target.root_id,
+    jobId: target.worker_id,
+    fileId: target.file_id,
+    workspaceKey: target.workspace_key,
+    expectedIncarnation: target.incarnation,
+    repoId: target.repo_id,
+    worktreeId: target.worktree_id,
+    selectCheckout: Boolean(target.worktree_id),
+    path: target.path,
+    entryKind: target.entry_kind,
+    line: target.line,
+    endLine: target.end_line,
+    intent: "permanent",
+    ...how,
+  });
+  if (result.status === "rejected") throw new Error(result.reason);
+  if (result.status === "noop") throw new Error("This location is unavailable in the current workspace.");
 }
 
 export function resetOpenSourceForTests(): void {

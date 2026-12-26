@@ -48,7 +48,7 @@ func (s *Findings) handleListProjectFindingIgnores(w http.ResponseWriter, r *htt
 	}
 	out, err := s.findingIgnores.ListIgnores(r.Context(), root)
 	if err != nil {
-		s.writeIgnoreError(w, r, err)
+		s.writeIgnoreError(w, r, p, err)
 		return
 	}
 	out.ProjectID = p.ID
@@ -67,7 +67,7 @@ func (s *Findings) handleCreateProjectFindingIgnore(w http.ResponseWriter, r *ht
 	}
 	out, err := s.findingIgnores.AddIgnore(r.Context(), root, entry)
 	if err != nil {
-		s.writeIgnoreError(w, r, err)
+		s.writeIgnoreError(w, r, p, err)
 		return
 	}
 	out.ProjectID = p.ID
@@ -75,12 +75,12 @@ func (s *Findings) handleCreateProjectFindingIgnore(w http.ResponseWriter, r *ht
 }
 
 func (s *Findings) handleDeleteProjectFindingIgnore(w http.ResponseWriter, r *http.Request) {
-	_, root, ok := s.requireLedgerProject(w, r)
+	p, root, ok := s.requireLedgerProject(w, r)
 	if !ok {
 		return
 	}
 	if _, err := s.findingIgnores.RemoveIgnore(r.Context(), root, chi.URLParam(r, "entry_id")); err != nil {
-		s.writeIgnoreError(w, r, err)
+		s.writeIgnoreError(w, r, p, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -170,8 +170,8 @@ func (s *Findings) ignoreFieldInvalid(w http.ResponseWriter, field, reason strin
 	s.responses.FailDetails(w, wire.ApiErrorCodeInvalidRequest, map[string]any{"field": field, "reason": reason}, reason)
 }
 
-func (s *Findings) writeIgnoreError(w http.ResponseWriter, r *http.Request, err error) {
-	if s.responses.OverlayFormatError(w, err) {
+func (s *Findings) writeIgnoreError(w http.ResponseWriter, r *http.Request, p *project.Project, err error) {
+	if s.responses.OverlayFormatError(w, project.LocateFormatError(err, p.ID, project.RootRefsFrom(p))) {
 		return
 	}
 	switch {

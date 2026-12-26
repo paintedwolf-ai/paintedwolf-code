@@ -1,7 +1,7 @@
 # Edit review defaults (content_apply). Project overlay: ${overlay_dir}/review.yaml
 #
-# Targeted, not blanket: only edits whose path matches a review_paths rule pause for human
-# review before applying; everything else applies directly (writes are already sandbox-confined
+# Targeted, not blanket: only content changes whose path matches a review_paths rule pause for
+# human review before applying, whatever tool or program makes them; everything else applies directly (writes are already sandbox-confined
 # and git-revertible). Empty = no edit review.
 #
 # Example (review every edit under infra/, plus command publications to a specific file):
@@ -11,8 +11,6 @@
 #     - tool: write
 #       path: "src/auth/tokens.go"
 #
-# Migrating retired tool names (edit, replace_lines, code_rewrite, jq_edit):
-# Rules naming a retired tool do not match live writes. Keep the existing path
-# and set `tool: write` to review command file publications, or omit `tool` to
-# review all applicable mutations on that path.
+# A rule already written for a retired editing tool (edit, replace_lines, code_rewrite, jq_edit)
+# reviews every change to an existing file on its path. New rules use `tool: write`.
 review_paths: []

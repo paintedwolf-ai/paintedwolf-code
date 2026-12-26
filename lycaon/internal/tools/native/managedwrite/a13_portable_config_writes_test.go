@@ -607,7 +607,7 @@ func (p *a13PolicyWithoutExplicitDeny) CommandOperationAllowed(ctx context.Conte
 }
 
 // TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks verifies that
-// explicit profile denies (write, edit, jq_edit) and read-only profiles block
+// explicit profile denies and read-only profiles block
 // portable secret writes with zero secret resolutions.
 func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
@@ -615,11 +615,12 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 	readOnlyEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	testutil.FailErr(t, "readonly effects", err)
 
-	cases := []struct {
+	type deniedWrite struct {
 		name    string
 		profile sandbox.ToolProfile
 		cmd     string
-	}{
+	}
+	cases := []deniedWrite{
 		{
 			name:    "readonly_profile_blocks_sed",
 			profile: sandbox.ToolProfile{ID: "readonly", CommandEffects: readOnlyEffects},
@@ -630,31 +631,18 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 			profile: sandbox.ToolProfile{ID: "readonly", CommandEffects: readOnlyEffects},
 			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
 		},
-		{
-			name:    "deny_write_blocks_sed",
-			profile: sandbox.ToolProfile{ID: "deny-write", CommandEffects: allEffects, DenyTools: []string{"write"}},
-			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
-		},
-		{
-			name:    "deny_write_blocks_yq",
-			profile: sandbox.ToolProfile{ID: "deny-write", CommandEffects: allEffects, DenyTools: []string{"write"}},
-			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
-		},
-		{
-			name:    "deny_edit_blocks_sed",
-			profile: sandbox.ToolProfile{ID: "deny-edit", CommandEffects: allEffects, DenyTools: []string{"edit"}},
-			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
-		},
-		{
-			name:    "deny_replace_lines_blocks_sed",
-			profile: sandbox.ToolProfile{ID: "deny-replace-lines", CommandEffects: allEffects, DenyTools: []string{"replace_lines"}},
-			cmd:     `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
-		},
-		{
-			name:    "deny_jq_edit_blocks_yq",
-			profile: sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DenyTools: []string{"jq_edit"}},
-			cmd:     `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
-		},
+	}
+	for _, denied := range append([]string{"write"}, toolcontract.RetiredEditors()...) {
+		for command, cmd := range map[string]string{
+			"sed": `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`,
+			"yq":  `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`,
+		} {
+			cases = append(cases, deniedWrite{
+				name:    "deny_" + denied + "_blocks_" + command,
+				profile: sandbox.ToolProfile{ID: "deny-" + denied, CommandEffects: allEffects, DenyTools: []string{denied}},
+				cmd:     cmd,
+			})
+		}
 	}
 
 	for _, tc := range cases {
@@ -688,36 +676,20 @@ func TestA13ExplicitLegacyRestrictionsBlockPortableSecretSinks(t *testing.T) {
 
 }
 
-// TestA13ProfileDeniesReachOnlyTheirOwnWrites covers mixed grants and the two
-// policy compositions that decide a deny.
-func TestA13ProfileDeniesReachOnlyTheirOwnWrites(t *testing.T) {
+// A denied editor holds writes and leaves reads alone, and both policy
+// compositions decide a deny.
+func TestA13ProfileDeniesReachOnlyWrites(t *testing.T) {
 	allEffects, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
 	testutil.FailErr(t, "all effects", err)
 
-	// Mixed grants: denying replace_lines blocks sed while allowing yq and reads;
-	// denying jq_edit blocks yq while allowing sed and reads.
-	t.Run("mixed_grants_deny_replace_lines_allows_yq_and_read", func(t *testing.T) {
-		h := newA13Harness(t, sandbox.ToolProfile{ID: "deny-replace-lines", CommandEffects: allEffects, DenyTools: []string{"replace_lines"}})
-		testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
-		out, raw, runErr := h.run(t.Context(), `yq -i --arg v "$NEW" '.database.password = $v' config.yaml`)
-		if runErr != nil || out.Status != 0 {
-			t.Fatalf("yq should succeed when only replace_lines is denied: err=%v raw=%s", runErr, raw)
-		}
-		readOut, readRaw, readErr := h.run(t.Context(), `yq '.database.password' config.yaml`)
-		if readErr != nil || readOut.Status != 0 {
-			t.Fatalf("unrelated read should succeed when only replace_lines is denied: err=%v raw=%s", readErr, readRaw)
-		}
-	})
-	t.Run("mixed_grants_deny_jq_edit_allows_sed_and_read", func(t *testing.T) {
-		h := newA13Harness(t, sandbox.ToolProfile{ID: "deny-jq-edit", CommandEffects: allEffects, DenyTools: []string{"jq_edit"}})
+	t.Run("deny_retired_editor_allows_reads", func(t *testing.T) {
+		h := newA13Harness(t, sandbox.ToolProfile{ID: "deny-editor", CommandEffects: allEffects, DenyTools: toolcontract.RetiredEditors()})
 		testutil.FailErr(t, "seed app.env", os.WriteFile(filepath.Join(h.fixture.Dir, "app.env"), []byte("API_KEY="+h.oldVal+"\n"), 0o600))
-		out, raw, runErr := h.run(t.Context(), `sed -i "s|^API_KEY=$OLD$|API_KEY=$NEW|" app.env`)
-		if runErr != nil || out.Status != 0 {
-			t.Fatalf("sed should succeed when only jq_edit is denied: err=%v raw=%s", runErr, raw)
-		}
-		readOut, readRaw, readErr := h.run(t.Context(), `sed -n '1p' app.env`)
-		if readErr != nil || readOut.Status != 0 {
-			t.Fatalf("unrelated read should succeed when only jq_edit is denied: err=%v raw=%s", readErr, readRaw)
+		testutil.FailErr(t, "seed config.yaml", os.WriteFile(filepath.Join(h.fixture.Dir, "config.yaml"), []byte("database:\n  password: old\n"), 0o600))
+		for _, read := range []string{`sed -n '1p' app.env`, `yq '.database.password' config.yaml`} {
+			if out, raw, err := h.run(t.Context(), read); err != nil || out.Status != 0 {
+				t.Errorf("%s was refused with the editors: err=%v raw=%s", read, err, raw)
+			}
 		}
 	})
 

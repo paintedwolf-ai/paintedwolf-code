@@ -9,7 +9,7 @@ modified: '2026-09-22'
 logsource: {product: lycaon, service: tool_exec}
 detection:
   selection:
-    Tool: [write, edit, replace_lines, code_rewrite, jq_edit, copy, move, delete, git_restore]
+    Tool: [write, copy, move, delete, git_restore]
     TargetFile|re:
       - '^~[/][.](bash_profile|bash_login|bashrc|profile|zprofile|zshenv|zshrc|config/fish/config[.]fish)$'
       - '^/etc/(profile|bashrc|bash[.]bashrc|zprofile|zshenv|zshrc)$'

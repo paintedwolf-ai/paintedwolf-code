@@ -1,0 +1,42 @@
+surfaces: [http, host_error]
+notification: { tier: non_catastrophic, scope: session }
+context_schema:
+  optional:
+    - path
+    - fault
+    - found
+    - minimum
+    - maximum
+    - reason
+    - open_target
+title: The project's settings file cannot be read
+message: >-
+  {% if path -%}
+  {{ path }} could not be read: {{ reason }}.
+  {%- else -%}
+  The project's .paintedwolf/overlay.yaml could not be read.
+  {%- endif %}
+suggested_action: >-
+  {% if path and minimum and minimum == maximum -%}
+  Make {{ path }} a file you can read that sets overlay_format to {{ maximum }}, then try again.
+  {%- elif path and minimum -%}
+  Make {{ path }} a file you can read that sets overlay_format to a whole number from {{ minimum }} to {{ maximum }}, then try again.
+  {%- elif path -%}
+  Make {{ path }} a file you can read that sets overlay_format to a whole number up to {{ maximum }}, then try again.
+  {%- else -%}
+  Make the file readable, then try again.
+  {%- endif %}
+actions:
+  - "{% if open_target %}open_file{% endif %}"
+scenarios:
+  - id: default
+    vars: {}
+  - id: unreadable
+    vars:
+      fault: unreadable
+      found: 0
+      reason: permission denied
+      path: /home/alex/shop/.paintedwolf/overlay.yaml
+      open_target: { root_id: 00000000-0000-4000-8000-000000000001, path: .paintedwolf/overlay.yaml }
+      minimum: 1
+      maximum: 3

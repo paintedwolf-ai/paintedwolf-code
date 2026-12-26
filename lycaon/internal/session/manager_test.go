@@ -157,8 +157,13 @@ func TestPromptWithToolCall(t *testing.T) {
 	if final.Role != api.MessageRoleAssistant || len(final.ToolCalls) != 0 {
 		t.Fatalf("expected prose-only final assistant on its own row, got %+v", final)
 	}
-	if final.Grounding == nil || !final.Grounding.HostAssembled || len(final.Grounding.CitedEvidence) != 0 {
-		t.Fatalf("uncited fixture should finish without invented citations: %+v", final.Grounding)
+	if final.Grounding == nil || !final.Grounding.HostAssembled {
+		t.Fatalf("an uncited answer needs a host-assembled closeout: %+v", final.Grounding)
+	}
+	for _, cited := range final.Grounding.CitedEvidence {
+		if cited.ToolCallID != msgs[2].ToolResult.ToolCallID || cited.Path != "" {
+			t.Fatalf("the host cited %+v, which the turn's one call did not record", cited)
+		}
 	}
 }
 

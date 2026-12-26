@@ -2,7 +2,6 @@ package turnguards
 
 import (
 	"context"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
 
 	"github.com/lycaon/lycaon/internal/toolpolicy"
@@ -37,12 +36,6 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 	}); ok {
 		projectChat = pc.BelongsToProject
 	}
-	var workspaceRoots func(context.Context, *api.Session) ([]projectroot.RootRef, error)
-	if wr, ok := m.Workspace.(interface {
-		Roots(context.Context, *api.Session) ([]projectroot.RootRef, error)
-	}); ok {
-		workspaceRoots = wr.Roots
-	}
 	return toolpolicy.EngineDeps{
 		ToolLister:       m.toolLister,
 		PythonSource:     m.PythonSource,
@@ -56,7 +49,6 @@ func (m *Service) PolicyDependencies() toolpolicy.EngineDeps {
 		ProjectRootCount: m.Workspace.RootCount,
 		ProjectChat:      projectChat,
 		OverlayRootPaths: m.Workspace.SettingsRoots,
-		WorkspaceRoots:   workspaceRoots,
 	}
 }
 

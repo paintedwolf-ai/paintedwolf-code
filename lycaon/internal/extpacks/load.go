@@ -3,9 +3,12 @@ package extpacks
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // ResolveCatalog builds a catalog for an ordered project overlay.
@@ -34,10 +37,34 @@ func ResolveCatalog(ctx context.Context, projectDirs []string, scanners ScannerR
 		Scanners:   scanners,
 		Provenance: provenance,
 	})
-	if extra := SuggestionDiagnostics(projectDirs); len(extra) > 0 {
+	extra := append(SuggestionDiagnostics(projectDirs), retiredOverlayDiagnostics(projectDirs)...)
+	if len(extra) > 0 {
 		eff.Diagnostics = StampSeverities(append(eff.Diagnostics, extra...))
 	}
 	return eff, nil
+}
+
+// retiredOverlayFolders are the project overlay folders only a retired tool read.
+var retiredOverlayFolders = map[string]string{"survey": "survey_repo"}
+
+// retiredOverlayDiagnostics reports project files that nothing reads any more.
+func retiredOverlayDiagnostics(projectDirs []string) []Diagnostic {
+	var out []Diagnostic
+	for _, projectDir := range projectDirs {
+		if strings.TrimSpace(projectDir) == "" {
+			continue
+		}
+		for folder, tool := range retiredOverlayFolders {
+			entries, err := os.ReadDir(filepath.Join(projectDir, settingsoverlay.DirName(), folder))
+			if err != nil || len(entries) == 0 {
+				continue
+			}
+			if err := toolcontract.RetiredUse(settingsoverlay.DirName()+"/"+folder+"/", tool); err != nil {
+				out = append(out, Diagnostic{Code: DiagRetiredToolNamed, Message: err.Error()})
+			}
+		}
+	}
+	return out
 }
 
 // ResolveStockCatalog builds the bundled catalog without device state.

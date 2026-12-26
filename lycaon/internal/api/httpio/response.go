@@ -105,6 +105,7 @@ func (s *Responder) ErrorResponse(
 		for _, a := range copy.Actions {
 			resp.Actions = append(resp.Actions, wire.NoticeAction(a))
 		}
+		resp.OpenTarget = usernotice.OpenTarget(copy, ctx)
 		resp.Retryable = s.Notices.Retryable(string(code))
 		if placement, ok := s.Notices.Placement(string(code), ctx); ok {
 			resp.Tier = wire.NoticeTier(placement.Tier)

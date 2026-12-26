@@ -31,6 +31,9 @@ func TestDecisionsFollowDeclaredReuse(t *testing.T) {
 		}
 		for key, fact := range reuseCatalog.facts {
 			cited := &Decision{Primary: g, Cited: []Fact{{Key: key}}}
+			if cited.OffersQuiet() != (fact.quiet != QuietNone && entry.quiet != QuietNone) {
+				t.Fatalf("%s citing %s: OffersQuiet = %v", g, key, cited.OffersQuiet())
+			}
 			got := cited.Reuse()
 			if !fact.reuse.Offered() || !entry.reuse.Offered() {
 				if got.Offered() {
@@ -43,9 +46,6 @@ func TestDecisionsFollowDeclaredReuse(t *testing.T) {
 			}
 			if scopeRank(got.Scope) > scopeRank(fact.reuse.Scope) || scopeRank(got.Scope) > scopeRank(entry.reuse.Scope) {
 				t.Fatalf("%s citing %s: scope %q wider than declared", g, key, got.Scope)
-			}
-			if cited.OffersQuiet() != (fact.quiet != QuietNone && entry.quiet != QuietNone) {
-				t.Fatalf("%s citing %s: OffersQuiet = %v", g, key, cited.OffersQuiet())
 			}
 		}
 	}

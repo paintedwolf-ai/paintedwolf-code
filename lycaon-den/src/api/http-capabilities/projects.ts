@@ -61,6 +61,11 @@ export interface ProjectsClient {
     opts?: { force?: boolean },
   ): Promise<Project>;
   updateProjectRoot(id: string, rootId: string, req: UpdateProjectRootRequest): Promise<Project>;
+  createProjectRootOverlayFormat(
+    id: string,
+    rootId: string,
+    opts?: { worktreeId?: string },
+  ): Promise<void>;
   getProjectAgentContext(
     projectId: string,
     rootId: string,
@@ -133,6 +138,12 @@ export function createProjectsClient(j: JsonRequester): ProjectsClient {
       }),
     updateProjectRoot: (id, rootId, req) =>
       j(`/v1/projects/${id}/roots/${rootId}`, jsonRequest("PATCH", req)),
+    createProjectRootOverlayFormat: async (id, rootId, opts) => {
+      await j(
+        `/v1/projects/${id}/roots/${rootId}/overlay-format${formatQuery({ worktree_id: opts?.worktreeId })}`,
+        { method: "POST" },
+      );
+    },
     listBlueprints: async (projectId, query) => {
       const res = await j<BlueprintListResponse>(
         `/v1/projects/${projectId}/blueprints${formatQuery({ path: query?.path })}`,

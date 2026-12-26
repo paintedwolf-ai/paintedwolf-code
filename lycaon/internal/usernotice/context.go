@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/runeclamp"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
@@ -56,6 +57,10 @@ func ContextFromPromptError(err error) map[string]any {
 		}
 		var stage interface{ UnpublishedModelOutput() bool }
 		return map[string]any{"file_limit_scope": scope, "unpublished_output": errors.As(err, &stage) && stage.UnpublishedModelOutput()}
+	}
+	var format *settingsoverlay.FormatError
+	if errors.As(err, &format) {
+		return format.NoticeContext()
 	}
 	var thinking *llm.ThinkingOverrideError
 	if errors.As(err, &thinking) {

@@ -570,6 +570,7 @@ export const API_ERROR_CODE = {
   EXTENSION_SUGGESTION_INVALID: "extension_suggestion_invalid",
   OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
+  OVERLAY_FORMAT_UNREADABLE: "overlay_format_unreadable",
   PROJECT_SETTINGS_NEED_REPAIR: "project_settings_need_repair",
   PROJECT_LIMITS_DEVICE_ONLY: "project_limits_device_only",
   PROJECT_SPEND_LOOSER: "project_spend_looser",
@@ -2136,6 +2137,8 @@ export const NOTICE_ACTION = {
   PROMPT_RETRY: "prompt_retry",
   PROMPT_KEEP_GOING: "prompt_keep_going",
   PROMPT_REWIND_AND_RETRY: "prompt_rewind_and_retry",
+  OPEN_FILE: "open_file",
+  CREATE_OVERLAY_FORMAT: "create_overlay_format",
 } as const satisfies Record<string, NoticeAction>;
 
 export const NOTICE_CODE = {
@@ -2144,6 +2147,9 @@ export const NOTICE_CODE = {
   GROUNDING_ESCALATED: "grounding_escalated",
   HOST_FAULT: "host_fault",
   MODEL_REFUSED: "model_refused",
+  OVERLAY_FORMAT_INVALID: "overlay_format_invalid",
+  OVERLAY_FORMAT_UNREADABLE: "overlay_format_unreadable",
+  OVERLAY_FORMAT_UNSUPPORTED: "overlay_format_unsupported",
   PROJECT_MUTATION_IN_PROGRESS: "project_mutation_in_progress",
   PROMPT_FAILED: "prompt_failed",
   PROMPT_FILE_LIMIT: "prompt_file_limit",

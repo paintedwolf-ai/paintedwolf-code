@@ -66,7 +66,7 @@ func TestProseLeaks_ignoresUnobservedURL(t *testing.T) {
 func TestProseLeaks_scrapedPathIsAdvisory(t *testing.T) {
 	msgs := []api.Message{
 		{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{
-			{Name: "command", ID: "c1", Args: map[string]any{"command": "ls"}},
+			{Name: "mcp_files_list", ID: "c1", Args: map[string]any{}},
 		}},
 		{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{
 			Outcome: api.ToolResultOutcomeCompleted,

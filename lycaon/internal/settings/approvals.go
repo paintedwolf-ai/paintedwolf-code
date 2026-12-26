@@ -712,6 +712,9 @@ func (s *ApprovalStore) revokeGlobalGrant(id, operationID string) (bool, error) 
 func (s *ApprovalStore) PutGlobal(cfg ApprovalConfig) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if err := refuseNewRetiredRules(approvalRuleTools(cfg.Rules), approvalRuleTools(s.OverlayRules())); err != nil {
+		return err
+	}
 	return s.putGlobalLocked(cfg)
 }
 
@@ -773,6 +776,13 @@ func (s *ApprovalStore) ProjectOverlay(projectDir string) ProjectApprovals {
 func (s *ApprovalStore) PutProject(projectDir string, cfg ApprovalConfig) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	overlay := s.ProjectOverlay(projectDir)
+	if len(overlay.Rejected) > 0 {
+		return ErrProjectApprovalsNeedRepair
+	}
+	if err := refuseNewRetiredRules(approvalRuleTools(cfg.Rules), approvalRuleTools(overlay.Config.Rules)); err != nil {
+		return err
+	}
 	return s.putProjectLocked(projectDir, cfg)
 }
 

@@ -22,7 +22,7 @@ func looksLikeShellPathToken(token string) bool {
 	if strings.ContainsAny(token, " \t\n\r\f\v$()<>|;&`\\") {
 		return false
 	}
-	// Reject JSON debris from tokenizing structured command tool bodies.
+	// Reject JSON debris from tokenizing structured tool bodies.
 	if strings.ContainsAny(token, `"'{},`) {
 		return false
 	}

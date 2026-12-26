@@ -115,8 +115,7 @@ func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolv
 		for _, op := range rr.Operands {
 			ids = append(ids, op.ID)
 		}
-		legacyDenied, ok := req.LegacyDeniedTools()
-		if !ok {
+		if !req.Supported() {
 			return nil, outsideSinkReject(req.Command, "command", "managed_write")
 		}
 		return tc.Effects.ResolveFileSecretWrite(ctx, tc, tools.FileSecretWriteRequest{
@@ -125,7 +124,6 @@ func selectResolver(deps ExecuteDeps, tc tools.ToolContext, req *Request) Resolv
 			TargetAbsPath:     rr.TargetAbsPath,
 			ReferenceIDs:      ids,
 			LineOriented:      rr.LineOriented,
-			LegacyDeniedTools: legacyDenied,
 		})
 	})
 }
@@ -137,7 +135,7 @@ func Execute(ctx context.Context, deps ExecuteDeps, tc tools.ToolContext, req *R
 	if req == nil {
 		return Result{}, errors.New("managed file write request is required")
 	}
-	if _, ok := req.LegacyDeniedTools(); !ok {
+	if !req.Supported() {
 		return Result{}, outsideSinkReject(req.Command, "command", "managed_write")
 	}
 	if deps.Write == nil || deps.Paths == nil || deps.Pins == nil {

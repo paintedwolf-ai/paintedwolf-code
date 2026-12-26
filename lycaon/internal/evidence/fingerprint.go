@@ -124,8 +124,9 @@ func buildEvidenceRecord(roots CitationRoots, toolName string, args map[string]a
 			rec.Surface = SurfaceTUI
 			captureRecordBody(&rec, content)
 		} else {
-			rec.Fidelity = FidelityScraped
-			populateCommandRecord(roots, &rec, content)
+			// What a command read is recorded as it delivers it, never from its text.
+			rec.Fidelity = FidelityOpaque
+			captureRecordBody(&rec, content)
 		}
 	case "source_history":
 		// History claims verify against actor-classified records.

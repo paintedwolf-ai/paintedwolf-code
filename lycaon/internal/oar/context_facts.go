@@ -8,10 +8,13 @@ import (
 )
 
 type InvocationFacts struct {
-	CapabilityContract              *toolcontract.ToolCapabilitySnapshot
-	Tool                            string
-	ToolArgs                        map[string]any
-	NativeOperation                 string
+	CapabilityContract *toolcontract.ToolCapabilitySnapshot
+	Tool               string
+	ToolArgs           map[string]any
+	NativeOperation    string
+	// RetiredTool, when set, is the retired tool this occurrence stands for.
+	// Only a rule that selects it by name is evaluated.
+	RetiredTool                     string
 	PatternParseOK                  bool
 	ArgValidationErrors             []string
 	ArgValidationReason             string

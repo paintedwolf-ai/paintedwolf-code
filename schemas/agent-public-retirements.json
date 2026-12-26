@@ -5,6 +5,33 @@
     "summarize": "tool-and-command-form",
     "survey_repo": "tool-and-command-form"
   },
+  "prior_tool_effects": {
+    "code_rewrite": "edits_files",
+    "decline_worker_budget": "none",
+    "delegate_decompose": "none",
+    "delegate_init": "none",
+    "delegate_status": "none",
+    "edit": "edits_files",
+    "extend_worker_budget": "none",
+    "handoff_health": "none",
+    "handoff_init": "none",
+    "jq_edit": "edits_files",
+    "parse_decomposition": "none",
+    "parse_delegation_plan": "none",
+    "parse_evaluation": "none",
+    "parse_extract_json": "none",
+    "parse_validate": "none",
+    "plan_append_review_evidence": "none",
+    "replace_lines": "edits_files",
+    "request_budget": "none",
+    "state_close": "none",
+    "state_query": "none",
+    "state_update": "none",
+    "summarize": "none",
+    "surface_note": "none",
+    "survey_repo": "none",
+    "workflow_user_feedback": "none"
+  },
   "content_contracts": {
     "paintedwolf.markdown_note": {
       "version": 1,

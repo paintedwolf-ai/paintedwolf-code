@@ -2,6 +2,7 @@ package workerharness
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,9 +41,6 @@ func (f *preparationFixture) Enrich(_ context.Context, _ *api.Session, c tools.T
 	c.Source.Roots = []projectroot.RootRef{{ID: "worker-root", Path: "/isolated/worker", IsPrimary: true}}
 	return c, nil
 }
-func (f *preparationFixture) ActivePath(context.Context, *api.Session) (string, error) {
-	return "/isolated/worker", nil
-}
 func (f *preparationFixture) Run(_ context.Context, name string, args map[string]any, c tools.ToolContext) (string, error) {
 	f.call = c
 	if c.Identity.WorkerJobID != "job" || c.Identity.ToolCallID == "" || c.Identity.MessageID == "" || c.ActiveRootPath() != "/isolated/worker" || c.Effects.Out == nil {
@@ -58,14 +56,17 @@ func (f *preparationFixture) Run(_ context.Context, name string, args map[string
 		c.Effects.Out.SourceRun = &f.run
 	} else if name != "command" || args["command"] != `cat "material.txt"` {
 		f.t.Fatalf("unexpected invocation %s %v", name, args)
+	} else {
+		c.Effects.Out.CommandProgram = &api.CommandProgramReceipt{ID: "program", ParentReceiptID: c.Invocation.ID}
+		c.Effects.Out.AddSourceDelivery(tools.SourceDeliveryTag{Handle: "read#1"})
 	}
 	return "observed material", nil
 }
-func (f *preparationFixture) CommitEvidenceToolResult(_ context.Context, id, root, name string, args map[string]any, content string) (string, string, error) {
-	if id != "child" || root != "/isolated/worker" || name != "read" || args["path"] != "material.txt" || content != "observed material" {
-		f.t.Fatalf("unbound evidence: %s %s %s %v %s", id, root, name, args, content)
+func (f *preparationFixture) CommitProgramObservation(_ context.Context, id, name string, receipt *api.CommandProgramReceipt, content string) (string, error) {
+	if id != "child" || name != "command" || receipt != f.call.Effects.Out.CommandProgram || content != "observed material" {
+		f.t.Fatalf("unbound evidence: %s %s %+v %s", id, name, receipt, content)
 	}
-	return "evidence:retained", "retained material", nil
+	return "command#1", nil
 }
 func (f *preparationFixture) AppendMessages(_ context.Context, id string, msgs ...api.Message) error {
 	if id != "child" {
@@ -90,7 +91,7 @@ func (f *preparationFixture) WorkerRevision(context.Context, *api.WorkerTask) wo
 	return workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 }
 func (f *preparationFixture) service() *Service {
-	return New(f, f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
+	return New(f, f, f, f, f, f, f, func(_ context.Context, _ *api.WorkerTask, runs []workercompletion.WorkerInvocationReceipt, _ string, r workercompletion.SourceRevision) (workercompletion.WorkerCompletionProof, error) {
 		if f.inspectErr != nil {
 			return workercompletion.WorkerCompletionProof{}, f.inspectErr
 		}
@@ -111,12 +112,15 @@ func TestReadRetainsLinkedWorkerEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read worker material: %v", err)
 	}
-	if handle != "evidence:retained" || content != "retained material" || len(f.messages) != 2 {
+	if handle != "command#1" || !strings.HasSuffix(content, "observed material") || len(f.messages) != 2 {
 		t.Fatalf("read evidence=%q %q messages=%+v", handle, content, f.messages)
 	}
 	call, result := f.messages[0], f.messages[1]
-	if call.Role != api.MessageRoleAssistant || len(call.ToolCalls) != 1 || call.ToolCalls[0].ID != f.call.Identity.ToolCallID || result.Role != api.MessageRoleTool || result.ToolResult.AssistantMessageID != call.ID || result.ToolResult.ToolCallID != call.ToolCalls[0].ID || result.Content != content || len(result.EvidenceHandles) != 1 || result.EvidenceHandles[0] != handle {
+	if call.Role != api.MessageRoleAssistant || len(call.ToolCalls) != 1 || call.ToolCalls[0].ID != f.call.Identity.ToolCallID || result.Role != api.MessageRoleTool || result.ToolResult.AssistantMessageID != call.ID || result.ToolResult.ToolCallID != call.ToolCalls[0].ID || result.Content != content || !slices.Equal(result.EvidenceHandles, []string{"command#1", "read#1"}) {
 		t.Fatalf("unlinked transcript: %+v", f.messages)
+	}
+	if call.ToolCalls[0].Name != "command" || call.ToolCalls[0].Args["command"] != `cat "material.txt"` || result.ToolResult.Tool != "command" || result.ToolResult.CommandProgram != f.call.Effects.Out.CommandProgram {
+		t.Fatalf("transcript names another call than the one that ran: %+v", f.messages)
 	}
 }
 
@@ -276,7 +280,7 @@ func TestReadOpensAndSettlesChildInvocationReceipt(t *testing.T) {
 		svc := f.service()
 		svc.SetInvocations(rec)
 		handle, content, err := svc.Read(t.Context(), &api.Session{ID: "child", ProjectID: "proj-1"}, &api.WorkerTask{ID: "job"}, "material.txt")
-		if err != nil || handle != "evidence:retained" || content != "retained material" {
+		if err != nil || handle != "command#1" || !strings.HasSuffix(content, "observed material") {
 			t.Fatalf("Read with invocation recorder failed: handle=%q content=%q err=%v", handle, content, err)
 		}
 		if len(rec.started) != 1 || rec.started[0].SessionID != "child" || rec.started[0].ToolName != "command" {

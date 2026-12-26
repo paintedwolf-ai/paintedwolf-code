@@ -307,8 +307,8 @@ fixtures:
 
   - rule: native-shell-startup-file
     positive:
-      - tool: edit
-        args: {path: ~/.zshrc, old_string: before, new_string: after}
+      - tool: write
+        args: {path: ~/.zshrc, content: after}
         target_files: [~/.zshrc]
     negative: *read_only
 
@@ -321,8 +321,8 @@ fixtures:
 
   - rule: native-security-config
     positive:
-      - tool: edit
-        args: {path: /etc/ssh/sshd_config, old_string: before, new_string: after}
+      - tool: write
+        args: {path: /etc/ssh/sshd_config, content: after}
         target_files: [/etc/ssh/sshd_config]
     negative: *read_only
 
@@ -393,8 +393,8 @@ fixtures:
       - tool: git_checkout
         args: {branch: feature}
         target_files: [~/repos/mirror.git/config]
-      - tool: edit
-        args: {path: ~/.gitconfig, old_string: before, new_string: after}
+      - tool: write
+        args: {path: ~/.gitconfig, content: after}
         target_files: [~/.gitconfig]
       - tool: write
         args: {path: ~/.config/git/config, content: '[core]'}

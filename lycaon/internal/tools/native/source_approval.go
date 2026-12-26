@@ -123,7 +123,7 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 			p.PreviewNote = m.MetadataChange
 			return p
 		}
-		p.PreviewNote = "This changes a directory."
+		p.PreviewNote = "Folder"
 		return p
 	}
 	var beforeNote, afterNote string
@@ -145,17 +145,17 @@ func agentMutationPreview(tc tools.ToolContext, m agentMutation, target, from fs
 
 func approvalText(raw []byte, size int64) (string, string) {
 	if size > sourceblob.MaxRevisionContentBytes {
-		return "", "This file is too large for a text preview. The change identifies its size and content hash."
+		return "", "Large file"
 	}
 	if size > int64(len(raw)) {
-		return "", "Text preview omitted to keep this review within its content limit. The change identifies its size and content hash."
+		return "", "Content not shown"
 	}
 	if len(raw) == 0 {
 		return "", ""
 	}
 	text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes))
 	if err != nil {
-		return "", "This file has no text preview. The change identifies its size and content hash."
+		return "", "Binary file"
 	}
 	return text, ""
 }

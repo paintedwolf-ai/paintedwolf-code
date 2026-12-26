@@ -39,6 +39,10 @@ components:
           items:
             $ref: './notice-action.generated.yaml#/components/schemas/NoticeAction'
           description: Structured in-app destinations for the remedy; clients never infer them from copy.
+        open_target:
+          x-go-pointer: true
+          $ref: './session/navigation.yaml#/components/schemas/NavigationTarget'
+          description: The file the `open_file` action opens.
         tier:
           $ref: './notice-tier.generated.yaml#/components/schemas/NoticeTier'
           description: >-

@@ -66,11 +66,8 @@ func (m *Service) effectiveCatalogForProject(ctx context.Context, p *project.Pro
 }
 
 func (m *Service) effectiveCatalogForWorkspace(ctx context.Context, p *project.Project, workspaceRootID string) (*extpacks.EffectiveCatalog, error) {
-	overlay, err := project.ResolveProjectOverlay(p, workspaceRootID)
+	overlay, err := project.CompatibleProjectOverlay(p, workspaceRootID)
 	if err != nil {
-		return nil, err
-	}
-	if err := overlay.CheckCompatibility(); err != nil {
 		return nil, err
 	}
 	projectDirs := overlay.Paths

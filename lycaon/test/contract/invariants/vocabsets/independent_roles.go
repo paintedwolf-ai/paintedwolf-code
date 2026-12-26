@@ -4,10 +4,6 @@ import "github.com/lycaon/lycaon/test/contract/invariants"
 
 func independentRoles() []invariants.Exemption {
 	return []invariants.Exemption{
-		{Key: duplicateIdentity([]string{"find", "grep", "list_dir", "read"},
-			participant(platformTools+"native-tools.yaml", "/tool_classes/survey_tool", "sequence"),
-			participant("lycaon/internal/session/store/evidence_commit.go", "=highlightMinters", "map"),
-		), Reason: "Usage analysis counts survey calls. Evidence capture keys a parser to each result format it can read, so classifying another survey tool must not claim a parser for it."},
 		{Key: duplicateIdentity([]string{"additionalProperties", "properties", "type"},
 			participant("lycaon/cmd/codegen-theme-tokens/main.go", "authorSchema", "map"),
 			participant("lycaon/internal/llm/tool_compatibility.go", "compatibilityTool=schema", "map"),

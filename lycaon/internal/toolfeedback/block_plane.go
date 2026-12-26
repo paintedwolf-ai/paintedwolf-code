@@ -52,6 +52,10 @@ func (bp *BlockPlane) Evaluate(ctx context.Context, anchor, tool, profile string
 	if err != nil || decision == nil {
 		return err
 	}
+	return bp.renderBlock(ctx, anchor, decision)
+}
+
+func (bp *BlockPlane) renderBlock(ctx context.Context, anchor string, decision *oar.Decision) error {
 	if bp.Renderer == nil {
 		return toolrejection.FormatDecisionReject(decision.RaisedCode(), nil, nil)
 	}

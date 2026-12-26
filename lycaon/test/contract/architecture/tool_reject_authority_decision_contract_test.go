@@ -254,7 +254,7 @@ func invokeManagedWriteWithoutPolicy(t *testing.T, surface toolexecution.Program
 	_, err = toolexecution.NewExecutor(nil, tools.NewDefaultRegistry(), "implement").InvokeNative(
 		t.Context(), frame, surface, memory, nil, unreachedNativeOwner{t}, toolexecution.NativeEffect{
 			Operation:    bound,
-			ManagedWrite: &tools.FileSecretWriteRequest{Command: "sed", LegacyDeniedTools: []string{"edit"}},
+			ManagedWrite: &tools.FileSecretWriteRequest{Command: "sed"},
 			PrepareReviewed: func(context.Context, map[string]any, tools.ToolContext) (toolexecution.PreparedNativeEffect, error) {
 				t.Error("refused managed write was prepared")
 				return toolexecution.PreparedNativeEffect{}, nil

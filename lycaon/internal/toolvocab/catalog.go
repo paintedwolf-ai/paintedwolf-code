@@ -6,6 +6,7 @@ package toolvocab
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scopedstore"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
@@ -182,13 +184,13 @@ func ValidateProfiles(c *Catalog, profiles []sandbox.ToolProfile) error {
 	var problems []string
 	for _, p := range profiles {
 		for _, name := range sortedKeys(p.Tools) {
-			if !c.KnownPattern(name) && !c.knownOperationPattern(name) {
+			if !c.KnownPattern(name) && !c.knownOperationPattern(name) && !c.retired(name) {
 				problems = append(problems, fmt.Sprintf(
 					"profile %q grants %q, which resolves to no registered tool", p.ID, name))
 			}
 		}
 		for _, pattern := range p.DenyTools {
-			if !c.KnownPattern(pattern) && !c.knownOperationPattern(pattern) {
+			if !c.KnownPattern(pattern) && !c.knownOperationPattern(pattern) && !c.retired(pattern) {
 				problems = append(problems, fmt.Sprintf(
 					"profile %q denies %q, which matches no registered tool or operation — a deny that matches nothing grants",
 					p.ID, pattern))
@@ -196,6 +198,16 @@ func ValidateProfiles(c *Catalog, profiles []sandbox.ToolProfile) error {
 		}
 	}
 	return joinProblems(problems)
+}
+
+// retired reports a pattern that reaches a retired tool. RetiredUses judges
+// those; they are not unknown names.
+func (c *Catalog) retired(pattern string) bool {
+	pattern = strings.TrimSpace(pattern)
+	prefix, wildcard := strings.CutSuffix(pattern, "*")
+	return slices.ContainsFunc(toolcontract.RetiredNames(), func(name string) bool {
+		return name == pattern || wildcard && strings.HasPrefix(name, prefix)
+	})
 }
 
 // knownOperationPattern reports whether a deny entry governs a native operation.

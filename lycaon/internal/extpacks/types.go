@@ -200,6 +200,7 @@ var diagnosticSeverity = map[string]DiagnosticSeverity{
 	DiagSkillShadowed:           SeverityWarning,
 	DiagSkillHostResourcesUnmet: SeverityWarning,
 	DiagMemberDisabled:          SeverityWarning,
+	DiagRetiredToolNamed:        SeverityWarning,
 
 	// Choices reported back.
 	DiagPackDisabled:         SeverityInfo,
@@ -282,6 +283,7 @@ const (
 	DiagProjectTrustOff           = "project_trust_off"
 	DiagDetectionRehearsalFailed  = "detection_rehearsal_failed"
 	DiagProjectPackSuggested      = "project_pack_suggested"
+	DiagRetiredToolNamed          = "retired_tool_named"
 )
 
 // allDiagnosticCodes is the complete catalog diagnostic registry.
@@ -328,6 +330,7 @@ var allDiagnosticCodes = []string{
 	DiagProjectPackSuggested,
 	DiagUnitNotRegular,
 	DiagPolicyCandidateRefused,
+	DiagRetiredToolNamed,
 	DiagMemberMissing,
 	DiagMemberDisabled,
 	DiagSuiteConflict,

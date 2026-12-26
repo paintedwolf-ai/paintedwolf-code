@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/oarcore"
@@ -94,7 +95,9 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 		return res, nil
 	}
 	p.registerFactProviders(gc)
-	p.observeActivity(gc)
+	if gc.Invocation.RetiredTool == "" {
+		p.observeActivity(gc)
+	}
 	gc.DeriveToolClassFacts()
 	decl := p.declaration()
 	holder := newEvalHolderWithDecl(gc, rules, p.counters, decl)
@@ -105,14 +108,27 @@ func (p *GuardPipeline) EvaluateBlock(ctx context.Context, anchor string, gc *Gu
 	if err := p.evaluateMatched(ctx, holder, gc, matched, selectionErrors, StageFromAnchor(anchor), res); err != nil {
 		return res, err
 	}
-	p.counters.recordOccurrence(gc, anchor, res.Decision)
+	if gc.Invocation.RetiredTool == "" {
+		p.counters.recordOccurrence(gc, anchor, res.Decision)
+	}
 	if err := p.deliverAdvisories(ctx, anchor, gc, res); err != nil {
 		return res, err
 	}
-	if gc.Anchor == CoreAnchorToolPreInvoke && gc.Invocation.Tool != "" && (res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock) {
+	if gc.Anchor == CoreAnchorToolPreInvoke && gc.Invocation.Tool != "" && gc.Invocation.RetiredTool == "" && (res.Decision == nil || res.Decision.Effect != oarcore.EffectBlock) {
 		p.AdmitTool(gc.Session.SessionID, gc.Invocation.Tool)
 	}
 	return res, nil
+}
+
+// SelectsTool reports whether a rule at anchor names tool in its selector.
+func (p *GuardPipeline) SelectsTool(ctx context.Context, sessionID, anchor, tool string) bool {
+	if p == nil {
+		return false
+	}
+	rules := p.EffectiveRules(ctx, sessionID)
+	return rules != nil && slices.ContainsFunc(rules.OnAnchor(anchor), func(r *Rule) bool {
+		return slices.Contains(r.Tools(), tool)
+	})
 }
 
 func rejectDataFor(gc *GuardContext, code string) map[string]any {
@@ -148,7 +164,7 @@ func (p *GuardPipeline) selectRulesForAnchor(rules *RuleSet, anchor string, gc *
 	var out []*Rule
 	errs := map[*Rule]error{}
 	for _, r := range rules.OnAnchor(anchor) {
-		if enforcementOff(r) {
+		if enforcementOff(r) || gc != nil && gc.Invocation.RetiredTool != "" && !slices.Contains(r.Tools(), gc.Invocation.RetiredTool) {
 			continue
 		}
 		matches, err := projection.match(r)

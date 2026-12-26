@@ -70,9 +70,24 @@ func fileSecretDestination(path string) (id, label string) {
 	return "file:" + path, "Local file: " + path
 }
 
-// checkManagedWriteLegacyDenials honors explicit legacy tool denials (such as
-// deny: [write], deny: [edit], or deny: [jq_edit]) so portable command access
-// cannot turn a denied secret mutation into an allowed one.
+// explicitToolDenied reports whether a profile names tool in its denies. known
+// is false when the policy cannot tell.
+func (e *Metadata) explicitToolDenied(ctx context.Context, profileID, tool string) (denied, known bool, err error) {
+	if e == nil {
+		return false, false, nil
+	}
+	checker, ok := e.policy.(interface {
+		ExplicitToolDenied(context.Context, string, string) (bool, error)
+	})
+	if !ok {
+		return false, false, nil
+	}
+	denied, err = checker.ExplicitToolDenied(ctx, profileID, tool)
+	return denied, true, err
+}
+
+// checkManagedWriteLegacyDenials refuses a managed secret write under a profile
+// that denies write or a retired editing tool.
 func checkManagedWriteLegacyDenials(
 	ctx context.Context,
 	meta *Metadata,
@@ -80,7 +95,7 @@ func checkManagedWriteLegacyDenials(
 	bound toolcontract.BoundOperation,
 	req *tools.FileSecretWriteRequest,
 ) error {
-	if req == nil || len(req.LegacyDeniedTools) == 0 {
+	if req == nil {
 		return nil
 	}
 	inv := bound.Invocation()
@@ -103,22 +118,15 @@ func checkManagedWriteLegacyDenials(
 			},
 		}
 	}
-	if meta == nil || meta.policy == nil {
-		return failClosed(req.LegacyDeniedTools[0], "explicit_tool_denial_unavailable")
-	}
-	checker, ok := meta.policy.(interface {
-		ExplicitToolDenied(context.Context, string, string) (bool, error)
-	})
-	if !ok {
-		return failClosed(req.LegacyDeniedTools[0], "explicit_tool_denial_unavailable")
-	}
-	for _, legacyTool := range req.LegacyDeniedTools {
-		denied, err := checker.ExplicitToolDenied(ctx, profileID, legacyTool)
-		if err != nil {
+	for _, tool := range append([]string{"write"}, toolcontract.FormerTools("", true)...) {
+		denied, known, err := meta.explicitToolDenied(ctx, profileID, tool)
+		switch {
+		case err != nil:
 			return err
-		}
-		if denied {
-			return failClosed(legacyTool, "explicit_tool_denied")
+		case !known:
+			return failClosed(tool, "explicit_tool_denial_unavailable")
+		case denied:
+			return failClosed(tool, "explicit_tool_denied")
 		}
 	}
 	return nil
