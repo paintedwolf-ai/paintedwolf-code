@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -432,7 +433,7 @@ func (p preparedCapture) CommitTx(ctx context.Context, tx *sql.Tx) (sourceledger
 }
 func (p preparedCapture) Close() {}
 
-func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (api.WorkerMergeResult, int) {
+func bookWorker(t *testing.T, jobID string, count, fileBytes int) (*api.WorkerTask, *worker.MergeService, *mergeStoreStub, *promoteLedgerStub) {
 	t.Helper()
 	ctx := context.Background()
 	primary := t.TempDir()
@@ -468,15 +469,103 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 		Status:                api.WorkerStatusComplete,
 	}
 	ledger := &promoteLedgerStub{}
+	store := &mergeStoreStub{}
 	svc := &worker.MergeService{
 		Queue:         &mergeQueueStub{task: task},
 		Branches:      &mergeQueueStub{task: task},
-		Store:         &mergeStoreStub{},
+		Store:         store,
+		DataDir:       t.TempDir(),
 		Reject:        mergeRejectFmt(t),
 		SourceLedger:  ledger,
 		SourceHistory: ledger,
 	}
 
+	return task, svc, store, ledger
+}
+
+func TestPromoteLiveFolder(t *testing.T) {
+	for _, scenario := range []string{"empty", "one child", "drop all", "rollback", "primary file", "mode changed"} {
+		t.Run(scenario, func(t *testing.T) {
+			count := 2
+			if scenario == "empty" || scenario == "primary file" {
+				count = 0
+			}
+			task, svc, store, ledger := bookWorker(t, "books-worker", count, 7)
+			folder := filepath.Join(task.WorkspacePath, "books")
+			proposed := filepath.Join(task.WorkspaceRoot, "books")
+			testutil.FailErr(t, "set folder mode", os.Chmod(proposed, 0750))
+			if scenario == "primary file" {
+				testutil.FailErr(t, "write primary", os.WriteFile(folder, []byte("retain"), 0644))
+			}
+			ctx := t.Context()
+			preview, err := svc.PreviewForSession(ctx, task.ParentSessionID, task.ID, "summary", []string{"books"})
+			testutil.FailErr(t, "preview folder", err)
+			if scenario == "primary file" {
+				if len(preview.Conflicts) == 0 {
+					t.Fatal("file replacement missing from preview conflicts")
+				}
+			} else if len(preview.Conflicts) != 0 || !slices.Contains(preview.CleanPaths, "books") {
+				t.Fatalf("clean paths %v conflicts %v", preview.CleanPaths, preview.Conflicts)
+			}
+			in := api.PromoteOverlayInput{}
+			switch scenario {
+			case "one child", "drop all":
+				for _, name := range []string{"books/book-01.txt", "books/book-02.txt"} {
+					in.Resolutions = append(in.Resolutions, api.WorkerPromoteResolution{Path: name, Action: api.WorkerPromoteResolutionActionDrop})
+					if scenario == "one child" {
+						break
+					}
+				}
+			case "rollback":
+				store.commitErr = errors.New("reject landing")
+			case "mode changed":
+				svc.Store = &promotionClaimStore{mergeStoreStub: store, onClaim: func() { testutil.FailErr(t, "change worker directory", os.Chmod(proposed, 0700)) }}
+			}
+			out, err := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, in)
+			if scenario == "primary file" {
+				if err == nil || store.claimed {
+					t.Fatalf("file collision claimed %v, error %v", store.claimed, err)
+				}
+				assertFileContent(t, folder, "retain")
+				return
+			}
+			if scenario == "rollback" || scenario == "mode changed" {
+				if err == nil || !store.released || scenario == "rollback" && !errors.Is(err, store.commitErr) {
+					t.Fatalf("release %v, error %v", store.released, err)
+				}
+			} else {
+				testutil.FailErr(t, "land folder", err)
+			}
+			if scenario == "one child" || scenario == "empty" {
+				info, err := os.Stat(folder)
+				testutil.FailErr(t, "stat landed folder", err)
+				if !info.IsDir() || info.Mode().Perm() != 0750 {
+					t.Fatalf("folder mode %s", info.Mode())
+				}
+				if scenario == "one child" {
+					assertFileContent(t, filepath.Join(folder, "book-02.txt"), "xxxxxxx")
+					if _, err := os.Stat(filepath.Join(folder, "book-01.txt")); !os.IsNotExist(err) {
+						t.Fatalf("dropped child stat %v", err)
+					}
+					if len(ledger.records) != 1 || ledger.records[0].Path != "books/book-02.txt" {
+						t.Fatalf("file records %+v", ledger.records)
+					}
+					return
+				}
+			} else if _, err := os.Stat(folder); !os.IsNotExist(err) {
+				t.Fatalf("unwanted folder %v, status %s", err, out.Status)
+			}
+			if len(ledger.records) != 0 {
+				t.Fatalf("unexpected file records %+v", ledger.records)
+			}
+		})
+	}
+}
+
+func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (api.WorkerMergeResult, int) {
+	t.Helper()
+	ctx := context.Background()
+	_, svc, _, _ := bookWorker(t, jobID, count, fileBytes)
 	out, err := svc.PromoteOverlay(ctx, "parent-1", jobID, api.PromoteOverlayInput{
 		ToolCallID: "call-promote",
 		UserTurn:   1,
