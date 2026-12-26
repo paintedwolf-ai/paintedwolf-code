@@ -9,35 +9,59 @@ import (
 
 // ReadWorkingChanges reads a disconnected view without resuming it. A torn
 // tail can be repaired for continued use, but cannot prove it safe to discard.
-func ReadWorkingChanges(root string) ([]ChangeEntry, error) {
+func ReadWorkingChanges(root string) ([]ChangeEntry, []QualifiedPath, error) {
 	b, err := openBackingDirectories(filepath.Join(root, "working"), filepath.Join(root, "bases"), filepath.Join(root, "journal"))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer b.close()
 	for name, dir := range map[string]*os.File{"working": b.workDirFile, "bases": b.baseDirFile, "journal": b.journalDirFile} {
 		held, err := dir.Stat()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		entry, err := os.Lstat(filepath.Join(root, name))
 		if err != nil || !entry.IsDir() || !os.SameFile(entry, held) {
-			return nil, errors.Join(ErrWorkingStateUnusable, err)
+			return nil, nil, errors.Join(ErrWorkingStateUnusable, err)
 		}
 	}
 	c := &Core{backing: b, state: newViewState(nil), wal: &workingLog{}}
 	snapshot, log, err := b.workingRecords()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	report, err := c.replayWorkingState(snapshot, log)
+	touched := make(workingPaths)
+	report, err := c.replayWorkingState(snapshot, log, touched)
 	if err != nil || report.TruncatedBytes != 0 {
-		return nil, errors.Join(ErrWorkingStateUnusable, err)
+		return nil, nil, errors.Join(ErrWorkingStateUnusable, err)
 	}
 	if err := c.checkWorkingFiles(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return c.EnumerateChanges(true)
+	paths := make([]QualifiedPath, 0, len(touched))
+	for path := range touched {
+		paths = append(paths, path)
+	}
+	sortPaths(paths)
+	changes, err := c.EnumerateChanges(true)
+	return changes, paths, err
+}
+
+// Track the names in the exact records replayed, including names later removed.
+type workingPaths map[QualifiedPath]struct{}
+
+func (seen workingPaths) add(paths []workingPath, nodes []workingNode) {
+	if seen == nil {
+		return
+	}
+	for _, p := range paths {
+		seen[p.Path] = struct{}{}
+	}
+	for _, node := range nodes {
+		for _, path := range node.Paths {
+			seen[path] = struct{}{}
+		}
+	}
 }
 
 func (c *Core) checkWorkingFiles() error {
