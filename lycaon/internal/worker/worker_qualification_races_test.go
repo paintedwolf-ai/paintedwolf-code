@@ -802,7 +802,7 @@ func TestPreviewOverlayAdmitsPendingNoCheckpointAndRunningSuccessor(t *testing.T
 			t.Fatalf("complete mat: won=%v err=%v", won, err)
 		}
 		// Simulate a settled round with pending landing and no checkpoint recorded on worker_rounds.
-		_, err = e.db.ExecContext(t.Context(), `UPDATE worker_rounds SET checkpoint_id = '' WHERE job_id = ?`, job1.ID)
+		_, err = e.sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET checkpoint_id = '' WHERE job_id = ?`, job1.ID)
 		testutil.FailErr(t, "clear checkpoint_id", err)
 		names, ok, err := e.records.NamesByJob(t.Context(), job1.ID)
 		testutil.FailErr(t, "NamesByJob", err)
