@@ -920,6 +920,7 @@ type InvocationProgramProgress struct {
 
 type InvocationProgramPublicationFallbacks struct {
 	ProgramID      string `json:"program_id"`
+	PortionIndex   int64  `json:"portion_index"`
 	SessionID      string `json:"session_id"`
 	FallbackJson   string `json:"fallback_json"`
 	FallbackDigest string `json:"fallback_digest"`
