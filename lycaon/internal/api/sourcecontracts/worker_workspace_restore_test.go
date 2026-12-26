@@ -21,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -125,6 +126,7 @@ func TestWorkerWorkspaceRestoreAndIncarnationContract(t *testing.T) {
 	}
 
 	// 3. Evict the workspace; read now fails with 410 worker_workspace_cleared.
+	testbaseline.StageCopyEviction(t, mgr, branch.Root)
 	testutil.FailErr(t, "evict branch", mgr.EvictWorkerBranch(t.Context(), branch.Root, nil))
 	rec = readSource(inc1)
 	if rec.Code != http.StatusGone {

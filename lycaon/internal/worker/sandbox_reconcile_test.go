@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -126,6 +127,7 @@ func TestRejectClearedWorker(t *testing.T) {
 			if won, err := f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 				t.Fatalf("complete: won=%v err=%v", won, err)
 			}
+			testbaseline.StageCopyEviction(t, f.manager, root)
 			testutil.FailErr(t, "reclaim sealed folder", f.queue.Branches.EvictBranch(ctx, root))
 			if _, err := os.Lstat(root); !os.IsNotExist(err) {
 				t.Fatalf("cleared folder: %v", err)
@@ -257,6 +259,7 @@ func TestPromotePreservesLaterWorkerEdits(t *testing.T) {
 				t.Fatalf("complete: won=%v err=%v", won, err)
 			}
 			if scenario == "replacement" {
+				testbaseline.StageCopyEviction(t, f.manager, task.WorkspaceRoot)
 				testutil.FailErr(t, "evict", f.queue.Branches.EvictBranch(ctx, task.WorkspaceRoot))
 				testutil.FailErr(t, "replace", os.Mkdir(task.WorkspaceRoot, 0o700))
 			}
@@ -294,6 +297,7 @@ func TestCheckpointLeaseBlocksRebuildOfAbsentFolder(t *testing.T) {
 	task = f.completeWithChange(t, task, func() {
 		testutil.FailErr(t, "change file", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package saved\n"), 0o644))
 	})
+	testbaseline.StageCopyEviction(t, f.manager, task.WorkspaceRoot)
 	testutil.FailErr(t, "evict result", f.queue.Branches.EvictBranch(ctx, task.WorkspaceRoot))
 	svc := newMergeServiceForFixture(t, f)
 	lease, err := svc.holdBranch(ctx, task)
