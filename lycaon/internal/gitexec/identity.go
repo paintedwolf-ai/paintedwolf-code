@@ -7,7 +7,6 @@ import (
 	"errors"
 	"hash"
 	"io/fs"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,7 +124,7 @@ func hashIdentityConfigFile(sum hash.Hash, path string) bool {
 		sum.Write([]byte("absent"))
 		return true
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := gitrepo.File(path).Read(gitrepo.MaxConfigBytes)
 	switch {
 	case err == nil:
 		if strings.Contains(strings.ToLower(string(raw)), "include") {

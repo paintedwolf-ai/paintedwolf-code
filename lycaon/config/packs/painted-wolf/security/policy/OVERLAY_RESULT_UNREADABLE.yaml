@@ -1,0 +1,21 @@
+spec_version: "1.0"
+id: OVERLAY_RESULT_UNREADABLE
+kind: policy
+on: tool.rejected
+selector: {}
+requires_facts: [paintedwolf.overlay_id, paintedwolf.path, paintedwolf.rejection_code, paintedwolf.worker]
+when: paintedwolf.rejection_code == "OVERLAY_RESULT_UNREADABLE"
+effect: block
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:coordinator
+message: 'The saved changes of {% if paintedwolf.overlay_id %}result `{{ paintedwolf.overlay_id }}`{% else %}this result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} are missing or damaged'
+what: '{% if paintedwolf.overlay_id %}Result `{{ paintedwolf.overlay_id }}`{% else %}This result{% endif %}{% if paintedwolf.worker %} from worker `{{ paintedwolf.worker }}`{% endif %} was not opened. Nothing changed in the project.'
+cause: The application’s saved copy of the changes is missing or damaged.
+why: Reviewing and landing use that copy, so trying again gives the same answer.
+fix: '{% if paintedwolf.path %}The worker’s folder is still at {{ paintedwolf.path }}. Instruct {% if paintedwolf.worker %}worker `{{ paintedwolf.worker }}`{% else %}the same worker{% endif %} to check its work there and finish again: its next result holds the folder’s changes. Do not reject this result before that, because rejecting it deletes the folder.{% else %}The worker’s folder is gone too. Reject this result and have the work done again.{% endif %} Tell the user what happened.'
+instead: Continue with work that does not need these changes.
+x-paintedwolf-scenarios:
+  - id: folder-still-there
+    vars: {overlay_id: result-7, worker: parser-fix, path: /data/worker-branches/project/parser-fix.1}
+  - id: folder-gone
+    vars: {overlay_id: result-7, worker: parser-fix}

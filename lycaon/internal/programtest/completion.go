@@ -5,10 +5,30 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func (f *Fixture) recordCompletion(completion bgprocess.Completion) {
+	f.mu.Lock()
+	if f.completions == nil {
+		f.completions = map[string]bgprocess.Completion{}
+	}
+	f.completions[completion.Handle] = completion
+	f.mu.Unlock()
+	if completion.ReleaseNotices != nil {
+		completion.ReleaseNotices()
+	}
+}
+
+func (f *Fixture) completion(handle string) (bgprocess.Completion, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	completion, ok := f.completions[handle]
+	return completion, ok
+}
 
 // RunToCompletion follows a continued call and reads the streams stored separately from its receipt.
 func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramOutcome, bool) {
@@ -27,6 +47,14 @@ func (f *Fixture) RunToCompletion(t testing.TB, source string) (command.ProgramO
 	testutil.FailErr(t, "decode program outcome", json.Unmarshal([]byte(raw), &outcome))
 	if !continued {
 		return outcome, false
+	}
+	if outcome.Refusal == nil {
+		if completion, ok := f.completion(running.Handle); ok && completion.ProgramStop.Code != "" && completion.ProgramStop.Feedback != "" {
+			outcome.Refusal = &command.ProgramRefusal{
+				Code:     completion.ProgramStop.Code,
+				Feedback: completion.ProgramStop.Feedback,
+			}
+		}
 	}
 	output, err := f.Background.Output.ReadCommandOutput(t.Context(), f.Session, running.Handle, 0)
 	testutil.FailErr(t, "read retained program output", err)

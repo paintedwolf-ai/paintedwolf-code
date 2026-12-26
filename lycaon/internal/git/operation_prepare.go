@@ -1,7 +1,6 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -83,8 +82,8 @@ func prepareOperation(ctx context.Context, repo gitrepo.Repo, plan operationPlan
 
 func (p *preparedOperation) checkState(ctx context.Context, repo gitrepo.Repo) error {
 	replaceEntries, _ := os.ReadDir(filepath.Join(repo.CommonDir, "refs", "replace"))
-	packedBytes, _ := os.ReadFile(filepath.Join(repo.CommonDir, "packed-refs"))
-	if len(replaceEntries) > 0 || bytes.Contains(packedBytes, []byte("refs/replace/")) {
+	packed, packedErr := packedRefsHave(repo.CommonDir, "refs/replace/")
+	if len(replaceEntries) > 0 || packed || packedErr != nil {
 		replacements, err := restoreGit(ctx, repo.Root, hermeticOpts(0), "for-each-ref", "--count=1", "--format=%(refname)", "refs/replace/")
 		if err != nil {
 			return err

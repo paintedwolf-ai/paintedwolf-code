@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitargv"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitlease"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -216,7 +216,7 @@ func repoConfigFingerprint(ctx context.Context, toplevel string) (string, error)
 	}
 	common = filepath.Clean(common)
 	cfgPath := filepath.Join(common, "config")
-	data, err := os.ReadFile(cfgPath)
+	data, err := gitrepo.File(cfgPath).Read(gitrepo.MaxConfigBytes)
 	if err != nil {
 		return "", fmt.Errorf("read git common config: %w", err)
 	}

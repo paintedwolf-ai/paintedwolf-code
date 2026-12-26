@@ -65,21 +65,22 @@ type OwnerPorts struct {
 
 // Fixture is one composed program entry rooted at Dir.
 type Fixture struct {
-	Runtime    *command.ProgramRuntime
-	Recorder   *invocation.SQLRecorder
-	Database   *db.Store
-	Session    string
-	Dir        string
-	ScratchDir string
-	OutputDir  string
-	progress   progress.Store
-	Background *bgprocess.Registry
-	Boundary   *sandbox.Boundary
-	Context    func(string, *tools.ToolContext)
-	Configure  func(*tools.ToolContext)
-	calls      int
-	mu         sync.Mutex
-	delivered  []evidence.Record
+	Runtime     *command.ProgramRuntime
+	Recorder    *invocation.SQLRecorder
+	Database    *db.Store
+	Session     string
+	Dir         string
+	ScratchDir  string
+	OutputDir   string
+	progress    progress.Store
+	Background  *bgprocess.Registry
+	Boundary    *sandbox.Boundary
+	Context     func(string, *tools.ToolContext)
+	Configure   func(*tools.ToolContext)
+	calls       int
+	mu          sync.Mutex
+	delivered   []evidence.Record
+	completions map[string]bgprocess.Completion
 }
 
 type sessions struct{}
@@ -163,9 +164,14 @@ func New(t testing.TB, options Options) *Fixture {
 		Replace: []progress.RowSpec{{Label: "Run the fixture program", State: progress.ProgressStatePending}},
 	}, progress.ApplyOptions{})
 	testutil.FailErr(t, "set actual progress", err)
+	var f *Fixture
 	background := options.Background
 	if background == nil {
-		background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+		background = bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{
+			Complete: func(_ context.Context, completion bgprocess.Completion) {
+				f.recordCompletion(completion)
+			},
+		})
 		background.Output.SetCaptureProjector(captureprojection.New(&secretmatch.Matcher{}, nil))
 		t.Cleanup(func() { _ = background.Lifecycle.Close(context.Background()) })
 	}
@@ -187,7 +193,7 @@ func New(t testing.TB, options Options) *Fixture {
 	if err := os.Mkdir(enginepaths.ProgramTempUnder(scratchDir), 0o700); err != nil {
 		t.Fatalf("prepare program temp: %v", err)
 	}
-	f := &Fixture{Recorder: recorder, Database: database, Session: session, Dir: dir, ScratchDir: scratchDir, OutputDir: t.TempDir(), Background: background, Boundary: boundary, progress: owner}
+	f = &Fixture{Recorder: recorder, Database: database, Session: session, Dir: dir, ScratchDir: scratchDir, OutputDir: t.TempDir(), Background: background, Boundary: boundary, progress: owner}
 	runtime := &command.ProgramRuntime{
 		Executor: executor, Registry: registry, Recorder: recorder, Blobs: blobstore.Store{Root: t.TempDir()},
 		Projector: captureprojection.New(&secretmatch.Matcher{}, nil), Boundary: boundary,

@@ -48,7 +48,7 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 
 	// (c) Verify private Git metadata initialization and copied-worktree unit-test double / materialized seed isolation.
 	// Note: newMountedViewWithManager uses populateCopiedWorktreeTestDouble (a unit-test double, not a kernel mount).
-	core := newMountedViewWithManager(t, mgr, "view-mounted", trunk)
+	newMountedViewWithManager(t, mgr, "view-mounted", trunk)
 	wtDir, finish, managed, err := PrepareViewGitOperation(t.Context(), trunk, "worker-view-mounted")
 	testutil.FailErr(t, "PrepareViewGitOperation", err)
 	if !managed || wtDir == "" || wtDir == trunk {
@@ -70,8 +70,7 @@ func TestPrepareViewGitOperationMountedBindingAndCopiedWorktreeDoubleIsolation(t
 		t.Fatalf("expected direct git diff with glob pathspec to observe clean_042.txt edit, got (code %d, err %v):\n%s", code, err, string(directDiff))
 	}
 
-	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "worker_edit.txt"}, []byte("worker-new\n"), 0o644)
-	testutil.FailErr(t, "core.WriteFile worker_edit.txt", err)
+	testutil.FailErr(t, "write worker_edit.txt", os.WriteFile(filepath.Join(wtDir, "worker_edit.txt"), []byte("worker-new\n"), 0o644))
 	exec := NewGitExecutor(mgr, "view-mounted")
 	_, err = exec.Run(t.Context(), ".", "add", "worker_edit.txt")
 	testutil.FailErr(t, "git add", err)
@@ -147,9 +146,6 @@ func verifyAbsentAndMismatchedMountBindings(t *testing.T, mgr *Manager, tmp, tru
 	for i, bad := range badBindings {
 		if err := mgr.BindMountedView(bad); !errors.Is(err, ErrMountedWorktreeUnavailable) {
 			t.Fatalf("case %d: expected ErrMountedWorktreeUnavailable from BindMountedView(%+v), got %v", i, bad, err)
-		}
-		if err := mgr.RegisterMountedViewBinding(bad); !errors.Is(err, ErrMountedWorktreeUnavailable) {
-			t.Fatalf("case %d: expected ErrMountedWorktreeUnavailable from RegisterMountedViewBinding(%+v), got %v", i, bad, err)
 		}
 	}
 }
@@ -235,12 +231,11 @@ func TestTwoWorkersSharingTrunkIsolatedViewResolution(t *testing.T) {
 
 	mountAlias := filepath.Join(fix.tmpDir, "mounted-alpha")
 	populateCopiedWorktreeTestDouble(t, fix.trunkDir, mountAlias)
-	testutil.FailErr(t, "RegisterMountedViewBinding", mgr.RegisterMountedViewBinding(MountedViewBinding{
+	testutil.FailErr(t, "BindMountedView", mgr.BindMountedView(MountedViewBinding{
 		ViewID: "view-alpha", WorkerID: "worker-view-alpha", RootID: "primary",
 		TrunkDir: fix.trunkDir, MountPath: mountAlias, Mounted: true,
 		Core: coreAlpha, MountID: "unit-mount-alpha-rebind", Active: true,
 	}))
-	testutil.FailErr(t, "BindMountedWorktree", mgr.BindMountedWorktree("view-alpha", mountAlias))
 
 	wtAlpha := viewWorktreeDir(mgr, "view-alpha")
 	wtBeta := viewWorktreeDir(mgr, "view-beta")
@@ -333,16 +328,15 @@ func TestCoreGitOverlaySyncPrimaryAndSecondaryRootsToCheckpointAndExport(t *test
 	populateCopiedWorktreeTestDouble(t, trunkPrimary, wtPrimary)
 	populateCopiedWorktreeTestDouble(t, trunkSecond, wtSecond)
 
-	testutil.FailErr(t, "MountedClaimWithBinding primary", mgr.MountedClaimWithBinding(MountedViewBinding{
+	testutil.FailErr(t, "BindMountedRoots", mgr.BindMountedRoots(MountedViewBinding{
 		ViewID: viewID, WorkerID: "worker-multi", RootID: "primary",
 		TrunkDir: trunkPrimary, MountPath: wtPrimary, Mounted: true,
 		Core: core, MountID: "mnt-primary", Active: true,
-	}))
-	testutil.FailErr(t, "BindSecondaryRoot second", mgr.BindSecondaryRoot(MountedViewBinding{
+	}, []MountedViewBinding{{
 		ViewID: viewID, WorkerID: "worker-multi", RootID: "second",
 		TrunkDir: trunkSecond, MountPath: wtSecond, Mounted: true,
 		Core: core, MountID: "mnt-second", Active: true,
-	}))
+	}}))
 
 	// Force kernelMounted=true on both views so privateGitDir is isolated under BackingDir/views/.../private-git
 	// while shell .git writes land in Core's private upper layer.

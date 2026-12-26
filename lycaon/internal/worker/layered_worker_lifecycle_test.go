@@ -304,7 +304,7 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	testutil.RequireConfinement(t, confine.Available())
 	selector := workspace.HostSelector()
 	selector.BudgetFor = adaptertest.ZeroBudget
-	skipWithoutMount(t, selector)
+	adaptertest.RequireMount(t, selector)
 	fixture := newLayeredWorkerFixture(t, selector)
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))

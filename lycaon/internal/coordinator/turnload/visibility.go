@@ -127,12 +127,13 @@ func (l *Ledger) ExposeCatalog(sessionID string, failure RankingFailure) {
 
 func (s *sessionLoads) exposeCatalog() {
 	s.fullCatalog = true
+	joining := s.nextJoining(false)
 	for name := range s.loadable {
 		if !s.authorized[name] {
 			continue
 		}
 		if _, exists := s.standing[name]; !exists {
-			s.standing[name] = Load{Tool: name, Source: SourceFallback, Turn: s.openingMessageID, Identity: s.identities[name]}
+			s.standing[name] = Load{Tool: name, Source: SourceFallback, Turn: s.openingMessageID, Identity: s.identities[name], Joined: joining}
 		}
 	}
 }

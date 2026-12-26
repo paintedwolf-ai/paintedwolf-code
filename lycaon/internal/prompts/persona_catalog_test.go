@@ -4,23 +4,26 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/extpacks"
-	"github.com/lycaon/lycaon/internal/hintregistry"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestHintCodeCacheIsBoundToRevisionAndContent(t *testing.T) {
-	entry := func(instead string) []hintregistry.Entry {
-		return []hintregistry.Entry{{
-			Code: "SAME_CODE",
-			Body: []byte("emit: preventive\ncategory: retry\ninstead: " + instead + "\n"),
-		}}
+func TestHintCodeRowsFollowTheirCatalog(t *testing.T) {
+	catalog := func(instead string) *extpacks.EffectiveCatalog {
+		body := []byte("spec_version: '1.0'\nid: SAME_CODE\ninstead: " + instead + "\n")
+		unit := extpacks.UnitEffective{
+			ID: "policy/SAME_CODE", Kind: "policy", WinnerPackID: "test/rules",
+			Content: body, Status: extpacks.UnitStatusLoaded,
+			Contributions: []extpacks.UnitContribution{{PackID: "test/rules", Path: extpacks.OnDisk("SAME_CODE.yaml"), Content: body}},
+		}
+		units := map[string]extpacks.UnitEffective{unit.ID: unit}
+		return &extpacks.EffectiveCatalog{Revision: "rows-" + instead, Units: units, Loaded: units}
 	}
-	first, err := loadHintCodeRowsCached("revision-1", entry("first"))
-	testutil.FailErr(t, "load first policy", err)
-	second, err := loadHintCodeRowsCached("revision-1", entry("second"))
-	testutil.FailErr(t, "load changed policy", err)
-	if first["SAME_CODE"].Instead != "first" || second["SAME_CODE"].Instead != "second" {
-		t.Fatalf("cache crossed policy bytes: first=%q second=%q", first["SAME_CODE"].Instead, second["SAME_CODE"].Instead)
+	for _, instead := range []string{"first", "second", "first"} {
+		rows, err := loadHintCodeRowsCached(catalog(instead))
+		testutil.FailErr(t, "load rows", err)
+		if got := rows["SAME_CODE"].Instead; got != instead {
+			t.Fatalf("instead = %q, want the catalog's %q", got, instead)
+		}
 	}
 }
 

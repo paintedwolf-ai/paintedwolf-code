@@ -55,7 +55,9 @@ type PublisherConfig struct {
 
 // PublishRequest describes a request to capture and publish a durable checkpoint.
 type PublishRequest struct {
-	CheckpointID       string
+	CheckpointID string
+	// ContentDigest, when set, is what CheckpointID stood for: other content is not published under it.
+	ContentDigest      string
 	Trigger            TriggerKind
 	CommandID          string
 	BatchID            string

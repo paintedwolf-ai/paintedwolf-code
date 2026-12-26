@@ -29,8 +29,7 @@ func EnsureRecoveryExcluded(dir string) error {
 }
 
 func ensureExcludePattern(excludeFile, pattern string) error {
-	// #nosec G304 -- excludeFile is <CommonDir>/info/exclude or <GitDir>/info/exclude.
-	raw, err := os.ReadFile(excludeFile)
+	raw, err := File(excludeFile).Read(MaxConfigBytes)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
