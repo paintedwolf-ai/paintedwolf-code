@@ -372,9 +372,9 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 	insertLegacySession := func(sessID string) {
 		t.Helper()
 		_, execErr := raw.ExecContext(ctx, `
-			INSERT INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at, root_session_id)
-			VALUES (?, ?, ?, 'orchestrate', 'idle', ?, ?, ?, ?)`,
-			sessID, projectID, ownerPersonID, now, now, now, sessID)
+			INSERT INTO sessions (id, project_id, owner_person_id, posture, status, created_at, activity_at, updated_at)
+			VALUES (?, ?, ?, 'orchestrate', 'idle', ?, ?, ?)`,
+			sessID, projectID, ownerPersonID, now, now, now)
 		testutil.FailErr(t, "insert legacy session "+sessID, execErr)
 	}
 	insertLegacySession("legacy-sess-1")
