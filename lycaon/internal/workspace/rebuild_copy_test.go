@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -88,6 +89,22 @@ func TestRecoveredCopyCanMoveToAMount(t *testing.T) {
 				meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(b.Root))
 				if err != nil || meta.SnapshotComplete || len(meta.ParentCheckpointIDs) != 1 || meta.ParentCheckpointIDs[0] != parent {
 					t.Fatalf("interrupted child lost preparation: %+v %v", meta, err)
+				}
+				// A failed replacement must leave the published branch rebuildable.
+				lock, err := acquireWorkspaceProvisionLock(ctx, mgr.stateRoot, b.Root)
+				testutil.FailErr(t, "lock evicted branch", err)
+				before, err := readProjectMeta(lock.project, b.ID)
+				testutil.FailErr(t, "read evicted record", err)
+				rejected := before
+				rejected.FormatVersion = -1
+				_, err = mgr.createBranchSkeleton(ctx, lock.project, b.Root, rejected, b.ID)
+				lock.close()
+				if err == nil {
+					t.Fatal("wrote unsupported record")
+				}
+				after, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(b.Root))
+				if err != nil || !reflect.DeepEqual(before, after) {
+					t.Fatalf("replacement lost recovery record: before=%+v after=%+v err=%v", before, after, err)
 				}
 			}
 			reopened, mounts := overBudgetManager(t, branches)
