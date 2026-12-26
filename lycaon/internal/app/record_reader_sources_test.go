@@ -702,13 +702,11 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 
 	t.Run("roster_read_failure_returns_error_not_empty", func(t *testing.T) {
 		f := newOverlayFixture(t)
-		roster := workerroster.Source{Reader: workerops.NewReader(f.records, f.tasks, nil, nil)}
+		closedDB := testdbfixture.Open(t, "overlay-roster-closed.db")
+		testutil.FailErr(t, "close roster db", closedDB.Close())
+		roster := workerroster.Source{Reader: workerops.NewReader(workerrecords.New(closedDB), f.tasks, nil, nil)}
 		promo := promotionstate.New()
 		promo.SetLatestResults(roster.LatestResults)
-
-		// Break worker_rounds so the roster read fails while worker_tasks still reads.
-		_, err := f.sqlDB.ExecContext(ctx, `DROP TABLE worker_rounds`)
-		testutil.FailErr(t, "drop worker_rounds", err)
 
 		source := appOverlaySource{
 			projectID:   testdbseed.DefaultProjectID,
