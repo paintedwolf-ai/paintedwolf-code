@@ -20,6 +20,8 @@ type Workspaces interface {
 	EvictWorkerBranch(ctx context.Context, branchRoot string) error
 	// BranchUsable reports whether a branch's tree is there or can be rebuilt.
 	BranchUsable(branchRoot string) (bool, error)
+	// ActiveRoundOf reads the round recorded in branchRoot's lifecycle journal.
+	ActiveRoundOf(branchRoot string) (string, error)
 }
 
 var (
@@ -184,13 +186,11 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 			if previous.Root != "" {
 				forJobID = strings.TrimSpace(req.JobID)
 				lostLaneRef = previous.Root
-				if reader, ok := s.workspaces.(interface{ ActiveRoundOf(string) (string, error) }); ok {
-					roundID, rErr := reader.ActiveRoundOf(previous.Root)
-					if rErr != nil {
-						return Binding{}, fmt.Errorf("read lost lane round for %s: %w", previous.Root, rErr)
-					}
-					lostRoundJobID = strings.TrimSpace(roundID)
+				roundID, rErr := s.workspaces.ActiveRoundOf(previous.Root)
+				if rErr != nil {
+					return Binding{}, fmt.Errorf("read lost lane round for %s: %w", previous.Root, rErr)
 				}
+				lostRoundJobID = strings.TrimSpace(roundID)
 			}
 		}
 	case hadLane && source != "" && latest.SourceResultID == source:

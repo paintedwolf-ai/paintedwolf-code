@@ -147,4 +147,40 @@ func TestPreserveChangedWorkingFilesFailsAtEachDirLevelAndKeepsOriginal(t *testi
 			}
 		})
 	}
+
+	// Empty RoundID ("") and segments with escaped characters (/, :, %) use
+	// escapeInterruptedSegment consistently in ensureInterruptedRoundDirs.
+	for _, tc := range []struct {
+		name  string
+		ws    WorkspaceID
+		round RoundID
+	}{
+		{name: "empty_round", ws: "ws-empty-round", round: ""},
+		{name: "escaped_segments", ws: "ws/a:b%c", round: "r/1:2%3"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			cpStore, err := checkpoint.NewStore(filepath.Join(base, "checkpoints"))
+			testutil.FailErr(t, "open checkpoint store", err)
+			coord, err := NewCoordinator(CoordinatorConfig{
+				RootDir:         filepath.Join(base, "recovery"),
+				CheckpointStore: cpStore,
+				CurrentBootID:   "boot-escaped",
+			})
+			testutil.FailErr(t, "open coordinator", err)
+			orig := filepath.Join(base, "app.txt")
+			testutil.FailErr(t, "write original", os.WriteFile(orig, []byte("escaped\n"), 0o600))
+			changed := []ChangedWorkingFile{{Path: layeredfs.QualifiedPath{RootID: "r1", Rel: "app.txt"}, Source: orig}}
+			rec, err := coord.PreserveChangedWorkingFiles(tc.ws, tc.round, "view-esc", "cancel", changed)
+			testutil.FailErr(t, "preserve "+tc.name, err)
+			if rec == nil {
+				t.Fatalf("expected preserved record for %s", tc.name)
+			}
+			wantDir := coord.interruptedRoundDir(tc.ws, tc.round)
+			if filepath.Dir(rec.QuarantineDir) != wantDir {
+				t.Fatalf("quarantine parent = %q, want %q", filepath.Dir(rec.QuarantineDir), wantDir)
+			}
+		})
+	}
 }

@@ -122,14 +122,16 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 // ensureInterruptedRoundDirs creates and flushes every directory from
 // interrupted/ down to the round directory before any salvaged copy is staged.
 func ensureInterruptedRoundDirs(c *Coordinator, workspace WorkspaceID, round RoundID) error {
+	wsSeg := escapeInterruptedSegment(string(workspace))
+	roundSeg := escapeInterruptedSegment(string(round))
 	steps := []struct {
 		name string
 		rel  string
 	}{
 		{name: "interrupted", rel: "."},
 		{name: "workers", rel: interruptedWorkersSubdir},
-		{name: "workspace", rel: filepath.Join(interruptedWorkersSubdir, string(workspace))},
-		{name: "round", rel: filepath.Join(interruptedWorkersSubdir, string(workspace), string(round))},
+		{name: "workspace", rel: filepath.Join(interruptedWorkersSubdir, wsSeg)},
+		{name: "round", rel: filepath.Join(interruptedWorkersSubdir, wsSeg, roundSeg)},
 	}
 	for _, step := range steps {
 		if _, err := fseffect.MkdirAll(fseffect.Location{Root: c.interruptedDir, Rel: step.rel}, 0o700); err != nil {

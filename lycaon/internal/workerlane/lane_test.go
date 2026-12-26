@@ -69,6 +69,8 @@ func (f *fakeWorkspaces) CreateStackedWorkerBranch(_ context.Context, _ []projec
 
 func (f *fakeWorkspaces) BranchUsable(root string) (bool, error) { return !f.lost[root], nil }
 
+func (f *fakeWorkspaces) ActiveRoundOf(string) (string, error) { return "", nil }
+
 func (f *fakeWorkspaces) EvictWorkerBranch(_ context.Context, root string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

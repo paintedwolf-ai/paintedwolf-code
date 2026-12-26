@@ -435,3 +435,7 @@ func TestSwitchLaneInterruptedPreparationIsReclaimedByReconcile(t *testing.T) {
 func (w *barrierWorkspaces) BranchUsable(branchRoot string) (bool, error) {
 	return w.inner.BranchUsable(branchRoot)
 }
+
+func (w *barrierWorkspaces) ActiveRoundOf(branchRoot string) (string, error) {
+	return w.inner.ActiveRoundOf(branchRoot)
+}
