@@ -149,7 +149,7 @@ func (a *OverlayAdapter) openWorkspaceLocked(ctx context.Context, parentOpID str
 	}
 
 	if hostExists {
-		return a.openHostSnapshotLocked(parentOpID, k, snap, req, isWrite)
+		return openHostSnapshotLocked(a, parentOpID, k, snap, req, isWrite)
 	}
 	return a.createOverlayFileLocked(ctx, parentOpID, k, target, req)
 }
@@ -248,7 +248,7 @@ func (a *OverlayAdapter) markKeyUnlinkedLocked(k CanonicalKey) {
 	}
 }
 
-func (a *OverlayAdapter) openHostSnapshotLocked(parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
+func openHostSnapshotLocked(a *OverlayAdapter, parentOpID string, k CanonicalKey, snap DocumentSnapshot, req pythonruntime.OpenRequest, isWrite bool) (pythonruntime.GuestFile, pythonruntime.Errno) {
 	if req.Flags&(pythonruntime.OpenCreate|pythonruntime.OpenExclusive) == (pythonruntime.OpenCreate | pythonruntime.OpenExclusive) {
 		_ = snap.Text.Close()
 		return nil, pythonruntime.ErrnoEEXIST
