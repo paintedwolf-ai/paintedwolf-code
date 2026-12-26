@@ -285,8 +285,7 @@ func checkLaneResult(t *testing.T, mode string) {
 			if fail {
 				won, err = q.Fail(ctx, task, os.ErrInvalid)
 			} else {
-				report := BuildChangeReport(ctx, *task, ChangeReportDeps{})
-				won, err = q.Complete(ctx, task, api.WorkerResult{Status: "complete", ChangeReport: &report})
+				won, err = q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
 			}
 			if !won || err != nil {
 				t.Fatalf("settle %s: %v %v", task.ID, won, err)
