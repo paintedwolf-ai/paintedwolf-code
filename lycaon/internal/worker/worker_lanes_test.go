@@ -216,7 +216,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled", "clean", "inherited"} {
+	for _, mode := range []string{"copy", "mount", "settled", "clean", "inherited", "failed-first", "failed-last", "unreadable", "missing", "offline"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -276,38 +276,78 @@ func checkLaneResult(t *testing.T, mode string) {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
 	})
-	if mode == "clean" || mode == "inherited" {
+	if mode != "copy" && mode != "mount" && mode != "settled" {
 		ctx := t.Context()
+		finish := func(task *api.WorkerTask, fail bool) {
+			t.Helper()
+			var won bool
+			var err error
+			if fail {
+				won, err = q.Fail(ctx, task, os.ErrInvalid)
+			} else {
+				report := BuildChangeReport(ctx, *task, ChangeReportDeps{})
+				won, err = q.Complete(ctx, task, api.WorkerResult{Status: "complete", ChangeReport: &report})
+			}
+			if !won || err != nil {
+				t.Fatalf("settle %s: %v %v", task.ID, won, err)
+			}
+		}
 		if mode == "inherited" {
 			writeThroughClaimedView(t, selector, r1, "first.txt", "previous\n")
 		}
-		for i, task := range []*api.WorkerTask{r1, nil} {
-			if i != 0 {
-				task = enqueueAndClaim("job-r2", func() {
-					_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundStart{
-						JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
-					})
-					testutil.FailErr(t, "start clean round", err)
-				})
-				if task.WorkspaceRoot != r1.WorkspaceRoot {
-					t.Fatal("clean round did not share the first folder")
-				}
-			}
-			won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
-			if !won || err != nil {
-				t.Fatalf("complete %s: %v %v", task.ID, won, err)
-			}
+		finish(r1, mode == "failed-first")
+		r2 := enqueueAndClaim("job-r2", func() {
+			_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundStart{
+				JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
+			})
+			testutil.FailErr(t, "start clean round", err)
+		})
+		if r2.WorkspaceRoot != r1.WorkspaceRoot {
+			t.Fatal("clean round did not share the first folder")
 		}
-		if mode == "inherited" {
+		finish(r2, mode == "failed-last")
+		switch mode {
+		case "inherited":
 			_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = ? WHERE id = ?", api.WorkerMergeStatusRejected, r1.ID)
-			testutil.FailErr(t, "reject earlier publication", err)
+		case "unreadable":
+			_, err = sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{"change_report":{"workspace_dirty":1}}' WHERE id = ?`, r1.ID)
+		case "missing":
+			_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET result_json = '{}' WHERE id = ?", r1.ID)
 		}
-		testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil))
+		testutil.FailErr(t, "record outcome", err)
+		root := r1.WorkspaceRoot
+		testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, root, nil))
 		_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, w.WorkerID, "done")
 		testutil.FailErr(t, "close after clean round", err)
+		parent := filepath.Dir(root)
+		if mode == "offline" {
+			testutil.FailErr(t, "take folder away", os.Rename(parent, parent+".away"))
+		}
 		n, err := q.Branches.ReleaseDisposedBranches(ctx)
-		if n != 1 || err != nil {
-			t.Fatalf("release after clean round: %d %v", n, err)
+		if mode == "offline" {
+			if n != 0 {
+				t.Fatal("released an absent folder")
+			}
+			testutil.FailErr(t, "return folder", os.Rename(parent+".away", parent))
+		} else {
+			testutil.FailErr(t, "release owners", err)
+		}
+		for _, task := range []*api.WorkerTask{r1, r2} {
+			var held bool
+			err := sqlDB.QueryRowContext(ctx, "SELECT workspace_relpath IS NOT NULL FROM worker_jobs WHERE id = ?", task.ID).Scan(&held)
+			testutil.FailErr(t, "read ownership", err)
+			want := task == r1 && (mode == "failed-first" || mode == "unreadable" || mode == "missing") || task == r2 && mode == "failed-last"
+			if held != want {
+				t.Errorf("%s held=%v want %v", task.ID, held, want)
+			}
+		}
+		if mode == "offline" {
+			n, err = q.Branches.ReleaseDisposedBranches(ctx)
+			testutil.FailErr(t, "resume removal", err)
+		}
+		wantRemoved := mode == "offline" || mode == "clean" || mode == "inherited"
+		if (n == 1) != wantRemoved {
+			t.Fatalf("release after clean round: %d, want removed=%v", n, wantRemoved)
 		}
 		return
 	}
