@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -30,12 +31,16 @@ func StageCopyEviction(t testing.TB, mgr *workspace.Manager, root string) {
 	testutil.FailErr(t, "identify copy", err)
 	digest, _, err := workspacebaseline.ReleasedDigest(ctx, root, nil)
 	testutil.FailErr(t, "read copy", err)
-	record, err := json.Marshal(map[string]string{"identity": id, "digest": digest})
-	testutil.FailErr(t, "encode release", err)
-	testutil.FailErr(t, "load release", json.Unmarshal(record, &meta.Release))
-	meta.SnapshotComplete, meta.Settled = false, true
+	record, err := json.Marshal(map[string]any{
+		"snapshot_complete": false, "runtime_settled": true,
+		"release": map[string]string{"identity": id, "digest": digest},
+	})
+	testutil.FailErr(t, "encode interrupted eviction", err)
+	testutil.FailErr(t, "load interrupted eviction", json.Unmarshal(record, &meta))
 	testutil.FailErr(t, "stage release", workspace.WriteJobMeta(dir, meta))
 	removing := filepath.Join(dir, enginepaths.WorkerRemoving.Name())
 	testutil.FailErr(t, "create staging directory", os.MkdirAll(removing, 0o700))
-	testutil.FailErr(t, "stage tree", os.Rename(root, filepath.Join(removing, "tree")))
+	target := filepath.Join(filepath.Base(dir), enginepaths.WorkerRemoving.Name(), "tree")
+	defer fseffect.ReleaseCachedParents(filepath.Dir(root))
+	testutil.FailErr(t, "stage tree", fseffect.RenameGuarded(filepath.Dir(root), filepath.Base(root), target, id))
 }
