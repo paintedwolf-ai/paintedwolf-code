@@ -242,13 +242,16 @@ func TestPartialAcknowledgementKeepsUnacknowledgedSiblingOwed(t *testing.T) {
 }
 
 type failingAccounts struct {
-	inner   progressclosure.Accounts
-	ackErr  error
-	listErr error
+	inner          progressclosure.Accounts
+	ackErr         error
+	listErr        error
+	failListOnCall int
+	listCalls      int
 }
 
 func (a *failingAccounts) ListUnaccountedSucceededTx(ctx context.Context, tx *sql.Tx, sessionID string) ([]workerrecords.UnaccountedSucceededResult, error) {
-	if a.listErr != nil {
+	a.listCalls++
+	if a.listErr != nil && (a.failListOnCall == 0 || a.listCalls == a.failListOnCall) {
 		return nil, a.listErr
 	}
 	return a.inner.ListUnaccountedSucceededTx(ctx, tx, sessionID)
@@ -373,7 +376,7 @@ func TestApplyRollsBackPlanAndAccountsWhenReconciliationReadFails(t *testing.T) 
 	f := newAckFixture(t)
 	before := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
 	workerID, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
-	fault := &failingAccounts{inner: f.records, listErr: errors.New("reconciliation read failed")}
+	fault := &failingAccounts{inner: f.records, listErr: errors.New("reconciliation read failed"), failListOnCall: 2}
 	closure := progressclosure.New(fault)
 
 	done := progress.ProgressStateDone
@@ -395,4 +398,58 @@ func TestApplyRollsBackPlanAndAccountsWhenReconciliationReadFails(t *testing.T) 
 	if len(disps) != 0 {
 		t.Fatalf("accounts committed despite failed reconciliation read: %+v", disps)
 	}
+}
+
+func TestRefusedApplyPreservesOwedResultInSnapshotAndStore(t *testing.T) {
+	t.Run("unknown_item_edit", func(t *testing.T) {
+		f := newAckFixture(t)
+		f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+		_, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
+
+		done := progress.ProgressStateDone
+		res, err := f.store.Apply(t.Context(), "session", progress.Mutation{
+			Update:             []progress.UpdateRowSpec{{ID: "p999", State: &done}},
+			AcknowledgeResults: []string{handle},
+		}, progress.ApplyOptions{PrincipalID: "session", Reconciler: f.closure})
+
+		var rej *progress.MutationRejection
+		if !errors.As(err, &rej) || rej.Code != policycode.ProgressItemNotFound {
+			t.Fatalf("Apply err = %v, want PROGRESS_ITEM_NOT_FOUND", err)
+		}
+		snap, ok := rej.Data["snapshot"].(progress.Snapshot)
+		if !ok {
+			t.Fatalf("rejection snapshot = %T, want progress.Snapshot", rej.Data["snapshot"])
+		}
+		if snap.Reconciliation == nil || len(snap.Reconciliation.Unaccounted) != 1 || snap.Reconciliation.Unaccounted[0].Handle != handle {
+			t.Fatalf("refusal snapshot reconciliation = %+v, want [%s]", snap.Reconciliation, handle)
+		}
+		if res.Snapshot.Reconciliation == nil || len(res.Snapshot.Reconciliation.Unaccounted) != 1 || res.Snapshot.Reconciliation.Unaccounted[0].Handle != handle {
+			t.Fatalf("result snapshot reconciliation = %+v, want [%s]", res.Snapshot.Reconciliation, handle)
+		}
+		if got := unaccountedHandles(t, f.closure, "session"); !slices.Equal(got, []string{handle}) {
+			t.Fatalf("store unaccounted handles after refusal = %v, want [%s]", got, handle)
+		}
+	})
+
+	t.Run("refused_verification", func(t *testing.T) {
+		f := newAckFixture(t)
+		seeded := f.seedRows(t, progress.RowSpec{Label: "Deliver"})
+		_, handle := f.seedWorkerResult(t, "session", "fixer", "child-1", "job-1")
+
+		_, err := f.store.Apply(t.Context(), "session", progress.Mutation{
+			AcknowledgeResults: []string{handle},
+		}, progress.ApplyOptions{
+			PrincipalID: "session",
+			Reconciler:  f.closure,
+			Observation: &progress.VerificationObservation{
+				Objective: progress.VerificationObjective{ItemID: seeded.Rows[0].ID},
+			},
+		})
+		if err == nil {
+			t.Fatal("expected refused verification error from Apply")
+		}
+		if got := unaccountedHandles(t, f.closure, "session"); !slices.Equal(got, []string{handle}) {
+			t.Fatalf("store unaccounted handles after refused verification = %v, want [%s]", got, handle)
+		}
+	})
 }

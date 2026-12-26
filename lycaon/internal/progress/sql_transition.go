@@ -48,10 +48,17 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 		q := db.New(tx)
 		var txErr error
 		before, txErr = querySnapshot(ctx, q, key)
-		after = before
 		if txErr != nil {
 			return nil, txErr
 		}
+		if opts.Reconciler != nil {
+			rec, recErr := opts.Reconciler.ReconciliationTx(ctx, tx, key)
+			if recErr != nil {
+				return nil, recErr
+			}
+			before.Reconciliation = rec
+		}
+		after = before
 		if len(mutation.AcknowledgeResults) > 0 {
 			if opts.Reconciler == nil {
 				return nil, &MutationRejection{
@@ -68,14 +75,9 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 				return nil, ackErr
 			}
 			if len(ack.UnknownHandles) > 0 {
-				rec, recErr := opts.Reconciler.ReconciliationTx(ctx, tx, key)
-				if recErr != nil {
-					return nil, recErr
-				}
-				before.Reconciliation = rec
 				unaccounted := []UnaccountedResult{}
-				if rec != nil && len(rec.Unaccounted) > 0 {
-					unaccounted = slices.Clone(rec.Unaccounted)
+				if before.Reconciliation != nil && len(before.Reconciliation.Unaccounted) > 0 {
+					unaccounted = slices.Clone(before.Reconciliation.Unaccounted)
 				}
 				return nil, &MutationRejection{
 					Code: policycode.ProgressResultHandleUnknown,
@@ -86,24 +88,12 @@ func (s *SQLStore) Apply(ctx context.Context, sessionID string, mutation Mutatio
 				}
 			}
 		}
-		attachRejectionReconciliation := func(err error) error {
-			var rejection *MutationRejection
-			if opts.Reconciler == nil || !errors.As(err, &rejection) {
-				return err
-			}
-			rec, recErr := opts.Reconciler.ReconciliationTx(ctx, tx, key)
-			if recErr != nil {
-				return recErr
-			}
-			before.Reconciliation = rec
-			return err
-		}
 		edited, txErr = applyRowMutation(before, mutation, opts.Basis)
 		if txErr != nil {
-			return nil, attachRejectionReconciliation(txErr)
+			return nil, txErr
 		}
 		if txErr := applyVerificationEdits(key, mutation, opts, &edited); txErr != nil {
-			return nil, attachRejectionReconciliation(txErr)
+			return nil, txErr
 		}
 		after, txErr = writeRowsTransition(ctx, q, key, before, edited.rows, edited.nextSeq, opts.RunID)
 		if txErr != nil {
