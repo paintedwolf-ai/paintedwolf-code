@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -37,8 +38,8 @@ func TestStartBugbashViaOrchestrator(t *testing.T) {
 	testutil.FailErr(t, "advance Bugbash blueprint gate", err)
 	waitWorkflowPhase(t, h.workflowMgr, run.ID, "approve")
 
-	_, err = h.workflowMgr.Approvals.SyncHumanApproval(h.ownerCtx, run.ID, h.projectDir)
-	testutil.FailErr(t, "SyncHumanApproval approve", err)
+	_, err = planapproval.AsShown(h.ownerCtx, h.workflowMgr.Approvals, h.workflowMgr.Store.Runs, run.ID, h.projectDir)
+	testutil.FailErr(t, "approve plan", err)
 	completeActiveChildRun(t, h)
 
 	waitWorkflowPhase(t, h.workflowMgr, run.ID, "closeout")

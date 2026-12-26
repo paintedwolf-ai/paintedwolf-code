@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/planapproval"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -117,8 +118,8 @@ func TestOptionsWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("phase = %q want select (terminal verdict should advance); verdict outcome = %+v", run.CurrentPhase, selected)
 	}
 
-	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir)
-	testutil.FailErr(t, "SyncHumanApproval", err)
+	run, err = planapproval.AsShown(ctx, h.Workflows.Manager.Approvals, h.Workflows.Manager.Store.Runs, run.ID, dir)
+	testutil.FailErr(t, "approve plan", err)
 	if run.CurrentPhase != "done" {
 		t.Fatalf("phase = %q want done", run.CurrentPhase)
 	}

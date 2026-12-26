@@ -226,16 +226,9 @@ func (m *Journal) CommitRejected(
 
 type expectedRevisionContextKey struct{}
 
-type approvalChannelContextKey struct{}
-
 // WithExpectedRevision binds a human-reviewed run revision to one command.
 func WithExpectedRevision(ctx context.Context, revision int64) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, revision)
-}
-
-// WithApprovalChannel records how the approval being committed arrived.
-func WithApprovalChannel(ctx context.Context, channel string) context.Context {
-	return context.WithValue(ctx, approvalChannelContextKey{}, strings.TrimSpace(channel))
 }
 
 func WithoutExpectedRevision(ctx context.Context) context.Context {
@@ -248,11 +241,6 @@ func VerifyExpectedRevision(ctx context.Context, run *api.WorkflowRun) error {
 		return nil
 	}
 	return fmt.Errorf("%w: run %s expected revision %d, actual %d", ErrRevisionConflict, run.ID, expected, run.Revision)
-}
-
-func ApprovalChannel(ctx context.Context) string {
-	value, _ := ctx.Value(approvalChannelContextKey{}).(string)
-	return value
 }
 
 const BaselinePostureKey = "pre_workflow_posture"

@@ -53,8 +53,8 @@ var (
 	ErrDecisionChoiceInvalid = errors.New("choice not valid for phase")
 	// ErrWorkflowStartRequiresHumanApproval is returned when coordinator state_start lacks approval.
 	ErrWorkflowStartRequiresHumanApproval = errors.New("workflow start requires human approval")
-	// ErrHumanApprovalNotReady is returned when SyncHumanApproval / host Yes runs while
-	// human_approval readiness is false (no force-ready override).
+	// ErrHumanApprovalNotReady is returned when a person approves a plan whose
+	// readiness is false; nothing overrides it.
 	ErrHumanApprovalNotReady = errors.New("human_approval not ready")
 	// ErrPlanDraftRequired is returned when a plan workflow cannot link a draft at start.
 	ErrPlanDraftRequired = errors.New("plan draft required at workflow start")
