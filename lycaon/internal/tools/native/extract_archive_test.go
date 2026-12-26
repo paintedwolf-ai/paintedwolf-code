@@ -708,6 +708,7 @@ func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
 		for _, failAt := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/fail_after_file_%d", f.name, failAt), func(t *testing.T) {
 				tmpDir := t.TempDir()
+				testutil.FailErr(t, "precreate out", os.MkdirAll(filepath.Join(tmpDir, "out"), 0o755))
 				f.write(t, filepath.Join(tmpDir, f.archive), map[string]string{
 					"a.txt": "alpha",
 					"b.txt": "beta-2",
