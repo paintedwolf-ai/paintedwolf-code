@@ -593,7 +593,8 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(dec_16["admission_state"], "admissible")
         self.assertEqual(dec_16["memory_source"], "worker_default")
 
-        # A measured peak larger than the host never waits forever: returns unschedulable.
+        # A measured peak larger than the host forces the stage to run alone, never permanently impossible:
+        # alone with sufficient memory it starts at full budget; beside a neighbor it waits.
         q_huge = execution.Queue(self.root / "q-huge", self.root / "h-huge")
         for _ in range(5):
             history.record_memory_peak(q_huge, "test:digest", sys.platform, 1, 18 * MIB_PER_GIB,
@@ -603,10 +604,16 @@ class MemoryAdmissionTests(unittest.TestCase):
             cand, [], capacity_limit=8, memory=_mem(16, 14, rss={}),
             memory_history=huge_peaks, dedicated=False,
         )
-        self.assertEqual(dec_huge["admission_state"], "unschedulable")
-        self.assertEqual(dec_huge["first_blocker"]["kind"], "unschedulable")
-        self.assertTrue(dec_huge["first_blocker"]["permanent"])
-        self.assertIn("exceeds host memory", dec_huge["first_blocker"]["reason"])
+        self.assertEqual(dec_huge["admission_state"], "admissible")
+        self.assertEqual(dec_huge["planned_memory_mib"], memory_budget_mib(16 * MIB_PER_GIB))
+        neighbor = [{"ticket": "r1", "name": "comments:check", "state": "running", "workers": 1,
+                     "locks": ["docs"], "shared_locks": ["docs"], "memory_mib": 2048, "order": 0}]
+        dec_neighbor = decide_operation(
+            cand, neighbor, capacity_limit=8, memory=_mem(16, 14, rss={"r1": 512}),
+            memory_history=huge_peaks, dedicated=False,
+        )
+        self.assertEqual(dec_neighbor["admission_state"], "blocked")
+        self.assertEqual(dec_neighbor["first_blocker"]["memory_reason"], "budget")
 
     def test_cgroup_hierarchy_walks_ancestors_and_selects_tightest_limit_with_own_usage(self):
         import verification_lifecycle.memory as memory_mod
@@ -758,58 +765,66 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(list(peaks.keys()), [sized_key])
         self.assertEqual(peaks[sized_key]["samples"], [1500])
 
-    def test_choose_grant_returns_temporary_blocker_when_only_smallest_width_is_impossible(self):
-        # 3 widths permitted (4, 3, 2): smallest width (2) has history above 16 GiB host memory.
-        total_16 = 16 * MIB_PER_GIB
+    def test_unfit_width_is_filtered_out_and_measured_peak_runs_alone_never_impossible(self):
+        # 6 GiB host (reserve 2 GiB, budget 4 GiB): coverage:changes permits widths 3 (6 GiB fixed > 4 GiB budget)
+        # and 2 (4 GiB fixed <= 4 GiB budget). Width 2 has a measured peak above host memory (8 GiB > 6 GiB).
+        total_6 = 6 * MIB_PER_GIB
         q = execution.Queue(self.root / "q-widths", self.root / "h-widths")
         for _ in range(5):
-            history.record_memory_peak(q, "test:digest", sys.platform, 2, 18 * MIB_PER_GIB, total_mib=total_16)
+            history.record_memory_peak(q, "coverage:changes", sys.platform, 2, 8 * MIB_PER_GIB, total_mib=total_6)
         peaks = history.read_memory_peaks(q)
-        cand = {"ticket": "q1", "name": "test:digest", "state": "queued", "workers": 4, "floor": 2,
+        cand = {"ticket": "q1", "name": "coverage:changes", "state": "queued", "workers": 3, "floor": 2,
                 "locks": ["go"], "shared_locks": ["go"], "order": 1}
 
-        # Too little free memory right now (3 GiB): stays queued with temporary blocker of largest viable width (4).
-        low = decide_operation(cand, [], capacity_limit=8, memory=_mem(16, 3, rss={}),
-                               memory_history=peaks, dedicated=False)
-        self.assertEqual(low["admission_state"], "blocked")
-        self.assertEqual(low["first_blocker"]["kind"], "memory")
-        self.assertEqual(low["first_blocker"]["memory_reason"], "available_memory")
-        self.assertEqual(low["first_blocker"]["required_memory_mib"], 4 * MEMORY_PER_WORKER_MIB)
-
-        # Once memory comes free (14 GiB), starts cleanly at width 4.
-        free = decide_operation(cand, [], capacity_limit=8, memory=_mem(16, 14, rss={}),
+        # Alone with enough free memory: width 3 is never tried; width 2 runs alone (never waits forever).
+        solo = decide_operation(cand, [], capacity_limit=8, memory=_mem(6, 6, rss={}),
                                 memory_history=peaks, dedicated=False)
-        self.assertEqual(free["admission_state"], "admissible")
-        self.assertEqual(free["planned_grant"], 4)
+        self.assertEqual(solo["admission_state"], "admissible")
+        self.assertEqual(solo["planned_grant"], 2)
 
-        # When every permitted width (4, 3, 2) has history above host memory, fails permanently at once.
-        for width in (3, 4):
-            for _ in range(5):
-                history.record_memory_peak(q, "test:digest", sys.platform, width, 18 * MIB_PER_GIB, total_mib=total_16)
-        all_impossible = decide_operation(cand, [], capacity_limit=8, memory=_mem(16, 3, rss={}),
-                                          memory_history=history.read_memory_peaks(q), dedicated=False)
-        self.assertEqual(all_impossible["admission_state"], "unschedulable")
-        self.assertEqual(all_impossible["first_blocker"]["kind"], "unschedulable")
-        self.assertTrue(all_impossible["first_blocker"]["permanent"])
+        # With a neighbor running, width 2 waits for the neighbor instead of overlapping.
+        neighbor = [{"ticket": "r1", "name": "comments:check", "state": "running", "workers": 1,
+                     "locks": ["docs"], "shared_locks": ["docs"], "memory_mib": 2048, "order": 0}]
+        beside = decide_operation(cand, neighbor, capacity_limit=8, memory=_mem(6, 5, rss={"r1": 256}),
+                                  memory_history=peaks, dedicated=False)
+        self.assertEqual(beside["admission_state"], "blocked")
+        self.assertEqual(beside["first_blocker"]["memory_reason"], "budget")
+
+    def test_property_solo_schedulable_stage_with_enough_memory_never_waits(self):
+        import random
+
+        rng = random.Random(20261226)
+        for case_idx in range(60):
+            total_gib = rng.choice([6, 8, 12, 16, 24, 32])
+            total_mib = total_gib * MIB_PER_GIB
+            cap = rng.choice([2, 4, 6, 8, 12])
+            max_w = rng.randint(1, cap)
+            floor_w = rng.randint(1, max_w)
+            cand = {"ticket": "q1", "name": "test:digest", "state": "queued",
+                    "workers": max_w, "floor": floor_w,
+                    "locks": ["go"], "shared_locks": ["go"], "order": 1}
+            q = execution.Queue(self.root / f"prop-q-{case_idx}", self.root / f"prop-h-{case_idx}")
+            for w in range(floor_w, max_w + 1):
+                if rng.random() < 0.7:
+                    peak = rng.choice([1024, total_mib // 2, total_mib, total_mib + 4096])
+                    for _ in range(5):
+                        history.record_memory_peak(q, "test:digest", sys.platform, w, peak, total_mib=total_mib)
+            peaks = history.read_memory_peaks(q)
+            mem = _mem(total_gib, total_gib, rss={})
+            dec = decide_operation(cand, [], capacity_limit=cap, memory=mem,
+                                   memory_history=peaks, dedicated=False)
+            if check_schedulable(cand, capacity_limit=cap, memory=mem, dedicated=False) is None:
+                self.assertEqual(dec["admission_state"], "admissible",
+                                 f"solo schedulable stage waited: total={total_gib}GiB max={max_w} floor={floor_w} dec={dec}")
+            else:
+                self.assertEqual(dec["admission_state"], "unschedulable")
 
     def test_solo_measured_peak_checks_work_when_process_table_unreadable(self):
         total_16 = 16 * MIB_PER_GIB
         cand = {"ticket": "q1", "name": "test:digest", "state": "queued", "workers": 1,
                 "locks": ["go"], "shared_locks": ["go"], "order": 1}
 
-        # History above host memory: unreadable process table (rss=None) matches readable (rss={}).
-        q_over = execution.Queue(self.root / "q-unreadable-over", self.root / "h-unreadable-over")
-        for _ in range(5):
-            history.record_memory_peak(q_over, "test:digest", sys.platform, 1, 18 * MIB_PER_GIB, total_mib=total_16)
-        peaks_over = history.read_memory_peaks(q_over)
-        dec_readable = decide_operation(cand, [], capacity_limit=8, memory=_mem(16, 14, rss={}),
-                                        memory_history=peaks_over, dedicated=False)
-        dec_unreadable = decide_operation(cand, [], capacity_limit=8, memory=_mem(16, 14, rss=None),
-                                          memory_history=peaks_over, dedicated=False)
-        self.assertEqual(dec_unreadable["admission_state"], "unschedulable")
-        self.assertEqual(dec_unreadable["first_blocker"], dec_readable["first_blocker"])
-
-        # History above free memory: unreadable process table (rss=None) matches readable (rss={}).
+        # History above free memory: unknown RSS (rss=None) matches known RSS (rss={}).
         q_wait = execution.Queue(self.root / "q-unreadable-wait", self.root / "h-unreadable-wait")
         for _ in range(5):
             history.record_memory_peak(q_wait, "test:digest", sys.platform, 1, 11 * MIB_PER_GIB, total_mib=total_16)
@@ -820,6 +835,84 @@ class MemoryAdmissionTests(unittest.TestCase):
                                            memory_history=peaks_wait, dedicated=False)
         self.assertEqual(wait_unreadable["admission_state"], "blocked")
         self.assertEqual(wait_unreadable["first_blocker"], wait_readable["first_blocker"])
+
+    def test_runner_recorded_rss_attribution_with_two_recorded_and_one_missing_or_stale(self):
+        import verification_lifecycle.memory as memory_mod
+
+        now = 1000.0
+        r1 = {"ticket": "r1", "state": "running", "current_rss_mib": 1200, "rss_sampled_at": now - 1.0}
+        r2 = {"ticket": "r2", "state": "running", "current_rss_mib": 2400.2, "rss_sampled_at": now - 2.0}
+        # Two running stages with fresh recorded values -> attributed without scanning processes.
+        with patch.object(memory_mod, "process_table", side_effect=AssertionError("must not scan processes")):
+            self.assertEqual(memory_mod.attribute_running_rss([r1, r2], now=now), {"r1": 1200, "r2": 2401})
+
+            # Adding a third running stage without a measurement returns None ("not known").
+            r3_missing = {"ticket": "r3", "state": "running"}
+            self.assertIsNone(memory_mod.attribute_running_rss([r1, r2, r3_missing], now=now))
+
+            # Stale measurement older than RSS_STALE_SECONDS (5 * RSS_SAMPLE_INTERVAL_SECONDS) returns None.
+            r3_stale = {"ticket": "r3", "state": "running", "current_rss_mib": 500,
+                        "rss_sampled_at": now - memory_mod.RSS_STALE_SECONDS - 0.1}
+            self.assertIsNone(memory_mod.attribute_running_rss([r1, r2, r3_stale], now=now))
+
+    def test_decision_under_queue_lock_starts_zero_subprocesses_and_reads_zero_process_lists(self):
+        import contextlib
+        import verification_lifecycle.memory as memory_mod
+
+        q = execution.Queue(self.root / "q-nolock-io", self.root / "h-nolock-io")
+        mem_32 = _mem(32, 24)
+        mem_32.pop("operation_rss_mib", None)
+
+        in_lock = {"depth": 0}
+        counts = {"subprocess": 0, "process_table": 0, "host_memory": 0}
+        real_locked = q.locked
+
+        @contextlib.contextmanager
+        def _tracked_locked():
+            with real_locked():
+                in_lock["depth"] += 1
+                try:
+                    yield
+                finally:
+                    in_lock["depth"] -= 1
+
+        real_run = subprocess.run
+        real_popen = subprocess.Popen
+
+        def _counted_run(*args, **kwargs):
+            if in_lock["depth"] > 0:
+                counts["subprocess"] += 1
+            return real_run(*args, **kwargs)
+
+        def _counted_popen(*args, **kwargs):
+            if in_lock["depth"] > 0:
+                counts["subprocess"] += 1
+            return real_popen(*args, **kwargs)
+
+        def _counted_proc_table():
+            if in_lock["depth"] > 0:
+                counts["process_table"] += 1
+            raise AssertionError("decision must not read process list")
+
+        def _counted_host_mem():
+            if in_lock["depth"] > 0:
+                counts["host_memory"] += 1
+            return dict(mem_32)
+
+        q.locked = _tracked_locked
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "8", "PW_TEST_HOST": "shared"}), \
+                patch("subprocess.run", side_effect=_counted_run), \
+                patch("subprocess.Popen", side_effect=_counted_popen), \
+                patch.object(memory_mod, "process_table", side_effect=_counted_proc_table), \
+                patch("verification_lifecycle.admission.host_memory_mib", side_effect=_counted_host_mem):
+            with resources.Reservation(q, execution.lock_file, "b1", "test:digest",
+                                       {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 8, order=1) as r1, \
+                    resources.Reservation(q, execution.lock_file, "b2", "test:digest",
+                                          {"locks": ["go"], "shared_locks": ["go"], "workers": 4}, 8, order=2) as r2:
+                self.assertTrue(r1.try_acquire())
+                r1.record_rss(1024)
+                self.assertTrue(r2.try_acquire())
+        self.assertEqual(counts, {"subprocess": 0, "process_table": 0, "host_memory": 0})
 
 
 if __name__ == "__main__":

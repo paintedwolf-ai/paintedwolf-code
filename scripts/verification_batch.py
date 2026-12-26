@@ -26,6 +26,7 @@ from verification_lifecycle.admission import (
     effective_operation_resources,
     host_snapshot,
     memory_context,
+    memory_context_with_rss,
     plan_batch_prefix,
     request_admissions_list,
     request_waiting_admissions,
@@ -119,25 +120,25 @@ def admission_blocked(entry, records):
     return detail["reason"] if detail is not None else None
 
 
-def batch_prefix(entries, operations, *, memory_history=None, io_state=None,
-                 warm_builds=None, batch_ceiling=None):
+def batch_prefix(entries, operations, *, memory_history=None, mem_ctx=None,
+                 io_state=None, warm_builds=None, batch_ceiling=None):
     """Batch membership is fixed before source capture. Invocations are admitted through their own
     reservations, which `operations` already carries."""
     return plan_batch_prefix(entries, operations, batch_ceiling=batch_ceiling,
-                             memory_history=memory_history, io_state=io_state,
-                             warm_builds=warm_builds)
+                             memory_history=memory_history, mem_ctx=mem_ctx,
+                             io_state=io_state, warm_builds=warm_builds)
 
 
 def can_start_batch(entries, operations, ticket, *, paused=False, memory_history=None,
-                    io_state=None, warm_builds=None):
+                    mem_ctx=None, io_state=None, warm_builds=None):
     """Return the batch prefix to launch when `ticket` is the eligible leader and capture is unblocked."""
     if paused:
         return []
-    members = batch_prefix(entries, operations, memory_history=memory_history,
+    members = batch_prefix(entries, operations, memory_history=memory_history, mem_ctx=mem_ctx,
                            io_state=io_state, warm_builds=warm_builds)
     if not members or members[0]["ticket"] != ticket:
         return []
-    if not can_start_capture(members, operations, memory_history=memory_history,
+    if not can_start_capture(members, operations, memory_history=memory_history, mem_ctx=mem_ctx,
                              io_state=io_state, warm_builds=warm_builds):
         return []
     return members
@@ -426,6 +427,7 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
         try:
             while True:
                 unschedulable_reason = None
+                base_ctx = memory_context()
                 with queue.locked():
                     entries = queue.entries()
                     paused = (queue.root / "paused.json").exists()
@@ -433,7 +435,7 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                         assignment = read_json(assignment_path)
                     else:
                         for spec in request_waiting_admissions(lease.entry):
-                            permanent = check_schedulable(spec)
+                            permanent = check_schedulable(spec, mem_ctx=base_ctx)
                             if permanent is not None:
                                 unschedulable_reason = f"Unschedulable on this host: {permanent['reason']}"
                                 break
@@ -441,9 +443,11 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                             from verification_resources import entries as reservations
                             operations = reservations(queue, lock_file)
                             io_state = record_io_sample(queue, dedicated=dedicated_host())
+                            ctx = memory_context_with_rss(base_ctx, operations)
                             members = can_start_batch(entries, operations, lease.entry["ticket"],
                                                       paused=paused, memory_history=read_memory_peaks(queue),
-                                                      io_state=io_state, warm_builds=read_warm_builds(queue))
+                                                      mem_ctx=ctx, io_state=io_state,
+                                                      warm_builds=read_warm_builds(queue))
                             if members:
                                 supervisor = launch(queue, members, environment, lock_file)
                                 assignment = read_json(assignment_path)

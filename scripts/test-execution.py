@@ -17,14 +17,20 @@ import time
 import uuid
 
 from verification_advisories import admission_notice
-from verification_lifecycle.admission import check_schedulable, decide_operation, ran_at_full_width
+from verification_lifecycle.admission import (
+    check_schedulable,
+    decide_operation,
+    memory_context,
+    memory_context_with_rss,
+    ran_at_full_width,
+)
 from verification_lifecycle.go_flags import go_flags
 from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import read_memory_peaks, record_duration, record_memory_peak
 from verification_lifecycle.io_pressure import read_warm_builds, record_io_sample, record_warm_builds
-from verification_lifecycle.memory import process_tree_rss_mib
+from verification_lifecycle.memory import RSS_SAMPLE_INTERVAL_SECONDS, process_tree_rss_mib
 from verification_resources import (EXCLUSIVE, Reservation, UnschedulableError, admission_identity,
                                     bounded_environment, demand, foreground_git_environment,
                                     inherited_resources, order_of, worker_budget)
@@ -397,13 +403,16 @@ class Lease:
         last_notice = 0.0
         last_state = None
         while True:
+            base_ctx = memory_context()
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
                 from verification_resources import dedicated_host, entries as reservations
+                records = reservations(self.queue, lock_file)
                 io_state = record_io_sample(self.queue, dedicated=dedicated_host())
                 decision = decide_operation(
-                    reservation.entry, reservations(self.queue, lock_file),
+                    reservation.entry, records,
                     paused=paused, memory_history=read_memory_peaks(self.queue),
+                    mem_ctx=memory_context_with_rss(base_ctx, records),
                     io_state=io_state, warm_builds=read_warm_builds(self.queue),
                 )
                 blocker = decision["first_blocker"]
@@ -603,8 +612,9 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
                 sample = process_tree_rss_mib(child.pid)
                 if sample is not None:
                     peak_rss = sample if peak_rss is None else max(peak_rss, sample)
+                    reservation.record_rss(sample)
                 try:
-                    code = child.wait(timeout=1.0)
+                    code = child.wait(timeout=RSS_SAMPLE_INTERVAL_SECONDS)
                     terminal = True
                 except subprocess.TimeoutExpired:
                     if time.monotonic() - last_report >= SAMPLE_SECONDS:
@@ -792,7 +802,7 @@ def reported_run(queue, name, command, spec, record):
         deliver(invocation_digest(name, 130, status="unverified", reason="Interrupted before a result"))
         raise
     if code:
-        # run returns 2 when it could not settle the command's cleanup.
+        # run returns 2 when it could not settle the command's cleanup or the target cannot run on this host.
         unverified = code == EXIT_UNVERIFIED or outcome_exit(code) == EXIT_UNVERIFIED
         deliver(invocation_digest(name, code, status="unverified" if unverified else "failed"))
     return code

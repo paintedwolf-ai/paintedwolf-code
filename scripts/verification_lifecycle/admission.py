@@ -100,7 +100,7 @@ def ran_at_full_width(entry):
     return admitted >= requested
 
 
-def memory_context(memory=None, *, pressure=None, dedicated=None, operations=None):
+def memory_context(memory=None, *, pressure=None, dedicated=None, operations=None, now=None):
     """Build one consistent memory accounting view for a frozen admission decision."""
     is_dedicated = resources.dedicated_host() if dedicated is None else bool(dedicated)
     if is_dedicated:
@@ -130,7 +130,7 @@ def memory_context(memory=None, *, pressure=None, dedicated=None, operations=Non
             rss_specified = True
             operation_rss = pressure["operation_rss_mib"]
     if not rss_specified and operations is not None:
-        operation_rss = attribute_running_rss(operations)
+        operation_rss = attribute_running_rss(operations, now=now)
     reserve_mib = system_reserve_mib(total_mib)
     budget_mib = memory_budget_mib(total_mib)
     return {
@@ -142,6 +142,13 @@ def memory_context(memory=None, *, pressure=None, dedicated=None, operations=Non
         "critical_pressure": critical,
         "operation_rss_mib": operation_rss,
     }
+
+
+def memory_context_with_rss(base_ctx, operations, *, now=None):
+    """Attach runner-recorded RSS for `operations` onto a pre-sampled `mem_ctx` without host probes."""
+    if not base_ctx["enforced"] or base_ctx.get("operation_rss_mib") is not None:
+        return base_ctx
+    return {**base_ctx, "operation_rss_mib": attribute_running_rss(operations, now=now)}
 
 
 def effective_operation_resources(operation, *, memory_history=None, total_mib=None):
@@ -234,6 +241,23 @@ def operation_paused(operation, paused, entries=None):
     return True
 
 
+def schedulable_widths(candidate, *, capacity_limit=None, mem_ctx=None):
+    """Return all permitted widths (largest to smallest) whose fixed charge fits this host."""
+    limit = resources.capacity() if capacity_limit is None else capacity_limit
+    min_w = minimum(candidate)
+    max_w = candidate["workers"]
+    if min_w > limit:
+        return []
+    upper = min(max_w, limit)
+    if mem_ctx is None or not mem_ctx["enforced"] or mem_ctx["budget_mib"] is None:
+        return list(range(upper, min_w - 1, -1))
+    budget = mem_ctx["budget_mib"]
+    return [
+        width for width in range(upper, min_w - 1, -1)
+        if operation_memory_charge(candidate, width, memory_history=None)[0] <= budget
+    ]
+
+
 def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=None,
                       dedicated=None, mem_ctx=None):
     """Return a permanent unschedulable blocker if no eligible width fits even alone, else None.
@@ -244,7 +268,6 @@ def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=N
         memory=memory, pressure=pressure, dedicated=dedicated,
     )
     min_w = minimum(candidate)
-    max_w = candidate["workers"]
     if min_w > limit:
         min_charge, min_source = operation_memory_charge(candidate, min_w, memory_history=None)
         return {
@@ -256,17 +279,10 @@ def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=N
             "required_memory_mib": min_charge,
             "memory_source": min_source,
         }
-    if not ctx["enforced"] or ctx["budget_mib"] is None:
+    if schedulable_widths(candidate, capacity_limit=limit, mem_ctx=ctx):
         return None
     budget = ctx["budget_mib"]
-    smallest_charge = None
-    smallest_source = None
-    for width in range(min_w, min(max_w, limit) + 1):
-        charge, source = operation_memory_charge(candidate, width, memory_history=None)
-        if smallest_charge is None or charge < smallest_charge:
-            smallest_charge, smallest_source = charge, source
-        if charge <= budget:
-            return None
+    smallest_charge, smallest_source = operation_memory_charge(candidate, min_w, memory_history=None)
     return {
         "kind": "unschedulable",
         "permanent": True,
@@ -323,31 +339,22 @@ def check_memory_fit(cand_charge_mib, cand_source, running, mem_ctx, *, memory_h
     available_mib = mem_ctx.get("available_mib")
     reserve_mib = mem_ctx.get("reserve_mib")
     if not running and measured_peak_mib is not None:
-        total_mib = mem_ctx.get("total_mib")
-        if total_mib is not None and measured_peak_mib >= total_mib:
-            return {
-                "kind": "unschedulable",
-                "permanent": True,
-                "reason": (f"measured peak ({measured_peak_mib} MiB) exceeds host memory "
-                           f"({total_mib} MiB)"),
-                "required_memory_mib": measured_peak_mib,
-                "measured_peak_mib": measured_peak_mib,
-                "memory_total_mib": total_mib,
-                "memory_source": cand_source,
-            }
-        if available_mib is not None and available_mib < measured_peak_mib:
+        # Summed process-tree RSS can double-count shared pages above host memory; cap at budget so
+        # a measured peak forces a stage to run alone rather than making it permanently impossible.
+        effective_peak = min(measured_peak_mib, budget) if budget is not None else measured_peak_mib
+        if available_mib is not None and available_mib < effective_peak:
             return {
                 "kind": "memory",
                 "memory_reason": "available_memory",
                 "reason": (f"available memory ({available_mib} MiB < "
-                           f"{measured_peak_mib} MiB measured peak)"),
-                "required_memory_mib": measured_peak_mib,
-                "measured_peak_mib": measured_peak_mib,
+                           f"{effective_peak} MiB measured peak)"),
+                "required_memory_mib": effective_peak,
+                "measured_peak_mib": effective_peak,
                 "memory_source": cand_source,
                 "available_memory_mib": available_mib,
                 "unconsumed_memory_mib": 0,
                 "system_reserve_mib": reserve_mib,
-                "projected_available_mib": available_mib - measured_peak_mib,
+                "projected_available_mib": available_mib - effective_peak,
             }
     if attribution_valid and available_mib is not None and reserve_mib is not None:
         unconsumed_mib = sum(max(0, charge - rss_map[op["ticket"]]) for op, charge in running_charges)
@@ -496,14 +503,12 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
     if lock_blocker is not None:
         return None, lock_blocker
 
-    min_w = minimum(candidate)
+    viable = schedulable_widths(candidate, capacity_limit=limit, mem_ctx=ctx)
     max_w = candidate["workers"]
     used = sum(entry["workers"] for entry in running)
     free = max(0, limit - used)
-    if free < min_w:
-        widths = [max_w]
-    else:
-        widths = list(range(min(max_w, free), min_w - 1, -1))
+    fitting = [w for w in viable if w <= free]
+    widths = fitting if fitting else [viable[0]]
 
     first_temp_blocker = None
     last_permanent_blocker = None
