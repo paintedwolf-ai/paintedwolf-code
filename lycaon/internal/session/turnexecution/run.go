@@ -21,6 +21,7 @@ import (
 	sessionexecution "github.com/lycaon/lycaon/internal/session/execution"
 	"github.com/lycaon/lycaon/internal/session/lifecycle"
 	"github.com/lycaon/lycaon/internal/session/promptinput"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/spendguard"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/submissionstate"
@@ -156,7 +157,7 @@ func (m *Service) Run(ctx context.Context, id string, in promptinput.Input) (res
 	}()
 	finishPromptRegistered = true
 	if runnable != nil {
-		if err := m.Transcript.KeepUserMessage(context.WithoutCancel(ctx), id, in); err != nil {
+		if err := transcript.KeepUserMessage(context.WithoutCancel(ctx), m.Transcript, id, in); err != nil {
 			return nil, err
 		}
 		return nil, runnable
