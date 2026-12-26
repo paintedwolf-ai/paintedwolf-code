@@ -149,10 +149,10 @@ func TestAmendedErrorsKeepTheirCause(t *testing.T) {
 			if !reflect.DeepEqual(AsToolReject(amended), reject) {
 				t.Errorf("%v is not read through its copy", amended)
 			}
-			if tc.direct && amended != reject {
+			if tc.direct && amended != reject { //nolint:errorlint // Verifies direct outer error identity without unwrapping.
 				t.Errorf("direct refusal was wrapped: %T", amended)
 			}
-			if tc.wrapped && amended == reject {
+			if tc.wrapped && amended == reject { //nolint:errorlint // Verifies wrapped outer error is not replaced directly.
 				t.Errorf("wrapped/joined refusal lost its outer error")
 			}
 			if tc.wrapped && !errors.Is(amended, raised) {

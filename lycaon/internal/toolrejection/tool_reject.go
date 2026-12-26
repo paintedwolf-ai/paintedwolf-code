@@ -305,7 +305,7 @@ func cloned[T any](value *T) *T {
 // Replace returns replacement directly when err itself is a *ToolReject,
 // otherwise wraps err so callers read replacement in its place.
 func Replace(err error, replacement *ToolReject) error {
-	if _, ok := err.(*ToolReject); ok {
+	if _, ok := err.(*ToolReject); ok { //nolint:errorlint // Deliberately checks whether the outer error itself is a *ToolReject without unwrapping.
 		return replacement
 	}
 	return Restate(err, replacement)

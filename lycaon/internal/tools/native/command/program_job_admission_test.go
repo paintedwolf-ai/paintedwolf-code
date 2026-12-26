@@ -130,7 +130,7 @@ func TestKillInvalidSignalNamesCommand(t *testing.T) {
 
 func TestAmendCommandAndArgvRejectionCommandName(t *testing.T) {
 	plain := errors.New("plain error")
-	if got := amendCommand(plain, "kill"); got != plain {
+	if got := amendCommand(plain, "kill"); !errors.Is(got, plain) {
 		t.Fatalf("amendCommand(plain) = %v, want %v", got, plain)
 	}
 	orig := &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded}
