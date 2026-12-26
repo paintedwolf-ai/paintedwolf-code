@@ -64,6 +64,11 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 		}); err != nil {
 			return PreparationReceipt{}, err
 		}
+		if prep.BaseResultID == "" {
+			if err := q.DeleteWorkerBaseDependency(ctx, w.ID); err != nil {
+				return PreparationReceipt{}, err
+			}
+		}
 		return PreparationReceipt{WorkerID: w.ID, Generation: generation}, nil
 	})
 }
