@@ -39,14 +39,14 @@ type autoCompleteTopologyWorkers struct {
 	mu    sync.Mutex
 }
 
-func (a *autoCompleteTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+func (a *autoCompleteTopologyWorkers) DispatchUnit(ctx context.Context, batchID, unitID string, binding *workspace.Binding) (*orchestration.TopologyUnit, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	unit, err := a.GetUnit(ctx, batchID, unitID)
 	if err != nil {
 		return nil, err
 	}
-	return workertopologytest.DispatchAndSettle(ctx, a.TopologyWorkers, a.queue, a.tasks, batchID, unitID, wire.WorkerResult{
+	return workertopologytest.DispatchAndSettleInWorkspace(ctx, a.TopologyWorkers, a.queue, a.tasks, batchID, unitID, binding, wire.WorkerResult{
 		Status:  "complete",
 		Summary: unit.WorkID + " done",
 	})
