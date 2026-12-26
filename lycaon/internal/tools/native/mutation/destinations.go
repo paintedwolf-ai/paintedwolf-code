@@ -47,12 +47,12 @@ func (d *Destinations) Capture(ctx context.Context, operand string) (Destination
 
 // Publish lands data at the captured destination; a moved destination
 // conflicts with COMMAND_REVISION_CONFLICT and nothing is retried.
-func (d *Destinations) Publish(ctx context.Context, destination Destination, data []byte) error {
+func (d *Destinations) Publish(ctx context.Context, destination Destination, data []byte) (bool, error) {
 	if destination.null {
-		return nil
+		return false, nil
 	}
-	_, err := d.owners.publish(ctx, d.tools, destination.target, data)
-	return err
+	result, err := d.owners.publish(ctx, d.tools, destination.target, data)
+	return result.Accepted, err
 }
 
 // ReadSource pins and returns one text input (for example a cookie file),

@@ -31,9 +31,9 @@ func RemoveTreeGuarded(loc Location, expected string) error {
 		return ErrPostcondition
 	}
 	if err := removeWindowsTree(handle); err != nil {
-		return err
+		return WithOutcome(PerhapsMade, err)
 	}
-	return windows.FlushFileBuffers(parent.handle)
+	return WithOutcome(Made, windows.FlushFileBuffers(parent.handle))
 }
 
 func removeWindowsTree(handle windows.Handle) error {

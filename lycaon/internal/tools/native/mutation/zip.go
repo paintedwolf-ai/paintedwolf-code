@@ -64,7 +64,7 @@ func runZip(inv *invocation) error {
 	if err := zw.Close(); err != nil {
 		return err
 	}
-	_, err = inv.publishCreated(operands[0], out.Bytes(), false)
+	_, err = inv.publishCreated(operands[0], out.Bytes(), entrySources(entries), false)
 	return err
 }
 

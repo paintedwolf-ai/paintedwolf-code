@@ -112,14 +112,16 @@ func (m *gitDiffStatusManager) Blame(ctx context.Context, projectDir string, opt
 	return parseBlamePorcelain(out)
 }
 
-// Restore applies Git's native restore modes to explicit paths.
-func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) error {
+// Restore applies Git's native restore modes to explicit paths. Beside an error
+// the result says whether Git had started, and which files it may have filled.
+func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, opts GitRestoreOpts) (OperationResult, error) {
+	var result OperationResult
 	dir, err := repositoryProjectDir(projectDir)
 	if err != nil {
-		return err
+		return result, err
 	}
 	if len(opts.Paths) == 0 {
-		return fmt.Errorf("paths are required")
+		return result, fmt.Errorf("paths are required")
 	}
 	source := strings.TrimSpace(opts.Source)
 	staged, worktree := opts.Staged, opts.Worktree
@@ -131,31 +133,32 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	if source != "" {
 		if err := validateGitRef(source, "restore source"); err != nil {
-			return err
+			return result, err
 		}
 	}
+	var reviewed []RestoreFile
 	if opts.Review != nil {
 		prepared, err := prepareRestoreReview(ctx, dir, source, staged, worktree, opts.Paths)
 		if err != nil {
-			return err
+			return result, err
 		}
 		defer prepared.close()
 		if err := opts.Review(ctx, prepared.files); err != nil {
-			return err
+			return result, err
 		}
 		release, err := gitlease.Repository(ctx, dir)
 		if err != nil {
-			return err
+			return result, err
 		}
 		defer release()
 		if err := prepared.validate(ctx, dir); err != nil {
-			return err
+			return result, err
 		}
-		source = prepared.source
+		source, reviewed = prepared.source, prepared.files
 	} else {
 		release, err := gitlease.Repository(ctx, dir)
 		if err != nil {
-			return err
+			return result, err
 		}
 		defer release()
 	}
@@ -171,15 +174,17 @@ func (m *gitDiffStatusManager) Restore(ctx context.Context, projectDir string, o
 	}
 	args = append(args, "--")
 	args = append(args, opts.Paths...)
+	result.Attempted, result.Paths = true, opts.Paths
 	out, code, err := gitexec.Run(ctx, dir, args, hermeticOpts(0))
+	notifyRepoChange(context.WithoutCancel(ctx), dir, repochange.WorktreeChanged)
+	result.Changed, _ = observeFiles(dir, reviewed) // A file without the reviewed content says so itself.
 	if err != nil {
-		return err
+		return result, err
 	}
 	if code != 0 {
-		return fmt.Errorf("git restore failed: %s", strings.TrimSpace(string(out)))
+		return result, fmt.Errorf("git restore failed: %s", strings.TrimSpace(string(out)))
 	}
-	notifyRepoChange(ctx, dir, repochange.WorktreeChanged)
-	return nil
+	return result, nil
 }
 
 // RevParse resolves refs to SHAs (peeled for annotated tags).

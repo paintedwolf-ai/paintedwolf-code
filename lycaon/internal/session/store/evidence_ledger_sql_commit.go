@@ -133,10 +133,7 @@ func nextCustodySeqAfterStagedPrograms(ctx context.Context, q *db.Queries, sessi
 	if err != nil {
 		return 0, fmt.Errorf("read shared staged program custody: %w", err)
 	}
-	if start := max(primary, shared); start > 0 {
-		maxSeq = max(maxSeq, int(start)+programCustodyRecordSlots-1)
-	}
-	return maxSeq + 1, nil
+	return max(maxSeq, int(primary), int(shared)) + 1, nil
 }
 
 // loadCommitLedgers reads live path bindings, custody metadata, and nextCustodySeq in a single query pass.

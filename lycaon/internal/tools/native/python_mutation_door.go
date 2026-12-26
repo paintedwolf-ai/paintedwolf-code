@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
@@ -74,6 +75,10 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
+	recordOrigin, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
 	var conflict *pythonruntime.RevisionConflict
 	stage, _, err := stageAgentStream(ctx, d.tctx, agentStreamRequest{
@@ -98,6 +103,13 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	created := stage.mutation.Op == api.SourceChangeOpCreate
 	beforeRaw := stage.mutation.Before
 	res, err := stage.Commit(ctx, d.tctx)
+	if res.Publication.Committed() {
+		change := evidence.FileChange{Kind: evidence.FileWritten, Path: target.Abs, Program: !req.HasOriginURLs, URLs: req.OriginURLs, HasURLs: req.HasOriginURLs}
+		if req.PreservedOriginPath != "" {
+			change.From = []string{req.PreservedOriginPath}
+		}
+		recordOrigin(change)
+	}
 	if err != nil {
 		return pythondocuments.PublishResult{Conflict: conflict}, err
 	}
@@ -128,10 +140,18 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 	if c := checkLocationRevision(root.Dir, req.Target, req.BaseRevision); c != nil {
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
+	recordOrigin, err := evidence.BeginFileChanges(ctx)
+	if err != nil {
+		return pythondocuments.PublishResult{}, err
+	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
+	err = removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
 		d.recordDeleteEdit(req.Target, target, before)
-	}); err != nil {
+	})
+	if fseffect.OutcomeOf(err) == fseffect.Made {
+		recordOrigin(evidence.FileChange{Kind: evidence.FileRemoved, Path: target.Abs, Folder: req.IsDir})
+	}
+	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	return pythondocuments.PublishResult{
@@ -210,11 +230,14 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	if req.HasModifiedBytes {
 		writeRes, err := d.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
-			Target:       req.Target,
-			BaseRevision: req.TargetBaseRevision,
-			Bytes:        req.Bytes,
-			Mode:         req.Mode,
-			Create:       req.TargetBaseRevision.Absent,
+			Target:              req.Target,
+			BaseRevision:        req.TargetBaseRevision,
+			Bytes:               req.Bytes,
+			Mode:                req.Mode,
+			Create:              req.TargetBaseRevision.Absent,
+			OriginURLs:          req.OriginURLs,
+			HasOriginURLs:       req.HasOriginURLs,
+			PreservedOriginPath: req.PreservedOriginPath,
 		})
 		if err != nil {
 			return writeRes, err
@@ -237,7 +260,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := renameAgentEntry(ctx, d.tctx, from, to, 0, nil, nil); err != nil {
+	if err := moveAgentEntry(ctx, d.tctx, from, to, req.Mode.IsDir(), 0, nil, nil); err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
 	f, err := fseffect.OpenRead(to.Location)

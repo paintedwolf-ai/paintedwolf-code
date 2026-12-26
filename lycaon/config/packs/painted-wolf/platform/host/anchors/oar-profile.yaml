@@ -2086,6 +2086,10 @@ host_facts:
  - name: paintedwolf.failure_source_unchanged
    type: bool
    diagnostic: true
+ - name: paintedwolf.output_released
+   type: bool
+   observation: True when the unreadable output was removed to make room for newer output.
+   diagnostic: true
  - name: paintedwolf.source_revision
    type: string
    diagnostic: true

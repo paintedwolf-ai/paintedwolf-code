@@ -10,6 +10,21 @@ import (
 	"database/sql"
 )
 
+const countEvidenceRecords = `-- name: CountEvidenceRecords :one
+SELECT CAST(COUNT(*) AS INTEGER) AS record_count
+FROM evidence_records
+WHERE session_id = ?
+`
+
+// CountEvidenceRecords returns the count of a session's append-only evidence
+// records so callers can detect new writes without reloading the full ledger.
+func (q *Queries) CountEvidenceRecords(ctx context.Context, sessionID string) (int64, error) {
+	row := q.db.QueryRowContext(ctx, countEvidenceRecords, sessionID)
+	var record_count int64
+	err := row.Scan(&record_count)
+	return record_count, err
+}
+
 const findSourceDeliveryHandle = `-- name: FindSourceDeliveryHandle :one
 SELECT handle
 FROM evidence_records

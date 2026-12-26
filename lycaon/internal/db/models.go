@@ -897,6 +897,8 @@ type InvocationProgramOutputs struct {
 	InlineDigest      string         `json:"inline_digest"`
 	InlineBody        []byte         `json:"inline_body"`
 	BlobID            sql.NullString `json:"blob_id"`
+	State             string         `json:"state"`
+	RetainedBytes     int64          `json:"retained_bytes"`
 }
 
 type InvocationProgramProgress struct {
@@ -914,6 +916,20 @@ type InvocationProgramProgress struct {
 	DetailRef               string         `json:"detail_ref"`
 	StartedAt               string         `json:"started_at"`
 	SettledAt               sql.NullString `json:"settled_at"`
+}
+
+type InvocationProgramPublicationFallbacks struct {
+	ProgramID      string `json:"program_id"`
+	PortionIndex   int64  `json:"portion_index"`
+	SessionID      string `json:"session_id"`
+	FallbackJson   string `json:"fallback_json"`
+	FallbackDigest string `json:"fallback_digest"`
+}
+
+type InvocationProgramPublicationPages struct {
+	ProgramID string `json:"program_id"`
+	PageIndex int64  `json:"page_index"`
+	PageJson  string `json:"page_json"`
 }
 
 type InvocationProgramPublications struct {

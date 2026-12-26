@@ -35,9 +35,8 @@ func TestProgramReviewedInputCaptureScreensOriginalBytesAndRetainsIndependentPro
 	f := newProgramReceiptFixture(t)
 	child := f.child(t)
 	quota := &inputCaptureQuota{}
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, blobstore.Store{Root: t.TempDir()}, f.session, quota)
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, blobstore.Store{Root: t.TempDir()}, f.session, "", quota)
 	testutil.FailErr(t, "admit real invocation output lifetime", err)
-	testutil.FailErr(t, "reconstruct prior durable outputs", outputs.Restore(t.Context()))
 	const protected = "fixture-protected-value"
 	matcher := &secretmatch.Matcher{}
 	matcher.SetHarvestSource(func(context.Context) []secretmatch.HarvestedValue {
@@ -86,9 +85,6 @@ func TestProgramReviewedInputCaptureScreensOriginalBytesAndRetainsIndependentPro
 	if envelopeInputs != 1 || children != 1 || observations != 0 || quota.detector != 0 || quota.memory != 0 {
 		t.Fatalf("capture invented child/evidence or leaked detector scratch: envelope=%d children=%d observations=%d quota=%+v", envelopeInputs, children, observations, quota)
 	}
-	_, err = f.database.ExecContext(t.Context(), `DELETE FROM invocation_programs WHERE id=?`, f.program)
-	testutil.FailErr(t, "release fixture durable references", err)
-	testutil.FailErr(t, "collect actual inspection bodies", outputs.Close(t.Context()))
 	if quota.state != 0 || quota.disk != 0 {
 		t.Fatalf("inspection retention leaked leases: %+v", quota)
 	}
@@ -102,10 +98,8 @@ func TestProgramReviewedInputCaptureScreensOriginalBytesAndRetainsIndependentPro
 func TestProcessTargetHostBoundarySecretScreening(t *testing.T) {
 	f := newProgramReceiptFixture(t)
 	quota := &inputCaptureQuota{}
-	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, blobstore.Store{Root: t.TempDir()}, f.session, quota)
+	outputs, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, blobstore.Store{Root: t.TempDir()}, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore durable outputs", outputs.Restore(t.Context()))
-	t.Cleanup(func() { _ = outputs.Close(context.Background()) })
 
 	const secretValue = "pw-synthetic-managed-secret-9f8e7d6c"
 	secretRef := secretmatch.ReferenceToken("123e4567-e89b-42d3-a456-426614174000")

@@ -45,14 +45,20 @@ func ResolvePathIdentity(roots CitationRoots, token string) PathIdentity {
 // the session-folder display key for a path in an attached root, else the
 // normalized unrooted token.
 func CustodyKey(roots CitationRoots, token string) string {
-	id := ResolvePathIdentity(roots, token)
+	id := custodyIdentity(roots, token)
 	if id.RootID != "" {
 		return NormalizeLedgerPath(projectroot.DisplayPath(roots.Roots, roots.ActiveRootID, id.RootID, id.ScopeRel))
 	}
-	if id.ScopeRel != "" {
-		return id.ScopeRel
+	return id.ScopeRel
+}
+
+// custodyIdentity is where the origin of a file is recorded. A path that is in
+// no attached root, or that cannot be read now, is recorded as it is spelled.
+func custodyIdentity(roots CitationRoots, token string) PathIdentity {
+	if id := ResolvePathIdentity(roots, token); id.ScopeRel != "" {
+		return id
 	}
-	return NormalizeLedgerPath(token)
+	return PathIdentity{ScopeRel: NormalizeLedgerPath(token)}
 }
 
 // resolveScopeRel maps a token to its durable ledger key: the root-relative

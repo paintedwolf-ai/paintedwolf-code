@@ -139,7 +139,7 @@ func (s *ReadSession) Open(ctx context.Context, resolved Resolved) (*os.File, er
 	if err != nil {
 		return nil, err
 	}
-	if err := tools.ObserveCommandFileRead(ctx, resolved.Root.ID, resolved.ScopeRel); err != nil {
+	if err := tools.ObserveCommandFileRead(ctx, resolved.Abs); err != nil {
 		_ = file.Close()
 		return nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/outputspace"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/prompts/promptstest"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -38,6 +39,18 @@ type outputSpillAccount struct{ held int64 }
 func (a *outputSpillAccount) ReserveSpill(_ context.Context, n int64) (func(), error) {
 	a.held += n
 	return func() { a.held -= n }, nil
+}
+
+func (a *outputSpillAccount) ReserveFreeSpill(ctx context.Context, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
+}
+
+func (a *outputSpillAccount) ReserveKept(ctx context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
+}
+
+func (a *outputSpillAccount) ReserveFreeKept(ctx context.Context, _ tooloutput.KeptPart, n int64) (func(), error) {
+	return a.ReserveSpill(ctx, n)
 }
 
 func TestProgramStreamPreservesBytesAndSnapshotBeyondFormerCeiling(t *testing.T) {
@@ -133,7 +146,7 @@ func TestProgramStreamReservesOnlyReachedStagingCapacity(t *testing.T) {
 	defer stream.Close()
 	_, err := stream.Write([]byte("small output"))
 	testutil.FailErr(t, "stage small output", err)
-	if account.held != 1<<20 {
+	if account.held != 64<<10 {
 		t.Fatalf("reserved=%d for small output", account.held)
 	}
 }
@@ -161,11 +174,10 @@ func TestChildMappingsFollowInterleavedWrites(t *testing.T) {
 }
 
 func TestProgramStreamSessionQuotaProducesHostLimit(t *testing.T) {
-	account := newSessionOutputResources()
-	account.limit = 16
+	account := &sessionOutputResources{space: outputspace.New(nil, "session", outputspace.Limits{Total: 16})}
 	stream := newProgramStream(t.Context(), 32, account, nil)
 	defer stream.Close()
-	_, err := stream.Write([]byte("output"))
+	_, err := stream.Write(bytes.Repeat([]byte("a"), 17))
 	reject := toolrejection.AsToolReject(err)
 	if reject == nil || reject.Code != policycode.CommandLimitExceeded || reject.Data["limit_id"] != "session_spill_bytes" || !stream.truncated {
 		t.Fatalf("quota rejection=%v", err)

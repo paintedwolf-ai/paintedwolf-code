@@ -123,6 +123,9 @@ func runAdd(ctx context.Context, p Prepared, tc tools.ToolContext, dir string, r
 	}
 	mut := p.mutations()
 	result, err := mut.Operate(ctx, tc, git.OperationRequest{Kind: "add", Mode: mode, Paths: paths})
+	if result.Attempted {
+		reportStoredFiles(ctx, result.Paths)
+	}
 	if err == nil {
 		recordStaged(p.owners, tc.ChatSessionID(), repo.Root, append(append([]string{}, result.Paths...), paths...))
 	}
@@ -185,6 +188,7 @@ func runCommit(ctx context.Context, p Prepared, tc tools.ToolContext, dir string
 	}
 	hash, staging, err := mut.Commit(ctx, tc, native.GitCommitRequest{Message: msg, Paths: paths, Staged: staged, Amend: has(p.Argv, "--amend"),
 		IdentityName: p.command.configValue("user.name"), IdentityEmail: p.command.configValue("user.email")})
+	reportStoredFiles(ctx, staging.Paths)
 	if err != nil {
 		var cf *git.CommitFailed
 		if errors.As(err, &cf) {
@@ -226,11 +230,12 @@ func runRestore(ctx context.Context, p Prepared, tc tools.ToolContext, dir strin
 	}
 	mut := p.mutations()
 	restored, err := mut.Restore(ctx, tc, git.GitRestoreOpts{Paths: paths, Source: source, Staged: staged, Worktree: worktree})
+	reportPlacedFiles(ctx, restored)
 	if err != nil {
-		return settleRestoreError(err, stderr)
+		return settleRestoreError(err, stderr, attemptCertainty(restored))
 	}
 	if staged {
-		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, restored)
+		unstageRecorded(p.owners, tc.ChatSessionID(), repo.Root, paths)
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectCompleted}, nil
 }

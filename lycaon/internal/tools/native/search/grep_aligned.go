@@ -3,10 +3,11 @@ package search
 import (
 	"bytes"
 	"errors"
-	"github.com/lycaon/lycaon/internal/tools"
 	"io"
 
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/tooloutput"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // -T needs the final input size to align numeric prefixes. A non-seekable
@@ -18,11 +19,8 @@ func (r *grepRun) searchAlignedStdin() (finalErr error) {
 		return errors.New("aligned stdin requires program spill admission")
 	}
 	maximum := inv.owners.limit("spill_bytes")
-	release, err := inv.owners.Admission.ReserveSpill(inv.ctx, maximum)
-	if err != nil {
-		return err
-	}
-	defer release()
+	room := tooloutput.NewSpillRoom(inv.ctx, inv.owners.Admission)
+	defer room.Close()
 	if memory := inv.owners.Revisions.Memory; memory != nil {
 		release, err := memory.Reserve(inv.ctx, 64<<10)
 		if err != nil {
@@ -54,6 +52,9 @@ func (r *grepRun) searchAlignedStdin() (finalErr error) {
 		if n > 0 {
 			if int64(n) > maximum-size {
 				return tools.CommandLimitExceeded("spill_bytes", maximum, size+int64(n))
+			}
+			if err := room.Grow(size + int64(n)); err != nil {
+				return err
 			}
 			if firstNull < 0 {
 				if at := bytes.IndexByte(chunk[:n], 0); at >= 0 {

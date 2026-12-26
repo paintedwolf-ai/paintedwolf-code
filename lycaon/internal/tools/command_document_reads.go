@@ -5,14 +5,14 @@ import "context"
 type commandReadKey struct{}
 
 // WithCommandReadObserver binds a program-local observation of native file
-// inputs. It records a read for provenance, never evidence of model delivery.
-func WithCommandReadObserver(ctx context.Context, observer func(context.Context, string, string) error) context.Context {
+// inputs by absolute path. It records a read for provenance, never evidence of model delivery.
+func WithCommandReadObserver(ctx context.Context, observer func(context.Context, string) error) context.Context {
 	return context.WithValue(ctx, commandReadKey{}, observer)
 }
 
-func ObserveCommandFileRead(ctx context.Context, rootID, path string) error {
-	if observer, ok := ctx.Value(commandReadKey{}).(func(context.Context, string, string) error); ok {
-		return observer(ctx, rootID, path)
+func ObserveCommandFileRead(ctx context.Context, path string) error {
+	if observer, ok := ctx.Value(commandReadKey{}).(func(context.Context, string) error); ok {
+		return observer(ctx, path)
 	}
 	return nil
 }

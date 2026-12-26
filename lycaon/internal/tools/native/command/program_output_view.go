@@ -12,17 +12,56 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
-type outputStreamClass struct {
-	topLevel         bool
-	piped            bool
-	redirectPath     string
-	redirectOperator string
+type originPipeWriter interface {
+	AddOrigins([]string)
 }
 
+type originPipeReader interface {
+	Origins() []string
+}
+
+type outputStreamClass struct {
+	topLevel bool
+	pipe     originPipeWriter
+	redirect *trackedStagedOutput
+}
+
+// trackedStagedOutput gathers the origin of all that is written into one
+// redirect. The file keeps its own until the redirect is published.
 type trackedStagedOutput struct {
 	commandprogram.StagedOutput
-	path     string
-	operator string
+	run  *programRun
+	path string
+	mu   sync.Mutex
+	urls []string
+}
+
+func (o *trackedStagedOutput) addOrigin(urls []string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.urls = appendUniqueProvenanceStrings(o.urls, urls...)
+}
+
+func (o *trackedStagedOutput) Publish(ctx context.Context) (commandprogram.OutputPublished, error) {
+	published, err := o.StagedOutput.Publish(ctx)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	switch {
+	case err != nil && published == commandprogram.OutputPublished{}: // The file keeps its content.
+	case published.Appended:
+		o.run.provenance.origins.add(o.path, o.urls, false)
+	default:
+		var seqs map[string]int
+		if len(o.urls) == 0 {
+			if _, currentSeqs, custodyErr := o.run.storedCustody(context.WithoutCancel(ctx)); custodyErr != nil {
+				o.run.recordCustodyError(custodyErr)
+			} else {
+				seqs = currentSeqs
+			}
+		}
+		o.run.provenance.origins.replaceAt(o.path, o.urls, false, seqs)
+	}
+	return published, err
 }
 
 type trackedOutputPublication struct {
@@ -48,14 +87,16 @@ func (p *trackedOutputPublication) Open(ctx context.Context, destination command
 	}
 	rawPath := destination.Target.Value
 	if p.paths != nil && rawPath != "" {
-		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Resolved.DisplayPath != "" {
+		if bound, bindErr := p.paths.Bind(ctx, rawPath, true); bindErr == nil && bound.Null {
+			rawPath = "" // Nothing is kept there.
+		} else if bindErr == nil && bound.Resolved.DisplayPath != "" {
 			rawPath = bound.Resolved.DisplayPath
 		}
 	}
 	return &trackedStagedOutput{
 		StagedOutput: staged,
-		path:         p.run.normalizeProvenancePath("", rawPath),
-		operator:     destination.Redirect.Operator,
+		run:          p.run,
+		path:         p.run.normalizeProvenancePath(rawPath),
 	}, nil
 }
 
@@ -80,7 +121,7 @@ func (in *trackedInputRedirection) OpenInput(ctx context.Context, destination co
 		ReadCloser: rc,
 		run:        in.run,
 		tracker:    opTrackerFromContext(ctx),
-		path:       in.run.normalizeProvenancePath("", rawPath),
+		path:       in.run.normalizeProvenancePath(rawPath),
 	}, nil
 }
 
@@ -121,18 +162,43 @@ func classifyOutputStream(w io.Writer) outputStreamClass {
 		return outputStreamClass{topLevel: true}
 	}
 	if staged, ok := w.(*trackedStagedOutput); ok {
-		return outputStreamClass{redirectPath: staged.path, redirectOperator: staged.operator}
+		return outputStreamClass{redirect: staged}
 	}
-	return outputStreamClass{piped: true}
+	if pw, ok := locatedRoot(w).(originPipeWriter); ok {
+		return outputStreamClass{pipe: pw}
+	}
+	return outputStreamClass{}
 }
 
-// countingStreamWriter records whether a producer wrote to its stream.
+func originPipeFromReader(r io.Reader) originPipeReader {
+	if r == nil {
+		return nil
+	}
+	if pr, ok := r.(originPipeReader); ok {
+		return pr
+	}
+	if tr, ok := r.(*trackedInputReader); ok {
+		return originPipeFromReader(tr.ReadCloser)
+	}
+	return nil
+}
+
+// countingStreamWriter records whether a producer wrote to its stream and
+// forwards read origins to an output pipe before bytes reach a concurrent
+// downstream stage.
 type countingStreamWriter struct {
-	w     io.Writer
-	bytes atomic.Int64
+	w       io.Writer
+	bytes   atomic.Int64
+	pipe    originPipeWriter
+	tracker *opProvenanceTracker
 }
 
 func (c *countingStreamWriter) Write(p []byte) (int, error) {
+	if len(p) > 0 && c.pipe != nil && c.tracker != nil {
+		if urls := c.tracker.contentOrigins(); len(urls) > 0 {
+			c.pipe.AddOrigins(urls)
+		}
+	}
 	n, err := c.w.Write(p)
 	if n > 0 {
 		c.bytes.Add(int64(n))
@@ -156,8 +222,8 @@ func (c countingMappedWriter) RecordSourceMapping(mapping toolcontract.StreamSou
 }
 
 // countProducerStream returns the producer's writer over sink and its count.
-func countProducerStream(sink io.Writer) (io.Writer, *countingStreamWriter) {
-	counter := &countingStreamWriter{w: nonNilWriter(sink)}
+func countProducerStream(sink io.Writer, pipe originPipeWriter, tracker *opProvenanceTracker) (io.Writer, *countingStreamWriter) {
+	counter := &countingStreamWriter{w: nonNilWriter(sink), pipe: pipe, tracker: tracker}
 	if mappings, ok := counter.w.(commandprogram.SourceMappingRecorder); ok {
 		return countingMappedWriter{counter: counter, mappings: mappings}, counter
 	}

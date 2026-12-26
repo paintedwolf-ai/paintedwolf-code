@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/scratch"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
@@ -16,7 +17,7 @@ type sedBackup struct {
 	replay  io.ReadCloser
 	spool   *scratch.ByteSpool
 	working func()
-	storage func()
+	room    *tooloutput.Room
 }
 
 func (b *sedBackup) Close() error {
@@ -25,9 +26,9 @@ func (b *sedBackup) Close() error {
 		err = b.spool.Close()
 		b.spool = nil
 	}
-	if b.storage != nil {
-		b.storage()
-		b.storage = nil
+	if b.room != nil {
+		b.room.Close()
+		b.room = nil
 	}
 	if b.working != nil {
 		b.working()
@@ -35,6 +36,24 @@ func (b *sedBackup) Close() error {
 	}
 	b.replay = nil
 	return err
+}
+
+type admittedSpoolWriter struct {
+	room *tooloutput.Room
+	dst  io.Writer
+	size int64
+}
+
+func (w *admittedSpoolWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if err := w.room.Grow(w.size + int64(len(p))); err != nil {
+		return 0, err
+	}
+	n, err := w.dst.Write(p)
+	w.size += int64(n)
+	return n, err
 }
 
 func (r *sedRun) prepareBackup(operand commandprogram.Field, original io.ReadCloser, suffix string) (*sedBackup, error) {
@@ -54,15 +73,13 @@ func (r *sedRun) prepareBackup(operand commandprogram.Field, original io.ReadClo
 		if inv.ports.Admission == nil {
 			return backup, errors.New("sed backup replay requires program spill admission")
 		}
-		backup.storage, err = inv.ports.Admission.ReserveSpill(inv.ctx, inv.limit("spill_bytes"))
-		if err != nil {
-			return backup, err
-		}
+		backup.room = tooloutput.NewSpillRoom(inv.ctx, inv.ports.Admission)
 		backup.spool, err = scratch.NewByteSpool()
 		if err != nil {
 			return backup, err
 		}
-		out = io.MultiWriter(out, nativeutility.NewOutput(inv.ctx, backup.spool, "spill_bytes", inv.limit("spill_bytes")))
+		spoolOut := &admittedSpoolWriter{room: backup.room, dst: backup.spool}
+		out = io.MultiWriter(out, nativeutility.NewOutput(inv.ctx, spoolOut, "spill_bytes", inv.limit("spill_bytes")))
 	}
 	chunk := make([]byte, 64<<10)
 	if _, err := io.CopyBuffer(out, original, chunk); err != nil {

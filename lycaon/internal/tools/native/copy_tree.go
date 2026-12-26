@@ -108,9 +108,19 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 	if err := walkMutationTree(ctx, root, base, ".", inspect, nil, memory); err != nil {
 		return err
 	}
-	created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(destination), 0o755)
-	result.Effects += created
-	if err != nil {
+	makeFolder := func(rel string, target projectpaths.Resolved) error {
+		folder := FilePair{From: filepath.Join(pair.From, rel), To: filepath.Join(pair.To, rel)}
+		if err := op.retainResult(ctx, folder); err != nil {
+			return err
+		}
+		created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), 0o755)
+		result.Effects += created
+		if created > 0 {
+			result.folders = append(result.folders, folder)
+		}
+		return err
+	}
+	if err := makeFolder(".", destination); err != nil {
 		return err
 	}
 	page, err := newCopyPage(ctx, tc, op, result)
@@ -125,18 +135,14 @@ func (op *CopyOperation) copyTree(ctx context.Context, tc tools.ToolContext, sou
 				toChild := projectpaths.ChildResolved(tc, destination, rel)
 				if !projectpaths.IsSpecialMutationRel(toChild.ScopeRel) {
 					projectpaths.RecordResolvedMutation(ctx, tc, toChild)
-					created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(toChild), 0o755)
-					result.Effects += created
-					return err
+					return makeFolder(rel, toChild)
 				}
 			}
 			target, err := assertCopyWritePath(ctx, t.Boundary, tc, to, tc.ProfileID())
 			if err != nil {
 				return err
 			}
-			created, err := mkdirAgentPath(ctx, tc, resolvedMutationTarget(target), 0o755)
-			result.Effects += created
-			return err
+			return makeFolder(rel, target)
 		}
 		used.Files++
 		if err := copyTreeWithinCaps(used.Files, used.Bytes, caps, filepath.ToSlash(pair.From)); err != nil {

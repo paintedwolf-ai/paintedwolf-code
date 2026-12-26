@@ -124,6 +124,8 @@ var tableLifetimes = map[string]tableLifetime{
 
 	"invocation_program_revision_pins":         cascadeOwnedBy("invocation_program_executions"),
 	"invocation_program_revision_pin_segments": cascadeOwnedBy("invocation_program_executions"),
+	"invocation_program_publication_pages":     cascadeOwnedBy("invocation_program_publications"),
+	"invocation_program_publication_fallbacks": cascadeOwnedBy("invocation_program_publications"),
 
 	"artifact_refs":                   cascadeOwnedBy("artifacts"),
 	"artifacts":                       cascadeOwnedBy("projects"),

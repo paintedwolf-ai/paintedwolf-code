@@ -46,7 +46,7 @@ func Remove(req RemoveRequest) error {
 	if err := unix.Unlinkat(parent.fd, parent.name, flags); err != nil {
 		return err
 	}
-	return fsyncFD(parent.fd)
+	return WithOutcome(Made, fsyncFD(parent.fd))
 }
 
 var (
@@ -114,14 +114,14 @@ func removeConditionally(parent *openedParent, verify func(*openedParent) error)
 	stagedParent.name = quarantine
 	if err := verify(&stagedParent); err != nil {
 		if restoreErr := restoreStagedEntry(parentFD, quarantine, parent.name); restoreErr != nil {
-			return errors.Join(err, restoreErr)
+			return WithOutcome(PerhapsMade, errors.Join(err, restoreErr))
 		}
 		return err
 	}
 	if err := unix.Unlinkat(parentFD, quarantine, 0); err != nil {
-		return fmt.Errorf("commit removal: %w", err)
+		return WithOutcome(PerhapsMade, fmt.Errorf("commit removal: %w", err))
 	}
-	return fsyncFD(parentFD)
+	return WithOutcome(Made, fsyncFD(parentFD))
 }
 
 func restoreStagedEntry(parentFD int, quarantine, name string) error {
@@ -181,5 +181,5 @@ func removeLinkAt(parent *openedParent, req RemoveRequest) (bool, error) {
 	if err := unix.Unlinkat(parent.fd, parent.name, 0); err != nil {
 		return true, err
 	}
-	return true, fsyncFD(parent.fd)
+	return true, WithOutcome(Made, fsyncFD(parent.fd))
 }

@@ -9,7 +9,7 @@ import (
 )
 
 func TestSessionOutputStateBoundaryReleasesForLaterPrograms(t *testing.T) {
-	resources := newSessionOutputResources()
+	resources := newSessionOutputResources(nil, "session")
 	catalog, err := toolcontract.LanguageV1()
 	testutil.FailErr(t, "toolcontract.LanguageV1 failed", err)
 	var maximum int64

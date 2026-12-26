@@ -2,14 +2,16 @@ package gitcmd
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
+	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 // A Git transfer reports its network remotes without credentials, and only
@@ -34,41 +36,64 @@ func TestNetworkReadsReportTheirRemotes(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatalf("local transfer reported as a network read: %+v", got)
 	}
-
-	if paths := mergedPaths("/work/repo", []string{"src/a.go", " ", "README.md"}); !slices.Equal(paths, []string{filepath.Join("/work/repo", "src", "a.go"), filepath.Join("/work/repo", "README.md")}) {
-		t.Fatalf("merged paths = %v", paths)
-	}
 }
 
-// A Git command reports its repository's object store as what it reads, and
-// a mutation that fills the work tree from the store reports those files as
-// derived from it; other mutations report none.
-func TestGitCommandsReportTheirObjectStore(t *testing.T) {
+// A Git command reports its repository's object store as what it reads, the
+// files it changed from the store, and the files whose content it stored. One
+// that moves content makes sure first that origins can be read.
+func TestGitCommandsReportWhatTheyMoveBetweenStoreAndFiles(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	testutil.FailErr(t, "resolve temp root", err)
 	for _, dir := range []string{".git/objects", ".git/refs", "sub"} {
-		if err := os.MkdirAll(filepath.Join(root, dir), 0o755); err != nil {
-			testutil.FailErr(t, "create object-store dirs", err)
+		testutil.FailErr(t, "create object-store dirs", os.MkdirAll(filepath.Join(root, dir), 0o755))
+	}
+	testutil.FailErr(t, "write HEAD", os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	for _, name := range []string{"done.go", "partial.go"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(root, name), nil, 0o644))
+	}
+	store := filepath.Join(root, ".git")
+	var reads []string
+	var changes []evidence.FileChange
+	var unreadable error
+	base := evidence.WithContentReadObserver(t.Context(), func(path string) { reads = append(reads, path) })
+	base = evidence.WithFileChangeObserver(base, func() (func(...evidence.FileChange), error) {
+		return func(made ...evidence.FileChange) { changes = append(changes, made...) }, unreadable
+	})
+	result := git.OperationResult{Attempted: true, Changed: []git.ChangedFile{{Path: "done.go", Reviewed: true}, {Path: "partial.go"}, {Path: "gone.go", Reviewed: true, Removed: true}}}
+	for command, want := range map[string]struct {
+		finished evidence.FileChangeKind
+		stores   bool
+	}{
+		"git restore": {evidence.FileWritten, false},
+		"git merge":   {evidence.FileJoined, false},
+		"git stash":   {evidence.FileJoined, true},
+	} {
+		reads, changes = nil, nil
+		ctx, err := followObjects(base, command, filepath.Join(root, "sub"))
+		testutil.FailErr(t, "follow "+command, err)
+		reportPlacedFiles(ctx, result)
+		expected := []evidence.FileChange{
+			{Kind: want.finished, Path: filepath.Join(root, "done.go"), From: []string{store}},
+			{Kind: evidence.FileJoined, Path: filepath.Join(root, "partial.go"), From: []string{store}},
+			{Kind: evidence.FileRemoved, Path: filepath.Join(root, "gone.go")},
+		}
+		if want.stores {
+			reportStoredFiles(ctx, []string{"done.go"})
+			expected = append(expected, evidence.FileChange{Kind: evidence.FileJoined, Path: store, From: []string{filepath.Join(root, "done.go")}, Folder: true})
+		}
+		if !slices.Equal(reads, []string{store}) || !reflect.DeepEqual(changes, expected) {
+			t.Errorf("%s read %v and changed %+v, want %+v", command, reads, changes, expected)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
-		testutil.FailErr(t, "write HEAD", err)
+	reads, changes = nil, nil
+	ctx, err := followObjects(base, "git log", root)
+	testutil.FailErr(t, "follow git log", err)
+	reportPlacedFiles(ctx, result)
+	if !slices.Equal(reads, []string{store}) || len(changes) != 0 {
+		t.Errorf("git log read %v and changed %+v", reads, changes)
 	}
-	var flows []evidence.ContentFlow
-	ctx := evidence.WithContentFlowObserver(context.Background(), func(f evidence.ContentFlow) { flows = append(flows, f) })
-	ctx = reportRepositoryRead(ctx, filepath.Join(root, "sub"))
-	store := filepath.Join(root, ".git")
-	if len(flows) != 1 || flows[0].Source != store || len(flows[0].Files) != 0 {
-		t.Fatalf("read flows = %+v, want the object store", flows)
-	}
-	merge := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git merge"}}}
-	reportObjectFlow(ctx, merge, []string{"src/a.go"})
-	if len(flows) != 2 || !slices.Equal(flows[1].Files, []string{filepath.Join(root, "src", "a.go")}) {
-		t.Fatalf("merge flows = %+v", flows)
-	}
-	add := Prepared{command: &command{spec: toolcontract.CommandSpecification{Name: "git add"}}}
-	reportObjectFlow(ctx, add, []string{"src/b.go"})
-	if len(flows) != 2 {
-		t.Fatalf("git add reported derived files: %+v", flows)
+	unreadable = errors.New("origins cannot be read")
+	if _, err := followObjects(base, "git merge", root); !errors.Is(err, unreadable) {
+		t.Fatalf("git merge goes on without the store's origin: %v", err)
 	}
 }

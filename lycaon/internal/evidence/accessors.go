@@ -1,7 +1,6 @@
 package evidence
 
 import (
-	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -115,7 +114,10 @@ func (rec *Record) touchPath(roots CitationRoots, token, tier string) {
 	if fidelityRank(tier) == 0 {
 		return
 	}
-	id := ResolvePathIdentity(roots, token)
+	rec.touchIdentity(ResolvePathIdentity(roots, token), tier)
+}
+
+func (rec *Record) touchIdentity(id PathIdentity, tier string) {
 	if id.ScopeRel == "" {
 		return
 	}
@@ -373,7 +375,7 @@ func ExternalCustodyURLs(ev Ledger, paths []string) []string {
 		}
 		decisive, found := ev.latestCustody(p, false)
 		// A tree covers the directory itself (its listing names what arrived) and every path below it.
-		for dir := p; dir != "." && dir != "/"; dir = path.Dir(dir) {
+		for dir := p; dir != ""; dir = FolderOfKey(dir) {
 			if tree, ok := ev.latestCustody(dir, true); ok && (!found || tree.Custody.Seq > decisive.Custody.Seq) {
 				decisive, found = tree, true
 			}
@@ -402,6 +404,53 @@ func (ev Ledger) latestCustody(p string, tree bool) (Record, bool) {
 		return rec, true
 	}
 	return Record{}, false
+}
+
+// MaxCustodySeq returns the highest custody sequence number across live
+// custody-setting records in the ledger.
+func (ev Ledger) MaxCustodySeq() int {
+	var maxSeq int
+	for _, rec := range ev.Handles {
+		if rec.SupersededBy != "" || !ReplacesWholeFileCustody(rec) {
+			continue
+		}
+		if rec.Custody.Seq > maxSeq {
+			maxSeq = rec.Custody.Seq
+		}
+	}
+	return maxSeq
+}
+
+// LatestCustodySeq returns the highest custody sequence number currently
+// governing rawPath (and, when folder is true, any path recorded inside it).
+func (ev Ledger) LatestCustodySeq(roots CitationRoots, rawPath string, folder bool) int {
+	p := CustodyKey(roots, rawPath)
+	if p == "" {
+		return 0
+	}
+	var seq int
+	if rec, ok := ev.latestCustody(p, false); ok && rec.Custody.Seq > seq {
+		seq = rec.Custody.Seq
+	}
+	for dir := p; dir != ""; dir = FolderOfKey(dir) {
+		if tree, ok := ev.latestCustody(dir, true); ok && tree.Custody.Seq > seq {
+			seq = tree.Custody.Seq
+		}
+	}
+	if folder {
+		for key := range ev.ByPath {
+			if _, ok := KeyInFolder(p, key); !ok {
+				continue
+			}
+			if rec, ok := ev.latestCustody(key, false); ok && rec.Custody.Seq > seq {
+				seq = rec.Custody.Seq
+			}
+			if tree, ok := ev.latestCustody(key, true); ok && tree.Custody.Seq > seq {
+				seq = tree.Custody.Seq
+			}
+		}
+	}
+	return seq
 }
 
 // ReplacesWholeFileCustody reports whether rec replaces whole-file custody on its indexed paths.

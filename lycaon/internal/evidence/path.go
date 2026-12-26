@@ -33,6 +33,43 @@ func NormalizeLedgerPath(token string) string {
 	return strings.TrimPrefix(strings.ReplaceAll(token, `\`, "/"), "./")
 }
 
+func isWindowsDriveKey(key string) bool {
+	return len(key) >= 2 && key[1] == ':'
+}
+
+// FolderOfKey is the ledger key of the folder that holds key. The active root is
+// ".", another root or session folder its label. Above these there is none.
+func FolderOfKey(key string) string {
+	if key == "" || key == "." || key == "/" ||
+		(strings.HasPrefix(key, "@") && !strings.Contains(key, "/")) ||
+		(isWindowsDriveKey(key) && (len(key) == 2 || (len(key) == 3 && key[2] == '/'))) {
+		return ""
+	}
+	return path.Dir(key)
+}
+
+// KeyInFolder is the path inside folder of the file or folder that key names.
+func KeyInFolder(folder, key string) (string, bool) {
+	if folder == "." {
+		if key == "" || key == "." || strings.HasPrefix(key, "@") || strings.HasPrefix(key, "/") || isWindowsDriveKey(key) {
+			return "", false
+		}
+		return key, true
+	}
+	if folder == "" {
+		return "", false
+	}
+	prefix := folder
+	if !strings.HasSuffix(prefix, "/") {
+		prefix += "/"
+	}
+	rel, ok := strings.CutPrefix(key, prefix)
+	if !ok || rel == "" {
+		return "", false
+	}
+	return rel, true
+}
+
 // NormalizeCitationPath maps a citation token to a repo-relative path using sandbox jail rules.
 func NormalizeCitationPath(projectDir, token string) (string, bool) {
 	_, rel, ok := ResolveCitationAbs(projectDir, token)

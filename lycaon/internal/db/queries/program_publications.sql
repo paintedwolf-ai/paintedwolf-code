@@ -29,15 +29,29 @@ UPDATE invocation_program_publications
 SET materialized = 1
 WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'committed';
 
+-- name: AbandonProgramPublication :execrows
+UPDATE invocation_program_publications
+SET state = 'abandoned'
+WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id) AND state = 'preparing';
+
 -- name: ListRecoverableProgramPublications :many
-SELECT session_id, program_id
-FROM invocation_program_publications
-WHERE state IN (
-    -- codegen:ProgramPublicationState.written:start
-    'staged', 'committed'
-    -- codegen:ProgramPublicationState.written:end
-) AND materialized = 0 AND program_id > sqlc.arg(after_program_id)
-ORDER BY program_id LIMIT sqlc.arg(page_size);
+SELECT p.session_id, p.program_id, p.state
+FROM invocation_program_publications p
+JOIN invocation_programs pr ON pr.id = p.program_id
+WHERE (
+    p.state IN (
+        -- codegen:ProgramPublicationState.written:start
+        'staged', 'committed'
+        -- codegen:ProgramPublicationState.written:end
+    )
+    OR (p.state = 'preparing' AND (
+        pr.state != 'running'
+        OR EXISTS (
+            SELECT 1 FROM invocation_program_publication_fallbacks f WHERE f.program_id = p.program_id
+        )
+    ))
+) AND p.materialized = 0 AND p.program_id > sqlc.arg(after_program_id)
+ORDER BY p.program_id LIMIT sqlc.arg(page_size);
 
 -- name: MaxPrimaryStagedProgramCustodyStart :one
 SELECT CAST(COALESCE(MAX(primary_custody_start), 0) AS INTEGER)
@@ -48,3 +62,37 @@ WHERE state = 'staged' AND session_id = ? AND primary_custody_start > 0;
 SELECT CAST(COALESCE(MAX(shared_custody_start), 0) AS INTEGER)
 FROM invocation_program_publications
 WHERE state = 'staged' AND chat_session_id = ? AND shared_custody_start > 0;
+
+-- name: InsertProgramPublicationPage :exec
+INSERT INTO invocation_program_publication_pages (program_id, page_index, page_json)
+VALUES (sqlc.arg(program_id), sqlc.arg(page_index), sqlc.arg(page_json));
+
+-- name: ListProgramPublicationPages :many
+SELECT page_index, page_json
+FROM invocation_program_publication_pages
+WHERE program_id = sqlc.arg(program_id)
+ORDER BY page_index;
+
+-- name: DeleteProgramPublicationPages :exec
+DELETE FROM invocation_program_publication_pages
+WHERE program_id = sqlc.arg(program_id);
+
+-- name: AppendProgramPublicationFallback :exec
+INSERT INTO invocation_program_publication_fallbacks (program_id, portion_index, session_id, fallback_json, fallback_digest)
+VALUES (
+    sqlc.arg(program_id),
+    COALESCE((SELECT MAX(portion_index) + 1 FROM invocation_program_publication_fallbacks WHERE program_id = sqlc.arg(program_id)), 0),
+    sqlc.arg(session_id),
+    sqlc.arg(fallback_json),
+    sqlc.arg(fallback_digest)
+);
+
+-- name: ListProgramPublicationFallbacks :many
+SELECT portion_index, fallback_json, fallback_digest
+FROM invocation_program_publication_fallbacks
+WHERE program_id = sqlc.arg(program_id) AND session_id = sqlc.arg(session_id)
+ORDER BY portion_index;
+
+-- name: DeleteProgramPublicationFallback :exec
+DELETE FROM invocation_program_publication_fallbacks
+WHERE program_id = sqlc.arg(program_id);

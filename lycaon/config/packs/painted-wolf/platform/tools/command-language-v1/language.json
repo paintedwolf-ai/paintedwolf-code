@@ -648,7 +648,7 @@
         "session_output_state_bytes-at",
         "session_output_state_bytes-over"
       ],
-      "enforcement": "Reserve retained output handles before attachment or restoration; release only after durable references and active readers are collected.",
+      "enforcement": "Reserve what storing an output holds in memory; release it when the output is recorded or discarded.",
       "overflow": "terminal structured refusal; retain earlier effects and readable durable output",
       "boundary_model": "Isolated injected-counter at/over transition. A complete program also obeys every enclosing/remaining budget; raw maxima are not independently guaranteed launch or admission sizes.",
       "memory_account": "session_output_state"

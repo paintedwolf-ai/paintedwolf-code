@@ -14,6 +14,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/egressgate"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythonhttp"
@@ -177,5 +178,28 @@ func TestGuestHTTPMethodInAdmissionAndRecord(t *testing.T) {
 				t.Fatal("only the supported method should reach the receiver")
 			}
 		})
+	}
+}
+
+// The operation that runs the guest learns of every response the guest gets.
+func TestGuestResponsesAreReportedToTheOperation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "body") }))
+	defer server.Close()
+	var reported atomic.Int32
+	ctx := evidence.WithExchangeProvenanceObserver(t.Context(), func(exchange evidence.ExchangeProvenance) {
+		if exchange.AnyOutput {
+			reported.Add(1)
+		}
+	})
+	adapter := pythonhttp.NewGuestHTTPAdapter(pyhttpfixture.Authority(t, server), "execution", "call", admissionResult{decision: pythonruntime.OperationDecision{Kind: pythonruntime.DecisionAllow}}, pythonadmission.NewMemoryEvidenceStore(), pythonruntime.NewStopLatch(nil))
+	defer adapter.CloseAll()
+	for want := int32(1); want <= 2; want++ {
+		raw, err := json.Marshal(pythonhttp.GuestHTTPRequest{URL: server.URL, Method: "GET", Stream: want == 2})
+		testutil.FailErr(t, "encode request", err)
+		_, err = adapter.HandleJSON(ctx, raw)
+		testutil.FailErr(t, "send request", err)
+		if got := reported.Load(); got != want {
+			t.Fatalf("%d responses reported after %d requests", got, want)
+		}
 	}
 }

@@ -152,9 +152,8 @@ func TestProgramFeedbackAdmitsRetainedOutputPreviews(t *testing.T) {
 	before.Close()
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore output lifetime", lifetime.Restore(t.Context()))
 	preview := strings.Repeat("diagnostic ", 128)
 	attachStream(t, f, lifetime, store, quota, id, "stdout", "output:diagnostic", preview, len(preview))
 	after, err := f.recorder.ReadProgramOutcomeFeedback(t.Context(), f.session, f.program, 1, admission)

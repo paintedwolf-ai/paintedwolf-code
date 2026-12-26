@@ -143,9 +143,8 @@ func TestReceiptDocumentWindowsLargeLedgers(t *testing.T) {
 	repeatExecutions(t, f, id, 1200)
 	quota := &outputQuota{}
 	store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+	lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 	testutil.FailErr(t, "admit output lifetime", err)
-	testutil.FailErr(t, "restore empty output set", lifetime.Restore(t.Context()))
 	attachStream(t, f, lifetime, store, quota, "repeat-520", "stdout", "output:repeat-stdout", "<line> & more", 64)
 
 	for _, scope := range []invocation.ReceiptScope{{ProgramID: f.program}, {ProgramID: f.program, ActivityID: id}} {
@@ -197,9 +196,8 @@ func TestReceiptRevisionCoversEveryVisibleChange(t *testing.T) {
 	advance("output attach", func() {
 		quota := &outputQuota{}
 		store := f.recorder.ProgramBlobStore(t.Context(), blobstore.Store{Root: t.TempDir(), Dir: tooloutput.ToolOutputSpillDir})
-		lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, quota)
+		lifetime, err := invocation.NewProgramOutputRetention(t.Context(), f.recorder, store, f.session, "", quota)
 		testutil.FailErr(t, "admit output lifetime", err)
-		testutil.FailErr(t, "restore outputs", lifetime.Restore(t.Context()))
 		attachStream(t, f, lifetime, store, quota, child.Invocation().Identity.ExecutionID, "stdout", "output:stdout", "body", 16)
 	})
 	advance("node marked untaken", func() {

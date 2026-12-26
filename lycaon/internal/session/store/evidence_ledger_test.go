@@ -723,10 +723,10 @@ func TestEvidenceLedgerStore_ExternalCustodyAndMetadataLookupBoundedWork(t *test
 
 	// Custody lookups succeed without decoding other rows or reading blobs.
 	// without decoding non-custody rows or reading blobs.
-	urls, err := store.Evidence.ExternalCustodyURLsForPaths(ctx, sess.ID, dir, []string{"saved.txt"})
-	testutil.FailErr(t, "ExternalCustodyURLsForPaths", err)
+	urls, err := externalCustody(ctx, store, sess.ID, dir, "saved.txt")
+	testutil.FailErr(t, "external custody", err)
 	if !slices.Equal(urls, []string{"https://api.external.example/v1/payload.txt"}) {
-		t.Fatalf("ExternalCustodyURLsForPaths(saved.txt) = %v, want [https://api.external.example/v1/payload.txt]", urls)
+		t.Fatalf("external custody(saved.txt) = %v, want [https://api.external.example/v1/payload.txt]", urls)
 	}
 
 	grepHandle, _, err := store.Evidence.CommitEvidenceToolResult(
@@ -835,10 +835,10 @@ func checkDownloadAfterHigherOrdinalWrite(t *testing.T, ctx context.Context, s *
 	// After reopening, alpha.txt carries only the fresh URL and a read ingests it.
 	// read as untrusted ingestion.
 	s = reopen()
-	alphaURLs, err := s.Evidence.ExternalCustodyURLsForPaths(ctx, sessA.ID, dir, []string{"alpha.txt"})
-	testutil.FailErr(t, "ExternalCustodyURLsForPaths alpha.txt", err)
+	alphaURLs, err := externalCustody(ctx, s, sessA.ID, dir, "alpha.txt")
+	testutil.FailErr(t, "external custody alpha.txt", err)
 	if !slices.Equal(alphaURLs, []string{"https://fresh-alpha.external.example/v1/fresh.txt"}) {
-		t.Fatalf("ExternalCustodyURLsForPaths(alpha.txt) = %v, want [https://fresh-alpha.external.example/v1/fresh.txt]", alphaURLs)
+		t.Fatalf("external custody(alpha.txt) = %v, want [https://fresh-alpha.external.example/v1/fresh.txt]", alphaURLs)
 	}
 
 	readAlphaHandle, _, err := s.Evidence.CommitEvidenceToolResult(
@@ -899,8 +899,7 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 		t.Fatalf("bh3 = %q, want http_response#3", bh3)
 	}
 	gh4, err := s.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sessB.ID, ProjectDir: dir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: []string{"https://gamma.external.example/v1/curl.txt"},
-		CustodyPaths: []string{"gamma.txt"},
+		Origins: []evidence.FileOrigin{{Path: "gamma.txt", URLs: []string{"https://gamma.external.example/v1/curl.txt"}}},
 	})
 	testutil.FailErr(t, "CommitProgramHTTPProvenance gamma.txt", err)
 	if gh4 != "http_response#4" {
@@ -931,12 +930,12 @@ func checkWritesAfterHigherOrdinalDownloads(t *testing.T, ctx context.Context, s
 
 	// Reopen/reload store: beta.txt and gamma.txt must be clean, while unrelated other_dl.txt keeps its external custody.
 	s = reopen()
-	if urls, err := s.Evidence.ExternalCustodyURLsForPaths(ctx, sessB.ID, dir, []string{"beta.txt", "gamma.txt"}); err != nil || len(urls) != 0 {
-		t.Fatalf("ExternalCustodyURLsForPaths(beta.txt, gamma.txt) = %v, err=%v, want empty", urls, err)
+	if urls, err := externalCustody(ctx, s, sessB.ID, dir, "beta.txt", "gamma.txt"); err != nil || len(urls) != 0 {
+		t.Fatalf("external custody(beta.txt, gamma.txt) = %v, err=%v, want empty", urls, err)
 	}
-	if urls, err := s.Evidence.ExternalCustodyURLsForPaths(ctx, sessB.ID, dir, []string{"other_dl.txt"}); err != nil ||
+	if urls, err := externalCustody(ctx, s, sessB.ID, dir, "other_dl.txt"); err != nil ||
 		!slices.Equal(urls, []string{"https://other.external.example/v1/keep.txt"}) {
-		t.Fatalf("ExternalCustodyURLsForPaths(other_dl.txt) = %v, err=%v, want [https://other.external.example/v1/keep.txt]", urls, err)
+		t.Fatalf("external custody(other_dl.txt) = %v, err=%v, want [https://other.external.example/v1/keep.txt]", urls, err)
 	}
 
 	readBetaHandle, _, err := s.Evidence.CommitEvidenceToolResult(
@@ -1013,9 +1012,9 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	`, sess.ID, testdbseed.DefaultProjectID, legacyCustodyJSON)
 	testutil.FailErr(t, "insert legacy custody row", err)
 
-	if urls, err := store.Evidence.ExternalCustodyURLsForPaths(ctx, sess.ID, dir, []string{"legacy.txt"}); err != nil ||
+	if urls, err := externalCustody(ctx, store, sess.ID, dir, "legacy.txt"); err != nil ||
 		!slices.Equal(urls, []string{"https://legacy.external.example/v0/seed.txt"}) {
-		t.Fatalf("ExternalCustodyURLsForPaths(legacy.txt) = %v, err=%v, want legacy URL", urls, err)
+		t.Fatalf("external custody(legacy.txt) = %v, err=%v, want legacy URL", urls, err)
 	}
 
 	// A whole-file write takes a later sequence than the legacy download and
@@ -1030,8 +1029,8 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 		t.Fatalf("w1 = %q, want write#1", w1)
 	}
 	store = NewSQL(sqlDB)
-	if urls, err := store.Evidence.ExternalCustodyURLsForPaths(ctx, sess.ID, dir, []string{"legacy.txt"}); err != nil || len(urls) != 0 {
-		t.Fatalf("ExternalCustodyURLsForPaths(legacy.txt) after write#1 = %v, err=%v, want empty", urls, err)
+	if urls, err := externalCustody(ctx, store, sess.ID, dir, "legacy.txt"); err != nil || len(urls) != 0 {
+		t.Fatalf("external custody(legacy.txt) after write#1 = %v, err=%v, want empty", urls, err)
 	}
 
 	// Results without custody, and partial edits, allocate no custody sequence.
@@ -1140,15 +1139,14 @@ func TestEvidenceLedgerStore_CustodySeqWorkBoundAndDurabilitySemantics(t *testin
 	if _, err := store.Evidence.CommitProgramObservation(ctx, sess.ID, "command_output", &api.CommandProgramReceipt{ID: "prog_2", ParentReceiptID: "rcpt_2", State: "exited"}, "ok\n"); err != nil {
 		t.Fatalf("CommitProgramObservation must not scan/decode custody rows, got err: %v", err)
 	}
-	if _, err := store.Evidence.ExternalCustodyURLsForPaths(ctx, sess.ID, dir, []string{"legacy.txt"}); err == nil {
-		t.Fatal("ExternalCustodyURLsForPaths must fail closed when a live custody-candidate row has corrupt metadata")
+	if _, err := externalCustody(ctx, store, sess.ID, dir, "legacy.txt"); err == nil {
+		t.Fatal("external custody must fail closed when a live custody-candidate row has corrupt metadata")
 	}
 	if _, _, err := store.Evidence.CommitEvidenceToolResult(ctx, sess.ID, dir, "write", map[string]any{"path": "legacy.txt"}, `{"path":"legacy.txt","bytes_written":4}`); err == nil {
 		t.Fatal("whole-file write commit must fail closed when allocating CustodySeq over corrupt custody metadata")
 	}
 	if _, err := store.Evidence.CommitProgramHTTPProvenance(ctx, evidence.ProgramProvenanceTarget{SessionID: sess.ID, ProjectDir: dir}, evidence.ProgramHTTPProvenance{
-		ObservedURLs: []string{"https://blocked.external.example/v1/file.txt"},
-		CustodyPaths: []string{"legacy.txt"},
+		Origins: []evidence.FileOrigin{{Path: "legacy.txt", URLs: []string{"https://blocked.external.example/v1/file.txt"}}},
 	}); err == nil {
 		t.Fatal("file-saving CommitProgramHTTPProvenance must fail closed when allocating CustodySeq over corrupt custody metadata")
 	}
