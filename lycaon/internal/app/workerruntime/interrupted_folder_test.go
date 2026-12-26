@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -366,7 +367,12 @@ func TestDiscoveryRetainsReadablePeersOfAnUnreadableConnection(t *testing.T) {
 			testutil.FailErr(t, "save sibling", err)
 			testutil.FailErr(t, "damage sibling", os.WriteFile(bad, []byte("{"), 0o600))
 			f.script.set(adapter.ConnectionServerAlive)
+			calls := make(map[string]int)
+			f.script.onSettle = func(rec adapter.RecordedConnection) { calls[rec.RootID]++ }
 			testutil.FailErr(t, "discover interrupted copy", f.engine.RecoverWorkerViews(ctx))
+			if calls[fixtureRootID] != 1 || calls["second"] != 0 {
+				t.Fatalf("initial settlement %v", calls)
+			}
 			destroy := func() error {
 				return f.engine.Workspace.DestroyWorkerWorkspace(ctx, &workspace.Binding{ID: "lost", Root: root})
 			}
@@ -386,8 +392,13 @@ func TestDiscoveryRetainsReadablePeersOfAnUnreadableConnection(t *testing.T) {
 			if variant == "repair" {
 				testutil.FailErr(t, "repair sibling", os.WriteFile(bad, raw, 0o600))
 			}
+			attempts := calls[fixtureRootID]
 			f.script.set(adapter.ConnectionDetached)
 			check()
+			check()
+			if calls[fixtureRootID] != attempts+1 || calls["second"] != 0 {
+				t.Fatalf("settled peer or repaired file revisited: %v after %d", calls, attempts)
+			}
 			b, err := f.engine.Workspace.CreateWorkerWorkspace(ctx, t.TempDir(), "new")
 			testutil.FailErr(t, "create a different worker", err)
 			testutil.FailErr(t, "release new worker", f.engine.Workspace.DestroyWorkerWorkspace(ctx, b))
@@ -396,6 +407,9 @@ func TestDiscoveryRetainsReadablePeersOfAnUnreadableConnection(t *testing.T) {
 			}
 			testutil.FailErr(t, "restore sibling before next boot", os.WriteFile(bad, raw, 0o600))
 			testutil.FailErr(t, "restart with both records", f.boot().RecoverWorkerViews(ctx))
+			if calls[fixtureRootID] != attempts+2 || calls["second"] != 1 {
+				t.Fatalf("restart did not settle both connections: %v", calls)
+			}
 			testutil.FailErr(t, "release after restart", destroy())
 			if _, err := os.Stat(file); !os.IsNotExist(err) {
 				t.Fatalf("backing after release: %v", err)
@@ -446,5 +460,42 @@ func TestWorkerRecoveryAcrossStateRootSpellings(t *testing.T) {
 				testutil.FailErr(t, "release settled worker", destroy())
 			})
 		}
+	}
+}
+
+func TestUnknownConnectionProtectsAWorkerWithOnlyARecoveryRecord(t *testing.T) {
+	f := newEngineFixture(t)
+	ctx := t.Context()
+	const job = "earlier"
+	c := f.engine.Recovery
+	testutil.FailErr(t, "save journal", c.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+		WorkerID: job, ViewID: job, ProjectID: "project", ActivePhase: recovery.PhasePreparation,
+	}))
+	testutil.FailErr(t, "save custody", c.AcquireClaim(recovery.RetentionClaim{
+		ClaimID: "hold", WorkerID: job, Kind: recovery.ClaimUnresolvedSettlement, HolderID: job,
+	}))
+	dir := filepath.Join(f.engine.BranchRoot, ".adapter", "project", "foreign", "connections")
+	testutil.FailErr(t, "seed directory", os.MkdirAll(dir, 0o700))
+	path := filepath.Join(dir, "unknown.json")
+	testutil.FailErr(t, "seed unknown", os.WriteFile(path, []byte("{"), 0o600))
+	reports, err := f.boot().Workspace.RecoverWorkerViews(ctx)
+	testutil.FailErr(t, "discover journal", err)
+	j, err := c.LoadWorkerJournal(job)
+	testutil.FailErr(t, "reload journal", err)
+	claims := unresolvedClaims(t, f.engine, job)
+	if len(reports) != 1 || reports[0].Disposition != recovery.RuntimeRefused || j.ActivePhase != recovery.PhasePreparation || len(claims) != 1 {
+		t.Fatalf("reports=%+v phase=%v claims=%+v", reports, j.ActivePhase, claims)
+	}
+	m := f.engine.Workspace
+	if _, err := m.CreateWorkerWorkspace(ctx, f.project, job); err == nil {
+		t.Fatal("reused the old address")
+	}
+	b, err := m.CreateWorkerWorkspace(ctx, f.project, "fresh")
+	testutil.FailErr(t, "provision fresh worker", err)
+	testutil.FailErr(t, "release fresh worker", m.DestroyWorkerWorkspace(ctx, b))
+	testutil.FailErr(t, "clear damaged record", os.Remove(path))
+	testutil.FailErr(t, "recover after restart", f.boot().RecoverWorkerViews(ctx))
+	if got := unresolvedClaims(t, f.engine, job); len(got) != 0 {
+		t.Fatalf("claims after recovery: %+v", got)
 	}
 }
