@@ -225,3 +225,34 @@ func TestResumeDisposedBranchesAfterUnreadableJob(t *testing.T) {
 		t.Fatalf("second folder survived cleanup: %v", err)
 	}
 }
+
+func TestPromotePreservesLaterWorkerEdits(t *testing.T) {
+	for _, scenario := range []string{"edited", "replacement"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			task := f.claim(t)
+			path := filepath.Join(task.WorkspaceRoot, "main.go")
+			testutil.FailErr(t, "edit worker", os.WriteFile(path, []byte("package sealed\n"), 0o644))
+			if won, err := f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
+				t.Fatalf("complete: won=%v err=%v", won, err)
+			}
+			if scenario == "replacement" {
+				testutil.FailErr(t, "evict", f.queue.Branches.EvictBranch(ctx, task.WorkspaceRoot))
+				testutil.FailErr(t, "replace", os.Mkdir(task.WorkspaceRoot, 0o700))
+			}
+			testutil.FailErr(t, "write later edit", os.WriteFile(path, []byte("package later\n"), 0o644))
+			q := NewSQLServices(f.db, 1)
+			q.Queue.Branches.SetWorkerWorkspaceManager(f.manager)
+			svc := &MergeService{Queue: q.Queue.reads, Branches: q.Queue.Branches, Store: q.Promotions, Workspace: f.manager, DataDir: t.TempDir()}
+			out, err := svc.PromoteOverlay(ctx, task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
+			t.Logf("promotion status=%s err=%v", out.Status, err)
+			assertFileHolds(t, path, "package later\n")
+			if out.Status == api.WorkerMergeStatusMerged {
+				assertFileHolds(t, filepath.Join(f.source, "main.go"), "package sealed\n")
+			}
+		})
+	}
+}
