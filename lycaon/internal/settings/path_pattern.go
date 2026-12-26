@@ -21,11 +21,13 @@ func PathPatternCovers(root, pattern, target string) bool {
 	if pattern == "" {
 		return false
 	}
-	pattern = path.Clean(filepath.ToSlash(pattern))
+	slashed := filepath.ToSlash(pattern)
+	hasSlash := strings.Contains(slashed, "/")
+	pattern = path.Clean(slashed)
 	if pattern == "*" || pattern == "**" || pattern == "/" {
 		return true
 	}
-	if !strings.Contains(pattern, "/") && pathglob.Match(pattern, path.Base(filepath.ToSlash(target))) {
+	if !hasSlash && pathglob.Match(pattern, path.Base(filepath.ToSlash(target))) {
 		return true
 	}
 	if !filepath.IsAbs(target) {

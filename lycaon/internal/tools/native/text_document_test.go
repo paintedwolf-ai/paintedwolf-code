@@ -178,11 +178,23 @@ type racingContentApplyGate struct {
 	newer []byte
 }
 
-func (g racingContentApplyGate) GateApply(context.Context, string, projectpaths.Resolved, *string, string, tools.ToolContext) (string, error) {
+func (g racingContentApplyGate) PrepareReview(context.Context, string, projectpaths.Resolved, tools.ToolContext) (ContentReview, error) {
+	return g, nil
+}
+
+func (g racingContentApplyGate) ApproveText(context.Context, *string, string, tools.ToolContext) (string, error) {
 	if err := os.WriteFile(g.path, g.newer, 0o644); err != nil {
 		return "", err
 	}
 	return "agent replacement\n", nil
+}
+
+func (g racingContentApplyGate) ApproveRemoval(context.Context, *string, tools.ToolContext) error {
+	return nil
+}
+
+func (g racingContentApplyGate) ApproveBinary(context.Context, *string, string, tools.ToolContext) error {
+	return nil
 }
 
 func TestNativeMutationRejectsChangeAfterOpenAndBeforeCommit(t *testing.T) {

@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -82,19 +83,48 @@ func workflowReviewCovers(review *workflowdef.PhaseContentReview, tool, root, pa
 	})
 }
 
+// PrepareReview decides once whether a file change requires review before the
+// caller chooses between text, removal, or binary handling.
+func (s *ContentApplyService) PrepareReview(ctx context.Context, tool string, resolved projectpaths.Resolved, tctx tools.ToolContext) (native.ContentReview, error) {
+	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
+	if err != nil {
+		return nil, err
+	}
+	if !need.Required {
+		return nil, nil
+	}
+	return &preparedContentReview{
+		service:  s,
+		tool:     tool,
+		resolved: resolved,
+		workflow: need.Workflow,
+	}, nil
+}
+
 // GateApply blocks until the user resolves content_apply, then returns the one
 // host-composed byte sequence the native tool may write.
 func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolved projectpaths.Resolved, before *string, after string, tctx tools.ToolContext) (string, error) {
-	need, err := s.RequiresReview(ctx, tool, resolved, tctx)
+	review, err := s.PrepareReview(ctx, tool, resolved, tctx)
 	if err != nil {
 		return "", err
 	}
-	if !need.Required {
+	if review == nil {
 		return after, nil
 	}
-	path := resolved.DisplayPath
+	return review.ApproveText(ctx, before, after, tctx)
+}
+
+type preparedContentReview struct {
+	service  *ContentApplyService
+	tool     string
+	resolved projectpaths.Resolved
+	workflow string
+}
+
+func (r *preparedContentReview) ApproveText(ctx context.Context, before *string, after string, tctx tools.ToolContext) (string, error) {
+	path := r.resolved.DisplayPath
 	// The invocation's content decisions key on the resolved destination.
-	reviewedPath := resolved.Abs
+	reviewedPath := r.resolved.Abs
 	// The person reviews the change with managed values echoed as their
 	// references; that same text keys the decision and the gate coverage.
 	maskedAfter := tctx.Effects.Secrets.ReferenceEchoes(after)
@@ -108,39 +138,70 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolv
 			return tctx.Effects.Secrets.Substitute(final)
 		}
 	}
+	final, err := r.requestApproval(ctx, fmt.Sprintf("Review edit: %s", path), maskedBefore, maskedAfter, tctx)
+	if err != nil {
+		return "", err
+	}
+	if reviewedPath != "" {
+		tctx.RecordContentApproval(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter, final.FinalAfter)
+	}
+	return tctx.Effects.Secrets.Substitute(final.FinalAfter)
+}
 
+func (r *preparedContentReview) ApproveRemoval(ctx context.Context, before *string, tctx tools.ToolContext) error {
+	path := r.resolved.DisplayPath
+	var maskedBefore *string
+	if before != nil {
+		mb := tctx.Effects.Secrets.ReferenceEchoes(*before)
+		maskedBefore = &mb
+	} else {
+		note := "Binary or non-text file"
+		maskedBefore = &note
+	}
+	_, err := r.requestApproval(ctx, fmt.Sprintf("Review removal: %s", path), maskedBefore, "", tctx)
+	return err
+}
+
+func (r *preparedContentReview) ApproveBinary(ctx context.Context, beforeSummary *string, afterSummary string, tctx tools.ToolContext) error {
+	path := r.resolved.DisplayPath
+	_, err := r.requestApproval(ctx, fmt.Sprintf("Review binary change: %s", path), beforeSummary, afterSummary, tctx)
+	return err
+}
+
+func (r *preparedContentReview) requestApproval(ctx context.Context, title string, before *string, after string, tctx tools.ToolContext) (*hitl.ContentApplyResolve, error) {
+	path := r.resolved.DisplayPath
 	payload := &hitl.ContentApplyPayload{
-		Tool:       tool,
+		Tool:       r.tool,
 		ToolCallID: tctx.Identity.ToolCallID,
 		Path:       path,
-		Before:     maskedBefore,
-		After:      maskedAfter,
-		Workflow:   need.Workflow,
+		Before:     before,
+		After:      after,
+		Workflow:   r.workflow,
 	}
-	resp, err := s.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
+	resp, err := r.service.Mgr.RequestCheckpoint(ctx, hitl.CheckpointRequest{
 		SessionID:    tctx.Identity.SessionID,
 		Kind:         api.CheckpointKindContentApply,
-		Title:        fmt.Sprintf("Review edit: %s", path),
+		Title:        title,
 		ProjectID:    tctx.Identity.ProjectID,
 		ContentApply: payload,
 	})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	release := tools.HoldForApproval(tctx.Effects.Presence, resp.CheckpointID)
-	final, err := hitl.WaitForCheckpoint(ctx, s.Mgr, resp.CheckpointID)
+	final, err := hitl.WaitForCheckpoint(ctx, r.service.Mgr, resp.CheckpointID)
 	release()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if final.ContentResult == nil {
 		switch final.Status {
 		case hitl.DecisionStatusExpired:
-			return "", fmt.Errorf("%s", hitl.ErrContentApplyExpired)
+			return nil, fmt.Errorf("%s", hitl.ErrContentApplyExpired)
 		case hitl.DecisionStatusCanceled:
-			return "", context.Canceled
+			return nil, context.Canceled
 		default:
-			return "", fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)
+			return nil, fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)
 		}
 	}
 	switch final.ContentResult.Decision {
@@ -150,13 +211,10 @@ func (s *ContentApplyService) GateApply(ctx context.Context, tool string, resolv
 			Data: map[string]any{"path": filepath.ToSlash(strings.TrimSpace(path))},
 		}
 		toolrejection.AttachUserGuidance(reject, final.ContentResult.Guidance)
-		return "", reject
+		return nil, reject
 	case api.ContentApplyApprove, api.ContentApplyApprovePartial:
-		if reviewedPath != "" {
-			tctx.RecordContentApproval(reviewedPath, stringOrEmpty(maskedBefore), maskedAfter, final.ContentResult.FinalAfter)
-		}
-		return tctx.Effects.Secrets.Substitute(final.ContentResult.FinalAfter)
+		return final.ContentResult, nil
 	default:
-		return "", fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)
+		return nil, fmt.Errorf("%s", hitl.ErrContentApplyUnresolved)
 	}
 }

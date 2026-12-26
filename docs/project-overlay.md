@@ -68,6 +68,8 @@ An unknown surface id is refused rather than given a fallback meaning. Read base
 
 ## Policy files
 
+A path pattern covers the same files in every rule: review rules, workflow review policies, and approval rules share one path-matching contract.
+
 ### `approvals.yaml` — additive tightening
 
 A repository `approvals.yaml` may add ask and deny rules, raise the posture, turn approvals back on when the device has them off, and suppress generated rationale. It cannot grant, allow, lower the posture, or turn approvals off. Saved approvals are path grants held in the device's own configuration; a repository `grants` section is refused.
