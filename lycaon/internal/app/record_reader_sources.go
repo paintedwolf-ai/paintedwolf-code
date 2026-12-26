@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -27,6 +28,7 @@ type appWorkerRosterSource struct {
 	namedWorkers func(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
 	tasks        *worker.TaskReads
 	records      *workerrecords.Store
+	touches      *workerworkspace.TouchLedger
 	reservations func(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
@@ -42,10 +44,12 @@ func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coor
 		records = r.workers.Records
 	}
 	var reservations func(context.Context, string) ([]api.BoardReservationEntry, error)
+	var touches *workerworkspace.TouchLedger
 	if r.sessions != nil && r.sessions.Manager != nil && r.sessions.Manager.Workers != nil && r.sessions.Manager.Workers.Workspaces != nil {
 		reservations = r.sessions.Manager.Workers.Workspaces.Reservations
+		touches = r.sessions.Manager.Workers.Workspaces.Touches
 	}
-	if named == nil && tasks == nil && records == nil && reservations == nil {
+	if named == nil && tasks == nil && records == nil && reservations == nil && touches == nil {
 		return nil
 	}
 	return appWorkerRosterSource{
@@ -54,6 +58,7 @@ func (r recordReaders) newWorkerRosterSource(projectID, rootSession string) coor
 		namedWorkers: named,
 		tasks:        tasks,
 		records:      records,
+		touches:      touches,
 		reservations: reservations,
 	}
 }
@@ -104,6 +109,14 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 			return rounds, msgs, nil
 		}
 	}
+}
+
+func (s appWorkerRosterSource) WorkerReadPaths(_ context.Context, jobID string) ([]string, bool, error) {
+	if s.touches == nil || strings.TrimSpace(jobID) == "" {
+		return nil, false, nil
+	}
+	paths, ok := s.touches.Lookup(jobID)
+	return paths, ok, nil
 }
 
 func (s appWorkerRosterSource) Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error) {
