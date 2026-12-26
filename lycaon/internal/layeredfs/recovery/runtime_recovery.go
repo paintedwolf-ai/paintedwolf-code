@@ -185,6 +185,15 @@ func (c *Coordinator) RecoverWorkerRuntime(ctx context.Context, workerID string)
 	}
 	report.ViewID, report.CheckpointID = j.ViewID, j.LastPublishedCheckpointID
 	report.HadRuntime = len(idents) > 0
+	if staged, err := removingBacking(j.BackingDir); err != nil {
+		return report.refuse(err)
+	} else if staged != nil {
+		if report.HadRuntime {
+			return report.refuse(ErrUnresolvedSettlement)
+		}
+		report.Disposition = RuntimeSettled
+		return report
+	}
 	if report.HadRuntime {
 		if err := noteUnreleasedRuntime(c, &j); err != nil {
 			report.Disposition, report.Reason, report.Err = RuntimeUnresolved, ReasonSalvageFailed, err
@@ -271,6 +280,9 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 	if err := proof.validate(j); err != nil {
 		return err
 	}
+	if err := proof.retireBacking(); err != nil {
+		return err
+	}
 	claims, err := c.ListClaims()
 	if err != nil {
 		return err
@@ -283,17 +295,16 @@ func (c *Coordinator) ReleaseWorkerResult(proof *WorkingProof) error {
 			}
 		}
 	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	if err := c.removeWorkerJournal(workerID); err != nil {
+		return err
+	}
 	if j.BackingDir != "" {
-		if rmErr := proof.removeBacking(); rmErr != nil {
-			errs = append(errs, rmErr)
-		}
+		return os.Remove(removalPath(j.BackingDir))
 	}
-	if len(errs) == 0 {
-		if rmErr := c.removeWorkerJournal(workerID); rmErr != nil {
-			errs = append(errs, rmErr)
-		}
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // releaseStackedClaims drops what a materialized stacked child held on its parents.

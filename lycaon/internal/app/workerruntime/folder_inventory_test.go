@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -89,11 +90,19 @@ func checkFolderInventory(t *testing.T, kind adapter.PreparationKind) {
 						}
 					}
 				}
-				testutil.FailErr(t, "save layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(dir), workspace.JobMeta{SnapshotComplete: true, Roots: roots, JobMetaPreparation: workspace.JobMetaPreparation{PreparationKind: kind}}))
+				testutil.FailErr(t, "save layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(dir), workspace.JobMeta{SnapshotComplete: true, Roots: roots, JobMetaPreparation: workspace.JobMetaPreparation{PreparationKind: kind}, JobMetaLineage: workspace.JobMetaLineage{ViewID: id}}))
 				if kind == adapter.PreparationMounted {
+					backing := filepath.Join(enginepaths.MetaDirForBranchRoot(dir), enginepaths.WorkerBacking.Name())
+					var specs []layeredfs.RootSpec
+					for _, source := range roots {
+						specs = append(specs, layeredfs.RootSpec{ID: source.ID, Label: source.Label, TrunkPath: source.Path, IsPrimary: source.IsPrimary})
+					}
+					core, err := layeredfs.New(layeredfs.Config{ViewID: id, BackingDir: backing, Roots: specs})
+					testutil.FailErr(t, "prepare mount", err)
+					testutil.FailErr(t, "disconnect mount", core.ReleaseView())
 					testutil.FailErr(t, "record idle mount", coord.AdoptRecordedView(recovery.RecordedView{
 						WorkerID: id, ViewID: id, ProjectID: testdbseed.DefaultProjectID, AdapterID: adapter.AdapterFUSELinux,
-						Mounted: true, MountPaths: []string{dir}, RuntimeViewDir: t.TempDir(),
+						Mounted: true, MountPaths: []string{dir}, RuntimeViewDir: t.TempDir(), BackingDir: backing,
 					}))
 				}
 				path := filepath.Join(base, name)

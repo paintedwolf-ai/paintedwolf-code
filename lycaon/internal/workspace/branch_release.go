@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -41,7 +43,41 @@ func removeVerifiedTree(tree verifiedTree) error {
 	if err := tree.validate(); err != nil {
 		return err
 	}
-	return os.RemoveAll(tree.root)
+	meta := enginepaths.MetaDirForBranchRoot(tree.root)
+	if _, err := os.Lstat(meta); errors.Is(err, os.ErrNotExist) {
+		// An unrecorded empty folder needs only a nonrecursive removal.
+		return os.Remove(tree.root)
+	} else if err != nil {
+		return err
+	}
+	target := filepath.Join(filepath.Base(meta), enginepaths.WorkerRemoving.Name(), "tree")
+	if err := fseffect.RenameGuarded(filepath.Dir(tree.root), filepath.Base(tree.root), target, tree.identity); err != nil {
+		return err
+	}
+	return finishTreeRemoval(tree.root)
+}
+
+func finishTreeRemoval(root string) error {
+	path := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRemoving.Name())
+	dir, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !dir.IsDir() {
+		return errors.Join(ErrBranchRetained, err)
+	}
+	tree := filepath.Join(path, "tree")
+	info, err := os.Lstat(tree)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !info.IsDir() {
+		return errors.Join(ErrBranchRetained, err)
+	}
+	if err := RefuseMountedBranch(tree); err != nil {
+		return err
+	}
+	return os.RemoveAll(tree)
 }
 
 // The caller owns the folder exclusively and has settled any view.
@@ -67,7 +103,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		}
 	}
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return nil
+		return finishTreeRemoval(root)
 	} else if err != nil {
 		return err
 	}

@@ -487,17 +487,15 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 	ctx := t.Context()
 	fx := newRecoveryFixture(t)
 	cpGit := publishGitCommitInView(t, fx, "w-git-backing", "view-git-backing", "cp-git-backing", true)
-	backingDir := filepath.Join(fx.baseDir, "backing-git-refused")
-	disconnectedStorage(t, backingDir)
-	testutil.FailErr(t, "mkdir backing", os.MkdirAll(backingDir, 0o700))
-	testutil.FailErr(t, "seed backing file", os.WriteFile(filepath.Join(backingDir, "data"), []byte("keep"), 0o600))
+	backingDir := fx.prepareRequest("view-git-backing").BackingDir
 	j, err := fx.coord.LoadWorkerJournal("w-git-backing")
 	testutil.FailErr(t, "load journal", err)
 	j.BackingDir = backingDir
 	testutil.FailErr(t, "save journal with backing dir", fx.coord.SaveWorkerJournal(j))
 
 	testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(backingDir, 0o700) })
+	staged := filepath.Join(filepath.Dir(backingDir), "removing", filepath.Base(backingDir))
+	t.Cleanup(func() { _ = os.Chmod(staged, 0o700) })
 	if err := releaseWorker(t, fx.coord, "w-git-backing"); err == nil {
 		t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
 	}
@@ -515,7 +513,7 @@ func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
 		}
 	}
 
-	testutil.FailErr(t, "restore backing permissions", os.Chmod(backingDir, 0o700))
+	testutil.FailErr(t, "restore backing permissions", os.Chmod(staged, 0o700))
 	testutil.FailErr(t, "release after restore", releaseWorker(t, coord2, "w-git-backing"))
 	_, err = coord2.CollectGarbage(ctx)
 	testutil.FailErr(t, "collect after restore", err)
@@ -756,7 +754,8 @@ func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T)
 		BackingDir:    backingDir,
 	}))
 
-	// Lock nestedDir so os.RemoveAll(backingDir) fails on the first release.
+	// Refusal after the rename must preserve custody of the remainder.
+	staged := filepath.Join(filepath.Dir(backingDir), "removing", filepath.Base(backingDir))
 	testutil.FailErr(t, "chmod nestedDir 0555", os.Chmod(nestedDir, 0o555))
 	t.Cleanup(func() { _ = os.Chmod(nestedDir, 0o755) })
 
@@ -767,11 +766,21 @@ func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T)
 		t.Fatalf("journal should remain after failed BackingDir removal, got err=%v", err)
 	}
 
-	// Restore permissions; the second release removes both BackingDir and the journal.
+	if _, err := os.Lstat(backingDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refusal left live storage: %v", err)
+	}
+	nestedDir = filepath.Join(staged, "nested")
+	if data, err := os.ReadFile(filepath.Join(nestedDir, "keep.txt")); err != nil || string(data) != "keep" {
+		t.Fatalf("staged remainder %q: %v", data, err)
+	}
+	// Model interruption after the rest of the evidence has gone.
+	for _, name := range []string{"working", "journal", "bases"} {
+		testutil.FailErr(t, "interrupt cleanup", os.RemoveAll(filepath.Join(staged, name)))
+	}
 	testutil.FailErr(t, "restore nestedDir 0755", os.Chmod(nestedDir, 0o755))
 	testutil.FailErr(t, "second ReleaseWorkerResult", releaseWorker(t, fx.coord, "w-backing-refused"))
-	if _, err := os.Stat(backingDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("BackingDir stat after second release err = %v, want os.ErrNotExist", err)
+	if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staged storage after second release err = %v, want os.ErrNotExist", err)
 	}
 	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("journal after second release err = %v, want os.ErrNotExist", err)
