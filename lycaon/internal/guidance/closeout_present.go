@@ -25,7 +25,7 @@ func LatestVisualArtifactIDsSinceUserIntent(history []api.Message, max int) []st
 	return ids
 }
 
-// PresentableVisualArtifactIDs returns every presentable still since the last
+// PresentableVisualArtifactIDs returns every still that may stand for the work since the last
 // user intent, oldest first: what a closeout presents when it names none.
 func PresentableVisualArtifactIDs(history []api.Message) []string {
 	start := api.UserIntentBoundary(history)
@@ -50,11 +50,8 @@ func PresentableVisualArtifactIDs(history []api.Message) []string {
 		if msg.Role != api.MessageRoleTool {
 			continue
 		}
-		if msg.ToolResult != nil && msg.ToolResult.Visual != nil {
-			v := msg.ToolResult.Visual
-			if v.PresentableStill() {
-				appendID(v.ID)
-			}
+		if still := msg.ToolResult.RepresentativeStill(); still != nil {
+			appendID(still.ID)
 		}
 		for _, id := range visualArtifactIDsFromWorkerProof(msg.Content) {
 			appendID(id)

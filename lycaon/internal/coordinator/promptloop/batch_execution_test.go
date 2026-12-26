@@ -155,7 +155,7 @@ func TestCompleteLegSettleToolResultFailsClosedOnWatcherLag(t *testing.T) {
 	toolCtx := tools.ToolContext{
 		Source: tools.InvocationSource{WorkerBranchRoot: root, Observations: ledger.Inventory},
 	}
-	msg := api.Message{ID: "msg-complete-leg"}
+	msg := api.Message{ID: "msg-complete-leg", ToolResult: &api.ToolResult{ToolCallID: tc.ID, Tool: tc.Name}}
 
 	entered, release := repochangetest.HoldDeliverySynced(t, root)
 

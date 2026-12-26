@@ -37,6 +37,7 @@ func (l *toolBatch) persistClassifiedToolOutcome(
 	if err != nil {
 		return history, err
 	}
+	l.Tools.designateCover(ctx, sess, sessionID, stored.ToolResult)
 	l.Projection.touchProgress(ctx, st)
 	return history, nil
 }
@@ -166,6 +167,7 @@ func (l *toolBatch) appendParallelOutcomeLocked(
 	if err := l.Projection.persistStorageSafeMessages(ctx, commit.sessionID, rows); err != nil {
 		return err
 	}
+	l.Tools.designateCover(ctx, commit.sess, commit.sessionID, stored.ToolResult)
 	l.Projection.touchProgress(ctx, commit.st)
 	out.committed = true
 	commit.stored = append(commit.stored, out)

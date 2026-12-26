@@ -643,42 +643,40 @@ func (l *toolBatch) executeOneToolCall(
 	}
 
 	run := l.Tools.executeToolCall(ctx, sess, sessionID, userPrompt, history, tc, toolCtx, taskAllowlist, doomPreCount, assistantMessageID, runCtx)
-	if !run.invoked && run.reject != nil {
-		settled, err := l.settlePreInvokeReject(ctx, run)
-		if err != nil {
-			return l.settlementHostFault(tc, assistantMessageID, run, err)
-		}
-		out := l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled.reject)
-		return attachRejectReceipt(out, settled.receipt)
-	}
-	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
-		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
-	}
 	// Policy and transcript use the same result provenance.
 	toolOrigin := api.MessageOriginTool
 	if ingestion.IsRetrievalTool(tc.Name) {
 		toolOrigin = api.MessageOriginRetrieval
 	}
+	// The content rule reads what a call returned whole, before its outcome or
+	// its size decides anything. A refusal before the call ran has only host text.
+	if run.reject == nil || run.ownerInvoked {
+		if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
+			oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
+		}}, tc.Name, tc.Args); blocked {
+			return l.withholdToolResult(ctx, sess, sessionID, tc, assistantMessageID, run, reject)
+		}
+	}
+	if !run.invoked && run.reject != nil {
+		settled, err := l.settlePreInvokeReject(ctx, run)
+		if err != nil {
+			return l.settlementHostFault(tc, assistantMessageID, run, err)
+		}
+		return l.refusePreInvokeReject(ctx, sess, sessionID, tc, assistantMessageID, settled)
+	}
+	if run.facts.Resolution() == api.ToolResultOutcomeRejected {
+		return l.settleRejectedInvocation(ctx, sess, sessionID, tc, assistantMessageID, run)
+	}
 	if refused, ok := l.fitToolOutputToProjectedWire(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, toolCtx, &run); ok {
 		return refused
 	}
-	if reject, blocked := l.Closeout.evaluateContentAnchor(ctx, sess, oar.AnchorContentToolResult, oar.ContentObservation{Segments: []oar.ContentSegment{
-		oarContentSegment(run.content, api.MessageRoleTool, toolOrigin, api.ContentAuthorityNone, api.ContentTrustTierUntrusted, tc.Name),
-	}}, tc.Name, tc.Args); blocked {
-		run.failure = rejectionFailure(reject.Code().String(), "content_policy_rejection", invocationFailureOwner(run.contract, run.captures), reject.Facts.FeedbackFor(reject.Code()).Details)
-		settled, settleErr := l.Tools.settleInvocation(ctx, run, api.InvocationStatusRejected, "content_policy", reject.Code().String(), run.captures.ownerRef)
-		if settleErr != nil {
-			return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
-		}
-		return attachRejectReceipt(l.refuseToolCall(tc, assistantMessageID, reject), settled.receipt)
-	}
-
 	if program := run.captures.commandProgram; program != nil && program.State == api.CommandProgramStateRejected {
 		run.facts = run.facts.WithOutcome(api.ToolResultOutcomeRejected).WithCode(l.Tools.storedCode(ctx, sessionID, program.StopCode))
 	}
-	toolMsg := l.Tools.composeToolResultMessage(ctx, sess, sessionID, tc, assistantMessageID, toolOrigin, &run)
+	toolMsg := l.Tools.composeToolResultMessage(ctx, sessionID, tc, assistantMessageID, toolOrigin, &run)
 	settled, settleErr := l.settleToolResult(ctx, tc, toolCtx, toolMsg, run)
 	if settleErr != nil {
+		l.Tools.discardPicture(ctx, sess, toolMsg.ToolResult, run.captures.visual)
 		return l.settlementHostFault(tc, assistantMessageID, run, settleErr)
 	}
 	run = settled
@@ -687,18 +685,23 @@ func (l *toolBatch) executeOneToolCall(
 	if run.succeeded() && l.Context.Deps.ToolObserved != nil {
 		l.Context.Deps.ToolObserved(ctx, sess, toolCtx, tc.Name)
 	}
-	if toolMsg.ToolResult != nil {
-		toolMsg.ToolResult.Invocation = run.receipt
-	}
+	out := settledToolOutcome(tc, toolMsg, run)
+	out.advanced = toolWorkflowAdvanced(tc.Name, run.facts)
+	out.outputBanner = run.outputBanner
+	out.taskCommitted = taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded())
+	out.handleEligible = sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args)
+	out.deliveries = run.captures.sourceDeliveries
+	return out
+}
+
+// settledToolOutcome binds a settled call's message to its receipt. What the
+// call did to the turn holds whether or not its text was accepted.
+func settledToolOutcome(tc api.ToolCall, toolMsg api.Message, run toolInvocation) singleToolOutcome {
+	toolMsg.ToolResult.Invocation = run.receipt
 	return singleToolOutcome{
-		advanced:          toolWorkflowAdvanced(tc.Name, run.facts),
 		toolName:          tc.Name,
 		toolMsg:           toolMsg,
-		outputBanner:      run.outputBanner,
 		completion:        run.captures.completion,
-		taskCommitted:     taskSpawnCommitted(tc.Name, toolMsg.ToolResult, run.succeeded()),
-		handleEligible:    sess != nil && toolEvidenceEligible(run, tc.Name, tc.Args),
-		deliveries:        run.captures.sourceDeliveries,
 		planItemCompleted: run.captures.planItemCompleted,
 	}
 }

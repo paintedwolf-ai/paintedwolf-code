@@ -68,17 +68,17 @@ func TestRecordedFailurePreservesProjectedEvidenceAndOriginalReject(t *testing.T
 	capture := browser.CaptureResult{Mime: contactsheet.FilmstripMime, Bytes: []byte("recording"), Timeline: &timelinearchive.Report{}}
 	err := recordedFailure(ctx, capture, original)
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
+	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["timeline"] != capture.Timeline {
 		t.Fatalf("recorded rejection=%v", err)
 	}
-	if _, exists := original.Data["recorded"]; exists {
+	if _, exists := original.Data["timeline"]; exists {
 		t.Fatal("recording mutated original rejection")
 	}
 	if effect.Visual == nil || !effect.Visual.Projected || !effect.Visual.Perceive || string(effect.Visual.Bytes) != "recording" {
 		t.Fatalf("lost projected recording: %+v", effect.Visual)
 	}
 	err = recordedFailure(tools.ToolContext{}, capture, original)
-	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["recorded"] != true || reject.Data["timeline"] != capture.Timeline {
+	if !errors.As(err, &reject) || reject.Code.String() != original.Code.String() || reject.Data["timeline"] != capture.Timeline {
 		t.Fatalf("recorded rejection without invocation effects=%v", err)
 	}
 	capture.Bytes[0] = 'X'

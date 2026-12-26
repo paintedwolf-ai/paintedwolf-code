@@ -243,7 +243,7 @@ func TestProgramRefusalVisibilitySharesDirectClassificationBeforeAdmission(t *te
 					assertVisibility := func(want api.ToolResultUiVisibility) {
 						t.Helper()
 						run := toolInvocation{content: content, captures: toolCapturesFrom(out)}
-						msg := loop.Tools.composeToolResultMessage(t.Context(), nil, "session", call, "assistant", api.MessageOriginTool, &run)
+						msg := loop.Tools.composeToolResultMessage(t.Context(), "session", call, "assistant", api.MessageOriginTool, &run)
 						if msg.ToolResult.UiVisibility != want || msg.Content != content || len(msg.ToolResult.Codes) != 0 {
 							t.Fatalf("tool result = %+v, want visibility %s", msg.ToolResult, want)
 						}

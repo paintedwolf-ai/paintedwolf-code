@@ -1,9 +1,11 @@
 package workercompletion_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/tools/surveyreceipt"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -66,6 +68,28 @@ func TestCollectPresentableVisualArtifactIDsSkipsLiveRecording(t *testing.T) {
 	digest := workercompletion.FormatWorkerDigest("implementer", "job-v", "complete", "ui done", proof, workercompletion.WorkerCompletionReport{})
 	if !strings.Contains(digest, "still-1") {
 		t.Fatalf("digest missing visuals: %q", digest)
+	}
+}
+
+// The final answer and a worker's proof offer the same pictures by themselves:
+// those of calls that did what was asked.
+func TestOnlyASuccessfulCallsPictureStandsForTheWork(t *testing.T) {
+	msgs := []api.Message{{Role: api.MessageRoleUser, Content: "show me"}}
+	var want []string
+	for _, outcome := range api.AllToolResultOutcomeValues() {
+		id := "still-" + string(outcome)
+		msgs = append(msgs, api.Message{Role: api.MessageRoleTool, Content: id, ToolResult: &api.ToolResult{
+			Outcome: outcome, Visual: &api.VisualArtifact{ID: id, Mime: "image/png", Source: api.VisualArtifactSourceCapture},
+		}})
+		if !outcome.IsUnsuccessful() {
+			want = append(want, id)
+		}
+	}
+	if got := workercompletion.CollectPresentableVisualArtifactIDs(msgs); !slices.Equal(got, want) {
+		t.Errorf("worker proof offers %v, want %v", got, want)
+	}
+	if got := guidance.PresentableVisualArtifactIDs(msgs); !slices.Equal(got, want) {
+		t.Errorf("final answer offers %v, want %v", got, want)
 	}
 }
 

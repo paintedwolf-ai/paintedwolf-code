@@ -289,11 +289,10 @@ func recordedFailure(tctx tools.ToolContext, out browser.CaptureResult, err erro
 	if !errors.As(err, &rej) {
 		return err
 	}
-	data := make(map[string]any, len(rej.Data)+2)
+	data := make(map[string]any, len(rej.Data)+1)
 	for k, v := range rej.Data {
 		data[k] = v
 	}
 	data["timeline"] = out.Timeline
-	data["recorded"] = true
 	return &toolrejection.ToolReject{Code: rej.Code, Data: data}
 }

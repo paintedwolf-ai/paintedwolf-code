@@ -21,5 +21,7 @@ func (l *toolInvocations) refuseOutputDelivery(ctx context.Context, sess *api.Se
 		data["execution_failure_class"] = run.failure.Class
 	}
 	run.failure = rejectionFailure(code.String(), api.FailureClassOwnerError, invocationFailureOwner(run.contract, run.captures), data)
+	// The model reads none of the source text the call returned.
+	run.captures.sourceDeliveries, run.captures.sourceReads = nil, nil
 	return run.refusedBy(l.rejectToolOccurrence(ctx, sess, tc, toolCtx, code, data))
 }

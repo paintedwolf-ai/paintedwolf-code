@@ -695,6 +695,17 @@ func (v VisualArtifact) PresentableStill() bool {
 	return PresentableStillVisualMime(v.Mime)
 }
 
+// RepresentativeStill is the still picture that may stand for the work: in an
+// answer that names none, in a worker's proof and on the project's cover. A
+// call that failed or was refused keeps its picture without it standing for
+// anything.
+func (t *ToolResult) RepresentativeStill() *VisualArtifact {
+	if t == nil || t.Outcome.IsUnsuccessful() || t.Visual == nil || !t.Visual.PresentableStill() {
+		return nil
+	}
+	return t.Visual
+}
+
 // ArtifactReferenceKind names a durable claim on an artifact.
 type ArtifactReferenceKind string
 
