@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/session"
@@ -150,37 +149,6 @@ func truncateMergeText(s string) string {
 	return runeclamp.CutBytes(s, max) + "\n" + runeclamp.Marker
 }
 
-func (s *MergeService) overlapJobsForPath(ctx context.Context, sessionID, path string, skipJobID string) []string {
-	if s == nil || s.Sessions == nil {
-		return nil
-	}
-	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
-	if err != nil {
-		return nil
-	}
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	var ids []string
-	for _, task := range tasks {
-		if task.ID == skipJobID {
-			continue
-		}
-		for _, root := range s.jobPromotePaths(ctx, &task, "") {
-			promote := PromoteRootsForTask(&task, s.taskRootRefs(ctx, &task))
-			files, err := expandOverlayPromoteFiles(promote, []string{root})
-			if err != nil {
-				continue
-			}
-			for _, f := range files {
-				if f == path {
-					ids = append(ids, task.ID)
-					break
-				}
-			}
-		}
-	}
-	return ids
-}
-
 func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID string, task *api.WorkerTask, mergePaths []string) (PromoteAssessment, error) {
 	if task == nil {
 		return PromoteAssessment{}, nil
@@ -197,13 +165,6 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 	defer func() { _ = baseline.Close() }()
 	var out PromoteAssessment
 	seenClean := map[string]struct{}{}
-	recordSiblingOverlap := func(rel string) {
-		if svc == nil {
-			return
-		}
-		ids := svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-		out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, ids)
-	}
 	for _, rel := range mergePaths {
 		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
 		if out.primary == nil {
@@ -216,7 +177,7 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 				seenClean[rel] = struct{}{}
 				out.CleanPaths = append(out.CleanPaths, rel)
 				out.DeletedPaths = append(out.DeletedPaths, rel)
-				recordSiblingOverlap(rel)
+
 			}
 			continue
 		}
@@ -225,17 +186,12 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			if _, ok := seenClean[rel]; !ok {
 				seenClean[rel] = struct{}{}
 				out.CleanPaths = append(out.CleanPaths, rel)
-				recordSiblingOverlap(rel)
+
 			}
 			continue
 		}
 		if verdict.isConflict {
-			conflict := verdict.conflict
-			if svc != nil {
-				conflict.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-			}
-			out.Conflicts = append(out.Conflicts, conflict)
-			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, conflict.OverlapJobIDs)
+			out.Conflicts = append(out.Conflicts, verdict.conflict)
 			continue
 		}
 		if _, ok := seenClean[rel]; !ok {
@@ -244,13 +200,15 @@ func AssessPromotePaths3Way(ctx context.Context, svc *MergeService, sessionID st
 			out.MergeResults = append(out.MergeResults, PromoteMergeResult{
 				Path: rel, Content: verdict.merged, Encoding: verdict.encoding,
 			})
-			recordSiblingOverlap(rel)
+
 		}
 	}
 	if err := out.refuseSharedTargets(promote, task); err != nil {
 		return PromoteAssessment{}, err
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out)
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out, baseline); err != nil {
+		return PromoteAssessment{}, err
+	}
 	return out, nil
 }
 

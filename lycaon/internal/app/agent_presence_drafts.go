@@ -36,13 +36,13 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 		return nil, err
 	}
 	roots := project.RootRefsFrom(p)
-	paths, err := session.InspectOverlayChanges(ctx, task, roots, "")
+	inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
 	if err != nil {
 		return nil, err
 	}
 	promote := worker.PromoteRootsForTask(task, roots)
-	files := make([]agentpresence.DraftFile, 0, len(paths))
-	for _, changed := range paths {
+	files := make([]agentpresence.DraftFile, 0, len(inspection.Paths))
+	for _, changed := range inspection.Paths {
 		// Changed paths are baseline spellings; parse them once into their
 		// structured identity against the session folder instead of
 		// re-resolving display strings against the task-active root.

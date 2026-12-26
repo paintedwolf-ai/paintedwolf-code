@@ -269,7 +269,9 @@ func TestOverlayChangedPathsFeedWorkerProof(t *testing.T) {
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
-	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	inspection, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect overlay", inspectErr)
+	changed := inspection.Paths
 	proof := workercompletion.BuildWorkerCompletionProof(nil, changed, workercompletion.SourceRevision{
 		Revision: "revision-1", RootDigest: "root-1",
 	})

@@ -406,7 +406,10 @@ func WorkspaceAtCheckpointForTest(task *api.WorkerTask, checkpointID string) boo
 	}
 	workspaceRoot := strings.TrimSpace(task.WorkspaceRoot)
 	checkpointID = strings.TrimSpace(checkpointID)
-	storeDir := CheckpointStoreDirForTask(task)
+	storeDir, err := ReadCheckpointStoreDir(task)
+	if err != nil {
+		return false
+	}
 	if workspaceRoot == "" || checkpointID == "" || storeDir == "" {
 		return false
 	}
@@ -430,5 +433,9 @@ func WorkspaceCheckpointMarkPathForTest(task *api.WorkerTask) string {
 	if task == nil {
 		return ""
 	}
-	return workspaceCheckpointMarkPath(CheckpointStoreDirForTask(task), task.WorkspaceRoot)
+	dir, err := ReadCheckpointStoreDir(task)
+	if err != nil {
+		return ""
+	}
+	return workspaceCheckpointMarkPath(dir, task.WorkspaceRoot)
 }

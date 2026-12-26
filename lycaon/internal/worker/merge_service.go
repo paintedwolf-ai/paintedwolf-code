@@ -153,7 +153,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if strings.TrimSpace(task.ParentSessionID) != sessionID {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteSessionMismatch, map[string]any{"job_id": jobID})
 	}
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && session.CheckpointStoreDirForTask(task) == "" {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{"job_id": jobID, "reason": "no isolated branch"})
 	}
 	if task.MergeStatus != api.WorkerMergeStatusPending {
@@ -177,7 +177,12 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, paths, checkpointID)
+	roots := s.taskRootRefs(ctx, task)
+	inspection, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
+	if err != nil {
+		return api.WorkerMergeResult{}, err
+	}
+	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, roots, paths, inspection.Paths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -185,10 +190,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	out.SpillHostDir = s.hostDataDirFor(task)
 	out.SuggestedPaths = taskSuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
-	entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID)
-	if entriesErr == nil {
-		attachOverlayChangedEntries(&out, entries, mergePaths)
-	}
+	attachOverlayChangedEntries(&out, inspection.Entries, mergePaths)
 	assessment, err := s.assessMerge(ctx, sessionID, task, mergePaths, checkpointID, nil)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
@@ -201,25 +203,16 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	enrichMergeChangedPaths(&out, *task, s.reports(), ctx)
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
-	if entriesErr != nil {
-		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Worker changes could not be inspected."}
-	} else {
-		s.attachSourceEvidence(ctx, task, &out, entries)
-	}
+	s.attachSourceEvidence(ctx, task, &out, inspection.Entries)
 	s.reviews.replace(jobID, assessment.checkpointPreview)
 	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
 }
 
-func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, paths []string, checkpointID string) ([]string, error) {
-	roots := s.taskRootRefs(ctx, task)
-	changed, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
-	if err != nil {
-		return nil, err
-	}
-	mergePaths := normalizeMergePaths(ctx, paths, *task, roots, checkpointID)
+func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, roots []projectroot.RootRef, paths, changed []string) ([]string, error) {
+	mergePaths := unionPromotePaths(changed)
 	if len(paths) > 0 {
-		validated, err := validatePromotePaths(task, roots, s.jobPromotePaths(ctx, task, checkpointID), mergePaths)
+		validated, err := validatePromotePaths(task, roots, mergePaths, unionPromotePaths(paths))
 		if err != nil {
 			return nil, err
 		}
@@ -331,32 +324,6 @@ func (s *MergeService) reject(ctx context.Context, code policycode.Code, data ma
 		formatter, refs = s.Reject, s.Names
 	}
 	return toolrejection.FormatDecisionReject(code, withResultRef(ctx, refs, data), formatter)
-}
-
-func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(p string) {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
-		out = append(out, p)
-	}
-	for _, p := range paths {
-		add(p)
-	}
-	if len(out) > 0 {
-		return out
-	}
-	for _, p := range session.OverlayWorkspaceChangedPaths(ctx, &task, roots, checkpointID) {
-		add(p)
-	}
-	return out
 }
 
 func (s *MergeService) taskRootRefs(ctx context.Context, task *api.WorkerTask) []projectroot.RootRef {

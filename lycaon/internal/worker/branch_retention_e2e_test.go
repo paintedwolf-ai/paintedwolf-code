@@ -130,11 +130,11 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate bool) {
 	}
 	gotChanged, err := session.InspectOverlayChanges(ctx, task, nil, "")
 	testutil.FailErr(t, "changes after rebuild", err)
-	if len(gotChanged) != len(wantChanged) {
+	if len(gotChanged.Paths) != len(wantChanged.Paths) {
 		t.Fatalf("changes after rebuild = %v want %v", gotChanged, wantChanged)
 	}
-	for i := range gotChanged {
-		if gotChanged[i] != wantChanged[i] {
+	for i := range gotChanged.Paths {
+		if gotChanged.Paths[i] != wantChanged.Paths[i] {
 			t.Fatalf("changes after rebuild = %v want %v", gotChanged, wantChanged)
 		}
 	}

@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/progress/progresstest"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -155,7 +154,7 @@ func (b liveCountsBatch) ScaffoldVarsForSession(context.Context, string) (map[st
 	return map[string]any{"coordinator_batch": map[string]any(b)}, nil
 }
 
-func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *testing.T) {
+func TestCountsForSessionRefreshesWorkerAndBatchFacts(t *testing.T) {
 	session := &api.Session{ID: "coord", ProjectID: "project"}
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	ledger := &liveCountsLedger{tasks: []api.WorkerTask{
@@ -167,10 +166,6 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers: ledger, Workflows: batchFacts,
-		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string {
-			t.Fatal("lightweight counts read overlay contents")
-			return nil
-		},
 	})
 	delivered := []string{"result-one"}
 	state.SetDeliveredWorkerIDs(func(_ context.Context, sessionID string) ([]string, error) {

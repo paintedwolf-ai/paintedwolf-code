@@ -8,6 +8,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,22 +22,41 @@ type PromotePathOrder struct {
 	PromoteOrderNote string
 }
 
-func (s *MergeService) pendingOverlayByID(ctx context.Context, sessionID, jobID string) *api.WorkerTask {
+// Each assessment uses the same pending jobs and files for overlap and order.
+type promotionSiblings struct {
+	byID   map[string]*api.WorkerTask
+	byPath map[string][]string
+}
+
+func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip string) (promotionSiblings, error) {
 	if s == nil || s.Sessions == nil {
-		return nil
+		return promotionSiblings{}, nil
 	}
 	tasks, err := s.Sessions.ListPendingOverlayPromote(ctx, sessionID)
 	if err != nil {
-		return nil
+		return promotionSiblings{}, err
 	}
-	jobID = strings.TrimSpace(jobID)
-	for _, task := range tasks {
-		if task.ID == jobID {
-			cp := task
-			return &cp
+	out := promotionSiblings{byID: make(map[string]*api.WorkerTask), byPath: make(map[string][]string)}
+	for i := range tasks {
+		task := &tasks[i]
+		if task.ID == skip {
+			continue
+		}
+		roots := s.taskRootRefs(ctx, task)
+		inspection, err := session.InspectOverlayChanges(ctx, task, roots, "")
+		if err != nil {
+			return promotionSiblings{}, fmt.Errorf("inspect pending worker %s: %w", task.ID, err)
+		}
+		files, err := expandOverlayPromoteFiles(PromoteRootsForTask(task, roots), inspection.Paths)
+		if err != nil {
+			return promotionSiblings{}, fmt.Errorf("enumerate pending worker %s: %w", task.ID, err)
+		}
+		out.byID[task.ID] = task
+		for _, f := range files {
+			out.byPath[f] = append(out.byPath[f], task.ID)
 		}
 	}
-	return nil
+	return out, nil
 }
 
 func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.WorkerTask, rel string) (promotePathVerdict, bool) {
@@ -60,7 +80,7 @@ func siblingVerdictForPath(ctx context.Context, svc *MergeService, task *api.Wor
 func computePathPromoteOrder(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	pending promotionSiblings,
 	task *api.WorkerTask,
 	rel string,
 	baseline *workspacebaseline.Reader,
@@ -88,7 +108,7 @@ func computePathPromoteOrder(
 	branch := branchText.content
 
 	if verdict.isConflict {
-		return simulateCleanAfter(ctx, svc, sessionID, task, rel, baseline, branch, siblingIDs)
+		return simulateCleanAfter(ctx, svc, pending, task, rel, baseline, branch, siblingIDs)
 	}
 	if verdict.noop {
 		return out
@@ -97,7 +117,7 @@ func computePathPromoteOrder(
 	var blockedBy []string
 	inconclusive := false
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
+		sibTask := pending.byID[sibID]
 		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
 		if !ok {
 			inconclusive = true
@@ -141,7 +161,7 @@ func tierAPathOrder(rel string, siblingIDs []string) PromotePathOrder {
 func simulateCleanAfter(
 	ctx context.Context,
 	svc *MergeService,
-	sessionID string,
+	pending promotionSiblings,
 	task *api.WorkerTask,
 	rel string,
 	baseline *workspacebaseline.Reader,
@@ -161,7 +181,7 @@ func simulateCleanAfter(
 	simulated := primaryText.content
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
-		sibTask := svc.pendingOverlayByID(ctx, sessionID, sibID)
+		sibTask := pending.byID[sibID]
 		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
 		if !ok || sibVerdict.noop || sibVerdict.isConflict {
 			continue
@@ -187,46 +207,50 @@ func enrichAssessmentPromoteOrders(
 	svc *MergeService,
 	sessionID string,
 	task *api.WorkerTask,
-	assessment *PromoteAssessment,
-) {
-	if assessment == nil || task == nil {
-		return
+	assessment *PromoteAssessment, baseline *workspacebaseline.Reader,
+) error {
+	if len(assessment.CleanPaths) == 0 && len(assessment.Conflicts) == 0 {
+		return nil
 	}
-	baseline, err := workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
+	pending, err := svc.promotionSiblings(ctx, sessionID, task.ID)
 	if err != nil {
-		return
+		return err
 	}
-	defer func() { _ = baseline.Close() }()
-	assessment.PathOrders = nil
-
-	addOrder := func(rel string, verdict promotePathVerdict, siblings []string) {
-		order := computePathPromoteOrder(ctx, svc, sessionID, task, rel, baseline, verdict, siblings)
-		if order.Order == api.WorkerPromoteOrderIndependent && order.PromoteOrderNote == "" && len(siblings) == 0 {
+	if len(pending.byPath) == 0 {
+		return nil
+	}
+	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
+	addOrder := func(rel string, conflict *PromoteConflict) {
+		siblings := pending.byPath[rel]
+		if len(siblings) == 0 {
 			return
 		}
+		assessment.OverlapJobIDs = idset.UnionSorted(assessment.OverlapJobIDs, siblings)
+		if conflict != nil {
+			conflict.OverlapJobIDs = siblings
+		}
+		// A checkpoint without a text baseline can establish overlap but cannot simulate order.
+		if baseline == nil {
+			assessment.PathOrders = append(assessment.PathOrders, tierAPathOrder(rel, siblings))
+			return
+		}
+		var verdict promotePathVerdict
+		if conflict != nil {
+			verdict = promotePathVerdict{isConflict: true, conflict: *conflict}
+		} else {
+			verdict = assessPromotePath3Way(ctx, promote, task, rel, baseline)
+		}
+		order := computePathPromoteOrder(ctx, svc, pending, task, rel, baseline, verdict, siblings)
 		assessment.PathOrders = append(assessment.PathOrders, order)
 	}
-
-	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
 	for _, rel := range assessment.CleanPaths {
-		var siblings []string
-		if svc != nil {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-		}
-		if len(siblings) == 0 {
-			continue
-		}
-		verdict := assessPromotePath3Way(ctx, promote, task, rel, baseline)
-		addOrder(rel, verdict, siblings)
+		addOrder(rel, nil)
 	}
-	for _, c := range assessment.Conflicts {
-		verdict := promotePathVerdict{isConflict: true, conflict: c}
-		siblings := c.OverlapJobIDs
-		if svc != nil && len(siblings) == 0 {
-			siblings = svc.overlapJobsForPath(ctx, sessionID, c.Path, task.ID)
-		}
-		addOrder(c.Path, verdict, siblings)
+	for i := range assessment.Conflicts {
+		c := &assessment.Conflicts[i]
+		addOrder(c.Path, c)
 	}
+	return nil
 }
 
 func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {

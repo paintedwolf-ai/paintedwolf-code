@@ -141,7 +141,10 @@ func ClearWorkspaceCheckpointMark(task *api.WorkerTask) error {
 	if workspaceRoot == "" {
 		return nil
 	}
-	storeDir := CheckpointStoreDirForTask(task)
+	storeDir, err := ReadCheckpointStoreDir(task)
+	if err != nil {
+		return err
+	}
 	unlock := lockWorkspaceMark(workspaceRoot)
 	defer unlock()
 	return clearWorkspaceCheckpointMarkAllLocked(storeDir, workspaceRoot)

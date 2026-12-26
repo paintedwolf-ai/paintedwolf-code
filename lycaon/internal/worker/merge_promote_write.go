@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -181,8 +180,11 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	fullPaths := s.jobPromotePaths(ctx, in.task, in.checkpointID)
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
+	inspection, err := session.InspectOverlayChanges(ctx, in.task, s.taskRootRefs(ctx, in.task), in.checkpointID)
+	if err != nil {
+		return err
+	}
+	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, inspection.Paths, in.checkpointID, nil)
 	if err != nil {
 		return err
 	}
@@ -338,10 +340,6 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			primary = readPromotePrimary(promote, task, rel)
 		}
 		pc := convertCheckpointConflict(store, primary, conf, rel)
-		if svc != nil {
-			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
-		}
 		out.Conflicts = append(out.Conflicts, pc)
 	}
 	for _, raw := range mergePaths {
@@ -351,7 +349,9 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out)
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out, nil); err != nil {
+		return PromoteAssessment{}, true, err
+	}
 	return out, true, nil
 }
 

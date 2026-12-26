@@ -489,7 +489,11 @@ func TestI6ClaimRefusesMutationOnNonENOENTInvalidationFailure(t *testing.T) {
 		t.Fatalf("expected completed workspace to be marked (applied %d entries)", got)
 	}
 
-	markDir := filepath.Join(filepath.Dir(session.CheckpointStoreDirForTask(completed)), "workspace-marks")
+	dir, readErr := session.ReadCheckpointStoreDir(completed)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	markDir := filepath.Join(filepath.Dir(dir), "workspace-marks")
 	testutil.FailErr(t, "chmod mark dir read-only", os.Chmod(markDir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(markDir, 0o700) })
 

@@ -126,10 +126,10 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 	testutil.FailErr(t, "inspect current baseline", err)
 	got, err := InspectOverlayChanges(t.Context(), legacyTask, roots, "")
 	testutil.FailErr(t, "inspect legacy baseline", err)
-	if !slices.Equal(got, want) {
+	if !slices.Equal(got.Paths, want.Paths) {
 		t.Fatalf("legacy promotion paths = %v, want %v", got, want)
 	}
-	if !slices.Equal(got, []string{"@shared/made.txt", "@shared/same.txt", "keep.txt"}) {
+	if !slices.Equal(got.Paths, []string{"@shared/made.txt", "@shared/same.txt", "keep.txt"}) {
 		t.Fatalf("promotion paths = %v", got)
 	}
 }

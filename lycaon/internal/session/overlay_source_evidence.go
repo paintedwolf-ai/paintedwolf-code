@@ -3,7 +3,6 @@ package session
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -22,13 +21,11 @@ func OverlaySourceProofWithWorkspaces(
 	declaredCommand string,
 	current workercompletion.SourceRevision,
 ) (workercompletion.WorkerCompletionProof, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	entries, err := InspectOverlayChangedEntries(ctx, task, nil, "")
+	inspection, err := InspectOverlayChanges(ctx, task, nil, "")
 	if err != nil {
 		return workercompletion.WorkerCompletionProof{}, err
 	}
-	return OverlaySourceProofForEntries(workspaces, task, entries, childMessages, runs, declaredCommand, current)
+	return OverlaySourceProofForEntries(workspaces, task, inspection.Entries, childMessages, runs, declaredCommand, current)
 }
 
 // OverlaySourceProofForEntries assesses the same inspected changes as the merge preview.

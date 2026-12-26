@@ -73,7 +73,7 @@ func (r *Runtime) workerReportInput(ctx context.Context, task *wire.WorkerTask, 
 	var workspaceChanges *workercompletion.WorkspaceChangeObservation
 	if session.OverlayWorkspaceAvailable(task) {
 		changed, changeErr := session.InspectOverlayChanges(ctx, task, projectRoots, "")
-		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed, Err: changeErr}
+		workspaceChanges = &workercompletion.WorkspaceChangeObservation{Paths: changed.Paths, Err: changeErr}
 	}
 	bounds, err := manager.Workers.WorkerSummaryFinalizeOpts(ctx, child)
 	if err != nil {

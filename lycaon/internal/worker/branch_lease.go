@@ -409,7 +409,14 @@ func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLea
 		return nil, fmt.Errorf("worker branch access unavailable")
 	}
 	task, exists := s.Queue.Get(jobID)
-	checkpointed := exists && task != nil && session.CheckpointStoreDirForTask(task) != ""
+	checkpointed := false
+	if exists && task != nil {
+		dir, err := session.ReadCheckpointStoreDir(task)
+		if err != nil {
+			return nil, err
+		}
+		checkpointed = dir != ""
+	}
 	if checkpointed {
 		if err := session.SyncTaskCheckpointToWorkspace(task, s.taskRootRefs(ctx, task)); err != nil {
 			return nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)

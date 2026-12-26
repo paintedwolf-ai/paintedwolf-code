@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -218,5 +219,73 @@ func TestCheckpointPromotionSingleStageCleanAndStage1Resolutions(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(secondary, "guide.md")); err != nil || string(got) != "# Guide\n" {
 		t.Fatalf("secondary guide.md = %q (err=%v)", got, err)
+	}
+}
+
+// Listing children runs with the claim held, before the final inspection.
+type promotionChildren struct {
+	onClaim func()
+}
+
+func (p promotionChildren) ListPendingOverlayPromote(context.Context, string) ([]api.WorkerTask, error) {
+	return nil, nil
+}
+func (p promotionChildren) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
+	p.onClaim()
+	return nil, nil
+}
+
+func TestFailedCheckpointListingKeepsTheResult(t *testing.T) {
+	for _, when := range []string{"plan", "finish", "empty"} {
+		t.Run(when, func(t *testing.T) {
+			seed := func(t *testing.T, file string) { writeProject(t, file, "base\n") }
+			edit := workerWrites("worker\n")
+			if when == "empty" {
+				edit = func(*testing.T, *layeredfs.Core) {}
+			}
+			result := newSharedFileResult(t, seed, edit, func(*testing.T, string) {})
+			task, ok := result.queue.Get(result.jobID)
+			if !ok {
+				t.Fatal("pending checkpoint missing")
+			}
+			meta := enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot)
+			broken := false
+			fail := func() {
+				if broken {
+					t.Fatal("plan continued with inaccessible topology")
+				}
+				if when == "finish" {
+					got, err := os.ReadFile(result.file)
+					testutil.FailErr(t, "read applied file", err)
+					if string(got) != "worker\n" {
+						t.Fatalf("expected change before final listing, got %q", got)
+					}
+				}
+				testutil.FailErr(t, "move checkpoint record", os.Rename(meta, meta+".held"))
+				broken = true
+			}
+			if when == "plan" {
+				fail()
+			} else {
+				result.service.Sessions = promotionChildren{onClaim: fail}
+			}
+			out, err := result.service.PromoteOverlay(t.Context(), "parent", result.jobID, api.PromoteOverlayInput{})
+			if !broken || err == nil || out.Status == api.WorkerMergeStatusMerged || out.OverlayPromotion != nil {
+				t.Fatalf("broken %v, promotion %s, error %v", broken, out.Status, err)
+			}
+			testutil.FailErr(t, "restore checkpoint record", os.Rename(meta+".held", meta))
+			got, err := os.ReadFile(result.file)
+			testutil.FailErr(t, "read project after failed listing", err)
+			if string(got) != "base\n" {
+				t.Fatalf("project left changed: %q", got)
+			}
+			pending, ok := result.queue.Get(result.jobID)
+			if !ok || pending.MergeStatus != api.WorkerMergeStatusPending || pending.WorkspaceRoot != task.WorkspaceRoot {
+				t.Fatalf("pending checkpoint lost: %+v", pending)
+			}
+			if _, err := os.Stat(task.WorkspaceRoot); err != nil {
+				t.Fatalf("worker folder unavailable: %v", err)
+			}
+		})
 	}
 }

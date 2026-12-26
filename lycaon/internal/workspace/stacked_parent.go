@@ -170,7 +170,10 @@ func openBranchParentLayers(ctx context.Context, services *layeredServices, bran
 		layers, _, err := services.recovery.OpenCheckpointChainLayers(ctx, parentIDs)
 		return layers, parentIDs, err
 	}
-	storeDir := branchCheckpointStoreDir(branchRoot, meta, parentIDs[0])
+	storeDir, err := branchCheckpointStoreDir(branchRoot, meta, parentIDs[0])
+	if err != nil {
+		return nil, parentIDs, err
+	}
 	if storeDir == "" {
 		return nil, parentIDs, nil
 	}

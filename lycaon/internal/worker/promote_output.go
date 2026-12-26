@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -313,8 +314,11 @@ func (s *MergeService) assessChildRebase(ctx context.Context, sessionID string, 
 		return PromoteAssessment{}, err
 	}
 	defer lease.Release()
-	paths := s.jobPromotePaths(ctx, &child, "")
-	return s.assessMerge(ctx, sessionID, &child, paths, "", nil)
+	inspection, err := session.InspectOverlayChanges(ctx, &child, s.taskRootRefs(ctx, &child), "")
+	if err != nil {
+		return PromoteAssessment{}, err
+	}
+	return s.assessMerge(ctx, sessionID, &child, inspection.Paths, "", nil)
 }
 
 func (s *MergeService) childOverlaysOf(ctx context.Context, sessionID, parentOverlayID string) ([]api.WorkerTask, error) {

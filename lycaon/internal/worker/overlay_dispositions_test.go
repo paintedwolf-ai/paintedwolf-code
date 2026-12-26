@@ -207,8 +207,8 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	// Host-observed changed paths must match the independent outside diff verbatim.
 	inspected, err := session.InspectOverlayChanges(ctx, task, nil, "")
 	testutil.FailErr(t, "InspectOverlayChanges", err)
-	sort.Strings(inspected)
-	if !reflect.DeepEqual(inspected, wantPaths) {
+	sort.Strings(inspected.Paths)
+	if !reflect.DeepEqual(inspected.Paths, wantPaths) {
 		t.Fatalf("InspectOverlayChanges = %v, want outside diff %v", inspected, wantPaths)
 	}
 
