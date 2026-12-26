@@ -815,3 +815,20 @@ func TestUnreadablePrerequisitePreventsIdle(t *testing.T) {
 		}
 	}
 }
+
+func TestDamagedQueuedWorkerCannotSustainWholeSetWait(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := t.Context()
+	w := f.createWorker(t, "queued", "c-q", "path-explorer", "read", "")
+	f.enqueueAndAdmit(t, w, "job-q", api.WorkerStatusPending, api.TaskScope{Mode: api.TaskScopeModeRead}, "", nil)
+	_, err := f.db.ExecContext(ctx, "UPDATE workers SET criteria_json='[null]' WHERE id=?", w.ID)
+	testutil.FailErr(t, "damage criteria", err)
+	if job, err := f.queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "reader", ExecutionTarget: api.ExecutionTargetLocal}); job != nil || !errors.Is(err, worker.ErrNoPendingJobs) {
+		t.Fatalf("claim=%+v error=%v", job, err)
+	}
+	r := f.read(t)
+	wait := r.WholeSetWait("")
+	if wait.Satisfied || wait.InterruptReason == workeroutcomes.WaitInterruptNone || r.Work().QueuedCount != 0 {
+		t.Fatalf("unclaimable job: work=%+v wait=%+v", r.Work(), wait)
+	}
+}
