@@ -678,13 +678,13 @@ func TestLiveDirectoryAndFileCreationRefusalReviewParity(t *testing.T) {
 
 type controllablePendingCheckpoints struct {
 	cannedWriteRootCheckpoints
-	mu            sync.Mutex
-	requests      []hitl.CheckpointRequest
-	states        map[string]*hitl.CheckpointResponse
-	onRequest     func(req hitl.CheckpointRequest)
-	pollErrors    map[string]int
-	transientErr  error
-	permanentErrs map[string]error
+	mu               sync.Mutex
+	requests         []hitl.CheckpointRequest
+	states           map[string]*hitl.CheckpointResponse
+	onRequest        func(req hitl.CheckpointRequest)
+	pollErrors       map[string]int
+	transientErr     error
+	permanentErrs    map[string]error
 	suppressed       map[string]bool
 	suppressedChecks int
 	polls            map[string]int
