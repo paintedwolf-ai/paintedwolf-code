@@ -169,7 +169,7 @@ func TestSweepRequiresKnownAge(t *testing.T) {
 		Evict: func(ctx context.Context, root string) error {
 			return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil)
 		},
-		Now:   func() time.Time { return now },
+		Now: func() time.Time { return now },
 	}
 	cfg := Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour}
 	report, err := Sweep(t.Context(), deps, cfg)
