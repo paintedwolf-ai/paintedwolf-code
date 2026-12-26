@@ -32,7 +32,7 @@ func (r *perFolderRegistry) ListForProject(_ context.Context, projectDir string,
 		cp = projectDir
 	}
 	allowed, scoped := r.byPath[cp]
-	all := r.MockRegistry.List(categories...)
+	all := r.List(categories...)
 	if !scoped {
 		return all
 	}
