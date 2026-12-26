@@ -3,11 +3,26 @@ package orchestration_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/conditions"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testutil/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
+	"github.com/lycaon/lycaon/internal/testutil/workflowtest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workertopology"
+	"github.com/lycaon/lycaon/internal/workflow"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -298,5 +313,346 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 	}
 	if res.StageOutputs["path-explorer"] != "Supervisor summary" || res.StageOutputs["code-reviewer"] != "code-reviewer summary" {
 		t.Fatalf("unexpected supervisor outputs: %+v", res.StageOutputs)
+	}
+}
+
+func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testing.T) {
+	patterns := []struct {
+		name      string
+		spec      orchestration.TopologySpec
+		seedUnits []orchestration.TopologyUnit
+	}{
+		{
+			name: "pipeline",
+			spec: orchestration.TopologySpec{
+				Pattern: orchestration.TopologyPipeline,
+				Task:    "partial pipeline",
+				Pipeline: &orchestration.PipelineSpec{
+					Stages: []orchestration.PipelineStage{
+						{Name: "prep", AgentProfile: "path-explorer"},
+						{Name: "build", AgentProfile: "code-reviewer", InputFrom: []string{"prep"}},
+					},
+				},
+			},
+			seedUnits: []orchestration.TopologyUnit{
+				{ID: "u-prep", WorkID: "prep", AgentType: "path-explorer", Prompt: "prep", Phase: "prep", Status: api.LegStatusPending},
+				{ID: "u-build", WorkID: "build", AgentType: "code-reviewer", Prompt: "build", Phase: "build", Status: api.LegStatusPending},
+			},
+		},
+		{
+			name: "supervisor",
+			spec: orchestration.TopologySpec{
+				Pattern: orchestration.TopologySupervisor,
+				Task:    "partial supervisor",
+				Supervisor: &orchestration.SupervisorSpec{
+					Strategy:   orchestration.TeamStrategySequential,
+					ProfileIDs: []string{"path-explorer", "code-reviewer", "researcher"},
+				},
+			},
+			seedUnits: []orchestration.TopologyUnit{
+				{ID: "u-sup", WorkID: "Supervisor", AgentType: "path-explorer", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
+				{ID: "u-w1", WorkID: "code-reviewer", AgentType: "code-reviewer", ParentID: "u-sup", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
+				{ID: "u-w2", WorkID: "researcher", AgentType: "researcher", ParentID: "u-sup", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
+			},
+		},
+		{
+			name: "fan_out",
+			spec: orchestration.TopologySpec{
+				Pattern: orchestration.TopologyFanOut,
+				Task:    "partial fan_out",
+				FanOut: &orchestration.FanOutSpec{
+					ProfileID: "path-explorer",
+					Subtasks:  []string{"one", "two"},
+				},
+			},
+			seedUnits: []orchestration.TopologyUnit{
+				{ID: "u-0", WorkID: "subtask-0", AgentType: "path-explorer", Prompt: "one", Phase: "prep", Status: api.LegStatusPending},
+				{ID: "u-1", WorkID: "subtask-1", AgentType: "path-explorer", Prompt: "two", Phase: "prep", Status: api.LegStatusPending},
+			},
+		},
+		{
+			name: "pack",
+			spec: orchestration.TopologySpec{
+				Pattern: orchestration.TopologyPack,
+				Task:    "partial pack",
+				Pack: &orchestration.PackSpec{
+					ProfileID: "path-explorer",
+					Count:     2,
+				},
+			},
+			seedUnits: []orchestration.TopologyUnit{
+				{ID: "u-0", WorkID: "probe-0", AgentType: "path-explorer", Prompt: "partial pack", Phase: "prep", Status: api.LegStatusPending},
+				{ID: "u-1", WorkID: "probe-1", AgentType: "path-explorer", Prompt: "partial pack", Phase: "prep", Status: api.LegStatusPending},
+			},
+		},
+	}
+
+	for _, tc := range patterns {
+		for stopAfter := 1; stopAfter < len(tc.seedUnits); stopAfter++ {
+			t.Run(fmt.Sprintf("%s/after_%d", tc.name, stopAfter), func(t *testing.T) {
+				ctx := t.Context()
+				f := newReworkFixture(t)
+				run, err := f.wfMgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+					WorkflowID: "rework-flow", WorkflowVersion: "1.0.0",
+				})
+				testutil.FailErr(t, "start run", err)
+
+				// Pre-create only the first stopAfter units to simulate a crash mid-CreateBatch.
+				initialRuntime := workertopology.New(f.records, f.queue, f.tasks)
+				_, createdSeed, err := initialRuntime.CreateBatch(ctx, orchestration.TopologyBatch{
+					SessionID:       f.sess.ID,
+					ProjectID:       f.sess.ProjectID,
+					WorkspacePath:   f.dir,
+					Task:            tc.spec.Task,
+					Pattern:         tc.spec.Pattern,
+					Status:          orchestration.TopologyBatchActive,
+					WorkflowID:      run.WorkflowID,
+					WorkflowVersion: run.WorkflowVersion,
+					WorkflowRunID:   run.ID,
+				}, tc.seedUnits[:stopAfter])
+				testutil.FailErr(t, "seed partial batch", err)
+
+				// Fresh runtime + orchestrator simulates restart.
+				restartedRuntime := workertopology.New(f.records, f.queue, f.tasks)
+				var mu sync.Mutex
+				dispatchedByWorkID := map[string]int{}
+				var createdLater []orchestration.TopologyUnit
+				w := &supervisorPauseWorkers{
+					TopologyWorkers: restartedRuntime,
+					onCreate: func(_ context.Context, _ orchestration.TopologyBatch, units []orchestration.TopologyUnit) error {
+						mu.Lock()
+						createdLater = append(createdLater, units...)
+						mu.Unlock()
+						return nil
+					},
+					onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+						u, uErr := restartedRuntime.GetUnit(dCtx, batchID, unitID)
+						if uErr != nil {
+							return nil, uErr
+						}
+						mu.Lock()
+						dispatchedByWorkID[u.WorkID]++
+						mu.Unlock()
+						return workertopologytest.DispatchAndSettle(dCtx, restartedRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
+							Status:  "complete",
+							Summary: u.WorkID + " done",
+						})
+					},
+				}
+				agentReg := orchestration.NewMemoryAgentRegistry()
+				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+				orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+					Workers: w,
+					Agents:  agentReg,
+					Workflows: &orchestration.WorkflowRunLifecycle{
+						Runs:     f.wfMgr.Store.Runs,
+						Starts:   f.wfMgr.Starts,
+						Controls: f.wfMgr.Controls,
+						Policy:   f.wfMgr.Policy,
+						Topology: f.wfMgr.Phases,
+					},
+				})
+
+				req := orchestration.RunRequest{
+					SessionID: f.sess.ID,
+					Topology:  tc.spec,
+					Input: map[string]any{
+						"project_id":       f.sess.ProjectID,
+						"project_dir":      f.dir,
+						"workflow_run_id":  run.ID,
+						"workflow_id":      run.WorkflowID,
+						"workflow_version": run.WorkflowVersion,
+					},
+				}
+				_, err = orch.Run(ctx, req)
+				testutil.FailErr(t, "run after partial batch creation", err)
+
+				for _, seed := range tc.seedUnits {
+					if dispatchedByWorkID[seed.WorkID] != 1 {
+						t.Fatalf("work key %q dispatched %d times, want 1 (all=%v)", seed.WorkID, dispatchedByWorkID[seed.WorkID], dispatchedByWorkID)
+					}
+				}
+				if tc.name == "supervisor" {
+					supStoredID := createdSeed[0].ID
+					for _, later := range createdLater {
+						if later.ParentID != supStoredID {
+							t.Fatalf("later supervisor worker %q ParentID = %q, want stored supervisor ID %q", later.WorkID, later.ParentID, supStoredID)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+const supervisorWorkflowYAML = `
+id: sup-flow
+version: 1.0.0
+name: Supervisor Flow
+topology_id: sup-topo
+phases:
+  - id: coordinate
+    activity_label: Coordinate
+    bind_topology_stage: supervisor
+    gates: [topology_stage_complete]
+    next: done
+  - id: done
+    activity_label: Done
+    terminal: true
+controls:
+  phase_advance: host
+`
+
+const supervisorTopologyYAML = `
+id: sup-topo
+pattern: supervisor
+supervisor:
+  strategy: sequential
+  profile_ids:
+    - path-explorer
+    - code-reviewer
+`
+
+func TestSupervisorBoundWorkflowPhaseAdvancesStraightAndAcrossRestart(t *testing.T) {
+	for _, withRestart := range []bool{false, true} {
+		name := "straight"
+		if withRestart {
+			name = "restart"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			sqlDB := testdbfixture.Open(t, "sup-flow-"+name+".db")
+			dir := t.TempDir()
+			testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+			sessStore := store.NewSQL(sqlDB)
+			sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+
+			manifest, err := workflowdef.ParseManifestYAML([]byte(supervisorWorkflowYAML))
+			testutil.FailErr(t, "parse supervisor workflow", err)
+			manifest = workflowdef.FinalizeManifest(manifest)
+			reg := workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+				workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
+			})
+			wfStore := workflowpersistence.New(sqlDB)
+			wfMgr := workflow.NewManager(wfStore, sessStore, reg, nil)
+			workflowtest.WireBlueprintDeps(wfMgr, dir)
+			condReg, err := conditions.NewDefaultRegistry(conditionstest.Dependencies())
+			testutil.FailErr(t, "conditions registry", err)
+			wfMgr.SetConditionRegistry(condReg)
+
+			records := workerrecords.New(sqlDB)
+			services := worker.NewSQLServices(sqlDB, 10)
+			services.Queue.SetWorkflowDomains(&worker.WorkflowDomains{Runs: wfMgr.Policy, Tasks: wfMgr.Fanout})
+
+			wfUnitID := extpacks.WorkflowUnitIDPrefix + "sup-flow"
+			topoUnitID := extpacks.TopologyUnitID("sup-topo")
+			cat := &extpacks.EffectiveCatalog{
+				Loaded: map[string]extpacks.UnitEffective{
+					wfUnitID: {
+						Unit: extpacks.Unit{
+							ID: wfUnitID, Kind: extpacks.KindWorkflow,
+							RelPath: "workflows/sup-flow/workflow.yaml",
+							Raw:     []byte(supervisorWorkflowYAML),
+						},
+					},
+					topoUnitID: {
+						Unit: extpacks.Unit{
+							ID: topoUnitID, Kind: extpacks.KindTopology,
+							RelPath: "workflows/_topologies/sup-topo.yaml",
+							Raw:     []byte(supervisorTopologyYAML),
+						},
+					},
+				},
+			}
+
+			run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+				WorkflowID: "sup-flow", WorkflowVersion: "1.0.0",
+			})
+			testutil.FailErr(t, "start sup-flow", err)
+
+			var mu sync.Mutex
+			dispatchCount := map[string]int{}
+			pauseOnce := withRestart
+
+			newOrch := func() *orchestration.OrchestratorImpl {
+				topoRuntime := workertopology.New(records, services.Queue, services.Tasks)
+				w := &supervisorPauseWorkers{
+					TopologyWorkers: topoRuntime,
+					onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+						u, uErr := topoRuntime.GetUnit(dCtx, batchID, unitID)
+						if uErr != nil {
+							return nil, uErr
+						}
+						mu.Lock()
+						dispatchCount[u.WorkID]++
+						mu.Unlock()
+						settled, sErr := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, services.Queue, services.Tasks, batchID, unitID, api.WorkerResult{
+							Status:  "complete",
+							Summary: u.WorkID + " finished",
+						})
+						if sErr != nil {
+							return nil, sErr
+						}
+						if pauseOnce && u.WorkID == "Supervisor" {
+							pauseOnce = false
+							if _, pErr := wfMgr.Controls.Pause(dCtx, run.ID, "paused mid-supervisor"); pErr != nil {
+								return nil, pErr
+							}
+						}
+						return settled, nil
+					},
+				}
+				agentReg := orchestration.NewMemoryAgentRegistry()
+				testutil.FailErr(t, "load agent registry", orchestration.LoadRequiredAgentRegistry(ctx, agentReg))
+				return orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+					Workers: w,
+					Agents:  agentReg,
+					Catalog: func() (*extpacks.EffectiveCatalog, error) { return cat, nil },
+					Workflows: &orchestration.WorkflowRunLifecycle{
+						Runs:     wfMgr.Store.Runs,
+						Starts:   wfMgr.Starts,
+						Controls: wfMgr.Controls,
+						Policy:   wfMgr.Policy,
+						Topology: wfMgr.Phases,
+					},
+				})
+			}
+
+			req := orchestration.RunRequest{
+				SessionID:       sess.ID,
+				WorkflowID:      "sup-flow",
+				WorkflowVersion: "1.0.0",
+				Input: map[string]any{
+					"project_id":       sess.ProjectID,
+					"project_dir":      dir,
+					"workflow_run_id":  run.ID,
+					"workflow_id":      run.WorkflowID,
+					"workflow_version": run.WorkflowVersion,
+				},
+			}
+
+			if withRestart {
+				_, err = newOrch().Run(ctx, req)
+				if _, ok := runstate.IsNotRunnable(err); !ok {
+					t.Fatalf("first run before restart err = %v, want NotRunnableError", err)
+				}
+				_, err = wfMgr.Controls.Resume(ctx, run.ID)
+				testutil.FailErr(t, "resume before restart", err)
+			}
+
+			_, err = newOrch().Run(ctx, req)
+			testutil.FailErr(t, "run supervisor workflow to completion", err)
+
+			finalRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
+			testutil.FailErr(t, "get final run", err)
+			if finalRun.CurrentPhase != "done" || finalRun.Status != api.WorkflowRunStatusComplete {
+				t.Fatalf("final run = (%q, %q), want (done, complete)", finalRun.CurrentPhase, finalRun.Status)
+			}
+			if dispatchCount["Supervisor"] != 1 || dispatchCount["code-reviewer"] != 1 {
+				t.Fatalf("dispatch counts = %v, want each worker started once", dispatchCount)
+			}
+		})
 	}
 }

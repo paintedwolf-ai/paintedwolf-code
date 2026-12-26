@@ -50,23 +50,15 @@ func AdvancePhaseErrorDetails(err error) (string, int64, bool) {
 	return strings.TrimSpace(advanceErr.fromPhase), advanceErr.revision, true
 }
 
-func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string, state *runState, stage string) error {
-	var fromPhase string
-	var fromRevision int64
-	if o != nil && o.workflows != nil && strings.TrimSpace(runID) != "" {
-		if run, err := o.workflows.Runs.Get(ctx, runID); err == nil && run != nil {
+func (o *OrchestratorImpl) advanceAfterTopologyRecord(ctx context.Context, runID string) error {
+	run, err := o.workflows.Topology.TryAutoAdvance(ctx, runID)
+	if err != nil {
+		var fromPhase string
+		var fromRevision int64
+		if run != nil {
 			fromPhase = strings.TrimSpace(run.CurrentPhase)
 			fromRevision = run.Revision
 		}
-	}
-	if fromPhase == "" && state != nil && stage != "" {
-		if phases := state.stagePhases[stage]; len(phases) == 1 {
-			for phase := range phases {
-				fromPhase = strings.TrimSpace(phase)
-			}
-		}
-	}
-	if _, err := o.workflows.Topology.TryAutoAdvance(ctx, runID); err != nil {
 		return &advancePhaseError{fromPhase: fromPhase, revision: fromRevision, err: err}
 	}
 	return nil
@@ -104,5 +96,5 @@ func (o *OrchestratorImpl) markTopologyPatternComplete(
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, runID, map[string]string{stage: output}, nil, designForkCriterion); err != nil {
 		return err
 	}
-	return o.advanceAfterTopologyRecord(ctx, runID, state, stage)
+	return o.advanceAfterTopologyRecord(ctx, runID)
 }

@@ -149,7 +149,7 @@ func (o *OrchestratorImpl) setupPackBatch(
 	phase := boundPhaseForStage(state, TopologyBindStagePack)
 	return o.ensureWorkflowBatch(ctx, "", batch, keys, func(key string) TopologyUnit {
 		return buildPackUnit(profileID, task, phase, byKey[key])
-	}, state, false)
+	}, state)
 }
 
 func buildPackUnit(profileID, task, phase string, index int) TopologyUnit {

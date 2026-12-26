@@ -144,7 +144,7 @@ func (o *OrchestratorImpl) setupFanOutBatch(
 	return o.ensureWorkflowBatch(ctx, "", batch, keys, func(key string) TopologyUnit {
 		i := byKey[key]
 		return buildFanOutUnit(profileID, fanSpec.Subtasks[i], task, phase, i)
-	}, state, false)
+	}, state)
 }
 
 func buildFanOutUnit(profileID, subtask, task, phase string, index int) TopologyUnit {

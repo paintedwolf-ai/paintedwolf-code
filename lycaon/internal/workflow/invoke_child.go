@@ -383,10 +383,6 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 	if err != nil || current == nil || current.Status.IsTerminal() {
 		return
 	}
-	vars, err := m.Runs.GetScaffoldVars(ctx, current.ID)
-	if err != nil {
-		vars = map[string]any{}
-	}
 	now := time.Now().UTC()
 	reason := strings.TrimSpace(cause.Error())
 	current.Status = api.WorkflowRunStatusPaused
@@ -394,7 +390,7 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 	current.PausedAt = &now
 	current.UpdatedAt = now
 	boundary := runstate.NewCommandBoundary(current, current.Revision, "paused", current.CurrentPhase, reason)
-	if err := m.Journal.Commit(ctx, current, "recovery_hold", struct{ Reason string }{Reason: reason}, vars, &boundary, "", runstate.WorkerMutation{HoldPending: true}, nil); err != nil {
+	if err := m.Journal.Commit(ctx, current, "recovery_hold", struct{ Reason string }{Reason: reason}, nil, &boundary, "", runstate.WorkerMutation{HoldPending: true}, nil); err != nil {
 		slog.WarnContext(ctx, "workflow recovery could not persist hold", "run_id", current.ID, "error", err)
 		return
 	}

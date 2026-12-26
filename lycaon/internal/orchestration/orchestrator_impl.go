@@ -436,11 +436,7 @@ func (o *OrchestratorImpl) runPipeline(ctx context.Context, req RunRequest, wf *
 			if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, waveOutputs, waveWorkers, ""); err != nil {
 				return nil, err
 			}
-			stageName := ""
-			if len(results) > 0 {
-				stageName = results[0].stage
-			}
-			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID, state, stageName); err != nil {
+			if err := o.advanceAfterTopologyRecord(ctx, state.workflowRunID); err != nil {
 				return nil, err
 			}
 		}
@@ -503,14 +499,7 @@ func (o *OrchestratorImpl) markCompletedPipelineStages(ctx context.Context, stag
 	if err := o.workflows.Topology.RecordTopologyStages(ctx, state.workflowRunID, completed, workerIDs, ""); err != nil {
 		return err
 	}
-	stageName := ""
-	for _, stage := range stages {
-		if state.completed[stage.Name] {
-			stageName = stage.Name
-			break
-		}
-	}
-	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID, state, stageName)
+	return o.advanceAfterTopologyRecord(ctx, state.workflowRunID)
 }
 
 func pipelineProjectDir(req RunRequest) (string, error) {
@@ -599,7 +588,7 @@ func (o *OrchestratorImpl) ensurePipelineBatch(
 	}
 	id, _, err := o.ensureWorkflowBatch(ctx, batchID, batch, keys, func(key string) TopologyUnit {
 		return buildPipelineUnit(byName[key], req.Topology, state.outputs, state)
-	}, state, true)
+	}, state)
 	return id, err
 }
 
