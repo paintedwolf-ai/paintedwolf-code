@@ -117,3 +117,57 @@ func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
 	}
 	testutil.FailErr(t, "finish first worker", f.mgr.DestroyWorkerWorkspace(t.Context(), old))
 }
+
+func TestPlacementSweepLosesItsFolderDuringSettlement(t *testing.T) {
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	project := volume.Dir(t, "project")
+	writeTree(t, project, map[string]string{"file": "base"})
+	for _, replaceProject := range []bool{false, true} {
+		f := newPlacementFixture(t, Filesystem{CloneFile: testvolume.CopyAsClone})
+		binding, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, "worker")
+		testutil.FailErr(t, "start worker", err)
+		folder := enginepaths.WorkerPlacementFolderOf(binding.Root)
+		if folder == "" {
+			t.Fatal("expected a placed branch")
+		}
+		address := folder
+		if replaceProject {
+			address = filepath.Dir(binding.Root)
+		}
+		swapped := false
+		settle := func(context.Context, string, string) error {
+			testutil.FailErr(t, "disconnect", os.Rename(address, address+".original"))
+			if replaceProject {
+				testutil.FailErr(t, "create sibling", os.Mkdir(address+".other", 0o700))
+				testutil.FailErr(t, "substitute link", os.Symlink(filepath.Base(address)+".other", address))
+			}
+			writeTree(t, binding.Root, map[string]string{"foreign": "untouched"})
+			swapped = true
+			return nil
+		}
+		load := func(context.Context) (map[string]struct{}, error) { return nil, nil }
+		var removed int
+		if replaceProject {
+			removed, err = ReconcileSandboxRoots(t.Context(), f.mgr.branchRoot, nil, settle, load)
+		} else {
+			removed, err = ReconcileStaleSandboxes(t.Context(), f.mgr.branchRoot, project, settle, load)
+		}
+		data, readErr := os.ReadFile(filepath.Join(binding.Root, "foreign"))
+		if !swapped || !errors.Is(err, ErrBranchVolumeUnavailable) || removed != 0 || readErr != nil || string(data) != "untouched" {
+			t.Errorf("sweep after swap (project=%t): swapped=%t removed=%d err=%v data=%q read=%v", replaceProject, swapped, removed, err, data, readErr)
+		}
+		testutil.FailErr(t, "disconnect replacement", os.RemoveAll(address))
+		if replaceProject {
+			testutil.FailErr(t, "remove sibling", os.RemoveAll(address+".other"))
+		}
+		testutil.FailErr(t, "reconnect", os.Rename(address+".original", address))
+		data, err = os.ReadFile(filepath.Join(binding.Root, "file"))
+		if err != nil || string(data) != "base" {
+			t.Fatalf("original tree changed: data=%q err=%v", data, err)
+		}
+		testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	}
+}
