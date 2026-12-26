@@ -46,6 +46,8 @@ type QueueActionOptions = {
   dependsOnChain?: boolean;
   /** Marks an arrange mutation whose in-flight status keeps the transient hold active. */
   arrangeMutation?: boolean;
+  /** Marks a transient arrange-hold request whose host handler skips expected_revision. */
+  transientHold?: boolean;
   /** Called only when this step actually runs and succeeds. */
   onSuccess?: () => void;
 };
@@ -79,7 +81,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       const targetId = arrangeSessionId;
       void runQueueAction(
         (s, c, sid, rev) => setQueueHold(s, c, sid, true, true, rev),
-        { targetSessionId: targetId, dependsOnChain: false },
+        { targetSessionId: targetId, dependsOnChain: false, transientHold: true },
       );
       return;
     }
@@ -93,7 +95,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
           if (releaseEpoch !== holdEpoch) return Promise.resolve(undefined);
           return setQueueHold(s, c, sid, false, true, rev);
         },
-        { targetSessionId: targetId, dependsOnChain },
+        { targetSessionId: targetId, dependsOnChain, transientHold: true },
       );
     }
   };
@@ -138,7 +140,11 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
           : seenRevision;
         const draft = await action(deps.appStore, client, sessionId, expectedRevision);
         if (draft && typeof draft.revision === "number") {
-          chainRevision = draft.revision;
+          if (!options.transientHold || draft.revision <= expectedRevision + 1) {
+            chainRevision = draft.revision;
+          } else {
+            chainRevision = undefined;
+          }
         }
         if (arrangeMutation) {
           failedHold = false;

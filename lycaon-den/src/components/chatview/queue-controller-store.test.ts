@@ -422,4 +422,83 @@ describe("createQueueController with real store and queue actions", () => {
 
     dispose();
   });
+
+  it("does not let a transient hold response mask a concurrent revision bump before send", async () => {
+    const appStore = createAppStore();
+    appStore.actions.setCurrentSession(makeSession("chat-a"));
+    const items = [{ id: "a", submitted_by: "u1", text: "first", created_at: "2026-01-01T00:00:00Z" }];
+    appStore.actions.setQueueDraft("chat-a", appStore.state.sessionViewEpoch, {
+      queue_items: items,
+      hold: false,
+      sending: false,
+      revision: 5,
+    });
+
+    let hostRevision = 5;
+    let hostArranging = false;
+    const calls: QueueMutateRequest[] = [];
+    const onSend = vi.fn();
+    let resolveRelease!: (draft: QueueDraft) => void;
+
+    const client = {
+      getSessionQueue: vi.fn(async (): Promise<QueueDraft> => ({
+        queue_items: [
+          { id: "p0", submitted_by: "u1", text: "inserted-before", created_at: "2026-01-01T00:00:02Z" },
+          ...items,
+        ],
+        hold: hostArranging,
+        sending: false,
+        revision: hostRevision,
+      })),
+      updateSessionQueue: vi.fn(async (_sessionId: string, body: QueueMutateRequest): Promise<QueueDraft> => {
+        calls.push(body);
+        if (body.op === "hold" && body.transient) {
+          hostArranging = Boolean(body.hold);
+          if (!body.hold) {
+            // Concurrent writer bumped hostRevision from 6 to 7 before this release ran.
+            hostRevision = 8;
+            return await new Promise<QueueDraft>((resolve) => {
+              resolveRelease = resolve;
+            });
+          }
+          hostRevision += 1;
+          return { queue_items: items, hold: hostArranging, sending: false, revision: hostRevision };
+        }
+        if (body.expected_revision !== hostRevision) {
+          throw new LycaonApiError("stale revision", 409, API_ERROR_CODE.QUEUE_REVISION_CONFLICT);
+        }
+        hostRevision += 1;
+        return { queue_items: items, hold: false, sending: body.op === "send", revision: hostRevision };
+      }),
+    };
+    activeClient = stubClient(client);
+
+    const [sessionId] = createSignal("chat-a");
+    let dispose!: () => void;
+    const queue = createRoot((d) => {
+      dispose = d;
+      return createQueueController({ appStore, sessionId, onSend });
+    });
+
+    flush(() => queue.beginArrange());
+    await flushPromises();
+    expect(appStore.state.queueDraft?.revision).toBe(6);
+
+    // User closes arrange and clicks Send while still seeing revision 6.
+    flush(() => queue.endArrange());
+    const sendPromise = queue.send();
+    await flushPromises();
+
+    resolveRelease({ queue_items: items, hold: false, sending: false, revision: 8 });
+    expect(await sendPromise).toBe(false);
+    await flushPromises();
+
+    // Send must carry the user's seen revision (6), receive 409, refresh to 8, and not fire onSend.
+    expect(calls.at(-1)).toEqual({ op: "send", expected_revision: 6 });
+    expect(client.getSessionQueue).toHaveBeenCalledTimes(1);
+    expect(appStore.state.queueDraft?.revision).toBe(8);
+    expect(onSend).not.toHaveBeenCalled();
+
+    dispose();
+  });
 });
