@@ -78,13 +78,6 @@ type Facts struct {
 	HoldersUnresolved bool
 }
 
-// HasUnlandedBase reports whether the worker's stacked base is still unsettled
-// (neither landed nor rejected), so any checkpoint-backed lane preparation
-// still carries that base's unlanded changes.
-func (f Facts) HasUnlandedBase() bool {
-	return f.BaseResultID != "" && f.BaseChange != ChangeLanded && f.BaseChange != ChangeRejected
-}
-
 // Selection is the chosen workspace for the next round.
 type Selection struct {
 	Action         Action     `json:"action"`
