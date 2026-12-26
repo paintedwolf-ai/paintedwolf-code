@@ -840,7 +840,7 @@ describe("QueuePopover unsaved edits outlive the editor and card", () => {
     await flushPromises();
 
     // Window 2 starts arranging on the host; its updated draft arrives in idle Window 1.
-    const heldByOther = await host.client.request<QueueDraft>("POST", "/v1/sessions/chat-idle/queue", {
+    const heldByOther = await host.client.updateSessionQueue("chat-idle", {
       op: "hold",
       hold: true,
       transient: true,
