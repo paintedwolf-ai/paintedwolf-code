@@ -136,8 +136,8 @@ func TestValidatedHistoryContinuityMatrixOnRealStore(t *testing.T) {
 		if decGen.State != HistoryContinuityGenerationChanged || !decGen.ReprojectCanonical {
 			t.Fatalf("expected GenerationChanged, got %+v", decGen)
 		}
-		if decGen.AffectedOrdThrough != covered.Ord || len(decGen.Receipts) != 1 || decGen.Receipts[0].OrdThrough != covered.Ord {
-			t.Fatalf("summary receipt must stay scoped to covered ord %d, got %+v", covered.Ord, decGen)
+		if decGen.AffectedOrdFrom != 1 || decGen.AffectedOrdThrough != covered.Ord {
+			t.Fatalf("generation change must stay scoped to covered ord 1..%d, got %+v", covered.Ord, decGen)
 		}
 
 		// Backwards sequence clock -> Unprovable
@@ -280,10 +280,8 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	if decDisjoint.State != HistoryContinuityRetainedSourceChanged || !decDisjoint.ReprojectCanonical {
 		t.Fatalf("structured edit must invalidate, got %+v", decDisjoint)
 	}
-	if len(decDisjoint.Receipts) != 2 ||
-		decDisjoint.Receipts[0].OrdFrom != 3 || decDisjoint.Receipts[0].OrdThrough != 3 ||
-		decDisjoint.Receipts[1].OrdFrom != 8 || decDisjoint.Receipts[1].OrdThrough != 8 {
-		t.Fatalf("expected 2 disjoint receipts [3..3] and [8..8] excluding untouched 4..7, got %+v", decDisjoint.Receipts)
+	if decDisjoint.AffectedOrdFrom != 3 || decDisjoint.AffectedOrdThrough != 8 {
+		t.Fatalf("expected affected span [3..8], got %+v", decDisjoint)
 	}
 
 	// Unordered ordinals must fail closed as Unprovable.
@@ -302,7 +300,7 @@ func TestValidatedHistoryFullyCoveredAppendStructuredEditAndDisjointReceipts(t *
 	decInsert, err := ValidateHistoryContinuityFromSnapshot(&prior8, snap8, "recall=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate unexplained insertion", err)
 	if decInsert.State != HistoryContinuityRetainedSourceChanged || !decInsert.ReprojectCanonical ||
-		len(decInsert.Receipts) != 1 || decInsert.Receipts[0].OrdFrom != 5 || decInsert.Receipts[0].OrdThrough != 5 {
+		decInsert.AffectedOrdFrom != 5 || decInsert.AffectedOrdThrough != 5 {
 		t.Fatalf("unexplained insertion at ord 5 must invalidate [5..5], got %+v", decInsert)
 	}
 }
@@ -389,8 +387,9 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 
 		// Turn 2: clean next send carries disjoint [3..3] and [8..8] receipts and passes break ledger.
 		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
+		_, receipts2 := req2.Provenance.History.Transition(req1.Provenance.History, req1.Provenance.History.Present)
 		var sawOrd3, sawOrd8 bool
-		for _, rc := range req2.Provenance.Receipts {
+		for _, rc := range receipts2 {
 			if rc.OrdFrom <= 5 && rc.OrdThrough >= 5 {
 				t.Fatalf("receipt %+v must NOT cover untouched gap ordinal 5", rc)
 			}
@@ -402,7 +401,7 @@ func TestValidatedHistoryNextSendDisjointReceiptsAndSummaryScopeOnBreakLedger(t 
 			}
 		}
 		if !sawOrd3 || !sawOrd8 {
-			t.Fatalf("expected disjoint receipts [3..3] and [8..8], got %+v", req2.Provenance.Receipts)
+			t.Fatalf("expected disjoint receipts [3..3] and [8..8], got %+v", receipts2)
 		}
 		obs2Clean := ledgerClean.Observe(scope, req2, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheReadInputTokens: 300, CacheCreationInputTokens: 500}, t0.Add(10*time.Second), t0.Add(11*time.Second), false)
 		testutil.FailErr(t, "validate clean disjoint edit next send", providerwire.ValidateBreakLedger(obs2Clean))
@@ -474,7 +473,7 @@ func TestValidatedHistorySummaryPublicationReceiptNeverWaivesRetainedEdit(t *tes
 		}))
 
 		req2 := fitNextSendWithStandingPrompt(t, ctx, svc, sess, 2)
-		for _, rc := range req2.Provenance.Receipts {
+		for _, rc := range req2.Provenance.History.TransitionReceipts(req1.Provenance.History, req1.Provenance.History.Present) {
 			if rc.Kind == modelcall.ReceiptSummaryPublished && rc.OrdThrough > 2 {
 				t.Fatalf("summary receipt must not cover retained rows beyond ord 2: %+v", rc)
 			}
@@ -532,9 +531,6 @@ func TestServiceProjectConcurrentEditAndPublishRaceConsistency(t *testing.T) {
 		if proj2[i].ID != proj1[i].ID || proj2[i].Content != proj1[i].Content {
 			t.Fatalf("pure append mutated prefix at index %d: before=%+v after=%+v", i, proj1[i], proj2[i])
 		}
-	}
-	if receipts := svc.continuity.takePendingReceipts(sess.ID); len(receipts) != 0 {
-		t.Fatalf("expected no change receipts on pure append, got %+v", receipts)
 	}
 	if prior2, ok := svc.continuity.priorSnapshot(sess.ID); !ok || prior2.LastRetainedOrd != 6 || prior2.TranscriptSeq <= prior1.TranscriptSeq {
 		t.Fatalf("expected prior to advance to ord 6 after pure append, got ok=%v prior1=%+v prior2=%+v", ok, prior1, prior2)
@@ -815,9 +811,6 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		if !ok || priorAfter.TranscriptSeq != priorNewest.TranscriptSeq {
 			t.Fatalf("stored prior regressed from %d to %+v", priorNewest.TranscriptSeq, priorAfter)
 		}
-		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
-			t.Fatalf("interleaved older snapshots must not queue stale receipts, got %+v", leaked)
-		}
 	})
 
 	t.Run("failed render does not advance prior or leak receipts onto unrelated later edits", func(t *testing.T) {
@@ -899,10 +892,7 @@ func TestInterleavedProjectionsAndFailedRenderDoNotRegressOrLeakReceipts(t *test
 		}
 		svc.compactionStore = origCompaction
 
-		// Failed render MUST NOT have queued any receipt or advanced prior!
-		if leaked := svc.continuity.takePendingReceipts(sess.ID); len(leaked) != 0 {
-			t.Fatalf("failed render leaked receipts %+v", leaked)
-		}
+		// Failed render MUST NOT have advanced prior!
 		priorAfterFail, ok := svc.continuity.priorSnapshot(sess.ID)
 		if !ok || priorAfterFail.TranscriptSeq != priorBefore.TranscriptSeq {
 			t.Fatalf("failed render advanced prior from %d to %+v", priorBefore.TranscriptSeq, priorAfterFail)
@@ -1057,9 +1047,8 @@ func TestFullBoundedTailAppendsAndToolPairBoundary(t *testing.T) {
 			if len(dec.AppendedRows) != 1 || dec.AppendedRows[0].Ord != int64(nextOrd) {
 				t.Fatalf("step %d: expected exactly 1 appended row ord=%d, got %+v", step, nextOrd, dec.AppendedRows)
 			}
-			if len(dec.Receipts) != 1 || dec.Receipts[0].Kind != modelcall.ReceiptTailCutoffAdvanced ||
-				dec.Receipts[0].OrdFrom != int64(step) || dec.Receipts[0].OrdThrough != int64(step) {
-				t.Fatalf("step %d: expected lawful ReceiptTailCutoffAdvanced [%d..%d], got %+v", step, step, step, dec.Receipts)
+			if dec.AffectedOrdFrom != int64(step) || dec.AffectedOrdThrough != int64(step) {
+				t.Fatalf("step %d: expected evicted span [%d..%d], got %+v", step, step, step, dec)
 			}
 
 			prior, err = SnapshotFromHistorySnapshot(snapNext, "recall=true", t0.Add(time.Duration(step)*time.Minute))
@@ -1254,15 +1243,29 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 
 	dec, err := ValidateHistoryContinuityFromSnapshot(&prior, nextSnap, "recall=true", t0.Add(time.Minute), 5*time.Minute)
 	testutil.FailErr(t, "validate gapped eviction + concurrent retained edit", err)
-	if dec.State != HistoryContinuityRetainedSourceChanged || !dec.ReprojectCanonical {
-		t.Fatalf("expected RetainedSourceChanged, got %+v", dec)
+	if dec.State != HistoryContinuityRetainedSourceChanged || !dec.ReprojectCanonical ||
+		dec.AffectedOrdFrom != 7 || dec.AffectedOrdThrough != 7 {
+		t.Fatalf("expected RetainedSourceChanged at [7..7], got %+v", dec)
 	}
 
-	// Must have 3 disjoint receipts preserving independent causes:
+	// HistoryCutState transition must emit 3 disjoint receipts preserving independent causes:
 	// [1..2] tail_cutoff_advanced, [4..5] tail_cutoff_advanced, [7..7] lineage_changed.
 	// NONE may cover retained intent ordinal 3 in the gap!
+	key := cutoffKey{provider: "anthropic", model: "claude-sonnet", window: 131072}
+	prevState := buildHistoryCutState(requestBuild{
+		key:             key,
+		canonicalSource: priorRows,
+	}, priorRows, priorRows, false)
+	curState := buildHistoryCutState(requestBuild{
+		key:             key,
+		tail:            markRow(priorRows[5]),
+		tailDim:         cutoffLimitRows,
+		canonicalSource: nextSnap.Canonical,
+	}, nextSnap.Canonical, nextSnap.Canonical, false)
+	_, receipts := curState.Transition(prevState, true)
+
 	var sawEvict12, sawEvict45, sawEdit7 bool
-	for _, rc := range dec.Receipts {
+	for _, rc := range receipts {
 		if rc.OrdFrom <= 3 && rc.OrdThrough >= 3 {
 			t.Fatalf("disjoint eviction/edit receipt must NEVER span retained intent ord 3: %+v", rc)
 		}
@@ -1277,7 +1280,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 		}
 	}
 	if !sawEvict12 || !sawEvict45 || !sawEdit7 {
-		t.Fatalf("expected disjoint receipts [1..2] tail, [4..5] tail, [7..7] lineage; got %+v", dec.Receipts)
+		t.Fatalf("expected disjoint receipts [1..2] tail, [4..5] tail, [7..7] lineage; got %+v", receipts)
 	}
 
 	// Verify on providerwire.PromptCacheLedger + ValidateBreakLedger:
@@ -1289,7 +1292,7 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 	}
 	scope := observability.PromptCacheScope{SessionID: "gap-sess", AgentID: "coordinator", ProviderID: "anthropic", Model: "claude-sonnet"}
 
-	buildLedgerReq := func(rows []api.Message, receipts []modelcall.PromptChangeReceipt, seq uint64) modelcall.CompletionRequest {
+	buildLedgerReq := func(rows []api.Message, recs []modelcall.PromptChangeReceipt, seq uint64) modelcall.CompletionRequest {
 		msgs := make([]api.Message, 0, len(rows)+1)
 		msgs = append(msgs, api.Message{ID: "standing-sys", Role: api.MessageRoleSystem, Content: "Standing.", PromptCacheBreakpoint: api.PromptCacheTierStanding})
 		for i, r := range rows {
@@ -1307,12 +1310,12 @@ func TestDisjointEvictionsAroundRetainedIntentAndConcurrentGapEditOnBreakLedger(
 				AttemptID:   fmt.Sprintf("gap-att-%d", seq),
 			},
 		}
-		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, receipts)
+		attachFittedProvenance(&req, "gap-sess", modelcall.HistoryCutFacts{Generation: 0}, modelcall.HistoryCutState{}, recs)
 		return req
 	}
 
 	req1 := buildLedgerReq(priorRows, nil, 1)
-	req2Clean := buildLedgerReq(nextSnap.Canonical, dec.Receipts, 2)
+	req2Clean := buildLedgerReq(nextSnap.Canonical, receipts, 2)
 
 	ledgerClean := providerwire.NewPromptCacheLedger()
 	obs1 := ledgerClean.Observe(scope, req1, policy, modelcall.TokenUsage{Present: true, PromptTokens: 800, CacheCreationInputTokens: 800}, t0, t0.Add(time.Second), false)
@@ -2025,7 +2028,7 @@ func ValidateHistoryContinuity(
 	viewCurrent := currentView != nil
 	if prior.CoveredThroughOrd > 0 {
 		if compactionStore == nil {
-			return unprovableDecision(1, prior.CoveredThroughOrd, "compaction_store_unavailable"), nil
+			return unprovableDecision(1, prior.CoveredThroughOrd), nil
 		}
 		cur, err := compactionStore.CompactionViewCurrent(ctx, sessionID, prior.CoveredThroughOrd, prior.CoveredThroughID, prior.SourceSeq)
 		if err != nil {

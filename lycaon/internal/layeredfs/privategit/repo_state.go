@@ -51,11 +51,10 @@ func expectedPrivateGitLocations(mgr *Manager, view *managedView, viewID, repoRe
 		return nil
 	}
 	repoRel = cleanSlashRel(repoRel)
-	key := sanitizeRepoKey(repoRel)
-	backingGitDir := filepath.Join(mgr.cfg.BackingDir, "views", viewID, "private-git", key, ".git")
+	backingGitDir := privateGitDirUnder(mgr.cfg.BackingDir, viewID, repoRel)
 	locs := []string{filepath.Clean(backingGitDir)}
 	if mgr.canonBackingDir != "" {
-		locs = append(locs, filepath.Clean(filepath.Join(mgr.canonBackingDir, "views", viewID, "private-git", key, ".git")))
+		locs = append(locs, privateGitDirUnder(mgr.canonBackingDir, viewID, repoRel))
 	}
 	if view != nil && !view.kernelMounted && view.worktreeDir != "" && filepath.Clean(view.worktreeDir) != filepath.Clean(view.trunkDir) {
 		targetWT := view.worktreeDir
@@ -220,7 +219,7 @@ func discoverPriorPrivateStateEvidence(mgr *Manager, view *managedView, viewID, 
 		return "", false
 	}
 	repoRel = cleanSlashRel(repoRel)
-	backingGitDir := filepath.Join(mgr.cfg.BackingDir, "views", viewID, "private-git", sanitizeRepoKey(repoRel), ".git")
+	backingGitDir := privateGitDirUnder(mgr.cfg.BackingDir, viewID, repoRel)
 	if info, err := os.Lstat(backingGitDir); err == nil && info.IsDir() {
 		return backingGitDir, true
 	}
@@ -246,24 +245,25 @@ func discoverPriorPrivateStateEvidence(mgr *Manager, view *managedView, viewID, 
 	return "", false
 }
 
-func objectExistsInObjectsDir(objDir, oid string) bool {
-	if strings.TrimSpace(objDir) == "" || len(oid) != 40 || !isHexString(oid) {
+// hasObject reports whether the repository's own objects include oid.
+func (r *openedRepo) hasObject(store *RetainedObjectStore, oid string) bool {
+	if len(oid) != 40 || !isHexString(oid) {
 		return false
 	}
-	objRoot, err := os.OpenRoot(objDir)
+	objRoot, err := openFolderIn(r.root, "objects")
 	if err != nil {
 		return false
 	}
 	defer func() { _ = objRoot.Close() }()
-	if _, err := objRoot.Stat(filepath.Join(oid[:2], oid[2:])); err == nil {
+	if info, err := objRoot.Lstat(filepath.Join(oid[:2], oid[2:])); err == nil && info.Mode().IsRegular() {
 		return true
 	}
-	packDirFile, err := objRoot.Open("pack")
+	packs, err := openFolderIn(objRoot, "pack")
 	if err != nil {
 		return false
 	}
-	entries, err := packDirFile.ReadDir(-1)
-	_ = packDirFile.Close()
+	defer func() { _ = packs.Close() }()
+	entries, err := (&entryBudget{of: EntriesPackFiles, limit: maxPackEntries}).list(packs)
 	if err != nil {
 		return false
 	}
@@ -275,7 +275,7 @@ func objectExistsInObjectsDir(objDir, oid string) bool {
 		if _, err := objRoot.Lstat(filepath.Join("pack", base+".pack")); err != nil {
 			continue
 		}
-		members, comp, err := parsePackIndexOIDsFromRoot(context.Background(), objDir, objRoot, filepath.Join("pack", de.Name()))
+		members, comp, err := parsePackIndexOIDsFromRoot(context.Background(), store.rootDir, objRoot, filepath.Join("pack", de.Name()))
 		if err != nil {
 			continue
 		}
@@ -287,43 +287,6 @@ func objectExistsInObjectsDir(objDir, oid string) bool {
 		}
 	}
 	return false
-}
-
-func objectExistsInAlternates(gitDir, oid string) bool {
-	for _, alt := range alternateObjectDirs(gitDir) {
-		if objectExistsInObjectsDir(alt, oid) {
-			return true
-		}
-	}
-	return false
-}
-
-func alternateObjectDirs(gitDir string) []string {
-	raw, err := os.ReadFile(filepath.Join(gitDir, "objects", "info", "alternates"))
-	if err != nil {
-		return nil
-	}
-	var dirs []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		alt := strings.TrimSpace(line)
-		if alt == "" || strings.HasPrefix(alt, "#") {
-			continue
-		}
-		if !filepath.IsAbs(alt) {
-			alt = filepath.Join(gitDir, "objects", alt)
-		}
-		dirs = append(dirs, filepath.Clean(alt))
-	}
-	return dirs
-}
-
-func objectDirsForPrivateGitDir(gitDir, storeObjectsDir string) []string {
-	dirs := []string{filepath.Join(gitDir, "objects")}
-	dirs = append(dirs, alternateObjectDirs(gitDir)...)
-	if storeObjectsDir != "" {
-		dirs = append(dirs, storeObjectsDir)
-	}
-	return dirs
 }
 
 func verifyEstablishedPrivateRepo(
@@ -365,16 +328,21 @@ func verifyEstablishedPrivateRepo(
 	if mgr == nil || mgr.store == nil {
 		return "", "", "", fmt.Errorf("%w: %w: retained object store unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore)
 	}
+	opened, err := openViewRepo(mgr, view, gitDir)
+	if err != nil {
+		return "", "", "", fmt.Errorf("%w: %w: open established private repository: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, err)
+	}
+	defer opened.close()
 	holder := viewID + ":" + repoRel
 	if hasDurable && repo != nil && repo.leaseID != "" && durable.LeaseID != "" && durable.LeaseID != repo.leaseID {
 		return "", "", "", fmt.Errorf("%w: %w: durable lease_id %q does not match active lease %q", layeredfs.ErrGitPending, ErrCorruptObjectStore, durable.LeaseID, repo.leaseID)
 	}
 	if !hasDurable && strings.TrimSpace(leaseID) == "" {
-		tipOIDs, _, err := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
+		tipOIDs, _, err := opened.tips(context.Background(), mgr.store)
 		if err != nil || len(tipOIDs) == 0 {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository refs for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
-		_, reachable, err := mgr.store.ImportRepositoryObjects(context.Background(), objectDirsForPrivateGitDir(gitDir, mgr.store.ObjectsDir()), tipOIDs)
+		reachable, err := opened.retain(context.Background(), mgr.store, tipOIDs)
 		if err != nil {
 			return "", "", "", fmt.Errorf("%w: %w: recover private repository objects for %q: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, repoRel, err)
 		}
@@ -391,24 +359,24 @@ func verifyEstablishedPrivateRepo(
 		return "", "", "", fmt.Errorf("%w: %w: retained object store lease %q unavailable for established private repository", layeredfs.ErrGitPending, ErrCorruptObjectStore, leaseID)
 	}
 	if headOID == "" {
-		_, headOID, _, _ = resolveHeadState(gitDir)
+		if head, hErr := opened.head(); hErr == nil {
+			headOID = head.oid
+		}
 	}
 	if len(headOID) == 40 && isHexString(headOID) {
 		if !storeHasObjectOnDisk(mgr.store, headOID) &&
-			!objectExistsInObjectsDir(filepath.Join(gitDir, "objects"), headOID) &&
-			!objectExistsInAlternates(gitDir, headOID) {
+			!opened.hasObject(mgr.store, headOID) {
 			return "", "", "", fmt.Errorf("%w: %w: initial HEAD object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, headOID)
 		}
 	}
-	tipOIDs, _, rErr := collectCapturedRefAndIndexOIDs(context.Background(), gitDir)
+	tipOIDs, _, rErr := opened.tips(context.Background(), mgr.store)
 	if rErr != nil {
 		return "", "", "", fmt.Errorf("%w: %w: inspect established private repository refs/index: %w", layeredfs.ErrGitPending, ErrCorruptObjectStore, rErr)
 	}
 	for _, refOID := range tipOIDs {
 		if len(refOID) == 40 && isHexString(refOID) {
 			if !storeHasObjectOnDisk(mgr.store, refOID) &&
-				!objectExistsInObjectsDir(filepath.Join(gitDir, "objects"), refOID) &&
-				!objectExistsInAlternates(gitDir, refOID) {
+				!opened.hasObject(mgr.store, refOID) {
 				return "", "", "", fmt.Errorf("%w: %w: ref object %s missing from retained and private object stores", layeredfs.ErrGitPending, ErrCorruptObjectStore, refOID)
 			}
 		}

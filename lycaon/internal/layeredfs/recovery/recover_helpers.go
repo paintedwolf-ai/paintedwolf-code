@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 func validateWorkerOwnership(j WorkerLifecycleJournal, expectedTaskID, expectedProjectID string) error {
@@ -157,7 +156,9 @@ func prepareRecoveredView(
 	if strings.TrimSpace(prepReq.ViewID) == "" {
 		prepReq.ViewID = fmt.Sprintf("view-%s-rec-%d", workerID, c.seq.Add(1))
 	}
-	if c.cfg.GitManager != nil && prepReq.GitInterceptor == nil {
+	prepReq.WorkerID = workerID
+	// A copied view answers .git lookups from what it built; a mount asks the manager lazily.
+	if adp.Facts().PreparationKind == adapter.PreparationMounted && c.cfg.GitManager != nil && prepReq.GitInterceptor == nil {
 		prepReq.GitInterceptor = c.cfg.GitManager
 	}
 	if c.cfg.GitStore != nil && prepReq.GitObjectStore == nil {
@@ -168,62 +169,34 @@ func prepareRecoveredView(
 	if err != nil {
 		return nil, err
 	}
-	if binder, ok := adp.(PrivateGitBinder); ok && c.cfg.GitManager != nil {
-		if bErr := binder.BindPrivateGit(view.ViewID, workerID, c.cfg.GitManager); bErr != nil {
-			_, _ = adp.Release(ctx, view.ViewID)
-			return nil, bErr
+	if err := finishRecoveredView(ctx, c, adp, prepReq, view, fill); err != nil {
+		settleCtx := context.WithoutCancel(ctx)
+		_, releaseErr := adp.Release(settleCtx, view.ViewID)
+		if c.cfg.GitManager != nil {
+			releaseErr = errors.Join(releaseErr, c.cfg.GitManager.ReleaseView(view.ViewID))
 		}
-	} else if c.cfg.GitManager != nil && view.Facts.PreparationKind == adapter.PreparationMaterialized {
-		if bErr := bindMaterializedViewToGitManager(ctx, c.cfg.GitManager, workerID, view); bErr != nil {
-			_, _ = adp.Release(ctx, view.ViewID)
-			return nil, bErr
-		}
-	}
-	if fill != nil {
-		if err := fill(view); err != nil {
-			_, _ = adp.Release(ctx, view.ViewID)
-			return nil, err
-		}
-	}
-
-	if err := recordPreparedViewIdentity(c, workerID, adp, view); err != nil {
-		_, _ = adp.Release(ctx, view.ViewID)
-		return nil, err
+		return nil, errors.Join(err, releaseErr)
 	}
 	return view, nil
 }
 
-func bindMaterializedViewToGitManager(ctx context.Context, mgr *privategit.Manager, workerID string, view *adapter.PreparedView) error {
-	for _, r := range view.Roots {
-		vid, wid, coreVID := view.ViewID, workerID, ""
-		if r.RootID != view.PrimaryRootID {
-			vid = privategit.SecondaryViewID(view.ViewID, r.RootID)
-			wid = vid
-			coreVID = view.ViewID
-		}
-		var repos []privategit.SeededRepo
-		for key, seeded := range view.SeededGitRepos {
-			rootID, repoRel, _ := strings.Cut(key, ":")
-			if rootID == r.RootID && seeded.PrivateMetaDir != "" {
-				repos = append(repos, privategit.SeededRepo{
-					RepoRel:       repoRel,
-					PrivateGitDir: seeded.PrivateMetaDir,
-					Metrics: privategit.InitMetrics{
-						ObjectsReused: seeded.ObjectsReused,
-						BytesImported: seeded.BytesImported,
-						BytesReused:   seeded.BytesReused,
-					},
-				})
+func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, req adapter.PrepareRequest, view *adapter.PreparedView, fill func(*adapter.PreparedView) error) error {
+	if mgr := c.cfg.GitManager; mgr != nil {
+		if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
+			if err := adapter.BindCopiedGit(ctx, mgr, view, req.WorkerID, req.BranchDir); err != nil {
+				return err
 			}
 		}
-		if err := mgr.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
-			ViewID: vid, WorkerID: wid, RootID: r.RootID, CoreViewID: coreVID,
-			TrunkDir: r.SourcePath, WorktreeDir: r.WorkspacePath, Core: view.Core, Repos: repos,
-		}); err != nil {
+		if err := adapter.RequireWorkerGit(mgr, view, req.WorkerID, req.BranchDir); err != nil {
 			return err
 		}
 	}
-	return nil
+	if fill != nil {
+		if err := fill(view); err != nil {
+			return err
+		}
+	}
+	return recordPreparedViewIdentity(c, req.WorkerID, adp, view)
 }
 
 // recordPreparedViewIdentity fails rather than expose a view recovery could not later settle.

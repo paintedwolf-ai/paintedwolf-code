@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
 	"strings"
 	"testing"
@@ -60,7 +59,6 @@ func TestConfinedCommandReachesTheBrokerByLineage(t *testing.T) {
 		[]string{"-s", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", upstream.URL}, *c)
 	testutil.FailErr(t, "confine.Command", err)
 	defer cleanup()
-	cmd.Env = confine.ProcessEnvironment(os.Environ(), *c)
 	out, _ := cmd.CombinedOutput()
 	if strings.TrimSpace(string(out)) != "200" {
 		t.Fatalf("confined request through the broker = %q, want 200", out)

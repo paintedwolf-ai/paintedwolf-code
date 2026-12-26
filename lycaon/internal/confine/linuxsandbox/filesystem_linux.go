@@ -33,11 +33,13 @@ const (
 	opRestored
 )
 
-// applyFilesystem expresses the plan's masks and restorations as mounts.
-func applyFilesystem(fs Filesystem) error {
+// applyFilesystem expresses the plan's masks and restorations as mounts and
+// returns the device numbers of the empty placeholder mounts covering hidden
+// directories.
+func applyFilesystem(fs Filesystem) ([]uint64, error) {
 	cwd, err := unix.Open(".", unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
-		return mountFailure("retain working directory", err)
+		return nil, mountFailure("retain working directory", err)
 	}
 	defer func() { _ = unix.Close(cwd) }()
 	var ops []mountOp
@@ -58,7 +60,7 @@ func applyFilesystem(fs Filesystem) error {
 			}
 			fd, err := cloneTree(p)
 			if err != nil {
-				return mountFailure("clone "+p, err)
+				return nil, mountFailure("clone "+p, err)
 			}
 			kind := opWritable
 			if slices.Contains(fs.Restored, p) {
@@ -68,7 +70,7 @@ func applyFilesystem(fs Filesystem) error {
 			seen[p] = true
 			if p != "/dev" && !metadataWritable(fs, p) {
 				if err := setTreeReadOnly(fd); err != nil {
-					return mountFailure("seal read restoration "+p, err)
+					return nil, mountFailure("seal read restoration "+p, err)
 				}
 			}
 		}
@@ -92,7 +94,7 @@ func applyFilesystem(fs Filesystem) error {
 			var err error
 			hiddenFiles, err = newHiddenFileMask()
 			if err != nil {
-				return mountFailure("prepare private file mask", err)
+				return nil, mountFailure("prepare private file mask", err)
 			}
 			break
 		}
@@ -105,17 +107,22 @@ func applyFilesystem(fs Filesystem) error {
 	// Landlock governs content access; the read-only mount view also holds
 	// metadata operations for which Landlock defines no access right.
 	if err := unix.MountSetattr(unix.AT_FDCWD, "/", unix.AT_RECURSIVE, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY}); err != nil {
-		return mountFailure("seal root mount view", err)
+		return nil, mountFailure("seal root mount view", err)
 	}
+	var maskDevs []uint64
 	for _, op := range ops {
 		var err error
 		switch op.kind {
 		case opHidden:
 			if isDir(op.path) {
-				err = hideDirectory(op.path)
+				var dev uint64
+				dev, err = hideDirectory(op.path)
+				if err == nil {
+					maskDevs = append(maskDevs, dev)
+				}
 			} else {
 				if hiddenFiles == nil {
-					return mountFailure(op.path, errors.New("filesystem entry changed kind during setup"))
+					return nil, mountFailure(op.path, errors.New("filesystem entry changed kind during setup"))
 				}
 				err = hiddenFiles.hide(op.path)
 			}
@@ -125,14 +132,14 @@ func applyFilesystem(fs Filesystem) error {
 			err = restore(op.clone, op.path)
 		}
 		if err != nil {
-			return mountFailure(op.path, err)
+			return nil, mountFailure(op.path, err)
 		}
 	}
 	if hiddenFiles != nil {
 		err := hiddenFiles.close()
 		hiddenFiles = nil
 		if err != nil {
-			return mountFailure("close private file-mask descriptor", err)
+			return nil, mountFailure("close private file-mask descriptor", err)
 		}
 	}
 	// Hidden directories become read-only only after anything restored beneath
@@ -140,11 +147,14 @@ func applyFilesystem(fs Filesystem) error {
 	for _, op := range ops {
 		if op.kind == opHidden && !slices.Contains(fs.Restored, op.path) && isDir(op.path) {
 			if err := setReadOnlyAt(op.path); err != nil {
-				return mountFailure(op.path, err)
+				return nil, mountFailure(op.path, err)
 			}
 		}
 	}
-	return restoreWorkingDirectory(cwd)
+	if err := restoreWorkingDirectory(cwd); err != nil {
+		return nil, err
+	}
+	return maskDevs, nil
 }
 
 func restoreWorkingDirectory(held int) error {
@@ -214,16 +224,23 @@ func mountFailure(what string, err error) error {
 	return &Unavailability{Code: UnavailableMount, Detail: what + ": " + err.Error()}
 }
 
-// hideDirectory replaces a directory with an empty tmpfs. The placeholder is
-// writable only until anything restored beneath it has its mountpoint; the
-// final read-only pass seals it.
-func hideDirectory(path string) error {
+// hideDirectory replaces a directory with an empty tmpfs and returns its device
+// number. The placeholder is writable only until anything restored beneath it
+// has its mountpoint; the final read-only pass seals it.
+func hideDirectory(path string) (uint64, error) {
 	fd, err := newTmpfs("0755", maskTmpfsSize)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = unix.Close(fd) }()
-	return unix.MoveMount(fd, "", unix.AT_FDCWD, path, unix.MOVE_MOUNT_F_EMPTY_PATH)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return 0, err
+	}
+	if err := unix.MoveMount(fd, "", unix.AT_FDCWD, path, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
+		return 0, err
+	}
+	return st.Dev, nil
 }
 
 // bindReadOnly covers a path with a read-only copy of itself.

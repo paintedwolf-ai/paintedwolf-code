@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // ErrWorkingStateUnusable is working storage that cannot be resumed: its log is missing, from
@@ -239,6 +240,7 @@ func (s *viewState) applyNodes(nodes []workingNode) {
 		n.flags.unlinked, n.flags.physicalCopyUp = r.Unlinked, r.PhysicalCopyUp
 		n.flags.contentChanged, n.flags.metadataChanged, n.flags.namespaceAdded = r.ContentChanged, r.MetadataChanged, r.NamespaceAdded
 		n.flags.backingName, n.flags.gitHostPath, n.flags.linkTarget = r.BackingName, r.GitHostPath, r.LinkTarget
+		n.flags.gitHostFile = r.GitHostFile
 		for _, qpath := range r.Paths {
 			n.paths[qpath] = struct{}{}
 		}
@@ -246,10 +248,77 @@ func (s *viewState) applyNodes(nodes []workingNode) {
 	}
 }
 
+// settleGitNames keeps those names of a file in a private repository that still reach it. The host
+// changes such a name before the record of it is written, so an exit between the two leaves names in
+// the log that are gone or already another file's. What lies on the host under a dropped name is read
+// from there, like any file of the repository no command has touched.
+func (s *viewState) settleGitNames(n *privateNode) {
+	gitDir, repo := gitDirOfHostPath(n.flags.gitHostPath, n.paths)
+	kept := ""
+	for qpath := range n.paths {
+		sub, isRepoRoot, ok := matchRepoGitMetadataRel(qpath.Rel, repo)
+		if gitDir != "" && ok && !isRepoRoot {
+			host := filepath.Join(gitDir, filepath.FromSlash(sub))
+			if file, known, err := hostFileAt(host); err == nil && (!known || n.flags.gitHostFile != nil && file == *n.flags.gitHostFile) {
+				kept = host
+				continue
+			}
+		}
+		delete(n.paths, qpath)
+		if s.pathIndex[qpath] == n.id {
+			delete(s.pathIndex, qpath)
+		}
+		delete(s.deletedPaths, qpath)
+		delete(s.basesByPath, qpath)
+	}
+	n.flags.gitHostPath, n.flags.gitHostFile = kept, nil
+}
+
+// gitDirOfHostPath finds the repository a host path lies in from the one of its names it belongs to.
+func gitDirOfHostPath(host string, names map[QualifiedPath]struct{}) (gitDir, repo string) {
+	slash := filepath.ToSlash(host)
+	for qpath := range names {
+		rel := "/" + cleanRelPath(qpath.Rel)
+		at := strings.Index(rel, "/.git/")
+		if at < 0 {
+			continue
+		}
+		if dir, ok := strings.CutSuffix(slash, rel[at+len("/.git"):]); ok {
+			return filepath.FromSlash(dir), strings.TrimPrefix(rel[:at], "/")
+		}
+	}
+	return "", ""
+}
+
+// removeUnnamedBacking removes working files an exit left after the record that dropped their name.
+func (s *viewState) removeUnnamedBacking(workDir string) error {
+	named := make(map[string]bool, len(s.nodesByID))
+	for _, n := range s.nodesByID {
+		named[n.flags.backingName] = true
+	}
+	entries, err := os.ReadDir(workDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !named[entry.Name()] {
+			if err := os.Remove(filepath.Join(workDir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // settleResumed drops nodes only an open handle kept, checks that every name reaches a node
 // whose bytes are present, and takes each written file's size and time from its backing file,
 // since writes reach it without a record.
 func (s *viewState) settleResumed(workDir string) error {
+	for _, n := range s.nodesByID {
+		if n.flags.gitHostPath != "" {
+			s.settleGitNames(n)
+		}
+	}
 	live := map[NodeID]bool{}
 	for qpath, nid := range s.pathIndex {
 		n := s.nodesByID[nid]
@@ -289,9 +358,10 @@ func (s *viewState) settleResumed(workDir string) error {
 		// Every recorded change sets ctime, so a backing file written later is newer than it.
 		if info.Size() != n.size || info.ModTime().After(n.ctime) {
 			n.size, n.mtime, n.ctime, n.flags.contentChanged = info.Size(), info.ModTime(), info.ModTime(), true
+			n.mode &^= os.ModeSetuid | os.ModeSetgid
 		}
 		s.markDirtyBackingFile(n.flags.backingPath)
 	}
 	s.rebuildSpellings()
-	return nil
+	return s.removeUnnamedBacking(workDir)
 }

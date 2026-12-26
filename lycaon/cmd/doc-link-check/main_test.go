@@ -82,6 +82,7 @@ func TestRunChecksLinksIntoDocsFromCitingFiles(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{
 		"docs/page.md":                    "# Page\n\n## Kept\n",
+		"docs/names.md":                   "`scripts/tool/` `lycaon/AGENTS.md:1` `scripts/*.go` `lycaon/config/<id>.md` `other/gone.go`\n`lycaon/gone.go` and `scripts/gone/`\n",
 		"AGENTS.md":                       "[ok](docs/page.md#kept) [gone](docs/page.md#removed) [elsewhere](missing.md)\n",
 		"lycaon/AGENTS.md":                "[ok](../docs/page.md)\n",
 		"lycaon-den/AGENTS.md":            "[moved](../docs/moved.md)\n",
@@ -106,7 +107,9 @@ func TestRunChecksLinksIntoDocsFromCitingFiles(t *testing.T) {
 		"lycaon-den/AGENTS.md:1: target does not exist: ../docs/moved.md",
 		"scripts/tool/README.md:1: target does not exist: ../../docs/gone.md",
 		"SKILL.md:1: no heading for anchor: ../../../../docs/page.md#missing",
-		"doc-link-check: 4 broken link(s)",
+		"docs/names.md:2: named file does not exist: lycaon/gone.go",
+		"docs/names.md:2: named file does not exist: scripts/gone/",
+		"doc-link-check: 6 broken link(s)",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
