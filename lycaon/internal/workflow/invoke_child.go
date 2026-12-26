@@ -103,7 +103,7 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		BlueprintPath:   blueprintPath,
 	}
 	vars, err := workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: parent.SessionID, Manifest: childManifest,
+		ProjectDir: sess.WorkspacePath, SessionID: parent.SessionID, Manifest: childManifest,
 		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath, Registry: m.Registry,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
@@ -115,10 +115,12 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	}
 	if childManifest.Request != nil {
 		inherited := "Complete the work delegated by the parent workflow."
-		if parentVars, varsErr := m.Runs.GetScaffoldVars(ctx, parent.ID); varsErr == nil {
-			if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
-				inherited = parentRequest.Text
-			}
+		parentVars, err := m.Runs.GetScaffoldVars(ctx, parent.ID)
+		if err != nil {
+			return nil, err
+		}
+		if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
+			inherited = parentRequest.Text
 		}
 		if m.ScreenRequest != nil {
 			inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
@@ -126,12 +128,13 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		vars = runstate.SetRequestState(vars, childManifest.Request, runstate.RequestStatusResolved, inherited, "inherited", 1, true)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
-	terminalSink := false
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok {
-		terminalSink = runstate.CompleteTerminalPhaseEntry(childRun, def, now)
-		if terminalSink {
-			childRun.UpdatedAt = now
-		}
+	def, err := childManifest.CurrentPhase(childRun)
+	if err != nil {
+		return nil, err
+	}
+	terminalSink := runstate.CompleteTerminalPhaseEntry(childRun, def, now)
+	if terminalSink {
+		childRun.UpdatedAt = now
 	}
 	projectDir := sess.WorkspacePath
 	parent.Status = api.WorkflowRunStatusPausedOnChild
@@ -152,7 +155,7 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	if err := m.Starts.StartChild(ctx, parent, childRun, mutation); err != nil {
 		return nil, err
 	}
-	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
+	if !terminalSink {
 		m.Entries.Trigger(ctx, childRun, projectDir, def)
 		if m.Phases.PhaseEnterHook != nil {
 			if err := m.Phases.PhaseEnterHook(ctx, &workflowphases.RunContext{

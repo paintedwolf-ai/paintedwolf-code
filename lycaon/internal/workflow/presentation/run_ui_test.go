@@ -52,7 +52,7 @@ func TestPendingWorkflowStartClearsWhenRunStarts(t *testing.T) {
 }
 
 func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
-	mgr, sessStore, _, _ := testManagerWithRegistry(t)
+	mgr, _, _, projectDir := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
@@ -68,7 +68,7 @@ func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
+		ProjectDir: projectDir, SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
 		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: mgr.Policy.Registry,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)

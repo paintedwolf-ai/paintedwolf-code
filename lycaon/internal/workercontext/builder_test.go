@@ -114,11 +114,11 @@ func TestCompositeWorkerContextToolsAndChecklists(t *testing.T) {
 
 	want := []string{"command", "edit", "grep", "list_dir", "read", "scan_pack", "write"}
 	c := &workercontext.CompositeWorkerContext{
-		Tools: workercontext.LegToolListerFunc(func(_ context.Context, _ *api.Session, profileID string) []string {
+		Tools: workercontext.LegToolListerFunc(func(_ context.Context, _ *api.Session, profileID string) ([]string, error) {
 			if profileID != "implement" {
-				return nil
+				return nil, nil
 			}
-			return append([]string(nil), want...)
+			return append([]string(nil), want...), nil
 		}),
 		AgentsFor:  func(*api.Session) profiles.AgentProfileResolver { return agents },
 		MatcherFor: func(*api.Session) workercontext.PlaybookMatcherInterface { return matcher },
@@ -180,8 +180,8 @@ func TestCompositeWorkerContextScanDigestAndInvocationPreservation(t *testing.T)
 				t.Fatalf("scan context lost job: %q", sessionworkercontext.Job(got))
 			}
 		}},
-		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
-			return []string{"scan_query"}
+		Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
+			return []string{"scan_query"}, nil
 		}),
 		AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
 		AgentsMDChain: func(got context.Context, childID, _ string, _ []string) (api.Message, error) {
@@ -218,8 +218,8 @@ func TestWorkerScansRequireAnOfferedToolThatCanInspectScanIDs(t *testing.T) {
 		calls := 0
 		builder := &workercontext.CompositeWorkerContext{
 			Scans: digestScans{check: func(context.Context) { calls++ }},
-			Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) []string {
-				return offered
+			Tools: workercontext.LegToolListerFunc(func(context.Context, *api.Session, string) ([]string, error) {
+				return offered, nil
 			}),
 			AgentsFor: func(*api.Session) profiles.AgentProfileResolver { return agents },
 		}

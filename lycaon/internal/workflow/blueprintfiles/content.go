@@ -1,49 +1,36 @@
 package blueprintfiles
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/blueprintfile"
 	"github.com/lycaon/lycaon/internal/fseffect"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowvalidation "github.com/lycaon/lycaon/internal/workflow/validation"
 )
 
-// ParseBlueprintFrontmatter reads YAML frontmatter from a markdown file and returns selected keys.
-// Missing or corrupt frontmatter yields an empty map (not an error).
-func ParseBlueprintFrontmatter(projectDir, relPath string, keys []string) (map[string]string, error) {
+// Content reads the blueprint of a workflow, empty when the project has no such
+// file. A project folder that is not there answers nothing about its files.
+func Content(projectDir, relPath string) (string, error) {
+	projectDir = strings.TrimSpace(projectDir)
+	if projectDir == "" || strings.TrimSpace(relPath) == "" {
+		return "", nil
+	}
+	if _, err := os.Stat(projectDir); err != nil {
+		return "", err
+	}
 	content, err := ReadBlueprintFile(projectDir, relPath)
-	if err != nil {
-		return nil, err
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, os.ErrInvalid) {
+		return "", nil
 	}
-	fm, _ := blueprintfile.SplitMarkdownFrontmatter(content)
-	if len(fm) == 0 {
-		return map[string]string{}, nil
-	}
-	out := map[string]string{}
-	for _, key := range keys {
-		key = strings.TrimSpace(key)
-		if key == "" {
-			continue
-		}
-		if v, ok := fm[key]; ok && v != nil {
-			out[key] = strings.TrimSpace(fmt.Sprint(v))
-		}
-	}
-	return out, nil
-}
-
-// LoadBlueprintView loads manifest blueprint frontmatter for inject.
-func LoadBlueprintView(projectDir string, bp *workflowdef.BlueprintDef) (map[string]string, error) {
-	if bp == nil {
-		return nil, nil
-	}
-	return ParseBlueprintFrontmatter(projectDir, bp.Path, bp.Frontmatter)
+	return content, err
 }
 
 // WriteBlueprintFile writes governing markdown to a project-relative convention

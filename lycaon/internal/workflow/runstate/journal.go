@@ -26,7 +26,7 @@ type ScaffoldReader interface {
 	GetScaffoldVars(context.Context, string) (map[string]any, error)
 }
 type ProjectDirectories interface {
-	ProjectDirForRun(context.Context, *api.WorkflowRun) string
+	ProjectDirForRun(context.Context, *api.WorkflowRun) (string, error)
 }
 
 // Journal admits commands through their durable replay and commit receipts.
@@ -196,9 +196,13 @@ func (m *Journal) CommitMessages(ctx context.Context, run *api.WorkflowRun, kind
 			return err
 		}
 	}
+	projectDir, err := m.Directories.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return NotWritten(err)
+	}
 	return m.Commands.CommitCommand(ctx, run, CommandMutation{
 		OperationID: CommandOperationID(ctx, run), Kind: kind, InputDigest: digest,
-		ProjectDir: m.Directories.ProjectDirForRun(ctx, run), Vars: vars,
+		ProjectDir: projectDir, Vars: vars,
 		Messages: messages, Posture: MutationPosture(run, vars, posture), Workers: workers, Teardown: teardown,
 	})
 }
@@ -215,9 +219,13 @@ func (m *Journal) CommitRejected(
 	if err != nil {
 		return err
 	}
+	projectDir, err := m.Directories.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return NotWritten(err)
+	}
 	if err := m.Commands.CommitCommand(ctx, run, CommandMutation{
 		OperationID: CommandOperationID(ctx, run), Kind: kind, InputDigest: digest,
-		ProjectDir: m.Directories.ProjectDirForRun(ctx, run), Vars: vars, Rejection: rejection,
+		ProjectDir: projectDir, Vars: vars, Rejection: rejection,
 	}); err != nil {
 		return err
 	}

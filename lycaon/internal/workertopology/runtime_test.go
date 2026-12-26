@@ -72,7 +72,7 @@ func TestRuntimeBatchDispatchReloadAndAbort(t *testing.T) {
 
 	updated := units[0]
 	updated.Prompt = "Scan paths thoroughly"
-	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, batch.ID, updated))
+	testutil.FailErr(t, "UpdateUnit", rt.UpdateUnit(ctx, "change", batch.ID, updated))
 
 	settledRead, err := workertopologytest.DispatchAndSettle(ctx, rt, queue, batch.ID, units[0].ID, api.WorkerResult{
 		Status:  "complete",

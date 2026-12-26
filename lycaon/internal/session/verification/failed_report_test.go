@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/noticeerr"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -100,7 +101,8 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 		makeRow("p8", "rcpt-child-1"),
 		makeRow("p9", "rcpt-turn-other"),
 	}}
-	got := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap)
+	got, err := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap)
+	testutil.FailErr(t, "read failed steps", err)
 	if len(got) != 1 {
 		t.Fatalf("CurrentFailedVerificationRowIDs = %v, want only p2", got)
 	}
@@ -109,8 +111,8 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 	}
 
 	currentRev, currentRoot = "rev-2", "root-2"
-	if stale := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); len(stale) != 0 {
-		t.Fatalf("stale source revision must admit 0 rows, got %v", stale)
+	if stale, err := svc.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); err != nil || len(stale) != 0 {
+		t.Fatalf("stale source revision must admit 0 rows, got %v, %v", stale, err)
 	}
 
 	currentRev, currentRoot = "rev-1", "root-1"
@@ -118,16 +120,17 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 	svcNoSett.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentRoot
 	})
-	if gotNoSett := svcNoSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); len(gotNoSett) != 0 {
-		t.Fatalf("missing settlement reader must fail closed, got %v", gotNoSett)
+	if gotNoSett, err := svcNoSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); err != nil || len(gotNoSett) != 0 {
+		t.Fatalf("missing settlement reader must fail closed, got %v, %v", gotNoSett, err)
 	}
 	svcErrSett := New(nil, nil, nil, nil)
 	svcErrSett.SetSettlementReader(failingSettlementReader{})
 	svcErrSett.SetRevisionSource(func(context.Context, string) (string, string) {
 		return currentRev, currentRoot
 	})
-	if gotErrSett := svcErrSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); len(gotErrSett) != 0 {
-		t.Fatalf("settlement lookup error must fail closed, got %v", gotErrSett)
+	var unread *noticeerr.UnreadError
+	if gotErrSett, err := svcErrSett.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, snap); !errors.As(err, &unread) {
+		t.Fatalf("unread settlements answered %v, %v", gotErrSett, err)
 	}
 
 	revCalls := 0
@@ -142,8 +145,8 @@ func TestCurrentFailedVerificationRowIDs_PersistedSettlements(t *testing.T) {
 		{ID: "p-open", State: progress.ProgressStatePending, Label: "Normal task"},
 		{ID: "p-done", State: progress.ProgressStateDone, Label: "Finished task"},
 	}}
-	if got := svcFast.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, ordinarySnap); len(got) != 0 {
-		t.Fatalf("ordinary snap must return 0 blocked rows, got %v", got)
+	if got, err := svcFast.CurrentFailedVerificationRowIDs(ctx, &api.Session{ID: "sess-1"}, ordinarySnap); err != nil || len(got) != 0 {
+		t.Fatalf("ordinary snap must return 0 blocked rows, got %v, %v", got, err)
 	}
 	if revCalls != 0 || settReader.calls != 0 {
 		t.Fatalf("expected 0 revision and settlement reads when no candidate row exists, got revCalls=%d settCalls=%d", revCalls, settReader.calls)

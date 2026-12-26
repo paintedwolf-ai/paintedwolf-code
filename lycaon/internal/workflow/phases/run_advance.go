@@ -98,7 +98,10 @@ func (m *Service) advanceToNextPhase(ctx context.Context, run *api.WorkflowRun, 
 		Auto  bool   `json:"auto"`
 	}{Phase: prevPhase, Auto: auto})
 	vars = runstate.RecordGateFailure(vars, nil)
-	projectDir := m.Resolver.ProjectDirForRun(ctx, run)
+	projectDir, err := m.Resolver.ProjectDirForRun(ctx, run)
+	if err != nil {
+		return nil, err
+	}
 	previousDef, hasPreviousDef := manifest.PhaseForRun(run, prevPhase)
 	if hasPreviousDef {
 		// Persist gate satisfaction before leaving the phase.
@@ -125,7 +128,7 @@ func (m *Service) advanceToNextPhase(ctx context.Context, run *api.WorkflowRun, 
 			vars = stampHostAutoAdvancedFrom(vars, prevPhase)
 		}
 		vars, err := ApplyPhaseOnEnter(ctx, PhaseEnterRequest{
-			Sessions: m.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
+			ProjectDir: projectDir, SessionID: run.SessionID, Manifest: manifest, PhaseID: next,
 			Vars: vars, BlueprintPath: run.BlueprintPath, Registry: m.Registry,
 			ReviewSpawnFilter: m.ReviewSpawnFilter,
 		})
@@ -301,12 +304,14 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 		return run, nil
 	}
 	for range manifest.Phases {
-		def, ok := manifest.PhaseByID(run.CurrentPhase)
-		if !ok || !def.HasOnEnterObligations() {
+		def, err := manifest.CurrentPhase(run)
+		if err != nil {
+			return nil, err
+		}
+		if !def.HasOnEnterObligations() {
 			return run, nil
 		}
 		previousPhase := run.CurrentPhase
-		var err error
 		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
 		if err != nil {
 			return nil, err
@@ -364,12 +369,13 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	if !ok {
 		return run, nil
 	}
-	if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok {
-		if workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetCoordinator {
-			if !conditions.DotPathTruthy(vars, "phase_skipped."+run.CurrentPhase) {
-				return run, nil
-			}
-		}
+	def, err := manifest.CurrentPhase(run)
+	if err != nil {
+		return nil, err
+	}
+	if workflowdef.EffectiveAdvancePolicy(manifest, def) == api.AdvanceWhenGateMetCoordinator &&
+		!conditions.DotPathTruthy(vars, "phase_skipped."+run.CurrentPhase) {
+		return run, nil
 	}
 	return m.advanceToNextPhase(ctx, run, manifest, vars, true, unlockVars)
 }

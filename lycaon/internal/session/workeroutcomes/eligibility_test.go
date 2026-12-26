@@ -1,6 +1,7 @@
 package workeroutcomes_test
 
 import (
+	"errors"
 	"math"
 	"testing"
 
@@ -216,6 +217,30 @@ func TestEvaluateReportEligibility_ExemptSideReplyAndPlanFree(t *testing.T) {
 	})
 	if !naDecision.Eligible || !naDecision.PlanTerminalWithNA {
 		t.Fatalf("terminal plan with na/optional must be eligible with PlanTerminalWithNA=true: %+v", naDecision)
+	}
+}
+
+// Which open steps failed their check decides between refusing a report and
+// taking a blocked one. While that is not known the report is neither.
+func TestUnreadVerificationDecidesNoReport(t *testing.T) {
+	t.Parallel()
+	req := workeroutcomes.ReportEligibilityRequest{
+		Inputs:                    workeroutcomes.ParentReading{Known: true}.EligibilityInputs(1, "", ""),
+		Progress:                  progress.Snapshot{Rows: []progress.Row{{ID: "p1", State: progress.ProgressStatePending}}}.WithDocumentVersion(1),
+		SurfaceMayFinish:          true,
+		BlockedVerificationUnread: errors.New("store cannot be read"),
+	}
+	if d := workeroutcomes.EvaluateReportEligibility(req); d.Status != promptresult.EligibilityStatusUnknown || d.Eligible {
+		t.Fatalf("unread verification = %+v", d)
+	}
+	req.BlockedVerificationUnread = nil
+	req.BlockedVerificationRowIDs = map[string]struct{}{"p1": {}}
+	if d := workeroutcomes.EvaluateReportEligibility(req); d.Status != promptresult.EligibilityStatusBlockedReport {
+		t.Fatalf("failed step = %+v", d)
+	}
+	req.BlockedVerificationRowIDs = nil
+	if d := workeroutcomes.EvaluateReportEligibility(req); d.Status != promptresult.EligibilityStatusBlocked {
+		t.Fatalf("open step = %+v", d)
 	}
 }
 

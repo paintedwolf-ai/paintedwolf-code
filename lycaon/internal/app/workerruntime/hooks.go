@@ -272,7 +272,9 @@ func (r *Runtime) OnPlanCloseout(ctx context.Context, sessionID, workflowRunID s
 	if strings.TrimSpace(workflowRunID) == "" {
 		return
 	}
-	_, _ = r.deps.Workflows.Manager.Phases.TryAutoAdvance(ctx, workflowRunID)
+	if _, err := r.deps.Workflows.Manager.Phases.TryAutoAdvance(ctx, workflowRunID); err != nil {
+		slog.WarnContext(ctx, "Workflow stays in its phase after its workers settled, until its next turn ends", "session_id", sessionID, "run_id", workflowRunID, "err", err)
+	}
 }
 
 // NotifySettledPlanCloseout advances the active workflow run once every planned worker is settled.

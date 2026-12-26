@@ -2,6 +2,7 @@ package conditions
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -57,21 +58,15 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 		fn   ConditionFunc
 	}{
 		{"plan_stub_valid", func(ctx EvalContext) (bool, error) {
-			text, ok := planContent(ctx, deps)
-			if !ok {
-				return false, nil
-			}
-			return PlanStubValidText(text), nil
+			text, err := planContent(ctx, deps)
+			return text != "" && PlanStubValidText(text), err
 		}},
 		{"plan_awaiting_approval", func(ctx EvalContext) (bool, error) {
 			return planAwaitingApproval(ctx, deps)
 		}},
 		{"research_required", func(ctx EvalContext) (bool, error) {
-			text, ok := planContent(ctx, deps)
-			if !ok {
-				return false, nil
-			}
-			return ResearchRequiredText(text), nil
+			text, err := planContent(ctx, deps)
+			return text != "" && ResearchRequiredText(text), err
 		}},
 		{"research_satisfied", func(ctx EvalContext) (bool, error) {
 			return researchSatisfied(ctx, deps)
@@ -80,13 +75,13 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 			return ctx.ReviewLoopActive, nil
 		}},
 		{"scope_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Scope", "## Plan implementation scope"), nil
+			return planSectionMissingEval(ctx, deps, "## Scope", "## Plan implementation scope")
 		}},
 		{"breaking_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Breaking changes", "## Breaking", "## Plan breaking changes"), nil
+			return planSectionMissingEval(ctx, deps, "## Breaking changes", "## Breaking", "## Plan breaking changes")
 		}},
 		{"review_depth_missing", func(ctx EvalContext) (bool, error) {
-			return planSectionMissingEval(ctx, deps, "## Plan review depth"), nil
+			return planSectionMissingEval(ctx, deps, "## Plan review depth")
 		}},
 		{"implement_workflow_ready", func(ctx EvalContext) (bool, error) {
 			return implementWorkflowReady(ctx, deps)
@@ -103,32 +98,27 @@ func RegisterPlanDomain(reg *ConditionRegistry, deps RegistryDeps) error {
 	return nil
 }
 
-func planSectionMissingEval(ctx EvalContext, deps RegistryDeps, headings ...string) bool {
-	text, ok := planContent(ctx, deps)
-	if !ok {
-		return true
+func planSectionMissingEval(ctx EvalContext, deps RegistryDeps, headings ...string) (bool, error) {
+	text, err := planContent(ctx, deps)
+	if err != nil {
+		return false, err
 	}
-	return PlanSectionMissing(text, headings...)
+	return text == "" || PlanSectionMissing(text, headings...), nil
 }
 
-func planContent(ctx EvalContext, deps RegistryDeps) (string, bool) {
-	if strings.TrimSpace(ctx.PlanContent) != "" {
-		return ctx.PlanContent, true
-	}
-	path := strings.TrimSpace(ctx.BlueprintPath)
-	if path != "" && deps.BlueprintContent != nil && strings.TrimSpace(ctx.ProjectDir) != "" {
-		c, err := deps.BlueprintContent(ctx.Ctx, ctx.ProjectDir, path)
-		if err == nil && strings.TrimSpace(c) != "" {
-			return c, true
+// planContent reads the document that governs the run, empty when there is none.
+func planContent(ctx EvalContext, deps RegistryDeps) (string, error) {
+	content, path := ctx.PlanContent, strings.TrimSpace(ctx.BlueprintPath)
+	if strings.TrimSpace(content) == "" && path != "" && deps.BlueprintContent != nil {
+		var err error
+		if content, err = deps.BlueprintContent(ctx.Ctx, ctx.ProjectDir, path); err != nil {
+			return "", fmt.Errorf("read the plan: %w", err)
 		}
 	}
-	if deps.BlueprintGet != nil && path != "" {
-		p, err := deps.BlueprintGet(ctx.Ctx, path)
-		if err == nil && p != nil && strings.TrimSpace(p.Content) != "" {
-			return p.Content, true
-		}
+	if strings.TrimSpace(content) == "" {
+		return "", nil
 	}
-	return "", false
+	return content, nil
 }
 
 func validatePlanTasks(content string) bool {
@@ -148,14 +138,8 @@ func planTechnicallyReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	if BoolVar(ctx.Vars, "decomposition_validated") {
 		return true, nil
 	}
-	text, ok := planContent(ctx, deps)
-	if !ok {
-		return false, nil
-	}
-	if !PlanStubValidText(text) {
-		return false, nil
-	}
-	return validatePlanTasks(text), nil
+	text, err := planContent(ctx, deps)
+	return text != "" && PlanStubValidText(text) && validatePlanTasks(text), err
 }
 
 func implementWorkflowReady(ctx EvalContext, deps RegistryDeps) (bool, error) {
@@ -184,10 +168,10 @@ func researchSatisfied(ctx EvalContext, deps RegistryDeps) (bool, error) {
 	if gatePassedInVars(ctx.Vars, "research_satisfied") {
 		return true, nil
 	}
-	text, ok := planContent(ctx, deps)
-	// A missing blueprint declares no research requirement.
-	if !ok || !ResearchRequiredText(text) {
-		return true, nil
+	text, err := planContent(ctx, deps)
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	// A missing blueprint declares no research requirement.
+	return text == "" || !ResearchRequiredText(text), nil
 }

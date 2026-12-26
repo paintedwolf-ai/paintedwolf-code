@@ -13,7 +13,7 @@ type Sessions interface {
 }
 type ApprovalState interface {
 	AwaitsHumanApproval(context.Context, *api.WorkflowRun, map[string]any) (bool, error)
-	InheritedApprovalSnapshot(context.Context, *api.WorkflowRun) *inject.BlueprintApprovalView
+	InheritedApprovalSnapshot(context.Context, *api.WorkflowRun) (*inject.BlueprintApprovalView, error)
 }
 type CoverageFacts interface {
 	CoverageFacts(context.Context, *api.WorkflowRun, workflowdef.Manifest) (reviewcoverage.Facts, error)

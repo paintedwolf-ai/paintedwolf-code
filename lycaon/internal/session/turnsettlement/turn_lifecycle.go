@@ -16,11 +16,12 @@ import (
 const (
 	ReadFailureCode           = "COORDINATOR_STATE_READ_UNKNOWN"
 	ContinuationExhaustedCode = "COORDINATOR_CONTINUATION_EXHAUSTED"
+	WorkflowUnreadCode        = "WORKFLOW_STATE_UNREAD"
 )
 
 // NoticeCodes lists every settlement notice code.
 func NoticeCodes() []string {
-	return []string{ReadFailureCode, ContinuationExhaustedCode}
+	return []string{ReadFailureCode, ContinuationExhaustedCode, WorkflowUnreadCode}
 }
 
 // SetNotices binds the copy of every settlement notice and refuses a catalog
@@ -54,6 +55,19 @@ func (m *Service) exhaustedSettlement() deferredTurnSettlement {
 		disposition:     api.SessionIdleDispositionCompleted,
 		closeoutBlocked: m.blockedNotice(ContinuationExhaustedCode),
 	}
+}
+
+// Hold settles a finished turn as held because its workflow could not be read.
+// The session goes idle with the notice and stays open to its next wake.
+func (m *Service) Hold(ctx context.Context, sessionID string) *promptresult.CloseoutBlocked {
+	blocked := m.blockedNotice(WorkflowUnreadCode)
+	if !m.gate.InProgress(ctx, sessionID) {
+		m.deferredTurnSettlement.putEntry(sessionID, deferredTurnSettlement{
+			disposition:     api.SessionIdleDispositionCompleted,
+			closeoutBlocked: blocked,
+		})
+	}
+	return blocked
 }
 
 type deferredTurnSettlement struct {
@@ -542,12 +556,13 @@ func (m *Service) settlePendingLocked(ctx context.Context, sessionID string) (er
 	return err, false
 }
 
-// Active workflow phases keep the timer backstop armed.
+// DisarmInactiveWorkflow drops the timer backstop of a session known to have no
+// active workflow phase.
 func (m *Service) DisarmInactiveWorkflow(ctx context.Context, sessionID string) {
 	if m == nil || m.workflows == nil {
 		return
 	}
-	if m.workflows.Policy.CurrentPhase(ctx, sessionID) != "" {
+	if phase, err := m.workflows.Policy.CurrentPhase(ctx, sessionID); err != nil || phase != "" {
 		return
 	}
 	m.runtime.CoordinatorLoop().Waits.DisarmTimerBackstop(ctx, sessionID)

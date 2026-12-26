@@ -11,6 +11,7 @@ User limits apply: {% if profile_has_ask_user %}`ask_user` before conflicting ac
 {% endif %}{% if topology_phase_id %}- **topology_phase_id**: {{ topology_phase_id }}
 {% endif %}{% if allowed_agents %}- **allowed_agents**: {% for agent in allowed_agents %}`{{ agent }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 {% endif %}{% if excluded_agents %}- **unavailable this turn**: {% for agent in excluded_agents %}`{{ agent.name }}` ({{ agent.code }}){% if not forloop.Last %}, {% endif %}{% endfor %} — do not dispatch these
+{% endif %}{% if waits_for_unread %}- **waiting**: the host cannot read {% if waits_for_unread == "workers" %}the workers of this run{% else %}the records of this run{% endif %} right now. The run goes on by itself once they can be read. Do not start its work a second time or report how it ended; tell the user what it waits for, and that they can end the run
 {% endif %}{% if requires_isolation %}- **requires_isolation**: true — every write worker runs in its own isolated workspace{% if profile_has_promote_overlay %} and lands through `promote_overlay`{% endif %}; do not edit product paths inline on this run
 {% endif %}{% if failed_leaves %}- **failed_leaves**: {% for leaf in failed_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — these gate leaves were evaluated and did not pass. Produce the evidence each one names; {% if phase_exit.coordinator_advances %}do not call `workflow_advance` until they do, and {% endif %}do not claim the phase is done in chat
 {% endif %}{% if unsatisfied_gate_leaves and not failed_leaves %}- **unsatisfied_gate_leaves**: {% for leaf in unsatisfied_gate_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %} — not yet satisfied, and not yet failed. The phase work below is what satisfies them
@@ -35,7 +36,7 @@ You are at phase {{ phase_index }}/{{ phase_total }} — {{ current_phase }}{% i
 {% endif %}
 {% for phase in phases %}- {{ phase.id }}{% if phase.is_current %} (current){% endif %}{% if phase.terminal %} · terminal{% endif %}
 {% endfor %}{% if current_phase_gates %}
-Gates:{% for g in current_phase_gates %} [{% if g.satisfied %}x{% else %} {% endif %}] `{{ g.id }}`{% endfor %}
+Gates:{% for g in current_phase_gates %} [{% if g.satisfied %}x{% elif g.unread %}?{% else %} {% endif %}] `{{ g.id }}`{% endfor %}
 {% endif %}{% if fanout_plan %}
 ### Stamped fan-out
 The plan is stamped, not automatically started. If no planned worker from this plan has started, {% if profile_has_task %}call `task` for every leg below{% else %}start every leg below{% endif %} with its `workflow_work_id` in one assistant turn{% if profile_has_wait %}, then call `wait(timeout_ms=1800000, conditions=[{"kind":"all_workers_idle"}])`{% endif %}. If workers or results already exist, do not duplicate them; wait, or recover incomplete legs within the attempt allowance{% if profile_has_instruct_worker %} with `instruct_worker`{% endif %}. Do not synthesize until every worker delivers.
@@ -62,10 +63,12 @@ This is the last phase. There is no further advance to call.
 End the turn. The user approves the bound document themselves — chat prose is not approval{% if profile_has_workflow_advance %}, and `workflow_advance` will not stand in for it{% endif %}. Treat any message they send meanwhile as revision feedback on that document.
 {% elif phase_exit.kind == "invoke" %}
 Wait for the child workflow `{{ phase_exit.invoke_workflow_id }}` to finish (`child_run_complete`).
-{% elif phase_exit.open_gates or phase_exit.dormant_gates %}{% if phase_exit.open_gates %}
+{% elif phase_exit.open_gates or phase_exit.dormant_gates or phase_exit.unread_gates %}{% if phase_exit.open_gates %}
 Satisfy {% if phase_exit.open_gates|length > 1 %}these gate leaves — none has passed yet{% else %}this gate leaf — it has not passed yet{% endif %}: {% for g in phase_exit.open_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %}.
 {% endif %}{% if phase_exit.dormant_gates %}
 {% for g in phase_exit.dormant_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} {% if phase_exit.dormant_gates|length > 1 %}have not been activated yet and are not failing{% else %}has not been activated yet and is not failing{% endif %}. Doing the phase work activates {% if phase_exit.dormant_gates|length > 1 %}them{% else %}it{% endif %}.
+{% endif %}{% if phase_exit.unread_gates %}
+{% for g in phase_exit.unread_gates %}`{{ g }}`{% if not forloop.Last %}, {% endif %}{% endfor %} could not be checked just now, so whether {% if phase_exit.unread_gates|length > 1 %}they have{% else %}it has{% endif %} passed isn't known. Don't repeat work for {% if phase_exit.unread_gates|length > 1 %}them{% else %}it{% endif %}: your next turn checks again.
 {% endif %}{% elif phase_exit.complete_when %}
 This phase completes on `{{ phase_exit.complete_when }}`.
 {% else %}

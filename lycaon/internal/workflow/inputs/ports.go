@@ -31,7 +31,7 @@ type PhaseProgress interface {
 }
 type AskApprovals interface {
 	AwaitsHumanApproval(context.Context, *api.WorkflowRun, map[string]any) (bool, error)
-	InheritedApprovalSnapshot(context.Context, *api.WorkflowRun) *inject.BlueprintApprovalView
+	InheritedApprovalSnapshot(context.Context, *api.WorkflowRun) (*inject.BlueprintApprovalView, error)
 }
 
 type RequestPhases interface {

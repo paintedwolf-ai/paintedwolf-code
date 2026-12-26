@@ -91,7 +91,7 @@ func TestSettleUnitsWaitsUntilAllUnitsSettle(t *testing.T) {
 		},
 	}
 	o := &OrchestratorImpl{workers: units}
-	settled, err := o.settleUnits(context.Background(), "batch-1", []string{"unit-0", "unit-1"})
+	settled, err := o.settleUnits(context.Background(), "", "batch-1", []string{"unit-0", "unit-1"})
 	testutil.FailErr(t, "settle units", err)
 	if len(settled) != 2 || settled[0].Status != api.LegStatusComplete || settled[1].Status != api.LegStatusComplete {
 		t.Fatalf("settled = %+v", settled)
@@ -104,7 +104,7 @@ func TestSettleUnitsReturnsFailedUnitsToCaller(t *testing.T) {
 		status:                map[string][]api.LegStatus{"unit-0": {api.LegStatusFailed}},
 	}
 	o := &OrchestratorImpl{workers: units}
-	settled, err := o.settleUnits(context.Background(), "batch-1", []string{"unit-0"})
+	settled, err := o.settleUnits(context.Background(), "", "batch-1", []string{"unit-0"})
 	testutil.FailErr(t, "settle units", err)
 	if len(settled) != 1 || settled[0].Status != api.LegStatusFailed {
 		t.Fatalf("settled = %+v", settled)
@@ -119,7 +119,7 @@ func TestSettleUnitsHonorsContextCancellation(t *testing.T) {
 	o := &OrchestratorImpl{workers: units}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := o.settleUnits(ctx, "batch-1", []string{"unit-0"}); !errors.Is(err, context.Canceled) {
+	if _, err := o.settleUnits(ctx, "", "batch-1", []string{"unit-0"}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 }

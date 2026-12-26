@@ -10,12 +10,11 @@ import (
 	"github.com/lycaon/lycaon/internal/vocabulary"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
-	"github.com/lycaon/lycaon/internal/workflow/toolguard"
 )
 
 // PhaseEnterRequest contains one phase-entry evaluation.
 type PhaseEnterRequest struct {
-	Sessions          toolguard.Sessions
+	ProjectDir        string
 	SessionID         string
 	Manifest          workflowdef.Manifest
 	PhaseID           string
@@ -58,13 +57,10 @@ func ApplyPhaseOnEnter(ctx context.Context, req PhaseEnterRequest) (map[string]a
 	}
 	if def.HumanApproval != nil {
 		vars = runstate.StampHumanApprovalPhase(vars, def.HumanApproval, req.BlueprintPath)
-		projectDir := ""
-		if req.Sessions != nil && strings.TrimSpace(req.SessionID) != "" {
-			if sess, err := req.Sessions.Get(ctx, req.SessionID); err == nil && sess != nil {
-				projectDir = strings.TrimSpace(sess.WorkspacePath)
-			}
+		vars, err = RefreshHumanApprovalReady(ctx, req.Registry, def, vars, req.BlueprintPath, req.ProjectDir)
+		if err != nil {
+			return nil, err
 		}
-		vars = RefreshHumanApprovalReady(ctx, req.Registry, def, vars, req.BlueprintPath, projectDir)
 	}
 	if def.ReviewLoop != nil && len(def.ReviewLoop.IfSpawnable) > 0 {
 		roster := append([]string(nil), def.ReviewLoop.IfSpawnable...)
@@ -84,13 +80,15 @@ func applyIntakeOnEnter(def workflowdef.PhaseDef, enter workflowdef.PhaseOnEnter
 	return applyMultiIntakeOnEnter(def, enter, phaseID, vars)
 }
 
-func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionRegistry, def workflowdef.PhaseDef, vars map[string]any, blueprintPath, projectDir string) map[string]any {
+// RefreshHumanApprovalReady records whether a phase's document can be approved.
+// A document that cannot be read leaves the recorded answer as it is.
+func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionRegistry, def workflowdef.PhaseDef, vars map[string]any, blueprintPath, projectDir string) (map[string]any, error) {
 	cfg := def.HumanApproval
 	if cfg == nil {
-		return vars
+		return vars, nil
 	}
 	if reg == nil {
-		return runstate.SetHumanApprovalReady(vars, false)
+		return runstate.SetHumanApprovalReady(vars, false), nil
 	}
 	ec := conditions.EvalContext{
 		Ctx:                        ctx,
@@ -100,19 +98,17 @@ func RefreshHumanApprovalReady(ctx context.Context, reg *conditions.ConditionReg
 		BlueprintPath:              strings.TrimSpace(blueprintPath),
 		ProjectDir:                 strings.TrimSpace(projectDir),
 	}
-	materialized, err := reg.Evaluate("blueprint_materialized", ec)
-	if err != nil || !materialized {
-		return runstate.SetHumanApprovalReady(vars, false)
+	ready, err := reg.Evaluate("blueprint_materialized", ec)
+	if err != nil {
+		return nil, err
 	}
-	readiness := strings.TrimSpace(cfg.Readiness)
-	if readiness == "" {
-		return runstate.SetHumanApprovalReady(vars, true)
+	if readiness := strings.TrimSpace(cfg.Readiness); ready && readiness != "" {
+		ready, err = evaluateReadinessCondition(reg, ec, readiness)
+		if err != nil {
+			return nil, err
+		}
 	}
-	ok, err := evaluateReadinessCondition(reg, ec, readiness)
-	if err != nil || !ok {
-		return runstate.SetHumanApprovalReady(vars, false)
-	}
-	return runstate.SetHumanApprovalReady(vars, true)
+	return runstate.SetHumanApprovalReady(vars, ready), nil
 }
 
 func evaluateReadinessCondition(reg *conditions.ConditionRegistry, ec conditions.EvalContext, readiness string) (bool, error) {

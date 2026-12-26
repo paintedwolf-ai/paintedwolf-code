@@ -12,7 +12,6 @@ type RegistryDeps struct {
 	Evidence                EvidenceReader
 	GroundingBlocked        func(ctx context.Context, sessionID string) (bool, error)
 	DoomLoopExceeded        func(ctx context.Context, sessionID string) (bool, error)
-	BlueprintGet            func(ctx context.Context, blueprintPath string) (*api.Blueprint, error)
 	PlanCloseout            func(ctx context.Context, sessionID string) (bool, error)
 	SourceVerifyPassed      func(ctx context.Context, sessionID string) (bool, error)
 	DeliveryReported        func(ctx context.Context, sessionID, runID, phase string) (bool, error)
@@ -24,8 +23,9 @@ type RegistryDeps struct {
 	ObligationResolvers map[string]ObligationStatusReader
 	ApprovalDenied      func(ctx context.Context, sessionID string) (bool, error)
 	// Delegate/subroutine gates.
-	WorkerCycleIdle  func(projectID, sessionID, completingJobID string) (bool, error)
-	ChildRunStatus   ChildRunStatusReader
+	WorkerCycleIdle func(projectID, sessionID, completingJobID string) (bool, error)
+	ChildRunStatus  ChildRunStatusReader
+	// BlueprintContent reads a workflow's document, empty when there is none.
 	BlueprintContent func(ctx context.Context, projectDir, relPath string) (string, error)
 }
 

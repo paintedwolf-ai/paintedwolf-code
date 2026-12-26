@@ -235,11 +235,13 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 			if err != nil {
 				return nil, false, err
 			}
-			if def, ok := manifest.PhaseByID(current.CurrentPhase); ok {
-				vars, err = m.Approvals.AutoApproveOnPhase(ctx, current, manifest, def, vars)
-				if err != nil {
-					return nil, false, err
-				}
+			def, err := manifest.CurrentPhase(current)
+			if err != nil {
+				return nil, false, err
+			}
+			vars, err = m.Approvals.AutoApproveOnPhase(ctx, current, manifest, def, vars)
+			if err != nil {
+				return nil, false, err
 			}
 			vars, card = runstate.StampPendingAnnouncement(current, vars)
 		}

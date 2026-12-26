@@ -159,11 +159,8 @@ func newBundledPlanWorkflowManager(t *testing.T) (context.Context, *workflow.Run
 	mgr.Presentation.BlueprintGetter = blueprintMgr
 	mgr.Approvals.Getter = blueprintMgr
 	condReg, err := conditions.NewDefaultRegistry(conditions.RegistryDeps{
-		BlueprintGet: func(ctx context.Context, path string) (*api.Blueprint, error) {
-			return blueprintMgr.Get(ctx, testdbseed.DefaultProjectID, path)
-		},
 		BlueprintContent: func(_ context.Context, projectDir, relPath string) (string, error) {
-			return workflowblueprintfiles.ReadBlueprintFile(projectDir, relPath)
+			return workflowblueprintfiles.Content(projectDir, relPath)
 		},
 	})
 	testutil.FailErr(t, "conditions.NewDefaultRegistry failed", err)
