@@ -128,6 +128,28 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
+// latestRoundJob returns nil without error only before the first round.
+func latestRoundJob(ctx context.Context, records *workerrecords.Store, actor workerrecords.Actor, w workerrecords.Worker, readTask func(context.Context, string) (*api.WorkerTask, bool, error)) (*api.WorkerTask, error) {
+	rounds, err := records.RoundsBefore(ctx, actor, w.ID, 0, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(rounds) == 0 && w.NextRoundOrdinal == 1 {
+		return nil, nil
+	}
+	if len(rounds) == 0 || rounds[0].Ordinal != w.NextRoundOrdinal-1 {
+		return nil, fmt.Errorf("worker %s has no matching last round", w.ID)
+	}
+	task, found, err := readTask(ctx, rounds[0].JobID)
+	if err != nil {
+		return nil, err
+	}
+	if !found || task == nil {
+		return nil, fmt.Errorf("worker %s has no job for its last round", w.ID)
+	}
+	return task, nil
+}
+
 // roundEnqueuer enqueues a new round's job on the worker's own child session
 // and records it in started. The job's prompt is the instruction, with the new
 // brief when the goal changed; the conversation carries everything else.
