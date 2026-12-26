@@ -191,7 +191,7 @@ func TestCopyResolvesOnlyExistingGrantsThroughAliases(t *testing.T) {
 
 func TestCopyAndLinkedWorktreeTraverseSearchOnlyParent(t *testing.T) {
 	if os.Getuid() == 0 {
-		t.Skip("root ignores 0711 directory permissions")
+		t.Skip("root ignores 0111 directory permissions")
 	}
 	base := t.TempDir()
 	parent := filepath.Join(base, "search-only")
@@ -202,8 +202,15 @@ func TestCopyAndLinkedWorktreeTraverseSearchOnlyParent(t *testing.T) {
 	linked := filepath.Join(parent, "linked")
 	gittest.Run(t, repo, "worktree", "add", "-b", "linked", linked)
 
-	testutil.FailErr(t, "chmod search-only parent", os.Chmod(parent, 0o711))
+	testutil.FailErr(t, "chmod search-only parent", os.Chmod(parent, 0o111))
 	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+
+	if _, err := os.ReadDir(parent); err == nil {
+		t.Fatal("listing 0111 parent succeeded unexpectedly")
+	}
+	child, err := os.Open(filepath.Join(repo, "file"))
+	testutil.FailErr(t, "open child below 0111 parent", err)
+	testutil.FailErr(t, "close child", child.Close())
 
 	for _, name := range []string{"project", "linked"} {
 		t.Run(name, func(t *testing.T) {
@@ -215,12 +222,12 @@ func TestCopyAndLinkedWorktreeTraverseSearchOnlyParent(t *testing.T) {
 				spec.IsGitlink, spec.GitlinkContent = true, string(link)
 			}
 			source, err := resolveAndValidateGitSpec(spec)
-			testutil.FailErr(t, "open below 0711 parent", err)
+			testutil.FailErr(t, "open below 0111 parent", err)
 			defer source.close()
 			_, _, err = source.survey(t.Context(), 0, 0)
-			testutil.FailErr(t, "survey below 0711 parent", err)
+			testutil.FailErr(t, "survey below 0111 parent", err)
 			head, err := source.populate(t.Context(), t.TempDir())
-			testutil.FailErr(t, "copy below 0711 parent", err)
+			testutil.FailErr(t, "copy below 0111 parent", err)
 			if head != "ref: "+strings.TrimSpace(gittest.Run(t, folder, "symbolic-ref", "HEAD")) {
 				t.Fatalf("wrong copied head %q", head)
 			}
@@ -232,6 +239,6 @@ func TestCopyAndLinkedWorktreeTraverseSearchOnlyParent(t *testing.T) {
 	linkedGitDir, err := privategit.ParseGitdirPointer(linked, string(linkedRaw))
 	testutil.FailErr(t, "parse linked gitdir", err)
 	if _, err := privategit.ProveLinkedWorktree(linkedDotGit, linkedGitDir); err != nil {
-		t.Fatalf("ProveLinkedWorktree below 0711 parent: %v", err)
+		t.Fatalf("ProveLinkedWorktree below 0111 parent: %v", err)
 	}
 }
