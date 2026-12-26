@@ -42,7 +42,9 @@ func TestRetentionAndInventoryFindABranchOnAnotherVolume(t *testing.T) {
 		Jobs: func(context.Context) (map[string]JobState, error) {
 			return map[string]JobState{"job": {Sealed: true}}, nil
 		},
-		Evict: workspace.EvictJobTree,
+		Evict: func(ctx context.Context, root string) error {
+			return workspace.EvictJobTree(ctx, root, nil)
+		},
 		Now:   time.Now,
 	}
 	report, err := ReclaimSealed(t.Context(), deps)
