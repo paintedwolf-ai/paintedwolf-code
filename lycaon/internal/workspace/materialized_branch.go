@@ -209,10 +209,18 @@ func ReadBranchKind(branchRoot string) (BranchKind, error) {
 	}
 	mat := meta.PreparationKind == adapter.PreparationMaterialized
 	mnt := meta.PreparationKind == adapter.PreparationMounted
+	uses := mnt || meta.SelectionReason != ""
+	if !uses && mat {
+		has, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot))
+		if err != nil {
+			return BranchKind{}, err
+		}
+		uses = has
+	}
 	return BranchKind{
 		Materialized:    mat,
 		Mounted:         mnt,
-		UsesCheckpoints: mat || mnt || meta.SelectionReason != "",
+		UsesCheckpoints: uses,
 	}, nil
 }
 

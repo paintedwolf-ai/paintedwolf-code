@@ -289,7 +289,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 	if nothingKept {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
-	q.changes.byID(ctx, jobID)
+	q.changes.board(ctx, *task)
 	return nil
 }
 
