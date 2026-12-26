@@ -31,34 +31,6 @@ func (d layeredSurveyDirEntry) Mode() fs.FileMode          { return d.mode }
 func (d layeredSurveyDirEntry) ModTime() time.Time         { return d.mod }
 func (d layeredSurveyDirEntry) Sys() any                   { return nil }
 
-// OverlayWorkspaceDivergencePaths returns workspace divergence paths without a baseline: O(changed)
-// from a mounted view's consumer.Engine, and from a materialized view's stat manifest, which
-// reads only files whose stat differs.
-func OverlayWorkspaceDivergencePaths(ctx context.Context, branchRoot string) ([]string, bool, error) {
-	eng, ok := consumer.LookupBranchEngine(branchRoot)
-	if !ok || eng == nil {
-		return materializedDivergencePaths(ctx, branchRoot)
-	}
-	paths, err := eng.DivergenceRelativePaths(ctx, "")
-	return paths, true, err
-}
-
-// InspectSettlingBranch requires the owner that can publish the surveyed tree.
-// A view reopened just for browsing cannot vouch for the private repositories.
-func InspectSettlingBranch(ctx context.Context, root string) ([]string, bool, error) {
-	paths, handled, err := OverlayWorkspaceDivergencePaths(ctx, root)
-	if err != nil || !handled {
-		return nil, handled, err
-	}
-	branchClaimsMu.RLock()
-	view := branchClaimStates[filepath.Clean(root)].layered
-	branchClaimsMu.RUnlock()
-	if view == nil {
-		return nil, true, fmt.Errorf("branch %s has no checkpoint publisher", root)
-	}
-	return paths, true, nil
-}
-
 func inventoryItemToSurveyEntry(branchRoot, childRel string, item consumer.InventoryEntry) sandbox.SurveyEntry {
 	name := filepath.Base(filepath.FromSlash(childRel))
 	mode := item.Mode

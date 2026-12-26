@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
 // SavedBranch identifies the durable records available for rebuilding an earlier branch.
@@ -28,14 +27,11 @@ func EvictJobTree(ctx context.Context, branchRoot string, saved *SavedBranch) er
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
 	return WithExclusiveBranch(branchRoot, func() error {
-		roots, err := LoadBranchRoots(branchRoot)
-		if err != nil {
-			return err
+		var evidence BranchEvidence
+		if saved != nil {
+			evidence.Baseline, evidence.Overlay = saved.Baseline, saved.Overlay
 		}
-		if saved == nil {
-			saved = &SavedBranch{}
-		}
-		if err := workspacebaseline.VerifyDisposal(ctx, roots, branchRoot, workspacebaseline.DisposalProof{Baseline: saved.Baseline, Overlay: saved.Overlay}); err != nil {
+		if _, err := InspectBranch(ctx, branchRoot, ReleaseSavedBranch, evidence); err != nil {
 			return err
 		}
 		return removeEvictedTree(ctx, branchRoot)
