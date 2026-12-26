@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandprogram"
@@ -28,7 +29,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolhost"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
@@ -252,6 +255,9 @@ func newNoChangeFixture(t *testing.T) *noChangeFixture {
 	runGitRefusal(t, dir, "commit", "-q", "-m", "v2")
 
 	database := testdbfixture.Open(t, "refusal-state.db")
+	testdbseed.InsertProject(t, database, "proj-refusal")
+	_, err := database.ExecContext(t.Context(), `INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES ('r1', 'proj-refusal', ?, 'workspace', 1, ?)`, dir, timelayout.Format(time.Now().UTC()))
+	testutil.FailErr(t, "insert project root", err)
 
 	rootRef := projectroot.RootRef{ID: "r1", Label: "workspace", Path: dir}
 	proj := &project.Project{ID: "proj-refusal", Roots: []project.Root{{ID: "r1", Label: "workspace", Path: dir}}}
