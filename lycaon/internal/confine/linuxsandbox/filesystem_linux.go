@@ -58,6 +58,10 @@ func applyFilesystem(fs Filesystem) ([]uint64, error) {
 			if seen[p] || !exists(p) {
 				continue
 			}
+			if redundantWritableSubtree(fs, p) {
+				seen[p] = true
+				continue
+			}
 			fd, err := cloneTree(p)
 			if err != nil {
 				return nil, mountFailure("clone "+p, err)
@@ -194,6 +198,35 @@ func ReopenDirectory(held int) (int, error) {
 		return -1, ErrDirectoryUnavailable
 	}
 	return fd, nil
+}
+
+// redundantWritableSubtree reports a write root already covered by a wider
+// write root with no intervening mask or pin. Skipping its nested bind mount
+// leaves the folder movable without EBUSY while keeping all child masks intact.
+func redundantWritableSubtree(fs Filesystem, path string) bool {
+	if !slices.Contains(fs.WriteRoots, path) ||
+		slices.Contains(fs.Restored, path) ||
+		slices.Contains(fs.PinnedAncestors, path) ||
+		slices.Contains(fs.WriteFiles, path) {
+		return false
+	}
+	enclosing := ""
+	for _, root := range fs.WriteRoots {
+		if root != path && underAny(path, []string{root}) && len(root) > len(enclosing) {
+			enclosing = root
+		}
+	}
+	if enclosing == "" {
+		return false
+	}
+	for _, masks := range [][]string{fs.Hidden, fs.ReadOnly} {
+		for _, mask := range masks {
+			if underAny(path, []string{mask}) && len(mask) >= len(enclosing) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // metadataWritable interprets the same ordered grants and masks for a restored
