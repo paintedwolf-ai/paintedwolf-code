@@ -1,6 +1,9 @@
 package workerrecords_test
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
@@ -260,5 +263,35 @@ func TestOpenLaneRootsListCurrentLanesOfOpenWorkers(t *testing.T) {
 	testutil.FailErr(t, "open lane roots", err)
 	if !slices.Equal(roots, []string{"/lanes/open.2"}) {
 		t.Fatalf("open lane roots = %v", roots)
+	}
+}
+
+func TestStartWorkerRoundRejectsUnreadableReviewSubject(t *testing.T) {
+	f := newFixture(t)
+	for name, raw := range map[string]json.RawMessage{
+		"malformed json":   json.RawMessage(`{not-json`),
+		"missing resultid": json.RawMessage(`{"worker_id":"w-1"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			called := false
+			_, _, err := f.store.StartWorkerRound(
+				t.Context(),
+				f.coord,
+				op("w-"+name),
+				op("r-"+name),
+				op("rev-"+name),
+				"",
+				workerrecords.WorkerSpec{Name: "rev-bad", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead},
+				workerrecords.RoundSpec{JobID: "job-bad", ExecutionTarget: "local", ReviewSubject: raw},
+				func(context.Context, *sql.Tx) error {
+					called = true
+					return nil
+				},
+			)
+			wantErr(t, name, err, workerrecords.ErrInvalidRound)
+			if called {
+				t.Fatalf("%s: insertJob ran despite invalid review subject", name)
+			}
+		})
 	}
 }
