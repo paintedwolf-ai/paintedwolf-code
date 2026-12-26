@@ -282,21 +282,3 @@ func (a *OverlayAdapter) pinHostStateLocked(ctx context.Context, target pythonru
 	}
 	return snap, errno
 }
-
-func (a *OverlayAdapter) existedInHostLocked(ctx context.Context, target pythonruntime.CanonicalTarget) bool {
-	if target.Namespace != pythonruntime.NamespaceWorkspace {
-		return false
-	}
-	hostTarget, hasHost := a.hostSlotOriginLocked(target)
-	if !hasHost {
-		return false
-	}
-	if pin, ok := a.pins.Get(hostTarget); ok {
-		return !pin.BaseRevision.Absent
-	}
-	if a.store == nil {
-		return false
-	}
-	_, errno := a.store.StatDocument(ctx, hostTarget)
-	return errno == pythonruntime.ErrnoSuccess
-}
