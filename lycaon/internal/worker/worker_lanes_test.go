@@ -336,7 +336,7 @@ func checkLaneResult(t *testing.T, mode string) {
 		t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(branches))
 		selector = workspace.HostSelector()
 		selector.BudgetFor = adaptertest.ZeroBudget
-		skipWithoutMount(t, selector)
+		adaptertest.RequireMount(t, selector)
 		if mode != "mount-stack" {
 			gittest.InitCommit(t, dir, "initial")
 		}

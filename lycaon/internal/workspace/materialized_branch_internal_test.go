@@ -46,7 +46,7 @@ func materializedSource(t *testing.T) string {
 	return source
 }
 
-func openMaterializedRecovery(t *testing.T, branches string, gitManager *privategit.Manager) *recovery.Coordinator {
+func openMaterializedRecovery(t *testing.T, branches string) *recovery.Coordinator {
 	t.Helper()
 	gitManager, err := OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
@@ -240,7 +240,7 @@ func requireRestartReDerives(t *testing.T, rebuilt bool) {
 		if sealed, err := PublishBranchCheckpoint(t.Context(), first.stateRoot, root); err != nil || sealed == "" {
 			t.Fatalf("seal the folder: sealed=%q err=%v", sealed, err)
 		}
-		testutil.FailErr(t, "evict", first.EvictWorkerBranch(t.Context(), root))
+		testutil.FailErr(t, "evict", first.EvictWorkerBranch(t.Context(), root, nil))
 		if ok, err := first.RebuildRecoveredBranch(t.Context(), root); err != nil || !ok {
 			t.Fatalf("rebuild the folder: rebuilt=%t err=%v", ok, err)
 		}
