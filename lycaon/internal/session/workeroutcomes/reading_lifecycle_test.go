@@ -924,7 +924,7 @@ func TestStoppingDamagedRoundLeavesWaitForItsPeer(t *testing.T) {
 				t.Fatalf("mixed workers=%+v wait=%+v", r.Work(), wait)
 			}
 			svc := workerops.Service{Reader: workerops.Reader{Records: f.records, Jobs: f.queue}}
-			roster := workerroster.Source{Reader: svc.Reader}
+			roster := workerroster.Source{Reader: svc.Reader, Shown: workerroster.NewShownQuestions()}
 			checkRoster := func(beforeStop bool) {
 				t.Helper()
 				rows, omitted, err := roster.Template(ctx, f.parentID)

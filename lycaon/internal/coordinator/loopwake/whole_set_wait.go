@@ -3,7 +3,6 @@ package loopwake
 import (
 	"context"
 	"errors"
-	"slices"
 	"strings"
 
 	awaitstore "github.com/lycaon/lycaon/internal/await"
@@ -51,19 +50,17 @@ func (w workerWait) condition(proj workeroutcomes.WholeSetProjection, reports wo
 	}
 	if w.next && proj.InterruptReason != workeroutcomes.WaitInterruptDecision {
 		var handle string
-		if event != nil {
-			if strings.TrimSpace(event.CompletingJobID) != "" {
-				handle = event.workerHandle(event.CompletingJobID)
+		if event == nil {
+			if len(w.handles) > 0 {
+				handle = proj.NamedCompletion(w.handles, "", "")
 			}
-		} else if len(w.handles) > 0 {
-			for _, key := range proj.FinishedWorkers {
-				if slices.Contains(w.handles, key.WaitHandle()) {
-					handle = key.WaitHandle()
-					break
-				}
+		} else if id := strings.TrimSpace(event.CompletingJobID); id != "" {
+			handle = event.workerHandle(id)
+			if len(w.handles) > 0 {
+				handle = proj.NamedCompletion(w.handles, handle, id)
 			}
 		}
-		if handle != "" && handleMatches(w.handles, handle) {
+		if handle != "" {
 			return awaitstore.Condition{Kind: string(WaitTriggerNextWorkerDone), Handles: []string{handle}, Outcome: awaitstore.OutcomeSatisfied}, true
 		}
 	}
