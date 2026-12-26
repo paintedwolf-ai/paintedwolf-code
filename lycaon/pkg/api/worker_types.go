@@ -356,7 +356,7 @@ type WorkerTask struct {
 	// Claim metadata binds updates to one durable attempt.
 	ClaimLease  WorkerClaimLease `json:"-"`
 	SpawnReason SpawnReason      `json:"spawn_reason,omitempty"`
-	Prompt      string      `json:"-"`
+	Prompt      string           `json:"-"`
 	// Brief is the worker card title.
 	Brief         string            `json:"brief,omitempty"`
 	Scope         *TaskScope        `json:"scope,omitempty"`
