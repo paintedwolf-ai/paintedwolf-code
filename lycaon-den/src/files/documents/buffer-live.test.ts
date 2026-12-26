@@ -28,18 +28,19 @@ function applyBufferSourceChanged(projectId: string, event: SourceChange): void 
   applyBufferSourceChangedImpl(projectId, "project", event);
 }
 
-function openLoaded(path: string, content: string, sha = "sha-a") {
+function openLoaded(path: string, content: string, sha = "sha-a", workspaceKey?: string) {
   const key = openFilesBuffer(PROJECT, {
     intent: "permanent",
     rootId: "r1",
     rootLabel: "repo",
     path,
+    workspaceKey,
   });
   applyFilesBufferLoad(PROJECT, key, {
     file_id: "",
     version_id: "",
-    workspace_id: "workspace-1",
-    workspace_kind: "project",
+    workspace_id: workspaceKey ?? "workspace-1",
+    workspace_kind: workspaceKey ? "worker" : "project",
     path,
     content,
     over_limit: false,
@@ -74,6 +75,33 @@ describe("buffer-live lifecycle + divergence", () => {
       onForeignDeleteDirty: vi.fn(),
     });
     expect(onClean).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])("announces each changed open file once, with a Files surface mounted: %s", (mounted) => {
+    const workspaces = [undefined, "worker-workspace"];
+    const files = workspaces.flatMap((workspaceKey) => ["write", "create"].flatMap((op) => [false, true]
+      .filter((dirty) => !dirty || !workspaceKey)
+      .map((dirty) => ({ workspaceKey, op: op as SourceChange["op"], dirty, path: `src/${workspaceKey ?? "project"}-${op}-${dirty}.ts` }))));
+    for (const file of files) {
+      const key = openLoaded(file.path, "old", "sha-a", file.workspaceKey);
+      if (file.dirty) applyFilesBufferDraft(PROJECT, key, "draft");
+    }
+    const clean: string[] = [];
+    const dirty: string[] = [];
+    const mount = () => setBufferLiveHandlers(PROJECT, {
+      onCleanDiskChange: (buf) => { clean.push(buf.path); },
+      onDirtyDiskChange: (buf) => { dirty.push(buf.path); },
+      onForeignDeleteDirty: vi.fn(),
+    });
+    if (mounted) mount();
+    for (const file of files) {
+      applyBufferSourceChangedImpl(PROJECT, file.workspaceKey ? "worker" : "project", evt({ op: file.op, path: file.path }), file.workspaceKey);
+    }
+    if (!mounted) mount();
+    // A later surface has nothing left to announce.
+    mount();
+    expect(clean.sort()).toEqual(files.filter((file) => !file.dirty).map((file) => file.path).sort());
+    expect(dirty.sort()).toEqual(files.filter((file) => file.dirty).map((file) => file.path).sort());
   });
 
   it("clean write notifies onCleanDiskChange", () => {

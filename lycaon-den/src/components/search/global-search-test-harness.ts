@@ -18,6 +18,8 @@ export const replacePreviewMock = vi.fn();
 
 export const replaceApplyMock = vi.fn();
 
+export const sourceReadMock = vi.fn();
+
 export const reportSearchErrorMock = vi.fn();
 
 vi.mock("../../platform/connection/app-connection.ts", () => ({
@@ -26,6 +28,7 @@ vi.mock("../../platform/connection/app-connection.ts", () => ({
     exportSearchResults: exportMock,
     previewSearchReplacement: replacePreviewMock,
     applySearchReplacement: replaceApplyMock,
+    getProjectSource: sourceReadMock,
   }),
   noticeReporterFor: () => ({ reportError: reportSearchErrorMock }),
 }));
@@ -60,6 +63,7 @@ export function setupGlobalSearchViewTests() {
     replacePreviewMock.mockReset();
     replaceApplyMock.mockReset();
     reportSearchErrorMock.mockReset();
+    sourceReadMock.mockReset();
     replacePreviewMock.mockResolvedValue({ files: [], state: "ready", issues: [], truncated: false });
     replaceApplyMock.mockResolvedValue({ files: [] });
     searchMock.mockResolvedValue({

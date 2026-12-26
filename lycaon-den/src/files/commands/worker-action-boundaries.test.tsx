@@ -86,7 +86,7 @@ describe("F4 worker action boundaries (keyboard, drag, and programmatic dispatch
         setSaveError: vi.fn(),
         refreshScopeMarks: vi.fn(async () => undefined),
       };
-      docCommands = createFileDocumentCommands(scope);
+      docCommands = createFileDocumentCommands({ ...scope, openMerge: async () => undefined });
       return (
         <ResidentPresenceProvider presence="active">
           {(() => {

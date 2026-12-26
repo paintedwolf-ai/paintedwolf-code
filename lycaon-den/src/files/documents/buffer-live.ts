@@ -8,6 +8,7 @@ import { SOURCE_CHANGE_OP, SOURCE_WORKSPACE_KIND } from "../../api/vocab.generat
 import { closeFilesBuffer } from "./project-files-buffer-lifecycle.ts";
 import { filesBufferNeedsBody, projectFilesState, type FileBuffer } from "./files-buffer-state.ts";
 import { retargetOpenFilesUnderPath } from "../commands/project-files-retarget.ts";
+import type { FileBufferKey } from "../components/project-files-model.ts";
 import { workerWorkspaceDescriptor } from "../source/worker-workspaces.ts";
 
 type BufferLiveHandlers = {
@@ -23,6 +24,13 @@ type BufferLiveHandlers = {
 
 const handlersByProject = new Map<string, BufferLiveHandlers>();
 const pendingResync = new Set<string>();
+/** Buffers whose file changed while no Files surface was mounted. */
+const missedChanges = new Map<string, Set<FileBufferKey>>();
+
+function announceDiskChange(handlers: BufferLiveHandlers, buf: FileBuffer): void {
+  if (buf.dirty) handlers.onDirtyDiskChange(buf);
+  else handlers.onCleanDiskChange(buf);
+}
 
 export function setBufferLiveHandlers(
   projectId: string,
@@ -33,7 +41,13 @@ export function setBufferLiveHandlers(
   if (!handlers) handlersByProject.delete(id);
   else {
     handlersByProject.set(id, handlers);
+    const missed = missedChanges.get(id) ?? [];
+    missedChanges.delete(id);
     if (pendingResync.delete(id)) applyBufferSourceResync(id);
+    for (const key of missed) {
+      const buf = projectFilesState(id).byKey[key];
+      if (buf && !buf.loading && !filesBufferNeedsBody(buf)) announceDiskChange(handlers, buf);
+    }
   }
   const isCurrent = () => handlersByProject.get(id) === handlers;
   return { isCurrent, dispose: () => {
@@ -106,8 +120,7 @@ export function applyBufferSourceResync(projectId: string): void {
     if (!buf || !reactsTo(projectId, buf, "project", "")) continue;
     roots.add(buf.rootId);
     if (filesBufferNeedsBody(buf)) continue;
-    if (buf.dirty) handlers.onDirtyDiskChange(buf);
-    else handlers.onCleanDiskChange(buf);
+    announceDiskChange(handlers, buf);
   }
   for (const rootId of roots) handlers.onFormatConfigChange?.(rootId);
 }
@@ -175,10 +188,7 @@ export function applyBufferSourceChanged(
 
   for (const buf of underPath(pid, rootId, path, workspaceKind, jobId, wsId)) {
     if (filesBufferNeedsBody(buf)) continue;
-    if (buf.dirty) {
-      handlers?.onDirtyDiskChange(buf);
-    } else {
-      handlers?.onCleanDiskChange(buf);
-    }
+    if (handlers) announceDiskChange(handlers, buf);
+    else missedChanges.set(pid, (missedChanges.get(pid) ?? new Set()).add(buf.key));
   }
 }

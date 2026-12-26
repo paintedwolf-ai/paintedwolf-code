@@ -129,7 +129,8 @@ export function useProjectFilesController(options: {
     copyRelativePathRef: (rootId, path) => delegates!.copyRelativePathRef(rootId, path),
   };
 
-  const documents = createFileDocumentCommands(scope);
+  const merge = createFileMergeCommands(scope);
+  const documents = createFileDocumentCommands({ ...scope, openMerge: merge.openMergeForBuffer });
   const {
     setSaving, setSavedFlash, resetEditorStateChange, saveable, performSave, discardBuffer,
     reloadBuffer, clearSavedFlashTimer,
@@ -162,7 +163,6 @@ export function useProjectFilesController(options: {
     ensureCleanDiskForEditorAction: confirmations.ensureCleanDiskForEditorAction,
     runGoToDefinition: (pos) => runGoToDefinition(pos),
   });
-  const merge = createFileMergeCommands(scope);
   const [innerLayerOpen, setInnerLayerOpen] = createSignal(false);
 
   onCleanup(() => {

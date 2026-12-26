@@ -206,8 +206,9 @@ export async function runEditorDocumentOperation<T>(documentId: string, run: () 
   try { return await result; } finally { if (operationTails.get(documentId) === tail) operationTails.delete(documentId); }
 }
 
-export function receiveEditorDocument(document: EditorDocument): void {
+export function receiveEditorDocument(document: EditorDocument): EditorDocumentState | null {
   replicas.get(document.id)?.receive(document);
+  return documents.read(document.id) ?? null;
 }
 
 export function receiveEditorDocumentEvent(event: EditorDocumentEvent): void {
@@ -591,7 +592,7 @@ export function resetEditorDocumentsForTests(): void {
   documentResidency.reset();
 }
 
-export async function resolveEditorConflict(projectId: string, buffer: EditorDraft, content: string, diskSha256: string, reviewedRevision: number): Promise<EditorDocument> {
+export async function resolveEditorConflict(projectId: string, buffer: EditorDraft, content: string, diskSha256: string, reviewedRevision: number): Promise<EditorDocumentState | null> {
   const previous = editorReplica(buffer.documentId);
   const client = connectionFor(projectId)?.client();
   if (!previous || !client) throw new Error("The collaborative editor is not connected.");
@@ -607,9 +608,9 @@ export async function resolveEditorConflict(projectId: string, buffer: EditorDra
       disk_sha256: diskSha256, content, eol: buffer.eol,
     } }, connectionFor(projectId)?.sessionId()));
     previous.receive(document);
-    return document;
   } finally {
     previous.resolving = false;
     replicaChanged(previous);
   }
+  return documents.read(previous.accepted.id) ?? null;
 }

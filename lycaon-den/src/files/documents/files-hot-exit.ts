@@ -114,11 +114,13 @@ export async function flushFilesHotExitToDisk(): Promise<void> {
     if (fidelity) scheduleSessionFidelityPersist();
     throw error;
   }
-  // A committed tab inventory releases only this window's orphaned undo references.
+  // Releases this window's undo references that neither the committed inventory nor an open tab names.
   for (const projectId of projects) {
-    const ids = new Set(byProject[projectId]?.buffers.map(buffer => buffer.documentId));
+    const committed = new Set(byProject[projectId]?.buffers.map(buffer => buffer.documentId));
+    const open = (documentId: string) =>
+      Object.values(projectFilesState(projectId).byKey).some(buffer => buffer.documentId === documentId);
     for (const entry of await documentOutbox().list(projectId)) {
-      if (entry.retainedClients?.includes(clientIdentity()) && !ids.has(entry.documentId)) {
+      if (entry.retainedClients?.includes(clientIdentity()) && !committed.has(entry.documentId) && !open(entry.documentId)) {
         await documentOutbox().commit([], [], { document: entry, clientId: clientIdentity(), retained: false });
       }
     }

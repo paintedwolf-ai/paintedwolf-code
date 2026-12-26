@@ -99,6 +99,7 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     const commands = createFileDocumentCommands({
       projectId: () => projectId, client: () => client, sourceSessionId: () => undefined,
       state, versionForBuffer: () => null, refreshScopeMarks: async () => undefined, setSaveError: vi.fn(),
+      openMerge: async () => undefined,
     });
     const prior = { bufferKey: workerKey, rootId: address.rootId, path: address.path, workspaceKey: worker.workspaceKey, jobId, line: 9 };
     commands.makeBufferEditable({ ...worker, baseSha256: "worker-version" });
@@ -295,9 +296,6 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       size_bytes: 36,
       sha256: "deadbeef",
     }));
-    const getProjectSource = vi.fn(async () => {
-      throw new LycaonApiError("not found", 404, "source_not_found");
-    });
     const createProjectSourceEntry = vi.fn(async () => ({
       root_id: "root-repo",
       path: "src/orphan.ts",
@@ -309,7 +307,6 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       syncEditorDocument: removedHost.sync,
       submitEditorDocumentUpdate: removedHost.submit,
       publishEditorDocumentPresence: vi.fn(async () => undefined),
-      getProjectSource,
       createProjectSourceEntry,
       replaceProjectSource,
     });
@@ -352,6 +349,7 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
       versionForBuffer: () => null,
       refreshScopeMarks: async () => undefined,
       setSaveError: (msg) => { saveError = msg; },
+      openMerge: async () => undefined,
     });
 
     expect(commands.editable(buf)).toBe(true);
@@ -364,13 +362,13 @@ describe("multi-checkout Files buffers, hot exit, and unavailable checkout recov
     });
     expect(directUnavailable.status).toBe("unavailable");
 
-    getProjectSource.mockRejectedValueOnce(new LycaonApiError("Checkout disappeared", 409, "worktree_unavailable"));
+    replaceProjectSource.mockRejectedValueOnce(new LycaonApiError("Checkout disappeared", 409, "worktree_unavailable"));
     expect(await commands.saveToActiveCheckout(key, { worktreeId: siblingWorktreeId })).toBeNull();
     expect(saveError).toBeTruthy();
     expect(createProjectSourceEntry).not.toHaveBeenCalled();
-    expect(replaceProjectSource).not.toHaveBeenCalled();
     expect(filesBufferText(projectFilesState(projectId).byKey[key]!)).toBe("export const orphan = 'unsaved work';\n");
 
+    replaceProjectSource.mockRejectedValueOnce(new LycaonApiError("not found", 404, "source_not_found"));
     const liveKey = await commands.saveToActiveCheckout(key, { worktreeId: primaryWorktreeId });
     expect(saveError).toBeNull();
     expect(liveKey).toBeTruthy();

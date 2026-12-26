@@ -6,11 +6,11 @@ import { filesBufferText } from "./files-buffer-state.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Transaction } from "@codemirror/state";
 import * as Y from "yjs";
-import type { EditorDocument, ReplaceEditorDocumentRequest, SaveEditorDocumentRequest } from "../../api/types.ts";
+import type { EditorDocument, EditorDocumentEvent, ReplaceEditorDocumentRequest, SaveEditorDocumentRequest } from "../../api/types.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { DocumentFixture } from "../../test/document-fixture.ts";
 import { stubClient } from "../../test/client-fixture.ts";
-import { editorReplica, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "./editor-document.ts";
+import { editorReplica, receiveEditorDocumentEvent, resetEditorDocumentsForTests, resolveEditorDocument, subscribeEditorDocuments } from "./editor-document.ts";
 import { connectFilesEditorDocuments } from "./files-document-opening.ts";
 import { suspendFileDocument } from "./files-residency.ts";
 import { saveProjectFileDocument } from "./project-file-document-save.ts";
@@ -204,6 +204,57 @@ describe("saving collaborative documents", () => {
     const f = await setup();
     expect((await saveProjectFileDocument({ client: f.client, projectId, key: f.key })).status).toBe("clean");
     expect(f.save).not.toHaveBeenCalled();
+  });
+});
+
+/** The status frame the host publishes for the document as it stands. */
+function statusEvent(wire: EditorDocument): EditorDocumentEvent {
+  const { base_content: _base, crdt_update: _update, state_vector: _vector, secret_screen: _screen, ...status } = wire;
+  return { ...status, participants: [...status.participants] };
+}
+
+describe("a document's state after a save", () => {
+  // The answer to the save, the event for the same revision, and the event for the next one.
+  const orders = [
+    ["answer", "same", "next"], ["answer", "next", "same"], ["same", "answer", "next"],
+    ["same", "next", "answer"], ["next", "answer", "same"], ["next", "same", "answer"],
+  ] as const;
+  const states = [false, true].flatMap((diverged) => [undefined, "held-version"].map((held) => ({ diverged, held })));
+  const cases = orders.flatMap((order) => states.flatMap((saved) => states.map((next) => ({ order, saved, next }))));
+
+  it.each(cases)("is the host's latest in the order $order (saved $saved, next $next)", async ({ order, saved, next }) => {
+    const f = await setup();
+    f.type("edited");
+    const publish = f.save.getMockImplementation();
+    if (!publish) throw new Error("The save has no host behind it.");
+    let same!: EditorDocumentEvent;
+    const deliver = async (step: "same" | "next") => {
+      if (step === "next") {
+        Object.assign(f.host.wire, { revision: f.host.wire.revision + 1, diverged: next.diverged, held_agent_version_id: next.held });
+      }
+      receiveEditorDocumentEvent(step === "same" ? same : statusEvent(f.host.wire));
+      await vi.waitFor(() => expect(f.replica.accepted.revision).toBe(f.host.wire.revision));
+    };
+    const answered = order.indexOf("answer");
+    const events = (steps: readonly string[]) => steps.filter((step) => step !== "answer") as ("same" | "next")[];
+    f.save.mockImplementationOnce(async (project, id, request) => {
+      await publish(project, id, request);
+      Object.assign(f.host.wire, { diverged: saved.diverged, held_agent_version_id: saved.held });
+      const answer = f.host.snapshot();
+      same = statusEvent(f.host.wire);
+      for (const step of events(order.slice(0, answered))) await deliver(step);
+      return answer;
+    });
+
+    const result = await saveProjectFileDocument({ client: f.client, projectId, key: f.key });
+    // A file that no longer holds the saved text is never reported as saved.
+    expect(result.status).toBe(f.host.wire.diverged ? "conflict" : "saved");
+    for (const step of events(order.slice(answered))) await deliver(step);
+
+    expect(projectFilesState(projectId).byKey[f.key]).toMatchObject({
+      diverged: next.diverged, heldAgentVersionId: next.held ?? null, documentRevision: f.host.wire.revision,
+      baseSha256: "saved-sha", dirty: false,
+    });
   });
 });
 

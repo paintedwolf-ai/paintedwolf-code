@@ -6,6 +6,7 @@ import {
   replacePreviewMock,
   replaceApplyMock,
   reportSearchErrorMock,
+  sourceReadMock,
 } from "./global-search-test-harness.ts";
 
 import {
@@ -22,6 +23,9 @@ import {
 } from "@solidjs/testing-library";
 import { createAppStore } from "../../store/app-state.ts";
 import { GlobalSearchView } from "./GlobalSearchView.tsx";
+import { openFilesBuffer, resetProjectFilesForTests } from "../../files/documents/project-files-buffer-lifecycle.ts";
+import { applyFilesBufferEditorDocument, applyFilesBufferLoad } from "../../files/documents/project-files-buffer-io.ts";
+import { projectFilesState } from "../../files/documents/files-buffer-state.ts";
 
 describe("GlobalSearchView", () => {
   setupGlobalSearchViewTests();
@@ -244,5 +248,31 @@ describe("GlobalSearchView", () => {
     );
     expect(screen.getByTestId("search-replace-skipped")).toBeTruthy();
     expect(screen.getByTestId("search-replace-again")).toBeTruthy();
+  });
+
+  it("leaves the text of an open file to its document after a replacement", async () => {
+    const source = { file_id: "file-a", version_id: "v1", workspace_id: "workspace-1", workspace_kind: "project" as const,
+      root_id: "r1", path: "a.ts", content: "foo", sha256: "aa", encoding: "utf-8" as const,
+      writable: true, over_limit: false, binary: false, size_bytes: 3 };
+    const opened = openFilesBuffer("proj-a", { rootId: "r1", rootLabel: "repo", path: "a.ts", fileId: "file-a", intent: "permanent" });
+    const key = applyFilesBufferLoad("proj-a", opened, source);
+    applyFilesBufferEditorDocument("proj-a", key, { documentId: "document-a", fileId: "file-a", revision: 1, localGeneration: 1,
+      diverged: false, absent: false, heldAgentVersionId: null, dirty: false, encoding: "utf-8", baseSha256: "aa", sizeBytes: 3,
+      eol: "lf", baseEol: "lf", mixedEol: false, baseMixedEol: false });
+    sourceReadMock.mockResolvedValue({ ...source, version_id: "v2", content: "bar", sha256: "bb" });
+    replacePreviewMock.mockResolvedValue({ state: "ready", issues: [], truncated: false,
+      files: [{ root_id: "r1", path: "a.ts", sha256: "aa", hunks: [{ line: 1, before: "foo", after: "bar" }] }] });
+    replaceApplyMock.mockResolvedValue({ files: [{ root_id: "r1", path: "a.ts", applied: true, skipped: false, matches: 1 }] });
+    const view = render(() => <GlobalSearchView projects={[]} originProjectId="proj-a" originName="Alpha"
+      seed="foo" replaceModeRequested appStore={createAppStore()} onNavigate={vi.fn()} />);
+    const apply = () => screen.getByTestId("search-replace-apply") as HTMLButtonElement;
+    await waitFor(() => expect(apply().disabled).toBe(false));
+    const searches = searchMock.mock.calls.length;
+    fireEvent.click(apply());
+    // The search runs again once everything the replacement triggers is done.
+    await waitFor(() => expect(searchMock.mock.calls.length).toBeGreaterThan(searches));
+    expect(projectFilesState("proj-a").byKey[key]).toMatchObject({ documentId: "document-a", content: { state: "document" }, editorOpening: undefined });
+    view.unmount();
+    resetProjectFilesForTests();
   });
 });

@@ -10,7 +10,6 @@ import {
   selectionToApplyFiles,
   type ReplaceSelection,
 } from "../../search/search-replace-selection.ts";
-import { refreshBuffersAfterReplace } from "../../search/search-replace-buffers.ts";
 import { type ReplaceApplySummary } from "./SearchReplacePreview.tsx";
 import { SEARCH_REPLACE_PREVIEW_STATE } from "../../api/vocab.generated.ts";
 
@@ -172,7 +171,6 @@ export function createSearchReplacement({ originProjectId, query, replaceMode, r
         renameFrom: appliedRenameFrom,
         replacement: reviewed.request.replacement,
       });
-      await refreshBuffersAfterReplace(client, projectId, applied);
       void runSearch(query());
     } catch (err) {
       if (err instanceof LycaonApiError && isApiErrorCodeSearchQueryLint(err.code)) {
