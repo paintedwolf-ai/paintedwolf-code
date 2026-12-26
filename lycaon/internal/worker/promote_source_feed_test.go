@@ -661,3 +661,50 @@ func TestPromoteOverlaySmallFilesRetainedInline(t *testing.T) {
 		t.Fatalf("held=%d omitted=%d, want %d and 0", len(out.OverlayPromotion.Files), out.OverlayPromotion.FilesOmitted, fileCount)
 	}
 }
+
+func TestPromoteLiveTarget(t *testing.T) {
+	for _, scenario := range []string{"new empty file", "removed folder", "changed file", "equal file"} {
+		t.Run(scenario, func(t *testing.T) {
+			count, size := 1, 7
+			switch scenario {
+			case "new empty file":
+				size = 0
+			case "removed folder":
+				count = 0
+			}
+			task, svc, store, ledger := bookWorker(t, "job-target", count, size)
+			folder := filepath.Join(task.WorkspacePath, "books")
+			target := filepath.Join(folder, "book-01.txt")
+			testutil.FailErr(t, "create project folder", os.Mkdir(folder, 0755))
+			if count > 0 && size > 0 {
+				testutil.FailErr(t, "create matching project file", os.WriteFile(target, []byte("xxxxxxx"), 0644))
+			}
+			svc.Store = &promotionClaimStore{mergeStoreStub: store, onClaim: func() {
+				switch scenario {
+				case "removed folder":
+					testutil.FailErr(t, "remove project folder", os.Remove(folder))
+				case "changed file":
+					testutil.FailErr(t, "change project file", os.WriteFile(target, []byte("later"), 0644))
+				}
+			}}
+			out, err := svc.PromoteOverlay(t.Context(), task.ParentSessionID, task.ID, api.PromoteOverlayInput{})
+			switch scenario {
+			case "new empty file", "equal file":
+				testutil.FailErr(t, "land worker file", err)
+				if out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("status %v", out.Status)
+				}
+				assertFileContent(t, target, strings.Repeat("x", size))
+			case "removed folder", "changed file":
+				if err == nil || !store.released || out.Status == api.WorkerMergeStatusMerged || len(ledger.records) != 0 {
+					t.Fatalf("status %s, claimed %v, released %v, records %v, error %v", out.Status, store.claimed, store.released, ledger.records, err)
+				}
+				if scenario == "changed file" {
+					assertFileContent(t, target, "later")
+				} else if _, err := os.Stat(folder); !os.IsNotExist(err) {
+					t.Fatalf("removed directory stat %v", err)
+				}
+			}
+		})
+	}
+}
