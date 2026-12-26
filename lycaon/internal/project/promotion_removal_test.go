@@ -133,7 +133,7 @@ func TestRemovalPreservesLateChanges(t *testing.T) {
 }
 
 func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
-	for _, change := range []string{"added", "edited", "replaced"} {
+	for _, change := range []string{"added", "edited", "replaced", "saved folder gone"} {
 		t.Run(change, func(t *testing.T) {
 			f, draft := newCommittedSave(t, true)
 			reg := f.reopen(t)
@@ -161,6 +161,9 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 					}
 				}
 				switch change {
+				case "saved folder gone":
+					testutil.FailErr(t, "move saved folder", os.Rename(f.destination, f.destination+".aside"))
+					return
 				case "added":
 					late = filepath.Join(draft, "notes", "late.md")
 				case "replaced":
@@ -169,7 +172,22 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 				}
 				testutil.FailErr(t, "write while reader holds archive", os.WriteFile(late, []byte("late"), 0o600))
 			}()
-			testutil.FailErr(t, "finish committed save", <-done)
+			err := <-done
+			if change == "saved folder gone" {
+				var step *PromotionStepError
+				if !errors.As(err, &step) || step.Code != PromotionRecoveryCleanupFailed {
+					t.Errorf("missing installed copy returned %v", err)
+				}
+				got, err := workspace.TreeSHA256(t.Context(), draft)
+				testutil.FailErr(t, "read surviving draft", err)
+				if got != f.digest {
+					t.Fatalf("remaining draft digest %q, want %q", got, f.digest)
+				}
+				testutil.FailErr(t, "restore saved folder", os.Rename(f.destination+".aside", f.destination))
+				f.restart(t)
+				return
+			}
+			testutil.FailErr(t, "finish committed save", err)
 			if got := f.leftover(t); !SamePath(got, draft) {
 				t.Fatalf("leftover after restart = %q, want %q", got, draft)
 			}
