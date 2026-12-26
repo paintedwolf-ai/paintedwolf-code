@@ -60,23 +60,72 @@ def outstanding(leases, events, grouped, transitions, now, future):
     return active, waiting
 
 
+def _blocker_bucket(blocker):
+    if blocker is None:
+        return None
+    kind = blocker.get("kind")
+    if kind in {"lock", "capture_lock"}:
+        return "lock_wait"
+    if kind == "capacity":
+        return "resource_wait"
+    if kind == "batch_limit":
+        return "batch_limit_wait"
+    if kind == "paused":
+        return "pause_wait"
+    if kind == "earlier_operation":
+        return "lock_wait" if blocker.get("relevant_lock") is not None else "resource_wait"
+    return "other_wait"
+
+
+def _target_admission_module(batch_module):
+    """Load admission.py only when the target checkout itself defines it."""
+    target_scripts = Path(batch_module.__file__).resolve().parent
+    candidate = target_scripts / "verification_lifecycle" / "admission.py"
+    if not candidate.is_file():
+        return None
+    import verification_lifecycle.admission as admission
+    if Path(admission.__file__).resolve().parent.parent != target_scripts:
+        return None
+    return admission
+
+
+def _legacy_bind_blocked_reason(batch_module, resources_module, now_fn):
+    """Bind virtual-clock blocked_reason only when replaying an older checkout without admission.py."""
+    batch_module.blocked_reason = lambda candidate, records: resources_module.blocked_reason(
+        candidate, records, now_fn())
+
+
+def _legacy_replay_admit(job, records, limit, now, resources_module):
+    """Legacy admission check used only when replaying an older checkout without admission.py."""
+    candidate = resources_module.allocated(job, records, limit)
+    if resources_module.blocked_reason(candidate, records, now) is not None:
+        return None
+    return candidate
+
+
 def replay(trace):
     """Run the checkout's real admission functions with a virtual clock and the recorded worker limit."""
     import verification_batch as batch
     import verification_resources as resources
-    from verification_lifecycle.queue_trace import read_trace
-    limit, begin, end, events = read_trace(trace)
+    from verification_lifecycle.queue_trace import read_trace_full
+    admission = _target_admission_module(batch)
+    header, begin, end, events, _ = read_trace_full(trace)
+    limit = header["capacity"]
+    batch_ceiling = header.get("batch_limit")
     leases, jobs = prepare(events)
     grouped = {}
     for job in jobs:
         grouped.setdefault(job["batch"], []).append(job)
     resources.capacity = lambda: limit
-    batch.blocked_reason = lambda candidate, records: resources.blocked_reason(candidate, records, now)
+    now = begin
+    if admission is None:
+        _legacy_bind_blocked_reason(batch, resources, lambda: now)
     transitions = {}
     pauses = events.get("paused", [])
     pending = list(jobs)
     running = []
-    now = begin
+    wait_breakdown = {}
+    first_blockers = {}
 
     def launch(job, at):
         ticket = job["ticket"]
@@ -129,43 +178,202 @@ def replay(trace):
                     for m in row["members"] if m in leases]
         active, waiting = outstanding(leases, events, grouped, transitions, now, future)
         requests = sorted(requests + waiting, key=resources.order_of)
-        eligible = batch.batch_prefix(active + requests, running + reservations) if not paused else []
+        all_entries = active + requests
+        records = running + reservations
+        if paused:
+            eligible = []
+        elif admission is not None:
+            eligible = admission.plan_batch_prefix(all_entries, records, capacity_limit=limit,
+                                                   batch_ceiling=batch_ceiling, now=now)
+        else:
+            eligible = batch.batch_prefix(all_entries, records)
         for job in ready:
             if job["actual"] is None or paused and leases.get(job["batch"], {}).get("kind") == "invocation":
                 continue
             if job["capture"] and (not eligible or job["ticket"] != eligible[0]["compatibility"]):
                 continue
-            records = running + reservations
-            candidate = resources.allocated(job, records, limit)
-            if resources.blocked_reason(candidate, records, now) is not None:
-                continue
-            job.update(candidate)
+            if admission is not None:
+                decision = admission.decide_operation(job, records, capacity_limit=limit, paused=False, now=now)
+                if decision["admission_state"] != "admissible":
+                    continue
+                granted = decision["planned_grant"]
+                if granted != job["workers"]:
+                    job.update(workers=granted, estimate=None)
+            else:
+                candidate = _legacy_replay_admit(job, records, limit, now, resources)
+                if candidate is None:
+                    continue
+                job.update(candidate)
             launch(job, now)
             break
         else:
             if not future:
                 break
-            now = min(future)
-    return waits(leases, jobs, transitions, begin)
+            next_now = min(future)
+            dt = max(0.0, min(next_now, end) - now)
+            if dt > 0 and admission is not None:
+                for req in requests:
+                    ticket = req["ticket"]
+                    decision = admission.decide_request(req, all_entries, records, paused=paused,
+                                                        capacity_limit=limit, batch_ceiling=batch_ceiling,
+                                                        now=now)
+                    blocker = decision["first_blocker"]
+                    if blocker is not None:
+                        first_blockers.setdefault(ticket, blocker)
+                        bucket = _blocker_bucket(blocker)
+                        if bucket:
+                            counts = wait_breakdown.setdefault(ticket, {})
+                            counts[bucket] = round(counts.get(bucket, 0.0) + dt, 6)
+                for res in reservations:
+                    parent = leases.get(res["batch"], {})
+                    if parent.get("kind") == "invocation":
+                        ticket = res["batch"]
+                        decision = admission.decide_operation(res, records, paused=paused,
+                                                              capacity_limit=limit, now=now)
+                        blocker = decision["first_blocker"]
+                        if blocker is not None:
+                            first_blockers.setdefault(ticket, blocker)
+                            bucket = _blocker_bucket(blocker)
+                            if bucket:
+                                counts = wait_breakdown.setdefault(ticket, {})
+                                counts[bucket] = round(counts.get(bucket, 0.0) + dt, 6)
+            now = next_now
+    return waits(leases, jobs, transitions, begin, events=events,
+                 wait_breakdown=wait_breakdown, first_blockers=first_blockers)
 
 
-def waits(leases, jobs, transitions, begin):
+def waits(leases, jobs, transitions, begin, *, events=None, wait_breakdown=None, first_blockers=None):
     """One line per request, including requests without a start before recording stopped."""
     rows = {}
+    wait_breakdown = wait_breakdown or {}
+    first_blockers = first_blockers or {}
     for ticket, lease in leases.items():
         if lease.get("kind") not in {"request", "invocation"}:
             continue
         names = set(lease.get("stages", lease["name"].split(", ")))
         work = [job for job in jobs if ticket in job["members"] and not job["capture"]
                 and names.intersection(job["name"].split(", "))]
+        captures = [job for job in jobs if ticket in job["members"] and job["capture"]]
         observed = min((job["actual"] for job in work if job["actual"] is not None), default=None)
         projected = min((transitions[job["ticket"], "actual"] for job in work
                          if (job["ticket"], "actual") in transitions), default=None)
         arrival = lease["queued_at"]
-        rows[ticket] = {"name": lease["name"], "queued_at": arrival, "already_queued": arrival < begin,
-                        "observed": observed - arrival if observed is not None else None,
-                        "wait": projected - arrival if projected is not None else None}
+        prep_seconds = None
+        if captures:
+            cap_job = captures[0]
+            cap_start = transitions.get((cap_job["ticket"], "actual"))
+            cap_end = transitions.get((cap_job["ticket"], "end"))
+            if cap_start is not None and cap_end is not None:
+                prep_seconds = round(max(0.0, cap_end - cap_start), 6)
+        stage_ends = [transitions[job["ticket"], "end"] for job in work
+                      if (job["ticket"], "end") in transitions]
+        execution_seconds = None
+        if projected is not None and len(stage_ends) == len(work) and stage_ends:
+            execution_seconds = round(max(0.0, max(stage_ends) - projected), 6)
+        collection_seconds = None
+        if events and stage_ends:
+            lease_rows = events.get(ticket + ".lease", [])
+            if lease_rows and lease_rows[-1][1] is None:
+                released_at = lease_rows[-1][0]
+                last_stage_end = max(stage_ends)
+                if released_at >= last_stage_end:
+                    collection_seconds = round(released_at - last_stage_end, 6)
+        breakdown = wait_breakdown.get(ticket, {})
+        queue_wait = round(projected - arrival, 6) if projected is not None else None
+        rows[ticket] = {
+            "name": lease["name"],
+            "queued_at": arrival,
+            "already_queued": arrival < begin,
+            "observed": observed - arrival if observed is not None else None,
+            "wait": projected - arrival if projected is not None else None,
+            "first_blocker": first_blockers.get(ticket),
+            "phases": {
+                "source_preparation": prep_seconds,
+                "queue_wait": queue_wait,
+                "lock_wait": breakdown.get("lock_wait", 0.0),
+                "resource_wait": breakdown.get("resource_wait", 0.0),
+                "batch_limit_wait": breakdown.get("batch_limit_wait", 0.0),
+                "pause_wait": breakdown.get("pause_wait", 0.0),
+                "execution": execution_seconds,
+                "collection": collection_seconds,
+            },
+        }
     return rows
+
+
+def replay_snapshot(entries, operations, *, capacity_limit, paused=False, batch_ceiling=None,
+                    now=None):
+    """Evaluate one frozen queue snapshot through the unified admission decision path."""
+    from verification_lifecycle.admission import decide_operation, decide_request, host_snapshot
+    snap = host_snapshot(entries, operations, paused=paused, capacity_limit=capacity_limit,
+                         batch_ceiling=batch_ceiling, now=now)
+    request_decisions = {}
+    for entry in entries:
+        if entry.get("kind") == "request":
+            request_decisions[entry["ticket"]] = decide_request(
+                entry, entries, operations, paused=paused, capacity_limit=capacity_limit,
+                batch_ceiling=batch_ceiling, snapshot=snap, now=snap["sampled_at"])
+    operation_decisions = {
+        op["ticket"]: decide_operation(op, operations, paused=paused, capacity_limit=capacity_limit,
+                                       snapshot=snap, now=snap["sampled_at"])
+        for op in operations if op.get("ticket")
+    }
+    return {"host": snap, "requests": request_decisions, "operations": operation_decisions}
+
+
+def replay_admissions_snapshot(host_record, *, now=None):
+    """Replay a stored host admissions record (such as admissions.json) through the unified decision path."""
+    capacity_limit = host_record["capacity"]["workers"]
+    entries = []
+    operations = []
+    running_batches = 0
+    for index, row in enumerate(host_record.get("operations", [])):
+        op_ticket = f"op-{index}"
+        op = {
+            "ticket": op_ticket,
+            "name": row["name"],
+            "state": row["state"],
+            "workers": row["workers"],
+            "requested_max": row.get("requested_max") or row["workers"],
+            "locks": list(row.get("locks") or []),
+            "shared_locks": list(row.get("shared_locks") or []),
+            "order": index,
+        }
+        if row["state"] == "running":
+            batch_ticket = f"batch-{running_batches}"
+            running_batches += 1
+            op["batch"] = batch_ticket
+            entries.append({
+                "kind": "batch",
+                "ticket": batch_ticket,
+                "name": "verification batch",
+                "state": "running",
+                "phase": "capture" if row["name"] == "Source capture" else "execution",
+                "workers": row["workers"],
+                "members": [],
+                "queued_at": float(index),
+                "started_at": float(index),
+            })
+        else:
+            op["batch"] = f"batch-queued-{index}"
+        operations.append(op)
+    base_order = len(operations) + 1
+    for index, req in enumerate(host_record.get("requests", [])):
+        ticket = f"req-{index}"
+        admission = dict(req["admission"])
+        entries.append({
+            "kind": "request",
+            "ticket": ticket,
+            "name": f"request-{index}",
+            "state": "queued",
+            "workers": admission["workers"],
+            "queued_at": float(base_order + index),
+            "order": base_order + index,
+            "compatibility": f"compat-{index}",
+            "admissions": [admission],
+            "admission": admission,
+        })
+    return replay_snapshot(entries, operations, capacity_limit=capacity_limit, now=now)
 
 
 def compare(path, checkouts):
