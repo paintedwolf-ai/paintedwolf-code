@@ -216,7 +216,7 @@ func TestPreviewAndPromoteLeaveLaterChangesAlone(t *testing.T) {
 }
 
 func TestEachLaneRoundPublishesItsOwnResult(t *testing.T) {
-	for _, mode := range []string{"copy", "mount", "settled"} {
+	for _, mode := range []string{"copy", "mount", "settled", "clean", "inherited"} {
 		t.Run(mode, func(t *testing.T) {
 			checkLaneResult(t, mode)
 		})
@@ -276,6 +276,41 @@ func checkLaneResult(t *testing.T, mode string) {
 		_, err := records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{JobID: "job-r1", ExecutionTarget: "local"})
 		testutil.FailErr(t, "admit r1", err)
 	})
+	if mode == "clean" || mode == "inherited" {
+		ctx := t.Context()
+		if mode == "inherited" {
+			writeThroughClaimedView(t, selector, r1, "first.txt", "previous\n")
+		}
+		for i, task := range []*api.WorkerTask{r1, nil} {
+			if i != 0 {
+				task = enqueueAndClaim("job-r2", func() {
+					_, err := records.StartRound(ctx, coord, workerrecords.Op{ID: "start-r2"}, w.WorkerID, workerrecords.RoundStart{
+						JobID: "job-r2", ExecutionTarget: "local", Instruction: "round 2",
+					})
+					testutil.FailErr(t, "start clean round", err)
+				})
+				if task.WorkspaceRoot != r1.WorkspaceRoot {
+					t.Fatal("clean round did not share the first folder")
+				}
+			}
+			won, err := q.Complete(ctx, task, api.WorkerResult{Status: "complete"})
+			if !won || err != nil {
+				t.Fatalf("complete %s: %v %v", task.ID, won, err)
+			}
+		}
+		if mode == "inherited" {
+			_, err = sqlDB.ExecContext(ctx, "UPDATE worker_jobs SET merge_status = ? WHERE id = ?", api.WorkerMergeStatusRejected, r1.ID)
+			testutil.FailErr(t, "reject earlier publication", err)
+		}
+		testutil.FailErr(t, "disconnect", manager.SettleBranchRuntime(ctx, r1.WorkspaceRoot, nil))
+		_, err = records.Close(ctx, coord, workerrecords.Op{ID: "close"}, w.WorkerID, "done")
+		testutil.FailErr(t, "close after clean round", err)
+		n, err := q.Branches.ReleaseDisposedBranches(ctx)
+		if n != 1 || err != nil {
+			t.Fatalf("release after clean round: %d %v", n, err)
+		}
+		return
+	}
 	if mode == "copy" {
 		testutil.FailErr(t, "write r1", os.WriteFile(filepath.Join(r1.WorkspaceRoot, "r1.txt"), []byte("round-1\n"), 0o644))
 	} else {
