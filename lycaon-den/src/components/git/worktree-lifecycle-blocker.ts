@@ -8,6 +8,7 @@ import { flushFilesDraftSyncFor } from "../../files/documents/files-draft-sync.t
 import { worktreeIdFromBranchId } from "../../files/source/files-checkout-scope.ts";
 import { openRunningStage } from "../../platform/navigation/open-running.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import type { AppStore } from "../../store/app-state-model.ts";
 import { isRecord } from "../../utils/type-guards.ts";
 import { pickNavigatedWorktree } from "./git-worktree-inspection.ts";
@@ -122,8 +123,7 @@ export function resolveWorktreeBlockerNavigation(args: {
         void openSourceLocation({
           intent: "permanent",
           projectId: pid,
-          rootId,
-          path,
+          address: exactRootAddress(rootId, path),
           repoId: blocker.repoId,
           worktreeId: blocker.worktreeId,
           selectCheckout: Boolean(blocker.worktreeId),

@@ -70,7 +70,7 @@ describe("reference navigation", () => {
     const pending = deferred<NavigationReference>();
     const first = controller(() => pending.promise);
     const started = first.activate(anchor, "ref", "open");
-    await openSourceLocation({ projectId: "p", path: "newer.ts", intent: "permanent" });
+    await openSourceLocation({ projectId: "p", address: { kind: "display", path: "newer.ts" }, intent: "permanent" });
     pending.resolve(resolved);
     await started;
     expect(sink).toHaveBeenCalledTimes(1);

@@ -13,7 +13,32 @@ import {
 import { trashConfirmBody } from "./project-files-lifecycle.ts";
 import { fileBufferKey, formatDistinctFileName } from "../components/project-files-model.ts";
 import { readBreadcrumbAddress, readFileRowAddress } from "../tree/file-row-address.ts";
-import { resolveExactRootPath } from "../../api/project-path.ts";
+import {
+  displaySourcePath,
+  exactAddressFromQualifiedWirePath,
+  exactRootAddress,
+  resolveExactProjectFile,
+  resolveExactRootPath,
+} from "../../api/project-path.ts";
+import { openSearchHit } from "../../search/search-hit-open.ts";
+import { chatRefForSearchHit } from "../../chat/composer/search-add-to-chat.ts";
+import {
+  projectUserMessageParts,
+  transcriptChipTarget,
+} from "../../chat/transcript/content/user-message-parts.ts";
+import {
+  onMarkdownProjectPathLinkClick,
+  renderMarkdownProjectPathLink,
+  renderProjectPathButton,
+} from "../../chat/markdown/markdown-project-path-link.ts";
+import {
+  resolveSelectionProvenance,
+  selectionAttachmentFilename,
+} from "../../chat/composer/selection-provenance.ts";
+import { briefingTargetIdentity } from "../components/file-briefing-target.ts";
+import { walkStepIndexForFile } from "../walk/walk-model.ts";
+import { resolveChatContentLanguage } from "../components/chat-content-pretty.ts";
+import { applyOpenFilesSurfaceRequest } from "../../platform/navigation/open-files-surface.ts";
 import {
   applyBufferSourceChanged,
   setBufferLiveHandlers,
@@ -406,7 +431,7 @@ describe("exact file paths across Den", () => {
         viewId: "v1",
       });
 
-      // Search hit
+      // Search hit: display + end-to-end openSearchHit + Add to chat (with and without root_id)
       const hit: SearchHit = {
         hit_id: "h1",
         hit_kind: "file",
@@ -418,17 +443,54 @@ describe("exact file paths across Den", () => {
       };
       expect(searchHitDisplay(hit).openPath?.path).toBe(name);
 
-      // openSourceLocation with pinned root
+      const searchRoots = [{ id: ROOT_ID, path: ROOT_PATH, is_primary: true, label: "repo" }];
       const sink = vi.fn();
       registerOpenSourceSink(sink);
-      registerOpenSourceProjectLookup(() => ({
-        roots: [{ id: ROOT_ID, path: ROOT_PATH, is_primary: true, label: "repo" }],
-      }));
-      const opened = await openSourceLocation({
-        intent: "permanent",
+      registerOpenSourceProjectLookup(() => ({ roots: searchRoots }));
+
+      // openSearchHit with root_id
+      openSearchHit(hit, vi.fn());
+      await Promise.resolve();
+      expect(sink).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          rootId: ROOT_ID,
+          path: name,
+          absolutePath: `${ROOT_PATH}/${name}`,
+        }),
+      );
+
+      // openSearchHit without root_id
+      const bareHit: SearchHit = { ...hit, root_id: undefined };
+      openSearchHit(bareHit, vi.fn());
+      await Promise.resolve();
+      expect(sink).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          rootId: ROOT_ID,
+          path: name,
+          absolutePath: `${ROOT_PATH}/${name}`,
+        }),
+      );
+
+      // "Add to chat" on search hit (with and without root_id)
+      expect(chatRefForSearchHit(hit, searchRoots)).toMatchObject({
+        kind: "path-file",
         projectId: PROJECT,
         rootId: ROOT_ID,
         path: name,
+      });
+      expect(chatRefForSearchHit(bareHit, searchRoots)).toMatchObject({
+        kind: "path-file",
+        projectId: PROJECT,
+        rootId: ROOT_ID,
+        path: name,
+      });
+
+      // openSourceLocation with exact root address
+      sink.mockClear();
+      const opened = await openSourceLocation({
+        intent: "permanent",
+        projectId: PROJECT,
+        address: exactRootAddress(ROOT_ID, name),
       });
       expect(opened).toEqual({ status: "opened-in-app" });
       expect(sink).toHaveBeenCalledWith(
@@ -438,6 +500,66 @@ describe("exact file paths across Den", () => {
           absolutePath: `${ROOT_PATH}/${name}`,
         }),
       );
+
+      // Selection provenance + filename
+      const provEl = document.createElement("span");
+      provEl.setAttribute("data-den-source-path", name);
+      provEl.setAttribute("data-root-id", ROOT_ID);
+      document.body.appendChild(provEl);
+      expect(resolveSelectionProvenance(provEl, "snippet")).toMatchObject({
+        path: name,
+        rootId: ROOT_ID,
+      });
+      expect(selectionAttachmentFilename(name)).toBe(`${name} (selection).txt`);
+
+      // Briefing target identity distinguishes tricky name from neighbor 'z'
+      const idTricky = briefingTargetIdentity({
+        root_id: ROOT_ID,
+        path: name,
+        presentation: "source",
+      });
+      const idNeighbor = briefingTargetIdentity({
+        root_id: ROOT_ID,
+        path: NEIGHBOR,
+        presentation: "source",
+      });
+      expect(idTricky).not.toBe(idNeighbor);
+
+      // Walk step lookup matches exact path only
+      const stepIdx = walkStepIndexForFile(
+        {
+          steps: [
+            {
+              effects: [{ root_id: ROOT_ID, path: NEIGHBOR, file_id: "f-neighbor" }],
+            } as never,
+            {
+              effects: [{ root_id: ROOT_ID, path: name, file_id: "f-tricky" }],
+            } as never,
+          ],
+        } as never,
+        { rootId: ROOT_ID, path: name },
+      );
+      expect(stepIdx).toBe(1);
+
+      // Chat content language keeps exact path
+      expect(resolveChatContentLanguage({ title: name, path: name, content: "" }).label).toBeTruthy();
+
+      // Open files surface file-change-preview preserves exact path
+      resetProjectFilesForTests();
+      applyOpenFilesSurfaceRequest(
+        {
+          kind: "file-change-preview",
+          projectId: PROJECT,
+          rootId: ROOT_ID,
+          path: name,
+          before: "a",
+          after: "b",
+        },
+        searchRoots,
+      );
+      expect(
+        Object.values(projectFilesState(PROJECT).byKey).some((b) => b.path === name),
+      ).toBe(true);
 
       // revealInFileManager ("Open in")
       const invokeReveal = vi.fn(async () => {});
@@ -560,22 +682,140 @@ describe("exact file paths across Den", () => {
 
   it("resolveExactRootPath resolves exact paths under a pinned root and rejects escapes", () => {
     const root = { id: ROOT_ID, path: ROOT_PATH, is_primary: true, label: "repo" };
-    expect(resolveExactRootPath(root, ".", "linux")).toEqual({
+    expect(resolveExactRootPath(root, exactRootAddress(ROOT_ID, "."), "linux")).toEqual({
       absolutePath: ROOT_PATH,
       rootId: ROOT_ID,
     });
-    expect(resolveExactRootPath(root, "../../etc/passwd", "linux")).toEqual({
+    expect(resolveExactRootPath(root, exactRootAddress(ROOT_ID, "../../etc/passwd"), "linux")).toEqual({
       error: "outside_roots",
     });
-    expect(resolveExactRootPath({ id: "", path: ROOT_PATH }, "z", "linux")).toEqual({
+    expect(resolveExactRootPath({ id: "", path: ROOT_PATH }, exactRootAddress("", "z"), "linux")).toEqual({
       error: "no_roots",
     });
-    expect(resolveExactRootPath(root, "", "linux")).toEqual({
+    expect(resolveExactRootPath(root, exactRootAddress(ROOT_ID, ""), "linux")).toEqual({
       error: "empty_path",
     });
-    expect(resolveExactRootPath(root, `${ROOT_PATH}/ z`, "linux")).toEqual({
+    expect(resolveExactRootPath(root, exactRootAddress(ROOT_ID, `${ROOT_PATH}/ z`), "linux")).toEqual({
       absolutePath: `${ROOT_PATH}/ z`,
       rootId: ROOT_ID,
     });
+    expect(resolveExactProjectFile({ roots: [root] }, `${ROOT_PATH}/ z`, undefined, "linux")).toEqual({
+      absolutePath: `${ROOT_PATH}/ z`,
+      rootId: ROOT_ID,
+    });
+  });
+
+  it("opens chat chips and Markdown links in a second folder, including a real @app folder and leading-space file", async () => {
+    const twoRoots = [
+      { id: "root-main", path: "/Users/me/repo", is_primary: true, label: "repo" },
+      { id: "root-app", path: "/Users/me/app", is_primary: false, label: "app" },
+    ];
+    const sink = vi.fn();
+    registerOpenSourceSink(sink);
+    registerOpenSourceProjectLookup(() => ({ roots: twoRoots }));
+
+    // 1. Plain second-folder chat chip: host qualifies path with @app/
+    const plainProjection = projectUserMessageParts("", [
+      {
+        content: "",
+        origin: "retrieval",
+        authority: "none",
+        trust_tier: "untrusted",
+        source: "@app/src/a.ts",
+        path: "@app/src/a.ts",
+        root_id: "root-app",
+        media_type: "text/plain",
+        reference_kind: "path_file",
+      },
+    ]);
+    const plainTarget = transcriptChipTarget(plainProjection.chips[0]!, twoRoots);
+    expect(plainTarget?.address).toEqual(exactRootAddress("root-app", "src/a.ts"));
+    await openSourceLocation({ intent: "permanent", projectId: PROJECT, address: plainTarget!.address });
+    expect(sink).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rootId: "root-app",
+        path: "src/a.ts",
+        absolutePath: "/Users/me/app/src/a.ts",
+      }),
+    );
+
+    // 2. Real folder named @app inside second folder + leading-space file " z":
+    // host qualifies with @app/, yielding "@app/@app/ z"; stripping once leaves "@app/ z".
+    const nestedProjection = projectUserMessageParts("", [
+      {
+        content: "",
+        origin: "retrieval",
+        authority: "none",
+        trust_tier: "untrusted",
+        source: "@app/@app/ z",
+        path: "@app/@app/ z",
+        root_id: "root-app",
+        media_type: "text/plain",
+        reference_kind: "path_file",
+      },
+    ]);
+    const nestedTarget = transcriptChipTarget(nestedProjection.chips[0]!, twoRoots);
+    expect(nestedTarget?.address).toEqual(exactRootAddress("root-app", "@app/ z"));
+    await openSourceLocation({ intent: "permanent", projectId: PROJECT, address: nestedTarget!.address });
+    expect(sink).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rootId: "root-app",
+        path: "@app/ z",
+        absolutePath: "/Users/me/app/@app/ z",
+      }),
+    );
+
+    // 3. Plain Markdown link to second folder (display path without rootId)
+    const mdHtml = renderMarkdownProjectPathLink("@app/src/a.ts", "@app/src/a.ts", {
+      projectId: PROJECT,
+    });
+    const host = document.createElement("div");
+    host.innerHTML = mdHtml;
+    document.body.appendChild(host);
+    const mdBtn = host.querySelector<HTMLElement>("[data-den-source-path]")!;
+    const mdEvt = new MouseEvent("click", { bubbles: true, cancelable: true });
+    mdBtn.dispatchEvent(mdEvt);
+    onMarkdownProjectPathLinkClick(mdEvt, PROJECT);
+    await Promise.resolve();
+    expect(sink).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rootId: "root-app",
+        path: "src/a.ts",
+        absolutePath: "/Users/me/app/src/a.ts",
+      }),
+    );
+
+    // 4. Host-resolved Markdown link to real @app/ z inside second folder (exact address)
+    const exactMdHtml = renderProjectPathButton({
+      projectId: PROJECT,
+      rootId: "root-app",
+      path: "@app/ z",
+      entryKind: "file",
+      labelHtml: "@app/ z",
+      labelText: "@app/ z",
+    });
+    host.innerHTML = exactMdHtml;
+    const exactBtn = host.querySelector<HTMLElement>("[data-den-source-path]")!;
+    const exactEvt = new MouseEvent("click", { bubbles: true, cancelable: true });
+    exactBtn.dispatchEvent(exactEvt);
+    onMarkdownProjectPathLinkClick(exactEvt, PROJECT);
+    await Promise.resolve();
+    expect(sink).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        rootId: "root-app",
+        path: "@app/ z",
+        absolutePath: "/Users/me/app/@app/ z",
+      }),
+    );
+
+    // 5. Qualified wire path for folder itself ("@app") resolves to "." under root-app,
+    // while primary root never strips a real "@repo/" folder prefix.
+    expect(exactAddressFromQualifiedWirePath("root-app", "@app", twoRoots)).toEqual(
+      exactRootAddress("root-app", "."),
+    );
+    expect(exactAddressFromQualifiedWirePath("root-main", "@repo/ z", twoRoots)).toEqual(
+      exactRootAddress("root-main", "@repo/ z"),
+    );
+    expect(displaySourcePath("@app/src/a.ts")).toEqual({ kind: "display", path: "@app/src/a.ts" });
   });
 });

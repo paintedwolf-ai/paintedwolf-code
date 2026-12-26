@@ -4,6 +4,7 @@ import type { SecretIgnoreList } from "../../api/types.ts";
 import { paginateSlice } from "../../list/pagination.ts";
 import { confirmDestructive } from "../../platform/interaction/confirm-dialog.ts";
 import { openSourceLocation } from "../../platform/navigation/open-source.ts";
+import { exactRootAddress } from "../../api/project-path.ts";
 import { createSurfaceQuery } from "../../ui/surface-query.ts";
 import { ListSurfaceInbox } from "../list/ListSurfaceInbox.tsx";
 import { TablePager } from "../list/TablePager.tsx";
@@ -72,7 +73,7 @@ export function IgnoredSecretValues(props: { client: LycaonClient; projectId: st
     return root?.label || root?.path || "Project folder";
   };
   const openFile = (rootId: string) => void openSourceLocation({
-    projectId: props.projectId, rootId, path: ".paintedwolf/ignores.yaml", intent: "permanent",
+    projectId: props.projectId, address: exactRootAddress(rootId, ".paintedwolf/ignores.yaml"), intent: "permanent",
   });
 
   // Both writes answer with the file's current declarations, so the list needs no reread.

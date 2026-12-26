@@ -14,6 +14,7 @@ import type { FileEditFold } from "../../chat/file-edit/file-edit-fold.ts";
 import type { LocalPathTarget } from "../../platform/navigation/open-local-path.ts";
 import { openFilesSurface } from "../../platform/navigation/open-files-surface.ts";
 import { openSourceLocation, type OpenSourceLocationResult, type SourceEntryKind } from "../../platform/navigation/open-source.ts";
+import { displaySourcePath, exactRootAddress } from "../../api/project-path.ts";
 import { absolutePathForBuffer } from "../components/project-files-model.ts";
 import type { FileBuffer } from "../documents/files-buffer-state.ts";
 import { isWorkerFileBuffer, isComposedBufferKind } from "../documents/project-files-buffer-kind.ts";
@@ -749,8 +750,9 @@ export async function openVerifiedFileTarget(
     const result = await openSourceLocation(
       {
         projectId: target.projectId,
-        rootId: target.rootId,
-        path: target.path,
+        address: target.rootId
+          ? exactRootAddress(target.rootId, target.path)
+          : displaySourcePath(target.path),
         fileId: target.fileId,
         jobId: target.workerId,
         workspaceKey: target.workspaceKey,

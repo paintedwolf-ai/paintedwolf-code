@@ -50,6 +50,7 @@ import {
 import { tauriPlatform } from "../../platform/runtime.ts";
 import {
   longestMatchingRoot,
+  resolveExactProjectFile,
   resolveProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
@@ -481,9 +482,9 @@ export async function addSelectedTextToChat(
     prov.projectId = sinkProjectId;
   }
   if (prov.path && !prov.rootId && roots.length > 0) {
-    const resolved = resolveProjectFile({ roots }, prov.path);
+    const resolved = resolveExactProjectFile({ roots }, prov.path);
     if (!("error" in resolved)) {
-      const containingRoot = longestMatchingRoot(resolved.absolutePath, roots);
+      const containingRoot = roots.find((r) => r.id === resolved.rootId);
       if (containingRoot) {
         prov.rootId = containingRoot.id;
         const relative = relativeUnderRoot(resolved.absolutePath, containingRoot.path);
@@ -525,7 +526,7 @@ export async function addSelectedTextToChat(
   // not necessarily the chat's project.
   const projectId = prov.projectId?.trim() ?? "";
   const rootId = prov.rootId?.trim() ?? "";
-  const relativePath = prov.path?.trim() ?? "";
+  const relativePath = prov.path ?? "";
   if (projectId && rootId && relativePath) {
     attachments.push({
       id: crypto.randomUUID(),

@@ -2,8 +2,9 @@ import { SEARCH_HIT_KIND } from "../../api/vocab.generated.ts";
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { SearchHit } from "../../api/types.ts";
 import {
-  longestMatchingRoot,
-  resolveProjectFile,
+  exactRootAddress,
+  displaySourcePath,
+  resolveExactProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
@@ -81,10 +82,16 @@ export function SearchHitDetail(props: Props) {
   const openFile = () => {
     const path = openableFile();
     if (!path) return;
+    const refs = props.rootRefs ?? [];
+    const hitRootId = props.hit.root_id?.trim();
+    const resolved = !hitRootId && refs.length > 0
+      ? resolveExactProjectFile({ roots: refs }, path.path)
+      : null;
+    const rootId = hitRootId || (resolved && !("error" in resolved) ? resolved.rootId : undefined);
     void openSourceLocation({
       intent: "permanent",
       projectId: projectId(),
-      path: path.path,
+      address: rootId ? exactRootAddress(rootId, path.path) : displaySourcePath(path.path),
       line: path.line,
       focus: true,
     });
@@ -103,11 +110,11 @@ export function SearchHitDetail(props: Props) {
     const hit = props.hit;
     const pathInfo = openableFile();
     const refs = props.rootRefs ?? [];
-    let rootId: string | undefined;
-    if (pathInfo && refs.length > 0) {
-      const resolved = resolveProjectFile({ roots: refs }, pathInfo.path);
+    let rootId: string | undefined = hit.root_id?.trim() || undefined;
+    if (!rootId && pathInfo && refs.length > 0) {
+      const resolved = resolveExactProjectFile({ roots: refs }, pathInfo.path);
       if (!("error" in resolved)) {
-        rootId = longestMatchingRoot(resolved.absolutePath, refs)?.id;
+        rootId = resolved.rootId;
       }
     }
     return {

@@ -3,8 +3,7 @@ import type { SearchHit } from "../../api/types.ts";
 import {
   basenameOfPath,
   relativeUnderRoot,
-  longestMatchingRoot,
-  resolveProjectFile,
+  resolveExactProjectFile,
   type ResolveProjectRoot,
 } from "../../api/project-path.ts";
 import { searchHitDisplay } from "../../search/search-hit-display.ts";
@@ -22,9 +21,9 @@ export function chatRefForSearchHit(
   const display = searchHitDisplay(hit);
   const openPath = display.openPath?.path;
   if (openPath && rootRefs.length > 0) {
-    const resolved = resolveProjectFile({ roots: rootRefs }, openPath);
+    const resolved = resolveExactProjectFile({ roots: rootRefs }, openPath, hit.root_id);
     if (!("error" in resolved)) {
-      const containingRoot = longestMatchingRoot(resolved.absolutePath, rootRefs);
+      const containingRoot = rootRefs.find((r) => r.id === resolved.rootId);
       const rel = containingRoot
         ? relativeUnderRoot(resolved.absolutePath, containingRoot.path)
         : null;
