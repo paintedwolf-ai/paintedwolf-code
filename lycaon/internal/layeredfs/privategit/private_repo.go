@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
@@ -71,7 +72,7 @@ func openFolderIn(parent *os.Root, name string) (*os.Root, error) {
 	if !info.IsDir() {
 		return nil, ErrUnauthorizedGitTarget
 	}
-	folder, err := parent.OpenRoot(name)
+	folder, err := parent.OpenRoot(fspath.DirectoryRootPath(name))
 	if err != nil {
 		return nil, err
 	}

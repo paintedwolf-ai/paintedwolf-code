@@ -29,12 +29,16 @@ func (r *gitStoreRegistry) storeForPrepare(runtimeDir string, grants []RootGrant
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	key := canonicalGitPath(runtimeDir)
+	folder := runtimeDir
 	for _, g := range grants {
 		if g.IsPrimary {
-			key = canonicalGitPath(g.SourcePath)
+			folder = g.SourcePath
 			break
 		}
+	}
+	key, err := privategit.ResolveProjectPath(folder)
+	if err != nil {
+		return nil, err
 	}
 	if s, ok := r.byRoot[key]; ok && storeDirExists(s) {
 		return s, nil
@@ -215,16 +219,17 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 
 func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 	worktreeDir := filepath.Dir(spec.SourceGitPath)
-	allowed := make([]string, 0, len(spec.AuthorizedGitDirs)+1)
-	for _, a := range spec.AuthorizedGitDirs {
-		if c := canonicalGitPath(a); c != "" {
-			allowed = append(allowed, c)
-		}
+	grants := spec.AuthorizedGitDirs
+	if len(grants) == 0 {
+		grants = []string{worktreeDir}
 	}
-	if len(allowed) == 0 {
-		if c := canonicalGitPath(worktreeDir); c != "" {
-			allowed = append(allowed, c)
+	allowed := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		resolved, err := privategit.ResolveProjectPath(grant)
+		if err != nil {
+			return nil, err
 		}
+		allowed = append(allowed, resolved)
 	}
 
 	target := spec.SourceGitPath
@@ -241,7 +246,7 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 			target = filepath.Join(worktreeDir, target)
 		}
 	}
-	git, err := openSeedFolder(target)
+	git, err := privategit.OpenProjectGitFolder(target)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +259,7 @@ func resolveAndValidateGitSpec(spec SeedGitRepoSpec) (*seedGitSource, error) {
 }
 
 func (s *seedGitSource) authorize(spec SeedGitRepoSpec, allowed []string) error {
-	gitDir := s.git.Name()
+	gitDir := filepath.Clean(s.git.Name())
 	var common *os.Root
 	var err error
 	if isPathUnderAllowed(gitDir, allowed) {
@@ -269,11 +274,11 @@ func (s *seedGitSource) authorize(spec SeedGitRepoSpec, allowed []string) error 
 		if err := requireWorktreeMarker(s.git); err != nil {
 			return err
 		}
-		common, err = privategit.OpenLinkedCommon(spec.SourceGitPath, s.git, openSeedFolder)
+		common, err = privategit.OpenLinkedCommon(spec.SourceGitPath, s.git)
 		if err != nil {
 			return unauthorizedGit(err)
 		}
-		allowed = append(allowed, gitDir, common.Name())
+		allowed = append(allowed, gitDir, filepath.Clean(common.Name()))
 	}
 	s.common = common
 	s.objectDirs, err = resolveValidatedObjectDirs(common, s.git, allowed)
@@ -295,21 +300,18 @@ func resolveValidatedCommonDir(git *os.Root, allowed []string) (*os.Root, error)
 	if err != nil {
 		return nil, err
 	}
-	val := strings.TrimSpace(string(raw))
-	if val == "" {
-		return nil, unauthorizedGitError("empty commondir")
+	val, err := privategit.ResolveMarker(git.Name(), raw)
+	if err != nil {
+		return nil, unauthorizedGit(err)
 	}
-	if !filepath.IsAbs(val) {
-		val = filepath.Join(git.Name(), val)
-	}
-	if val == git.Name() {
+	if val == filepath.Clean(git.Name()) {
 		return git, nil
 	}
-	common, err := openSeedFolder(val)
+	common, err := privategit.OpenProjectGitFolder(val)
 	if err != nil {
 		return nil, err
 	}
-	if !isPathUnderAllowed(common.Name(), allowed) {
+	if !isPathUnderAllowed(filepath.Clean(common.Name()), allowed) {
 		_ = common.Close()
 		return nil, unauthorizedGitError("commondir escapes granted roots")
 	}

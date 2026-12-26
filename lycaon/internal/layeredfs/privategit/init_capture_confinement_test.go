@@ -138,3 +138,35 @@ func TestCaptureMetadataRejectsSymlinksAndHookRace(t *testing.T) {
 		}
 	})
 }
+
+func TestResolvedRepositoryRefusesAReplacedAncestor(t *testing.T) {
+	base := t.TempDir()
+	parent := filepath.Join(base, "parent")
+	folder := filepath.Join(parent, ".git")
+	testutil.FailErr(t, "create folder", os.MkdirAll(folder, 0o700))
+	name, err := ResolveProjectPath(folder)
+	testutil.FailErr(t, "resolve repository", err)
+	held, err := openResolvedFolder(name)
+	testutil.FailErr(t, "open resolved repository", err)
+	defer func() { _ = held.Close() }()
+
+	// Replace only the spelling of a parent, keeping even the final directory
+	// identity unchanged. A second lookup by absolute name would still agree.
+	moved := filepath.Join(base, "moved")
+	testutil.FailErr(t, "move parent", os.Rename(parent, moved))
+	testutil.FailErr(t, "alias moved parent", os.Symlink(moved, parent))
+	current, err := os.Lstat(name)
+	testutil.FailErr(t, "find same folder", err)
+	original, err := held.Stat(".")
+	testutil.FailErr(t, "inspect held folder", err)
+	if !os.SameFile(original, current) {
+		t.Fatal("the link must still point to the original folder")
+	}
+	reopened, err := openResolvedFolder(name)
+	if err == nil {
+		_ = reopened.Close()
+	}
+	if !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("open through a replaced parent returned %v", err)
+	}
+}

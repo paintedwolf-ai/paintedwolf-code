@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -117,7 +118,7 @@ func TestLinkedRepositoryMustOwnTheOpenWorktreeFolder(t *testing.T) {
 	tree := filepath.Join(base, "linked")
 	gittest.Run(t, base, "worktree", "add", "-b", "linked", tree)
 	admin := filepath.Join(base, ".git", "worktrees", "linked")
-	git, err := openSeedFolder(admin)
+	git, err := privategit.OpenProjectGitFolder(admin)
 	testutil.FailErr(t, "open worktree", err)
 	held := &seedGitSource{git: git, common: git}
 	defer held.close()

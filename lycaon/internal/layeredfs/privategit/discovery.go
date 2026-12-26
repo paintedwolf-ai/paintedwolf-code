@@ -194,11 +194,12 @@ func resolveCommonDirFile(gitDir string) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	val, err := resolveMarker(gitDir, raw)
+	val, err := ResolveMarker(gitDir, raw)
 	if err != nil {
 		return "", false, err
 	}
-	return canonicalCleanPath(val), true, nil
+	resolved, err := ResolveProjectPath(val)
+	return resolved, true, err
 }
 
 func isAuthorizedGitDir(dotGit, gitDir, commonDir string, allowed []string) bool {
@@ -214,17 +215,17 @@ func isAuthorizedGitDir(dotGit, gitDir, commonDir string, allowed []string) bool
 // Git's own storage layout pointing back. gitDir must record dotGit as its worktree, name a common
 // directory through its commondir file, and sit in that directory's worktrees/ folder.
 func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
-	git, err := os.OpenRoot(canonicalCleanPath(gitDir))
+	git, err := OpenProjectGitFolder(gitDir)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = git.Close() }()
-	common, err := OpenLinkedCommon(dotGit, git, os.OpenRoot)
+	common, err := OpenLinkedCommon(dotGit, git)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = common.Close() }()
-	return canonicalCleanPath(common.Name()), nil
+	return filepath.Clean(common.Name()), nil
 }
 
 func statVerifiedSubdirInRoot(root *os.Root, rel string) (fs.FileInfo, bool, error) {

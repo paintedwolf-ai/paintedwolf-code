@@ -25,34 +25,6 @@ func (s *seedGitSource) close() {
 	_ = s.git.Close()
 }
 
-// Bind the folder we actually opened to its canonical name before using the grant.
-func openSeedFolder(path string) (*os.Root, error) {
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
-	if err != nil {
-		return nil, err
-	}
-	name := filepath.Join(parent, filepath.Base(path))
-	root, err := os.OpenRoot(name)
-	if err != nil {
-		return nil, err
-	}
-	opened, err := root.Stat(".")
-	if err != nil {
-		_ = root.Close()
-		return nil, err
-	}
-	named, err := os.Lstat(path)
-	if err != nil {
-		_ = root.Close()
-		return nil, err
-	}
-	if !named.IsDir() || !os.SameFile(opened, named) {
-		_ = root.Close()
-		return nil, unauthorizedGitError("Git folder changed during opening")
-	}
-	return root, nil
-}
-
 func resolveValidatedObjectDirs(common, git *os.Root, allowed []string) ([]string, error) {
 	primaryObj := filepath.Join(common.Name(), "objects")
 	dirs := []string{primaryObj}
@@ -92,7 +64,10 @@ func resolveValidatedObjectDirs(common, git *os.Root, allowed []string) ([]strin
 		if sErr != nil || !st.IsDir() || st.Mode()&fs.ModeSymlink != 0 {
 			return nil, unauthorizedGitError("unresolved alternate object directory")
 		}
-		cleanTarget := canonicalGitPath(target)
+		cleanTarget, err := privategit.ResolveProjectPath(target)
+		if err != nil {
+			return nil, err
+		}
 		if !isPathUnderAllowed(cleanTarget, allowed) {
 			return nil, unauthorizedGit(&privategit.BorrowedObjectsError{Folder: cleanTarget})
 		}
@@ -149,7 +124,7 @@ func (s *seedGitSource) survey(ctx context.Context, maxEntries, maxBytes int64) 
 		if seen[dir] {
 			continue
 		}
-		root, err := openSeedFolder(dir)
+		root, err := privategit.OpenProjectGitFolder(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -172,21 +147,6 @@ func (s *seedGitSource) populate(stageDir string) (string, error) {
 	}
 	defer func() { _ = stage.Close() }()
 	return privategit.StageCopiedMetadata(s.git, s.common, stage)
-}
-
-func canonicalGitPath(p string) string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(p)
-	if err != nil {
-		return ""
-	}
-	if resolved, rErr := filepath.EvalSymlinks(abs); rErr == nil {
-		return filepath.Clean(resolved)
-	}
-	return filepath.Clean(abs)
 }
 
 func isPathUnderAllowed(target string, allowed []string) bool {

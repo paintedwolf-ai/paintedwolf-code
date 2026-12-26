@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
@@ -28,10 +29,10 @@ func TestPrivateRepositoryIsSeededFromOrdinaryFilesOnly(t *testing.T) {
 	testutil.FailErr(t, "write the alternates", os.WriteFile(alternates, []byte(borrowed+"\n"), 0o600))
 	branch := filepath.Join(metadata, filepath.FromSlash(strings.TrimSpace(gittest.Run(t, project, "symbolic-ref", "HEAD"))))
 
-	git, err := openSeedFolder(metadata)
+	git, err := privategit.OpenProjectGitFolder(metadata)
 	testutil.FailErr(t, "hold repository", err)
 	defer func() { _ = git.Close() }()
-	linked, err := openSeedFolder(admin)
+	linked, err := privategit.OpenProjectGitFolder(admin)
 	testutil.FailErr(t, "hold linked folder", err)
 	defer func() { _ = linked.Close() }()
 	source := seedGitSource{git: git, common: git}
