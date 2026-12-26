@@ -60,7 +60,7 @@ VALUES (?, ?, ?, ?, 'implementer', 'complete', 'do work', 'do work', '2026-01-01
 		jobID, testdbseed.DefaultProjectID, rootID, childID)
 	testutil.FailErr(t, "insert worker job", err)
 	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
-		JobID: jobID, ExecutionTarget: "local", Brief: "do work",
+		JobID: jobID, ExecutionTarget: "local",
 	})
 	testutil.FailErr(t, "admit round", err)
 	_, err = db.ExecContext(ctx, `
