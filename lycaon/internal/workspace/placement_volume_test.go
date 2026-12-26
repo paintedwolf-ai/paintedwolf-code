@@ -512,10 +512,15 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	binding, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), project, "job")
 	testutil.FailErr(t, "create", err)
 
-	trees, err := MeasureJobTrees(t.Context(), fixture.mgr.branchRoot)
+	listed, err := ListJobTrees(t.Context(), fixture.mgr.branchRoot)
 	testutil.FailErr(t, "inventory", err)
-	if len(trees) != 1 || trees[0].Root != binding.Root || trees[0].Presence != TreePresent || !trees[0].Measured || trees[0].AllocatedBytes <= 0 {
-		t.Fatalf("trees = %+v", trees)
+	if len(listed) != 1 || listed[0].Root != binding.Root || listed[0].Presence != TreePresent {
+		t.Fatalf("listed = %+v", listed)
+	}
+	measured, err := MeasureJobTree(t.Context(), fixture.mgr.branchRoot, listed[0])
+	testutil.FailErr(t, "measure", err)
+	if measured.Presence != TreePresent || !measured.Measured || measured.AllocatedBytes <= 0 {
+		t.Fatalf("measured = %+v", measured)
 	}
 	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), fixture.state, binding.Root, nil))
 	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {

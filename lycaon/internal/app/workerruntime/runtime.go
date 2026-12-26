@@ -116,25 +116,7 @@ func (r *Runtime) RecoverWorkerViews(ctx context.Context) error {
 	if _, gcErr := r.Recovery.CollectGarbage(ctx); gcErr != nil {
 		slog.WarnContext(ctx, "collect retained worker checkpoints", "err", gcErr)
 	}
-	r.reportLocalDataInventory(ctx)
 	return err
-}
-
-// reportLocalDataInventory states what startup found in each local-data bucket.
-func (r *Runtime) reportLocalDataInventory(ctx context.Context) {
-	inventory, err := workspace.BuildLocalDataInventory(ctx, r.BranchRoot, r.Recovery)
-	if err != nil {
-		slog.WarnContext(ctx, "build worker local data inventory", "err", err)
-		return
-	}
-	bytesByBucket := make(map[recovery.InventoryBucket]int64, 3)
-	for _, entry := range inventory.Entries {
-		bytesByBucket[entry.Bucket] += entry.Bytes
-	}
-	slog.InfoContext(ctx, "worker local data",
-		"retained_results_bytes", bytesByBucket[recovery.BucketRetainedWorkerResults],
-		"interrupted_bytes", bytesByBucket[recovery.BucketInterruptedWorkingData],
-		"disposable_bytes", bytesByBucket[recovery.BucketDisposableRuntimeCache])
 }
 
 // ReconcileWorkerSandboxes preserves durable job references even when their captured root is detached.

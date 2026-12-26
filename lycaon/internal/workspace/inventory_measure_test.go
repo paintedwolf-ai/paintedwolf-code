@@ -23,7 +23,7 @@ func createInventoryTestBranch(t *testing.T, mgr *Manager, jobID string) string 
 	return binding.Root
 }
 
-func TestMeasureJobTreesPristineAbsentIsZeroComplete(t *testing.T) {
+func TestMeasureJobTreePristineAbsentIsZeroComplete(t *testing.T) {
 	branches := t.TempDir()
 	mgr := NewManager(branches, platform.NewSelector(platform.Config{}), Filesystem{})
 	root := createInventoryTestBranch(t, mgr, "job-no-pristine")
@@ -32,18 +32,19 @@ func TestMeasureJobTreesPristineAbsentIsZeroComplete(t *testing.T) {
 	pristine := enginepaths.PristineTreeForBranchRoot(root)
 	testutil.FailErr(t, "remove pristine", os.RemoveAll(pristine))
 
-	trees, err := MeasureJobTrees(t.Context(), branches)
-	testutil.FailErr(t, "MeasureJobTrees", err)
-	if len(trees) != 1 {
-		t.Fatalf("trees = %+v, want 1", trees)
+	listed, err := ListJobTrees(t.Context(), branches)
+	testutil.FailErr(t, "ListJobTrees", err)
+	if len(listed) != 1 {
+		t.Fatalf("listed = %+v, want 1", listed)
 	}
-	got := trees[0]
+	got, err := MeasureJobTree(t.Context(), branches, listed[0])
+	testutil.FailErr(t, "MeasureJobTree", err)
 	if got.Presence != TreePresent || !got.Measured || got.AllocatedBytes <= 0 {
 		t.Fatalf("got = %+v, want Presence=TreePresent Measured=true AllocatedBytes>0", got)
 	}
 }
 
-func TestMeasureJobTreesFileVanishingMidWalkIsIncomplete(t *testing.T) {
+func TestMeasureJobTreeFileVanishingMidWalkIsIncomplete(t *testing.T) {
 	for _, target := range []string{"worker_tree", "pristine_tree"} {
 		t.Run(target, func(t *testing.T) {
 			branches := t.TempDir()
@@ -62,30 +63,38 @@ func TestMeasureJobTreesFileVanishingMidWalkIsIncomplete(t *testing.T) {
 			}
 			testutil.FailErr(t, "write vanish.txt", os.WriteFile(vanishPath, []byte("vanishing\n"), 0o600))
 
-			prev := beforeMeasureEntry
-			beforeMeasureEntry = func(dirName, relPath string) {
+			listed, err := ListJobTrees(t.Context(), branches)
+			testutil.FailErr(t, "ListJobTrees", err)
+			if len(listed) != 1 {
+				t.Fatalf("listed = %+v, want 1", listed)
+			}
+			project, err := openBranchProject(filepath.Dir(branches), listed[0].Root, false)
+			testutil.FailErr(t, "openBranchProject", err)
+			defer func() { _ = project.Close() }()
+
+			got, err := measureJobTree(t.Context(), project, listed[0], func(dirName, relPath string) {
 				if dirName == targetDirName && relPath == "vanish.txt" {
 					_ = os.Remove(vanishPath)
 				}
-			}
-			t.Cleanup(func() { beforeMeasureEntry = prev })
-
-			trees, err := MeasureJobTrees(t.Context(), branches)
-			testutil.FailErr(t, "MeasureJobTrees", err)
-			if len(trees) != 1 {
-				t.Fatalf("trees = %+v, want 1", trees)
-			}
-			if trees[0].Presence != TreePresent || trees[0].Measured {
-				t.Fatalf("got = %+v, want Presence=TreePresent Measured=false", trees[0])
+			})
+			testutil.FailErr(t, "measureJobTree", err)
+			if got.Presence != TreePresent || got.Measured {
+				t.Fatalf("got = %+v, want Presence=TreePresent Measured=false", got)
 			}
 		})
 	}
 }
 
-func TestListAndMeasureJobTreesHonorCanceledContext(t *testing.T) {
+func TestListAndMeasureJobTreeHonorCanceledContext(t *testing.T) {
 	branches := t.TempDir()
 	mgr := NewManager(branches, platform.NewSelector(platform.Config{}), Filesystem{})
 	_ = createInventoryTestBranch(t, mgr, "job-cancel")
+
+	listed, err := ListJobTrees(t.Context(), branches)
+	testutil.FailErr(t, "ListJobTrees", err)
+	if len(listed) != 1 {
+		t.Fatalf("listed = %+v, want 1", listed)
+	}
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -93,7 +102,7 @@ func TestListAndMeasureJobTreesHonorCanceledContext(t *testing.T) {
 	if _, err := ListJobTrees(ctx, branches); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ListJobTrees(canceled) = %v, want context.Canceled", err)
 	}
-	if _, err := MeasureJobTrees(ctx, branches); !errors.Is(err, context.Canceled) {
-		t.Fatalf("MeasureJobTrees(canceled) = %v, want context.Canceled", err)
+	if _, err := MeasureJobTree(ctx, branches, listed[0]); !errors.Is(err, context.Canceled) {
+		t.Fatalf("MeasureJobTree(canceled) = %v, want context.Canceled", err)
 	}
 }
