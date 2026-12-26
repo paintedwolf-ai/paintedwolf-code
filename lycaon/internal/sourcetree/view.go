@@ -26,6 +26,7 @@ type View struct {
 	roots          map[string]Root
 	rootOrder      []Root
 	demandReleases map[string]func()
+	workerChat     string
 	workerOrder    []WorkerWorkspace
 	workersByKey   map[string]WorkerWorkspace
 	workerMounts   map[string]*workerMount

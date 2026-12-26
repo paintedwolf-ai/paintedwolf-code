@@ -199,5 +199,11 @@ describe("worker-state-presentation", () => {
     expect(
       workerFactActivityLine(undefined, boardWorker({ state: "idle", workspace_state: "reset" })),
     ).toBe("Workspace reset");
+    expect(
+      workerFactActivityLine(
+        worker({ status: "complete", result: { summary: "Done" } }),
+        boardWorker({ state: "idle", result_disposition: "open", workspace_state: "unreadable" }),
+      ),
+    ).toBe("Saved changes are missing or damaged");
   });
 });

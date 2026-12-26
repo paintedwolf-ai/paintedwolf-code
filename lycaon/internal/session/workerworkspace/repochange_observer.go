@@ -1,6 +1,7 @@
 package workerworkspace
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,8 +18,6 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/tools"
 )
-
-const maxStatDigestBytes = 4 << 20
 
 type matchedWorkspaceRoot struct {
 	stateKey string
@@ -42,7 +41,7 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 				continue
 			}
 			for _, change := range ev.Changes {
-				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.TrimSpace(change.Path), "/")))
+				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(change.Path, "/")))
 				if change.Kind == repochange.WorktreeChangeResync || rel == "" || rel == "." {
 					s.RecordWatcherOverflow(m.stateKey, m.rootID, firstNonEmpty(string(change.Source), "repochange"))
 					continue
@@ -56,7 +55,7 @@ func handleWorkspaceRepoChange(s *Service, _ context.Context, ev repochange.Even
 				continue
 			}
 			for _, p := range ev.Paths {
-				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.TrimSpace(p), "/")))
+				rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(p, "/")))
 				if rel == "" || rel == "." {
 					s.RecordWatcherOverflow(m.stateKey, m.rootID, "head_moved")
 					continue
@@ -118,7 +117,6 @@ func sameCanonicalPath(a, b string) bool {
 }
 
 func canonicalPath(p string) string {
-	p = strings.TrimSpace(p)
 	if p == "" {
 		return ""
 	}
@@ -156,11 +154,11 @@ func buildTrunkChangeFromRepoEvent(rootID, rootPath, rel string, kind repochange
 	if observed := fspath.ObserveFile(info); observed.Known {
 		ev.NewIno, ev.NewDev = observed.Identity.Inode, observed.Identity.Device
 	}
-	if info.Mode().IsRegular() && info.Size() >= 0 && info.Size() <= maxStatDigestBytes {
+	if info.Mode().IsRegular() && info.Size() >= 0 && info.Size() <= layeredfs.MaxObservedDigestBytes {
 		if f, oErr := os.Open(absPath); oErr == nil {
 			defer func() { _ = f.Close() }()
 			h := sha256.New()
-			if n, cErr := io.Copy(h, io.LimitReader(f, maxStatDigestBytes+1)); cErr == nil && n <= maxStatDigestBytes {
+			if n, cErr := io.Copy(h, io.LimitReader(f, layeredfs.MaxObservedDigestBytes+1)); cErr == nil && n <= layeredfs.MaxObservedDigestBytes {
 				ev.NewSHA256 = hex.EncodeToString(h.Sum(nil))
 				ev.NewSize = n
 			}
@@ -215,7 +213,7 @@ func isTouchedForJob(m *Service, jobID, relPath string) bool {
 		return false
 	}
 	jobID = strings.TrimSpace(jobID)
-	relPath = filepath.ToSlash(filepath.Clean(strings.TrimSpace(relPath)))
+	relPath = filepath.ToSlash(filepath.Clean(relPath))
 	if jobID == "" || relPath == "" || relPath == "." {
 		return false
 	}
@@ -232,17 +230,17 @@ func resolveFactsPath(
 	roots []projectroot.RootRef,
 	facts tools.WorkerFileObservationFacts,
 ) (layeredfs.QualifiedPath, string) {
-	if rootID := strings.TrimSpace(facts.RootID); rootID != "" && rootID != projectroot.WorkerBranchRootID && strings.TrimSpace(facts.RelPath) != "" {
-		rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.TrimSpace(facts.RelPath), "/")))
-		disk := strings.TrimSpace(facts.AbsPath)
+	if rootID := strings.TrimSpace(facts.RootID); rootID != "" && rootID != projectroot.WorkerBranchRootID && facts.RelPath != "" {
+		rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(facts.RelPath, "/")))
+		disk := facts.AbsPath
 		if disk == "" {
 			_, disk = resolveQualifiedAndDiskPath(workspacePath, branchRoot, roots, rel)
 		}
 		return layeredfs.QualifiedPath{RootID: rootID, Rel: rel}, disk
 	}
-	qpath, disk := resolveQualifiedAndDiskPath(workspacePath, branchRoot, roots, firstNonEmpty(facts.RelPath, facts.AbsPath))
-	if strings.TrimSpace(facts.AbsPath) != "" {
-		disk = strings.TrimSpace(facts.AbsPath)
+	qpath, disk := resolveQualifiedAndDiskPath(workspacePath, branchRoot, roots, cmp.Or(facts.RelPath, facts.AbsPath))
+	if facts.AbsPath != "" {
+		disk = facts.AbsPath
 	}
 	return qpath, disk
 }
@@ -252,7 +250,6 @@ func resolveQualifiedAndDiskPath(
 	roots []projectroot.RootRef,
 	rawPath string,
 ) (layeredfs.QualifiedPath, string) {
-	rawPath = strings.TrimSpace(rawPath)
 	if strings.HasPrefix(rawPath, "@") {
 		slash := strings.IndexByte(rawPath, '/')
 		if slash > 1 {
@@ -266,7 +263,7 @@ func resolveQualifiedAndDiskPath(
 		}
 	}
 	rel := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(rawPath, "/")))
-	baseDir := firstNonEmpty(branchRoot, workspacePath)
+	baseDir := cmp.Or(branchRoot, workspacePath)
 	var disk string
 	if filepath.IsAbs(rawPath) {
 		disk = filepath.Clean(rawPath)

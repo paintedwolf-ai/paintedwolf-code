@@ -252,6 +252,27 @@ func TestASameSizeEditRightAfterTheManifestIsFound(t *testing.T) {
 	}
 }
 
+// A write that keeps the size and sets the old mtime back can fall into the same clock tick as the
+// capture before it.
+func TestEveryCaptureHoldsWhatTheFolderHolds(t *testing.T) {
+	adp, view := prepareClonedView(t, "same-tick", agedTree(t, 1))
+	path := filepath.Join(view.PrimaryWorkPath, "repeated.txt")
+	old := time.Now().Add(-time.Hour)
+	for round := range 200 {
+		for _, half := range []string{"a", "b"} {
+			content := fmt.Sprintf("%s%04d\n", half, round)
+			testutil.FailErr(t, "write", os.WriteFile(path, []byte(content), 0o644))
+			testutil.FailErr(t, "restore mtime", os.Chtimes(path, old, old))
+			captureView(t, adp, "same-tick")
+			held, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "repeated.txt"})
+			testutil.FailErr(t, "read captured file", err)
+			if string(held) != content {
+				t.Fatalf("capture holds %q, the folder %q", held, content)
+			}
+		}
+	}
+}
+
 func TestStatRecordRules(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f")
@@ -267,6 +288,15 @@ func TestStatRecordRules(t *testing.T) {
 	}
 	if rec.unchangedBy(info, rec.MtimeNS+racyWindow.Nanoseconds()) {
 		t.Fatal("an mtime inside the window of the manifest's time must count as changed")
+	}
+	captured := rec
+	captured.recordedNS = rec.CtimeNS + racyWindow.Nanoseconds()
+	if captured.unchangedBy(info, now) {
+		t.Fatal("a file whose stat changed inside the window of its capture must count as changed")
+	}
+	captured.recordedNS++
+	if !captured.unchangedBy(info, now) {
+		t.Fatal("a file that settled before its capture must count as unchanged")
 	}
 	for name, change := range map[string]func(*statRecord){
 		"size":  func(r *statRecord) { r.Size++ },
@@ -322,6 +352,56 @@ func TestReopenReDerivesChangesFromTheManifest(t *testing.T) {
 	testutil.FailErr(t, "EnumerateChanges", err)
 	if len(changes) != 2 {
 		t.Fatalf("recovery re-derived %+v", changes)
+	}
+}
+
+func TestCapturedPathsRecheckedAfterWalk(t *testing.T) {
+	for _, scenario := range []string{"removed", "parent replaced", "inaccessible", "previously removed", "recreated"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			adp, view := prepareClonedView(t, "recheck", agedTree(t, 1))
+			root := view.Roots[0]
+			dir := filepath.Join(root.WorkspacePath, "dir")
+			original := filepath.Join(dir, "f00.txt")
+			added := filepath.Join(dir, "new")
+			if scenario == "previously removed" || scenario == "recreated" {
+				testutil.FailErr(t, "remove before capture", os.Remove(original))
+			} else {
+				for _, path := range []string{original, added} {
+					testutil.FailErr(t, "edit", os.WriteFile(path, []byte("changed"), 0o644))
+				}
+			}
+			captureView(t, adp, "recheck")
+			state, ok := lookupEagerViewState(view.ViewID)
+			if !ok {
+				t.Fatal("missing prepared view")
+			}
+			_, _, err := state.capture.walkRoot(ctx, root.RootID, root.WorkspacePath)
+			testutil.FailErr(t, "walk", err)
+			switch scenario {
+			case "removed":
+				testutil.FailErr(t, "remove edit", os.Remove(original))
+				testutil.FailErr(t, "remove addition", os.Remove(added))
+			case "parent replaced":
+				testutil.FailErr(t, "move dir", os.Rename(dir, dir+".old"))
+				testutil.FailErr(t, "replace parent", os.WriteFile(dir, nil, 0o600))
+			case "recreated":
+				testutil.FailErr(t, "restore with new content", os.WriteFile(original, []byte("new"), 0o600))
+			default:
+				testutil.FailErr(t, "deny lookup", os.Chmod(dir, 0))
+				defer func() { testutil.FailErr(t, "restore permissions", os.Chmod(dir, 0o755)) }()
+			}
+			file := layeredfs.QualifiedPath{RootID: root.RootID, Rel: "dir/f00.txt"}
+			visited := map[layeredfs.QualifiedPath]struct{}{{RootID: root.RootID, Rel: "dir"}: {}}
+			changed, err := state.capture.capturedDifferences(ctx, root, visited)
+			if scenario == "inaccessible" || scenario == "previously removed" {
+				if !errors.Is(err, os.ErrPermission) || len(changed) != 0 {
+					t.Fatalf("unreadable paths: %v, error %v", changed, err)
+				}
+			} else if err != nil || len(changed) != 1 || changed[0] != file {
+				t.Fatalf("changes %v, error %v, want only %v", changed, err, file)
+			}
+		})
 	}
 }
 

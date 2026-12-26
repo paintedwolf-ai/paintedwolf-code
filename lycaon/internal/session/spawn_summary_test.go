@@ -185,7 +185,7 @@ func TestAppendWorkerSummaryWriteWorkerOpenStatus(t *testing.T) {
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,
 		MergeStatus:     api.WorkerMergeStatusPending,
-		WorkspaceRoot:   overlay,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: overlay},
 		Scope:           &scope,
 	})
 	testutil.FailErr(t, "EnqueueWithProjectID", err)
@@ -238,7 +238,7 @@ func TestAppendWorkerSummaryUnmetEvidenceKeepsDeliveredWork(t *testing.T) {
 		ParentSessionID: parent.ID,
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   overlay,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: overlay},
 		ChildSessionID:  child.ID,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,
@@ -298,7 +298,7 @@ func TestAppendWorkerSummaryEligibleOverlayOpens(t *testing.T) {
 		ParentSessionID: parent.ID,
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   overlay,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: overlay},
 		ChildSessionID:  child.ID,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusComplete,

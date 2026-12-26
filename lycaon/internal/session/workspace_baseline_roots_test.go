@@ -14,64 +14,20 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 	_ "modernc.org/sqlite"
 )
-
-// Workspace snapshots spell every root in baseline grammar (primary bare,
-// others "@label/rel") regardless of which root the session has active.
-func TestSnapshotWorkspaceFromRootsKeysBaselineGrammar(t *testing.T) {
-	primary, secondary := t.TempDir(), t.TempDir()
-	testutil.FailErr(t, "seed primary", os.WriteFile(filepath.Join(primary, "x.txt"), []byte("primary\n"), 0o600))
-	testutil.FailErr(t, "seed secondary", os.WriteFile(filepath.Join(secondary, "y.txt"), []byte("shared\n"), 0o600))
-	roots := []projectroot.RootRef{
-		{ID: "p", Label: "app", Path: primary, IsPrimary: true},
-		{ID: "s", Label: "shared", Path: secondary},
-	}
-
-	snapshot, err := SnapshotWorkspaceFromRoots(roots)
-	testutil.FailErr(t, "snapshot workspace", err)
-	keys := make([]string, 0, len(snapshot))
-	for key := range snapshot {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	if !slices.Equal(keys, []string{"@shared/y.txt", "x.txt"}) {
-		t.Fatalf("snapshot keys = %v", keys)
-	}
-
-	branch := t.TempDir()
-	branchFiles := map[string]string{"p": "x.txt", "s": "y.txt"}
-	branchContent := map[string]string{"p": "primary\n", "s": "shared\n"}
-	for _, root := range roots {
-		dir, err := projectroot.BranchDirForID(root.ID)
-		testutil.FailErr(t, "branch dir", err)
-		testutil.FailErr(t, "mkdir branch root", os.MkdirAll(filepath.Join(branch, dir), 0o750))
-		target := filepath.Join(branch, dir, branchFiles[root.ID])
-		testutil.FailErr(t, "seed branch file", os.WriteFile(target, []byte(branchContent[root.ID]), 0o600))
-		// Fingerprints are mtime-based; an untouched branch copy keeps the
-		// project file's timestamps.
-		info, err := os.Stat(filepath.Join(root.Path, branchFiles[root.ID]))
-		testutil.FailErr(t, "stat project file", err)
-		testutil.FailErr(t, "preserve mtime", os.Chtimes(target, info.ModTime(), info.ModTime()))
-	}
-	secondaryDir, err := projectroot.BranchDirForID("s")
-	testutil.FailErr(t, "secondary dir", err)
-	testutil.FailErr(t, "change branch file", os.WriteFile(filepath.Join(branch, secondaryDir, "y.txt"), []byte("changed\n"), 0o600))
-
-	changed := DiffBranchWorkspaceSnapshot(roots, branch, snapshot)
-	if !slices.Equal(changed, []string{"@shared/y.txt"}) {
-		t.Fatalf("changed = %v", changed)
-	}
-}
 
 // An in-flight task whose baseline manifest was written in the legacy
 // display-keyed format promotes the same paths as the current format.
@@ -120,8 +76,14 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 	testutil.FailErr(t, "rewrite shared", os.WriteFile(filepath.Join(branch, branchDirs["s"], "same.txt"), []byte("changed\n"), 0o600))
 	testutil.FailErr(t, "add shared", os.WriteFile(filepath.Join(branch, branchDirs["s"], "made.txt"), []byte("made\n"), 0o600))
 
-	currentTask := &api.WorkerTask{WorkspaceRoot: branch, WorkspaceBaselinePath: ref}
-	legacyTask := &api.WorkerTask{WorkspaceRoot: branch, WorkspaceBaselinePath: legacyPath}
+	meta := workspace.JobMeta{SnapshotComplete: true}
+	for _, root := range roots {
+		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
+	}
+	testutil.FailErr(t, "record branch", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
+	folders := api.WorkerFolders{WorkspaceStateRoot: root, WorkspaceRoot: branch}
+	currentTask := &api.WorkerTask{WorkerFolders: folders, WorkspaceBaselinePath: ref}
+	legacyTask := &api.WorkerTask{WorkerFolders: folders, WorkspaceBaselinePath: legacyPath}
 	want, err := InspectOverlayChanges(t.Context(), currentTask, roots, "")
 	testutil.FailErr(t, "inspect current baseline", err)
 	got, err := InspectOverlayChanges(t.Context(), legacyTask, roots, "")
@@ -146,19 +108,20 @@ func TestOverlayTreeReadsThePathsPromotionConsiders(t *testing.T) {
 
 	testutil.FailErr(t, "gen", os.WriteFile(filepath.Join(branch, "gen.txt"), []byte("gen\n"), 0o644))
 	testutil.FailErr(t, "metadata", os.WriteFile(filepath.Join(branch, ".paintedwolf", "approvals.yaml"), []byte("rules: []\n"), 0o644))
+	testbaseline.RecordBranch(t, "root", "/project", branch)
 	tree := tools.SourceTree{BaselinePath: manifest, BranchRoot: branch, Roots: []projectroot.RootRef{{ID: "root", Path: "/project", IsPrimary: true}}}
 
-	changes, err := OverlayTree{}.TreeChanges(t.Context(), tree)
+	changes, err := OverlayTree{StateRoot: data}.TreeChanges(t.Context(), tree)
 	testutil.FailErr(t, "tree changes", err)
 	if fmt.Sprint(changes) != fmt.Sprint([]workspacebaseline.Change{{RootID: "root", ScopeRel: "gen.txt", Path: "gen.txt", Kind: workspacebaseline.ChangeCreated}}) {
 		t.Fatalf("changes = %+v, want gen.txt alone", changes)
 	}
-	compared, err := OverlayTree{}.TreePathChange(t.Context(), tree, "gen.txt")
+	compared, err := OverlayTree{StateRoot: data}.TreePathChange(t.Context(), tree, "gen.txt")
 	testutil.FailErr(t, "path change", err)
 	if compared.Kind != workspacebaseline.ChangeCreated || compared.After != "gen\n" {
 		t.Fatalf("compared = %+v", compared)
 	}
-	omitted, err := OverlayTree{}.TreePathChange(t.Context(), tree, ".paintedwolf/approvals.yaml")
+	omitted, err := OverlayTree{StateRoot: data}.TreePathChange(t.Context(), tree, ".paintedwolf/approvals.yaml")
 	testutil.FailErr(t, "omitted path", err)
 	if omitted.Kind != "" {
 		t.Fatalf("omitted = %+v, want host metadata to read as unchanged", omitted)
@@ -179,13 +142,14 @@ func TestOverlayTreeNamesMovesWithUnchangedContent(t *testing.T) {
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(branch, "b", "y.go"), []byte("z\n"), 0o644))
 	same := workspacebaseline.PathMove{From: "a/x.go", To: "b/x.go"}
 	edited := workspacebaseline.PathMove{From: "a/y.go", To: "b/y.go"}
+	testbaseline.RecordBranch(t, "root", "/project", branch)
 	tree := tools.SourceTree{BaselinePath: manifest, BranchRoot: branch, Roots: []projectroot.RootRef{{ID: "root", Path: "/project", IsPrimary: true}}}
-	unchanged, err := OverlayTree{}.TreeMovesUnchanged(t.Context(), tree, []workspacebaseline.PathMove{same, edited})
+	unchanged, err := OverlayTree{StateRoot: data}.TreeMovesUnchanged(t.Context(), tree, []workspacebaseline.PathMove{same, edited})
 	testutil.FailErr(t, "moves", err)
 	if len(unchanged) != 1 || !unchanged[same] {
 		t.Fatalf("unchanged = %+v, want only the file that kept its bytes", unchanged)
 	}
-	if _, err := (OverlayTree{}).TreeMovesUnchanged(t.Context(), tools.SourceTree{BranchRoot: branch}, []workspacebaseline.PathMove{same}); err == nil {
+	if _, err := (OverlayTree{StateRoot: data}).TreeMovesUnchanged(t.Context(), tools.SourceTree{BranchRoot: branch}, []workspacebaseline.PathMove{same}); err == nil {
 		t.Fatal("moves with no baseline succeeded")
 	}
 }
@@ -198,17 +162,21 @@ func TestOverlayTreeReportsAMissingBranch(t *testing.T) {
 	manifest, err := store.Capture(t.Context(), "job", workspacebaseline.Branch([]projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}}, branch))
 	testutil.FailErr(t, "capture", err)
 	tree := tools.SourceTree{BaselinePath: manifest, BranchRoot: filepath.Join(data, "reclaimed")}
-	if _, err := (OverlayTree{}).TreeChanges(t.Context(), tree); err == nil {
+	if _, err := (OverlayTree{StateRoot: data}).TreeChanges(t.Context(), tree); err == nil {
 		t.Fatal("comparing a reclaimed branch succeeded")
 	}
 }
 
 func TestOverlayTreeReportsAnUnusableBaseline(t *testing.T) {
-	tree := tools.SourceTree{BranchRoot: t.TempDir()}
-	if _, err := (OverlayTree{}).TreeChanges(t.Context(), tree); err == nil {
+	data := t.TempDir()
+	branch := filepath.Join(data, "branch")
+	testutil.FailErr(t, "create worker tree", os.Mkdir(branch, 0o700))
+	testbaseline.RecordBranch(t, "root", "/project", branch)
+	tree := tools.SourceTree{BranchRoot: branch, Roots: []projectroot.RootRef{{ID: "root", Path: "/project", IsPrimary: true}}}
+	if _, err := (OverlayTree{StateRoot: data}).TreeChanges(t.Context(), tree); err == nil {
 		t.Fatal("tree changes with no baseline succeeded")
 	}
-	if _, err := (OverlayTree{}).TreePathChange(t.Context(), tree, "main.go"); err == nil {
+	if _, err := (OverlayTree{StateRoot: data}).TreePathChange(t.Context(), tree, "main.go"); err == nil {
 		t.Fatal("path change with no baseline succeeded")
 	}
 }
@@ -251,7 +219,10 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
 	}
 
-	gotPaths := checkpointManifestChangedPaths(manifest, nil)
+	roots := []projectroot.RootRef{{ID: "primary", Label: "main", Path: t.TempDir(), IsPrimary: true}}
+	changes, err := workspace.InspectBranch(t.Context(), "", workspace.ReviewBranch, workspace.BranchEvidence{Checkpoint: &manifest, Roots: roots})
+	testutil.FailErr(t, "inspect checkpoint", err)
+	gotPaths := FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths)
 	if len(gotPaths) != len(gotEntries) {
 		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
 	}

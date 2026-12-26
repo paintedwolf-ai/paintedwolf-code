@@ -165,6 +165,10 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if snap, err = s.resolve(ctx, actor, in.Worker); err != nil {
 		return Receipt{}, err
 	}
+	subject, err := reviewSubject(snap)
+	if err != nil {
+		return Receipt{}, err
+	}
 	if prior, ok, err := s.replay(ctx, actor, op, snap); err != nil || ok {
 		return prior, err
 	}
@@ -226,7 +230,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
 		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-			ReviewSubject: reviewSubject(snap),
+			ReviewSubject: subject,
 		})
 		return err
 	}); err != nil {
@@ -537,8 +541,9 @@ func (e *ReviewSettledError) Error() string {
 
 // Review names the subject a review of resultID binds: a settled result with
 // changes neither landed nor rejected, whatever its worker is doing now. It
-// records nothing; ReviewStarted accounts for the result once the reviewer's
-// round is admitted.
+// records nothing; StartWorkerRound accounts for the result in the same
+// transaction as the reviewer's round, and NoteReviewAccounted releases the
+// in-memory progress latch after commit.
 func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error) {
 	ref, err := s.Reader.Records.Result(ctx, actor, resultID)
 	if err != nil {
@@ -568,14 +573,10 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	return subject, nil
 }
 
-// ReviewStarted accounts for the reviewed result: starting its review is how
-// the coordinator dealt with it. A replay finds it accounted already.
-func (s *Service) ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error {
-	if _, err := s.Reader.Records.AccountResult(ctx, actor, op, subject.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-		return err
-	}
-	s.accounted(actor.SessionID, subject.JobID)
-	return nil
+// NoteReviewAccounted notifies the in-memory progress latch after the
+// reviewer's round and result accounting have committed.
+func (s *Service) NoteReviewAccounted(sessionID, jobID string) {
+	s.accounted(sessionID, jobID)
 }
 
 // Publish the whole accepted set to the progress latch after all receipts are durable.
@@ -622,11 +623,14 @@ func (s *Service) AccountVerdictJobs(ctx context.Context, sessionID, toolCallID 
 }
 
 // reviewSubject is the sealed subject a reviewer's every round reads.
-func reviewSubject(snap Snapshot) json.RawMessage {
+func reviewSubject(snap Snapshot) (json.RawMessage, error) {
+	var subject json.RawMessage
 	for _, r := range snap.Rounds {
-		if r.ReviewSubject != "" {
-			return json.RawMessage(r.ReviewSubject)
+		if _, review, err := r.Subject(); err != nil {
+			return nil, err
+		} else if review && subject == nil {
+			subject = json.RawMessage(r.ReviewSubject)
 		}
 	}
-	return nil
+	return subject, nil
 }

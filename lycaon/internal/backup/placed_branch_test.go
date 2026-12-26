@@ -156,3 +156,16 @@ func TestRecoveryPointLeavesAPlacedTreeWhereItIs(t *testing.T) {
 		t.Fatalf("placed tree changed: %v", err)
 	}
 }
+
+func TestBackupRefusesAnotherDiskAtTheWorkerAddress(t *testing.T) {
+	t.Parallel()
+	job := newPlacedJob(t)
+	marker, err := json.Marshal(map[string]any{"format_version": 1, "id": "another", "state_key": enginepaths.ProjectKey(job.root)})
+	testutil.FailErr(t, "encode other marker", err)
+	testutil.FailErr(t, "substitute disk", os.WriteFile(filepath.Join(job.folder, "placement.json"), marker, 0o600))
+	_, err = backup.Create(t.Context(), job.opts, filepath.Join(t.TempDir(), "wrong-disk.zip"))
+	if !errors.Is(err, backup.ErrCaptureIncomplete) {
+		t.Fatalf("backup of replacement disk: %v", err)
+	}
+	testutil.FailErr(t, "upgrade readiness", backup.ValidateLiveReferences(t.Context(), job.database, job.root))
+}

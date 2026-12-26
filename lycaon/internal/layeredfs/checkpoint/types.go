@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
@@ -24,6 +23,7 @@ var (
 	ErrCorruptBlob                   = errors.New("checkpoint: blob digest or size mismatch")
 	ErrOverlayFileLimitExceeded      = errors.New("checkpoint: overlay file count limit exceeded")
 	ErrOverlayByteLimitExceeded      = errors.New("checkpoint: overlay byte limit exceeded")
+	ErrContentChanged                = errors.New("checkpoint: view no longer holds the checkpoint's content")
 	ErrRetentionFailed               = errors.New("checkpoint: retention reference commit failed")
 	ErrOwnershipMismatch             = errors.New("checkpoint: checkpoint worker/task/project ownership mismatch")
 	ErrGenerationMismatch            = errors.New("checkpoint: source generation mismatch")
@@ -166,7 +166,7 @@ func NewCheckpointParentLayer(store *Store, manifest Manifest) (*CheckpointParen
 }
 
 func ensureParentDirs(mem *layeredfs.MemoryParentLayer, qpath layeredfs.QualifiedPath, modTime time.Time) {
-	dir := path.Dir(strings.TrimSpace(qpath.Rel))
+	dir := path.Dir(qpath.Rel)
 	for dir != "." && dir != "/" && dir != "" {
 		anc := layeredfs.QualifiedPath{RootID: qpath.RootID, Rel: dir}
 		if _, ok, _ := mem.Lookup(anc); !ok {

@@ -21,18 +21,17 @@ var outboxDoor = invariants.Decl("internal/eventoutbox", "Outbox.EnqueueTx")
 var silentMutators = []invariants.Exemption{
 	// Worker rounds settle inside job completion and cancellation, which
 	// announce the job; no event payload carries a round.
-	{Key: "internal/workerrecords/rounds.go:AdmitRound", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
+	{Key: "internal/workerrecords/rounds.go:admitRoundRow", Reason: "records the round an admitted job runs; the job announces its own admission and no event carries the round"},
 	{Key: "internal/workerrecords/rounds.go:StartRound", Reason: "records the round an instruction starts and the child session's agent; the job announces its admission, and neither the round nor the agent is on an event payload"},
 	// Workers bind inside the job's child-session transaction; the roster reads
 	// worker records on each request and no event payload carries one.
-	{Key: "internal/workerrecords/workers.go:CreateWorker", Reason: "creates a worker for the task that starts it; the job announces its admission"},
+	{Key: "internal/workerrecords/workers.go:createWorkerRow", Reason: "creates a worker for the task that starts it; the job announces its admission"},
 	{Key: "internal/workerrecords/workers.go:UpdatePlanned", Reason: "reconciles an unstarted planned worker from a blueprint; the roster reads worker records on each request"},
 	{Key: "internal/workerrecords/workers.go:SetCharter", Reason: "changes a worker's charter, which no event payload carries"},
 	{Key: "internal/workerrecords/workers.go:Close", Reason: "closes a worker; the roster drops it on the next request"},
-	{Key: "internal/workerrecords/workers.go:Discard", Reason: "rolls back a roundless worker and its create receipt when task admission fails before a job starts; no event announced the worker"},
 	{Key: "internal/workerrecords/messages.go:AppendMessage", Reason: "stores a message and advances its worker's sequence; recipients read their page on their next request"},
 	{Key: "internal/workerrecords/dispositions.go:AccountJobsTx", Reason: "marks results accounted inside the caller's transaction; the roster reads dispositions on each request and no event payload carries one"},
-	{Key: "internal/workerrecords/dispositions.go:AccountResult", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
+	{Key: "internal/workerrecords/dispositions.go:accountResultRow", Reason: "marks one result accounted; the roster reads dispositions on each request and no event payload carries one"},
 	{Key: "internal/workerrecords/dispositions.go:SetChange", Reason: "records a result's change state; the roster reads dispositions on each request and no event payload carries one"},
 
 	// Path reservations.

@@ -869,7 +869,7 @@ func TestPreparedCopyTempNameMatrixWithForeignAndDoubleStops(t *testing.T) {
 					}
 
 					if stopKind == "removal" || stopKind == "double_stop" {
-						// Second stop: interrupt during removePreparedCopy after Removing=true.
+						// Stop after recording the removal list and before the first unlink.
 						second := NewPromotionEngine(f.reopen(t), nil)
 						second.stageHooks = &stageTestHooks{
 							removeTree: func(string) error { return errPromotionCrash },
@@ -1107,4 +1107,173 @@ func TestStageDetectsPreparedCopyCorruptionDuringGitInit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreparedCopyPreservesUserFolderNamedLikeStageTemp(t *testing.T) {
+	largeBody := bytes.Repeat([]byte("m"), 64*1024)
+	for _, initGit := range []bool{false, true} {
+		for _, location := range []string{"top_level", "nested"} {
+			for _, recovery := range []string{"cancel", "resume", "double_stop_stage", "double_stop_removal"} {
+				name := fmt.Sprintf("init_git=%t/%s/%s", initGit, location, recovery)
+				t.Run(name, func(t *testing.T) {
+					f, reg := newPromotionCrashFixture(t)
+					testutil.FailErr(t, "mkdir planned folder", os.MkdirAll(filepath.Join(f.source, "a-notes"), 0o700))
+					testutil.FailErr(t, "write planned subfolder file", os.WriteFile(filepath.Join(f.source, "a-notes", "keep.txt"), []byte("keep"), 0o600))
+					testutil.FailErr(t, "write 64KiB draft file", os.WriteFile(filepath.Join(f.source, "large.bin"), largeBody, 0o600))
+					var err error
+					f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+					testutil.FailErr(t, "rehash draft", err)
+
+					if initGit {
+						_, err = reg.CancelPromotion(t.Context(), f.projectID)
+						testutil.FailErr(t, "cancel default promotion", err)
+						_, err = reg.CreatePromotion(t.Context(), f.projectID, f.destination, true)
+						testutil.FailErr(t, "create initGit promotion", err)
+					}
+
+					stage, _ := promotionPaths(f.projectID, f.destination)
+					newCrashingEngine := func(r Registry) *PromotionEngine {
+						if initGit {
+							return NewPromotionEngine(r, func(_ context.Context, tempDir string) error {
+								testutil.FailErr(t, "create temp .git", os.MkdirAll(filepath.Join(tempDir, ".git"), 0o700))
+								return errPromotionCrash
+							})
+						}
+						eng := NewPromotionEngine(r, nil)
+						eng.stageHooks = &stageTestHooks{
+							afterChunk: func(rel string, written int64) error {
+								if rel == "large.bin" && written < int64(len(largeBody)) {
+									return errPromotionCrash
+								}
+								return nil
+							},
+						}
+						return eng
+					}
+
+					if _, err := newCrashingEngine(reg).Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+						t.Fatalf("first stop error = %v want crash", err)
+					}
+
+					switch recovery {
+					case "double_stop_stage":
+						if _, err := newCrashingEngine(f.reopen(t)).Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+							t.Fatalf("second stage stop error = %v want crash", err)
+						}
+					case "double_stop_removal":
+						second := NewPromotionEngine(f.reopen(t), nil)
+						second.stageHooks = &stageTestHooks{
+							removeTree: func(string) error { return errPromotionCrash },
+						}
+						if _, err := second.Cancel(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+							t.Fatalf("removal stop error = %v want crash", err)
+						}
+					}
+
+					promo, err := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+					testutil.FailErr(t, "load promotion", err)
+					state, err := loadStageState(promo)
+					testutil.FailErr(t, "load stage state", err)
+					if state.TempName == "" {
+						t.Fatal("stage state missing TempName")
+					}
+
+					userDir := filepath.Join(stage, state.TempName)
+					if location == "nested" {
+						userDir = filepath.Join(stage, "a-notes", state.TempName)
+					}
+					if info, statErr := os.Lstat(userDir); statErr == nil && !info.IsDir() {
+						testutil.FailErr(t, "replace partial temp file with user folder", os.Remove(userDir))
+					}
+					testutil.FailErr(t, "create user folder named like stage temp", os.MkdirAll(userDir, 0o700))
+					userFile := filepath.Join(userDir, "user.txt")
+					wantData := []byte("important user data")
+					testutil.FailErr(t, "write user file", os.WriteFile(userFile, wantData, 0o600))
+
+					var nextInitGit func(context.Context, string) error
+					if initGit {
+						nextInitGit = func(_ context.Context, path string) error {
+							return os.MkdirAll(filepath.Join(path, ".git"), 0o700)
+						}
+					}
+					next := NewPromotionEngine(f.reopen(t), nextInitGit)
+					if recovery == "resume" {
+						_, err = next.Run(t.Context(), f.projectID)
+					} else {
+						_, err = next.Cancel(t.Context(), f.projectID)
+					}
+					if !errors.Is(err, errPreparedCopyChanged) {
+						t.Fatalf("recovery (%s) error = %v want errPreparedCopyChanged", recovery, err)
+					}
+					gotData, readErr := os.ReadFile(userFile)
+					testutil.FailErr(t, "read preserved user file", readErr)
+					if !bytes.Equal(gotData, wantData) {
+						t.Fatalf("preserved user file = %q want %q", gotData, wantData)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPreparedCopyStageTempBoundaries(t *testing.T) {
+	largeBody := bytes.Repeat([]byte("b"), 64*1024)
+	t.Run("planned_subfolder_regular_temp_file_allowed", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		testutil.FailErr(t, "mkdir planned folder", os.MkdirAll(filepath.Join(f.source, "sub"), 0o700))
+		testutil.FailErr(t, "write 64KiB subfolder file", os.WriteFile(filepath.Join(f.source, "sub", "large.bin"), largeBody, 0o600))
+		var err error
+		f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+		testutil.FailErr(t, "rehash draft", err)
+
+		eng := NewPromotionEngine(reg, nil)
+		eng.stageHooks = &stageTestHooks{
+			afterChunk: func(rel string, written int64) error {
+				if rel == "sub/large.bin" && written < int64(len(largeBody)) {
+					return errPromotionCrash
+				}
+				return nil
+			},
+		}
+		if _, err := eng.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+			t.Fatalf("first stop error = %v want crash", err)
+		}
+		_, err = NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)
+		testutil.FailErr(t, "cancel after planned subfolder partial temp file", err)
+		assertCanceledDraft(t, f, f.reopen(t))
+	})
+
+	t.Run("empty_top_level_temp_dir_rejected_without_init_git", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		testutil.FailErr(t, "write 64KiB draft file", os.WriteFile(filepath.Join(f.source, "large.bin"), largeBody, 0o600))
+		var err error
+		f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+		testutil.FailErr(t, "rehash draft", err)
+
+		eng := NewPromotionEngine(reg, nil)
+		eng.stageHooks = &stageTestHooks{
+			afterChunk: func(rel string, written int64) error {
+				if rel == "large.bin" && written < int64(len(largeBody)) {
+					return errPromotionCrash
+				}
+				return nil
+			},
+		}
+		if _, err := eng.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+			t.Fatalf("first stop error = %v want crash", err)
+		}
+		stage, _ := promotionPaths(f.projectID, f.destination)
+		promo, err := f.reopen(t).GetPromotion(t.Context(), f.projectID)
+		testutil.FailErr(t, "load promotion", err)
+		state, err := loadStageState(promo)
+		testutil.FailErr(t, "load stage state", err)
+
+		tempPath := filepath.Join(stage, state.TempName)
+		testutil.FailErr(t, "remove partial temp file", os.Remove(tempPath))
+		testutil.FailErr(t, "create empty temp dir", os.Mkdir(tempPath, 0o700))
+
+		if _, err := NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID); !errors.Is(err, errPreparedCopyChanged) {
+			t.Fatalf("cancel with empty temp dir (initGit=false) error = %v want errPreparedCopyChanged", err)
+		}
+	})
 }

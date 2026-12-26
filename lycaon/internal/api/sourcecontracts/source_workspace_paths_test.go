@@ -73,7 +73,7 @@ func TestWorkerSourceReadsUseRecordedRootLayout(t *testing.T) {
 		ProjectID:       p.ID,
 		ParentSessionID: sess.ID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   branchRoot,
+		WorkerFolders:   wire.WorkerFolders{WorkspaceRoot: branchRoot},
 		Scope:           &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 	})
 	testutil.FailErr(t, "enqueue worker", err)

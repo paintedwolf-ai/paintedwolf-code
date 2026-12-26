@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"slices"
 	"strings"
 	"sync"
 
@@ -169,12 +170,17 @@ func (k *keyedLocks) lock(key string) (unlock func()) {
 	}
 }
 
-// Distinct, sorted document IDs give transactions a consistent lock order.
+// Derive the keys before sorting: different inputs can share a lock.
 func (o documentOpener) lockDocuments(ids []string) func() {
 	s := o.s
-	release := make([]func(), 0, len(ids))
-	for _, id := range ids {
-		release = append(release, s.docLocks.lock(documentLockKey(id)))
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = documentLockKey(id)
+	}
+	slices.Sort(keys)
+	release := make([]func(), 0, len(keys))
+	for _, key := range slices.Compact(keys) {
+		release = append(release, s.docLocks.lock(key))
 	}
 	return func() {
 		for i := len(release) - 1; i >= 0; i-- {

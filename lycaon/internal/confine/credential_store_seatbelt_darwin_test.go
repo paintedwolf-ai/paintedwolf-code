@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 func TestCredentialStoreSeatbeltProfileAndVerdicts(t *testing.T) {
@@ -208,4 +209,8 @@ func TestCredentialStoreSeatbeltKeychainAPIReadDoesNotPermitMutation(t *testing.
 	if got := strings.TrimSpace(run(read...)); got != value {
 		t.Fatalf("read grant changed fixture credential: %q", got)
 	}
+}
+
+func init() {
+	exchangeNames = func(a, b string) error { return unix.RenamexNp(a, b, unix.RENAME_SWAP) }
 }

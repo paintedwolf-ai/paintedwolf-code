@@ -213,8 +213,6 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 }
 
 // unstartedPhases reports where a scanner without a scan of this root stands.
-// Only the pass's own root records what each scanner waits for; on another
-// root a scanner waits until the pass ends without it.
 func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass scanbase.PassRecord) (func(scanner string) api.FullPassMemberPhase, error) {
 	fullPass, err := p.Passes.FullPass(ctx, pass.PassID)
 	if err != nil {
@@ -225,9 +223,13 @@ func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass sc
 		fallback = api.FullPassMemberNotStarted
 	}
 	return func(scanner string) api.FullPassMemberPhase {
-		if fullPass != nil && fullPass.CanonicalPath == scope.CanonicalPath {
+		if fullPass != nil {
 			for _, m := range fullPass.Members {
-				if m.ScannerID == scanner && m.Phase != api.FullPassMemberStarted {
+				path := m.CanonicalPath
+				if path == "" {
+					path = fullPass.CanonicalPath
+				}
+				if path == scope.CanonicalPath && m.ScannerID == scanner && m.Phase != api.FullPassMemberStarted {
 					return m.Phase
 				}
 			}

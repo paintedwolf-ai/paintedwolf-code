@@ -15,7 +15,9 @@ type PassRootAnswer struct {
 	// Running reports that a scan bound to the pass has not finished.
 	Running bool
 	// Complete means every wanted scanner completed with complete coverage.
-	Complete          bool
+	Complete bool
+	// ResultsAvailable means every wanted scanner completed with usable coverage.
+	ResultsAvailable  bool
 	ResultDigest      string
 	InventoryRevision string
 }
@@ -34,7 +36,11 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 	}
 	out.Running = slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.Status.IsActive() })
 	results, missing := passRootResults(wanted, scans)
-	out.Complete = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
+	out.ResultsAvailable = len(wanted) > 0 && len(missing) == 0 && !out.Running &&
+		!slices.ContainsFunc(results, func(s api.CodeScan) bool {
+			return s.CoverageStatus == "" || s.CoverageStatus == api.ScanCoverageUnavailable
+		})
+	out.Complete = out.ResultsAvailable &&
 		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return s.CoverageStatus != api.ScanCoverageComplete })
 	return out, nil
 }
@@ -101,6 +107,47 @@ func passRootResults(wanted []string, scans []api.CodeScan) (results []api.CodeS
 	return results, missing
 }
 
+// FullPassTarget names one folder and scanner a pass owes.
+type FullPassTarget struct {
+	CanonicalPath string
+	ScannerID     string
+}
+
+// PassTargets returns the (folder, scanner) pairs a pass owes, asking
+// WantedScanners for each frozen root, or primaryPath and passScanners when no
+// roots were frozen.
+func PassTargets(primaryPath string, passScanners []string, requiredRoots []RequiredRoot) []FullPassTarget {
+	if len(requiredRoots) == 0 {
+		out := make([]FullPassTarget, 0, len(passScanners))
+		for _, scannerID := range passScanners {
+			out = append(out, FullPassTarget{CanonicalPath: primaryPath, ScannerID: scannerID})
+		}
+		return out
+	}
+	ordered := make([]RequiredRoot, 0, len(requiredRoots))
+	for _, r := range requiredRoots {
+		if primaryPath != "" && r.CanonicalPath == primaryPath {
+			ordered = append(ordered, r)
+		}
+	}
+	for _, r := range requiredRoots {
+		if primaryPath == "" || r.CanonicalPath != primaryPath {
+			ordered = append(ordered, r)
+		}
+	}
+	var out []FullPassTarget
+	for _, r := range ordered {
+		path := r.CanonicalPath
+		if path == "" && len(requiredRoots) == 1 {
+			path = primaryPath
+		}
+		for _, scannerID := range r.WantedScanners(passScanners) {
+			out = append(out, FullPassTarget{CanonicalPath: path, ScannerID: scannerID})
+		}
+	}
+	return out
+}
+
 // WantedScanners are the scanners a pass owes this root.
 func (r RequiredRoot) WantedScanners(passScanners []string) []string {
 	if len(r.Scanners) > 0 {
@@ -118,6 +165,8 @@ func (p PassRecord) WantedScanners(rootID string) []string {
 	return p.RequiredRoots[i].WantedScanners(p.Scanners)
 }
 
+const sessionProofAudienceSuffix = ":workflow"
+
 // SessionProofAudience is the recipient a session's pass proofs are bound to.
 // Durable proofs, SQL answers and the workflow gate all name it.
 func SessionProofAudience(sessionID string) string {
@@ -125,5 +174,5 @@ func SessionProofAudience(sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	return sessionID + ":workflow"
+	return sessionID + sessionProofAudienceSuffix
 }

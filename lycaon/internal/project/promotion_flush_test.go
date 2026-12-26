@@ -310,3 +310,67 @@ func TestRestoreDestinationAfterInterruptedStageUsesFilesAndFlushes(t *testing.T
 	}
 	f.restart(t)
 }
+
+func TestCancelAfterPreparedCopyRemovalWithDeletedOrReplacedChosenFolder(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		replace bool
+	}{
+		{name: "chosen_folder_deleted"},
+		{name: "chosen_folder_replaced", replace: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+			testutil.FailErr(t, "remove chosen folder", os.Remove(f.destination))
+			if tc.replace {
+				testutil.FailErr(t, "replace chosen folder", os.Mkdir(f.destination, 0o700))
+				testutil.FailErr(t, "write user file", os.WriteFile(filepath.Join(f.destination, "theirs.txt"), []byte("keep"), 0o600))
+			}
+
+			// Stop after removePreparedCopy and parent flush, right before CancelPromotion deletes the row.
+			_, err := f.cancelWithSteps(t, f.reopen(t), "", at(writeCancelCompleted, false, crash))
+			if !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("interrupted cancel error = %v want crash", err)
+			}
+
+			// Retrying cancel after restart must finish without demanding the deleted/replaced folder back.
+			p, err := NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)
+			testutil.FailErr(t, "retry cancel after restart", err)
+			if !p.IsDraft || p.Promotion != nil {
+				t.Fatalf("project after resumed cancel = %#v, want draft with no promotion", p)
+			}
+			if _, err := os.Stat(filepath.Join(f.source, "idea.txt")); err != nil {
+				t.Fatalf("draft missing after resumed cancel: %v", err)
+			}
+			stagePath, _ := promotionPaths(f.projectID, f.destination)
+			if _, err := os.Lstat(stagePath); !os.IsNotExist(err) {
+				t.Fatalf("stage folder still exists: %v", err)
+			}
+			if tc.replace {
+				raw, readErr := os.ReadFile(filepath.Join(f.destination, "theirs.txt"))
+				testutil.FailErr(t, "read replacement file", readErr)
+				if string(raw) != "keep" {
+					t.Fatalf("replacement file = %q, want keep", raw)
+				}
+			}
+			if _, statErr := os.Lstat(stageFilePath(&Promotion{ProjectID: f.projectID, SourcePath: f.source}, stageStateFilename)); !os.IsNotExist(statErr) {
+				t.Fatalf("stage state record not cleared after cancel: %v", statErr)
+			}
+		})
+	}
+
+	t.Run("without_removal_record_still_demands_chosen_folder", func(t *testing.T) {
+		f, reg := newPromotionCrashFixture(t)
+		stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+		testutil.FailErr(t, "remove chosen folder", os.Remove(f.destination))
+		_, err := f.cancelWithSteps(t, f.reopen(t), "", at(writeCancelCompleted, false, crash))
+		if !errors.Is(err, errPromotionCrash) {
+			t.Fatalf("interrupted cancel error = %v want crash", err)
+		}
+		clearStageRecord(&Promotion{ProjectID: f.projectID, SourcePath: f.source})
+		if _, err := NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID); err == nil {
+			t.Fatal("cancel succeeded without removal record or chosen folder")
+		}
+	})
+}

@@ -178,7 +178,7 @@ func TestOverlayChangedPathsHonorsCallerCancellation(t *testing.T) {
 	testbaseline.RecordBranch(t, "root", root, root)
 	testutil.FailErr(t, "write change", os.WriteFile(filepath.Join(root, "changed.go"), []byte("changed\n"), 0o600))
 	task := &api.WorkerTask{
-		WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
+		WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline,
 		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
 	}
 	if paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, ""); len(paths) != 1 {
@@ -210,7 +210,7 @@ func TestOverlayChangedPathsIncludesChangesOutsideSuggestedScope(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -242,7 +242,7 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -252,26 +252,6 @@ func TestOverlayAwaitingPromoteWithAbsolutePathSuggestion(t *testing.T) {
 	paths := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
 	if len(paths) != 2 {
 		t.Fatalf("changed = %v want index.html + src/game.js", paths)
-	}
-}
-
-func TestOverlayDivergencePathsSafetyNet(t *testing.T) {
-	primary := t.TempDir()
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(primary, "index.html"), []byte("v1"), 0o644))
-
-	overlay := t.TempDir()
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "index.html"), []byte("v2-rewritten"), 0o644))
-	testutil.FailErr(t, "WriteFile", os.WriteFile(filepath.Join(overlay, "extra.js"), []byte("new"), 0o644))
-
-	scope := api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"untouched.txt"}}
-	task := &api.WorkerTask{
-		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot: overlay,
-		Scope:         &scope,
-	}
-	div := session.OverlayWorkspaceDivergencePaths(task, nil)
-	if len(div) != 2 {
-		t.Fatalf("divergence = %v want index.html + extra.js", div)
 	}
 }
 
@@ -287,7 +267,7 @@ func TestOverlayAwaitingPromoteFalseWithoutDiff(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -301,7 +281,7 @@ func TestOverlayWorkspaceAvailableRejectsSymlinkRoot(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), branch); err != nil {
 		t.Skipf("symlink unavailable: %v", err)
 	}
-	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkspaceRoot: branch}) {
+	if session.OverlayWorkspaceAvailable(&api.WorkerTask{WorkerFolders: testbaseline.Folders(t, branch)}) {
 		t.Fatal("OverlayWorkspaceAvailable accepted a symlink root")
 	}
 }
@@ -317,7 +297,7 @@ func TestOverlayAwaitingPromoteFalseWithoutChanges(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -338,7 +318,7 @@ func TestOverlayAwaitingPromoteFalseWhenWorkspaceGone(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone"),
+		WorkerFolders:         testbaseline.Folders(t, filepath.Join(primary, settingsoverlay.DirName(), "overlays", "gone")),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
@@ -362,7 +342,7 @@ func TestResolveWorkerSummaryStatus(t *testing.T) {
 
 	task := &api.WorkerTask{
 		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary,
-		WorkspaceRoot:         overlay,
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}

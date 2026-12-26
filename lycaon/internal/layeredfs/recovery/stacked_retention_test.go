@@ -266,11 +266,18 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 		ProjectID:                 "p-ev",
 		AdapterID:                 fx.mountedAdp.ID(),
 		LastPublishedCheckpointID: "cp-evict-1",
+		BackingDir:                view.BackingDir,
 	})
 
+	verify := func(m checkpoint.Manifest) error {
+		if m.CheckpointID != "cp-evict-2" {
+			t.Fatalf("unexpected eviction from %s", m.CheckpointID)
+		}
+		return nil
+	}
 	// Write unsealed mutation: EvictDisposableWorkingMaterial must refuse.
 	_, _ = view.Core.WriteFile(qpApp, []byte("package main // evict-v2-unsealed\n"), 0o644)
-	if _, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
+	if _, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil); !errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 		t.Fatalf("expected ErrEvictUnsealedWorkRefused for unsealed mutation, got %v", err)
 	}
 
@@ -280,7 +287,11 @@ func TestEvictDisposableWorkingMaterialAndGarbageCollection(t *testing.T) {
 	}
 	_ = fx.coord.RecordTransition("worker-evict", view.ViewID, recovery.PhasePublication, recovery.StateCommitted, "cp-evict-2", "publish", nil, false)
 
-	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, "worker-evict", view.ViewID, view.BackingDir)
+	_, err = fx.mountedAdp.Release(ctx, view.ViewID)
+	testutil.FailErr(t, "disconnect before eviction", err)
+	proof, err := fx.coord.ProveWorkerRelease(ctx, "worker-evict", nil)
+	testutil.FailErr(t, "inspect disconnected view", err)
+	evRep, err := fx.coord.EvictDisposableWorkingMaterial(ctx, proof, verify)
 	if err != nil || evRep.ReclaimedBytes <= 0 {
 		t.Fatalf("expected EvictDisposableWorkingMaterial to reclaim bytes, got %+v err=%v", evRep, err)
 	}
@@ -334,17 +345,8 @@ func copyDirForTest(t *testing.T, src, dst string) {
 // prepareStackedOver prepares a child directly on an adapter, as a claim does for a real worker.
 func prepareStackedOver(adp adapter.Adapter, req adapter.PrepareRequest, workerID string, git *privategit.Manager) func(context.Context, recovery.StackedParents) (*adapter.PreparedView, error) {
 	return func(ctx context.Context, parents recovery.StackedParents) (*adapter.PreparedView, error) {
-		req.ParentLayers, req.GitInterceptor = parents.Layers, git
-		view, err := adp.Prepare(ctx, req)
-		if err != nil {
-			return nil, err
-		}
-		if binder, ok := adp.(recovery.PrivateGitBinder); ok {
-			if err := binder.BindPrivateGit(view.ViewID, workerID, git); err != nil {
-				return nil, err
-			}
-		}
-		return view, nil
+		req.WorkerID, req.ParentLayers, req.GitInterceptor = workerID, parents.Layers, git
+		return adp.Prepare(ctx, req)
 	}
 }
 

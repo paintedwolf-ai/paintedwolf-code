@@ -248,7 +248,14 @@ func TestProductionCreateWorkerWorkspaceRoutesThroughAdapterAndMountedSelector(t
 	if len(changes) != 1 || changes[0].Path.Rel != "main.go" || changes[0].Base.SHA256 == "" {
 		t.Fatalf("expected main.go synced into Core journal with its pristine base, got %+v", changes)
 	}
-	testutil.FailErr(t, "DestroyWorkerWorkspace", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy unpublished edit: %v", err)
+	}
+	edited, err := os.ReadFile(filepath.Join(binding.Root, "main.go"))
+	testutil.FailErr(t, "read unpublished edit", err)
+	if string(edited) != "package main\n// edited\n" {
+		t.Fatalf("unpublished edit changed: %q", edited)
+	}
 
 	// 2. A manager built with the mounted selector prepares and releases through the mounted adapter.
 	var mountedPrepared, mountedReleased bool

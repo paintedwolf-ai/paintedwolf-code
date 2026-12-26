@@ -48,6 +48,16 @@ func ValidateWorkspaceSelection(grants []RootGrant, sel WorkspaceSelection) ([]R
 	return narrowed, nil
 }
 
+// RepositoryFolders are the folders a view's repositories may take objects and metadata from: the
+// source of every root of the project, also of one the view leaves out.
+func RepositoryFolders(grants []RootGrant) []string {
+	folders := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		folders = append(folders, grant.SourcePath)
+	}
+	return folders
+}
+
 func resolveSelectedRootIDs(grants []RootGrant, byID map[string]RootGrant, sel WorkspaceSelection) ([]string, error) {
 	for subRootID := range sel.Subroots {
 		if _, ok := byID[subRootID]; !ok {
@@ -113,7 +123,6 @@ func narrowGrantSubroot(g RootGrant, reqSubroot string) (RootGrant, error) {
 }
 
 func cleanSubrootRel(sub string) string {
-	sub = strings.TrimSpace(sub)
 	if sub == "" || sub == "." {
 		return ""
 	}

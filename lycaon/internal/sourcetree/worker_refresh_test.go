@@ -35,7 +35,7 @@ func installTestWorker(t *testing.T, view *View) (*stubWorkerResolver, string, s
 	}}
 	view.SetWorkerWorkspaceResolver(resolver)
 
-	_, err := view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{{
+	_, err := view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
 		WorkspaceKey: key,
 		Label:        "worker-collapsed",
 		State:        workerworkspace.StateReady,
@@ -110,7 +110,7 @@ func TestWorkerReplacementGetsIndependentDirectoryRead(t *testing.T) {
 	entry.roots = []projectroot.RootRef{{ID: rootID, Label: "repo", Path: next, IsPrimary: true}}
 	resolver.byKey[key] = entry
 	resolver.mu.Unlock()
-	_, err := view.ReplaceWorkerWorkspaces(t.Context(), []WorkerWorkspace{{
+	_, err := view.ReplaceWorkerWorkspaces(t.Context(), "chat", []WorkerWorkspace{{
 		WorkspaceKey: key, Label: "replacement", State: workerworkspace.StateReady, Incarnation: entry.incarnation,
 		Roots: []workerworkspace.Root{{CapturedRootID: rootID, Label: "repo", IsPrimary: true}},
 	}})

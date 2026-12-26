@@ -4,8 +4,13 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -39,5 +44,18 @@ func TestBeforeWorkerWriteRecordsWorkerTouchOnOrchestrateSurface(t *testing.T) {
 	testutil.FailErr(t, "record worker write", mgr.BeforeWorkerWrite(context.Background(), tctx, "src/foo.go"))
 	if got := touches.Paths("job-1"); len(got) != 1 || got[0] != "src/foo.go" {
 		t.Fatalf("worker touch paths = %v want [src/foo.go]", got)
+	}
+}
+
+func TestBuildTrunkChangeFromRepoEventDigestsRegularFileWithinLimit(t *testing.T) {
+	dir := t.TempDir()
+	body := []byte("hello worker workspace\n")
+	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(dir, "hello.txt"), body, 0o600))
+
+	ev := buildTrunkChangeFromRepoEvent("root-1", dir, "hello.txt", repochange.WorktreeChangeContent)
+	sum := sha256.Sum256(body)
+	wantHash := hex.EncodeToString(sum[:])
+	if ev.NewSHA256 != wantHash || ev.NewSize != int64(len(body)) {
+		t.Fatalf("trunk change = (sha256=%q size=%d), want (sha256=%q size=%d)", ev.NewSHA256, ev.NewSize, wantHash, len(body))
 	}
 }

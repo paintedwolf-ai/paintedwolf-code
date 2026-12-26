@@ -23,7 +23,7 @@ type JobCompletion struct {
 // CompleteJob commits a job's result. A job that runs a worker round settles
 // that round in the same transaction, linking the checkpoint its changes
 // published; a job suspended on a decision leaves its round open.
-func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, clearWorkspace bool, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
+func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.WorkerResult, claimToken string, mergeStatus api.WorkerMergeStatus, overlayPath, checkpointID, criteriaOutcomesJSON string) (JobCompletion, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return JobCompletion{}, err
@@ -39,7 +39,6 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	if suspended {
 		result.Status = string(api.WorkerSummaryStatusNeedsDecision)
 		mergeStatus = ""
-		clearWorkspace = false
 		overlayPath = ""
 	} else if result.Status == string(api.WorkerSummaryStatusNeedsDecision) {
 		return JobCompletion{}, fmt.Errorf("worker %s requested suspension without a pending decision", id)
@@ -132,11 +131,6 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 			return JobCompletion{}, fmt.Errorf("worker %s missing after completion", id)
 		}
 	}
-	if clearWorkspace {
-		if err := q.ClearWorkerJobWorkspaceRoot(ctx, id); err != nil {
-			return JobCompletion{}, err
-		}
-	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, id); err != nil {
 		return JobCompletion{}, err
 	}
@@ -147,9 +141,9 @@ func (s *SQLStore) CompleteJob(ctx context.Context, id string, result api.Worker
 	return JobCompletion{Committed: true, Suspended: suspended}, nil
 }
 
-// FailJob atomically fails the active claim. A non-empty keptCheckpoint is
+// FailJob atomically fails the active claim. A non-empty checkpoint is
 // the checkpoint the round's branch published; its changes stay pending.
-func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, keptCheckpoint, criteriaOutcomesJSON string) (bool, error) {
+func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg string, failure *api.WorkerFailure, kept keptChanges, criteriaOutcomesJSON string) (bool, error) {
 	if claimed == nil || strings.TrimSpace(claimed.ID) == "" || strings.TrimSpace(claimed.ClaimToken) == "" {
 		return false, fmt.Errorf("claimed worker task required")
 	}
@@ -184,7 +178,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 		Error:          db.NullString(errMsg),
 		FailureJson:    failureJSON,
 		CompletedAt:    sql.NullString{String: completedAt, Valid: true},
-		KeptCheckpoint: keptCheckpoint,
+		KeptCheckpoint: kept.checkpointID,
 		ID:             claimed.ID,
 		ClaimToken:     db.NullString(claimed.ClaimToken),
 	})
@@ -217,7 +211,7 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, err
 		}
 	}
-	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: keptCheckpoint, JobID: claimed.ID}); err != nil {
+	if _, err := q.SettleWorkerRoundByJob(ctx, db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(completedAt), CheckpointID: kept.checkpointID, JobID: claimed.ID}); err != nil {
 		return false, err
 	}
 	if err := s.jobs.EnqueueJobEventTx(ctx, tx, s.outbox, claimed.ID); err != nil {

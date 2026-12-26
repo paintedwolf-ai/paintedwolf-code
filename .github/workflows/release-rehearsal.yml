@@ -231,9 +231,6 @@ jobs:
       - uses: ./.github/actions/cache-decide
         with:
           exact-key: 'true'
-      - uses: ./.github/actions/cache-go
-        with:
-          exact-key: 'true'
       - uses: ./.github/actions/cache-notices-tools
       - uses: ./.github/actions/cache-document-core
         with:

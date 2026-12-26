@@ -109,7 +109,10 @@ type viewState struct {
 	runtimeCleaned  atomic.Bool
 }
 
-var _ adapter.Adapter = (*Adapter)(nil)
+var (
+	_ adapter.Adapter         = (*Adapter)(nil)
+	_ adapter.MountSupervisor = (*Adapter)(nil)
+)
 
 // Adapter implements adapter.Adapter for Linux engine-served FUSE3 worker mounts.
 type Adapter struct {

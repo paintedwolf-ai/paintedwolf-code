@@ -22,7 +22,7 @@ from verification_lifecycle.package_workers import GO_CONCURRENCY_ENV_VARS
 from verification_lifecycle.terminal import TerminalSettlement, retained
 from artifact_paths import run_root, user_cache_base
 from verification_history import record_duration
-from verification_resources import (EXCLUSIVE, Reservation, admission_identity, blocked_reason, bounded_environment,
+from verification_resources import (EXCLUSIVE, Reservation, admission_identity, bounded_environment,
                                     foreground_git_environment, inherited_resources, order_of, worker_budget)
 from verification_health import identity, owner_identity, report, SAMPLE_SECONDS
 
@@ -395,16 +395,18 @@ class Lease:
         while True:
             with self.queue.locked():
                 paused = (self.queue.root / "paused.json").exists()
+                from verification_lifecycle.admission import decide_operation
                 from verification_resources import entries as reservations
-                reason = "paused" if paused else blocked_reason(
-                    reservation.entry, reservations(self.queue, lock_file))
-                if reason is None:
+                decision = decide_operation(reservation.entry, reservations(self.queue, lock_file), paused=paused)
+                if decision["admission_state"] == "admissible":
                     started = time.time()
                     reservation.entry.update(state="running", started_at=started, blocked_on=None)
                     reservation.write()
                     self.entry.update(state="running", started_at=started)
                     self.write()
                     return
+                blocker = decision["first_blocker"]
+                reason = blocker["reason"] if blocker is not None else "paused"
                 reservation.entry["blocked_on"] = reason
                 reservation.write()
             if reason != last_state:

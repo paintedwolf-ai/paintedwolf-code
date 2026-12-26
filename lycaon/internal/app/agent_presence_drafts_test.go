@@ -49,6 +49,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 		writeFixtureFile(t, f.primary, path, string(content))
 		writeFixtureFile(t, f.branch, path, string(content))
 	}
+	testbaseline.RecordBranch(t, f.rootID, f.primary, f.branch)
 	baseline := testbaseline.Capture(t, f.rootID, f.primary)
 	for path, content := range branch {
 		if content == nil {
@@ -58,7 +59,7 @@ func newDraftFixture(t *testing.T, primary, branch map[string][]byte) draftFixtu
 		writeFixtureFile(t, f.branch, path, string(content))
 	}
 	task := &wire.WorkerTask{ID: draftJobID, ProjectID: f.projectID, WorkspaceRootID: f.rootID, WorkspacePath: f.primary,
-		WorkspaceRoot: f.branch, WorkspaceBaselinePath: baseline, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
+		WorkerFolders: testbaseline.Folders(t, f.branch), WorkspaceBaselinePath: baseline, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite}}
 	f.drafts = presenceDrafts{
 		tasks: func(jobID string) (*wire.WorkerTask, bool) {
 			if jobID != draftJobID {

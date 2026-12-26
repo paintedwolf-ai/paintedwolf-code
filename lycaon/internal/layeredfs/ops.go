@@ -100,14 +100,7 @@ func truncatePathAdmitted(c *Core, qpath QualifiedPath, size int64) (EntryAttr, 
 	if tErr != nil {
 		return EntryAttr{}, tErr
 	}
-	now := time.Now()
-	node.size = size
-	node.mtime = now
-	node.ctime = now
-	node.flags.contentChanged = true
-	if node.flags.backingPath != "" {
-		markDirtyBackingFileLocked(c, node.flags.backingPath)
-	}
+	contentWrittenLocked(c, node, size)
 	recordJournalLocked(c, JournalOpTruncate, res.qpath, nil, node, size)
 	return nodeToAttrLocked(node), nil
 }
@@ -221,7 +214,7 @@ func (c *Core) Symlink(target string, linkPath QualifiedPath) (EntryAttr, error)
 }
 
 func symlinkPath(c *Core, target string, linkPath QualifiedPath) (EntryAttr, error) {
-	if strings.TrimSpace(target) == "" || strings.ContainsRune(target, 0) {
+	if target == "" || strings.ContainsRune(target, 0) {
 		return EntryAttr{}, syscall.EINVAL
 	}
 	if err := c.barrier.enterMutation(); err != nil {

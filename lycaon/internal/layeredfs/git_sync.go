@@ -1,13 +1,14 @@
 package layeredfs
 
 import (
-	"github.com/lycaon/lycaon/internal/fspath"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/lycaon/lycaon/internal/fspath"
 )
 
 type gitOverlayItem struct {
@@ -32,6 +33,17 @@ func resolveMutableGitTarget(c *Core, qpath QualifiedPath) (hostPath string, isR
 		return "", false, false, nil
 	}
 	return mgp.ResolveMutableGitTarget(qpath.Rel)
+}
+
+// acrossGitStorage reports whether exactly one of two paths lies in a private repository. The two
+// sides keep their bytes in different places, so like two devices they share no file.
+func acrossGitStorage(c *Core, a, b QualifiedPath) (bool, error) {
+	_, _, aGit, err := resolveMutableGitTarget(c, a)
+	if err != nil {
+		return false, err
+	}
+	_, _, bGit, err := resolveMutableGitTarget(c, b)
+	return aGit != bGit, err
 }
 
 // refreshMutableGitNodeLocked refreshes or retires a privateNode backed directly by privateGitDir
@@ -70,7 +82,30 @@ func refreshMutableGitNodeLocked(c *Core, qpath QualifiedPath, node *privateNode
 	return true
 }
 
-func matchRepoGitMetadataRel(rel, repoRel string) (subRel string, isRepoRoot, ok bool) {
+// rehomeGitHostNodeLocked keeps a file with several names reachable once the host name gone, through
+// which the node reached it, is removed or names another file.
+func rehomeGitHostNodeLocked(c *Core, node *privateNode, gone string) {
+	if node.flags.gitHostPath == "" || node.flags.gitHostPath != gone {
+		return
+	}
+	for qpath := range node.paths {
+		hostPath, isRepoRoot, isMutable, err := resolveMutableGitTarget(c, qpath)
+		if err != nil || !isMutable || isRepoRoot {
+			continue
+		}
+		node.flags.gitHostPath = hostPath
+		if node.kind == EntryRegular {
+			delete(c.state.dirtyBackingFiles, node.flags.backingPath)
+			node.flags.backingPath = hostPath
+			markDirtyBackingFileLocked(c, hostPath)
+		}
+		c.state.noteNode(node.id)
+		return
+	}
+}
+
+// MatchRepoGitMetadataRel identifies metadata belonging to one repository.
+func MatchRepoGitMetadataRel(rel, repoRel string) (subRel string, isRepoRoot, ok bool) {
 	rel = cleanRelPath(rel)
 	repoRel = cleanRelPath(repoRel)
 	gitPrefix := ".git"
@@ -106,13 +141,13 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 		if h == nil || h.closed || h.file == nil {
 			continue
 		}
-		if _, _, ok := matchRepoGitMetadataRel(h.qpath.Rel, repoRel); h.qpath.RootID == rootID && ok {
+		if _, _, ok := MatchRepoGitMetadataRel(h.qpath.Rel, repoRel); h.qpath.RootID == rootID && ok {
 			_ = syncFD(int(h.file.Fd()))
 		}
 	}
 
 	for qp := range c.state.deletedPaths {
-		subRel, isRepoRoot, ok := matchRepoGitMetadataRel(qp.Rel, repoRel)
+		subRel, isRepoRoot, ok := MatchRepoGitMetadataRel(qp.Rel, repoRel)
 		if qp.RootID != rootID || !ok {
 			continue
 		}
@@ -121,18 +156,12 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 		}
 		c.state.unmarkDeleted(qp)
 		delete(c.state.transient, qp)
-		if base, ok := c.state.basesByPath[qp]; ok {
-			if base.BackingFile != "" && c.backing.baseDirFile != nil {
-				_ = unlinkBackingFile(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile))
-				delete(c.state.dirtyBackingFiles, base.BackingFile)
-			}
-			c.state.dropBase(qp)
-		}
+		c.state.discardBase(qp)
 	}
 
 	var items []gitOverlayItem
 	for qp, nid := range c.state.pathIndex {
-		if _, _, ok := matchRepoGitMetadataRel(qp.Rel, repoRel); qp.RootID != rootID || !ok {
+		if _, _, ok := MatchRepoGitMetadataRel(qp.Rel, repoRel); qp.RootID != rootID || !ok {
 			continue
 		}
 		items = append(items, gitOverlayItem{
@@ -154,17 +183,11 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 			c.state.dropPrivatePath(qp)
 			continue
 		}
-		subRel, isRepoRoot, _ := matchRepoGitMetadataRel(qp.Rel, repoRel)
+		subRel, isRepoRoot, _ := MatchRepoGitMetadataRel(qp.Rel, repoRel)
 		if isRepoRoot {
 			c.state.dropPrivatePath(qp)
 			delete(c.state.transient, qp)
-			if base, ok := c.state.basesByPath[qp]; ok {
-				if base.BackingFile != "" && c.backing.baseDirFile != nil {
-					_ = unlinkBackingFile(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile))
-					delete(c.state.dirtyBackingFiles, base.BackingFile)
-				}
-				c.state.dropBase(qp)
-			}
+			c.state.discardBase(qp)
 			delete(node.paths, qp)
 			if len(node.paths) == 0 {
 				node.flags.unlinked = true
@@ -188,7 +211,8 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 				return err
 			}
 		default:
-			if node.flags.backingPath != "" {
+			// A file already kept in the repository is there under each of its names.
+			if node.flags.backingPath != "" && node.flags.gitHostPath == "" {
 				if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 					return err
 				}
@@ -202,27 +226,15 @@ func (c *Core) SyncGitOverlayTo(rootID, repoRel, privGitDir string) error {
 			}
 		}
 
+		keepIdentityLocked(c, node, qp, target)
 		c.state.dropPrivatePath(qp)
 		delete(c.state.transient, qp)
-		if base, ok := c.state.basesByPath[qp]; ok {
-			if base.BackingFile != "" && c.backing.baseDirFile != nil {
-				_ = unlinkBackingFile(int(c.backing.baseDirFile.Fd()), filepath.Base(base.BackingFile))
-				delete(c.state.dirtyBackingFiles, base.BackingFile)
-			}
-			c.state.dropBase(qp)
-		}
+		c.state.discardBase(qp)
 		delete(node.paths, qp)
 		if len(node.paths) == 0 {
 			node.flags.unlinked = true
 			if !hasOpenHandlesForNodeLocked(c, node.id) {
-				if node.flags.backingName != "" && c.backing.workDirFile != nil {
-					_ = unlinkBackingFile(int(c.backing.workDirFile.Fd()), node.flags.backingName)
-				} else if node.flags.backingPath != "" && node.flags.gitHostPath == "" && filepath.Clean(node.flags.backingPath) != filepath.Clean(target) {
-					_ = os.Remove(node.flags.backingPath)
-				}
-				if node.flags.backingPath != "" {
-					delete(c.state.dirtyBackingFiles, node.flags.backingPath)
-				}
+				c.state.orphanBacking(node)
 				reclaimNodeLocked(c, node)
 			}
 		}

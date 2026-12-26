@@ -259,6 +259,31 @@ func TestSourcesAreTheDeclaredSources(t *testing.T) {
 	}
 }
 
+// Every tool the ledger loads names the event that did it, whichever way it
+// came, so no load can change a request without a reason.
+func TestLedgerLoadsNameTheEventThatJoinedThem(t *testing.T) {
+	l := NewLedger()
+	l.BeginTurn("s1", opening("u1", cold, "web_search", "page_open", "fetch_url", "verify", "task"), predict("web_search"))
+	l.Activate("s1", []string{"verify"}, "check it")
+	l.ExposeCatalog("s1", RankingTimeout)
+	joined := map[string]bool{}
+	for _, activation := range l.StandingActivations("s1") {
+		for _, tool := range activation.Tools {
+			joined[tool] = activation.Requested
+		}
+	}
+	sources := map[Source]bool{}
+	for _, load := range l.Standing("s1").Tools {
+		sources[load.Source] = true
+		if requested, named := joined[load.Tool]; !named || requested != (load.Source == SourceRequested) {
+			t.Errorf("%+v is named %t, as requested %t", load, named, requested)
+		}
+	}
+	if len(sources) != len(Sources()) {
+		t.Fatalf("the fixture loaded tools only by %v", sources)
+	}
+}
+
 func TestLedgerStandingActivationsBoundedAcrossWithdrawalAndReactivation(t *testing.T) {
 	l := NewLedger()
 	l.BeginTurn("s1", opening("u1", cold, "task", "verify"), Decision{Abstained: true})

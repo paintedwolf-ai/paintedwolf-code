@@ -83,7 +83,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 }
 
 func cleanOverlayPath(raw string) string {
-	p := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+	p := filepath.ToSlash(filepath.Clean(raw))
 	if p == "" || p == "." || sandbox.HasParentTraversal(p) {
 		return ""
 	}

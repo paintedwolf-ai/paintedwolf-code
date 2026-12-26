@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -33,7 +34,8 @@ var (
 // BranchLeaseOptions controls side effects when leasing an existing branch.
 // Human callers pass Touch: false so browsing never renews retention last-use.
 type BranchLeaseOptions struct {
-	Touch bool
+	StateRoot string
+	Touch     bool
 }
 
 // BranchEnsureReport summarizes what EnsureWorkerBranch did to produce the tree.
@@ -79,7 +81,7 @@ func (l *BranchLease) Release() {
 // CheckpointBranchRebuilder reconstructs a tree from its worker's retained checkpoint, and
 // reports false when no checkpoint applies.
 type CheckpointBranchRebuilder interface {
-	RebuildRecoveredBranch(ctx context.Context, root, jobID string) (bool, error)
+	RebuildRecoveredBranch(ctx context.Context, root string) (bool, error)
 }
 
 // EvictBranch applies the workspace recovery rules before reclaiming a sealed tree.
@@ -88,12 +90,28 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 	ws := b.workerWorkspace
 	b.mu.Unlock()
 	if evictor, ok := ws.(interface {
-		EvictWorkerBranch(context.Context, string) error
+		EvictWorkerBranch(context.Context, string, *workspace.SavedBranch) error
 	}); ok {
-		if err := session.ClearWorkspaceCheckpointMarkForRoot(branchRoot); err != nil {
+		stateRoot, err := b.store.jobs.DataDir()
+		if err != nil {
 			return err
 		}
-		return evictor.EvictWorkerBranch(ctx, branchRoot)
+		if err := workspace.BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
+			return err
+		}
+		task, found, err := b.store.readTask(ctx, branchName(branchRoot))
+		if err != nil {
+			return err
+		}
+		if !found || task.WorkspaceRoot != branchRoot || !branchJobSealed(task.Status, task.MergeStatus, task.WorkspaceOverlayPath, branchRoot) {
+			return workspace.ErrBranchRetained
+		}
+		if err := workerrecords.CheckBranchRelease(ctx, b.store.queries, task.ID); err != nil {
+			return err
+		}
+		return evictor.EvictWorkerBranch(ctx, branchRoot, &workspace.SavedBranch{
+			Baseline: task.WorkspaceBaselinePath, Overlay: task.WorkspaceOverlayPath,
+		})
 	}
 	return fmt.Errorf("worker workspace eviction unavailable")
 }
@@ -106,7 +124,7 @@ type WorkerBranches interface {
 }
 
 // ensureWorkerBranch rebuilds the tree while holding its lease.
-func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWorkspaceManager) (*BranchLease, BranchEnsureReport, error) {
+func ensureWorkerBranch(ctx context.Context, stateRoot string, task *api.WorkerTask, ws WorkerWorkspaceManager) (*BranchLease, BranchEnsureReport, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s is not a write worker: %w", ErrWorkerBranchUnavailable, taskIDOrBlank(task), ErrWorkerBranchGone)
 	}
@@ -114,23 +132,27 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 	if root == "" {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s has no branch: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
 	}
-	release, err := workspace.AcquireBranchUse(ctx, root)
+	release, err := workspace.AcquireBranchUse(ctx, stateRoot, root)
 	if errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, err)
 	}
 	if err != nil {
 		return nil, BranchEnsureReport{}, err
 	}
+	if ws == nil {
+		release()
+		return nil, BranchEnsureReport{}, ErrWorkerBranchUnavailable
+	}
+	if err := ws.CheckFolder(ctx, root); err != nil {
+		release()
+		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, err)
+	}
 	if workspace.BranchTreePresent(root) {
-		workspace.TouchBranchUse(root)
+		workspace.TouchBranchUse(stateRoot, root)
 		return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: false}, nil
 	}
 	if rebuilder, ok := ws.(CheckpointBranchRebuilder); ok {
-		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-			release()
-			return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
-		}
-		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root, task.ID)
+		rebuilt, err := rebuilder.RebuildRecoveredBranch(ctx, root)
 		if err != nil {
 			release()
 			return nil, BranchEnsureReport{}, fmt.Errorf("rebuild worker branch %s from checkpoint: %w", task.ID, err)
@@ -139,16 +161,12 @@ func ensureWorkerBranch(ctx context.Context, task *api.WorkerTask, ws WorkerWork
 			return &BranchLease{Root: root, release: release}, BranchEnsureReport{Rebuilt: true}, nil
 		}
 	}
-	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" || ws == nil {
+	if strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
 		release()
 		if BranchRecoverable(task) {
 			return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchCleared)
 		}
 		return nil, BranchEnsureReport{}, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
-	}
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		release()
-		return nil, BranchEnsureReport{}, fmt.Errorf("clear checkpoint mark before rebuild %s: %w", task.ID, err)
 	}
 	var materialized workspacebaseline.MaterializeReport
 	var didRebuild bool
@@ -205,7 +223,7 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	if root == "" {
 		return nil, fmt.Errorf("%w: %s has no branch: %w", ErrWorkerBranchUnavailable, task.ID, ErrWorkerBranchGone)
 	}
-	release, err := workspace.AcquireBranchUse(ctx, root)
+	release, err := workspace.AcquireBranchUse(ctx, opts.StateRoot, root)
 	if errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
 		return nil, fmt.Errorf("%w: %s: %w", ErrWorkerBranchUnavailable, task.ID, err)
 	}
@@ -214,7 +232,7 @@ func LeaseExistingBranch(ctx context.Context, task *api.WorkerTask, opts BranchL
 	}
 	if workspace.BranchTreePresent(root) {
 		if opts.Touch {
-			workspace.TouchBranchUse(root)
+			workspace.TouchBranchUse(opts.StateRoot, root)
 		}
 		return &BranchLease{Root: root, release: release}, nil
 	}
@@ -387,45 +405,42 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 	return s.Store.ReleaseMergeApply(cleanupCtx, claim.jobID, claim.token)
 }
 
-func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask) error {
-	if s == nil || s.Workspace == nil || task == nil || s.Lanes.Holds(ctx, task) {
+func (s *MergeService) teardownBranch(ctx context.Context, jobID string) error {
+	if s.Store == nil {
 		return nil
 	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	defer cancel()
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		slog.WarnContext(cleanupCtx, "failed to clear workspace checkpoint mark before teardown", "job_id", task.ID, "error", err)
+	err := s.Store.ReleaseDisposedBranch(ctx, jobID, s.Workspace)
+	if err != nil {
+		slog.WarnContext(ctx, "worker folder cleanup deferred", "job_id", jobID, "err", err)
 	}
-	return s.Workspace.DestroyWorkerWorkspace(cleanupCtx, &workspace.Binding{
-		ID:   task.ID,
-		Root: task.WorkspaceRoot,
-	})
+	return err
 }
 
-// holdBranch leases the overlay's branch tree for a merge read, rebuilding a
-// reclaimed tree. A tree that cannot be rebuilt rejects as not pending.
-func (s *MergeService) holdBranch(ctx context.Context, jobID string) (*BranchLease, error) {
+// A published result needs its address held, never a copy in the worker tree.
+func (s *MergeService) holdBranch(ctx context.Context, task *api.WorkerTask) (*BranchLease, error) {
 	if s.Branches == nil {
 		return nil, fmt.Errorf("worker branch access unavailable")
 	}
-	task, exists := s.Queue.Get(jobID)
-	checkpointed := exists && task != nil && session.CheckpointStoreDirForTask(task) != ""
-	if checkpointed {
-		if err := session.SyncTaskCheckpointToWorkspace(task, s.taskRootRefs(ctx, task)); err != nil {
-			return nil, fmt.Errorf("rehydrate checkpoint branch: %w", err)
+	if task.WorkspaceRoot != "" && task.WorkspaceOverlayPath == "" {
+		release, err := workspace.HoldBranchAddress(ctx, s.DataDir, task.WorkspaceRoot)
+		if err != nil {
+			return nil, err
 		}
-	}
-	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, jobID)
-	if err != nil {
-		if errors.Is(err, ErrWorkerBranchUnavailable) {
-			if checkpointed {
-				return LeaseExistingBranch(ctx, task, BranchLeaseOptions{Touch: true})
-			}
-			return nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
-				"job_id": jobID, "reason": "overlay workspace unavailable",
-			})
+		_, _, published, err := session.OpenTaskCheckpointStore(ctx, task, "")
+		if err != nil {
+			release()
+			return nil, err
 		}
-		return nil, err
+		if published {
+			return &BranchLease{Root: task.WorkspaceRoot, release: release}, nil
+		}
+		release()
 	}
-	return lease, nil
+	_, lease, _, err := s.Branches.EnsureWorkerBranch(ctx, task.ID)
+	if errors.Is(err, ErrWorkerBranchUnavailable) {
+		return nil, s.reject(ctx, policycode.OverlayPromoteNotPending, map[string]any{
+			"job_id": task.ID, "reason": "overlay workspace unavailable",
+		})
+	}
+	return lease, err
 }

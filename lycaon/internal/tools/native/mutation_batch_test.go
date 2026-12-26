@@ -2,7 +2,6 @@ package native
 
 import (
 	"context"
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,35 +18,38 @@ import (
 func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 	cases := []struct {
 		name, code string
-		run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
+		run        func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
 	}{
-		{"copy", "COPY_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&CopyTool{Boundary: b}).Copy(ctx, CopyInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
+		{"copy", "COPY_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&CopyTool{Boundary: b}).Copy(t.Context(), CopyInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
 			return len(result.Copied), err
 		}},
-		{"move", "MOVE_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&MoveTool{Boundary: b}).Move(ctx, MoveInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
+		{"move", "MOVE_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&MoveTool{Boundary: b}).Move(t.Context(), MoveInput{Pairs: []FilePair{{From: "a", To: "b"}, {From: "missing", To: "c"}}}, tc)
 			return len(result.Moved), err
 		}},
-		{"delete", "DELETE_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&DeleteTool{Boundary: b}).Delete(ctx, DeleteInput{Paths: []string{"a", "missing"}}, tc)
+		{"delete", "DELETE_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&DeleteTool{Boundary: b}).Delete(t.Context(), DeleteInput{Paths: []string{"a", "missing"}}, tc)
 			return len(result.Deleted), err
 		}},
-		{"chmod", "CHMOD_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			results, err := (&ChmodTool{Boundary: b}).Chmod(ctx, []string{"a", "missing"}, "755", tc)
+		{"chmod", "CHMOD_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			results, err := (&ChmodTool{Boundary: b}).Chmod(t.Context(), []string{"a", "missing"}, "755", tc)
 			return len(results), err
 		}},
-		{"mkdir", "MKDIR_FILE_EXISTS", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			result, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{"new-dir", "a"}, Mode: 0o755}, tc)
-			return len(result.Created), err
+		{"mkdir", "MKDIR_FILE_EXISTS", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			result, err := (&MkdirTool{Boundary: b}).Mkdir(t.Context(), MkdirInput{Paths: []string{"new-dir", "a"}}, tc)
+			if result.Effects != 1 || len(result.Created) != 1 || result.Created[0] != "new-dir" {
+				t.Fatalf("created = %+v", result)
+			}
+			return result.Effects, err
 		}},
 	}
 	if (hostos.Host{}).Capabilities().NumericOwnership {
 		cases = append(cases, struct {
 			name, code string
-			run        func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
-		}{"chown", "CHOWN_NOT_FOUND", func(ctx context.Context, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
-			results, err := (&ChownTool{Boundary: b}).Chown(ctx, ChownInput{Paths: []string{"a", "missing"}, UID: os.Getuid(), GID: os.Getgid()}, tc)
+			run        func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (completed int, err error)
+		}{"chown", "CHOWN_NOT_FOUND", func(t *testing.T, b *sandbox.Boundary, tc tools.ToolContext) (int, error) {
+			results, err := (&ChownTool{Boundary: b}).Chown(t.Context(), ChownInput{Paths: []string{"a", "missing"}, UID: os.Getuid(), GID: os.Getgid()}, tc)
 			return len(results), err
 		}})
 	}
@@ -55,7 +57,7 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			testutil.FailErr(t, "seed first target", os.WriteFile(filepath.Join(root, "a"), []byte("retained"), 0o644))
-			completed, err := tc.run(t.Context(), nativefixture.Boundary(t), nativefixture.Context(root))
+			completed, err := tc.run(t, nativefixture.Boundary(t), nativefixture.Context(root))
 			reject := toolrejection.AsToolReject(err)
 			if reject == nil || reject.Code.String() != tc.code {
 				t.Fatalf("later item refusal = %v", err)
@@ -64,6 +66,12 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				t.Fatalf("completed items = %d, want the one before the refusal", completed)
 			}
 			switch tc.name {
+			case "mkdir":
+				info, statErr := os.Stat(filepath.Join(root, "new-dir"))
+				testutil.FailErr(t, "stat created directory", statErr)
+				if !info.IsDir() {
+					t.Fatal("mkdir did not create a directory")
+				}
 			case "copy", "move":
 				got, readErr := os.ReadFile(filepath.Join(root, "b"))
 				testutil.FailErr(t, "read committed destination", readErr)
@@ -80,12 +88,6 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				if info.Mode().Perm() != 0o755 {
 					t.Fatalf("mode = %o", info.Mode().Perm())
 				}
-			case "mkdir":
-				info, statErr := os.Stat(filepath.Join(root, "new-dir"))
-				testutil.FailErr(t, "stat created directory", statErr)
-				if !info.IsDir() {
-					t.Fatal("created target is not a directory")
-				}
 			case "chown":
 				uid, gid, ownerErr := fileOwnership(filepath.Join(root, "a"))
 				testutil.FailErr(t, "read owner", ownerErr)
@@ -94,13 +96,6 @@ func TestMutationBatchesRetainCommittedItemsOnLaterRefusal(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestInterruptedMutationReceiptRetainsCancellation(t *testing.T) {
-	output, err := interruptedMutationBatch(mkdirResponse{Created: []string{"done"}}, context.Canceled)
-	if !errors.Is(err, context.Canceled) || output == "" {
-		t.Fatalf("interruption lost receipt or identity: %q %v", output, err)
 	}
 }
 
@@ -148,7 +143,7 @@ func TestSharedTempMutationRefusalsPreserveFile(t *testing.T) {
 			return err
 		},
 		"mkdir": func(ctx context.Context, tc tools.ToolContext) error {
-			_, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{filepath.Join(shared, "child")}, Mode: 0o755}, tc)
+			_, err := (&MkdirTool{Boundary: b}).Mkdir(ctx, MkdirInput{Paths: []string{filepath.Join(shared, "child")}}, tc)
 			return err
 		},
 		"restore_version": func(ctx context.Context, tc tools.ToolContext) error {

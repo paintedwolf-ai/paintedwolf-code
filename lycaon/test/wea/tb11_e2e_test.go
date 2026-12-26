@@ -102,7 +102,9 @@ func (s *stubMergeStore) CommitPromotion(context.Context, string, string, worker
 	s.commits++
 	return nil
 }
-func (s *stubMergeStore) ClearWorkerWorkspace(context.Context, string) error { return nil }
+func (s *stubMergeStore) ReleaseDisposedBranch(context.Context, string, worker.WorkerWorkspaceManager) error {
+	return nil
+}
 
 // tb11ApprovalGate requires human tool_approval on every evaluated action so the
 // real toolexecution.Executor -> hitl.Checkpoints -> ResolveApprovalOption ->
@@ -260,7 +262,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			WorkerName:            "worker-e2e",
 			ResultHandle:          "res-" + jobID,
 			WorkspacePath:         primaryDir,
-			WorkspaceRoot:         branchDir,
+			WorkerFolders:         testbaseline.Folders(t, branchDir),
 			MergeStatus:           api.WorkerMergeStatusPending,
 			AgentType:             "implementer",
 			Scope:                 &scope,
@@ -274,7 +276,7 @@ func runWiredProductWorkflow(t *testing.T, injectContradictions bool) e2eRunOutc
 			Queue:    queue,
 			Branches: queue,
 			Store:    store,
-			DataDir:  t.TempDir(),
+			DataDir:  task.WorkspaceStateRoot,
 		}
 		res, err := svc.PromoteOverlay(ctx, task.ParentSessionID, jobID, api.PromoteOverlayInput{})
 		testutil.FailErr(t, "PromoteOverlay "+jobID, err)

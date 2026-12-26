@@ -15,8 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 )
 
-const branchSourceSnapshotFile = "source-snapshot.json"
-
 // SourceKey identifies one file within a project root.
 type SourceKey struct {
 	RootID   string
@@ -114,7 +112,7 @@ func SaveBranchSourceSnapshot(branchRoot string, snap *SourceSnapshot) error {
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(clean)
 	if snap == nil {
-		err := os.Remove(filepath.Join(metaDir, branchSourceSnapshotFile))
+		err := os.Remove(filepath.Join(metaDir, enginepaths.WorkerSourceSnapshot.Name()))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -141,7 +139,7 @@ func SaveBranchSourceSnapshot(branchRoot string, snap *SourceSnapshot) error {
 		return fmt.Errorf("encode branch source snapshot: %w", err)
 	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{
-		Location: fseffect.Location{Root: metaDir, Rel: branchSourceSnapshotFile},
+		Location: fseffect.Location{Root: metaDir, Rel: enginepaths.WorkerSourceSnapshot.Name()},
 		Source:   bytes.NewReader(raw),
 		Mode:     0o400,
 		DirMode:  0o700,
@@ -160,7 +158,7 @@ func LoadBranchSourceSnapshot(branchRoot string) (*SourceSnapshot, bool, error) 
 		return nil, false, nil
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(clean)
-	raw, err := os.ReadFile(filepath.Join(metaDir, branchSourceSnapshotFile))
+	raw, err := os.ReadFile(filepath.Join(metaDir, enginepaths.WorkerSourceSnapshot.Name()))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil
 	}

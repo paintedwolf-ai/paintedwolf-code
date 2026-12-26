@@ -110,7 +110,6 @@ func notifyMergeWorktreeChanged(ctx context.Context, task *api.WorkerTask, roots
 	dirs := make([]string, 0, len(roots)+1)
 	seen := map[string]struct{}{}
 	add := func(p string) {
-		p = strings.TrimSpace(p)
 		if p == "" {
 			return
 		}
@@ -250,16 +249,6 @@ func (s *MergeService) finalizeMergedOverlay(ctx context.Context, task *api.Work
 	if s.OnPromoted != nil && task != nil {
 		s.OnPromoted(ctx, *task)
 	}
-	if err := s.teardownBranch(ctx, task); err != nil {
-		slog.WarnContext(ctx, "merged overlay cleanup deferred", "job_id", jobID, "err", err)
-		return
-	}
-	cleanupCtx, cancel := promoteCleanupContext(ctx)
-	err := s.Store.ClearWorkerWorkspace(cleanupCtx, jobID)
-	cancel()
-	if err != nil {
-		slog.WarnContext(ctx, "merged overlay metadata cleanup deferred", "job_id", jobID, "err", err)
-	}
 }
 
 func deletedPromotionPaths(changes []sourcefeed.Change) []string {
@@ -281,7 +270,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	if svc != nil {
 		roots = svc.taskRootRefs(ctx, task)
 	}
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil || !ok {
 		return PromoteAssessment{}, ok, err
 	}
@@ -292,7 +281,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 
 	wanted := make(map[string]struct{}, len(mergePaths))
 	for _, p := range mergePaths {
-		wanted[filepath.ToSlash(filepath.Clean(strings.TrimSpace(p)))] = struct{}{}
+		wanted[p] = struct{}{}
 	}
 	promote := PromoteRootsForTask(task, roots)
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
@@ -344,8 +333,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		}
 		out.Conflicts = append(out.Conflicts, pc)
 	}
-	for _, raw := range mergePaths {
-		rel := filepath.ToSlash(filepath.Clean(strings.TrimSpace(raw)))
+	for _, rel := range mergePaths {
 		if rel != "" && !seen[rel] {
 			seen[rel] = true
 			out.CleanPaths = append(out.CleanPaths, rel)
@@ -470,7 +458,7 @@ func applyTaskCheckpoint(ctx context.Context, s *MergeService, tx *promoteTransa
 	if s != nil {
 		roots = s.taskRootRefs(ctx, task)
 	}
-	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(task, roots, checkpointID)
+	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
 	}

@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -81,20 +82,27 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 	}
 }
 
-// endingQueue ends the run right after its job is enqueued.
+// endingQueue ends the run right before the atomic worker/job/round write runs.
 type endingQueue struct {
 	worker.WorkerQueue
 	end func()
 }
 
-func (q endingQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
-	id, err := q.WorkerQueue.Enqueue(ctx, task)
-	q.end()
-	return id, err
+func (q endingQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+) (string, error) {
+	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+		q.end()
+		return write(ctx, prepared, insert)
+	})
 }
 
-// A run can end between the job and the round of a task. The coordinator hears
-// what every other refusal of an ended run says, and nothing stays behind.
+// A run can end right before the atomic worker, job, and round transaction
+// runs. The coordinator hears what every other refusal of an ended run says,
+// and nothing stays behind.
 func TestTaskForARunThatJustEndedLeavesNothing(t *testing.T) {
 	dir := t.TempDir()
 	sqlDB := taskStore(t, dir)

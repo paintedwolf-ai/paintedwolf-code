@@ -64,7 +64,7 @@ Deleting bytes produces an explainable unavailable state; a durable id never loo
 
 ## Portable command records
 
-Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The owners are `lycaon/internal/toolcontract`, `lycaon/internal/oar/occurrence_facts.go` and the command catalog.
+Command vocabulary, operation names, limit identifiers and refusal codes are `agent-public`: models and rules name them, so a meaning never changes under a surviving name. Invocation receipts and their wire additions are co-shipped `bundle` wire generated from OpenAPI. Once recorded in invocation history, program, execution and output identities are `durable-db`, and stored receipts keep their recorded values and stay readable. Interpreter state and live handles are ephemeral, so host loss settles a program as interrupted rather than resuming it. Never persist resolved secret values. The owners are `lycaon/internal/toolcontract`, `lycaon/internal/oar` and the command catalog.
 
 ## Layered worker workspaces, checkpoints, and retention
 
@@ -161,7 +161,7 @@ An unknown format, incompatible entry, or unknown `approval_posture` stops start
 
 ## Ephemeral data
 
-Search, declaration, web and source-observation indexes, model and pricing feeds, downloaded extension bodies, browser cache, scan scratch, sealed worker branch trees and unclaimed staging can be cleared and rebuilt. Debug logs can be cleared. A worker tree is rebuildable only once its overlay is sealed; the manifests that rebuild it are source history. Retained attachments, artifacts, tool-result spills and source history are not scratch. Session scratch and saved investigations are clearable but not caches: nothing rebuilds them, so clearing skips chats with work in flight. The local-data API defines the bucket inventory.
+Search, declaration, web and source-observation indexes, model and pricing feeds, downloaded extension bodies, browser cache, scan scratch, rebuildable worker branch trees and unclaimed staging can be cleared and rebuilt. Debug logs can be cleared. Clearing [worker branches](coordination.md) preserves published copies. Recovery manifests are source history. Retained attachments, artifacts, tool-result spills and source history are not scratch. Session scratch and saved investigations are clearable but not caches: nothing rebuilds them, so clearing skips chats with work in flight. The local-data API defines the bucket inventory.
 
 Each cache still needs a lifecycle owner, a size and retention policy, a clear operation and an explainable unavailable state.
 
