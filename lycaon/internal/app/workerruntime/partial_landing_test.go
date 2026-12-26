@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -63,6 +64,8 @@ func TestRestartRequiresEveryLandedFile(t *testing.T) {
 		t.Helper()
 		engine := New(database, nil, worker.WorkersConfig{})
 		engine.BranchRoot = root
+		engine.Workspace = workspace.NewManager(root, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+		engine.Queue.Branches.SetWorkerWorkspaceManager(engine.Workspace)
 		_, err := engine.ReconcileWorkerSandboxes(ctx, []string{project})
 		testutil.FailErr(t, "restart", err)
 		task, ok, err := engine.Tasks.ReadTask(ctx, id)

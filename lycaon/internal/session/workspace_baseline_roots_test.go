@@ -14,6 +14,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -74,6 +75,11 @@ func TestInspectOverlayChangesReadsLegacyManifests(t *testing.T) {
 	testutil.FailErr(t, "rewrite shared", os.WriteFile(filepath.Join(branch, branchDirs["s"], "same.txt"), []byte("changed\n"), 0o600))
 	testutil.FailErr(t, "add shared", os.WriteFile(filepath.Join(branch, branchDirs["s"], "made.txt"), []byte("made\n"), 0o600))
 
+	meta := workspace.JobMeta{SnapshotComplete: true}
+	for _, root := range roots {
+		meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
+	}
+	testutil.FailErr(t, "record branch", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), meta))
 	currentTask := &api.WorkerTask{WorkspaceRoot: branch, WorkspaceBaselinePath: ref}
 	legacyTask := &api.WorkerTask{WorkspaceRoot: branch, WorkspaceBaselinePath: legacyPath}
 	want, err := InspectOverlayChanges(t.Context(), currentTask, roots, "")

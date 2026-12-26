@@ -48,7 +48,7 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	defer func() {
 		work.lease.Release()
 		if result.Status == api.WorkerMergeStatusMerged {
-			s.teardownBranch(context.WithoutCancel(ctx), overlayID)
+			_ = s.teardownBranch(context.WithoutCancel(ctx), overlayID)
 		}
 	}()
 
