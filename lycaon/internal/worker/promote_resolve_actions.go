@@ -70,6 +70,11 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 	if err != nil {
 		return promoteMutation{}, false, err
 	}
+	if action == "" || action == api.WorkerPromoteResolutionActionKeepBoth {
+		if info, statErr := os.Stat(identity.Primary); statErr == nil && exceedsPromoteTextLimit(info.Size()) {
+			return promoteMutation{}, false, fmt.Errorf("%q is too large for a text resolution (%d bytes > %d-byte limit); choose keep_theirs, keep_ours, or drop", path, info.Size(), promoteConflictMaxFileBytes)
+		}
+	}
 	primarySnap, err := inspectPromoteFile(identity.Primary, promoteConflictMaxFileBytes)
 	if err != nil {
 		return promoteMutation{}, false, err

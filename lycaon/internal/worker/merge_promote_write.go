@@ -371,7 +371,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		switch {
 		case !read:
 			unread = append(unread, side)
-		case len(body) > promoteConflictMaxFileBytes:
+		case exceedsPromoteTextLimit(int64(len(body))):
 			tooLarge = append(tooLarge, side)
 		}
 		return string(body)
