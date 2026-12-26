@@ -21,10 +21,10 @@ x-paintedwolf-scenarios:
       tool: command
       database_relation: workers
       database_column: state
-      database_allowed_values: [planned, waiting, working, asking, delivered, idle, failed, recovering, closed]
+      database_allowed_values: [example_open, example_done]
   - id: finding-severity-from-python
     vars:
       tool: python
       database_relation: scan_findings
       database_column: severity
-      database_allowed_values: [critical, high, medium, low, info, unknown]
+      database_allowed_values: [example_major, example_minor]
