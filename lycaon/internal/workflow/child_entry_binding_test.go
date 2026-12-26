@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/conditions"
 	"github.com/lycaon/lycaon/internal/session/store"
@@ -80,7 +81,8 @@ func TestPhaseBCoordinatorChildDoesNotInheritPhaseACompleteOnPauseResume(t *test
 		ID:      "parent-ab-coord",
 		Version: "1.0.0",
 		Name:    "Parent AB Coordinator",
-		Phases:  []string{"phase_a", "phase_b", "done"},
+		Phases:   []string{"phase_a", "phase_b", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:            "phase_a",
@@ -89,6 +91,7 @@ func TestPhaseBCoordinatorChildDoesNotInheritPhaseACompleteOnPauseResume(t *test
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"child_run_complete"},
 				Next:          "phase_b",
 			},
@@ -99,6 +102,7 @@ func TestPhaseBCoordinatorChildDoesNotInheritPhaseACompleteOnPauseResume(t *test
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerCoordinatorTool,
+				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"child_run_complete"},
 				Next:          "done",
 			},
@@ -149,7 +153,8 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 		ID:      "parent-ab-onenter",
 		Version: "1.0.0",
 		Name:    "Parent AB OnEnter",
-		Phases:  []string{"phase_a", "phase_b", "done"},
+		Phases:   []string{"phase_a", "phase_b", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:            "phase_a",
@@ -158,6 +163,7 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"child_run_complete"},
 				Next:          "phase_b",
 			},
@@ -168,6 +174,7 @@ func TestPhaseBOnEnterStartFailureDoesNotPassOnPhaseAChild(t *testing.T) {
 					WorkflowID: "child-y", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"child_run_complete"},
 				Next:          "done",
 			},
@@ -208,7 +215,8 @@ func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) 
 		ID:      "parent-reenter-child",
 		Version: "1.0.0",
 		Name:    "Parent Reenter Child",
-		Phases:  []string{"execute", "review", "done"},
+		Phases:   []string{"execute", "review", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:            "execute",
@@ -217,6 +225,7 @@ func TestReenteredPhaseWithFailingSecondChildStartKeepsGateClosed(t *testing.T) 
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"child_run_complete"},
 				Next:          "review",
 			},
@@ -327,7 +336,8 @@ func TestRecoverTerminalChildrenTakesOverLegacy102PausedParentWithoutChildID(t *
 		ID:      "parent-legacy-102",
 		Version: "1.0.0",
 		Name:    "Parent Legacy 102",
-		Phases:  []string{"execute", "done"},
+		Phases:   []string{"execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID:            "execute",
@@ -336,6 +346,7 @@ func TestRecoverTerminalChildrenTakesOverLegacy102PausedParentWithoutChildID(t *
 					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
 				},
 				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
 				Gates:         []string{"child_run_complete"},
 				Next:          "done",
 			},
@@ -358,8 +369,11 @@ func TestRecoverTerminalChildrenTakesOverLegacy102PausedParentWithoutChildID(t *
 	_, err = f.mgr.Vars.Set(ctx, parent.ID, vars)
 	testutil.FailErr(t, "strip child_run from 1.0.2 parent", err)
 
+	now := time.Now().UTC()
 	child.Status = api.WorkflowRunStatusComplete
 	child.CurrentPhase = "done"
+	child.CompletedAt = &now
+	child.UpdatedAt = now
 	testutil.FailErr(t, "mark child complete directly", f.wfStore.State.Update(ctx, child))
 
 	testutil.FailErr(t, "RecoverTerminalChildren", f.mgr.Children.RecoverTerminalChildren(ctx))
