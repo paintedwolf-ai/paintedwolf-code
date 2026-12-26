@@ -1153,11 +1153,8 @@ class BatchAdmissionIoTests(unittest.TestCase):
                     "phase": "capture", "name": "verification batch", "members": [req["ticket"]],
                     "queued_at": 10.0, "started_at": 10.0, "workers": 1,
                 }
-                cap_res = {
-                    "ticket": "00000000000000000002-cap", "batch": cap_batch["ticket"],
-                    "name": "Source capture", "state": "running", "workers": 1,
-                    "locks": ["snapshot"], "shared_locks": [], "order": 2, "started_at": 10.0,
-                }
+                cap_batch_exec = {**cap_batch, "phase": "execution"}
+                req_sharing = {**req, "state": "sharing"}
                 header = {
                     "version": 1, "capacity": 12, "batch_limit": 8,
                     "platform": "linux", "dedicated": False, "memory_total_mib": 64 * MIB_PER_GIB,
@@ -1178,7 +1175,10 @@ class BatchAdmissionIoTests(unittest.TestCase):
                     json.dumps({"at": 10.0, "monotonic_delta": 5.0, "changes": {
                         f"{req['ticket']}.lease": queue_trace.project(req, warm_builds=warm, record_cold=True),
                         f"{cap_batch['ticket']}.lease": queue_trace.project(cap_batch),
-                        f"{cap_res['ticket']}.resource": queue_trace.project(cap_res),
+                    }}),
+                    json.dumps({"at": 11.0, "monotonic_delta": 6.0, "changes": {
+                        f"{req['ticket']}.lease": queue_trace.project(req_sharing, warm_builds=warm, record_cold=True),
+                        f"{cap_batch['ticket']}.lease": queue_trace.project(cap_batch_exec),
                     }}),
                     json.dumps({"at": 15.0, "monotonic_delta": 10.0, "changes": {
                         f"{running_stage['ticket']}.resource": None,
@@ -1186,7 +1186,6 @@ class BatchAdmissionIoTests(unittest.TestCase):
                         f"{req_running['ticket']}.lease": None,
                     }}),
                     json.dumps({"at": 16.0, "monotonic_delta": 11.0, "changes": {
-                        f"{cap_res['ticket']}.resource": None,
                         f"{cap_batch['ticket']}.lease": None,
                         f"{req['ticket']}.lease": None,
                     }}),
