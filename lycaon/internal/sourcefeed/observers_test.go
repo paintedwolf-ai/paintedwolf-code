@@ -36,6 +36,9 @@ func TestSourceObserverReceivesCommittedWorkspaceChangesOnly(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("released observer was notified")
 	}
+	nilStop := Subscribe("project", "workspace", nil)
+	defer nilStop()
+	testutil.FailErr(t, "publish with nil observer", Emit(t.Context(), change))
 }
 
 func TestSourceNoticeSeparatesFileWritesFromMembershipChanges(t *testing.T) {

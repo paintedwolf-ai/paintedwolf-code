@@ -44,6 +44,19 @@ func (g *Group) Begin(parent context.Context) (context.Context, func(), error) {
 	}, nil
 }
 
+// Observer runs observe as work of g: a stopped group no longer calls it, and
+// waiting for the group waits for a call under way.
+func Observer[T any](g *Group, observe func(context.Context, T)) func(context.Context, T) {
+	return func(ctx context.Context, event T) {
+		ctx, finish, err := g.Begin(ctx)
+		if err != nil {
+			return
+		}
+		defer finish()
+		observe(ctx, event)
+	}
+}
+
 // Seal ends admission while allowing registered operations to finish naturally.
 func (g *Group) Seal() {
 	g.mu.Lock()

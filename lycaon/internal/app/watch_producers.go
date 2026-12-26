@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/watch"
 	"github.com/lycaon/lycaon/internal/watchkind"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workscope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -24,20 +25,9 @@ func wireWatchProducers(b *serveBuilder, watchStore *watch.Store) {
 		return lookupCoordinatorWatchState(b, ctx, sessionID)
 	})
 
-	unsubRepo := repochange.RegisterObserver(func(ctx context.Context, ev repochange.Event) {
-		if ev.Kind == repochange.HeadMoved || ev.Kind == repochange.WorktreeChanged {
-			_ = watchStore.NotifyWorkspaceChange(ctx, "", ev.ProjectDir)
-		}
-	})
-	unsubSource := sourcefeed.SubscribeAll(func(projectID, _ string, _ sourcefeed.Notice) {
-		_ = watchStore.NotifyWorkspaceChange(b.startup.ctx, projectID, "")
-	})
+	releaseSources := observeWatchedSources(b.startup.ctx, watchStore)
 	if b.startup.resources != nil {
-		b.startup.resources.Track("watch-source-observers", 90, func(context.Context) error {
-			unsubRepo()
-			unsubSource()
-			return nil
-		})
+		b.startup.resources.Track("watch-source-observers", 90, releaseSources)
 	}
 
 	if b.sessions != nil && b.sessions.Decisions != nil {
@@ -389,4 +379,29 @@ func resolveChildWorkerIdentity(b *serveBuilder, ctx context.Context, childSessi
 	}
 	parentID, workerName := resolveWorkerParentAndName(b, ctx, jobID, childSessionID)
 	return parentID, workerName, jobID
+}
+
+type workspaceWatches interface {
+	NotifyWorkspaceChange(ctx context.Context, projectID, rootDir string) error
+}
+
+// observeWatchedSources reports repository and source changes to the watches
+// on them. The release ends the reports under way before the store closes.
+func observeWatchedSources(ctx context.Context, watches workspaceWatches) func(context.Context) error {
+	var work workscope.Group
+	unregister := repochange.RegisterObserver(workscope.Observer(&work, func(ctx context.Context, ev repochange.Event) {
+		if ev.Kind == repochange.HeadMoved || ev.Kind == repochange.WorktreeChanged {
+			_ = watches.NotifyWorkspaceChange(ctx, "", ev.ProjectDir)
+		}
+	}))
+	report := workscope.Observer(&work, func(ctx context.Context, projectID string) {
+		_ = watches.NotifyWorkspaceChange(ctx, projectID, "")
+	})
+	unsubscribe := sourcefeed.SubscribeAll(func(projectID, _ string, _ sourcefeed.Notice) { report(ctx, projectID) })
+	return func(ctx context.Context) error {
+		work.Stop()
+		unregister()
+		unsubscribe()
+		return work.Wait(ctx)
+	}
 }

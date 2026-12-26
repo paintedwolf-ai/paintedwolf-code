@@ -5,10 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"log/slog"
-	"sync"
 	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/observerset"
 	"github.com/lycaon/lycaon/internal/repochange"
 )
 
@@ -57,9 +57,7 @@ type SnapshotMetrics struct {
 }
 
 type snapshotDiagnostics struct {
-	mu          sync.RWMutex
-	nextID      uint64
-	observers   map[uint64]func(SurveyEvent)
+	observers   observerset.Set[func(SurveyEvent)]
 	surveys     atomic.Int64
 	confirms    atomic.Int64
 	statChecks  atomic.Int64
@@ -72,22 +70,7 @@ func (d *snapshotDiagnostics) observe(fn func(SurveyEvent)) func() {
 	if fn == nil {
 		return func() {}
 	}
-	d.mu.Lock()
-	if d.observers == nil {
-		d.observers = make(map[uint64]func(SurveyEvent))
-	}
-	d.nextID++
-	id := d.nextID
-	d.observers[id] = fn
-	d.mu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			d.mu.Lock()
-			delete(d.observers, id)
-			d.mu.Unlock()
-		})
-	}
+	return d.observers.Add(fn)
 }
 
 func (d *snapshotDiagnostics) recordSurvey(ctx context.Context, req Request, root Root, phase SurveyPhase, reason SurveyReason) {
@@ -122,13 +105,7 @@ func (d *snapshotDiagnostics) recordSurvey(ctx context.Context, req Request, roo
 		"phase", string(ev.Phase),
 		"reason", string(ev.Reason),
 	)
-	d.mu.RLock()
-	listeners := make([]func(SurveyEvent), 0, len(d.observers))
-	for _, fn := range d.observers {
-		listeners = append(listeners, fn)
-	}
-	d.mu.RUnlock()
-	for _, fn := range listeners {
+	for fn := range d.observers.All() {
 		fn(ev)
 	}
 }

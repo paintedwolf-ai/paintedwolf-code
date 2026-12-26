@@ -808,7 +808,7 @@ func assertTrunkNoticeDeliveredOnce(t *testing.T, workerCtx context.Context, mgr
 
 func TestWorkerReadAndWriteStructuredFactsWithoutSecondReadAndUnknownEvidence(t *testing.T) {
 	svc := workerworkspace.New(nil, nil, nil)
-	t.Cleanup(svc.Close)
+	t.Cleanup(svc.Stop)
 
 	dir := t.TempDir()
 	diskFile := filepath.Join(dir, "mutated.py")
@@ -926,7 +926,7 @@ func TestWorkerValidationTracksEachCheckAcrossSourceGenerations(t *testing.T) {
 		task := &api.WorkerTask{ID: "job", ChildSessionID: "child", WorkspaceRoot: root, WorkspaceBaselinePath: baseline,
 			Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
 		workspaces := workerworkspace.New(nil, nil, nil)
-		t.Cleanup(workspaces.Close)
+		t.Cleanup(workspaces.Stop)
 		current := workercompletion.SourceRevision{Revision: "revision", RootDigest: "root"}
 		var runs []workercompletion.WorkerInvocationReceipt
 		record := func(id, command string) {

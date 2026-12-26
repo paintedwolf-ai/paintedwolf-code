@@ -2,11 +2,12 @@ package repochange
 
 import (
 	"context"
-	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/lycaon/lycaon/internal/observerset"
 )
 
 // epochBoot distinguishes generations created by different host processes.
@@ -82,9 +83,7 @@ func (s *epochSequence) finish(key string, epoch Epoch, done chan struct{}) {
 type eventBus struct {
 	name      string
 	epochs    epochSequence
-	obsMu     sync.RWMutex
-	observers map[uint64]Observer
-	obsSeq    uint64
+	observers observerset.Set[Observer]
 }
 
 var (
@@ -96,38 +95,7 @@ func (b *eventBus) register(obs Observer) func() {
 	if obs == nil {
 		return func() {}
 	}
-	b.obsMu.Lock()
-	if b.observers == nil {
-		b.observers = make(map[uint64]Observer)
-	}
-	b.obsSeq++
-	id := b.obsSeq
-	b.observers[id] = obs
-	b.obsMu.Unlock()
-	var once sync.Once
-	return func() {
-		once.Do(func() {
-			b.obsMu.Lock()
-			delete(b.observers, id)
-			b.obsMu.Unlock()
-		})
-	}
-}
-
-// snapshot returns observers in registration order.
-func (b *eventBus) snapshot() []Observer {
-	b.obsMu.RLock()
-	defer b.obsMu.RUnlock()
-	ids := make([]uint64, 0, len(b.observers))
-	for id := range b.observers {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	out := make([]Observer, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, b.observers[id])
-	}
-	return out
+	return b.observers.Add(obs)
 }
 
 // notify publishes ev, assigning the next generation when the producer did
@@ -175,7 +143,7 @@ func (b *eventBus) notify(ctx context.Context, ev Event) {
 	if _, ok := ev.PureOpening(); !ok {
 		ev.Opening = OpeningProvenance{}
 	}
-	for _, fn := range b.snapshot() {
+	for fn := range b.observers.All() {
 		fn(ctx, ev)
 	}
 	logPublicationEvent(ctx, b.name, ev, pubSeq, pubStarted)

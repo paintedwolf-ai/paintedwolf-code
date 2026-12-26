@@ -23,18 +23,18 @@ func Bind(publisher *events.Publisher, repository RepositoryChanges, service *ll
 			service.Utility.SetOnChange(func(llm.SlotSnapshot) { publisher.PublishPreflight(context.Background(), preflight.ProbeLiteSlot) })
 		}
 	}
-	releaseFindings := findings.RegisterAppendObserver(scopedObserver(&work, func(ctx context.Context, ev findings.AppendEvent) {
+	releaseFindings := findings.RegisterAppendObserver(workscope.Observer(&work, func(ctx context.Context, ev findings.AppendEvent) {
 		if strings.TrimSpace(ev.SessionID) == "" {
 			return
 		}
 		publisher.PublishFindings(ctx, ev.SessionID, findings.BumpRevision(ev.SessionID))
 	}))
-	releaseRepository := repochange.RegisterObserver(scopedObserver(&work, func(ctx context.Context, ev repochange.Event) {
+	releaseRepository := repochange.RegisterObserver(workscope.Observer(&work, func(ctx context.Context, ev repochange.Event) {
 		if repository != nil {
 			repository.Changed(ctx, ev.ProjectDir)
 		}
 	}))
-	releaseProgress := progress.RegisterWriteObserver(scopedObserver(&work, func(ctx context.Context, ev progress.WriteEvent) {
+	releaseProgress := progress.RegisterWriteObserver(workscope.Observer(&work, func(ctx context.Context, ev progress.WriteEvent) {
 		if strings.TrimSpace(ev.SessionID) == "" {
 			return
 		}
@@ -49,16 +49,5 @@ func Bind(publisher *events.Publisher, repository RepositoryChanges, service *ll
 			return err
 		}
 		return nil
-	}
-}
-
-func scopedObserver[T any](work *workscope.Group, observe func(context.Context, T)) func(context.Context, T) {
-	return func(ctx context.Context, event T) {
-		ctx, finish, err := work.Begin(ctx)
-		if err != nil {
-			return
-		}
-		defer finish()
-		observe(ctx, event)
 	}
 }
