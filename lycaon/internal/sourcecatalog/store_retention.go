@@ -418,7 +418,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 		core.mu.Unlock()
 		closes = append(closes, release)
 		if retired {
-			roots = append(roots, core.rootPath)
+			roots = append(roots, core.root.Path)
 			delete(c.trees, key)
 		}
 	}
