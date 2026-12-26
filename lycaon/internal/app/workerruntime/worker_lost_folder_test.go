@@ -210,7 +210,7 @@ func TestLostFolderCopyMatchesFolderContentsBeforeAndAfterCheckpoint(t *testing.
 		if !strings.Contains(workerText, frame.MissingWork.Folders[0]) {
 			t.Fatalf("worker prompt missing kept folder %q: %q", frame.MissingWork.Folders[0], workerText)
 		}
-		if !strings.Contains(boardText, "set back to the last saved state") || strings.Contains(boardText, "project's current source") {
+		if !strings.Contains(boardText, "set its workspace back to the last saved state") || strings.Contains(boardText, "project's current source") {
 			t.Fatalf("coordinator board untruthful: %q", boardText)
 		}
 		if !strings.Contains(boardText, frame.MissingWork.Folders[0]) {
