@@ -244,14 +244,15 @@ func TestLargeFileLands(t *testing.T) {
 		worker     string
 		resolution *api.WorkerPromoteResolution
 		want       string
+		wantRefuse bool
 	}{
 		{name: "worker's version", base: "base\n", worker: "worker\n", want: "worker\n",
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepTheirs}},
 		{name: "project's version", base: "base\n", worker: "worker\n", want: large,
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepOurs}},
-		{name: "merged content", base: "base\n", worker: "worker\n", want: "both\n",
+		{name: "merged content refused above text limit", base: "base\n", worker: "worker\n", want: large, wantRefuse: true,
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepBoth, Content: "both\n"}},
-		{name: "merged lines", base: "base\n", worker: "worker\n", want: "worker\n" + large[len(line):],
+		{name: "merged lines refused above text limit", base: "base\n", worker: "worker\n", want: large, wantRefuse: true,
 			resolution: &api.WorkerPromoteResolution{Action: api.WorkerPromoteResolutionActionKeepBoth, Hunks: []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "worker\n"}}}},
 		{name: "no conflict", base: large, worker: "worker\n" + large, want: "worker\n" + large},
 	} {
@@ -268,6 +269,17 @@ func TestLargeFileLands(t *testing.T) {
 				in.Resolutions = []api.WorkerPromoteResolution{*tc.resolution}
 			}
 			out, err := r.service.PromoteOverlay(t.Context(), "parent", r.jobID, in)
+			if tc.wantRefuse {
+				if err == nil {
+					t.Fatalf("expected refusal above text limit, got status %q", out.Status)
+				}
+				got, rErr := os.ReadFile(r.file)
+				testutil.FailErr(t, "read project file", rErr)
+				if string(got) != tc.want {
+					t.Fatalf("refused resolution mutated project file: got %d bytes, want %d", len(got), len(tc.want))
+				}
+				return
+			}
 			testutil.FailErr(t, "promote", err)
 			got, err := os.ReadFile(r.file)
 			testutil.FailErr(t, "read project file", err)
@@ -476,6 +488,80 @@ func TestPromoteLargeFileAllCasesWithBoundedMemory(t *testing.T) {
 		gotSHA, gotSize := digestLargeFixtureFile(t, primaryFile)
 		if gotSize != largeSize || gotSHA != workerSHA {
 			t.Fatalf("landed file size=%d sha=%s, want size=%d sha=%s", gotSize, gotSHA, largeSize, workerSHA)
+		}
+	})
+
+	t.Run("keep_both content and hunks succeed just below limit and refuse above with bounded memory", func(t *testing.T) {
+		ctx := t.Context()
+		belowLines := strings.Repeat("project\n", promoteConflictMaxFileBytes/8-2)
+		for _, mode := range []string{"content", "hunks"} {
+			t.Run("below_"+mode, func(t *testing.T) {
+				primary := t.TempDir()
+				branch := t.TempDir()
+				primaryFile := filepath.Join(primary, "big.dat")
+				testutil.FailErr(t, "write primary", os.WriteFile(primaryFile, []byte(belowLines), 0o644))
+				baselinePath := testbaseline.Capture(t, "root", primary)
+				testutil.FailErr(t, "write branch", os.WriteFile(filepath.Join(branch, "big.dat"), []byte("worker\n"), 0o644))
+				task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+				res := api.WorkerPromoteResolution{Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepBoth}
+				want := "merged-below\n"
+				if mode == "content" {
+					res.Content = want
+				} else {
+					res.Hunks = []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "edited\n"}}
+					want = "edited\n" + belowLines[len("project\n"):]
+				}
+				plans, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
+				testutil.FailErr(t, "preparePromoteResolutions below", err)
+				tx, err := beginPromoteTransaction(t.TempDir(), task.ID, plans)
+				testutil.FailErr(t, "beginPromoteTransaction", err)
+				testutil.FailErr(t, "apply", tx.apply(ctx, PromoteRootsForTask(task, nil), task))
+				testutil.FailErr(t, "close", tx.close())
+				got, err := os.ReadFile(primaryFile)
+				testutil.FailErr(t, "read landed", err)
+				if string(got) != want {
+					t.Fatalf("landed len=%d, want %d", len(got), len(want))
+				}
+			})
+
+			t.Run("above_"+mode, func(t *testing.T) {
+				primary := t.TempDir()
+				branch := t.TempDir()
+				primaryFile := filepath.Join(primary, "big.dat")
+				origSHA := writeLargeFixtureFile(t, primaryFile, largeSize, 'P')
+				baselinePath := testbaseline.Capture(t, "root", primary)
+				writeLargeFixtureFile(t, filepath.Join(branch, "big.dat"), largeSize, 'W')
+				task := newLargePromoteTask(t, primary, branch, baselinePath)
+
+				res := api.WorkerPromoteResolution{Path: "big.dat", Action: api.WorkerPromoteResolutionActionKeepBoth}
+				if mode == "content" {
+					res.Content = "short\n"
+				} else {
+					res.Hunks = []api.WorkerPromoteHunkResolution{{StartLine: 1, EndLine: 1, Content: "edited\n"}}
+				}
+
+				runtime.GC()
+				var before, after runtime.MemStats
+				runtime.ReadMemStats(&before)
+				_, err := preparePromoteResolutions(task, nil, []string{"big.dat"}, map[string]api.WorkerPromoteResolution{"big.dat": res})
+				runtime.ReadMemStats(&after)
+				if err == nil {
+					t.Fatalf("preparePromoteResolutions above limit (%s) = nil, want refusal", mode)
+				}
+				for _, opt := range []string{"keep_theirs", "keep_ours", "drop"} {
+					if !strings.Contains(err.Error(), opt) {
+						t.Fatalf("refusal %q missing %q", err.Error(), opt)
+					}
+				}
+				if allocDelta := after.TotalAlloc - before.TotalAlloc; allocDelta >= largeSize/2 {
+					t.Fatalf("refused %s allocated %d bytes for %d-byte file", mode, allocDelta, largeSize)
+				}
+				gotSHA, gotSize := digestLargeFixtureFile(t, primaryFile)
+				if gotSize != largeSize || gotSHA != origSHA {
+					t.Fatalf("project file changed after refusal: size=%d sha=%s", gotSize, gotSHA)
+				}
+			})
 		}
 	})
 }
