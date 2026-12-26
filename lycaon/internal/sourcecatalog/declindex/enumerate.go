@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -216,7 +215,8 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	defer func() { _ = opener.Close() }()
 
 	broadScope := Scope{HumanAudience: true, IncludeHidden: true}
-	restrictedCaller := req.Admits != nil || req.AdmitsDir != nil || req.Scope != broadScope
+	restrictedCaller := req.Admits != nil || req.AdmitsDir != nil || req.Boundary.Path != nil || req.Scope != broadScope
+	resolvedSubtree := subtree
 
 	if catalogClean {
 		// Pinned clean catalog supplies the complete regular-file population without a tree walk.
@@ -229,8 +229,8 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		treeWalks = 1
 		declTreeWalks.Add(store.rootID, 1)
 		skipRegularLstat := meta.totalFiles == 0
-		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, err = discoverFilesFromRoot(
-			ctx, osRoot, req.Boundary.Path, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
+		broadFiles, discoveryErrors, discoveryIncomplete, incompleteReasons, skippedByAdmits, resolvedSubtree, err = discoverFilesFromRoot(
+			ctx, osRoot, opener, req.Boundary.Path, subtree, req.Scope, req.Admits, req.AdmitsDir, m.pathAllowed, m.stampOf, skipRegularLstat,
 		)
 		if err != nil {
 			return DeclarationResult{}, err
@@ -260,9 +260,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	priorDiscoveryIncomplete := discoveryIncomplete
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
-		dirty, catalogClean, restrictedCaller, subtree,
+		dirty, restrictedCaller, subtree, resolvedSubtree,
 		broadFiles, broadSet, admittedSet, draftPaths,
-		discoveryIncomplete, incompleteReasons,
+		discoveryErrors, discoveryIncomplete, incompleteReasons,
 	)
 	if err != nil {
 		return DeclarationResult{
@@ -279,9 +279,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	if proof.valid() && !req.WarmOnly && !priorDiscoveryIncomplete &&
 		!slices.Contains(incompleteReasons, ReasonAuthorityRevoked) &&
 		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
-		complete := !skippedByAdmits
+		complete := !skippedByAdmits && req.Boundary.Path == nil
 		if catalogClean {
-			complete = (req.Admits == nil && req.AdmitsDir == nil) || len(admittedSet) == len(broadSet)
+			complete = (req.Admits == nil && req.AdmitsDir == nil && req.Boundary.Path == nil) || len(admittedSet) == len(broadSet)
 		}
 		if complete && currentProof(ctx, req, cleanIdx) == proof {
 			var owedReads []string
@@ -304,7 +304,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	allDiscErrors = append(allDiscErrors, prePublishErrors...)
 	res, err := finalizeResult(
 		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
-		subtree, drafts, draftPaths, admittedSet, allDiscErrors,
+		resolvedSubtree, drafts, draftPaths, admittedSet, allDiscErrors,
 		discoveryIncomplete, incompleteReasons, filesScanned, reused, false, m.pathAllowed,
 	)
 	res.TreeWalks = treeWalks
@@ -322,13 +322,14 @@ func (m *Manager) reconcileStore(
 	parserVersion string,
 	revision uint64,
 	dirty dirtySnapshot,
-	catalogClean bool,
 	restrictedCaller bool,
 	subtree string,
+	resolvedSubtree string,
 	broadFiles []DiscoveredFile,
 	broadSet map[string]struct{},
 	admittedSet map[string]struct{},
 	draftPaths map[string]struct{},
+	unsettled []DeclarationFileError,
 	discoveryIncomplete bool,
 	incompleteReasons []IncompleteReason,
 ) (uint64, int, int, []DeclarationFileError, bool, []IncompleteReason, error) {
@@ -339,7 +340,7 @@ func (m *Manager) reconcileStore(
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
 
-	tombstones := computeTombstones(osRoot, existing, broadSet, subtree, restrictedCaller, catalogClean, req, m.pathAllowed)
+	tombstones := computeTombstones(existing, broadSet, unsettled, subtree, resolvedSubtree, restrictedCaller, req, m.pathAllowed)
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
@@ -421,18 +422,18 @@ func partitionStaleFiles(
 }
 
 func computeTombstones(
-	osRoot *os.Root,
 	existing map[string]fileRecord,
 	broadSet map[string]struct{},
+	unsettled []DeclarationFileError,
 	subtree string,
+	resolvedSubtree string,
 	restrictedCaller bool,
-	catalogClean bool,
 	req Query,
 	pathAllowed func(string, Scope) bool,
 ) []string {
 	var tombstones []string
 	for p := range existing {
-		if !PathInSubtree(p, subtree) {
+		if !PathInSubtree(p, subtree) && !PathInSubtree(p, resolvedSubtree) {
 			continue
 		}
 		if restrictedCaller && !callerAdmitsFile(p, req.Scope, req.Boundary.Path, req.Admits, req.AdmitsDir, pathAllowed) {
@@ -441,15 +442,21 @@ func computeTombstones(
 		if _, ok := broadSet[p]; ok {
 			continue
 		}
-		if catalogClean {
-			tombstones = append(tombstones, p)
+		if pathUnsettled(p, unsettled) {
 			continue
 		}
-		if _, lstatErr := osRoot.Lstat(filepath.FromSlash(p)); errors.Is(lstatErr, os.ErrNotExist) {
-			tombstones = append(tombstones, p)
-		}
+		tombstones = append(tombstones, p)
 	}
 	return tombstones
+}
+
+func pathUnsettled(rel string, unsettled []DeclarationFileError) bool {
+	for _, e := range unsettled {
+		if PathInSubtree(rel, e.Path) {
+			return true
+		}
+	}
+	return false
 }
 
 func finalizeResult(
