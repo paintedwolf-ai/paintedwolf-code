@@ -10,13 +10,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
-	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestApprovedWriteRootDirectoryCreatesBeforeInstallingGrant(t *testing.T) {
@@ -218,76 +214,4 @@ func TestApprovedWriteRootCreatesNestedParentsAndFileWithRollback(t *testing.T) 
 			t.Fatalf("changed file contents = %q, want %q", string(raw), "written")
 		}
 	})
-}
-
-// TestNativePathOfferCreatesNestedParentsAndFile exercises the production
-// GrantedPathOffers -> InstallApprovalOption route for writing A/B/f with A
-// missing: approving creates what the card names (D7). The rung chosen at
-// resolution keeps these creation entries; hitl covers that materialization.
-func TestNativePathOfferCreatesNestedParentsAndFile(t *testing.T) {
-	base, err := filepath.EvalSymlinks(t.TempDir())
-	testutil.FailErr(t, "resolve base", err)
-
-	// Measure process umask.
-	probe := filepath.Join(base, "umask-probe")
-	pf, err := os.OpenFile(probe, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
-	testutil.FailErr(t, "create umask probe", err)
-	testutil.FailErr(t, "close umask probe", pf.Close())
-	probeInfo, err := os.Lstat(probe)
-	testutil.FailErr(t, "stat umask probe", err)
-	wantFileMode := probeInfo.Mode().Perm()
-	testutil.FailErr(t, "remove umask probe", os.Remove(probe))
-
-	sub := filepath.Join(base, "native")
-	testutil.FailErr(t, "mkdir sub", os.MkdirAll(sub, 0o755))
-	dirA := filepath.Join(sub, "A")
-	dirB := filepath.Join(dirA, "B")
-	fileF := filepath.Join(dirB, "f")
-
-	action := hitl.ProposedAction{
-		Invocation: hitl.ActionInvocation{Tool: "write", Files: []string{fileF}},
-		Scope:      hitl.ActionScope{SessionID: "chat", ProjectID: "proj", ProjectDir: t.TempDir()},
-	}
-	offers := settings.GrantedPathOffers(action, gate.FileTarget{Path: fileF, Mode: gate.ModeWrite, OutsideRoots: true}, &gate.Decision{Primary: api.GateOutsideRootsWrite}, nil)
-	var chosen *hitl.ApprovalGrantOffer
-	for i := range offers {
-		if offers[i].Rung == hitl.ApprovalRungChat && offers[i].Grant.Predicate.Path != nil && offers[i].Grant.Predicate.Path.Path == fileF {
-			chosen = &offers[i]
-			break
-		}
-	}
-	if chosen == nil {
-		t.Fatalf("missing chat offer for %q: %+v", fileF, offers)
-	}
-
-	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
-	testutil.FailErr(t, "approval store", err)
-	inst := &Installation{
-		Gate:        settings.NewRuleApprovalGate(store, settingstest.EmptySources()),
-		authorityMu: &sync.Mutex{},
-	}
-	undo, err := inst.InstallApprovalOption(t.Context(), "cp-native", hitl.GrantOption(*chosen))
-	testutil.FailErr(t, "install native offer", err)
-	if grants := inst.Gate.ListGrants("chat"); len(grants) != 1 {
-		t.Fatalf("installed grants = %d, want 1", len(grants))
-	}
-
-	for _, d := range []string{dirA, dirB} {
-		info, err := os.Lstat(d)
-		testutil.FailErr(t, "stat dir "+d, err)
-		if !info.IsDir() {
-			t.Fatalf("%s is not a directory", d)
-		}
-	}
-	info, err := os.Lstat(fileF)
-	testutil.FailErr(t, "stat file "+fileF, err)
-	if !info.Mode().IsRegular() || info.Size() != 0 || info.Mode().Perm() != wantFileMode {
-		t.Fatalf("%s: mode=%v size=%d, want empty regular file mode %o", fileF, info.Mode(), info.Size(), wantFileMode)
-	}
-
-	// Rollback removes all unchanged created entries.
-	undo()
-	if _, err := os.Lstat(dirA); !os.IsNotExist(err) {
-		t.Fatalf("dir A still exists after rollback: %v", err)
-	}
 }

@@ -14,9 +14,9 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 	targets := []commandprogram.PathTarget{}
 	_, mutating := mutateForms[argv.Command]
 	mutating = mutating && !mode.ReadOnly
-	add := func(path string, write bool) {
+	target := func(path string, write, folder bool) {
 		if path != "" && path != "-" {
-			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write})
+			targets = append(targets, commandprogram.PathTarget{Path: path, Write: write, Folder: folder})
 		}
 	}
 	directory := cwd
@@ -26,17 +26,19 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		} else {
 			directory = filepath.Join(directory, next)
 		}
-		add(directory, false)
+		target(directory, false, true)
 	}
 	if len(parsed.dirs) > 0 && mutating {
-		add(directory, true)
+		target(directory, true, true)
 	}
-	addOperand := func(path string, write bool) {
+	from := func(path string) string {
 		if path != "" && path != "-" && !filepath.IsAbs(path) {
-			path = filepath.Join(directory, path)
+			return filepath.Join(directory, path)
 		}
-		add(path, write)
+		return path
 	}
+	addOperand := func(path string, write bool) { target(from(path), write, false) }
+	addFolder := func(path string, write bool) { target(from(path), write, true) }
 	operands := argv.Operands().Values()
 	if mode.WritesPathspec {
 		for _, path := range parsed.afterDash {
@@ -44,7 +46,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		}
 	}
 	if index := mode.WritesOperand; index != nil && len(operands) > *index {
-		addOperand(operands[*index], true)
+		addFolder(operands[*index], true)
 	}
 	switch argv.Command {
 	case "git add", "git clean", "git restore":
@@ -53,7 +55,7 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 		}
 	case "git init":
 		if len(operands) == 1 {
-			addOperand(operands[0], true)
+			addFolder(operands[0], true)
 		}
 	case "git clone":
 		if len(operands) > 0 {
@@ -62,9 +64,9 @@ func gitPathTargets(argv commandprogram.BoundArgv, parsed *command, mode toolcon
 			}
 		}
 		if len(operands) > 1 {
-			addOperand(operands[1], true)
+			addFolder(operands[1], true)
 		} else if len(operands) == 1 {
-			addOperand(defaultCloneDirName(operands[0]), true)
+			addFolder(defaultCloneDirName(operands[0]), true)
 		}
 	case "git reset":
 		for _, path := range parsed.afterDash {

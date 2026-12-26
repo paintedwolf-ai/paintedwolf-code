@@ -264,6 +264,9 @@ type ArgvReview struct {
 type PathTarget struct {
 	Path  string `json:"path"`
 	Write bool   `json:"write"`
+	// Folder says the operation makes or fills a folder at Path, which the
+	// path alone cannot show while nothing exists there.
+	Folder bool `json:"folder,omitempty"`
 }
 
 type ReviewedOption struct {
@@ -326,14 +329,18 @@ func (r ArgvReview) Arguments() map[string]any {
 		// Grouped by direction, each target is one captured value, so a command
 		// at the operand limit stays within the input capture's node bound.
 		reads, writes := []string{}, []string{}
+		var folders []string
 		for _, target := range r.PathTargets {
 			if target.Write {
 				writes = append(writes, target.Path)
 			} else {
 				reads = append(reads, target.Path)
 			}
+			if target.Folder {
+				folders = append(folders, target.Path)
+			}
 		}
-		(toolcontract.CommandPaths{Reads: reads, Writes: writes}).Put(result)
+		(toolcontract.CommandPaths{Reads: reads, Writes: writes, Folders: folders}).Put(result)
 	}
 	return result
 }

@@ -373,7 +373,7 @@ func TestSubjectFileCreationModeAndIsFile(t *testing.T) {
 	}
 }
 
-func TestFileToolSubjectDecidesFolderFromToolIdentityAndDisk(t *testing.T) {
+func TestFileToolSubjectTakesFolderFromItsOperationOrTheDisk(t *testing.T) {
 	dir := pathgrant.Canonical(t.TempDir())
 	existingFile := filepath.Join(dir, "file.txt")
 	testutil.FailErr(t, "seed file", os.WriteFile(existingFile, []byte("x"), 0o644))
@@ -383,19 +383,20 @@ func TestFileToolSubjectDecidesFolderFromToolIdentityAndDisk(t *testing.T) {
 
 	for _, tc := range []struct {
 		name       string
-		tool, path string
+		path       string
+		folder     bool
 		access     pathgrant.Access
 		exists     *bool
 		wantFolder bool
 	}{
-		{"mkdir missing folder", "mkdir", missingDir, pathgrant.AccessWrite, &notExists, true},
-		{"list_dir existing dir", "list_dir", dir, pathgrant.AccessRead, nil, true},
-		{"grep existing dir", "grep", dir, pathgrant.AccessRead, nil, true},
-		{"read existing file", "read", existingFile, pathgrant.AccessRead, nil, false},
-		{"write missing file", "write", missingFile, pathgrant.AccessWrite, &notExists, false},
+		{"declared new folder", missingDir, true, pathgrant.AccessWrite, &notExists, true},
+		{"declared existing folder", dir, true, pathgrant.AccessRead, nil, true},
+		{"existing folder", dir, false, pathgrant.AccessRead, nil, true},
+		{"existing file", existingFile, false, pathgrant.AccessRead, nil, false},
+		{"new file", missingFile, false, pathgrant.AccessWrite, &notExists, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := pathgrant.FileToolSubject(tc.tool, tc.path, tc.access, tc.exists)
+			s, err := pathgrant.FileToolSubject(tc.path, tc.access, tc.folder, tc.exists)
 			testutil.FailErr(t, "FileToolSubject", err)
 			if s.Folder != tc.wantFolder {
 				t.Fatalf("Folder = %v, want %v", s.Folder, tc.wantFolder)

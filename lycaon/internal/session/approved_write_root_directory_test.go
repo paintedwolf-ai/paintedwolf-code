@@ -79,7 +79,7 @@ func TestI6MkdirThenRedirectRaisesNoSecondCard(t *testing.T) {
 			folderF := filepath.Join(parent, "F")
 			fileF := filepath.Join(folderF, "f")
 
-			mkdirSubject, err := pathgrant.FileToolSubject("mkdir", folderF, pathgrant.AccessWrite, nil)
+			mkdirSubject, err := pathgrant.FileToolSubject(folderF, pathgrant.AccessWrite, true, nil)
 			testutil.FailErr(t, "mkdir subject", err)
 			if len(mkdirSubject.Rungs) < 2 || mkdirSubject.Rungs[0] != folderF || mkdirSubject.Rungs[1] != parent {
 				t.Fatalf("unexpected rungs for F: %v", mkdirSubject.Rungs)

@@ -23,6 +23,8 @@ type FileChange struct {
 	Preview      api.ApprovalFileChange
 	Path         string
 	FromPath     string
+	// Folder says the change makes, moves or removes a folder at Path.
+	Folder bool
 }
 
 // FileChangeReviewer runs the ordinary approval gate with prepared file evidence.

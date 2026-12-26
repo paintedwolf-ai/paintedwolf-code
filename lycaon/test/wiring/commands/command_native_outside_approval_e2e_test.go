@@ -32,7 +32,33 @@ func outsideCommandFolder(t *testing.T) string {
 	return folder
 }
 
+// runCommandWithApprovals gives each approval the command raises the next
+// option, and fails unless it raises exactly that many.
 func runCommandWithApprovals(t *testing.T, s *commandProgramSession, options ...string) []wire.CheckpointEvent {
+	t.Helper()
+	checkpoints := runCommandAnswering(t, s, func(raised int, checkpoint wire.CheckpointEvent) string {
+		if raised >= len(options) {
+			t.Fatalf("unexpected approval card: %+v", checkpoint.ToolApproval.Plan)
+		}
+		return options[raised]
+	})
+	if len(checkpoints) != len(options) {
+		plans := make([]wire.ApprovalPlan, 0, len(checkpoints))
+		for _, checkpoint := range checkpoints {
+			plans = append(plans, checkpoint.ToolApproval.Plan)
+		}
+		outcome := s.outcome(t, "program-1")
+		if outcome.Refusal != nil {
+			t.Logf("refusal detail: %+v", *outcome.Refusal)
+		}
+		t.Fatalf("approval cards = %d, want %d; plans: %+v; outcome: %+v", len(checkpoints), len(options), plans, outcome)
+	}
+	return checkpoints
+}
+
+// runCommandAnswering runs the command and answers every approval it raises
+// with the option answer names for it.
+func runCommandAnswering(t *testing.T, s *commandProgramSession, answer func(raised int, checkpoint wire.CheckpointEvent) string) []wire.CheckpointEvent {
 	t.Helper()
 	done := make(chan error, 1)
 	go func() { done <- s.prompt(t.Context()) }()
@@ -50,11 +76,8 @@ func runCommandWithApprovals(t *testing.T, s *commandProgramSession, options ...
 			return false
 		}
 		for _, checkpoint := range pending {
-			if len(checkpoints) >= len(options) {
-				t.Fatalf("unexpected approval card: %+v", checkpoint.ToolApproval.Plan)
-			}
+			option := answer(len(checkpoints), checkpoint)
 			checkpoints = append(checkpoints, checkpoint)
-			option := options[len(checkpoints)-1]
 			if option == "decline" {
 				_, err := s.h.Sessions.Checkpoints.ResolveCheckpoint(s.h.OwnerCtx(t, t.Context()), s.session, checkpoint.ID, kind, &hitl.DecisionResult{Approved: false}, nil)
 				testutil.FailErr(t, "decline approval", err)
@@ -78,17 +101,6 @@ func runCommandWithApprovals(t *testing.T, s *commandProgramSession, options ...
 		return false
 	})
 	testutil.FailErr(t, "complete command", runErr)
-	if len(checkpoints) != len(options) {
-		plans := make([]wire.ApprovalPlan, 0, len(checkpoints))
-		for _, checkpoint := range checkpoints {
-			plans = append(plans, checkpoint.ToolApproval.Plan)
-		}
-		outcome := s.outcome(t, "program-1")
-		if outcome.Refusal != nil {
-			t.Logf("refusal detail: %+v", *outcome.Refusal)
-		}
-		t.Fatalf("approval cards = %d, want %d; plans: %+v; outcome: %+v", len(checkpoints), len(options), plans, outcome)
-	}
 	return checkpoints
 }
 

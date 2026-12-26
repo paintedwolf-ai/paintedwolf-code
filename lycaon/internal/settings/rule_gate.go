@@ -437,7 +437,7 @@ func controlPlaneDenyResult(ctx context.Context, action hitl.ProposedAction) *hi
 			access = pathgrant.AccessWrite
 		}
 		var code policycode.Code
-		if _, subErr := pathgrant.FileToolSubject(action.Invocation.Tool, path, access, nil); pathgrant.IsPathTooLong(subErr) {
+		if _, subErr := pathgrant.FileToolSubject(path, access, false, nil); pathgrant.IsPathTooLong(subErr) {
 			code = policycode.SandboxPathTooLong
 		} else if (pathWrite || !exactControlPlaneRead(ctx, path)) &&
 			confine.ControlPlanePathDenied(path, pathWrite, action.Scope.SessionScratchRoot, action.Scope.SessionOutputRoot) {

@@ -78,7 +78,7 @@ func (e *Boundary) fileChangeReviewer(tool string, args map[string]any, tc tools
 				if path != "" && !files[path] {
 					files[path] = true
 					action.Invocation.Files = append(action.Invocation.Files, path)
-					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true})
+					action.Invocation.NativePathTargets = append(action.Invocation.NativePathTargets, hitl.NativePathTarget{Path: path, Write: true, Folder: change.Folder})
 					action.Invocation.ResolvedFiles = append(action.Invocation.ResolvedFiles, fspath.CanonicalPath(path))
 				}
 				if change.Preview.Target == tools.FileChangeTargetIndex || policies[path] {
