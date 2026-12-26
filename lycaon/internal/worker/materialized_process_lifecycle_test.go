@@ -154,7 +154,7 @@ func runWorkerLifecyclePhase(t *testing.T, root, phase string, mounted, sourceCo
 		t.Fatalf("invalid phase receipt: %q", raw)
 	}
 	trace("recovery-start")
-	reports, err := manager.RecoverWorkerViews(t.Context())
+	reports, err := manager.RecoverWorkerViews(t.Context(), nil)
 	trace("recovery-returned")
 	testutil.FailErr(t, "recover worker views in fresh process", err)
 	recoveredCheckpoint := ""

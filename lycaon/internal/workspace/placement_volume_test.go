@@ -428,7 +428,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	testutil.FailErr(t, "worker edit", os.WriteFile(edit, []byte("kept"), 0o644))
 
 	testutil.FailErr(t, "damage the record of its programs", os.WriteFile(branchWritersPath(binding.Root), []byte("{"), 0o600))
-	_, err = fixture.mgr.RecoverWorkerViews(t.Context())
+	_, err = fixture.mgr.RecoverWorkerViews(t.Context(), nil)
 	testutil.FailErr(t, "start the next engine", err)
 	held := func(when string) {
 		t.Helper()

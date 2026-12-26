@@ -81,9 +81,12 @@ func (s *SQLStore) folderHeld(ctx context.Context, id string) (bool, error) {
 	if !workspace.AnyBranchHeld() {
 		return false, nil
 	}
-	task, ok := s.getTask(ctx, id)
+	task, ok, err := s.readTask(ctx, id)
+	if err != nil {
+		return false, err
+	}
 	if !ok {
-		return false, nil // the claim finds out what became of it
+		return true, nil
 	}
 	root := task.WorkspaceRoot
 	if root == "" {

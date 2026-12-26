@@ -198,7 +198,11 @@ func releaseInUseBranch(ctx context.Context, m *Manager, root string, held *held
 }
 
 // recoverHeldBranch finishes for one branch what engine start could not.
-func recoverHeldBranch(ctx context.Context, m *Manager, root string, held *heldBranch) error {
+// SettleRecoveredJobs applies the outcome to the jobs of a folder before
+// another claim can use it, even when settlement finishes after startup.
+type SettleRecoveredJobs func(context.Context, []recovery.WorkerRuntimeReport) error
+
+func recoverHeldBranch(ctx context.Context, m *Manager, root string, held *heldBranch, finish SettleRecoveredJobs) error {
 	if err := branchVolumeAvailable(root); err != nil {
 		return err // whether the folder is there shows once its volume is back
 	}
@@ -224,9 +228,17 @@ func recoverHeldBranch(ctx context.Context, m *Manager, root string, held *heldB
 			return &recovery.RuntimeBlockedError{Report: report}
 		}
 		logWorkerRecovery(ctx, report)
-	}
-	if mounted {
-		return markBranchNeedsRebuild(root)
+		if mounted {
+			if err := markBranchNeedsRebuild(root); err != nil {
+				return err
+			}
+			if finish != nil {
+				return finish(ctx, []recovery.WorkerRuntimeReport{report})
+			}
+			return nil
+		}
+	} else if mounted {
+		return errors.New("worker mount has no recovery coordinator")
 	}
 	return m.offerMaterializedBranch(ctx, root)
 }

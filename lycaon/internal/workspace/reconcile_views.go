@@ -179,7 +179,7 @@ func (m *Manager) recoveryCoordinatorForBranch(branchRoot string) (*recovery.Coo
 // each lost mounted tree for rebuild. One stuck worker never blocks the others or the engine: its
 // report holds it, and the reports count beside an error too. The programs of every folder are ended
 // first, so that no later failure leaves one running.
-func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error) {
+func (m *Manager) RecoverWorkerViews(ctx context.Context, finish SettleRecoveredJobs) ([]recovery.WorkerRuntimeReport, error) {
 	trees, treesErr := ListJobTrees(ctx, m.branchRoot)
 	reports := m.endLeftPrograms(ctx, trees)
 	held := make(map[enginepaths.BranchName]struct{}, len(reports))
@@ -191,7 +191,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	reports = append(reports, recorded...)
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	holdUnrecovered(trees, reports, coord, func(ctx context.Context, root string, held *heldBranch) error {
-		return recoverHeldBranch(ctx, m, root, held)
+		return recoverHeldBranch(ctx, m, root, held, finish)
 	})
 	return reports, errors.Join(treesErr, recordedErr, offerErr)
 }

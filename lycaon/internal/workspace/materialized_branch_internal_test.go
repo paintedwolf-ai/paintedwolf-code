@@ -254,7 +254,7 @@ func TestRestartReDerivesChangesAndRepositoryState(t *testing.T) {
 	releaseBranchClaimState(root)
 	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
-	_, err = next.RecoverWorkerViews(t.Context())
+	_, err = next.RecoverWorkerViews(t.Context(), nil)
 	testutil.FailErr(t, "startup recovery", err)
 
 	handled, err := PublishBranchCheckpoint(t.Context(), root)
@@ -446,7 +446,7 @@ func TestAFolderIsOfferedOnlyWithoutPrograms(t *testing.T) {
 			}
 			releaseBranchClaimState(binding.Root)
 			sharedBranchViews.Delete(filepath.Clean(binding.Root))
-			reports, err := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil).RecoverWorkerViews(t.Context())
+			reports, err := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil).RecoverWorkerViews(t.Context(), nil)
 			testutil.FailErr(t, "start the next engine", err)
 			held := slices.ContainsFunc(reports, func(report recovery.WorkerRuntimeReport) bool {
 				return report.Branch == binding.ID && !report.Deletable()
@@ -507,7 +507,7 @@ func TestMaterializedBranchRecoveryFailsClosedOnMissingGitObjectsOrSymlinkEscape
 	releaseBranchClaimState(root)
 	sharedBranchViews.Delete(filepath.Clean(root))
 	next := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
-	_, err = next.RecoverWorkerViews(t.Context())
+	_, err = next.RecoverWorkerViews(t.Context(), nil)
 	if !errors.Is(err, recovery.ErrIncompleteCheckpoint) {
 		t.Fatalf("RecoverWorkerViews with missing Git objects err = %v, want ErrIncompleteCheckpoint", err)
 	}

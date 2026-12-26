@@ -14,7 +14,7 @@ import (
 
 // WorkerViewRecovery settles the worker views an earlier engine process left behind.
 type WorkerViewRecovery interface {
-	RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRuntimeReport, error)
+	RecoverWorkerViews(ctx context.Context, finish workspace.SettleRecoveredJobs) ([]recovery.WorkerRuntimeReport, error)
 }
 
 // ViewRecoveryError is the typed reason a worker could not resume after a restart. Its reason
@@ -40,14 +40,21 @@ func SettleWorkerViewsAtStartup(ctx context.Context, queue WorkerQueue, branches
 	if views == nil {
 		return nil
 	}
-	reports, recoveryErr := views.RecoverWorkerViews(ctx)
-	if len(reports) == 0 {
-		return recoveryErr
+	finish := func(ctx context.Context, reports []recovery.WorkerRuntimeReport) error {
+		return settleReportedJobs(ctx, queue, branches, reports)
 	}
-	errs := []error{recoveryErr}
+	reports, err := views.RecoverWorkerViews(ctx, finish)
+	return errors.Join(err, finish(ctx, reports))
+}
+
+func settleReportedJobs(ctx context.Context, queue WorkerQueue, branches *BranchService, reports []recovery.WorkerRuntimeReport) error {
+	if len(reports) == 0 {
+		return nil
+	}
+	var errs []error
 	owners, err := branches.recordedBranchJobs(ctx)
 	if err != nil {
-		return errors.Join(recoveryErr, fmt.Errorf("read worker folder bindings: %w", err))
+		return fmt.Errorf("read worker folder bindings: %w", err)
 	}
 	for _, report := range reports {
 		jobs := owners[report.Branch]

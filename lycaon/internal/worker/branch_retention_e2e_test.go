@@ -399,7 +399,7 @@ func testCompletedMaterializedWorkerSurvivesRelocatedArchive(t *testing.T, evict
 	restored.Branches.SetWorkerWorkspaceManager(manager.WithPrivateGit(restoredGit))
 	coordinator := openEngineRecovery(t, newRoot, restoredGit)
 	manager.WithRecovery(coordinator)
-	_, err = manager.RecoverWorkerViews(ctx)
+	_, err = manager.RecoverWorkerViews(ctx, nil)
 	testutil.FailErr(t, "startup recovery", err)
 
 	task, ok = restored.Get(id)
@@ -527,7 +527,7 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	restored.Branches.SetWorkerWorkspaceManager(manager.WithPrivateGit(restoredGit))
 	coordinator := openFixtureRecovery(t, manager.BranchBase())
 	manager.WithRecovery(coordinator)
-	_, err = manager.RecoverWorkerViews(ctx)
+	_, err = manager.RecoverWorkerViews(ctx, nil)
 	testutil.FailErr(t, "startup recovery with original host and trunk absent", err)
 
 	task, ok := restored.Get(id)
