@@ -14,7 +14,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from verification_history import memory_peak_estimate_mib
+from verification_history import memory_peak_estimate_mib, memory_peak_p95_mib
 
 BYTES_PER_MIB = 1 << 20
 MIB_PER_GIB = 1024
@@ -222,6 +222,18 @@ def is_unclassifiable_legacy(entry):
         if not isinstance(name, str) or not name.strip():
             return True
     return False
+
+
+def operation_measured_peak_mib(entry, workers=None, *, memory_history=None, platform_name=None):
+    """Return the unmargined nearest-rank p95 measured peak in MiB, or None if unavailable."""
+    if not memory_history or not isinstance(entry.get("name"), str) or not entry["name"].strip():
+        return None
+    width = entry.get("workers") if workers is None else workers
+    if type(width) is not int or width < 1:
+        width = 1
+    return memory_peak_p95_mib(
+        memory_history, entry["name"].strip(), platform_name or sys.platform, width,
+    )
 
 
 def operation_memory_charge(entry, workers=None, *, memory_history=None, platform_name=None):

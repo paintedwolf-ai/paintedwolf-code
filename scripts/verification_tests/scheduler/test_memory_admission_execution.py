@@ -482,6 +482,32 @@ class MemoryAdmissionTests(unittest.TestCase):
         self.assertEqual(tight["first_blocker"]["kind"], "memory")
         self.assertEqual(tight["first_blocker"]["memory_reason"], "available_memory")
 
+        # Solo job with 1 worker and no floor (2 GiB fixed charge) measured at 11 GiB peak:
+        # 5 GiB free passes fixed + reserve (5 - 2 = 3 >= 2.4 GiB) yet must wait on the measured peak,
+        # while 13 GiB free starts immediately on an empty queue.
+        measured_11 = 11 * MIB_PER_GIB
+        solo_queue = execution.Queue(self.root / "q-solo-measured", self.root / "h-solo-measured")
+        for _ in range(5):
+            history.record_memory_peak(solo_queue, "test:digest", sys.platform, 1, measured_11)
+        solo_peaks = history.read_memory_peaks(solo_queue)
+        solo_cand = {"ticket": "q1", "name": "test:digest", "state": "queued", "order": 1, **peer_spec}
+
+        low_free = decide_operation(
+            solo_cand, [], capacity_limit=8, memory=_mem(16, 5, rss={}),
+            memory_history=solo_peaks, dedicated=False,
+        )
+        self.assertEqual(low_free["admission_state"], "blocked")
+        self.assertEqual(low_free["first_blocker"]["kind"], "memory")
+        self.assertEqual(low_free["first_blocker"]["memory_reason"], "available_memory")
+        self.assertEqual(low_free["first_blocker"]["measured_peak_mib"], measured_11)
+        self.assertIn(f"{measured_11} MiB measured peak", low_free["first_blocker"]["reason"])
+
+        enough_free = decide_operation(
+            solo_cand, [], capacity_limit=8, memory=_mem(16, 13, rss={}),
+            memory_history=solo_peaks, dedicated=False,
+        )
+        self.assertEqual(enough_free["admission_state"], "admissible")
+
     def test_cgroup_v2_and_v1_subtract_reclaimable_file_cache_for_admission(self):
         import verification_lifecycle.memory as memory_mod
 

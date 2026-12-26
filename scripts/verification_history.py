@@ -151,10 +151,16 @@ def record_memory_peak(queue, tool, platform_name, width, peak_mib):
         write_json(path, history)
 
 
-def memory_peak_estimate_mib(history, tool, platform_name, width):
-    """After five clean samples, return ceil(1.25 * nearest-rank p95 of the last 20)."""
+def memory_peak_p95_mib(history, tool, platform_name, width):
+    """After five clean samples, return the nearest-rank p95 of the last 20 in MiB."""
     values = sorted(memory_peak_samples(history, tool, platform_name, width))
     if len(values) < MEMORY_PEAK_MIN_SAMPLES:
         return None
     index = min(len(values) - 1, math.ceil(MEMORY_PEAK_QUANTILE * len(values)) - 1)
-    return math.ceil(MEMORY_PEAK_MULTIPLIER * values[index])
+    return values[index]
+
+
+def memory_peak_estimate_mib(history, tool, platform_name, width):
+    """After five clean samples, return ceil(1.25 * nearest-rank p95 of the last 20)."""
+    p95 = memory_peak_p95_mib(history, tool, platform_name, width)
+    return None if p95 is None else math.ceil(MEMORY_PEAK_MULTIPLIER * p95)
