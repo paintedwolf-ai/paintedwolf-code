@@ -152,3 +152,62 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 		}
 	})
 }
+
+// Rows copied into a temporary table from any table outside the script itself
+// (including project graph tables like calls) count as lost rows so resume
+// advice tells the caller to read what was already saved first.
+func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
+	t.Run("selection_from_calls_half_saved", func(t *testing.T) {
+		h := graphHost(t)
+		h.facts["calls"] = append(h.facts["calls"], []any{"y", "work", "a.py", int64(5), int64(0), "t", "y", "w", int64(1), "discarded", "python"})
+		h.facts["coverage"] = [][]any{{"a.py", "calls", int64(1), int64(2), int64(0)}}
+		script := strings.Join([]string{
+			"CREATE TEMP TABLE picked AS SELECT caller FROM calls ORDER BY caller;",
+			"CREATE TABLE saved(caller TEXT);",
+			"INSERT INTO saved SELECT caller FROM picked LIMIT 1;",
+			"SELECT * FROM no_such_table;",
+		}, "\n")
+		res, err := Run(t.Context(), Invocation{
+			Args:        []string{mainPath},
+			Stdin:       strings.NewReader(script),
+			Broker:      h,
+			Budget:      h,
+			OperationID: "calls-temp-stop",
+			AdmitWrite:  admitAll,
+		})
+		var stop *StatementError
+		if !errors.As(err, &stop) || stop.Resume == nil {
+			t.Fatalf("expected StatementError with Resume, got %v", err)
+		}
+		if len(res.Commits) != 2 {
+			t.Fatalf("commits = %d, want 2", len(res.Commits))
+		}
+		if !stop.Resume.Lost.TempTables || !stop.Resume.Lost.TempRows {
+			t.Fatalf("Resume.Lost = %+v, want TempTables=true and TempRows=true", stop.Resume.Lost)
+		}
+		// Even after the source file changes, the saved table retains the
+		// committed half while the lost selection is flagged for resume advice.
+		h.facts["calls"][0][0] = "z"
+		invoke(t, h, "read-saved", 0, "x\n", mainPath, "SELECT caller FROM saved;")
+	})
+
+	t.Run("script_literals_only_do_not_count_as_lost_rows", func(t *testing.T) {
+		h := graphHost(t)
+		script := "CREATE TEMP TABLE lit(i INTEGER);\nINSERT INTO lit VALUES(1);\nSELECT * FROM no_such_table;"
+		_, err := Run(t.Context(), Invocation{
+			Args:        []string{mainPath},
+			Stdin:       strings.NewReader(script),
+			Broker:      h,
+			Budget:      h,
+			OperationID: "lit-temp-stop",
+			AdmitWrite:  admitAll,
+		})
+		var stop *StatementError
+		if !errors.As(err, &stop) || stop.Resume == nil {
+			t.Fatalf("expected StatementError with Resume, got %v", err)
+		}
+		if !stop.Resume.Lost.TempTables || stop.Resume.Lost.TempRows {
+			t.Fatalf("Resume.Lost = %+v, want TempTables=true and TempRows=false", stop.Resume.Lost)
+		}
+	})
+}
