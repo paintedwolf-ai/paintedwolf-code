@@ -214,3 +214,26 @@ func TestWorkerBranchClaimAndReusePreservesSnapshotLineage(t *testing.T) {
 	assertVis("fresh worker sees v2 (ancestor B)", freshBranch, v2.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
 	assertVis("fresh worker sees v1 (ancestor first A)", freshBranch, v1.VersionID, fresh.WorkspaceBaselinePath, fresh.WorkspaceRoot, freshRoots, true)
 }
+
+func TestUnboundJobStartsFromCurrentSource(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	id, err := f.enqueueStacked(t, "")
+	testutil.FailErr(t, "claim job", err)
+	_, err = f.db.ExecContext(t.Context(), `CREATE TRIGGER reject_binding BEFORE UPDATE OF workspace_relpath ON worker_jobs
+		BEGIN SELECT RAISE(ABORT, 'refuse binding'); END`)
+	testutil.FailErr(t, "block job binding", err)
+	if _, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id); err == nil {
+		t.Fatal("branch accepted without recording its owner")
+	}
+	_, err = f.db.ExecContext(t.Context(), "DROP TRIGGER reject_binding")
+	testutil.FailErr(t, "permit binding", err)
+	testutil.FailErr(t, "change source", os.WriteFile(filepath.Join(f.source, "main.go"), []byte("package fresh\n"), 0o644))
+	task, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
+	testutil.FailErr(t, "bind job", err)
+	path := filepath.Join(task.WorkspaceRoot, "main.go")
+	assertFileHolds(t, path, "package fresh\n")
+	testutil.FailErr(t, "edit branch", os.WriteFile(path, []byte("package edited\n"), 0o644))
+	again, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
+	testutil.FailErr(t, "repeat claim", err)
+	assertFileHolds(t, filepath.Join(again.WorkspaceRoot, "main.go"), "package edited\n")
+}
