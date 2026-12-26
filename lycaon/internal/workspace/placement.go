@@ -36,7 +36,6 @@ func BranchVolumeAvailable(stateRoot, branchRoot string) error {
 	return nil
 }
 
-// With no regular file to try, the volume itself answers.
 // existingBranchAncestor is the nearest existing directory above a branch, up to its branch base. A
 // missing base means the volume holding it is gone, and nothing is created in its place.
 func existingBranchAncestor(branchRoot string) (string, error) {

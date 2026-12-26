@@ -16,6 +16,7 @@ import (
 // Workspaces prepares lane branches and discards unpublished attempts.
 type Workspaces interface {
 	BranchCreator
+	CheckFolder(context.Context, string) error
 	DestroyWorkerWorkspace(ctx context.Context, binding *workspace.Binding) error
 }
 
@@ -104,29 +105,20 @@ func (s *Service) Admit(ctx context.Context, req Request) (Binding, error) {
 		return Binding{}, &HoldError{Reason: sel.Hold}
 	case ActionSource:
 		return Binding{Action: sel.Action}, nil
-	case ActionSubject:
-		// The subject is sealed: a reviewer's view, once prepared, is kept.
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
+	case ActionSubject, ActionKeep:
+		current, ok, err := s.current(ctx, req.Actor, req.WorkerID, nil)
 		if err != nil {
 			return Binding{}, err
 		}
 		if ok {
-			current.Action = ActionSubject
-			return current, nil
+			return Binding{Root: current.PreparationRef, Generation: current.BindingGeneration, Action: sel.Action}, nil
 		}
-		// The view follows the subject, never one of the reviewer's results.
-		req.Facts.LastResultID = ""
-		return s.switchLane(ctx, req, sel)
-	case ActionKeep:
-		current, ok, err := s.current(ctx, req.Actor, req.WorkerID)
-		if err != nil {
-			return Binding{}, err
-		}
-		if !ok {
+		if sel.Action == ActionKeep {
 			return Binding{}, ErrNotPrepared
 		}
-		current.Action = ActionKeep
-		return current, nil
+		// A reviewer follows the sealed subject, never a prior result.
+		req.Facts.LastResultID = ""
+		return s.switchLane(ctx, req, sel)
 	case ActionPrepare, ActionRefresh, ActionReset:
 		return s.switchLane(ctx, req, sel)
 	}
@@ -174,19 +166,15 @@ func (s *Service) isClosed(ctx context.Context, actor workerrecords.Actor, worke
 // preparation succeeds. The prior record keeps its address until
 // reconciliation verifies release, even across a crash after publication.
 func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (Binding, error) {
-	latest, hadLane, err := s.records.LatestPreparation(ctx, req.Actor, req.WorkerID)
+	source := req.Facts.LastResultID
+	latest, replay, err := s.current(ctx, req.Actor, req.WorkerID, &source)
 	if err != nil {
 		return Binding{}, err
 	}
-	previous := Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration}
-	// A replay after the switch committed returns that switch instead of
-	// preparing an orphan view.
-	source := req.Facts.LastResultID
-	if hadLane && source != "" && latest.SourceResultID == source {
-		previous.Action = sel.Action
-		return previous, nil
+	if replay {
+		return Binding{Root: latest.PreparationRef, Generation: latest.BindingGeneration, Action: sel.Action}, nil
 	}
-	generation := previous.Generation + 1
+	generation := latest.BindingGeneration + 1
 	// A generation advances at commit. A failed attempt must never name
 	// the next one's files, even when its view remains in custody.
 	prep := Preparation{
@@ -218,11 +206,18 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	return Binding{Root: root, Generation: generation, Action: sel.Action}, nil
 }
 
-// current reads the worker's recorded lane binding.
-func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string) (Binding, bool, error) {
+// current checks the folder before handing out a recorded preparation.
+// A switch only needs the previous generation unless it replays a commit.
+func (s *Service) current(ctx context.Context, actor workerrecords.Actor, workerID string, replayOf *string) (workerrecords.PreparationRecord, bool, error) {
 	prep, ok, err := s.records.LatestPreparation(ctx, actor, workerID)
 	if err != nil || !ok {
-		return Binding{}, false, err
+		return workerrecords.PreparationRecord{}, false, err
 	}
-	return Binding{Root: prep.PreparationRef, Generation: prep.BindingGeneration}, true, nil
+	if replayOf != nil && (*replayOf == "" || prep.SourceResultID != *replayOf) {
+		return workerrecords.PreparationRecord{BindingGeneration: prep.BindingGeneration}, false, nil
+	}
+	if err := s.workspaces.CheckFolder(ctx, prep.PreparationRef); err != nil {
+		return workerrecords.PreparationRecord{}, false, err
+	}
+	return prep, true, nil
 }
