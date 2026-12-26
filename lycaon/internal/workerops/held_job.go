@@ -26,7 +26,10 @@ type HeldJobs interface {
 // start. A job that is refused its record or its start is canceled: nothing
 // else would ever end it.
 func StartHeldJob(ctx context.Context, jobs HeldJobs, jobID string, record func() error) error {
-	err := record()
+	var err error
+	if record != nil {
+		err = record()
+	}
 	if err == nil {
 		err = jobs.ReleaseAdmitted(ctx, jobID)
 	}
