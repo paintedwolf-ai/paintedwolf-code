@@ -229,7 +229,7 @@ func (r *programRun) beginOpTracker() *opProvenanceTracker {
 // and stores it on tracker for both file changes and downloads.
 func (r *programRun) captureBeforeCustody(ctx context.Context, tracker *opProvenanceTracker) (evidence.RecordedOrigins, map[string]int, error) {
 	if r == nil {
-		return evidence.RecordedOrigins{}, nil, nil
+		return nil, nil, nil
 	}
 	if tracker == nil {
 		return r.storedCustody(ctx)
