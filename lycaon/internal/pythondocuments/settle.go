@@ -25,8 +25,10 @@ type survivingMutation struct {
 	op               string // a pythonruntime workspace operation or "set_times"
 	target           pythonruntime.CanonicalTarget
 	source           *pythonruntime.CanonicalTarget
+	timesOrigin      *pythonruntime.CanonicalTarget
 	data             []byte
 	hasModifiedBytes bool
+	replaceMode      bool
 	mode             fs.FileMode
 	isDir            bool
 	afterChild       *int64
@@ -49,6 +51,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			Discarded:       collectDiscardedTargetsLocked(a),
 		}
 		clear(a.overlay)
+		clear(a.diskRemovals)
 		a.mu.Unlock()
 		return report, nil
 	}
@@ -59,6 +62,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	if a.store == nil {
 		a.mu.Lock()
 		clear(a.overlay)
+		clear(a.diskRemovals)
 		a.mu.Unlock()
 		return report, nil
 	}
@@ -74,6 +78,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	if len(plan) == 0 {
 		a.mu.Lock()
 		clear(a.overlay)
+		clear(a.diskRemovals)
 		a.mu.Unlock()
 		return report, nil
 	}
@@ -168,6 +173,9 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		if !step.internalStaging {
 			a.mu.Lock()
 			delete(a.overlay, m.key)
+			if m.op == pythonruntime.WorkspaceDelete {
+				delete(a.diskRemovals, m.key)
+			}
 			if m.source != nil {
 				srcKey := a.canonicalKey(*m.source)
 				if ov, ok := a.overlay[srcKey]; ok && ov.kind == nodeTombstone {
@@ -177,6 +185,9 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 			a.mu.Unlock()
 		}
 	}
+	a.mu.Lock()
+	clear(a.diskRemovals)
+	a.mu.Unlock()
 
 	return report, nil
 }
@@ -230,6 +241,7 @@ func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, step plannedSte
 			Bytes:           m.data,
 			Mode:            m.mode,
 			Create:          m.op == pythonruntime.WorkspaceCreate,
+			ReplaceMode:     m.replaceMode,
 			InternalStaging: step.internalStaging,
 		})
 		return res, baseRev, err
@@ -261,6 +273,7 @@ func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, step plannedSte
 			Mode:               m.mode,
 			InternalStaging:    step.internalStaging,
 			LogicalSource:      step.logicalSource,
+			CycleReviewMoves:   step.cycleReviewMoves,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceMkdir:

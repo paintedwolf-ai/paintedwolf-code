@@ -162,6 +162,7 @@ type PublishWriteRequest struct {
 	Bytes           []byte
 	Mode            fs.FileMode
 	Create          bool
+	ReplaceMode     bool
 	InternalStaging bool
 }
 
@@ -172,6 +173,14 @@ type PublishDeleteRequest struct {
 	BaseRevision    DocumentRevision
 	IsDir           bool
 	InternalStaging bool
+}
+
+// PublishMovePair names one logical source-to-target move in a cyclic
+// relocation so the host can review every real path before moving anything to
+// a temporary staging name.
+type PublishMovePair struct {
+	Source pythonruntime.CanonicalTarget
+	Target pythonruntime.CanonicalTarget
 }
 
 // PublishMoveRequest moves an existing workspace entry to a destination path,
@@ -186,6 +195,7 @@ type PublishMoveRequest struct {
 	Mode               fs.FileMode
 	InternalStaging    bool
 	LogicalSource      *pythonruntime.CanonicalTarget
+	CycleReviewMoves   []PublishMovePair
 }
 
 // PublishMkdirRequest creates a directory through the host write door.

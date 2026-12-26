@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -1256,4 +1260,594 @@ func TestPythonMutationDoorStagingNamedOnMidStepFailureOnly(t *testing.T) {
 			t.Fatalf("expected mid-step failure Published to include .pw-settle-1, got %+v", report.Published)
 		}
 	})
+}
+
+func TestPythonMutationDoorFolderReplaceAndRecreate(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("replace folder via rmtree then rename sees new view and settles cleanly", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir out", os.MkdirAll(filepath.Join(dir, "out"), 0o755))
+		testutil.FailErr(t, "mkdir tmp", os.MkdirAll(filepath.Join(dir, "tmp"), 0o755))
+		testutil.FailErr(t, "write out/index.html", os.WriteFile(filepath.Join(dir, "out", "index.html"), []byte("old-out\n"), 0o644))
+		testutil.FailErr(t, "write tmp/index.html", os.WriteFile(filepath.Join(dir, "tmp", "index.html"), []byte("new-tmp\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := overlay.Unlink(ctx, "out/index.html"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink out/index.html: %v", errno)
+		}
+		if errno := overlay.Rmdir(ctx, "out"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rmdir out: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "tmp", "out"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename tmp->out: %v", errno)
+		}
+
+		// Program view immediately sees out/index.html from tmp, not stale tombstone.
+		if _, errno := overlay.Stat(ctx, "out/index.html"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("stat out/index.html after replace: %v", errno)
+		}
+		entries, errno := overlay.ReadDir(ctx, "out")
+		if errno != pythonruntime.ErrnoSuccess || len(entries) != 1 || entries[0].Name != "index.html" {
+			t.Fatalf("readdir out after replace = %+v (%v), want [index.html]", entries, errno)
+		}
+		if got := string(overlayReadAll(t, ctx, overlay, "out/index.html")); got != "new-tmp\n" {
+			t.Fatalf("read out/index.html = %q, want %q", got, "new-tmp\n")
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle replace folder", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "out", "index.html")); got != "new-tmp\n" {
+			t.Fatalf("disk out/index.html = %q, want %q", got, "new-tmp\n")
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "tmp")); !os.IsNotExist(err) {
+			t.Fatalf("expected tmp absent on disk, got %v", err)
+		}
+	})
+
+	t.Run("rmtree mkdir write new then rename away deletes old disk folder", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(dir, "build"), 0o755))
+		testutil.FailErr(t, "write build/old.txt", os.WriteFile(filepath.Join(dir, "build", "old.txt"), []byte("old\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := overlay.Unlink(ctx, "build/old.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink build/old.txt: %v", errno)
+		}
+		if errno := overlay.Rmdir(ctx, "build"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rmdir build: %v", errno)
+		}
+		if errno := overlay.Mkdir(ctx, "build", 0o755); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("mkdir build: %v", errno)
+		}
+		overlayWriteFile(t, ctx, overlay, "build/new.txt", []byte("new\n"), pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate)
+		if errno := overlay.Rename(ctx, "build", "dist"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename build->dist: %v", errno)
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle recreate and move", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "build")); !os.IsNotExist(err) {
+			t.Fatalf("expected build removed on disk, got %v", err)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "dist", "new.txt")); got != "new\n" {
+			t.Fatalf("disk dist/new.txt = %q, want %q", got, "new\n")
+		}
+	})
+
+	t.Run("rmtree mkdir rewrite same filename then rename away still deletes old disk file", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir build", os.MkdirAll(filepath.Join(dir, "build"), 0o755))
+		testutil.FailErr(t, "write build/old.txt", os.WriteFile(filepath.Join(dir, "build", "old.txt"), []byte("old\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := overlay.Unlink(ctx, "build/old.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("unlink build/old.txt: %v", errno)
+		}
+		if errno := overlay.Rmdir(ctx, "build"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rmdir build: %v", errno)
+		}
+		if errno := overlay.Mkdir(ctx, "build", 0o755); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("mkdir build: %v", errno)
+		}
+		overlayWriteFile(t, ctx, overlay, "build/old.txt", []byte("fresh\n"), pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate)
+		if errno := overlay.Rename(ctx, "build", "dist"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename build->dist: %v", errno)
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle rewrite same filename and move", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "build")); !os.IsNotExist(err) {
+			t.Fatalf("expected build removed on disk, got %v", err)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "dist", "old.txt")); got != "fresh\n" {
+			t.Fatalf("disk dist/old.txt = %q, want %q", got, "fresh\n")
+		}
+	})
+}
+
+func TestPythonMutationDoorMoveChildOutThenMoveParentIntoIt(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir d/sub", os.MkdirAll(filepath.Join(dir, "d", "sub"), 0o755))
+	testutil.FailErr(t, "write d/top.txt", os.WriteFile(filepath.Join(dir, "d", "top.txt"), []byte("top\n"), 0o644))
+	testutil.FailErr(t, "write d/sub/leaf.txt", os.WriteFile(filepath.Join(dir, "d", "sub", "leaf.txt"), []byte("leaf\n"), 0o644))
+
+	overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+	if errno := overlay.Rename(ctx, "d/sub", "tmp"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rename d/sub->tmp: %v", errno)
+	}
+	if errno := overlay.Rename(ctx, "d", "tmp/d"); errno != pythonruntime.ErrnoSuccess {
+		t.Fatalf("rename d->tmp/d: %v", errno)
+	}
+
+	report, err := overlay.Settle(ctx, true)
+	testutil.FailErr(t, "settle d/sub->tmp then d->tmp/d", err)
+	if !report.CleanCompletion {
+		t.Fatalf("expected clean completion, got %+v", report)
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "tmp", "leaf.txt")); got != "leaf\n" {
+		t.Fatalf("tmp/leaf.txt = %q, want %q", got, "leaf\n")
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "tmp", "d", "top.txt")); got != "top\n" {
+		t.Fatalf("tmp/d/top.txt = %q, want %q", got, "top\n")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "d")); !os.IsNotExist(err) {
+		t.Fatalf("expected d absent on disk, got %v", err)
+	}
+}
+
+type failingListDirStore struct {
+	pythondocuments.DocumentStore
+	failRel string
+	errno   pythonruntime.Errno
+}
+
+func (s *failingListDirStore) ListDir(ctx context.Context, target pythonruntime.CanonicalTarget) ([]pythonruntime.DirEntry, pythonruntime.Errno) {
+	if target.RelPath == s.failRel {
+		return nil, s.errno
+	}
+	return s.DocumentStore.ListDir(ctx, target)
+}
+
+func TestPythonMutationDoorRenameValidationAndUnreadableDir(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("rename validates non-empty dir and file-dir mismatches", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir a", os.MkdirAll(filepath.Join(dir, "a"), 0o755))
+		testutil.FailErr(t, "mkdir b", os.MkdirAll(filepath.Join(dir, "b"), 0o755))
+		testutil.FailErr(t, "write b/child.txt", os.WriteFile(filepath.Join(dir, "b", "child.txt"), []byte("x\n"), 0o644))
+		testutil.FailErr(t, "write f.txt", os.WriteFile(filepath.Join(dir, "f.txt"), []byte("f\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := overlay.Rename(ctx, "a", "b"); errno != pythonruntime.ErrnoEEXIST {
+			t.Fatalf("rename dir onto non-empty dir = %v, want EEXIST", errno)
+		}
+		if errno := overlay.Rename(ctx, "f.txt", "a"); errno != pythonruntime.ErrnoEISDIR {
+			t.Fatalf("rename file onto dir = %v, want EISDIR", errno)
+		}
+		if errno := overlay.Rename(ctx, "a", "f.txt"); errno != pythonruntime.ErrnoENOTDIR {
+			t.Fatalf("rename dir onto file = %v, want ENOTDIR", errno)
+		}
+		if errno := overlay.Rename(ctx, "b", "b/sub"); errno != pythonruntime.ErrnoEINVAL {
+			t.Fatalf("rename dir into descendant = %v, want EINVAL", errno)
+		}
+	})
+
+	t.Run("rmdir refuses when ListDir returns non-ENOENT error", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir locked", os.MkdirAll(filepath.Join(dir, "locked"), 0o755))
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		door := NewPythonMutationDoor(provenanceCtx(dir, &fakeSourceLedger{}), roots)
+		baseStore := pythondocuments.NewHostDocumentStore(pythondocuments.HostStoreConfig{
+			Roots: roots,
+			Door:  door,
+		})
+		overlay := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-unreadable-dir",
+			Store:       &failingListDirStore{DocumentStore: baseStore, failRel: "locked", errno: pythonruntime.ErrnoEACCES},
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "workspace", Default: true}},
+		})
+		if errno := overlay.Rmdir(ctx, "locked"); errno != pythonruntime.ErrnoEACCES {
+			t.Fatalf("rmdir on unreadable dir = %v, want EACCES", errno)
+		}
+	})
+}
+
+func TestPythonMutationDoorDirRingReviewsBeforeStaging(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o755))
+	testutil.FailErr(t, "mkdir dirB", os.MkdirAll(filepath.Join(dir, "dirB"), 0o755))
+	testutil.FailErr(t, "write dirA/one.txt", os.WriteFile(filepath.Join(dir, "dirA", "one.txt"), []byte("A\n"), 0o644))
+	testutil.FailErr(t, "write dirB/two.txt", os.WriteFile(filepath.Join(dir, "dirB", "two.txt"), []byte("B\n"), 0o644))
+
+	errDenied := errors.New("user denied ring move")
+	var reviewed [][2]string
+	tctx := provenanceCtx(dir, &fakeSourceLedger{})
+	tctx.Files.FileChangeReview = func(_ context.Context, changes []tools.FileChange) error {
+		for _, ch := range changes {
+			reviewed = append(reviewed, [2]string{filepath.Base(ch.FromPath), filepath.Base(ch.Path)})
+		}
+		return errDenied
+	}
+
+	overlay := newTestPythonOverlay(t, dir, tctx)
+	for _, pair := range [][2]string{{"dirA", "tmpDir"}, {"dirB", "dirA"}, {"tmpDir", "dirB"}} {
+		if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+		}
+	}
+
+	_, err := overlay.Settle(ctx, true)
+	if !errors.Is(err, errDenied) {
+		t.Fatalf("expected review denial, got %v", err)
+	}
+	if len(reviewed) == 0 {
+		t.Fatalf("expected reviewAgentMutation to be called before staging move")
+	}
+	// Neither dirA nor dirB should have been moved to .pw-settle-1.
+	if got := mustReadFile(t, filepath.Join(dir, "dirA", "one.txt")); got != "A\n" {
+		t.Fatalf("dirA/one.txt changed after denial: %q", got)
+	}
+	if got := mustReadFile(t, filepath.Join(dir, "dirB", "two.txt")); got != "B\n" {
+		t.Fatalf("dirB/two.txt changed after denial: %q", got)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".pw-settle-1")); !os.IsNotExist(err) {
+		t.Fatalf("expected no .pw-settle-1 after denial, got %v", err)
+	}
+}
+
+func TestPythonMutationDoorSwapPreservesArrivingModeAndMovedFileUtimens(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("swap two files preserves arriving file permissions", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "write script.sh", os.WriteFile(filepath.Join(dir, "script.sh"), []byte("#!/bin/sh\n"), 0o755))
+		testutil.FailErr(t, "write note.txt", os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hello\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		for _, pair := range [][2]string{{"script.sh", "tmp"}, {"note.txt", "script.sh"}, {"tmp", "note.txt"}} {
+			if errno := overlay.Rename(ctx, pair[0], pair[1]); errno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("rename %s->%s: %v", pair[0], pair[1], errno)
+			}
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle mode swap", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		scriptInfo, err := os.Stat(filepath.Join(dir, "script.sh"))
+		testutil.FailErr(t, "stat script.sh", err)
+		noteInfo, err := os.Stat(filepath.Join(dir, "note.txt"))
+		testutil.FailErr(t, "stat note.txt", err)
+		if scriptInfo.Mode().Perm() != 0o644 {
+			t.Fatalf("script.sh perm = %#o, want 0644 (arriving note.txt)", scriptInfo.Mode().Perm())
+		}
+		if noteInfo.Mode().Perm() != 0o755 {
+			t.Fatalf("note.txt perm = %#o, want 0755 (arriving script.sh)", noteInfo.Mode().Perm())
+		}
+	})
+
+	t.Run("utimens on file whose folder is then renamed settles cleanly", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "mkdir dirA", os.MkdirAll(filepath.Join(dir, "dirA"), 0o755))
+		testutil.FailErr(t, "write dirA/file.txt", os.WriteFile(filepath.Join(dir, "dirA", "file.txt"), []byte("hello\n"), 0o644))
+
+		overlay := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		wantTime := time.Date(2025, 3, 15, 10, 30, 0, 0, time.UTC)
+		if errno := overlay.Utimens(ctx, "dirA/file.txt", wantTime, wantTime, false); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("utimens dirA/file.txt: %v", errno)
+		}
+		if errno := overlay.Rename(ctx, "dirA", "dirB"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename dirA->dirB: %v", errno)
+		}
+
+		report, err := overlay.Settle(ctx, true)
+		testutil.FailErr(t, "settle utimens then rename folder", err)
+		if !report.CleanCompletion {
+			t.Fatalf("expected clean completion, got %+v", report)
+		}
+		info, err := os.Stat(filepath.Join(dir, "dirB", "file.txt"))
+		testutil.FailErr(t, "stat dirB/file.txt", err)
+		if !info.ModTime().UTC().Equal(wantTime) {
+			t.Fatalf("dirB/file.txt mtime = %v, want %v", info.ModTime().UTC(), wantTime)
+		}
+	})
+}
+
+type genTreeEntry struct {
+	kind  string
+	body  string
+	perm  fs.FileMode
+	mtime int64 // only compared when explicitMtime is tracked
+}
+
+func snapshotDiskTreeFull(t *testing.T, root string, explicitMtimes map[string]bool) map[string]genTreeEntry {
+	t.Helper()
+	out := make(map[string]genTreeEntry)
+	err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if p == root {
+			return nil
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		info, err := os.Lstat(p)
+		if err != nil {
+			return err
+		}
+		var mt int64
+		if explicitMtimes[rel] {
+			mt = info.ModTime().UTC().Truncate(time.Second).Unix()
+		}
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			out[rel] = genTreeEntry{kind: "symlink", body: target}
+		case info.IsDir():
+			out[rel] = genTreeEntry{kind: "dir"}
+		default:
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			out[rel] = genTreeEntry{kind: "file", body: string(b), perm: info.Mode().Perm(), mtime: mt}
+		}
+		return nil
+	})
+	testutil.FailErr(t, "walk "+root, err)
+	return out
+}
+
+func snapshotOverlayView(t *testing.T, ctx context.Context, overlay *pythondocuments.OverlayAdapter, paths []string, explicitMtimes map[string]bool) map[string]genTreeEntry {
+	t.Helper()
+	out := make(map[string]genTreeEntry)
+	for _, rel := range paths {
+		info, errno := overlay.Lstat(ctx, rel)
+		if errno != pythonruntime.ErrnoSuccess {
+			continue
+		}
+		var mt int64
+		if explicitMtimes[rel] {
+			mt = info.ModTime.UTC().Truncate(time.Second).Unix()
+		}
+		switch {
+		case info.IsSymlink:
+			target, rerrno := overlay.Readlink(ctx, rel)
+			if rerrno != pythonruntime.ErrnoSuccess {
+				t.Fatalf("overlay readlink %s: %v", rel, rerrno)
+			}
+			out[rel] = genTreeEntry{kind: "symlink", body: target}
+		case info.IsDir:
+			out[rel] = genTreeEntry{kind: "dir"}
+		default:
+			b := overlayReadAll(t, ctx, overlay, rel)
+			out[rel] = genTreeEntry{kind: "file", body: string(b), perm: info.Mode.Perm(), mtime: mt}
+		}
+	}
+	return out
+}
+
+func TestPythonMutationDoorSeededGenerativeDifferential(t *testing.T) {
+	ctx := context.Background()
+	rng := rand.New(rand.NewSource(20261226))
+	topPaths := []string{"a", "b", "c"}
+	allPaths := []string{"a", "b", "c", "a/x", "a/y", "b/x", "b/y", "c/x", "c/y"}
+	baseTime := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
+
+	for progIdx := 0; progIdx < 24; progIdx++ {
+		t.Run(fmt.Sprintf("seed_%02d", progIdx), func(t *testing.T) {
+			overlayDir := t.TempDir()
+			realDir := t.TempDir()
+
+			// Seed initial 2-level tree with files (0644/0755), dirs, and a symlink.
+			seedFile := func(rel, body string, perm fs.FileMode) {
+				for _, root := range []string{overlayDir, realDir} {
+					abs := filepath.Join(root, filepath.FromSlash(rel))
+					testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(abs), 0o755))
+					testutil.FailErr(t, "write", os.WriteFile(abs, []byte(body), perm))
+					testutil.FailErr(t, "chmod", os.Chmod(abs, perm))
+				}
+			}
+			seedDir := func(rel string) {
+				for _, root := range []string{overlayDir, realDir} {
+					testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, filepath.FromSlash(rel)), 0o755))
+				}
+			}
+			seedLink := func(rel, target string) {
+				for _, root := range []string{overlayDir, realDir} {
+					abs := filepath.Join(root, filepath.FromSlash(rel))
+					testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Dir(abs), 0o755))
+					testutil.FailErr(t, "symlink", os.Symlink(target, abs))
+				}
+			}
+
+			seedDir("a")
+			seedFile("a/x", "ax-0\n", 0o755)
+			seedFile("a/y", "ay-0\n", 0o644)
+			seedDir("b")
+			seedFile("b/x", "bx-0\n", 0o644)
+			if progIdx%2 == 0 {
+				seedLink("c", "a/x")
+			} else {
+				seedFile("c", "c-0\n", 0o755)
+			}
+
+			overlay := newTestPythonOverlay(t, overlayDir, provenanceCtx(overlayDir, &fakeSourceLedger{}))
+			explicitMtimes := make(map[string]bool)
+			var trace []string
+
+			for step := 0; step < 14; step++ {
+				opKind := rng.Intn(6)
+				p := allPaths[rng.Intn(len(allPaths))]
+				var realErr error
+				var ovErrno pythonruntime.Errno
+
+				switch opKind {
+				case 0: // write file (with 0644 or 0755)
+					body := fmt.Sprintf("w-%d-%d\n", progIdx, step)
+					perm := fs.FileMode(0o644)
+					if rng.Intn(2) == 1 {
+						perm = 0o755
+					}
+					trace = append(trace, fmt.Sprintf("write(%s, %#o)", p, perm))
+					abs := filepath.Join(realDir, filepath.FromSlash(p))
+					// Match overlay's non-following open semantics: skip writing through symlinks.
+					if info, err := os.Lstat(abs); err == nil && info.Mode()&os.ModeSymlink != 0 {
+						continue
+					}
+					f, err := os.OpenFile(abs, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+					if err == nil {
+						_, err = f.WriteString(body)
+						_ = f.Close()
+					}
+					realErr = err
+					ovFile, errno := overlay.Open(ctx, p, pythonruntime.OpenWrite|pythonruntime.OpenCreate|pythonruntime.OpenTruncate, perm)
+					ovErrno = errno
+					if errno == pythonruntime.ErrnoSuccess {
+						_, werrno := ovFile.Write([]byte(body))
+						_ = ovFile.Close()
+						ovErrno = werrno
+					}
+					if realErr == nil {
+						delete(explicitMtimes, p)
+					}
+				case 1: // unlink
+					trace = append(trace, fmt.Sprintf("unlink(%s)", p))
+					abs := filepath.Join(realDir, filepath.FromSlash(p))
+					if info, err := os.Lstat(abs); err == nil && info.IsDir() {
+						realErr = errors.New("is dir")
+					} else {
+						realErr = os.Remove(abs)
+					}
+					ovErrno = overlay.Unlink(ctx, p)
+					if realErr == nil {
+						delete(explicitMtimes, p)
+					}
+				case 2: // mkdir
+					trace = append(trace, fmt.Sprintf("mkdir(%s)", p))
+					realErr = os.Mkdir(filepath.Join(realDir, filepath.FromSlash(p)), 0o755)
+					ovErrno = overlay.Mkdir(ctx, p, 0o755)
+				case 3: // rmdir
+					trace = append(trace, fmt.Sprintf("rmdir(%s)", p))
+					abs := filepath.Join(realDir, filepath.FromSlash(p))
+					if info, err := os.Lstat(abs); err == nil && !info.IsDir() {
+						realErr = errors.New("not dir")
+					} else {
+						realErr = os.Remove(abs)
+					}
+					ovErrno = overlay.Rmdir(ctx, p)
+				case 4: // rename
+					dst := allPaths[rng.Intn(len(allPaths))]
+					trace = append(trace, fmt.Sprintf("rename(%s->%s)", p, dst))
+					realErr = os.Rename(filepath.Join(realDir, filepath.FromSlash(p)), filepath.Join(realDir, filepath.FromSlash(dst)))
+					ovErrno = overlay.Rename(ctx, p, dst)
+					if realErr == nil {
+						if explicitMtimes[p] {
+							delete(explicitMtimes, p)
+							explicitMtimes[dst] = true
+						}
+						for _, child := range allPaths {
+							if strings.HasPrefix(child, p+"/") {
+								suffix := strings.TrimPrefix(child, p+"/")
+								if explicitMtimes[child] {
+									delete(explicitMtimes, child)
+									explicitMtimes[dst+"/"+suffix] = true
+								}
+							}
+						}
+					}
+				case 5: // utimens on regular file
+					mt := baseTime.Add(time.Duration(step+1) * time.Minute)
+					trace = append(trace, fmt.Sprintf("utimens(%s)", p))
+					abs := filepath.Join(realDir, filepath.FromSlash(p))
+					info, err := os.Lstat(abs)
+					if err != nil || info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+						continue
+					}
+					realErr = os.Chtimes(abs, mt, mt)
+					ovErrno = overlay.Utimens(ctx, p, mt, mt, false)
+					if realErr == nil {
+						explicitMtimes[p] = true
+					}
+				}
+
+				if (realErr == nil) != (ovErrno == pythonruntime.ErrnoSuccess) {
+					t.Fatalf("step %d %v: error mismatch: real=%v overlay=%v", step, trace, realErr, ovErrno)
+				}
+
+				// Compare directory listings and full view after every step.
+				for _, d := range append([]string{""}, topPaths...) {
+					realEntries, rErr := os.ReadDir(filepath.Join(realDir, filepath.FromSlash(d)))
+					ovEntries, oErrno := overlay.ReadDir(ctx, d)
+					if (rErr == nil) != (oErrno == pythonruntime.ErrnoSuccess) {
+						t.Fatalf("step %d %v: readdir(%q) mismatch real=%v overlay=%v", step, trace, d, rErr, oErrno)
+					}
+					if rErr == nil {
+						var rNames, oNames []string
+						for _, e := range realEntries {
+							rNames = append(rNames, e.Name())
+						}
+						for _, e := range ovEntries {
+							oNames = append(oNames, e.Name())
+						}
+						sort.Strings(rNames)
+						sort.Strings(oNames)
+						if !slices.Equal(rNames, oNames) {
+							t.Fatalf("step %d %v: readdir(%q) real=%v overlay=%v", step, trace, d, rNames, oNames)
+						}
+					}
+				}
+				wantView := snapshotDiskTreeFull(t, realDir, explicitMtimes)
+				gotView := snapshotOverlayView(t, ctx, overlay, allPaths, explicitMtimes)
+				if len(gotView) != len(wantView) {
+					t.Fatalf("step %d %v: view mismatch:\ngot:  %+v\nwant: %+v", step, trace, gotView, wantView)
+				}
+				for rel, want := range wantView {
+					if got, ok := gotView[rel]; !ok || got != want {
+						t.Fatalf("step %d %v: view[%s] = %+v (ok=%v), want %+v", step, trace, rel, got, ok, want)
+					}
+				}
+			}
+
+			report, err := overlay.Settle(ctx, true)
+			if err != nil {
+				t.Fatalf("settle %v failed: %v", trace, err)
+			}
+			if !report.CleanCompletion {
+				t.Fatalf("settle %v not clean: %+v", trace, report)
+			}
+
+			wantDisk := snapshotDiskTreeFull(t, realDir, explicitMtimes)
+			gotDisk := snapshotDiskTreeFull(t, overlayDir, explicitMtimes)
+			if len(gotDisk) != len(wantDisk) {
+				t.Fatalf("disk mismatch after %v:\ngot:  %+v\nwant: %+v", trace, gotDisk, wantDisk)
+			}
+			for rel, want := range wantDisk {
+				if got, ok := gotDisk[rel]; !ok || got != want {
+					t.Fatalf("disk[%s] after %v = %+v (ok=%v), want %+v", rel, trace, got, ok, want)
+				}
+			}
+		})
+	}
 }

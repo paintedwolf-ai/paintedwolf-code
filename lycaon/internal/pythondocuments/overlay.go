@@ -89,14 +89,24 @@ type OverlayAdapter struct {
 
 	pins *RevisionPinTable
 
-	mu          sync.Mutex
-	overlay     map[CanonicalKey]*overlayNode
-	readObjects map[CanonicalKey]*overlayNode
-	scratch     map[CanonicalKey]*overlayNode
-	dirModTime  map[CanonicalKey]time.Time
-	nextSeq     uint64
-	nextOpID    uint64
-	nextInode   uint64
+	mu           sync.Mutex
+	overlay      map[CanonicalKey]*overlayNode
+	diskRemovals map[CanonicalKey]*diskRemoval
+	readObjects  map[CanonicalKey]*overlayNode
+	scratch      map[CanonicalKey]*overlayNode
+	dirModTime   map[CanonicalKey]time.Time
+	nextSeq      uint64
+	nextOpID     uint64
+	nextInode    uint64
+}
+
+type diskRemoval struct {
+	origin           pythonruntime.CanonicalTarget
+	mode             fs.FileMode
+	seq              uint64
+	parentOpID       string
+	writeOriginFrame *pythonruntime.DeclaredFrame
+	flushCloseFrame  *pythonruntime.DeclaredFrame
 }
 
 var _ pythonruntime.WorkspaceAdapter = (*OverlayAdapter)(nil)
@@ -148,6 +158,7 @@ func NewOverlayAdapter(cfg OverlayConfig) *OverlayAdapter {
 		cwd:            cleanRelPath(cfg.CWD),
 		roFiles:        roFiles,
 		overlay:        make(map[CanonicalKey]*overlayNode),
+		diskRemovals:   make(map[CanonicalKey]*diskRemoval),
 		readObjects:    make(map[CanonicalKey]*overlayNode),
 		scratch:        make(map[CanonicalKey]*overlayNode),
 		dirModTime:     make(map[CanonicalKey]time.Time),

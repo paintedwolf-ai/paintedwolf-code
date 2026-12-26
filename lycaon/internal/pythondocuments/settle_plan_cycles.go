@@ -14,6 +14,7 @@ func buildCycleSteps(
 	ctx context.Context,
 	cyc []*endStateEntry,
 	st overlayEndState,
+	deletedBeforeEntry map[CanonicalKey]bool,
 	pins *RevisionPinTable,
 	store DocumentStore,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
@@ -33,7 +34,7 @@ func buildCycleSteps(
 	}
 	stagingKey := keyFn(stagingTarget)
 	if !usesDiskMove {
-		return buildFileCycleSteps(cyc, st, stagingTarget, stagingKey, keyFn, origPin), nil
+		return buildFileCycleSteps(cyc, st, deletedBeforeEntry, stagingTarget, stagingKey, keyFn, origPin), nil
 	}
 	return buildDirCycleSteps(cyc, stagingTarget, stagingKey, origPin), nil
 }
@@ -41,6 +42,7 @@ func buildCycleSteps(
 func buildFileCycleSteps(
 	cyc []*endStateEntry,
 	st overlayEndState,
+	deletedBeforeEntry map[CanonicalKey]bool,
 	stagingTarget pythonruntime.CanonicalTarget,
 	stagingKey CanonicalKey,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
@@ -70,7 +72,7 @@ func buildFileCycleSteps(
 		stagingFor:         &heldFor,
 	})
 	for _, e := range cyc {
-		tb := targetBaseForEntry(st, e, nil, keyFn, origPin)
+		tb := targetBaseForEntry(st, e, nil, deletedBeforeEntry, keyFn, origPin)
 		op := pythonruntime.WorkspaceWrite
 		if tb.Absent {
 			op = pythonruntime.WorkspaceCreate
@@ -83,6 +85,7 @@ func buildFileCycleSteps(
 				target:           e.target,
 				data:             e.data,
 				hasModifiedBytes: true,
+				replaceMode:      true,
 				mode:             e.mode,
 				parentOpID:       e.parentOpID,
 				writeOriginFrame: e.writeOriginFrame,
@@ -120,6 +123,15 @@ func buildDirCycleSteps(
 	src0 := cyc[0].target
 	origAt0 := cyc[m-1] // cyc[m-1] originated from cyc[0].target
 	heldFor := origAt0.target
+	reviewMoves := make([]PublishMovePair, 0, m)
+	for _, e := range cyc {
+		if e.hasEffectiveOrigin {
+			reviewMoves = append(reviewMoves, PublishMovePair{
+				Source: *e.effectiveOrigin,
+				Target: e.target,
+			})
+		}
+	}
 	out = append(out, plannedStep{
 		survivingMutation: survivingMutation{
 			key:        stagingKey,
@@ -137,6 +149,7 @@ func buildDirCycleSteps(
 		sourceBaseFromStep: -1,
 		internalStaging:    true,
 		stagingFor:         &heldFor,
+		cycleReviewMoves:   reviewMoves,
 	})
 	for i := 0; i < m-1; i++ {
 		e := cyc[i]

@@ -1,6 +1,8 @@
 package pythondocuments
 
 import (
+	"context"
+	"io/fs"
 	"path"
 	"strings"
 	"time"
@@ -96,6 +98,81 @@ func joinRelPath(base, suffix string) string {
 	return base + "/" + suffix
 }
 
+func hostPathExists(
+	ctx context.Context,
+	pins *RevisionPinTable,
+	store DocumentStore,
+	hostTarget pythonruntime.CanonicalTarget,
+) bool {
+	if hostTarget.Namespace != pythonruntime.NamespaceWorkspace {
+		return false
+	}
+	if pin, ok := pins.Get(hostTarget); ok {
+		return !pin.BaseRevision.Absent
+	}
+	if store == nil {
+		return false
+	}
+	_, errno := store.StatDocument(ctx, hostTarget)
+	return errno == pythonruntime.ErrnoSuccess
+}
+
+func recordDiskRemoval(
+	removals map[CanonicalKey]*diskRemoval,
+	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
+	origin pythonruntime.CanonicalTarget,
+	mode fs.FileMode,
+	seq uint64,
+	parentOpID string,
+	wFrame *pythonruntime.DeclaredFrame,
+	fcFrame *pythonruntime.DeclaredFrame,
+) {
+	k := keyFn(origin)
+	if existing, ok := removals[k]; ok {
+		if existing.mode == 0 && mode != 0 {
+			existing.mode = mode
+		}
+		return
+	}
+	removals[k] = &diskRemoval{
+		origin:           origin,
+		mode:             mode,
+		seq:              seq,
+		parentOpID:       parentOpID,
+		writeOriginFrame: wFrame,
+		flushCloseFrame:  fcFrame,
+	}
+}
+
+func clearOverlayDescendants(
+	overlay map[CanonicalKey]*overlayNode,
+	readObjects map[CanonicalKey]*overlayNode,
+	dirModTime map[CanonicalKey]time.Time,
+	parentKey CanonicalKey,
+) {
+	for k, n := range overlay {
+		if isStrictDescendantKey(parentKey, k) {
+			n.mu.Lock()
+			n.unlinked = true
+			n.mu.Unlock()
+			delete(overlay, k)
+		}
+	}
+	for k, ro := range readObjects {
+		if isStrictDescendantKey(parentKey, k) {
+			ro.mu.Lock()
+			ro.unlinked = true
+			ro.mu.Unlock()
+			delete(readObjects, k)
+		}
+	}
+	for k := range dirModTime {
+		if isStrictDescendantKey(parentKey, k) {
+			delete(dirModTime, k)
+		}
+	}
+}
+
 func carryOverlayDescendants(
 	overlay map[CanonicalKey]*overlayNode,
 	readObjects map[CanonicalKey]*overlayNode,
@@ -103,6 +180,7 @@ func carryOverlayDescendants(
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
 	oldKey CanonicalKey,
 	newTarget pythonruntime.CanonicalTarget,
+	movedDirHasHostOrigin bool,
 ) {
 	type carried struct {
 		oldKey    CanonicalKey
@@ -112,8 +190,13 @@ func carryOverlayDescendants(
 		origin    *pythonruntime.CanonicalTarget
 	}
 	var moved []carried
+	var dropped []CanonicalKey
 	for k, n := range overlay {
 		if !isStrictDescendantKey(oldKey, k) {
+			continue
+		}
+		if n.kind == nodeTombstone && !movedDirHasHostOrigin {
+			dropped = append(dropped, k)
 			continue
 		}
 		suffix := strings.TrimPrefix(k.RelPath, oldKey.RelPath+"/")
@@ -133,7 +216,7 @@ func carryOverlayDescendants(
 		if existingOrig != nil {
 			c := *existingOrig
 			origCopy = &c
-		} else if !created {
+		} else if !created && n.kind != nodeTombstone {
 			if hostOrig, ok := hostOriginForOverlay(overlay, keyFn, curTarget); ok {
 				c := hostOrig
 				origCopy = &c
@@ -146,6 +229,9 @@ func carryOverlayDescendants(
 			node:      n,
 			origin:    origCopy,
 		})
+	}
+	for _, dk := range dropped {
+		delete(overlay, dk)
 	}
 	for _, m := range moved {
 		delete(overlay, m.oldKey)

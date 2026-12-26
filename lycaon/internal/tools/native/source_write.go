@@ -139,11 +139,11 @@ type agentStreamRequest struct {
 	Target       mutationTarget
 	Source       io.Reader
 	KnownAbsent  bool
+	ReplaceMode  bool
 	BeforeCommit func(fseffect.Target, fseffect.Result) error
 }
 
 func applyAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStreamRequest) (fseffect.Result, error) {
-
 	stage, result, err := stageAgentStream(ctx, tctx, req)
 	if err != nil {
 		return result, err
@@ -200,7 +200,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 		mode = *req.Mode
 	}
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent && !req.ReplaceMode, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {

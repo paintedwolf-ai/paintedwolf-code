@@ -17,6 +17,7 @@ type plannedStep struct {
 	internalStaging    bool
 	stagingFor         *pythonruntime.CanonicalTarget // non-nil on staging create/move: whose content is held
 	logicalSource      *pythonruntime.CanonicalTarget // non-nil when Source is staging: logical PreviousTarget
+	cycleReviewMoves   []PublishMovePair              // non-empty on dir/symlink cycle step 0: real moves to review first
 }
 
 type endStateEntry struct {
@@ -82,9 +83,7 @@ func collectDiscardedTargetsLocked(a *OverlayAdapter) []pythonruntime.CanonicalT
 
 		switch kind {
 		case nodeTombstone:
-			if !subsumedSources[k] {
-				items = append(items, item{seq: seq, key: k, target: target})
-			}
+			// Tombstones in a.overlay are view-only; disk removals are tracked in a.diskRemovals.
 		case nodeDir:
 			if origin != nil || created {
 				items = append(items, item{seq: seq, key: k, target: target})
@@ -97,6 +96,12 @@ func collectDiscardedTargetsLocked(a *OverlayAdapter) []pythonruntime.CanonicalT
 		if setTimes {
 			items = append(items, item{seq: times.seq, key: k, target: times.target})
 		}
+	}
+	for k, d := range a.diskRemovals {
+		if k.Namespace != pythonruntime.NamespaceWorkspace || subsumedSources[k] {
+			continue
+		}
+		items = append(items, item{seq: d.seq, key: k, target: d.origin})
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].seq != items[j].seq {
@@ -140,28 +145,7 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 		n.mu.Unlock()
 
 		if kind == nodeTombstone {
-			var origCopy *pythonruntime.CanonicalTarget
-			var origKey CanonicalKey
-			hasOrig := false
-			if origin != nil {
-				c := *origin
-				origCopy = &c
-				origKey = a.canonicalKey(c)
-				hasOrig = true
-			}
-			st.deletes[k] = &endStateEntry{
-				key:              k,
-				seq:              seq,
-				kind:             kind,
-				target:           target,
-				origin:           origCopy,
-				originKey:        origKey,
-				hasOrigin:        hasOrig,
-				mode:             mode,
-				parentOpID:       parentOpID,
-				writeOriginFrame: wFrame,
-				flushCloseFrame:  fcFrame,
-			}
+			// Overlay tombstones only mask the view; disk removals live in a.diskRemovals.
 			continue
 		}
 
@@ -200,11 +184,39 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 			}
 		}
 		if setTimes {
+			if origin != nil {
+				c := *origin
+				times.timesOrigin = &c
+			} else if !created {
+				if hostOrig, ok := hostOriginForOverlay(a.overlay, a.canonicalKey, target); ok {
+					c := hostOrig
+					times.timesOrigin = &c
+				}
+			}
 			if times.isDir {
 				st.dirTimes = append(st.dirTimes, times)
 			} else {
 				st.fileTimes = append(st.fileTimes, times)
 			}
+		}
+	}
+	for k, d := range a.diskRemovals {
+		if k.Namespace != pythonruntime.NamespaceWorkspace {
+			continue
+		}
+		orig := d.origin
+		st.deletes[k] = &endStateEntry{
+			key:              k,
+			seq:              d.seq,
+			kind:             nodeTombstone,
+			target:           d.origin,
+			origin:           &orig,
+			originKey:        k,
+			hasOrigin:        true,
+			mode:             d.mode,
+			parentOpID:       d.parentOpID,
+			writeOriginFrame: d.writeOriginFrame,
+			flushCloseFrame:  d.flushCloseFrame,
 		}
 	}
 	return st
@@ -241,7 +253,7 @@ func buildSettlementPlan(
 		}
 	}
 
-	ordered, err := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
+	ordered, deletedBeforeEntry, err := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +265,7 @@ func buildSettlementPlan(
 		switch {
 		case len(gn.cycle) > 0:
 			cycStart := len(steps)
-			cycSteps, err := buildCycleSteps(ctx, gn.cycle, st, pins, store, keyFn, origPin, usedStaging)
+			cycSteps, err := buildCycleSteps(ctx, gn.cycle, st, deletedBeforeEntry, pins, store, keyFn, origPin, usedStaging)
 			if err != nil {
 				return nil, err
 			}
@@ -291,7 +303,7 @@ func buildSettlementPlan(
 				sourceBaseFromStep: -1,
 			})
 		default:
-			step := buildNonCycleStep(gn.entry, st, vacatedByDiskMove, keyFn, origPin)
+			step := buildNonCycleStep(gn.entry, st, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
 			stepIndexByTarget[gn.entry.key] = len(steps)
 			steps = append(steps, step)
 		}
@@ -306,10 +318,11 @@ func buildNonCycleStep(
 	e *endStateEntry,
 	st overlayEndState,
 	vacatedByDiskMove map[CanonicalKey]bool,
+	deletedBeforeEntry map[CanonicalKey]bool,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
 	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
 ) plannedStep {
-	targetBase := targetBaseForEntry(st, e, vacatedByDiskMove, keyFn, origPin)
+	targetBase := targetBaseForEntry(st, e, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
 
 	if e.kind == nodeDir {
 		if e.hasEffectiveOrigin {
@@ -410,6 +423,7 @@ func buildNonCycleStep(
 			target:           e.target,
 			data:             e.data,
 			hasModifiedBytes: true,
+			replaceMode:      e.hasOrigin || e.created,
 			mode:             e.mode,
 			parentOpID:       e.parentOpID,
 			writeOriginFrame: e.writeOriginFrame,

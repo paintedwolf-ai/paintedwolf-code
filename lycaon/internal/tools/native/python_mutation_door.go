@@ -84,6 +84,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 		Target:      target,
 		Source:      bytes.NewReader(req.Bytes),
 		KnownAbsent: req.Create,
+		ReplaceMode: req.ReplaceMode,
 		BeforeCommit: func(current fseffect.Target, _ fseffect.Result) error {
 			if c := checkHeldTargetRevision(current, req.Target, req.BaseRevision); c != nil {
 				conflict = c
@@ -221,6 +222,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			Bytes:           req.Bytes,
 			Mode:            req.Mode,
 			Create:          req.TargetBaseRevision.Absent,
+			ReplaceMode:     true,
 			InternalStaging: req.InternalStaging,
 		})
 		if err != nil {
@@ -244,7 +246,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 	}
 
 	if req.InternalStaging {
-		return d.renameStagingPath(root, req)
+		return d.renameStagingPath(ctx, root, req)
 	}
 	from := d.mutationTargetFor(root, req.Source.RelPath)
 	to := d.mutationTargetFor(root, req.Target.RelPath)
