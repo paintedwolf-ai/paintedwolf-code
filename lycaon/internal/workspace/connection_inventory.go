@@ -254,6 +254,19 @@ func (idx *connectionInventory) journalView(coord *recovery.Coordinator, tree Jo
 	return match, match.ViewID != "", nil
 }
 
+// A journal can require settlement even without a view. Only a
+// recognized mount or unfinished layout needs a rebuild marker.
+func (idx *connectionInventory) discoverFolder(coord *recovery.Coordinator, stateRoot, job, root string) (discoveredView, error) {
+	view, rebuild, err := idx.identify(coord, stateRoot, job, root)
+	if err != nil {
+		return discoveredView{}, err
+	}
+	if !rebuild {
+		view.WorkerID = job
+	}
+	return discoveredView{root: root, view: view, rebuild: rebuild}, nil
+}
+
 // A dead mount can refuse stat even when the registered disk, layout
 // and adapter records are all available outside it.
 func (idx *connectionInventory) identify(coord *recovery.Coordinator, stateRoot, job, root string) (recovery.RecordedView, bool, error) {
@@ -301,7 +314,7 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 	}
 	for _, tree := range trees {
 		idx.prior[tree.JobID] = true
-		view, ok, err := idx.identify(coord, filepath.Dir(branchRoot), tree.JobID, tree.Root)
+		found, err := idx.discoverFolder(coord, filepath.Dir(branchRoot), tree.JobID, tree.Root)
 		if errors.Is(err, ErrBranchVolumeUnavailable) {
 			report := recovery.WorkerRuntimeReport{
 				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable,
@@ -315,14 +328,15 @@ func (c *startupConnections) discover(ctx context.Context, branchRoot string, co
 			reject(tree.JobID, err)
 			continue
 		}
-		if ok {
+		if found.rebuild {
+			view := found.view
 			set := idx.dirs[filepath.Clean(view.RuntimeViewDir)]
 			for _, rec := range view.Connections {
 				state := set.states[rec]
 				state.owner = tree.Root
 				set.states[rec] = state
 			}
-			views = append(views, discoveredView{view: view, root: tree.Root})
+			views = append(views, found)
 		}
 	}
 	c.index = idx
