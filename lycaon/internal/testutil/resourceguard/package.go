@@ -40,11 +40,19 @@ func Run(m interface{ Run() int }, budget Budget) int {
 		settle = time.Minute
 	}
 	deadline := time.Now().Add(settle)
+	if budget.NativeHandles != nil {
+		if handleErr := handles.Wait(time.Until(deadline)); handleErr != nil {
+			fmt.Fprintln(os.Stderr, handleErr)
+			fmt.Fprintf(os.Stderr, "package resource budget exceeded: goroutines %d/%d\n", runtime.NumGoroutine()-goroutines, budget.Goroutines)
+			_ = pprof.Lookup("goroutine").WriteTo(os.Stderr, 2)
+			return 1
+		}
+	}
 	for {
 		growth := runtime.NumGoroutine() - goroutines
 		var handleErr error
 		if budget.NativeHandles != nil {
-			handleErr = handles.Check()
+			handleErr = handles.Wait(0)
 			if actual := descriptors.ObserveNative(); handleErr == nil {
 				if !actual.Available || !before.Available {
 					handleErr = fmt.Errorf("native handle census unavailable")

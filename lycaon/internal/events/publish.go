@@ -563,5 +563,6 @@ func (p *Publisher) PublishContinuationNotice(ctx context.Context, projectID str
 		return
 	}
 	key := PublishKeyFor(ctx, p.Lookup, projectID, ev.SessionID)
+	key.EntityRevision = uint64(max(ev.Revision, 0))
 	logPublishFailure(ctx, "PublishContinuationNotice", api.EventTopicContinuationNotice, p.Hub.Publish(ctx, api.EventTopicContinuationNotice, key, ev))
 }

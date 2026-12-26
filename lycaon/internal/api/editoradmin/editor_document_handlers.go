@@ -469,7 +469,7 @@ func (s *Handler) editorReplicaFrameDTO(ctx context.Context, d *editordoc.Docume
 	}
 }
 
-func (s *Handler) EditorDocumentEventDTO(ctx context.Context, d *editordoc.Document, contentChanged bool) wire.EditorDocumentEvent {
+func (s *Handler) editorDocumentEventDTO(ctx context.Context, d *editordoc.Document, contentChanged bool) wire.EditorDocumentEvent {
 	presentation := s.projectEditorDocumentPresentation(ctx, d)
 	event := wire.EditorDocumentEvent{
 		ID: d.ID, ProjectID: d.ProjectID, WorkspaceID: d.WorkspaceID,

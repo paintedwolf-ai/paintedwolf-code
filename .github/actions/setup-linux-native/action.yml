@@ -26,6 +26,14 @@ runs:
         key: ${{ steps.packages.outputs.key }}
         lookup-only: ${{ inputs.lookup-only }}
 
+    - name: Report missing Linux native package archive cache
+      if: inputs.lookup-only != 'true' && inputs.save != 'true' && steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        CACHE_KEY: ${{ steps.packages.outputs.key }}
+      run: |
+        echo "::warning::Required input cache missing: linux-native (expected key ${CACHE_KEY}). No cached APT archive closure was available on main (absent or evicted); downloading signed packages." >&2
+
     - name: Report native archive lookup
       shell: bash
       env:
@@ -40,8 +48,17 @@ runs:
       shell: bash
       run: python3 "$GITHUB_ACTION_PATH/provision.py" install
 
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+    - id: save
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       if: inputs.lookup-only != 'true' && inputs.save == 'true' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
       with:
         path: ${{ steps.packages.outputs.archives }}/*.deb
         key: ${{ steps.packages.outputs.key }}
+
+    # Required inputs save first and prune after so a failed save never leaves the input absent.
+    - name: Prune superseded Linux native package archive caches
+      if: steps.save.outcome == 'success'
+      uses: ./.github/actions/cache-prune
+      with:
+        family: linux-native-v1-${{ runner.arch }}-
+        keep: '1'
