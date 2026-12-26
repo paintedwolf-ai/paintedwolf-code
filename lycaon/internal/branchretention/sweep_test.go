@@ -119,7 +119,7 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 		Evict: func(ctx context.Context, root string) error {
 			return workspace.EvictJobTree(ctx, root, nil)
 		},
-		Now:   func() time.Time { return now },
+		Now: func() time.Time { return now },
 	}
 	report, err := Sweep(context.Background(), deps, Config{IdleAge: time.Hour, BudgetBytes: 1, SweepInterval: time.Hour})
 	testutil.FailErr(t, "sweep", err)
