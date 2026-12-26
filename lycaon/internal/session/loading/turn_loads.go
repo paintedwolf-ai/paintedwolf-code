@@ -168,7 +168,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 				surf.Immediate = append(surf.Immediate, meta.Name)
 			}
 		}
-		return surf, cards
+		return surf, cards, nil
 	}
 	profile := surface.TurnProfile{SurfaceID: surfaceID}
 	if sess != nil {
@@ -176,7 +176,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	}
 	plan, err := surface.CompileToolPlan(profile, rootCount)
 	if err != nil {
-		return turnload.Surface{}, nil
+		return turnload.Surface{}, nil, err
 	}
 	for _, name := range plan.ImmediateNames() {
 		if _, permitted := byName[name]; !permitted {

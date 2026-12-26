@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hostresources"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/session/catalog"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -68,7 +69,7 @@ func TestCompileAndProjectMachinePropagateSingleReadFailureAtEachRead(t *testing
 				reader := &flakyProjectReader{proj: proj, err: readErr, failAt: 0}
 				ws := sessionscope.New(nil)
 				ws.SetProjects(reader)
-				svc := &Service{workspace: ws}
+				svc := New(nil, &catalog.Service{}, ws)
 				call := svc.CompileMachine
 				if fnName == "ProjectMachine" {
 					call = svc.ProjectMachine

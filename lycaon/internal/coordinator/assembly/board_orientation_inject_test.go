@@ -126,7 +126,8 @@ func TestPrepareCoordinatorBoardPropagatesReaderAndSnapshotErrorsAndRecovers(t *
 		failOnce := true
 		boardEngine := NewBoardEngine(orientationStubBoardBuilder{hash: "h1"}, nil, nil)
 		boardEngine.SetInjectRenderer(promptstest.InjectRenderer(t))
-		eng := NewAssemblyEngine(AssemblyDeps{
+		eng := &AssemblyEngine{}
+		eng.SetDeps(AssemblyDeps{
 			Board: boardEngine,
 			TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 				if failOnce {
@@ -135,7 +136,7 @@ func TestPrepareCoordinatorBoardPropagatesReaderAndSnapshotErrorsAndRecovers(t *
 				}
 				return validReader, nil
 			},
-		}, nil)
+		})
 		assembler := testTurnContext(eng)
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{CurrentPhase: "plan"}}
 		turn := &TurnAssemblyScratch{}
@@ -154,12 +155,13 @@ func TestPrepareCoordinatorBoardPropagatesReaderAndSnapshotErrorsAndRecovers(t *
 		builder := &flakySnapshotBuilder{snapshot: &api.BoardSnapshot{PackContentHash: "h2"}, err: snapErr, failOnce: true}
 		boardEngine := NewBoardEngine(builder, nil, nil)
 		boardEngine.SetInjectRenderer(promptstest.InjectRenderer(t))
-		eng := NewAssemblyEngine(AssemblyDeps{
+		eng := &AssemblyEngine{}
+		eng.SetDeps(AssemblyDeps{
 			Board: boardEngine,
 			TurnReader: func(context.Context, *api.Session, []api.Message, inject.CoordinatorTurnFrame) (prompts.Reader, error) {
 				return validReader, nil
 			},
-		}, nil)
+		})
 		assembler := testTurnContext(eng)
 		frame := inject.CoordinatorTurnFrame{RunContext: api.CoordinatorRunContext{CurrentPhase: "plan"}}
 		turn := &TurnAssemblyScratch{}

@@ -72,9 +72,9 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 			matcher = c.MatcherFor(sess)
 		}
 	}
-	legTools, err := resolveLegTools(ctx, lister, agents, sess, agentType)
-	if err != nil {
-		return inject.WorkerLegContext{}, err
+	legTools, legErr := resolveLegTools(ctx, lister, agents, sess, agentType)
+	if legErr != nil {
+		return inject.WorkerLegContext{}, legErr
 	}
 	out.LegTools = legTools
 
