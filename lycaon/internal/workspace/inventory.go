@@ -94,23 +94,25 @@ func ListJobTrees(ctx context.Context, branchRoot string) ([]JobTree, error) {
 		return nil, nil
 	}
 	stateRoot := filepath.Dir(branchRoot)
+	placed, err := workerplacement.PlacedBranches(stateRoot)
+	if err != nil {
+		return nil, err
+	}
+	unavailable := map[string]bool{}
 	byBranch := map[string]JobTree{}
+	for _, branch := range placed {
+		if !branch.Available {
+			unavailable[branch.Root] = true
+			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Unavailable: true}, false)
+		}
+	}
 	for _, base := range branchBases(stateRoot, branchRoot) {
-		trees, err := listJobTreesUnder(ctx, base)
+		trees, err := listJobTreesUnder(ctx, base, unavailable)
 		if err != nil {
 			return nil, err
 		}
 		for _, tree := range trees {
 			mergeJobTree(byBranch, tree, base == branchRoot)
-		}
-	}
-	placed, err := workerplacement.PlacedBranches(stateRoot)
-	if err != nil {
-		return nil, err
-	}
-	for _, branch := range placed {
-		if !branch.Available {
-			mergeJobTree(byBranch, JobTree{ProjectKey: branch.ProjectKey, JobID: branch.JobID, Root: branch.Root, Unavailable: true}, false)
 		}
 	}
 	out := make([]JobTree, 0, len(byBranch))
@@ -139,7 +141,7 @@ func mergeJobTree(byBranch map[string]JobTree, tree JobTree, inState bool) {
 	byBranch[key] = tree
 }
 
-func listJobTreesUnder(ctx context.Context, branchRoot string) ([]JobTree, error) {
+func listJobTreesUnder(ctx context.Context, branchRoot string, unavailable map[string]bool) ([]JobTree, error) {
 	projects, err := os.ReadDir(branchRoot)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -155,7 +157,7 @@ func listJobTreesUnder(ctx context.Context, branchRoot string) ([]JobTree, error
 		if !project.IsDir() || !validProjectKey(project.Name()) {
 			continue
 		}
-		trees, err := listProjectJobTrees(ctx, filepath.Join(branchRoot, project.Name()), project.Name())
+		trees, err := listProjectJobTrees(ctx, filepath.Join(branchRoot, project.Name()), project.Name(), unavailable)
 		if err != nil {
 			return nil, err
 		}
@@ -164,7 +166,7 @@ func listJobTreesUnder(ctx context.Context, branchRoot string) ([]JobTree, error
 	return out, nil
 }
 
-func listProjectJobTrees(ctx context.Context, parent, projectKey string) ([]JobTree, error) {
+func listProjectJobTrees(ctx context.Context, parent, projectKey string, unavailable map[string]bool) ([]JobTree, error) {
 	entries, err := os.ReadDir(parent)
 	if err != nil {
 		return nil, err
@@ -195,6 +197,9 @@ func listProjectJobTrees(ctx context.Context, parent, projectKey string) ([]JobT
 	for _, t := range byJob {
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if unavailable[t.Root] {
+			continue
 		}
 		t.LastUsed = BranchLastUsed(t.Root)
 		if meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(t.Root)); err == nil {

@@ -91,6 +91,13 @@ func (b *BranchService) EvictBranch(ctx context.Context, branchRoot string) erro
 	if evictor, ok := ws.(interface {
 		EvictWorkerBranch(context.Context, string) error
 	}); ok {
+		stateRoot, err := b.store.jobs.DataDir()
+		if err != nil {
+			return err
+		}
+		if err := workspace.BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
+			return err
+		}
 		if err := session.ClearWorkspaceCheckpointMarkForRoot(branchRoot); err != nil {
 			return err
 		}

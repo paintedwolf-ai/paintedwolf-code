@@ -446,10 +446,13 @@ func (s *Service) buildLaneBinding(
 	}
 
 	taskCopy := bindingTask
-	state, incarnation := s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen)
+	state, incarnation := StateVolumeUnavailable, ""
 	var roots []Root
-	if state != StateVolumeUnavailable {
+	if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err == nil {
+		state, incarnation = s.classifyLaneState(&latest, &taskCopy, branchRoot, laneGen)
 		roots = s.descriptorRoots(ctx, &taskCopy, branchRoot)
+	} else if !errors.Is(err, workspace.ErrBranchVolumeUnavailable) {
+		return laneBinding{}, err
 	}
 
 	desc := Descriptor{
@@ -475,9 +478,6 @@ func (s *Service) classifyLaneState(
 	laneGen int64,
 ) (State, string) {
 	if branchRoot != "" {
-		if err := workspace.BranchVolumeAvailable(s.dataDir, branchRoot); err != nil {
-			return StateVolumeUnavailable, ""
-		}
 		if snap, _, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
 			return StateRecovering, ""
 		}

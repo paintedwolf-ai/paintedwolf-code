@@ -128,3 +128,29 @@ func TestPlacementResumesEveryFolderWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestPlacementStagingRecoveryLeavesOtherEntriesAlone(t *testing.T) {
+	for _, other := range []string{".notes.0123456789abcdef01234567.tmp", ".placement.json.bad.tmp", ".placement.json.0123456789abcdefghijabcd.tmp"} {
+		t.Run(other, func(t *testing.T) {
+			state := t.TempDir()
+			path := filepath.Join(t.TempDir(), enginepaths.WorkerPlacementDirName(os.Getuid(), state))
+			testutil.FailErr(t, "create folder", os.Mkdir(path, 0o700))
+			staged := "." + markerFileName + ".0123456789abcdef01234567.tmp"
+			for _, name := range []string{staged, other} {
+				testutil.FailErr(t, "seed entry", os.WriteFile(filepath.Join(path, name), []byte(name), 0o600))
+			}
+			if _, err := reserve(t.Context(), testRequest(state, "j"), path, KindVolumeRoot); err == nil {
+				t.Fatal("claimed a folder with unknown files")
+			}
+			for _, name := range []string{staged, other} {
+				data, err := os.ReadFile(filepath.Join(path, name))
+				if err != nil || string(data) != name {
+					t.Fatalf("changed %s before proving ownership: got %q err=%v", name, data, err)
+				}
+			}
+			if _, err := os.Lstat(filepath.Join(path, markerFileName)); !os.IsNotExist(err) {
+				t.Fatalf("marker in untrusted folder: %v", err)
+			}
+		})
+	}
+}

@@ -167,26 +167,22 @@ func (s branchCapture) names() []string {
 	return roots
 }
 
-func captureBranchRoot(dataDir, root string) (string, error) {
-	physical, err := workerplacement.PhysicalFromLogical(dataDir, root)
-	if err != nil {
-		return "", err
-	}
+func requireCaptureVolume(dataDir, physical string) error {
 	available, err := workerplacement.BranchAvailable(dataDir, physical)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !available {
-		return "", fmt.Errorf("%w: retained worker tree %s is unavailable", ErrCaptureIncomplete, root)
+		return fmt.Errorf("%w: retained worker tree %s is unavailable", ErrCaptureIncomplete, physical)
 	}
-	return physical, nil
+	return nil
 }
 
 // placedRoots lists selected trees that live in a placement folder on this device.
 func (s branchCapture) placedRoots(dataDir string) (map[string]string, error) {
 	placed := map[string]string{}
 	for root := range s.roots {
-		physical, err := captureBranchRoot(dataDir, root)
+		physical, err := workerplacement.PhysicalFromLogical(dataDir, root)
 		if err != nil {
 			return nil, err
 		}
@@ -206,6 +202,9 @@ func collectPlacedBranchTrees(ctx context.Context, dataDir string, files map[str
 		return err
 	}
 	for root, physical := range placed {
+		if err := requireCaptureVolume(dataDir, physical); err != nil {
+			return err
+		}
 		err := filepath.WalkDir(physical, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
@@ -264,8 +263,11 @@ func (s branchCapture) withoutPlaced(dataDir string) (branchCapture, error) {
 
 func (s branchCapture) verifyPresent(dataDir string) error {
 	for root := range s.roots {
-		physical, err := captureBranchRoot(dataDir, root)
+		physical, err := workerplacement.PhysicalFromLogical(dataDir, root)
 		if err != nil {
+			return err
+		}
+		if err := requireCaptureVolume(dataDir, physical); err != nil {
 			return err
 		}
 		info, err := os.Lstat(physical)

@@ -296,6 +296,12 @@ func reconcileOrphanMetaCandidate(
 	if enginepaths.WorkerPlacementFolderOf(jobRoot) == "" && branchIsPlaced(stateRoot, jobRoot) {
 		return false, nil
 	}
+	if err := BranchVolumeAvailable(stateRoot, jobRoot); err != nil {
+		if errors.Is(err, ErrBranchVolumeUnavailable) {
+			return false, nil
+		}
+		return false, err
+	}
 	releaseProvision, err := tryWorkspaceProvisionLock(jobRoot)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil
