@@ -13,7 +13,7 @@ import (
 // tree can be rebuilt from the job's baseline and overlay records. It refuses
 // while any reader holds the branch. The meta is marked incomplete before the
 // first byte is removed, so an interrupted eviction reads as an evicted tree.
-func EvictJobTree(ctx context.Context, branchRoot string) error {
+func EvictJobTree(ctx context.Context, stateRoot, branchRoot string) error {
 	branchRoot, err := cleanBranchRoot(branchRoot)
 	if err != nil {
 		return err
@@ -21,7 +21,7 @@ func EvictJobTree(ctx context.Context, branchRoot string) error {
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+	releaseUse, err := tryExclusiveBranchUse(stateRoot, branchRoot)
 	if err != nil {
 		return err
 	}
@@ -72,6 +72,9 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	if err != nil {
 		return SandboxLayout{}, err
 	}
+	if err := BranchVolumeAvailable(m.stateRoot, branchRoot); err != nil {
+		return SandboxLayout{}, err
+	}
 	releasePrep, err := AcquireBranchPreparation(ctx, jobIDForBranch(branchRoot))
 	if err != nil {
 		return SandboxLayout{}, err
@@ -105,6 +108,6 @@ func (m *Manager) RebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 		return SandboxLayout{}, err
 	}
 	m.advanceIncarnation(binding.Root)
-	TouchBranchUse(binding.Root)
+	TouchBranchUse(m.stateRoot, binding.Root)
 	return layout, nil
 }

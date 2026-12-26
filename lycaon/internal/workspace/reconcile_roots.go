@@ -193,7 +193,7 @@ func removeUnownedBranch(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	releaseUse, err := tryExclusiveBranchUse(root)
+	releaseUse, err := tryExclusiveBranchUse(stateRoot, root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}

@@ -31,7 +31,7 @@ func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) m
 		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(project, "payload.bin"), make([]byte, tree.bytes), 0o644))
 		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", tree.jobID)
 		testutil.FailErr(t, "create "+tree.jobID, err)
-		workspace.TouchBranchUse(binding.Root)
+		workspace.TouchBranchUse("", binding.Root)
 		stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(binding.Root), "LAST_USED")
 		testutil.FailErr(t, "age "+tree.jobID, os.Chtimes(stamp, tree.lastUsed, tree.lastUsed))
 		paths[tree.jobID] = binding.Root
@@ -71,7 +71,7 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		},
 		Evict: func(ctx context.Context, root string) error {
 			evicted = append(evicted, filepath.Base(root))
-			return workspace.EvictJobTree(ctx, root)
+			return workspace.EvictJobTree(ctx, "", root)
 		},
 		Now: func() time.Time { return now },
 	}
@@ -106,7 +106,7 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 	paths := plantTrees(t, branchRoot, t.TempDir(), []fixtureTree{
 		{jobID: "held", lastUsed: now.Add(-30 * 24 * time.Hour), bytes: 1024},
 	})
-	release, err := workspace.AcquireBranchUse(context.Background(), paths["held"])
+	release, err := workspace.AcquireBranchUse(context.Background(), "", paths["held"])
 	testutil.FailErr(t, "lease", err)
 	defer release()
 	deps := Deps{

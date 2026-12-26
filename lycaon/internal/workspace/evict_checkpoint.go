@@ -38,7 +38,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	jobID := jobIDForBranch(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
-		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
+		if evictErr := EvictJobTree(ctx, m.stateRoot, branchRoot); evictErr != nil {
 			return evictErr
 		}
 		m.advanceIncarnation(branchRoot)
@@ -54,7 +54,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 	if len(idents) > 0 {
 		return fmt.Errorf("%w: %d recorded views of %s have not settled", ErrBranchRetained, len(idents), jobID)
 	}
-	if _, err := EvictVerifiedCheckpointBranch(ctx, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
+	if _, err := EvictVerifiedCheckpointBranch(ctx, m.stateRoot, branchRoot, coord, jobID, journal.ViewID, journal.BackingDir); err != nil {
 		if errors.Is(err, recovery.ErrEvictUnsealedWorkRefused) {
 			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
 		}
@@ -70,7 +70,7 @@ func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) erro
 // EvictVerifiedCheckpointBranch evicts a worker branch tree and disposable working material only
 // when no reader holds the branch and a complete, verified checkpoint in coord can rebuild it.
 // The lease is taken first, so a refusal leaves a reader's working material untouched.
-func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
+func EvictVerifiedCheckpointBranch(ctx context.Context, stateRoot, branchRoot string, coord *recovery.Coordinator, workerID, viewID, backingDir string) (*recovery.EvictionReport, error) {
 	if coord == nil {
 		return nil, fmt.Errorf("evict checkpoint branch: coordinator is required")
 	}
@@ -81,7 +81,7 @@ func EvictVerifiedCheckpointBranch(ctx context.Context, branchRoot string, coord
 	lifecycle := bloblifecycle.ForDevice(branchLifecycleDataDir(branchRoot))
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
-	releaseUse, err := tryExclusiveBranchUse(branchRoot)
+	releaseUse, err := tryExclusiveBranchUse(stateRoot, branchRoot)
 	if err != nil {
 		return nil, err
 	}

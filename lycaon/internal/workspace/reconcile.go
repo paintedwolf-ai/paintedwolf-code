@@ -89,7 +89,7 @@ func reconcileStaleSandboxCandidate(
 	if _, err := adapter.BoundedLstat(dir.root); errors.Is(err, os.ErrNotExist) {
 		return false, nil, nil
 	}
-	releaseUse, err := tryExclusiveBranchUse(dir.root)
+	releaseUse, err := tryExclusiveBranchUse(stateRoot, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}

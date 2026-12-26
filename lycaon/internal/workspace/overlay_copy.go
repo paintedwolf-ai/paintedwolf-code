@@ -33,7 +33,7 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return nil
 	}
 	root := strings.TrimSpace(binding.Root)
-	if err := branchVolumeAvailable(root); err != nil {
+	if err := BranchVolumeAvailable(m.stateRoot, root); err != nil {
 		return err
 	}
 	jobID := jobIDForBranch(root)

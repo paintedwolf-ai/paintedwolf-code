@@ -25,12 +25,12 @@ const branchUseLockSuffix = ".use.lock"
 var ErrBranchInUse = errors.New("worker branch is in use")
 
 // TouchBranchUse records that something read or extended the branch tree now.
-func TouchBranchUse(branchRoot string) {
+func TouchBranchUse(stateRoot, branchRoot string) {
 	branchRoot = strings.TrimSpace(branchRoot)
 	if branchRoot == "" {
 		return
 	}
-	if branchVolumeAvailable(branchRoot) != nil {
+	if BranchVolumeAvailable(stateRoot, branchRoot) != nil {
 		return
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
@@ -82,12 +82,12 @@ func branchUseLock(branchRoot string) *sync.RWMutex {
 // AcquireBranchUse takes a shared lease on the branch tree. Eviction cannot
 // proceed while any lease is held, so readers hold one for as long as they
 // read. The wait is bounded only by ctx.
-func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), err error) {
+func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (release func(), err error) {
 	branchRoot, err = cleanBranchRoot(branchRoot)
 	if err != nil {
 		return nil, err
 	}
-	if err := branchVolumeAvailable(branchRoot); err != nil {
+	if err := BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
 		return nil, err
 	}
 	inProcess := branchUseLock(branchRoot)
@@ -128,8 +128,8 @@ func AcquireBranchUse(ctx context.Context, branchRoot string) (release func(), e
 
 // tryExclusiveBranchUse takes the lease exclusively without waiting; a held
 // lease means the tree is in use and eviction steps aside.
-func tryExclusiveBranchUse(branchRoot string) (release func(), err error) {
-	if err := branchVolumeAvailable(branchRoot); err != nil {
+func tryExclusiveBranchUse(stateRoot, branchRoot string) (release func(), err error) {
+	if err := BranchVolumeAvailable(stateRoot, branchRoot); err != nil {
 		return nil, err
 	}
 	inProcess := branchUseLock(branchRoot)

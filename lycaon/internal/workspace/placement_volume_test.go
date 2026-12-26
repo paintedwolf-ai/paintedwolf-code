@@ -437,13 +437,13 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("destroy err = %v", err)
 	}
-	if _, err := AcquireBranchUse(t.Context(), binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
+	if _, err := AcquireBranchUse(t.Context(), fixture.state, binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("acquire err = %v", err)
 	}
-	if err := EvictJobTree(t.Context(), binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
+	if err := EvictJobTree(t.Context(), fixture.state, binding.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
 		t.Fatalf("evict err = %v", err)
 	}
-	TouchBranchUse(binding.Root)
+	TouchBranchUse(fixture.state, binding.Root)
 	if _, _, err := fixture.mgr.CreateWorkerWorkspaceFromSources(t.Context(),
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}},
 		[]projectroot.RootRef{{ID: "primary", Label: "primary", Path: project, IsPrimary: true}}, "primary", "job"); !errors.Is(err, ErrBranchVolumeUnavailable) {
@@ -468,7 +468,7 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	if _, err := LoadBranchLayout(binding.Root); err != nil {
 		t.Fatalf("layout after remount: %v", err)
 	}
-	release, err := AcquireBranchUse(t.Context(), binding.Root)
+	release, err := AcquireBranchUse(t.Context(), fixture.state, binding.Root)
 	testutil.FailErr(t, "lease after remount", err)
 	release()
 	trees, err = ListJobTrees(t.Context(), fixture.mgr.branchRoot)
@@ -500,7 +500,7 @@ func TestPlacedBranchIsFoundByRetentionAndLifecycle(t *testing.T) {
 	if len(trees) != 1 || trees[0].Root != binding.Root || !trees[0].Present || trees[0].AllocatedBytes <= 0 {
 		t.Fatalf("trees = %+v", trees)
 	}
-	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), binding.Root))
+	testutil.FailErr(t, "evict", EvictJobTree(t.Context(), fixture.state, binding.Root))
 	if _, err := os.Lstat(binding.Root); !os.IsNotExist(err) {
 		t.Fatalf("evicted tree remains: %v", err)
 	}

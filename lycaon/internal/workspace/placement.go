@@ -24,16 +24,15 @@ var ErrBranchVolumeUnavailable = errors.New("worker branch volume is unavailable
 // BranchVolumeAvailable reports whether the volume holding branchRoot is
 // currently present. It runs before anything creates directories under a placed
 // branch, since a bare mount point would otherwise take them.
-func BranchVolumeAvailable(branchRoot string) error {
-	folder := enginepaths.WorkerPlacementFolderOf(branchRoot)
-	if folder == "" || workerplacement.FolderPresent(folder) {
-		return nil
+func BranchVolumeAvailable(stateRoot, branchRoot string) error {
+	available, err := workerplacement.BranchAvailable(stateRoot, branchRoot)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, branchRoot)
-}
-
-func branchVolumeAvailable(branchRoot string) error {
-	return BranchVolumeAvailable(branchRoot)
+	if !available {
+		return fmt.Errorf("%w: %s", ErrBranchVolumeUnavailable, branchRoot)
+	}
+	return nil
 }
 
 // With no regular file to try, the volume itself answers.
@@ -143,7 +142,7 @@ func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (stri
 	if !placed {
 		physical = logicalRoot
 	}
-	if err := branchVolumeAvailable(physical); err != nil {
+	if err := BranchVolumeAvailable(m.stateRoot, physical); err != nil {
 		return "", err
 	}
 	if completeBranchMatchesLayout(physical, layout) {
@@ -240,7 +239,7 @@ func placedBranchAbsent(stateRoot, logicalRoot string) bool {
 	if err != nil {
 		return true
 	}
-	return placed && branchVolumeAvailable(physical) != nil
+	return placed && BranchVolumeAvailable(stateRoot, physical) != nil
 }
 
 // sourceAdmit excludes engine storage that a broad root would otherwise copy: the

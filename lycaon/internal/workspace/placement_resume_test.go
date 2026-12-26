@@ -3,6 +3,7 @@
 package workspace
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,4 +52,52 @@ func TestPlacementResumesBeforeFirstWorkerFile(t *testing.T) {
 	if _, err := os.Lstat(placement.Folder.Path); !os.IsNotExist(err) {
 		t.Fatalf("placement after last user: %v", err)
 	}
+}
+
+func TestPlacementOtherDiskAtSameMountPoint(t *testing.T) {
+	volume, ran := testvolume.Shared(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	project := volume.Dir(t, "project")
+	writeTree(t, project, map[string]string{"file": "base"})
+	f := newPlacementFixture(t, Filesystem{CloneFile: testvolume.CopyAsClone})
+	old, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, "first")
+	testutil.FailErr(t, "start on first disk", err)
+	folder := enginepaths.WorkerPlacementFolderOf(old.Root)
+	if folder == "" {
+		t.Fatal("expected a placed branch")
+	}
+	writeTree(t, old.Root, map[string]string{"edit": "first"})
+	testutil.FailErr(t, "take first disk away", os.Rename(folder, folder+".first"))
+	next, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, "second")
+	testutil.FailErr(t, "start on second disk", err)
+	if enginepaths.WorkerPlacementFolderOf(next.Root) != folder {
+		t.Fatalf("second worker moved to %s", next.Root)
+	}
+	if _, err := AcquireBranchUse(t.Context(), f.state, old.Root); !errors.Is(err, ErrBranchVolumeUnavailable) {
+		t.Fatalf("first worker lease on second disk: %v", err)
+	}
+	TouchBranchUse(f.state, old.Root)
+	if _, err := os.Lstat(enginepaths.MetaDirForBranchRoot(old.Root)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected metadata on second disk: %v", err)
+	}
+	if err := f.mgr.DestroyWorkerWorkspace(t.Context(), old); !errors.Is(err, ErrBranchVolumeUnavailable) {
+		t.Fatalf("destroy first worker on second disk: %v", err)
+	}
+	trees, err := ListJobTrees(t.Context(), f.mgr.branchRoot)
+	testutil.FailErr(t, "list both disks", err)
+	if len(trees) != 2 || trees[0].Root != old.Root || !trees[0].Unavailable || trees[1].Root != next.Root || !trees[1].Present {
+		t.Fatalf("wrong placement inventory: %+v", trees)
+	}
+	testutil.FailErr(t, "finish second worker", f.mgr.DestroyWorkerWorkspace(t.Context(), next))
+	testutil.FailErr(t, "return first disk", os.Rename(folder+".first", folder))
+	release, err := AcquireBranchUse(t.Context(), f.state, old.Root)
+	testutil.FailErr(t, "lease first worker", err)
+	data, err := os.ReadFile(filepath.Join(old.Root, "edit"))
+	release()
+	if err != nil || string(data) != "first" {
+		t.Fatalf("first worker edit: %q err=%v", data, err)
+	}
+	testutil.FailErr(t, "finish first worker", f.mgr.DestroyWorkerWorkspace(t.Context(), old))
 }
