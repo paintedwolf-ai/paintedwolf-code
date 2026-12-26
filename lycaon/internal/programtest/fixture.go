@@ -65,18 +65,18 @@ type OwnerPorts struct {
 
 // Fixture is one composed program entry rooted at Dir.
 type Fixture struct {
-	Runtime    *command.ProgramRuntime
-	Recorder   *invocation.SQLRecorder
-	Database   *db.Store
-	Session    string
-	Dir        string
-	ScratchDir string
-	OutputDir  string
-	progress   progress.Store
-	Background *bgprocess.Registry
-	Boundary   *sandbox.Boundary
-	Context    func(string, *tools.ToolContext)
-	Configure  func(*tools.ToolContext)
+	Runtime     *command.ProgramRuntime
+	Recorder    *invocation.SQLRecorder
+	Database    *db.Store
+	Session     string
+	Dir         string
+	ScratchDir  string
+	OutputDir   string
+	progress    progress.Store
+	Background  *bgprocess.Registry
+	Boundary    *sandbox.Boundary
+	Context     func(string, *tools.ToolContext)
+	Configure   func(*tools.ToolContext)
 	calls       int
 	mu          sync.Mutex
 	delivered   []evidence.Record
