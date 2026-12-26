@@ -663,12 +663,24 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 	// still lie in the chosen folder. In every other state the cancel finishes
 	// even if the user deleted or replaced the empty chosen folder.
 	if !reservationExists && !stageExists {
+		if preparedCopyRemovedForCancel(promotion) {
+			return nil
+		}
 		return requireChosenFolderRestored(promotion)
 	}
 	if !stageExists {
 		return nil
 	}
 	return e.removePreparedCopy(ctx, promotion)
+}
+
+func preparedCopyRemovedForCancel(p *Promotion) bool {
+	if !p.CancelRequested {
+		return false
+	}
+	state, err := loadStageState(p)
+	return err == nil && state != nil && state.Removal != nil &&
+		filepath.Clean(state.StagePath) == filepath.Clean(p.StagePath)
 }
 
 // requireChosenFolderRestored confirms that the chosen empty folder from before
