@@ -10,10 +10,10 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"os"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -22,8 +22,6 @@ import (
 
 	"golang.org/x/tools/go/callgraph/rta"
 	"golang.org/x/tools/go/packages"
-	"golang.org/x/tools/go/ssa"
-	"golang.org/x/tools/go/ssa/ssautil"
 	"golang.org/x/tools/go/types/typeutil"
 )
 
@@ -88,6 +86,7 @@ func Run(cfg Config) ([]archlint.Finding, error) {
 			return nil, fmt.Errorf("reach: GOOS=%s: %w", goos, err)
 		}
 		passes = append(passes, p)
+		runtime.GC()
 	}
 	out := deadFuncs(passes)
 	out = append(out, unsetKeys(passes)...)
@@ -129,83 +128,11 @@ func (cfg Config) reported(pkgPath string) bool {
 }
 
 func load(cfg Config, goos string) (*pass, error) {
-	env := append(os.Environ(), "GOOS="+goos)
-	lc := &packages.Config{
-		Dir:  cfg.Dir,
-		Env:  env,
-		Mode: packages.LoadAllSyntax | packages.NeedModule,
-	}
-	if len(cfg.Tags) > 0 {
-		lc.BuildFlags = []string{"-tags=" + strings.Join(cfg.Tags, ",")}
-	}
-	initial, err := packages.Load(lc, append(append([]string(nil), cfg.Patterns...), cfg.Scope...)...)
+	loaded, err := loadProgram(cfg, goos)
 	if err != nil {
 		return nil, err
 	}
-	if packages.PrintErrors(initial) > 0 {
-		return nil, fmt.Errorf("packages contain errors")
-	}
-	prog, pkgs := ssautil.AllPackages(initial, ssa.InstantiateGenerics)
-	rootPaths, err := mainPaths(lc, cfg.Patterns)
-	if err != nil {
-		return nil, err
-	}
-	var roots []*ssa.Function
-	for _, main := range ssautil.MainPackages(pkgs) {
-		if rootPaths[main.Pkg.Path()] {
-			roots = append(roots, main.Func("init"), main.Func("main"))
-		}
-	}
-	if len(roots) == 0 {
-		return nil, fmt.Errorf("no main packages in %v", cfg.Patterns)
-	}
-
-	type source struct {
-		fn  *ssa.Function
-		key string
-	}
-	var sources []source
-	interfaces := map[*types.Package][]*types.Interface{}
-	var repoInterfaces []*types.Interface
-	pkgStructs := map[*types.Package][]*types.Named{}
-	packages.Visit(initial, nil, func(p *packages.Package) {
-		if !cfg.reported(p.PkgPath) {
-			return
-		}
-		scope := p.Types.Scope()
-		for _, name := range scope.Names() {
-			tn, ok := scope.Lookup(name).(*types.TypeName)
-			if !ok {
-				continue
-			}
-			if types.IsInterface(tn.Type()) {
-				iface := tn.Type().Underlying().(*types.Interface)
-				interfaces[p.Types] = append(interfaces[p.Types], iface)
-				if iface.NumMethods() >= 2 {
-					repoInterfaces = append(repoInterfaces, iface)
-				}
-			} else if named, ok := tn.Type().(*types.Named); ok {
-				if _, isStruct := named.Underlying().(*types.Struct); isStruct {
-					pkgStructs[p.Types] = append(pkgStructs[p.Types], named)
-				}
-			}
-		}
-		for _, file := range p.Syntax {
-			// A generated file is judged through its generator, which is itself
-			// a command reach checks.
-			if ast.IsGenerated(file) {
-				continue
-			}
-			for _, decl := range file.Decls {
-				if fd, ok := decl.(*ast.FuncDecl); ok {
-					fn := prog.FuncValue(p.TypesInfo.Defs[fd.Name].(*types.Func))
-					sources = append(sources, source{fn, p.PkgPath + "." + prettyName(fn)})
-				}
-			}
-		}
-	})
-	prog.Build()
-	res := rta.Analyze(roots, false)
+	prog := loaded.prog
 
 	p := &pass{
 		compiled:  map[string]archlint.Finding{},
@@ -213,19 +140,10 @@ func load(cfg Config, goos string) (*pass, error) {
 		reads:     map[string]bool{},
 		keysSet:   map[string]bool{},
 		keysRead:  map[string]archlint.Finding{},
-		embedded:  embeddedStrings(initial),
+		embedded:  loaded.embedded,
 	}
-	if len(cfg.Product) > 0 {
-		productRoots, err := productMains(lc, pkgs, cfg.Product)
-		if err != nil {
-			return nil, err
-		}
-		productRes := rta.Analyze(productRoots, false)
-		p.product = scanProduct(prog, productRes, cfg)
-		if cfg.ConfigFields {
-			p.config = scanConfig(prog, productRes, cfg)
-		}
-	}
+
+	res := rta.Analyze(loaded.roots, false)
 	reachablePos := map[token.Position]bool{}
 	for fn := range res.Reachable {
 		if fn.Pos().IsValid() {
@@ -233,9 +151,9 @@ func load(cfg Config, goos string) (*pass, error) {
 		}
 		scanFunction(prog.Fset, fn, cfg, p)
 	}
-	liveIfaceMethods := reachableInterfaceMethods(prog.Fset, repoInterfaces, &res.RuntimeTypes, reachablePos)
-	for _, s := range sources {
-		if isMarkerMethod(s.fn, interfaces[s.fn.Pkg.Pkg]) {
+	liveIfaceMethods := reachableInterfaceMethods(prog.Fset, loaded.repoInterfaces, &res.RuntimeTypes, reachablePos)
+	for _, s := range loaded.sources {
+		if isMarkerMethod(s, loaded.interfaces[s.fn.Pkg()]) {
 			continue
 		}
 		pos := prog.Fset.Position(s.fn.Pos())
@@ -244,7 +162,7 @@ func load(cfg Config, goos string) (*pass, error) {
 		if !strings.HasPrefix(pos.Filename, cfg.Dir+string(filepath.Separator)) {
 			continue
 		}
-		if !reachablePos[pos] && isUninstantiatedSiblingMethod(s.fn, pos, prog.Fset, pkgStructs[s.fn.Pkg.Pkg], repoInterfaces, liveIfaceMethods, &res.RuntimeTypes, reachablePos) {
+		if !reachablePos[pos] && isUninstantiatedSiblingMethod(s.fn, pos, prog.Fset, loaded.pkgStructs[s.fn.Pkg()], loaded.repoInterfaces, liveIfaceMethods, &res.RuntimeTypes, reachablePos) {
 			continue
 		}
 		p.compiled[s.key] = archlint.Finding{
@@ -253,6 +171,25 @@ func load(cfg Config, goos string) (*pass, error) {
 		}
 		if reachablePos[pos] {
 			p.reachable[s.key] = true
+		}
+	}
+	// Release all-roots RTA and type-graph references before product RTA and
+	// before returning the pass so go/types graphs are not pinned across GOOS.
+	res = nil
+	reachablePos = nil
+	liveIfaceMethods = nil
+	p.embedded = nil
+	loaded.embedded = nil
+	loaded.sources = nil
+	loaded.interfaces = nil
+	loaded.repoInterfaces = nil
+	loaded.pkgStructs = nil
+
+	if len(loaded.productRoots) > 0 {
+		productRes := rta.Analyze(loaded.productRoots, false)
+		p.product = scanProduct(prog, productRes, cfg)
+		if cfg.ConfigFields {
+			p.config = scanConfig(prog, productRes, cfg)
 		}
 	}
 	return p, nil
@@ -313,8 +250,8 @@ func declFile(pos string) string {
 	return file
 }
 
-func prettyName(fn *ssa.Function) string {
-	if recv := fn.Signature.Recv(); recv != nil {
+func prettyFuncName(fn *types.Func) string {
+	if recv := fn.Signature().Recv(); recv != nil {
 		t := recv.Type()
 		if ptr, ok := t.(*types.Pointer); ok {
 			t = ptr.Elem()
@@ -328,16 +265,13 @@ func prettyName(fn *ssa.Function) string {
 
 // isMarkerMethod reports an empty unexported method that seals a package
 // interface; nothing calls it by design.
-func isMarkerMethod(fn *ssa.Function, interfaces []*types.Interface) bool {
-	if fn.Signature.Recv() == nil || ast.IsExported(fn.Name()) || fn.Signature.Params() != nil || fn.Signature.Results() != nil {
-		return false
-	}
-	decl, ok := fn.Syntax().(*ast.FuncDecl)
-	if !ok || decl.Body == nil || len(decl.Body.List) > 0 {
+func isMarkerMethod(s sourceFunc, interfaces []*types.Interface) bool {
+	sig := s.fn.Signature()
+	if !s.emptyBody || sig.Recv() == nil || ast.IsExported(s.fn.Name()) || sig.Params().Len() > 0 || sig.Results().Len() > 0 {
 		return false
 	}
 	return slices.ContainsFunc(interfaces, func(iface *types.Interface) bool {
-		return types.Implements(fn.Signature.Recv().Type(), iface)
+		return types.Implements(sig.Recv().Type(), iface)
 	})
 }
 
@@ -368,7 +302,7 @@ func reachableInterfaceMethods(fset *token.FileSet, ifaces []*types.Interface, r
 // (such as an in-memory test double) that exists solely to satisfy a
 // repository interface whose sibling implementation a shipped program reaches.
 func isUninstantiatedSiblingMethod(
-	fn *ssa.Function,
+	fn *types.Func,
 	pos token.Position,
 	fset *token.FileSet,
 	structs []*types.Named,
@@ -377,7 +311,7 @@ func isUninstantiatedSiblingMethod(
 	runtimeTypes *typeutil.Map,
 	reachablePos map[token.Position]bool,
 ) bool {
-	if fn.Signature.Recv() == nil || !ast.IsExported(fn.Name()) {
+	if fn.Signature().Recv() == nil || !ast.IsExported(fn.Name()) {
 		return false
 	}
 	for _, st := range structs {
@@ -386,7 +320,7 @@ func isUninstantiatedSiblingMethod(
 			continue
 		}
 		mset := types.NewMethodSet(ptr)
-		sel := mset.Lookup(fn.Pkg.Pkg, fn.Name())
+		sel := mset.Lookup(fn.Pkg(), fn.Name())
 		if sel == nil || fset.Position(sel.Obj().Pos()) != pos {
 			continue
 		}

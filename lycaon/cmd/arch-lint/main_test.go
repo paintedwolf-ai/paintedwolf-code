@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -88,5 +89,20 @@ func TestSubcommandsRefuseBadFlags(t *testing.T) {
 	}
 	if got := splitList(" a, ,b "); len(got) != 2 || got[0] != "a" || got[1] != "b" {
 		t.Errorf("splitList = %q", got)
+	}
+}
+
+func TestConfigureGCRespectsExplicitGOGC(t *testing.T) {
+	t.Setenv("GOGC", "100")
+	if prev := configureGC(); prev != -1 {
+		t.Fatalf("configureGC with GOGC set = %d, want -1", prev)
+	}
+	if err := os.Unsetenv("GOGC"); err != nil {
+		testutil.FailErr(t, "unset GOGC", err)
+	}
+	prev := configureGC()
+	defer debug.SetGCPercent(prev)
+	if got := debug.SetGCPercent(prev); got != defaultGCPercent {
+		t.Fatalf("GC percent = %d, want %d", got, defaultGCPercent)
 	}
 }

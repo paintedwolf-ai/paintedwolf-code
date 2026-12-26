@@ -23,7 +23,7 @@ func Vet(dir string, patterns []string, analyzers []*analysis.Analyzer) ([]Findi
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return nil, err
 	}
-	initial, err := packages.Load(&packages.Config{Dir: root, Mode: packages.LoadAllSyntax}, patterns...)
+	initial, err := packages.Load(&packages.Config{Dir: root, Mode: packages.LoadSyntax}, patterns...)
 	if err != nil {
 		return nil, err
 	}

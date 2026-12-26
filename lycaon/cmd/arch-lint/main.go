@@ -10,9 +10,20 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 )
 
+const defaultGCPercent = 50
+
+func configureGC() int {
+	if _, ok := os.LookupEnv("GOGC"); ok {
+		return -1
+	}
+	return debug.SetGCPercent(defaultGCPercent)
+}
+
 func main() {
+	configureGC()
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, "usage: arch-lint reach|vet|refs ...")
 		os.Exit(2)
