@@ -195,6 +195,22 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 	return layout, nil
 }
 
+// A failed sync can leave the replacement visible. Settle it just as
+// for a failed copy so a live retry can use the saved parent chain.
+func (b *Binding) withdrawReplacement(ctx context.Context, project, dir *os.Root) error {
+	if err := checkProject(dir); err != nil {
+		return err
+	}
+	meta, err := loadHeldMeta(dir)
+	if err != nil {
+		return err
+	}
+	if meta.Preparing == b.preparing && meta.folderState() == folderUnfinished {
+		return b.discardFailedCopy(ctx, b.StateRoot, project)
+	}
+	return removeEmptySkeleton(b.StateRoot, project, verifiedTree{root: b.Root, identity: b.preparing}, nil, nil)
+}
+
 // The provision lock is still held. A failed copy never served a view.
 // The adapter may already have removed the target, but never its record.
 func (b *Binding) discardFailedCopy(ctx context.Context, stateRoot string, project *os.Root) error {

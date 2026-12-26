@@ -22,6 +22,7 @@ var workerBranchOwnership = []invariants.Invariant{{
 		invariants.Func("internal/layeredfs/recovery", "Coordinator.ApplyCheckpointToView"),
 	},
 	Exempt: []invariants.Exemption{
+		{Key: "internal/workspace/evict.go:withdrawReplacement:removeEmptySkeleton", Reason: "withdraws only the empty replacement when the old record remains"},
 		{Key: "internal/workspace/branch_removal.go:withdrawEmptyRecord:Remove", Reason: "only the original empty folder held across a failed first write"},
 		{Key: "internal/workspace/branch_removal.go:removeEmptySkeleton:withdrawEmptyRecord", Reason: "keeps a committed record with the tree it identifies"},
 		{Key: "internal/workspace/sandbox_layout.go:prepareReserved:withdrawEmptyRecord", Reason: "withdraws an empty mirror after a failed first write"},

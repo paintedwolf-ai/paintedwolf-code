@@ -210,7 +210,7 @@ func TestPublishedChildSurvivesInterruptedReconstruction(t *testing.T) {
 				testutil.FailErr(t, "publish child", err)
 				preparePreviouslyEvictedCopy(t, m, root)
 				testutil.FailErr(t, "finish interrupted eviction", m.EvictWorkerBranch(ctx, root, nil))
-				if strings.HasPrefix(point, "second ") {
+				if point == "second directory" || point == "second foreign file" {
 					interruptChildRebuild(t, m, child, layout, parent, "restore", "error")
 					// Occupy any inode freed by the first withdrawal.
 					testutil.FailErr(t, "another directory", os.Mkdir(root+".other", 0o700))
@@ -323,7 +323,14 @@ func interruptChildRebuild(t *testing.T, m *Manager, b *Binding, layout SandboxL
 		}
 	}
 	if stop == "error" {
-		binding := &Binding{ID: b.ID, Root: b.Root, preparing: id}
+		binding := &Binding{ID: b.ID, StateRoot: m.stateRoot, Root: b.Root, preparing: id}
+		if point == "record" {
+			dir, err := openBranchMeta(m.stateRoot, b.Root)
+			testutil.FailErr(t, "hold replaced record", err)
+			defer func() { _ = dir.Close() }()
+			testutil.FailErr(t, "settle after failed sync", binding.withdrawReplacement(ctx, lock.project, dir))
+			return
+		}
 		testutil.FailErr(t, "discard unpublished reconstruction", binding.discardFailedCopy(ctx, m.stateRoot, lock.project))
 	}
 }

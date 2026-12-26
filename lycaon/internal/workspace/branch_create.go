@@ -381,6 +381,7 @@ func (m *Manager) createBranchSkeleton(
 			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
 		}
 	}
+	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
 	meta.Preparing = identity
 	dir, err := workerplacement.OpenDirectory(project, metaName)
 	if err != nil {
@@ -392,10 +393,9 @@ func (m *Manager) createBranchSkeleton(
 			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, dir))
 		}
 	} else if err := writeHeldMeta(dir, meta, replaceRecord); err != nil {
-		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
+		return nil, errors.Join(classifyProvisionError(err), binding.withdrawReplacement(context.WithoutCancel(ctx), project, dir))
 	}
 	// Create children only after the record identifies this preparation.
-	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
 	if err := tree.validate(); err != nil {
 		return nil, err
 	}
