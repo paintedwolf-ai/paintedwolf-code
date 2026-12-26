@@ -213,8 +213,8 @@ func TestGzipAndGunzipSourceChangedBetweenAskAndAnswer(t *testing.T) {
 					if !errors.As(r.err, &conflict) {
 						t.Fatalf("%v err = %T (%v), want *native.ExecutionRevisionConflict", op.cmd, r.err, r.err)
 					}
-					if !strings.Contains(r.stderr, op.src) || !strings.Contains(r.err.Error(), op.src) {
-						t.Fatalf("%v conflict must name %q; err=%q stderr=%q", op.cmd, op.src, r.err.Error(), r.stderr)
+					if conflict.Path != op.src || !strings.Contains(r.err.Error(), op.src) {
+						t.Fatalf("%v conflict must name %q; path=%q err=%q", op.cmd, op.src, conflict.Path, r.err.Error())
 					}
 					if !h.absent(op.dst) {
 						t.Fatalf("%v published %q even though %q changed before execution", op.cmd, op.dst, op.src)
