@@ -42,6 +42,9 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 			if !allowMissing {
 				return "", nil, fmt.Errorf("stored topology batch lacks work key %q", restored.Missing[0])
 			}
+			if strings.TrimSpace(batch.ProjectID) == "" {
+				return "", nil, fmt.Errorf("project_id required in RunRequest.Input")
+			}
 			missingUnits := make([]TopologyUnit, len(restored.Missing))
 			for i, key := range restored.Missing {
 				missingUnits[i] = buildUnit(key)

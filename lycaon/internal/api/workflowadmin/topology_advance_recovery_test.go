@@ -855,8 +855,8 @@ func TestAdvanceHeldRestartAfterRetriesExhaustedContinuesRun(t *testing.T) {
 
 func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T) {
 	ctx := t.Context()
-	f := newTopologyAdvanceRecoveryFixture(t)
-	wfMgr := f.wfMgr
+	f := newTopologyAdvanceFixture(t, "synthetic-advance-failure")
+	wfMgr := f.handler.RunControl.Workflows
 	sess := f.sess
 
 	var (
@@ -867,6 +867,10 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 	delivered := make(chan struct{})
 	var closeDelivered sync.Once
 
+	actionable := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
+		GetMessages: f.sessions.Transcript.GetMessages,
+		ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
+	})
 	loopDeps := loopwake.LoopDeps{
 		GetSession: f.sessions.Sessions.Get,
 		Limits:     func(context.Context, *wire.Session) settings.SessionLimits { return settings.DefaultSessionLimits() },
@@ -881,14 +885,11 @@ func TestHeldWakeSuppressedWhenRunAdvancesAndReturnsBeforeDelivery(t *testing.T)
 			Approvals:   noHumanApproval{},
 			Obligations: wfMgr.Obligations,
 		},
-		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) (bool, error) {
+		HostWakeActionable: func(checkCtx context.Context, in loopwake.HostWakeActionableInput) wire.WakeReason {
 			<-gate
-			ok, err := loopwake.BuildHostWakeActionable(loopwake.HostWakeActionableDeps{
-				GetMessages: f.sessions.Transcript.GetMessages,
-				ActiveRun:   wfMgr.Store.Runs.ActiveBySession,
-			})(checkCtx, in)
+			reason := actionable(checkCtx, in)
 			closeDelivered.Do(func() { close(delivered) })
-			return ok, err
+			return reason
 		},
 		RunPrompt: func(context.Context, loopwake.HostWakeActionableInput) (*promptresult.Result, error) {
 			mu.Lock()

@@ -184,9 +184,9 @@ func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *te
 	parent1, _ := startPausedParentWithCompletedChild()
 	parent2, _ := startPausedParentWithCompletedChild()
 
-	// Corrupt parent1's scaffold_vars JSON so ReconcileTerminalRun fails on parent1 only.
-	_, err = sqlDB.ExecContext(ctx, `UPDATE workflow_runs SET vars_json = '{not-json' WHERE id = ?`, parent1.ID)
-	testutil.FailErr(t, "corrupt parent1 vars_json", err)
+	// Point parent1 at an unavailable workflow version so ReconcileTerminalRun fails on parent1 only.
+	_, err = sqlDB.ExecContext(ctx, `UPDATE workflow_runs SET workflow_id = 'missing-flow', workflow_version = '9.9.9' WHERE id = ?`, parent1.ID)
+	testutil.FailErr(t, "invalidate parent1 workflow definition", err)
 
 	recovery := bootrecovery.New()
 	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{

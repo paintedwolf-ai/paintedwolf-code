@@ -358,8 +358,8 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 			workers.CancelAll = ctrl.CancelWorkers
 			abortDelegation = ctrl.AbortDelegation
 		}
-	case runstate.StoredDefinitionUnusable(manifestErr):
-		// A stored definition that cannot be parsed still allows the run to
+	case errors.Is(manifestErr, workflowdef.ErrUnknownWorkflow):
+		// An unavailable or unusable workflow definition still allows the run to
 		// end: stop workers while keeping their changes.
 		workers.CancelAll = true
 		abortDelegation = false
