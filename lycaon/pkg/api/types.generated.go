@@ -13447,6 +13447,8 @@ type WorkerSummaryMeta struct {
 // WorkerUnknownOverlap Pending workers whose changes could not be compared with this result.
 type WorkerUnknownOverlap struct {
 	Workers []string `json:"workers,omitempty"`
+	// Worker names in the full result that were left out of this summary.
+	WorkersOmitted int `json:"workers_omitted,omitempty"`
 	// Results with no recorded worker name.
 	UnnamedCount int `json:"unnamed_count,omitempty"`
 }

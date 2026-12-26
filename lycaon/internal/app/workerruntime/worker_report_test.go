@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -213,5 +217,89 @@ func TestWorkerBaseRevisionLookup(t *testing.T) {
 	}
 	if got := runtime.workerBaseRevision(t.Context(), &api.WorkerTask{ID: "unknown-job", ParentSessionID: "parent"}, "child-round"); got != "" {
 		t.Fatalf("unknown job base revision = %q, want empty", got)
+	}
+}
+
+type projectFileProbe struct{ calls int }
+
+func (p *projectFileProbe) HasChanges(_ context.Context, dir, _ string) (bool, error) {
+	p.calls++
+	_, err := os.Stat(filepath.Join(dir, "other.txt"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func TestWorkerReportJudgesTheBoundFolder(t *testing.T) {
+	ctx := t.Context()
+	for _, state := range []string{"gone", "unreadable", "no folder"} {
+		for _, dirty := range []bool{false, true} {
+			name := state + " clean"
+			if dirty {
+				name = state + " foreign edit"
+			}
+			t.Run(name, func(t *testing.T) {
+				database := testdbfixture.Open(t, "worker-report.db")
+				testdbseed.InsertSession(t, database, "parent", testdbseed.DefaultProjectID)
+				store := sessionstore.NewSQL(database)
+				primary := t.TempDir()
+				rootID := testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, primary)
+				child, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+				testutil.FailErr(t, "create child", err)
+				host := session.NewHost(store, session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+				probe := &projectFileProbe{}
+				host.Workers.WorkspaceCheck = probe
+				runtime := New(database, nil, worker.WorkersConfig{})
+				runtime.SetDependencies(Dependencies{Storage: persistence.Runtime{Sessions: store}, Sessions: &sessions.Runtime{Manager: host}})
+				id, err := runtime.Queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{ParentSessionID: "parent", AgentType: "implementer", Prompt: "Edit", Brief: "Edit", ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}})
+				testutil.FailErr(t, "enqueue", err)
+				testutil.FailErr(t, "bind child", runtime.Queue.SetChildSessionID(ctx, id, child.ID))
+				if state != "no folder" {
+					branch := filepath.Join(testbaseline.DataDir(t, database), "worker-branches", id)
+					baseline := testbaseline.Durable(t, rootID, database, id, primary)
+					testutil.FailErr(t, "make branch", os.MkdirAll(branch, 0755))
+					bound, err := worker.NewSQLStore(database).SetWorkerWorkspace(ctx, id, branch, baseline)
+					testutil.FailErr(t, "bind folder", err)
+					if !bound {
+						t.Fatal("worker folder not recorded")
+					}
+					testutil.FailErr(t, "lose branch", os.Rename(branch, branch+".held"))
+					if state == "unreadable" {
+						testutil.FailErr(t, "block branch", os.WriteFile(branch, []byte("lost"), 0600))
+					}
+				}
+				if dirty {
+					testutil.FailErr(t, "edit project", os.WriteFile(filepath.Join(primary, "other.txt"), []byte("outside"), 0644))
+				}
+				task, ok := runtime.Queue.Lookup(ctx, id)
+				if !ok {
+					t.Fatal("worker not found")
+				}
+				input, err := runtime.workerReportInput(ctx, task, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: id, SessionID: child.ID}}, workercompletion.WorkerCompletionReport{LegStatus: "complete", Brief: "Finished.", FilesModified: []string{"claimed.txt"}})
+				testutil.FailErr(t, "assemble report", err)
+				input.ChildMessages = []api.Message{{Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "command", Args: map[string]any{"command": "pwd"}}}}, {Role: api.MessageRoleTool, Content: primary}}
+				result, err := workercompletion.EvaluateWorkerSummary(ctx, input)
+				testutil.FailErr(t, "judge report", err)
+				want := api.CitationGroundingCheckStatusAdvisory
+				calls := 0
+				if state == "no folder" {
+					calls = 1
+					want = api.CitationGroundingCheckStatusFailed
+					if dirty {
+						want = api.CitationGroundingCheckStatusPassed
+					}
+				}
+				for _, check := range result.Grounding.Checks {
+					if check.ID == "implementer_artifact" {
+						if check.Status != want || probe.calls != calls {
+							t.Fatalf("artifact %s, project checked %d times, want %s and %d", check.Status, probe.calls, want, calls)
+						}
+						return
+					}
+				}
+				t.Fatal("missing artifact check")
+			})
+		}
 	}
 }

@@ -3,7 +3,6 @@ package worker
 import (
 	"errors"
 	"os"
-
 	"sort"
 	"strings"
 	"syscall"

@@ -2,25 +2,19 @@ package promotionstate
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type overlayPreviewSnapshot struct {
-	PromoteOrder  api.WorkerPromoteOrderKind
-	PromoteAfter  []string
-	BlockedBy     []string
-	CleanPaths    []string
-	ConflictPaths []string
-}
-
 // promotePathSessionStore holds one session's promote bookkeeping.
 type promotePathSessionStore struct {
 	byJob      map[string][]api.WorkerPromotePathStatus // jobID -> path status
-	previewJob map[string]overlayPreviewSnapshot        // jobID -> preview snapshot
+	previewJob map[string]overlayplan.PreviewSnapshot   // jobID -> preview snapshot
 }
 
 // RecordPromotePathStatus caches path status for board injection.
@@ -40,14 +34,14 @@ func (m *Service) RecordPromotePathStatus(sessionID, jobID string, statuses []ap
 	if !ok || store == nil {
 		store = &promotePathSessionStore{
 			byJob:      map[string][]api.WorkerPromotePathStatus{},
-			previewJob: map[string]overlayPreviewSnapshot{},
+			previewJob: map[string]overlayplan.PreviewSnapshot{},
 		}
 	}
 	if store.byJob == nil {
 		store.byJob = map[string][]api.WorkerPromotePathStatus{}
 	}
 	if store.previewJob == nil {
-		store.previewJob = map[string]overlayPreviewSnapshot{}
+		store.previewJob = map[string]overlayplan.PreviewSnapshot{}
 	}
 	store.byJob[jobID] = append([]api.WorkerPromotePathStatus(nil), statuses...)
 	m.promotePathStatus.Store(sessionID, store)
@@ -70,17 +64,18 @@ func (m *Service) RecordOverlayPreviewSummary(sessionID, jobID string, out *api.
 	if !ok || store == nil {
 		store = &promotePathSessionStore{
 			byJob:      map[string][]api.WorkerPromotePathStatus{},
-			previewJob: map[string]overlayPreviewSnapshot{},
+			previewJob: map[string]overlayplan.PreviewSnapshot{},
 		}
 	}
 	if store.previewJob == nil {
-		store.previewJob = map[string]overlayPreviewSnapshot{}
+		store.previewJob = map[string]overlayplan.PreviewSnapshot{}
 	}
-	snap := overlayPreviewSnapshot{
-		PromoteOrder: out.PromoteOrder,
-		PromoteAfter: append([]string(nil), out.PromoteAfter...),
-		BlockedBy:    append([]string(nil), out.BlockedBy...),
-		CleanPaths:   append([]string(nil), out.CleanPaths...),
+	snap := overlayplan.PreviewSnapshot{
+		PromoteOrder:   out.PromoteOrder,
+		UnknownOverlap: out.UnknownOverlap.Clone(),
+		PromoteAfter:   append([]string(nil), out.PromoteAfter...),
+		BlockedBy:      append([]string(nil), out.BlockedBy...),
+		CleanPaths:     append([]string(nil), out.CleanPaths...),
 	}
 	for _, row := range out.PathStatus {
 		if row.Status == api.WorkerPromotePathOutcomeConflict {
@@ -99,9 +94,9 @@ func (m *Service) RecordOverlayPreviewSummary(sessionID, jobID string, out *api.
 }
 
 // OverlayPreviewSnapshot returns cached overlay-level preview fields for merge planning.
-func (m *Service) OverlayPreviewSnapshot(sessionID, jobID string) (api.WorkerPromoteOrderKind, []string, []string, []string, []string, bool) {
+func (m *Service) OverlayPreviewSnapshot(sessionID, jobID string) (overlayplan.PreviewSnapshot, bool) {
 	if m == nil {
-		return "", nil, nil, nil, nil, false
+		return overlayplan.PreviewSnapshot{}, false
 	}
 
 	m.mu.Lock()
@@ -109,22 +104,22 @@ func (m *Service) OverlayPreviewSnapshot(sessionID, jobID string) (api.WorkerPro
 	sessionID = strings.TrimSpace(sessionID)
 	jobID = strings.TrimSpace(jobID)
 	if sessionID == "" || jobID == "" {
-		return "", nil, nil, nil, nil, false
+		return overlayplan.PreviewSnapshot{}, false
 	}
 	store, ok := m.promotePathStatus.Load(sessionID)
 	if !ok || store == nil || store.previewJob == nil {
-		return "", nil, nil, nil, nil, false
+		return overlayplan.PreviewSnapshot{}, false
 	}
 	snap, ok := store.previewJob[jobID]
 	if !ok {
-		return "", nil, nil, nil, nil, false
+		return overlayplan.PreviewSnapshot{}, false
 	}
-	return snap.PromoteOrder,
-		append([]string(nil), snap.PromoteAfter...),
-		append([]string(nil), snap.BlockedBy...),
-		append([]string(nil), snap.CleanPaths...),
-		append([]string(nil), snap.ConflictPaths...),
-		true
+	snap.UnknownOverlap = snap.UnknownOverlap.Clone()
+	snap.PromoteAfter = slices.Clone(snap.PromoteAfter)
+	snap.BlockedBy = slices.Clone(snap.BlockedBy)
+	snap.CleanPaths = slices.Clone(snap.CleanPaths)
+	snap.ConflictPaths = slices.Clone(snap.ConflictPaths)
+	return snap, true
 }
 
 func dedupeSortedStrings(in []string) []string {

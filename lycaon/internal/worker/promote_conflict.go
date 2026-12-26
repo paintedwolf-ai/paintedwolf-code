@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/idset"
@@ -23,7 +24,7 @@ const promoteConflictMaxFileBytes = 2 << 20 // 2 MiB
 
 // PromoteConflict explains why a path needs coordinator reconcile.
 type PromoteConflict struct {
-	Path          string `json:"strings"`
+	Path          string `json:"path"`
 	Reason        string `json:"reason"`
 	Base          string `json:"base,omitempty"`
 	Primary       string `json:"primary,omitempty"`
@@ -73,8 +74,9 @@ type PromoteAssessment struct {
 	CleanPaths        []string          `json:"clean_paths,omitempty"`
 	DeletedPaths      []string          `json:"deleted_paths,omitempty"`
 	MergeResults      []PromoteMergeResult
-	OverlapJobIDs     []string           `json:"overlap_job_ids,omitempty"`
-	PathOrders        []PromotePathOrder `json:"-"`
+	OverlapJobIDs     []string                  `json:"overlap_job_ids,omitempty"`
+	UnknownOverlap    *api.WorkerUnknownOverlap `json:"unknown_overlap,omitempty"`
+	PathOrders        []PromotePathOrder        `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
 	primary           map[string]promotePrimarySnapshot
@@ -88,6 +90,7 @@ type promotionSibling struct {
 
 // Each assessment uses the same pending jobs and files for overlap and order.
 type promotionSiblings struct {
+	unknown     *api.WorkerUnknownOverlap
 	byID        map[string]promotionSibling
 	exact       map[layeredfs.QualifiedPath][]string
 	descendants map[layeredfs.QualifiedPath][]string
@@ -107,33 +110,55 @@ func (s *MergeService) promotionSiblings(ctx context.Context, sessionID, skip st
 		if task.ID == skip {
 			continue
 		}
-		roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+		sibling := promotionSibling{task: task}
+		// Publish a sibling only after its entire listing succeeds.
+		var paths []layeredfs.QualifiedPath
+		err := sibling.readChanges(ctx, func(q layeredfs.QualifiedPath) { paths = append(paths, q) })
 		if err != nil {
-			return promotionSiblings{}, fmt.Errorf("read pending worker %s roots: %w", task.ID, err)
+			if ctx.Err() != nil {
+				return promotionSiblings{}, ctx.Err()
+			}
+			if out.unknown == nil {
+				out.unknown = &api.WorkerUnknownOverlap{}
+			}
+			if task.WorkerName == "" {
+				out.unknown.UnnamedCount++
+			} else {
+				out.unknown.Workers = append(out.unknown.Workers, task.WorkerName)
+			}
+			continue
 		}
-		sibling := promotionSibling{task: task, promote: PromoteRootsForTask(task, roots)}
-		if err := sibling.indexChanges(ctx, out); err != nil {
-			return promotionSiblings{}, fmt.Errorf("inspect pending worker %s: %w", task.ID, err)
+		for _, q := range paths {
+			out.exact[q] = append(out.exact[q], task.ID)
+			for q.Rel = slashParent(q.Rel); q.Rel != ""; q.Rel = slashParent(q.Rel) {
+				out.descendants[q] = append(out.descendants[q], task.ID)
+			}
 		}
 		out.byID[task.ID] = sibling
+	}
+	if out.unknown != nil {
+		slices.Sort(out.unknown.Workers)
+		out.unknown.Workers = slices.Compact(out.unknown.Workers)
 	}
 	return out, nil
 }
 
-func (s *promotionSibling) indexChanges(ctx context.Context, index promotionSiblings) error {
-	task, roots := s.task, s.promote.Roots
-	add := func(q layeredfs.QualifiedPath) {
-		index.exact[q] = append(index.exact[q], task.ID)
-		for q.Rel = slashParent(q.Rel); q.Rel != ""; q.Rel = slashParent(q.Rel) {
-			index.descendants[q] = append(index.descendants[q], task.ID)
-		}
+func (s *promotionSibling) readChanges(ctx context.Context, add func(layeredfs.QualifiedPath)) error {
+	task := s.task
+	roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+	if err != nil {
+		return err
 	}
+	s.promote = PromoteRootsForTask(task, roots)
 	// Retention and archived installations can keep just the sealed change set.
 	// A sibling read must not rebuild or overwrite another worker's folder.
 	if task.Status == api.WorkerStatusComplete && task.MergeStatus == api.WorkerMergeStatusPending && strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		if _, err := os.Lstat(task.WorkspaceRoot); os.IsNotExist(err) {
 			s.reclaimed = true
 			return workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(ch workspacebaseline.OverlayChange) error {
+				if ch.Rel != strings.TrimSpace(ch.Rel) {
+					return fmt.Errorf("ambiguous worker path %q", ch.Rel)
+				}
 				if !promotionstate.OmitOverlayPromotePath(ch.Rel) {
 					add(layeredfs.QualifiedPath{RootID: ch.RootID, Rel: ch.Rel})
 				}
@@ -200,6 +225,14 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 	out.OverlapJobIDs = allOverlapJobIDs(assessment)
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
+	}
+	if assessment.UnknownOverlap != nil {
+		out.UnknownOverlap = assessment.UnknownOverlap
+		out.PromoteOrder = api.WorkerPromoteOrderUnknown
+		for i := range out.PathStatus {
+			out.PathStatus[i].PromoteOrder = out.PromoteOrder
+		}
+		return nil
 	}
 	order, promoteAfter, blockedBy, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
 	if order != api.WorkerPromoteOrderIndependent || len(promoteAfter) > 0 || len(blockedBy) > 0 {

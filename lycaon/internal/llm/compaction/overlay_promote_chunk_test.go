@@ -35,10 +35,11 @@ func TestIsOverlayPromoteConflictProtected(t *testing.T) {
 
 func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 	in := api.WorkerMergeResult{
-		JobID:      "job-1",
-		Mode:       "preview",
-		SpillPath:  "promote-spills/job-1.json",
-		CleanPaths: []string{"util.go"},
+		JobID:          "job-1",
+		Mode:           "preview",
+		SpillPath:      "promote-spills/job-1.json",
+		CleanPaths:     []string{"util.go"},
+		UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"editor"}, UnnamedCount: 1, WorkersOmitted: 2},
 		PathStatus: []api.WorkerPromotePathStatus{
 			{Path: "util.go", Status: api.WorkerPromotePathOutcomeClean},
 			{Path: "router.go", Status: api.WorkerPromotePathOutcomeConflict, HunkCount: 4},
@@ -55,6 +56,11 @@ func TestTrimOverlayPromoteChunkDropsDigestSummariesKeepsSpill(t *testing.T) {
 	out, ok := TrimOverlayPromoteChunk(string(raw) + banners)
 	if !ok {
 		t.Fatal("expected compact")
+	}
+	var trimmed api.WorkerMergeResult
+	testutil.FailErr(t, "decode trimmed result", json.NewDecoder(strings.NewReader(strings.TrimPrefix(out, overlayPromoteChunkPreservePrefix))).Decode(&trimmed))
+	if u := trimmed.UnknownOverlap; u == nil || u.UnnamedCount != 1 || u.WorkersOmitted != 2 || len(u.Workers) != 1 || u.Workers[0] != "editor" {
+		t.Fatalf("trimmed overlap %+v", u)
 	}
 	if strings.Contains(out, "L10-12") {
 		t.Fatalf("digest summary lines must be dropped: %q", out[:200])

@@ -169,6 +169,7 @@ func enrichAssessmentPromoteOrders(
 	if err != nil {
 		return err
 	}
+	assessment.UnknownOverlap = pending.unknown
 	if len(pending.exact) == 0 {
 		return nil
 	}
@@ -191,6 +192,9 @@ func enrichAssessmentPromoteOrders(
 		assessment.OverlapJobIDs = idset.UnionSorted(assessment.OverlapJobIDs, siblings)
 		if conflict != nil {
 			conflict.OverlapJobIDs = siblings
+		}
+		if pending.unknown != nil {
+			return nil
 		}
 		// Only two edits to the same file can be simulated as a text merge.
 		if !nested && baseline == nil && task.WorkspaceBaselinePath != "" {

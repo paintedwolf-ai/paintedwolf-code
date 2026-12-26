@@ -17542,6 +17542,8 @@ export interface components {
         /** @description Pending workers whose changes could not be compared with this result. */
         WorkerUnknownOverlap: {
             workers?: string[];
+            /** @description Worker names in the full result that were left out of this summary. */
+            workers_omitted?: number;
             /** @description Results with no recorded worker name. */
             unnamed_count?: number;
         };

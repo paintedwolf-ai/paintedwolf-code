@@ -43,7 +43,7 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 	for _, p := range assessment.DeletedPaths {
 		deleted[p] = struct{}{}
 	}
-	var out PromoteAssessment
+	out := PromoteAssessment{UnknownOverlap: assessment.UnknownOverlap, OverlapJobIDs: assessment.OverlapJobIDs}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := done[p]; !ok {
 			out.CleanPaths = append(out.CleanPaths, p)

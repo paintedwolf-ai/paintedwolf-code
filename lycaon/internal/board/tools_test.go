@@ -325,12 +325,14 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 				PromoteSequence: []string{"r-old"},
 				SharedPaths:     sharedRows,
 				Entries: []api.OverlayMergePlanEntry{{
-					OverlayID:     "r-old",
-					Worker:        "builder", // same worker name as newer round, different overlay handle!
-					AgentType:     "implementer",
-					ChangedPaths:  longPaths,
-					CleanPaths:    longPaths,
-					ConflictPaths: longPaths,
+					OverlayID:      "r-old",
+					UnknownOverlap: &api.WorkerUnknownOverlap{Workers: []string{"copy"}, UnnamedCount: 2},
+					PromoteOrder:   api.WorkerPromoteOrderUnknown,
+					Worker:         "builder", // same worker name as newer round, different overlay handle!
+					AgentType:      "implementer",
+					ChangedPaths:   longPaths,
+					CleanPaths:     longPaths,
+					ConflictPaths:  longPaths,
 				}},
 			}
 		},
@@ -364,12 +366,13 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 			SharedPaths        []api.OverlayMergeSharedPath `json:"shared_paths"`
 			SharedPathsOmitted int                          `json:"shared_paths_omitted"`
 			Entries            []struct {
-				OverlayID            string                  `json:"overlay_id"`
-				Changed              *api.ChangedPathSummary `json:"changed"`
-				CleanPaths           []string                `json:"clean_paths"`
-				CleanPathsOmitted    int                     `json:"clean_paths_omitted"`
-				ConflictPaths        []string                `json:"conflict_paths"`
-				ConflictPathsOmitted int                     `json:"conflict_paths_omitted"`
+				OverlayID            string                    `json:"overlay_id"`
+				UnknownOverlap       *api.WorkerUnknownOverlap `json:"unknown_overlap"`
+				Changed              *api.ChangedPathSummary   `json:"changed"`
+				CleanPaths           []string                  `json:"clean_paths"`
+				CleanPathsOmitted    int                       `json:"clean_paths_omitted"`
+				ConflictPaths        []string                  `json:"conflict_paths"`
+				ConflictPathsOmitted int                       `json:"conflict_paths_omitted"`
 			} `json:"entries"`
 		} `json:"overlay_merge_plan"`
 	}
@@ -384,6 +387,9 @@ func TestPackBoardToolBoundsMergePlanPathsAndUsesResultIdentity(t *testing.T) {
 		t.Fatalf("entries = %d, want 1", len(decoded.Plan.Entries))
 	}
 	e := decoded.Plan.Entries[0]
+	if u := e.UnknownOverlap; u == nil || len(u.Workers) != 1 || u.Workers[0] != "copy" || u.UnnamedCount != 2 {
+		t.Fatalf("unknown overlap %+v", u)
+	}
 	// Must NOT attach newer round's summary ("newer_round/file.go") to older overlay "r-old"!
 	if e.Changed == nil || e.Changed.Files != 200 {
 		t.Fatalf("older overlay got wrong summary (possibly attached newer round by worker name): %+v", e.Changed)

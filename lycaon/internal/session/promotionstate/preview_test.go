@@ -13,8 +13,15 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 		t.Fatalf("normalized rows = %+v", rows)
 	}
 	s.RecordPromotePathStatus("session", "job", rows)
-	s.RecordOverlayPreviewSummary("session", "job", &api.WorkerMergeResult{CleanPaths: []string{"b.go"}, PathStatus: rows, ConflictDigest: []api.WorkerPromoteConflictDigest{{Path: "a.go"}}})
-	_, _, _, clean, conflicts, ok := s.OverlayPreviewSnapshot("session", "job")
+	unknown := &api.WorkerUnknownOverlap{Workers: []string{"reader"}}
+	s.RecordOverlayPreviewSummary("session", "job", &api.WorkerMergeResult{UnknownOverlap: unknown, PromoteOrder: api.WorkerPromoteOrderUnknown, CleanPaths: []string{"b.go"}, PathStatus: rows, ConflictDigest: []api.WorkerPromoteConflictDigest{{Path: "a.go"}}})
+	unknown.Workers[0] = "changed"
+	snap, ok := s.OverlayPreviewSnapshot("session", "job")
+	if snap.UnknownOverlap == nil || snap.UnknownOverlap.Workers[0] != "reader" {
+		t.Fatal("input mutated retained names")
+	}
+	snap.UnknownOverlap.Workers[0] = "changed"
+	clean, conflicts := snap.CleanPaths, snap.ConflictPaths
 	if !ok || !reflect.DeepEqual(clean, []string{"b.go"}) || !reflect.DeepEqual(conflicts, []string{"a.go"}) {
 		t.Fatalf("preview clean=%v conflicts=%v available=%v", clean, conflicts, ok)
 	}
@@ -24,15 +31,16 @@ func TestPreviewRetainsConflictsAndClearsCompletedJobs(t *testing.T) {
 		t.Fatalf("board = %+v", board)
 	}
 	board[0].Paths[0].Path = "changed"
-	_, _, _, clean, _, _ = s.OverlayPreviewSnapshot("session", "job")
-	if clean[0] != "b.go" || s.PromotePathBoardLines("session")[0].Paths[0].Path != "a.go" {
+	snap, _ = s.OverlayPreviewSnapshot("session", "job")
+	clean = snap.CleanPaths
+	if snap.UnknownOverlap.Workers[0] != "reader" || clean[0] != "b.go" || s.PromotePathBoardLines("session")[0].Paths[0].Path != "a.go" {
 		t.Fatal("caller mutated retained preview")
 	}
 	s.ClearPromotePathStatus("session", "job")
 	if len(s.PromotePathBoardLines("session")) != 0 {
 		t.Fatal("completed job retained on board")
 	}
-	_, _, _, _, _, ok = s.OverlayPreviewSnapshot("session", "job")
+	_, ok = s.OverlayPreviewSnapshot("session", "job")
 	if ok {
 		t.Fatal("completed preview retained")
 	}

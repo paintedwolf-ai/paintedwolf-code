@@ -85,6 +85,7 @@ type boardToolOverlayMergePlanEntry struct {
 	CleanPathsOmitted    int                        `json:"clean_paths_omitted,omitempty"`
 	ConflictPaths        []string                   `json:"conflict_paths,omitempty"`
 	ConflictPathsOmitted int                        `json:"conflict_paths_omitted,omitempty"`
+	UnknownOverlap       *api.WorkerUnknownOverlap  `json:"unknown_overlap,omitempty"`
 	PromoteOrder         api.WorkerPromoteOrderKind `json:"promote_order,omitempty"`
 	PromoteAfter         []string                   `json:"promote_after,omitempty"`
 	BlockedBy            []string                   `json:"blocked_by,omitempty"`
@@ -184,6 +185,7 @@ func buildBoardToolView(view api.BoardView, lookup ChangedSummaryLookup) boardTo
 					ConflictPaths:        conflicts,
 					ConflictPathsOmitted: conflictsOmitted,
 					PromoteOrder:         e.PromoteOrder,
+					UnknownOverlap:       e.UnknownOverlap.Clone(),
 					PromoteAfter:         e.PromoteAfter,
 					BlockedBy:            e.BlockedBy,
 					PreviewStale:         e.PreviewStale,

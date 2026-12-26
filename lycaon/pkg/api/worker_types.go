@@ -172,6 +172,16 @@ const (
 	WorkerPromoteReasonSharedTarget       = "shared_target"
 )
 
+// Clone gives the recipient its own list of worker names.
+func (u *WorkerUnknownOverlap) Clone() *WorkerUnknownOverlap {
+	if u == nil {
+		return nil
+	}
+	out := *u
+	out.Workers = slices.Clone(u.Workers)
+	return &out
+}
+
 // WorkerPromoteOrderKind classifies how a clean overlay path relates to pending siblings.
 type WorkerPromoteOrderKind string
 
