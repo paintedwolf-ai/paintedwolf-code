@@ -134,15 +134,24 @@ func (tree *promotionTree) verifyRemoval(p *Promotion) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	whole := p.ManifestSHA256 != "" && (state == nil || !state.Removing)
+	if whole && tree.digest != p.ManifestSHA256 {
+		return errPreparedCopyChanged
+	}
 	plan, err := loadStageManifest(p)
+	if whole && errors.Is(err, os.ErrNotExist) {
+		if exists, statErr := promotionPathExists(stageFilePath(p, stageManifestFilename)); statErr != nil || exists {
+			return errors.Join(err, statErr)
+		}
+		// A digest-only save needs a draft identity for the final check.
+		tree.SourceID, err = fspath.EntryIdentity(p.SourcePath)
+		return err
+	}
 	if err != nil {
 		return err
 	}
 	tree.SourceID = plan.SourceID
-	if p.ManifestSHA256 != "" && (state == nil || !state.Removing) {
-		if tree.digest != p.ManifestSHA256 {
-			return errPreparedCopyChanged
-		}
+	if whole {
 		return nil
 	}
 	return tree.matches(plan, state, false)

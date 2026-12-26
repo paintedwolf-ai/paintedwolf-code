@@ -342,3 +342,42 @@ func TestSaveCompletesWhenCleanupCannotRenameExclusively(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelStagedSaveWithoutRecordFiles(t *testing.T) {
+	for _, change := range []string{"unchanged", "modified", "draft missing", "broken record"} {
+		t.Run(change, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+			store := f.reopen(t)
+			p, err := store.GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read staged save", err)
+			clearStageRecord(p)
+			switch change {
+			case "modified":
+				testutil.FailErr(t, "add file", os.WriteFile(filepath.Join(p.StagePath, "extra"), []byte("new"), 0o600))
+			case "draft missing":
+				testutil.FailErr(t, "move draft", os.Rename(f.source, f.source+".aside"))
+			case "broken record":
+				testutil.FailErr(t, "write broken record", os.Symlink("missing", stageFilePath(p, stageManifestFilename)))
+			}
+			before, err := workspace.TreeSHA256(t.Context(), p.StagePath)
+			testutil.FailErr(t, "inspect stage", err)
+			_, err = NewPromotionEngine(store, nil).Cancel(t.Context(), f.projectID)
+			if change == "unchanged" {
+				testutil.FailErr(t, "cancel staged save", err)
+				if _, err := os.Lstat(p.StagePath); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("stage still present: %v", err)
+				}
+				got, err := workspace.TreeSHA256(t.Context(), f.source)
+				if err != nil || got != f.digest {
+					t.Fatalf("draft after cancellation = %q, %v", got, err)
+				}
+			} else {
+				got, readErr := workspace.TreeSHA256(t.Context(), p.StagePath)
+				if err == nil || readErr != nil || got != before {
+					t.Fatalf("stage after cancellation = %q, %v, cancel error %v", got, readErr, err)
+				}
+			}
+		})
+	}
+}
