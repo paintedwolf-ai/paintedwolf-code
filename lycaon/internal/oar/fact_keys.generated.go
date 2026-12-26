@@ -891,6 +891,7 @@ var (
 	KeyWorkerRunPaused                          = NewFactKey[bool]("paintedwolf.worker_run_paused", oarcore.TypeBool)
 	KeyWorkerSpawnBlocked                       = NewFactKey[bool]("paintedwolf.worker_spawn_blocked", oarcore.TypeBool)
 	KeyWorkerSummaryPresent                     = NewFactKey[bool]("paintedwolf.worker_summary_present", oarcore.TypeBool)
+	KeyWorkerWorkspaceUnreadable                = NewFactKey[bool]("paintedwolf.worker_workspace_unreadable", oarcore.TypeBool)
 	KeyWorkersIdle                              = NewFactKey[bool]("paintedwolf.workers_idle", oarcore.TypeBool)
 	KeyWorkersInFlight                          = NewFactKey[int64]("paintedwolf.workers_in_flight", oarcore.TypeInt)
 	KeyWorkflowAllowedAgents                    = NewFactKey[[]string]("paintedwolf.workflow_allowed_agents", oarcore.TypeListString)

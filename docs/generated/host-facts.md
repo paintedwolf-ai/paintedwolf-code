@@ -12,7 +12,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 |---|---:|
 | OAR core facts | 6 |
 | OAR standard profile facts | 18 |
-| OAR host facts | 872 |
+| OAR host facts | 873 |
 | OAR observation functions | 7 |
 | Reader scalar facts | 97 |
 | Reader fact families | 6 |
@@ -919,6 +919,7 @@ This reference publishes schema, provenance, applicability, absence semantics, a
 | `paintedwolf.worker_run_paused` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INSTRUCT_WORKER_WAITING (copy)`, `INSTRUCT_WORKER_WAITING (next-steps)` |
 | `paintedwolf.worker_spawn_blocked` | `bool` | `internal/oar.WorkersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_WORKER_IN_FLIGHT` |
 | `paintedwolf.worker_summary_present` | `bool` | `internal/oar.GroundingFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `WORKER_SUMMARY_NO_ARTIFACT`, `WORKER_TURN_NO_PROSE` |
+| `paintedwolf.worker_workspace_unreadable` | `bool` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `INSTRUCT_WORKER_RECOVERING (copy)` |
 | `paintedwolf.workers_idle` | `bool` | `internal/oar.WorkersFacts` (`lycaon/internal/oar/context_facts.go`, `ledger_record`) | all applicable anchors | `occurrence` · `zero_default` · `authoritative` | `COORDINATOR_CLOSEOUT_NO_ANSWER`, `COORDINATOR_HOST_TURN_REQUIRES_WAIT`, `COORDINATOR_TASK_ENVELOPE_ECHO`, `PROGRESS_OPEN_BEFORE_CLOSEOUT`, `REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT`, `WORKFLOW_GATES_OPEN_BEFORE_CLOSEOUT` |
 | `paintedwolf.workers_in_flight` | `int` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `COORDINATOR_ORCHESTRATE_WRITE_DENIED (copy)` |
 | `paintedwolf.workflow_allowed_agents` | `list<string>` | `internal/oarcopy.DiagnosticFactsFromData` (`lycaon/internal/oarcopy/facts.go`, `diagnostic`) | all applicable anchors | `occurrence` · `zero_default` · `diagnostic` | `DISALLOWED_AGENT (copy)` |
