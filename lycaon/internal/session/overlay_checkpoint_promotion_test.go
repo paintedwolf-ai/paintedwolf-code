@@ -557,7 +557,7 @@ func TestChangedPathSummaryMatchesAcrossLiveCheckpointAndSealedOverlay(t *testin
 	dirManifest := checkpoint.Manifest{
 		CheckpointID: "cp-dir",
 		Entries: append(manifest.Entries, checkpoint.ManifestEntry{
-			Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "pkg"}, Kind: layeredfs.EntryDirectory,
+			Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "empty-dir"}, Kind: layeredfs.EntryDirectory,
 		}),
 	}
 	dirSummary, err := workercompletion.SummarizeChangedEntries(session.CheckpointManifestChangedEntries(dirManifest, roots), nil)

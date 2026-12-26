@@ -371,13 +371,17 @@ func TestBuildReturnsErrorWhenResultFilesUnavailable(t *testing.T) {
 	if _, err := overlayplan.Build("s", []api.WorkerTask{task}, overlayplan.Inputs{Latest: latest}); err == nil {
 		t.Fatal("expected error when ResultFiles resolver is nil")
 	}
-	if _, err := overlayplan.Build("s", []api.WorkerTask{task}, overlayplan.Inputs{
+	plan, err := overlayplan.Build("s", []api.WorkerTask{task}, overlayplan.Inputs{
 		Latest: latest,
 		ResultFiles: func(api.WorkerTask) (overlayplan.ResultFiles, error) {
 			return overlayplan.ResultFiles{}, errors.New("checkpoint unreadable")
 		},
-	}); err == nil {
-		t.Fatal("expected error when ResultFiles fails")
+	})
+	if err != nil {
+		t.Fatalf("Build with single unreadable result: %v", err)
+	}
+	if !plan.OverlapsUnknown || len(plan.Entries) != 1 || !plan.Entries[0].FilesUnread || len(plan.PromoteSequence) != 0 {
+		t.Fatalf("plan = %+v, want OverlapsUnknown=true FilesUnread=true empty PromoteSequence", plan)
 	}
 }
 
