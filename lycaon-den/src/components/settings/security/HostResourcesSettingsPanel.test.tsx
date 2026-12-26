@@ -56,8 +56,9 @@ const initial: HostResourcesResponse = {
   ],
 };
 
-function client(refresh = initial): LycaonClient {
+function client(refresh = initial, neverAsk = false): LycaonClient {
   return stubClient({
+    getApprovalsSettings: vi.fn().mockResolvedValue({ never_ask: neverAsk }),
     getHostResources: vi.fn().mockResolvedValue(initial),
     refreshHostResources: vi.fn().mockResolvedValue(refresh),
     updateHostResource: vi.fn().mockImplementation(async (_id, access) => ({
@@ -94,6 +95,36 @@ describe("HostResourcesSettingsPanel", () => {
     expect(confirmAndOpenExternalLink).toHaveBeenCalledWith(
       "https://docs.docker.com/reference/cli/docker/",
     );
+  });
+
+  it("shows an ask as it holds while approvals are off", async () => {
+    const asking = { ...initial, resources: initial.resources.map((item) => ({ ...item, access: "ask" as const, access_setting: "ask" as const })) };
+    const open = async (neverAsk: boolean) => {
+      const mock = client(initial, neverAsk);
+      vi.mocked(mock.getHostResources).mockResolvedValue(asking);
+      const view = render(() => <HostResourcesSettingsPanel client={mock} />);
+      fireEvent.click(await screen.findByTestId("resource-row-docker"));
+      return { view, select: await screen.findByTestId("resource-access-docker") };
+    };
+    const asks = await open(false);
+    const whileOn = asks.select.textContent;
+    asks.view.unmount();
+    const off = await open(true);
+    await waitFor(() => expect(off.select.textContent).not.toBe(whileOn));
+  });
+
+  it("surfaces approval settings load failures instead of showing ask as verified", async () => {
+    const asking = { ...initial, resources: initial.resources.map((item) => ({ ...item, access: "ask" as const, access_setting: "ask" as const })) };
+    const mock = client(initial, false);
+    vi.mocked(mock.getHostResources).mockResolvedValue(asking);
+    vi.mocked(mock.getApprovalsSettings).mockRejectedValue(new Error("approvals unavailable"));
+    render(() => <HostResourcesSettingsPanel client={mock} />);
+    fireEvent.click(await screen.findByTestId("resource-row-docker"));
+    const select = await screen.findByTestId("resource-access-docker");
+    await waitFor(() => {
+      expect(screen.getByText(/approvals unavailable|Approval settings could not be loaded/)).toBeTruthy();
+      expect(select.textContent).toContain("approval status unknown");
+    });
   });
 
   it("changes access through the lossless resource policy endpoint", async () => {

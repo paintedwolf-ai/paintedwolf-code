@@ -33,7 +33,7 @@ import { SettingsListPanel } from "../SettingsListPanel.tsx";
 import { SettingsListRow } from "../SettingsListRow.tsx";
 import { SettingsScopeLede } from "../SettingsScopeLede.tsx";
 import { overlayRel } from "../../../platform/files/overlay-dir.ts";
-import { HOST_RESOURCE_HOST_SUPPORT, HOST_RESOURCE_STATUS } from "../../../api/vocab.generated.ts";
+import { HOST_RESOURCE_ACCESS, HOST_RESOURCE_HOST_SUPPORT, HOST_RESOURCE_STATUS } from "../../../api/vocab.generated.ts";
 
 type Props = { client: LycaonClient; embedded?: boolean };
 
@@ -94,12 +94,30 @@ export function HostResourcesSettingsPanel(props: Props) {
     load: ({ client }) => client.getHostResources(),
   });
   const snapshot = query.value;
+  const approvals = createSurfaceQuery({
+    name: "host-resources-approvals",
+    source: () => ({ client: props.client, key: "device" }),
+    load: ({ client }) => client.getApprovalsSettings(),
+  });
+  const accessLabel = (access: HostResourceAccess) => {
+    if (access !== HOST_RESOURCE_ACCESS.ASK) return ACCESS_LABEL[access];
+    if (approvals.error()) return `${ACCESS_LABEL[access]} (approval status unknown)`;
+    return approvals.value()?.never_ask === true
+      ? `${ACCESS_LABEL[access]} (approvals are off)`
+      : ACCESS_LABEL[access];
+  };
   const [selectedId, setSelectedId] = createSignal<string>();
   const loading = query.loading;
   const [refreshing, setRefreshing] = createSignal(false);
   const [savingId, setSavingId] = createSignal<string>();
   const [actionError, setError] = createSignal<AppNotice | undefined>();
-  const error = () => actionError() ?? (query.error() ? catchNotice(query.cause(), "Host resources could not be loaded.") : undefined);
+  const error = () =>
+    actionError() ??
+    (query.error()
+      ? catchNotice(query.cause(), "Host resources could not be loaded.")
+      : approvals.error()
+        ? catchNotice(approvals.cause(), "Approval settings could not be loaded.")
+        : undefined);
   const catchNotice = (err: unknown, fallback: string) =>
     noticeFromCaught(err, APP_SCOPE, { title: fallback, message: fallback });
   let active = true;
@@ -255,7 +273,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                         secondary={resource.description}
                         status={
                           <span class="den-resource-status" data-status={resource.status}>
-                            {statusSummary(resource)} · {ACCESS_LABEL[resource.access]}
+                            {statusSummary(resource)} · {accessLabel(resource.access)}
                           </span>
                         }
                         onSelect={() => setSelectedId(resource.id)}
@@ -287,7 +305,7 @@ export function HostResourcesSettingsPanel(props: Props) {
                     <div><dt>Discovery</dt><dd>{reasonLabel(resource.reason)}</dd></div>
                     <div><dt>Host support</dt><dd>{resource.host_support.replaceAll("_", " ")}</dd></div>
                     <div><dt>Agent surfaces</dt><dd>{resource.surfaces.join(", ")}</dd></div>
-                    <div><dt>Access</dt><dd>{ACCESS_LABEL[resource.access]}</dd></div>
+                    <div><dt>Access</dt><dd>{accessLabel(resource.access)}</dd></div>
                     <div><dt>Model guidance</dt><dd>{PROMPT_LABEL[resource.prompt]}</dd></div>
                     <div><dt>Connection</dt><dd>{statusSummary(resource)}</dd></div>
                     <div><dt>Last checked</dt><dd>{new Date(resource.checked_at).toLocaleString()}</dd></div>
@@ -304,8 +322,8 @@ export function HostResourcesSettingsPanel(props: Props) {
                       disabled={savingId() === resource.id}
                       value={resource.access_setting}
                       options={[
-                        { value: "inherit", label: `Inherit (${ACCESS_LABEL[resource.access]})` },
-                        { value: "ask", label: "Ask before use" },
+                        { value: "inherit", label: `Inherit (${accessLabel(resource.access)})` },
+                        { value: HOST_RESOURCE_ACCESS.ASK, label: accessLabel(HOST_RESOURCE_ACCESS.ASK) },
                         { value: "deny", label: "Block" },
                       ]}
                       onValueChange={(value) =>

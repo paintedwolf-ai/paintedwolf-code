@@ -200,7 +200,7 @@ export function ApprovalsPanel(props: Props) {
                 <div class="den-approval-policy-rule__head">
                   <code>{rule.pattern}</code>
                   <span class="den-settings-badge" data-effect={rule.effect}>
-                    {APPROVALS_SETTINGS_COPY.managedRuleEffect(rule.effect)}
+                    {APPROVALS_SETTINGS_COPY.managedRuleEffect(rule.effect, neverAsk())}
                   </span>
                   <span class="den-settings-badge">
                     {APPROVALS_SETTINGS_COPY.managedRuleScope(rule.scope)}
@@ -439,7 +439,7 @@ export function ApprovalsPanel(props: Props) {
           data-testid="approvals-panel-detections"
         >
           <Show when={tab() === "detections"}>
-            <DetectionsPanel client={props.client} />
+            <DetectionsPanel client={props.client} approvalsOff={neverAsk()} />
           </Show>
         </div></Show>
     </div>

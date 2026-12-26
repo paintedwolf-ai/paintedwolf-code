@@ -101,6 +101,28 @@ describe("ApprovalsPanel", () => {
     expect(row.textContent).toContain("acme/policy");
   });
 
+  it("shows a rule's effect as it holds while approvals are off", () => {
+    const effects = (neverAsk: boolean) => {
+      const settingsStore = createSettingsStore({
+        ...INITIAL_SETTINGS_STATE,
+        approvals: approvals({
+          never_ask: neverAsk,
+          managed_rules: (["ask", "deny"] as const).map((effect) => ({
+            category: "command", pattern: `${effect}-command`, effect, scope: "device", unit_id: `rules/${effect}`, pack_id: "acme/policy",
+          })),
+        }),
+      });
+      const view = render(() => <ApprovalsPanel client={stubClient({})} settingsStore={settingsStore} />);
+      const shown = (["ask", "deny"] as const).map((effect) => screen.getByTestId(`approval-managed-rule-rules/${effect}`).textContent);
+      view.unmount();
+      return shown;
+    };
+    const [askOn, denyOn] = effects(false);
+    const [askOff, denyOff] = effects(true);
+    expect(askOff).not.toBe(askOn);
+    expect(denyOff).toBe(denyOn);
+  });
+
   it("persists the chosen posture without sending rules", async () => {
     const settingsStore = createSettingsStore({
       ...INITIAL_SETTINGS_STATE,
@@ -526,5 +548,27 @@ describe("ApprovalsPanel", () => {
     ));
 
     expect(screen.queryByTestId("approval-rejected")).toBeNull();
+  });
+
+  it("shows the detections approvals-off notice only while approvals are off", () => {
+    const client = stubClient({ listDetectionPacks: vi.fn().mockResolvedValue({ packs: [] }) });
+    const offStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({ never_ask: true }),
+    });
+    const offView = render(() => (
+      <ApprovalsPanel client={client} settingsStore={offStore} initialTab="detections" />
+    ));
+    expect(screen.getByTestId("detections-approvals-off")).toBeTruthy();
+    offView.unmount();
+
+    const onStore = createSettingsStore({
+      ...INITIAL_SETTINGS_STATE,
+      approvals: approvals({ never_ask: false }),
+    });
+    render(() => (
+      <ApprovalsPanel client={client} settingsStore={onStore} initialTab="detections" />
+    ));
+    expect(screen.queryByTestId("detections-approvals-off")).toBeNull();
   });
 });
