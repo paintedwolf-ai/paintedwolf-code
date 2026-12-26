@@ -65,9 +65,10 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 
 			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
 			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			f.queue.Branches.SetWorkerWorkspaceManager(wsMgr)
-			f.queue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-			f.queue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+			sqlQueue := f.queue.(*worker.SQLQueue)
+			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
+			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
 
 			var run *api.WorkflowRun
 			if tc.withWorkflow {
@@ -135,7 +136,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 						if err != nil {
 							return nil, err
 						}
-						branched, err := f.queue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
+						branched, err := sqlQueue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
 						if err != nil {
 							return nil, err
 						}
@@ -230,7 +231,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 					ExecutionTarget: api.ExecutionTargetLocal,
 				})
 				testutil.FailErr(t, "ClaimNext pending job", err)
-				branched, err := f.queue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
+				branched, err := sqlQueue.Branches.ClaimWorkerBranch(ctx, claimed.ID)
 				testutil.FailErr(t, "ClaimWorkerBranch pending job", err)
 				branched.ClaimToken = claimed.ClaimToken
 				if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == f.dir {
