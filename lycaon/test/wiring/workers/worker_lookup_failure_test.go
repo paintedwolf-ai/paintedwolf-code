@@ -5,8 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/agentdef"
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
+	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -89,8 +91,20 @@ func (r *instructionReads) Get(context.Context, string) (*api.WorkflowRun, error
 	return &api.WorkflowRun{WorkflowID: "implement", CurrentPhase: "execute"}, r.read("workflow")
 }
 
+type instructionProfile struct {
+	profiles.AgentProfileResolver
+	reads *instructionReads
+}
+
+func (p instructionProfile) Get(id string) (agentdef.Profile, error) {
+	if err := p.reads.read("profile"); err != nil {
+		return agentdef.Profile{}, err
+	}
+	return p.AgentProfileResolver.Get(id)
+}
+
 func TestWorkerInstructionReadStopsBeforeModel(t *testing.T) {
-	for _, name := range []string{"task", "record", "review", "workflow"} {
+	for _, name := range []string{"task", "profile", "record", "review", "workflow"} {
 		t.Run(name, func(t *testing.T) { checkInstructionRead(t, name) })
 	}
 }
@@ -123,6 +137,10 @@ func checkInstructionRead(t *testing.T, name string) {
 	reads := &instructionReads{fail: name, fault: fault}
 	loader := h.Workers.ContextLoader
 	loader.Records, loader.Runs = reads, reads
+	agents := loader.AgentsFor
+	loader.AgentsFor = func(sess *api.Session) profiles.AgentProfileResolver {
+		return instructionProfile{agents(sess), reads}
+	}
 	if name == "task" {
 		h.Sessions.Manager.Workers.Workspaces.SetTasks(&failFirstWorkspaceTaskRead{SQLQueue: q, job: id, fault: fault})
 	}

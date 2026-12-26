@@ -168,6 +168,13 @@ func TestReviewSubjectNamesResolvesSubjectWorkerAndResult(t *testing.T) {
 	if !ok || workerName != "parser" || resultID != "res-1" {
 		t.Fatalf("review subject names mismatch: worker=%q result=%q ok=%v", workerName, resultID, ok)
 	}
+	for _, damaged := range []string{`{"result_id":"res-1"}`, `{"result_id":"res-1","checkpoint_id":"cp-1","job_id":"missing"}`} {
+		_, err = database.ExecContext(t.Context(), "UPDATE worker_rounds SET review_subject_json=? WHERE job_id=?", damaged, revJob)
+		testutil.FailErr(t, "damage subject", err)
+		if _, _, ok, err := reviewSubjectNames(t.Context(), records, revJob); err == nil || ok {
+			t.Fatalf("damaged subject resolved=%v err=%v", ok, err)
+		}
+	}
 }
 
 func TestWorkerBaseRevisionLookup(t *testing.T) {

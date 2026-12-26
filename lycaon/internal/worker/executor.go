@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercloseout"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -144,7 +145,7 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 	if e.TouchPaths != nil {
 		touchPaths = e.TouchPaths.PhaseTouchPaths(ctx, parentID)
 	}
-	preambleReader, err := e.Sessions.WorkerRequestReader(ctx, parentID, task.ChildSessionID, agentType)
+	preambleReader, err := e.Sessions.WorkerRequestReader(workercontext.WithJob(ctx, task.ID), parentID, task.ChildSessionID, agentType)
 	if err != nil {
 		return api.WorkerResult{}, fmt.Errorf("worker task preamble reader: %w", err)
 	}

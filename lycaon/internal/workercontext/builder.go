@@ -83,7 +83,7 @@ func (c *CompositeWorkerContext) BuildWorkerPromptContext(ctx context.Context, c
 	_, source := workerworkspace.PromptSource(sess, task)
 	out.LegTools, err = resolveLegTools(toolpolicy.WithPythonSource(ctx, source), lister, agents, sess, agentType)
 	if err != nil {
-		return inject.WorkerLegContext{}, err
+		return inject.WorkerLegContext{}, fmt.Errorf("%w: worker profile: %w", workerworkspace.ErrTaskUnread, err)
 	}
 	legFiles, runID, err := c.instructions(ctx, sess, task, &out)
 	if err != nil {

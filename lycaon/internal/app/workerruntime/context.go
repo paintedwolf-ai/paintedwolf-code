@@ -97,16 +97,16 @@ func (r *Runtime) wireWorkerContext(deps Dependencies) error {
 	if err != nil {
 		return fmt.Errorf("playbooks: %w", err)
 	}
-	legToolLister := workercontext.LegToolListerFunc(func(ctx context.Context, sess *wire.Session, profileID string) ([]string, error) {
+	legToolLister := workercontext.LegToolListerFunc(func(ctx context.Context, sess *wire.Session, profileID string) []string {
 		if sess == nil {
-			return nil, nil
+			return nil
 		}
 		policy := deps.Sessions.Manager.Coordinator.Guards.Policy()
 		return offeredLegTools(
 			policy.ListForPrompt(ctx, sess, profileID),
 			deps.Sessions.Manager.Profiles.ProjectMachine(ctx, sess, profileID),
 			deps.Sessions.Manager.Processes.HasActionableWatches(ctx, sess.ID),
-		), nil
+		)
 	})
 	agentsForSession := func(sess *wire.Session) profiles.AgentProfileResolver {
 		if view := deps.Sessions.Manager.Catalog.ViewForSession(context.Background(), sess); view != nil {

@@ -59,12 +59,7 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) [
 	if parentID == "" {
 		return nil
 	}
-	ownJob := ""
-	if m.tasks != nil {
-		if task, ok := m.tasks.Get(workercontext.Job(ctx)); ok && task != nil {
-			ownJob = strings.TrimSpace(task.ID)
-		}
-	}
+	ownJob := workercontext.Job(ctx)
 	rows, err := m.calls.ListActiveReservations(ctx, parentID)
 	if err != nil || len(rows) == 0 {
 		return nil
