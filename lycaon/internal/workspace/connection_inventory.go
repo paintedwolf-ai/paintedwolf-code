@@ -93,6 +93,7 @@ func scanConnections(branchRoot string) (*connectionInventory, error) {
 type startupConnections struct {
 	mu      sync.Mutex
 	index   *connectionInventory
+	closed  bool
 	failed  bool
 	loading *startupCheck
 	pending map[string]discoveredView
