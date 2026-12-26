@@ -2,6 +2,7 @@ package sourcecatalog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
@@ -62,9 +64,49 @@ func writeInPlace(t *testing.T, path, body string) {
 }
 
 // Through the real filesystem watcher (without calling invalidation directly),
-// symbol search reflects in-place edits (same size and changed size), renames
-// over a file, agent-tool edits, and edits during a listing, while an
-// unchanged file is never parsed again.
+func sortedDeclarationNames(res declindex.DeclarationResult) []string {
+	names := make([]string, 0, len(res.Rows))
+	for _, row := range res.Rows {
+		names = append(names, row.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func queryDeclarationNames(t *testing.T, c *Catalog, root Root, scope FileScope, ext *countingDeclExtractor) []string {
+	t.Helper()
+	res, err := c.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
+		ProjectID: "proj",
+		Root:      root,
+		Scope:     scope,
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate declarations", err)
+	return sortedDeclarationNames(res)
+}
+
+func waitDeclarationNames(t *testing.T, desc string, c *Catalog, root Root, scope FileScope, ext *countingDeclExtractor, want ...string) {
+	t.Helper()
+	slices.Sort(want)
+	testutil.WaitFor(t, desc, func() bool {
+		res, err := c.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
+			ProjectID: "proj",
+			Root:      root,
+			Scope:     scope,
+			Extractor: ext,
+		})
+		if errors.Is(err, pagedview.ErrExpired) {
+			return false
+		}
+		testutil.FailErr(t, "enumerate declarations", err)
+		return slices.Equal(sortedDeclarationNames(res), want)
+	})
+}
+
+// TestLiveWatcherRefreshesDeclarationsAcrossEditModes exercises the real watcher
+// and verifies that declaration search reflects in-place edits (same size and
+// changed size), renames over a file, agent-tool edits, and edits during a
+// listing, while an unchanged file is never parsed again.
 func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	rootDir := t.TempDir()
 	root := Root{ID: "root", Path: rootDir}
@@ -98,26 +140,11 @@ func TestLiveWatcherRefreshesDeclarationsAcrossEditModes(t *testing.T) {
 	ext := &countingDeclExtractor{}
 	queryNames := func(scope FileScope) []string {
 		t.Helper()
-		res, err := catalog.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
-			ProjectID: "proj",
-			Root:      root,
-			Scope:     scope,
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "enumerate declarations", err)
-		names := make([]string, 0, len(res.Rows))
-		for _, row := range res.Rows {
-			names = append(names, row.Name)
-		}
-		slices.Sort(names)
-		return names
+		return queryDeclarationNames(t, catalog, root, scope, ext)
 	}
 	waitNames := func(desc string, want ...string) {
 		t.Helper()
-		slices.Sort(want)
-		testutil.WaitFor(t, desc, func() bool {
-			return slices.Equal(queryNames(FileScope{}), want)
-		})
+		waitDeclarationNames(t, desc, catalog, root, FileScope{}, ext, want...)
 	}
 
 	// Initial warm search parses both files once.
@@ -229,38 +256,26 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 	first.Trees.treeDir = treeDir
 	stopFirst := first.follow()
 	ext1 := &countingDeclExtractor{}
-	query := func(c *Catalog, ext *countingDeclExtractor) []string {
-		t.Helper()
-		res, err := c.Trees.EnumerateDeclarations(t.Context(), DeclarationQuery{
-			ProjectID: "proj",
-			Root:      root,
-			Extractor: ext,
-		})
-		testutil.FailErr(t, "enumerate declarations", err)
-		names := make([]string, 0, len(res.Rows))
-		for _, row := range res.Rows {
-			names = append(names, row.Name)
-		}
-		slices.Sort(names)
-		return names
-	}
-	if got := query(first, ext1); !slices.Equal(got, []string{"AlphaOne", "SteadySym"}) {
+	if got := queryDeclarationNames(t, first, root, FileScope{}, ext1); !slices.Equal(got, []string{"AlphaOne", "SteadySym"}) {
 		t.Fatalf("first process initial = %v", got)
 	}
 	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
-	testutil.WaitFor(t, "first process edit", func() bool {
-		return slices.Equal(query(first, ext1), []string{"BravoTwo", "SteadySym"})
-	})
+	waitDeclarationNames(t, "first process edit", first, root, FileScope{}, ext1, "BravoTwo", "SteadySym")
+	// Flush the platform watcher and debouncer so no trailing event from the
+	// first edit can arrive after the second process opens.
+	if st := repochange.SettleRootStatus(t.Context(), rootDir, 5*time.Second); st != repochange.SettleQuiet {
+		t.Fatalf("settle root after first edit = %v, want SettleQuiet", st)
+	}
 	stopFirst()
 	testutil.FailErr(t, "close first trees", first.Trees.Drain(t.Context()))
 
 	// Second process: open without any change — parses nothing.
 	second := New()
 	second.Trees.treeDir = treeDir
+	t.Cleanup(func() { testutil.FailErr(t, "drain second catalog", second.Drain(context.Background())) })
 	t.Cleanup(second.follow())
-	t.Cleanup(func() { _ = second.Trees.Drain(context.Background()) })
 	ext2 := &countingDeclExtractor{}
-	if got := query(second, ext2); !slices.Equal(got, []string{"BravoTwo", "SteadySym"}) {
+	if got := queryDeclarationNames(t, second, root, FileScope{}, ext2); !slices.Equal(got, []string{"BravoTwo", "SteadySym"}) {
 		t.Fatalf("reopened symbols = %v, want [BravoTwo SteadySym]", got)
 	}
 	if ext2.count("target.go") != 0 || ext2.count("unchanged.go") != 0 {
@@ -273,17 +288,11 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 	testutil.FailErr(t, "lstat before restart edit", err)
 	writeInPlace(t, targetPath, "DECL function DeltaSix\n")
 	testutil.FailErr(t, "restore mtime", os.Chtimes(targetPath, origInfo.ModTime(), origInfo.ModTime()))
-	testutil.WaitFor(t, "restarted process renamed symbol in-place edit", func() bool {
-		return slices.Equal(query(second, ext2), []string{"DeltaSix", "SteadySym"})
-	})
+	waitDeclarationNames(t, "restarted process renamed symbol in-place edit", second, root, FileScope{}, ext2, "DeltaSix", "SteadySym")
 	writeInPlace(t, targetPath, "DECL function DeltaSix\nDECL function RestartNew\n")
-	testutil.WaitFor(t, "restarted process new symbol in-place edit", func() bool {
-		return slices.Equal(query(second, ext2), []string{"DeltaSix", "RestartNew", "SteadySym"})
-	})
+	waitDeclarationNames(t, "restarted process new symbol in-place edit", second, root, FileScope{}, ext2, "DeltaSix", "RestartNew", "SteadySym")
 	writeInPlace(t, targetPath, "DECL function RestartNew\n")
-	testutil.WaitFor(t, "restarted process removed symbol in-place edit", func() bool {
-		return slices.Equal(query(second, ext2), []string{"RestartNew", "SteadySym"})
-	})
+	waitDeclarationNames(t, "restarted process removed symbol in-place edit", second, root, FileScope{}, ext2, "RestartNew", "SteadySym")
 	if ext2.count("unchanged.go") != 0 {
 		t.Fatalf("unchanged.go parsed %d times after restart edits, want 0", ext2.count("unchanged.go"))
 	}
