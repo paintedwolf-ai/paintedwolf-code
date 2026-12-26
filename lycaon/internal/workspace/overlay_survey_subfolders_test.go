@@ -33,6 +33,8 @@ func TestSurveyWalkListsOnlyDescendantsOfEachFolder(t *testing.T) {
 				testutil.FailErr(t, "create folder", os.Mkdir(filepath.Join(root, dir), 0o755))
 				testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(root, dir, file), []byte(dir), 0o644))
 			}
+			testutil.FailErr(t, "seed overlay", os.Mkdir(filepath.Join(root, ".paintedwolf"), 0o755))
+			testutil.FailErr(t, "seed overlay file", os.WriteFile(filepath.Join(root, ".paintedwolf", "settings"), []byte("overlay"), 0o644))
 			roots := []layeredfs.RootSpec{{ID: "r", TrunkPath: root, IsPrimary: true}}
 			core, err := layeredfs.New(layeredfs.Config{ViewID: "subfolders", BackingDir: t.TempDir(), Roots: roots})
 			testutil.FailErr(t, "create view", err)
@@ -103,22 +105,28 @@ func checkSurveyFolder(t *testing.T, dir string, want map[string]bool) {
 
 func checkPrunedSurvey(t *testing.T, root string, all map[string]bool) {
 	t.Helper()
-	for _, rule := range []string{"hidden", "denied", "skipped"} {
+	for _, rule := range []string{"hidden", "denied", "skipped", "depth"} {
 		t.Run(rule, func(t *testing.T) {
 			prune := func(rel string) bool {
 				if rule == "hidden" {
 					return strings.HasPrefix(rel, ".")
+				}
+				if rule == "depth" {
+					return true
 				}
 				return rel == "github" || rel == "d"
 			}
 			want := maps.Clone(all)
 			for rel := range all {
 				parent, _, nested := strings.Cut(rel, "/")
-				if prune(parent) && (nested || rule != "skipped") {
+				if prune(parent) && (nested || (rule != "skipped" && rule != "depth")) {
 					delete(want, rel)
 				}
 			}
 			opts := sandbox.SurveyOptions{IncludeHidden: rule != "hidden"}
+			if rule == "depth" {
+				opts.MaxDepth = 1
+			}
 			if rule == "denied" {
 				opts.Admit = func(rel, _ string, _ bool) bool { return !prune(rel) }
 			}
