@@ -182,7 +182,7 @@ func (p *sourceDirectoryProjection) invalidate(event repochange.Event) {
 func invalidatedSourceDirs(paths []string) map[string]struct{} {
 	dirs := make(map[string]struct{})
 	for _, raw := range paths {
-		rel := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(strings.TrimSpace(raw))), "/")
+		rel := strings.TrimPrefix(path.Clean("/"+filepath.ToSlash(raw)), "/")
 		if rel == "" || rel == "." {
 			return nil
 		}

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -92,7 +93,7 @@ func TestTheFactsNameWhatWasNotKeptAndWhy(t *testing.T) {
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(own, "file"), []byte("x\n"), 0o644))
 	gittest.InitCommit(t, own, "initial")
 	failed := errors.New("failed")
-	p := Prepared{command: &command{dirs: []string{own}}}
+	p := Prepared{command: &command{dirs: commandprogram.Fields{{Value: own}}}}
 	for name, tc := range map[string]struct {
 		kept privategit.KeepError
 		want map[string]any
