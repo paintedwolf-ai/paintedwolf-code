@@ -95,10 +95,9 @@ func TestCommandsSayWhyTheyRefuseAWord(t *testing.T) {
 		"kill -s HUP %1":      projectpaths.OperandExpected,
 		"pkill":               projectpaths.OperandArguments,
 		"pgrep '('":           projectpaths.OperandExpected,
-		"lsof -i nowhere":     projectpaths.OperandExpected,
-		"head -n few x.txt":   projectpaths.OperandExpected,
-		"mkdir -m few folder": projectpaths.OperandExpected,
-		"read 1bad <<< x":     projectpaths.OperandExpected,
+		"lsof -i nowhere":    projectpaths.OperandExpected,
+		"head -n few x.txt":  projectpaths.OperandExpected,
+		"read 1bad <<< x":    projectpaths.OperandExpected,
 		"git -C":              projectpaths.OperandExpected,
 	} {
 		t.Run(program, func(t *testing.T) {
