@@ -68,6 +68,7 @@ def observations(root, seconds, *, include_pressure=False):
     previous = {}
     previous_assignments = {}
     stamps = {}
+    last_pressure_mono = start_mono
     first = True
     while True:
         current = {}
@@ -101,7 +102,8 @@ def observations(root, seconds, *, include_pressure=False):
         }
         now_mono = time.monotonic()
         remaining = until - now_mono
-        if first or changes or assignment_changes or remaining <= 0:
+        pressure_due = include_pressure and (now_mono - last_pressure_mono) >= 10.0
+        if first or changes or assignment_changes or pressure_due or remaining <= 0:
             row = {"at": time.time(), "monotonic_delta": round(max(0.0, now_mono - start_mono), 6),
                    "changes": changes}
             if assignment_changes:
@@ -110,6 +112,7 @@ def observations(root, seconds, *, include_pressure=False):
                 pressure = _sample_pressure()
                 if pressure is not None:
                     row["pressure"] = pressure
+                    last_pressure_mono = now_mono
             yield row
         if remaining <= 0:
             return
