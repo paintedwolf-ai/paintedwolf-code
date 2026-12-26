@@ -79,7 +79,8 @@ func TestNavigationDrainSealsAdmissionAndJoinsReaders(t *testing.T) {
 	var resources navigationResources
 	root, release, err := resources.Acquire(t.Context(), t.TempDir())
 	testutil.FailErr(t, "acquire confined root", err)
-	idle := resources.Drain()
+	idle, navRoots := resources.Drain()
+	closeNavigationRoots(navRoots)
 	if idle == nil {
 		t.Fatal("drain did not retain the active reader")
 	}
