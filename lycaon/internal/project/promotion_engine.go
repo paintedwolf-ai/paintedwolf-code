@@ -36,6 +36,7 @@ type promotionFiles interface {
 	// FlushFolder makes the names in one folder stable.
 	FlushFolder(path string) error
 	Rename(from, to string) error
+	MoveDraft(from, to, identity string) error
 }
 
 type diskPromotionFiles struct{}
@@ -53,6 +54,10 @@ func (diskPromotionFiles) FlushFolder(path string) error {
 }
 
 func (diskPromotionFiles) Rename(from, to string) error { return os.Rename(from, to) }
+
+func (diskPromotionFiles) MoveDraft(from, to, identity string) error {
+	return fseffect.RenameGuarded(filepath.Dir(from), filepath.Base(from), filepath.Base(to), identity)
+}
 
 func NewPromotionEngine(registry Registry, initGit func(context.Context, string) error) *PromotionEngine {
 	return &PromotionEngine{registry: registry, initGit: initGit, files: diskPromotionFiles{}}
@@ -491,17 +496,15 @@ func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Pr
 	if err != nil || identity == "" {
 		return err
 	}
-	if err := fseffect.RenameGuarded(
-		filepath.Dir(promotion.SourcePath),
-		filepath.Base(promotion.SourcePath),
-		filepath.Base(moved),
-		identity,
-	); err != nil {
+	if err := e.files.MoveDraft(promotion.SourcePath, moved, identity); err != nil {
+		if errors.Is(err, fseffect.ErrUnsupported) {
+			return nil
+		}
 		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
 	_, err = e.removeUnchangedDraft(ctx, promotion, moved)
 	if err != nil {
-		restore := fseffect.RenameGuarded(filepath.Dir(moved), filepath.Base(moved), filepath.Base(promotion.SourcePath), identity)
+		restore := e.files.MoveDraft(moved, promotion.SourcePath, identity)
 		return errors.Join(err, restore)
 	}
 	return nil
