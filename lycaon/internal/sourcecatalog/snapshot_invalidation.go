@@ -380,8 +380,15 @@ func retireTreeStoreLocked(store projectionStore) (bool, func()) {
 	_ = index.observations.CancelAll()
 	_ = index.checkpoint.Drain()
 	index.pins.drained = true
-	_ = index.navigation.Drain()
-	return true, index.detachStructuresLocked(true)
+	_, navRoots := index.navigation.Drain()
+	closeStructures := index.detachStructuresLocked(true)
+	if len(navRoots) == 0 {
+		return true, closeStructures
+	}
+	return true, func() {
+		closeNavigationRoots(navRoots)
+		closeStructures()
+	}
 }
 
 // HoldRoot keeps a root's index store resident for an open view. Between reads

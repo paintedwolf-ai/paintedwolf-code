@@ -900,7 +900,9 @@ func TestNavigationAcquireOpensOutsideLockDuringDetachAndDrain(t *testing.T) {
 		t.Fatal("expected second in-flight navOpenCall after entering openRoot")
 	}
 
-	if idle := stuckStore.navigation.Drain(); idle != nil {
+	idle, navRoots := stuckStore.navigation.Drain()
+	closeNavigationRoots(navRoots)
+	if idle != nil {
 		t.Fatal("Drain returned non-nil idle channel with zero active users")
 	}
 	select {

@@ -149,7 +149,7 @@ func (n *navigationResources) Detach() *os.Root {
 	return nil
 }
 
-func (n *navigationResources) Drain() <-chan struct{} {
+func (n *navigationResources) Drain() (<-chan struct{}, []*os.Root) {
 	var toClose []*os.Root
 	var idle <-chan struct{}
 	n.mu.Lock()
@@ -171,10 +171,13 @@ func (n *navigationResources) Drain() <-chan struct{} {
 		idle = n.idle
 	}
 	n.mu.Unlock()
-	for _, r := range toClose {
+	return idle, toClose
+}
+
+func closeNavigationRoots(roots []*os.Root) {
+	for _, r := range roots {
 		_ = r.Close()
 	}
-	return idle
 }
 
 func (n *navigationResources) Retired() bool {

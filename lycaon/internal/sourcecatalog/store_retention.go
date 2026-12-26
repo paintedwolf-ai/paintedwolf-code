@@ -255,8 +255,13 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string) rootRetirem
 			}
 			index.pins.drained = true
 			closes = append(closes, index.detachStructuresLocked(true))
-			if idle := index.navigation.Drain(); idle != nil {
-				pending = append(pending, idle)
+			if idle, navRoots := index.navigation.Drain(); idle != nil || len(navRoots) > 0 {
+				if idle != nil {
+					pending = append(pending, idle)
+				}
+				if len(navRoots) > 0 {
+					closes = append(closes, func() { closeNavigationRoots(navRoots) })
+				}
 			}
 			if projectID == "" {
 				files = append(files, index.structureFile)
@@ -511,8 +516,13 @@ func (c *TreeStores) Drain(ctx context.Context) error {
 			}
 			index.pins.drained = true
 			closes = append(closes, index.detachStructuresLocked(true))
-			if idle := index.navigation.Drain(); idle != nil {
-				pending = append(pending, idle)
+			if idle, navRoots := index.navigation.Drain(); idle != nil || len(navRoots) > 0 {
+				if idle != nil {
+					pending = append(pending, idle)
+				}
+				if len(navRoots) > 0 {
+					closes = append(closes, func() { closeNavigationRoots(navRoots) })
+				}
 			}
 		}
 		if core.building {
