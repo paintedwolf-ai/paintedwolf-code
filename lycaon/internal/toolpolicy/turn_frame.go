@@ -10,11 +10,19 @@ import (
 type (
 	coordinatorTurnFrameContextKey struct{}
 	coordinatorSurfaceContextKey   struct{}
+	projectRootCountContextKey     struct{}
 )
 
 // WithCoordinatorTurnFrame binds one coordinator frame to a request.
 func WithCoordinatorTurnFrame(ctx context.Context, frame *inject.CoordinatorTurnFrame) context.Context {
 	return context.WithValue(ctx, coordinatorTurnFrameContextKey{}, frame)
+}
+
+// WithProjectRootCount binds a pre-read project root count without installing a
+// synthetic coordinator turn frame. A full CoordinatorTurnFrame takes precedence
+// when present.
+func WithProjectRootCount(ctx context.Context, count int) context.Context {
+	return context.WithValue(ctx, projectRootCountContextKey{}, count)
 }
 
 // WithCoordinatorSurface binds the active coordinator surface ID to a tool listing context.
@@ -35,14 +43,20 @@ func coordinatorSurfaceFromContext(ctx context.Context) string {
 }
 
 func coordinatorTurnFrameFromContext(ctx context.Context) (*inject.CoordinatorTurnFrame, bool) {
+	if ctx == nil {
+		return nil, false
+	}
 	frame, ok := ctx.Value(coordinatorTurnFrameContextKey{}).(*inject.CoordinatorTurnFrame)
 	return frame, ok && frame != nil
 }
 
-func coordinatorTurnFrameProjectRootCount(ctx context.Context) (int, bool) {
-	frame, ok := coordinatorTurnFrameFromContext(ctx)
-	if !ok {
+func projectRootCountFromContext(ctx context.Context) (int, bool) {
+	if ctx == nil {
 		return 0, false
 	}
-	return frame.ProjectRootCount, true
+	if frame, ok := coordinatorTurnFrameFromContext(ctx); ok {
+		return frame.ProjectRootCount, true
+	}
+	count, ok := ctx.Value(projectRootCountContextKey{}).(int)
+	return count, ok
 }

@@ -44,7 +44,9 @@ func capturePolicyFacts(ctx context.Context, deps EngineDeps, sess *api.Session)
 			facts.workflow = state
 		}
 		facts.postureRules = postureRulesForSession(ctx, deps, sess)
-		if deps.ProjectRootCount != nil && sess != nil {
+		if count, ok := projectRootCountFromContext(ctx); ok {
+			facts.projectRootCount = count
+		} else if deps.ProjectRootCount != nil && sess != nil {
 			count, err := deps.ProjectRootCount(ctx, sess)
 			if err != nil {
 				return facts, err

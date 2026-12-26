@@ -167,6 +167,83 @@ func TestProjectRootCountErrorPropagatesAndDoesNotSetRootless(t *testing.T) {
 	}
 }
 
+type staticPostureRegistry struct{ paths []string }
+
+func (s staticPostureRegistry) RulesPaths(api.SessionPosture) ([]string, error) {
+	return s.paths, nil
+}
+
+func TestWithProjectRootCountPreservesDepsPolicyFactsAndYieldsToTurnFrame(t *testing.T) {
+	rootCountCalls := 0
+	workflowCalls := 0
+	overlayCalls := 0
+	invoker := &filterRecordingInvoker{}
+	deps := EngineDeps{
+		ToolLister: invoker,
+		ProjectRootCount: func(context.Context, *api.Session) (int, error) {
+			rootCountCalls++
+			return 99, nil
+		},
+		Workflows: func(context.Context, string) (WorkflowSnapshot, error) {
+			workflowCalls++
+			return WorkflowSnapshot{
+				RunID:         "run-1",
+				Phase:         "implement",
+				ManifestRules: []string{"workflow-rule.yaml"},
+			}, nil
+		},
+		Postures: func(context.Context, *api.Session) (PostureRegistry, error) {
+			return staticPostureRegistry{paths: []string{"posture-rule.yaml"}}, nil
+		},
+		OverlayRootPaths: func(context.Context, *api.Session) []string {
+			overlayCalls++
+			return []string{"/workspace/root-a"}
+		},
+	}
+	sess := &api.Session{ID: "s1", ProjectID: "p1", Posture: "strict"}
+	ctx := WithProjectRootCount(t.Context(), 2)
+
+	facts, err := capturePolicyFacts(ctx, deps, sess)
+	if err != nil {
+		t.Fatalf("capturePolicyFacts: %v", err)
+	}
+	if facts.projectRootCount != 2 {
+		t.Fatalf("projectRootCount = %d, want 2", facts.projectRootCount)
+	}
+	if rootCountCalls != 0 {
+		t.Fatalf("ProjectRootCount called %d times, want 0", rootCountCalls)
+	}
+	if workflowCalls != 1 || facts.workflow.RunID != "run-1" || len(facts.workflow.ManifestRules) != 1 || facts.workflow.ManifestRules[0] != "workflow-rule.yaml" {
+		t.Fatalf("workflow facts lost under WithProjectRootCount: calls=%d workflow=%+v", workflowCalls, facts.workflow)
+	}
+	if len(facts.postureRules) != 1 || facts.postureRules[0] != "posture-rule.yaml" {
+		t.Fatalf("postureRules = %v, want [posture-rule.yaml]", facts.postureRules)
+	}
+	if overlayCalls != 1 || len(facts.overlayRootPaths) != 1 || facts.overlayRootPaths[0] != "/workspace/root-a" {
+		t.Fatalf("overlayRootPaths = %v (calls=%d), want [/workspace/root-a]", facts.overlayRootPaths, overlayCalls)
+	}
+
+	eng := NewEngine(deps)
+	_ = eng.ListForPrompt(ctx, sess, "coordinator")
+	if invoker.filter.ProjectRootCount != 2 || invoker.filter.Rootless {
+		t.Fatalf("ListForPrompt filter = %+v, want ProjectRootCount=2 Rootless=false", invoker.filter)
+	}
+
+	// A real CoordinatorTurnFrame takes precedence over WithProjectRootCount.
+	frameCtx := WithCoordinatorTurnFrame(WithProjectRootCount(t.Context(), 7), &inject.CoordinatorTurnFrame{ProjectRootCount: 3})
+	frameFacts, err := capturePolicyFacts(frameCtx, deps, sess)
+	if err != nil {
+		t.Fatalf("capturePolicyFacts with frame: %v", err)
+	}
+	if frameFacts.projectRootCount != 3 {
+		t.Fatalf("frame projectRootCount = %d, want 3", frameFacts.projectRootCount)
+	}
+	_ = eng.ListForPrompt(frameCtx, sess, "coordinator")
+	if invoker.filter.ProjectRootCount != 3 {
+		t.Fatalf("frame ListForPrompt ProjectRootCount = %d, want 3", invoker.filter.ProjectRootCount)
+	}
+}
+
 func TestListForPromptIncludesDeferredWhenInvokeWouldDeny(t *testing.T) {
 	inv := listInvoker{metas: []tools.ToolMeta{
 		{Name: "read"},

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/coordinator/guard"
-	"github.com/lycaon/lycaon/internal/coordinator/inject"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/coordinator/turnload"
 	"github.com/lycaon/lycaon/internal/decide"
@@ -126,7 +125,7 @@ func (m *Service) turnToolSets(ctx context.Context, sess *api.Session, profileID
 	if policy == nil {
 		return turnload.Surface{}, nil
 	}
-	listCtx := toolpolicy.WithCoordinatorTurnFrame(ctx, &inject.CoordinatorTurnFrame{ProjectRootCount: rootCount})
+	listCtx := toolpolicy.WithProjectRootCount(ctx, rootCount)
 	if guard.IsCoordinatorProfile(profileID) && surfaceID != "" {
 		listCtx = toolpolicy.WithCoordinatorSurface(listCtx, surfaceID)
 	}
