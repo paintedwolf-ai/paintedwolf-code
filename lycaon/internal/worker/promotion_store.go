@@ -49,12 +49,13 @@ func (p *PromotionStore) ReclaimExpiredMergeApply(ctx context.Context, jobID str
 	return p.store.ReclaimExpiredMergeApply(ctx, jobID)
 }
 
-// ListPendingOverlays returns completed jobs whose overlays await promotion.
-func (p *PromotionStore) ListPendingOverlays(ctx context.Context) ([]PendingOverlay, error) {
+// ListLandableOverlays returns finished write jobs whose overlays can still be
+// landed (including shelved results), oldest first.
+func (p *PromotionStore) ListLandableOverlays(ctx context.Context) ([]LandableOverlay, error) {
 	if p == nil || p.store == nil {
 		return nil, fmt.Errorf("promotion store not configured")
 	}
-	return p.store.ListPendingOverlays(ctx)
+	return p.store.ListLandableOverlays(ctx)
 }
 
 // ListMergeApplying returns job ids whose merge status is applying.

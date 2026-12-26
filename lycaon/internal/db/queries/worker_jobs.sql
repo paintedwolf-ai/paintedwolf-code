@@ -497,9 +497,10 @@ WHERE id = sqlc.arg(id) AND merge_status = 'applying'
 -- name: ListMergeApplyingWorkerJobIDs :many
 SELECT id FROM worker_jobs WHERE merge_status = 'applying' ORDER BY created_at, id;
 
--- ListPendingOverlayWorkerJobs names jobs whose overlay awaits a decision.
--- name: ListPendingOverlayWorkerJobs :many
-SELECT id, parent_session_id FROM undecided_worker_overlays
+-- ListLandableOverlayWorkerJobs names finished write jobs whose overlay can
+-- still be landed (including shelved results), for restoring ready cards at startup.
+-- name: ListLandableOverlayWorkerJobs :many
+SELECT id, parent_session_id FROM landable_worker_overlays
 ORDER BY created_at, id;
 
 -- SetWorkerJobProgress stores usage counters at a model-turn boundary.

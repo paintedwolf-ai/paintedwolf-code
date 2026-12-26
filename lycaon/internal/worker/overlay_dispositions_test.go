@@ -1405,6 +1405,11 @@ func TestShelvedOverlaysAcrossTerminalStatusesNotWaitingButLandable(t *testing.T
 			if len(pending) != 1 || pending[0].ID != jobID {
 				t.Fatalf("before shelve: pending = %+v, want [%s]", pending, jobID)
 			}
+			landableBefore, err := svcs.Promotions.ListLandableOverlays(ctx)
+			testutil.FailErr(t, "ListLandableOverlays before shelve", err)
+			if len(landableBefore) != 1 || landableBefore[0].JobID != jobID {
+				t.Fatalf("before shelve: landable = %+v, want [%s]", landableBefore, jobID)
+			}
 
 			// Shelve through the real workerrecords operation (merge_status stays 'pending').
 			_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "shelve"}, resID, workerrecords.Change{
@@ -1412,11 +1417,17 @@ func TestShelvedOverlaysAcrossTerminalStatusesNotWaitingButLandable(t *testing.T
 			})
 			testutil.FailErr(t, "SetChange shelved", err)
 
-			// After shelving: excluded from undecided_worker_overlays and ListPendingOverlayPromote.
+			// After shelving: excluded from undecided_worker_overlays and ListPendingOverlayPromote,
+			// but preserved in ListLandableOverlays so restart restores the same ready card.
 			pending, err = svcs.Tasks.ListPendingOverlayPromote(ctx, "parent-shelve")
 			testutil.FailErr(t, "ListPendingOverlayPromote after shelve", err)
 			if len(pending) != 0 {
 				t.Fatalf("after shelve: pending = %+v, want empty", pending)
+			}
+			landableAfter, err := svcs.Promotions.ListLandableOverlays(ctx)
+			testutil.FailErr(t, "ListLandableOverlays after shelve", err)
+			if len(landableAfter) != 1 || landableAfter[0].JobID != jobID {
+				t.Fatalf("after shelve: landable = %+v, want [%s] (same ready card across restart)", landableAfter, jobID)
 			}
 			var inUndecided, inLandable int
 			testutil.FailErr(t, "count undecided", store.QueryRowContext(ctx, `SELECT COUNT(*) FROM undecided_worker_overlays WHERE id = ?`, jobID).Scan(&inUndecided))
@@ -1435,6 +1446,17 @@ func TestShelvedOverlaysAcrossTerminalStatusesNotWaitingButLandable(t *testing.T
 			testutil.FailErr(t, "BeginWorkerJobMergeApply shelved", err)
 			if n != 1 {
 				t.Fatalf("BeginWorkerJobMergeApply on shelved overlay claimed %d rows, want 1", n)
+			}
+
+			// Landed and rejected overlays are excluded from ListLandableOverlays (no ready card after restart).
+			for _, settledMerge := range []string{"merged", "rejected"} {
+				_, err = store.ExecContext(ctx, `UPDATE worker_jobs SET merge_status = ? WHERE id = ?`, settledMerge, jobID)
+				testutil.FailErr(t, "mark "+settledMerge, err)
+				landableSettled, err := svcs.Promotions.ListLandableOverlays(ctx)
+				testutil.FailErr(t, "ListLandableOverlays after "+settledMerge, err)
+				if len(landableSettled) != 0 {
+					t.Fatalf("after %s: landable = %+v, want empty", settledMerge, landableSettled)
+				}
 			}
 		})
 	}

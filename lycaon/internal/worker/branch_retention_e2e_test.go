@@ -30,6 +30,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -778,5 +779,86 @@ func TestMergePlanPreservesSharedFileAcrossClearAndRebuild(t *testing.T) {
 	}
 	if _, err := session.InspectOverlayChanges(ctx, missingTask, nil, ""); !errors.Is(err, session.ErrOverlayWorkspaceUnavailable) {
 		t.Fatalf("InspectOverlayChanges(missing) err = %v, want ErrOverlayWorkspaceUnavailable", err)
+	}
+
+	// Shelving a dependency makes an earlier preview stale; previewing again omits the
+	// shelved sibling and makes the remaining entry recommended again.
+	records := workerrecords.New(database)
+	actor := workerrecords.Actor{SessionID: "parent-clear", Role: workerrecords.RoleCoordinator, PrincipalID: "parent-clear"}
+	seedWorkerResult := func(name, jobID, resID string) {
+		t.Helper()
+		w, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "w-" + name}, workerrecords.WorkerSpec{Name: name, AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite})
+		testutil.FailErr(t, "CreateWorker "+name, err)
+		_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, jobID)
+		testutil.FailErr(t, "running "+jobID, err)
+		_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "r-" + name}, w.WorkerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
+		testutil.FailErr(t, "AdmitRound "+name, err)
+		_, err = database.ExecContext(ctx, `UPDATE worker_jobs SET status = 'complete' WHERE id = ?`, jobID)
+		testutil.FailErr(t, "complete "+jobID, err)
+		_, err = database.ExecContext(ctx, `INSERT OR IGNORE INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', '2026-01-01T00:00:00Z')`, resID, jobID)
+		testutil.FailErr(t, "insert result "+resID, err)
+		_, err = database.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:00:00Z', checkpoint_id = ? WHERE job_id = ?`, "cp-"+name, jobID)
+		testutil.FailErr(t, "settle round "+name, err)
+	}
+	seedWorkerResult("worker-a", taskA.ID, "res-a")
+	seedWorkerResult("worker-b", taskB.ID, "res-b")
+
+	// Preview B while A is open -> B references A in its preview snapshot.
+	prevB1, err := merge.PreviewForSession(ctx, "parent-clear", taskB.ID, "summary", nil)
+	testutil.FailErr(t, "preview B before shelve", err)
+	snapB := overlayplan.PreviewSnapshot{PromoteOrder: prevB1.PromoteOrder, PromoteAfter: prevB1.PromoteAfter, BlockedBy: prevB1.BlockedBy}
+	if len(snapB.PromoteAfter) == 0 && len(snapB.BlockedBy) == 0 {
+		// Force a recorded dependency on A when both edit shared.go identically in fixture.
+		snapB = overlayplan.PreviewSnapshot{PromoteOrder: api.WorkerPromoteOrderCleanAfter, PromoteAfter: []string{taskA.ID}}
+	}
+
+	// Shelve A -> remaining undecided list has only B, and B's old preview is stale.
+	_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "shelve-a"}, "res-a", workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: "later"})
+	testutil.FailErr(t, "shelve A", err)
+	pendingAfterShelve, err := svcs.Tasks.ListPendingOverlayPromote(ctx, "parent-clear")
+	testutil.FailErr(t, "ListPendingOverlayPromote after shelve A", err)
+	if len(pendingAfterShelve) != 1 || pendingAfterShelve[0].ID != taskB.ID {
+		t.Fatalf("pending after shelve A = %+v, want only [%s]", pendingAfterShelve, taskB.ID)
+	}
+	planStale, err := overlayplan.Build("parent-clear", pendingAfterShelve, overlayplan.Inputs{
+		Preview: func(_, id string) (overlayplan.PreviewSnapshot, bool) {
+			return snapB, id == taskB.ID
+		},
+		Latest: map[string]overlayplan.LatestResult{
+			taskA.ID: {Worker: "worker-a", Handle: "res-a", Ordinal: 1, CanPromote: false, Dispo: "shelved"},
+			taskB.ID: {Worker: "worker-b", Handle: "res-b", Ordinal: 1, CanPromote: true},
+		},
+		ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+			paths, err := session.InspectOverlayChanges(ctx, &task, nil, "")
+			return overlayplan.ResultFiles{Paths: paths}, err
+		},
+	})
+	testutil.FailErr(t, "Build stale plan after shelve A", err)
+	if !planStale.Entries[0].PreviewStale {
+		t.Fatalf("expected stale preview after dependency A shelved, got %+v", planStale.Entries[0])
+	}
+
+	// Preview B again -> shelved A is omitted, so B is independent and recommended again.
+	prevB2, err := merge.PreviewForSession(ctx, "parent-clear", taskB.ID, "summary", nil)
+	testutil.FailErr(t, "preview B after shelve A", err)
+	if len(prevB2.PromoteAfter) != 0 || len(prevB2.BlockedBy) != 0 {
+		t.Fatalf("re-preview B after shelve A still referenced A: order=%s after=%v blocked=%v", prevB2.PromoteOrder, prevB2.PromoteAfter, prevB2.BlockedBy)
+	}
+	planFresh, err := overlayplan.Build("parent-clear", pendingAfterShelve, overlayplan.Inputs{
+		Preview: func(_, id string) (overlayplan.PreviewSnapshot, bool) {
+			return overlayplan.PreviewSnapshot{PromoteOrder: prevB2.PromoteOrder, PromoteAfter: prevB2.PromoteAfter, BlockedBy: prevB2.BlockedBy}, id == taskB.ID
+		},
+		Latest: map[string]overlayplan.LatestResult{
+			taskA.ID: {Worker: "worker-a", Handle: "res-a", Ordinal: 1, CanPromote: false, Dispo: "shelved"},
+			taskB.ID: {Worker: "worker-b", Handle: "res-b", Ordinal: 1, CanPromote: true},
+		},
+		ResultFiles: func(task api.WorkerTask) (overlayplan.ResultFiles, error) {
+			paths, err := session.InspectOverlayChanges(ctx, &task, nil, "")
+			return overlayplan.ResultFiles{Paths: paths}, err
+		},
+	})
+	testutil.FailErr(t, "Build fresh plan after re-preview B", err)
+	if planFresh.Entries[0].PreviewStale || !slices.Equal(planFresh.PromoteSequence, []string{"res-b"}) {
+		t.Fatalf("fresh plan after re-preview B = %+v, want PreviewStale=false PromoteSequence=[res-b]", planFresh)
 	}
 }
