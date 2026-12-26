@@ -776,7 +776,7 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 		t.Helper()
 		_, err := f.records.CreateWorker(t.Context(), f.coord, workerrecords.Op{ID: "plan"}, workerrecords.WorkerSpec{
 			Name: "planned", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead,
-			BlueprintPath: "plan.md", WorkflowWorkID: "leg-1", ResultsAhead: &plannedAhead,
+			BlueprintPath: "plan.md", WorkflowWorkID: "leg-1", ResultsAhead: &plannedAhead, Files: []string{"plan.go"},
 			Charter: api.WorkerTaskCharter{Goal: "look", DoneWhen: []string{"seen"}},
 		})
 		testutil.FailErr(t, "plan worker", err)
@@ -851,6 +851,53 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 					t.Fatalf("planned start overwrote results_ahead: %+v", fromRow.Planned)
 				}
 			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name  string
+		files any
+		field string
+		want  []string
+	}{
+		{"omitted", nil, "", []string{"plan.go"}},
+		{"empty", []any{}, "", []string{}},
+		{"supplied", []any{" other.go "}, "", []string{"other.go"}},
+		{"object", map[string]any{}, "files", nil},
+		{"mixed", []any{"other.go", 42}, "files[1]", nil},
+		{"blank", []any{"  "}, "files[0]", nil},
+		{"empty path", []any{""}, "files[0]", nil},
+	} {
+		t.Run("files "+tc.name, func(t *testing.T) {
+			f := newRowsFixture(t)
+			planWorker(t, f)
+			args := map[string]any{"workflow_work_id": "leg-1"}
+			if tc.files != nil {
+				args["files"] = tc.files
+			}
+			check := func(path string, start PreparedStart, err error) {
+				t.Helper()
+				if tc.field != "" {
+					reject := toolrejection.AsToolReject(err)
+					if reject == nil || reject.Code != policycode.ToolArgsInvalid || reject.Data["field"] != tc.field {
+						t.Errorf("%s: got %+v, want refusal at %s", path, err, tc.field)
+					}
+					return
+				}
+				testutil.FailErr(t, path, err)
+				if !slices.Equal(start.Task.Files, tc.want) {
+					t.Errorf("%s: files %v, want %v", path, start.Task.Files, tc.want)
+				}
+			}
+			tctx := f.toolContext("files")
+			req, err := newStartRequest(args, tctx)
+			testutil.FailErr(t, "task arguments", err)
+			start, err := f.rows.starts.Prepare(t.Context(), req)
+			check("task", start, err)
+			preparer := WorkerRowPreparer{Rows: f.rows, Tool: tctx}
+			row := recordrelations.WriteRequest{Relation: recordrelations.Workers, Operation: "workers.insert", Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, args)}
+			start, err = preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
+			check("row", start, err)
 		})
 	}
 
