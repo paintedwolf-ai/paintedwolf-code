@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolexecution"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/worker/workertest"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -54,6 +56,33 @@ func TestBeforeWorkerWriteRejectsReadScopedMutation(t *testing.T) {
 	}
 	if reject.Code != policycode.TaskScopeReadMutationDenied {
 		t.Fatalf("code = %q want %q", reject.Code, policycode.TaskScopeReadMutationDenied)
+	}
+}
+
+func TestReadWorkerNativeWriteRefusedBeforeTouch(t *testing.T) {
+	mgr, ctx := readScopedWorkerManager(t, "job-read", api.TaskScopeModeRead)
+	dir := t.TempDir()
+	child := &api.Session{ID: "child", ParentSessionID: "parent"}
+	tctx, err := mgr.Workers.Workspaces.Enrich(ctx, child, tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "job-read", Agent: "implementer"},
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "p", Path: dir, IsPrimary: true}}, ActiveRootID: "p"},
+	})
+	testutil.FailErr(t, "enrich read worker", err)
+	write := native.WriteTool{Boundary: sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID:    "implementer",
+		Tools: map[string]bool{"write": true},
+	}})}
+	for _, path := range []string{"item.txt", " "} {
+		_, err := write.Run(ctx, map[string]any{"path": path, "content": "new"}, tctx)
+		var reject *toolrejection.ToolReject
+		if !errors.As(err, &reject) || reject.Code != policycode.ReadOnlyWriteDenied {
+			t.Errorf("native write %q returned %v", path, err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	testutil.FailErr(t, "inspect project", err)
+	if touches := mgr.Workers.Workspaces.Touches.Paths("job-read"); len(entries) != 0 || len(touches) != 0 {
+		t.Fatalf("read worker left files %v or touches %q", entries, touches)
 	}
 }
 
