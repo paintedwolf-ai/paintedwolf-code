@@ -80,9 +80,12 @@ func newWorkerFolder(t *testing.T, mounted bool, sourceIDs ...string) *workerFol
 	})
 	testutil.FailErr(t, "open recovery", err)
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithRecovery(coordinator).WithPrivateGit(privateGit)
+	t.Cleanup(manager.CloseRecovery)
+	ctx := t.Context()
+	_, err = manager.RecoverWorkerViews(ctx)
+	testutil.FailErr(t, "discover existing views before creating a worker", err)
 	// A worker keeps one folder over its rounds, and each round runs under a job of its own.
 	const folder, job = "worker.1", "job-of-a-round"
-	ctx := t.Context()
 	binding, layout, err := manager.CreateWorkerBranch(ctx, sources, sourceIDs[0], folder)
 	testutil.FailErr(t, "create worker folder", err)
 	t.Cleanup(func() {
