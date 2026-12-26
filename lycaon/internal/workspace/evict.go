@@ -163,7 +163,10 @@ func (m *Manager) rebuildWorkerWorkspace(ctx context.Context, branchRoot string,
 			}); err != nil {
 				return SandboxLayout{}, err
 			}
-			meta.Release.Evicted = true
+			meta, err = LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
+			if err != nil {
+				return SandboxLayout{}, err
+			}
 		} else if err != nil {
 			return SandboxLayout{}, err
 		}
