@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testvolume"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -97,5 +98,76 @@ func (f *layeredWorkerFixture) reconcileAttachedProject(t *testing.T) {
 	removed, err := workspace.ReconcileStaleSandboxes(t.Context(), f.branches, f.source, f.manager.SettleBranchRuntime, workerrecords.New(f.db).ReferencedBranchNames)
 	if err != nil || removed != 0 {
 		t.Fatalf("reconcile attached project: removed=%d err=%v", removed, err)
+	}
+}
+
+func TestRejectClearedWorker(t *testing.T) {
+	for _, scenario := range []string{"local", "offline", "replacement"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := t.Context()
+			selector := platform.NewSelector(platform.Config{})
+			selector.Confinement = nil
+			var f *layeredWorkerFixture
+			var volume *testvolume.Volume
+			if scenario == "offline" {
+				var ran bool
+				volume, ran = testvolume.New(t, testvolume.Movable)
+				if ran {
+					return
+				}
+				f = layeredWorkerAt(t, selector, volume.Dir(t, "project"), workspace.Filesystem{CloneFile: testvolume.CopyAsClone})
+			} else {
+				f = newLayeredWorkerFixture(t, selector)
+			}
+			task := f.claim(t)
+			root := task.WorkspaceRoot
+			dir := enginepaths.MetaDirForBranchRoot(root)
+			testutil.FailErr(t, "edit worker", os.WriteFile(filepath.Join(root, "main.go"), []byte("package change\n"), 0o644))
+			if won, err := f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete"}); err != nil || !won {
+				t.Fatalf("complete: won=%v err=%v", won, err)
+			}
+			testutil.FailErr(t, "reclaim sealed folder", f.queue.Branches.EvictBranch(ctx, root))
+			if _, err := os.Lstat(root); !os.IsNotExist(err) {
+				t.Fatalf("cleared folder: %v", err)
+			}
+			if volume != nil {
+				if enginepaths.WorkerPlacementFolderOf(root) == "" {
+					t.Fatal("worker not placed with project")
+				}
+				volume.Eject(t)
+			}
+			if scenario == "replacement" {
+				testutil.FailErr(t, "replace tree", os.Mkdir(root, 0o700))
+				testutil.FailErr(t, "add new work", os.WriteFile(filepath.Join(root, "new"), []byte("unique"), 0o600))
+			}
+			svc := &MergeService{Queue: f.queue.reads, Branches: f.queue.Branches, Store: f.promotions, Workspace: f.manager, DataDir: t.TempDir()}
+			_, err := svc.RejectOverlay(ctx, task.ParentSessionID, task.ID, "discard")
+			testutil.FailErr(t, "reject", err)
+			restart := func(wantOwner bool) {
+				t.Helper()
+				b := NewSQLServices(f.db, 1).Queue.Branches
+				testutil.FailErr(t, "resume releases", b.ReleaseDisposedBranches(ctx))
+				names, err := workerrecords.New(f.db).ReferencedBranchNames(ctx)
+				testutil.FailErr(t, "read owners", err)
+				if _, ok := names[task.ID]; ok != wantOwner {
+					t.Fatalf("after restart owners=%v want retained=%v", names, wantOwner)
+				}
+			}
+			if volume != nil {
+				restart(true)
+				volume.Remount(t)
+				if _, err := workspace.LoadJobMeta(dir); err != nil {
+					t.Fatalf("lost metadata while offline: %v", err)
+				}
+			}
+			restart(scenario == "replacement")
+			_, err = workspace.ReconcileStaleSandboxes(ctx, f.branches, f.source, f.manager.SettleBranchRuntime, workerrecords.New(f.db).ReferencedBranchNames)
+			testutil.FailErr(t, "sweep", err)
+			if scenario == "replacement" {
+				assertFileContent(t, filepath.Join(root, "new"), "unique")
+			} else if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+				t.Fatalf("metadata after release: %v", err)
+			}
+		})
 	}
 }
