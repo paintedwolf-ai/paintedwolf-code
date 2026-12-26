@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -306,32 +307,68 @@ func TestEditorSavesOnlyTheSelectedName(t *testing.T) {
 	if filepath.Separator != '\\' {
 		names = append(names, `a\b`)
 	}
-	for _, path := range names {
-		t.Run(fmt.Sprintf("%q", path), func(t *testing.T) {
-			f := newExternalFixture(t, map[string]string{"z": "other\n", path: "selected\n"})
-			doc, err := f.service.Open(t.Context(), f.project, path, f.rootID, "", "window", nil)
+	for _, name := range names {
+		for _, order := range []string{"land-open-save", "open-land-save", "open-save-land"} {
+			t.Run(fmt.Sprintf("%q/%s", name, order), func(t *testing.T) {
+				checkEditorLandingOrder(t, name, order)
+			})
+		}
+	}
+}
+
+func checkEditorLandingOrder(t *testing.T, name, order string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newExternalFixture(t, map[string]string{"z": "other\n", name: "selected\n"})
+	other := f.open(t, "z")
+	var doc *Document
+	want := "selected\n"
+	for _, step := range strings.Split(order, "-") {
+		var err error
+		switch step {
+		case "open":
+			doc, err = f.service.Open(ctx, f.project, name, f.rootID, "", "window", nil)
 			testutil.FailErr(t, "open selected name", err)
-			if doc.Path != path || doc.Draft != "selected\n" {
-				t.Errorf("opened %q as %q with bytes %q", path, doc.Path, doc.Draft)
+		case "land":
+			hold := holdPromoted(t, f, name)
+			want = "landed\n"
+			f.write(t, name, want)
+			results := promote(t, f, hold, promotedSync(f, name, 2))
+			if doc != nil && results[PathRef{RootID: f.rootID, Path: name}].DocumentID != doc.ID {
+				t.Fatalf("landing missed document %q: %+v", name, results)
 			}
-			doc, err = f.service.ReplaceSnapshot(t.Context(), doc.ID, f.project.ID, SnapshotReplacement{
+		case "save":
+			want = "saved\n"
+			doc, err = f.service.ReplaceSnapshot(ctx, doc.ID, f.project.ID, SnapshotReplacement{
 				DocumentCommand: DocumentCommand{ClientID: "window", OperationID: uuid.NewString(), ExpectedRevision: doc.Revision},
-				Content:         "saved\n",
+				Content:         want,
 				EOL:             "lf",
 			})
 			testutil.FailErr(t, "edit selected document", err)
-			_, err = f.service.Save(t.Context(), f.project, doc.ID, "window", uuid.NewString(), "", 0, doc.Revision)
-			if err != nil {
-				t.Errorf("save selected document: %v", err)
+			_, err = f.service.Save(ctx, f.project, doc.ID, "window", uuid.NewString(), "", 0, doc.Revision)
+			testutil.FailErr(t, "save selected document", err)
+		default:
+			t.Fatalf("unknown step %q", step)
+		}
+		if doc != nil {
+			doc, err = f.store.Get(ctx, doc.ID)
+			testutil.FailErr(t, "read selected document", err)
+			if doc.Path != name || doc.Draft != want {
+				t.Fatalf("after %s: selected %q, got %q with %q", step, name, doc.Path, doc.Draft)
 			}
-			for name, want := range map[string]string{"z": "other\n", path: "saved\n"} {
-				body, err := os.ReadFile(filepath.Join(f.root, name))
-				testutil.FailErr(t, "read project after save", err)
-				if string(body) != want {
-					t.Errorf("after saving %q file %q contains %q, want %q", path, name, body, want)
-				}
+		}
+		neighbour, err := f.store.Get(ctx, other.ID)
+		testutil.FailErr(t, "read neighbour", err)
+		if neighbour.Draft != other.Draft || neighbour.Revision != other.Revision {
+			t.Fatalf("after %s: changed neighbour %q", step, other.Path)
+		}
+		for path, content := range map[string]string{"z": other.Draft, name: want} {
+			body, err := os.ReadFile(filepath.Join(f.root, path))
+			testutil.FailErr(t, "read project file", err)
+			if string(body) != content {
+				t.Fatalf("after %s: file %q contains %q, want %q", step, path, body, content)
 			}
-		})
+		}
 	}
 }
 

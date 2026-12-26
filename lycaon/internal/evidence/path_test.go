@@ -109,3 +109,22 @@ func boolPtrStr(p *bool) string {
 	}
 	return "false"
 }
+
+func TestRecordedAndCitedNamesShareTheProjectBoundary(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range []string{" z", "z"} {
+		testutil.FailErr(t, "write neighbour", os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600))
+	}
+	_, recorded, ok := evidence.ResolveRecordedAbs(dir, " z")
+	_, cited, citationOK := evidence.ResolveCitationAbs(dir, " z")
+	if !ok || !citationOK || recorded != " z" || cited != "z" {
+		t.Fatalf("recorded name %q (%t), citation %q (%t)", recorded, ok, cited, citationOK)
+	}
+	outside := t.TempDir()
+	testutil.FailErr(t, "link outside", os.Symlink(outside, filepath.Join(dir, "out")))
+	for _, name := range []string{"out/file", "../file", "z\x00"} {
+		if _, _, ok := evidence.ResolveRecordedAbs(dir, name); ok {
+			t.Errorf("accepted unsafe recorded address %q", name)
+		}
+	}
+}
