@@ -295,7 +295,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	// A failed commit restores the target before PromoteOverlay returns.
 	_, err = fixture.db.ExecContext(t.Context(), `CREATE TRIGGER reject_stacked_completion BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status='merged' BEGIN SELECT RAISE(ABORT, 'injected'); END`)
 	testutil.FailErr(t, "install commit fault", err)
-	if _, err := svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}); err == nil {
+	if _, err := svc.PromoteOverlay(t.Context(), child.ParentSessionID, child.ID, api.PromoteOverlayInput{}); err == nil {
 		t.Fatal("promotion ignored its commit failure")
 	}
 	assertOriginalTarget(t)
@@ -307,7 +307,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	// A crash after every effect leaves a record that startup rolls back; nothing waits on a retry.
 	hook.crash = true
-	crashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{}) })
+	crashDuring(t, func() { _, _ = svc.PromoteOverlay(t.Context(), child.ParentSessionID, child.ID, api.PromoteOverlayInput{}) })
 	assertFileHolds(t, filepath.Join(fixture.source, "child.go"), "package child\n")
 	hook.crash = false
 	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
@@ -316,7 +316,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))
 	assertOriginalTarget(t)
 
-	result, err := restarted.PromoteOverlay(t.Context(), "", child.ID, api.PromoteOverlayInput{})
+	result, err := restarted.PromoteOverlay(t.Context(), child.ParentSessionID, child.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "promote after recovery", err)
 	if result.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("status = %s", result.Status)
