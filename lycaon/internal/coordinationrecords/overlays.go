@@ -116,28 +116,27 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if item.onlySelfWorker && workerID != d.WorkerID {
 			continue
 		}
-			if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
-				continue
-			}
-			k := key{overlayID: overlayID, rootID: rootID, path: p}
-			if seen[k] {
-				continue
-			}
-			seen[k] = true
-			changeKind := strings.TrimSpace(e.ChangeKind)
-			if changeKind == "" {
-				changeKind = "unknown"
-			}
-			out = append(out, recordrelations.OverlayPathsRow{
-				OverlayId:    overlayID,
-				WorkerId:     workerID,
-				RootId:       rootID,
-				Path:         p,
-				ChangeKind:   changeKind,
-				Complete:     boolInt64(e.Complete),
-				RowUntrusted: true,
-			})
+		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
+			continue
 		}
+		k := key{overlayID: overlayID, rootID: rootID, path: p}
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		changeKind := strings.TrimSpace(e.ChangeKind)
+		if changeKind == "" {
+			changeKind = "unknown"
+		}
+		out = append(out, recordrelations.OverlayPathsRow{
+			OverlayId:    overlayID,
+			WorkerId:     workerID,
+			RootId:       rootID,
+			Path:         p,
+			ChangeKind:   changeKind,
+			Complete:     boolInt64(e.Complete),
+			RowUntrusted: true,
+		})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].OverlayId != out[j].OverlayId {
