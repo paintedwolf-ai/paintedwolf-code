@@ -572,7 +572,7 @@ func TestWorkerReadableRecordsRelationsIsolateDamagedSiblingAndFailOnDamagedChil
 		mergePlan:      mergePlanFor,
 		tasks:          services.Tasks,
 		records:        recStore,
-		checkpoints:    tree.manifests,
+		checkpoints:    stubCheckpointLoader{manifests: tree.manifests},
 	}
 	readers := &recordrelations.Readers{}
 	coordinationrecords.Bind(readers, coordinationrecords.Deps{
