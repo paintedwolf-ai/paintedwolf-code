@@ -99,19 +99,24 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	testutil.FailErr(t, "age stamp", os.Chtimes(stamp, old, old))
 	testutil.FailErr(t, "evict", workspace.EvictJobTree(context.Background(), filepath.Dir(mgr.BranchBase()), evicted, nil))
 
-	trees, err := workspace.ListJobTrees(context.Background(), branches)
+	listed, err := workspace.ListJobTrees(context.Background(), branches)
 	testutil.FailErr(t, "list", err)
-	byJob := map[string]workspace.JobTree{}
+	if len(listed) != 2 {
+		t.Fatalf("listed = %+v", listed)
+	}
+	trees, err := workspace.MeasureJobTrees(context.Background(), branches)
+	testutil.FailErr(t, "measure", err)
+	byJob := map[string]workspace.MeasuredJobTree{}
 	for _, tree := range trees {
 		byJob[tree.JobID] = tree
 	}
 	if len(byJob) != 2 {
 		t.Fatalf("trees = %+v", trees)
 	}
-	if got := byJob["job-kept"]; got.Presence != workspace.TreePresent || got.AllocatedBytes <= 0 || got.LastUsed.After(old.Add(time.Second)) || len(got.Roots) != 1 {
+	if got := byJob["job-kept"]; got.Presence != workspace.TreePresent || !got.Measured || got.AllocatedBytes <= 0 || got.LastUsed.After(old.Add(time.Second)) {
 		t.Fatalf("kept = %+v", got)
 	}
-	if got := byJob["job-evicted"]; got.Presence != workspace.TreeAbsent || got.AllocatedBytes != 0 || len(got.Roots) != 1 {
+	if got := byJob["job-evicted"]; got.Presence != workspace.TreeAbsent || !got.Measured || got.AllocatedBytes != 0 {
 		t.Fatalf("evicted = %+v", got)
 	}
 }
