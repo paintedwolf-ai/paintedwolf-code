@@ -537,9 +537,13 @@ func appendTimeSteps(
 		if idx, ok := stepIndexByTarget[tm.key]; ok {
 			fromStep = idx
 		}
-		base := origPin(tm.target)
-		if fromStep < 0 && tm.timesOrigin != nil {
-			base = origPin(*tm.timesOrigin)
+		var base DocumentRevision
+		if fromStep < 0 {
+			if tm.timesOrigin != nil {
+				base = origPin(*tm.timesOrigin)
+			} else {
+				base = origPin(tm.target)
+			}
 		}
 		steps = append(steps, plannedStep{
 			survivingMutation:  tm,

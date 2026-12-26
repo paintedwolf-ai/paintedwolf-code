@@ -69,7 +69,7 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 	}
 
 	st := captureOverlayEndState(a)
-	plan, err := buildSettlementPlan(ctx, st, a.pins, a.store, a.canonicalKey)
+	plan, preChecks, err := buildSettlementPlan(ctx, st, a.pins, a.store, a.canonicalKey)
 	if err != nil {
 		report.CleanCompletion = false
 		report.PartialFailure = err
@@ -82,6 +82,24 @@ func (a *OverlayAdapter) Settle(ctx context.Context, cleanCompletion bool) (*pyt
 		clear(a.diskRemovals)
 		a.mu.Unlock()
 		return report, nil
+	}
+
+	for _, chk := range preChecks {
+		conflict, checkErr := verifyTargetRevision(ctx, a.store, chk.target, chk.base)
+		if checkErr != nil {
+			report.CleanCompletion = false
+			report.PartialFailure = checkErr
+			report.PartialFailureError = checkErr.Error()
+			return report, checkErr
+		}
+		if conflict != nil {
+			conflictErr := &RevisionConflictError{Conflict: *conflict}
+			report.CleanCompletion = false
+			report.Conflicts = append(report.Conflicts, *conflict)
+			report.PartialFailure = conflictErr
+			report.PartialFailureError = conflictErr.Error()
+			return report, conflictErr
+		}
 	}
 
 	mutations := make([]survivingMutation, len(plan))
@@ -270,14 +288,15 @@ func (a *OverlayAdapter) publishPlannedStep(ctx context.Context, step plannedSte
 	switch m.op {
 	case pythonruntime.WorkspaceCreate, pythonruntime.WorkspaceWrite:
 		res, err := a.store.PublishWrite(ctx, PublishWriteRequest{
-			Target:          m.target,
-			BaseRevision:    baseRev,
-			Bytes:           m.data,
-			Mode:            m.mode,
-			Create:          m.op == pythonruntime.WorkspaceCreate,
-			ReplaceMode:     m.replaceMode,
-			InternalStaging: step.internalStaging,
-			PreChecks:       step.preChecks,
+			Target:                    m.target,
+			BaseRevision:              baseRev,
+			ContentSource:             step.contentSource,
+			ContentSourceBaseRevision: step.contentSourceBase,
+			Bytes:                     m.data,
+			Mode:                      m.mode,
+			Create:                    m.op == pythonruntime.WorkspaceCreate,
+			ReplaceMode:               m.replaceMode,
+			InternalStaging:           step.internalStaging,
 		})
 		return res, baseRev, err
 	case pythonruntime.WorkspaceDelete:

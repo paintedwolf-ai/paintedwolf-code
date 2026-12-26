@@ -386,11 +386,13 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 			return PublishResult{}, err
 		}
 	}
-	if req.InternalStaging && len(req.PreChecks) > 0 {
-		for _, chk := range req.PreChecks {
-			if c := s.verifyPreCheck(ctx, chk.Target, chk.BaseRevision); c != nil {
-				return PublishResult{Conflict: c}, &RevisionConflictError{Conflict: *c}
-			}
+	if req.ContentSource != nil {
+		conflict, checkErr := verifyTargetRevision(ctx, s, *req.ContentSource, req.ContentSourceBaseRevision)
+		if checkErr != nil {
+			return PublishResult{}, checkErr
+		}
+		if conflict != nil {
+			return PublishResult{Conflict: conflict}, &RevisionConflictError{Conflict: *conflict}
 		}
 	}
 	rel := cleanRelPath(req.Target.RelPath)
@@ -417,33 +419,29 @@ func (s *HostDocumentStore) PublishWrite(ctx context.Context, req PublishWriteRe
 	return s.door.ApplyFile(ctx, req)
 }
 
-func (s *HostDocumentStore) verifyPreCheck(ctx context.Context, target pythonruntime.CanonicalTarget, base DocumentRevision) *pythonruntime.RevisionConflict {
-	snap, errno := s.ReadDocument(ctx, target)
+func verifyTargetRevision(ctx context.Context, store DocumentStore, target pythonruntime.CanonicalTarget, base DocumentRevision) (*pythonruntime.RevisionConflict, error) {
+	snap, errno := store.ReadDocument(ctx, target)
 	if errno == pythonruntime.ErrnoENOENT {
 		if base.Absent {
-			return nil
+			return nil, nil
 		}
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   "absent",
-		}
+		}, nil
 	}
 	if errno != pythonruntime.ErrnoSuccess {
-		return &pythonruntime.RevisionConflict{
-			Target:           target,
-			ExpectedRevision: base.Identity(),
-			ActualRevision:   fmt.Sprintf("read-error:%v", errno),
-		}
+		return nil, fmt.Errorf("read %s before settlement: %w", target.RelPath, errno)
 	}
 	if !snap.Revision.Matches(base) {
 		return &pythonruntime.RevisionConflict{
 			Target:           target,
 			ExpectedRevision: base.Identity(),
 			ActualRevision:   snap.Revision.Identity(),
-		}
+		}, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func (s *HostDocumentStore) PublishDelete(ctx context.Context, req PublishDeleteRequest) (PublishResult, error) {

@@ -52,13 +52,6 @@ func buildFileCycleSteps(
 	last := cyc[m-1]
 	heldFor := last.target
 	out := make([]plannedStep, 0, m+2)
-	preChecks := make([]PublishTargetCheck, 0, m)
-	for _, e := range cyc {
-		preChecks = append(preChecks, PublishTargetCheck{
-			Target:       e.target,
-			BaseRevision: targetBaseForEntry(st, e, nil, deletedBeforeEntry, keyFn, origPin),
-		})
-	}
 	out = append(out, plannedStep{
 		survivingMutation: survivingMutation{
 			key:              stagingKey,
@@ -78,7 +71,6 @@ func buildFileCycleSteps(
 		internalStaging:    true,
 		stagingKind:        StagingCopy,
 		stagingFor:         &heldFor,
-		preChecks:          preChecks,
 	})
 	for _, e := range cyc {
 		tb := targetBaseForEntry(st, e, nil, deletedBeforeEntry, keyFn, origPin)

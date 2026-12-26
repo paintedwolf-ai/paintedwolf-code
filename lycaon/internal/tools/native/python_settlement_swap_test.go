@@ -2382,3 +2382,208 @@ func TestPythonMutationDoorRingFailureMatrixPreservesAllContent(t *testing.T) {
 		t.Fatalf("original staging file was modified/removed: %q", got)
 	}
 }
+
+func TestPythonMutationDoorPreSettleChecksEveryVersionBeforeFirstWrite(t *testing.T) {
+	ctx := context.Background()
+
+	type planCase struct {
+		name    string
+		seed    map[string]string
+		dirs    []string
+		run     func(t *testing.T, ov *pythondocuments.OverlayAdapter)
+		targets []string // each involved file mutated once from outside before Settle
+	}
+
+	cases := []planCase{
+		{
+			name: "move",
+			seed: map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"},
+			run: func(t *testing.T, ov *pythondocuments.OverlayAdapter) {
+				if errno := ov.Rename(ctx, "a.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("rename a->b: %v", errno)
+				}
+			},
+			targets: []string{"a.txt", "b.txt"},
+		},
+		{
+			name: "refilled_move",
+			seed: map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"},
+			run: func(t *testing.T, ov *pythondocuments.OverlayAdapter) {
+				if errno := ov.Rename(ctx, "a.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("rename a->b: %v", errno)
+				}
+				overlayWriteAll(t, ctx, ov, "a.txt", []byte("new-alpha\n"))
+			},
+			targets: []string{"a.txt", "b.txt"},
+		},
+		{
+			name: "ring",
+			seed: map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n"},
+			run: func(t *testing.T, ov *pythondocuments.OverlayAdapter) {
+				if errno := ov.Rename(ctx, "a.txt", "tmp.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("a->tmp: %v", errno)
+				}
+				if errno := ov.Rename(ctx, "b.txt", "a.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("b->a: %v", errno)
+				}
+				if errno := ov.Rename(ctx, "tmp.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("tmp->b: %v", errno)
+				}
+			},
+			targets: []string{"a.txt", "b.txt"},
+		},
+		{
+			name: "chain",
+			seed: map[string]string{"a.txt": "alpha\n", "b.txt": "beta\n", "c.txt": "gamma\n"},
+			run: func(t *testing.T, ov *pythondocuments.OverlayAdapter) {
+				if errno := ov.Rename(ctx, "b.txt", "c.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("b->c: %v", errno)
+				}
+				if errno := ov.Rename(ctx, "a.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("a->b: %v", errno)
+				}
+			},
+			targets: []string{"a.txt", "b.txt", "c.txt"},
+		},
+		{
+			name: "folder_with_children",
+			dirs: []string{"dirA"},
+			seed: map[string]string{"dirA/one.txt": "one\n", "dirA/two.txt": "two\n"},
+			run: func(t *testing.T, ov *pythondocuments.OverlayAdapter) {
+				overlayWriteAll(t, ctx, ov, "dirA/one.txt", []byte("one-edited\n"))
+				if errno := ov.Rename(ctx, "dirA", "dirB"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("dirA->dirB: %v", errno)
+				}
+			},
+			targets: []string{"dirA/one.txt", "dirA"},
+		},
+	}
+
+	for _, tc := range cases {
+		for _, mutateRel := range tc.targets {
+			t.Run(tc.name+"_external_change_"+strings.ReplaceAll(mutateRel, "/", "_"), func(t *testing.T) {
+				dir := t.TempDir()
+				for _, d := range tc.dirs {
+					testutil.FailErr(t, "mkdir "+d, os.MkdirAll(filepath.Join(dir, filepath.FromSlash(d)), 0o755))
+				}
+				for rel, body := range tc.seed {
+					abs := filepath.Join(dir, filepath.FromSlash(rel))
+					testutil.FailErr(t, "mkdir parent", os.MkdirAll(filepath.Dir(abs), 0o755))
+					testutil.FailErr(t, "seed "+rel, os.WriteFile(abs, []byte(body), 0o644))
+				}
+				ov := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+				tc.run(t, ov)
+
+				// Mutate mutateRel externally before Settle.
+				mutAbs := filepath.Join(dir, filepath.FromSlash(mutateRel))
+				if info, err := os.Lstat(mutAbs); err == nil && info.IsDir() {
+					other := filepath.Join(dir, "replaced-dir-holder")
+					testutil.FailErr(t, "mkdir other", os.Mkdir(other, 0o755))
+					for rel, body := range tc.seed {
+						if strings.HasPrefix(rel, mutateRel+"/") {
+							sub := strings.TrimPrefix(rel, mutateRel+"/")
+							testutil.FailErr(t, "copy child", os.WriteFile(filepath.Join(other, filepath.FromSlash(sub)), []byte(body), 0o644))
+						}
+					}
+					testutil.FailErr(t, "remove old dir", os.RemoveAll(mutAbs))
+					testutil.FailErr(t, "swap in new dir", os.Rename(other, mutAbs))
+				} else {
+					testutil.FailErr(t, "external edit "+mutateRel, os.WriteFile(mutAbs, []byte("external-override\n"), 0o644))
+				}
+				before := snapshotDiskTree(t, dir, nil)
+
+				report, err := ov.Settle(ctx, true)
+				if err == nil {
+					t.Fatalf("expected conflict on %s, got nil", mutateRel)
+				}
+				var revErr *pythondocuments.RevisionConflictError
+				if !errors.As(err, &revErr) {
+					t.Fatalf("expected RevisionConflictError, got %T: %v", err, err)
+				}
+				if len(report.Published) != 0 {
+					t.Fatalf("expected 0 published steps on pre-settle conflict, got %+v", report.Published)
+				}
+				if len(report.Conflicts) != 1 || report.Conflicts[0].Target.RelPath != mutateRel {
+					t.Fatalf("report.Conflicts = %+v, want conflict naming %q", report.Conflicts, mutateRel)
+				}
+				after := snapshotDiskTree(t, dir, nil)
+				if !reflect.DeepEqual(before, after) {
+					t.Fatalf("disk changed despite pre-settle conflict:\nbefore=%+v\nafter=%+v", before, after)
+				}
+			})
+		}
+	}
+
+	t.Run("refilled_move_with_unsaved_editor_draft_changed_externally", func(t *testing.T) {
+		dir := t.TempDir()
+		testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("disk-a\n"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("disk-b\n"), 0o644))
+
+		fakeEd := &fakeEditorPort{drafts: map[string]pythondocuments.EditorDraft{
+			"a.txt": {DocumentID: "doc-a", Revision: "rev-a-1", Bytes: []byte("unsaved-a\n"), Dirty: true},
+		}}
+		roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+		door := NewPythonMutationDoor(provenanceCtx(dir, &fakeSourceLedger{}), roots)
+		store := pythondocuments.NewHostDocumentStore(roots, fakeEd, door)
+		ov := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: "exec-precheck-ed",
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", GuestPath: "/workspace", PhysicalDir: dir, Default: true}},
+		})
+
+		if errno := ov.Rename(ctx, "a.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename a->b: %v", errno)
+		}
+		overlayWriteAll(t, ctx, ov, "a.txt", []byte("new-a\n"))
+
+		// User edits unsaved draft of a.txt before settlement.
+		fakeEd.mu.Lock()
+		fakeEd.drafts["a.txt"] = pythondocuments.EditorDraft{DocumentID: "doc-a", Revision: "rev-a-2", Bytes: []byte("user-typed\n"), Dirty: true}
+		fakeEd.mu.Unlock()
+
+		report, err := ov.Settle(ctx, true)
+		if err == nil {
+			t.Fatal("expected conflict when unsaved editor draft of a.txt changed")
+		}
+		if len(report.Published) != 0 || len(report.Conflicts) != 1 || report.Conflicts[0].Target.RelPath != "a.txt" {
+			t.Fatalf("unexpected report: published=%+v conflicts=%+v", report.Published, report.Conflicts)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "b.txt")); got != "disk-b\n" {
+			t.Fatalf("b.txt was modified despite conflict on a.txt: %q", got)
+		}
+	})
+
+	t.Run("unreadable_origin_returns_refusal_not_conflict", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("chmod 000 does not deny read as root")
+		}
+		dir := t.TempDir()
+		aAbs := filepath.Join(dir, "a.txt")
+		testutil.FailErr(t, "seed a", os.WriteFile(aAbs, []byte("alpha\n"), 0o644))
+		testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o644))
+
+		ov := newTestPythonOverlay(t, dir, provenanceCtx(dir, &fakeSourceLedger{}))
+		if errno := ov.Rename(ctx, "a.txt", "b.txt"); errno != pythonruntime.ErrnoSuccess {
+			t.Fatalf("rename a->b: %v", errno)
+		}
+		overlayWriteAll(t, ctx, ov, "a.txt", []byte("new-a\n"))
+
+		testutil.FailErr(t, "chmod 000 a.txt", os.Chmod(aAbs, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(aAbs, 0o644) })
+
+		report, err := ov.Settle(ctx, true)
+		if err == nil {
+			t.Fatal("expected refusal error when origin a.txt is unreadable")
+		}
+		var revErr *pythondocuments.RevisionConflictError
+		if errors.As(err, &revErr) || len(report.Conflicts) != 0 {
+			t.Fatalf("unreadable origin must be a refusal, not a conflict: err=%v conflicts=%+v", err, report.Conflicts)
+		}
+		if len(report.Published) != 0 {
+			t.Fatalf("expected 0 published steps on unreadable origin refusal, got %+v", report.Published)
+		}
+		if got := mustReadFile(t, filepath.Join(dir, "b.txt")); got != "beta\n" {
+			t.Fatalf("b.txt was modified despite unreadable origin refusal: %q", got)
+		}
+	})
+}

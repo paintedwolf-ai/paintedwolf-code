@@ -104,6 +104,9 @@ func (r DocumentRevision) HasIdentity() bool {
 
 // Matches reports whether r and other represent the same host revision.
 func (r DocumentRevision) Matches(other DocumentRevision) bool {
+	if r.UnsavedDraft != other.UnsavedDraft {
+		return false
+	}
 	if r.Absent != other.Absent {
 		return false
 	}
@@ -122,6 +125,11 @@ func (r DocumentRevision) Matches(other DocumentRevision) bool {
 		}
 	}
 	if r.DiskSHA256 != "" && other.DiskSHA256 != "" && r.DiskSHA256 != other.DiskSHA256 {
+		return false
+	}
+	if r.DiskSHA256 == "" && other.DiskSHA256 == "" &&
+		r.BackingIdentity != "" && other.BackingIdentity != "" &&
+		r.BackingIdentity != other.BackingIdentity {
 		return false
 	}
 	return true
@@ -155,25 +163,18 @@ type DocumentSnapshot struct {
 	Inode      uint64
 }
 
-// PublishTargetCheck pairs a target with its pinned base revision so cyclic
-// staging writes can verify every real target (including open editor drafts)
-// before creating an interim file on disk.
-type PublishTargetCheck struct {
-	Target       pythonruntime.CanonicalTarget
-	BaseRevision DocumentRevision
-}
-
 // PublishWriteRequest publishes a created or updated file through the host
 // write door against its canonical earliest-base revision.
 type PublishWriteRequest struct {
-	Target          pythonruntime.CanonicalTarget
-	BaseRevision    DocumentRevision
-	Bytes           []byte
-	Mode            fs.FileMode
-	Create          bool
-	ReplaceMode     bool
-	InternalStaging bool
-	PreChecks       []PublishTargetCheck
+	Target                    pythonruntime.CanonicalTarget
+	BaseRevision              DocumentRevision
+	ContentSource             *pythonruntime.CanonicalTarget
+	ContentSourceBaseRevision DocumentRevision
+	Bytes                     []byte
+	Mode                      fs.FileMode
+	Create                    bool
+	ReplaceMode               bool
+	InternalStaging           bool
 }
 
 // StagingKind declares whether an internal staging entry is a disposable copy

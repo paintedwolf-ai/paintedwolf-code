@@ -8,10 +8,17 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
+type planVersionCheck struct {
+	target pythonruntime.CanonicalTarget
+	base   DocumentRevision
+}
+
 type plannedStep struct {
 	survivingMutation
 	targetBase         DocumentRevision
 	sourceBase         DocumentRevision
+	contentSource      *pythonruntime.CanonicalTarget // non-nil when a write/create carries content from another file
+	contentSourceBase  DocumentRevision
 	targetBaseFromStep int // >= 0: use committed revision of that earlier plan step
 	sourceBaseFromStep int // >= 0: use committed revision of that earlier plan step
 	internalStaging    bool
@@ -19,7 +26,6 @@ type plannedStep struct {
 	stagingFor         *pythonruntime.CanonicalTarget // non-nil on staging create/move: whose content is held
 	logicalSource      *pythonruntime.CanonicalTarget // non-nil when Source is staging: logical PreviousTarget
 	cycleReviewMoves   []PublishMovePair              // non-empty on dir/symlink cycle step 0: real moves to review first
-	preChecks          []PublishTargetCheck           // non-empty on file cycle step 0: targets to verify before staging
 }
 
 type originTiming uint8
@@ -231,24 +237,37 @@ func captureOverlayEndState(a *OverlayAdapter) overlayEndState {
 }
 
 // buildSettlementPlan constructs the complete, ordered host publication plan
-// once from the program's final overlay state and original revision pins.
+// once from the program's final overlay state and original revision pins,
+// along with every pre-settlement target and origin revision the plan rests on.
 func buildSettlementPlan(
 	ctx context.Context,
 	st overlayEndState,
 	pins *RevisionPinTable,
 	store DocumentStore,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
-) ([]plannedStep, error) {
+) ([]plannedStep, []planVersionCheck, error) {
 	if len(st.entries) == 0 && len(st.deletes) == 0 && len(st.fileTimes) == 0 && len(st.dirTimes) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
+	var checks []planVersionCheck
+	seenChecks := make(map[CanonicalKey]bool)
+	addCheck := func(target pythonruntime.CanonicalTarget, base DocumentRevision) {
+		k := keyFn(target)
+		if seenChecks[k] {
+			return
+		}
+		seenChecks[k] = true
+		checks = append(checks, planVersionCheck{target: target, base: base})
+	}
 	origPin := func(target pythonruntime.CanonicalTarget) DocumentRevision {
-		return pins.pinnedBase(target)
+		rev := pins.pinnedBase(target)
+		addCheck(target, rev)
+		return rev
 	}
 	resolveMovedOrigins(&st, keyFn)
 	if len(st.entries) == 0 && len(st.deletes) == 0 && len(st.fileTimes) == 0 && len(st.dirTimes) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	sortedKeys := sortedEntryKeys(st.entries)
@@ -263,7 +282,7 @@ func buildSettlementPlan(
 
 	ordered, deletedBeforeEntry, err := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var steps []plannedStep
@@ -275,7 +294,13 @@ func buildSettlementPlan(
 			cycStart := len(steps)
 			cycSteps, err := buildCycleSteps(ctx, gn.cycle, st, deletedBeforeEntry, pins, store, keyFn, origPin, usedStaging)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
+			}
+			for _, e := range gn.cycle {
+				if e.hasOrigin {
+					_ = origPin(*e.origin)
+				}
+				_ = origPin(e.target)
 			}
 			for _, step := range cycSteps {
 				if step.targetBaseFromStep >= 0 {
@@ -319,7 +344,7 @@ func buildSettlementPlan(
 
 	steps = appendTimeSteps(steps, st.fileTimes, stepIndexByTarget, origPin)
 	steps = appendTimeSteps(steps, st.dirTimes, stepIndexByTarget, origPin)
-	return steps, nil
+	return steps, checks, nil
 }
 
 func buildNonCycleStep(
@@ -423,6 +448,16 @@ func buildNonCycleStep(
 	if targetBase.Absent {
 		op = pythonruntime.WorkspaceCreate
 	}
+	var contentSource *pythonruntime.CanonicalTarget
+	var contentSourceBase DocumentRevision
+	if e.hasOrigin && e.originKey != e.key {
+		src := *e.origin
+		if e.hasEffectiveOrigin {
+			src = *e.effectiveOrigin
+		}
+		contentSource = &src
+		contentSourceBase = origPin(*e.origin)
+	}
 	return plannedStep{
 		survivingMutation: survivingMutation{
 			key:              e.key,
@@ -438,6 +473,8 @@ func buildNonCycleStep(
 			flushCloseFrame:  e.flushCloseFrame,
 		},
 		targetBase:         targetBase,
+		contentSource:      contentSource,
+		contentSourceBase:  contentSourceBase,
 		targetBaseFromStep: -1,
 		sourceBaseFromStep: -1,
 	}
