@@ -128,12 +128,18 @@ func TestOutputReportsALossOnlyToReadsThatAskedForIt(t *testing.T) {
 		if err != nil || len(gaps) > 0 {
 			t.Fatalf("retained row at %d: gaps = %+v, err = %v", row.Offset, gaps, err)
 		}
+		if _, gaps, err := read(t.Context(), recordrelations.Request{Equal: map[string]any{"seq": row.Seq}}); err != nil || len(gaps) > 0 {
+			t.Fatalf("retained row %d: gaps = %+v, err = %v", row.Seq, gaps, err)
+		}
 		if _, gaps, err = read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": row.Seq - 1}}); err != nil || len(gaps) > 0 {
 			t.Fatalf("from the retained row %d on: gaps = %+v, err = %v", row.Seq, gaps, err)
 		}
 	}
 	if _, gaps, err = read(t.Context(), recordrelations.Request{Equal: map[string]any{"offset": head - 1}}); err != nil || lost(gaps, task) != 1 {
 		t.Fatalf("dropped row: gaps = %+v, err = %v", gaps, err)
+	}
+	if _, gaps, err = read(t.Context(), recordrelations.Request{Equal: map[string]any{"seq": rows[0].Seq - 1}}); err != nil || lost(gaps, task) == 0 {
+		t.Fatalf("dropped number: gaps = %+v, err = %v", gaps, err)
 	}
 	_, gaps, err = read(t.Context(), recordrelations.Request{Equal: map[string]any{"epoch": "an earlier start"}})
 	if err != nil || lost(gaps, "an earlier start") == 0 {
@@ -179,6 +185,8 @@ func TestHeldOutputIsAGapOfItsOwnTask(t *testing.T) {
 		{"every task", recordrelations.Request{}, "other\n", settling(held, len(begun))},
 		{"the other task", recordrelations.Request{Equal: map[string]any{"task_id": other}}, "other\n", nil},
 		{"the other task by number", recordrelations.Request{Equal: map[string]any{"task_id": other}, Above: map[string]int64{"seq": 0}}, "other\n", nil},
+		{"the held row", recordrelations.Request{Equal: map[string]any{"seq": int64(1)}}, "other\n", settling(held, len(begun))},
+		{"the row after it", recordrelations.Request{Equal: map[string]any{"seq": int64(2)}}, "other\n", nil},
 		{"every task by number", recordrelations.Request{Above: map[string]int64{"seq": 0}}, "", append(settling(held, len(begun)), settling(other, len("other\n"))...)},
 	} {
 		rows, gaps, err := f.readers("session").Output(t.Context(), tc.req)
@@ -200,6 +208,32 @@ func TestHeldOutputIsAGapOfItsOwnTask(t *testing.T) {
 	rows, gaps, err := f.readers("session").Output(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 0}})
 	if err != nil || len(rows) != 2 || len(gaps) != 0 {
 		t.Fatalf("after the end: rows = %+v, gaps = %+v, err = %v", rows, gaps, err)
+	}
+}
+
+// The bytes of a character not yet whole are missing from a read of all
+// output, but not from one that continues after a number.
+func TestAnUnfinishedCharacterIsHeldBack(t *testing.T) {
+	f := newFixture(t, bgprocess.DefaultConfig())
+	wrote, release := make(chan struct{}), make(chan struct{})
+	task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+		SessionID: "session", CommandLine: "serve", Run: func(_ context.Context, stdout, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			_, err := io.WriteString(stdout, "up\n"+"漢"[:2])
+			close(wrote)
+			<-release
+			return bgprocess.ProgramJobResult{}, err
+		},
+	})
+	testutil.FailErr(t, "start program", err)
+	<-wrote
+	defer close(release)
+	read := f.readers("session").Output
+	want := []recordrelations.Incomplete{{Reason: recordrelations.ReasonSettling, Subject: task, Count: 2}}
+	if rows, gaps, err := read(t.Context(), recordrelations.Request{}); err != nil || len(rows) != 1 || !slices.Equal(gaps, want) {
+		t.Fatalf("rows = %+v, gaps = %+v, err = %v, want two bytes held", rows, gaps, err)
+	}
+	if rows, gaps, err := read(t.Context(), recordrelations.Request{Above: map[string]int64{"seq": 1}}); err != nil || len(gaps) != 0 {
+		t.Fatalf("after the first number: rows = %+v, gaps = %+v, err = %v, want no gap", rows, gaps, err)
 	}
 }
 
@@ -233,6 +267,48 @@ func TestOmittedObservationsAreGapsOfTheirRelation(t *testing.T) {
 	}
 }
 
+// A command whose refusal reports were lost is not one that was refused
+// nothing: the list has a gap and the count is unknown, while it runs and after.
+func TestLostRefusalReportsAreNotNone(t *testing.T) {
+	for _, lostReports := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lost=%t", lostReports), func(t *testing.T) {
+			f := newFixture(t, bgprocess.DefaultConfig())
+			release := make(chan struct{})
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			task, err := f.jobs.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
+				SessionID: "session", CommandLine: "make",
+				History: bgprocess.ProgramHistory{
+					Boundary: confine.Boundary{Applied: true}, Report: confine.Report{Confined: true},
+					Settled: confine.SandboxRefusals{Witness: confine.WitnessIncomplete, Lost: lostReports},
+				},
+				Run: func(context.Context, io.Writer, io.Writer) (bgprocess.ProgramJobResult, error) {
+					<-release
+					return bgprocess.ProgramJobResult{}, nil
+				},
+			})
+			testutil.FailErr(t, "start program", err)
+			readers := f.readers("session")
+			check := func(when string) {
+				t.Helper()
+				_, gaps, err := readers.SandboxRefusals(t.Context(), recordrelations.Request{})
+				if err != nil || (lost(gaps, task) > 0) != lostReports {
+					t.Fatalf("%s: refusal gaps = %+v, err = %v", when, gaps, err)
+				}
+				details, _, err := readers.ProcessDetails(t.Context(), recordrelations.Request{})
+				if err != nil || len(details) != 1 || (details[0].Refusals == nil) != lostReports {
+					t.Fatalf("%s: details = %+v, err = %v", when, details, err)
+				}
+			}
+			check("running")
+			finish()
+			_, _, err = f.jobs.Lifecycle.Wait(t.Context(), "session", task)
+			testutil.FailErr(t, "wait", err)
+			check("ended")
+		})
+	}
+}
+
 // Every relation of a retained job is complete, one the host let go is a
 // reported loss, and another session reads neither. An end that the database
 // refused to record changes none of it.
@@ -247,13 +323,16 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	config := bgprocess.DefaultConfig()
 	config.MaxRecent = 1
 	f := newFixture(t, config)
-	if !recorded {
+	change := func(statement string) {
 		tx, err := f.database.BeginTx(t.Context(), nil)
 		testutil.FailErr(t, "begin", err)
-		_, err = tx.ExecContext(t.Context(), `CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
-			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
-		testutil.FailErr(t, "refuse ends", err)
+		_, err = tx.ExecContext(t.Context(), statement)
+		testutil.FailErr(t, statement, err)
 		testutil.FailErr(t, "commit", tx.Commit())
+	}
+	if !recorded {
+		change(`CREATE TRIGGER refuse_ends BEFORE UPDATE OF outcome ON process_runs
+			WHEN NEW.outcome IS NOT NULL BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	}
 	forgotten := f.run(t, "one\n")
 	kept := f.run(t, "two\n")
@@ -311,9 +390,18 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 			t.Fatalf("%s from another session = %+v", name, got)
 		}
 	}
-	details, _, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
+	details, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(details) != 2 {
 		t.Fatalf("details = %+v, err = %v, want both runs", details, err)
+	}
+	var unrecorded []recordrelations.Incomplete
+	if !recorded {
+		for _, detail := range details {
+			unrecorded = append(unrecorded, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: detail.Id, Count: 1})
+		}
+	}
+	if !slices.Equal(gaps, unrecorded) {
+		t.Fatalf("gaps = %+v, want %+v", gaps, unrecorded)
 	}
 	for _, detail := range details {
 		if detail.EndedAt == nil || detail.ExitCode == nil || *detail.ExitCode != 0 {
@@ -323,6 +411,13 @@ func readRetainedAndForgotten(t *testing.T, recorded bool) {
 	others, _, err := f.readers("other").ProcessDetails(t.Context(), recordrelations.Request{})
 	if err != nil || len(others) != 0 {
 		t.Fatalf("another session's details = %+v, err = %v", others, err)
+	}
+	if !recorded {
+		// The next read writes the owed ends itself.
+		change(`DROP TRIGGER refuse_ends`)
+		if _, gaps, err := f.readers("session").ProcessDetails(t.Context(), recordrelations.Request{}); err != nil || len(gaps) != 0 {
+			t.Fatalf("once recorded: gaps = %+v, err = %v", gaps, err)
+		}
 	}
 }
 

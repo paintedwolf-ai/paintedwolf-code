@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -47,30 +48,17 @@ func (p *ApprovalPolicyEngine) WatchConditions(profileID string) []string {
 	return p.profile.WatchConditions(profileID)
 }
 
-// CommandEffects delegates to the underlying profile policy engine.
-func (p *ApprovalPolicyEngine) CommandEffects(ctx context.Context, profileID string) (toolcontract.CommandEffects, error) {
+// CommandAuthority delegates to the underlying profile policy engine.
+func (p *ApprovalPolicyEngine) CommandAuthority(ctx context.Context, profileID string) (sandbox.CommandAuthority, error) {
 	if p == nil || p.profile == nil {
-		return 0, nil
+		return sandbox.CommandAuthority{}, nil
 	}
-	return p.profile.CommandEffects(ctx, profileID)
-}
-
-// ProfileRecordsReach delegates to the underlying profile policy engine.
-func (p *ApprovalPolicyEngine) ProfileRecordsReach(
-	ctx context.Context,
-	sessionID string,
-	profileID string,
-	topology recordrelations.Topology,
-) (recordrelations.Reach, bool) {
-	if p == nil || p.profile == nil {
-		return recordrelations.Reach{}, false
-	}
-	return p.profile.ProfileRecordsReach(ctx, sessionID, profileID, topology)
+	return p.profile.CommandAuthority(ctx, profileID)
 }
 
 // TurnRecordsReach is what a turn under profileID may read of the host records,
 // by the same rules and profile that decide the read itself.
-func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID string, scope hitl.ActionScope, topology recordrelations.Topology) (recordrelations.Reach, error) {
+func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID string, limit recordrelations.CommandScope, scope hitl.ActionScope, topology recordrelations.Topology) (recordrelations.Reach, error) {
 	if p == nil || p.profile == nil {
 		return recordrelations.Reach{}, recordaccess.ErrUnavailable
 	}
@@ -78,7 +66,7 @@ func (p *ApprovalPolicyEngine) TurnRecordsReach(ctx context.Context, profileID s
 	if err != nil {
 		return recordrelations.Reach{}, err
 	}
-	reach, ok := p.profile.RecordsReach(ctx, scope.SessionID, profileID, denied, asked, topology)
+	reach, ok := p.profile.RecordsReach(ctx, scope.SessionID, profileID, limit, denied, asked, topology)
 	if !ok {
 		return recordrelations.Reach{}, recordaccess.ErrUnavailable
 	}

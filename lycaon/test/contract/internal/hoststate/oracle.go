@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/promptloop"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/extpacks"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
@@ -68,12 +69,14 @@ type executorCacheKey struct {
 	webSearch      bool
 	externalHidden bool
 	mcpState       MCPState
+	recordsDenied  bool
 }
 
 type programTableKey struct {
 	profileID string
 	surfaceID string
 	rootCount int
+	workers   int
 }
 
 type executorBundle struct {
@@ -263,14 +266,14 @@ func executorBundleForOverlay(
 	if err != nil {
 		return executorBundle{}, nil, err
 	}
-	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, mcpState)
+	return executorBundleForOverlayWithStore(store, overlay, posture, clampReadOnly, webSearch, externalHidden, false, mcpState)
 }
 
 func executorBundleForOverlayWithStore(
 	store *authorityMemoStore,
 	overlay PackOverlay,
 	posture api.SessionPosture,
-	clampReadOnly, webSearch, externalHidden bool,
+	clampReadOnly, webSearch, externalHidden, recordsDenied bool,
 	mcpState MCPState,
 ) (executorBundle, []sandbox.ToolProfile, error) {
 	narrowed, err := NarrowProfilesForPosture(overlay.Profiles, posture, clampReadOnly)
@@ -284,6 +287,7 @@ func executorBundleForOverlayWithStore(
 		webSearch:      webSearch,
 		externalHidden: externalHidden,
 		mcpState:       mcpState,
+		recordsDenied:  recordsDenied,
 	}
 	store.executorMu.Lock()
 	if cached, ok := store.executors[key]; ok {
@@ -307,7 +311,7 @@ func executorBundleForOverlayWithStore(
 			return toolName == webresearch.SearchToolName || toolName == webresearch.FetchURLToolName
 		})
 	}
-	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(policy, settings.NewBypassApprovalGate()), reg, toolprofiles.DefaultToolProfileID)
+	exec := toolexecution.NewExecutor(toolexecution.NewApprovalPolicyEngine(policy, recordsGate(recordsDenied)), reg, toolprofiles.DefaultToolProfileID)
 	exec.Metadata.SetToolSchemas(overlay.Schemas)
 	exec.Metadata.SetCommandExternalHidden(externalHidden)
 
@@ -325,7 +329,7 @@ func executorBundleForOverlayWithStore(
 }
 
 func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFilter) (toolreach.Programs, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, workers: len(filter.RecordTopology.ChildWorkerSessions)}
 	b.tablesMu.Lock()
 	if cached, ok := b.reaches[key]; ok {
 		b.tablesMu.Unlock()
@@ -343,7 +347,7 @@ func (b executorBundle) programReach(ctx context.Context, filter platform.ToolFi
 }
 
 func (b executorBundle) programTable(ctx context.Context, filter platform.ToolFilter) (*toolreach.ProgramTable, error) {
-	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount}
+	key := programTableKey{profileID: filter.ProfileID, surfaceID: filter.SurfaceID, rootCount: filter.ProjectRootCount, workers: len(filter.RecordTopology.ChildWorkerSessions)}
 	b.tablesMu.Lock()
 	if cached, ok := b.tables[key]; ok {
 		b.tablesMu.Unlock()
@@ -465,7 +469,7 @@ func FreezeTurnAuthorityWithResources(
 		overlay = overlays[0]
 	}
 	bundle, narrowed, err := executorBundleForOverlayWithStore(
-		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.MCPState,
+		store, overlay, state.Posture, false, state.WebSearch, state.CommandExternalHidden, state.RecordsDenied, state.MCPState,
 	)
 	if err != nil {
 		return TurnAuthority{}, err
@@ -509,7 +513,7 @@ func FreezeTurnAuthorityWithResources(
 				strings.Join(state.SpawnAllowlist, ","), state.ImplementState, sortedBoolKeys(state.Loaded),
 			)
 		}
-		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v", state.ProjectChat, resources, state.PythonHost)
+		cacheKey += fmt.Sprintf("|project-chat=%t|resources=%+v|python-host=%+v|records-denied=%t|workers=%d", state.ProjectChat, resources, state.PythonHost, state.RecordsDenied, len(coordinatorTopology(state).ChildWorkerSessions))
 		fullKey = fmt.Sprintf(
 			"%s|git=%t/%t|appr=%s|scratch=%s|vision=%t|allowed=%s|roots=%+v",
 			cacheKey, state.HasGit, state.HasAnyGitRoot, state.ApprovalPosture,
@@ -546,7 +550,9 @@ func FreezeTurnAuthorityWithResources(
 			ProfileID:        prompts.CoordinatorProfileID,
 			SurfaceID:        resolvedSurfaceID,
 			ProjectRootCount: state.RootCount,
+			Rootless:         state.RootCount == 0,
 			RecordsDatabase:  recordsOperand,
+			RecordTopology:   coordinatorTopology(state),
 		}
 		progReach, rErr := bundle.programReach(ctx, filter)
 		if rErr != nil {
@@ -714,6 +720,40 @@ func toolMetaNames(metas []tools.ToolMeta) []string {
 // session records.
 var recordsOperand = recordrelations.QuotedOperand(recordrelations.DefaultNamespace, recordrelations.RecordsName)
 
+// recordsDenyGate is a session whose approval rules deny every record kind.
+type recordsDenyGate struct{ settings.BypassApprovalGate }
+
+func (recordsDenyGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
+	return &hitl.ApprovalResult{Denied: action.Resources.ApprovalCategory == recordrelations.ApprovalCategory}, nil
+}
+
+func recordsGate(denied bool) hitl.ApprovalGate {
+	if denied {
+		return recordsDenyGate{}
+	}
+	return settings.NewBypassApprovalGate()
+}
+
+func deniedRecordKinds(denied bool) map[recordrelations.Kind]bool {
+	if denied {
+		return recordrelations.AllKinds()
+	}
+	return nil
+}
+
+// coordinatorTopology is the session position of a coordinator with the workers
+// the state counts.
+func coordinatorTopology(state CoordinatorState) recordrelations.Topology {
+	top := recordrelations.Topology{SessionID: coordinatorFixtureSession(state).ID}
+	for i := range state.ImplementState.WorkersInFlight + state.ImplementState.WorkersDelivered {
+		if top.ChildWorkerSessions == nil {
+			top.ChildWorkerSessions = map[string]string{}
+		}
+		top.ChildWorkerSessions[fmt.Sprintf("worker-%d", i+1)] = fmt.Sprintf("worker-session-%d", i+1)
+	}
+	return top
+}
+
 // CoordinatorHostFacts derives state's host facts through the production
 // derivation from the observation the generated state describes.
 func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile, schemas *toolschema.Config) (prompts.HostFacts, error) {
@@ -734,6 +774,8 @@ func CoordinatorHostFacts(state CoordinatorState, profiles []sandbox.ToolProfile
 		WebSearch:             state.WebSearch,
 		ApprovalPosture:       state.ApprovalPosture,
 		CommandExternalHidden: state.CommandExternalHidden,
+		DeniedRecordKinds:     deniedRecordKinds(state.RecordsDenied),
+		RecordTopology:        coordinatorTopology(state),
 		SessionScratchDir:     state.SessionScratchDir,
 		AllowedAgents:         state.RunContext.AllowedAgents,
 		IsRepo:                rootRepoProbe(roots),

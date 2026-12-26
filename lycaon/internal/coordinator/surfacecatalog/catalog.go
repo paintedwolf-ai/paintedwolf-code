@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/executionmode"
 	"github.com/lycaon/lycaon/internal/llm/turnclass"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -59,11 +60,13 @@ func ParseExitClass(s string) (ExitClass, error) {
 // Surface is a coordinator surface declaration.
 type Surface struct {
 	CommandEffects []toolcontract.CommandEffectClass `yaml:"command_effects"`
-	ActivityLabel  string                            `yaml:"activity_label"`
-	ModeRef        string                            `yaml:"mode_ref"`
-	Card           Card                              `yaml:"card"`
-	Exit           ExitClass                         `yaml:"exit"`
-	RequiresAgent  bool                              `yaml:"requires_agent"`
+	// CommandScope limits command to host records and skill files.
+	CommandScope  recordrelations.CommandScope `yaml:"command_scope"`
+	ActivityLabel string                       `yaml:"activity_label"`
+	ModeRef       string                       `yaml:"mode_ref"`
+	Card          Card                         `yaml:"card"`
+	Exit          ExitClass                    `yaml:"exit"`
+	RequiresAgent bool                         `yaml:"requires_agent"`
 	// ExecutionMode is the steady execution-mode family of a turn on this
 	// surface; empty when it has none.
 	ExecutionMode string `yaml:"execution_mode"`
@@ -145,6 +148,9 @@ func validate(rows map[string]Surface) (Catalog, error) {
 		}
 		if _, err := toolcontract.NewCommandEffects(row.CommandEffects...); err != nil {
 			return Catalog{}, fmt.Errorf("coordinator surface %q command effects: %w", id, err)
+		}
+		if !recordrelations.ValidCommandScope(row.CommandScope) {
+			return Catalog{}, fmt.Errorf("coordinator surface %q has unknown command_scope %q", id, row.CommandScope)
 		}
 		var err error
 		row.Floor, err = normalizeNames(id, "floor", row.Floor)
@@ -276,36 +282,38 @@ func (c Catalog) CommandEffects(surfaceID string) (toolcontract.CommandEffects, 
 	return toolcontract.NewCommandEffects(surf.CommandEffects...)
 }
 
-// CommandEffects resolves the command effects declared for surfaceID in the stock catalog.
-func CommandEffects(surfaceID string) (toolcontract.CommandEffects, error) {
-	cat, err := Load()
-	if err != nil {
-		return 0, err
+// RestrictCommandAuthority narrows a profile's command authority by the surface,
+// when surfaceID is set, and by the rootless row when no folder is attached.
+func RestrictCommandAuthority(authority sandbox.CommandAuthority, surfaceID string, rootless bool) (sandbox.CommandAuthority, error) {
+	surfaceID = strings.TrimSpace(surfaceID)
+	if surfaceID == "" && !rootless {
+		return authority, nil
 	}
-	return cat.CommandEffects(surfaceID)
+	catalog, err := Load()
+	if err != nil {
+		return sandbox.CommandAuthority{}, err
+	}
+	if surfaceID != "" {
+		effects, err := catalog.CommandEffects(surfaceID)
+		if err != nil {
+			return sandbox.CommandAuthority{}, err
+		}
+		authority = authority.Narrow(effects, catalog.rows[surfaceID].CommandScope)
+	}
+	if rootless {
+		authority = authority.Narrow(toolcontract.AllCommandEffects(), catalog.rows[NoFolderAllowlistID].CommandScope)
+	}
+	return authority, nil
 }
 
-// RestrictCommandEffects narrows profileEffects by the surface's declared
-// command effects when surfaceID is set.
-func RestrictCommandEffects(profileEffects toolcontract.CommandEffects, surfaceID string) (toolcontract.CommandEffects, error) {
-	if strings.TrimSpace(surfaceID) == "" {
-		return profileEffects, nil
-	}
-	restriction, err := CommandEffects(surfaceID)
+// AdmittedCommandAuthority resolves the command authority admitted for
+// profileID on surfaceID across profiles.
+func AdmittedCommandAuthority(profiles []sandbox.ToolProfile, profileID, surfaceID string, rootless bool) (sandbox.CommandAuthority, error) {
+	authority, err := sandbox.ProfileCommandAuthority(profiles, profileID)
 	if err != nil {
-		return 0, err
+		return sandbox.CommandAuthority{}, err
 	}
-	return profileEffects & restriction, nil
-}
-
-// AdmittedCommandEffects resolves the command effects admitted for profileID
-// and surfaceID across profiles.
-func AdmittedCommandEffects(profiles []sandbox.ToolProfile, profileID, surfaceID string) (toolcontract.CommandEffects, error) {
-	allowed, err := sandbox.ProfileCommandEffects(profiles, profileID)
-	if err != nil {
-		return 0, err
-	}
-	return RestrictCommandEffects(allowed, surfaceID)
+	return RestrictCommandAuthority(authority, surfaceID, rootless)
 }
 
 // SurfaceIDs returns the sorted coordinator surface ids.

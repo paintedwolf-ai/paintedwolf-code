@@ -223,21 +223,24 @@ func rejectCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) 
 // continuationRecordCases renders the continuation record as compaction
 // renders it: the delivered references and summary levels, whose
 // through_ord covers every compacted source, and the session revision digest,
-// which renders the summary level with no ordinal. The reach that reads session
-// records comes from a stock recipient that has them and mints read handles.
+// which renders the summary level with no ordinal. Its reader has the session
+// records, only recall, or neither.
 func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
-	var records *coordRep
+	var records, recall *coordRep
 	for i, cr := range e.cReps {
-		if cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "" && cr.auth.Reader.Mints()["read"] {
+		switch {
+		case !cr.auth.Reader.Mints()["read"] || !cr.auth.Reach.ReadsHistory():
+		case records == nil && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) != "":
 			records = &e.cReps[i]
-			break
+		case recall == nil && cr.auth.Reach.RecordsDatabase(recordrelations.Messages) == "":
+			recall = &e.cReps[i]
 		}
 	}
-	if records == nil {
-		return nil, fmt.Errorf("no stock coordinator reads session records")
+	if records == nil || recall == nil {
+		return nil, fmt.Errorf("no stock coordinator for records (%t) or for recall without records (%t)", records != nil, recall != nil)
 	}
 	knobs := []casegen.Knob{
-		repKnob([]string{"session_records"}, 2, func(i int) string { return []string{"records", "none"}[i] }),
+		repKnob([]string{"session_records", "can_read_history"}, 3, func(i int) string { return []string{"records", "recall", "none"}[i] }),
 		indexKnob("record", []string{"through_ord"}, []string{"summary", "references", "revision"}),
 		indexKnob("source", []string{"s.handles", "s.tool"}, []string{"message", "handles", "message-without-tool"}),
 	}
@@ -245,7 +248,10 @@ func continuationRecordCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceC
 		unit: "guidance/compaction/continuation-record", recipient: unscopedRecipient, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			reach, auth := records.auth.Reach, records.auth
-			if knobValue[int](knobs, set, "rep") == 1 {
+			switch knobValue[int](knobs, set, "rep") {
+			case 1:
+				reach, auth = recall.auth.Reach, recall.auth
+			case 2:
 				reach, auth = toolreach.Offered(nil), e.zeroAuth()
 			}
 			source := map[string]any{"tool": "command", "handles": []string(nil), "message_id": "m-3"}
@@ -483,12 +489,28 @@ func specPostureCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, er
 	}}, nil
 }
 
+// secretReplacementCases render the notice for each kind of replacement a
+// request copy can hold; llm.HostSecretRedactionNotice writes none for neither.
+func secretReplacementCases(_ context.Context, _ *guidanceCaseEnv) ([]guidanceCase, error) {
+	knobs := []casegen.Knob{indexKnob("written", []string{"redactions", "references"}, []string{"both", "references", "redactions"})}
+	return []guidanceCase{{
+		unit: "guidance/utility/secret-replacements", recipient: unscopedRecipient, knobs: knobs,
+		render: func(ctx context.Context, _ *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
+			written := knobValue[int](knobs, set, "written")
+			text := guidance.SecretReplacementNotice(ctx, written != 1, written != 2)
+			return guidanceRender{text: text, recipientless: true}, nil
+		},
+	}}, nil
+}
+
 // boardOrientationCases render inject.RenderBoardOrientationInject for a
 // two-folder project whose second folder's brief fits the budget, beside one
 // the board marked truncated.
 func boardOrientationCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.state.RootCount > 1 },
-		func(cr coordRep) string { return offers(cr.auth, "pack_board") })
+		func(cr coordRep) string {
+			return offers(cr.auth, "pack_board") + fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"])
+		})
 	if len(reps) == 0 {
 		return nil, fmt.Errorf("no stock coordinator with two folders")
 	}

@@ -160,9 +160,11 @@ type CoordinatorState struct {
 	WebSearch             bool
 	Vision                bool
 	CommandExternalHidden bool
-	ApprovalPosture       gate.Posture
-	TempState             TempState
-	MCPState              MCPState
+	// RecordsDenied is a session whose approval rules deny every record kind.
+	RecordsDenied   bool
+	ApprovalPosture gate.Posture
+	TempState       TempState
+	MCPState        MCPState
 
 	Roots             []RootSpec
 	ActiveRootID      string
@@ -214,12 +216,14 @@ type coordinatorSeed struct {
 	web        bool
 	vision     bool
 	extHidden  bool
-	approval   gate.Posture
-	temp       TempState
-	mcp        MCPState
-	pythonHost PythonHostClass
-	loaded     []string
-	binding    *PhaseBinding
+	// recordsDenied: approval rules deny every record kind.
+	recordsDenied bool
+	approval      gate.Posture
+	temp          TempState
+	mcp           MCPState
+	pythonHost    PythonHostClass
+	loaded        []string
+	binding       *PhaseBinding
 }
 
 var (
@@ -518,6 +522,22 @@ func buildOverlayAndEnvSeeds(
 			}
 		}
 	}
+	// Rules can deny the records to a coordinator that keeps command and recall,
+	// with and without workers, and when it writes its report.
+	for _, mode := range modes {
+		for _, load := range []LoadingMode{LoadingFloorOnly, LoadingAllLoaded} {
+			for _, at := range []struct {
+				wf        WorkflowState
+				surfaceID string
+			}{{wf: WorkflowAmbientIdle}, {wf: WorkflowWorkersInFlight}, {wf: WorkflowPendingOverlays}, {WorkflowActivePhase, "implement_synthesis"}} {
+				seeds = append(seeds, coordinatorSeed{
+					mode: mode, posture: api.SessionPostureBuild, wf: at.wf, surfaceID: at.surfaceID, roots: RootsSingleGit,
+					loading: load, web: true, recordsDenied: true,
+					approval: gate.PostureBalanced, temp: TempScratchOnly, mcp: MCPNone,
+				})
+			}
+		}
+	}
 	// Sweep all PythonHost domain classes across Ask/Agent and Build/Spec so
 	// Runtime, Resolver, and ProjectID independently witness python_resolves_secrets.
 	for _, mode := range modes {
@@ -610,6 +630,9 @@ func resolveCoordinatorSeed(
 	if len(seed.loaded) > 0 {
 		id += "/loaded=" + strings.Join(seed.loaded, "+")
 	}
+	if seed.recordsDenied {
+		id += "/records=denied"
+	}
 	if seed.binding != nil {
 		id += "/bind=" + seed.binding.WorkflowID + ":" + seed.binding.PhaseID
 	}
@@ -621,7 +644,7 @@ func resolveCoordinatorSeed(
 	if err != nil {
 		return CoordinatorState{}, err
 	}
-	cmdEffects, err := surfacecatalog.AdmittedCommandEffects(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(narrowed, prompts.CoordinatorProfileID, tp.SurfaceID, len(roots) == 0)
 	if err != nil {
 		return CoordinatorState{}, err
 	}
@@ -637,12 +660,12 @@ func resolveCoordinatorSeed(
 		PythonHostClass: pyClass,
 		WorkflowState:   seed.wf, RequestedSurfaceID: seed.surfaceID, RootTopology: seed.roots,
 		Loading: seed.loading, WebSearch: seed.web, Vision: seed.vision,
-		CommandExternalHidden: seed.extHidden, ApprovalPosture: seed.approval,
+		CommandExternalHidden: seed.extHidden, RecordsDenied: seed.recordsDenied, ApprovalPosture: seed.approval,
 		TempState: seed.temp, MCPState: seed.mcp, Roots: roots, ActiveRootID: activeRootID, RootCount: len(roots), ProjectChat: len(roots) > 0,
 		HasGit: hasGit, HasAnyGitRoot: anyGit, SessionScratchDir: scratch,
 		SpawnAllowlist: allowlist,
 		RunContext:     runCtx, PhaseBinding: seed.binding, ImplementState: implState, History: history,
-		TurnProfile: tp, Plan: plan, CommandEffects: cmdEffects, DirectWorkReturns: directWorkReturns,
+		TurnProfile: tp, Plan: plan, CommandEffects: authority.Effects, DirectWorkReturns: directWorkReturns,
 		Loaded: loaded, Overlay: overlay,
 		Excluded: excludedReason != "", ExcludedReason: excludedReason,
 	}, nil

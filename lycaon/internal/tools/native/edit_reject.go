@@ -6,10 +6,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/sourceview"
-	"github.com/lycaon/lycaon/internal/tools/native/toolkit"
 )
 
 // EditArgsConflict refuses edit arguments that cannot name one replacement.
@@ -27,7 +27,7 @@ func EditMiss(ctx context.Context, tc tools.ToolContext, path, abs, content, old
 	data := map[string]any{
 		"path":             path,
 		"old_string_chars": utf8.RuneCountInString(oldString),
-		"total_lines":      toolkit.CountLines(content),
+		"total_lines":      textfile.CountLines(content),
 	}
 	if newString != "" {
 		data["replacement_matches"] = strings.Count(content, newString)

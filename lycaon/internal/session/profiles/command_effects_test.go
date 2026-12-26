@@ -104,7 +104,6 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 
 	read, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 	readMut, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation)
-	readEgress, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandNetworkEgress)
 	all, _ := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly, toolcontract.CommandMutation, toolcontract.CommandExternalExec, toolcontract.CommandNetworkEgress)
 
 	profileEffects := func(profiles []sandbox.ToolProfile, id string) toolcontract.CommandEffects {
@@ -141,13 +140,10 @@ func TestWorkerChildSessionPostureAndConstrainedCommandProfiles(t *testing.T) {
 		if got := profileEffects(narrowed, "editor_file"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readMut) {
 			t.Fatalf("editor_file under %s = %v", parentPosture, got.Classes())
 		}
-		if got := profileEffects(narrowed, "web_research"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != readEgress) {
-			t.Fatalf("web_research under %s = %v", parentPosture, got.Classes())
-		}
 		if got := profileEffects(narrowed, "implement"); (readOnlyPosture && got != read) || (!readOnlyPosture && got != all) {
 			t.Fatalf("implement under %s = %v", parentPosture, got.Classes())
 		}
-		for _, roID := range []string{"worker_readonly", "explore_readonly", "plan_review_readonly"} {
+		for _, roID := range []string{"worker_readonly", "explore_readonly", "plan_review_readonly", "web_research"} {
 			if got := profileEffects(narrowed, roID); got != read {
 				t.Fatalf("%s under %s = %v, want [read_only]", roID, parentPosture, got.Classes())
 			}

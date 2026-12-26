@@ -185,7 +185,7 @@ func TestDeniedCoordinationRecordsLeaveThePromptAndSQL(t *testing.T) {
 	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
 	reachWith := func(denied map[recordrelations.Kind]bool) recordrelations.Reach {
 		t.Helper()
-		reach, ok := boundary.RecordsReach(t.Context(), sess.ID, profile.ID, denied, nil, recordrelations.Topology{
+		reach, ok := boundary.RecordsReach(t.Context(), sess.ID, profile.ID, recordrelations.CommandScopeUnscoped, denied, nil, recordrelations.Topology{
 			SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"},
 		})
 		if !ok {

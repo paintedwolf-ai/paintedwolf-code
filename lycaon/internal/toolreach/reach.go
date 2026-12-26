@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/internal/toolsurface"
 )
@@ -297,6 +298,21 @@ func (r Request) RecordsDatabase(relation recordrelations.Name) string {
 		return ""
 	}
 	return r.recordsDatabase
+}
+
+// ReadsHistory reports whether the reader can get back what its session said and
+// saw: from the session records or, without those, through recall.
+func (r Request) ReadsHistory() bool {
+	return r.RecordsDatabase(recordrelations.Messages) != "" || r.recallsHistory()
+}
+
+func (r Request) recallsHistory() bool {
+	return r.Status(toolcontract.ToolRecall) == Callable &&
+		r.AcceptsField(toolcontract.ToolRecall, "query") &&
+		r.AcceptsField(toolcontract.ToolRecall, "history.after_ord") &&
+		r.AcceptsField(toolcontract.ToolRecall, "history.through_ord") &&
+		r.AcceptsField(toolcontract.ToolRecall, "history.message_id") &&
+		r.AcceptsEnumValue(toolcontract.ToolRecall, "history.format", "record")
 }
 
 // RecordCall runs one statement on the session records, addressed as this turn

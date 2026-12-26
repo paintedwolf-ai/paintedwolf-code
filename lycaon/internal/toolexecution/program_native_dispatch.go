@@ -465,7 +465,7 @@ func nativeCommandPrefix(spec toolcontract.CommandSpecification, command string,
 // operation. Domain owners still perform their own effect-boundary checks.
 func (e *Executor) recheckNativeOwnerAdmission(ctx context.Context, frame ProgramFrame, profile string, bound toolcontract.BoundOperation, progressFacts ProgramProgressFacts, tc tools.ToolContext) error {
 	definition, invocation := bound.Definition(), bound.Invocation()
-	current, err := e.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: profile, SurfaceID: tc.Turn.TurnSurfaceID}, []toolcontract.OperationDefinition{definition})
+	current, err := e.Metadata.FreezeProgramSurface(ctx, ProgramFilter(tc), []toolcontract.OperationDefinition{definition})
 	if err != nil {
 		return err
 	}

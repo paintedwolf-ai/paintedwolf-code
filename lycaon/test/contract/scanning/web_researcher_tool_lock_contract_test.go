@@ -9,14 +9,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	contractcheck "github.com/lycaon/lycaon/test/contract/internal/check"
 	"github.com/lycaon/lycaon/test/contract/internal/toolfixture"
 	"gopkg.in/yaml.v3"
 )
 
-// TestWebResearcherToolLockContract locks the web researcher to retrieval plus
-// leg reporting. Consequential tools remain forbidden.
+// TestWebResearcherToolLockContract locks the web researcher to retrieval, the
+// session records and leg reporting. Consequential tools remain forbidden.
 //
 // The lock reads the tool profile: the agent names one, and that profile is the
 // grant.
@@ -56,10 +57,14 @@ func TestWebResearcherToolLockContract(t *testing.T) {
 				granted = append(granted, name)
 			}
 		}
+		// Its command reads host records and skills, and nothing of the project.
+		if prof.CommandScope != recordrelations.CommandScopeRecords {
+			t.Fatalf("web_research command scope = %q", prof.CommandScope)
+		}
 	}
 	sort.Strings(granted)
 	want := []string{
-		"complete_leg", "fetch_url", "message_coordinator", "pack_board", "read_findings", "read_review", "recall",
+		"command", "complete_leg", "fetch_url", "message_coordinator", "pack_board", "read_findings", "read_review", "recall",
 		"record_finding", "request_decision", "scan_query", "skills_read", "wait", "web_search",
 	}
 	if !reflect.DeepEqual(granted, want) {
@@ -71,7 +76,7 @@ func TestWebResearcherToolLockContract(t *testing.T) {
 	for _, name := range toolfixture.SortedToolNames(context.Background(), exec.Metadata, p.ToolProfile) {
 		lower := strings.ToLower(strings.TrimSpace(name))
 		switch {
-		case lower == "write", lower == "edit", lower == "command",
+		case lower == "write", lower == "edit",
 			strings.HasPrefix(lower, "git_"),
 			strings.HasPrefix(lower, "delegate_"):
 			t.Fatalf("web_research profile resolved tool %q breaks Rule of Two", name)

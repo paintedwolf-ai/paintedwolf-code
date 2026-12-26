@@ -17,6 +17,7 @@ templates:
   utility/project-name-system: utility
   utility/rationale-system: utility
   utility/rationale-user: utility
+  utility/secret-replacements: utility
   utility/session-title-system: utility
   utility/step-change-system: utility
   utility/step-change-user: utility

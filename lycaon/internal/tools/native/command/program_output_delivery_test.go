@@ -14,9 +14,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/captureprojection"
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/hostcmd"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
@@ -33,6 +36,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/exposure"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/toolreach"
@@ -171,6 +175,83 @@ func TestWindowStreamOutputMarksIncompleteCapture(t *testing.T) {
 	if !strings.Contains(delivered, "saved output is incomplete") {
 		t.Fatalf("large delivered output missing incomplete notice:\n%s", delivered)
 	}
+}
+
+// Whatever a program prints and however little of it is kept, a recorded line
+// is the line the program printed at that number, and complete means that none
+// is missing.
+func TestRecordedLinesAreThoseOfTheWindow(t *testing.T) {
+	reach := sedDeliveryReach(t)
+	var outputs func(rest int) []string
+	outputs = func(rest int) []string {
+		all := []string{""}
+		if rest > 0 {
+			for _, tail := range outputs(rest - 1) {
+				for _, token := range []string{"a", "\n", "\x1b[0m"} {
+					all = append(all, token+tail)
+				}
+			}
+		}
+		return all
+	}
+	for _, output := range outputs(5) {
+		for _, budget := range []int{1, 4, 6, 64} {
+			for _, ended := range []bool{true, false} {
+				if fault := recordedLinesFault(t, reach, output, budget, ended); fault != "" {
+					t.Errorf("%q in %d bytes, ended %v: %s", output, budget, ended, fault)
+				}
+			}
+		}
+	}
+}
+
+func recordedLinesFault(t *testing.T, reach toolreach.Request, output string, budget int, ended bool) string {
+	t.Helper()
+	windowed := func(data, stream string, complete bool) (string, api.CommandProgramOutputWindow) {
+		sample, err := sampleOutput(strings.NewReader(data), budget)
+		testutil.FailErr(t, "sample "+stream, err)
+		shown, window, _, err := sample.window(t.Context(), reach, stream, "", "$output/prog-1."+stream, complete)
+		testutil.FailErr(t, "window "+stream, err)
+		return shown, window
+	}
+	stdout, first := windowed(output, evidence.StreamStdout, ended)
+	stderr, second := windowed("e", evidence.StreamStderr, true)
+	status := 0
+	receipt := &api.CommandProgramReceipt{ID: "prog-1", ParentReceiptID: "receipt-1", State: api.CommandProgramStateCompleted, StatusCode: &status}
+	outcome, err := json.Marshal(map[string]any{
+		"program_id": receipt.ID, "state": receipt.State, "status": status, "stdout": stdout, "stderr": stderr,
+		"outputs": []api.CommandProgramOutputWindow{first, second},
+	})
+	testutil.FailErr(t, "encode outcome", err)
+	recorded, complete := evidence.BuildProgramObservation(toolcontract.ToolCommand, receipt, string(outcome)).RecordedLines()
+
+	printed := textfile.SplitLines(output)
+	if first.TotalLines != len(printed) {
+		return fmt.Sprintf("the window counts %d lines, want %d", first.TotalLines, len(printed))
+	}
+	kept, last := 0, int64(0)
+	for _, line := range recorded {
+		want := evidence.RecordedLine{Number: line.Number, Stream: evidence.StreamStderr, Text: "e"}
+		if line.Number >= 1 && line.Number <= int64(len(printed)) {
+			want.Stream, want.Text = evidence.StreamStdout, ansi.Strip(printed[line.Number-1])
+			kept++
+		} else if line.Number != int64(len(printed))+1 {
+			return fmt.Sprintf("line %d does not exist", line.Number)
+		}
+		if line != want || line.Number <= last {
+			return fmt.Sprintf("line after %d is %+v, want %+v", last, line, want)
+		}
+		last = line.Number
+	}
+	switch {
+	case last != int64(len(printed))+1:
+		return "the line of stderr is missing"
+	case kept != len(printed)-first.OmittedLines:
+		return fmt.Sprintf("%d lines are recorded, the window omits %d of %d", kept, first.OmittedLines, len(printed))
+	case complete != (ended && kept == len(printed)):
+		return fmt.Sprintf("complete %v with %d of %d lines", complete, kept, len(printed))
+	}
+	return ""
 }
 
 func TestPublishOutputAndParseSource(t *testing.T) {

@@ -271,15 +271,20 @@ func TestFreezeProgramFrameRootlessVirtualDatabaseAndScratchIdentity(t *testing.
 		t.Fatal("validateScope accepted swapped live database frame")
 	}
 
-	// 3. With ResolveProtectedAttachment installed and zero visible roots:
+	// 3. No other directory stands in for a missing project folder.
+	scratchParent := parent
+	scratchParent.Scope.Directory = scratch
+	if _, err := FreezeProgramFrame(ctx, scratchParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20)); err == nil {
+		t.Fatal("a rootless frame froze in the session scratch directory")
+	}
+
+	// 4. With ResolveProtectedAttachment installed and zero visible roots:
 	// both default scratch and explicit canonical virtual /@db freeze and validate feedback,
 	// while a lookalike directory fails scratch containment.
 	tc.Files.ResolveProtectedAttachment = func(_ context.Context, name string) (string, error) {
 		path, _, err := projectpaths.ResolveProtectedAttachmentPath(nil, name, false)
 		return path, err
 	}
-	scratchParent := parent
-	scratchParent.Scope.Directory = scratch
 	scratchFrame, err := FreezeProgramFrame(ctx, scratchParent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "ls"}}, stageMemory(t, 64<<20))
 	testutil.FailErr(t, "freeze rootless scratch frame with resolver", err)
 	defer scratchFrame.Close()

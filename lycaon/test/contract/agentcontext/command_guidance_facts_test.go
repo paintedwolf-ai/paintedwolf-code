@@ -152,13 +152,13 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		})
 	}
 
-	t.Run("no_folders_omits_command_guidance", func(t *testing.T) {
+	t.Run("no_folders_leaves_command_the_records", func(t *testing.T) {
 		noFolderPlan, err := surface.CompileToolPlan(surface.TurnProfile{SurfaceID: "implement_investigate"}, 0)
 		contractcheck.FailErr(t, "compile no-folder tool plan", err)
 		offered := noFolderPlan.ImmediateNames()
 		deferred := noFolderPlan.DeferredNames()
-		if slices.Contains(offered, "command") || slices.Contains(deferred, "command") {
-			t.Fatalf("no-folder plan must not offer or defer command: immediate=%v deferred=%v", offered, deferred)
+		if !slices.Contains(offered, "command") || slices.Contains(deferred, "command") {
+			t.Fatalf("no-folder plan must offer command: immediate=%v deferred=%v", offered, deferred)
 		}
 		profiles, err := sandbox.LoadToolProfiles()
 		contractcheck.FailErr(t, "load tool profiles", err)
@@ -172,11 +172,16 @@ func TestCommandGuidanceFactsMatchExecutionSurface(t *testing.T) {
 		templates, facts := prompts.BuildCommandGuidanceSnapshot(reader, prompts.CommandGuidanceSnapshotInput{
 			Posture: gate.PostureStrict,
 		})
-		if slices.Contains(templates, "partials/command-surface.md") || slices.Contains(templates, "tools/schemas/command.yaml") {
-			t.Fatalf("no-folder snapshot must not render command guidance: %v", templates)
+		if !slices.Contains(templates, "tools/schemas/command.yaml") || slices.Contains(templates, "units/runner-operating-procedure.md") {
+			t.Fatalf("no-folder snapshot teaches the command schema and no runner: %v", templates)
 		}
-		if facts["profile_has_command"] != false {
-			t.Fatalf("no-folder profile_has_command = %#v, want false", facts["profile_has_command"])
+		for fact, want := range map[string]bool{
+			"profile_has_command": true, "can_command_project": false,
+			"profile_command_mutation": false, "profile_command_external_exec": false,
+		} {
+			if facts[fact] != want {
+				t.Errorf("no-folder %s = %#v, want %t", fact, facts[fact], want)
+			}
 		}
 	})
 }

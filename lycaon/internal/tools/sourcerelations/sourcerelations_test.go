@@ -74,7 +74,7 @@ type staticBoundary struct {
 	deniedPaths map[string]bool
 }
 
-func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
+func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, _ recordrelations.CommandScope, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
 	if !s.profileOK {
 		return recordrelations.Reach{}, false
 	}

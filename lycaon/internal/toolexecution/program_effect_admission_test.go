@@ -25,11 +25,11 @@ type programEffectPolicy struct{ effects toolcontract.CommandEffects }
 func (p programEffectPolicy) Evaluate(context.Context, platform.PolicyContext) (*platform.PolicyDecision, error) {
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
-func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
-	return ctx, p.effects, nil
+func (p programEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
+	return ctx, sandbox.CommandAuthority{Effects: p.effects}, nil
 }
 
-func (programEffectPolicy) TurnRecordsReach(context.Context, string, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error) {
+func (programEffectPolicy) TurnRecordsReach(context.Context, string, recordrelations.CommandScope, hitl.ActionScope, recordrelations.Topology) (recordrelations.Reach, error) {
 	return recordrelations.Reach{}, nil
 }
 
@@ -214,7 +214,7 @@ func TestCommandFormToolsAndProgramEntriesHonorProfileAndSurfaceAdmission(t *tes
 		{"implement", "verify", true},
 		{"explore_readonly", "verify", false},
 		{"editor_file", "verify", false},
-		{"web_research", "command", false},
+		{"web_research", "verify", false},
 	} {
 		_, err := executor.Invoke(t.Context(), tc.tool, map[string]any{"command": "true"}, tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: "sess", Agent: tc.profile},
@@ -298,8 +298,8 @@ func (faultProgramEffectPolicy) Evaluate(context.Context, platform.PolicyContext
 	return &platform.PolicyDecision{Allowed: true}, nil
 }
 
-func (p faultProgramEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, toolcontract.CommandEffects, error) {
-	return ctx, p.effects, p.freezeErr
+func (p faultProgramEffectPolicy) FreezeCommandProfile(ctx context.Context, _ string) (context.Context, sandbox.CommandAuthority, error) {
+	return ctx, sandbox.CommandAuthority{Effects: p.effects}, p.freezeErr
 }
 
 func (p faultProgramEffectPolicy) CommandOperationAllowed(_ context.Context, _, identity, _ string) (bool, error) {

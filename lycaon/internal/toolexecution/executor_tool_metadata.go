@@ -7,7 +7,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/jsonvalue"
 	"github.com/lycaon/lycaon/internal/platform"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -146,7 +145,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 	case "watch_control":
 		meta.ArgsSchema = pruneWatchControlSchema(meta.ArgsSchema, profileID)
 	case toolcontract.ToolPython:
-		effects := e.commandEffectsForFilter(ctx, filter)
+		effects := e.commandAuthorityForFilter(ctx, filter).Effects
 		authority := filter.PythonSession.RequestAuthority(true, e.PythonServices(), effects)
 		meta = tools.ProjectPythonDescription(meta, authority.ResolvesSecrets)
 	case "command":
@@ -157,7 +156,7 @@ func (e *Metadata) enrichToolMeta(ctx context.Context, meta tools.ToolMeta, filt
 				}
 			}
 		}
-		meta = ProjectCommandMeta(meta, e.commandEffectsForFilter(ctx, filter), e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
+		meta = ProjectCommandMeta(meta, e.commandAuthorityForFilter(ctx, filter).Effects, e.externalHidden, e.commandProgramAllowed(ctx, filter, "cat"))
 		if !e.toolVisibleForFilter(ctx, filter, "update_progress") {
 			meta.ArgsSchema = toolschema.NarrowToolSchema("command", meta.ArgsSchema, toolschema.ProjectOptions{
 				CommandHideProgress: true,
@@ -263,23 +262,4 @@ func (e *Metadata) SetPolicy(policy platform.PolicyEngine) {
 	if e != nil {
 		e.policy = policy
 	}
-}
-
-// ProfileRecordsReach computes the effective records reach from the executor's policy engine.
-func (e *Metadata) ProfileRecordsReach(
-	ctx context.Context,
-	sessionID string,
-	profileID string,
-	topology recordrelations.Topology,
-) (recordrelations.Reach, bool) {
-	if e == nil || e.policy == nil {
-		return recordrelations.Reach{}, false
-	}
-	source, ok := e.policy.(interface {
-		ProfileRecordsReach(context.Context, string, string, recordrelations.Topology) (recordrelations.Reach, bool)
-	})
-	if !ok {
-		return recordrelations.Reach{}, false
-	}
-	return source.ProfileRecordsReach(ctx, sessionID, profileID, topology)
 }

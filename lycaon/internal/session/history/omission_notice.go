@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/messageview"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/requestframe"
@@ -29,10 +28,10 @@ func turnReach(ctx context.Context) toolreach.Request {
 	return toolreach.Offered(nil)
 }
 
-// recordsReadable reports whether the reader can query what this session said
+// historyReadable reports whether the reader can get back what this session said
 // and saw, so a body left out of the request can still be read.
-func recordsReadable(ctx context.Context) bool {
-	return turnReach(ctx).RecordsDatabase(recordrelations.Messages) != ""
+func historyReadable(ctx context.Context) bool {
+	return turnReach(ctx).ReadsHistory()
 }
 
 func formatOmissionSignal(from, through int64) string {

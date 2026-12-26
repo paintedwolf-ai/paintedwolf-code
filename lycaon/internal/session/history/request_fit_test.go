@@ -34,17 +34,22 @@ import (
 	"github.com/lycaon/lycaon/pkg/requestframe"
 )
 
-func commandToolMeta(t testing.TB) tools.ToolMeta {
+func commandToolMeta(t testing.TB) tools.ToolMeta { return stockToolMeta(t, "command") }
+
+func stockToolMeta(t testing.TB, name string) tools.ToolMeta {
 	t.Helper()
-	return tools.ToolMeta{
-		Name:       "command",
-		ArgsSchema: promptstest.ProjectedToolSchemas(t, "command")["command"],
-	}
+	return tools.ToolMeta{Name: name, ArgsSchema: promptstest.ProjectedToolSchemas(t, name)[name]}
 }
 
 func recordsReachCtx(t testing.TB) context.Context {
 	t.Helper()
 	return toolreach.WithRequest(t.Context(), promptstest.RecordsReach(t, recordrelations.Reach{}, "command"))
+}
+
+// recallReachCtx is a reader that has recall and may not read the records.
+func recallReachCtx(t testing.TB) context.Context {
+	t.Helper()
+	return toolreach.WithRequest(t.Context(), promptstest.StockToolReach(t, "recall"))
 }
 
 // recordQuery opens the command that reads this session's records back.

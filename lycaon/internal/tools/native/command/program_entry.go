@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
-	"github.com/lycaon/lycaon/internal/platform"
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/secretmint"
@@ -43,6 +42,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/objective"
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
+	"github.com/lycaon/lycaon/internal/toolschema"
 )
 
 // ProgramRuntime holds the host services every command program composes.
@@ -175,13 +175,17 @@ type programRun struct {
 // freezes frame and surface, records the program, evaluates it under
 // supervision, settles it and returns the bounded owner projection.
 func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (string, error) {
-	source, tc, err := validateProgramCall(tool, args, tc)
-	if err != nil {
-		return "", err
-	}
 	ctx = sandbox.WithSessionID(ctx, tc.Identity.SessionID)
 	if r == nil || r.Executor == nil || r.Recorder == nil || r.Evaluate == nil || r.Supervisor == nil || r.Sessions == nil || r.Projector == nil || r.Provenance == nil || r.SourceObserver == nil {
 		return "", fmt.Errorf("command program runtime is not configured")
+	}
+	tc, err := r.bindCallAuthority(ctx, tool, args, tc)
+	if err != nil {
+		return "", err
+	}
+	source, _ := args["command"].(string)
+	if source == "" {
+		return "", toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"field": "command"})
 	}
 	catalog, err := toolcontract.ReadOnlyLanguageV1()
 	if err != nil {
@@ -309,18 +313,34 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 	})
 }
 
-func validateProgramCall(tool string, args map[string]any, tc tools.ToolContext) (string, tools.ToolContext, error) {
+// bindCallAuthority resolves what this call may reach, before anything of it
+// runs. An Ask call and a reader of host records only read, and neither takes
+// the arguments that ask for more.
+func (r *ProgramRuntime) bindCallAuthority(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) (tools.ToolContext, error) {
+	if r == nil || r.Executor == nil {
+		return tc, fmt.Errorf("command program runtime is not configured")
+	}
 	if tc.Source.AskMode {
 		if reject := tools.AskModeCommandFieldReject(tool, args); reject != nil {
-			return "", tc, reject
+			return tc, reject
 		}
 		tc.Source.ReadOnly = true
 	}
-	source, _ := args["command"].(string)
-	if source == "" {
-		return "", tc, toolrejection.RejectInvalidArguments(policycode.CommandArgvRequired, map[string]any{"field": "command"})
+	_, authority, err := r.Executor.Metadata.FreezeCommandAuthority(sandbox.WithSessionID(ctx, tc.Identity.SessionID), toolexecution.ProgramFilter(tc))
+	if err != nil {
+		return tc, err
 	}
-	return source, tc, nil
+	tc.Source.CommandScope = authority.Scope
+	if !tc.Source.RecordsOnly() {
+		return tc, nil
+	}
+	for _, field := range toolschema.CommandReadOnlyPrunedFields() {
+		if _, present := args[field]; present {
+			return tc, recordaccess.OutsideRecords(tc, field)
+		}
+	}
+	tc.Source.ReadOnly = true
+	return tc, nil
 }
 
 // isolateEvaluationEffects gives evaluation private effect accumulators; they
@@ -418,9 +438,7 @@ func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
 func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, args map[string]any, catalogDigest string) (*projectpaths.ProgramPaths, error) {
 	tc := run.tc
 	cwd, _ := args["cwd"].(string)
-	scratchOnly := tc.Files.ResolveProtectedAttachment != nil && len(tc.Source.Roots) == 0 &&
-		tc.Source.WorkerBranchRoot == "" && tc.Host.SessionScratchDir != ""
-	if scratchOnly && cwd == "" {
+	if tc.ScratchOnly() && cwd == "" {
 		cwd = "@scratch"
 	}
 	paths, err := projectpaths.NewProgramPaths(ctx, r.Boundary, tc, cwd)
@@ -444,7 +462,7 @@ func (r *ProgramRuntime) bindProgramFrame(ctx context.Context, run *programRun, 
 		Scope:        toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: tc.Identity.ProjectID, RootID: tc.Source.ActiveRootID, BranchID: branch.String(), Directory: cwd},
 		SourceUnitID: "submitted", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: catalogDigest,
 	}
-	if scratchOnly || (len(tc.Source.Roots) == 0 && tc.Host.Databases != nil && tc.Source.WorkerBranchRoot == "") {
+	if tc.ScratchOnly() || (tc.Rootless() && tc.Host.Databases != nil) {
 		root.Scope.RootID, root.Scope.BranchID = "", ""
 		root.Scope.Directory = paths.Cwd().Abs
 	}
@@ -626,10 +644,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	for _, name := range hostCommands {
 		active = append(active, definitions[name])
 	}
-	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{
-		ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID, ProjectID: tc.Identity.ProjectID, ProjectDir: tc.ActiveRootPath(),
-		RecordsDatabase: tc.Host.Databases.RecordsOperand(), RecordTopology: recordaccess.Topology(tc),
-	}, active)
+	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, toolexecution.ProgramFilter(tc), active)
 	if err != nil {
 		return nil, nil, nil, err
 	}

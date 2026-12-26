@@ -53,6 +53,9 @@ type HostFacts struct {
 	// ReviewAssignments are the reviews a worker holds. They decide whether it
 	// can have rows of the relations about them.
 	ReviewAssignments map[string]bool
+	// RecordTopology is the session position a SQL call of this turn is judged
+	// by. The reader's own role decides whether it is a worker.
+	RecordTopology recordrelations.Topology
 	// RecordsDatabase is the quoted command word for the session records.
 	RecordsDatabase string
 	// FolderDatabase reports that a folder's database can be listed. A folder
@@ -201,7 +204,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	if profileID == CoordinatorProfileID || surfaceID != "" {
 		hostKind = promptunit.HostCoordinator
 	}
-	effects, err := surfacecatalog.AdmittedCommandEffects(host.Profiles, profileID, surfaceID)
+	authority, err := surfacecatalog.AdmittedCommandAuthority(host.Profiles, profileID, surfaceID, host.RootCount == 0)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -213,22 +216,26 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 
 	// A requestable tool is not held until it loads: copy that names it would
 	// name a tool the request does not offer.
-	held := readerProfileHeldSet(profile, toolNameSet(offered), effects, host.CommandExternalHidden)
+	held := readerProfileHeldSet(profile, toolNameSet(offered), authority, host.CommandExternalHidden)
 	reachable := held
 	if len(requestable) > 0 {
-		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), effects, host.CommandExternalHidden)
+		reachable = readerProfileHeldSet(profile, toolNameSet(slices.Concat(offered, requestable)), authority, host.CommandExternalHidden)
 	}
+	topology := host.RecordTopology
+	topology.IsWorker = hostKind == promptunit.HostWorker
+	if len(host.ReviewAssignments) > 0 && len(topology.ReviewAssignments) == 0 {
+		topology.ReviewAssignments = host.ReviewAssignments
+	}
+	recordReach := sandbox.ProfileReach(profile, nil, authority.Scope, host.DeniedRecordKinds, nil, topology)
 	var readable []string
 	if toolcontract.CommandLanguageReachable("sqlite3", held) {
-		reach := sandbox.ProfileReach(profile, nil, host.DeniedRecordKinds, nil,
-			recordrelations.Topology{IsWorker: hostKind == promptunit.HostWorker, ReviewAssignments: host.ReviewAssignments})
-		readable = readableTables(reach, map[recordrelations.Database]bool{
+		readable = readableTables(recordReach, map[recordrelations.Database]bool{
 			recordrelations.RootDatabase:    host.FolderDatabase,
 			recordrelations.RecordsDatabase: host.RecordsDatabase != "",
 		})
 	}
 	mode := surfacecatalog.ExecutionMode(surfaceID)
-	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, effects, readable)
+	facts, factTools, effectiveSchemas, readerBindings, err := buildReaderFacts(host, resolved, profile, mode, offered, requestable, commandOnFloor, authority, readable)
 	if err != nil {
 		return Reader{}, err
 	}
@@ -251,7 +258,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 		Mode:            mode,
 		Offered:         offered,
 		Requestable:     requestable,
-		Effects:         effects,
+		Effects:         authority.Effects,
 		ReadableTables:  readable,
 		RecordsDatabase: host.RecordsDatabase,
 
@@ -421,7 +428,7 @@ func readerSessionMode(raw string) (api.SessionMode, error) {
 func readerProfileHeldSet(
 	profile sandbox.ToolProfile,
 	tools map[string]bool,
-	effects toolcontract.CommandEffects,
+	authority sandbox.CommandAuthority,
 	externalHidden bool,
 ) map[string]bool {
 	held := make(map[string]bool, len(tools)+4)
@@ -430,16 +437,19 @@ func readerProfileHeldSet(
 			held[name] = true
 		}
 	}
-	for mark, ok := range toolcontract.ReachMarks(held["command"], effects) {
+	for mark, ok := range toolcontract.ReachMarks(held["command"], authority.Effects) {
 		if ok {
 			held[mark] = true
 		}
+	}
+	if held["command"] && authority.Scope == recordrelations.CommandScopeRecords {
+		maps.Copy(held, toolcontract.RecordsOnlyMarks(recordrelations.RecordsCommandForms()))
 	}
 	if externalHidden {
 		delete(held, toolcontract.ReachCommandExternalExecSelector)
 	}
 	if len(profile.DenyTools) > 0 {
-		for mark, ok := range toolcontract.DeniedCommandMarks(held, effects, profile.ToolDenied) {
+		for mark, ok := range toolcontract.DeniedCommandMarks(held, authority.Effects, profile.ToolDenied) {
 			if ok {
 				held[mark] = true
 			}

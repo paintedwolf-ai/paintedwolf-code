@@ -7,8 +7,9 @@ import (
 )
 
 // TombstoneRemovedResults marks every recorded result whose tool message is
-// about to be deleted, from ord on, unless a kept message holds it too. Its record outlives the message, so
-// without the mark nothing would say that the result was removed.
+// about to be deleted, from ord on, unless a kept message holds it too. Its
+// record outlives the message, so without the mark nothing would say that the
+// result was removed.
 func TombstoneRemovedResults(ctx context.Context, tx *sql.Tx, sessionID string, ord int64) error {
 	const removed = `WITH gone AS (
 			SELECT ts, COALESCE(NULLIF(evidence_handles_json,''),'[]') AS handles,

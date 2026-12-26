@@ -286,6 +286,29 @@ type EmittedRecordPin struct {
 	Pipe     any
 }
 
+// RecordsOnly reports an invocation whose programs reach host records and skill
+// files and nothing else.
+func (s InvocationSource) RecordsOnly() bool {
+	return s.CommandScope == recordrelations.CommandScopeRecords
+}
+
+// withoutVisibleRoot reports an invocation that sees no project folder.
+func (tc ToolContext) withoutVisibleRoot() bool {
+	return len(tc.Source.Roots) == 0 && strings.TrimSpace(tc.Source.WorkerBranchRoot) == ""
+}
+
+// Rootless reports an invocation in a project without a folder. A project whose
+// every folder is protected has one, whose files a person can still release.
+func (tc ToolContext) Rootless() bool {
+	return tc.withoutVisibleRoot() && tc.Files.ResolveProtectedAttachment == nil
+}
+
+// ScratchOnly reports an invocation whose project folders are all protected. It
+// starts in the session's scratch directory.
+func (tc ToolContext) ScratchOnly() bool {
+	return tc.withoutVisibleRoot() && tc.Files.ResolveProtectedAttachment != nil && tc.Host.SessionScratchDir != ""
+}
+
 // InvocationSource carries the source workspace and mutation services.
 type InvocationSource struct {
 	// AskMode is the root authority captured for the model round.
@@ -309,6 +332,9 @@ type InvocationSource struct {
 	// resolution refuses writes and its processes may write only the session
 	// scratch. A reviewer reads its sealed subject's view this way.
 	ReadOnly bool
+	// CommandScope limits what this invocation's programs reach. Path
+	// resolution, jobs and program dispatch refuse everything outside it.
+	CommandScope recordrelations.CommandScope
 	// RecordViewProcess durably names a process started in the worker's view, so recovery can settle it.
 	RecordViewProcess func(pid int) error
 	// WorkerViewBoundary reads what a process of this worker must not reach, as of its launch.

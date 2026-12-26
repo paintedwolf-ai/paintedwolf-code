@@ -89,20 +89,24 @@ func TestCommandProjectionRequiresCompleteMatchingReceipts(t *testing.T) {
 }
 
 func TestFittingLargeCompletedSourceLeavesRoomForContinuation(t *testing.T) {
-	rows := largeRecordedCommand()
-	sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
-	svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recordsReadable: func(context.Context, *api.Session) bool { return true }}
-	cfg := compaction.DefaultCompactionConfig()
-	cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, HardCeilingPct: 73})
-	svc.Compactor = compaction.NewSimpleCompactor(cfg, nil)
-	req := modelcall.CompletionRequest{
-		Messages: append([]api.Message{{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 100)}}, rows...),
-		Tools:    []tools.ToolMeta{commandToolMeta(t)},
+	for tool, ctx := range map[string]context.Context{"command": recordsReachCtx(t), "recall": recallReachCtx(t)} {
+		t.Run(tool, func(t *testing.T) {
+			rows := largeRecordedCommand()
+			sessionRepositories := storetest.New(t, testdbseed.DefaultProjectID)
+			svc := &Service{sessionStore: sessionRepositories.Sessions, transcriptStore: sessionRepositories.Transcript, compactionStore: sessionRepositories.Compaction, recordsReadable: func(context.Context, *api.Session) bool { return true }}
+			cfg := compaction.DefaultCompactionConfig()
+			cfg = limitstest.Budget(t, cfg, limitstest.Window{Tokens: 8192, HardCeilingPct: 73})
+			svc.Compactor = compaction.NewSimpleCompactor(cfg, nil)
+			req := modelcall.CompletionRequest{
+				Messages: append([]api.Message{{ID: "standing", Role: api.MessageRoleSystem, Content: strings.Repeat("standing ", 100)}}, rows...),
+				Tools:    []tools.ToolMeta{stockToolMeta(t, tool)},
+			}
+			fitted, err := svc.FitRequest(ctx, &api.Session{ID: "s"}, rows, req, nil, nil)
+			testutil.FailErr(t, "fit settled source", err)
+			if modelcall.EstimateRequestInput(fitted) >= 6000 || !strings.Contains(fitted.Messages[len(fitted.Messages)-1].Content, `"exit_code":1`) {
+				t.Fatalf("settled source still blocks continuation: %+v", fitted)
+			}
+			testutil.FailErr(t, "active instruction survives", validateRequestIntent(rows, fitted.Messages))
+		})
 	}
-	fitted, err := svc.FitRequest(recordsReachCtx(t), &api.Session{ID: "s"}, rows, req, nil, nil)
-	testutil.FailErr(t, "fit settled source", err)
-	if modelcall.EstimateRequestInput(fitted) >= 6000 || !strings.Contains(fitted.Messages[len(fitted.Messages)-1].Content, `"exit_code":1`) {
-		t.Fatalf("settled source still blocks continuation: %+v", fitted)
-	}
-	testutil.FailErr(t, "active instruction survives", validateRequestIntent(rows, fitted.Messages))
 }

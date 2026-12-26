@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 )
 
@@ -171,6 +172,9 @@ func workspaceRoots(tctx tools.ToolContext) []string {
 }
 
 func resolve(ctx context.Context, b *sandbox.Boundary, tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, error) {
+	if tctx.Source.RecordsOnly() {
+		return resolveRecordsOnly(tctx, modelPath, op)
+	}
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return Resolved{}, reject
 	}
@@ -279,6 +283,17 @@ func resolveUnderAdmittedRoots(ctx context.Context, b *sandbox.Boundary, tctx to
 	}, nil
 }
 
+// resolveRecordsOnly is path authority for a reader of host records: it reads
+// skill files, and no other file exists for it.
+func resolveRecordsOnly(tctx tools.ToolContext, modelPath string, op sandbox.PathOp) (Resolved, error) {
+	if op == sandbox.PathOpRead {
+		if skill, ok := resolveSkillFile(tctx, modelPath); ok {
+			return skill, nil
+		}
+	}
+	return Resolved{}, recordaccess.OutsideRecords(tctx, modelPath)
+}
+
 func actionRootPaths(tctx tools.ToolContext) []string {
 	if branch := strings.TrimSpace(tctx.Source.WorkerBranchRoot); branch != "" {
 		return []string{branch}
@@ -355,6 +370,9 @@ func readOnlyWriteReject(path string) error {
 
 // UnionDiscoveryRoots returns roots for a union walk when modelPath is a union sentinel.
 func UnionDiscoveryRoots(ctx context.Context, tctx tools.ToolContext, modelPath string) ([]projectroot.RootRef, error) {
+	if tctx.Source.RecordsOnly() {
+		return nil, recordaccess.OutsideRecords(tctx, modelPath)
+	}
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return nil, reject
 	}
@@ -401,9 +419,16 @@ func QualifyAbs(tctx tools.ToolContext, root projectroot.RootRef, abs string) st
 // attached/draft folders plus scratch and output. Each value follows the
 // caller's own resolution (workers with a branch receive their branch
 // directories) via tools.CallerRootDir. The outside namespace receives no
-// variable.
+// variable, and a reader of host records alone receives only the database
+// folder's.
 func FolderVariables(tctx tools.ToolContext) map[string]string {
 	vars := make(map[string]string, len(tctx.Source.Roots)+2)
+	if f := tctx.Host.Databases; f != nil {
+		vars[f.Namespace()] = DatabaseDir(tctx)
+	}
+	if tctx.Source.RecordsOnly() {
+		return vars
+	}
 	for _, r := range tctx.Source.Roots {
 		if r.Outside || r.Path == "" || r.Variable == "" {
 			continue
@@ -420,14 +445,14 @@ func FolderVariables(tctx tools.ToolContext) map[string]string {
 	if output := strings.TrimSpace(tctx.Host.SessionOutputDir); output != "" {
 		vars[projectroot.VirtualOutputLabel] = filepath.Clean(output)
 	}
-	if f := tctx.Host.Databases; f != nil {
-		vars[f.Namespace()] = DatabaseDir(tctx)
-	}
 	return vars
 }
 
 // CommandCwd resolves a process directory within its attached root or session scratch.
 func CommandCwd(ctx context.Context, tctx tools.ToolContext, cwdArg string) (abs, display string, err error) {
+	if tctx.Source.RecordsOnly() {
+		return "", "", recordaccess.OutsideRecords(tctx, cwdArg)
+	}
 	if reject := tools.ValidateAttachedRootsForAction(actionRootPaths(tctx)); reject != nil {
 		return "", "", reject
 	}

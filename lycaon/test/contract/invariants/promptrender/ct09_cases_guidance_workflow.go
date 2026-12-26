@@ -275,18 +275,21 @@ func securityPhaseKickCases(ctx context.Context, e *guidanceCaseEnv) ([]guidance
 func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(coordRep) bool { return true },
 		func(cr coordRep) string {
-			return offers(cr.auth, "pack_board", "worker_history", "read_findings", "wait", "worker_cancel")
+			return offers(cr.auth, "pack_board", "worker_history", "read_findings", "wait", "worker_cancel") + fmt.Sprint(cr.auth.Reader.Facts()["coordination_records"])
 		})
-	inFlight := []string{kick.RoundInFlightModelCall, kick.RoundInFlightQueued, kick.RoundInFlightTools}
+	// Only a round in its tools can name them, so each reachable pair is one value.
+	inFlight := []struct {
+		state string
+		named bool
+	}{{state: kick.RoundInFlightModelCall}, {state: kick.RoundInFlightQueued}, {state: kick.RoundInFlightTools}, {state: kick.RoundInFlightTools, named: true}}
 	knobs := []casegen.Knob{
-		repKnob([]string{"profile_has_pack_board", "profile_has_worker_history", "profile_has_read_findings", "profile_has_wait", "profile_has_worker_cancel"}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"coordination_records", "profile_has_pack_board", "profile_has_worker_history", "profile_has_read_findings", "profile_has_wait", "profile_has_worker_cancel"}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("worker", []string{"worker"}, []string{"named", "unnamed"}),
 		indexKnob("round", []string{"round_ordinal"}, []string{"second", "none"}),
 		indexKnob("work", []string{"workflow_work_id"}, []string{"bound", "none"}),
 		indexKnob("tokens", []string{"tokens"}, []string{"measured", "none"}),
 		indexKnob("spend", []string{"spend_under_cent", "estimated_spend_usd"}, []string{"unpriced", "under-cent", "priced"}),
-		indexKnob("in_flight", []string{"in_flight"}, inFlight),
-		indexKnob("tools", []string{"tools", "tools_minutes"}, []string{"named", "none"}),
+		indexKnob("in_flight", []string{"in_flight", "tools", "tools_minutes"}, []string{"model-call", "queued", "tools", "named-tools"}),
 		indexKnob("latest", []string{"latest_message_seq"}, []string{"none", "message"}),
 	}
 	// One case per notice kind: each kind renders its own arm.
@@ -296,9 +299,10 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 			unit: "guidance/coordinator-worker-round-notice", recipient: interactions.RecipientCoordinator, knobs: knobs,
 			render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 				cr := reps[knobValue[int](knobs, set, "rep")]
+				flight := inFlight[knobValue[int](knobs, set, "in_flight")]
 				facts := kick.WorkerRoundNoticeFacts{
 					JobID: "job-1", AgentType: "implementer", Kind: kind,
-					ModelCalls: 12, QuietFor: 9 * time.Minute, InFlight: inFlight[knobValue[int](knobs, set, "in_flight")],
+					ModelCalls: 12, QuietFor: 9 * time.Minute, InFlight: flight.state,
 				}
 				if knobValue[int](knobs, set, "worker") == 0 {
 					facts.Worker = "impl-1"
@@ -321,7 +325,7 @@ func workerRoundNoticeCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCa
 				if facts.InFlight == kick.RoundInFlightTools {
 					facts.ToolCalls, facts.ToolsDone = 3, 1
 					// kickOccurrenceProducible: named tools come from the recipient's own.
-					if knobValue[int](knobs, set, "tools") == 0 && slices.Contains(cr.auth.Offered, "command") {
+					if flight.named && slices.Contains(cr.auth.Offered, "command") {
 						facts.Tools, facts.ToolsFor = []string{"command"}, 3*time.Minute
 					}
 				}
@@ -532,11 +536,13 @@ func skillProcedureCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase,
 // beyond it. Handles are ones the recipient mints.
 func citationGroundingCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, error) {
 	reps := coordinatorRepsBy(e.cReps, func(cr coordRep) bool { return cr.auth.Reader.Mints()["read"] },
-		func(cr coordRep) string { return offers(cr.auth, "command") })
+		func(cr coordRep) string {
+			return offers(cr.auth, "recall") + fmt.Sprint(cr.auth.Reader.Facts()["session_records"])
+		})
 	sizes := []int{1, 0, guidance.MaxOffenderDisplay + 2}
 	sizeLabels := []string{"one", "none", "over-cap"}
 	knobs := []casegen.Knob{
-		repKnob([]string{"session_records", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
+		repKnob([]string{"session_records", "profile_has_recall", casegen.AnyFact}, len(reps), func(i int) string { return reps[i].state.ID }),
 		indexKnob("handles", []string{"observed_handles_sample", "observed_handles_omitted"}, sizeLabels),
 		indexKnob("paths", []string{"observed_paths_sample", "observed_paths_omitted"}, sizeLabels),
 		indexKnob("urls", []string{"observed_urls_sample", "observed_urls_omitted"}, sizeLabels),

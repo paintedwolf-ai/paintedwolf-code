@@ -74,6 +74,7 @@ type Observation struct {
 	DeniedRecordKinds     map[recordrelations.Kind]bool
 	RecordsUnreadable     bool
 	ReviewAssignments     map[string]bool
+	RecordTopology        recordrelations.Topology
 	RecordsDatabase       string
 	FolderDatabase        bool
 	SessionScratchDir     string
@@ -117,6 +118,7 @@ func Derive(obs Observation) (prompts.HostFacts, error) {
 		DeniedRecordKinds:     obs.DeniedRecordKinds,
 		RecordsUnreadable:     obs.RecordsUnreadable,
 		ReviewAssignments:     obs.ReviewAssignments,
+		RecordTopology:        obs.RecordTopology,
 		RecordsDatabase:       obs.RecordsDatabase,
 		FolderDatabase:        obs.FolderDatabase,
 		SessionScratchDir:     strings.TrimSpace(obs.SessionScratchDir),
@@ -198,6 +200,9 @@ func (r *Resolver) Observe(ctx context.Context, sess *api.Session, profileID str
 		RecordsDatabase:       databases.RecordsOperand(),
 		FolderDatabase:        databases.ListsFolder(),
 		IsRepo:                isRepo,
+	}
+	if obs.RecordTopology, err = src.Workspaces.RecordTopology(ctx, sess); err != nil {
+		return Observation{}, fmt.Errorf("reader facts: record topology: %w", err)
 	}
 	if r.PythonServices != nil {
 		obs.PythonServices = r.PythonServices()

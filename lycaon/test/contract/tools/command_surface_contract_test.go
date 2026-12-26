@@ -2,6 +2,7 @@ package contract
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -83,6 +84,8 @@ func TestCommandEnabledToolProfilesRenderCommandSurface(t *testing.T) {
 	}
 }
 
+// A profile without command, as a pack may declare one, renders its tools
+// without command facts.
 func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 	t.Parallel()
 	configRoot := filepath.Join(contractcheck.RepoRoot(t), "lycaon")
@@ -92,12 +95,9 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 
 	profiles, err := sandbox.LoadToolProfiles()
 	contractcheck.FailErr(t, "LoadToolProfiles", err)
-	commandFree := 0
 	for _, profile := range profiles {
-		if profile.Tools["command"] {
-			continue
-		}
-		commandFree++
+		profile.Tools = maps.Clone(profile.Tools)
+		delete(profile.Tools, "command")
 		t.Run(profile.ID, func(t *testing.T) {
 			t.Parallel()
 			reader, err := prompts.NewReader(prompts.HostFacts{
@@ -121,8 +121,5 @@ func TestCommandFreeToolProfilesExcludeCommandSurface(t *testing.T) {
 			_, err = engine.Render(context.Background(), prompts.AgentToolSurfacePartialRef, vars)
 			contractcheck.FailErr(t, "Render agent-tool-surface", err)
 		})
-	}
-	if commandFree == 0 {
-		t.Fatal("no command-free tool profile loaded")
 	}
 }

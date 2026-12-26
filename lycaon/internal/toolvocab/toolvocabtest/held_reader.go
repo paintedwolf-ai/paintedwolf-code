@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/prompts"
+	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -43,8 +44,12 @@ func ReaderHolding(held map[string]bool) (prompts.Reader, error) {
 			return prompts.Reader{}, err
 		}
 	}
+	scope := recordrelations.CommandScopeUnscoped
+	if held[toolcontract.ReachCommandRecordsOnly] {
+		scope = recordrelations.CommandScopeRecords
+	}
 	return prompts.NewReader(prompts.HostFacts{
-		Profiles:              []sandbox.ToolProfile{{ID: profileID, Tools: tools, CommandEffects: effects}},
+		Profiles:              []sandbox.ToolProfile{{ID: profileID, Tools: tools, CommandEffects: effects, CommandScope: scope}},
 		RootCount:             1,
 		FolderDatabase:        true,
 		HasGit:                true,
@@ -56,8 +61,10 @@ func ReaderHolding(held map[string]bool) (prompts.Reader, error) {
 func isReachMark(name string) bool {
 	switch name {
 	case toolcontract.ReachCommandMutation, toolcontract.ReachCommandExternalExec,
-		toolcontract.ReachCommandExternalExecSelector, toolcontract.ReachCommandNetworkEgress:
+		toolcontract.ReachCommandExternalExecSelector, toolcontract.ReachCommandNetworkEgress,
+		toolcontract.ReachCommandRecordsOnly:
 		return true
 	}
-	return strings.HasPrefix(name, toolcontract.ReachCommandDeniedPrefix)
+	return strings.HasPrefix(name, toolcontract.ReachCommandDeniedPrefix) ||
+		strings.HasPrefix(name, toolcontract.ReachCommandRecordsFormPrefix)
 }

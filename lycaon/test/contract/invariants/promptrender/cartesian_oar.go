@@ -259,27 +259,27 @@ func buildOARAuthorityCells(
 }
 
 func coordCellClassKey(st hoststate.CoordinatorState) string {
-	return fmt.Sprintf("roots=%d|app=%s|mcp=%s|temp=%s|web=%t|extH=%t",
-		st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState, st.WebSearch, st.CommandExternalHidden)
+	return fmt.Sprintf("roots=%d|app=%s|mcp=%s|temp=%s|web=%t|extH=%t|recD=%t",
+		st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState, st.WebSearch, st.CommandExternalHidden, st.RecordsDenied)
 }
 
 func coordOARSelectionKey(st hoststate.CoordinatorState) string {
-	isDefaultEnv := st.WebSearch && !st.CommandExternalHidden &&
+	isDefaultEnv := st.WebSearch && !st.CommandExternalHidden && !st.RecordsDenied &&
 		st.TempState == hoststate.TempScratchOnly &&
 		st.ApprovalPosture == gate.PostureBalanced &&
 		st.MCPState == hoststate.MCPNone
 	if st.RootCount != 1 || !isDefaultEnv {
-		return fmt.Sprintf("axis:%s:%d:%s:%s:%s:%t:%t:%s",
+		return fmt.Sprintf("axis:%s:%d:%s:%s:%s:%t:%t:%t:%s:%s",
 			st.SessionMode, st.RootCount, st.ApprovalPosture, st.MCPState, st.TempState,
-			st.WebSearch, st.CommandExternalHidden, st.Loading)
+			st.WebSearch, st.CommandExternalHidden, st.RecordsDenied, st.TurnProfile.SurfaceID, st.Loading)
 	}
 	return fmt.Sprintf("base:%s:%s:%s:%s:%s",
 		st.PackOverlayID, st.TurnProfile.SurfaceID, st.SessionMode, st.Posture, st.Loading)
 }
 
 func workerCellClassKey(ws hoststate.WorkerState) string {
-	return fmt.Sprintf("roots=%d|bv=%s|app=%s|temp=%s|web=%t|extH=%t|up=%t",
-		ws.RootCount, ws.BranchView, ws.ApprovalPosture, ws.TempState, ws.WebSearch, ws.CommandExternalHidden, ws.ParentUpgradedAskToAgent)
+	return fmt.Sprintf("roots=%d|bv=%s|app=%s|temp=%s|web=%t|extH=%t|recD=%t|up=%t",
+		ws.RootCount, ws.BranchView, ws.ApprovalPosture, ws.TempState, ws.WebSearch, ws.CommandExternalHidden, ws.RecordsDenied, ws.ParentUpgradedAskToAgent)
 }
 
 func workerOARSelectionKey(ws hoststate.WorkerState) string {

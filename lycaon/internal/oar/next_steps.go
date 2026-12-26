@@ -56,6 +56,8 @@ type NextStep struct {
 	// copy template, or a placeholder word the reader replaces.
 	Record string            `yaml:"record,omitempty"`
 	Where  map[string]string `yaml:"where,omitempty"`
+	// Columns narrows Record to the columns the step needs.
+	Columns []string `yaml:"columns,omitempty"`
 	// Probe is the invocation the host checks for reach when Program shows the
 	// reader placeholder words such as a line range. It names the same program.
 	Probe []string `yaml:"probe,omitempty"`
@@ -200,8 +202,8 @@ func (l *Loader) validateNextStep(step NextStep, known map[string]bool, selector
 
 func (step NextStep) validateRecord() error {
 	if step.Record == "" {
-		if len(step.Where) > 0 {
-			return errors.New("where names the rows of a record step")
+		if len(step.Where) > 0 || len(step.Columns) > 0 {
+			return errors.New("where and columns describe a record step")
 		}
 		return nil
 	}
@@ -212,8 +214,8 @@ func (step NextStep) validateRecord() error {
 	for column := range step.Where {
 		sample[column] = "1"
 	}
-	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample) == "" {
-		return fmt.Errorf("no session record %s is read by %v", step.Record, slices.Sorted(maps.Keys(step.Where)))
+	if rel, ok := recordrelations.Lookup(step.Record); !ok || rel.Database != recordrelations.RecordsDatabase || schema.RecordRead(rel.Name, sample, step.Columns...) == "" {
+		return fmt.Errorf("no session record %s is read by %v into %v", step.Record, slices.Sorted(maps.Keys(step.Where)), step.Columns)
 	}
 	return nil
 }
@@ -688,7 +690,7 @@ func recordCall(step NextStep, gc *GuardContext, facts map[string]any) (toolreac
 			return toolreach.Call{}, false
 		}
 	}
-	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where))
+	return gc.Reach.RecordCall(schema.RecordRead(recordrelations.Name(step.Record), where, step.Columns...))
 }
 
 // renderProgramWords renders each word; a word that renders empty leaves no program.

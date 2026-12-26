@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/textfile"
 )
 
 func TestApplyAttributionInsertDeleteShift(t *testing.T) {
@@ -48,7 +50,7 @@ func TestAttributionPropertyNoOverlap(t *testing.T) {
 	}
 	for _, tc := range cases {
 		got := ApplyAttribution([]Interval{{Start: 1, End: 10, ChangeID: "seed"}}, tc.before, tc.after, "new")
-		fileLen := len(splitLines(tc.after))
+		fileLen := len(textfile.SplitLines(tc.after))
 		for _, iv := range got {
 			if iv.Start < 1 || iv.End > fileLen || iv.Start > iv.End {
 				t.Fatalf("bounds: %+v fileLen=%d after=%q", iv, fileLen, tc.after)
@@ -96,7 +98,7 @@ func FuzzAttributionOnlyCarriesMatchingLines(f *testing.F) {
 		if len(before)+len(after) > 32_768 {
 			return
 		}
-		oldLines, newLines := splitLines(before), splitLines(after)
+		oldLines, newLines := textfile.SplitLines(before), textfile.SplitLines(after)
 		existing := make([]Interval, len(oldLines))
 		for i := range oldLines {
 			existing[i] = Interval{Start: i + 1, End: i + 1, ChangeID: strconv.Itoa(i)}

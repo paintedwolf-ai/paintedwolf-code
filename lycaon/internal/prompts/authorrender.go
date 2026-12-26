@@ -606,7 +606,7 @@ func resolveTemplatePreviewVars(ctx context.Context, engine *FileTemplateEngine,
 				classes = append(classes, toolcontract.CommandNetworkEgress)
 			}
 			effects, _ := toolcontract.NewCommandEffects(classes...)
-			sel.Held = readerProfileHeldSet(sandbox.ToolProfile{}, tools, effects, renderVars["command_external_hidden"] == true)
+			sel.Held = readerProfileHeldSet(sandbox.ToolProfile{}, tools, sandbox.CommandAuthority{Effects: effects}, renderVars["command_external_hidden"] == true)
 		}
 		blocks, err := RenderUnitSlots(ctx, UnitRendererFor(engine), catalog, sel, renderVars)
 		if err != nil {

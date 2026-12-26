@@ -201,27 +201,15 @@ func (r *Registry) waitProcess(ctx context.Context, proc *Process, stages []exec
 		finalStages = hostcmd.StageResultsFromRun(res.Stages)
 	}
 
-	r.Output.finishOutput(ctx, proc)
-	// Publish exit fields atomically for readers.
-	finishedAt := time.Now().UTC()
-	r.jobs.mu.Lock()
-	proc.Stages = finalStages
-	proc.running = false
-	proc.hasExit = true
-	proc.exitCode, proc.exitSignal = exitCode, exitSignal
-	proc.settledProcesses = settledProcesses
-	proc.failure = failure
-	proc.finishedAt = finishedAt
-	if res != nil && res.TimedOut {
-		proc.reason = TerminationTimedOut
-	} else if !proc.stopped || proc.reason == "" {
-		proc.reason = TerminationExited
-	}
-	r.jobs.pruneCompletedLocked(proc.SessionID)
-	delete(r.jobs.ports, proc.Handle)
-	delete(r.jobs.pids, proc.Handle)
-	r.jobs.pruneProjectCompletedLocked(proc.ProjectID)
-	r.jobs.mu.Unlock()
+	r.Output.settle(ctx, proc, jobExit{
+		code: exitCode, signal: exitSignal, timedOut: res != nil && res.TimedOut, failure: failure, at: time.Now().UTC(),
+		publish: func() {
+			proc.Stages, proc.settledProcesses = finalStages, settledProcesses
+			delete(r.jobs.ports, proc.Handle)
+			delete(r.jobs.pids, proc.Handle)
+			r.jobs.pruneProjectCompletedLocked(proc.ProjectID)
+		},
+	})
 	r.Output.publishTerminal(ctx, proc)
 	r.sweeper.onJobEnded()
 	close(proc.done)

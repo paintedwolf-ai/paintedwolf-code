@@ -54,6 +54,7 @@ func TestReaderProjectsEachCommandEffect(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, err := prompts.NewReader(prompts.HostFacts{
+				RootCount: 1,
 				Profiles: []sandbox.ToolProfile{{
 					ID:             "worker",
 					Tools:          toolSetMap(tc.offered),
@@ -97,7 +98,7 @@ func TestPythonOnlyMutationGuidanceMatchesTheProfileAndRequest(t *testing.T) {
 			Tools:          map[string]bool{"python": true},
 			CommandEffects: effectSet(t, classes...),
 		}
-		reader, err := prompts.NewReader(prompts.HostFacts{Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
+		reader, err := prompts.NewReader(prompts.HostFacts{RootCount: 1, Profiles: []sandbox.ToolProfile{profile}}, prompts.TurnProjection{
 			ProfileID: profile.ID,
 			Plan:      toolsurface.Compile([]string{"python"}, nil),
 			Offered:   []string{"python"},
@@ -416,6 +417,7 @@ func TestPythonSecretCapabilityRequiresEachAuthority(t *testing.T) {
 				PythonSession:  toolcontract.PythonSession{HasProject: missing != "project", AskMode: missing == "ask", Source: source},
 				PythonServices: toolcontract.PythonServices{Runtime: missing != "runtime", Resolver: missing != "resolver"},
 				Profiles:       []sandbox.ToolProfile{profile},
+				RootCount:      1,
 			}
 			if missing == "ask" {
 				host.SessionMode = "ask"

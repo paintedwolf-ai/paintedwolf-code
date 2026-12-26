@@ -15,6 +15,10 @@ const (
 	ReachCommandExternalExecSelector = "command_external_exec_selector"
 	ReachCommandNetworkEgress        = "command_network_egress"
 	ReachCommandDeniedPrefix         = "command_denied:"
+	// ReachCommandRecordsOnly leaves only the forms named under
+	// ReachCommandRecordsFormPrefix.
+	ReachCommandRecordsOnly       = "command_records_only"
+	ReachCommandRecordsFormPrefix = "command_records_form:"
 )
 
 // ReachCommandMarks returns every synthetic command effect-axis mark.
@@ -37,6 +41,15 @@ func ReachMarks(holdsCommand bool, effects CommandEffects) map[string]bool {
 	}
 	if effects.Allows(commandEffectBit(CommandNetworkEgress)) {
 		out[ReachCommandNetworkEgress] = true
+	}
+	return out
+}
+
+// RecordsOnlyMarks returns the reach marks of a command that runs only forms.
+func RecordsOnlyMarks(forms []string) map[string]bool {
+	out := map[string]bool{ReachCommandRecordsOnly: true}
+	for _, form := range forms {
+		out[ReachCommandRecordsFormPrefix+form] = true
 	}
 	return out
 }
@@ -224,18 +237,14 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 	if !held["command"] {
 		return false
 	}
-	forms, ok := t.retired[name]
-	if !ok {
-		switch {
-		case t.commands[name]:
-			forms = []string{name}
-		case t.formTool[name] != "":
-			forms = []string{name}
-		case t.aliasForm[name] != "":
-			forms = []string{t.aliasForm[name]}
-		default:
-			return false
-		}
+	var forms []string
+	switch {
+	case t.commands[name], t.formTool[name] != "":
+		forms = []string{name}
+	case t.aliasForm[name] != "":
+		forms = []string{t.aliasForm[name]}
+	default:
+		forms = t.retired[name]
 	}
 	allowed := heldCommandEffects(held)
 	for _, form := range forms {
@@ -246,6 +255,9 @@ func (t *CommandReach) Reachable(name string, held map[string]bool) bool {
 			continue
 		}
 		if t.formDenied(form, held) {
+			continue
+		}
+		if held[ReachCommandRecordsOnly] && !held[ReachCommandRecordsFormPrefix+form] {
 			continue
 		}
 		if spec, found := t.specs[form]; found && specAllowsEffects(spec, allowed) {

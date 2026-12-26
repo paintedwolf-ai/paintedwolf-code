@@ -2,6 +2,7 @@ package toolcontext
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"testing"
 
@@ -38,8 +39,12 @@ func TestBindWorkerSubtreePopulatesAuthoritativeLineage(t *testing.T) {
 		},
 	}
 	var tc tools.ToolContext
-	if err := svc.bindWorkerSubtree(t.Context(), &api.Session{ID: "sess-root", ProjectID: "p"}, &tc); err != nil {
-		t.Fatalf("bindWorkerSubtree: %v", err)
+	sess := &api.Session{ID: "sess-root", ProjectID: "p"}
+	if err := svc.recordBinding(sess)(t.Context(), &tc); err != nil {
+		t.Fatalf("bind records: %v", err)
+	}
+	if children, err := svc.ChildWorkerSessions(t.Context(), sess); err != nil || !maps.Equal(children, tc.Host.ChildWorkerSessions) {
+		t.Fatalf("workers of the turn = %v, %v; workers of the call = %v", children, err, tc.Host.ChildWorkerSessions)
 	}
 	if tc.Host.SandboxID != "" {
 		t.Fatalf("local root SandboxID = %q, want empty", tc.Host.SandboxID)

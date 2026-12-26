@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/gate"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/toolschema"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -15,6 +16,13 @@ import (
 
 func checkPythonFloor(label string, auth hoststate.TurnAuthority, sum *CartesianSummary) {
 	command, python := auth.Reach.Status("command"), auth.Reach.Status("python")
+	if auth.Reader.Held()[toolcontract.ReachCommandRecordsOnly] {
+		if python != toolreach.Absent {
+			sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
+				fmt.Sprintf("%s: Python is reachable where command reads only host records", label))
+		}
+		return
+	}
 	if command != python {
 		sum.PythonRoutingViolations = append(sum.PythonRoutingViolations,
 			fmt.Sprintf("%s: command and Python disagree: command callable=%t requestable=%t, Python callable=%t requestable=%t",

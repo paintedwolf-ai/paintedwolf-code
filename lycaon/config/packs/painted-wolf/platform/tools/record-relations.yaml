@@ -165,7 +165,7 @@ relations:
     evidence: { kind: command, identity: [id], content: [exit_code] }
     untrusted: [command, failure]
     persistable: false
-    completeness: delivery_only
+    completeness: ledger_window
     subject: commands
     fields:
       - { field: command.commandOutput.running, column: ended_at }

@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/summarize"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse"
@@ -294,7 +295,7 @@ func inlinePassthroughResult(task, content string) summarize.Result {
 		Pack: summarize.ContextPack{
 			Identity: []summarize.PackIdentity{{
 				Path: "inline", Kind: "inline",
-				LineCount: strings.Count(content, "\n") + 1, ParseHealth: "ok",
+				LineCount: textfile.CountLines(content), ParseHealth: "ok",
 			}},
 			Substance: []summarize.PackWindow{{
 				Inline: true, Path: "inline", StartLine: 1, Body: content,

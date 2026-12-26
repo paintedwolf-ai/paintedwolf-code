@@ -143,7 +143,11 @@ func (m *Service) ProgramReach(ctx context.Context, profileID, surfaceID string)
 	if !ok {
 		return nil
 	}
-	programs, err := source.ProgramReach(ctx, platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID})
+	filter, err := m.programFilter(ctx, profileID, surfaceID)
+	if err != nil {
+		return nil
+	}
+	programs, err := source.ProgramReach(ctx, filter)
 	if err != nil {
 		return nil
 	}
@@ -159,26 +163,38 @@ func (m *Service) ProgramTable(ctx context.Context, profileID, surfaceID string)
 	if !ok {
 		return toolreach.TableFromPrograms(m.ProgramReach(ctx, profileID, surfaceID))
 	}
-	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID}
-	if sessionID := sandbox.SessionIDFromContext(ctx); sessionID != "" {
-		sess, err := m.store.Get(ctx, sessionID)
-		if err != nil {
-			return nil
-		}
-		filter.ProjectID = sess.ProjectID
-		if filter.ProjectDir, err = m.Workspace.ActivePath(ctx, sess); err != nil {
-			return nil
-		}
-		if filter.RecordTopology, err = m.RecordTopology(ctx, sess); err != nil {
-			return nil
-		}
-		filter.RecordsDatabase = m.Workspace.DatabaseFrame(ctx, sess, profileID).RecordsOperand()
+	filter, err := m.programFilter(ctx, profileID, surfaceID)
+	if err != nil {
+		return nil
 	}
 	table, err := source.ProgramTable(ctx, filter)
 	if err != nil {
 		return nil
 	}
 	return table
+}
+
+// programFilter names the turn of the session in ctx, when there is one.
+func (m *Service) programFilter(ctx context.Context, profileID, surfaceID string) (platform.ToolFilter, error) {
+	filter := platform.ToolFilter{ProfileID: profileID, SurfaceID: surfaceID}
+	sessionID := sandbox.SessionIDFromContext(ctx)
+	if sessionID == "" {
+		return filter, nil
+	}
+	sess, err := m.store.Get(ctx, sessionID)
+	if err != nil {
+		return filter, err
+	}
+	filter.ProjectID = sess.ProjectID
+	filter.Rootless = m.Workspace.RootCount(ctx, sess) == 0
+	if filter.ProjectDir, err = m.Workspace.ActivePath(ctx, sess); err != nil {
+		return filter, err
+	}
+	if filter.RecordTopology, err = m.RecordTopology(ctx, sess); err != nil {
+		return filter, err
+	}
+	filter.RecordsDatabase = m.Workspace.DatabaseFrame(ctx, sess, profileID).RecordsOperand()
+	return filter, nil
 }
 
 func (m *Service) SetRules(rules toolpolicy.RuleEvaluator) { m.rules = rules }

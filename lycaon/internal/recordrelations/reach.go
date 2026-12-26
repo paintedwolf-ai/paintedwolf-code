@@ -22,6 +22,14 @@ func ValidCommandScope(s CommandScope) bool {
 	return s == CommandScopeUnscoped || s == CommandScopeRecords
 }
 
+// Narrow combines two limits on one command surface; the tighter one holds.
+func (s CommandScope) Narrow(other CommandScope) CommandScope {
+	if s == CommandScopeRecords || other == CommandScopeRecords {
+		return CommandScopeRecords
+	}
+	return CommandScopeUnscoped
+}
+
 // Reasons a read that needs a person's approval was refused.
 const (
 	ApprovalDenied        = "approval_denied"
@@ -224,6 +232,15 @@ var recordsCommandForms = []RecordsCommandForm{
 	{Name: "cat", SkillReadOnlyTargets: true},
 	{Name: "head", SkillReadOnlyTargets: true},
 	{Name: "sed", RequireQuietFlag: true, SkillReadOnlyTargets: true},
+}
+
+// RecordsCommandForms names the command forms a reader of host records runs.
+func RecordsCommandForms() []string {
+	names := make([]string, 0, len(recordsCommandForms))
+	for _, form := range recordsCommandForms {
+		names = append(names, form.Name)
+	}
+	return names
 }
 
 // LookupRecordsCommandForm returns the typed records-scope form policy for name.

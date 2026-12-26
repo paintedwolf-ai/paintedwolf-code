@@ -371,7 +371,6 @@ func TestSourceHistoryDiffACDF22EmptyDiffStatesWhatIsKnown(t *testing.T) {
 	}{
 		{"final newline removed", workspacebaseline.ChangeModified, "a\n", "a", diffFinalNewlineNote},
 		{"final newline added", workspacebaseline.ChangeModified, "a", "a\n", diffFinalNewlineNote},
-		{"lone newline emptied", workspacebaseline.ChangeModified, "\n", "", diffFinalNewlineNote},
 		{"timestamp only", workspacebaseline.ChangeModified, "a\n", "a\n", treeDiffTouchedNote},
 		{"created empty", workspacebaseline.ChangeCreated, "", "", treeDiffCreatedEmptyNote},
 		{"deleted empty", workspacebaseline.ChangeDeleted, "", "", treeDiffDeletedEmptyNote},

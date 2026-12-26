@@ -34,7 +34,7 @@ var standingConstraints = []interactions.AtomConstraint{
 
 const (
 	srcWorkerWorkspace = "internal/worker/task_tool.go refuses a zero-root spawn (WORKER_WORKSPACE_REQUIRED) unless prompts.AgentRunsWithoutWorkspace, " +
-		"which is false for a mutation-capable profile (AgentMutationCapable) and for one reaching command (ProfileSurveysProjectTree)"
+		"which is false for a mutation-capable profile (AgentMutationCapable) and for one whose command reads the project (ProfileSurveysProjectTree)"
 )
 
 // standingFamilies are the template units whose gaps the standing producer

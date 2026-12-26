@@ -20,6 +20,7 @@ const sandboxConfinementPartial = "partials/sandbox-confinement.md"
 // command schema and prompt guidance templates.
 func CommandGuidanceFactKeys() []string {
 	return []string{
+		"can_command_project",
 		"command_external_hidden",
 		"command_external_shown",
 		"command_on_floor",
@@ -101,6 +102,7 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 	hasCommandOffered := slices.Contains(offered, "command")
 	hasCommandAny := hasCommandOffered || slices.Contains(deferred, "command")
 	cmdMutation, _ := vars["profile_command_mutation"].(bool)
+	projectCommand, _ := vars["can_command_project"].(bool)
 	hasVerify, _ := vars["profile_has_verify"].(bool)
 	hasTerminal, _ := vars["profile_has_terminal_open"].(bool)
 
@@ -112,7 +114,9 @@ func BuildCommandGuidanceSnapshot(reader Reader, in CommandGuidanceSnapshotInput
 		if !isCoordinator {
 			templates = append(templates, "partials/command-surface.md")
 		}
-		templates = append(templates, "partials/temporary-storage.md")
+		if projectCommand || !hasCommandOffered {
+			templates = append(templates, "partials/temporary-storage.md")
+		}
 	}
 	if agentTemplateIncludes(in.AgentType, sandboxConfinementPartial) {
 		templates = append(templates, sandboxConfinementPartial)

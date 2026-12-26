@@ -22,6 +22,6 @@ func (m *Service) SessionRecordsReadable(ctx context.Context, sess *api.Session)
 		return false
 	}
 	denied, _ := m.DeniedRecordKinds(ctx, sess)
-	return sandbox.ProfileReach(profile, nil, denied, nil,
+	return sandbox.ProfileReach(profile, nil, recordrelations.CommandScopeUnscoped, denied, nil,
 		recordrelations.Topology{IsWorker: sess.IsWorkerChild()}).CanRead(recordrelations.Messages)
 }

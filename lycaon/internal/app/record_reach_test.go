@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -69,6 +71,16 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 		})
 	}
 
+	// The prompt is told of the workers a SQL call of the same turn is told of.
+	t.Run("workers", func(t *testing.T) {
+		app.Sessions.Manager.ToolContext.SetWorkers(workerLedger{sess.ID: {{WorkerRecordID: "worker-1", ChildSessionID: "worker-session-1"}}})
+		host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
+		testutil.FailErr(t, "resolve reader facts", err)
+		if want := map[string]string{"worker-1": "worker-session-1"}; !maps.Equal(host.RecordTopology.ChildWorkerSessions, want) {
+			t.Errorf("the prompt knows workers %v, want %v", host.RecordTopology.ChildWorkerSessions, want)
+		}
+	})
+
 	// Records that cannot be opened are reported, not left out.
 	testutil.FailErr(t, "close the databases", app.Sessions.Manager.Workspace.CloseDatabases())
 	host, err := app.Sessions.Manager.ReaderFacts.HostFacts(t.Context(), sess, prompts.CoordinatorProfileID)
@@ -76,6 +88,13 @@ func TestRecordReachFollowsProfileAndRulesInTheComposedApplication(t *testing.T)
 	if !host.RecordsUnreadable || host.RecordsDatabase != "" {
 		t.Errorf("closed databases: unreadable %t, records at %q", host.RecordsUnreadable, host.RecordsDatabase)
 	}
+}
+
+// workerLedger lists the workers each session started.
+type workerLedger map[string][]wire.WorkerTask
+
+func (l workerLedger) ListBySession(_ context.Context, _, sessionID string, _ ...wire.WorkerStatus) ([]wire.WorkerTask, error) {
+	return l[sessionID], nil
 }
 
 func checkProfileRecordReach(t *testing.T, app *ServeApp, sess *wire.Session, host prompts.HostFacts, profile sandbox.ToolProfile, denied recordrelations.Kind) {

@@ -559,8 +559,9 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 
 	records := `"$db/` + recordrelations.RecordsName + `"`
 
-	// Command surface in truly rootless session (default cwd resolves to virtual /$db).
-	if got := callComposedProgram(t, f, `ls "$db"`); got.Status != 0 || got.Stdout != recordrelations.RecordsName+"\n" {
+	// Without a folder, command reaches the records and nothing else, whatever
+	// its profile allows.
+	if got := callComposedProgram(t, f, `ls "$db"`); got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
 		t.Fatalf("rootless command ls: %+v", got)
 	}
 	if got := callComposedProgram(t, f, `sqlite3 `+records+` 'CREATE TEMP TABLE t(x); INSERT INTO t VALUES(7); SELECT x FROM t'`); got.Status != 0 || got.Stdout != "7\n" {
