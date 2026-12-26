@@ -89,8 +89,8 @@ func removeEvictedTree(proof verifiedTree) error {
 	if meta.Release == nil || meta.Release.Identity != proof.identity {
 		return ErrBranchRetained
 	}
-	if meta.SnapshotComplete {
-		meta.SnapshotComplete = false
+	if meta.folderState().finished() {
+		meta.markSettled()
 		if err := WriteJobMeta(metaDir, meta); err != nil {
 			return err
 		}

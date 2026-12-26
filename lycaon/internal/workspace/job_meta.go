@@ -52,6 +52,7 @@ type JobMeta struct {
 	FormatVersion    int            `json:"format_version"`
 	Roots            []JobMetaRoot  `json:"roots"`
 	SnapshotComplete bool           `json:"snapshot_complete"`
+	Settled          bool           `json:"runtime_settled,omitempty"`
 	Preparing        string         `json:"preparing_identity,omitempty"`
 	Release          *folderRelease `json:"release,omitempty"`
 	JobMetaPreparation
@@ -158,7 +159,7 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 		}
 		// The skeleton precedes the adapter claim. Only a completed
 		// legacy snapshot identifies a materialized tree.
-		if meta.SnapshotComplete {
+		if meta.folderState() == folderMaterialized {
 			if meta.AdapterID == "" {
 				meta.AdapterID = adapter.AdapterEagerCopy
 			}
@@ -191,7 +192,7 @@ func markSnapshotComplete(metaDir string) error {
 	if err != nil {
 		return err
 	}
-	meta.SnapshotComplete, meta.Preparing = true, ""
+	meta.finishSnapshot()
 	return WriteJobMeta(metaDir, meta)
 }
 
@@ -291,7 +292,7 @@ func LoadBranchLayout(branchRoot string) (SandboxLayout, error) {
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	if !meta.SnapshotComplete {
+	if !meta.folderState().finished() {
 		return SandboxLayout{}, fmt.Errorf("worker branch snapshot incomplete")
 	}
 	layout, err := layoutFromJobMeta(meta)

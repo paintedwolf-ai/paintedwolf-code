@@ -130,7 +130,8 @@ func markSnapshotCompleteWithClaim(branchRoot string, choice WorkspaceStrategySe
 	if view != nil && view.Facts.AdapterID != "" {
 		cpFacts = view.Facts
 	}
-	meta.FormatVersion, meta.SnapshotComplete, meta.Preparing = JobMetaFormatV2, true, ""
+	meta.FormatVersion = JobMetaFormatV2
+	meta.finishSnapshot()
 	meta.AdapterID, meta.PreparationKind = choice.AdapterID, choice.Facts.PreparationKind
 	meta.VisibilityMode = choice.Facts.UntouchedSourceVisibility
 	meta.SelectionReason, meta.DeclaredCost = choice.Selection.Reason, choice.Selection.DeclaredCost

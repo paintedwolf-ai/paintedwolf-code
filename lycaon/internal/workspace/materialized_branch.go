@@ -26,11 +26,13 @@ import (
 // no baseline: a mounted view from its journal, a materialized one from its stat manifest. A branch
 // selected by this rule says so in its metadata; one from an earlier format keeps its baseline.
 func BranchUsesCheckpoints(branchRoot string) bool {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
-		return true
-	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && (meta.PreparationKind == adapter.PreparationMounted || meta.SelectionReason != "")
+	if err != nil {
+		return false
+	}
+	state := meta.folderState()
+	return state == folderMounted || state == folderMaterialized &&
+		(meta.SelectionReason != "" || adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)))
 }
 
 // materializedBranchLostItsView reports a materialized branch with no manifest to capture through,
@@ -40,7 +42,7 @@ func materializedBranchLostItsView(branchRoot string) bool {
 		return true
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMaterialized && meta.SelectionReason != ""
+	return err == nil && meta.folderState() == folderMaterialized && meta.SelectionReason != ""
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
@@ -224,7 +226,7 @@ func (m *Manager) settleMaterializedRuntime(ctx context.Context, branchRoot stri
 
 func isMaterializedBranch(branchRoot string) bool {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMaterialized
+	return err == nil && meta.folderState() == folderMaterialized
 }
 
 // settleEvictedMaterializedView drops the live view of a tree retention just reclaimed.
@@ -338,6 +340,9 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
 		if err != nil {
 			slog.WarnContext(ctx, "materialized branch metadata unreadable", "job_id", tree.JobID, "err", err)
+			continue
+		}
+		if meta.folderState() != folderMaterialized {
 			continue
 		}
 		m.offerMaterializedBranch(clean, tree.JobID, meta)

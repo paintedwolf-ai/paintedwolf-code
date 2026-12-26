@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -73,7 +74,14 @@ func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recove
 			ViewID: view.ViewID, Disposition: recovery.RuntimeRefused, Reason: recovery.ReasonInvalidMetadata, Err: errMissingIdentity,
 		})
 	}
-	for id := range missing {
+	for id, tree := range missing {
+		meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(tree.Root))
+		if err == nil && meta.folderState() == folderUnfinished && tree.Present && len(orphanRefused) == 0 {
+			// Startup precedes new claims. Discovery completed without
+			// a serving connection. Check the worker journal as well.
+			views = append(views, discoveredView{root: tree.Root, view: recovery.RecordedView{WorkerID: id}})
+			continue
+		}
 		refused = append(refused, missingViewReport(id))
 	}
 	return views, append(refused, orphanRefused...), nil
@@ -178,7 +186,12 @@ func recordedViewForBranch(coord *recovery.Coordinator, jobID, root string) (rec
 		return recovery.RecordedView{}, false, err
 	}
 	if !found {
-		if meta.Preparing != "" || meta.SnapshotComplete && meta.PreparationKind == adapter.PreparationMounted {
+		switch meta.folderState() {
+		case folderUnknown:
+			if meta.FormatVersion != 0 {
+				return recovery.RecordedView{}, false, recovery.ErrCorruptRecoveryMetadata
+			}
+		case folderUnfinished, folderMounted:
 			return recovery.RecordedView{}, false, errMissingIdentity
 		}
 		return recovery.RecordedView{}, false, nil
@@ -254,6 +267,10 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	}
 	roots := make(map[string]string, len(discovered))
 	for _, found := range discovered {
+		if found.view.ViewID == "" {
+			roots[found.view.WorkerID] = found.root
+			continue
+		}
 		if err := coord.AdoptRecordedView(found.view); err != nil {
 			reports = append(reports, recovery.WorkerRuntimeReport{
 				WorkerID: found.view.WorkerID, ViewID: found.view.ViewID, Disposition: recovery.RuntimeRefused,
@@ -270,12 +287,16 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	if err != nil {
 		return reports, err
 	}
-	for _, workerID := range workerIDs {
+	for id := range roots {
+		workerIDs = append(workerIDs, id)
+	}
+	slices.Sort(workerIDs)
+	for _, workerID := range slices.Compact(workerIDs) {
 		if _, skip := refused[workerID]; skip {
 			continue
 		}
 		report := coord.RecoverWorkerRuntime(ctx, workerID)
-		if report.Deletable() && report.HadRuntime {
+		if report.Deletable() {
 			if root, ok := roots[workerID]; ok {
 				if err := markBranchNeedsRebuild(root); err != nil {
 					report.Disposition, report.Reason, report.Err = recovery.RuntimeUnresolved, recovery.ReasonSalvageFailed, err
@@ -305,12 +326,17 @@ func markBranchNeedsRebuild(root string) error {
 	if err != nil {
 		return err
 	}
-	if !meta.SnapshotComplete && meta.Preparing == "" {
+	switch meta.folderState() {
+	case folderUnfinished, folderMounted:
+		if err := RefuseMountedBranch(root); err != nil {
+			return err
+		}
+	case folderSettled:
 		return nil
+	default:
+		return ErrBranchRetained
 	}
-	// Once the server is gone the ordinary inventory must still account
-	// for anything left under the mount point.
-	meta.SnapshotComplete, meta.Preparing = false, ""
+	meta.markSettled()
 	return WriteJobMeta(metaDir, meta)
 }
 
@@ -361,7 +387,7 @@ func (m *Manager) settleBranchRuntime(ctx context.Context, jobID, root string, r
 	if !report.Deletable() {
 		return &recovery.RuntimeBlockedError{Report: report}
 	}
-	if recorded {
+	if recorded || removal != nil && removal.preparing {
 		return markBranchNeedsRebuild(root)
 	}
 	return nil

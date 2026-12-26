@@ -181,7 +181,7 @@ func BranchTreePresent(branchRoot string) bool {
 	if err != nil {
 		return errors.Is(err, os.ErrNotExist)
 	}
-	return meta.SnapshotComplete
+	return meta.folderState().finished()
 }
 
 // HoldBranchAddress excludes both eviction and provisioning, even when

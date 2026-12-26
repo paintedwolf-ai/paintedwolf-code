@@ -342,7 +342,7 @@ func LookupBranchPreparedView(branchRoot string) (*adapter.PreparedView, adapter
 		}
 	}
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-	if err != nil || !meta.SnapshotComplete || meta.AdapterFacts == nil || meta.AdapterFacts.AdapterID == "" {
+	if err != nil || !meta.folderState().finished() || meta.AdapterFacts == nil || meta.AdapterFacts.AdapterID == "" {
 		return nil, adapter.AdapterFacts{}, "", false
 	}
 	viewID := strings.TrimSpace(meta.PreparedViewID)

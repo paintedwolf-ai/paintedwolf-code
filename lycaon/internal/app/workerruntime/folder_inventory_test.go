@@ -491,3 +491,33 @@ func TestReleaseBetweenAdapterConnectionAndWorkerJournal(t *testing.T) {
 		})
 	}
 }
+
+func TestReleasedInterruptedCopySettlesOnlyAtStartup(t *testing.T) {
+	ctx := t.Context()
+	f := newEngineFixture(t)
+	root := enginepaths.JobBranchDir(f.engine.BranchRoot, f.project, "old-copy")
+	dir := enginepaths.MetaDirForBranchRoot(root)
+	for _, path := range []string{root, dir} {
+		testutil.FailErr(t, "create interrupted copy", os.MkdirAll(path, 0o750))
+	}
+	// Captured from the released writer after branch creation, before copying.
+	raw, err := os.ReadFile("testdata/interrupted-1.0.2.json")
+	testutil.FailErr(t, "read released worker record", err)
+	testutil.FailErr(t, "restore interrupted copy", os.WriteFile(filepath.Join(dir, "state.json"), raw, 0o600))
+	sweep := func() (int, error) {
+		return f.engine.ReconcileWorkerSandboxes(ctx, []string{f.project})
+	}
+	if n, err := sweep(); n != 0 || err == nil {
+		t.Fatalf("unsettled copy removed=%d err=%v", n, err)
+	}
+	for range 2 {
+		testutil.FailErr(t, "settle copy at startup", f.boot().RecoverWorkerViews(ctx))
+		meta, err := workspace.LoadJobMeta(dir)
+		if err != nil || !meta.Settled || meta.SnapshotComplete || meta.PreparationKind != "" || workspace.BranchTreePresent(root) {
+			t.Fatalf("unfinished copy after settlement: %+v err=%v", meta, err)
+		}
+	}
+	if n, err := sweep(); n != 1 || err != nil {
+		t.Fatalf("settled copy removed=%d err=%v", n, err)
+	}
+}
