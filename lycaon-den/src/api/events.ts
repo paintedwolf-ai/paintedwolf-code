@@ -269,10 +269,6 @@ function dispatchTopic(
         // Completed turns clear their session-scoped host errors.
         clearSessionHostErrorNotices(session.id);
       }
-      // Idle reaps unmatched pending sends after the transcript flushes.
-      if (appStore && session.status === SESSION_STATUS.IDLE) {
-        sweepPendingOnIdle(appStore, session.id);
-      }
       applyTurnOutcome(session);
       break;
     }
@@ -464,9 +460,15 @@ export function subscribeEvents(
     } else {
       dispatchTopic(envelope, handlers, options.storeActions, options.appStore);
     }
-    if (envelope.topic === EVENT_TOPIC.SESSION && envelope.entity_revision !== undefined) {
-      // Applied state now reflects every prompt admitted below this revision.
-      options.storeActions?.releasePromptSubmissionsThrough(envelope.data.id, envelope.entity_revision);
+    if (envelope.topic === EVENT_TOPIC.SESSION && options.storeActions) {
+      const session = envelope.data;
+      if (envelope.entity_revision !== undefined) {
+        options.storeActions.releasePromptSubmissionsThrough(session.id, envelope.entity_revision);
+      }
+      // An idle revision can precede admission or announce a prompt waiting to start.
+      if (options.appStore && session.action !== SESSION_EVENT_ACTION.DELETED && session.status === SESSION_STATUS.IDLE) {
+        sweepPendingOnIdle(options.appStore, session.id);
+      }
     }
     options.onInvalidate?.(TOPIC_STORE_INVALIDATION[envelope.topic], envelope.scope);
     if (envelope.topic === EVENT_TOPIC.SOURCE_OPERATION) deliverSourceOperationCompletion(connection, envelope.data);
