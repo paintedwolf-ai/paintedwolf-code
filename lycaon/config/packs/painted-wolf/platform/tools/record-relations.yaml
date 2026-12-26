@@ -31,6 +31,8 @@
 #               effect class (host_state | workspace | egress | credential)
 # Every entry states either fields or reader.
 
+outcome_notices_unknown: "row outcomes could not be read; inspect your rows before relying on them"
+
 relations:
   git_commits:
     database: root

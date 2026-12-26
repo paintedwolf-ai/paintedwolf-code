@@ -99,4 +99,117 @@ func TestRecordsCollectOutcomeNoticesAttachesFacts(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("collected outcome notices = %#v, want %#v", got, want)
 	}
+	if out.Facts.RecordOutcomeNoticesUnknown {
+		t.Fatalf("unexpected RecordOutcomeNoticesUnknown on clean read")
+	}
+}
+
+func TestRecordsCollectOutcomeNoticesUnknownOnCorruptOutcomeAndFailingQuery(t *testing.T) {
+	// 1. Mixed insert whose stored commit_outcome is unreadable: surfaces
+	//    RecordOutcomeNoticesUnknown once, naming path_reservations.
+	t.Run("unreadable_outcome", func(t *testing.T) {
+		bench := recordcommitstest.New(t, "s")
+		bench.Open()
+		rel, ok := recordrelations.Lookup(string(recordrelations.PathReservations))
+		if !ok {
+			t.Fatal("path_reservations relation not found")
+		}
+		for _, op := range rel.Write.Operations {
+			if !bench.Store.Serves(op.Service) {
+				testutil.FailErr(t, "bind "+op.Service, bench.Store.Bind(op.Service, stubReservationOutcomeService{}))
+			}
+		}
+		service := rel.Write.Operations[0].Service
+		call := bench.Store.Begin("s", "call-corrupt", "worker")
+		reqs := []recordrelations.WriteRequest{
+			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/b.go"}},
+		}
+		prop, err := call.Propose(t.Context(), "op-corrupt", reqs, recordcommits.Admission{})
+		testutil.FailErr(t, "propose", err)
+		_, err = call.Commit(t.Context(), prop)
+		testutil.FailErr(t, "commit", err)
+		_, err = call.End(t.Context())
+		testutil.FailErr(t, "end", err)
+
+		// Corrupt the stored commit_outcome JSON so readRecord marks it unreadable.
+		_, err = bench.DB.ExecContext(t.Context(), `UPDATE record_commits SET commit_outcome = '{not-json' WHERE tool_call_id = ?`, "call-corrupt")
+		testutil.FailErr(t, "corrupt commit_outcome", err)
+
+		var records Records
+		records.SetWrites(RecordWrites{Store: bench.Store})
+		out := &tools.ToolInvocationOut{}
+		records.collectOutcomeNotices(t.Context(), tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-corrupt"},
+			Effects:  tools.InvocationEffects{Out: out},
+		})
+		if !out.Facts.RecordOutcomeNoticesUnknown {
+			t.Fatal("expected RecordOutcomeNoticesUnknown for corrupt commit_outcome")
+		}
+		if !slices.Equal(out.Facts.RecordOutcomeUnknownRelations, []string{string(recordrelations.PathReservations)}) {
+			t.Fatalf("unknown relations = %#v, want [%s]", out.Facts.RecordOutcomeUnknownRelations, recordrelations.PathReservations)
+		}
+		rendered := guidance.RenderRecordOutcomeUnknown(out.Facts.RecordOutcomeNoticesUnknown, out.Facts.RecordOutcomeUnknownRelations)
+		if rendered == "" || rendered != string(recordrelations.PathReservations)+": "+recordrelations.OutcomeNoticesUnknown {
+			t.Fatalf("rendered unknown notice = %q", rendered)
+		}
+	})
+
+	// 2. Failing query (closed DB):
+	//    - writing call surfaces RecordOutcomeNoticesUnknown once;
+	//    - non-writing call says nothing.
+	t.Run("failing_query_writing_vs_non_writing", func(t *testing.T) {
+		bench := recordcommitstest.New(t, "s")
+		bench.Open()
+		rel, ok := recordrelations.Lookup(string(recordrelations.PathReservations))
+		if !ok {
+			t.Fatal("path_reservations relation not found")
+		}
+		for _, op := range rel.Write.Operations {
+			if !bench.Store.Serves(op.Service) {
+				testutil.FailErr(t, "bind "+op.Service, bench.Store.Bind(op.Service, stubReservationOutcomeService{}))
+			}
+		}
+		service := rel.Write.Operations[0].Service
+		call := bench.Store.Begin("s", "call-write-fail-query", "worker")
+		reqs := []recordrelations.WriteRequest{
+			{Relation: recordrelations.PathReservations, Service: service, Operation: "path_reservations.reserve", Values: map[string]any{"path": "src/a.go"}},
+		}
+		prop, err := call.Propose(t.Context(), "op-fail-query", reqs, recordcommits.Admission{})
+		testutil.FailErr(t, "propose", err)
+		_, err = call.Commit(t.Context(), prop)
+		testutil.FailErr(t, "commit", err)
+		_, err = call.End(t.Context())
+		testutil.FailErr(t, "end", err)
+
+		// Close DB so ListRecordCommitsForCall fails.
+		testutil.FailErr(t, "close db", bench.DB.Close())
+
+		var records Records
+		records.SetWrites(RecordWrites{Store: bench.Store})
+
+		// Non-writing call: says nothing even though DB is closed.
+		nonWriteOut := &tools.ToolInvocationOut{}
+		records.collectOutcomeNotices(t.Context(), tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-no-writes"},
+			Effects:  tools.InvocationEffects{Out: nonWriteOut},
+		})
+		if nonWriteOut.Facts.RecordOutcomeNoticesUnknown || len(nonWriteOut.Facts.RecordOutcomeNotices) != 0 {
+			t.Fatalf("non-writing call with failing DB raised facts: %+v", nonWriteOut.Facts)
+		}
+
+		// Writing call: surfaces RecordOutcomeNoticesUnknown once.
+		writeOut := &tools.ToolInvocationOut{}
+		records.collectOutcomeNotices(t.Context(), tools.ToolContext{
+			Identity: tools.InvocationIdentity{SessionID: "s", ToolCallID: "call-write-fail-query"},
+			Effects:  tools.InvocationEffects{Out: writeOut},
+		})
+		if !writeOut.Facts.RecordOutcomeNoticesUnknown {
+			t.Fatal("writing call with failing DB did not set RecordOutcomeNoticesUnknown")
+		}
+		rendered := guidance.RenderRecordOutcomeUnknown(writeOut.Facts.RecordOutcomeNoticesUnknown, writeOut.Facts.RecordOutcomeUnknownRelations)
+		if rendered != recordrelations.OutcomeNoticesUnknown {
+			t.Fatalf("rendered unknown notice = %q, want %q", rendered, recordrelations.OutcomeNoticesUnknown)
+		}
+	})
 }

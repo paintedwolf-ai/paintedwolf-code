@@ -68,20 +68,35 @@ func (r *Records) collectOutcomeNotices(ctx context.Context, tc tools.ToolContex
 	if sessionID == "" || toolCallID == "" {
 		return
 	}
-	notices, err := r.writes.Store.CallOutcomeNotices(context.WithoutCancel(ctx), sessionID, toolCallID)
-	if err != nil || len(notices) == 0 {
+	res := r.writes.Store.CallOutcomeNotices(context.WithoutCancel(ctx), sessionID, toolCallID)
+	if res.State == recordcommits.OutcomeNoticesNone {
 		return
 	}
-	facts := make([]guidance.RecordOutcomeNotice, len(notices))
-	for i, n := range notices {
-		facts[i] = guidance.RecordOutcomeNotice{
-			Relation: string(n.Relation),
-			RowID:    n.RowID,
-			Outcome:  n.Outcome,
+	var facts []guidance.RecordOutcomeNotice
+	if len(res.Notices) > 0 {
+		facts = make([]guidance.RecordOutcomeNotice, len(res.Notices))
+		for i, n := range res.Notices {
+			facts[i] = guidance.RecordOutcomeNotice{
+				Relation: string(n.Relation),
+				RowID:    n.RowID,
+				Outcome:  n.Outcome,
+			}
+		}
+	}
+	var unknownRels []string
+	if res.State == recordcommits.OutcomeNoticesUnknown && len(res.UnknownRelations) > 0 {
+		unknownRels = make([]string, len(res.UnknownRelations))
+		for i, rel := range res.UnknownRelations {
+			unknownRels[i] = string(rel)
 		}
 	}
 	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
-		out.Facts = out.Facts.WithRecordOutcomeNotices(facts...)
+		if len(facts) > 0 {
+			out.Facts = out.Facts.WithRecordOutcomeNotices(facts...)
+		}
+		if res.State == recordcommits.OutcomeNoticesUnknown {
+			out.Facts = out.Facts.WithRecordOutcomeNoticesUnknown(unknownRels...)
+		}
 	})
 }
 

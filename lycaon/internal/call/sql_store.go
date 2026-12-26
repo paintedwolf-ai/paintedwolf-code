@@ -108,7 +108,7 @@ func (s *SQLStore) ListActiveReservations(ctx context.Context, sessionID string)
 	}
 	var out []ActiveReservation
 	for _, r := range rows {
-		path := strings.TrimSpace(r.Path)
+		path := r.Path
 		agent := strings.TrimSpace(r.Agent)
 		if path == "" || agent == "" {
 			continue

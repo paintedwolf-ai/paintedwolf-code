@@ -49,7 +49,9 @@ func (c *Call) next(operationID string) (Commit, error) {
 		return Commit{}, ErrCallRequired
 	}
 	c.store.mu.Lock()
-	c.store.live[callKey{c.sessionID, c.id}].wrote = true
+	key := callKey{c.sessionID, c.id}
+	c.store.live[key].wrote = true
+	c.store.wroteCalls[key] = struct{}{}
 	c.store.mu.Unlock()
 	c.positions[operationID]++
 	return Commit{Key: Key{c.sessionID, operationID, c.positions[operationID]}, ToolCallID: c.id, Principal: c.principal}, nil

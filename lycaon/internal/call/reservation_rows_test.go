@@ -259,3 +259,60 @@ func TestReservationNeedsItsPreparedJob(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeRelativePathIdempotentAndPreservesSpaces(t *testing.T) {
+	valid := []struct {
+		raw  string
+		want string
+	}{
+		{"./ foo.go", " foo.go"},
+		{" foo.go", " foo.go"},
+		{"trailing .go ", "trailing .go "},
+		{"a/ b.go", "a/ b.go"},
+		{"a//b.go", "a/b.go"},
+		{"a/../b.go", "b.go"},
+		{"./src/main.go", "src/main.go"},
+	}
+	for _, tc := range valid {
+		got, err := call.NormalizeRelativePath(tc.raw)
+		if err != nil {
+			t.Fatalf("NormalizeRelativePath(%q) unexpected error: %v", tc.raw, err)
+		}
+		if got != tc.want {
+			t.Errorf("NormalizeRelativePath(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+		again, err := call.NormalizeRelativePath(got)
+		if err != nil || again != got {
+			t.Errorf("NormalizeRelativePath(%q) not idempotent: got %q err %v", got, again, err)
+		}
+	}
+	for _, invalid := range []string{"", ".", "../escape.go", "/abs/path.go"} {
+		if got, err := call.NormalizeRelativePath(invalid); err == nil {
+			t.Errorf("NormalizeRelativePath(%q) = %q, want error", invalid, got)
+		}
+	}
+
+	// Reserve with "./ foo.go", read the shown normalized name (" foo.go"),
+	// release by that exact name, and verify another worker can now reserve it.
+	b := newReservationBench(t)
+	rows, err := b.commit(t, "job-a", reserveRow("./ foo.go"))
+	testutil.FailErr(t, "reserve ./ foo.go", err)
+	if len(rows) != 1 || rows[0].RowID != " foo.go" || rows[0].Outcome != "reserved_normalized" {
+		t.Fatalf("reserve rows = %+v, want RowID=%q Outcome=reserved_normalized", rows, " foo.go")
+	}
+	shownName := rows[0].RowID
+
+	relRows, err := b.commit(t, "job-a", releaseRow(shownName))
+	testutil.FailErr(t, "release by shown name", err)
+	if len(relRows) != 1 || !relRows[0].Changed {
+		t.Fatalf("release rows = %+v, want Changed=true", relRows)
+	}
+	if held := b.held(t); len(held) != 0 {
+		t.Fatalf("expected 0 active holds after release, got %+v", held)
+	}
+	bRows, err := b.commit(t, "job-b", reserveRow(shownName))
+	testutil.FailErr(t, "job-b reserve", err)
+	if len(bRows) != 1 || bRows[0].Outcome != "reserved" {
+		t.Fatalf("job-b reserve rows = %+v, want Outcome=reserved", bRows)
+	}
+}

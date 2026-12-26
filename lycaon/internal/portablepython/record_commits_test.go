@@ -243,10 +243,12 @@ func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
 	testutil.FailErr(t, "close conn", err)
 	testutil.FailErr(t, "close device", dev.close(context.Background()))
 
-	notices, err := r.bench.Store.CallOutcomeNotices(context.Background(), "s", "call-py-reserve")
-	testutil.FailErr(t, "CallOutcomeNotices", err)
-	facts := make([]guidance.RecordOutcomeNotice, len(notices))
-	for i, n := range notices {
+	res := r.bench.Store.CallOutcomeNotices(context.Background(), "s", "call-py-reserve")
+	if res.State != recordcommits.OutcomeNoticesPresent {
+		t.Fatalf("CallOutcomeNotices state = %v, want OutcomeNoticesPresent", res.State)
+	}
+	facts := make([]guidance.RecordOutcomeNotice, len(res.Notices))
+	for i, n := range res.Notices {
 		facts[i] = guidance.RecordOutcomeNotice{Relation: string(n.Relation), RowID: n.RowID, Outcome: n.Outcome}
 	}
 	got := guidance.RenderRecordOutcomeNotices(facts)
