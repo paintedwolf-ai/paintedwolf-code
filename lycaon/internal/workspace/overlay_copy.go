@@ -22,10 +22,14 @@ func (m *Manager) CreateWorkerWorkspace(ctx context.Context, primaryDir, jobID s
 	return binding, err
 }
 
-// DestroyWorkerWorkspace releases a branch's views, proves no mount remains in it, drops its retention,
-// deletes it and forgets its placement. Any failure keeps the branch and its metadata: the view is still
-// in custody, and recursive removal through a live mount would delete the worker's result. A branch on
-// an absent volume keeps its record until the volume returns.
+// SettlementError leaves the folder and its references in custody.
+type SettlementError struct{ Err error }
+
+func (e *SettlementError) Error() string { return e.Err.Error() }
+func (e *SettlementError) Unwrap() error { return e.Err }
+
+// DestroyWorkerWorkspace settles recorded and live writers before giving up
+// the last reference. The caller holds exclusive use or owns the preparation.
 func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) error {
 	if binding == nil || strings.TrimSpace(binding.Root) == "" {
 		return nil
@@ -35,8 +39,20 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 		return err
 	}
 	jobID := jobIDForBranch(root)
+	if err := settleBeforeRemoval(ctx, m.SettleBranchRuntime, jobID, root); err != nil {
+		return &SettlementError{Err: err}
+	}
 	if err := m.releaseBranchRuntime(binding, root, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-		return err
+		return &SettlementError{Err: err}
+	}
+	if err := RefuseMountedBranch(root); err != nil {
+		return &SettlementError{Err: err}
+	}
+	if binding.ReleaseReference != nil {
+		last, err := binding.ReleaseReference()
+		if err != nil || !last {
+			return err
+		}
 	}
 	if err := removeReleasedTree(ctx, root, m); err != nil {
 		return err

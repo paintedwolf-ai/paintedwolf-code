@@ -142,13 +142,17 @@ func (r *Runtime) ReconcileWorkerSandboxes(ctx context.Context, roots []string) 
 	if r.BranchRoot == "" || r.Queue == nil {
 		return 0, nil
 	}
+	var released int
 	if r.Queue.Branches != nil {
-		if err := r.Queue.Branches.ReleaseDisposedBranches(ctx); err != nil {
-			return 0, err
+		var err error
+		released, err = r.Queue.Branches.ReleaseDisposedBranches(ctx)
+		if err != nil {
+			return released, err
 		}
 	}
 	settle := r.SandboxSettler()
 	removed, err := workspace.ReconcileSandboxRoots(ctx, r.BranchRoot, roots, settle, r.Records.ReferencedBranchNames)
+	removed += released
 	var errs []error
 	if err != nil {
 		errs = append(errs, err)

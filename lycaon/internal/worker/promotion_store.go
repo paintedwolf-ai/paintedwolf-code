@@ -120,11 +120,11 @@ func (p *PromotionStore) CommitPromotion(ctx context.Context, jobID, claimToken 
 }
 
 // ReleaseDisposedBranch retires a verified result before removing its last copy.
-func (p *PromotionStore) ReleaseDisposedBranch(ctx context.Context, jobID string, remove func(string) error) error {
+func (p *PromotionStore) ReleaseDisposedBranch(ctx context.Context, jobID string, manager WorkerWorkspaceManager) error {
 	if p == nil || p.store == nil {
 		return fmt.Errorf("promotion store not configured")
 	}
-	if err := p.store.ReleaseDisposedBranch(ctx, jobID, remove); err != nil {
+	if _, err := p.store.releaseBranch(ctx, jobID, false, manager); err != nil {
 		return err
 	}
 	p.changes.byID(ctx, jobID)

@@ -166,7 +166,8 @@ func TestRestartAccountsForEveryFileOfAnEndedJob(t *testing.T) {
 				if !modified {
 					// Stop after settlement, then after committing release but before removal.
 					runtime := New(database, nil, worker.WorkersConfig{})
-					testutil.FailErr(t, "release after settlement", runtime.Queue.Branches.ReleaseDisposedBranches(ctx))
+					_, releaseErr := runtime.Queue.Branches.ReleaseDisposedBranches(ctx)
+					testutil.FailErr(t, "release after settlement", releaseErr)
 					task, found, err := runtime.Tasks.ReadTask(ctx, id)
 					if err != nil || !found || task.WorkspaceRoot != "" {
 						t.Fatalf("release left a job reference: %+v %v", task, err)
