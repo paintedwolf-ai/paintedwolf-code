@@ -161,7 +161,7 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
-	if errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"
 	}
 	if errors.Is(err, promptloop.ErrOwnerUnsettled) {
@@ -230,6 +230,10 @@ func (e *PermanentExecutionError) Unwrap() error {
 // fails its job. What stopped the model no longer matters once its report was
 // accepted: the next attempt settles the job without it.
 func settleFailedClaim(ctx context.Context, queue WorkerQueue, tasks WorkerTasks, claimed *api.WorkerTask, runErr error) (won, returned bool, err error) {
+	if _, missing := errors.AsType[*workspace.MissingRepositoryError](runErr); missing {
+		won, err = queue.Fail(ctx, claimed, runErr)
+		return won, false, err
+	}
 	spent, reported, err := tasks.AttemptsSpent(ctx, claimed.ID)
 	if err != nil {
 		return false, false, err
