@@ -363,7 +363,6 @@ describe("exact file paths across Den", () => {
         after_blob_oid: "blob-after",
         insertions: 1,
         deletions: 0,
-        status: "modified",
       };
       const afterTarget = gitDiffSideOpenTarget({
         projectId: PROJECT,
