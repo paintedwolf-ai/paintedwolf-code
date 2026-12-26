@@ -82,16 +82,16 @@ func TestGitMutationAdmitsRootBeforePathlessOrDotOperations(t *testing.T) {
 }
 
 func TestGitOperationsOnWorkerWriteLegsAcrossAdapters(t *testing.T) {
-	for _, adapter := range []string{"fuselinux", "nfsdarwin", "eagercopy"} {
+	for _, adapter := range []string{"mounted-double", "eagercopy"} {
 		t.Run(adapter, func(t *testing.T) {
 			verifyWorkerWriteLegGitTools(t, adapter)
 		})
 	}
 }
 
-func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit.Manager, string, string, func(string, string)) {
+func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string, retain func(string, string) error) (*privategit.Manager, string, string) {
 	t.Helper()
-	mgr, err := privategit.NewManager(privategit.ManagerConfig{BackingDir: filepath.Join(t.TempDir(), "pgit")})
+	mgr, err := privategit.NewManager(privategit.ManagerConfig{FailObjectRetentionHook: retain, BackingDir: filepath.Join(t.TempDir(), "pgit")})
 	testutil.FailErr(t, "new privategit manager", err)
 	viewID := "view-" + adapter
 	workerID := "worker-" + adapter
@@ -104,9 +104,7 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 			ViewID: viewID, WorkerID: workerID, TrunkDir: trunkDir, TargetDir: targetDir,
 		})
 		testutil.FailErr(t, "initialize materialized seed", err)
-		return mgr, workerID, targetDir, func(rel, content string) {
-			testutil.FailErr(t, "write materialized file", os.WriteFile(filepath.Join(targetDir, rel), []byte(content), 0o644))
-		}
+		return mgr, workerID, targetDir
 	}
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: viewID, BackingDir: filepath.Join(t.TempDir(), "core-"+adapter), GitInterceptor: mgr,
@@ -126,11 +124,8 @@ func setupAdapterWorkerView(t *testing.T, trunkDir, adapter string) (*privategit
 	}))
 	wtDir, finish, _, err := privategit.PrepareManagerViewOperation(t.Context(), mgr, trunkDir, workerID)
 	testutil.FailErr(t, "PrepareManagerViewOperation", err)
-	_ = finish()
-	return mgr, workerID, wtDir, func(rel, content string) {
-		_, wErr := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: rel}, []byte(content), 0o644)
-		testutil.FailErr(t, "write core overlay file", wErr)
-	}
+	testutil.FailErr(t, "finish mounted setup", finish())
+	return mgr, workerID, wtDir
 }
 
 func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
@@ -144,9 +139,12 @@ func verifyWorkerWriteLegGitTools(t *testing.T, adapter string) {
 	gittest.Run(t, trunkDir, "branch", "-M", "main")
 	trunkHead := strings.TrimSpace(gittest.Run(t, trunkDir, "rev-parse", "HEAD"))
 
-	mgr, workerID, wtDir, writeViewFile := setupAdapterWorkerView(t, trunkDir, adapter)
+	mgr, workerID, wtDir := setupAdapterWorkerView(t, trunkDir, adapter, nil)
+	writeViewFile := func(rel, content string) {
+		testutil.FailErr(t, "write worker file", os.WriteFile(filepath.Join(wtDir, rel), []byte(content), 0o644))
+	}
 	tc := nativefixture.Context(wtDir)
-	tc.Identity.WorkerJobID = workerID
+	tc.Identity.WorkerJobID = "round-two"
 	tc.Source.WorkerBranchID = workerID
 	tc.Source.WorkerBranchRoot = wtDir
 	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
@@ -230,5 +228,58 @@ func TestWorkerGitRejectsUnbranchedWriteLegAndBlocksNativeGitInternalsWrite(t *t
 		if _, denied, err := tools.CheckNativeGitMetadataPath(rel, true); !denied || !errors.Is(err, privategit.ErrNativeToolGitMutationForbidden) {
 			t.Fatalf("expected ErrNativeToolGitMutationForbidden for %s, got denied=%v err=%v", rel, denied, err)
 		}
+	}
+}
+
+func TestWorkerGitRetentionFailurePreservesTheOperation(t *testing.T) {
+	trunk := t.TempDir()
+	const file = "README.md"
+	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(trunk, file), []byte("project"), 0o600))
+	gittest.InitCommit(t, trunk, "initial")
+	fault := errors.New("retained store unavailable")
+	var fail bool
+	mgr, branch, dir := setupAdapterWorkerView(t, trunk, "eagercopy", func(string, string) error {
+		if fail {
+			fail = false
+			return fault
+		}
+		return nil
+	})
+	tc := nativefixture.Context(dir)
+	tc.Identity.WorkerJobID = "second-round"
+	tc.Source.WorkerBranchRoot = dir
+	tc.Source.WorkerBranchID = branch
+	tc.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
+	m := GitMutations{Git: git.NewManager(), Boundary: nativefixture.Boundary(t), PrivateGit: mgr}
+	requireFailure := func(err error) {
+		t.Helper()
+		reject := toolrejection.AsToolReject(err)
+		if !errors.Is(err, fault) || reject == nil || reject.Code != policycode.GitOperationPrecondition || reject.Data["reason"] != "git_view_sync_failed" {
+			t.Fatalf("retention failure = %v", err)
+		}
+	}
+	fail = true
+	_, err := m.Operate(t.Context(), tc, git.OperationRequest{Kind: "checkout", Branch: "draft", Create: true})
+	requireFailure(err)
+	if got := gittest.Run(t, dir, "branch", "--show-current"); got != "draft\n" {
+		t.Fatalf("branch = %q", got)
+	}
+	path := filepath.Join(dir, file)
+	testutil.FailErr(t, "edit", os.WriteFile(path, []byte("worker"), 0o600))
+	fail = true
+	_, _, err = m.Commit(t.Context(), tc, GitCommitRequest{Message: "worker edit", Paths: []string{file}})
+	requireFailure(err)
+	if got := gittest.Run(t, dir, "show", "HEAD:"+file); got != "worker" {
+		t.Fatalf("worker commit = %q", got)
+	}
+	testutil.FailErr(t, "edit after commit", os.WriteFile(path, []byte("discard"), 0o600))
+	fail = true
+	_, err = m.Restore(t.Context(), tc, git.GitRestoreOpts{Paths: []string{file}})
+	requireFailure(err)
+	if got, err := os.ReadFile(path); err != nil || string(got) != "worker" {
+		t.Fatalf("restored file = %q, %v", got, err)
+	}
+	if got := gittest.Run(t, trunk, "show", "HEAD:"+file); got != "project" {
+		t.Fatalf("project commit = %q", got)
 	}
 }
