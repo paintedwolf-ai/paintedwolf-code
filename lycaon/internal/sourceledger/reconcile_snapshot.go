@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -76,105 +78,27 @@ func (s *Inventory) reconcileSnapshot(
 	batchID := newID()
 	rootPaths := rootPathsByID(rootIDs)
 	live := make(map[string]struct{}, len(heads))
+	var unread []sourcesnapshot.Boundary
 	for _, head := range heads {
 		if api.SourceVersionState(head.State).IsContentless() {
 			continue
 		}
-		key := entryKey(head.RootID, head.Path)
-		live[key] = struct{}{}
+		live[entryKey(head.RootID, head.Path)] = struct{}{}
 		rootPath, known := rootPaths[head.RootID]
 		if !known {
 			continue
 		}
-		if api.SourceVersionState(head.State) == api.SourceVersionStateLink {
-			observed, err := observedLink(rootPath, head.Path)
-			if err != nil {
-				return out, err
-			}
-			if observed != nil && observed.sha == head.ContentSha256 {
-				continue
-			}
-			cause := observationCause{batchID: batchID, gitTransitionID: transitionByRoot[head.RootID], window: window}
-			landed, err := s.recordObservation(ctx, projectID, head, observed, newID(), cause)
-			if err != nil {
-				return out, err
-			}
-			if landed {
-				out.recorded++
-			}
-			// A regular file may have replaced the link. The old link identity
-			// must close before the new file receives its own identity.
-			if landed && observed == nil {
-				entry, found, err := s.snapshots.Identify(ctx, rootPath, head.Path)
-				if err != nil {
-					return out, err
-				}
-				if found {
-					file, err := s.observedVersion(ctx, head.RootID, entry)
-					if errors.Is(err, errVersionMovedOn) {
-						continue
-					}
-					if err != nil {
-						return out, err
-					}
-					created := cause.apply(RecordInput{
-						RecordLocation: RecordLocation{RootID: head.RootID, Path: head.Path, EntryKind: EntryKindFile},
-						ProjectID:      projectID, BranchID: sourcebranch.ID(head.BranchID), Op: api.SourceChangeOpCreate,
-						AfterSHA256: file.sha, After: file.bytes, AfterSize: file.size, OperationID: newID(),
-					})
-					recorded, err := s.recordObservedBatch(ctx, []RecordInput{created})
-					if err != nil {
-						return out, err
-					}
-					out.recorded += recorded
-				}
-			}
+		cause := observationCause{batchID: batchID, gitTransitionID: transitionByRoot[head.RootID], window: window}
+		recorded, err := s.reconcileHead(ctx, projectID, snapshot, rootPath, head, cause)
+		out.recorded += recorded
+		var hidden *sourcesnapshot.TreeError
+		if errors.As(err, &hidden) {
+			// The head stands until the file can be compared again.
+			unread = append(unread, hidden.Boundary(rootPath, head.Path))
 			continue
 		}
-		entry, found, err := s.snapshots.Lookup(ctx, snapshot.ID, rootPath, head.Path)
 		if err != nil {
 			return out, err
-		}
-		if found {
-			same, err := s.headHoldsEntry(ctx, head, entry)
-			if err != nil {
-				return out, err
-			}
-			if same {
-				continue
-			}
-		}
-		// The manifest can predate a write recorded during its capture, so
-		// omission or disagreement is confirmed against the live file, read
-		// after the head it is compared with.
-		entry, found, err = s.snapshots.Identify(ctx, rootPath, head.Path)
-		if err != nil {
-			return out, err
-		}
-		var observed *observedFile
-		if found {
-			same, err := s.headHoldsEntry(ctx, head, entry)
-			if err != nil {
-				return out, err
-			}
-			if same {
-				continue
-			}
-			observed, err = s.observedVersion(ctx, head.RootID, entry)
-			if errors.Is(err, errVersionMovedOn) {
-				continue
-			}
-			if err != nil {
-				return out, err
-			}
-		}
-		cause := observationCause{batchID: batchID, gitTransitionID: transitionByRoot[head.RootID], window: window}
-		landed, err := s.recordObservation(ctx, projectID, head, observed, newID(), cause)
-		if err != nil {
-			return out, err
-		}
-		if landed {
-			out.recorded++
 		}
 	}
 	if window == nil {
@@ -182,9 +106,10 @@ func (s *Inventory) reconcileSnapshot(
 		out.recorded += recorded
 		return out, err
 	}
+	start, _ := window.startSnapshot(ctx, s.snapshots)
 	window.mu.Lock()
 	window.admissionMode = string(snapshot.AdmissionMode)
-	window.attachedBoundaries = snapshot.Unobserved()
+	window.attachedBoundaries = mergeBoundaries(start.Unobserved(), snapshot.Unobserved(), unread)
 	window.mu.Unlock()
 	admitted, err := s.windowAdmissions(ctx, projectID, batchID, window, window, snapshot, live, rootIDs, transitionByRoot)
 	if err != nil {
@@ -195,28 +120,107 @@ func (s *Inventory) reconcileSnapshot(
 	return out, err
 }
 
+// reconcileHead records how one tracked path differs from its head. A path that
+// could not be read returns a TreeError and records nothing.
+func (s *Inventory) reconcileHead(
+	ctx context.Context, projectID string, snapshot sourcesnapshot.Snapshot,
+	rootPath string, head db.SourceBranchHeads, cause observationCause,
+) (int, error) {
+	if api.SourceVersionState(head.State) == api.SourceVersionStateLink {
+		return s.reconcileLinkHead(ctx, projectID, rootPath, head, cause)
+	}
+	entry, found, err := s.snapshots.Lookup(ctx, snapshot.ID, rootPath, head.Path)
+	if err != nil {
+		return 0, err
+	}
+	if found {
+		if same, err := s.headHoldsEntry(ctx, head, entry); err != nil || same {
+			return 0, err
+		}
+	}
+	// The manifest can predate a write recorded during its capture, so
+	// omission or disagreement is confirmed against the live file, read
+	// after the head it is compared with.
+	entry, found, err = s.snapshots.Identify(ctx, rootPath, head.Path)
+	if err != nil {
+		return 0, err
+	}
+	var observed *observedFile
+	if found {
+		if same, err := s.headHoldsEntry(ctx, head, entry); err != nil || same {
+			return 0, err
+		}
+		observed, err = s.observedVersion(ctx, head.RootID, entry)
+		if errors.Is(err, errVersionMovedOn) {
+			return 0, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	landed, err := s.recordObservation(ctx, projectID, head, observed, newID(), cause)
+	if err != nil || !landed {
+		return 0, err
+	}
+	return 1, nil
+}
+
+func (s *Inventory) reconcileLinkHead(ctx context.Context, projectID, rootPath string, head db.SourceBranchHeads, cause observationCause) (int, error) {
+	observed, err := observedLink(rootPath, head.Path)
+	if err != nil || (observed != nil && observed.sha == head.ContentSha256) {
+		return 0, err
+	}
+	landed, err := s.recordObservation(ctx, projectID, head, observed, newID(), cause)
+	if err != nil || !landed {
+		return 0, err
+	}
+	if observed != nil {
+		return 1, nil
+	}
+	// A regular file may have replaced the link. The old link identity
+	// must close before the new file receives its own identity.
+	entry, found, err := s.snapshots.Identify(ctx, rootPath, head.Path)
+	if err != nil || !found {
+		return 1, err
+	}
+	file, err := s.observedVersion(ctx, head.RootID, entry)
+	if errors.Is(err, errVersionMovedOn) {
+		return 1, nil
+	}
+	if err != nil {
+		return 1, err
+	}
+	created := cause.apply(RecordInput{
+		RecordLocation: RecordLocation{RootID: head.RootID, Path: head.Path, EntryKind: EntryKindFile},
+		ProjectID:      projectID, BranchID: sourcebranch.ID(head.BranchID), Op: api.SourceChangeOpCreate,
+		AfterSHA256: file.sha, After: file.bytes, AfterSize: file.size, OperationID: newID(),
+	})
+	recorded, err := s.recordObservedBatch(ctx, []RecordInput{created})
+	return 1 + recorded, err
+}
+
 func observedLink(rootPath, rel string) (*observedFile, error) {
 	root, err := os.OpenRoot(rootPath)
 	if err != nil {
-		return nil, err
+		return nil, &sourcesnapshot.TreeError{Path: filepath.Join(rootPath, rel), Cause: err}
 	}
 	defer func() { _ = root.Close() }()
 	info, err := root.Lstat(rel)
-	if errors.Is(err, os.ErrNotExist) {
+	if fspath.Gone(err) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, &sourcesnapshot.TreeError{Path: filepath.Join(rootPath, rel), Cause: err}
 	}
 	if info.Mode()&os.ModeSymlink == 0 {
 		return nil, nil
 	}
 	text, err := root.Readlink(rel)
-	if errors.Is(err, os.ErrNotExist) {
+	if fspath.Gone(err) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, &sourcesnapshot.TreeError{Path: filepath.Join(rootPath, rel), Cause: err}
 	}
 	raw := []byte(text)
 	return &observedFile{path: rel, kind: EntryKindLink, sha: sourceblob.ContentSHA(raw), bytes: raw, size: int64(len(raw))}, nil
@@ -293,7 +297,8 @@ func (s *Inventory) versionFacts(ctx context.Context, entry sourcesnapshot.Entry
 // admitUnclaimed records what registered windows saw but none may claim, as
 // outside changes: untracked drift has no head for a pass to find, so without
 // this it would never reach history. Moving each start past it keeps a window
-// that claims again later from taking it.
+// that claims again later from taking it; a start stays while this pass could
+// not observe what it holds.
 func (s *Inventory) admitUnclaimed(
 	ctx context.Context,
 	projectID, batchID string,
@@ -330,7 +335,10 @@ func (s *Inventory) admitUnclaimed(
 		return recorded, err
 	}
 	for _, window := range windows {
-		window.moveStart(snapshot.ID)
+		start, held := window.startSnapshot(ctx, s.snapshots)
+		if !held || !sourcesnapshot.Compare(start, snapshot).Hides() {
+			window.moveStart(snapshot.ID)
+		}
 	}
 	return recorded, nil
 }
@@ -346,13 +354,17 @@ func (s *Inventory) windowAdmissions(
 	rootIDs map[string]string,
 	transitionByRoot map[string]string,
 ) ([]RecordInput, error) {
-	startID, ok := window.startSnapshot(ctx, s.snapshots)
+	start, ok := window.startSnapshot(ctx, s.snapshots)
 	if !ok {
 		return nil, nil
 	}
+	comparison := sourcesnapshot.Compare(start, snapshot)
 	var inputs []RecordInput
 	now := time.Now().UTC()
-	err := s.snapshots.Diff(ctx, startID, snapshot.ID, func(change sourcesnapshot.Change) error {
+	err := s.snapshots.Diff(ctx, start.ID, snapshot.ID, func(change sourcesnapshot.Change) error {
+		if !comparison.Observed(change) {
+			return nil
+		}
 		rootID, known := rootIDs[change.RootPath()]
 		if !known {
 			return nil

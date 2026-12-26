@@ -7,7 +7,7 @@ import { SecurityCoverage } from "./SecurityCoverage.tsx";
 const overview: SecurityOverview = {
   project_id: "proj-1",
   enabled: true,
-  baseline: { snapshot_id: "snap-1", created_at: "2026-09-09T09:41:00Z", file_count: 10, unobserved_directories: 0 },
+  baseline: { snapshot_id: "snap-1", created_at: "2026-09-09T09:41:00Z", file_count: 10, unobserved_paths: 0 },
   scanners: [
     { id: "sast", label: "Static analysis", categories: ["sast"], available: true, running: false, watching: true, pass_superseded: false, last_full_at: new Date(Date.now() - 2 * 3600_000).toISOString() },
     { id: "secrets", label: "Secrets", categories: ["secret"], available: true, running: false, watching: true, pass_superseded: false },

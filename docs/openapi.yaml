@@ -21856,7 +21856,7 @@ components:
         - snapshot_id
         - created_at
         - file_count
-        - unobserved_directories
+        - unobserved_paths
       additionalProperties: false
       properties:
         snapshot_id:
@@ -21868,8 +21868,9 @@ components:
         file_count:
           type: integer
           minimum: 0
-        unobserved_directories:
+        unobserved_paths:
           type: integer
+          description: Folders and files this generation could not observe.
           minimum: 0
     SecurityFullPass:
       x-go-generate: true

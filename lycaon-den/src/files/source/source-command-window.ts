@@ -84,7 +84,7 @@ export type CommandCoverageNotice = {
   text: string;
   /** For a partial folder, what was skipped and why. */
   skipped: readonly { path: string; reason: string }[];
-  /** Skipped folders past the listed ones. */
+  /** Skipped paths past the listed ones. */
   more: number;
 };
 
@@ -114,7 +114,7 @@ export function commandWindowCoverageNotices(
     notices.push({
       key,
       folder,
-      text: `Not every folder in ${folder} was compared. Changes in these folders are unknown:`,
+      text: `Not everything in ${folder} was compared. Changes here are unknown:`,
       skipped: (entry.boundaries ?? []).map((boundary) => ({
         path: boundary.path === "." ? folder : boundary.path,
         reason: BOUNDARY_REASONS[boundary.reason],

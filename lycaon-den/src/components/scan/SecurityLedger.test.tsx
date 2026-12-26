@@ -58,7 +58,7 @@ const overview: SecurityOverview = {
     snapshot_id: "snap-1",
     created_at: "2026-09-01T09:00:00Z",
     file_count: 10,
-    unobserved_directories: 0,
+    unobserved_paths: 0,
   },
   last_full: {
     assessment_id: "a0",

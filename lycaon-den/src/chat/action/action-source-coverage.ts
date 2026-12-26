@@ -116,8 +116,8 @@ export function activityCoverageNotices(coverage: readonly FolderCoverage[] = []
         `${path === "." ? folder : path} (${BOUNDARY_REASONS[reason]})`);
       if (entry.omitted_boundaries) skipped.push(`${entry.omitted_boundaries.toLocaleString()} more`);
       notices.add(skipped.length
-        ? `Not every folder in ${folder} was compared. Skipped ${skipped.join(", ")}.`
-        : `Not every folder in ${folder} was compared.`);
+        ? `Not everything in ${folder} was compared. Skipped ${skipped.join(", ")}.`
+        : `Not everything in ${folder} was compared.`);
     }
   }
   return [...notices];

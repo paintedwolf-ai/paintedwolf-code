@@ -96,7 +96,7 @@ def project_baseline(overview):
     baseline = overview.get('baseline')
     if baseline is None:
         return None
-    if not baseline.get('snapshot_id') or baseline.get('unobserved_directories', 0) != 0:
+    if not baseline.get('snapshot_id') or baseline.get('unobserved_paths', 0) != 0:
         raise ValueError('fixture baseline is incomplete')
     if overview.get('last_full') or overview.get('running'):
         raise ValueError('fixture unexpectedly starts with a full scan')

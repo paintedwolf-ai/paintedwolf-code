@@ -113,9 +113,9 @@ class RuntimeChecks(unittest.TestCase):
     def test_baseline_readiness_does_not_require_a_full_scan(self):
         overview={'project_id':'project','enabled':True,'scanners':[{'id':'sast','available':True}]}
         self.assertIsNone(project_baseline(overview))
-        overview['baseline']={'snapshot_id':'snapshot','unobserved_directories':0}
+        overview['baseline']={'snapshot_id':'snapshot','unobserved_paths':0}
         self.assertEqual(project_baseline(overview),{'project_id':'project','snapshot_id':'snapshot','scanners':['sast']})
-        for extra in [{'running':{'assessment_id':'full'}},{'last_full':{'assessment_id':'full'}},{'enabled':False},{'baseline':{'snapshot_id':'snapshot','unobserved_directories':1}}]:
+        for extra in [{'running':{'assessment_id':'full'}},{'last_full':{'assessment_id':'full'}},{'enabled':False},{'baseline':{'snapshot_id':'snapshot','unobserved_paths':1}}]:
             with self.subTest(extra=extra), self.assertRaises(ValueError): project_baseline({**overview,**extra})
 
 
