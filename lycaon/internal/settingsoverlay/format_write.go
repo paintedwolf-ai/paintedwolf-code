@@ -12,6 +12,61 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// CreateCurrentFormat creates the missing format marker with MaxFormat.
+// Unlike EnsureCurrentFormat, it never modifies an existing file: if the marker
+// already exists (or appears before commit), nothing is written and CheckFormat
+// reports its present state.
+func CreateCurrentFormat(root string) error {
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return fmt.Errorf("%w: an overlay root is required", ErrFormatInvalid)
+	}
+	path := FormatPath(root)
+	_, existed, err := readFormatFile(path)
+	if err != nil {
+		return attachMinimum(root, err)
+	}
+	if existed {
+		return CheckFormat(root)
+	}
+	var body bytes.Buffer
+	doc := yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "overlay_format"},
+		{Kind: yaml.ScalarNode, Tag: "!!int", Value: fmt.Sprint(MaxFormat)},
+	}}}}
+	encoder := yaml.NewEncoder(&body)
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&doc); err != nil {
+		return err
+	}
+	if err := encoder.Close(); err != nil {
+		return err
+	}
+	errAlreadyExists := errors.New("overlay format already exists")
+	_, err = fseffect.Replace(fseffect.ReplaceRequest{
+		Location: fseffect.Location{Root: root, Rel: Rel(FormatFileName)}, Source: &body,
+		Mode: 0o644, PreserveMode: true, DirMode: 0o750,
+		BeforeCommit: func(target fseffect.Target, _ fseffect.Result) error {
+			file, openErr := target.Open()
+			if errors.Is(openErr, os.ErrNotExist) {
+				return nil
+			}
+			if openErr == nil {
+				_ = file.Close()
+				return errAlreadyExists
+			}
+			return openErr
+		},
+	})
+	if errors.Is(err, errAlreadyExists) {
+		return CheckFormat(root)
+	}
+	if err != nil {
+		return err
+	}
+	return CheckFormat(root)
+}
+
 // EnsureCurrentFormat publishes the marker before a current-format artifact is written.
 func EnsureCurrentFormat(root string) error {
 	root = strings.TrimSpace(root)

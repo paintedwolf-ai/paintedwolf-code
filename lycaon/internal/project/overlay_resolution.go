@@ -64,6 +64,13 @@ func CompatibleProjectOverlay(p *Project, activeRootID string) (OverlayResolutio
 // LocateFormatError states where in the project the file of an overlay format
 // error is. Other errors and files outside roots stay as they are.
 func LocateFormatError(err error, projectID string, roots []projectroot.RootRef) error {
+	return LocateWorktreeFormatError(err, projectID, nil, roots)
+}
+
+// LocateWorktreeFormatError states where an overlay format error's file is,
+// attaching worktreeID (from worktreeForRoot, if non-nil) to the navigation
+// target in one shared place for both session and request scopes.
+func LocateWorktreeFormatError(err error, projectID string, worktreeForRoot func(rootID string) string, roots []projectroot.RootRef) error {
 	var format *settingsoverlay.FormatError
 	if !errors.As(err, &format) || format.File != nil {
 		return err
@@ -76,9 +83,13 @@ func LocateFormatError(err error, projectID string, roots []projectroot.RootRef)
 		if info, statErr := os.Stat(format.Path); statErr == nil && info.IsDir() {
 			kind = api.NavigationEntryKindFolder
 		}
+		wtID := ""
+		if worktreeForRoot != nil {
+			wtID = worktreeForRoot(root.ID)
+		}
 		located := *format
 		located.File = &api.NavigationTarget{
-			ProjectID: projectID, RootID: root.ID, Path: settingsoverlay.Rel(settingsoverlay.FormatFileName), EntryKind: kind,
+			ProjectID: projectID, RootID: root.ID, WorktreeID: wtID, Path: settingsoverlay.Rel(settingsoverlay.FormatFileName), EntryKind: kind,
 		}
 		return &located
 	}

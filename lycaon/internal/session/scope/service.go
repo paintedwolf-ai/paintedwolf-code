@@ -267,11 +267,12 @@ func (m *Service) LocateFormatError(ctx context.Context, sess *api.Session, err 
 	if bindingErr != nil || !bound {
 		return err
 	}
-	located := project.LocateFormatError(err, sess.ProjectID, project.SubstituteWorktreeRoots(roots, binding))
-	if errors.As(located, &format) && format.File != nil {
-		format.File.WorktreeID = binding.ID
-	}
-	return located
+	return project.LocateWorktreeFormatError(
+		err,
+		sess.ProjectID,
+		func(string) string { return binding.ID },
+		project.SubstituteWorktreeRoots(roots, binding),
+	)
 }
 
 func (m *Service) PromptRoots(ctx context.Context, sess *api.Session) []string {

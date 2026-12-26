@@ -11,8 +11,8 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-// HandleCreateProjectRootOverlayFormat writes the current overlay_format marker
-// for a project root through settingsoverlay.EnsureCurrentFormat.
+// HandleCreateProjectRootOverlayFormat creates a missing .paintedwolf/overlay.yaml
+// with the current overlay format. It never modifies an existing file.
 func (s *Roots) HandleCreateProjectRootOverlayFormat(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(chi.URLParam(r, "id"))
 	rootID := strings.TrimSpace(chi.URLParam(r, "root_id"))
@@ -20,11 +20,13 @@ func (s *Roots) HandleCreateProjectRootOverlayFormat(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
+	scope := requestscope.SessionProject{Project: p, Roots: project.RootRefsFrom(p)}
 	if s.Projects != nil && s.Projects.SessionStore != nil {
-		p, ok = requestscope.ProjectForRequest(s.Projects.SessionStore, s.responses, w, r, p)
+		scope, ok = requestscope.SessionProjectForRequest(s.Projects.SessionStore, s.responses, w, r, p)
 		if !ok {
 			return
 		}
+		p = scope.Project
 	}
 	var target *project.Root
 	for i := range p.Roots {
@@ -37,8 +39,8 @@ func (s *Roots) HandleCreateProjectRootOverlayFormat(w http.ResponseWriter, r *h
 		s.responses.Fail(w, wire.ApiErrorCodeNotFound, "project root not found")
 		return
 	}
-	if err := settingsoverlay.EnsureCurrentFormat(target.Path); err != nil {
-		if s.responses.OverlayFormatError(w, project.LocateFormatError(err, p.ID, project.RootRefsFrom(p))) {
+	if err := settingsoverlay.CreateCurrentFormat(target.Path); err != nil {
+		if s.responses.OverlayFormatError(w, scope.LocateFormatError(err)) {
 			return
 		}
 		s.responses.InternalError(w, r, err)

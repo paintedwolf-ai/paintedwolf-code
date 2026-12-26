@@ -150,6 +150,33 @@ func TestCheckFormatMatrixMinimumFromProjectFiles(t *testing.T) {
 	}
 }
 
+// CreateCurrentFormat creates a missing overlay.yaml and never modifies an
+// existing one (returning its present state instead).
+func TestCreateCurrentFormatNeverModifiesExistingFile(t *testing.T) {
+	// Missing + ignores -> creates overlay_format: 3.
+	missing := t.TempDir()
+	testutil.FailErr(t, "mkdir overlay", os.MkdirAll(Dir(missing), 0o700))
+	testutil.FailErr(t, "write ignores", os.WriteFile(filepath.Join(Dir(missing), BasenameIgnores), []byte("version: 1\n"), 0o600))
+	testutil.FailErr(t, "CreateCurrentFormat missing", CreateCurrentFormat(missing))
+	if err := CheckFormat(missing); err != nil {
+		t.Fatalf("CheckFormat after create = %v", err)
+	}
+
+	// Existing v2 + ignores -> bytes stay v2, returns FormatFaultTooOldForArtifact.
+	existing := t.TempDir()
+	writeFormat(t, existing, "overlay_format: 2\n")
+	testutil.FailErr(t, "write ignores", os.WriteFile(filepath.Join(Dir(existing), BasenameIgnores), []byte("version: 1\n"), 0o600))
+	var got *FormatError
+	if err := CreateCurrentFormat(existing); !errors.As(err, &got) || got.Fault != FormatFaultTooOldForArtifact || got.Found != 2 {
+		t.Fatalf("CreateCurrentFormat on v2 = %v, want too_old_for_artifact(found=2)", err)
+	}
+	raw, err := os.ReadFile(FormatPath(existing))
+	testutil.FailErr(t, "read existing overlay.yaml", err)
+	if string(raw) != "overlay_format: 2\n" {
+		t.Fatalf("existing overlay.yaml was modified to %q", raw)
+	}
+}
+
 func TestFormatPath(t *testing.T) {
 	root := t.TempDir()
 	want := filepath.Join(root, DirName(), FormatFileName)

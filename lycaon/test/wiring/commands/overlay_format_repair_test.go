@@ -194,4 +194,23 @@ func TestThePersonCreatesMissingOverlayFormat(t *testing.T) {
 		t.Fatalf("the turn after creating overlay.yaml failed: %+v", shown)
 	}
 	assertContent(t, dir, "notes.txt", "after\n")
+
+	// If overlay.yaml appears with v2 before the button is clicked, the route
+	// writes nothing, preserves the bytes on disk, and returns an open_file
+	// notice pointing at the file.
+	v2 := "overlay_format: 2\n"
+	testutil.FailErr(t, "write v2 overlay.yaml", os.WriteFile(settingsoverlay.FormatPath(dir), []byte(v2), 0o644))
+	var refused wire.Error
+	f.request(t, http.MethodPost, "/v1/projects/"+sess.ProjectID+"/roots/"+shown.OpenTarget.RootID+"/overlay-format", nil, http.StatusConflict, &refused)
+	if refused.Code != wire.ApiErrorCodeOverlayFormatInvalid || !slices.Equal(refused.Actions, []wire.NoticeAction{wire.NoticeActionOpenFile}) {
+		t.Fatalf("clicking create on existing v2 returned %+v, want overlay_format_invalid with [open_file]", refused)
+	}
+	if refused.OpenTarget == nil || refused.OpenTarget.ProjectID != sess.ProjectID || refused.OpenTarget.RootID != shown.OpenTarget.RootID || refused.OpenTarget.WorktreeID != "" {
+		t.Fatalf("main checkout target = %+v, want project=%s root=%s worktree=''", refused.OpenTarget, sess.ProjectID, shown.OpenTarget.RootID)
+	}
+	gotBytes, err := os.ReadFile(settingsoverlay.FormatPath(dir))
+	testutil.FailErr(t, "read v2 overlay.yaml", err)
+	if string(gotBytes) != v2 {
+		t.Fatalf("create route modified existing file to %q, want %q", gotBytes, v2)
+	}
 }
