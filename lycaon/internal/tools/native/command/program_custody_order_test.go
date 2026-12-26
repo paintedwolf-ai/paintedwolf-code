@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
@@ -54,15 +55,15 @@ type interleavingScenario struct {
 	bCopiesToG    bool   // true: B copies F->G; false: B overwrites F locally
 }
 
-func seedInterleavingProgram(t *testing.T, st *sessionstore.Store, sessionID, receiptID, programID string) {
+func seedInterleavingProgram(t *testing.T, database *db.DB, st *sessionstore.Repositories, sessionID, receiptID, programID string) {
 	t.Helper()
 	ctx := t.Context()
-	_, err := st.DB().ExecContext(ctx,
+	_, err := database.ExecContext(ctx,
 		`INSERT INTO invocation_receipts (id, session_id, project_id, tool_name, started_at) VALUES (?, ?, ?, 'command', '2026-01-01T00:00:00Z')`,
 		receiptID, sessionID, testdbseed.DefaultProjectID,
 	)
 	testutil.FailErr(t, "seed receipt", err)
-	_, err = st.DB().ExecContext(ctx,
+	_, err = database.ExecContext(ctx,
 		`INSERT INTO invocation_programs (id, parent_receipt_id, started_at, state) VALUES (?, ?, '2026-01-01T00:00:00Z', 'running')`,
 		programID, receiptID,
 	)
@@ -70,7 +71,7 @@ func seedInterleavingProgram(t *testing.T, st *sessionstore.Store, sessionID, re
 	testutil.FailErr(t, "begin pub", st.Evidence.BeginProgramPublication(ctx, sessionID, programID))
 }
 
-func newInterleavingRun(st *sessionstore.Store, sessionID, dir string) *programRun {
+func newInterleavingRun(st *sessionstore.Repositories, sessionID, dir string) *programRun {
 	return &programRun{
 		tc: tools.ToolContext{
 			Identity: tools.InvocationIdentity{SessionID: sessionID},
@@ -80,7 +81,7 @@ func newInterleavingRun(st *sessionstore.Store, sessionID, dir string) *programR
 	}
 }
 
-func stageInterleavingRun(ctx context.Context, st *sessionstore.Store, run *programRun, sessionID, dir, progID string, obsURLs []string) error {
+func stageInterleavingRun(ctx context.Context, st *sessionstore.Repositories, run *programRun, sessionID, dir, progID string, obsURLs []string) error {
 	origins, err := run.provenance.origins.changes(func() (evidence.RecordedOrigins, error) {
 		stored, _, err := run.storedCustody(ctx)
 		return stored, err
@@ -121,18 +122,18 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
-			db := testdbfixture.Open(t, sc.name+".db")
-			st := sessionstore.NewSQL(db)
+			database := testdbfixture.Open(t, sc.name+".db")
+			st := sessionstore.NewSQL(database)
 			dir := t.TempDir()
 			fAbs := filepath.Join(dir, "f.txt")
 			gAbs := filepath.Join(dir, "g.txt")
 
 			for idx, order := range orders {
 				sessID := fmt.Sprintf("sess-%d", idx)
-				testdbseed.InsertSession(t, db, sessID, testdbseed.DefaultProjectID)
+				testdbseed.InsertSession(t, database, sessID, testdbseed.DefaultProjectID)
 				if sc.initialF != "" {
 					initProg := fmt.Sprintf("init-%d", idx)
-					seedInterleavingProgram(t, st, sessID, "rcpt-"+initProg, initProg)
+					seedInterleavingProgram(t, database, st, sessID, "rcpt-"+initProg, initProg)
 					testutil.FailErr(t, "stage init", st.Evidence.StageProgramPublication(ctx, evidence.ProgramProvenanceTarget{
 						SessionID: sessID, ProjectDir: dir,
 					}, evidence.ProgramHTTPProvenance{
@@ -144,8 +145,8 @@ func TestOriginInterleavingsPreserveExternalOrigin(t *testing.T) {
 
 				progA := fmt.Sprintf("progA-%d", idx)
 				progB := fmt.Sprintf("progB-%d", idx)
-				seedInterleavingProgram(t, st, sessID, "rcpt-"+progA, progA)
-				seedInterleavingProgram(t, st, sessID, "rcpt-"+progB, progB)
+				seedInterleavingProgram(t, database, st, sessID, "rcpt-"+progA, progA)
+				seedInterleavingProgram(t, database, st, sessID, "rcpt-"+progB, progB)
 
 				runA := newInterleavingRun(st, sessID, dir)
 				runB := newInterleavingRun(st, sessID, dir)

@@ -714,7 +714,7 @@ func TestExtractFailureAfterCommitMatchesDiskAndOrigins(t *testing.T) {
 					"c.txt": "gamma-33",
 				})
 				var recorded []string
-				obsCtx := evidence.WithFileChanges(ctx, func() (func(...evidence.FileChange), error) {
+				obsCtx := evidence.WithFileChangeObserver(ctx, func() (func(...evidence.FileChange), error) {
 					return func(changes ...evidence.FileChange) {
 						for _, ch := range changes {
 							rel, err := filepath.Rel(tmpDir, ch.Path)
@@ -777,7 +777,7 @@ func TestExtractUnreadableOriginsAtSecondPortionMarksEffectCarriedOut(t *testing
 
 	portions := 0
 	var recorded []string
-	obsCtx := evidence.WithFileChanges(ctx, func() (func(...evidence.FileChange), error) {
+	obsCtx := evidence.WithFileChangeObserver(ctx, func() (func(...evidence.FileChange), error) {
 		return func(changes ...evidence.FileChange) {
 			for _, ch := range changes {
 				rel, err := filepath.Rel(tmpDir, ch.Path)
@@ -786,7 +786,7 @@ func TestExtractUnreadableOriginsAtSecondPortionMarksEffectCarriedOut(t *testing
 			}
 		}, nil
 	})
-	obsCtx = evidence.WithUnpackFiles(obsCtx, func(_ string, _ []string) error {
+	obsCtx = evidence.WithUnpackFilesObserver(obsCtx, func(_ string, _ []string) error {
 		portions++
 		if portions == 2 {
 			return &toolrejection.ToolReject{Code: policycode.FileOriginUnreadable, BeforeEffect: true}
@@ -835,7 +835,7 @@ func TestExtractRecordsAllOriginsInOneBatchedCall(t *testing.T) {
 
 	recordCalls := 0
 	totalChanges := 0
-	obsCtx := evidence.WithFileChanges(ctx, func() (func(...evidence.FileChange), error) {
+	obsCtx := evidence.WithFileChangeObserver(ctx, func() (func(...evidence.FileChange), error) {
 		return func(changes ...evidence.FileChange) {
 			recordCalls++
 			totalChanges += len(changes)
