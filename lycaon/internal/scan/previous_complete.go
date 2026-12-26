@@ -30,9 +30,15 @@ func CompatibleBaseline(candidate, latest api.CodeScan) bool {
 		candidate.FindingSetID != ""
 }
 
+// ScanVisible reports whether the caller may see candidate as a comparison
+// baseline. Returning an error ends the search with that error.
+type ScanVisible func(ctx context.Context, candidate api.CodeScan) (bool, error)
+
 // PreviousComplete returns the prior authoritative run whose scanner execution
-// and finding identity are comparable with latest.
-func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (*api.CodeScan, error) {
+// and finding identity are comparable with latest. When visible is non-nil, it
+// is called only for candidates that are otherwise compatible, and any error
+// ends the search.
+func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, visible ScanVisible) (*api.CodeScan, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -58,6 +64,15 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan) (
 		}
 		if !CompatibleBaseline(*candidate, latest) {
 			continue
+		}
+		if visible != nil {
+			ok, err := visible(ctx, *candidate)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
 		return s.hydrateScan(ctx, candidate)
 	}

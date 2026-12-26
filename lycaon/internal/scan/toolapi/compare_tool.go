@@ -63,7 +63,7 @@ func runScanCompare(
 		}
 		oldScanID = resolvedOldExplicit
 	}
-	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, coord, oldScanID, resolvedNew)
+	resolvedOld, err := scanbase.ResolveCompareBaseline(ctx, coord, oldScanID, resolvedNew, nil)
 	if err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
