@@ -224,14 +224,9 @@ func registerCoreTools(reg *ConditionRegistry) error {
 	})
 }
 
-// toolIsWrite reads the call's declared effect: a tool that authors file content,
-// or a call its contract declares to change files.
+// toolIsWrite reads the call's declared effect from toolcontract.WritesFiles.
 func toolIsWrite(ec EvalContext) bool {
-	if toolcontract.MutatesContent(ec.ToolName) {
-		return true
-	}
-	contract, ok := toolcontract.Lookup(ec.ToolName)
-	return ok && contract.WritesFiles(ec.ToolArgs)
+	return toolcontract.WritesFiles(ec.ToolName, ec.ToolArgs)
 }
 
 func registerCoreSpawnGuards(reg *ConditionRegistry, deps CoreDeps) error {

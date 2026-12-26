@@ -297,8 +297,16 @@ func (c Contract) Supports(capability Capability) bool {
 	return c.Capabilities&capability != 0
 }
 
-// WritesFiles reports whether this call changes files, from the declared effect.
-func (c Contract) WritesFiles(args map[string]any) bool {
+// WritesFiles reports whether calling name with args changes files.
+func WritesFiles(name string, args map[string]any) bool {
+	if MutatesContent(name) {
+		return true
+	}
+	contract, ok := Lookup(name)
+	return ok && contract.writesFiles(args)
+}
+
+func (c Contract) writesFiles(args map[string]any) bool {
 	_, destination := c.FileDestination(args)
 	return destination || c.LandsWorkerFiles || c.Supports(CapabilityFileChange)
 }

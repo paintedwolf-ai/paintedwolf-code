@@ -429,11 +429,9 @@ func matchToolPattern(pattern, tool string, args map[string]any) bool {
 // ToolClassWrite is the approval-rule pattern naming every call that writes files.
 const ToolClassWrite = "write"
 
-// toolWritesFiles reads the call's contract. A tool the catalog lists for a path
-// it writes counts too, unless its contract ties the write to an argument.
+// toolWritesFiles reads the call's declared effect from toolcontract.WritesFiles.
 func toolWritesFiles(tool string, args map[string]any) bool {
-	contract, _ := toolcontract.Lookup(tool)
-	return contract.WritesFiles(args) || contract.FileChangeWhenArg == "" && IsPathMutatingTool(tool)
+	return toolcontract.WritesFiles(tool, args)
 }
 
 // matchGlob supports recursive path patterns.

@@ -30,6 +30,8 @@ type promoteMutation struct {
 	targetSHA256     string
 	targetSize       int64
 	targetExists     bool
+	// authored records that the target bytes came from caller-supplied content or hunks.
+	authored bool
 }
 
 func preparePromoteResolutions(task *api.WorkerTask, roots []projectroot.RootRef, paths []string, byPath map[string]api.WorkerPromoteResolution) ([]promoteMutation, error) {
@@ -99,6 +101,7 @@ func preparePromoteResolution(promote PromoteRoots, task *api.WorkerTask, res ap
 		if err == nil {
 			plan.target, err = resolvedPrimaryBytes(original, primarySnap.exists, path, res)
 		}
+		plan.authored = true
 	default:
 		err = fmt.Errorf("unknown promote resolution action %q for %q", action, path)
 	}

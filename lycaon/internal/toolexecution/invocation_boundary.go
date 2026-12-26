@@ -326,7 +326,7 @@ func (e *Executor) applyPreInvokePolicy(
 	if len(tc.Files.PolicyWriteGrants) != 0 && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 		return nil, fmt.Errorf("agent policy write requires the approval gate")
 	}
-	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) {
+	if tc.Invocation.Contract.Supports(toolcontract.CapabilityFileChange) || tc.Invocation.Contract.LandsWorkerFiles {
 		if decision.RequiresApproval && (e.Approvals.approvalGate == nil || e.Approvals.checkpointMgr == nil) {
 			return nil, fmt.Errorf("file change approval checkpoints not configured")
 		}

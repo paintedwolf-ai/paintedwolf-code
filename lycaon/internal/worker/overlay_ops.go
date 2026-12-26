@@ -38,10 +38,11 @@ type PromoteReviewer func(ctx context.Context, resolutions []AuthoredResolution)
 // content its resolutions supply. A nil review is a person acting directly.
 func (s *MergeService) PromoteReviewedOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput, review PromoteReviewer) (api.WorkerMergeResult, error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
+	reviewed := false
 	var admitted []AuthoredResolution
 	for {
 		out, err := s.promoteOverlay(ctx, sessionID, overlayID, in, func(authored []AuthoredResolution) error {
-			if review == nil || len(authored) == 0 || reflect.DeepEqual(authored, admitted) {
+			if review == nil || (reviewed && reflect.DeepEqual(authored, admitted)) {
 				return nil
 			}
 			return &promoteReviewPending{authored: authored}
@@ -56,6 +57,7 @@ func (s *MergeService) PromoteReviewedOverlay(ctx context.Context, sessionID, ov
 		if err := review(ctx, pending.authored); err != nil {
 			return api.WorkerMergeResult{}, err
 		}
+		reviewed = true
 		admitted = pending.authored
 	}
 }
@@ -176,21 +178,15 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	}
 	plans, applied, out, err := s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)
 	if err == nil {
-		plans.authored, err = authoredResolutions(work, callerResolutions, plans.all)
+		plans.authored, err = authoredResolutions(work, plans.all)
 	}
 	return plans, applied, out, err
 }
 
-func authoredResolutions(work promoteWork, caller []api.WorkerPromoteResolution, plans []promoteMutation) ([]AuthoredResolution, error) {
-	supplied := map[string]bool{}
-	for _, resolution := range caller {
-		if len(resolution.Hunks) > 0 || strings.TrimSpace(resolution.Content) != "" {
-			supplied[strings.TrimSpace(resolution.Path)] = true
-		}
-	}
+func authoredResolutions(work promoteWork, plans []promoteMutation) ([]AuthoredResolution, error) {
 	var out []AuthoredResolution
 	for _, plan := range plans {
-		if !supplied[plan.path] {
+		if !plan.authored {
 			continue
 		}
 		identity, err := PromoteRootsForTask(work.task, work.roots).locateIdentity(work.task, plan.path)

@@ -101,7 +101,25 @@ func TestPromotionReviewsOnlyContentItsCallerSupplies(t *testing.T) {
 	t.Run("worker changes were reviewed when the worker made them", func(t *testing.T) {
 		svc, task := promotableInstructions(t, false)
 		_, err := svc.PromoteReviewedOverlay(t.Context(), "parent-1", task.ID, api.PromoteOverlayInput{}, func(_ context.Context, files []worker.AuthoredResolution) error {
-			t.Errorf("reviewed again: %+v", files)
+			if len(files) != 0 {
+				t.Errorf("reviewed worker changes as authored: %+v", files)
+			}
+			return nil
+		})
+		testutil.FailErr(t, "promote", err)
+		assertFileContent(t, filepath.Join(task.WorkspacePath, "AGENTS.md"), "worker\n")
+	})
+	t.Run("keep_theirs carrying unused content is not reviewed as authored", func(t *testing.T) {
+		svc, task := promotableInstructions(t, true)
+		keepTheirs := []api.WorkerPromoteResolution{{
+			Path:    "AGENTS.md",
+			Action:  api.WorkerPromoteResolutionActionKeepTheirs,
+			Content: "ignored caller content\n",
+		}}
+		_, err := svc.PromoteReviewedOverlay(t.Context(), "parent-1", task.ID, api.PromoteOverlayInput{Resolutions: keepTheirs}, func(_ context.Context, files []worker.AuthoredResolution) error {
+			if len(files) != 0 {
+				t.Errorf("keep_theirs reviewed as authored: %+v", files)
+			}
 			return nil
 		})
 		testutil.FailErr(t, "promote", err)
