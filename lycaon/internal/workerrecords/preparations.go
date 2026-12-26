@@ -31,7 +31,7 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 	if prep.BindingGeneration < 0 {
 		return PreparationReceipt{}, ErrInvalidPreparation
 	}
-	return run(ctx, s, actor, op, "record_preparation", []any{workerID, prep}, func(q *db.Queries, _ *sql.Tx) (PreparationReceipt, error) {
+	return run(ctx, s, actor, op, "record_preparation", []any{workerID, prep}, func(q *db.Queries, tx *sql.Tx) (PreparationReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
 		if err != nil {
 			return PreparationReceipt{}, err
@@ -65,7 +65,7 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 			return PreparationReceipt{}, err
 		}
 		if prep.BaseResultID == "" {
-			if err := q.DeleteWorkerBaseDependency(ctx, w.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM worker_dependencies WHERE worker_id = ? AND dependency_key = 'base'`, w.ID); err != nil {
 				return PreparationReceipt{}, err
 			}
 		}
