@@ -1,0 +1,89 @@
+package gitrelations_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/gitrelations"
+	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func TestReachabilityLookupDistinguishesUnknownCommitFromMissingTipObject(t *testing.T) {
+	setupRepo := func(t *testing.T) (dir, firstSHA, tipSHA string) {
+		t.Helper()
+		dir = t.TempDir()
+		runGitFixture(t, dir, "init", "-b", "main")
+		runGitFixture(t, dir, "config", "user.email", "test@example.com")
+		runGitFixture(t, dir, "config", "user.name", "Test")
+		testutil.FailErr(t, "write first", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o600))
+		runGitFixture(t, dir, "add", "a.txt")
+		runGitFixture(t, dir, "commit", "-m", "first")
+		firstSHA = strings.TrimSpace(runGitFixture(t, dir, "rev-parse", "HEAD"))
+
+		testutil.FailErr(t, "write second", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("two\n"), 0o600))
+		runGitFixture(t, dir, "add", "b.txt")
+		runGitFixture(t, dir, "commit", "-m", "second")
+		tipSHA = strings.TrimSpace(runGitFixture(t, dir, "rev-parse", "HEAD"))
+		return dir, firstSHA, tipSHA
+	}
+
+	t.Run("unknown_commit_answers_empty_without_gap", func(t *testing.T) {
+		dir, _, _ := setupRepo(t)
+		r := gitrelations.NewReader(gitrelations.Config{RootID: "r-unknown", RootDir: dir})
+		unknown := strings.Repeat("0", 40)
+
+		commits, gaps, err := r.Commits(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"sha": unknown},
+		})
+		testutil.FailErr(t, "unknown commit", err)
+		if len(commits) != 0 || len(gaps) != 0 {
+			t.Fatalf("unknown commit = (%+v, gaps=%+v), want empty with no gaps", commits, gaps)
+		}
+
+		files, gaps, err := r.CommitFiles(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"sha": unknown},
+		})
+		testutil.FailErr(t, "unknown commit_files", err)
+		if len(files) != 0 || len(gaps) != 0 {
+			t.Fatalf("unknown commit_files = (%+v, gaps=%+v), want empty with no gaps", files, gaps)
+		}
+	})
+
+	t.Run("existing_commit_with_missing_tip_object_reports_unreadable_gap", func(t *testing.T) {
+		dir, firstSHA, tipSHA := setupRepo(t)
+		r := gitrelations.NewReader(gitrelations.Config{RootID: "r-missing-tip", RootDir: dir})
+
+		// Pin the statement view to tipSHA, then remove tipSHA's commit object
+		// so merge-base --is-ancestor fails with exit 128 while firstSHA still exists.
+		ctx := recordrelations.WithStatementScope(t.Context())
+		initial, gaps, err := r.Commits(ctx, recordrelations.Request{
+			Equal: map[string]any{"sha": tipSHA},
+		})
+		testutil.FailErr(t, "pin statement view", err)
+		if len(initial) != 1 || len(gaps) != 0 {
+			t.Fatalf("initial tip lookup = (%+v, gaps=%+v), want 1 row and no gaps", initial, gaps)
+		}
+
+		tipObj := filepath.Join(dir, ".git", "objects", tipSHA[:2], tipSHA[2:])
+		testutil.FailErr(t, "remove tip commit object", os.Remove(tipObj))
+
+		commits, gaps, err := r.Commits(ctx, recordrelations.Request{
+			Equal: map[string]any{"sha": firstSHA},
+		})
+		testutil.FailErr(t, "commits with missing tip object", err)
+		if len(commits) != 0 || len(gaps) == 0 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable {
+			t.Fatalf("commits with missing tip = (%+v, gaps=%+v), want empty with ledger_unavailable gap", commits, gaps)
+		}
+
+		files, gaps, err := r.CommitFiles(ctx, recordrelations.Request{
+			Equal: map[string]any{"sha": firstSHA},
+		})
+		testutil.FailErr(t, "commit_files with missing tip object", err)
+		if len(files) != 0 || len(gaps) == 0 || gaps[0].Reason != recordrelations.ReasonLedgerUnavailable {
+			t.Fatalf("commit_files with missing tip = (%+v, gaps=%+v), want empty with ledger_unavailable gap", files, gaps)
+		}
+	})
+}
