@@ -32,12 +32,12 @@ func repositoryEvidence(ctx context.Context, root string, roots []projectroot.Ro
 			}
 			// A restored archive may carry only the old preparation record.
 			// No repository is exempt when its directory is absent.
-			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) && !verify {
+			if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
 				continue
 			} else if err != nil {
 				return nil, err
 			}
-			state, err := privategit.ReadRepositoryState(ctx, dir, dir)
+			state, err := privategit.ReadRepositoryState(ctx, dir, dir, false)
 			if err != nil {
 				return nil, fmt.Errorf("inspect repository %s: %w", dir, err)
 			}
@@ -71,7 +71,7 @@ func accountRepository(ctx context.Context, root string, source projectroot.Root
 	if err != nil {
 		return err
 	}
-	current, err := privategit.ReadRepositoryState(ctx, dir, common)
+	current, err := privategit.ReadRepositoryState(ctx, dir, common, true)
 	if err != nil {
 		return err
 	}
