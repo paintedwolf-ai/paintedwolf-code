@@ -67,7 +67,14 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 	}
 	id.MutationCapable = capable
 	id.base, err = r.stackedBase(ctx, sessionID, id.Scope.BaseOverlayID)
-	return id, err
+	if err != nil {
+		return id, err
+	}
+	// Invalid arguments belong to the caller. Only the base's state belongs to the overlay policies.
+	if _, reject := id.JobScope(sessionID); reject != nil && reject.Code == policycode.ToolArgsInvalid {
+		return id, reject
+	}
+	return id, nil
 }
 
 func (id *TaskIdentity) workflowWork(ctx context.Context, r TaskIdentityResolver, sessionID string) (spawn.WorkflowWork, bool, error) {
