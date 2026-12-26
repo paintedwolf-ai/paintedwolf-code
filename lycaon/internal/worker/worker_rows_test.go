@@ -900,6 +900,24 @@ func TestRowStartAndTaskStartPrepareIdentically(t *testing.T) {
 			row := recordrelations.WriteRequest{Relation: recordrelations.Workers, Operation: "workers.insert", Op: recordrelations.RequestInsert, Position: 1, Values: rowOf(t, args)}
 			start, err = preparer.prepare(t.Context(), recordcommits.Commit{SessionID: "coord", OperationID: "op", Position: 1}, row, nil)
 			check("row", start, err)
+			if tc.field != "" {
+				return
+			}
+			c, proposal, err := f.propose(t, "planned", rowOf(t, args))
+			testutil.FailErr(t, "propose planned start", err)
+			pending, err := c.Prepare(t.Context(), proposal, "root", 1)
+			testutil.FailErr(t, "prepare planned start", err)
+			pending.Release()
+			testutil.FailErr(t, "recover planned start", f.store().Recover(t.Context(), "coord"))
+			stored, ok, err := NewSQLServices(f.db, 1).Queue.reads.ReadTask(t.Context(), latestJob(t, f.db))
+			testutil.FailErr(t, "read recovered job", err)
+			if !ok || !slices.Equal(stored.Files, tc.want) || !slices.Equal(stored.EffectiveScope().Paths, []string{"plan.go"}) {
+				t.Fatalf("recovered job %+v, want files %v and planned paths", stored, tc.want)
+			}
+			next := buildContinuationTask(stored, "following")
+			if !slices.Equal(next.Files, tc.want) || !slices.Equal(next.EffectiveScope().Paths, []string{"plan.go"}) {
+				t.Fatalf("continuation %+v, want files %v and planned paths", next, tc.want)
+			}
 		})
 	}
 
@@ -968,4 +986,31 @@ func TestWorkerRowBinaryStopAtApprovalAndRecovery(t *testing.T) {
 	defer func() { testutil.FailErr(t, "roll back", tx.Rollback()) }()
 	_, err = f.rows.Apply(ctx, tx, recordcommits.Commit{SessionID: "coord", OperationID: "stop"}, stored)
 	refused(err)
+}
+
+func TestContinuationPreservesJobFilesApartFromScope(t *testing.T) {
+	for _, tc := range []struct {
+		name, plan, job string
+		want            []string
+	}{
+		{"explicit", `["plan.go"]`, `["chosen.go"]`, []string{"chosen.go"}},
+		{"empty", `["plan.go"]`, `[]`, nil},
+		{"unplanned", `[]`, `["chosen.go"]`, []string{"chosen.go"}},
+		{"planned", `["plan.go"]`, `["plan.go"]`, []string{"plan.go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newWorkerToolsFixture(t)
+			f.deliver(t, "job-1")
+			_, err := f.db.ExecContext(t.Context(), "UPDATE workers SET files_json=? WHERE id=?", tc.plan, f.workerID)
+			testutil.FailErr(t, "plan files", err)
+			_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET files_json=?, scope_json='{"mode":"read","paths":["docs"]}' WHERE id='job-1'`, tc.job)
+			testutil.FailErr(t, "job files", err)
+			_, err = f.run(t, InstructWorkerTool, "continue", map[string]any{"worker": "surveyor", "instructions": "go on"})
+			testutil.FailErr(t, "continue", err)
+			next, ok := NewSQLServices(f.db, 1).Queue.reads.Get(latestJob(t, f.db))
+			if !ok || next.ID == "job-1" || !slices.Equal(next.Files, tc.want) || !slices.Equal(next.EffectiveScope().Paths, []string{"docs"}) {
+				t.Fatalf("continuation %+v, want files %v and docs scope", next, tc.want)
+			}
+		})
+	}
 }
