@@ -64,7 +64,7 @@ func TestFloorWriteRulesIgnoreReadsMatchWritesAndPreserveLegacyTargetFileOverlay
 	packDir := filepath.Join(overlayDir, CredentialStorePackID)
 	ruleDir := filepath.Join(packDir, "rules")
 	testutil.FailErr(t, "mkdir overlay rules", os.MkdirAll(ruleDir, 0o755))
-	testutil.FailErr(t, "write overlay pack.yaml", os.WriteFile(filepath.Join(packDir, "pack.yaml"), []byte("id: credential-stores\nname: Credential Stores Overlay\nversion: '1.0.0'\n"), 0o644))
+	testutil.FailErr(t, "write overlay pack.yaml", os.WriteFile(filepath.Join(packDir, "pack.yaml"), []byte("id: credential-stores\nlabel: Credential Stores Overlay\ndescription: Custom credential store paths.\n"), 0o644))
 	legacyRule := `title: Custom CLI store
 id: 11111111-2222-4333-8444-555555555555
 status: stable
