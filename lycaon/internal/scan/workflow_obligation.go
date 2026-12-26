@@ -23,7 +23,7 @@ type WorkflowRunScanLister interface {
 // per-root proofs its gate is checked against.
 type WorkflowPassReader interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
-	ListAllPasses(ctx context.Context) ([]PassRecord, error)
+	PassRecord(ctx context.Context, passID string) (*PassRecord, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
 }
@@ -238,7 +238,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		case api.CodeScanStatusComplete:
 			terminal++
 			if gate == obligationGateResultsAvailable {
-				if s.CoverageStatus == "" || s.CoverageStatus == api.ScanCoverageUnavailable {
+				if !CoverageUsable(s.CoverageStatus) {
 					failed = true
 					if errMsg == "" {
 						errMsg = fmt.Sprintf("scanner %s coverage is %s", s.ScannerID, s.CoverageStatus)
@@ -332,14 +332,6 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		return nil
 	}
 	allowPartial := gate == obligationGateResultsAvailable
-	records, err := o.Passes.ListAllPasses(ctx)
-	if err != nil {
-		return err
-	}
-	recordByID := make(map[string]PassRecord, len(records))
-	for _, r := range records {
-		recordByID[r.PassID] = r
-	}
 	audience := ""
 	if o.Runs != nil {
 		run, err := o.Runs(ctx, workflowRunID)
@@ -352,10 +344,14 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 	}
 	for _, fp := range passes {
 		passID := fp.ID
-		passRec, exists := recordByID[passID]
-		if !exists {
+		recPtr, err := o.Passes.PassRecord(ctx, passID)
+		if err != nil {
+			return err
+		}
+		if recPtr == nil {
 			return &GateProofError{Reason: "pass_record_missing"}
 		}
+		passRec := *recPtr
 		if !passRec.HasFrozenRoots {
 			// Genuine historical row without frozen required roots.
 			continue
@@ -372,16 +368,14 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 			if storedProofs, err = o.Passes.ListPassRootProofs(ctx, passID); err != nil {
 				return err
 			}
-			refreshed, err := o.Passes.ListAllPasses(ctx)
+			refreshed, err := o.Passes.PassRecord(ctx, passID)
 			if err != nil {
 				return err
 			}
-			for _, r := range refreshed {
-				if r.PassID == passID {
-					passRec = r
-					break
-				}
+			if refreshed == nil {
+				return &GateProofError{Reason: "pass_record_missing"}
 			}
+			passRec = *refreshed
 		}
 		// Filter strictly to the requesting recipient's bound audience so another
 		// recipient's proof cannot satisfy this workflow gate.

@@ -48,9 +48,18 @@ func replacementAnswers(s api.CodeScan, scans []api.CodeScan) bool {
 	return true
 }
 
+// laterScanForSameTarget reports whether later is a newer scan of the same
+// (folder, scanner) pair as earlier.
+func laterScanForSameTarget(earlier, later api.CodeScan) bool {
+	return later.ScannerID == earlier.ScannerID &&
+		later.CanonicalPath == earlier.CanonicalPath &&
+		later.CreatedAt.After(earlier.CreatedAt)
+}
+
 // UnrecoveredScans retains unsuccessful work until a later completed execution
-// of the same scanner covers its target. A delta cannot replace a full pass. A
-// replaced scan owes nothing itself: the scan that answers for it does.
+// of the same scanner on the same folder covers its target. A delta cannot
+// replace a full pass. A replaced scan owes nothing itself: the scan that
+// answers for it does.
 func UnrecoveredScans(scans []api.CodeScan) []api.CodeScan {
 	var out []api.CodeScan
 	for _, failed := range scans {
@@ -59,7 +68,7 @@ func UnrecoveredScans(scans []api.CodeScan) []api.CodeScan {
 		}
 		recovered := false
 		for _, later := range scans {
-			if later.Status != api.CodeScanStatusComplete || later.ScannerID != failed.ScannerID || !later.CreatedAt.After(failed.CreatedAt) {
+			if later.Status != api.CodeScanStatusComplete || !laterScanForSameTarget(failed, later) {
 				continue
 			}
 			if later.TargetKind != api.ScanTargetPaths {
