@@ -99,10 +99,10 @@ func TestCompletionCheckpointTakesBaseBytesFromThePristineTree(t *testing.T) {
 	testutil.FailErr(t, "edit", os.WriteFile(filepath.Join(binding.Root, "main.go"), []byte("package edited\n"), 0o644))
 	testutil.FailErr(t, "delete", os.Remove(filepath.Join(binding.Root, "gone.go")))
 
-	paths, handled, err := viewChanges(t.Context(), binding.Root, ReviewBranch, "")
+	changes, err := InspectBranch(t.Context(), binding.Root, ReviewBranch, BranchEvidence{})
 	testutil.FailErr(t, "divergence", err)
-	if !handled || strings.Join(paths, ",") != "gone.go,main.go" {
-		t.Fatalf("divergence handled=%v paths=%v", handled, paths)
+	if strings.Join(changes.Paths, ",") != "gone.go,main.go" {
+		t.Fatalf("divergence paths=%v", changes.Paths)
 	}
 
 	publishedID, err := PublishBranchCheckpoint(t.Context(), binding.Root)
