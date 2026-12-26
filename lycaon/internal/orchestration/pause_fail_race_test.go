@@ -7,6 +7,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/workertopologytest"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -230,10 +231,12 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 				if uErr != nil {
 					return nil, uErr
 				}
-				u.Status = api.LegStatusComplete
-				u.Summary = u.WorkID + " summary"
-				if err := topoRuntime.UpdateUnit(dCtx, batchID, *u); err != nil {
-					return nil, err
+				settled, sErr := workertopologytest.DispatchAndSettle(dCtx, topoRuntime, f.queue, f.tasks, batchID, unitID, api.WorkerResult{
+					Status:  "complete",
+					Summary: u.WorkID + " summary",
+				})
+				if sErr != nil {
+					return nil, sErr
 				}
 				if pauseAfterFirst && u.WorkID == "Supervisor" {
 					pauseAfterFirst = false
@@ -241,7 +244,7 @@ func TestSupervisorPauseResumeAndRestartReusesWorkers(t *testing.T) {
 						return nil, pErr
 					}
 				}
-				return u, nil
+				return settled, nil
 			},
 		}
 		return orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
