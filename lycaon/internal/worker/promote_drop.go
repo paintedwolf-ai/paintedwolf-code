@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"sort"
@@ -74,6 +75,7 @@ func expandResolutionDropFolders(resolutions []api.WorkerPromoteResolution, allo
 //
 // Runs in O(N * depth + D log D) using per-directory ancestor counters.
 func closeDroppedDirectories(
+	ctx context.Context,
 	work promoteWork,
 	rawResolutions []api.WorkerPromoteResolution,
 	expandedResolutions []api.WorkerPromoteResolution,
@@ -82,7 +84,7 @@ func closeDroppedDirectories(
 	if (len(rawResolutions) == 0 && len(expandedResolutions) == 0) || len(allowed) == 0 {
 		return expandedResolutions
 	}
-	dirKinds := promoteDirectoryEntries(work, allowed)
+	dirKinds := promoteDirectoryEntries(ctx, work, allowed)
 	return closeDroppedDirectoriesWithKinds(dirKinds, rawResolutions, expandedResolutions, allowed)
 }
 
@@ -188,12 +190,12 @@ func slashParent(p string) string {
 	return p[:idx]
 }
 
-func promoteDirectoryEntries(work promoteWork, allowed map[string]struct{}) map[string]promoteDirEntryKind {
+func promoteDirectoryEntries(ctx context.Context, work promoteWork, allowed map[string]struct{}) map[string]promoteDirEntryKind {
 	if work.task == nil {
 		return nil
 	}
 	out := map[string]promoteDirEntryKind{}
-	if _, manifest, hasCheckpoint, err := session.OpenTaskCheckpointStore(work.task, work.checkpointID); err == nil && hasCheckpoint {
+	if _, manifest, hasCheckpoint, err := session.OpenTaskCheckpointStore(ctx, work.task, work.checkpointID); err == nil && hasCheckpoint {
 		for _, entry := range manifest.Entries {
 			rel := session.QualifyCheckpointPath(entry.Path, work.roots)
 			if _, ok := allowed[rel]; !ok {

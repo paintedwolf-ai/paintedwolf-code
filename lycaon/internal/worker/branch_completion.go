@@ -167,7 +167,7 @@ func publishRound(ctx context.Context, task *api.WorkerTask) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("worker %s: published checkpoint unavailable", task.ID)
 	}
-	if err := session.MarkWorkspaceAtCheckpoint(task, id); err != nil {
+	if err := session.MarkWorkspaceAtCheckpoint(ctx, task, id); err != nil {
 		workerWorkspaceLog.Warn("failed to mark workspace at published checkpoint", "job_id", task.ID, "checkpoint_id", id, "error", err)
 	}
 	return id, nil

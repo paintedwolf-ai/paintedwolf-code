@@ -34,7 +34,7 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	}
 	var proven map[workspacebaseline.ProvenFile]bool
 	if meta.LastPublishedCheckpointID != "" && task.WorkspaceOverlayPath == "" {
-		_, manifest, present, err := session.OpenTaskCheckpointStore(task, meta.LastPublishedCheckpointID)
+		_, manifest, present, err := session.OpenTaskCheckpointStore(ctx, task, meta.LastPublishedCheckpointID)
 		if err != nil {
 			return err
 		}
@@ -66,9 +66,9 @@ func verifyDisposedTree(ctx context.Context, task *api.WorkerTask) error {
 	return workspacebaseline.VerifyDisposal(ctx, roots, task.WorkspaceRoot, task.WorkspaceBaselinePath, rejected, proven)
 }
 
-// releaseDisposedBranch keeps the tree locked through verification, the last
+// ReleaseDisposedBranch keeps the tree locked through verification, the last
 // reference decision and removal. Startup sweeps finish interrupted removals.
-func (s *SQLStore) releaseDisposedBranch(ctx context.Context, id string, remove func(string) error) error {
+func (s *SQLStore) ReleaseDisposedBranch(ctx context.Context, id string, remove func(string) error) error {
 	row, err := s.queries.GetWorkerJob(ctx, id)
 	if err != nil || row.WorkspaceRelpath.String == "" {
 		return err
@@ -140,7 +140,7 @@ func (b *BranchService) ReleaseDisposedBranches(ctx context.Context) error {
 		if !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String)) {
 			continue
 		}
-		if err := b.store.releaseDisposedBranch(ctx, row.ID, nil); err != nil {
+		if err := b.store.ReleaseDisposedBranch(ctx, row.ID, nil); err != nil {
 			workerWorkspaceLog.Warn("keeping worker folder", "job_id", row.ID, "error", err)
 		}
 	}

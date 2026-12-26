@@ -1,6 +1,7 @@
 package session
 
 import (
+	"context"
 	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
@@ -111,7 +112,7 @@ func workspaceCheckpointMarkPath(storeDir, workspaceRoot string) string {
 
 // MarkWorkspaceAtCheckpoint atomically records that task.WorkspaceRoot currently holds
 // checkpointID for this engine process, along with its workspace directory identity.
-func MarkWorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) error {
+func MarkWorkspaceAtCheckpoint(ctx context.Context, task *api.WorkerTask, checkpointID string) error {
 	if task == nil {
 		return nil
 	}
@@ -120,7 +121,7 @@ func MarkWorkspaceAtCheckpoint(task *api.WorkerTask, checkpointID string) error 
 	if workspaceRoot == "" || checkpointID == "" {
 		return nil
 	}
-	store, manifest, ok, err := OpenTaskCheckpointStore(task, checkpointID)
+	store, manifest, ok, err := OpenTaskCheckpointStore(ctx, task, checkpointID)
 	if err != nil || !ok {
 		return err
 	}

@@ -82,7 +82,7 @@ func (s *MergeService) conflictsAfterResolutions(ctx context.Context, work promo
 }
 
 func (s *MergeService) previewWithChoices(ctx context.Context, work promoteWork, choices map[string]checkpoint.ConflictResolution) (*checkpoint.Store, *checkpoint.PromotionPreview, error) {
-	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(work.task, work.roots, work.checkpointID)
+	store, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, work.task, work.roots, work.checkpointID)
 	if err != nil || !ok {
 		return nil, nil, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -32,6 +33,7 @@ type Round struct {
 	SettledAt           string `json:"settled_at,omitempty"`
 	// CheckpointID is what the round published; a result handle resolves to it.
 	CheckpointID string `json:"checkpoint_id,omitempty"`
+	legacyFolderOwners sql.NullInt64
 	// ResultID is the round's immutable result once its job settled.
 	ResultID string `json:"result_id,omitempty"`
 	// Brief is the worker's standing brief when the round was admitted, after
@@ -39,12 +41,29 @@ type Round struct {
 	Brief string `json:"brief,omitempty"`
 }
 
+// PublishedCheckpoint selects the round's own result. A migrated round
+// can use the folder record only if no other job shared it at upgrade.
+func (r Round) PublishedCheckpoint(folderID string) (string, error) {
+	switch {
+	case r.SettledAt == "":
+		return "", fmt.Errorf("worker round %s has not settled", r.JobID)
+	case r.CheckpointID != "":
+		return r.CheckpointID, nil
+	case r.legacyFolderOwners.Valid && r.legacyFolderOwners.Int64 == 1:
+		return folderID, nil
+	case r.legacyFolderOwners.Valid:
+		return "", fmt.Errorf("worker round %s has no exclusive claim to the earlier folder checkpoint", r.JobID)
+	default:
+		return "", fmt.Errorf("worker round %s settled without a checkpoint", r.JobID)
+	}
+}
+
 func roundFromRow(r db.WorkerRounds) Round {
 	return Round{
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID,
 		InstructionFirstSeq: r.InstructionFirstSeq.Int64, InstructionLastSeq: r.InstructionLastSeq.Int64,
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
-		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID.String, legacyFolderOwners: r.LegacyFolderOwners, Brief: r.Brief,
 	}
 }
 
@@ -140,7 +159,7 @@ func (s *Store) Rounds(ctx context.Context, actor Actor, workerID string) ([]Rou
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -347,7 +366,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out = append(out, round)
@@ -378,7 +397,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 	round := roundFromRow(db.WorkerRounds{
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, Brief: r.Brief,
 	})
 	round.ResultID = r.ResultID
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
@@ -442,7 +461,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 		round := roundFromRow(db.WorkerRounds{
 			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, Brief: r.Brief,
+			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, Brief: r.Brief,
 		})
 		round.ResultID = r.ResultID
 		out.LatestRound = &round
