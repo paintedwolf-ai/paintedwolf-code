@@ -27,6 +27,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
@@ -954,10 +955,7 @@ func (f *multiRoundPlanFixture) runRound(
 	branch.ClaimToken = claimed.ClaimToken
 	overlayWriteFiles(t, branch.WorkspaceRoot, edits)
 	if stop {
-		won, err := f.q.Cancel(ctx, jobID)
-		if err != nil || !won {
-			t.Fatalf("cancel %s: won=%v err=%v", jobID, won, err)
-		}
+		testutil.FailErr(t, "cancel "+jobID, f.q.Cancel(ctx, jobID, nil))
 	} else {
 		won, err := f.q.Complete(ctx, branch, api.WorkerResult{
 			Status:       "complete",
@@ -978,13 +976,12 @@ func (f *multiRoundPlanFixture) runRound(
 	if !hasCP || manifest.CheckpointID == "" {
 		t.Fatalf("expected checkpoint for %s", jobID)
 	}
-	resID := "res-" + jobID
-	_, err = f.records.SettleRound(ctx, f.coord, workerrecords.Op{ID: "settle-" + jobID}, jobID, workerrecords.RoundSettlement{
-		ResultID:     resID,
-		CheckpointID: manifest.CheckpointID,
-	})
-	testutil.FailErr(t, "settle record "+jobID, err)
-	return settled, resID
+	round, ok, err := f.records.RoundByJob(ctx, jobID)
+	testutil.FailErr(t, "round "+jobID, err)
+	if !ok || round.ResultID == "" {
+		t.Fatalf("round %s = %+v (ok=%v), want settled ResultID", jobID, round, ok)
+	}
+	return settled, round.ResultID
 }
 
 func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing.T) {
@@ -1202,8 +1199,15 @@ func TestMergePlanMatchesLandingAcrossMultiRoundAndStalePrerequisites(t *testing
 				// Compare with what a fresh preview of A actually says after B landed: conflict on shared.go.
 				fresh, err := f.merge.PreviewForSession(ctx, "coord", "job-a1", "summary", nil)
 				testutil.FailErr(t, "fresh preview A", err)
-				if len(fresh.ConflictPaths) == 0 || !slices.Contains(fresh.ConflictPaths, "shared.go") {
-					t.Fatalf("%s: fresh preview conflicts = %v, want shared.go conflict after B landed", tc.name, fresh.ConflictPaths)
+				hasSharedConflict := false
+				for _, c := range fresh.Conflicts {
+					if c.Path == "shared.go" {
+						hasSharedConflict = true
+						break
+					}
+				}
+				if !hasSharedConflict {
+					t.Fatalf("%s: fresh preview conflicts = %+v, want shared.go conflict after B landed", tc.name, fresh.Conflicts)
 				}
 			})
 		}
@@ -1215,7 +1219,7 @@ func TestUndecidedWorkerOverlaysViewMatchesHasUndecidedOverlayAcrossEveryStatus(
 	ctx := t.Context()
 	store := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, store, "parent-matrix", testdbseed.DefaultProjectID)
-	q := NewSQLQueue(store)
+	q := NewSQLServices(store, 1).Queue
 
 	type variant struct {
 		name        string
@@ -1282,7 +1286,7 @@ func TestHeldWaitingWorkerWithSamePathExcludedFromUndecidedOverlays(t *testing.T
 	ctx := t.Context()
 	store := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertSession(t, store, "parent-shared", testdbseed.DefaultProjectID)
-	q := NewSQLQueue(store)
+	q := NewSQLServices(store, 1).Queue
 	now := timelayout.Format(time.Now().UTC())
 	scopeJSON := `{"mode":"write","paths":["shared.go"]}`
 

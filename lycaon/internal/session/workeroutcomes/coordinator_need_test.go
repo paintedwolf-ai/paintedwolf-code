@@ -124,7 +124,7 @@ func (f *fakeCycleLedger) ListBySession(_ context.Context, projectID, parentID s
 	}
 	var out []api.WorkerTask
 	for _, task := range f.tasks {
-		if task.ProjectID == projectID && task.ParentSessionID == parentID && want[task.Status] {
+		if task.ProjectID == projectID && task.ParentSessionID == parentID && (len(statuses) == 0 || want[task.Status]) {
 			out = append(out, *task)
 		}
 	}

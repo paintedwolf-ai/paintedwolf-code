@@ -534,24 +534,27 @@ func TestLatestResultsSkipsDisposedOldRoundsFailsOnUnreadableOpenRoundAndDerives
 func TestResolvePrerequisiteByStoredDisposition(t *testing.T) {
 	f := newFixture(t)
 	wLanded := f.worker(t, "landed-w", "implementer")
-	f.admit(t, wLanded, "job-landed", api.WorkerStatusComplete)
+	f.admit(t, wLanded, "job-landed", api.WorkerStatusRunning)
 	f.settle(t, wLanded, "job-landed", "cp-landed", []string{"landed.go"})
+	f.jobs["job-landed"].Status = api.WorkerStatusComplete
 	_, err := f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "land-1"}, "result-job-landed", workerrecords.Change{
 		State: workerrecords.ChangeLanded,
 	})
 	testutil.FailErr(t, "mark landed", err)
 
 	wRejected := f.worker(t, "rejected-w", "implementer")
-	f.admit(t, wRejected, "job-rej", api.WorkerStatusComplete)
+	f.admit(t, wRejected, "job-rej", api.WorkerStatusRunning)
 	f.settle(t, wRejected, "job-rej", "cp-rej", []string{"rej.go"})
+	f.jobs["job-rej"].Status = api.WorkerStatusComplete
 	_, err = f.records.SetChange(t.Context(), f.coord, workerrecords.Op{ID: "rej-1"}, "result-job-rej", workerrecords.Change{
 		State: workerrecords.ChangeRejected,
 	})
 	testutil.FailErr(t, "mark rejected", err)
 
 	wCarried := f.worker(t, "carried-w", "implementer")
-	f.admit(t, wCarried, "job-b1", api.WorkerStatusComplete)
+	f.admit(t, wCarried, "job-b1", api.WorkerStatusRunning)
 	f.settle(t, wCarried, "job-b1", "cp-b1", []string{"b1.go"})
+	f.jobs["job-b1"].Status = api.WorkerStatusComplete
 	f.admit(t, wCarried, "job-b2", api.WorkerStatusRunning)
 	f.settle(t, wCarried, "job-b2", "cp-b2", []string{"b2.go"})
 	_, err = f.db.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'canceled', merge_status = 'pending' WHERE id = 'job-b2'`)
