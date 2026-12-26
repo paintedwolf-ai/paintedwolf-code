@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 )
 
@@ -119,8 +120,14 @@ func TestArchiveUnpackFallbackRealStartupOrderAndErrorPath(t *testing.T) {
 				BEGIN SELECT RAISE(ABORT, 'stop before staging'); END`)
 			testutil.FailErr(t, "install stage stop trigger", err)
 
-			// Run extract_archive through the real command runtime.
-			_, _ = f.Call(t, ctx, fmt.Sprintf("extract_archive %s out", archiveRel))
+			// Run tar / unzip through the real command runtime.
+			cmd := fmt.Sprintf("tar -xf %s -C out", archiveRel)
+			if format == "zip" {
+				cmd = fmt.Sprintf("unzip -o %s -d out", archiveRel)
+			}
+			if _, callErr := f.Call(t, ctx, cmd); callErr == nil {
+				t.Fatalf("expected staging trigger failure for %s", cmd)
+			}
 			_, err = f.Database.ExecContext(ctx, `DROP TRIGGER reject_stage_unpack`)
 			testutil.FailErr(t, "drop stage stop trigger", err)
 
@@ -219,9 +226,12 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 		},
 	})
 	testutil.FailErr(t, "prepare objective mutation", err)
-	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progress.ApplyOptions{})
+	added, err := f.ProgressStore().Apply(ctx, f.Session, mutation, progress.ApplyOptions{TurnID: "turn-1"})
 	testutil.FailErr(t, "apply objective mutation", err)
 	objID := added.AddedItemIDs[0]
+	f.Configure = func(tc *tools.ToolContext) {
+		tc.Turn.UserIntentID = "turn-1"
+	}
 
 	// Force RecordBinding to fail once without any host restart.
 	_, err = f.Database.ExecContext(ctx, `CREATE TRIGGER reject_objective_binding BEFORE INSERT ON invocation_program_objectives
