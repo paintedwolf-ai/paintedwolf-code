@@ -46,11 +46,16 @@ func (m *Service) finishSubmission(ctx context.Context, row *store.PromptSubmiss
 	hostCtx := context.WithoutCancel(ctx)
 	err := m.submissionStore.FinishPromptSubmission(hostCtx, row.ID, row.ClaimToken, status, resultJSON, failure)
 	if errors.Is(err, store.ErrPromptSubmissionClaimLost) {
-		// Stop may settle the same claim before the provider unwinds.
+		// Stop may settle the same claim before the provider unwinds, or
+		// refuseTurn may have failed it atomically with the retained message.
 		current, readErr := m.submissionStore.GetPromptSubmission(hostCtx, row.ID)
-		if readErr == nil && current != nil && row.ClaimToken != "" &&
-			current.ClaimToken == row.ClaimToken && current.Status == store.PromptSubmissionInterrupted {
-			return lifecycle.ErrStopping
+		if readErr == nil && current != nil && row.ClaimToken != "" && current.ClaimToken == row.ClaimToken {
+			if current.Status == store.PromptSubmissionInterrupted {
+				return lifecycle.ErrStopping
+			}
+			if current.Status == store.PromptSubmissionFailed && status == store.PromptSubmissionFailed {
+				return nil
+			}
 		}
 	}
 	return err

@@ -212,68 +212,112 @@ func TestSpendingBlockedInputPreservesAttachmentAuthorityAndSkipsHostTurns(t *te
 	}
 }
 
+// A prompt that the spending limit refuses stands in the chat once, as it was
+// sent, and never runs later: on its first run, when it runs again after a
+// restart, and when its turn cannot open.
 func TestAcceptedPromptsSurviveCeilingReachedBeforeExecution(t *testing.T) {
+	type refusal string
+	const firstRun, runAgain, turnCannotOpen refusal = "first run", "run again", "turn cannot open"
 	for _, mode := range []string{"direct", "queued", "linked"} {
-		t.Run(mode, func(t *testing.T) {
-			tracker := costtest.NewTracker(t, stubSpendPricer{})
-			manager, sqlStore := spendRunwayHost(t, tracker, 5, true)
-			sess, err := sqlStore.Sessions.Create(t.Context(), api.CreateSessionRequest{}, "project")
-			testutil.FailErr(t, "create session", err)
-			texts := []string{"Keep the café water log.\nSummarize only the requested checks."}
-			if mode == "linked" {
-				texts = append(texts, "Include the evening inspection.")
-			}
-			var rows []*store.PromptSubmission
-			for _, text := range texts {
-				row, _, err := manager.Submissions.AdmitPrompt(t.Context(), sess.ID, uuid.NewString(), text, promptinput.Input{TurnKind: turnkind.User, Text: text})
-				testutil.FailErr(t, "admit before ceiling", err)
-				rows = append(rows, row)
-				if mode != "direct" {
-					manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
+		for _, refused := range []refusal{firstRun, runAgain, turnCannotOpen} {
+			t.Run(mode+"/"+string(refused), func(t *testing.T) {
+				ctx := t.Context()
+				tracker := costtest.NewTracker(t, stubSpendPricer{})
+				manager, sqlStore := spendRunwayHost(t, tracker, 5, true)
+				sess, err := sqlStore.Sessions.Create(ctx, api.CreateSessionRequest{}, "project")
+				testutil.FailErr(t, "create session", err)
+				texts := []string{"Keep the café water log.\nSummarize only the requested checks."}
+				if mode == "linked" {
+					texts = append(texts, "Include the evening inspection.")
 				}
-			}
-			if mode == "linked" {
-				_, err := manager.Chats.Drafts.Link(t.Context(), sess.ID, manager.Chats.Drafts.Snapshot(sess.ID).Revision, []string{rows[0].ID, rows[1].ID})
-				testutil.FailErr(t, "link queued messages", err)
-			}
-			recordSessionSpend(t, tracker, sess.ID, 6)
-			if mode == "direct" {
-				_, err = manager.Submissions.RunPromptSubmission(t.Context(), rows[0].ID)
-				if !errors.Is(err, spendguard.ErrCeiling) {
-					t.Fatalf("execution after ceiling = %v", err)
+				var rows []*store.PromptSubmission
+				var ids []string
+				var inputs []promptinput.Input
+				for _, text := range texts {
+					in := promptinput.Input{TurnKind: turnkind.User, Text: text}
+					row, _, err := manager.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), text, in)
+					testutil.FailErr(t, "admit before ceiling", err)
+					in.SubmissionID = row.ID
+					rows, ids, inputs = append(rows, row), append(ids, row.ID), append(inputs, in)
+					if mode != "direct" && refused != runAgain {
+						manager.Resources.Queue.AppendOrdered(sess.ID, row.ID, row.SubmittedBy, text, row.AdmissionSeq, row.CreatedAt, nil)
+					}
 				}
-			} else {
-				drained, err := manager.Submissions.DrainNext(t.Context(), sess.ID)
-				testutil.FailErr(t, "settle blocked queue", err)
-				if !drained {
-					t.Fatal("queued input did not reach the spending gate")
+				switch {
+				case refused == runAgain:
+					_, _, err = sqlStore.Submissions.ClaimPromptSubmissions(ctx, ids)
+					testutil.FailErr(t, "claim the prompts", err)
+					_, err = manager.Runner.Turns.Begin(ctx, sess, promptinput.Coalesce(inputs))
+					testutil.FailErr(t, "open the turn", err)
+					_, err = sqlStore.Turns.RecoverTurns(ctx)
+					testutil.FailErr(t, "recover the turn", err)
+					waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx)
+					testutil.FailErr(t, "recover the prompts", err)
+					if !slices.Equal(waiting, ids) {
+						t.Fatalf("recovered %v, want %v", waiting, ids)
+					}
+				case mode == "linked":
+					_, err := manager.Chats.Drafts.Link(ctx, sess.ID, manager.Chats.Drafts.Snapshot(sess.ID).Revision, ids)
+					testutil.FailErr(t, "link queued messages", err)
 				}
-			}
-			for _, row := range rows {
-				stored, err := sqlStore.Submissions.GetPromptSubmission(t.Context(), row.ID)
-				testutil.FailErr(t, "read blocked receipt", err)
-				if stored.Status != store.PromptSubmissionFailed {
-					t.Fatalf("blocked receipt status = %s", stored.Status)
+				if refused == turnCannotOpen {
+					_, err = sqlStore.DB().ExecContext(ctx, `CREATE TRIGGER no_turn BEFORE INSERT ON turns BEGIN SELECT RAISE(ABORT, 'no turn opens'); END`)
+					testutil.FailErr(t, "keep turns from opening", err)
 				}
-				_, _ = manager.Submissions.RunPromptSubmission(t.Context(), row.ID)
-			}
-			// The host may die after the text was kept and before the receipts closed.
-			_, err = sqlStore.DB().ExecContext(t.Context(), `UPDATE prompt_submissions SET status = 'running', completed_at = NULL`)
-			testutil.FailErr(t, "reopen the receipts", err)
-			_, err = sqlStore.Turns.RecoverTurns(t.Context())
-			testutil.FailErr(t, "recover the turns", err)
-			if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(t.Context()); err != nil || len(waiting) != 0 {
-				t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
-			}
-			messages, err := sqlStore.Transcript.GetMessages(t.Context(), sess.ID)
-			testutil.FailErr(t, "read retained input", err)
-			if len(messages) != 1 || messages[0].ID != rows[0].ID || messages[0].Content != strings.Join(texts, "\n\n") {
-				t.Fatalf("accepted input lost, duplicated, or changed: %+v", messages)
-			}
-			if messages[0].AuthorPersonID != rows[0].SubmittedBy || !api.IsUserInstructionMessage(messages[0]) {
-				t.Fatalf("retained prompt lost its sender or instruction authority: %+v", messages[0])
-			}
-		})
+				recordSessionSpend(t, tracker, sess.ID, 6)
+				switch {
+				case refused == runAgain:
+					testutil.FailErr(t, "run the prompts again", manager.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				case mode == "direct":
+					_, err = manager.Submissions.RunPromptSubmission(ctx, ids[0])
+					if !errors.Is(err, spendguard.ErrCeiling) {
+						t.Fatalf("execution after ceiling = %v", err)
+					}
+				default:
+					drained, err := manager.Submissions.DrainNext(ctx, sess.ID)
+					testutil.FailErr(t, "settle blocked queue", err)
+					if !drained {
+						t.Fatal("queued input did not reach the spending gate")
+					}
+				}
+				for _, id := range ids {
+					stored, err := sqlStore.Submissions.GetPromptSubmission(ctx, id)
+					testutil.FailErr(t, "read blocked receipt", err)
+					if stored.Status != store.PromptSubmissionFailed {
+						t.Fatalf("blocked receipt status = %s", stored.Status)
+					}
+					_, _ = manager.Submissions.RunPromptSubmission(ctx, id)
+				}
+				// When a turn opened, the host may die after the text was kept and
+				// before the receipts closed; recovery uses the turn to close them.
+				// When the turn could not open, the receipts already closed in the
+				// same transaction as the message, so no crash window exists between
+				// the message and its receipts.
+				if refused != turnCannotOpen {
+					_, err = sqlStore.DB().ExecContext(ctx, `UPDATE prompt_submissions SET status = 'running', completed_at = NULL`)
+					testutil.FailErr(t, "reopen the receipts", err)
+				}
+				_, err = sqlStore.Turns.RecoverTurns(ctx)
+				testutil.FailErr(t, "recover the turns", err)
+				if waiting, err := sqlStore.Submissions.RecoverPromptSubmissions(ctx); err != nil || len(waiting) != 0 {
+					t.Fatalf("a refused prompt waits again after a restart: %v, %v", waiting, err)
+				}
+				var open int
+				testutil.FailErr(t, "count the turns still to run", sqlStore.DB().QueryRowContext(ctx,
+					`SELECT count(*) FROM turns WHERE status IN ('running', 'recovering')`).Scan(&open))
+				if open != 0 {
+					t.Fatalf("%d refused turns still wait to run", open)
+				}
+				messages, err := sqlStore.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read retained input", err)
+				if len(messages) != 1 || messages[0].ID != ids[0] || messages[0].Content != strings.Join(texts, "\n\n") {
+					t.Fatalf("accepted input lost, duplicated, or changed: %+v", messages)
+				}
+				if messages[0].AuthorPersonID != rows[0].SubmittedBy || !api.IsUserInstructionMessage(messages[0]) {
+					t.Fatalf("retained prompt lost its sender or instruction authority: %+v", messages[0])
+				}
+			})
+		}
 	}
 }
 
@@ -891,6 +935,296 @@ func TestASentPromptIsStoredTogetherWithItsReceipts(t *testing.T) {
 			_, err = mgr.Submissions.TakeSend(ctx, sess.ID)
 			testutil.FailErr(t, "send again", err)
 			check([]string{strings.Join(texts, "\n\n")}, store.PromptSubmissionComplete)
+		})
+	}
+}
+
+// Sending a waiting draft into a running turn marks Continuation in the database
+// while the reservation lives only in memory. After a restart before the running
+// turn takes it, the session is idle, so running the prompt starts a new user
+// turn rather than continuing an ended one, while recovery turns keep theirs.
+func TestSentContinuationClearsAfterRestartAtEachStep(t *testing.T) {
+	const promptText = "Check the parser next."
+	for _, step := range []string{"reserved in draft", "claimed without turn", "taken into running turn"} {
+		t.Run(step, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusBusy
+			}))
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), promptText, promptinput.Input{TurnKind: turnkind.User, Text: promptText})
+			testutil.FailErr(t, "admit waiting prompt", err)
+			testutil.FailErr(t, "place draft", mgr.Submissions.RouteDraft(ctx, row, promptText))
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
+			testutil.FailErr(t, "send draft into running turn", err)
+
+			// Also queue a recovery prompt in a second session to verify recovery turns keep Continuation.
+			recSess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create recovery session", err)
+			recID := uuid.NewString()
+			recRaw, err := json.Marshal(promptinput.Input{
+				TurnKind:     turnkind.Recovery,
+				Text:         "Keep going",
+				Continuation: true,
+				Recovery:     &api.PromptRecovery{Action: "continue", AfterMessageID: "msg-1"},
+			})
+			testutil.FailErr(t, "encode recovery input", err)
+			recRow, _, err := repos.Submissions.PutPromptSubmission(ctx, store.PromptSubmission{
+				ID:          recID,
+				SessionID:   recSess.ID,
+				ProjectID:   recSess.ProjectID,
+				InputDigest: recID,
+				InputJSON:   string(recRaw),
+				Origin:      store.PromptSubmissionOriginUser,
+				SubmittedBy: recSess.OwnerPersonID,
+			})
+			testutil.FailErr(t, "put recovery prompt", err)
+
+			switch step {
+			case "claimed without turn":
+				claimed, ok, err := repos.Submissions.ClaimPromptSubmission(ctx, row.ID)
+				testutil.FailErr(t, "claim prompt before crash", err)
+				if !ok || claimed == nil {
+					t.Fatal("prompt was not claimable")
+				}
+			case "taken into running turn":
+				_, err = mgr.Submissions.TakeSend(ctx, sess.ID)
+				testutil.FailErr(t, "take sent prompt into running turn", err)
+			}
+
+			// Simulate a restart: fresh manager over the same store with idle sessions.
+			testutil.FailErr(t, "mark session idle after restart", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusIdle
+			}))
+			after := newTestManagerWithStore(t, repos)
+			_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+			testutil.FailErr(t, "recover prompt submissions", err)
+
+			recAfter, err := repos.Submissions.GetPromptSubmission(ctx, recRow.ID)
+			testutil.FailErr(t, "read recovery receipt", err)
+			var recIn promptinput.Input
+			testutil.FailErr(t, "decode recovery input", recIn.ReadJournal(recAfter.InputJSON))
+			if !recIn.Continuation {
+				t.Fatal("recovery cleared Continuation on a turnkind.Recovery prompt")
+			}
+
+			stored, err := repos.Submissions.GetPromptSubmission(ctx, row.ID)
+			testutil.FailErr(t, "read recovered receipt", err)
+			if step == "taken into running turn" {
+				if stored.Status != store.PromptSubmissionComplete {
+					t.Fatalf("taken receipt status = %s, want complete", stored.Status)
+				}
+				msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+				testutil.FailErr(t, "read transcript", err)
+				if len(msgs) != 1 || msgs[0].Kind != api.MessageKindUserContinuation || msgs[0].Content != promptText {
+					t.Fatalf("taken messages = %+v, want one continuation message", msgs)
+				}
+				return
+			}
+
+			if stored.Status != store.PromptSubmissionQueued {
+				t.Fatalf("recovered receipt status = %s, want queued", stored.Status)
+			}
+			testutil.FailErr(t, "drain recovered prompt", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript after restart", err)
+			found := false
+			for _, msg := range msgs {
+				if msg.ID == row.ID {
+					found = true
+					if msg.Kind == api.MessageKindUserContinuation {
+						t.Fatalf("recovered user prompt ran as continuation after restart at step %q", step)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("recovered prompt message %s missing from transcript: %+v", row.ID, msgs)
+			}
+		})
+	}
+}
+
+// A prompt that was sent into a running turn, restarted into an idle session,
+// and then refused at the spending limit must be stored as a normal user
+// message (not UserContinuation), both when the refused turn opens and when it
+// cannot open.
+func TestRefusedSentContinuationAfterRestartIsNotContinuation(t *testing.T) {
+	const promptText = "Finish the migration."
+	for _, turnCannotOpen := range []bool{false, true} {
+		name := "turn opens"
+		if turnCannotOpen {
+			name = "turn cannot open"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			mgr := newTestManagerWithStore(t, repos)
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusBusy
+			}))
+
+			row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), promptText, promptinput.Input{TurnKind: turnkind.User, Text: promptText})
+			testutil.FailErr(t, "admit waiting prompt", err)
+			testutil.FailErr(t, "place draft", mgr.Submissions.RouteDraft(ctx, row, promptText))
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			_, err = mgr.Chats.Drafts.Send(ctx, sess.ID, draft.Revision)
+			testutil.FailErr(t, "send draft into running turn", err)
+
+			// Restart into an idle session with the spending limit reached.
+			testutil.FailErr(t, "mark session idle after restart", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusIdle
+			}))
+			tracker := costtest.NewTracker(t, stubSpendPricer{})
+			lim := settings.DefaultSessionLimits()
+			lim.SpendCeilingEnabled = true
+			lim.SessionSpendCeilingUSD = 5
+			after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+			_, err = after.Submissions.RecoverPromptSubmissions(ctx)
+			testutil.FailErr(t, "recover prompt submissions", err)
+			recordSessionSpend(t, tracker, sess.ID, 6)
+			if turnCannotOpen {
+				_, err = repos.DB().ExecContext(ctx, `CREATE TRIGGER no_turn BEFORE INSERT ON turns BEGIN SELECT RAISE(ABORT, 'no turn opens'); END`)
+				testutil.FailErr(t, "keep turns from opening", err)
+			}
+
+			testutil.FailErr(t, "drain refused prompt", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+			stored, err := repos.Submissions.GetPromptSubmission(ctx, row.ID)
+			testutil.FailErr(t, "read refused receipt", err)
+			if stored.Status != store.PromptSubmissionFailed {
+				t.Fatalf("refused receipt status = %s, want failed", stored.Status)
+			}
+			msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript", err)
+			if len(msgs) != 1 || msgs[0].ID != row.ID || msgs[0].Content != promptText {
+				t.Fatalf("refused messages = %+v, want one message with prompt text", msgs)
+			}
+			if msgs[0].Kind == api.MessageKindUserContinuation {
+				t.Fatalf("refused prompt stored as UserContinuation after restart (%s)", name)
+			}
+		})
+	}
+}
+
+func TestRefusedLinkedPairStaysPendingWhenMessageInsertFails(t *testing.T) {
+	for _, turnCannotOpen := range []bool{true, false} {
+		name := "turn opens"
+		if turnCannotOpen {
+			name = "turn cannot open"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			repos := storetest.New(t, testdbseed.DefaultProjectID)
+			tracker := costtest.NewTracker(t, stubSpendPricer{})
+			lim := settings.DefaultSessionLimits()
+			lim.SpendCeilingEnabled = true
+			lim.SessionSpendCeilingUSD = 5
+			mgr := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+
+			sess, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+			testutil.FailErr(t, "create session", err)
+			testdbseed.BindSessionWorkspace(t, repos.DB(), sess.ID, t.TempDir())
+			testutil.FailErr(t, "mark session busy", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusBusy
+			}))
+
+			firstText := "First linked prompt."
+			secondText := "Second linked prompt."
+			row1, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), firstText, promptinput.Input{TurnKind: turnkind.User, Text: firstText})
+			testutil.FailErr(t, "admit first prompt", err)
+			testutil.FailErr(t, "place first draft", mgr.Submissions.RouteDraft(ctx, row1, firstText))
+			row2, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), secondText, promptinput.Input{TurnKind: turnkind.User, Text: secondText})
+			testutil.FailErr(t, "admit second prompt", err)
+			testutil.FailErr(t, "place second draft", mgr.Submissions.RouteDraft(ctx, row2, secondText))
+
+			draft := mgr.Chats.Drafts.Snapshot(sess.ID)
+			_, err = mgr.Chats.Drafts.Link(ctx, sess.ID, draft.Revision, []string{row1.ID, row2.ID})
+			testutil.FailErr(t, "link drafts", err)
+
+			testutil.FailErr(t, "mark session idle", repos.Sessions.UpdateSession(ctx, sess.ID, func(current *api.Session) {
+				current.Status = api.SessionStatusIdle
+			}))
+			recordSessionSpend(t, tracker, sess.ID, 6)
+
+			if turnCannotOpen {
+				_, err = repos.DB().ExecContext(ctx, `CREATE TRIGGER no_turn BEFORE INSERT ON turns BEGIN SELECT RAISE(ABORT, 'no turn opens'); END`)
+				testutil.FailErr(t, "keep turns from opening", err)
+			}
+			_, err = repos.DB().ExecContext(ctx, `CREATE TRIGGER no_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'message insert fails'); END`)
+			testutil.FailErr(t, "fail message insert", err)
+
+			testutil.FailErr(t, "drain refused linked pair", mgr.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+
+			msgs, err := repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript after failed refusal write", err)
+			if len(msgs) != 0 {
+				t.Fatalf("messages = %+v, want none after failed refusal write", msgs)
+			}
+			for i, id := range []string{row1.ID, row2.ID} {
+				stored, err := repos.Submissions.GetPromptSubmission(ctx, id)
+				testutil.FailErr(t, "read receipt after failed refusal write", err)
+				if stored.Status != store.PromptSubmissionRunning {
+					t.Fatalf("receipt %d status = %s, want running (unclosed pending recovery)", i, stored.Status)
+				}
+			}
+
+			// Simulate restart: drop fault triggers, recover turns, and recover submissions into the queue.
+			if turnCannotOpen {
+				_, err = repos.DB().ExecContext(ctx, `DROP TRIGGER no_turn;`)
+				testutil.FailErr(t, "drop turn trigger", err)
+			}
+			_, err = repos.DB().ExecContext(ctx, `DROP TRIGGER no_message;`)
+			testutil.FailErr(t, "drop message trigger", err)
+			_, err = repos.Turns.RecoverTurns(ctx)
+			testutil.FailErr(t, "recover turns after restart", err)
+			after := NewHost(repos, Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: lim, Cost: tracker}, toolstest.NewRegistry())
+			recoveredIDs, err := after.Submissions.RecoverPromptSubmissions(ctx)
+			testutil.FailErr(t, "recover after restart", err)
+			if !slices.Equal(recoveredIDs, []string{row1.ID, row2.ID}) {
+				t.Fatalf("recovered IDs = %v, want [%s %s]", recoveredIDs, row1.ID, row2.ID)
+			}
+			for i, id := range []string{row1.ID, row2.ID} {
+				stored, err := repos.Submissions.GetPromptSubmission(ctx, id)
+				testutil.FailErr(t, "read receipt after restart", err)
+				if stored.Status != store.PromptSubmissionQueued {
+					t.Fatalf("receipt %d status after restart = %s, want queued", i, stored.Status)
+				}
+			}
+			if turnCannotOpen {
+				_, err = after.Chats.Drafts.SetHold(ctx, sess.ID, 0, true)
+				testutil.FailErr(t, "hold queue to inspect recovered drafts", err)
+				testutil.FailErr(t, "load recovered queue while held", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+				recovered := after.Chats.Drafts.Snapshot(sess.ID)
+				if len(recovered.QueueItems) != 2 {
+					t.Fatalf("recovered queue items = %d, want 2: %+v", len(recovered.QueueItems), recovered.QueueItems)
+				}
+				if recovered.QueueItems[0].ID != row1.ID || recovered.QueueItems[1].ID != row2.ID {
+					t.Fatalf("recovered order = [%s, %s], want [%s, %s]",
+						recovered.QueueItems[0].ID, recovered.QueueItems[1].ID, row1.ID, row2.ID)
+				}
+				if recovered.QueueItems[0].Text != firstText || recovered.QueueItems[1].Text != secondText {
+					t.Fatalf("recovered texts = [%q, %q], want [%q, %q]",
+						recovered.QueueItems[0].Text, recovered.QueueItems[1].Text, firstText, secondText)
+				}
+				return
+			}
+			// A linked pair that already opened a turn replays together on drain and keeps both texts.
+			testutil.FailErr(t, "drain recovered opened turn", after.Submissions.DrainPromptSubmissions(ctx, sess.ID))
+			msgs, err = repos.Transcript.GetMessages(ctx, sess.ID)
+			testutil.FailErr(t, "read transcript after replay", err)
+			wantBody := firstText + "\n\n" + secondText
+			if len(msgs) != 1 || msgs[0].Content != wantBody {
+				t.Fatalf("messages after replay = %+v, want one message %q", msgs, wantBody)
+			}
 		})
 	}
 }
