@@ -2,10 +2,11 @@ package packageexec
 
 import (
 	"context"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/exec"
+	"github.com/lycaon/lycaon/internal/ptyinput"
 	"github.com/lycaon/lycaon/internal/sensitivepath"
-	"strings"
 )
 
 // Preflight resolves identity for recognized package actions.
@@ -58,13 +59,7 @@ func (s *Service) ClassifyTerminalInput(input string) (*Execution, bool) {
 	if s == nil || s.catalog == nil {
 		return nil, false
 	}
-	normalized := strings.ReplaceAll(input, "{Enter}", "\n")
-	normalized = strings.ReplaceAll(normalized, "\r", "\n")
-	for _, line := range strings.Split(normalized, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
+	for _, line := range ptyinput.DecodeLines(input) {
 		plan, err := commandsurface.ParsePlan(map[string]any{"command": line})
 		if err != nil {
 			continue

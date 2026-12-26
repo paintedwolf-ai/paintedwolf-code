@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilitygrants"
-	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -71,7 +70,7 @@ func (s *GateSource) observationFor(action hitl.ProposedAction) ActionObservatio
 		sockets = append(sockets, observation)
 	}
 	// Structured argv preserves the executor's process boundaries.
-	plan, _ := commandsurface.PlanGroups(action.Invocation.Args)
+	plan := commandPlan(action.Invocation.Tool, action.Invocation.Args)
 	roots := effectReachRoots(action.Execution.Contained)
 	var processes []commandProcess
 	if len(action.Invocation.BoundStages) == 0 {

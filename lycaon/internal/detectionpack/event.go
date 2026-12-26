@@ -420,17 +420,27 @@ func hostCommandProcesses(rawCommand string, plan [][]string) []commandProcess {
 		}
 		return out
 	}
-	for _, line := range commandsurface.SplitCommandLines(rawCommand) {
+	if groups := textPlan(rawCommand); len(groups) > 0 {
+		return hostCommandProcesses("", groups)
+	}
+	return nil
+}
+
+// textPlan reads the pipelines a shell finds in text.
+func textPlan(text string) [][]string {
+	var plan [][]string
+	for _, line := range commandsurface.SplitCommandLines(text) {
 		for _, pipeline := range commandsurface.SplitExecutionGroups(line) {
-			pipelineLine := NormalizeCommandLine(strings.Join(pipeline, " "))
+			var group []string
 			for _, stage := range commandsurface.SplitPipelineStages(pipeline) {
-				out = append(out, commandProcess{
-					commandLine: strings.Join(stage, " "), pipelineLine: pipelineLine,
-				})
+				group = append(group, strings.Join(stage, " "))
+			}
+			if len(group) > 0 {
+				plan = append(plan, group)
 			}
 		}
 	}
-	return out
+	return plan
 }
 
 func newCommandEventFields(tool, rawCommand, projectDir string, contained bool, egressMode, sessionID string) Event {

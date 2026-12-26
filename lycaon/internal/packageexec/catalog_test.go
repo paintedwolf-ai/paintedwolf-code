@@ -148,9 +148,14 @@ func TestTerminalInputClassificationRequiresFreshBoundary(t *testing.T) {
 	cat, err := loadCatalog()
 	testutil.FailErr(t, "load package execution catalog", err)
 	service := offlineService(cat)
-	execution, ok := service.ClassifyTerminalInput("npx create-vite app{Enter}")
-	if !ok || execution == nil || execution.Manager != "npm" {
-		t.Fatalf("terminal classification = %#v, %v", execution, ok)
+	for _, input := range []string{
+		"npx create-vite app{Enter}", "git status{Ctrl-C}npx create-vite app{Enter}",
+		"npm{Ctrl-U}npx create-vite app{Enter}", "npxx{Backspace} create-vite app{Enter}", "echo it's{Enter}npx create-vite app{Enter}",
+	} {
+		execution, ok := service.ClassifyTerminalInput(input)
+		if !ok || execution == nil || execution.Manager != "npm" {
+			t.Errorf("%q: terminal classification = %#v, %v", input, execution, ok)
+		}
 	}
 	if ordinary, matched := service.ClassifyTerminalInput("git status{Enter}"); matched || ordinary != nil {
 		t.Fatalf("ordinary terminal input classified = %#v, %v", ordinary, matched)
