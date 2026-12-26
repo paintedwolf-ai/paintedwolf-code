@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -123,7 +124,7 @@ tags: [lycaon.effect.local]
 			}},
 		},
 	} {
-		if m, ok := source.Match(readAction.action); ok && isFloorMatch(m) {
+		if m, ok := source.MatchAction(readAction.action, gate.PostureStrict); ok && isFloorMatch(m) {
 			t.Errorf("%s matched floor write rule %s/%s", readAction.name, m.PackID, m.RuleID)
 		}
 	}
@@ -170,9 +171,9 @@ tags: [lycaon.effect.local]
 			wantPack: CredentialStorePackID,
 		},
 	} {
-		m, ok := source.Match(writeCase.action)
+		m, ok := source.MatchAction(writeCase.action, gate.PostureStrict)
 		if !ok || m.PackID != writeCase.wantPack {
-			t.Errorf("%s: Match = (%+v, %v), want pack %q", writeCase.name, m, ok, writeCase.wantPack)
+			t.Errorf("%s: MatchAction = (%+v, %v), want pack %q", writeCase.name, m, ok, writeCase.wantPack)
 		}
 	}
 }
