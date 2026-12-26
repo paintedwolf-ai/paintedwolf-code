@@ -28,21 +28,21 @@ func StageCopiedMetadata(ctx context.Context, gitRoot, commonRoot, stageRoot *os
 	if obs, ok := ctx.(indexCaptureObserver); ok {
 		hooks = obs.indexCaptureHooks()
 	}
-	capture, _, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree, hooks)
+	capture, _, err := stageMetadata(gitRoot, commonRoot, stageRoot, CopiedWorktree, allowIncomplete, hooks)
 	if err != nil {
 		return "", err
 	}
 	return capture.head, nil
 }
 
-func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, hooks indexCaptureHooks) (capturedMetadata, bool, error) {
-	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot, kind)
+func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind, requirement metadataRequirement, hooks indexCaptureHooks) (capturedMetadata, bool, error) {
+	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot, requirement)
 	if err != nil || hasLock {
 		return capturedMetadata{}, hasLock, err
 	}
 	commonNames := gitNames
 	if commonRoot != gitRoot {
-		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, kind)
+		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, requirement)
 		if err != nil || hasLock {
 			return capturedMetadata{}, hasLock, err
 		}
@@ -75,7 +75,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		if !gitNames["HEAD"] && kind == CopiedWorktree {
+		if !gitNames["HEAD"] && requirement == allowIncomplete {
 			head = "ref: refs/heads/main"
 			setDigest("HEAD", "absent")
 			setErr(stageRoot.WriteFile("HEAD", []byte(head+"\n"), 0o644))
@@ -92,7 +92,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 	}()
 	go func() {
 		defer wg.Done()
-		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, kind, hooks)
+		digest, iErr := stageCapturedIndex(gitRoot, stageRoot, requirement, hooks)
 		if iErr != nil {
 			setErr(iErr)
 			return
@@ -113,7 +113,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 		} else {
 			setDigest("config", "absent")
 		}
-		sanitized, sErr := SanitizeGitConfig(cfgBytes, kind)
+		sanitized, sErr := SanitizeGitConfig(cfgBytes, config)
 		if sErr != nil {
 			setErr(&fs.PathError{Op: "sanitize", Path: "config", Err: sErr})
 			return
@@ -122,7 +122,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 	}()
 	go func() {
 		defer wg.Done()
-		locked, rErr := stageRefsAndPackedRefs(commonRoot, stageRoot, commonNames["refs"], kind, hooks, setDigest)
+		locked, rErr := stageRefsAndPackedRefs(commonRoot, stageRoot, commonNames["refs"], requirement, hooks, setDigest)
 		if locked {
 			mu.Lock()
 			hasLock = true
@@ -162,7 +162,7 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, kind WorktreeKind, h
 func stageRefsAndPackedRefs(
 	commonRoot, stageRoot *os.Root,
 	hasRefs bool,
-	kind WorktreeKind,
+	requirement metadataRequirement,
 	hooks indexCaptureHooks,
 	setDigest func(k, v string),
 ) (bool, error) {
@@ -181,7 +181,7 @@ func stageRefsAndPackedRefs(
 				return nil
 			}
 			if strings.HasSuffix(d.Name(), ".lock") {
-				if kind == CopiedWorktree {
+				if requirement == allowIncomplete {
 					return nil
 				}
 				hasLock = true

@@ -233,7 +233,7 @@ func TestCaptureMetadataRejectsSymlinkedCoreFilesAndOversizedInputs(t *testing.T
 			target := filepath.Join(layout.commonDir, name)
 			_ = os.Remove(target)
 			testutil.FailErr(t, "symlink "+name, os.Symlink(outside, target))
-			if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree); !errors.Is(err, ErrUnauthorizedGitTarget) {
+			if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree, requireComplete); !errors.Is(err, ErrUnauthorizedGitTarget) {
 				t.Fatalf("symlinked %s err = %v, want ErrUnauthorizedGitTarget", name, err)
 			}
 		})
@@ -243,7 +243,7 @@ func TestCaptureMetadataRejectsSymlinkedCoreFilesAndOversizedInputs(t *testing.T
 		layout := seedMinimalGitLayout(t, false)
 		big := bytes.Repeat([]byte("a"), int(gitrepo.MaxRefBytes)+16)
 		testutil.FailErr(t, "write oversized HEAD", os.WriteFile(filepath.Join(layout.gitDir, "HEAD"), big, 0o644))
-		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		if _, _, err := copyAndDigestCapturedMetadataToStage(layout, t.TempDir(), MountedWorktree, requireComplete); !errors.Is(err, ErrUnauthorizedGitTarget) {
 			t.Fatalf("oversized HEAD err = %v, want ErrUnauthorizedGitTarget", err)
 		}
 	})

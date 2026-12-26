@@ -14,8 +14,17 @@ import (
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
-func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, kind WorktreeKind, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
-	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir, kind)
+// Only a new copy may start from an unfinished repository. A mount or
+// evidence for removal requires a complete read, regardless of its config.
+type metadataRequirement uint8
+
+const (
+	requireComplete metadataRequirement = iota
+	allowIncomplete
+)
+
+func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement, attempt int, hook func(worktreeDir string, attempt int)) (bool, error) {
+	before, hasLock, err := copyAndDigestCapturedMetadataToStage(layout, stageGitDir, config, requirement)
 	if err != nil {
 		_ = os.RemoveAll(stageGitDir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -30,7 +39,7 @@ func tryCaptureSourceMetadataOnce(layout sourceRepoLayout, stageGitDir string, k
 	if hook != nil {
 		hook(layout.worktreeDir, attempt)
 	}
-	after, hasLockAfter, err := snapshotMetadataDigests(layout, kind)
+	after, hasLockAfter, err := snapshotMetadataDigests(layout, requirement)
 	if err != nil || hasLockAfter || len(before) != len(after) {
 		_ = os.RemoveAll(stageGitDir)
 		return false, err
@@ -63,7 +72,7 @@ func openLayoutRoots(layout sourceRepoLayout) (gitRoot, commonRoot *os.Root, clo
 	}, nil
 }
 
-func readDirEntryNamesFromRoot(root *os.Root, kind WorktreeKind) (map[string]bool, bool, error) {
+func readDirEntryNamesFromRoot(root *os.Root, requirement metadataRequirement) (map[string]bool, bool, error) {
 	dir, err := root.Open(".")
 	if err != nil {
 		return nil, false, err
@@ -77,7 +86,7 @@ func readDirEntryNamesFromRoot(root *os.Root, kind WorktreeKind) (map[string]boo
 	for _, e := range entries {
 		name := e.Name()
 		names[name] = true
-		if kind == CopiedWorktree {
+		if requirement == allowIncomplete {
 			continue
 		}
 		switch name {
@@ -138,20 +147,20 @@ func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bo
 	return nil
 }
 
-func snapshotMetadataDigests(layout sourceRepoLayout, kind WorktreeKind) (map[string]string, bool, error) {
+func snapshotMetadataDigests(layout sourceRepoLayout, requirement metadataRequirement) (map[string]string, bool, error) {
 	gitRoot, commonRoot, closeRoots, err := openLayoutRoots(layout)
 	if err != nil {
 		return nil, false, err
 	}
 	defer closeRoots()
 
-	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot, kind)
+	gitNames, hasLock, err := readDirEntryNamesFromRoot(gitRoot, requirement)
 	if err != nil || hasLock {
 		return nil, hasLock, err
 	}
 	commonNames := gitNames
 	if layout.commonDir != layout.gitDir {
-		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, kind)
+		commonNames, hasLock, err = readDirEntryNamesFromRoot(commonRoot, requirement)
 		if err != nil || hasLock {
 			return nil, hasLock, err
 		}
@@ -220,7 +229,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout, kind WorktreeKind) (map[st
 					return nil
 				}
 				if strings.HasSuffix(d.Name(), ".lock") {
-					if kind == CopiedWorktree {
+					if requirement == allowIncomplete {
 						return nil
 					}
 					mu.Lock()
@@ -260,7 +269,7 @@ func sha256HexBytes(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir string, kind WorktreeKind) (map[string]string, bool, error) {
+func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement) (map[string]string, bool, error) {
 	gitRoot, commonRoot, closeRoots, err := openLayoutRoots(layout)
 	if err != nil {
 		return nil, false, err
@@ -273,7 +282,7 @@ func copyAndDigestCapturedMetadataToStage(layout sourceRepoLayout, stageGitDir s
 	}
 	defer func() { _ = stageRoot.Close() }()
 
-	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, kind, indexCaptureHooks{})
+	capture, locked, err := stageMetadata(gitRoot, commonRoot, stageRoot, config, requirement, indexCaptureHooks{})
 	return capture.digests, locked, err
 }
 
