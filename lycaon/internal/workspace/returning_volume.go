@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -71,9 +70,8 @@ func (d *deferredWorker) recheck(coord *recovery.Coordinator, job string) error 
 	return nil
 }
 
-func (c *startupConnections) resume(ctx context.Context, m *Manager, root string) error {
+func (c *startupConnections) resume(m *Manager, root string, d *deferredWorker) error {
 	idx := c.index
-	d := idx.offline[root]
 	coord := m.recoveryCoordinator() //nolint:contextcheck // The coordinator is shared across jobs.
 	if coord == nil {
 		return errNoRecoveryCoordinator
@@ -84,7 +82,10 @@ func (c *startupConnections) resume(ctx context.Context, m *Manager, root string
 	}
 	for dir, set := range idx.dirs {
 		for _, rec := range set.records {
-			if !set.states[rec].waiting[root] {
+			c.mu.Lock()
+			waiting := set.states[rec].waiting[root]
+			c.mu.Unlock()
+			if !waiting {
 				continue
 			}
 			if set.err != nil {
@@ -109,6 +110,8 @@ func (c *startupConnections) resume(ctx context.Context, m *Manager, root string
 	if !ok {
 		view.WorkerID = job
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	for dir, set := range idx.dirs {
 		for _, rec := range set.records {
 			state := set.states[rec]

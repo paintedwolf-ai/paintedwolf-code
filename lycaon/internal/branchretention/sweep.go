@@ -63,7 +63,7 @@ func Sweep(ctx context.Context, deps Deps, cfg Config) (Report, error) {
 	report := Report{}
 	var candidates []workspace.JobTree
 	for _, tree := range trees {
-		if !tree.Present {
+		if tree.Presence != workspace.TreePresent {
 			continue
 		}
 		report.Trees++
@@ -151,10 +151,10 @@ func Inventory(ctx context.Context, branchRoot string) (localdata.WorkerBranches
 	}
 	var out localdata.WorkerBranches
 	for _, tree := range trees {
-		if tree.Unavailable {
+		if tree.Presence == workspace.VolumeUnavailable || tree.Presence == workspace.TreeUnanswered {
 			out.Unavailable++
 		}
-		if !tree.Present {
+		if tree.Presence != workspace.TreePresent {
 			continue
 		}
 		out.Present = true

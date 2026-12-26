@@ -84,14 +84,52 @@ func (m *Manager) CheckFolder(ctx context.Context, root string) error {
 	if err := BranchVolumeAvailable(m.stateRoot, root); err != nil {
 		return err
 	}
-	c := &m.connections
+	return m.connections.check(ctx, m, filepath.Clean(root))
+}
+
+type folderCheck struct {
+	done chan struct{}
+	err  error
+}
+
+func (c *startupConnections) check(ctx context.Context, m *Manager, root string) error {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.failed {
-		if _, err := m.recoverWorkerViews(ctx); err != nil {
+	if c.failed && !c.loading {
+		c.mu.Unlock()
+		if _, err := c.start(ctx, m, true); err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}
+		c.mu.Lock()
 	}
+	if c.loading {
+		c.mu.Unlock()
+		return ErrBranchRetained
+	}
+	if call := c.checks[root]; call != nil {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return call.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if c.checks == nil {
+		c.checks = make(map[string]*folderCheck)
+	}
+	call := &folderCheck{done: make(chan struct{})}
+	c.checks[root] = call
+	c.mu.Unlock()
+
+	call.err = c.checkOne(ctx, m, root)
+	c.mu.Lock()
+	delete(c.checks, root)
+	close(call.done)
+	c.mu.Unlock()
+	return call.err
+}
+
+func (c *startupConnections) checkOne(ctx context.Context, m *Manager, root string) error {
 	if c.index == nil {
 		idx, err := scanConnections(m.branchRoot)
 		if err != nil {
@@ -99,25 +137,32 @@ func (m *Manager) CheckFolder(ctx context.Context, root string) error {
 		}
 		return idx.held(root)
 	}
-	return c.check(ctx, m, filepath.Clean(root))
-}
-
-func (c *startupConnections) check(ctx context.Context, m *Manager, root string) error {
-	if c.index.offline[root] != nil {
-		if err := c.resume(ctx, m, root); err != nil {
+	c.mu.Lock()
+	d := c.index.offline[root]
+	c.mu.Unlock()
+	if d != nil {
+		if err := c.resume(m, root, d); err != nil {
 			return errors.Join(ErrBranchRetained, err)
 		}
 	}
+	c.mu.Lock()
 	found, pending := c.pending[root]
-	if !pending && c.index.held(root) == nil {
+	free := !pending && c.index.held(root) == nil
+	c.mu.Unlock()
+	if free {
 		return nil
 	}
 	coord := m.recoveryCoordinator() //nolint:contextcheck // Private Git opens once for the engine.
 	if coord == nil {
 		return errNoRecoveryCoordinator
 	}
-	c.index.settle(ctx, coord, root)
-	if err := c.index.held(root); err != nil {
+	if err := c.settle(ctx, coord, root); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	err := c.index.held(root)
+	c.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	if pending {

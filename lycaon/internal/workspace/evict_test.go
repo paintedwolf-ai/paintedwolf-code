@@ -108,10 +108,10 @@ func TestListJobTreesReportsPresenceSizeAndLastUse(t *testing.T) {
 	if len(byJob) != 2 {
 		t.Fatalf("trees = %+v", trees)
 	}
-	if got := byJob["job-kept"]; !got.Present || got.AllocatedBytes <= 0 || got.LastUsed.After(old.Add(time.Second)) || len(got.Roots) != 1 {
+	if got := byJob["job-kept"]; got.Presence != workspace.TreePresent || got.AllocatedBytes <= 0 || got.LastUsed.After(old.Add(time.Second)) || len(got.Roots) != 1 {
 		t.Fatalf("kept = %+v", got)
 	}
-	if got := byJob["job-evicted"]; got.Present || got.AllocatedBytes != 0 || len(got.Roots) != 1 {
+	if got := byJob["job-evicted"]; got.Presence != workspace.TreeAbsent || got.AllocatedBytes != 0 || len(got.Roots) != 1 {
 		t.Fatalf("evicted = %+v", got)
 	}
 }
