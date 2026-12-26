@@ -108,7 +108,7 @@ func (m JobMeta) folderState() bool { return m.SnapshotComplete || m.Settled }`,
 		"stacked_parent": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 func (m JobMeta) checkedParents() { _ = m.ParentCheckpointIDs }
 func (m JobMeta) surveyParents() { _ = m.ParentCheckpointIDs }
-func PublishSealedOverlay() { recovery.Coordinator{}.OpenCheckpointChainLayers() }`,
+func PublishSealedOverlayCheckpoint() { recovery.Coordinator{}.OpenCheckpointChainLayers() }`,
 		"metadata_release": `import "os"
 func removeBranchMetadata() { var r *os.Root; _ = r.RemoveAll("backing"); _ = r.Remove("state") }`,
 		"branch_release": `import (
