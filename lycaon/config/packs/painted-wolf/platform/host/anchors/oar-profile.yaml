@@ -2322,6 +2322,9 @@ host_facts:
  - name: paintedwolf.worker
    type: string
    diagnostic: true
+ - name: paintedwolf.worker_workspace_availability
+   type: string
+   diagnostic: true
  - name: paintedwolf.worker_run_paused
    type: bool
    diagnostic: true

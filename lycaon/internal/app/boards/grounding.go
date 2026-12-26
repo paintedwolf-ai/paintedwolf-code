@@ -311,7 +311,7 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	r.deps.Sessions.Manager.SetWorkerFacts(workeroutcomes.WorkerFactsPort{
 		Records:      reader.Records,
 		Decisions:    reader.Decisions,
-		Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+		Readiness:    reader.Readiness,
 		ApprovalWait: reader.ApprovalWait,
 	})
 	if r.deps.Workers != nil && r.deps.Workers.Tasks != nil {

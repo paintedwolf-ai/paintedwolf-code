@@ -24,7 +24,7 @@ func TestDeriveResultMatrix(t *testing.T) {
 		{"working_parked", Facts{Latest: &Round{Parked: true}, OpenChanges: true}, false, true},
 		{"asking", Facts{Latest: asking, OpenChanges: true}, false, true},
 		{"waiting", Facts{Latest: &Round{Held: true}, OpenChanges: true}, false, true},
-		{"recovering", Facts{Recovery: true, Latest: settled, OpenChanges: true}, true, false},
+		{"recovering", Facts{Recovery: RecoveryNeeded, Latest: settled, OpenChanges: true}, true, false},
 		{"closed", Facts{Closed: true, Latest: settled, OpenChanges: true}, true, false},
 		{"session_unusable", Facts{SessionUnusable: true, Latest: settled, OpenChanges: true}, true, false},
 	}

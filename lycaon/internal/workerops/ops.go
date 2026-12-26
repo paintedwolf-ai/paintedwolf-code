@@ -20,6 +20,7 @@ type Refusal struct {
 	Worker string
 	Op     workerstate.Operation
 	View   workerstate.View
+	Cause  workerstate.RecoveryCause
 	// AgentChange is set when an agent or scope change was refused.
 	AgentChange workerstate.AgentChange
 	// ChangedResult is the handle of the newest result whose changes are
@@ -46,7 +47,7 @@ func resultRefusal(snap Snapshot, resultID string, rf workerstate.ResultFacts, o
 }
 
 func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
-	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
+	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, Cause: snap.Facts.Recovery, WorkflowWorkID: snap.Worker.WorkflowWorkID}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
 		if round.ResultID == "" || round.CheckpointID == "" {

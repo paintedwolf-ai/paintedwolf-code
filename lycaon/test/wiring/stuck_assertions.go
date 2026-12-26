@@ -97,7 +97,7 @@ func inspectSessionForwardProgress(ctx context.Context, h *Harness, sessionID st
 				facts = workeroutcomes.WorkerFactsPort{
 					Records:      reader.Records,
 					Decisions:    reader.Decisions,
-					Readiness:    workeroutcomes.WorkerReadiness(reader.Readiness),
+					Readiness:    reader.Readiness,
 					ApprovalWait: reader.ApprovalWait,
 				}
 			}

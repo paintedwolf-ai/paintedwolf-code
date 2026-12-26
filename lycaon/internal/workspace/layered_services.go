@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -490,32 +489,6 @@ func branchCheckpointStoreDir(branchRoot string, meta JobMeta, checkpointID stri
 		return beside
 	}
 	return ""
-}
-
-// BranchOrigin is what a branch's own record says about where it started.
-type BranchOrigin struct {
-	// Chain is the checkpoint it was prepared from and that one's ancestors,
-	// newest first. It is empty for a branch prepared from source.
-	Chain []string
-	// Lost reports a tree that is gone with no checkpoint to rebuild it from. A
-	// mounted tree leaves with its view.
-	Lost bool
-}
-
-// ReadBranchOrigin reads a branch's origin from its record.
-func ReadBranchOrigin(branchRoot string) (BranchOrigin, error) {
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(branchRoot)))
-	if err != nil {
-		return BranchOrigin{}, fmt.Errorf("read branch origin: %w", err)
-	}
-	present, err := BranchTreePresent(branchRoot)
-	if err != nil {
-		return BranchOrigin{}, fmt.Errorf("read branch origin: %w", err)
-	}
-	return BranchOrigin{
-		Chain: slices.Clone(meta.ParentCheckpointIDs),
-		Lost:  meta.LastPublishedCheckpointID == "" && !present,
-	}, nil
 }
 
 // BranchCheckpoint names the store and checkpoint a branch last published.

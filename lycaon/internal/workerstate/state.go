@@ -87,6 +87,15 @@ type Round struct {
 	Unaccounted bool
 }
 
+// RecoveryCause distinguishes a record nobody can read from a known recovery.
+type RecoveryCause string
+
+const (
+	NoRecovery        RecoveryCause = ""
+	RecoveryNeeded    RecoveryCause = "recovering"
+	RecordUnavailable RecoveryCause = "unreadable"
+)
+
 // Facts are the host facts a worker's state is derived from.
 type Facts struct {
 	Closed          bool
@@ -94,7 +103,7 @@ type Facts struct {
 	// Planned is a plan leg that has not started.
 	Planned  bool
 	Role     Role
-	Recovery bool
+	Recovery RecoveryCause
 	Latest   *Round
 	// UnaccountedComplete is a complete result the coordinator has not
 	// accounted for.
@@ -126,7 +135,7 @@ func Derive(f Facts) View {
 			reason = ReasonSessionUnusable
 		}
 		return View{State: Closed, Reason: reason, Ops: []Operation{OpHistory}}
-	case f.Recovery:
+	case f.Recovery != NoRecovery:
 		return View{State: Recovering, Reason: ReasonRecovery, Ops: []Operation{OpRecover, OpHistory}}
 	case f.Planned:
 		return View{State: Planned, Ops: []Operation{OpStart, OpWithdraw, OpHistory}}

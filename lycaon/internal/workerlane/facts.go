@@ -13,10 +13,8 @@ type LaneState interface {
 	// PromotionUnsettled reports a landing of the job's changes that is
 	// applying or failed without its recovery finishing.
 	PromotionUnsettled(ctx context.Context, jobID string) (bool, error)
-	// Readiness reports a lane branch that needs recovery.
-	Readiness(ctx context.Context, root string) (recoveryRequired bool, err error)
-	// Origin reads where a lane branch started from its own record.
-	Origin(ctx context.Context, root string) (workspace.BranchOrigin, error)
+	// Branch reads a lane branch's claim and origin together.
+	Branch(ctx context.Context, root string) (workspace.BranchState, error)
 }
 
 // Assignment is what the next round is asked to be.
@@ -54,17 +52,15 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		return Facts{}, err
 	}
 	f.HasLane = hasLane
-	var origin workspace.BranchOrigin
+	var branch workspace.BranchState
 	if hasLane {
-		if f.RecoveryRequired, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
+		if branch, err = state.Branch(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
 		}
-		if origin, err = state.Origin(ctx, prep.PreparationRef); err != nil {
-			return Facts{}, err
-		}
-		f.LaneLost = origin.Lost
-		if len(origin.Chain) > 0 {
-			f.LaneStart = origin.Chain[0]
+		f.RecoveryRequired = branch.NeedsRecovery()
+		f.LaneLost = branch.Availability == workspace.BranchLost
+		if len(branch.Chain) > 0 {
+			f.LaneStart = branch.Chain[0]
 		}
 	}
 	rounds, err := s.records.Rounds(ctx, actor, workerID)
@@ -119,7 +115,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 			f.LastChange = ChangeNone
 			break
 		}
-		f.PriorCheckpoint, err = checkpointBefore(rounds[:last+1], changes, origin.Chain)
+		f.PriorCheckpoint, err = checkpointBefore(rounds[:last+1], changes, branch.Chain)
 		if err != nil {
 			return Facts{}, err
 		}

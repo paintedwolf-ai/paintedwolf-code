@@ -279,27 +279,19 @@ func LoadBranchRoots(branchRoot string) ([]projectroot.RootRef, error) {
 
 // LoadBranchLayout returns the immutable root topology captured for branchRoot.
 func LoadBranchLayout(branchRoot string) (SandboxLayout, error) {
-	branchRoot, err := cleanBranchRoot(branchRoot)
+	state, err := BranchWorkspaceState(branchRoot)
 	if err != nil {
 		return SandboxLayout{}, err
 	}
-	info, err := os.Lstat(branchRoot)
-	if err != nil {
-		return SandboxLayout{}, err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return SandboxLayout{}, fmt.Errorf("worker branch root is not a directory")
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	if err != nil {
-		return SandboxLayout{}, err
-	}
-	if !meta.SnapshotComplete {
+	switch state.Availability {
+	case BranchPresent:
+	case BranchAbsent, BranchLost:
+		return SandboxLayout{}, fmt.Errorf("worker branch snapshot absent: %w", os.ErrNotExist)
+	default:
 		return SandboxLayout{}, fmt.Errorf("worker branch snapshot incomplete")
 	}
-	layout, err := layoutFromJobMeta(meta)
-	if err != nil {
-		return SandboxLayout{}, err
+	if state.NeedsRecovery() {
+		return SandboxLayout{}, fmt.Errorf("worker branch needs recovery")
 	}
-	return layout, validateBranchDirectories(branchRoot, layout)
+	return state.layout, nil
 }

@@ -161,7 +161,9 @@ func stateMatrixCells() []stateCell {
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
 				f.round(t, "job-1", "complete", "cp-1")
-				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
+				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+					return workerstate.RecoveryNeeded, nil
+				}
 				return f, "result-job-1"
 			},
 		},

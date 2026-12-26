@@ -28,15 +28,12 @@ type Decisions interface {
 	Get(ctx context.Context, childSessionID string) (api.WorkerDecisionRequest, bool, error)
 }
 
-// Readiness reports a worker whose lane or latest landing needs recovery.
-type Readiness func(ctx context.Context, actor workerrecords.Actor, workerID string) (recovery bool, err error)
-
 // Reader gathers the facts a worker's state is derived from.
 type Reader struct {
 	Records   *workerrecords.Store
 	Jobs      Jobs
 	Decisions Decisions
-	Readiness Readiness
+	Readiness workeroutcomes.WorkerReadiness
 	// PromotionInFlight reports a promotion or recovery in flight on a result
 	// job's lineage. When nil, the reader falls back to the job's merge status.
 	PromotionInFlight func(ctx context.Context, jobID string) (bool, error)

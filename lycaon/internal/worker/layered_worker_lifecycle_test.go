@@ -170,9 +170,9 @@ func TestUnderBudgetMaterializedWorkerRetainsGitAndCheckpointBases(t *testing.T)
 	fixture := newLayeredWorkerFixture(t, selector)
 	task := fixture.claim(t)
 
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if !ok || snap.Readiness != claim.StateReady {
-		t.Fatalf("claim state ok=%v snap=%+v", ok, snap)
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Readiness != claim.StateReady {
+		t.Fatalf("claim state err=%v snap=%+v", readErr, snap)
 	}
 	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Adapter.SelectionReason != adapter.SelectionUnderBudget {
 		t.Fatalf("a small worker was not materialized under its budget: %+v", snap.Adapter)
@@ -253,9 +253,9 @@ func TestMaterializedWorkerReachesOnlyItsOwnBranch(t *testing.T) {
 	root := task.WorkspaceRoot
 	binding := &workspace.Binding{ID: task.ID, Root: root}
 	t.Cleanup(func() { _ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), binding) })
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
-		t.Fatalf("the default selector chose: ok=%v %+v", ok, snap.Adapter)
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
+		t.Fatalf("the default selector chose: err=%v %+v", readErr, snap.Adapter)
 	}
 	pristineRoots, err := os.ReadDir(enginepaths.PristineTreeForBranchRoot(root))
 	if err != nil || len(pristineRoots) != 1 {
@@ -309,8 +309,8 @@ func TestOrdinaryWorkerClaimThroughARealMountedViewToCompletion(t *testing.T) {
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 	task := fixture.claim(t)
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
-	if !ok {
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent {
 		t.Fatal("claim recorded no workspace state")
 	}
 	if snap.Adapter.PreparationKind != adapter.PreparationMounted {
@@ -526,8 +526,8 @@ func requireMountedView(t *testing.T, selector *adapter.Selector, root string) *
 	if view, _, _, ok := workspace.LookupBranchPreparedView(root); ok && view != nil {
 		return view
 	}
-	state, ok := workspace.BranchWorkspaceState(root)
-	if !ok {
+	state, readErr := workspace.BranchWorkspaceState(root)
+	if readErr != nil || state.Availability != workspace.BranchPresent {
 		t.Fatalf("no workspace state for %s", root)
 	}
 	view, ok := adaptertest.LiveView(selector, state.Identity.ViewID)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -23,20 +24,23 @@ func NewReader(records *workerrecords.Store, jobs Jobs, decisions Decisions, app
 		Records:   records,
 		Jobs:      jobs,
 		Decisions: decisions,
-		Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+		Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 			prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 			if err != nil || !ok {
-				return false, err
+				return workerstate.NoRecovery, err
 			}
-			recovery, err := lanes.Readiness(ctx, prep.PreparationRef)
-			if err != nil || recovery {
-				return recovery, err
+			if cause := workerlane.RecoveryCause(lanes.Branch(ctx, prep.PreparationRef)); cause != workerstate.NoRecovery {
+				return cause, nil
 			}
 			round, _, hasResult, err := records.LatestSettledResult(ctx, actor, workerID)
 			if err != nil || !hasResult {
-				return false, err
+				return workerstate.NoRecovery, err
 			}
-			return lanes.PromotionUnsettled(ctx, round.JobID)
+			unsettled, err := lanes.PromotionUnsettled(ctx, round.JobID)
+			if unsettled {
+				return workerstate.RecoveryNeeded, err
+			}
+			return workerstate.NoRecovery, err
 		},
 		PromotionInFlight: lanes.PromotionUnsettled,
 		ApprovalWait: func(ctx context.Context, childSessionID string) (bool, error) {

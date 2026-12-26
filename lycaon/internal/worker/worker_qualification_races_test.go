@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/nativemanifest"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -38,6 +39,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -99,18 +101,14 @@ func (s *mutableLaneState) PromotionUnsettled(ctx context.Context, jobID string)
 	return s.inner.PromotionUnsettled(ctx, jobID)
 }
 
-func (s *mutableLaneState) Readiness(ctx context.Context, root string) (bool, error) {
+func (s *mutableLaneState) Branch(ctx context.Context, root string) (workspace.BranchState, error) {
+	branch, err := s.inner.Branch(ctx, root)
 	s.mu.Lock()
-	held := s.recover
-	s.mu.Unlock()
-	if held {
-		return true, nil
+	defer s.mu.Unlock()
+	if s.recover {
+		branch.Readiness = claim.StateRecoveryRequired
 	}
-	return s.inner.Readiness(ctx, root)
-}
-
-func (s *mutableLaneState) Origin(ctx context.Context, root string) (workspace.BranchOrigin, error) {
-	return s.inner.Origin(ctx, root)
+	return branch, err
 }
 
 type raceQualificationEnv struct {
@@ -165,12 +163,12 @@ func newRaceQualificationEnv(t *testing.T) *raceQualificationEnv {
 	ops := &workerops.Service{
 		Reader: workerops.Reader{
 			Records: records, Jobs: queue.reads, Decisions: decisions,
-			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(ctx context.Context, actor workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				prep, ok, err := records.LatestPreparation(ctx, actor, workerID)
 				if err != nil || !ok {
-					return false, err
+					return workerstate.NoRecovery, err
 				}
-				return ls.Readiness(ctx, prep.PreparationRef)
+				return workerlane.RecoveryCause(ls.Branch(ctx, prep.PreparationRef)), nil
 			},
 		},
 		Agents:           prompts.AgentMutationCapable,

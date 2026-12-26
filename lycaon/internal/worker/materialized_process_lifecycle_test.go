@@ -236,12 +236,12 @@ func runPrepareLifecyclePhase(t *testing.T, fixture *layeredWorkerFixture, root 
 	trace("claim-start")
 	task := fixture.claim(t)
 	trace("claim-complete")
-	snap, ok := workspace.BranchWorkspaceState(task.WorkspaceRoot)
+	snap, readErr := workspace.BranchWorkspaceState(task.WorkspaceRoot)
 	expected := adapter.PreparationMaterialized
 	if mounted {
 		expected = adapter.PreparationMounted
 	}
-	if !ok || snap.Adapter.PreparationKind != expected {
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != expected {
 		t.Fatalf("worker preparation = %s, want %s", snap.Adapter.PreparationKind, expected)
 	}
 	testutil.FailErr(t, "edit worker", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package worker\n"), 0o644))

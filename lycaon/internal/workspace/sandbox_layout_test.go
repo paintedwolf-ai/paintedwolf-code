@@ -164,9 +164,9 @@ func TestCreateWorkerBranchMountedClaimZeroLowerWalksAndFormatV2Meta(t *testing.
 		t.Fatalf("expected Format-v2 mounted live JobMeta with journal and PendingGitInit, got %+v", meta)
 	}
 
-	snap, ok := workspace.BranchWorkspaceState(binding.Root)
-	if !ok || snap.Readiness != claim.StateReady || snap.Adapter.SourceVisibility != adapter.VisibilityLive || snap.Adapter.AdapterID != adapter.AdapterNFSDarwin {
-		t.Fatalf("unexpected BranchWorkspaceState: ok=%v snap=%+v", ok, snap)
+	snap, readErr := workspace.BranchWorkspaceState(binding.Root)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Readiness != claim.StateReady || snap.Adapter.SourceVisibility != adapter.VisibilityLive || snap.Adapter.AdapterID != adapter.AdapterNFSDarwin {
+		t.Fatalf("unexpected BranchWorkspaceState: err=%v snap=%+v", readErr, snap)
 	}
 }
 

@@ -16,19 +16,23 @@ import (
 type fakeState struct {
 	unsettled map[string]bool
 	recovery  bool
-	origin    workspace.BranchOrigin
+	origin    workspace.BranchState
 }
 
 func (s fakeState) PromotionUnsettled(_ context.Context, jobID string) (bool, error) {
 	return s.unsettled[jobID], nil
 }
 
-func (s fakeState) Readiness(context.Context, string) (bool, error) {
-	return s.recovery, nil
-}
-
-func (s fakeState) Origin(context.Context, string) (workspace.BranchOrigin, error) {
-	return s.origin, nil
+func (s fakeState) Branch(context.Context, string) (workspace.BranchState, error) {
+	branch := s.origin
+	if branch.Availability == workspace.BranchUnknown {
+		branch.Availability = workspace.BranchPresent
+	}
+	branch.Readiness = claim.StateReady
+	if s.recovery {
+		branch.Readiness = claim.StateRecoveryRequired
+	}
+	return branch, nil
 }
 
 func (f *roundFixture) facts(t *testing.T, state fakeState, a workerlane.Assignment) workerlane.Facts {
@@ -106,19 +110,9 @@ func TestFactsAfterALandingThatRefreshed(t *testing.T) {
 	}
 }
 
-func TestM14StateReadsMergeAndClaimState(t *testing.T) {
+func TestM14StateReadsMerge(t *testing.T) {
 	jobs := map[string]*api.WorkerTask{"applying": {MergeStatus: api.WorkerMergeStatusApplying}, "merged": {MergeStatus: api.WorkerMergeStatusMerged}, "unreadable": nil}
-	snaps := map[string]claim.WorkspaceStateSnapshot{
-		"recovering": {Readiness: claim.StateRecoveryRequired},
-		"ready":      {Readiness: claim.StateReady},
-	}
-	state := workerlane.M14State{
-		Jobs: jobLookup(jobs),
-		BranchState: func(root string) (claim.WorkspaceStateSnapshot, bool) {
-			snap, ok := snaps[root]
-			return snap, ok
-		},
-	}
+	state := workerlane.NewM14State(jobLookup(jobs))
 	for job, want := range map[string]bool{"applying": true, "merged": false, "missing": false} {
 		if got, err := state.PromotionUnsettled(t.Context(), job); err != nil || got != want {
 			t.Fatalf("PromotionUnsettled(%s) = %v, %v", job, got, err)
@@ -126,11 +120,6 @@ func TestM14StateReadsMergeAndClaimState(t *testing.T) {
 	}
 	if _, err := state.PromotionUnsettled(t.Context(), "unreadable"); !errors.Is(err, errJobUnreadable) {
 		t.Fatalf("PromotionUnsettled of an unreadable job = %v, want its read failure", err)
-	}
-	for root, want := range map[string]bool{"recovering": true, "ready": false, "unknown": false} {
-		if got, err := state.Readiness(t.Context(), root); err != nil || got != want {
-			t.Fatalf("Readiness(%s) = %v, %v", root, got, err)
-		}
 	}
 }
 
@@ -152,7 +141,7 @@ func (j jobLookup) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool
 // the worker's own rejected results.
 func TestARejectionReturnsTheLaneToItsRecordedStart(t *testing.T) {
 	f := newRoundFixture(t)
-	stacked := fakeState{origin: workspace.BranchOrigin{Chain: []string{"cp-base", "cp-below"}}}
+	stacked := fakeState{origin: workspace.BranchState{Chain: []string{"cp-base", "cp-below"}}}
 	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
 	if sel := workerlane.Select(f.facts(t, stacked, workerlane.Assignment{Write: true})); sel.Action != workerlane.ActionReset || sel.FromCheckpoint != "cp-base" {
@@ -162,7 +151,7 @@ func TestARejectionReturnsTheLaneToItsRecordedStart(t *testing.T) {
 	f.round(t, "job-2", "result-2", "cp-job-2")
 	_, err = f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-2"}, "result-2", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject again", err)
-	onRejected := fakeState{origin: workspace.BranchOrigin{Chain: []string{"cp-job-1", "cp-base"}}}
+	onRejected := fakeState{origin: workspace.BranchState{Chain: []string{"cp-job-1", "cp-base"}}}
 	if sel := workerlane.Select(f.facts(t, onRejected, workerlane.Assignment{Write: true})); sel.Action != workerlane.ActionReset || sel.FromCheckpoint != "cp-base" {
 		t.Fatalf("a lane that started from a rejected result = %+v", sel)
 	}
@@ -173,7 +162,7 @@ func TestARejectionReturnsTheLaneToItsRecordedStart(t *testing.T) {
 func TestALostLaneIsPreparedAgain(t *testing.T) {
 	f := newRoundFixture(t)
 	write := workerlane.Assignment{Write: true}
-	lost := fakeState{origin: workspace.BranchOrigin{Lost: true, Chain: []string{"cp-start"}}}
+	lost := fakeState{origin: workspace.BranchState{Availability: workspace.BranchLost, Chain: []string{"cp-start"}}}
 	_, err := f.records.SetChange(t.Context(), f.actor, workerrecords.Op{ID: "reject-1"}, "result-1", workerrecords.Change{State: workerrecords.ChangeRejected})
 	testutil.FailErr(t, "reject", err)
 	reset, err := f.lanes.Admit(t.Context(), workerlane.Request{Actor: f.actor, Op: workerrecords.Op{ID: "reset"}, WorkerID: f.workerID, Facts: f.facts(t, fakeState{}, write)})

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/layeredfs/claim"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,15 +19,11 @@ type JobLookup interface {
 // the job's merge status.
 type M14State struct {
 	Jobs JobLookup
-	// BranchState returns a branch's recorded claim snapshot.
-	BranchState func(root string) (claim.WorkspaceStateSnapshot, bool)
-	// BranchOrigin reads where a branch started and whether it can return.
-	BranchOrigin func(root string) (workspace.BranchOrigin, error)
 }
 
 // NewM14State reads branch state from the workspace package.
 func NewM14State(jobs JobLookup) M14State {
-	return M14State{Jobs: jobs, BranchOrigin: workspace.ReadBranchOrigin, BranchState: workspace.BranchWorkspaceState}
+	return M14State{Jobs: jobs}
 }
 
 // PromotionUnsettled reports a landing still applying or rebasing.
@@ -47,18 +43,20 @@ func (s M14State) PromotionUnsettled(ctx context.Context, jobID string) (bool, e
 	}
 }
 
-// Readiness reports a lane that needs recovery.
-func (s M14State) Readiness(_ context.Context, root string) (bool, error) {
-	snap, ok := s.BranchState(root)
-	if !ok {
-		return false, nil
-	}
-	return snap.Readiness == claim.StateRecoveryRequired || snap.Readiness == claim.StateFailedPreparation, nil
+// Branch reads the claim and origin from one branch record.
+func (s M14State) Branch(_ context.Context, root string) (workspace.BranchState, error) {
+	return workspace.BranchWorkspaceState(root)
 }
 
-// Origin reads where a lane branch started from its own record.
-func (s M14State) Origin(_ context.Context, root string) (workspace.BranchOrigin, error) {
-	return s.BranchOrigin(root)
+// RecoveryCause applies only to a branch named by a recorded preparation.
+func RecoveryCause(state workspace.BranchState, err error) workerstate.RecoveryCause {
+	if err != nil || state.Availability == workspace.BranchUnknown || state.Availability == workspace.BranchAbsent {
+		return workerstate.RecordUnavailable
+	}
+	if state.NeedsRecovery() {
+		return workerstate.RecoveryNeeded
+	}
+	return workerstate.NoRecovery
 }
 
 var _ LaneState = M14State{}

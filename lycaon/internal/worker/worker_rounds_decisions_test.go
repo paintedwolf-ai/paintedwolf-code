@@ -593,7 +593,9 @@ func TestInstructWorkerStateGatedRefusals(t *testing.T) {
 		})
 		testutil.FailErr(t, "admit rec round", err)
 		f.settleJobWithCheckpoint(t, "job-rec", "cp-rec")
-		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
+		f.ops.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+			return workerstate.RecoveryNeeded, nil
+		}
 		_, _, err = f.runTool(t, InstructWorkerTool, "ref-rec", map[string]any{"worker": "recovering-w", "instructions": "go"}, false)
 		roundsAssertRejectCode(t, err, "INSTRUCT_WORKER_RECOVERING")
 	})

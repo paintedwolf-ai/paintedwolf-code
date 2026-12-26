@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/branchgen"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -489,11 +488,6 @@ func (s *Service) classifyLaneState(
 	laneGen int64,
 	volumePresent func(branchRoot string) bool,
 ) (State, string) {
-	if branchRoot != "" {
-		if snap, ok := workspace.BranchWorkspaceState(branchRoot); ok && snap.Readiness == claim.StateRecoveryRequired {
-			return StateRecovering, ""
-		}
-	}
 	if latest != nil && (latest.WorkspacePreparation != nil ||
 		(branchRoot == "" && latest.Status.IsExecuting())) {
 		return StatePreparing, ""
@@ -502,14 +496,17 @@ func (s *Service) classifyLaneState(
 		return StateVolumeUnavailable, ""
 	}
 	if branchRoot != "" {
-		present, err := workspace.BranchTreePresent(branchRoot)
+		state, err := workspace.BranchWorkspaceState(branchRoot)
 		if err != nil {
 			s.logBranchTreeReadErr(branchRoot, err)
 			// The files may still be there.
 			return StateRecovering, ""
 		}
 		s.clearBranchTreeReadErr(branchRoot)
-		if present {
+		if state.Availability != workspace.BranchAbsent && state.NeedsRecovery() {
+			return StateRecovering, ""
+		}
+		if state.Availability == workspace.BranchPresent {
 			return StateReady, s.incarnations.TokenForLane(branchRoot, laneGen)
 		}
 	}

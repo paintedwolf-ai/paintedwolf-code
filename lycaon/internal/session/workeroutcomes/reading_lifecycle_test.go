@@ -61,7 +61,7 @@ type lifecycleFixture struct {
 	records      *workerrecords.Store
 	decisions    *stubChildDecisions
 	approvals    map[string]bool
-	recovery     map[string]bool
+	recovery     map[string]workerstate.RecoveryCause
 	projectID    string
 	parentID     string
 	workspaceDir string
@@ -86,7 +86,7 @@ func newLifecycleFixture(t *testing.T) *lifecycleFixture {
 		records:      workerrecords.New(sqlDB),
 		decisions:    &stubChildDecisions{byChild: map[string]api.WorkerDecisionRequest{}},
 		approvals:    map[string]bool{},
-		recovery:     map[string]bool{},
+		recovery:     map[string]workerstate.RecoveryCause{},
 		projectID:    projectID,
 		parentID:     parentID,
 		workspaceDir: workspaceDir,
@@ -223,7 +223,7 @@ func (f *lifecycleFixture) read(t *testing.T) workeroutcomes.ParentReading {
 		Facts: workeroutcomes.WorkerFactsPort{
 			Records:   f.records,
 			Decisions: f.decisions,
-			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+			Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 				return f.recovery[workerID], nil
 			},
 			ApprovalWait: func(_ context.Context, childID string) (bool, error) {
@@ -545,7 +545,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 
 		// Recovery required -> typed unknown, never satisfied.
 		wRec := f.createWorker(t, "recovering-w", "c-rec", "implementer", "write", "")
-		f.recovery[wRec.ID] = true
+		f.recovery[wRec.ID] = workerstate.RecoveryNeeded
 		r, err = workeroutcomes.ReadParent(t.Context(), workeroutcomes.ReadParentRequest{
 			ProjectID:            f.projectID,
 			CoordinatorSessionID: f.parentID,
@@ -553,7 +553,7 @@ func TestParentReadingUnknownAndNonWorkerBoundaries(t *testing.T) {
 			Ledger:               f.tasks,
 			Facts: workeroutcomes.WorkerFactsPort{
 				Records: f.records,
-				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (bool, error) {
+				Readiness: func(_ context.Context, _ workerrecords.Actor, workerID string) (workerstate.RecoveryCause, error) {
 					return f.recovery[workerID], nil
 				},
 			},

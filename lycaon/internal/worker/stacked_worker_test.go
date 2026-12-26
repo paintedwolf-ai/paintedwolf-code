@@ -79,8 +79,8 @@ func assertFileHolds(t *testing.T, path, want string) {
 func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, nil)
 	parent := fixture.claim(t)
-	snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot)
-	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
+	snap, readErr := workspace.BranchWorkspaceState(parent.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("expected a materialized parent: %+v", snap)
 	}
 	completed := fixture.completeWithChange(t, parent, func() {
@@ -191,7 +191,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 	parent := fixture.claim(t)
-	if snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+	if snap, readErr := workspace.BranchWorkspaceState(parent.WorkspaceRoot); readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
@@ -402,7 +402,7 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
 		})
 		if selector != nil {
-			if snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+			if snap, readErr := workspace.BranchWorkspaceState(parent.WorkspaceRoot); readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 				t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 			}
 		}
@@ -420,7 +420,7 @@ func TestStackedChildPrivateGitDivergence(t *testing.T) {
 			_ = fixture.manager.DestroyWorkerWorkspace(context.WithoutCancel(t.Context()), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
 		})
 		if selector != nil {
-			if snap, ok := workspace.BranchWorkspaceState(child.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+			if snap, readErr := workspace.BranchWorkspaceState(child.WorkspaceRoot); readErr != nil || snap.Availability != workspace.BranchPresent || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 				t.Fatalf("the child worker did not get a mounted view: %+v", snap.Adapter)
 			}
 		}

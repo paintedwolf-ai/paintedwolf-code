@@ -160,8 +160,8 @@ func TestClaimWorkerBranchMountedViewSkipsBaselineTreeWalkAndExposesWorkspaceSta
 		t.Fatalf("expected Format-v2 mounted live JobMeta, got %+v", meta)
 	}
 
-	snap, ok := workspace.BranchWorkspaceState(claimed.WorkspaceRoot)
-	if !ok || snap.Readiness != claim.StateReady || snap.Adapter.AdapterID != adapter.AdapterNFSDarwin {
-		t.Fatalf("unexpected branch workspace state: ok=%v snap=%+v", ok, snap)
+	snap, readErr := workspace.BranchWorkspaceState(claimed.WorkspaceRoot)
+	if readErr != nil || snap.Availability != workspace.BranchPresent || snap.Readiness != claim.StateReady || snap.Adapter.AdapterID != adapter.AdapterNFSDarwin {
+		t.Fatalf("unexpected branch workspace state: err=%v snap=%+v", readErr, snap)
 	}
 }

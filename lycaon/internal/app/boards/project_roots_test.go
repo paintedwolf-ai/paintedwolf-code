@@ -3,6 +3,7 @@ package boards
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workerruntime"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -17,6 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerstate"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"time"
 )
 
@@ -90,14 +94,20 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 		Name: "fixer", AgentType: "implementer", ScopeMode: "write", ChildSessionID: "child",
 	})
 	testutil.FailErr(t, "create worker", err)
+	root := filepath.Join(t.TempDir(), "lane")
+	testutil.FailErr(t, "make branch", os.Mkdir(root, 0o700))
+	testutil.FailErr(t, "write branch record", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
+		Roots:            []workspace.JobMetaRoot{{ID: "app", Path: t.TempDir(), Label: "app", IsPrimary: true}},
+		SnapshotComplete: true,
+	}))
 	_, err = records.RecordPreparation(t.Context(), coord, workerrecords.Op{ID: "prep"}, w.WorkerID, workerrecords.Preparation{
-		PreparationRef: filepath.Join(t.TempDir(), "lane"), BindingGeneration: 1,
+		PreparationRef: root, BindingGeneration: 1,
 	})
 	testutil.FailErr(t, "record prep", err)
-	ready, err := reader.Readiness(t.Context(), coord, w.WorkerID)
+	cause, err := reader.Readiness(t.Context(), coord, w.WorkerID)
 	testutil.FailErr(t, "readiness before round", err)
-	if ready {
-		t.Fatal("expected false before any settled round")
+	if cause != workerstate.NoRecovery {
+		t.Fatal("expected no recovery before any settled round")
 	}
 	_, err = database.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES ('job-1', ?, 'coord', 'child', 'implementer', 'running', 'p', 'b', ?)`, testdbseed.DefaultProjectID, now)
@@ -111,9 +121,9 @@ func TestWorkerReaderChecksLatestSettledResultReadiness(t *testing.T) {
 	_, err = db.New(database).SettleWorkerRoundByJob(t.Context(), db.SettleWorkerRoundByJobParams{SettledAt: db.NullString(now), CheckpointID: "cp-1", JobID: "job-1"})
 	testutil.FailErr(t, "settle", err)
 
-	ready, err = reader.Readiness(t.Context(), coord, w.WorkerID)
+	cause, err = reader.Readiness(t.Context(), coord, w.WorkerID)
 	testutil.FailErr(t, "readiness with rebasing promotion", err)
-	if !ready {
+	if cause != workerstate.RecoveryNeeded {
 		t.Fatal("expected unsettled promotion to report recovery readiness")
 	}
 }

@@ -29,7 +29,7 @@ type ResultFacts struct {
 // strand the workspace that round uses. Accounting is admitted whenever the
 // result is unaccounted, with or without changes.
 func DeriveResult(w Facts, r ResultFacts) []Operation {
-	if w.Closed || w.SessionUnusable || w.Recovery || !r.Settled {
+	if w.Closed || w.SessionUnusable || w.Recovery != NoRecovery || !r.Settled {
 		return nil
 	}
 	laterUnsettled := r.LaterRoundUnsettled || (w.Latest != nil && !w.Latest.Settled)

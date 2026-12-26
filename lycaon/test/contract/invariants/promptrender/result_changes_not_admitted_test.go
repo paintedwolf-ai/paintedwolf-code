@@ -68,7 +68,7 @@ func TestResultChangesNotAdmittedRoutesMatchAdmittedOperations(t *testing.T) {
 		{"waiting", workerstate.Facts{Latest: &workerstate.Round{Held: true}}, true},
 		{"delivered", workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 		{"failed", workerstate.Facts{Latest: &workerstate.Round{Settled: true, Reported: false}}, false},
-		{"recovering", workerstate.Facts{Recovery: true, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
+		{"recovering", workerstate.Facts{Recovery: workerstate.RecoveryNeeded, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 		{"closed", workerstate.Facts{Closed: true, Latest: &workerstate.Round{Settled: true, Reported: true}}, false},
 	}
 

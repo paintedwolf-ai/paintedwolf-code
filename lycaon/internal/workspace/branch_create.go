@@ -35,20 +35,6 @@ func BranchViewBoundary(branchRoot string) func() confine.ViewBoundary {
 	}
 }
 
-// BranchWorkspaceState returns the typed WorkspaceStateSnapshot of a branch.
-func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, bool) {
-	clean := filepath.Clean(branchRoot)
-	rec, ok := liveClaim(clean)
-	if ok {
-		return rec.state, true
-	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(clean))
-	if err != nil {
-		return claim.WorkspaceStateSnapshot{}, false
-	}
-	return snapshotFromJobMeta(clean, meta), true
-}
-
 func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, choice WorkspaceStrategySelection, parents recovery.StackedParents) (*adapter.PreparedView, *claim.ClaimedView, error) {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {

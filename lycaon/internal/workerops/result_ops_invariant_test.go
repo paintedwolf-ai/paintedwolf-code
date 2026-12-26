@@ -89,7 +89,9 @@ func TestPerResultOperationsMatchAdmissionAcrossMixedHistory(t *testing.T) {
 		{
 			name: "recovering",
 			prepare: func(t *testing.T, f *fixture) {
-				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (bool, error) { return true, nil }
+				f.svc.Reader.Readiness = func(context.Context, workerrecords.Actor, string) (workerstate.RecoveryCause, error) {
+					return workerstate.RecoveryNeeded, nil
+				}
 			},
 		},
 		{
