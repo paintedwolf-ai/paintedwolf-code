@@ -60,7 +60,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		testutil.FailErr(t, "enqueue "+prompt, err)
 		return id
 	}
-	job1, job2 := enqueue("round 1"), enqueue("round 2")
+	job1, empty, job2 := enqueue("round 1"), enqueue("unchanged"), enqueue("round 2")
 	stamp := time.Now().UTC().Format(time.RFC3339)
 	queries := db.New(database)
 	for i, item := range []struct {
@@ -68,6 +68,7 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		checkpointID string
 	}{
 		{job1, "chk-round-1"},
+		{empty, ""},
 		{job2, "chk-round-2"},
 	} {
 		testutil.FailErr(t, "insert round", queries.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
@@ -125,9 +126,9 @@ func TestRoundCheckpointReadFailureRefusesLanding(t *testing.T) {
 		t.Fatalf("round 1 opened %q, want chk-round-1", manifest.CheckpointID)
 	}
 
-	_, err = database.ExecContext(ctx, "UPDATE worker_rounds SET checkpoint_id = '' WHERE job_id = ?", job1)
-	testutil.FailErr(t, "clear round checkpoint", err)
-	if _, manifest, _, err := session.OpenTaskCheckpointStore(round1Task, ""); err == nil {
+	emptyTask := *round1Task
+	emptyTask.ID = empty
+	if _, manifest, _, err := session.OpenTaskCheckpointStore(&emptyTask, ""); err == nil {
 		t.Errorf("settled round without a checkpoint opened %q", manifest.CheckpointID)
 	}
 
