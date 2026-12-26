@@ -265,7 +265,7 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 		}
 		for _, me := range manifest.Entries {
 			rootID := strings.TrimSpace(me.Path.RootID)
-			relPath := strings.TrimSpace(me.Path.Rel)
+			relPath := me.Path.Rel
 			if rootID == "" || relPath == "" {
 				continue
 			}
