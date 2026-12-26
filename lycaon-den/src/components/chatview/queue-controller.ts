@@ -124,11 +124,6 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
     return fallback !== undefined ? { kind: "text", text: fallback } : undefined;
   };
 
-  const confirmedArranging = (sid: string): boolean => {
-    const draft = draftFor(sid);
-    return draft ? Boolean(draft.arranging) : false;
-  };
-
   const setItem = (sid: string, itemId: string, rec?: ItemRecord) => {
     let map = memory.items.get(sid);
     if (!rec || (!rec.desired && !rec.inFlight)) {
@@ -202,7 +197,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
       },
     ).finally(() => {
       if (hold.inFlight === wantHold) hold.inFlight = undefined;
-      if (ok && hold.desired !== confirmedArranging(targetId) && !hold.inFlight) {
+      if (ok && hold.desired !== wantHold && !hold.inFlight) {
         reconcile(false, targetId);
       }
     });
@@ -257,7 +252,7 @@ export function createQueueController(deps: QueueControllerDeps): QueueControlle
         resolveResult(true);
       } catch (err: unknown) {
         if (dependsOnChain) chainFailed = true;
-        if (arrangeMutation && (confirmedArranging(sessionId) || getHold(sessionId).desired)) failedHold = true;
+        if (arrangeMutation && (Boolean(draftFor(sessionId)?.arranging) || getHold(sessionId).desired)) failedHold = true;
         // Queue failures have no inline status surface.
         reportSessionNoticeError(err, projectId, sessionId);
         resolveResult(false);
