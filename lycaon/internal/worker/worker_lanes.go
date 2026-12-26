@@ -57,7 +57,7 @@ func (l *WorkerLanes) Prepare(ctx context.Context, task *api.WorkerTask, roots [
 		return "", true, err
 	}
 	binding, err := l.Lanes.Admit(ctx, workerlane.Request{
-		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, WorkerID: round.WorkerID, Facts: facts,
+		Actor: actor, Op: workerrecords.Op{ID: "lane:" + task.ID}, WorkerID: round.WorkerID, JobID: task.ID, Facts: facts,
 		Roots: roots, ActiveRootID: strings.TrimSpace(task.WorkspaceRootID),
 	})
 	if err != nil {

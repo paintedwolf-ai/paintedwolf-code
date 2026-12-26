@@ -89,3 +89,62 @@ func TestListInterruptedRecordsIsolatesDamagedWorkerRecord(t *testing.T) {
 		t.Fatalf("expected nil record for clean view-3, got %+v", gotRec)
 	}
 }
+
+func TestPreserveChangedWorkingFilesFailsAtEachDirLevelAndKeepsOriginal(t *testing.T) {
+	t.Parallel()
+	levels := []string{"interrupted", "workers", "workspace", "round"}
+	for _, level := range levels {
+		t.Run(level, func(t *testing.T) {
+			t.Parallel()
+			base := t.TempDir()
+			cpStore, err := checkpoint.NewStore(filepath.Join(base, "checkpoints"))
+			testutil.FailErr(t, "open checkpoint store", err)
+			failStep := "sync_interrupted_dir_" + level
+			injected := errors.New("simulated dir sync failure at " + level)
+			failActive := true
+			coord, err := NewCoordinator(CoordinatorConfig{
+				RootDir:         filepath.Join(base, "recovery"),
+				CheckpointStore: cpStore,
+				CurrentBootID:   "boot-dir-sync",
+				FaultInjector: func(phase TransitionPhase, step string) error {
+					if failActive && phase == PhaseRelease && step == failStep {
+						return injected
+					}
+					return nil
+				},
+			})
+			testutil.FailErr(t, "open coordinator", err)
+
+			orig := filepath.Join(base, "app.txt")
+			testutil.FailErr(t, "write original", os.WriteFile(orig, []byte("precious\n"), 0o600))
+			changed := []ChangedWorkingFile{{Path: layeredfs.QualifiedPath{RootID: "r1", Rel: "app.txt"}, Source: orig}}
+
+			if _, err := coord.PreserveChangedWorkingFiles("ws-1", "round-1", "view-1", "cancel", changed); !errors.Is(err, injected) {
+				t.Fatalf("first preserve err = %v, want %v", err, injected)
+			}
+			// Original must stay untouched because preservation failed.
+			raw, readErr := os.ReadFile(orig)
+			testutil.FailErr(t, "read original after failed preserve", readErr)
+			if string(raw) != "precious\n" {
+				t.Fatalf("original content = %q, want precious", raw)
+			}
+			if recs, listErr := coord.ListInterruptedRecordsForRound("ws-1", "round-1"); listErr != nil || len(recs) != 0 {
+				t.Fatalf("records after failed preserve = (%+v, %v), want empty", recs, listErr)
+			}
+
+			// Clear fault and retry: preservation succeeds and original can now be removed.
+			failActive = false
+			rec, err := coord.PreserveChangedWorkingFiles("ws-1", "round-1", "view-1", "cancel", changed)
+			testutil.FailErr(t, "retry preserve", err)
+			if rec == nil {
+				t.Fatal("expected preserved record on retry")
+			}
+			testutil.FailErr(t, "delete original after full success", os.Remove(orig))
+			recs, err := coord.ListInterruptedRecordsForRound("ws-1", "round-1")
+			testutil.FailErr(t, "list after retry", err)
+			if len(recs) != 1 || recs[0].ID != rec.ID {
+				t.Fatalf("records after retry = %+v, want [%s]", recs, rec.ID)
+			}
+		})
+	}
+}

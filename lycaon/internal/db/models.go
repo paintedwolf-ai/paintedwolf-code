@@ -2841,6 +2841,9 @@ type WorkerWorkspacePreparations struct {
 	SourceResultID    sql.NullString `json:"source_result_id"`
 	PreparationRef    string         `json:"preparation_ref"`
 	BindingGeneration int64          `json:"binding_generation"`
+	ForJobID          string         `json:"for_job_id"`
+	LostRoundJobID    string         `json:"lost_round_job_id"`
+	LostLaneRef       string         `json:"lost_lane_ref"`
 	OperationID       string         `json:"operation_id"`
 	CreatedAt         string         `json:"created_at"`
 }

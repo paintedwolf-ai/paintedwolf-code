@@ -70,8 +70,9 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 	if existing, ok, err := loadInterruptedRecordLocked(c, WorkspaceID(rec.WorkerID), rec.RoundID, id); err != nil || ok {
 		return existing, err
 	}
-	roundDir := c.interruptedRoundDir(WorkspaceID(rec.WorkerID), rec.RoundID)
-	if err := os.MkdirAll(roundDir, 0o700); err != nil {
+	wsID := WorkspaceID(rec.WorkerID)
+	roundDir := c.interruptedRoundDir(wsID, rec.RoundID)
+	if err := ensureInterruptedRoundDirs(c, wsID, rec.RoundID); err != nil {
 		return nil, err
 	}
 	quarantineDir := filepath.Join(roundDir, id)
@@ -116,6 +117,29 @@ func preserveInQuarantineLocked(c *Coordinator, rec InterruptedWorkingRecord, fi
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// ensureInterruptedRoundDirs creates and flushes every directory from
+// interrupted/ down to the round directory before any salvaged copy is staged.
+func ensureInterruptedRoundDirs(c *Coordinator, workspace WorkspaceID, round RoundID) error {
+	steps := []struct {
+		name string
+		rel  string
+	}{
+		{name: "interrupted", rel: "."},
+		{name: "workers", rel: interruptedWorkersSubdir},
+		{name: "workspace", rel: filepath.Join(interruptedWorkersSubdir, string(workspace))},
+		{name: "round", rel: filepath.Join(interruptedWorkersSubdir, string(workspace), string(round))},
+	}
+	for _, step := range steps {
+		if _, err := fseffect.MkdirAll(fseffect.Location{Root: c.interruptedDir, Rel: step.rel}, 0o700); err != nil {
+			return err
+		}
+		if err := injectFault(c, PhaseRelease, "sync_interrupted_dir_"+step.name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // syncStagedTree flushes every staged directory, so what the record will name survives the

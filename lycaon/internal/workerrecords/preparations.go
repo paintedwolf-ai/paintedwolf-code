@@ -13,6 +13,9 @@ type Preparation struct {
 	SourceResultID    string `json:"source_result_id,omitempty"`
 	PreparationRef    string `json:"preparation_ref,omitempty"`
 	BindingGeneration int64  `json:"binding_generation"`
+	ForJobID          string `json:"for_job_id,omitempty"`
+	LostRoundJobID    string `json:"lost_round_job_id,omitempty"`
+	LostLaneRef       string `json:"lost_lane_ref,omitempty"`
 }
 
 // PreparationReceipt names a recorded preparation.
@@ -26,6 +29,9 @@ type PreparationReceipt struct {
 func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, workerID string, prep Preparation) (PreparationReceipt, error) {
 	prep.SourceResultID = strings.TrimSpace(prep.SourceResultID)
 	prep.PreparationRef = strings.TrimSpace(prep.PreparationRef)
+	prep.ForJobID = strings.TrimSpace(prep.ForJobID)
+	prep.LostRoundJobID = strings.TrimSpace(prep.LostRoundJobID)
+	prep.LostLaneRef = strings.TrimSpace(prep.LostLaneRef)
 	if prep.BindingGeneration < 0 {
 		return PreparationReceipt{}, ErrInvalidPreparation
 	}
@@ -57,7 +63,11 @@ func (s *Store) RecordPreparation(ctx context.Context, actor Actor, op Op, worke
 		if err := q.InsertWorkerWorkspacePreparation(ctx, db.InsertWorkerWorkspacePreparationParams{
 			WorkerID: w.ID, Generation: generation, SourceResultID: nullString(prep.SourceResultID),
 			PreparationRef:    prep.PreparationRef,
-			BindingGeneration: prep.BindingGeneration, OperationID: op.ID, CreatedAt: s.stamp(),
+			BindingGeneration: prep.BindingGeneration,
+			ForJobID:          prep.ForJobID,
+			LostRoundJobID:    prep.LostRoundJobID,
+			LostLaneRef:       prep.LostLaneRef,
+			OperationID:       op.ID, CreatedAt: s.stamp(),
 		}); err != nil {
 			return PreparationReceipt{}, err
 		}

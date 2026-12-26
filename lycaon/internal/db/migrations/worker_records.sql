@@ -198,12 +198,16 @@ CREATE TABLE worker_workspace_preparations (
     source_result_id TEXT REFERENCES worker_results(id) ON DELETE SET NULL,
     preparation_ref TEXT NOT NULL DEFAULT '',
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
+    for_job_id TEXT NOT NULL DEFAULT '',
+    lost_round_job_id TEXT NOT NULL DEFAULT '',
+    lost_lane_ref TEXT NOT NULL DEFAULT '',
     operation_id TEXT NOT NULL CHECK (operation_id != ''),
     created_at TEXT NOT NULL,
     PRIMARY KEY (worker_id, generation)
 ) STRICT, WITHOUT ROWID;
 
 CREATE INDEX idx_worker_workspace_preparations_source ON worker_workspace_preparations(source_result_id);
+CREATE INDEX idx_worker_workspace_preparations_for_job ON worker_workspace_preparations(for_job_id) WHERE lost_round_job_id != '';
 
 -- Prerequisites name a producer worker, or an exact result to start on. The
 -- key holds which: the producer's worker id, or 'base' for the one result.

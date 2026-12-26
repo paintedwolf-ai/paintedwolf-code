@@ -168,38 +168,29 @@ func MkdirAll(loc Location, _ os.FileMode) (createdCount int, err error) {
 	}
 	defer func() { _ = windows.CloseHandle(handle) }()
 	if clean.Rel == "." {
-		return 0, nil
+		return 0, windows.FlushFileBuffers(handle)
 	}
-	anyCreated := false
 	for _, component := range splitWindowsRel(clean.Rel) {
 		next, err := ntOpenRelative(handle, component,
 			windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE,
 			windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE)
-		created := false
 		if err != nil && os.IsNotExist(err) {
 			next, err = ntOpenRelative(handle, component,
 				windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE,
 				windows.FILE_CREATE, windows.FILE_DIRECTORY_FILE|windows.FILE_WRITE_THROUGH)
-			created = err == nil
-			if created {
+			if err == nil {
 				createdCount++
 			}
 		}
 		if err != nil {
 			return createdCount, err
 		}
-		if created {
-			anyCreated = true
-			if err := windows.FlushFileBuffers(handle); err != nil {
-				_ = windows.CloseHandle(next)
-				return createdCount, err
-			}
+		if err := windows.FlushFileBuffers(handle); err != nil {
+			_ = windows.CloseHandle(next)
+			return createdCount, err
 		}
 		_ = windows.CloseHandle(handle)
 		handle = next
-	}
-	if !anyCreated {
-		return createdCount, nil
 	}
 	return createdCount, windows.FlushFileBuffers(handle)
 }

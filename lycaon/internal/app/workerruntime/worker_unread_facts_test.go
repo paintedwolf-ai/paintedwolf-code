@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workermessaging"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -242,6 +243,93 @@ func TestTheRoundAfterALostWorkspaceIsToldWhatItHeld(t *testing.T) {
 	if told := w.missingWork(); told != nil {
 		t.Fatalf("in the round after it: %+v", told)
 	}
+}
+
+func TestLostLaneRoundSurvivesCanceledRoundsLandingChainedLossesAndReboot(t *testing.T) {
+	t.Run("one_canceled_round_between_loss_and_replacement", func(t *testing.T) {
+		w := newLaneWorker(t)
+		w.loseLane(w.startRound("job-1"))
+		// Round 2 is admitted and canceled while waiting (never claims a lane).
+		w.admitRound("job-2")
+		testutil.FailErr(t, "cancel waiting round 2", w.engine.Queue.Cancel(t.Context(), "job-2", nil))
+		w.bindWorkspace(materializedSelector())
+		w.useRecords(w.records)
+		w.startRound("job-3")
+		told := w.missingWork()
+		if told == nil || !slices.Contains(told.Paths, "app.txt") {
+			t.Fatalf("round 3 after 1 canceled round: %+v, want app.txt", told)
+		}
+	})
+
+	t.Run("two_canceled_rounds_between_loss_and_replacement", func(t *testing.T) {
+		w := newLaneWorker(t)
+		w.loseLane(w.startRound("job-1"))
+		for _, id := range []string{"job-2", "job-3"} {
+			w.admitRound(id)
+			testutil.FailErr(t, "cancel waiting "+id, w.engine.Queue.Cancel(t.Context(), id, nil))
+		}
+		w.bindWorkspace(materializedSelector())
+		w.useRecords(w.records)
+		w.startRound("job-4")
+		told := w.missingWork()
+		if told == nil || !slices.Contains(told.Paths, "app.txt") {
+			t.Fatalf("round 4 after 2 canceled rounds: %+v, want app.txt", told)
+		}
+	})
+
+	t.Run("replacement_after_landing_tells_nothing", func(t *testing.T) {
+		w := newLaneWorker(t)
+		r1 := w.startRound("job-1")
+		lane := *r1
+		lane.ID = filepath.Base(r1.WorkspaceRoot)
+		w.recordConnection(r1.WorkspaceRoot)
+		view := w.liveView(r1.WorkspaceRoot)
+		mutate(t, view, "landed-change\n")
+		w.publish(&lane, view, "cp-landed")
+		_, err := w.engine.Queue.Complete(t.Context(), r1, api.WorkerResult{Status: "complete", Summary: "done"})
+		testutil.FailErr(t, "complete r1", err)
+		// Mark round 1 landed so round 2 replaces the lane via ActionRefresh (not a lost lane).
+		round1, ok, err := w.records.RoundByJob(t.Context(), "job-1")
+		testutil.FailErr(t, "round 1", err)
+		if !ok || round1.ResultID == "" {
+			t.Fatalf("round 1 = %+v (ok=%v)", round1, ok)
+		}
+		_, err = w.records.SetChange(t.Context(), w.coord, workerrecords.Op{ID: "land-1"}, round1.ResultID, workerrecords.Change{State: workerrecords.ChangeLanded})
+		testutil.FailErr(t, "land round 1", err)
+		w.startRound("job-2")
+		if told := w.missingWork(); told != nil {
+			t.Fatalf("after landing replacement: %+v, want nil", told)
+		}
+	})
+
+	t.Run("two_losses_in_a_row", func(t *testing.T) {
+		w := newLaneWorker(t)
+		w.loseLane(w.startRound("job-1"))
+		w.bindWorkspace(mountedSelector())
+		w.useRecords(w.records)
+		w.loseLane(w.startRound("job-2"))
+		w.bindWorkspace(materializedSelector())
+		w.useRecords(w.records)
+		w.startRound("job-3")
+		told := w.missingWork()
+		if told == nil || !slices.Contains(told.Paths, "app.txt") || len(told.Folders) != 2 {
+			t.Fatalf("after two consecutive losses: %+v, want app.txt and 2 folders", told)
+		}
+	})
+
+	t.Run("app_stop_between_loss_and_replacement", func(t *testing.T) {
+		w := newLaneWorker(t)
+		w.loseLane(w.startRound("job-1"))
+		// Reboot app between loss and replacement.
+		w.selector = materializedSelector()
+		w.boot()
+		w.useRecords(w.records)
+		w.startRound("job-2")
+		told := w.missingWork()
+		if told == nil || !slices.Contains(told.Paths, "app.txt") {
+			t.Fatalf("after reboot between loss and replacement: %+v, want app.txt", told)
+		}
+	})
 }
 
 // missingWork is what the running round's worker and its coordinator are told, which is the same.

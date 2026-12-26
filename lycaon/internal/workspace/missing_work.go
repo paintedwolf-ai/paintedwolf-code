@@ -5,9 +5,27 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 )
+
+// ActiveRoundOf reads the round recorded in branchRoot's lifecycle journal.
+// A branch nobody ever worked in (no journal or empty ActiveRoundID) returns "", nil.
+func (m *Manager) ActiveRoundOf(branchRoot string) (string, error) {
+	coord := m.recoveryCoordinator()
+	if coord == nil || strings.TrimSpace(branchRoot) == "" {
+		return "", nil
+	}
+	j, err := coord.LoadWorkerJournal(filepath.Base(filepath.Clean(branchRoot)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(j.ActiveRoundID)), nil
+}
 
 // InterruptedWork lists the unsaved changes that were set aside from a round's lost views. A record
 // names a folder only when it holds copies. unread is true when one or more records for this round

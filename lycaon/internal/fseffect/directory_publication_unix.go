@@ -37,8 +37,14 @@ func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
 	return dir, nil
 }
 
-// MkdirAll ensures a directory exists without traversing child symlinks.
+// MkdirAll ensures a directory exists without traversing child symlinks and
+// flushes every directory from loc.Root down to loc.Rel so prior incomplete
+// attempts cannot leave an unsynced directory chain.
 func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
+	return mkdirAllWithSync(loc, mode, fsyncFD)
+}
+
+func mkdirAllWithSync(loc Location, mode os.FileMode, sync func(int) error) (createdCount int, err error) {
 	clean, err := cleanReadLocation(loc)
 	if err != nil {
 		return createdCount, err
@@ -49,7 +55,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	}
 	defer root.close()
 	if clean.Rel == "." {
-		return 0, nil
+		return 0, sync(root.fd)
 	}
 	currentFD := root.fd
 	ownsCurrent := false
@@ -58,15 +64,12 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 			_ = unix.Close(currentFD)
 		}
 	}()
-	anyCreated := false
 	for _, component := range strings.Split(filepath.ToSlash(clean.Rel), "/") {
-		created := false
 		next, openErr := unix.Openat(currentFD, component,
 			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 		if errors.Is(openErr, unix.ENOENT) {
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
-				created = true
 				createdCount++
 			} else if !errors.Is(mkdirErr, unix.EEXIST) {
 				return createdCount, mkdirErr
@@ -80,12 +83,9 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 			}
 			return createdCount, openErr
 		}
-		if created {
-			anyCreated = true
-			if err := fsyncFD(currentFD); err != nil {
-				_ = unix.Close(next)
-				return createdCount, err
-			}
+		if err := sync(currentFD); err != nil {
+			_ = unix.Close(next)
+			return createdCount, err
 		}
 		if ownsCurrent {
 			_ = unix.Close(currentFD)
@@ -93,10 +93,7 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		currentFD = next
 		ownsCurrent = true
 	}
-	if !anyCreated {
-		return createdCount, nil
-	}
-	return createdCount, fsyncFD(currentFD)
+	return createdCount, sync(currentFD)
 }
 
 func platformHardLink(req HardLinkRequest) error { return hardLinkWithSync(req, fsyncFD) }

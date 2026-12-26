@@ -72,6 +72,7 @@ type Request struct {
 	Actor        workerrecords.Actor
 	Op           workerrecords.Op
 	WorkerID     string
+	JobID        string
 	Facts        Facts
 	Roots        []projectroot.RootRef
 	ActiveRootID string
@@ -170,6 +171,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	source, op := req.Facts.LastResultID, req.Op
 	generation := previous.Generation + 1
 	viewID := workeridentity.LaneName(req.WorkerID, generation)
+	var forJobID, lostRoundJobID, lostLaneRef string
 	switch {
 	case !req.Facts.HasLane:
 		if req.Facts.LastChange.IsUnsettled() {
@@ -179,6 +181,17 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		if hadLane {
 			// This operation may have recorded the lane that was lost.
 			op.ID += ":" + viewID
+			if previous.Root != "" {
+				forJobID = strings.TrimSpace(req.JobID)
+				lostLaneRef = previous.Root
+				if reader, ok := s.workspaces.(interface{ ActiveRoundOf(string) (string, error) }); ok {
+					roundID, rErr := reader.ActiveRoundOf(previous.Root)
+					if rErr != nil {
+						return Binding{}, fmt.Errorf("read lost lane round for %s: %w", previous.Root, rErr)
+					}
+					lostRoundJobID = strings.TrimSpace(roundID)
+				}
+			}
 		}
 	case hadLane && source != "" && latest.SourceResultID == source:
 		// A replay after the switch committed returns that switch instead of
@@ -215,6 +228,7 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, op, req.WorkerID, workerrecords.Preparation{
 		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
+		ForJobID: forJobID, LostRoundJobID: lostRoundJobID, LostLaneRef: lostLaneRef,
 	}); err != nil {
 		return Binding{}, err
 	}
