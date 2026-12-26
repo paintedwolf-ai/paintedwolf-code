@@ -1,13 +1,9 @@
-import { createSettingsDraft } from "../../../settings/settings-draft.ts";
-import { For, Show, createEffect, createMemo, untrack } from "solid-js";
+import { For, Show, createMemo } from "solid-js";
 import type { LycaonClient } from "../../../api/client.ts";
 import type { ContentReviewRule } from "../../../api/types.ts";
-import type { AppStore } from "../../../store/app-state-model.ts";
 import type { SettingsStore } from "../../../store/settings-store.ts";
-import { createSettingsAutoSave } from "../../../settings/settings-auto-save.ts";
+import { defineSettingsForm, useSettingsForm } from "../../../settings/settings-form.ts";
 import { SETTINGS_EDITOR_COPY } from "../../../settings/editor/settings-editor-copy.ts";
-import { resolveEditorSettingsScope } from "../../../settings/settings-scope.ts";
-import type { createProjectsStore } from "../../../store/projects-store.ts";
 import { DenButton } from "../../primitives/DenButton.tsx";
 import { DenInput } from "../../primitives/DenInput.tsx";
 import { SettingsEditorTitle, EditReviewIcon } from "../SettingsEditorTitle.tsx";
@@ -16,74 +12,56 @@ import { ProjectSettingsRejected } from "../ProjectSettingsRejected.tsx";
 import { SettingsGovernedGroup } from "../SettingsGovernedGroup.tsx";
 import { PROJECT_SETTINGS_REJECTED_COPY } from "../../../settings/project-settings-rejected-copy.ts";
 
-type ProjectsStore = ReturnType<typeof createProjectsStore>;
-
 type Props = {
   client: LycaonClient;
-  appStore: AppStore;
   settingsStore: SettingsStore;
-  projects: ProjectsStore;
-  projectDir?: string;
-  alwaysProjectScope?: boolean;
 };
 
-function cloneRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
-  return JSON.parse(JSON.stringify(rules)) as ContentReviewRule[];
+function normalizeRule(rule: ContentReviewRule): ContentReviewRule {
+  const next: ContentReviewRule = { ...rule };
+  if (!next.tool) delete next.tool;
+  return next;
 }
 
+/** The host trims each rule and keeps only those that name a path. */
+function finishedRules(rules: readonly ContentReviewRule[]): ContentReviewRule[] {
+  return rules.flatMap((rule) => {
+    const path = rule.path.trim();
+    if (!path) return [];
+    const tool = rule.tool?.trim() ?? "";
+    const next: ContentReviewRule = { ...rule, path };
+    if (tool) next.tool = tool;
+    else delete next.tool;
+    return [next];
+  });
+}
+
+const reviewForm = defineSettingsForm({
+  read: ({ review }) => review && { review_paths: review.review_paths },
+  finished: ({ review_paths }) => ({ review_paths: finishedRules(review_paths) }),
+  locked: ({ review }) => (review?.rejected?.length ?? 0) > 0,
+  send: (client, fields, projectId) => client.updateReviewSettings(fields, projectId),
+  receive: (actions, review) => actions.setReview(review),
+});
+
 export function EditReviewSettingsPanel(props: Props) {
-  const draftState = createSettingsDraft<ContentReviewRule[]>([]);
-  const rules = draftState.value;
-  const setRules = draftState.set;
+  const form = useSettingsForm(reviewForm, props);
+  const rules = () => form.value()?.review_paths ?? [];
+  const setRules = (review_paths: ContentReviewRule[]) => form.edit({ review_paths });
   const rejected = () => props.settingsStore.state.review?.rejected ?? [];
-
-  const autoSave = createSettingsAutoSave({
-    isReady: () => props.settingsStore.state.review != null && rejected().length === 0,
-    isDirty: () => {
-      const review = props.settingsStore.state.review;
-      if (!review) return false;
-      return JSON.stringify(review.review_paths) !== JSON.stringify(rules());
-    },
-    save: async () => {
-      const { projectId } = resolveEditorSettingsScope(
-        props.alwaysProjectScope,
-        props.projectDir,
-        props.projects.state.projects,
-      );
-      props.settingsStore.actions.setError(undefined);
-      try {
-        const updated = await props.client.updateReviewSettings({ review_paths: rules() }, projectId);
-        props.settingsStore.actions.setReview(updated);
-      } catch (err) {
-        props.settingsStore.actions.setError(
-          err instanceof Error ? err.message : String(err),
-        );
-      }
-    },
-  });
-
-  createEffect(() => props.settingsStore.state.review, (review) => {
-    if (review) draftState.receive(cloneRules(review.review_paths), autoSave.runSynced);
-  });
-  createEffect(
-    () => [rules(), props.settingsStore.state.review] as const,
-    () => untrack(autoSave.schedule),
-  );
 
   const indices = createMemo(() => Array.from({ length: rules().length }, (_, index) => index));
 
   const addRule = () => {
-    setRules((prev) => [...prev, { tool: "", path: "" }]);
+    setRules([...rules(), { path: "" }]);
   };
 
   const updateRule = (index: number, patch: Partial<ContentReviewRule>) => {
-    setRules((prev) =>
-      prev.map((row, i) => (i === index ? { ...row, ...patch } : row)),
-    );
+    setRules(rules().map((row, i) => (i === index ? normalizeRule({ ...row, ...patch }) : row)));
   };
 
   const removeRule = (index: number) => {
-    setRules((prev) => prev.filter((_, i) => i !== index));
+    setRules(rules().filter((_, i) => i !== index));
   };
 
   return (
@@ -162,7 +140,7 @@ export function EditReviewSettingsPanel(props: Props) {
         )}
       </Show>
 
-      <Show when={autoSave.saving()}>
+      <Show when={form.saving()}>
         <p class="den-settings-hint" data-testid="edit-review-saving">
           {SETTINGS_EDITOR_COPY.saving}
         </p>

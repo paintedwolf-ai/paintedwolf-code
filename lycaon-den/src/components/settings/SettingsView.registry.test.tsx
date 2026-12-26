@@ -5,7 +5,6 @@ import { REVEAL_FLASH_CLASS } from "../../ui/reveal-flash.ts";
 import { SettingsView } from "./SettingsView.tsx";
 import { stubClient } from "../../test/client-fixture.ts";
 import { providerModel } from "../../test/provider-fixtures.ts";
-import { mockProjectsStore } from "../../test/projects-fixture.ts";
 import { createAppStore } from "../../store/app-state.ts";
 import { createSettingsStore, INITIAL_SETTINGS_STATE } from "../../store/settings-store.ts";
 import { resetAppStateSnapshotForTests } from "../../store/app-state-snapshot.ts";
@@ -215,7 +214,6 @@ describe("SettingsView and the settings registry", () => {
       if (first) requestSettingReveal(first);
       const { container } = render(() => (
         <SettingsView
-          projects={mockProjectsStore()}
           section={location.section}
           generalInitialTab={
             location.section === "general" ? (location.tab as GeneralSettingsTab) : undefined
@@ -265,7 +263,6 @@ describe("SettingsView setting reveal", () => {
     const settingsStore = createSettingsStore({ ...INITIAL_SETTINGS_STATE });
     return render(() => (
       <SettingsView
-        projects={mockProjectsStore()}
         section={section()}
         appStore={appStore}
         settingsStore={settingsStore}

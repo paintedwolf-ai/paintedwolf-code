@@ -86,6 +86,26 @@ describe("createCoalescedAsyncScheduler", () => {
 });
 
 describe("createThrottledAsyncScheduler", () => {
+  it.each(["before the run ends", "after the run ends", "during the wait for the next run"] as const)("leaves nothing behind when cancelled %s", async (when) => {
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      const run = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+      const scheduler = createThrottledAsyncScheduler(run, 30);
+      scheduler.schedule();
+      scheduler.schedule();
+      if (when === "before the run ends") scheduler.cancel();
+      finish();
+      await vi.advanceTimersByTimeAsync(when === "during the wait for the next run" ? 10 : 0);
+      scheduler.cancel();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps only one trailing refresh during a sustained stream", async () => {
     vi.useFakeTimers();
     const run = vi.fn().mockResolvedValue(undefined);

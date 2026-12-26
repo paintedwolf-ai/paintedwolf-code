@@ -50,7 +50,8 @@ export function ModelPolicyPanel(props: Props) {
     slot: "coordinator" | "lite",
     ref: ModelRef,
   ) => {
-    props.onChange({ ...props.policy, [slot]: ref });
+    const assigned = ref.provider_id.trim() && ref.model.trim() ? ref : undefined;
+    props.onChange({ ...props.policy, [slot]: assigned });
   };
 
   const setPoolRow = (index: number, ref: ModelRef) => {

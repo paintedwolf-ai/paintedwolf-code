@@ -5,7 +5,7 @@ import type { ProviderMeta } from "../../../api/types.ts";
 import { MODEL_RULE_TABLE, MODEL_RULE_WARNING_REASON } from "../../../api/vocab.generated.ts";
 import { CLIENT_NOTICES } from "../../../notices/client-notices.generated.ts";
 import { MODELS_SETTINGS_COPY } from "../../../settings/providers/models-settings-copy.ts";
-import { createSettingsStore } from "../../../store/settings-store.ts";
+import { createProjectSettingsStore, createSettingsStore } from "../../../store/settings-store.ts";
 import { assignableModelCapabilities, providerModel } from "../../../test/provider-fixtures.ts";
 import { ProvidersPanel } from "./ProvidersPanel.tsx";
 import { providers, kinds } from "../../../test/provider-panel-fixture.tsx";
@@ -15,7 +15,7 @@ import { providers, kinds } from "../../../test/provider-panel-fixture.tsx";
 describe("ProvidersPanel configured actions", () => {
   it("keeps skipped rules visible without providers and clears them after repair across settings scopes", async () => {
     const device = createSettingsStore();
-    const settingsStore = createSettingsStore(undefined, device);
+    const settingsStore = createProjectSettingsStore("project-a", device);
     const warnings = Object.values(MODEL_RULE_TABLE).map((table, index) => ({
       table, index, reason: table === MODEL_RULE_TABLE.MODEL_PROMPT_CACHE
         ? MODEL_RULE_WARNING_REASON.EMPTY_EXACT : MODEL_RULE_WARNING_REASON.UNSUPPORTED_SUBSTRING,

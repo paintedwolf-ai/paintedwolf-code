@@ -85,8 +85,6 @@ export class ConnectionInvalidation {
       this.settingsInvalidation = createSettingsInvalidationScheduler(
         settings,
         this.ports.client,
-        this.ports.projects,
-        () => appStore.state.currentSession?.workspace_path,
       );
     }
 
@@ -192,7 +190,7 @@ export class ConnectionInvalidation {
       await Promise.all([
         refreshProviders(settings, client, shouldApply),
         refreshProviderKinds(settings, client, shouldApply),
-        refreshModelPolicy(settings, client, this.ports.projects(), shouldApply),
+        refreshModelPolicy(settings, client, shouldApply),
         refreshPricing(settings, client, shouldApply),
       ]);
     } catch { /* Settings hydration is best-effort. */ }

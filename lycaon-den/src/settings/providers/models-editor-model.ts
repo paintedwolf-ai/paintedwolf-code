@@ -320,12 +320,8 @@ export function parseModelRefKey(key: string): ModelRef | null {
   };
 }
 
-export function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
+function modelPoliciesEqual(a: ModelPolicy, b: ModelPolicy): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-export function cloneModelPolicy(policy: ModelPolicy): ModelPolicy {
-  return JSON.parse(JSON.stringify(policy)) as ModelPolicy;
 }
 
 export function policyHasModelAssignments(policy: ModelPolicy): boolean {
@@ -491,7 +487,7 @@ export function setWorkerModel(policy: ModelPolicy, ref: ModelRef): ModelPolicy 
   }
   return {
     ...policy,
-    agent_pool: { ...policy.agent_pool, models: [ref] },
+    agent_pool: { ...policy.agent_pool, models: isAssigned(ref) ? [ref] : [] },
   };
 }
 
@@ -511,11 +507,12 @@ export function setWorkerPoolEnabled(
       },
     });
   }
+  const worker = workerModelRef(policy);
   return {
     ...policy,
     agent_pool: {
       ...policy.agent_pool,
-      models: [workerModelRef(policy)],
+      models: isAssigned(worker) ? [worker] : [],
     },
   };
 }
@@ -523,7 +520,7 @@ export function setWorkerPoolEnabled(
 const EMPTY_MODEL_REF: ModelRef = { provider_id: "", model: "" };
 
 function isAssigned(ref: ModelRef | undefined): ref is ModelRef {
-  return Boolean(ref?.provider_id && ref.model);
+  return Boolean(ref?.provider_id.trim() && ref.model.trim());
 }
 
 /** A slot the host omits or an empty picker value both mean unassigned. */
@@ -813,19 +810,30 @@ export function summarizerPatch(ref: ModelRef): ModelPolicyPatch {
   return { lite: assignedOrNull(ref) };
 }
 
-/** Send only edited roles. Empty slots restore inheritance. */
-export function assignmentPatch(policy: ModelPolicy, stored?: ModelPolicy): ModelPolicyPatch {
-  const patch: ModelPolicyPatch = {};
-  if (!stored || !modelRefsEqual(policy.coordinator, stored.coordinator)) {
-    patch.coordinator = policy.coordinator ? assignedOrNull(policy.coordinator) : null;
-  }
-  if (!stored || !modelRefsEqual(policy.lite, stored.lite)) {
-    patch.lite = policy.lite ? assignedOrNull(policy.lite) : null;
-  }
-  if (!stored || JSON.stringify(policy.agent_pool) !== JSON.stringify(stored.agent_pool)) {
-    patch.agent_pool = { ...policy.agent_pool, models: policy.agent_pool.models.filter(isAssigned) };
-  }
-  return patch;
+/** What the host can hold of a policy: every unassigned slot is absent and pool rows name a model. */
+export function finishedModelPolicy(policy: ModelPolicy): ModelPolicy {
+  return {
+    coordinator: isAssigned(policy.coordinator) ? policy.coordinator : undefined,
+    lite: isAssigned(policy.lite) ? policy.lite : undefined,
+    agent_pool: { ...policy.agent_pool, models: policy.agent_pool.models.filter(isAssigned) },
+    thinking_overrides: policy.thinking_overrides ?? [],
+  };
+}
+
+/** A project without assignments of its own inherits the device's. */
+export const NO_MODEL_ASSIGNMENTS: Partial<ModelPolicy> = {
+  coordinator: undefined,
+  lite: undefined,
+  agent_pool: { selection: "round_robin", models: [] },
+};
+
+/** An edited slot without a model restores inheritance; a slot that was not edited is left out. */
+export function editedPolicyPatch(edited: Partial<ModelPolicy>): ModelPolicyPatch {
+  return {
+    ...edited,
+    ...("coordinator" in edited ? { coordinator: edited.coordinator ?? null } : {}),
+    ...("lite" in edited ? { lite: edited.lite ?? null } : {}),
+  } as ModelPolicyPatch;
 }
 
 function modelRefsEqual(a: ModelRef | undefined, b: ModelRef | undefined): boolean {
