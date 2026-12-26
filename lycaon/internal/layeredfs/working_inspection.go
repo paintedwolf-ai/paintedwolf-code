@@ -15,12 +15,12 @@ func ReadWorkingChanges(root string) ([]ChangeEntry, error) {
 		return nil, err
 	}
 	defer b.close()
-	for _, dir := range []*os.File{b.workDirFile, b.baseDirFile, b.journalDirFile} {
+	for name, dir := range map[string]*os.File{"working": b.workDirFile, "bases": b.baseDirFile, "journal": b.journalDirFile} {
 		held, err := dir.Stat()
 		if err != nil {
 			return nil, err
 		}
-		entry, err := os.Lstat(filepath.Join(root, filepath.Base(dir.Name())))
+		entry, err := os.Lstat(filepath.Join(root, name))
 		if err != nil || !entry.IsDir() || !os.SameFile(entry, held) {
 			return nil, errors.Join(ErrWorkingStateUnusable, err)
 		}
