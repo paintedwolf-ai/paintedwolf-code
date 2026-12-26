@@ -87,7 +87,7 @@ func validateNativeAuthorityOptions(options []ApprovalOption) error {
 		if err := option.validateGrantIdentities(); err != nil {
 			return err
 		}
-		if len(option.Authority) == 0 {
+		if len(option.Authority) == 0 && !option.Disabled {
 			return fmt.Errorf("native option has no authority description")
 		}
 		for _, delta := range option.Authority {

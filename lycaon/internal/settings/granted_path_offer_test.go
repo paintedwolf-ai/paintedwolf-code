@@ -369,8 +369,12 @@ func TestFilesystemLadderCompilesIntoAPlan(t *testing.T) {
 	var dayOpt, chatOpt hitl.ApprovalOption
 	for _, option := range plan.Options {
 		if option.Kind == hitl.ApprovalOptionLease {
-			if n := grantedPathCount(option); n != 1 {
-				t.Fatalf("%s granted_path count = %d want 1", option.ID, n)
+			want := 1
+			if option.Disabled {
+				want = 0
+			}
+			if n := grantedPathCount(option); n != want {
+				t.Fatalf("%s granted_path count = %d want %d", option.ID, n, want)
 			}
 		}
 		switch option.Rung {

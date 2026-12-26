@@ -234,14 +234,17 @@ type ApprovalGrantOffer struct {
 	// Authority lists runtime-specific deltas installed with the lease.
 	Authority []ApprovalAuthorityDelta `json:"authority,omitempty"`
 	// Disabled keeps the offer in its ladder slot without making it selectable;
-	// Note says why, in host copy.
+	// Note says why, in host copy. A disabled offer holds no authority.
 	Disabled bool   `json:"disabled,omitempty"`
 	Note     string `json:"note,omitempty"`
 }
 
-// DisabledOffer marks an offer as present-but-unavailable with its reason.
+// DisabledOffer keeps an offer's place and copy, says why it cannot be chosen,
+// and takes away everything it would have granted.
 func DisabledOffer(offer ApprovalGrantOffer, note string) ApprovalGrantOffer {
 	offer.Disabled = true
 	offer.Note = note
+	offer.Grant = ApprovalGrant{}
+	offer.Authority = nil
 	return offer
 }

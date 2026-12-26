@@ -12,8 +12,8 @@ import (
 )
 
 // GrantedPathOffers builds the duration ladder for a filesystem crossing via
-// hitl.PathAccessPlan. One option per duration is returned, each carrying an
-// authority template bound to the subject's access (D9).
+// hitl.PathAccessPlan. One option per duration is returned; selectable options
+// carry an authority template bound to the subject's access.
 func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decision *gate.Decision, _ *sensitivepath.Catalog) []hitl.ApprovalGrantOffer {
 	if decision == nil {
 		return nil
@@ -49,26 +49,32 @@ func GrantedPathOffers(action hitl.ProposedAction, target gate.FileTarget, decis
 	}
 	offers := make([]hitl.ApprovalGrantOffer, 0, len(plan.Options))
 	for _, opt := range plan.Options {
-		if opt.Kind != hitl.ApprovalOptionLease || len(opt.Authority) == 0 || opt.Authority[0].Grant == nil {
+		if opt.Kind != hitl.ApprovalOptionLease {
 			continue
 		}
-		grant := *opt.Authority[0].Grant
 		offer := hitl.ApprovalGrantOffer{
-			ID:          grant.ID,
+			ID:          opt.ID,
 			Rung:        opt.Rung,
 			Scope:       opt.Scope,
 			Title:       opt.Title,
 			Coverage:    opt.Coverage,
 			ExpiresWhen: opt.ExpiresWhen,
 			ReaskWhen:   opt.ReaskWhen,
-			TTLSeconds:  grant.TTLSeconds,
 			Subject:     gate.ReusePredicate,
-			Grant:       grant,
-			Authority:   opt.Authority,
 			Group:       opt.Group,
 			Disabled:    opt.Disabled,
 			Note:        opt.Note,
+			Authority:   opt.Authority,
 		}
+		if opt.Disabled {
+			offers = append(offers, hitl.DisabledOffer(offer, opt.Note))
+			continue
+		}
+		if len(opt.Authority) == 0 || opt.Authority[0].Grant == nil {
+			continue
+		}
+		offer.Grant = *opt.Authority[0].Grant
+		offer.ID, offer.TTLSeconds = offer.Grant.ID, offer.Grant.TTLSeconds
 		offers = append(offers, offer)
 	}
 	return offers

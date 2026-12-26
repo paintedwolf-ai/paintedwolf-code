@@ -13,7 +13,7 @@ import (
 )
 
 func (o ApprovalOption) validateGrantIdentities() error {
-	// Disabled placeholders do not require a durable grant identity.
+	// Cards saved by earlier versions keep authority on unavailable options.
 	if o.Disabled {
 		return nil
 	}
@@ -65,7 +65,7 @@ func (o ApprovalOption) validateKind() error {
 		if o.DecisionAction != ApprovalOptionApprove {
 			return fmt.Errorf("lease option has invalid decision")
 		}
-		if !reusable {
+		if !reusable && !o.Disabled {
 			return fmt.Errorf("lease option has no reusable authority")
 		}
 	case ApprovalOptionRedacted:
@@ -104,7 +104,7 @@ func (o ApprovalOption) validateKind() error {
 				return fmt.Errorf("quiet option carries standing %s authority behind chat-bounded copy", delta.Grant.Scope)
 			}
 		}
-		if !hasQuiet {
+		if !hasQuiet && !o.Disabled {
 			return fmt.Errorf("quiet option has no ask_quiet authority")
 		}
 	default:
@@ -381,7 +381,7 @@ func (p ApprovalPlan) validateTypedGrantPredicate(pred ApprovalGrantPredicate) e
 		}
 		return fmt.Errorf("socket grant does not match %s subject", p.Subject.Kind)
 	case ApprovalGrantCategoryDirectIP:
-		if p.Subject.Kind == ApprovalSubjectDirectIP || p.Subject.Kind == ApprovalSubjectSocketSet {
+		if p.Subject.Kind == ApprovalSubjectDirectIP {
 			return nil
 		}
 		if p.Subject.Kind == ApprovalSubjectActionSet && hasTarget(api.ApprovalTargetKindDirectIP) {

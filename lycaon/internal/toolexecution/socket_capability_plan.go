@@ -1,16 +1,8 @@
 package toolexecution
 
 import (
-	"github.com/lycaon/lycaon/internal/capabilitygrants"
-
-	"crypto/sha256"
-	"encoding/hex"
-	"github.com/lycaon/lycaon/internal/tools"
-	"strings"
-	"time"
-
 	"github.com/lycaon/lycaon/internal/hitl"
-	"github.com/lycaon/lycaon/internal/pathgrant"
+	"github.com/lycaon/lycaon/internal/tools"
 )
 
 // socketPermitDelta is the current-call authority that releases a held socket_set.
@@ -53,75 +45,11 @@ func socketCapabilityOptions(
 	return options
 }
 
-func combinedDirectIPAuthority(option hitl.ApprovalOption, direct directIPApprovalReview, tc tools.ToolContext) []hitl.ApprovalAuthorityDelta {
-	permit := hitl.DirectIPOnceGrantDelta(hitl.EffectPermitIdentity{
-		SessionID:   direct.Action.Scope.SessionID,
+// directIPPermitDelta is the direct network access of the reviewed call alone.
+func directIPPermitDelta(action hitl.ProposedAction, lease hitl.DirectIPLease, tc tools.ToolContext) hitl.ApprovalAuthorityDelta {
+	return hitl.DirectIPOnceGrantDelta(hitl.EffectPermitIdentity{
+		SessionID:   action.Scope.SessionID,
 		ToolCallID:  tc.Identity.ToolCallID,
 		ExecutionID: tc.PermitIdentity().ExecutionID,
-	}, direct.Lease)
-	// Absorbed second-subject options and once: current-call only.
-	if option.Group != "" || option.Kind != hitl.ApprovalOptionLease {
-		return []hitl.ApprovalAuthorityDelta{permit}
-	}
-	for _, offer := range capabilitygrants.DirectIPExecutionGrantOffers(direct.Action, direct.Lease) {
-		if offer.Rung != option.Rung {
-			continue
-		}
-		if len(offer.Authority) > 0 {
-			return append(append([]hitl.ApprovalAuthorityDelta(nil), offer.Authority...), permit)
-		}
-	}
-	return []hitl.ApprovalAuthorityDelta{permit}
-}
-
-// attachRealizationWriteRoots adds catalogued daemon write roots to lease
-// options. Once uses the spawn overlay only; the Day rung bounds the roots
-// to its 24 hours like the socket lease it rides.
-func attachRealizationWriteRoots(options []hitl.ApprovalOption, action hitl.ProposedAction, roots []string) []hitl.ApprovalOption {
-	if len(roots) == 0 {
-		return options
-	}
-	for i := range options {
-		if options[i].Kind != hitl.ApprovalOptionLease {
-			continue
-		}
-		for _, root := range roots {
-			grant := realizationWriteRootGrant(action, root)
-			if options[i].Rung == hitl.ApprovalRungDay {
-				grant.TTLSeconds = hitl.DayRungTTLSeconds
-			}
-			delta := hitl.ApprovalAuthorityDelta{
-				Kind: hitl.AuthorityGrant, Grant: &grant,
-			}
-			if options[i].Rung == hitl.ApprovalRungDay {
-				delta.TTLSeconds = hitl.DayRungTTLSeconds
-			}
-			options[i].Authority = append(options[i].Authority, delta)
-		}
-	}
-	return options
-}
-
-func realizationWriteRootGrant(action hitl.ProposedAction, root string) hitl.ApprovalGrant {
-	canonical := pathgrant.Canonical(root)
-	if canonical == "" {
-		canonical = strings.TrimSpace(root)
-	}
-	raw := strings.Join([]string{
-		string(hitl.ApprovalGrantScopeChat), string(hitl.ApprovalGrantCategoryPath),
-		canonical, string(pathgrant.AccessWrite), "tree", action.Scope.ChatSession(),
-	}, "\x00")
-	sum := sha256.Sum256([]byte(raw))
-	return hitl.ApprovalGrant{
-		ID: "grant_" + hex.EncodeToString(sum[:8]), Scope: hitl.ApprovalGrantScopeChat,
-		Predicate: hitl.ApprovalGrantPredicate{
-			Category: hitl.ApprovalGrantCategoryPath,
-			Pattern:  canonical,
-			Path:     &pathgrant.Path{Path: canonical, Access: pathgrant.AccessWrite, Tree: true},
-		},
-		ChatSessionID: action.Scope.ChatSession(), ProjectID: action.Scope.ProjectID, ProjectDir: action.Scope.ProjectDir,
-		Title: hitl.TitleAllowForThisChat, Coverage: "writes required by the reviewed local service",
-		GrantedAt: time.Now().UTC(), ExpiresWhen: hitl.ExpiresWhenChatDeleted,
-		ReaskWhen: "this chat is deleted", Source: "checkpoint",
-	}
+	}, lease)
 }

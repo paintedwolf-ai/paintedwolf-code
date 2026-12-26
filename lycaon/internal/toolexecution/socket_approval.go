@@ -61,7 +61,6 @@ func (e *Capabilities) awaitSocketCapabilities(
 	grantOffers := append(append([]hitl.ApprovalGrantOffer(nil), axisOffers...), absorbed...)
 	permit := socketPermitDelta(action, actionDigest, tc, authorityTargets)
 	options := socketCapabilityOptions(permit, axisOffers, absorbed)
-	options = attachRealizationWriteRoots(options, action, tc.Host.RealizationWriteRoots)
 	planAction := action
 	subjectKind := hitl.ApprovalSubjectSocketSet
 	presentationAction := "Connect to local services"
@@ -75,8 +74,9 @@ func (e *Capabilities) awaitSocketCapabilities(
 			Kind: api.ApprovalTargetKindDirectIP, Label: DirectIPTargetLabel(direct.Action.Presentation.Command),
 			Details: map[string]any{"declared_destinations": direct.Lease.DeclaredDestinations, "visibility": hitl.DirectIPVisibilityUnobserved},
 		})
+		directPermit := directIPPermitDelta(direct.Action, direct.Lease, tc)
 		for i := range options {
-			options[i].Authority = append(options[i].Authority, combinedDirectIPAuthority(options[i], *direct, tc)...)
+			options[i].Authority = append(options[i].Authority, directPermit)
 			options[i].Coverage += "; direct network access for the same action"
 		}
 		coalesceKey += ":direct_ip:" + direct.Lease.ActionDigest

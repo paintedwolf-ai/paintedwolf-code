@@ -267,6 +267,7 @@ type ApprovalOption struct {
 	// DecisionAction controls release or redaction after resolution.
 	DecisionAction ApprovalOptionDecision `json:"decision_action"`
 	// Disabled preserves the option position and displays Note as its reason.
+	// A disabled option holds no authority.
 	Disabled  bool                     `json:"disabled,omitempty"`
 	Note      string                   `json:"note,omitempty"`
 	Authority []ApprovalAuthorityDelta `json:"authority"`
@@ -318,7 +319,7 @@ func NewApprovalPlanWithPathSubjects(
 	if digest == "" {
 		return nil, fmt.Errorf("approval action identity cannot be encoded")
 	}
-	sorted := sortApprovalOptions(attachQuietGrantAuthority(options))
+	sorted := sortApprovalOptions(attachQuietGrantAuthority(withoutUnavailableAuthority(options)))
 	compactReasons := compactGates(reasons)
 	faceID, err := computeRecommendedOptionID(subject.Kind, compactReasons, sorted, face)
 	if err != nil {
@@ -340,6 +341,18 @@ func NewApprovalPlanWithPathSubjects(
 	}
 	candidate.ID = id
 	return detachApprovalPlan(candidate, action.Invocation.NativeInputs)
+}
+
+// withoutUnavailableAuthority returns the options with authority only where one
+// can be chosen.
+func withoutUnavailableAuthority(options []ApprovalOption) []ApprovalOption {
+	out := slices.Clone(options)
+	for i := range out {
+		if out[i].Disabled {
+			out[i].Authority = []ApprovalAuthorityDelta{}
+		}
+	}
+	return out
 }
 
 // detachApprovalPlan copies a candidate so callers retain no references.
@@ -468,7 +481,7 @@ func UnavailableSendRedactedOption(note string) ApprovalOption {
 // GrantOption projects an existing host-minted lease into a plan option.
 func GrantOption(offer ApprovalGrantOffer) ApprovalOption {
 	authority := offer.Authority
-	if len(authority) == 0 {
+	if len(authority) == 0 && !offer.Disabled {
 		authority = []ApprovalAuthorityDelta{{Kind: AuthorityGrant, Grant: &offer.Grant, TTLSeconds: offer.TTLSeconds}}
 	}
 	return ApprovalOption{
