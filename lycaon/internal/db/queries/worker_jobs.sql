@@ -621,6 +621,7 @@ WHERE id = sqlc.arg(id) AND claim_token = sqlc.arg(claim_token) AND workspace_ov
 -- name: ListWorkerJobsForBranchRetention :many
 SELECT id, project_id, status, merge_status, workspace_overlay_id, workspace_relpath
 FROM worker_jobs
+WHERE workspace_relpath IS NOT NULL AND workspace_relpath != ''
 ORDER BY created_at, id;
 
 -- name: ListSessionWorkerPage :many
