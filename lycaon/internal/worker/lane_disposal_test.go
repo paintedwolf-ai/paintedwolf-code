@@ -165,7 +165,7 @@ func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
 
 func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	for _, end := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
-		for _, fault := range []string{"none", "save", "round", "both", "missing"} {
+		for _, fault := range []string{"none", "save", "round", "both", "missing", "changed"} {
 			t.Run(string(end)+"/"+fault, func(t *testing.T) {
 				ctx := t.Context()
 				selector := platform.NewSelector(platform.Config{})
@@ -181,7 +181,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				saveFails := fault == "save" || fault == "both"
 				path := filepath.Join(task.WorkspaceRoot, "main.go")
 				want := "package main\n"
-				if saveFails || fault == "missing" {
+				if saveFails || fault == "missing" || fault == "changed" {
 					want = "package changed\n"
 					testutil.FailErr(t, "edit worker file", os.WriteFile(path, []byte(want), 0o644))
 				}
@@ -239,8 +239,19 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					}
 				}
 				got, ok, err := q.store.readTask(ctx, task.ID)
-				if err != nil || !ok || got.Status != status || got.MergeStatus == api.WorkerMergeStatusPending {
+				if err != nil || !ok || got.Status != status || (got.MergeStatus == api.WorkerMergeStatusPending) != (fault == "changed") {
 					t.Fatalf("settled job = %+v, err=%v", got, err)
+				}
+				if fault == "changed" {
+					storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
+					if !ok || storeDir == "" || id == "" {
+						t.Fatalf("pending job has no checkpoint: %+v", got)
+					}
+					manifest, err := recovery.CheckpointStore().LoadManifest(id)
+					testutil.FailErr(t, "open committed checkpoint", err)
+					if len(manifest.Entries) == 0 {
+						t.Fatal("checkpoint omits the worker edit")
+					}
 				}
 				if end == api.WorkerStatusCanceled {
 					wantSummary := task.ID
