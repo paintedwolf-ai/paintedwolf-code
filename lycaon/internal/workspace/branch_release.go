@@ -39,13 +39,16 @@ func (tree verifiedTree) validate() error {
 	return RefuseMountedBranch(tree.root)
 }
 
-func removeVerifiedTree(tree verifiedTree) error {
+func removeVerifiedTree(tree verifiedTree, storage *recovery.WorkingProof) error {
 	if err := tree.validate(); err != nil {
 		return err
 	}
 	meta := enginepaths.MetaDirForBranchRoot(tree.root)
 	if _, err := os.Lstat(meta); errors.Is(err, os.ErrNotExist) {
 		// An unrecorded empty folder needs only a nonrecursive removal.
+		if storage != nil && storage.BackingDir() != "" {
+			return ErrBranchRetained
+		}
 		return os.Remove(tree.root)
 	} else if err != nil {
 		return err
@@ -54,10 +57,15 @@ func removeVerifiedTree(tree verifiedTree) error {
 	if err := fseffect.RenameGuarded(filepath.Dir(tree.root), filepath.Base(tree.root), target, tree.identity); err != nil {
 		return err
 	}
-	return finishTreeRemoval(tree.root)
+	return finishTreeRemoval(tree.root, storage)
 }
 
-func finishTreeRemoval(root string) error {
+func finishTreeRemoval(root string, storage *recovery.WorkingProof) error {
+	if storage != nil {
+		if err := storage.MoveToRemoving(); err != nil {
+			return err
+		}
+	}
 	path := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRemoving.Name())
 	dir, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -103,7 +111,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		}
 	}
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		return finishTreeRemoval(root)
+		return finishTreeRemoval(root, storage)
 	} else if err != nil {
 		return err
 	}
@@ -121,7 +129,7 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 			return fmt.Errorf("%w: worker folder %s appeared after eviction", ErrBranchRetained, root)
 		}
 		if state == folderSettled && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
-			return removeVerifiedTree(tree)
+			return removeVerifiedTree(tree, storage)
 		}
 	}
 	repos, err := repositoryEvidence(ctx, root, nil, nil, false)
@@ -133,13 +141,13 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 		return err
 	}
 	if empty {
-		return removeVerifiedTree(tree)
+		return removeVerifiedTree(tree, storage)
 	}
 	if readErr != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, readErr)
 	}
 	if p := meta.Release; p != nil && fspath.SameEntryAcrossRestart(p.Identity, identity) && p.Digest == digest {
-		return removeVerifiedTree(tree)
+		return removeVerifiedTree(tree, storage)
 	}
 	// A direct teardown can still prove a published result through its
 	// runtime. Sweeps without a receipt can rely only on project copies.
@@ -162,5 +170,5 @@ func removeReleasedTree(ctx context.Context, root string, owner *Manager, storag
 	if err != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, err)
 	}
-	return removeVerifiedTree(checked.verified)
+	return removeVerifiedTree(checked.verified, storage)
 }
