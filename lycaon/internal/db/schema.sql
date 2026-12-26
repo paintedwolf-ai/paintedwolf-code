@@ -5790,6 +5790,7 @@ CREATE TABLE worker_workspace_preparations (
     worker_id TEXT NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
     generation INTEGER NOT NULL CHECK (generation > 0),
     source_result_id TEXT REFERENCES worker_results(id) ON DELETE SET NULL,
+    base_result_id TEXT NOT NULL DEFAULT '',
     preparation_ref TEXT NOT NULL DEFAULT '',
     binding_generation INTEGER NOT NULL CHECK (binding_generation >= 0),
     operation_id TEXT NOT NULL CHECK (operation_id != ''),

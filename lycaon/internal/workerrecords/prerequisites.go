@@ -101,17 +101,3 @@ func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, erro
 	}
 	return "", nil
 }
-
-// ClearBaseDependency removes a worker's recorded base dependency once a fresh
-// lane starts from live trunk without stacking on the landed base.
-func (s *Store) ClearBaseDependency(ctx context.Context, actor Actor, workerID string) error {
-	if err := actor.check(); err != nil {
-		return err
-	}
-	w, _, err := loadWorker(ctx, s.q, actor, workerID)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `DELETE FROM worker_dependencies WHERE worker_id = ? AND dependency_key = 'base'`, w.ID)
-	return err
-}

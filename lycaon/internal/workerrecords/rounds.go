@@ -136,7 +136,7 @@ func (s *Store) AdmitRound(ctx context.Context, actor Actor, op Op, workerID str
 					return RoundReceipt{}, err
 				}
 			case existingBase != spec.BaseResultID:
-				return RoundReceipt{}, ErrInvalidRound
+				return RoundReceipt{}, ErrBaseResultMismatch
 			}
 		}
 		return RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: spec.JobID}, nil

@@ -232,7 +232,11 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 	// A replay after the switch committed returns that switch instead of
 	// preparing an orphan view.
 	source := req.Facts.LastResultID
-	if hadLane && source != "" && latest.SourceResultID == source {
+	prepBaseResultID := ""
+	if sel.FromCheckpoint != "" && sel.FromCheckpoint == req.Facts.BaseCheckpoint && req.Facts.BaseResultID != "" {
+		prepBaseResultID = req.Facts.BaseResultID
+	}
+	if hadLane && source != "" && latest.SourceResultID == source && latest.BaseResultID == prepBaseResultID {
 		previous.Action = sel.Action
 		return previous, nil
 	}
@@ -266,14 +270,9 @@ func (s *Service) switchLane(ctx context.Context, req Request, sel Selection) (B
 		return Binding{}, ErrClosed
 	}
 	if _, err := s.records.RecordPreparation(ctx, req.Actor, req.Op, req.WorkerID, workerrecords.Preparation{
-		SourceResultID: source, PreparationRef: binding.Root, BindingGeneration: generation,
+		SourceResultID: source, BaseResultID: prepBaseResultID, PreparationRef: binding.Root, BindingGeneration: generation,
 	}); err != nil {
 		return Binding{}, err
-	}
-	if sel.FromCheckpoint == "" && req.Facts.BaseResultID != "" {
-		if err := s.records.ClearBaseDependency(ctx, req.Actor, req.WorkerID); err != nil {
-			return Binding{}, err
-		}
 	}
 	if hadLane && previous.Root != "" && previous.Root != binding.Root {
 		// Retention refuses a branch that holds the only copy of a result

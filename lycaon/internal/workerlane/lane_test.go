@@ -259,3 +259,124 @@ func TestRefreshIdlePreparesWhileIdleAndIgnoresClosedWorker(t *testing.T) {
 		t.Fatalf("admit on closed worker = %v, want ErrClosed", err)
 	}
 }
+
+func TestRejectedBaseAfterResetRefreshesAcrossThreeRoundsAndRetry(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "lanes-3r.db")
+	testdbseed.InsertSession(t, sqlDB, "coord", testdbseed.DefaultProjectID)
+	records := workerrecords.New(sqlDB)
+	actor := workerrecords.Actor{SessionID: "coord", Role: workerrecords.RoleCoordinator, PrincipalID: "coord"}
+	ws := &fakeWorkspaces{base: t.TempDir()}
+	svc := workerlane.New(ws, records)
+
+	insertJob := func(jobID string) {
+		t.Helper()
+		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, created_at)
+			VALUES (?, ?, 'coord', 'implementer', 'complete', 'p', 'b', '2026-01-01T00:00:00Z')`, jobID, testdbseed.DefaultProjectID)
+		testutil.FailErr(t, "insert job "+jobID, err)
+	}
+	settleResult := func(jobID, resID, cpID string) {
+		t.Helper()
+		_, err := sqlDB.ExecContext(ctx, `INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES (?, ?, 'complete', '2026-01-01T00:01:00Z')`, resID, jobID)
+		testutil.FailErr(t, "insert result "+resID, err)
+		_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:01:00Z', checkpoint_id = ? WHERE job_id = ?`, cpID, jobID)
+		testutil.FailErr(t, "settle round "+jobID, err)
+	}
+
+	// Base worker A with an open checkpoint result.
+	wA, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create-a"}, workerrecords.WorkerSpec{
+		Name: "base-a", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite,
+	})
+	testutil.FailErr(t, "create worker A", err)
+	insertJob("job-a1")
+	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-a1"}, wA.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-a1", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit A round 1", err)
+	settleResult("job-a1", "res-a1", "cp-a1")
+
+	// Stacked worker B depends on A's open result.
+	wB, err := records.CreateWorker(ctx, actor, workerrecords.Op{ID: "create-b"}, workerrecords.WorkerSpec{
+		Name: "stacked-b", AgentType: "implementer", ScopeMode: workerrecords.ScopeWrite, BaseResultID: "res-a1",
+	})
+	testutil.FailErr(t, "create worker B", err)
+	cpCheck := fakeCheckpoints{"cp-a1": true}
+
+	// Round 1 of B: prepare lane on A, produce res-b1, then reject res-b1.
+	insertJob("job-b1")
+	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b1"}, wB.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-b1", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit B round 1", err)
+	facts1, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	testutil.FailErr(t, "facts B1", err)
+	b1, err := svc.Admit(ctx, workerlane.Request{
+		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b1"}, WorkerID: wB.WorkerID, Facts: facts1,
+	})
+	testutil.FailErr(t, "admit lane B1", err)
+	if b1.Action != workerlane.ActionPrepare || ws.created[0].parent != "cp-a1" {
+		t.Fatalf("B1 = %+v created=%+v, want prepare on cp-a1", b1, ws.created)
+	}
+	settleResult("job-b1", "res-b1", "cp-b1")
+	_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "rej-b1"}, "res-b1", workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject res-b1", err)
+
+	// Round 2 of B: reset lane onto A, make no changes.
+	insertJob("job-b2")
+	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b2"}, wB.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-b2", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit B round 2", err)
+	facts2, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	testutil.FailErr(t, "facts B2", err)
+	b2, err := svc.Admit(ctx, workerlane.Request{
+		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b2"}, WorkerID: wB.WorkerID, Facts: facts2,
+	})
+	testutil.FailErr(t, "admit lane B2", err)
+	if b2.Action != workerlane.ActionReset || ws.created[1].parent != "cp-a1" {
+		t.Fatalf("B2 = %+v created=%+v, want reset on cp-a1", b2, ws.created)
+	}
+	_, err = sqlDB.ExecContext(ctx, `UPDATE worker_rounds SET settled_at = '2026-01-01T00:05:00Z' WHERE job_id = 'job-b2'`)
+	testutil.FailErr(t, "settle B2 with no changes", err)
+
+	// Base A is now rejected.
+	_, err = records.SetChange(ctx, actor, workerrecords.Op{ID: "rej-a1"}, "res-a1", workerrecords.Change{State: workerrecords.ChangeRejected})
+	testutil.FailErr(t, "reject res-a1", err)
+
+	// Round 3 of B: transient failure on first attempt, then retry with the same op succeeds and refreshes from trunk.
+	insertJob("job-b3")
+	_, err = records.AdmitRound(ctx, actor, workerrecords.Op{ID: "admit-b3"}, wB.WorkerID, workerrecords.RoundSpec{
+		JobID: "job-b3", ExecutionTarget: "local",
+	})
+	testutil.FailErr(t, "admit B round 3", err)
+	facts3, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	testutil.FailErr(t, "facts B3", err)
+	ws.failNext = errors.New("transient create failure")
+	if _, err := svc.Admit(ctx, workerlane.Request{
+		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b3"}, WorkerID: wB.WorkerID, Facts: facts3,
+	}); err == nil {
+		t.Fatal("expected first B3 admit to fail on injected error")
+	}
+	b3, err := svc.Admit(ctx, workerlane.Request{
+		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b3"}, WorkerID: wB.WorkerID, Facts: facts3,
+	})
+	testutil.FailErr(t, "retry admit lane B3", err)
+	if b3.Action != workerlane.ActionRefresh || ws.created[2].parent != "" {
+		t.Fatalf("B3 = %+v created=%+v, want fresh trunk refresh", b3, ws.created)
+	}
+	// Replay with the same op returns the same binding without ErrOperationConflict.
+	b3Replay, err := svc.Admit(ctx, workerlane.Request{
+		Actor: actor, Op: workerrecords.Op{ID: "lane:job-b3"}, WorkerID: wB.WorkerID, Facts: facts3,
+	})
+	testutil.FailErr(t, "replay admit lane B3", err)
+	if b3Replay.Root != b3.Root || b3Replay.Generation != b3.Generation {
+		t.Fatalf("B3 replay = %+v, want %+v", b3Replay, b3)
+	}
+	// Subsequent round keeps the refreshed trunk lane.
+	facts4, err := svc.FactsFor(ctx, nil, cpCheck, actor, wB.WorkerID, workerlane.Assignment{Write: true})
+	testutil.FailErr(t, "facts B4", err)
+	if sel := workerlane.Select(facts4); sel.Action != workerlane.ActionKeep {
+		t.Fatalf("Select(facts4) = %+v, want ActionKeep (LaneBaseResultID=%q)", sel, facts4.LaneBaseResultID)
+	}
+}

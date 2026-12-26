@@ -34,6 +34,10 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			delegation_id TEXT,
 			leg_id TEXT,
 			merge_status TEXT NOT NULL DEFAULT '',
+			error TEXT,
+			claim_token TEXT,
+			heartbeat_at TEXT,
+			lease_expires_at TEXT,
 			created_at TEXT NOT NULL,
 			completed_at TEXT
 		);
@@ -89,17 +93,32 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 			('del-empty-bound', 'proj-1', 'sess-1', 'bound task', 'active', '', NULL, '.lycaon/plans/bound.md', 'sha-1', '2026-01-01T00:01:00Z'),
 			('del-legs', 'proj-1', 'sess-1', 'planned work', 'active', 'work', 'run-1', '.lycaon/plans/work.md', 'sha-2', '2026-01-01T00:02:00Z');
 
-		INSERT INTO worker_jobs VALUES (
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
 			'job-bound', 'proj-1', 'sess-1', 'child-1', 'implementer', '{"mode":"write"}',
 			'existing brief', 'complete', 'local', NULL, '', '', 'del-empty-bound', NULL,
 			'merged', '2026-01-01T00:01:10Z', '2026-01-01T00:01:20Z'
 		);
 		INSERT INTO worker_results VALUES ('res-bound', 'job-bound', '2026-01-01T00:01:20Z');
 		INSERT INTO landed_changes VALUES ('land-bound', 'job-bound', '2026-01-01T00:01:25Z');
-		INSERT INTO worker_jobs VALUES (
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
 			'job-stacked-wait', 'proj-1', 'sess-1', 'child-2', 'implementer', '{"mode":"write","base_overlay_id":"job-bound"}',
 			'stacked waiting job', 'pending', 'local', NULL, '', '', NULL, NULL,
 			'', '2026-01-01T00:01:30Z', NULL
+		);
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
+			'job-unfinished-base', 'proj-1', 'sess-1', 'child-3', 'implementer', '{"mode":"write"}',
+			'unfinished base', 'running', 'local', NULL, '', '', NULL, NULL,
+			'', '2026-01-01T00:01:31Z', NULL
+		);
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
+			'job-stacked-missing', 'proj-1', 'sess-1', 'child-4', 'implementer', '{"mode":"write","base_overlay_id":"job-unfinished-base"}',
+			'stacked on unfinished base', 'pending', 'local', NULL, '', '', NULL, NULL,
+			'', '2026-01-01T00:01:32Z', NULL
+		);
+		INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, scope_json, brief, status, execution_target, workflow_run_id, workflow_phase, workflow_work_id, delegation_id, leg_id, merge_status, created_at, completed_at) VALUES (
+			'job-bad-scope', 'proj-1', 'sess-1', 'child-5', 'implementer', '{not-valid-json',
+			'corrupt scope', 'pending', 'local', NULL, '', '', NULL, NULL,
+			'', '2026-01-01T00:01:33Z', NULL
 		);
 
 		INSERT INTO delegation_legs VALUES
@@ -126,8 +145,8 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 
 	var workerCount, depCount int
 	testutil.FailErr(t, "count migrated workers", database.QueryRow(`SELECT COUNT(*) FROM workers`).Scan(&workerCount))
-	if workerCount != 6 {
-		t.Fatalf("migrated workers = %d, want 6", workerCount)
+	if workerCount != 9 {
+		t.Fatalf("migrated workers = %d, want 9", workerCount)
 	}
 	testutil.FailErr(t, "count migrated dependencies", database.QueryRow(`SELECT COUNT(*) FROM worker_dependencies`).Scan(&depCount))
 	if depCount != 2 {
@@ -137,5 +156,19 @@ func TestWorkerRecordsMigratesDelegationsAndLegDependencies(t *testing.T) {
 	testutil.FailErr(t, "read migrated base dependency", database.QueryRow(`SELECT base_result_id FROM worker_dependencies WHERE dependency_key = 'base'`).Scan(&baseResultID))
 	if baseResultID != "res-bound" {
 		t.Fatalf("migrated base_result_id = %q, want res-bound", baseResultID)
+	}
+
+	for _, tc := range []struct {
+		jobID   string
+		wantErr string
+	}{
+		{jobID: "job-stacked-missing", wantErr: "stacked base unavailable during upgrade"},
+		{jobID: "job-bad-scope", wantErr: "scope unreadable during upgrade"},
+	} {
+		var status, errText string
+		testutil.FailErr(t, "read failed job "+tc.jobID, database.QueryRow(`SELECT status, COALESCE(error, '') FROM worker_jobs WHERE id = ?`, tc.jobID).Scan(&status, &errText))
+		if status != "failed" || errText != tc.wantErr {
+			t.Fatalf("%s after upgrade = (status=%q, error=%q), want (failed, %q)", tc.jobID, status, errText, tc.wantErr)
+		}
 	}
 }

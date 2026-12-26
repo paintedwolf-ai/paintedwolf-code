@@ -44,6 +44,9 @@ type Facts struct {
 	SubjectCheckpoint string
 	// HasLane reports a lane branch the worker already holds.
 	HasLane bool
+	// LaneBaseResultID names the base result baked into the current lane
+	// preparation, or empty when the lane was prepared from trunk.
+	LaneBaseResultID string
 	// BaseResultID and BaseChange describe the earlier result a stacked worker
 	// builds on, read from worker_dependencies. BaseCheckpoint is populated
 	// while that base is still unsettled.
@@ -111,14 +114,16 @@ func Select(f Facts) Selection {
 		return Selection{Action: ActionRefresh}
 	case ChangeRejected:
 		if f.ResetDone {
+			if f.LaneBaseResultID != "" && f.LaneBaseResultID == f.BaseResultID && f.BaseChange == ChangeRejected {
+				return Selection{Action: ActionRefresh}
+			}
 			return Selection{Action: ActionKeep}
 		}
 		return Selection{Action: ActionReset, FromCheckpoint: f.PriorCheckpoint}
 	case ChangeNone, ChangeShelved:
-		// If the base this lane was created from was rejected and the worker has
-		// no changes of its own in the lane, recreate the lane anew from current
-		// source and drop the base dependency.
-		if f.LastChange == ChangeNone && f.LastResultID == "" && f.BaseResultID != "" && f.BaseChange == ChangeRejected {
+		// If the base baked into this lane was rejected and the worker has no
+		// shelved changes keeping it, recreate the lane anew from current source.
+		if f.LastChange == ChangeNone && f.LaneBaseResultID != "" && f.LaneBaseResultID == f.BaseResultID && f.BaseChange == ChangeRejected {
 			return Selection{Action: ActionRefresh}
 		}
 		// Corrections, shelved changes, a zero-edit or failed round that

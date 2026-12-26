@@ -319,7 +319,7 @@ func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 		WHERE cr.worker_id != pr.worker_id`); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `WITH base_jobs AS (
+	if _, err := tx.ExecContext(ctx, `WITH base_jobs AS (
 		SELECT c.id, c.created_at,
 			CASE WHEN json_valid(c.scope_json)
 				THEN COALESCE(json_extract(c.scope_json, '$.base_overlay_id'), '')
@@ -336,7 +336,40 @@ func migrateWorkerDependencies(ctx context.Context, tx *sql.Tx) error {
 	JOIN worker_rounds bround ON bround.job_id = br.worker_job_id
 	JOIN workers cw ON cw.id = cr.worker_id
 	JOIN workers bw ON bw.id = bround.worker_id AND bw.session_id = cw.session_id
-	WHERE bj.base_ref != ''`)
+	WHERE bj.base_ref != ''`); err != nil {
+		return err
+	}
+	// Never drop a waiting/active stacked job whose base is unfinished/missing or
+	// whose scope_json cannot be read into "no base": fail the job with that reason.
+	if _, err := tx.ExecContext(ctx, `UPDATE worker_jobs
+		SET status = 'failed',
+			error = CASE
+				WHEN scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json)
+					THEN 'scope unreadable during upgrade'
+				ELSE 'stacked base unavailable during upgrade'
+			END,
+			completed_at = COALESCE(completed_at, created_at),
+			claim_token = NULL, heartbeat_at = NULL, lease_expires_at = NULL
+		WHERE status IN ('pending', 'held', 'running', 'waiting')
+		  AND (
+			(scope_json IS NOT NULL AND scope_json != '' AND NOT json_valid(scope_json))
+			OR (
+				json_valid(scope_json)
+				AND COALESCE(json_extract(scope_json, '$.base_overlay_id'), '') != ''
+				AND NOT EXISTS (
+					SELECT 1
+					FROM worker_rounds cr
+					JOIN worker_dependencies d ON d.worker_id = cr.worker_id AND d.dependency_key = 'base'
+					WHERE cr.job_id = worker_jobs.id
+				)
+			)
+		  )`); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE worker_rounds
+		SET settled_at = COALESCE(settled_at, created_at)
+		WHERE settled_at IS NULL
+		  AND job_id IN (SELECT id FROM worker_jobs WHERE status = 'failed' AND error IN ('scope unreadable during upgrade', 'stacked base unavailable during upgrade'))`)
 	return err
 }
 

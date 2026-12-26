@@ -47,6 +47,9 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		return Facts{}, err
 	}
 	f.HasLane = hasLane
+	if hasLane {
+		f.LaneBaseResultID = prep.BaseResultID
+	}
 	if hasLane && state != nil {
 		if f.RecoveryRequired, f.HoldersUnresolved, err = state.Readiness(ctx, prep.PreparationRef); err != nil {
 			return Facts{}, err
