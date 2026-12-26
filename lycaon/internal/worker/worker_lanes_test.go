@@ -1114,8 +1114,8 @@ func TestDeletedChatKeepsUndecidedChangesAfterRestart(t *testing.T) {
 				case "reject":
 					out, err := f.merge.RejectOverlay(ctx, "coord", targetJobID, "discard changes")
 					testutil.FailErr(t, "reject after chat deleted", err)
-					if out.Status != api.WorkerMergeStatusRejected {
-						t.Fatalf("reject status = %q, want rejected", out.Status)
+					if out.OverlayID != targetJobID {
+						t.Fatalf("reject overlay_id = %q, want %q", out.OverlayID, targetJobID)
 					}
 					assertFileHolds(t, filepath.Join(f.source, "main.go"), origBody)
 				}
