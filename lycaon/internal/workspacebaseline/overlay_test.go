@@ -206,8 +206,12 @@ func changedPaths(t *testing.T, baselinePath, branch string) []string {
 	reader, err := workspacebaseline.Open(t.Context(), baselinePath, workspacebaseline.ContentStore(baselinePath))
 	testutil.FailErr(t, "open baseline", err)
 	defer func() { _ = reader.Close() }()
-	changed, err := reader.Changes(t.Context(), singleRoots(), branch)
+	changes, err := reader.ChangeSet(t.Context(), singleRoots(), branch)
 	testutil.FailErr(t, "changes", err)
+	changed := make([]string, 0, len(changes))
+	for _, c := range changes {
+		changed = append(changed, c.Path)
+	}
 	sort.Strings(changed)
 	return changed
 }

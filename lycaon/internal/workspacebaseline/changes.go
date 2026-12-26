@@ -38,20 +38,8 @@ type Change struct {
 	Kind     ChangeKind
 }
 
-// Changes compares metadata without loading the complete manifest into memory.
-func (r *Reader) Changes(ctx context.Context, roots []projectroot.RootRef, branch string) ([]string, error) {
-	changes, err := r.ChangeSet(ctx, roots, branch)
-	if err != nil {
-		return nil, err
-	}
-	paths := make([]string, 0, len(changes))
-	for _, change := range changes {
-		paths = append(paths, change.Path)
-	}
-	return paths, nil
-}
-
-// ChangeSet is Changes with each path's kind, sorted by display path.
+// ChangeSet compares metadata without loading the complete manifest into memory
+// and returns each changed path with its kind, sorted by display path.
 func (r *Reader) ChangeSet(ctx context.Context, roots []projectroot.RootRef, branch string) ([]Change, error) {
 	var changes []Change
 	err := r.eachChange(ctx, roots, branch, func(change Change) error {
