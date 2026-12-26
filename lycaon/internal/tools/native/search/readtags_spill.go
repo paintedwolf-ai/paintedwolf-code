@@ -202,11 +202,13 @@ func spillSortAndEmitTags(
 
 	spillLimit := inv.readtagsSpillBytesLimit()
 	maxFanIn := inv.readtagsSpillFanInLimit()
-	chunkLimit := max(sortLimit/2, 256)
+	chunkLimit := sortLimit / 2
 	if ledger.mem != nil {
 		avail := ledger.mem.AvailableWorking()
-		if avail > 0 && avail/2 < chunkLimit {
-			chunkLimit = max(avail/2, 256)
+		if avail <= 0 {
+			chunkLimit = 0
+		} else if avail/2 < chunkLimit {
+			chunkLimit = avail / 2
 		}
 	}
 
@@ -254,48 +256,60 @@ func spillSortAndEmitTags(
 			return tools.CommandLimitExceeded("sort_merge_fan_in", int64(maxFanIn), int64(len(runs)+1))
 		}
 
-		var chunk []indexedTagEntry
+		// Determine chunk bounds without allocating, reserve both merge buffers
+		// first, and hold the reservation until the sorted run has been written.
+		end := idx
 		var chunkBytes int64
-		for idx < len(items) {
-			eb := tagEntryBytes(items[idx])
-			if len(chunk) > 0 && chunkBytes+eb > chunkLimit {
+		for end < len(items) {
+			eb := tagEntryBytes(items[end])
+			if end > idx && chunkBytes+eb > chunkLimit {
 				break
 			}
-			chunk = append(chunk, indexedTagEntry{ordinal: idx, entry: items[idx]})
 			chunkBytes += eb
-			idx++
+			end++
 		}
 
-		// Reserve working memory for sorting this chunk, released once spilled.
 		relChunk, err := ledger.reserve(chunkBytes * 2)
 		if err != nil {
 			return err
 		}
+		chunk := make([]indexedTagEntry, end-idx)
+		for i := idx; i < end; i++ {
+			chunk[i-idx] = indexedTagEntry{ordinal: i, entry: items[i]}
+		}
+		idx = end
+
 		sortedChunk, sortErr := stableSortIndexedTags(chunk, cmp)
-		relChunk()
 		if sortErr != nil {
+			relChunk()
 			return sortErr
 		}
 
 		run, err := spills.Create(inv.ctx)
 		if err != nil {
+			relChunk()
 			return err
 		}
 		runs = append(runs, run)
 
 		var ordinalBuf [spillOrdinalBytes]byte
+		recordBytes := textutil.SpillRecordEncodedBytes(spillOrdinalBytes)
 		for _, item := range sortedChunk {
 			if err := inv.ctx.Err(); err != nil {
+				relChunk()
 				return err
 			}
 			binary.BigEndian.PutUint64(ordinalBuf[:], uint64(item.ordinal))
-			if err := chargeSpill(int64(len(ordinalBuf)) + 8); err != nil {
+			if err := chargeSpill(recordBytes); err != nil {
+				relChunk()
 				return err
 			}
 			if err := run.WriteRecord(ordinalBuf[:]); err != nil {
+				relChunk()
 				return err
 			}
 		}
+		relChunk()
 		if err := run.Finish(); err != nil {
 			return err
 		}
@@ -419,8 +433,7 @@ func stableSortIndexedTags(items []indexedTagEntry, cmp func(tagEntry, tagEntry)
 	if n <= 1 {
 		return items, nil
 	}
-	src := make([]indexedTagEntry, n)
-	copy(src, items)
+	src := items
 	dst := make([]indexedTagEntry, n)
 
 	for width := 1; width < n; width *= 2 {

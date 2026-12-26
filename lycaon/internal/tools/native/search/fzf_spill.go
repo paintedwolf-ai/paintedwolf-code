@@ -178,7 +178,7 @@ func (s *fzfSorter) spillCurrent() error {
 		binary.BigEndian.PutUint64(encoded[0:8], rec.sortKey)
 		binary.BigEndian.PutUint64(encoded[8:16], uint64(rec.index))
 		copy(encoded[16:], rec.output)
-		frameBytes := int64(need + binary.MaxVarintLen64)
+		frameBytes := textutil.SpillRecordEncodedBytes(need)
 		if s.admission != nil {
 			release, err := s.admission.ReserveSpill(s.ctx, frameBytes)
 			if err != nil {

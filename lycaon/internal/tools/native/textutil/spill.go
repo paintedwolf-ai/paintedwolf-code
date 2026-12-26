@@ -84,6 +84,13 @@ type fileRun struct {
 	frame  [binary.MaxVarintLen64]byte
 }
 
+// SpillRecordEncodedBytes returns the exact number of bytes WriteRecord writes
+// to a spill run for a payload of payloadLen bytes (uvarint length + payload).
+func SpillRecordEncodedBytes(payloadLen int) int64 {
+	var frame [binary.MaxVarintLen64]byte
+	return int64(binary.PutUvarint(frame[:], uint64(payloadLen)) + payloadLen)
+}
+
 func (r *fileRun) WriteRecord(record []byte) error {
 	if r.writer == nil {
 		return io.ErrClosedPipe

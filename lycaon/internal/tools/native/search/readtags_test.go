@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -668,7 +669,7 @@ func (r *recordingSpillRun) WriteRecord(payload []byte) error {
 	}
 	r.parent.mu.Lock()
 	defer r.parent.mu.Unlock()
-	r.parent.framedBytes += int64(len(payload)) + 8
+	r.parent.framedBytes += textutil.SpillRecordEncodedBytes(len(payload))
 	r.parent.records++
 	return nil
 }
@@ -814,6 +815,97 @@ func TestReadtagsSpillSortPreservesNonUTF8Bytes(t *testing.T) {
 	if !strings.Contains(spilled.stdout, "sym_\xff_") || !strings.Contains(spilled.stdout, "sym_\xfe_") {
 		t.Fatal("raw non-UTF-8 bytes were not preserved in readtags output")
 	}
+}
+
+func TestReadtagsSpillSortReservesBeforeAllocatingAndAccountsPeak(t *testing.T) {
+	var buf strings.Builder
+	for i := range 20 {
+		fmt.Fprintf(&buf, "sym%02d\tf%02d.go\t%d;\"\tkind:function\tline:%d\n", i, i, i+1, i+1)
+	}
+
+	// 1. Zero free working memory refuses before allocating a spill run.
+	t.Run("zero_free_memory_refuses_before_spill", func(t *testing.T) {
+		h := newHarness(t, map[string]string{"tags": buf.String()})
+		tiny, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1, State: 8 << 20})
+		testutil.FailErr(t, "tiny memory", err)
+		h.owners.Revisions.Memory = tiny
+		baseSpills := &textutil.Spills{}
+		t.Cleanup(func() { _ = baseSpills.Close() })
+		rec := &recordingSpillStorage{inner: baseSpills}
+		h.owners.Spills = rec
+		h.owners.overrides = map[string]int64{"sort_memory_bytes": 1024}
+
+		res := h.exec("", "readtags", "-S", `(<> $name &name)`, "-ne", "-l")
+		res.refused(t, "zero free working memory", "COMMAND_LIMIT_EXCEEDED")
+		if rec.created != 0 || tiny.InUse().Working != 0 {
+			t.Fatalf("allocated spill runs or leaked memory on refusal: created=%d inUse=%d", rec.created, tiny.InUse().Working)
+		}
+	})
+
+	// 2. Less than one spill block of free memory refuses before creating a run.
+	t.Run("less_than_one_block_refuses_before_spill", func(t *testing.T) {
+		items := []tagEntry{
+			{Name: "b", File: "b.go", AddressPattern: "1", Kind: "f"},
+			{Name: "a", File: "a.go", AddressPattern: "2", Kind: "f"},
+		}
+		oneEntry := tagEntryBytes(items[0])
+		// Allow items to be loaded, leaving less than 2*oneEntry free for merge buffers.
+		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: oneEntry*2 - 1, State: 8 << 20})
+		testutil.FailErr(t, "bounded memory", err)
+		baseSpills := &textutil.Spills{}
+		t.Cleanup(func() { _ = baseSpills.Close() })
+		rec := &recordingSpillStorage{inner: baseSpills}
+		h := newHarness(t, map[string]string{"tags": ""})
+		h.owners.Spills = rec
+		inv := &invocation{ctx: t.Context(), owners: h.owners}
+		ledger := newRTMemoryLedger(t.Context(), mem)
+		defer ledger.releaseAll()
+		cmp := func(a, b tagEntry) (int, error) { return strings.Compare(a.Name, b.Name), nil }
+		err = spillSortAndEmitTags(inv, ledger, items, 1024, cmp, func(tagEntry) error { return nil })
+		var memErr *toolcontract.ProgramMemoryLimitError
+		if !errors.As(err, &memErr) {
+			t.Fatalf("err = %v, want ProgramMemoryLimitError", err)
+		}
+		if rec.created != 0 || mem.Peak().Working != 0 || mem.InUse().Working != 0 {
+			t.Fatalf("unexpected allocation before refusal: created=%d peak=%d inUse=%d", rec.created, mem.Peak().Working, mem.InUse().Working)
+		}
+	})
+
+	// 3. Peak working memory covers both live merge buffers when sorting succeeds.
+	t.Run("peak_covers_both_live_buffers", func(t *testing.T) {
+		items := []tagEntry{
+			{Name: "c", File: "c.go", AddressPattern: "1", Kind: "f"},
+			{Name: "a", File: "a.go", AddressPattern: "2", Kind: "f"},
+			{Name: "b", File: "b.go", AddressPattern: "3", Kind: "f"},
+		}
+		oneEntry := tagEntryBytes(items[0])
+		mem, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 8 << 20, State: 8 << 20})
+		testutil.FailErr(t, "new program memory", err)
+		baseSpills := &textutil.Spills{}
+		t.Cleanup(func() { _ = baseSpills.Close() })
+		rec := &recordingSpillStorage{inner: baseSpills}
+		h := newHarness(t, map[string]string{"tags": ""})
+		h.owners.Spills = rec
+		inv := &invocation{ctx: t.Context(), owners: h.owners}
+		ledger := newRTMemoryLedger(t.Context(), mem)
+		defer ledger.releaseAll()
+		cmp := func(a, b tagEntry) (int, error) { return strings.Compare(a.Name, b.Name), nil }
+		var out []string
+		err = spillSortAndEmitTags(inv, ledger, items, oneEntry*2, cmp, func(e tagEntry) error {
+			out = append(out, e.Name)
+			return nil
+		})
+		testutil.FailErr(t, "spillSortAndEmitTags", err)
+		if !slices.Equal(out, []string{"a", "b", "c"}) {
+			t.Fatalf("sorted output = %v, want [a b c]", out)
+		}
+		if mem.Peak().Working < oneEntry*2 {
+			t.Fatalf("Peak().Working = %d, want >= %d (two live buffers)", mem.Peak().Working, oneEntry*2)
+		}
+		if mem.InUse().Working != 0 {
+			t.Fatalf("leaked working memory: %d", mem.InUse().Working)
+		}
+	})
 }
 
 func TestReadtagsPinnedOracleCorpus(t *testing.T) {
