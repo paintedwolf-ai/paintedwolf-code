@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
@@ -30,6 +31,7 @@ const (
 type BranchEvidence struct {
 	Baseline, Overlay string
 	Checkpoint        *checkpoint.Manifest
+	Storage           *recovery.WorkingProof
 	Roots             []projectroot.RootRef
 }
 
@@ -68,7 +70,20 @@ func InspectBranch(ctx context.Context, root string, use BranchUse, evidence Bra
 			}
 			return out, nil
 		}
-	case SettleBranch, ReleaseEmptyBranch:
+	case ReleaseEmptyBranch:
+		if evidence.Storage != nil {
+			meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(root))
+			if err != nil {
+				return BranchChanges{}, err
+			}
+			if disconnectedMount(meta) {
+				if meta.LastPublishedCheckpointID != "" {
+					return BranchChanges{}, ErrBranchRetained
+				}
+				return accountBranchFiles(ctx, root, use, evidence)
+			}
+		}
+	case SettleBranch:
 	default:
 		return BranchChanges{}, fmt.Errorf("unknown worker branch use %d", use)
 	}
@@ -146,6 +161,11 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 			return BranchChanges{}, err
 		}
 		return BranchChanges{}, fmt.Errorf("%w: a folder appeared after eviction", ErrBranchRetained)
+	}
+	if disconnectedMount(meta) {
+		if err := verifyMountStorage(root, meta, evidence.Storage); err != nil {
+			return BranchChanges{}, err
+		}
 	}
 	identity, err := fspath.EntryIdentity(root)
 	if err != nil {

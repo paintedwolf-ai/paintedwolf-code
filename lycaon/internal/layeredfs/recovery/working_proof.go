@@ -1,6 +1,8 @@
 package recovery
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -12,6 +14,10 @@ import (
 type WorkingProof struct {
 	dir        os.FileInfo
 	checkpoint string
+	worker     string
+	view       string
+	backing    string
+	owner      *Coordinator
 }
 
 func inspectWorkingStorage(backing string, manifest checkpoint.Manifest) (*WorkingProof, error) {
@@ -35,4 +41,64 @@ func inspectWorkingStorage(backing string, manifest checkpoint.Manifest) (*Worki
 		return nil, err
 	}
 	return &WorkingProof{dir: info, checkpoint: manifest.CheckpointID}, nil
+}
+
+// ProveWorkerRelease is called under exclusive use, after disconnect and
+// before dropping ownership. Only a materialized child can lack a journal.
+func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string) (*WorkingProof, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	idents, err := c.ListMountIdentities(workerID)
+	if err != nil {
+		return nil, err
+	}
+	if len(idents) != 0 {
+		return nil, ErrUnresolvedSettlement
+	}
+	j, err := c.LoadWorkerJournal(workerID)
+	if errors.Is(err, os.ErrNotExist) {
+		return &WorkingProof{worker: workerID, owner: c}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if j.ActivePhase != "" || j.ActiveUnknownScope {
+		return nil, ErrUnresolvedSettlement
+	}
+	m, err := c.validatedLastCheckpoint(ctx, j)
+	if err != nil {
+		return nil, err
+	}
+	proof, err := inspectWorkingStorage(j.BackingDir, m)
+	if err != nil {
+		return nil, err
+	}
+	if proof == nil {
+		return nil, ErrEvictUnsealedWorkRefused
+	}
+	proof.owner, proof.worker, proof.view, proof.backing = c, workerID, j.ViewID, j.BackingDir
+	return proof, nil
+}
+
+// CoversMount ties the observation to the branch being surrendered.
+func (p *WorkingProof) CoversMount(view, checkpointID, backing string) bool {
+	return p != nil && p.dir != nil && p.view == view && p.checkpoint == checkpointID && p.backing == backing
+}
+
+func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
+	if j.WorkerID != p.worker || j.ViewID != p.view || j.LastPublishedCheckpointID != p.checkpoint ||
+		j.BackingDir != p.backing || j.ActivePhase != "" || j.ActiveUnknownScope {
+		return ErrUnresolvedSettlement
+	}
+	if p.backing != "" {
+		info, err := os.Lstat(p.backing)
+		if err != nil {
+			return err
+		}
+		if p.dir == nil || !os.SameFile(info, p.dir) {
+			return ErrEvictUnsealedWorkRefused
+		}
+	}
+	return nil
 }

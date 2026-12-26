@@ -181,6 +181,13 @@ func readAt(dirFD int, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, ErrWorkingStateUnusable
+	}
 	return io.ReadAll(f)
 }
 
