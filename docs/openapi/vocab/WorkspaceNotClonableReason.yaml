@@ -1,0 +1,12 @@
+name: WorkspaceNotClonableReason
+go_const_prefix: Workspace
+values:
+  - id: roots_span_volumes
+  - id: volume_cannot_clone
+  - id: volume_root_inside_attached_root
+    go: VolumeRootInsideAttached
+  - id: volume_root_unwritable
+  - id: volume_not_identified
+  - id: placement_folder_not_private
+  - id: placement_folder_unrecognized
+  - id: volume_ignores_ownership
