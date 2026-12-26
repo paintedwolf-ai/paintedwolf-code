@@ -40,35 +40,25 @@ func (c *countingProgressReader) Snapshot(context.Context, string) (progress.Sna
 	return progress.Snapshot{}, nil
 }
 
-type countingRevisionVerification struct {
-	revisionCalls int
-	gateCalls     int
+type countingWorkflowVerification struct {
+	gateCalls int
 }
 
-func (c *countingRevisionVerification) WorkflowGateState(context.Context, *api.Session, []api.Message) (bool, bool, bool, bool) {
+func (c *countingWorkflowVerification) WorkflowGateState(context.Context, *api.Session, []api.Message) (bool, bool, bool, bool) {
 	c.gateCalls++
 	return false, false, false, false
 }
 
-func (c *countingRevisionVerification) SourceVerifyCommand(context.Context, string) string {
+func (c *countingWorkflowVerification) SourceVerifyCommand(context.Context, string) string {
 	return ""
 }
 
-func (c *countingRevisionVerification) Revision(context.Context, string) (string, string) {
-	c.revisionCalls++
-	return "rev-1", "digest-1"
-}
-
-func (c *countingRevisionVerification) SourceEvidenceRoot(context.Context, *api.Session) string {
-	return "/tmp/repo"
-}
-
-func TestRunContextProjectsBatchWithoutTriggeringRevisionOrProgress(t *testing.T) {
+func TestRunContextProjectsBatchWithoutReadingTurnState(t *testing.T) {
 	sess := &api.Session{ID: "sess-batch-read"}
 	sessions := stubRunContextSessions{sess: sess}
 	transcript := &countingTranscript{}
 	prog := &countingProgressReader{}
-	ver := &countingRevisionVerification{}
+	ver := &countingWorkflowVerification{}
 	wfVars := stubBatchWorkflowVars{
 		vars: map[string]any{
 			"coordinator_batch": map[string]any{
@@ -98,14 +88,13 @@ func TestRunContextProjectsBatchWithoutTriggeringRevisionOrProgress(t *testing.T
 	if runCtx.BatchPhase != "dispatch" || runCtx.BatchSeq != 3 {
 		t.Fatalf("RunContext batch = (%q, %d), want (\"dispatch\", 3)", runCtx.BatchPhase, runCtx.BatchSeq)
 	}
-	if prog.calls != 0 || ver.revisionCalls != 0 || ver.gateCalls != 0 || transcript.reads != 0 {
-		t.Fatalf("RunContext triggered read-side effects: progress=%d revision=%d gate=%d transcript=%d, want all 0",
-			prog.calls, ver.revisionCalls, ver.gateCalls, transcript.reads)
+	if prog.calls != 0 || ver.gateCalls != 0 || transcript.reads != 0 {
+		t.Fatalf("RunContext triggered read-side effects: progress=%d gate=%d transcript=%d, want all 0",
+			prog.calls, ver.gateCalls, transcript.reads)
 	}
 
-	// Control: full turn-path ForSession still evaluates progress and verification revision.
-	_ = state.ForSession(t.Context(), sess)
-	if prog.calls == 0 || ver.revisionCalls == 0 {
-		t.Fatalf("ForSession control did not evaluate progress/revision: progress=%d revision=%d", prog.calls, ver.revisionCalls)
+	current := state.ForSession(t.Context(), sess)
+	if !current.WrapupGatesLoaded || !current.ProgressMissing || prog.calls == 0 || ver.gateCalls == 0 || transcript.reads == 0 {
+		t.Fatalf("full turn state missing progress or gates: progress=%d gate=%d transcript=%d", prog.calls, ver.gateCalls, transcript.reads)
 	}
 }

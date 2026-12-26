@@ -225,7 +225,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
 	}
 	bound := boundaryTime(history)
-	currentRevision, currentRootDigest := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	var currentRevision, currentRootDigest string
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
 		return false, false, false
@@ -256,6 +256,10 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 			if !commandsurface.SameCommandLine(cmd, declared) || cwd != "." {
 				continue
 			}
+		}
+		// Settle once, only when there is an eligible check to compare.
+		if attempts == 0 {
+			currentRevision, currentRootDigest = m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
 		}
 		attempts++
 		revision, _ := rec.Artifacts["source_revision"].(string)
