@@ -176,8 +176,7 @@ func (a editorDocumentsAdapter) ApplyAgentEdits(ctx context.Context, projectID s
 func (a editorDocumentsAdapter) PreviewAgentEdits(ctx context.Context, projectID string, edits []tools.EditorDocumentEdit) ([]tools.EditorDocumentPreview, error) {
 	inputs := make([]editordoc.AgentEdit, len(edits))
 	for i, edit := range edits {
-		inputs[i] = editordoc.AgentEdit{ProjectID: projectID, DocumentID: edit.DocumentID,
-			ExpectedRevision: edit.ExpectedRevision, Content: edit.Content, Encoding: edit.Encoding, EOL: edit.EOL, OperationID: edit.OperationID, Pin: executionPin(edit.Pin)}
+		inputs[i] = agentEdit(projectID, edit)
 	}
 	previews, err := a.service.PreviewAgentEdits(ctx, inputs)
 	if err != nil {
