@@ -372,25 +372,25 @@ func TestJobColumnValidationAndOwnership(t *testing.T) {
 		}
 	}
 
-	if err := baseSpec().validate([]string{"path", "task_id"}); err != nil {
+	if err := baseSpec().validate(); err != nil {
 		t.Fatalf("valid job column spec rejected: %v", err)
 	}
 
 	nonHost := baseSpec()
 	nonHost.Columns["task_id"] = WriteColumnSpec{Authority: ColumnAgent}
-	if err := nonHost.validate([]string{"path", "task_id"}); err == nil {
+	if err := nonHost.validate(); err == nil {
 		t.Fatal("expected error for non-host job column")
 	}
 
 	ownRows := baseSpec()
 	ownRows.OwnRows = true
-	if err := ownRows.validate([]string{"path", "task_id"}); err == nil {
+	if err := ownRows.validate(); err == nil {
 		t.Fatal("expected error for job column combined with OwnRows")
 	}
 
 	nonWorker := baseSpec()
 	nonWorker.Operations[0].Owner = []WriteOwnerRule{{Role: OwnerCoordinatorSession}}
-	if err := nonWorker.validate([]string{"path", "task_id"}); err == nil {
+	if err := nonWorker.validate(); err == nil {
 		t.Fatal("expected error for non-worker owner on job column relation")
 	}
 
