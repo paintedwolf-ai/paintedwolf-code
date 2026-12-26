@@ -67,8 +67,10 @@ pattern: pipeline
 pipeline:
   stages:
     - name: prep
+      label: Prep
       profile: path-explorer
     - name: build
+      label: Build
       profile: code-reviewer
       input_from: [prep]
 `

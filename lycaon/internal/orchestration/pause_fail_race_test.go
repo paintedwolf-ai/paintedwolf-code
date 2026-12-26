@@ -346,20 +346,21 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 				Task:    "partial supervisor",
 				Supervisor: &orchestration.SupervisorSpec{
 					Strategy:   orchestration.TeamStrategySequential,
-					ProfileIDs: []string{"path-explorer", "code-reviewer", "researcher"},
+					ProfileIDs: []string{"path-explorer", "code-reviewer", orchestration.ProfileRepoResearcher},
 				},
 			},
 			seedUnits: []orchestration.TopologyUnit{
 				{ID: "u-sup", WorkID: "Supervisor", AgentType: "path-explorer", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
 				{ID: "u-w1", WorkID: "code-reviewer", AgentType: "code-reviewer", ParentID: "u-sup", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
-				{ID: "u-w2", WorkID: "researcher", AgentType: "researcher", ParentID: "u-sup", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
+				{ID: "u-w2", WorkID: orchestration.ProfileRepoResearcher, AgentType: orchestration.ProfileRepoResearcher, ParentID: "u-sup", Prompt: "partial supervisor", Phase: "prep", Status: api.LegStatusPending},
 			},
 		},
 		{
 			name: "fan_out",
 			spec: orchestration.TopologySpec{
-				Pattern: orchestration.TopologyFanOut,
-				Task:    "partial fan_out",
+				Pattern:       orchestration.TopologyFanOut,
+				Task:          "partial fan_out",
+				WorkspaceMode: orchestration.WorkspaceModeShared,
 				FanOut: &orchestration.FanOutSpec{
 					ProfileID: "path-explorer",
 					Subtasks:  []string{"one", "two"},
@@ -373,8 +374,9 @@ func TestPartialBatchCreationRestartCreatesMissingWorkersForAllPatterns(t *testi
 		{
 			name: "pack",
 			spec: orchestration.TopologySpec{
-				Pattern: orchestration.TopologyPack,
-				Task:    "partial pack",
+				Pattern:       orchestration.TopologyPack,
+				Task:          "partial pack",
+				WorkspaceMode: orchestration.WorkspaceModeShared,
 				Pack: &orchestration.PackSpec{
 					ProfileID: "path-explorer",
 					Count:     2,
@@ -489,12 +491,12 @@ const supervisorWorkflowYAML = `
 id: sup-flow
 version: 1.0.0
 name: Supervisor Flow
-topology_id: sup-topo
+topology: sup-topo
 phases:
   - id: coordinate
     activity_label: Coordinate
     bind_topology_stage: supervisor
-    gates: [topology_stage_complete]
+    complete_when: topology_stage_complete
     next: done
   - id: done
     activity_label: Done
