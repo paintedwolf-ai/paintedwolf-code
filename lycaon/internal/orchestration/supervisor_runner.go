@@ -117,8 +117,12 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 		if key == supervisorWorkID {
 			return supervisorUnit
 		}
-		return buildSupervisorWorkerUnit(key, supervisorUnit.ID, task, phase)
-	}, state, false)
+		parentID := supervisorUnit.ID
+		if restoredParent := state.stageUnits[supervisorWorkID]; restoredParent != "" {
+			parentID = restoredParent
+		}
+		return buildSupervisorWorkerUnit(key, parentID, task, phase)
+	}, state)
 	if err != nil {
 		return nil, err
 	}
@@ -174,6 +178,10 @@ func (o *OrchestratorImpl) runSupervisor(ctx context.Context, req RunRequest, wf
 			AgentID: profileID,
 			Output:  state.outputs[profileID],
 		})
+	}
+
+	if err := o.markTopologyPatternComplete(ctx, state, TopologyBindStageSupervisor, finalOutput, ""); err != nil {
+		return nil, err
 	}
 
 	return &RunResult{

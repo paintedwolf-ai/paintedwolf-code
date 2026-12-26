@@ -81,6 +81,7 @@ func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[s
 // completes the run.
 func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func()) (*api.WorkflowRun, error) {
 	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
+	before := *run
 	prevPhase := run.CurrentPhase
 	command := runstate.CommandFromContext(ctx, "auto_advance", struct {
 		Phase string `json:"phase"`
@@ -112,12 +113,12 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			ReviewSpawnFilter: m.ReviewSpawnFilter,
 		})
 		if err != nil {
-			return nil, err
+			return &before, err
 		}
 		if def, ok := manifest.PhaseByID(next); ok {
 			vars, err = m.Approvals.AutoApproveOnPhase(ctx, run, manifest, def, vars)
 			if err != nil {
-				return nil, err
+				return &before, err
 			}
 		}
 		now := time.Now().UTC()
@@ -145,7 +146,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			messages = append(messages, boundary)
 		}
 		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
-			return nil, err
+			return &before, err
 		}
 		if releaseVars != nil {
 			releaseVars()
@@ -273,11 +274,14 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 			return run, nil
 		}
 		previousPhase := run.CurrentPhase
-		var err error
-		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
+		nextRun, err := m.tryAutoAdvanceOne(ctx, run.ID)
 		if err != nil {
-			return nil, err
+			if nextRun != nil {
+				return nextRun, err
+			}
+			return run, err
 		}
+		run = nextRun
 		if run.CurrentPhase == previousPhase || run.Status.IsTerminal() {
 			return run, nil
 		}
@@ -293,7 +297,7 @@ func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.Workfl
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
 	if err != nil {
-		return nil, err
+		return run, err
 	}
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }
@@ -346,7 +350,7 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
 				unlockVars()
 				if err := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); err != nil {
-					return nil, err
+					return run, err
 				}
 				return run, nil
 			}
@@ -378,5 +382,5 @@ func (m *Service) holdAutoAdvance(ctx context.Context, run *api.WorkflowRun, che
 			"run_id", run.ID, "phase", run.CurrentPhase, "err", check.refusal)
 		return run, fmt.Errorf("evaluate phase gate for run %s phase %s: %w", run.ID, run.CurrentPhase, check.refusal)
 	}
-	return nil, check.refusal
+	return run, check.refusal
 }

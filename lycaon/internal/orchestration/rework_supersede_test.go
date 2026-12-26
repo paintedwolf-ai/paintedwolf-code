@@ -67,9 +67,9 @@ pattern: pipeline
 pipeline:
   stages:
     - name: prep
-      agent_profile: path-explorer
+      profile: path-explorer
     - name: build
-      agent_profile: code-reviewer
+      profile: code-reviewer
       input_from: [prep]
 `
 

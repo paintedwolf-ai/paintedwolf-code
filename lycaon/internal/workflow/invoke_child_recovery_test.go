@@ -268,3 +268,76 @@ func TestInvokeChildFailsBeforeStoringOnParentVarsReadError(t *testing.T) {
 		t.Fatalf("child stored despite parent vars read error: %+v", child)
 	}
 }
+
+func TestRecoveryHoldPreservesSavedVarsWhenVarsReadFails(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "recovery-hold-vars-preserve.db")
+	sessStore := store.NewSQL(sqlDB)
+	dir := t.TempDir()
+	blueprintStore := blueprinttest.NewFileStore(dir)
+	blueprintMgr := blueprint.NewManager(blueprintStore)
+	reg, err := workflowdef.RegistryFromDirs("")
+	testutil.FailErr(t, "RegistryFromDirs", err)
+	wfStore := testRunStore(t, sqlDB)
+	mgr := NewManager(wfStore, sessStore, reg, nil)
+	WireBlueprintDepsForTest(mgr, dir)
+	setTestRegistry(t, mgr, blueprintMgr, conditionstest.DependenciesWithEvidence())
+	testdbseed.InsertProjectRoot(t, sqlDB, testdbseed.DefaultProjectID, dir)
+
+	sess, err := sessStore.Sessions.Create(ctx, api.CreateSessionRequest{}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create session", err)
+	run, err := mgr.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "preserve saved values",
+	})
+	testutil.FailErr(t, "start plan", err)
+	run = completePlanIntakeT(ctx, t, mgr, run)
+	seedValidPlanContent(t, blueprintMgr, run.BlueprintPath)
+	run, err = advancePlanToApprovePhase(ctx, mgr, run)
+	testutil.FailErr(t, "advance to approve", err)
+
+	var varsBefore string
+	testutil.FailErr(t, "read vars_json before recovery", sqlDB.QueryRowContext(ctx, `SELECT vars_json FROM workflow_runs WHERE id = ?`, run.ID).Scan(&varsBefore))
+	if varsBefore == "" || varsBefore == "{}" {
+		t.Fatalf("expected non-empty saved vars_json before recovery, got %q", varsBefore)
+	}
+
+	origRuns := mgr.Children.Runs
+	readErr := errors.New("transient vars_json read outage")
+	mgr.Children.Runs = &failScaffoldVarsRuns{RunsRepository: origRuns, failID: run.ID, err: readErr}
+
+	recovery := bootrecovery.New()
+	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{
+		Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
+		Run: mgr.Children.RecoverTerminalChildren,
+	}))
+	report, err := recovery.Run(ctx, bootrecovery.PhaseServe)
+	testutil.FailErr(t, "serve recovery must not fail startup", err)
+	if len(report.Outcomes) != 1 || report.Outcomes[0].Err != nil {
+		t.Fatalf("recovery report = %+v, want OK", report)
+	}
+
+	got, err := wfStore.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "get held run", err)
+	if got.Status != api.WorkflowRunStatusPaused || !strings.Contains(got.PauseReason, readErr.Error()) {
+		t.Fatalf("held run = (%q, %q), want paused with %q", got.Status, got.PauseReason, readErr.Error())
+	}
+
+	var varsAfter string
+	testutil.FailErr(t, "read vars_json after recovery hold", sqlDB.QueryRowContext(ctx, `SELECT vars_json FROM workflow_runs WHERE id = ?`, run.ID).Scan(&varsAfter))
+	if varsAfter != varsBefore {
+		t.Fatalf("recovery hold modified vars_json:\n got: %s\nwant: %s", varsAfter, varsBefore)
+	}
+
+	// Restore readable storage; run resumes and continues with its saved values intact.
+	mgr.Children.Runs = origRuns
+	resumed, err := mgr.Controls.Resume(ctx, run.ID)
+	testutil.FailErr(t, "resume held run", err)
+	if resumed.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("resumed status = %q, want running", resumed.Status)
+	}
+	varsResumed, err := wfStore.Runs.GetScaffoldVars(ctx, run.ID)
+	testutil.FailErr(t, "get scaffold vars after resume", err)
+	if reqState, ok := runstate.RequestStateFromVars(varsResumed); !ok || reqState.Text != "preserve saved values" {
+		t.Fatalf("saved request lost after recovery hold: ok=%v req=%+v", ok, reqState)
+	}
+}

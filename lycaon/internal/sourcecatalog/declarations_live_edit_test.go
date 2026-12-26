@@ -260,15 +260,23 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 	}
 	writeInPlace(t, targetPath, "DECL function BravoTwo\n")
 	waitDeclarationNames(t, "first process edit", first, root, FileScope{}, ext1, "BravoTwo", "SteadySym")
-	// Flush the platform watcher and debouncer so no trailing event from the
-	// first edit can arrive after the second process opens.
-	if st := repochange.SettleRootStatus(t.Context(), rootDir, 5*time.Second); st != repochange.SettleQuiet {
-		t.Fatalf("settle root after first edit = %v, want SettleQuiet", st)
+	// Flush the platform watcher and debouncer. On platforms with barrier
+	// ordering, SettleQuiet proves no trailing event from the first edit can
+	// arrive after the second process opens; elsewhere SettleUnproven allows a
+	// late notice for target.go while unchanged.go remains untouched.
+	wantSettle := repochange.SettleUnproven
+	if repochange.PlatformBarrierOrdered {
+		wantSettle = repochange.SettleQuiet
+	}
+	if st := repochange.SettleRootStatus(t.Context(), rootDir, 5*time.Second); st != wantSettle {
+		t.Fatalf("settle root after first edit = %v, want %v (ordered=%v)", st, wantSettle, repochange.PlatformBarrierOrdered)
 	}
 	stopFirst()
 	testutil.FailErr(t, "close first trees", first.Trees.Drain(t.Context()))
 
-	// Second process: open without any change — parses nothing.
+	// Second process: open without any change. When barrier order is proven,
+	// nothing is parsed; otherwise a late notice for target.go may re-read it
+	// while unchanged.go is never parsed and returned names stay accurate.
 	second := New()
 	second.Trees.treeDir = treeDir
 	t.Cleanup(func() { testutil.FailErr(t, "drain second catalog", second.Drain(context.Background())) })
@@ -277,8 +285,11 @@ func TestLiveWatcherRestartPreservesReuseAndHonorsNewInvalidation(t *testing.T) 
 	if got := queryDeclarationNames(t, second, root, FileScope{}, ext2); !slices.Equal(got, []string{"BravoTwo", "SteadySym"}) {
 		t.Fatalf("reopened symbols = %v, want [BravoTwo SteadySym]", got)
 	}
-	if ext2.count("target.go") != 0 || ext2.count("unchanged.go") != 0 {
-		t.Fatalf("reopen without change parsed target=%d unchanged=%d, want 0, 0", ext2.count("target.go"), ext2.count("unchanged.go"))
+	if ext2.count("unchanged.go") != 0 {
+		t.Fatalf("reopen without change parsed unchanged.go %d times, want 0", ext2.count("unchanged.go"))
+	}
+	if repochange.PlatformBarrierOrdered && ext2.count("target.go") != 0 {
+		t.Fatalf("reopen without change parsed target.go %d times, want 0 (ordered=true)", ext2.count("target.go"))
 	}
 
 	// Write in place with same byte length and restored mtime (renamed symbol),

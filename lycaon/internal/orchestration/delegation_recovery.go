@@ -14,8 +14,8 @@ type restoredBatch struct {
 	Missing []string
 }
 
-// ensureWorkflowBatch restores an existing workflow batch (creating missing
-// units when allowMissing is true) or creates a new batch when none exists.
+// ensureWorkflowBatch restores an existing workflow batch (creating any missing
+// units) or creates a new batch when none exists.
 func (o *OrchestratorImpl) ensureWorkflowBatch(
 	ctx context.Context,
 	existingBatchID string,
@@ -23,7 +23,6 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 	keys []string,
 	buildUnit func(key string) TopologyUnit,
 	state *runState,
-	allowMissing bool,
 ) (string, []string, error) {
 	batchID := strings.TrimSpace(existingBatchID)
 	if batchID == "" && batch.WorkflowRunID != "" {
@@ -39,9 +38,6 @@ func (o *OrchestratorImpl) ensureWorkflowBatch(
 			return "", nil, err
 		}
 		if len(restored.Missing) > 0 {
-			if !allowMissing {
-				return "", nil, fmt.Errorf("stored topology batch lacks work key %q", restored.Missing[0])
-			}
 			if strings.TrimSpace(batch.ProjectID) == "" {
 				return "", nil, fmt.Errorf("project_id required in RunRequest.Input")
 			}
