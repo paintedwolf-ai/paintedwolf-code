@@ -45,8 +45,7 @@ func (s *MergeService) snapshotPromoteTargets(
 		return nil, nil
 	}
 	out := make(map[string]promoteTarget, len(paths))
-	for _, raw := range paths {
-		p := strings.TrimSpace(raw)
+	for _, p := range paths {
 		if p == "" {
 			continue
 		}
@@ -113,7 +112,7 @@ func (s *MergeService) holdPromotedDocuments(ctx context.Context, task *api.Work
 	}
 	refs := make([]editordoc.PathRef, 0, len(applied))
 	for _, raw := range applied {
-		if target, ok := targets[strings.TrimSpace(raw)]; ok && target.abs != "" {
+		if target, ok := targets[raw]; ok && target.abs != "" {
 			refs = append(refs, editordoc.PathRef{RootID: target.rootID, Path: target.relPath})
 		}
 	}
@@ -186,7 +185,7 @@ func (s *MergeService) promotedSourceFacts(
 		documents: documents,
 	}
 	for _, raw := range ordered {
-		target, ok := targets[strings.TrimSpace(raw)]
+		target, ok := targets[raw]
 		if !ok || target.abs == "" {
 			continue
 		}
@@ -289,8 +288,7 @@ func orderAppliedByFirstWrite(
 	}
 	pending := make([]string, 0, len(applied))
 	seen := make(map[string]struct{}, len(applied))
-	for _, raw := range applied {
-		p := strings.TrimSpace(raw)
+	for _, p := range applied {
 		if p == "" {
 			continue
 		}
@@ -310,7 +308,6 @@ func orderAppliedByFirstWrite(
 	out := make([]string, 0, len(pending))
 	claimed := make(map[string]struct{}, len(pending))
 	for _, p := range firstWrite {
-		p = strings.TrimSpace(p)
 		if _, ok := seen[p]; !ok {
 			continue
 		}

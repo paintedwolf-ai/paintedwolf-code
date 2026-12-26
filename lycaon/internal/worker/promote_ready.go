@@ -144,12 +144,12 @@ func readyResolutionsToPromote(auto []api.WorkerReadyResolution, autoOnly bool) 
 func unionPromoteResolutions(a, b []api.WorkerPromoteResolution) []api.WorkerPromoteResolution {
 	byPath := map[string]api.WorkerPromoteResolution{}
 	for _, r := range a {
-		if p := strings.TrimSpace(r.Path); p != "" {
+		if p := r.Path; p != "" {
 			byPath[p] = r
 		}
 	}
 	for _, r := range b {
-		if p := strings.TrimSpace(r.Path); p != "" {
+		if p := r.Path; p != "" {
 			byPath[p] = r
 		}
 	}

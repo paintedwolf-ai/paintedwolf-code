@@ -354,7 +354,6 @@ func normalizeMergePaths(ctx context.Context, paths []string, task api.WorkerTas
 	seen := map[string]struct{}{}
 	var out []string
 	add := func(p string) {
-		p = strings.TrimSpace(p)
 		if p == "" {
 			return
 		}

@@ -68,7 +68,7 @@ func viewMatchesBoundary(view *managedView, cleanDir string) bool {
 }
 
 func lookupActiveView(rootOrBranchDir, workerID string) (*Manager, *managedView, bool, error) {
-	cleanDir := canonicalCleanPath(strings.TrimSpace(rootOrBranchDir))
+	cleanDir := canonicalCleanPath(rootOrBranchDir)
 	cleanWorker := strings.TrimSpace(workerID)
 
 	activeViewsMu.RLock()
@@ -109,7 +109,7 @@ func lookupManagerView(mgr *Manager, rootOrBranchDir, workerID string) (*managed
 	if mgr == nil {
 		return nil, false, nil
 	}
-	cleanDir := canonicalCleanPath(strings.TrimSpace(rootOrBranchDir))
+	cleanDir := canonicalCleanPath(rootOrBranchDir)
 	cleanWorker := strings.TrimSpace(workerID)
 
 	mgr.mu.RLock()

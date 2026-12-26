@@ -284,7 +284,7 @@ func TestProjectWatchSuppressesPublishedWriteEcho(t *testing.T) {
 	w := &projectWatch{callbacks: &workscope.Group{}, projectID: "write-echo", roots: []RootSpec{root}}
 	w.changes = newChangeConverger(time.Hour, time.Hour, w.flushExternalChanges)
 	t.Cleanup(func() { w.changes.close(t.Context()) })
-	for _, name := range []string{"host.txt", "external.txt"} {
+	for _, name := range []string{"host.txt", " host.txt"} {
 		testutil.FailErr(t, "write fixture", os.WriteFile(filepath.Join(root.Path, name), []byte("content"), 0o644))
 	}
 	Emit(t.Context(), Change{
@@ -292,11 +292,11 @@ func TestProjectWatchSuppressesPublishedWriteEcho(t *testing.T) {
 		WorkspaceKind: api.SourceWorkspaceKindProject, Path: "host.txt", AbsPath: filepath.Join(root.Path, "host.txt"),
 		Op: api.SourceChangeOpWrite, Origin: api.SourceChangeOriginUser,
 	})
-	w.observe(t.Context(), watcherReport(root.Path, "host.txt", "external.txt"))
+	w.observe(t.Context(), watcherReport(root.Path, "host.txt", " host.txt"))
 	w.changes.close(t.Context())
 	events := cap.events()
 	if len(events) != 2 || events[0].Path != "host.txt" || events[0].Origin != api.SourceChangeOriginUser ||
-		events[1].Path != "external.txt" || events[1].Origin != api.SourceChangeOriginExternal {
+		events[1].Path != " host.txt" || events[1].Origin != api.SourceChangeOriginExternal {
 		t.Fatalf("published events = %+v", events)
 	}
 }
