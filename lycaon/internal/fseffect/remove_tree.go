@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path"
 )
 
 // TreeEntry is one planned entry in a tree snapshot, in deterministic copy order.
@@ -25,6 +26,7 @@ type TreeRemoval struct {
 	ContinuePastFailures bool
 	// Entries, when supplied, permits only the listed descendants and content.
 	Entries map[string]TreeEntry
+	Nonce   string
 }
 
 // RemoveTreeGuarded deletes a tree that is still expected and stops at the
@@ -46,7 +48,7 @@ func (r TreeRemoval) keep(kept *error, err error) error {
 }
 
 func (r TreeRemoval) permitsDirectory(rel string) bool {
-	return r.Entries == nil || rel == "." || r.Entries[rel].Kind == "dir"
+	return r.Entries == nil || r.Entries[rel].Kind == "dir"
 }
 
 func (entry TreeEntry) verifyFile(target Target) error {
@@ -70,4 +72,11 @@ func (entry TreeEntry) verifyFile(target Target) error {
 		return ErrPostcondition
 	}
 	return nil
+}
+
+// RemovalPath lets recovery identify an interrupted conditional unlink without
+// extending the original basename or claiming an unrelated temporary file.
+func (entry TreeEntry) RemovalPath(nonce string) string {
+	sum := sha256.Sum256([]byte(nonce + "\x00" + entry.Rel))
+	return path.Join(path.Dir(entry.Rel), ".paintedwolf-remove-"+hex.EncodeToString(sum[:16]))
 }

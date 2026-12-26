@@ -99,13 +99,17 @@ func removeConditionally(parent *openedParent, verify func(*openedParent) error)
 	if err != nil {
 		return err
 	}
+	return removeAtQuarantine(parent, quarantine, verify)
+}
+
+func removeAtQuarantine(parent *openedParent, quarantine string, verify func(*openedParent) error) error {
 	parentFD := parent.fd
 	directory, err := fspath.EntryIdentityAt(parentFD, ".")
 	if err != nil {
 		return fmt.Errorf("identify removal parent: %w", err)
 	}
 	held := holdStaging(directory, quarantine)
-	if err := unix.Renameat(parentFD, parent.name, parentFD, quarantine); err != nil {
+	if err := renameNoReplace(parentFD, parent.name, parentFD, quarantine); err != nil {
 		held.abandon()
 		return fmt.Errorf("stage removal: %w", err)
 	}
@@ -152,7 +156,7 @@ func unusedRemoveName(parent *openedParent) (string, error) {
 		if _, err := rand.Read(nonce[:]); err != nil {
 			return "", fmt.Errorf("randomize removal: %w", err)
 		}
-		name := "." + parent.name + "." + hex.EncodeToString(nonce[:]) + ".remove"
+		name := ".paintedwolf-remove-" + hex.EncodeToString(nonce[:])
 		var st unix.Stat_t
 		err := unix.Fstatat(parent.fd, name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if errors.Is(err, unix.ENOENT) {

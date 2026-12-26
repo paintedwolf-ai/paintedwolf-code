@@ -5,9 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bloblifecycle"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
 )
@@ -24,7 +26,7 @@ func TestRemovalRequiresAnotherReadableCopy(t *testing.T) {
 		{"staged", string(PromotionStaged), true, false},
 		{"installed", string(PromotionInstalled), true, false},
 	} {
-		for _, state := range []string{"missing", "empty", "unreadable"} {
+		for _, state := range []string{"missing", "empty", "unreadable", "alias"} {
 			t.Run(step.name+"/"+state, func(t *testing.T) {
 				f, reg := newPromotionCrashFixture(t)
 				stopPromotionAt(t, f, reg, step.write, step.written)
@@ -32,6 +34,8 @@ func TestRemovalRequiresAnotherReadableCopy(t *testing.T) {
 				backup := f.source + ".backup"
 				testutil.FailErr(t, "move original", os.Rename(f.source, backup))
 				switch state {
+				case "alias":
+					testutil.FailErr(t, "link to only copy", os.Symlink(stage, f.source))
 				case "empty":
 					testutil.FailErr(t, "empty draft", os.Mkdir(f.source, 0o700))
 				case "unreadable":
@@ -174,6 +178,54 @@ func TestRemovalObservesChangesDuringArchiveRead(t *testing.T) {
 			if string(got) != "late" {
 				t.Fatalf("retained text = %q", got)
 			}
+		})
+	}
+}
+
+func TestRemovalRecoversBetweenRenameAndUnlink(t *testing.T) {
+	for _, change := range []string{"unchanged", "edited", "recreated"} {
+		t.Run(change, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			name := strings.Repeat("x", 240)
+			testutil.FailErr(t, "write long name", os.WriteFile(filepath.Join(f.source, name), []byte("draft"), 0o600))
+			var err error
+			f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+			testutil.FailErr(t, "updated draft", err)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+			reg = f.reopen(t)
+			p, err := reg.GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "load promotion", err)
+			engine := NewPromotionEngine(reg, nil)
+			var held string
+			original := filepath.Join(p.StagePath, "idea.txt")
+			engine.stageHooks = &stageTestHooks{removeTree: func(path string) error {
+				state, err := loadStageState(p)
+				testutil.FailErr(t, "read removal state", err)
+				entry := fseffect.TreeEntry{Rel: "idea.txt"}
+				held = filepath.Join(path, entry.RemovalPath(state.TempName))
+				testutil.FailErr(t, "stage conditional unlink", os.Rename(original, held))
+				return errPromotionCrash
+			}}
+			if _, err := engine.Cancel(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("interrupted cancellation returned %v", err)
+			}
+			switch change {
+			case "edited":
+				testutil.FailErr(t, "edit held entry", os.WriteFile(held, []byte("changed"), 0o600))
+			case "recreated":
+				testutil.FailErr(t, "recreate original", os.WriteFile(original, []byte("idea"), 0o600))
+			}
+			_, err = f.recover(t)
+			if change == "unchanged" {
+				testutil.FailErr(t, "finish interrupted removal", err)
+				assertCanceledDraft(t, f, f.reopen(t))
+				return
+			}
+			if err == nil {
+				t.Fatal("recovery removed a changed tree")
+			}
+			_, err = os.Stat(held)
+			testutil.FailErr(t, "preserve held entry", err)
 		})
 	}
 }

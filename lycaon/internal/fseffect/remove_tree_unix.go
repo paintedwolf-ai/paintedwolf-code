@@ -3,8 +3,6 @@
 package fseffect
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -34,7 +32,7 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 	return fsyncFD(parent.fd)
 }
 
-func (r TreeRemoval) removeAt(parent int, name, rel, expected string) error {
+func (r TreeRemoval) removeAt(parent int, name, rel, expected string) (result error) {
 	var stat unix.Stat_t
 	if err := unix.Fstatat(parent, name, &stat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return err
@@ -70,9 +68,19 @@ func (r TreeRemoval) removeAt(parent int, name, rel, expected string) error {
 			return ErrPostcondition
 		}
 	}
+	if r.Entries != nil && os.FileMode(opened.Mode).Perm() != r.Entries[rel].Mode {
+		return ErrPostcondition
+	}
 	if opened.Mode&0o700 != 0o700 {
 		if err := unix.Fchmod(fd, uint32(opened.Mode)|0o700); err != nil {
 			return err
+		}
+		if r.Entries != nil {
+			defer func() {
+				if result != nil {
+					result = errors.Join(result, unix.Fchmod(fd, uint32(opened.Mode)))
+				}
+			}()
 		}
 	}
 	var kept error
@@ -102,28 +110,41 @@ func (r TreeRemoval) removeAt(parent int, name, rel, expected string) error {
 	if stat.Dev != opened.Dev || stat.Ino != opened.Ino {
 		return ErrPostcondition
 	}
-	return unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)
+	err = unix.Unlinkat(parent, name, unix.AT_REMOVEDIR)
+	if errors.Is(err, unix.ENOTEMPTY) {
+		return errors.Join(ErrPostcondition, err)
+	}
+	return err
 }
 
 func (r TreeRemoval) removePlannedLeaf(fd int, name, rel string, mode uint32) error {
 	entry := r.Entries[rel]
 	parent := &openedParent{fd: fd, name: name}
-	switch {
-	case entry.Kind == "file" && mode == unix.S_IFREG:
-		return removeConditionally(parent, func(staged *openedParent) error {
-			var st unix.Stat_t
-			if err := unix.Fstatat(staged.fd, staged.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-				return err
-			}
-			if st.Mode&unix.S_IFMT != unix.S_IFREG {
-				return ErrPostcondition
-			}
-			return entry.verifyFile(targetAt{parent: staged})
-		})
-	case entry.Kind == "symlink" && mode == unix.S_IFLNK:
-		sum := sha256.Sum256([]byte(entry.Target))
-		return removeLinkConditionally(parent, hex.EncodeToString(sum[:]))
-	default:
+	if !(entry.Kind == "file" && mode == unix.S_IFREG || entry.Kind == "symlink" && mode == unix.S_IFLNK) {
 		return ErrPostcondition
 	}
+	verify := func(staged *openedParent) error {
+		var st unix.Stat_t
+		if err := unix.Fstatat(staged.fd, staged.name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			return err
+		}
+		if uint32(st.Mode&unix.S_IFMT) != mode {
+			return ErrPostcondition
+		}
+		if mode == unix.S_IFREG {
+			return entry.verifyFile(targetAt{parent: staged})
+		}
+		target, err := readLinkAt(staged.fd, staged.name)
+		if err != nil {
+			return err
+		}
+		if target != entry.Target {
+			return ErrPostcondition
+		}
+		return nil
+	}
+	if r.Nonce == "" {
+		return removeConditionally(parent, verify)
+	}
+	return removeAtQuarantine(parent, path.Base(entry.RemovalPath(r.Nonce)), verify)
 }
