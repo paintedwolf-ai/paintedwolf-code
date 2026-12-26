@@ -382,9 +382,10 @@ func mergeFallbackOrigins(prev, next []evidence.FileOrigin) []evidence.FileOrigi
 			}
 			index[key] = len(merged)
 			merged = append(merged, evidence.FileOrigin{
-				Path:   entry.Path,
-				URLs:   urls,
-				Folder: entry.Folder,
+				Path:                entry.Path,
+				URLs:                urls,
+				Folder:              entry.Folder,
+				ObservedCustodySeqs: entry.ObservedCustodySeqs,
 			})
 		}
 	}
