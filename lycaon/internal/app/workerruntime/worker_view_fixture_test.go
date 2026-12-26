@@ -170,14 +170,20 @@ func (f *engineFixture) claimMountedWorker() *api.WorkerTask {
 	if claimed.ID != id || claimed.WorkspaceRoot == "" {
 		f.t.Fatalf("claimed %+v", claimed)
 	}
+	f.recordConnection(claimed)
+	return claimed
+}
+
+func (f *engineFixture) recordConnection(claimed *api.WorkerTask) {
+	f.t.Helper()
+	viewID := f.liveView(claimed.WorkspaceRoot).ViewID
 	projectKey := filepath.Base(filepath.Dir(claimed.WorkspaceRoot))
 	testutil.FailErr(f.t, "record connection", adapter.WriteRecordedConnection(
-		filepath.Join(enginepaths.WorkerBranchesRootUnder(f.stateRoot), ".adapter", projectKey, claimed.ID),
+		filepath.Join(enginepaths.WorkerBranchesRootUnder(f.stateRoot), ".adapter", projectKey, viewID),
 		adapter.RecordedConnection{
-			AdapterID: adapter.AdapterFUSELinux, ViewID: claimed.ID, RootID: fixtureRootID, MountPath: claimed.WorkspaceRoot,
-			FSName: "lycaon-" + claimed.ID + "-" + fixtureRootID, DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			AdapterID: adapter.AdapterFUSELinux, ViewID: viewID, RootID: fixtureRootID, MountPath: claimed.WorkspaceRoot,
+			FSName: "lycaon-" + viewID + "-" + fixtureRootID, DevMajorMinor: "0:999", Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
 		}))
-	return claimed
 }
 
 func (f *engineFixture) liveView(root string) *adapter.PreparedView {
