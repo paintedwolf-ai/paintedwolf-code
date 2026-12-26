@@ -189,10 +189,12 @@ func (f *namedWait) checkActive() {
 
 func (f *namedWait) checkOutcome(want awaitstore.Outcome) {
 	f.t.Helper()
-	lease, found, err := f.leases.LatestResumeCandidate(f.t.Context(), "parent")
-	testutil.FailErr(f.t, "read wait outcome", err)
-	winner := lease.Winner
-	if !found || winner.Outcome != want || winner.Kind != "next_worker_done" || len(winner.Handles) != 1 || winner.Handles[0] != "reader" {
+	var raw string
+	err := f.db.QueryRowContext(f.t.Context(), "SELECT winner_json FROM wait_leases WHERE session_id=? AND status='resolved'", "parent").Scan(&raw)
+	testutil.FailErr(f.t, "read named lease outcome", err)
+	var winner awaitstore.Condition
+	testutil.FailErr(f.t, "decode named lease outcome", json.Unmarshal([]byte(raw), &winner))
+	if winner.Outcome != want || winner.Kind != "next_worker_done" || len(winner.Handles) != 1 || winner.Handles[0] != "reader" {
 		f.t.Fatalf("named lease winner=%+v, expected %s for reader", winner, want)
 	}
 }
