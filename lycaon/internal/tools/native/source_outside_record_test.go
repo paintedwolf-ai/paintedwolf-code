@@ -211,10 +211,16 @@ func TestWorkerOutsideWriteEmitsProjectWorkspaceAndPersistsChatLocations(t *test
 	workerTC.Identity.SessionID = "worker-1"
 	workerTC.Identity.WorkerJobID = "job-1"
 	workerTC.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
+	// This test starts with an authorized target and exercises publication.
+	coord := &workerCoordSpy{}
+	workerTC.Source.WorkerCoord = coord
 	workerOut := filepath.Join(outside, "worker.txt")
 	testutil.FailErr(t, "worker outside create", applyAgentFile(ctx, workerTC, testMutationTarget(workerOut), []byte("from worker\n"), nil, ""))
 
 	events := capHub.take()
+	if coord.before != 1 || coord.path != workerOut {
+		t.Errorf("admission count %d for %q, want %q", coord.before, coord.path, workerOut)
+	}
 	if len(events) != 1 {
 		t.Fatalf("worker outside write emitted %d events, want 1: %+v", len(events), events)
 	}

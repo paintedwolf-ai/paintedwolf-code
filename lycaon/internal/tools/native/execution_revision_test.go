@@ -170,6 +170,8 @@ func TestPinnedDiskAppendExtendsCapturedDestination(t *testing.T) {
 
 func TestPinnedDiskWriteAppliesOnWorkerBranch(t *testing.T) {
 	f := newPinnedDiskFixture(t, map[string]string{"main.go": "package main\n\nvar x = 1\n"})
+	coord := &workerCoordSpy{}
+	f.tctx.Source.WorkerCoord = coord
 	f.tctx.Identity.WorkerJobID = "job-1"
 	f.tctx.Source.WorkerBranchRoot = f.dir
 	f.tctx.Source.BranchWorkspace = testutil.CompleteBranchWorkspace{}
@@ -192,6 +194,9 @@ func TestPinnedDiskWriteAppliesOnWorkerBranch(t *testing.T) {
 		Sources:     []toolcontract.ExecutionRevision{source.Revision},
 	}, f.tctx)
 	testutil.FailErr(t, "apply pinned write on worker branch", err)
+	if coord.before != 1 || coord.path != filepath.Join(f.dir, "main.go") {
+		t.Errorf("pinned admission count %d for %q", coord.before, coord.path)
+	}
 	if !result.Saved || f.disk(t, "main.go") != "package main\n\nvar x = 2\n" {
 		t.Fatalf("result=%+v disk=%q", result, f.disk(t, "main.go"))
 	}
