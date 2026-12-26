@@ -386,9 +386,8 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
     requested = int(environment["PW_TEST_WORKERS"])
     admissions = request_admissions(queue, plan, requested, environment)
     name = ", ".join(plan["names"])
-    memory_history = read_memory_peaks(queue)
     for spec in admissions:
-        permanent = check_schedulable(spec, memory_history=memory_history)
+        permanent = check_schedulable(spec)
         if permanent is not None:
             reason = f"Unschedulable on this host: {permanent['reason']}"
             print(f"test execution: {name}: {reason}", file=sys.stderr, flush=True)
@@ -417,9 +416,8 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                     if assignment_path.exists():
                         assignment = read_json(assignment_path)
                     else:
-                        memory_history = read_memory_peaks(queue)
                         for spec in request_waiting_admissions(lease.entry):
-                            permanent = check_schedulable(spec, memory_history=memory_history)
+                            permanent = check_schedulable(spec)
                             if permanent is not None:
                                 unschedulable_reason = f"Unschedulable on this host: {permanent['reason']}"
                                 break
@@ -427,7 +425,7 @@ def subscribe(queue, lease_class, lock_file, root, binary, arguments, plan, envi
                             from verification_resources import entries as reservations
                             operations = reservations(queue, lock_file)
                             members = can_start_batch(entries, operations, lease.entry["ticket"],
-                                                      paused=paused, memory_history=memory_history)
+                                                      paused=paused, memory_history=read_memory_peaks(queue))
                             if members:
                                 supervisor = launch(queue, members, environment, lock_file)
                                 assignment = read_json(assignment_path)

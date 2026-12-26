@@ -429,40 +429,56 @@ class MemoryAdmissionTests(unittest.TestCase):
         }
         self.assertEqual(literals, set(), f"unexpected numeric memory literals in analysis_width: {literals}")
 
-    def test_observed_peak_above_budget_runs_alone_and_blocks_concurrent_peer_without_lockout(self):
+    def test_observed_peak_near_or_above_budget_runs_alone_and_protects_reserve(self):
         # 16 GiB host: reserve = ceil(15% of 16384) = 2458 MiB, budget = 13926 MiB.
-        # Five clean runs of lint:full at 12000 MiB give ceil(1.25 * 12000) = 15000 MiB > 13926 MiB budget.
-        # Fixed floor (11264 MiB) fits, so the sixth run must NOT be permanently unschedulable:
-        # it starts alone (capped at budget_mib), and a second job waiting beside it cannot start concurrently.
-        for _ in range(5):
-            history.record_memory_peak(self.queue, "lint:full", sys.platform, 4, 12000)
-        peaks = history.read_memory_peaks(self.queue)
-        # Realistic 16 GiB host with 1.5 GiB used by the OS (14.5 GiB available < 16 GiB total).
-        mem_16 = _mem(16, 14.5, rss={})
+        # Realistic idle host has 1.5 GiB used by OS -> 14.5 GiB (14848 MiB) available.
+        # Fixed floor for lint:full is 11264 MiB (14848 - 11264 = 3584 >= 2458).
+        # Both a near-budget observed peak (10963 -> 13704 <= 13926) and an above-budget
+        # observed peak (12000 -> 15000 capped at 13926) must start alone and block peers.
         budget_16 = memory_budget_mib(16 * MIB_PER_GIB)
         self.assertEqual(budget_16, 13926)
-        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "8", "PW_TEST_HOST": "shared"}), \
-                patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_16):
-            lint_spec = {"locks": ["lint"], "shared_locks": [], "workers": 4}
-            peer_spec = {"locks": ["go"], "shared_locks": ["go"], "workers": 1}
-            self.assertIsNone(check_schedulable(
-                {"name": "lint:full", **lint_spec}, capacity_limit=8, memory=mem_16,
-                memory_history=peaks, dedicated=False,
-            ))
-            with resources.Reservation(self.queue, execution.lock_file, "b1", "lint:full",
-                                       lint_spec, 8, order=1) as sixth, \
-                    resources.Reservation(self.queue, execution.lock_file, "b2", "test:digest",
-                                          peer_spec, 8, order=2) as peer:
-                self.assertTrue(sixth.try_acquire())
-                self.assertEqual(sixth.entry["memory_mib"], budget_16)
-                self.assertEqual(sixth.entry["memory_source"], "observed_peak")
-                mem_16["operation_rss_mib"] = {sixth.entry["ticket"]: 2048}
-                # Second job cannot start concurrently while the capped full-budget job runs.
-                self.assertFalse(peer.try_acquire())
-                # Once the sixth run finishes, the waiting peer starts cleanly.
-                sixth.__exit__(None, None, None)
-                mem_16["operation_rss_mib"] = {}
-                self.assertTrue(peer.try_acquire())
+        lint_spec = {"locks": ["lint"], "shared_locks": [], "workers": 4}
+        peer_spec = {"locks": ["go"], "shared_locks": ["go"], "workers": 1}
+
+        for label, peak_mib, expected_charge in (
+            ("near_budget_10963", 10963, 13704),
+            ("above_budget_12000", 12000, budget_16),
+        ):
+            with self.subTest(case=label):
+                case_queue = execution.Queue(self.root / f"q-{label}")
+                for _ in range(5):
+                    history.record_memory_peak(case_queue, "lint:full", sys.platform, 4, peak_mib)
+                mem_16 = _mem(16, 14.5, rss={})
+                with patch.dict(os.environ, {"PW_TEST_CAPACITY": "8", "PW_TEST_HOST": "shared"}), \
+                        patch("verification_lifecycle.admission.host_memory_mib", return_value=mem_16):
+                    self.assertIsNone(check_schedulable(
+                        {"name": "lint:full", **lint_spec}, capacity_limit=8, memory=mem_16, dedicated=False,
+                    ))
+                    with resources.Reservation(case_queue, execution.lock_file, "b1", "lint:full",
+                                               lint_spec, 8, order=1) as sixth, \
+                            resources.Reservation(case_queue, execution.lock_file, "b2", "test:digest",
+                                                  peer_spec, 8, order=2) as peer:
+                        self.assertTrue(sixth.try_acquire())
+                        self.assertEqual(sixth.entry["memory_mib"], expected_charge)
+                        self.assertEqual(sixth.entry["memory_source"], "observed_peak")
+                        mem_16["operation_rss_mib"] = {sixth.entry["ticket"]: 2048}
+                        # Second job cannot start concurrently while the near/full-budget job runs.
+                        self.assertFalse(peer.try_acquire())
+                        # Once the sixth run finishes, the waiting peer starts cleanly.
+                        sixth.__exit__(None, None, None)
+                        mem_16["operation_rss_mib"] = {}
+                        self.assertTrue(peer.try_acquire())
+
+        # On a genuinely tight host (12.5 GiB = 12800 MiB available; 12800 - 11264 = 1536 < 2458),
+        # even an empty queue still blocks on available_memory to protect the system reserve.
+        tight_peaks = history.read_memory_peaks(execution.Queue(self.root / "q-near_budget_10963"))
+        tight = decide_operation(
+            {"ticket": "q1", "name": "lint:full", "state": "queued", "order": 1, **lint_spec},
+            [], capacity_limit=8, memory=_mem(16, 12.5, rss={}), memory_history=tight_peaks, dedicated=False,
+        )
+        self.assertEqual(tight["admission_state"], "blocked")
+        self.assertEqual(tight["first_blocker"]["kind"], "memory")
+        self.assertEqual(tight["first_blocker"]["memory_reason"], "available_memory")
 
     def test_cgroup_v2_and_v1_subtract_reclaimable_file_cache_for_admission(self):
         import verification_lifecycle.memory as memory_mod

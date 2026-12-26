@@ -524,10 +524,7 @@ def run(queue, name, command, spec=EXCLUSIVE, record=False, *, label=None, thinm
     if thinmint_plan is not None:
         ceiling = admission_ceiling(thinmint_plan, ceiling)
     planned_workers = demand(spec, ceiling)
-    permanent = check_schedulable(
-        {**spec, "name": name, "workers": planned_workers},
-        memory_history=read_memory_peaks(queue),
-    )
+    permanent = check_schedulable({**spec, "name": name, "workers": planned_workers})
     if permanent is not None:
         print(f"test execution: {name}: Unschedulable on this host: {permanent['reason']}",
               file=sys.stderr, flush=True)

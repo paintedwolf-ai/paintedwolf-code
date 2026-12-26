@@ -144,12 +144,22 @@ def request_waiting_admissions(entry):
             for spec in request_admissions_list(entry)]
 
 
+def _capped_memory_charge(entry, width, budget_mib, memory_history):
+    """Return (ledger_charge_mib, charge_source, fixed_charge_mib) with observed peaks capped at budget."""
+    charge_mib, charge_source = operation_memory_charge(entry, width, memory_history=memory_history)
+    if charge_source != "observed_peak" or budget_mib is None:
+        return charge_mib, charge_source, charge_mib
+    fixed_charge, _ = operation_memory_charge(entry, width, memory_history=None)
+    if fixed_charge <= budget_mib:
+        return min(charge_mib, budget_mib), charge_source, fixed_charge
+    return charge_mib, charge_source, fixed_charge
+
+
 def check_schedulable(candidate, *, capacity_limit=None, memory=None, pressure=None,
-                      memory_history=None, dedicated=None, mem_ctx=None):
+                      dedicated=None, mem_ctx=None):
     """Return a permanent unschedulable blocker if no eligible width fits even alone, else None.
     Permanent unschedulability depends only on fixed width, fixed floors, and host budget —
     never on observed peak history, which can only force an operation to run alone."""
-    _ = memory_history
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     ctx = mem_ctx if mem_ctx is not None else memory_context(
         memory=memory, pressure=pressure, dedicated=dedicated,
@@ -289,7 +299,7 @@ def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history
 
     budget = mem_ctx["budget_mib"] if mem_ctx["enforced"] else None
     charge_fn = (
-        (lambda op, w=None: operation_memory_charge(op, w, memory_history=memory_history)[0])
+        (lambda op, w=None: _capped_memory_charge(op, w, budget, memory_history)[0])
         if budget is not None else None
     )
     estimate = trial.get("estimate")
@@ -336,7 +346,7 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
     now = time.time() if now is None else now
     limit = resources.capacity() if capacity_limit is None else capacity_limit
     ctx = mem_ctx if mem_ctx is not None else memory_context(operations=operations)
-    permanent = check_schedulable(candidate, capacity_limit=limit, mem_ctx=ctx, memory_history=memory_history)
+    permanent = check_schedulable(candidate, capacity_limit=limit, mem_ctx=ctx)
     if permanent is not None:
         return None, permanent
 
@@ -361,16 +371,17 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
         widths = list(range(min(max_w, free), min_w - 1, -1))
 
     last_blocker = None
+    budget = ctx["budget_mib"] if ctx["enforced"] else None
     for width in widths:
         trial = dict(candidate) if width == max_w else {**candidate, "workers": width, "estimate": None}
-        charge_mib, charge_source = operation_memory_charge(trial, width, memory_history=memory_history)
-        live_charge_mib = charge_mib
-        if (charge_source == "observed_peak" and ctx["enforced"]
-                and ctx["budget_mib"] is not None and charge_mib > ctx["budget_mib"]):
-            fixed_charge, _ = operation_memory_charge(trial, width, memory_history=None)
-            if fixed_charge <= ctx["budget_mib"]:
-                charge_mib = ctx["budget_mib"]
-                live_charge_mib = fixed_charge
+        charge_mib, charge_source, fixed_charge = _capped_memory_charge(
+            trial, width, budget, memory_history,
+        )
+        live_charge_mib = (
+            fixed_charge
+            if charge_source == "observed_peak" and not running and budget is not None and fixed_charge <= budget
+            else charge_mib
+        )
         trial["memory_mib"] = charge_mib
         trial["memory_source"] = charge_source
         blocker = _check_width_blocker(
@@ -527,7 +538,7 @@ def decide_operation(candidate, operations, *, capacity_limit=None, paused=None,
     if candidate.get("state") == "running":
         return {"admission_state": "running", "planned_grant": candidate.get("workers"),
                 "planned_memory_mib": op_resources["memory_mib"], "first_blocker": None, **base}
-    permanent = check_schedulable(candidate, capacity_limit=limit, mem_ctx=ctx, memory_history=memory_history)
+    permanent = check_schedulable(candidate, capacity_limit=limit, mem_ctx=ctx)
     if permanent is not None:
         return {"admission_state": "unschedulable", "planned_grant": None,
                 "planned_memory_mib": None, "first_blocker": permanent, **base}
@@ -605,7 +616,7 @@ def decide_request(entry, entries, operations, *, paused=False, capacity_limit=N
     if entry.get("state") == "running":
         return {"admission_state": "running", "admissions": normalized, "first_blocker": None, **base}
     for spec in request_waiting_admissions(entry):
-        permanent = check_schedulable(spec, capacity_limit=limit, mem_ctx=ctx, memory_history=memory_history)
+        permanent = check_schedulable(spec, capacity_limit=limit, mem_ctx=ctx)
         if permanent is not None:
             return {"admission_state": "unschedulable", "admissions": normalized,
                     "first_blocker": permanent, **base}

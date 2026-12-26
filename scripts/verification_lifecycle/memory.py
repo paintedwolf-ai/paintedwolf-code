@@ -89,24 +89,24 @@ def _read_cgroup_stat_int(path, keys):
     return None
 
 
-def _cgroup_memory_limits(v2_root=None, v1_root=None):
+def _cgroup_memory_limits():
     """Return (limit_bytes, effective_current_bytes) for a finite Linux cgroup limit, subtracting
     reclaimable file cache from memory.stat when available."""
-    v2 = _CGROUP_V2_ROOT if v2_root is None else Path(v2_root)
-    v2_limit = _read_cgroup_int(v2 / "memory.max")
+    v2_limit = _read_cgroup_int(_CGROUP_V2_ROOT / "memory.max")
     if v2_limit is not None:
-        current = _read_cgroup_int(v2 / "memory.current")
+        current = _read_cgroup_int(_CGROUP_V2_ROOT / "memory.current")
         if current is not None:
-            reclaimable = _read_cgroup_stat_int(v2 / "memory.stat", ("inactive_file",))
+            reclaimable = _read_cgroup_stat_int(_CGROUP_V2_ROOT / "memory.stat", ("inactive_file",))
             if reclaimable is not None:
                 current = max(0, current - reclaimable)
         return v2_limit, current
-    v1 = _CGROUP_V1_ROOT if v1_root is None else Path(v1_root)
-    v1_limit = _read_cgroup_int(v1 / "memory.limit_in_bytes")
+    v1_limit = _read_cgroup_int(_CGROUP_V1_ROOT / "memory.limit_in_bytes")
     if v1_limit is not None:
-        current = _read_cgroup_int(v1 / "memory.usage_in_bytes")
+        current = _read_cgroup_int(_CGROUP_V1_ROOT / "memory.usage_in_bytes")
         if current is not None:
-            reclaimable = _read_cgroup_stat_int(v1 / "memory.stat", ("total_inactive_file", "inactive_file"))
+            reclaimable = _read_cgroup_stat_int(
+                _CGROUP_V1_ROOT / "memory.stat", ("total_inactive_file", "inactive_file"),
+            )
             if reclaimable is not None:
                 current = max(0, current - reclaimable)
         return v1_limit, current
