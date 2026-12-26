@@ -303,7 +303,7 @@ func TestBeforeToolResolvesTaskIdentityAndRendersRejects(t *testing.T) {
 					Phase:     "build",
 					AgentType: "path-explorer",
 					Scope:     &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**"}},
-					Charter:   &api.WorkerTaskCharter{},
+					Charter:   &api.WorkerTaskCharter{Goal: "Read", DoneWhen: []string{"Read the notes"}},
 				}, true, nil
 			}
 			return spawn.WorkflowWork{}, false, nil

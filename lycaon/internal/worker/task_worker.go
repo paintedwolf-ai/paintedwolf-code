@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -14,28 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// Only an omitted file list inherits the files of a plan.
-func parseTaskFilesArg(args map[string]any) ([]string, error) {
-	raw, given := args["files"]
-	if !given {
-		return nil, nil
-	}
-	files, err := workerrecords.TextList(raw)
-	if err != nil {
-		var invalid *workerrecords.TextListError
-		if !errors.As(err, &invalid) {
-			return nil, err
-		}
-		if invalid.Index >= 0 {
-			return nil, invalidTaskCharter(fmt.Sprintf("files[%d]", invalid.Index), "expected_nonempty_text")
-		}
-	}
-	if files == nil {
-		return nil, invalidTaskCharter("files", "expected_array")
-	}
-	return files, nil
-}
 
 func applyPlannedWorkerTask(
 	ctx context.Context,
@@ -80,19 +57,6 @@ func roundFocus(scope api.TaskScope, files []string, plan workerrecords.Worker, 
 		scope.Paths = slices.Clone(plan.Files)
 	}
 	return scope, files
-}
-
-func workerNameArg(args map[string]any) (string, error) {
-	raw, ok := args["name"]
-	if !ok || raw == nil {
-		return "", nil
-	}
-	name, ok := raw.(string)
-	name = strings.TrimSpace(name)
-	if !ok || name == "" || len([]rune(name)) > 64 {
-		return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "name", "reason": "invalid_worker_name"}}
-	}
-	return name, nil
 }
 
 // bindReviewSubject validates review_of and resolves the sealed result it addresses.

@@ -17,7 +17,10 @@ type TaskIdentity struct {
 	AgentType       string
 	Scope           api.TaskScope
 	WorkflowWorkID  string
-	Charter         *api.WorkerTaskCharter
+	Charter         api.WorkerTaskCharter
+	Files           []string
+	AfterWorkers    []string
+	Name            string
 }
 
 // TaskIdentityResolver resolves the identity a workflow leg supplies.
@@ -42,8 +45,9 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 	if err != nil {
 		return id, err
 	}
+	var charter *api.WorkerTaskCharter
 	if planned {
-		id.Charter = leg.Charter
+		charter = leg.Charter
 		if id.AgentType == "" {
 			id.AgentType = leg.AgentType
 		}
@@ -62,7 +66,20 @@ func (r TaskIdentityResolver) Resolve(ctx context.Context, sessionID string, arg
 		return id, &toolrejection.ToolReject{Code: policycode.WorkerTypeUnavailable, Data: map[string]any{"agent_type": id.AgentType, "reason": "profile_unavailable"}}
 	}
 	id.MutationCapable = capable
-	return id, nil
+	id.Charter, err = plannedTaskCharter(charter, args)
+	if err != nil {
+		return id, err
+	}
+	id.AfterWorkers, err = parseAfterWorkers(args)
+	if err != nil {
+		return id, err
+	}
+	id.Files, err = parseTaskFilesArg(args)
+	if err != nil {
+		return id, err
+	}
+	id.Name, err = workerNameArg(args)
+	return id, err
 }
 
 func (id *TaskIdentity) workflowWork(ctx context.Context, r TaskIdentityResolver, sessionID string) (spawn.WorkflowWork, bool, error) {

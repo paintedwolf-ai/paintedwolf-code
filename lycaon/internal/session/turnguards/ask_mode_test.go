@@ -77,6 +77,9 @@ func TestBeforeToolChecksWorkerScopeInAskMode(t *testing.T) {
 				})
 			}
 
+			if tc.tool == "task" {
+				tc.args["brief"] = map[string]any{"goal": "Read", "done_when": []string{"Read the notes"}}
+			}
 			_, skipped, err := svc.BeforeTool(t.Context(), sess, nil, tc.tool, tc.args)
 			if tc.reject {
 				refusal, ok := guidance.RefusalFromError(err)

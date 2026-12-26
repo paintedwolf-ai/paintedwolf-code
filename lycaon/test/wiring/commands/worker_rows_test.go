@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -409,19 +410,42 @@ func (s *commandProgramSession) toolTextOf(t *testing.T, callID string) string {
 func TestWorkerFocusApproval(t *testing.T) {
 	p := newProgramHost(t)
 	for _, route := range []string{"task", "row"} {
-		for _, valid := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/valid=%t", route, valid), func(t *testing.T) {
-				file := "  "
-				if valid {
-					file = "notes.txt"
-				}
-				call := llm.MockToolCall{ID: "program-1", Name: "task", Args: map[string]any{
+		for _, tc := range []struct{ field, reason string }{
+			{"files[0]", "expected_nonempty_text"},
+			{"brief.goal", "required_string"},
+			{"name", "invalid_worker_name"},
+			{"after_workers", "empty_or_repeated_worker_name"},
+			{"valid", ""},
+		} {
+			t.Run(route+"/"+tc.field, func(t *testing.T) {
+				brief := map[string]any{"goal": "Read the notes", "done_when": []any{"The notes are read"}}
+				args := map[string]any{
 					"agent_type": "path-explorer", "scope": map[string]any{"mode": "read"},
-					"brief": map[string]any{"goal": "Read the notes", "done_when": []any{"The notes are read"}},
-					"files": []any{file},
-				}}
+					"name": "reader", "brief": brief, "files": []any{"notes.txt"}, "after_workers": []any{},
+				}
+				switch tc.field {
+				case "brief.goal":
+					brief["goal"] = "  "
+				case "files[0]":
+					args["files"] = []any{"  "}
+				case "name":
+					args["name"] = "  "
+				case "after_workers":
+					args["after_workers"] = []any{"  "}
+				}
+				call := llm.MockToolCall{ID: "program-1", Name: "task", Args: args}
 				if route == "row" {
-					program := fmt.Sprintf(`sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, brief, scope, files) VALUES ('path-explorer', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '{\"mode\":\"read\"}', '[\"%s\"]')"`, file)
+					var values []string
+					for _, key := range []string{"agent_type", "scope", "name", "brief", "files", "after_workers"} {
+						text, ok := args[key].(string)
+						if !ok {
+							data, err := json.Marshal(args[key])
+							testutil.FailErr(t, "encode "+key, err)
+							text = strings.ReplaceAll(string(data), `"`, `\"`)
+						}
+						values = append(values, "'"+text+"'")
+					}
+					program := `sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, scope, name, brief, files, after_workers) VALUES (` + strings.Join(values, ",") + `)"`
 					call.Name, call.Args = "command", map[string]any{"command": program}
 				}
 				model := llm.NewMockProvider(&llm.MockConfig{Responses: []llm.MockResponseEntry{{
@@ -433,12 +457,32 @@ func TestWorkerFocusApproval(t *testing.T) {
 				card, done := s.promptOrApproval(t)
 				asked := card.ID != ""
 				if asked {
+					if n := s.toolApprovals(t); n != 1 {
+						t.Errorf("got %d approvals, want one", n)
+					}
 					declineCard(t, s, card)
 				}
 				testutil.FailErr(t, "prompt", <-done)
-				if asked != valid || len(s.startedWorkers(t)) != 0 || (!valid && !strings.Contains(s.toolText(t), policycode.ToolArgsInvalid.String())) {
-					t.Fatalf("asked=%t for files %q: %s", asked, file, s.toolText(t))
+				if asked != (tc.reason == "") || len(s.startedWorkers(t)) != 0 {
+					t.Fatalf("asked=%t: %s", asked, s.toolText(t))
 				}
+				if asked {
+					return
+				}
+				messages, err := s.h.Store.Transcript.GetMessages(t.Context(), s.session)
+				testutil.FailErr(t, "read refusal", err)
+				for _, msg := range messages {
+					if msg.ToolResult == nil || msg.ToolResult.ToolCallID != call.ID {
+						continue
+					}
+					for _, f := range msg.ToolResult.Feedback {
+						if f.Code == policycode.ToolArgsInvalid.String() && f.Details["rejection_field"] == tc.field && f.Details["rejection_reason"] == tc.reason {
+							return
+						}
+					}
+					t.Fatalf("want %s at %s, got %+v", tc.reason, tc.field, msg.ToolResult.Feedback)
+				}
+				t.Fatal("no task refusal")
 			})
 		}
 	}
