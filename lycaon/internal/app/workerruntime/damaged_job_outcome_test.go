@@ -95,9 +95,9 @@ func (*parentTranscript) UpsertEvidenceRecord(context.Context, string, evidence.
 	return nil
 }
 func (*parentTranscript) WorkerSummaryMaxChars(context.Context, *api.Session) int { return 4096 }
-func (*parentTranscript) Revision(context.Context, string) (string, string)        { return "", "" }
-func (*parentTranscript) SourceVerifyCommand(context.Context, string) string       { return "" }
-func (*parentTranscript) DisposeRuntime(context.Context, string) error             { return nil }
+func (*parentTranscript) Revision(context.Context, string) (string, string)       { return "", "" }
+func (*parentTranscript) SourceVerifyCommand(context.Context, string) string      { return "" }
+func (*parentTranscript) DisposeRuntime(context.Context, string) error            { return nil }
 func (*parentTranscript) WorkerSourceRuns(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) {
 	return nil, nil
 }

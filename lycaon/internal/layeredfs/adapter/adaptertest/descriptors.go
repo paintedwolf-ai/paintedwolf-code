@@ -4,27 +4,19 @@ package adaptertest
 
 import (
 	"errors"
-	"os"
-	"os/exec"
 	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/processfixture"
 )
-
-const descriptorSweep = "PW_ADAPTER_DESCRIPTOR_SWEEP"
 
 // ProbeWithoutDescriptors runs probe once for every number of files the process may have open, so each
 // step of it that opens one fails in turn, a step added later too. It runs in a process of its own: the
 // limit holds for the whole process. probe must end in an error by itself and leave no mount.
 func ProbeWithoutDescriptors(t *testing.T, probe func() error, check func(error)) {
 	t.Helper()
-	if os.Getenv(descriptorSweep) == "" {
-		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-		child.Env = append(os.Environ(), descriptorSweep+"=1")
-		if out, err := child.CombinedOutput(); err != nil {
-			t.Fatalf("probe without descriptors: %v\n%s", err, out)
-		}
+	if !processfixture.Startup(t, nil) {
 		return
 	}
 	// The first run opens what the process keeps, such as the poller.
