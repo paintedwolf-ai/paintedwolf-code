@@ -9,12 +9,8 @@ import uuid
 from ci_policy.resources import race_worker_cap
 from verification_health import owner_identity
 from verification_lifecycle.go_flags import go_flags
-from verification_lifecycle.grants import allocated, minimum, phase_spec
+from verification_lifecycle.grants import allocation, minimum, phase_spec
 from verification_lifecycle.io_pressure import (
-    cache_present_for,
-    entry_build_caches,
-    is_build_operation,
-    is_cold_build,
     read_warm_builds,
     record_io_sample,
 )
@@ -119,10 +115,6 @@ def bounded_environment(environment, workers):
     env["GOFLAGS"] = shlex.join([*options.without_p, f"-p={env['GO_TEST_P']}"])
     env["PW_TEST_WORKERS"] = str(workers)
     return env
-
-
-def allocation(locks, workers, shared_locks=()):
-    return {"locks": locks, "shared_locks": list(shared_locks), "workers": workers}
 
 
 EXCLUSIVE = allocation(["*"], "all")
@@ -365,65 +357,6 @@ def _entry_lock_source(entry):
     if entry.get("lock_source"):
         return entry["lock_source"]
     return lock_source(entry.get("name", ""), entry)
-
-
-def explain_block(candidate, records, now=None, *, capacity_limit=None):
-    """Structured admission check shared by execution and status. Returns None when admissible."""
-    now = time.time() if now is None else now
-    limit = capacity() if capacity_limit is None else capacity_limit
-    candidate = allocated(candidate, records, limit)
-    running = [entry for entry in records if entry["state"] == "running"]
-    used = sum(entry["workers"] for entry in running)
-    free = max(0, limit - used)
-    for entry in running:
-        if resource_conflict(candidate, entry):
-            return {
-                "kind": "lock",
-                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
-                "blocking_ticket": entry["ticket"],
-                "relevant_lock": _conflict_lock(candidate, entry),
-                "lock_source": _entry_lock_source(entry),
-            }
-    if used + candidate["workers"] > limit:
-        return {
-            "kind": "capacity",
-            "reason": "worker capacity",
-            "required_workers": candidate["workers"],
-            "free_workers": free,
-        }
-    estimate = candidate.get("estimate")
-    for entry in sorted(records, key=lambda item: (order_of(item), item["ticket"])):
-        if entry["state"] != "queued" or not precedes(entry, candidate):
-            continue
-        # Running work the waiter conflicts with must finish before it starts, freeing those workers.
-        beside = sum(other["workers"] for other in running if not resource_conflict(entry, other))
-        if not (resource_conflict(candidate, entry) or beside + entry["workers"] + candidate["workers"] > limit):
-            continue
-        start = shadow_start(entry, running, now, capacity_limit=limit)
-        if estimate is None or start is None or now + estimate > start:
-            detail = {
-                "kind": "earlier_operation",
-                "reason": f"earlier operation: {entry['name']} ({entry['ticket']})",
-                "blocking_ticket": entry["ticket"],
-                "earlier_operation": {"ticket": entry["ticket"], "name": entry["name"]},
-                "required_workers": candidate["workers"],
-                "free_workers": free,
-            }
-            lock = _conflict_lock(candidate, entry)
-            if lock is not None:
-                detail["relevant_lock"] = lock
-                source = _entry_lock_source(entry)
-                if source is not None:
-                    detail["lock_source"] = source
-            return detail
-    return None
-
-
-def blocked_reason(candidate, records, now=None, *, capacity_limit=None):
-    """Admission is FIFO per conflict. Later work passes an earlier waiter it would delay only when its
-    estimated completion falls before that waiter could start anyway."""
-    detail = explain_block(candidate, records, now, capacity_limit=capacity_limit)
-    return detail["reason"] if detail is not None else None
 
 
 class Reservation:

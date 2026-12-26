@@ -396,20 +396,27 @@ def check_io_fit(candidate, running, io_state, *, warm_builds=None):
     }
 
 
+def _lock_blocker(candidate, running):
+    for entry in running:
+        if resources.resource_conflict(candidate, entry):
+            return {
+                "kind": "lock",
+                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
+                "blocking_ticket": entry["ticket"],
+                "relevant_lock": resources._conflict_lock(candidate, entry),
+                "lock_source": resources._entry_lock_source(entry),
+            }
+    return None
+
+
 def _check_width_blocker(trial, records, running, limit, mem_ctx, memory_history, now,
                          *, live_charge_mib=None, measured_peak_mib=None, io_state=None,
                          warm_builds=None):
     used = sum(entry["workers"] for entry in running)
     free = max(0, limit - used)
-    for entry in running:
-        if resources.resource_conflict(trial, entry):
-            return {
-                "kind": "lock",
-                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
-                "blocking_ticket": entry["ticket"],
-                "relevant_lock": resources._conflict_lock(trial, entry),
-                "lock_source": resources._entry_lock_source(entry),
-            }
+    lock_blocker = _lock_blocker(trial, running)
+    if lock_blocker is not None:
+        return lock_blocker
     if used + trial["workers"] > limit:
         return {
             "kind": "capacity",
@@ -483,15 +490,9 @@ def choose_grant(candidate, operations, *, capacity_limit=None, mem_ctx=None,
         return None, permanent
 
     running = [entry for entry in operations if entry.get("state") == "running"]
-    for entry in running:
-        if resources.resource_conflict(candidate, entry):
-            return None, {
-                "kind": "lock",
-                "reason": f"resource held by {entry['name']} ({entry['ticket']})",
-                "blocking_ticket": entry["ticket"],
-                "relevant_lock": resources._conflict_lock(candidate, entry),
-                "lock_source": resources._entry_lock_source(entry),
-            }
+    lock_blocker = _lock_blocker(candidate, running)
+    if lock_blocker is not None:
+        return None, lock_blocker
 
     min_w = minimum(candidate)
     max_w = candidate["workers"]

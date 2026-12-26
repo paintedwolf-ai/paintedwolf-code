@@ -1,6 +1,10 @@
 """Choose the width of a bounded stage before launching any of its children."""
 
 
+def allocation(locks, workers, shared_locks=()):
+    return {"locks": locks, "shared_locks": list(shared_locks), "workers": workers}
+
+
 def minimum(candidate):
     """A caller may have explicitly requested fewer workers than the profile floor."""
     return min(candidate.get("floor", candidate["workers"]), candidate["workers"])
@@ -51,11 +55,7 @@ def phase_spec(spec, requested_workers=None, *, serial=False, fixed=False,
                packages=None, bounds=None, durations=None):
     """Compute the effective resource spec for one stage phase before launching children."""
     if serial:
-        return {
-            "locks": list(spec.get("locks", ())),
-            "shared_locks": list(spec.get("shared_locks", ())),
-            "workers": 1,
-        }
+        return allocation(list(spec.get("locks", ())), 1, spec.get("shared_locks", ()))
     if fixed and "floor" in spec:
         return {k: v for k, v in spec.items() if k != "floor"}
     if "floor" not in spec or requested_workers is None or not packages or bounds is None:

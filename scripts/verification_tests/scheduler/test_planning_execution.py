@@ -11,6 +11,7 @@ from unittest.mock import patch
 import verification_batch as batch
 import verification_plan as planning
 import verification_resources as resources
+from verification_lifecycle.admission import choose_grant, memory_context
 from verification_lifecycle.grants import allocated
 from verification_results import package_results
 from verification_execute import shared_peers
@@ -19,6 +20,11 @@ from verification_tests import support
 
 execution = support.execution
 SCRIPT = support.SCRIPT
+
+
+def _blocker_reason(candidate, records, now=None):
+    _, blocker = choose_grant(candidate, records, mem_ctx=memory_context(dedicated=True), now=now)
+    return blocker["reason"] if blocker is not None else None
 
 
 class PlanningTests(unittest.TestCase):
@@ -140,7 +146,7 @@ class PlanningTests(unittest.TestCase):
             candidate = {**spec, "workers": resources.demand(spec, 6), "ticket": "2", "state": "queued"}
             running = {"locks": [], "workers": 1, "ticket": "1", "state": "running", "name": "check"}
             self.assertEqual(candidate["workers"], 6)
-            self.assertIn("resource held", resources.blocked_reason(candidate, [running, candidate]))
+            self.assertIn("resource held", _blocker_reason(candidate, [running, candidate]))
 
     def test_read_only_checks_can_overlap_harness_and_go_work(self):
         catalog = planning.catalog()
@@ -165,25 +171,35 @@ class PlanningTests(unittest.TestCase):
             for name in lightweight + generators:
                 with self.subTest(stage=name):
                     check = operation(name, "2", "queued")
-                    self.assertIsNone(resources.blocked_reason(check, [harness, check]))
-                    # Go work that arrives later must not take the workers the check is about to start with.
-                    self.assertIn("earlier operation", resources.blocked_reason(go, [harness, check, go]))
-                    check["state"] = "running"
-                    self.assertIsNone(resources.blocked_reason(go, [check, go]))
-                    running = [harness, check]
-                    self.assertEqual(resources.blocked_reason(fixed, running), "worker capacity")
+                    self.assertIsNone(_blocker_reason(check, [harness, check]))
+                    # Go work that arrives later must not take the workers the check is about to start with:
+                    # for 1-worker lightweight checks, choose_grant shrinks Go from 3 to floor 2 (3+2+1 <= 6);
+                    # for 2-worker generators, even floor 2 would crowd the check (3+2+2 > 6), so Go waits.
                     if name in lightweight:
-                        self.assertIsNone(resources.blocked_reason(go, running))
+                        go_grant, go_blocker = choose_grant(
+                            go, [harness, check, go], mem_ctx=memory_context(dedicated=True),
+                        )
+                        self.assertIsNone(go_blocker)
+                        self.assertEqual(go_grant["workers"], 2)
+                        self.assertIsNone(_blocker_reason(check, [harness, {**go_grant, "state": "running"}, check]))
+                    else:
+                        self.assertIn("earlier operation", _blocker_reason(go, [harness, check, go]))
+                    check["state"] = "running"
+                    self.assertIsNone(_blocker_reason(go, [check, go]))
+                    running = [harness, check]
+                    self.assertEqual(_blocker_reason(fixed, running), "worker capacity")
+                    if name in lightweight:
+                        self.assertIsNone(_blocker_reason(go, running))
                         self.assertEqual(allocated(go, running, 6)["workers"], 2)
                     else:
-                        self.assertEqual(resources.blocked_reason(go, running), "worker capacity")
+                        self.assertEqual(_blocker_reason(go, running), "worker capacity")
                     below_floor = [harness, {**check, "workers": 2}]
-                    self.assertEqual(resources.blocked_reason(go, below_floor), "worker capacity")
+                    self.assertEqual(_blocker_reason(go, below_floor), "worker capacity")
                     exclusive = {**check, "locks": ["*"], "ticket": "0", "name": "exclusive"}
-                    self.assertIsNotNone(resources.blocked_reason(check, [exclusive, check]))
+                    self.assertIsNotNone(_blocker_reason(check, [exclusive, check]))
                     busy = {**harness, "workers": 5}
                     check["state"] = "queued"
-                    reason = resources.blocked_reason(check, [busy, check])
+                    reason = _blocker_reason(check, [busy, check])
                     self.assertEqual(reason, None if name in lightweight else "worker capacity")
 
     def test_status_names_exclusive_waiter_and_held_resource(self):
@@ -216,13 +232,13 @@ class PlanningTests(unittest.TestCase):
         with patch.object(resources, "capacity", return_value=6):
             rust = operation("1", ["rust"], 3, "running")
             go = operation("2", ["go"], 3)
-            self.assertIsNone(resources.blocked_reason(go, [rust, go]))
-            self.assertIsNotNone(resources.blocked_reason(operation("3", ["rust"], 1), [rust]))
-            self.assertIsNotNone(resources.blocked_reason(operation("3", ["*"], 1), [rust]))
-            self.assertIsNotNone(resources.blocked_reason(operation("3", ["frontend"], 4), [rust]))
-            self.assertIsNone(resources.blocked_reason(operation("3", [], 3), [rust]))
-            self.assertIsNone(resources.blocked_reason(operation("3", [], 3), [operation("1", [], 3, "running")]))
-            self.assertIsNotNone(resources.blocked_reason(operation("3", [], 1), [operation("1", ["*"], 1, "running")]))
+            self.assertIsNone(_blocker_reason(go, [rust, go]))
+            self.assertIsNotNone(_blocker_reason(operation("3", ["rust"], 1), [rust]))
+            self.assertIsNotNone(_blocker_reason(operation("3", ["*"], 1), [rust]))
+            self.assertIsNotNone(_blocker_reason(operation("3", ["frontend"], 4), [rust]))
+            self.assertIsNone(_blocker_reason(operation("3", [], 3), [rust]))
+            self.assertIsNone(_blocker_reason(operation("3", [], 3), [operation("1", [], 3, "running")]))
+            self.assertIsNotNone(_blocker_reason(operation("3", [], 1), [operation("1", ["*"], 1, "running")]))
             self.assertEqual(resources.demand({"workers": "shared"}, 6), 3)
             self.assertEqual(resources.demand({"workers": "shared"}, 1), 1)
 
@@ -235,20 +251,20 @@ class PlanningTests(unittest.TestCase):
                 with self.subTest(workers=workers):
                     later = {"ticket": "3", "locks": locks, "workers": workers, "state": "queued", "name": "later",
                              "order": 1, "estimate": 30}
-                    self.assertEqual(resources.blocked_reason(later, [waiter, later]),
+                    self.assertEqual(_blocker_reason(later, [waiter, later]),
                                      "earlier operation: lint:fast (2)")
-            self.assertIsNone(resources.blocked_reason(waiter, [waiter]))
+            self.assertIsNone(_blocker_reason(waiter, [waiter]))
 
     def test_resource_wait_allows_unrelated_work_but_prevents_starvation(self):
         running = {"ticket": "1", "locks": ["rust"], "workers": 3, "state": "running", "name": "rust"}
         waiting = {"ticket": "2", "locks": ["rust"], "workers": 3, "state": "queued", "name": "next rust"}
         later = {"ticket": "3", "locks": ["frontend"], "workers": 1, "state": "queued", "name": "frontend"}
         with patch.object(resources, "capacity", return_value=6):
-            self.assertIsNone(resources.blocked_reason(later, [running, waiting, later]))
+            self.assertIsNone(_blocker_reason(later, [running, waiting, later]))
             waiting["workers"] = 6
-            self.assertIsNotNone(resources.blocked_reason(later, [running, waiting, later]))
+            self.assertIsNotNone(_blocker_reason(later, [running, waiting, later]))
             waiting.update(workers=1, locks=["*"])
-            self.assertIsNotNone(resources.blocked_reason(later, [running, waiting, later]))
+            self.assertIsNotNone(_blocker_reason(later, [running, waiting, later]))
 
     def test_shared_resource_leases_overlap_but_respect_exclusive_holders_and_waiters(self):
         first = {"ticket": "1", "locks": ["go"], "shared_locks": ["go"], "workers": 2,
@@ -256,9 +272,9 @@ class PlanningTests(unittest.TestCase):
         second = {**first, "ticket": "3", "state": "queued", "name": "second"}
         exclusive = {**first, "ticket": "2", "shared_locks": [], "state": "queued", "name": "exclusive"}
         with patch.object(resources, "capacity", return_value=6):
-            self.assertIsNone(resources.blocked_reason(second, [first, second]))
-            self.assertIsNotNone(resources.blocked_reason(second, [first, exclusive, second]))
-            self.assertIsNotNone(resources.blocked_reason(second, [{**first, "shared_locks": []}, second]))
+            self.assertIsNone(_blocker_reason(second, [first, second]))
+            self.assertIsNotNone(_blocker_reason(second, [first, exclusive, second]))
+            self.assertIsNotNone(_blocker_reason(second, [{**first, "shared_locks": []}, second]))
 
     def test_groups_share_actual_stages_without_assuming_full_means_short(self):
         fast = planning.expand(["check-fast"])
@@ -474,15 +490,15 @@ class PlanningTests(unittest.TestCase):
         waiter = {"ticket": "w", "name": "exclusive", "state": "queued", "locks": ["*"], "workers": 6, "order": 2}
         with patch.object(resources, "capacity", return_value=6):
             short = {"ticket": "c", "name": "short", "state": "queued", "locks": [], "workers": 1, "order": 3}
-            self.assertIsNone(resources.blocked_reason({**short, "estimate": 120}, [running, waiter], now))
-            self.assertIn("earlier operation", resources.blocked_reason({**short, "estimate": 900}, [running, waiter], now))
-            self.assertIn("earlier operation", resources.blocked_reason(short, [running, waiter], now))
+            self.assertIsNone(_blocker_reason({**short, "estimate": 120}, [running, waiter], now))
+            self.assertIn("earlier operation", _blocker_reason({**short, "estimate": 900}, [running, waiter], now))
+            self.assertIn("earlier operation", _blocker_reason(short, [running, waiter], now))
             overrun = {**running, "started_at": now - 700}
-            self.assertIn("earlier operation", resources.blocked_reason({**short, "estimate": 1}, [overrun, waiter], now))
+            self.assertIn("earlier operation", _blocker_reason({**short, "estimate": 1}, [overrun, waiter], now))
             unmeasured = {**running, "estimate": None}
-            self.assertIn("earlier operation", resources.blocked_reason({**short, "estimate": 1}, [unmeasured, waiter], now))
+            self.assertIn("earlier operation", _blocker_reason({**short, "estimate": 1}, [unmeasured, waiter], now))
             earlier = {**short, "order": 1, "ticket": "a", "estimate": 900}
-            self.assertIsNone(resources.blocked_reason(earlier, [running, waiter], now))
+            self.assertIsNone(_blocker_reason(earlier, [running, waiter], now))
 
     def test_capacity_shadow_uses_the_order_running_work_is_expected_to_finish(self):
         now = 1000.0
@@ -493,8 +509,8 @@ class PlanningTests(unittest.TestCase):
         with patch.object(resources, "capacity", return_value=6):
             self.assertEqual(resources.shadow_start(waiter, [first, second], now), now + 100)
             candidate = {"ticket": "c", "name": "c", "state": "queued", "locks": [], "workers": 1, "order": 3}
-            self.assertIsNone(resources.blocked_reason({**candidate, "estimate": 50}, [first, second, waiter], now))
-            self.assertIsNotNone(resources.blocked_reason({**candidate, "estimate": 150}, [first, second, waiter], now))
+            self.assertIsNone(_blocker_reason({**candidate, "estimate": 50}, [first, second, waiter], now))
+            self.assertIsNotNone(_blocker_reason({**candidate, "estimate": 150}, [first, second, waiter], now))
 
     def test_package_evidence_preserves_independent_failures_and_incomplete_results(self):
         raw = '\n'.join(json.dumps(event) for event in [
