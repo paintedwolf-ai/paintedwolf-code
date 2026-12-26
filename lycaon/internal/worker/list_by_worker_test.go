@@ -17,6 +17,9 @@ func TestListByWorkerIgnoresDamagedNeighborAndFailsOnDamagedSelf(t *testing.T) {
 	testdbseed.InsertSession(t, sqlDB, "parent-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, sqlDB, "child-1", testdbseed.DefaultProjectID)
 	testdbseed.InsertSession(t, sqlDB, "child-2", testdbseed.DefaultProjectID)
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE sessions SET parent_session_id = 'parent-1' WHERE id IN ('child-1', 'child-2')`); err != nil {
+		t.Fatalf("bind child sessions: %v", err)
+	}
 
 	services := worker.NewSQLServices(sqlDB, 2)
 	records := workerrecords.New(sqlDB)
@@ -51,7 +54,7 @@ func TestListByWorkerIgnoresDamagedNeighborAndFailsOnDamagedSelf(t *testing.T) {
 	})
 	testutil.FailErr(t, "admit round 2", err)
 
-	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '{not-json' WHERE id = ?`, job2); err != nil {
+	if _, err := sqlDB.ExecContext(ctx, `UPDATE worker_jobs SET result_json = '[]' WHERE id = ?`, job2); err != nil {
 		t.Fatalf("corrupt neighbor job: %v", err)
 	}
 
