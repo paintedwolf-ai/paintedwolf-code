@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -463,5 +464,44 @@ func TestExtractArchiveToolRefusesMissingAndMisshapenPaths(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(tmpDir, "out")); !os.IsNotExist(err) {
 		t.Fatalf("a refused extraction created its destination: %v", err)
+	}
+}
+
+func TestExtractArchiveToolAnnouncesExactTargetFilesBeforeWriting(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		archive string
+		write   func(t *testing.T, p string, entries map[string]string)
+	}{
+		{"zip", "pkg.zip", writeTestZip},
+		{"tar_gz", "pkg.tar.gz", writeTestTarGz},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			outDir := filepath.Join(tmpDir, "out")
+			testutil.FailErr(t, "mkdir out", os.MkdirAll(outDir, 0o755))
+			testutil.FailErr(t, "write notes", os.WriteFile(filepath.Join(outDir, "notes.txt"), []byte("from-A\n"), 0o644))
+			testutil.FailErr(t, "write plan", os.WriteFile(filepath.Join(outDir, "plan.txt"), []byte("own-plan\n"), 0o644))
+			tc.write(t, filepath.Join(tmpDir, tc.archive), map[string]string{"page.txt": "from-B\n"})
+
+			var announced []string
+			var existedAtAnnounce bool
+			ctx := evidence.WithUnpackFilesObserver(context.Background(), func(_ string, targetPaths []string) error {
+				announced = append(announced, targetPaths...)
+				_, statErr := os.Stat(filepath.Join(outDir, "page.txt"))
+				existedAtAnnounce = statErr == nil
+				return nil
+			})
+			tool := &ExtractArchiveTool{Boundary: extractTestBoundary(t)}
+			_, err := tool.Run(ctx, map[string]any{"path": tc.archive, "dest": "out"}, nativefixture.Context(tmpDir))
+			testutil.FailErr(t, "extract "+tc.archive, err)
+
+			if existedAtAnnounce {
+				t.Fatal("page.txt already existed on disk before AnnounceUnpackFiles ran")
+			}
+			if len(announced) != 1 || filepath.Base(announced[0]) != "page.txt" {
+				t.Fatalf("announced target paths = %v, want only out/page.txt (not notes.txt or plan.txt)", announced)
+			}
+		})
 	}
 }

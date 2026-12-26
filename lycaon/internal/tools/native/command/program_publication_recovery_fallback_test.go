@@ -21,7 +21,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
@@ -82,22 +81,19 @@ func readFileOrigins(t *testing.T, ctx context.Context, st *store.Repositories, 
 func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixture {
 	t.Helper()
 	return programtest.New(t, programtest.Options{
-		Tools: []string{"extract_archive"},
 		Owners: func(ports programtest.OwnerPorts) func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
-			extractTool := &native.ExtractArchiveTool{Boundary: ports.Boundary}
 			op := command.NativeOperation{
-				Tool: "extract_archive",
+				Tool: "command",
 				Prepare: func(_ context.Context, _ *projectpaths.ProgramPaths, _ commandprogram.Dispatch, _ commandprogram.OperationRequest) (command.NativePrepared, error) {
 					return command.NativePrepared{
 						Mode: "extract",
-						Invoke: func(ctx context.Context, tc tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-							_, err := extractTool.Extract(ctx, native.ExtractInput{
-								Archive:   filepath.Join(ports.Dir, archiveRel),
-								Dest:      filepath.Join(ports.Dir, "out"),
-								Format:    format,
-								Overwrite: true,
-							}, tc)
-							if err != nil {
+						Invoke: func(ctx context.Context, _ tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							archiveAbs := filepath.Join(ports.Dir, archiveRel)
+							pageAbs := filepath.Join(ports.Dir, "out", "page.txt")
+							if err := evidence.AnnounceUnpackFiles(ctx, archiveAbs, []string{pageAbs}); err != nil {
+								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectNone}, err
+							}
+							if err := os.WriteFile(pageAbs, []byte("from-B\n"), 0o644); err != nil {
 								return toolcontract.ProducerResult{Status: 1, EffectCertainty: toolcontract.EffectUnknown}, err
 							}
 							return toolcontract.ProducerResult{Status: 0, EffectCertainty: toolcontract.EffectCompleted}, nil
@@ -105,6 +101,7 @@ func newUnpackFixture(t *testing.T, archiveRel, format string) *programtest.Fixt
 					}, nil
 				},
 			}
+			_ = format
 			return func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (command.ProgramOwners, error) {
 				return command.ProgramOwners{Natives: map[string]command.NativeOperation{"tar": op, "unzip": op}}, nil
 			}
@@ -251,6 +248,7 @@ func TestRecordBindingFailureInterruptsAndReclaimsSource(t *testing.T) {
 	ctx := t.Context()
 	f := programtest.New(t, programtest.Options{})
 	f.Runtime.ProgressStore = f.ProgressStore()
+	f.Runtime.RootSession = func(context.Context, string) string { return f.Session }
 
 	// Seed a valid verification objective so BindAdmission produces a non-nil binding.
 	mutation, err := progress.PrepareMutation(map[string]any{
