@@ -7,7 +7,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func noJobBody(context.Context, string, commandprogram.Streams) (toolcontract.ProducerResult, error) {
@@ -102,5 +104,25 @@ func TestJobCommandLineReadsOnlyItsSpan(t *testing.T) {
 		if got := jobCommandLine(source, toolcontract.SourceSpan{StartByte: tc.start, EndByte: tc.end}); got != tc.want {
 			t.Errorf("span [%d,%d) = %q, want %q", tc.start, tc.end, got, tc.want)
 		}
+	}
+}
+
+func TestKillInvalidSignalNamesCommand(t *testing.T) {
+	catalog, err := toolcontract.LanguageV1()
+	testutil.FailErr(t, "load command catalog", err)
+	spec, ok := commandIndex(catalog)["kill"]
+	if !ok {
+		t.Fatal("kill specification not found in catalog")
+	}
+	op := killOperation(&SessionJobs{}, spec)
+	_, err = op.Prepare(t.Context(), nil, commandprogram.Dispatch{}, commandprogram.OperationRequest{
+		Argv: commandprogram.Fields{{Value: "kill"}, {Value: "-s"}, {Value: "NOTASIG"}, {Value: "%1"}},
+	})
+	reject := toolrejection.AsToolReject(err)
+	if reject == nil {
+		t.Fatalf("expected structured rejection for invalid kill signal, got %v", err)
+	}
+	if got := reject.Data["command"]; got != "kill" {
+		t.Fatalf("refusal command = %v, want %q", got, "kill")
 	}
 }

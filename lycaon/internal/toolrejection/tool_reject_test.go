@@ -89,25 +89,79 @@ func TestCloneSharesNothingThatCanChange(t *testing.T) {
 	}
 }
 
+func TestAsToolRejectReturnsIsolatedCopies(t *testing.T) {
+	t.Parallel()
+	original := &ToolReject{
+		Data: map[string]any{
+			"path": "a",
+			"list": []string{"x", "y"},
+			"nested": map[string]any{
+				"items": []string{"inner"},
+			},
+		},
+		ProtectedRedirect: &ProtectedRedirect{
+			References: []string{"ref-1"},
+		},
+	}
+	err := fmt.Errorf("wrapped: %w", original)
+	first := AsToolReject(err)
+	second := AsToolReject(err)
+	if first == nil || second == nil {
+		t.Fatal("AsToolReject returned nil")
+	}
+	first.Data["path"] = "mutated"
+	first.Data["list"].([]string)[0] = "changed"
+	first.Data["nested"].(map[string]any)["items"].([]string)[0] = "changed"
+	first.ProtectedRedirect.References[0] = "changed"
+
+	if second.Data["path"] != "a" || second.Data["list"].([]string)[0] != "x" ||
+		second.Data["nested"].(map[string]any)["items"].([]string)[0] != "inner" ||
+		second.ProtectedRedirect.References[0] != "ref-1" {
+		t.Fatalf("mutating first copy changed second copy: %+v", second)
+	}
+	if original.Data["path"] != "a" || original.Data["list"].([]string)[0] != "x" ||
+		original.Data["nested"].(map[string]any)["items"].([]string)[0] != "inner" ||
+		original.ProtectedRedirect.References[0] != "ref-1" {
+		t.Fatalf("mutating first copy changed original error: %+v", original)
+	}
+}
+
 func TestAmendedErrorsKeepTheirCause(t *testing.T) {
 	t.Parallel()
 	raised := &ToolReject{Data: map[string]any{"path": "a"}}
-	cause := fmt.Errorf("while reading: %w", raised)
+	wrapped := fmt.Errorf("while reading: %w", raised)
+	other := errors.New("other failure")
+	joined := errors.Join(other, raised)
 	for _, tc := range []struct {
+		name    string
 		err     error
+		direct  bool
 		wrapped bool
+		other   error
 	}{
-		{err: raised},
-		{err: cause, wrapped: true},
+		{name: "direct", err: raised, direct: true},
+		{name: "wrapped", err: wrapped, wrapped: true},
+		{name: "joined", err: joined, wrapped: true, other: other},
 	} {
-		reject, amended := Amend(tc.err)
-		reject.Data["line"] = 1
-		if AsToolReject(amended) != reject {
-			t.Errorf("%v is not read through its copy", amended)
-		}
-		if tc.wrapped && (!errors.Is(amended, raised) || amended.Error() != cause.Error()) {
-			t.Errorf("%v lost its cause", amended)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			reject, amended := Amend(tc.err)
+			reject.Data["line"] = 1
+			if !reflect.DeepEqual(AsToolReject(amended), reject) {
+				t.Errorf("%v is not read through its copy", amended)
+			}
+			if tc.direct && amended != reject {
+				t.Errorf("direct refusal was wrapped: %T", amended)
+			}
+			if tc.wrapped && amended == reject {
+				t.Errorf("wrapped/joined refusal lost its outer error")
+			}
+			if tc.wrapped && !errors.Is(amended, raised) {
+				t.Errorf("%v lost its raised refusal", amended)
+			}
+			if tc.other != nil && !errors.Is(amended, tc.other) {
+				t.Errorf("%v lost its joined sibling error", amended)
+			}
+		})
 	}
 	if _, changed := raised.Data["line"]; changed {
 		t.Error("the raised refusal was changed")

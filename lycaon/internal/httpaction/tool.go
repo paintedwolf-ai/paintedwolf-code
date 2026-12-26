@@ -592,8 +592,7 @@ func sendReject(ctx context.Context, err error) *toolrejection.ToolReject {
 	if errors.As(err, &denied) {
 		return attach(&toolrejection.ToolReject{Code: policycode.HttpRequestHostDenied, Data: map[string]any{"reason": denied.Error()}})
 	}
-	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return attach(reject)
 	}
 	retryable := !outboundhttp.Permanent(err)

@@ -1,8 +1,9 @@
-// Package refusalwrites holds the contract that a refusal is changed only by
-// the function that made it or as a copy.
+// Package refusalwrites holds the contract that refusals are extracted from
+// errors only through toolrejection.AsToolReject (which returns a copy).
 package refusalwrites
 
 import (
+	"go/ast"
 	"go/types"
 	"strings"
 
@@ -11,87 +12,205 @@ import (
 
 const refusalPackage = "internal/toolrejection"
 
-// Family is the rule table for writes into refusals.
+// Family is the rule table for refusal extraction.
 var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.Invariant{{
 	Name:    "refusals-are-changed-only-as-copies",
-	Claim:   "A function writes facts only into a refusal it made or cloned, because whoever raised or keeps the other one still reads it.",
-	Anchors: []invariants.Anchor{invariants.Decl(refusalPackage, "ToolReject"), invariants.Func(refusalPackage, "Amend")},
+	Claim:   "Outside internal/toolrejection, code extracts *toolrejection.ToolReject from errors only through toolrejection.AsToolReject so every caller receives an isolated copy.",
+	Anchors: []invariants.Anchor{invariants.Decl(refusalPackage, "ToolReject"), invariants.Func(refusalPackage, "AsToolReject")},
 	Check: func(r *invariants.Run) {
 		rejectPkg := r.TypedPackage(refusalPackage).Types
 		reject := rejectPkg.Scope().Lookup("ToolReject").Type().(*types.Named)
 		modulePrefix := strings.TrimSuffix(rejectPkg.Path(), refusalPackage)
-		reaches := map[*types.Package]bool{rejectPkg: true}
-		var importsRefusal func(*types.Package) bool
-		importsRefusal = func(tp *types.Package) bool {
-			if seen, ok := reaches[tp]; ok {
-				return seen
-			}
-			reaches[tp] = false
-			for _, imp := range tp.Imports() {
-				if importsRefusal(imp) {
-					reaches[tp] = true
-					return true
-				}
-			}
-			return false
-		}
-		needed := map[*types.Package]bool{}
-		var markDeps func(*types.Package)
-		markDeps = func(tp *types.Package) {
-			for _, imp := range tp.Imports() {
-				if !strings.HasPrefix(imp.Path(), modulePrefix) || needed[imp] {
-					continue
-				}
-				needed[imp] = true
-				markDeps(imp)
-			}
-		}
 		for _, pkg := range r.Types().Packages {
-			if pkg != nil && pkg.Types != nil && pkg.Info != nil && importsRefusal(pkg.Types) {
-				needed[pkg.Types] = true
-				markDeps(pkg.Types)
-			}
-		}
-		prog, _ := invariants.BuildSSA(r.Types(), func(pkg *invariants.TypedPackage) bool {
 			if pkg == nil || pkg.Types == nil || pkg.Info == nil {
-				return false
+				continue
 			}
-			if importsRefusal(pkg.Types) {
-				return true
+			if pkg.Types == rejectPkg || !strings.HasPrefix(pkg.Types.Path(), modulePrefix) {
+				continue
 			}
-			return needed[pkg.Types] && hasContainerParam(pkg.Types)
-		})
-		for _, write := range Scan(prog, reject, modulePrefix) {
-			r.ReportAt(write.Pos, write.Func, "%s changes a refusal %s", write.Func, write.Origin)
+			for _, file := range pkg.Syntax {
+				checkFile(r, pkg, file, reject)
+			}
 		}
 	},
 }}}
 
-func hasContainerParam(tp *types.Package) bool {
-	scope := tp.Scope()
-	for _, name := range scope.Names() {
-		switch obj := scope.Lookup(name).(type) {
-		case *types.Func:
-			if sigTakesContainer(obj.Type().(*types.Signature)) {
-				return true
+func checkFile(r *invariants.Run, pkg *invariants.TypedPackage, file *ast.File, reject *types.Named) {
+	funcName := pkg.Types.Path()
+	var walk func(ast.Node, string)
+	walk = func(n ast.Node, fn string) {
+		if n == nil {
+			return
+		}
+		switch node := n.(type) {
+		case *ast.FuncDecl:
+			fn = pkg.Types.Path() + "." + node.Name.Name
+			if node.Recv != nil && len(node.Recv.List) > 0 {
+				fn = pkg.Types.Path() + "." + receiverName(node.Recv.List[0].Type) + "." + node.Name.Name
 			}
-		case *types.TypeName:
-			if named, ok := obj.Type().(*types.Named); ok {
-				for i := range named.NumMethods() {
-					if sigTakesContainer(named.Method(i).Type().(*types.Signature)) {
-						return true
+		case *ast.CallExpr:
+			checkCall(r, pkg, node, fn, reject)
+		case *ast.TypeAssertExpr:
+			if node.Type != nil && matchesToolRejectPtr(pkg.Info.TypeOf(node.Type), reject) {
+				r.ReportAt(node.Pos(), fn, "%s extracts *toolrejection.ToolReject by type assertion; use toolrejection.AsToolReject", fn)
+			}
+		case *ast.TypeSwitchStmt:
+			for _, stmt := range node.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					if matchesToolRejectPtr(pkg.Info.TypeOf(expr), reject) {
+						r.ReportAt(expr.Pos(), fn, "%s extracts *toolrejection.ToolReject by type switch; use toolrejection.AsToolReject", fn)
 					}
 				}
 			}
+		}
+		ast.Inspect(n, func(child ast.Node) bool {
+			if child == nil || child == n {
+				return true
+			}
+			walk(child, fn)
+			return false
+		})
+	}
+	walk(file, funcName)
+}
+
+func checkCall(r *invariants.Run, pkg *invariants.TypedPackage, call *ast.CallExpr, fn string, reject *types.Named) {
+	id := callIdent(call.Fun)
+	if id == nil {
+		return
+	}
+	obj, ok := pkg.Info.Uses[id].(*types.Func)
+	if !ok || obj.Pkg() == nil || obj.Pkg().Path() != "errors" {
+		return
+	}
+	switch obj.Name() {
+	case "As":
+		if len(call.Args) < 2 {
+			return
+		}
+		ptr, ok := types.Unalias(pkg.Info.TypeOf(call.Args[1])).(*types.Pointer)
+		if ok && matchesToolRejectPtr(ptr.Elem(), reject) {
+			r.ReportAt(call.Pos(), fn, "%s extracts *toolrejection.ToolReject with errors.As; use toolrejection.AsToolReject", fn)
+		}
+	case "AsType":
+		if inst, ok := pkg.Info.Instances[id]; ok && inst.TypeArgs != nil && inst.TypeArgs.Len() > 0 {
+			if matchesToolRejectPtr(inst.TypeArgs.At(0), reject) {
+				r.ReportAt(call.Pos(), fn, "%s extracts *toolrejection.ToolReject with errors.AsType; use toolrejection.AsToolReject", fn)
+			}
+		}
+	}
+}
+
+func callIdent(fun ast.Expr) *ast.Ident {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return f
+	case *ast.SelectorExpr:
+		return f.Sel
+	case *ast.IndexExpr:
+		return callIdent(f.X)
+	case *ast.IndexListExpr:
+		return callIdent(f.X)
+	}
+	return nil
+}
+
+func receiverName(expr ast.Expr) string {
+	switch e := expr.(type) {
+	case *ast.StarExpr:
+		return "(*" + receiverName(e.X) + ")"
+	case *ast.Ident:
+		return e.Name
+	case *ast.IndexExpr:
+		return receiverName(e.X)
+	case *ast.IndexListExpr:
+		return receiverName(e.X)
+	}
+	return ""
+}
+
+// matchesToolRejectPtr reports whether typ is, aliases, has underlying type, or
+// is a type parameter whose constraint permits *toolrejection.ToolReject.
+func matchesToolRejectPtr(typ types.Type, reject *types.Named) bool {
+	return matchesToolRejectPtrSeen(typ, reject, map[types.Type]bool{})
+}
+
+func matchesToolRejectPtrSeen(typ types.Type, reject *types.Named, seen map[types.Type]bool) bool {
+	if typ == nil {
+		return false
+	}
+	typ = types.Unalias(typ)
+	if seen[typ] {
+		return false
+	}
+	seen[typ] = true
+	switch t := typ.(type) {
+	case *types.Pointer:
+		return isToolRejectType(t.Elem(), reject, seen)
+	case *types.Named:
+		return matchesToolRejectPtrSeen(t.Underlying(), reject, seen)
+	case *types.TypeParam:
+		return constraintMatchesToolRejectPtr(t.Constraint(), reject, seen)
+	}
+	return false
+}
+
+func isToolRejectType(typ types.Type, reject *types.Named, seen map[types.Type]bool) bool {
+	if typ == nil {
+		return false
+	}
+	typ = types.Unalias(typ)
+	switch t := typ.(type) {
+	case *types.Named:
+		return t.Obj() == reject.Obj()
+	case *types.TypeParam:
+		return constraintMatchesToolReject(t.Constraint(), reject, seen)
+	}
+	return false
+}
+
+func constraintMatchesToolRejectPtr(c types.Type, reject *types.Named, seen map[types.Type]bool) bool {
+	iface, ok := types.Unalias(c).Underlying().(*types.Interface)
+	if !ok {
+		return false
+	}
+	for i := range iface.NumEmbeddeds() {
+		emb := types.Unalias(iface.EmbeddedType(i))
+		if union, ok := emb.(*types.Union); ok {
+			for j := range union.Len() {
+				if matchesToolRejectPtrSeen(union.Term(j).Type(), reject, seen) {
+					return true
+				}
+			}
+			continue
+		}
+		if matchesToolRejectPtrSeen(emb, reject, seen) || constraintMatchesToolRejectPtr(emb, reject, seen) {
+			return true
 		}
 	}
 	return false
 }
 
-func sigTakesContainer(sig *types.Signature) bool {
-	params := sig.Params()
-	for i := range params.Len() {
-		if isContainer(params.At(i).Type()) {
+func constraintMatchesToolReject(c types.Type, reject *types.Named, seen map[types.Type]bool) bool {
+	iface, ok := types.Unalias(c).Underlying().(*types.Interface)
+	if !ok {
+		return false
+	}
+	for i := range iface.NumEmbeddeds() {
+		emb := types.Unalias(iface.EmbeddedType(i))
+		if union, ok := emb.(*types.Union); ok {
+			for j := range union.Len() {
+				if isToolRejectType(union.Term(j).Type(), reject, seen) {
+					return true
+				}
+			}
+			continue
+		}
+		if isToolRejectType(emb, reject, seen) || constraintMatchesToolReject(emb, reject, seen) {
 			return true
 		}
 	}

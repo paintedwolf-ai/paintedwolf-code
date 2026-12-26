@@ -109,9 +109,8 @@ func (p BoundPath) openRoot() (*fseffect.ReadRoot, error) {
 
 // PathOperationError preserves typed causes while classifying adapter and confinement failures.
 func PathOperationError(operand string, err error) error {
-	var reject *toolrejection.ToolReject
 	var pathErr *PathError
-	if errors.As(err, &reject) || errors.As(err, &pathErr) {
+	if toolrejection.AsToolReject(err) != nil || errors.As(err, &pathErr) {
 		return err
 	}
 	if errors.Is(err, fseffect.ErrUnsupported) {

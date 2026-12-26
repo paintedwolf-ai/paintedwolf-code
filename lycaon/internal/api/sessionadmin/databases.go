@@ -31,9 +31,8 @@ func databaseGone(err error) bool {
 // databaseRefused reports a decision about the request, against the current
 // state of the database, its rights or its sources.
 func databaseRefused(err error) bool {
-	var rejected *toolrejection.ToolReject
 	var changed *native.ExecutionRevisionConflict
-	if databaseGone(err) || errors.Is(err, native.ErrDatabaseDestinationScope) || errors.As(err, &rejected) || errors.As(err, &changed) {
+	if databaseGone(err) || errors.Is(err, native.ErrDatabaseDestinationScope) || toolrejection.AsToolReject(err) != nil || errors.As(err, &changed) {
 		return true
 	}
 	switch shell.Kind(err) {

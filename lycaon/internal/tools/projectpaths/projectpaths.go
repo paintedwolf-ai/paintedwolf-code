@@ -482,8 +482,7 @@ func commandCwdInScratch(ctx context.Context, tctx tools.ToolContext, cwdArg str
 	}
 	res, _, err := resolveSessionArea(ctx, nil, tctx, cwdArg, sandbox.PathOpRead)
 	if err != nil {
-		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && reject.Code == policycode.SessionScratchUnavailable {
+		if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.SessionScratchUnavailable {
 			return "", "", reject
 		}
 		return "", "", &toolrejection.ToolReject{

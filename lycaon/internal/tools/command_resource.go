@@ -43,14 +43,17 @@ func CommandResourceRejection(err error) error {
 	if memory.LimitID == "" {
 		return err
 	}
-	rejection := CommandLimitExceeded(memory.LimitID, memory.Maximum, memory.Observed)
-	if reject := toolrejection.AsToolReject(rejection); reject != nil {
-		if memory.Requested > 0 {
-			reject.Data["held_bytes"], reject.Data["requested_bytes"] = memory.Held, memory.Requested
-		}
-		if memory.Phase != "" {
-			reject.Data["resource_phase"] = string(memory.Phase)
-		}
+	data := map[string]any{
+		"limit_id":      memory.LimitID,
+		"resource_unit": commandResourceUnit(memory.LimitID),
+		"maximum":       memory.Maximum,
+		"observed":      memory.Observed,
 	}
-	return errors.Join(err, rejection)
+	if memory.Requested > 0 {
+		data["held_bytes"], data["requested_bytes"] = memory.Held, memory.Requested
+	}
+	if memory.Phase != "" {
+		data["resource_phase"] = string(memory.Phase)
+	}
+	return errors.Join(err, &toolrejection.ToolReject{Code: policycode.CommandLimitExceeded, Data: data})
 }

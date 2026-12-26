@@ -191,8 +191,7 @@ func mapFetchToolErr(err error) error {
 	if err == nil {
 		return nil
 	}
-	toolReject := &toolrejection.ToolReject{}
-	if errors.As(err, &toolReject) {
+	if toolrejection.AsToolReject(err) != nil {
 		return err
 	}
 	var denied *egressgate.HostDeniedError

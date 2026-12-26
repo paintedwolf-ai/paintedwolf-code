@@ -425,8 +425,7 @@ func mapToolReject(err error) error {
 	if err == nil {
 		return nil
 	}
-	var existing *toolrejection.ToolReject
-	if errors.As(err, &existing) {
+	if existing := toolrejection.AsToolReject(err); existing != nil {
 		return existing
 	}
 	var capErr *CapacityError

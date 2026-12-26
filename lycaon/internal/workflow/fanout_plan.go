@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -40,8 +39,7 @@ func RegisterFanoutPlanTool(reg *tools.DefaultRegistry, runs *Fanout) error {
 		}
 		plan, err := parseFanoutPlanArgs(args)
 		if err != nil {
-			var reject *toolrejection.ToolReject
-			if errors.As(err, &reject) {
+			if toolrejection.AsToolReject(err) != nil {
 				return "", err
 			}
 			return marshalFanoutPlanResult(FanoutPlanToolResult{Error: "invalid_plan", Message: err.Error()})

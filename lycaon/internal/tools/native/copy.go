@@ -188,8 +188,7 @@ func (op *CopyOperation) copyFile(ctx context.Context, tctx tools.ToolContext, p
 		afterSuccessfulMutationResolved(ctx, tctx, dstResolved)
 	}
 	if err != nil {
-		reject := &toolrejection.ToolReject{}
-		if errors.As(err, &reject) {
+		if reject := toolrejection.AsToolReject(err); reject != nil {
 			return reject
 		}
 		return fmt.Errorf("copy %s -> %s: %w", pair.From, pair.To, err)

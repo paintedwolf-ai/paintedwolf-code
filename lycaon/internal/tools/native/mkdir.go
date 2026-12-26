@@ -38,8 +38,7 @@ func (t *MkdirTool) Run(ctx context.Context, args map[string]any, tctx tools.Too
 	}
 	mode, err := parseOctalChmodMode(modeSpec)
 	if err != nil {
-		reject := &toolrejection.ToolReject{}
-		if errors.As(err, &reject) {
+		if reject := toolrejection.AsToolReject(err); reject != nil {
 			reject.Data["chmod_allowed_modes"] = allowedChmodModes()
 			return "", &toolrejection.ToolReject{
 				Code: policycode.MkdirModeDenied,

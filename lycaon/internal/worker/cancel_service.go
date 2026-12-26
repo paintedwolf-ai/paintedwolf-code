@@ -135,8 +135,7 @@ func (s *CancelService) abortTasks(ctx context.Context, tasks []api.WorkerTask, 
 	cancelErr := requestWorkerCancellations(ctx, s.Queue, tasks)
 	for _, task := range tasks {
 		if _, err := s.cancelTask(ctx, &task, strings.TrimSpace(task.ParentSessionID), reason, CancelImmediate); err != nil {
-			var reject *toolrejection.ToolReject
-			if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
+			if reject := toolrejection.AsToolReject(err); reject != nil && reject.Code == policycode.WorkerCancelTerminal {
 				continue
 			}
 			cancelErr = errors.Join(cancelErr, fmt.Errorf("cancel worker %s: %w", task.ID, err))

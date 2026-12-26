@@ -84,8 +84,7 @@ func callCwdReject(ctx context.Context, code policycode.Code, cwd string, cause 
 		return cause
 	}
 	data := map[string]any{"cwd": cwd}
-	var binding *toolrejection.ToolReject
-	if errors.As(cause, &binding) {
+	if binding := toolrejection.AsToolReject(cause); binding != nil {
 		if binding.Code == policycode.ProjectHasNoRoots {
 			return binding
 		}

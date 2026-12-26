@@ -460,8 +460,7 @@ func (e *Executor) collectToolPolicyReviews(
 			// Deny rules depend on identity alone and still refuse now; they
 			// follow the profile, so they are asked apart.
 			if reached && policyErr != nil && evalTC.Invocation.NativeOperation != nil {
-				var reject *toolrejection.ToolReject
-				if errors.As(policyErr, &reject) && reject.Code != policycode.ApprovalRuleDenied {
+				if reject := toolrejection.AsToolReject(policyErr); reject != nil && reject.Code != policycode.ApprovalRuleDenied {
 					return e.stageDenyRule(prepCtx, evalTool, profileID, evalArgs, evalTC, evalConfReq)
 				}
 			}

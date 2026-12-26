@@ -1,7 +1,6 @@
 package survey
 
 import (
-	"errors"
 	"regexp"
 	"regexp/syntax"
 
@@ -16,8 +15,7 @@ func compileGrepPattern(opts grepOptions) (*regexp.Regexp, error) {
 	}
 	re, err := compileGrepRegex(opts.pattern, opts.caseInsensitive)
 	if err != nil {
-		var toolReject *toolrejection.ToolReject
-		if errors.As(err, &toolReject) {
+		if toolReject := toolrejection.AsToolReject(err); toolReject != nil {
 			return nil, toolReject
 		}
 		return nil, safecmd.Reject(policycode.GrepRegexInvalid, map[string]any{

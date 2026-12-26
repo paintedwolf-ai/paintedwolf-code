@@ -46,8 +46,7 @@ func (g *summarizeGatherer) gatherRepo(ctx context.Context, req summarize.Reques
 	for _, target := range targets {
 		resolved, rerr := g.access.reads.Resolve(ctx, target)
 		if rerr != nil {
-			var reject *toolrejection.ToolReject
-			if errors.As(rerr, &reject) {
+			if toolrejection.AsToolReject(rerr) != nil {
 				return repoGather{}, rerr
 			}
 			var scope *sandbox.ScopeError

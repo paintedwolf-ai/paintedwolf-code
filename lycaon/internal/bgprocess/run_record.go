@@ -74,7 +74,6 @@ func (r *Registry) failStart(ctx context.Context, proc *Process, cause error) er
 }
 
 func startFailureReason(stopped TerminationReason, cause error) processruns.Reason {
-	var refused *toolrejection.ToolReject
 	switch {
 	case stopped == TerminationAppQuit, errors.Is(cause, ErrRegistryClosed):
 		return processruns.ReasonHostStopping
@@ -83,10 +82,17 @@ func startFailureReason(stopped TerminationReason, cause error) processruns.Reas
 	case stopped == TerminationRootDetached, stopped.RunReason() == processruns.ReasonSessionEnded,
 		errors.Is(cause, ErrTeardownInProgress):
 		return processruns.ReasonTeardown
-	case errors.As(cause, &refused) && !refused.Code.IsZero():
-		return processruns.Reason(refused.Code.String())
 	case errors.Is(cause, context.DeadlineExceeded):
+		if refused := toolrejection.AsToolReject(cause); refused != nil && !refused.Code.IsZero() {
+			return processruns.Reason(refused.Code.String())
+		}
 		return processruns.ReasonTimedOut
+	default:
+		if refused := toolrejection.AsToolReject(cause); refused != nil && !refused.Code.IsZero() {
+			return processruns.Reason(refused.Code.String())
+		}
+	}
+	switch {
 	case errors.Is(cause, context.Canceled):
 		return processruns.ReasonStartCanceled
 	case errors.Is(cause, ErrBackgroundCapReached), errors.Is(cause, ErrAwaitedCapReached):

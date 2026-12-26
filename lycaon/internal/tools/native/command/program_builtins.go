@@ -224,7 +224,10 @@ func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) Na
 			return nil, toolrejection.RejectInvalidArguments(policycode.CommandOperandInvalid, map[string]any{"command": "kill", "reason": "requires a session job"})
 		}
 		if _, _, err := jobSignal(signal); err != nil {
-			toolrejection.AsToolReject(err).Data["command"] = spec.Name
+			if reject, amended := toolrejection.Amend(err); reject != nil {
+				reject.Data["command"] = spec.Name
+				return nil, amended
+			}
 			return nil, err
 		}
 		return func(ctx context.Context, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {

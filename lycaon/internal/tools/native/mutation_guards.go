@@ -355,8 +355,7 @@ func writePathReject(
 	if reject := writeScopeReject(ctx, boundary, tctx, relSlash, profileID, tool, err); !errors.Is(reject, err) {
 		return reject
 	}
-	var structured *toolrejection.ToolReject
-	if errors.As(err, &structured) || toolrejection.HostRefusal(err) != nil {
+	if toolrejection.AsToolReject(err) != nil || toolrejection.HostRefusal(err) != nil {
 		return err
 	}
 	return deny(relSlash)

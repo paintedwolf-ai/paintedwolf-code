@@ -2,7 +2,6 @@ package survey
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -175,8 +174,7 @@ func (t *SourceHistoryTool) workerSessionDiff(
 	recorded ledgerDiff,
 	recordedErr error,
 ) (string, error) {
-	var reject *toolrejection.ToolReject
-	if recordedErr != nil && !errors.As(recordedErr, &reject) {
+	if recordedErr != nil && toolrejection.AsToolReject(recordedErr) == nil {
 		return "", recordedErr
 	}
 	ledgerAnswer := func(note string) (string, error) {

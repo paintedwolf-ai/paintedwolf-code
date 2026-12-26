@@ -33,8 +33,7 @@ func (p *ProgramPaths) Invoke(ctx context.Context, request commandprogram.Operat
 	}
 	if err != nil {
 		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}
-		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) {
+		if reject := toolrejection.AsToolReject(err); reject != nil {
 			result.Status = 2
 			result.Terminal = toolcontract.ProducerRefused
 			result.StopCode = reject.Code

@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -66,8 +65,7 @@ func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) f
 		}
 		auth := sourcerelations.ResolveVersionAuthority(ctx, boundary, tc)
 		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, tc.Host.SessionOutputDir, rel)
-		var refused *toolrejection.ToolReject
-		if errors.As(err, &refused) {
+		if toolrejection.AsToolReject(err) != nil {
 			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
 		}
 		return err

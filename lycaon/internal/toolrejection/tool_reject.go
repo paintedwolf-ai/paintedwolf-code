@@ -20,6 +20,7 @@ import (
 )
 
 // ToolReject carries a structured tool-failure observation.
+// Functions taking *ToolReject as a parameter read it.
 type ToolReject struct {
 	// FindingBreakerBlocked is set only by the finding audit on a blocking escalation.
 	FindingBreakerBlocked bool                                 `json:"-"`
@@ -300,19 +301,24 @@ func cloned[T any](value *T) *T {
 	return &out
 }
 
+// Replace returns replacement directly when err itself is a *ToolReject,
+// otherwise wraps err so callers read replacement in its place.
+func Replace(err error, replacement *ToolReject) error {
+	if _, ok := err.(*ToolReject); ok {
+		return replacement
+	}
+	return Restate(err, replacement)
+}
+
 // Amend returns a copy of the refusal the error carries, to add to, and the
 // error read through that copy. Whoever raised or keeps the refusal still has it
 // as it was. It returns nil and the error itself when there is none.
 func Amend(err error) (*ToolReject, error) {
-	reject := AsToolReject(err)
-	if reject == nil {
+	amended := AsToolReject(err)
+	if amended == nil {
 		return nil, err
 	}
-	amended := reject.Clone()
-	if direct, ok := err.(*ToolReject); ok && direct == reject {
-		return amended, amended
-	}
-	return amended, Restate(err, amended)
+	return amended, Replace(err, amended)
 }
 
 // restated is an error read through a changed copy of its refusal.
@@ -328,14 +334,14 @@ func Restate(cause, refusal error) error {
 
 func (r *restated) Unwrap() []error { return []error{r.refusal, r.error} }
 
-// AsToolReject retains the structured cause of a rendered refusal.
+// AsToolReject returns a deep copy of the structured refusal carried by err.
 func AsToolReject(err error) *ToolReject {
 	if err == nil {
 		return nil
 	}
 	var tr *ToolReject
 	if errors.As(err, &tr) && tr != nil {
-		return tr
+		return tr.Clone()
 	}
 	return nil
 }

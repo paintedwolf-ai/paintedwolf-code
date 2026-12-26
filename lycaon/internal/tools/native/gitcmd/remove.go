@@ -2,7 +2,6 @@ package gitcmd
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -348,8 +347,7 @@ func (r *fileMutation) pruneEmptyParents(entries []trackedEntry) error {
 		}
 		result, err := r.p.filesystem.Operations.Delete.Delete(r.ctx, native.DeleteInput{Memory: r.p.filesystem.Revisions.Memory, Paths: []string{dir}}, r.reviewContext(nil, nil))
 		r.effects = r.effects || len(result.Deleted) > 0
-		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
+		if reject := toolrejection.AsToolReject(err); reject != nil && (reject.Code == policycode.DeleteNotEmpty || reject.Code == policycode.DeleteNotFound) {
 			continue
 		}
 		if err != nil {

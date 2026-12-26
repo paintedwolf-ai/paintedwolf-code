@@ -2,7 +2,6 @@ package toolexecution
 
 import (
 	"context"
-	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -24,8 +23,7 @@ func (e *Approvals) rejectApprovalErr(
 	if err == nil {
 		return nil
 	}
-	var reject *toolrejection.ToolReject
-	if errors.As(err, &reject) {
+	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return e.Rejections.rejectBeforeInvoke(ctx, tool, profileID, args, reject)
 	}
 	return err

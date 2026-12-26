@@ -1,7 +1,6 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -35,14 +34,15 @@ func validWorkerStatus(status wire.WorkerStatus) bool {
 func (s *Workers) handleWorkerCancel(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if _, err := s.workerCancel.CancelJob(r.Context(), id, ""); err != nil {
-		var reject *toolrejection.ToolReject
-		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelNotFound {
-			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
-			return
-		}
-		if errors.As(err, &reject) && reject.Code == policycode.WorkerCancelTerminal {
-			s.responses.Fail(w, wire.ApiErrorCodeWorkerNotCancelable, "the worker can no longer be canceled")
-			return
+		if reject := toolrejection.AsToolReject(err); reject != nil {
+			if reject.Code == policycode.WorkerCancelNotFound {
+				s.responses.Fail(w, wire.ApiErrorCodeWorkerNotFound, "worker not found")
+				return
+			}
+			if reject.Code == policycode.WorkerCancelTerminal {
+				s.responses.Fail(w, wire.ApiErrorCodeWorkerNotCancelable, "the worker can no longer be canceled")
+				return
+			}
 		}
 		s.responses.InternalError(w, r, err)
 		return
