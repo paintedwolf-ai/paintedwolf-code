@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,11 +11,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/bgprocess"
+	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
+	_ "github.com/lycaon/lycaon/internal/tools/native"
+	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -261,5 +272,98 @@ func TestRunStopServiceBoundsSlowWorkflowWorkerAndPollerSettlesLateExit(t *testi
 	}
 	if got := outcomes.completed.Load(); got != 1 {
 		t.Fatalf("canceled outcomes projected = %d, want 1", got)
+	}
+}
+
+func TestCancelDrainsWorkerRedirectsAfterTheJobFence(t *testing.T) {
+	ctx := t.Context()
+	mgr, queue, _, _ := newExecutionStack(t)
+	registry := bgprocess.NewRegistry(bgprocess.DefaultConfig(), bgprocess.Hooks{})
+	mgr.SetBackgroundRegistry(registry)
+	t.Cleanup(func() { _ = registry.Lifecycle.Close(context.Background()) })
+	parent, err := mgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureBuild)
+	testutil.FailErr(t, "create parent", err)
+	primary := t.TempDir()
+	job, err := queue.Enqueue(ctx, api.WorkerTask{
+		ParentSessionID: parent.ID, ProjectID: parent.ProjectID, WorkspacePath: primary,
+		AgentType: "implementer", Prompt: "write a file", Brief: "fixture",
+		ExecutionTarget: api.ExecutionTargetLocal, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+	})
+	testutil.FailErr(t, "create job", err)
+	database := queue.db.(db.ReadHandle)
+	child, err := store.NewSQL(database).Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{WorkerJobID: job, AgentType: "implementer", Prompt: "write"})
+	testutil.FailErr(t, "create child", err)
+	testutil.FailErr(t, "attach child", queue.SetChildSessionID(ctx, job, child.ID))
+	_, err = queue.ClaimNext(ctx, ClaimRequest{ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim job", err)
+	branch := filepath.Join(db.DataDir(database), "worker-branches", job)
+	testutil.FailErr(t, "create branch", os.MkdirAll(branch, 0o750))
+	testbaseline.RecordBranch(t, "root", primary, branch)
+	baseline := testbaseline.Durable(t, "root", database, job, primary)
+	bound, err := queue.store.SetWorkerWorkspace(ctx, job, branch, baseline)
+	testutil.FailErr(t, "bind workspace", err)
+	if !bound {
+		t.Fatal("worker workspace not bound")
+	}
+	tc, err := mgr.Workers.Workspaces.Enrich(ctx, child, tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: job, Agent: "implementer"}})
+	testutil.FailErr(t, "bind worker tools", err)
+	boundary := sandbox.NewBoundary(sandbox.Config{RejectSymlinkEscape: true}, []sandbox.ToolProfile{{
+		ID: "implementer", Tools: map[string]bool{"command": true},
+	}})
+	write := func(ctx context.Context, name string) error {
+		args := map[string]any{"command": "true", "stdout_to": filepath.Join(branch, name)}
+		plan, err := commandsurface.ParsePlan(args)
+		if err != nil {
+			return err
+		}
+		out, err := command.CommandIO(ctx, boundary, tc, plan, args, "command")
+		if err != nil {
+			return err
+		}
+		return out.Redirect.Commit(ctx, out.Redirect.Stdout.Location, strings.NewReader(name), false)
+	}
+	ready, after := make(chan error, 1), make(chan error, 1)
+	fenced, exited := make(chan struct{}), make(chan struct{})
+	_, err = registry.StartProgram(ctx, bgprocess.ProgramJobSpec{
+		SessionID: child.ID, RootSessionID: parent.ID, ProjectID: parent.ProjectID,
+		OriginTool: "command", ToolCallID: "run", CommandLine: "write two files",
+		Run: func(run context.Context, _, _ io.Writer) (bgprocess.ProgramJobResult, error) {
+			defer close(exited)
+			ready <- write(run, "before")
+			select {
+			case <-fenced:
+				after <- write(run, "after")
+			case <-run.Done():
+				after <- run.Err()
+			}
+			<-run.Done()
+			return bgprocess.ProgramJobResult{}, run.Err()
+		},
+	})
+	testutil.FailErr(t, "launch detached job", err)
+	testutil.FailErr(t, "write before cancel", <-ready)
+	won, err := queue.RequestCancellation(ctx, job)
+	testutil.FailErr(t, "fence job", err)
+	if !won {
+		t.Fatal("worker fence lost")
+	}
+	close(fenced)
+	writeErr := <-after
+	data, readErr := os.ReadFile(filepath.Join(branch, "after"))
+	if writeErr == nil || !errors.Is(readErr, os.ErrNotExist) {
+		t.Errorf("fenced write returned %v, file %q, read %v", writeErr, data, readErr)
+	}
+	testutil.FailErr(t, "stop execution", queue.StopExecution(ctx, job))
+	select {
+	case <-exited:
+	default:
+		t.Fatal("stop returned while the program still owned its writes")
+	}
+	testutil.FailErr(t, "finish cancellation", queue.FinishCanceled(ctx, job, nil))
+	if task, found, err := queue.ReadTask(ctx, job); err != nil || !found || task.Status != api.WorkerStatusCanceled {
+		t.Fatalf("settled task %+v, found %v, err %v", task, found, err)
+	}
+	if files, err := os.ReadDir(primary); err != nil || len(files) != 0 {
+		t.Fatalf("project changed: %v, error %v", files, err)
 	}
 }
