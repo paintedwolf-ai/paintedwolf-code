@@ -1,6 +1,8 @@
 package checkpoint
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -133,14 +135,14 @@ func (txn *Transaction) captureRetainedTarget(slot string) (targetImage, error) 
 	if err != nil {
 		return targetImage{}, err
 	}
-	body, err := io.ReadAll(file)
-	if err != nil {
+	h := sha256.New()
+	if _, err := io.Copy(h, file); err != nil {
 		return targetImage{}, err
 	}
 	return targetImage{
 		Kind:     layeredfs.EntryRegular,
 		Mode:     info.Mode().Perm(),
-		SHA256:   sha256Hex(body),
+		SHA256:   hex.EncodeToString(h.Sum(nil)),
 		Size:     info.Size(),
 		Xattrs:   attrs,
 		identity: id,
@@ -226,16 +228,18 @@ func (txn *Transaction) restoreRegularTarget(target targetUndo) error {
 				return restoreTargetFileMetadata(root, target.Path.Rel, before.Mode, before.Xattrs)
 			}
 		}
-		original, err := txn.readOriginal(before.SHA256)
+		origPath, err := txn.originalPath(before.SHA256)
 		if err != nil {
 			return err
 		}
 		change := PlannedChange{
-			Path:        target.Path,
-			Action:      ActionWriteRegular,
-			Mode:        before.Mode,
-			MergedBytes: original,
-			Xattrs:      before.Xattrs,
+			Path:         target.Path,
+			Action:       ActionWriteRegular,
+			Mode:         before.Mode,
+			SourcePath:   origPath,
+			SourceSize:   before.Size,
+			MergedSHA256: before.SHA256,
+			Xattrs:       before.Xattrs,
 		}
 		if err := txn.targets.writeTargetRegular(root, change); err != nil {
 			return err
@@ -317,6 +321,21 @@ func (txn *Transaction) findHardLinkPeer(root *targetRoot, skipRel string, want 
 		return nil
 	})
 	return peer, err
+}
+
+func (txn *Transaction) originalPath(sha string) (string, error) {
+	if !safeComponent(sha) {
+		return "", ErrInvalidManifest
+	}
+	p := filepath.Join(txn.originalsDir(), sha)
+	info, err := os.Stat(p)
+	if err != nil {
+		return "", fmt.Errorf("checkpoint: original bytes unavailable: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("checkpoint: original bytes unavailable: %w", ErrInvalidManifest)
+	}
+	return p, nil
 }
 
 func (txn *Transaction) readOriginal(sha string) ([]byte, error) {

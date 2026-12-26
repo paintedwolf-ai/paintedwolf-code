@@ -53,14 +53,20 @@ func (c PromoteConflict) baseDelta() string {
 const promoteReasonUnreadable = "unreadable merge inputs"
 
 // PromoteMergeResult is a clean 3-way merge product for one path.
+// When SourcePath is set, the file is streamed directly from disk instead of held in Content.
 type PromoteMergeResult struct {
-	Path     string
-	Content  string
-	Encoding string
+	Path         string
+	Content      string
+	Encoding     string
+	SourcePath   string
+	SourceSHA256 string
+	SourceSize   int64
 }
 
 type promotePrimarySnapshot struct {
 	content []byte
+	sha256  string
+	size    int64
 	exists  bool
 	mode    os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.

@@ -258,7 +258,7 @@ func validatePromoteSyntaxWith(
 	var issue *promoteSyntaxIssue
 	seenUnhealthy := make(map[string]struct{})
 	for _, plan := range plans {
-		if !plan.targetExists {
+		if !plan.targetExists || plan.targetSourcePath != "" {
 			continue
 		}
 		change := eval(ctx, plan.path, plan.target)

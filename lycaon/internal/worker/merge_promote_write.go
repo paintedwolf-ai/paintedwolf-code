@@ -80,6 +80,7 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		}
 		plan := promoteMutation{
 			path: path, original: append([]byte(nil), snapshot.content...),
+			originalSHA256: snapshot.sha256,
 			originalExists: snapshot.exists, originalMode: snapshot.mode,
 		}
 		if _, drop := deleted[path]; drop {
@@ -88,6 +89,14 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		}
 		result, ok := byPath[path]
 		if !ok {
+			continue
+		}
+		if result.SourcePath != "" {
+			plan.targetSourcePath = result.SourcePath
+			plan.targetSHA256 = result.SourceSHA256
+			plan.targetSize = result.SourceSize
+			plan.targetExists = true
+			plans = append(plans, plan)
 			continue
 		}
 		// A checkpoint holds the merged bytes themselves.
@@ -291,8 +300,11 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 	out := PromoteAssessment{checkpointID: manifest.CheckpointID, checkpointPreview: cpPreview, primary: make(map[string]promotePrimarySnapshot, len(mergePaths))}
 	for _, rel := range mergePaths {
 		if identity, fErr := promote.locateIdentity(task, rel); fErr == nil {
-			b, ex, mode, readErr := readOptionalPromoteFile(identity.Primary)
-			out.primary[rel] = promotePrimarySnapshot{content: b, exists: ex, mode: mode, unread: readErr != nil}
+			snap, readErr := inspectPromoteFile(identity.Primary, promoteConflictMaxFileBytes)
+			if readErr != nil {
+				snap = promotePrimarySnapshot{unread: true}
+			}
+			out.primary[rel] = snap
 		}
 	}
 	seen := make(map[string]bool, len(mergePaths))
@@ -370,7 +382,14 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	}
 	project := conf.TargetObservation.Kind == layeredfs.EntryRegular
 	if project {
-		out.Primary = text("project", prim.content, !prim.unread)
+		switch {
+		case prim.unread:
+			unread = append(unread, "project")
+		case prim.size > promoteConflictMaxFileBytes || len(prim.content) > promoteConflictMaxFileBytes:
+			tooLarge = append(tooLarge, "project")
+		default:
+			out.Primary = string(prim.content)
+		}
 	}
 	// A deleted path, a folder and a link have no content digest.
 	worker := conf.WorkerFinal.SHA256 != ""

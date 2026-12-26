@@ -1,6 +1,8 @@
 package checkpoint
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -69,27 +72,90 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return image, err
 	}
 	image.HardLinkGroup = image.identity
-	body, err := io.ReadAll(file)
+	sha, err := txn.captureRegularBody(file, held)
 	if err != nil {
 		return image, err
 	}
-	if int64(len(body)) != held.Size() {
-		return image, ErrStalePreviewTargetChanged
+	image.SHA256 = sha
+	return image, nil
+}
+
+func (txn *Transaction) captureRegularBody(file *os.File, held fs.FileInfo) (string, error) {
+	h := sha256.New()
+	var dst io.Writer = h
+	var tmp *os.File
+	var tmpPath string
+	committed := false
+	if txn.keepOriginals {
+		if err := os.MkdirAll(txn.originalsDir(), 0o750); err != nil {
+			return "", err
+		}
+		var err error
+		tmp, err = os.CreateTemp(txn.originalsDir(), ".orig-*")
+		if err != nil {
+			return "", err
+		}
+		tmpPath = tmp.Name()
+		defer func() {
+			if tmp != nil {
+				_ = tmp.Close()
+			}
+			if !committed && tmpPath != "" {
+				_ = os.Remove(tmpPath)
+			}
+		}()
+		dst = io.MultiWriter(h, tmp)
+	}
+	n, err := io.Copy(dst, file)
+	if err != nil {
+		return "", err
+	}
+	if n != held.Size() {
+		return "", ErrStalePreviewTargetChanged
 	}
 	after, err := file.Stat()
 	if err != nil {
-		return image, err
+		return "", err
 	}
 	if !os.SameFile(held, after) || after.Mode().Perm() != held.Mode().Perm() || after.Size() != held.Size() || !after.ModTime().Equal(held.ModTime()) {
-		return image, ErrStalePreviewTargetChanged
+		return "", ErrStalePreviewTargetChanged
 	}
-	image.SHA256 = sha256Hex(body)
-	if txn.keepOriginals {
-		if err := writeAtomicJSONOrText(txn.dir, filepath.Join("originals", image.SHA256), body, 0o600); err != nil {
-			return image, err
+	sha := hex.EncodeToString(h.Sum(nil))
+	if tmp != nil {
+		if err := tmp.Chmod(0o600); err != nil {
+			return "", err
+		}
+		if err := fssync.File(tmp); err != nil {
+			return "", err
+		}
+		if err := tmp.Close(); err != nil {
+			tmp = nil
+			return "", err
+		}
+		tmp = nil
+		if err := os.Rename(tmpPath, filepath.Join(txn.originalsDir(), sha)); err != nil {
+			return "", err
+		}
+		committed = true
+		if err := syncDir(txn.originalsDir()); err != nil {
+			return "", err
 		}
 	}
-	return image, nil
+	return sha, nil
+}
+
+func streamFileDigest(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage) error {
@@ -266,6 +332,18 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 		}
 		maps.Copy(next.Xattrs, ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
+		if ch.SourcePath != "" {
+			sha, size := ch.MergedSHA256, ch.SourceSize
+			if sha == "" {
+				var err error
+				sha, size, err = streamFileDigest(ch.SourcePath)
+				if err != nil {
+					return err
+				}
+			}
+			next = targetImage{Kind: layeredfs.EntryRegular, Mode: pickMode(ch.Mode, 0644).Perm(), SHA256: sha, Size: size, Xattrs: cloneXattrs(ch.Xattrs)}
+			break
+		}
 		body := ch.MergedBytes
 		if body == nil && ch.MergedSHA256 != "" {
 			var err error
