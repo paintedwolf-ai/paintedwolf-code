@@ -48,7 +48,8 @@ func ReasonCause(code string, data map[string]any) string {
 	if !ok || entry.Reasons == nil {
 		return ""
 	}
-	return strings.TrimSpace(oarcopy.BindWords(entry.Reasons, oarcopy.FactsFromData(data))[oarcopy.ReasonCauseFact])
+	cause, _ := oarcopy.BindWords(entry.Reasons, oarcopy.FactsFromData(data))[oarcopy.ReasonCauseFact].(string)
+	return strings.TrimSpace(cause)
 }
 
 func renderHintMessage(ctx context.Context, code string, entry HintEntry, data map[string]any, resolve NextStepsResolver) string {
