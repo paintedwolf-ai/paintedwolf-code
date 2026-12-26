@@ -123,8 +123,19 @@ func createWorkerWorkspace(
 		return nil, SandboxLayout{}, err
 	}
 	defer release()
-	if err := m.requireVacantBranch(logicalRoot); err != nil {
+	occupied, err := m.occupiedBranch(logicalRoot)
+	if err != nil {
 		return nil, SandboxLayout{}, err
+	}
+	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
+	if err != nil {
+		return nil, SandboxLayout{}, err
+	}
+	if services.coordinator.SettlementUnresolved(jobID) {
+		return nil, SandboxLayout{}, claim.ErrSettlementUnresolved
+	}
+	if occupied != "" {
+		return nil, SandboxLayout{}, ErrBranchInUse
 	}
 	decision, err := m.decidePlacement(ctx, layout.Roots, sources.Roots)
 	if err != nil {
@@ -149,7 +160,7 @@ func createWorkerWorkspace(
 		return nil, SandboxLayout{}, err
 	}
 	binding.Preparation = placementPreparation(decision)
-	if err := snapshotSourceRoots(ctx, m, binding, sources.Roots, parentCheckpointID, decision); err != nil {
+	if err := snapshotSourceRoots(ctx, m, services.recovery, binding, sources.Roots, parentCheckpointID, decision); err != nil {
 		return nil, SandboxLayout{}, errors.Join(err, m.DestroyWorkerWorkspace(ctx, binding))
 	}
 	return binding, layout, nil
@@ -202,11 +213,7 @@ func branchInputs(ctx context.Context, roots []projectroot.RootRef, activeRootID
 
 // snapshotSourceRoots gives a worker its one provider. A copy that passes its budget has cleaned up
 // after itself, so the rule runs again knowing that and moves on to the mount.
-func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sources []projectroot.RootRef, parentCheckpointID string, decision workerplacement.Decision) error {
-	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
-	if err != nil {
-		return err
-	}
+func snapshotSourceRoots(ctx context.Context, m *Manager, checkpoints *recovery.Coordinator, binding *Binding, sources []projectroot.RootRef, parentCheckpointID string, decision workerplacement.Decision) error {
 	grants := grantsForSources(sources)
 	projectID := workspaceProjectFromContext(ctx, "")
 	_, hints, _ := workspaceSelectionFromContext(ctx)
@@ -240,7 +247,7 @@ func snapshotSourceRoots(ctx context.Context, m *Manager, binding *Binding, sour
 		if parentCheckpointID == "" {
 			_, err = prepare(ctx, recovery.StackedParents{})
 		} else {
-			_, err = services.recovery.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
+			_, err = checkpoints.PrepareStackedWorkerView(ctx, recovery.StackedViewRequest{
 				ChildWorkerID: binding.ID, ChildViewID: binding.ID, ProjectID: projectID,
 				ParentCheckpointID: parentCheckpointID, AdapterID: choice.Adapter.ID(),
 				Prepare: prepare,

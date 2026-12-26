@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
 )
@@ -40,21 +39,6 @@ func (m *Manager) occupiedBranch(logicalRoot string) (string, error) {
 		return "", err
 	}
 	return logicalRoot, nil
-}
-
-func (m *Manager) requireVacantBranch(logicalRoot string) error {
-	root, err := m.occupiedBranch(logicalRoot)
-	if err != nil || root == "" {
-		return err
-	}
-	services, err := m.layered()
-	if err != nil {
-		return err
-	}
-	if services.coordinator.SettlementUnresolved(jobIDForBranch(root)) {
-		return claim.ErrSettlementUnresolved
-	}
-	return ErrBranchInUse
 }
 
 // DiscardUnboundBranch runs under the job's claim lock. A job without a lane
