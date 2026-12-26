@@ -164,12 +164,23 @@ func TestPromoteOverlayConflictMenuCannotLandCleanOrResolvedSubset(t *testing.T)
 
 type promotionClaimStore struct {
 	*mergeStoreStub
-	onClaim func()
+	onClaim   func()
+	onRelease func()
 }
 
 func (s *promotionClaimStore) BeginMergeApply(ctx context.Context, id string) (string, bool, error) {
 	s.onClaim()
 	return s.mergeStoreStub.BeginMergeApply(ctx, id)
+}
+
+func (s *promotionClaimStore) ReleaseMergeApply(ctx context.Context, id, token string) error {
+	if s.onRelease != nil {
+		s.onRelease()
+	}
+	if token != "stub-claim" || !s.claimed || s.released {
+		return errors.New("invalid apply claim")
+	}
+	return s.mergeStoreStub.ReleaseMergeApply(ctx, id, token)
 }
 
 type promotionFolders struct {
@@ -239,6 +250,7 @@ type promotionJobs struct {
 	stage         string
 	pending       []api.WorkerTask
 	listed        func()
+	afterApply    func()
 }
 
 func (j promotionJobs) Get(id string) (*api.WorkerTask, bool) {
@@ -262,6 +274,9 @@ func (j promotionJobs) ListPendingOverlayPromote(context.Context, string) ([]api
 	return nil, nil
 }
 func (j promotionJobs) ListLiveOverlaysForSession(context.Context, string) ([]api.WorkerTask, error) {
+	if j.afterApply != nil {
+		j.afterApply()
+	}
 	if j.stage == "child" {
 		return []api.WorkerTask{*j.other}, nil
 	}
@@ -354,5 +369,94 @@ func TestPromotionPropagatesFailedListings(t *testing.T) {
 			}
 			assertFileContent(t, file, "base")
 		})
+	}
+}
+
+func TestPromotionFinishesOnlyTheClaimedWork(t *testing.T) {
+	for _, action := range []string{"apply", "drop", "empty"} {
+		for _, change := range []string{"replace", "delete", "mode", "add", "rollback blocked"} {
+			if action == "empty" && change != "add" || action == "drop" && change == "rollback blocked" {
+				continue
+			}
+			t.Run(action+"/"+change, func(t *testing.T) {
+				primary, branch := t.TempDir(), t.TempDir()
+				file := filepath.Join(primary, "edit.txt")
+				chosen := filepath.Join(branch, "edit.txt")
+				baseline := map[string]testbaseline.File{}
+				if action != "empty" {
+					baseline["edit.txt"] = testbaseline.File{Content: "base"}
+					testutil.FailErr(t, "write original", os.WriteFile(file, []byte("base"), 0644))
+					testutil.FailErr(t, "write proposed", os.WriteFile(chosen, []byte("chosen"), 0644))
+				}
+				task := promoteTask(t, primary, branch, baseline, []string{"edit.txt", "added.txt"})
+				jobs := promotionJobs{chosen: task, other: &api.WorkerTask{ID: "other"}}
+				store := &promotionClaimStore{mergeStoreStub: &mergeStoreStub{status: api.WorkerMergeStatusPending}}
+				store.onClaim = func() {
+					store.status = api.WorkerMergeStatusApplying
+					switch change {
+					case "replace":
+						testutil.FailErr(t, "replace proposed", os.WriteFile(chosen, []byte("newest"), 0644))
+					case "delete":
+						testutil.FailErr(t, "delete proposed", os.Remove(chosen))
+					case "mode":
+						testutil.FailErr(t, "change proposed mode", os.Chmod(chosen, 0755))
+					default:
+						testutil.FailErr(t, "add after plan", os.WriteFile(filepath.Join(branch, "added.txt"), []byte("newest"), 0644))
+					}
+				}
+				releases := 0
+				store.onRelease = func() {
+					releases++
+					if action != "empty" {
+						assertFileContent(t, file, "base")
+					}
+				}
+				if change == "rollback blocked" {
+					jobs.afterApply = func() {
+						assertFileContent(t, file, "chosen")
+						testutil.FailErr(t, "replace project during landing", os.WriteFile(file, []byte("concurrent"), 0644))
+					}
+				}
+				dirs := &promotionFolders{}
+				svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Workspace: dirs, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+				input := api.PromoteOverlayInput{}
+				if action == "drop" {
+					input.Resolutions = []api.WorkerPromoteResolution{{Path: "edit.txt", Action: api.WorkerPromoteResolutionActionDrop}}
+				}
+				out, err := svc.PromoteOverlay(t.Context(), task.ParentSessionID, task.ID, input)
+				if err == nil || !store.claimed || dirs.released != "" || out.Status == api.WorkerMergeStatusMerged {
+					t.Fatalf("claim %v, released %q, status %q, error %v", store.claimed, dirs.released, out.Status, err)
+				}
+				if change == "rollback blocked" {
+					assertFileContent(t, file, "concurrent")
+					if releases != 0 || store.status != api.WorkerMergeStatusApplying {
+						t.Fatalf("blocked rollback, releases %d status %s", releases, store.status)
+					}
+					return
+				}
+				if releases != 1 || store.status != api.WorkerMergeStatusPending {
+					t.Fatalf("releases %d status %s", releases, store.status)
+				}
+				if action != "empty" {
+					assertFileContent(t, file, "base")
+				}
+				switch change {
+				case "replace":
+					assertFileContent(t, chosen, "newest")
+				case "delete":
+					if _, err := os.Lstat(chosen); !os.IsNotExist(err) {
+						t.Fatalf("removed proposal stat %v", err)
+					}
+				case "mode":
+					info, err := os.Stat(chosen)
+					testutil.FailErr(t, "stat proposed file", err)
+					if info.Mode().Perm() != 0755 {
+						t.Fatalf("mode %v", info.Mode())
+					}
+				default:
+					assertFileContent(t, filepath.Join(branch, "added.txt"), "newest")
+				}
+			})
+		}
 	}
 }
