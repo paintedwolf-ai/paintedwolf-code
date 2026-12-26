@@ -17,10 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/pythondocuments"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
+	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -3155,5 +3158,92 @@ func verifyUncleanDiscardedTargetsOnce(t *testing.T, ctx context.Context, seed i
 				t.Fatalf("seed %d: changed path %q missing from discarded list %+v", seed, rel, rep.Discarded)
 			}
 		}
+	}
+}
+
+type failingRecordSourceLedger struct {
+	*fakeSourceLedger
+}
+
+func (f *failingRecordSourceLedger) Record(context.Context, sourceledger.RecordInput) error {
+	return errors.New("injected ledger commit failure")
+}
+
+func TestPythonMutationDoorAppliedErrorOutcomes(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	testutil.FailErr(t, "seed a", os.WriteFile(filepath.Join(dir, "a.txt"), []byte("alpha\n"), 0o644))
+	testutil.FailErr(t, "seed b", os.WriteFile(filepath.Join(dir, "b.txt"), []byte("beta\n"), 0o644))
+
+	tctx := provenanceCtx(dir, &fakeSourceLedger{})
+	tctx.Source.SourceLedger = &failingRecordSourceLedger{fakeSourceLedger: &fakeSourceLedger{}}
+	roots := []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}
+	door := NewPythonMutationDoor(tctx, roots)
+
+	targetA := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "a.txt"}
+	targetB := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "b.txt"}
+	targetC := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "c.txt"}
+	targetDir := pythonruntime.CanonicalTarget{Namespace: pythonruntime.NamespaceWorkspace, RootID: "r1", RelPath: "sub"}
+
+	res, err := door.ApplyFile(ctx, pythondocuments.PublishWriteRequest{
+		Target:       targetA,
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("alpha\n"))},
+		Bytes:        []byte("alpha-2\n"),
+		Mode:         0o644,
+	})
+	if err == nil || res.Outcome != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("ApplyFile applied error: outcome=%v err=%v", res.Outcome, err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Second)
+	res, err = door.SetTimesPath(ctx, pythondocuments.PublishSetTimesRequest{
+		Target:       targetA,
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("alpha-2\n"))},
+		Modify:       &now,
+	})
+	if err == nil || res.Outcome != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("SetTimesPath applied error: outcome=%v err=%v", res.Outcome, err)
+	}
+
+	res, err = door.RenamePath(ctx, pythondocuments.PublishMoveRequest{
+		Source:             targetB,
+		Target:             targetC,
+		SourceBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("beta\n"))},
+		TargetBaseRevision: pythondocuments.DocumentRevision{RootID: "r1", Absent: true},
+	})
+	if err == nil || res.Outcome != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("RenamePath applied error: outcome=%v err=%v", res.Outcome, err)
+	}
+
+	res, err = door.RemovePath(ctx, pythondocuments.PublishDeleteRequest{
+		Target:       targetC,
+		BaseRevision: pythondocuments.DocumentRevision{RootID: "r1", DiskSHA256: pythondocuments.SHA256Hex([]byte("beta\n"))},
+	})
+	if err == nil || res.Outcome != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("RemovePath applied error: outcome=%v err=%v", res.Outcome, err)
+	}
+
+	res, err = door.MkdirPath(ctx, pythondocuments.PublishMkdirRequest{Target: targetDir, Mode: 0o755})
+	if err == nil || res.Outcome != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("MkdirPath applied error: outcome=%v err=%v", res.Outcome, err)
+	}
+
+	if got := errorPublishOutcome(nil); got != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("errorPublishOutcome(nil) = %v, want Changed", got)
+	}
+	if got := errorPublishOutcome(&sourceeffect.AppliedError{Cause: errors.New("x")}); got != pythondocuments.PublishOutcomeChanged {
+		t.Fatalf("errorPublishOutcome(AppliedError) = %v, want Changed", got)
+	}
+	if got := errorPublishOutcome(&pythondocuments.RevisionConflictError{}); got != pythondocuments.PublishOutcomeNotChanged {
+		t.Fatalf("errorPublishOutcome(RevisionConflictError) = %v, want NotChanged", got)
+	}
+	if got := errorPublishOutcome(&toolrejection.ToolReject{}); got != pythondocuments.PublishOutcomeNotChanged {
+		t.Fatalf("errorPublishOutcome(ToolReject) = %v, want NotChanged", got)
+	}
+	if got := errorPublishOutcome(fseffect.ErrSymlink); got != pythondocuments.PublishOutcomeNotChanged {
+		t.Fatalf("errorPublishOutcome(ErrSymlink) = %v, want NotChanged", got)
+	}
+	if got := errorPublishOutcome(errors.New("unknown")); got != pythondocuments.PublishOutcomeUnknown {
+		t.Fatalf("errorPublishOutcome(other) = %v, want Unknown", got)
 	}
 }
