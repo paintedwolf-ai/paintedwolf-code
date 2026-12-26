@@ -538,14 +538,25 @@ func assertAppendOnlySummarySupersedesRoundSummary(t *testing.T, env *workerHist
 	}
 }
 
+func (e *workerHistoryTestEnv) boardRow(t *testing.T, workerID string) wire.BoardWorker {
+	t.Helper()
+	roster := workerroster.Source{Reader: workerops.Reader{Records: e.records, Jobs: e.tasks}}
+	rows, err := roster.Board(t.Context(), e.sessionID)
+	testutil.FailErr(t, "board", err)
+	for _, row := range rows {
+		if row.WorkerID == workerID {
+			return row
+		}
+	}
+	t.Fatalf("worker %s missing from board", workerID)
+	return wire.BoardWorker{}
+}
+
 func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	ctx := t.Context()
 	env := newWorkerHistoryTestEnv(t)
 	coord := workerrecords.Actor{SessionID: env.sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: env.sessionID}
 	child := workerrecords.Actor{SessionID: env.childID, Role: workerrecords.RoleWorker, PrincipalID: env.childID}
-	roster := workerroster.Source{
-		Reader: workerops.Reader{Records: env.records, Jobs: env.tasks},
-	}
 
 	created, err := env.records.CreateWorker(ctx, coord, workerrecords.Op{ID: "i13-create"}, workerrecords.WorkerSpec{
 		Name:           "verify",
@@ -576,24 +587,12 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		})
 		testutil.FailErr(t, "settle "+jobID, err)
 	}
-	boardRow := func() wire.BoardWorker {
-		t.Helper()
-		rows, err := roster.Board(ctx, env.sessionID)
-		testutil.FailErr(t, "board", err)
-		for _, r := range rows {
-			if r.WorkerID == created.WorkerID {
-				return r
-			}
-		}
-		t.Fatalf("worker %s missing from board", created.WorkerID)
-		return wire.BoardWorker{}
-	}
 	assertWireMatchesStore := func(step string) {
 		t.Helper()
 		assertWorkerHistoryWireMatchesStore(t, env, coord, created.WorkerID, step)
 	}
 
-	rev0 := boardRow().MessageHistoryRevision
+	rev0 := env.boardRow(t, created.WorkerID).MessageHistoryRevision
 	assertWireMatchesStore("initial")
 
 	// 1. Round 1 starts with instruction seq 1.
@@ -603,7 +602,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		JobID: job1, ExecutionTarget: "local", Instruction: "First instruction",
 	})
 	testutil.FailErr(t, "start round 1", err)
-	rev1 := boardRow().MessageHistoryRevision
+	rev1 := env.boardRow(t, created.WorkerID).MessageHistoryRevision
 	if rev1 <= rev0 {
 		t.Fatalf("arrival did not advance revision: %d -> %d", rev0, rev1)
 	}
@@ -612,13 +611,13 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	// 2. Worker reads seq 1; repeat read must not advance revision.
 	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1")
 	testutil.FailErr(t, "read seq 1", err)
-	rev2 := boardRow().MessageHistoryRevision
+	rev2 := env.boardRow(t, created.WorkerID).MessageHistoryRevision
 	if rev2 <= rev1 {
 		t.Fatalf("read did not advance revision: %d -> %d", rev1, rev2)
 	}
 	_, err = env.records.Messages.RecordReads(ctx, child, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: r1.InstructionSeq}}, workerrecords.ReadSourcePresented, "resp-1b")
 	testutil.FailErr(t, "repeat read seq 1", err)
-	if revRepeat := boardRow().MessageHistoryRevision; revRepeat != rev2 {
+	if revRepeat := env.boardRow(t, created.WorkerID).MessageHistoryRevision; revRepeat != rev2 {
 		t.Fatalf("repeat read changed revision: %d -> %d", rev2, revRepeat)
 	}
 	assertWireMatchesStore("after read seq 1")
@@ -628,7 +627,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		Body: "Follow-up instruction",
 	})
 	testutil.FailErr(t, "append msg 2", err)
-	rev3 := boardRow().MessageHistoryRevision
+	rev3 := env.boardRow(t, created.WorkerID).MessageHistoryRevision
 	if rev3 <= rev2 {
 		t.Fatalf("arrival msg 2 did not advance revision: %d -> %d", rev2, rev3)
 	}
@@ -639,7 +638,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		Body: "Carry into next round",
 	})
 	testutil.FailErr(t, "append msg 3", err)
-	rev4 := boardRow().MessageHistoryRevision
+	rev4 := env.boardRow(t, created.WorkerID).MessageHistoryRevision
 	if rev4 <= rev3 {
 		t.Fatalf("arrival msg 3 did not advance revision: %d -> %d", rev3, rev4)
 	}
@@ -655,7 +654,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	if got := openings[carriedMsg.Seq]; got != 2 {
 		t.Fatalf("message %d opened round %d, want 2", carriedMsg.Seq, got)
 	}
-	rev5 := boardRow().MessageHistoryRevision
+	rev5 := env.boardRow(t, created.WorkerID).MessageHistoryRevision
 	if rev5 <= rev4 {
 		t.Fatalf("round 2 + opening did not advance revision: %d -> %d", rev4, rev5)
 	}
@@ -666,7 +665,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		Body: "Need answer on API shape", NeedsReply: true,
 	})
 	testutil.FailErr(t, "worker needs_reply", err)
-	rowAsk := boardRow()
+	rowAsk := env.boardRow(t, created.WorkerID)
 	if rowAsk.UnreadMessageCount != 1 || rowAsk.RepliesWaiting != 1 || rowAsk.MessageHistoryRevision <= rev5 {
 		t.Fatalf("board after worker ask = %+v (prev rev %d)", rowAsk, rev5)
 	}
@@ -675,7 +674,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 	// 6. Coordinator reads wAsk: unread drops to 0, replies_waiting stays 1, revision advances.
 	_, err = env.records.Messages.RecordReads(ctx, coord, []workerrecords.MessageRef{{WorkerID: created.WorkerID, Seq: wAsk.Seq}}, workerrecords.ReadSourceQuery, "q-1")
 	testutil.FailErr(t, "coord read wAsk", err)
-	rowRead := boardRow()
+	rowRead := env.boardRow(t, created.WorkerID)
 	if rowRead.UnreadMessageCount != 0 || rowRead.RepliesWaiting != 1 || rowRead.MessageHistoryRevision <= rowAsk.MessageHistoryRevision {
 		t.Fatalf("board after coord read = %+v (prev rev %d)", rowRead, rowAsk.MessageHistoryRevision)
 	}
@@ -686,7 +685,7 @@ func TestWorkerHistoryWireMatchesStoreInvariantI13(t *testing.T) {
 		Body: "Use snake_case", ReplyTo: []int64{wAsk.Seq},
 	})
 	testutil.FailErr(t, "coord answer", err)
-	rowAnswered := boardRow()
+	rowAnswered := env.boardRow(t, created.WorkerID)
 	if rowAnswered.RepliesWaiting != 0 || rowAnswered.MessageHistoryRevision <= rowRead.MessageHistoryRevision {
 		t.Fatalf("board after coord answer = %+v (prev rev %d)", rowAnswered, rowRead.MessageHistoryRevision)
 	}
