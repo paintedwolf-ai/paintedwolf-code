@@ -59,6 +59,7 @@ func (a promotionMatrixAction) String() string {
 type promotionInterruption struct {
 	name            string
 	initGit         bool
+	needsDraftFiles bool
 	committed       bool
 	cancelRequested bool
 	// setup leaves the store and filesystem at this interruption point and
@@ -76,6 +77,38 @@ func promotionMatrixInterruptions() []promotionInterruption {
 		_, reservation := promotionPaths(f.projectID, f.destination)
 		return reservation
 	}
+	gitStop := func(afterStaged, duringRemoval bool, stop error) func(*testing.T, *promotionCrashFixture, *SQLRegistry) string {
+		return func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
+			t.Helper()
+			init := func(_ context.Context, path string) error {
+				if errors.Is(stop, os.ErrPermission) {
+					return stop
+				}
+				testutil.FailErr(t, "create Git metadata", os.MkdirAll(filepath.Join(path, ".git", "objects"), 0o700))
+				testutil.FailErr(t, "write Git head", os.WriteFile(filepath.Join(path, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o600))
+				return stop
+			}
+			engine := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), afterStaged, crash)}, init)
+			want := stop
+			if want == nil {
+				want = errPromotionCrash
+			}
+			if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, want) {
+				t.Fatalf("interrupted Git save returned %v, want %v", err, want)
+			}
+			if duringRemoval {
+				next := NewPromotionEngine(f.reopen(t), init)
+				next.stageHooks = &stageTestHooks{removeTree: func(path string) error {
+					testutil.FailErr(t, "remove one Git file", os.Remove(filepath.Join(path, ".git", "HEAD")))
+					return errPromotionCrash
+				}}
+				if _, err := next.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+					t.Fatalf("interrupted removal returned %v", err)
+				}
+			}
+			return stagePathOf(f)
+		}
+	}
 	return []promotionInterruption{
 		{
 			name: "queued/before_stage",
@@ -84,7 +117,8 @@ func promotionMatrixInterruptions() []promotionInterruption {
 			},
 		},
 		{
-			name: "queued/half_finished_copy",
+			name:            "queued/half_finished_copy",
+			needsDraftFiles: true,
 			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
 				// Stop the real copy writer while writing the second file so a genuine
 				// partial copy (completed idea.txt + in-progress notes/a.md) and host
@@ -111,19 +145,11 @@ func promotionMatrixInterruptions() []promotionInterruption {
 				return stagePathOf(f)
 			},
 		},
-		{
-			name:    "queued/complete_copy_with_init_git_before_staged_write",
-			initGit: true,
-			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
-				engine := NewPromotionEngine(&promotionWrites{Registry: reg, around: at(string(PromotionStaged), false, crash)}, func(_ context.Context, path string) error {
-					return os.MkdirAll(filepath.Join(path, ".git", "objects"), 0o700)
-				})
-				if _, err := engine.Run(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
-					t.Fatalf("run to staged write error = %v want crash", err)
-				}
-				return stagePathOf(f)
-			},
-		},
+		{name: "queued/failed_git_init", initGit: true, setup: gitStop(false, false, os.ErrPermission)},
+		{name: "queued/interrupted_git_init", initGit: true, setup: gitStop(false, false, errPromotionCrash)},
+		{name: "queued/complete_copy_with_init_git_before_staged_write", initGit: true, setup: gitStop(false, false, nil)},
+		{name: "queued/partial_git_removal", initGit: true, setup: gitStop(false, true, nil)},
+		{name: "staged/after_git_init", initGit: true, setup: gitStop(true, false, nil)},
 		{
 			name: "queued/interrupted_stage_with_reservation",
 			setup: func(t *testing.T, f *promotionCrashFixture, reg *SQLRegistry) string {
@@ -195,18 +221,23 @@ func promotionMatrixInterruptions() []promotionInterruption {
 	}
 }
 
-// TestPromotionCrashAndCancelMatrix checks every stored phase across
-// interruptions before and after each file step and row write, with the
-// prepared copy unchanged, with a user file added, and with a file edited,
-// followed by cancel, run again, and start again.
 func TestPromotionCrashAndCancelMatrix(t *testing.T) {
 	for _, point := range promotionMatrixInterruptions() {
-		for _, mut := range []preparedCopyMutation{copyUnchanged, copyFileAdded, copyFileEdited} {
-			for _, act := range []promotionMatrixAction{actionCancel, actionRunAgain, actionStartAgain} {
-				name := point.name + "/" + mut.String() + "/" + act.String()
-				t.Run(name, func(t *testing.T) {
-					runPromotionMatrixCell(t, point, mut, act)
-				})
+		for _, draft := range []string{"files", "empty", "Finder"} {
+			if point.needsDraftFiles && draft != "files" {
+				continue
+			}
+			mutations := []preparedCopyMutation{copyUnchanged, copyFileAdded}
+			if draft == "files" {
+				mutations = append(mutations, copyFileEdited)
+			}
+			for _, mut := range mutations {
+				for _, act := range []promotionMatrixAction{actionCancel, actionRunAgain, actionStartAgain} {
+					name := point.name + "/" + draft + "/" + mut.String() + "/" + act.String()
+					t.Run(name, func(t *testing.T) {
+						runPromotionMatrixCell(t, point, draft, mut, act)
+					})
+				}
 			}
 		}
 	}
@@ -263,9 +294,18 @@ func assertPromotionMatrixInvariants(t *testing.T, f *promotionCrashFixture, reg
 	t.Fatalf("user file %q with body %q was lost", userFileRel, userFileBody)
 }
 
-func runPromotionMatrixCell(t *testing.T, point promotionInterruption, mut preparedCopyMutation, act promotionMatrixAction) {
+func runPromotionMatrixCell(t *testing.T, point promotionInterruption, draft string, mut preparedCopyMutation, act promotionMatrixAction) {
 	t.Helper()
 	f, reg := newPromotionCrashFixtureWithGit(t, point.initGit)
+	if draft != "files" {
+		leaveOnlyFinderMetadata(t, f.source)
+		if draft == "empty" {
+			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, finderFile)))
+		}
+		var err error
+		f.digest, err = workspace.TreeSHA256(t.Context(), f.source)
+		testutil.FailErr(t, "hash starting draft", err)
+	}
 	chosenID, err := fspath.EntryIdentity(f.destination)
 	testutil.FailErr(t, "identify chosen folder", err)
 
@@ -304,6 +344,9 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, mut prepa
 		if !mutated {
 			testutil.FailErr(t, "cancel unchanged copy", err)
 			assertCanceledDraft(t, f, reg)
+			if got, err := workspace.TreeSHA256(t.Context(), f.source); err != nil || got != f.digest {
+				t.Fatalf("draft after cancel = %q, %v, want %q", got, err, f.digest)
+			}
 			restoredID, idErr := fspath.EntryIdentity(f.destination)
 			testutil.FailErr(t, "identify restored folder", idErr)
 			if restoredID != chosenID {
@@ -343,6 +386,8 @@ func runPromotionMatrixCell(t *testing.T, point promotionInterruption, mut prepa
 			}
 			if !point.initGit {
 				f.requireInstalled(t, p)
+			} else if info, err := os.Stat(filepath.Join(f.destination, ".git", "objects")); err != nil || !info.IsDir() {
+				t.Fatalf("missing Git objects directory after save: %v", err)
 			}
 			return
 		}
