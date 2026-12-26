@@ -48,7 +48,7 @@ func inspectPromotionTree(ctx context.Context, path string) (*promotionTree, err
 	return tree, nil
 }
 
-func (tree *promotionTree) matches(plan *stageManifest, state *stageState, complete bool) error {
+func (tree *promotionTree) matches(plan *stageManifest, state *stageState, complete bool, initGit bool) error {
 	if filepath.Clean(plan.StagePath) != tree.StagePath {
 		return errPreparedCopyChanged
 	}
@@ -86,8 +86,17 @@ func (tree *promotionTree) matches(plan *stageManifest, state *stageState, compl
 			}
 		}
 	}
+	var plannedDirs map[string]bool
+	if !complete && state.Removal == nil && state.TempName != "" {
+		plannedDirs = make(map[string]bool)
+		for _, entry := range plan.Entries {
+			if entry.Kind == "dir" {
+				plannedDirs[entry.Rel] = true
+			}
+		}
+	}
 	for _, got := range tree.Entries {
-		if !complete && state.Removal == nil && isStageTempEntry(got.Rel, state.TempName) {
+		if !complete && state.Removal == nil && isStageTempEntry(got, plannedDirs, state.TempName, initGit) {
 			continue
 		}
 		want, ok := expected[got.Rel]
@@ -143,7 +152,7 @@ func (tree *promotionTree) verifyRemoval(p *Promotion) error {
 	if state != nil && state.Removal != nil {
 		tree.SourceID = state.Removal.SourceID
 		tree.EmptyDraft = state.Removal.EmptyDraft
-		return tree.matches(&state.Removal.stageManifest, state, false)
+		return tree.matches(&state.Removal.stageManifest, state, false, p.InitGit)
 	}
 	whole := p.ManifestSHA256 != ""
 	if whole && tree.digest != p.ManifestSHA256 {
@@ -165,7 +174,7 @@ func (tree *promotionTree) verifyRemoval(p *Promotion) error {
 	if whole && state == nil {
 		return nil
 	}
-	if err := tree.matches(plan, state, whole); err != nil {
+	if err := tree.matches(plan, state, whole, p.InitGit); err != nil {
 		return err
 	}
 	tree.EmptyDraft = plan.emptyDraft()
