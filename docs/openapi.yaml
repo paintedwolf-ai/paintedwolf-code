@@ -25798,7 +25798,7 @@ components:
           description: Tool call of the command that asked.
         statement:
           type: string
-          description: SQL statement to review when it is not visible in the command itself.
+          description: SQL statement under review, with placeholders for bound parameters.
         impacts:
           type: array
           items:

@@ -6,6 +6,7 @@ import { DATABASE_GAP_SCOPE, DATABASE_REVIEW_ACTION, DATABASE_REVIEW_OPERATION }
 import { ApprovalFileChanges } from "../checkpoint/ApprovalFileChanges.tsx";
 import { revealApprovalOrigin } from "../../chat/checkpoint/approval-reveal.ts";
 import { formatBytes } from "../../format/format-bytes.ts";
+import { Scrollport } from "../primitives/Scrollport.tsx";
 import { DenButton } from "../primitives/DenButton.tsx";
 import { databaseFailureCopy, databaseMayHaveSaved } from "./database-failure-copy.ts";
 import { databaseGapCopy } from "./database-gap-copy.ts";
@@ -171,7 +172,12 @@ export function SessionDatabasesPanel(props: Props) {
                       <p><bdi>{impact.table}</bdi> · {databaseWriteEffectCopy[impact.effect]} · Existing rows {impact.existing_rows}</p>
                     )}</For>
                     <Show when={plan.statement}>{(sql) => (
-                      <pre class="overflow-x-auto whitespace-pre-wrap text-xs">{sql()}</pre>
+                      <Scrollport
+                        class="max-h-[min(12rem,30vh)] min-h-0"
+                        contentAs="pre"
+                        contentClass="whitespace-pre-wrap text-xs [overflow-wrap:anywhere]"
+                        viewport={{ tabindex: 0, role: "region", "aria-label": "SQL statement" }}
+                      >{sql()}</Scrollport>
                     )}</Show>
                     <Show when={plan.tool_call_id}>{(toolCallId) => (
                       <DenButton

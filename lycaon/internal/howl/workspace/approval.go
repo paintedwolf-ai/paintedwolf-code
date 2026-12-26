@@ -33,8 +33,7 @@ type WriteChallenge struct {
 }
 
 // WriteImpact is the table-level projection presented for review.
-// Parameter values remain solely in the command; SQL is attached on the
-// challenge only when it is not visible in the command itself.
+// The challenge carries SQL with placeholders, never the bound values.
 type WriteImpact struct {
 	Table  string
 	Effect schema.WriteEffect
@@ -208,13 +207,12 @@ func (f *Frame) DecideWrite(ctx context.Context, e Entry, generation int64, id, 
 // stdin), typed parameters and the pre-write generation. A prefix is eligible
 // to retry only if a later challenge rolled back the entire transaction.
 type WriteGate struct {
-	frame            *Frame
-	entry            Entry
-	budget           relation.Budget
-	chain            string
-	origin           relation.Origin
-	visibleInCommand bool
-	claimed          []WriteChallenge
+	frame   *Frame
+	entry   Entry
+	budget  relation.Budget
+	chain   string
+	origin  relation.Origin
+	claimed []WriteChallenge
 }
 
 // WriteGate reads the databases that waiting changes depend on within budget.
@@ -222,19 +220,10 @@ func (f *Frame) WriteGate(e Entry, args []string, budget relation.Budget) *Write
 	return &WriteGate{frame: f, entry: e, budget: budget, chain: opaque(args...)}
 }
 
-// WithOrigin attaches the calling command's origin and whether the SQL
-// statement is visible in the command itself.
-func (g *WriteGate) WithOrigin(origin relation.Origin, visibleInCommand bool) *WriteGate {
+// WithOrigin links a review to the command that requested it.
+func (g *WriteGate) WithOrigin(origin relation.Origin) *WriteGate {
 	g.origin = origin
-	g.visibleInCommand = visibleInCommand
 	return g
-}
-
-func (g *WriteGate) challengeStatement(sql string) string {
-	if g.visibleInCommand && g.origin.SessionID != "" && g.origin.ToolCallID != "" {
-		return ""
-	}
-	return strings.TrimSpace(sql)
 }
 
 func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
@@ -284,7 +273,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 			if g.origin != (relation.Origin{}) {
 				q.items[i].Origin = g.origin
 			}
-			q.items[i].Statement = g.challengeStatement(w.SQL)
+			q.items[i].Statement = w.SQL
 			return ErrReviewRequired
 		}
 		var nonce [32]byte
@@ -297,7 +286,7 @@ func (g *WriteGate) Admit(ctx context.Context, w shell.Write) error {
 			Parameters:    len(w.Parameters),
 			Impacts:       impacts,
 			Origin:        g.origin,
-			Statement:     g.challengeStatement(w.SQL),
+			Statement:     w.SQL,
 			key:           e.Key,
 			authority:     authority,
 			actor:         f.area.scope.Principal,

@@ -9744,7 +9744,7 @@ export interface components {
             message_id?: string;
             /** @description Tool call of the command that asked. */
             tool_call_id?: string;
-            /** @description SQL statement to review when it is not visible in the command itself. */
+            /** @description SQL statement under review, with placeholders for bound parameters. */
             statement?: string;
             impacts: components["schemas"]["DatabaseImpact"][];
         };

@@ -5,7 +5,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
@@ -281,16 +280,25 @@ func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
 	}
 }
 
-func TestDatabaseGuestRefusalUsesPolicyCauseSentence(t *testing.T) {
-	code, text := databaseGuestRefusal(context.Canceled)
-	if code != "COMMAND_DATABASE_STOPPED" {
-		t.Fatalf("code = %q, want COMMAND_DATABASE_STOPPED", code)
+func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE work(id INTEGER)'`); got.Status != 0 {
+		t.Fatalf("create table: %+v", got)
 	}
-	want := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.Interrupted)})
-	if want == "" || text != want {
-		t.Fatalf("text = %q, want policy cause %q", text, want)
+	entry, err := frame.Lookup("root.db")
+	testutil.FailErr(t, "root database", err)
+	in, err := frame.ReviewOperand(entry, parityBudget{}, false)
+	testutil.FailErr(t, "open read-only database", err)
+	in.Args = []string{"-readonly", in.Args[0], "INSERT INTO work VALUES (1)"}
+	_, err = shell.Run(t.Context(), in)
+	if shell.Kind(err) != shell.ReadOnly {
+		t.Fatalf("write through read-only broker: %v", err)
 	}
-	if readOnly := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.ReadOnly)}); readOnly == "" || strings.Contains(readOnly, "COMMAND_DATABASE_STOPPED") {
-		t.Fatalf("read_only policy cause = %q, want sentence", readOnly)
+	for reason, failure := range map[shell.ErrorKind]error{shell.ReadOnly: err, shell.Interrupted: context.Canceled} {
+		code, cause := databaseGuestRefusal(failure)
+		want := guidance.ReasonCause(policycode.CommandDatabaseStopped.String(), map[string]any{"database_reason": string(reason)})
+		if code != policycode.CommandDatabaseStopped.String() || want == "" || cause != want {
+			t.Fatalf("guest refusal for %s: code %q, cause %q, want %q", reason, code, cause, want)
+		}
 	}
 }
