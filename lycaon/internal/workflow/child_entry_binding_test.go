@@ -382,21 +382,24 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 	insertLegacySession("legacy-sess-3")
 	insertLegacyRun := func(id, sessID, status, parentID, phase, varsJSON string) {
 		t.Helper()
-		var p sql.NullString
+		var p, completedAt sql.NullString
 		if parentID != "" {
 			p = sql.NullString{String: parentID, Valid: true}
+		}
+		if status == "complete" || status == "failed" || status == "canceled" || status == "interrupted" {
+			completedAt = sql.NullString{String: now, Valid: true}
 		}
 		_, execErr := raw.ExecContext(ctx, `
 			INSERT INTO workflow_runs (
 				id, session_id, project_id, workflow_id, workflow_version, attach_policy, status,
-				parent_run_id, revision, current_phase, project_dir, vars_json, created_at, updated_at
-			) VALUES (?, ?, ?, ?, '1.0.0', '', ?, ?, 1, ?, '', ?, ?, ?)`,
+				parent_run_id, revision, current_phase, project_dir, vars_json, created_at, updated_at, completed_at
+			) VALUES (?, ?, ?, ?, '1.0.0', '', ?, ?, 1, ?, '', ?, ?, ?, ?)`,
 			id, sessID, projectID, func() string {
 				if parentID != "" {
 					return "child-x"
 				}
 				return "parent-legacy-102"
-			}(), status, p, phase, varsJSON, now, now)
+			}(), status, p, phase, varsJSON, now, now, completedAt)
 		testutil.FailErr(t, "insert legacy run "+id, execErr)
 	}
 	insertLegacyRun("legacy-parent-1", "legacy-sess-1", "paused_on_child", "", "execute", `{"request":"legacy"}`)
