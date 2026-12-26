@@ -27,13 +27,13 @@ func diskPath(root pythondocuments.HostRootConfig, target pythonruntime.Canonica
 	return filepath.Join(root.Dir, filepath.FromSlash(target.RelPath))
 }
 
-func fileIs(root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) bool {
+func fileIs(ctx context.Context, root pythondocuments.HostRootConfig, target pythonruntime.CanonicalTarget, sha256 string) bool {
 	file, err := fseffect.OpenRead(fseffect.Location{Root: root.Dir, Rel: filepath.FromSlash(target.RelPath)})
 	if err != nil {
 		return false
 	}
 	defer func() { _ = file.Close() }()
-	found, err := streamFileSHA256(context.Background(), file)
+	found, err := streamFileSHA256(ctx, file)
 	return err == nil && found == sha256
 }
 
@@ -49,9 +49,13 @@ func isFolder(root pythondocuments.HostRootConfig, target pythonruntime.Canonica
 
 // WriteLanded implements pythondocuments.MutationDoor.
 func (d *PythonMutationDoor) WriteLanded(req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, bool) {
+	return d.writeLanded(context.Background(), req)
+}
+
+func (d *PythonMutationDoor) writeLanded(ctx context.Context, req pythondocuments.PublishWriteRequest) (pythondocuments.PublishResult, bool) {
 	root, err := d.rootFor(req.Target)
 	sha := textfile.SHA256(req.Bytes)
-	if err != nil || !fileIs(root, req.Target, sha) {
+	if err != nil || !fileIs(ctx, root, req.Target, sha) {
 		return pythondocuments.PublishResult{}, false
 	}
 	return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, sha), BytesWritten: int64(len(req.Bytes))}, true
@@ -63,9 +67,9 @@ func removalLanded(root pythondocuments.HostRootConfig, target pythonruntime.Can
 	}, entryAbsent(root, target)
 }
 
-func renameLanded(root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, bool) {
+func renameLanded(ctx context.Context, root pythondocuments.HostRootConfig, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, bool) {
 	sha := req.SourceBaseRevision.DiskSHA256
-	if !entryAbsent(root, req.Source) || !isFolder(root, req.Target) && (sha == "" || !fileIs(root, req.Target, sha)) {
+	if !entryAbsent(root, req.Source) || !isFolder(root, req.Target) && (sha == "" || !fileIs(ctx, root, req.Target, sha)) {
 		return pythondocuments.PublishResult{}, false
 	}
 	return pythondocuments.PublishResult{CommittedRevision: landedRevision(root, req.Target, sha)}, true

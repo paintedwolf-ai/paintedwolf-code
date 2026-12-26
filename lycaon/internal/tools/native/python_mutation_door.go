@@ -124,7 +124,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 	if err != nil {
 		return pythondocuments.PublishResult{}, err
 	}
-	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return d.WriteLanded(req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return d.writeLanded(ctx, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		target := d.mutationTargetFor(root, req.Target.RelPath)
 		var conflict *pythonruntime.RevisionConflict
 		stage, _, err := stageAgentStream(ctx, d.decided(req.Unrecoverable), agentStreamRequest{
@@ -268,7 +268,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 			Create:        req.TargetBaseRevision.Absent,
 		}
 		writeDone, err := d.opMade(ctx, writeReq.Operation(), func() bool {
-			_, landed := d.WriteLanded(writeReq)
+			_, landed := d.writeLanded(ctx, writeReq)
 			return landed
 		})
 		if err != nil {
@@ -322,7 +322,7 @@ func (d *PythonMutationDoor) RenamePath(ctx context.Context, req pythondocuments
 		return writeRes, nil
 	}
 
-	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return renameLanded(root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
+	return pythondocuments.RunOperation(ctx, d.ops, req.Operation(), func() (pythondocuments.PublishResult, bool) { return renameLanded(ctx, root, req) }, func(markEffectStarted func()) (pythondocuments.PublishResult, error) {
 		// Validate both source and target revision preconditions BEFORE touching disk.
 		if c := checkLocationRevision(ctx, root.Dir, req.Source, req.SourceBaseRevision); c != nil {
 			return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
