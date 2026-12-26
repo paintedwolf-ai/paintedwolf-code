@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -68,7 +69,14 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if !task.EffectiveScope().IsWrite() && !b.ReviewsWorker(ctx, task) {
+	b.mu.Lock()
+	lanes := b.lanes
+	b.mu.Unlock()
+	round, err := lanes.laneRound(ctx, task)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	if !task.EffectiveScope().IsWrite() && round == nil {
 		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
@@ -76,7 +84,7 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
 	defer stopPreparation()
-	if err := b.provisionWorkerBranch(claimCtx, task); err != nil {
+	if err := b.provisionWorkerBranch(claimCtx, task, lanes, round); err != nil {
 		return nil, err
 	}
 	stopPreparation()
@@ -86,23 +94,17 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in
 // a view of that result, prepared like a lane.
-func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) bool {
+func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
-	return lanes != nil && lanes.Reviews(ctx, task)
+	round, err := lanes.laneRound(ctx, task)
+	return round != nil && !task.EffectiveScope().IsWrite(), err
 }
 
-func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
-	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
-		return nil
-	}
-	reviewer := b.ReviewsWorker(ctx, task)
-	if !task.EffectiveScope().IsWrite() && !reviewer {
-		return nil
-	}
+func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask, lanes *WorkerLanes, round *workerrecords.Round) error {
 	b.mu.Lock()
-	ws, projects, baselines, lanes := b.workerWorkspace, b.projects, b.baselines, b.lanes
+	ws, projects, baselines := b.workerWorkspace, b.projects, b.baselines
 	b.mu.Unlock()
 	if ws == nil || baselines == nil {
 		return ErrWorkerBranchClaimFailed
@@ -115,21 +117,12 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		ctx = workspace.WithWorkspaceSelection(ctx, adapter.WorkspaceSelection{}, task.Scope.Paths...)
 	}
 	ctx = workspace.WithWorkspaceProject(ctx, task.ProjectID)
-	if lanes != nil {
-		root, ok, err := lanes.Prepare(ctx, task, roots)
-		if ok {
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-			}
-			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
-		}
+	if round != nil {
+		root, err := lanes.prepare(ctx, task, roots, *round)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 		}
-	}
-	if reviewer {
-		// A reviewer has no view but its subject's.
-		return fmt.Errorf("%w: review view unavailable", ErrWorkerBranchClaimFailed)
+		return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
 	}
 	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.getTask, ws)
 	if err != nil {

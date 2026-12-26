@@ -25,6 +25,8 @@ type enrichmentJobs struct {
 	claimTask *api.WorkerTask
 	claims    int
 	readErr   error
+	reviewErr error
+	reviewer  bool
 }
 
 func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool, error) {
@@ -38,7 +40,9 @@ func (q *enrichmentJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask
 func (j *enrichmentJobs) Get(id string) (*api.WorkerTask, bool) {
 	return j.task, j.task != nil && id == j.task.ID
 }
-func (j *enrichmentJobs) ReviewsWorker(context.Context, *api.WorkerTask) bool { return false }
+func (j *enrichmentJobs) ReviewsWorker(context.Context, *api.WorkerTask) (bool, error) {
+	return j.reviewer, j.reviewErr
+}
 
 func (j *enrichmentJobs) ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error) {
 	j.claims++
@@ -89,6 +93,54 @@ func TestWorkerWorkspaceUnavailableForKnownJob(t *testing.T) {
 	root, err := service.Enrich(ctx, &api.Session{ID: "parent"}, input)
 	if err != nil || !reflect.DeepEqual(root, input) {
 		t.Fatalf("coordinator context=%+v err=%v", root, err)
+	}
+}
+
+func TestReviewRequiresItsSealedFolder(t *testing.T) {
+	root := t.TempDir()
+	testutil.FailErr(t, "save layout", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(root), workspace.JobMeta{
+		SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: "root", Label: "root", Path: root, IsPrimary: true}},
+	}))
+	branch := &boundBranch{}
+	service := New(nil, nil, func(path string) (tools.BranchWorkspace, error) {
+		if path != root {
+			t.Fatalf("review opened %s", path)
+		}
+		return branch, nil
+	})
+	t.Cleanup(service.Close)
+	child := &api.Session{ID: "child", ParentSessionID: "parent"}
+	input := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "review"}}
+	task := api.WorkerTask{ID: "review", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}}
+	jobs := &enrichmentJobs{task: &task, reviewErr: errors.New("round unavailable")}
+	service.SetTasks(jobs)
+	service.SetBranches(jobs)
+	if out, err := service.Enrich(t.Context(), child, input); !errors.Is(err, jobs.reviewErr) || !reflect.DeepEqual(out, input) || jobs.claims != 0 {
+		t.Fatalf("unreadable round: %+v %v, claims %d", out, err, jobs.claims)
+	}
+	jobs.reviewErr, jobs.reviewer = nil, true
+	task.ReviewOf = "result"
+	claimed := task
+	jobs.claimTask = &claimed
+	for _, withRoot := range []bool{false, true} {
+		if withRoot {
+			claimed.WorkspaceRoot = root
+		}
+		enriched, first := service.Enrich(t.Context(), child, input)
+		ensured, second := service.EnsureBranch(t.Context(), input)
+		if !withRoot {
+			if first == nil || second == nil {
+				t.Fatalf("missing folder admitted: %v, %v", first, second)
+			}
+			continue
+		}
+		testutil.FailErr(t, "enrich reviewer", first)
+		testutil.FailErr(t, "ensure reviewer", second)
+		for _, out := range []tools.ToolContext{enriched, ensured} {
+			if !out.Source.ReadOnly || out.Source.WorkerBranchRoot != root || out.Source.BranchWorkspace != branch || out.Source.SourceWorkspaceKind != api.SourceWorkspaceKindWorker {
+				t.Fatalf("review routed to %+v", out.Source)
+			}
+		}
 	}
 }
 

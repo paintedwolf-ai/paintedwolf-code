@@ -399,6 +399,18 @@ func (f laneRounds) claimAs(t *testing.T, id, child, agent string, scope api.Tas
 	admit()
 	next, err := q.ClaimNext(t.Context(), ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "claim "+id, err)
+	if scope.Mode == api.TaskScopeModeRead {
+		other := testdbfixture.Open(t, "rounds.db")
+		broken := workerrecords.New(other)
+		testutil.FailErr(t, "disconnect review reader", other.Close())
+		lanes := q.Branches.lanes
+		q.Branches.SetWorkerLanes(&WorkerLanes{Records: broken, Lanes: workerlane.New(f.manager, broken)})
+		got, err := q.Branches.ClaimWorkerBranch(t.Context(), id)
+		q.Branches.SetWorkerLanes(lanes)
+		if got != nil || !errors.Is(err, ErrWorkerBranchClaimFailed) {
+			t.Fatalf("review without a readable round: %+v, %v", got, err)
+		}
+	}
 	branch, err := q.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "branch "+id, err)
 	branch.ClaimToken = next.ClaimToken
@@ -767,6 +779,8 @@ func (f laneRounds) review(t *testing.T, r1 *api.WorkerTask, mode string) {
 	}
 	f.complete(t, r1)
 	reader, root := f.readTwice(t, r1, "reader", head)
+	assertFileHolds(t, filepath.Join(root, "main.go"), "package updated\n")
+	assertFileHolds(t, filepath.Join(f.dir, "main.go"), "package main\n")
 	if mode == "git-edit" {
 		gittest.Run(t, root, "branch", "after-review")
 	}
