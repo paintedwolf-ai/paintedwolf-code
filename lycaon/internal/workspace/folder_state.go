@@ -88,8 +88,31 @@ func (m *Manager) CheckFolder(ctx context.Context, root string) error {
 }
 
 type folderCheck struct {
-	done chan struct{}
-	err  error
+	done   chan struct{}
+	stop   context.CancelFunc
+	err    error
+}
+
+// CloseRecovery stops admission and drains the users of the recovery
+// store before the engine releases its instance lock.
+func (m *Manager) CloseRecovery() {
+	c := &m.connections
+	c.mu.Lock()
+	c.closed = true
+	var active []*folderCheck
+	if c.loading != nil {
+		active = append(active, &c.loading.folderCheck)
+	}
+	for _, call := range c.checks {
+		active = append(active, call)
+	}
+	c.mu.Unlock()
+	for _, call := range active {
+		call.stop()
+	}
+	for _, call := range active {
+		<-call.done
+	}
 }
 
 func (call *folderCheck) wait(ctx context.Context) error {
@@ -111,6 +134,10 @@ func (c *startupConnections) check(ctx context.Context, m *Manager, root string)
 		}
 		c.mu.Lock()
 	}
+	if c.closed {
+		c.mu.Unlock()
+		return context.Canceled
+	}
 	if err := ctx.Err(); err != nil {
 		c.mu.Unlock()
 		return err
@@ -122,18 +149,23 @@ func (c *startupConnections) check(ctx context.Context, m *Manager, root string)
 	if c.checks == nil {
 		c.checks = make(map[string]*folderCheck)
 	}
-	call := &folderCheck{done: make(chan struct{})}
+	life, stop := context.WithCancel(context.WithoutCancel(ctx))
+	call := &folderCheck{done: make(chan struct{}), stop: stop}
 	c.checks[root] = call
 	c.mu.Unlock()
 
 	go func() {
 		defer func() {
 			c.mu.Lock()
+			call.stop()
 			delete(c.checks, root)
 			close(call.done)
 			c.mu.Unlock()
 		}()
-		call.err = c.checkOne(context.WithoutCancel(ctx), m, root)
+		call.err = c.checkOne(life, m, root)
+		if life.Err() != nil {
+			call.err = life.Err()
+		}
 	}()
 	return call.wait(ctx)
 }

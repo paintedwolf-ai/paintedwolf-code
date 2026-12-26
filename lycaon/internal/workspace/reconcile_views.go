@@ -134,20 +134,25 @@ type startupCheck struct {
 
 func (c *startupConnections) start(ctx context.Context, m *Manager, retry bool) ([]recovery.WorkerRuntimeReport, error) {
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, context.Canceled
+	}
 	call := c.loading
 	if call == nil {
 		if retry && !c.failed {
 			c.mu.Unlock()
 			return nil, nil
 		}
-		call = &startupCheck{folderCheck: folderCheck{done: make(chan struct{})}}
+		life, stop := context.WithCancel(context.WithoutCancel(ctx))
+		call = &startupCheck{folderCheck: folderCheck{done: make(chan struct{}), stop: stop}}
 		c.loading = call
 		// Block new checks before waiting for users of the old inventory.
 		var active []*folderCheck
 		for _, check := range c.checks {
 			active = append(active, check)
 		}
-		go c.load(context.WithoutCancel(ctx), m, call, active)
+		go c.load(life, m, call, active)
 	}
 	c.mu.Unlock()
 	if err := call.wait(ctx); err != nil {
@@ -159,6 +164,7 @@ func (c *startupConnections) start(ctx context.Context, m *Manager, retry bool) 
 func (c *startupConnections) load(ctx context.Context, m *Manager, call *startupCheck, active []*folderCheck) {
 	defer func() {
 		c.mu.Lock()
+		call.stop()
 		c.failed, c.loading = call.err != nil, nil
 		close(call.done)
 		c.mu.Unlock()
@@ -166,7 +172,12 @@ func (c *startupConnections) load(ctx context.Context, m *Manager, call *startup
 	for _, check := range active {
 		<-check.done
 	}
-	call.reports, call.err = c.recoverViews(ctx, m)
+	if call.err = ctx.Err(); call.err == nil {
+		call.reports, call.err = c.recoverViews(ctx, m)
+		if ctx.Err() != nil {
+			call.err = ctx.Err()
+		}
+	}
 }
 
 func (c *startupConnections) recoverViews(ctx context.Context, m *Manager) ([]recovery.WorkerRuntimeReport, error) {

@@ -43,12 +43,19 @@ type connectionScript struct {
 	disposition adapter.ConnectionDisposition
 	settled     []string
 	onSettle    func(adapter.RecordedConnection)
+	onContext   func(context.Context)
 }
 
-func (s *connectionScript) SettleRecordedConnection(_ context.Context, rec adapter.RecordedConnection) (adapter.ConnectionSettlement, error) {
+func (s *connectionScript) SettleRecordedConnection(ctx context.Context, rec adapter.RecordedConnection) (adapter.ConnectionSettlement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settled = append(s.settled, rec.ViewID)
+	if s.onContext != nil {
+		s.onContext(ctx)
+		if err := ctx.Err(); err != nil {
+			return adapter.ConnectionSettlement{}, err
+		}
+	}
 	if s.onSettle != nil {
 		s.onSettle(rec)
 	}

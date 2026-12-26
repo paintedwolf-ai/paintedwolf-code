@@ -256,3 +256,77 @@ func holdSettlement(started, finish chan struct{}) func(adapter.RecordedConnecti
 		<-finish
 	}
 }
+
+func TestShutdownDrainsWorkerRecovery(t *testing.T) {
+	for _, startup := range []bool{true, false} {
+		t.Run(map[bool]string{true: "startup", false: "use"}[startup], func(t *testing.T) {
+			ctx := t.Context()
+			f := newEngineFixture(t)
+			manager := f.engine.Workspace
+			root := interruptedCopy(t, f, "closing")
+			testutil.FailErr(t, "create worker", os.MkdirAll(root, 0o750))
+			dir := filepath.Join(f.engine.BranchRoot, ".adapter", "project", "prior")
+			testutil.FailErr(t, "record connection", adapter.WriteRecordedConnection(dir, adapter.RecordedConnection{
+				AdapterID: adapter.AdapterFUSELinux, ViewID: "prior", RootID: fixtureRootID,
+				MountPath: root, FSName: "prior", DevMajorMinor: "0:999",
+				Server: adapter.ProcessIdentity{PID: 1 << 30, Started: 1},
+			}))
+			if !startup {
+				f.script.set(adapter.ConnectionServerAlive)
+				_, err := manager.RecoverWorkerViews(ctx)
+				testutil.FailErr(t, "discover held connection", err)
+			}
+			started, canceled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(finish) })
+			defer release()
+			f.script.onContext = func(life context.Context) {
+				close(started)
+				<-life.Done()
+				close(canceled)
+				<-finish
+			}
+			use := make(chan error, 1)
+			go func() {
+				if startup {
+					_, err := manager.RecoverWorkerViews(ctx)
+					use <- err
+					return
+				}
+				use <- manager.CheckFolder(ctx, root)
+			}()
+			select {
+			case <-started:
+			case err := <-use:
+				t.Fatalf("missed connection: %v", err)
+			}
+			closed := make(chan struct{})
+			go func() {
+				manager.CloseRecovery()
+				close(closed)
+			}()
+			select {
+			case <-closed:
+				t.Fatal("closed while the adapter was in use")
+			case <-canceled:
+			}
+			if err := manager.CheckFolder(ctx, root); !errors.Is(err, context.Canceled) {
+				t.Fatalf("accepted during close: %v", err)
+			}
+			release()
+			<-closed
+			if err := <-use; !errors.Is(err, context.Canceled) {
+				t.Fatalf("interrupted settlement: %v", err)
+			}
+			before := len(f.script.calls())
+			f.script.onContext = nil
+			f.script.set(adapter.ConnectionDetached)
+			next := f.boot().Workspace
+			_, err := next.RecoverWorkerViews(ctx)
+			testutil.FailErr(t, "restart", err)
+			testutil.FailErr(t, "use after restart", next.CheckFolder(ctx, root))
+			if got := f.script.calls()[before:]; len(got) != 1 || got[0] != "prior" {
+				t.Fatalf("restart settled %v", got)
+			}
+		})
+	}
+}
