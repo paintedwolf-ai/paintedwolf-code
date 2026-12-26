@@ -217,6 +217,8 @@ func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
 	_, root := createBranch(t, mgr, "job-replaced")
 	testutil.FailErr(t, "evict", workspace.EvictJobTree(ctx, filepath.Dir(mgr.BranchBase()), root, nil))
 	testutil.FailErr(t, "replace with unrelated folder", os.Mkdir(root, 0o700))
+	foreign := filepath.Join(root, "foreign")
+	testutil.FailErr(t, "write unrelated content", os.WriteFile(foreign, []byte("keep"), 0o600))
 	before, err := os.Stat(root)
 	testutil.FailErr(t, "identify replacement", err)
 	called := false
@@ -225,6 +227,9 @@ func TestRebuildLeavesReplacementAtEvictedAddress(t *testing.T) {
 		return nil
 	})
 	after, statErr := os.Stat(root)
+	if data, readErr := os.ReadFile(foreign); readErr != nil || string(data) != "keep" {
+		t.Fatalf("replacement contents = %q, %v", data, readErr)
+	}
 	if !errors.Is(err, workspace.ErrBranchRetained) || called || statErr != nil || !os.SameFile(before, after) {
 		t.Fatalf("replacement after restore: called=%v stat=%v err=%v", called, statErr, err)
 	}
