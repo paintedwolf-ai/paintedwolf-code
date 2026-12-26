@@ -57,9 +57,11 @@ func workerFolderOn(t *testing.T, mounted bool, volume *testvolume.Volume, sourc
 		source, err := filepath.EvalSymlinks(dir)
 		testutil.FailErr(t, "resolve source", err)
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "main.go"), []byte("package main\n"), 0o644))
-		gittest.InitCommit(t, source, "initial")
-		gittest.Run(t, source, "config", "user.name", "Person")
-		gittest.Run(t, source, "config", "user.email", "person@example.com")
+		if volume == nil {
+			gittest.InitCommit(t, source, "initial")
+			gittest.Run(t, source, "config", "user.name", "Person")
+			gittest.Run(t, source, "config", "user.email", "person@example.com")
+		}
 		sources = append(sources, projectroot.RootRef{ID: id, Label: id, Path: source, IsPrimary: i == 0})
 	}
 

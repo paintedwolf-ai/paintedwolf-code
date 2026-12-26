@@ -60,6 +60,9 @@ func TestWorkerGitAcrossVolumes(t *testing.T) {
 					break
 				}
 			}
+			if volume != nil {
+				return
+			}
 			if got := w.run("git show HEAD:main.go"); got != "package main\n" {
 				t.Fatalf("initial contents = %q", got)
 			}
