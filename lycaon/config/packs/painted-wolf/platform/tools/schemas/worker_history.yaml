@@ -1,5 +1,5 @@
 tags: [workers]
-description: Read one worker's story a page at a time. Default: newest page, rounds oldest-to-newest; pass before_round or before for earlier pages. Reading resolves nothing.
+description: Read one worker's story a page at a time. Returns the newest page by default, rounds oldest-to-newest; pass before_round or before for earlier pages. Reading resolves nothing.
 path_arguments: []
 schema:
   type: object
