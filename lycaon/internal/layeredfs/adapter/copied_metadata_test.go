@@ -226,7 +226,12 @@ func TestCopyAndLinkedWorktreeTraverseSearchOnlyParent(t *testing.T) {
 			}
 		})
 	}
-	if _, _, err := privategit.ProveLinkedWorktree(linked); err != nil {
+	linkedDotGit := filepath.Join(linked, ".git")
+	linkedRaw, err := os.ReadFile(linkedDotGit)
+	testutil.FailErr(t, "read linked worktree link", err)
+	linkedGitDir, err := privategit.ParseGitdirPointer(linked, string(linkedRaw))
+	testutil.FailErr(t, "parse linked gitdir", err)
+	if _, err := privategit.ProveLinkedWorktree(linkedDotGit, linkedGitDir); err != nil {
 		t.Fatalf("ProveLinkedWorktree below 0711 parent: %v", err)
 	}
 }
