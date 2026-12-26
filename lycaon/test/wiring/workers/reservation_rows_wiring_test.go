@@ -88,10 +88,9 @@ func TestImplementerReservesAndReleasesPathsAsRows(t *testing.T) {
 	}
 
 	// Retired handoff_* tools remain absent from implement prompt surface yet callable with released behavior.
-	policy := f.h.Sessions.Manager.Coordinator.Guards.Policy()
-	for _, meta := range policy.ListForPrompt(f.ctx, childA, "implement") {
-		if meta.Name == "handoff_reserve" || meta.Name == "handoff_release" || meta.Name == "handoff_release_all" {
-			t.Fatalf("retired tool %q must not appear in implement profile", meta.Name)
+	for _, toolName := range []string{"handoff_reserve", "handoff_release", "handoff_release_all"} {
+		if f.h.Boundary.ToolAllowed("implement", toolName) {
+			t.Fatalf("retired tool %q must not be allowed by implement profile", toolName)
 		}
 	}
 	tc := tools.ToolContext{
