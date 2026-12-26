@@ -580,7 +580,7 @@ func TestRecordCompletenessAllRulesMatrix(t *testing.T) {
 			rule: recordrelations.LedgerWindow, rel: recordrelations.SourceChanges, table: "source_changes", col: "path", reason: recordrelations.ReasonSettling,
 			readers: func(inc []recordrelations.Incomplete) *recordrelations.Readers {
 				return &recordrelations.Readers{SourceChanges: func(context.Context, recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-					return []recordrelations.SourceChangesRow{{Seq: 1, Epoch: "e1", Path: "a.go", Actor: "agent", EffectKind: "edit"}}, inc, nil
+					return []recordrelations.SourceChangesRow{{Seq: 1, Epoch: "e1", Path: "a.go", Actor: "agent", EffectKind: "write"}}, inc, nil
 				}}
 			},
 		},
