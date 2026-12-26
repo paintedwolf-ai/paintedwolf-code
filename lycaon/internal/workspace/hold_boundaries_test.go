@@ -108,7 +108,7 @@ func TestForgetPlacedBranchBoundaries(t *testing.T) {
 }
 
 func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
-	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed", "completed attached", "physical"} {
+	for _, variant := range []string{"mirror", "attached", "detached", "invalid", "other project", "other view", "linked", "completed", "completed attached", "physical", "physical direct", "physical detached"} {
 		t.Run(variant, func(t *testing.T) {
 			ctx := t.Context()
 			state, project := t.TempDir(), t.TempDir()
@@ -120,7 +120,7 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			testutil.FailErr(t, "new registry", err)
 			registry.Folders = []workerplacement.Folder{folder}
 			registry.Branches[workerplacement.BranchKey(key, job)] = folder.ID
-			if variant == "physical" {
+			if strings.HasPrefix(variant, "physical") {
 				testutil.FailErr(t, "create placement", os.Mkdir(folder.Path, 0o700))
 				marker := []byte(`{"format_version":1,"id":"volume"}`)
 				testutil.FailErr(t, "mark placement", os.WriteFile(filepath.Join(folder.Path, "placement.json"), marker, 0o600))
@@ -149,18 +149,12 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 			if variant == "other view" {
 				meta.ViewID = "someone-else"
 			}
-			if variant == "physical" {
+			if strings.HasPrefix(variant, "physical") {
 				meta.finishSnapshot()
 				testutil.FailErr(t, "write physical record", WriteJobMeta(enginepaths.MetaDirForBranchRoot(physical), meta))
 				saved := filepath.Join(enginepaths.MetaDirForBranchRoot(physical), "saved")
 				testutil.FailErr(t, "add private file", os.WriteFile(saved, []byte("work"), 0o600))
-				m := NewManager(branches, HostSelector(), Filesystem{})
-				none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
-				count, err := ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
-				got, readErr := os.ReadFile(saved)
-				if count != 1 || err != nil || readErr != nil || string(got) != "work" {
-					t.Fatalf("last worker: removed=%d sweep=%v data=%q read=%v", count, err, got, readErr)
-				}
+				checkLastPlacement(t, variant, state, branches, project, physical, saved)
 				return
 			}
 			testutil.FailErr(t, "write mirror", WriteJobMeta(metaDir, meta))
@@ -210,5 +204,60 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				testutil.FailErr(t, "retain unverified record", err)
 			}
 		})
+	}
+}
+
+func checkLastPlacement(t *testing.T, variant, state, branches, project, root, saved string) {
+	t.Helper()
+	ctx := t.Context()
+	m := NewManager(branches, HostSelector(), Filesystem{})
+	job := filepath.Base(root)
+	key := enginepaths.ProjectKey(project)
+	check := func() {
+		t.Helper()
+		got, err := os.ReadFile(saved)
+		if err != nil || string(got) != "work" {
+			t.Fatalf("last worker: data=%q read=%v", got, err)
+		}
+		if path, placed, err := workerplacement.PhysicalBranchRoot(state, key, job); err != nil || !placed || path != root {
+			t.Fatalf("lost placement: %q placed=%v error=%v", path, placed, err)
+		}
+		_, err = os.Lstat(jobMetaPath(enginepaths.MetaDirForBranchRoot(root)))
+		testutil.FailErr(t, "keep the physical record", err)
+	}
+	none := func(context.Context) (map[string]struct{}, error) { return nil, nil }
+	sweep := func() (int, error) {
+		if variant == "physical detached" {
+			return ReconcileSandboxRoots(ctx, branches, nil, m.SettleBranchRuntime, none)
+		}
+		return ReconcileStaleSandboxes(ctx, branches, project, m.SettleBranchRuntime, none)
+	}
+	if variant == "physical direct" {
+		testutil.FailErr(t, "end placed worker", m.DestroyWorkerWorkspace(ctx, &Binding{ID: job, Root: root}))
+	} else if count, err := sweep(); count != 1 || err != nil {
+		t.Fatalf("first sweep removed=%d error=%v", count, err)
+	}
+	check()
+	testutil.FailErr(t, "release after failed creation", forgetPlacedBranch(ctx, state, root))
+	check()
+	m = NewManager(branches, HostSelector(), Filesystem{})
+	_, err := m.RecoverWorkerViews(ctx)
+	testutil.FailErr(t, "restart with retained metadata", err)
+	if count, err := sweep(); count != 0 || err != nil {
+		t.Fatalf("repeat sweep removed=%d error=%v", count, err)
+	}
+	check()
+	b, err := m.CreateWorkerWorkspace(ctx, project, "unrelated")
+	testutil.FailErr(t, "prepare another worker", err)
+	testutil.FailErr(t, "end another worker", m.DestroyWorkerWorkspace(ctx, b))
+	check()
+	testutil.FailErr(t, "resolve extra file", os.Remove(saved))
+	_, err = sweep()
+	testutil.FailErr(t, "final sweep", err)
+	if _, placed, err := workerplacement.PhysicalBranchRoot(state, key, job); err != nil || placed {
+		t.Fatalf("placement remained=%v error=%v", placed, err)
+	}
+	if _, err := os.Lstat(enginepaths.WorkerPlacementFolderOf(root)); !os.IsNotExist(err) {
+		t.Fatalf("placement folder after last worker: %v", err)
 	}
 }

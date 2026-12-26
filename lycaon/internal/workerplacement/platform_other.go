@@ -30,3 +30,7 @@ func readPrivateFile(folder, name string) ([]byte, error) {
 }
 
 func excludeFromBackupsAndIndexing(string) error { return nil }
+
+func exclusionFiles() map[string]string {
+	return map[string]string{}
+}

@@ -162,6 +162,13 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {
 		return nil
 	}
+	// A failed preparation and a sweep can both arrive here without
+	// having disposed of the physical worker.
+	for _, path := range []string{branchRoot, enginepaths.MetaDirForBranchRoot(branchRoot)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return err
+		}
+	}
 	projectKey, jobID := branchIdentity(branchRoot)
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
 	// A tree here came from restore, and this layout record is its own.
@@ -193,7 +200,8 @@ func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string
 	path := jobMetaPath(dir)
 	info, err = os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+		_, removeErr := removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+		return removeErr
 	}
 	if err != nil {
 		return err
@@ -218,7 +226,8 @@ func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string
 	}
 	for _, source := range meta.Roots {
 		if enginepaths.ProjectKey(source.Path) == key {
-			return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+			_, removeErr := removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+			return removeErr
 		}
 	}
 	return ErrBranchRetained

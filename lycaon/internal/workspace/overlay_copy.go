@@ -54,10 +54,10 @@ func (m *Manager) DestroyWorkerWorkspace(ctx context.Context, binding *Binding) 
 	if err := removeReleasedTree(ctx, root, m); err != nil {
 		return err
 	}
-	err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
+	metadata, err := removeBranchMetadata(ctx, root, disposeMetadata, func() error {
 		return m.releaseBranchRetention(jobID) //nolint:contextcheck // Private Git opens once for the engine.
 	})
-	if err != nil {
+	if err != nil || metadata != metadataGone {
 		return err
 	}
 	releaseBranchClaimState(root)

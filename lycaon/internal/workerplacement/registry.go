@@ -154,7 +154,7 @@ func Load(stateRoot string) (Registry, error) {
 
 var mutateMu sync.Mutex
 
-// mutate applies fn under the in-process and cross-process locks.
+// mutate holds both locks through each registry save and its folder changes.
 func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) error {
 	mutateMu.Lock()
 	defer mutateMu.Unlock()
@@ -191,15 +191,16 @@ func mutate(ctx context.Context, stateRoot string, fn func(*Registry) error) err
 	for key, id := range registry.Branches {
 		next.Branches[key] = id
 	}
-	if err := fn(&next); err != nil {
-		return err
-	}
-	return save(stateRoot, next)
+	return fn(&next)
 }
 
-func save(stateRoot string, registry Registry) error {
+func save(stateRoot string, registry Registry) (err error) {
 	sort.Slice(registry.Folders, func(i, j int) bool { return registry.Folders[i].ID < registry.Folders[j].ID })
-	defer Publish(registry)
+	defer func() {
+		if err == nil {
+			Publish(registry)
+		}
+	}()
 	if len(registry.Folders) == 0 && len(registry.Branches) == 0 {
 		if err := os.Remove(registryPath(stateRoot)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err

@@ -138,11 +138,14 @@ func reconcileStaleSandboxCandidate(
 		releaseFileLocks()
 		return false, nil, err
 	}
-	if err := removeJobSandboxTreeAndMeta(ctx, dir.root); err != nil {
-		releaseFileLocks()
+	metadata, err := removeJobSandboxTreeAndMeta(ctx, dir.root)
+	releaseFileLocks()
+	if err != nil {
 		return false, err, nil
 	}
-	releaseFileLocks()
+	if metadata != metadataGone {
+		return metadata == metadataKept, nil, nil
+	}
 	removeBranchLocks(dir.root)
 	if err := forgetPlacedBranch(ctx, stateRoot, dir.root); err != nil {
 		return false, nil, err
@@ -235,12 +238,12 @@ func listSandboxEntries(branchRoot, primaryDir string) ([]sandboxDir, error) {
 	return dirs, nil
 }
 
-func removeJobSandboxTreeAndMeta(ctx context.Context, root string) error {
+func removeJobSandboxTreeAndMeta(ctx context.Context, root string) (metadataResult, error) {
 	if strings.TrimSpace(root) == "" {
-		return fmt.Errorf("sandbox root required")
+		return metadataKept, fmt.Errorf("sandbox root required")
 	}
 	if err := removeReleasedTree(ctx, root, nil); err != nil {
-		return err
+		return metadataKept, err
 	}
 	return removeBranchMetadata(ctx, root, disposeMetadata, nil)
 }

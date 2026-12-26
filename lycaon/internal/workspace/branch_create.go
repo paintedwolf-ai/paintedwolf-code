@@ -317,7 +317,7 @@ func (m *Manager) createBranchSkeleton(
 	if err := removeReleasedTree(ctx, branchRoot, m); err != nil {
 		return nil, err
 	}
-	if err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
+	if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
 		return nil, err
 	}
 	if err := os.Mkdir(branchRoot, 0o750); err != nil {
