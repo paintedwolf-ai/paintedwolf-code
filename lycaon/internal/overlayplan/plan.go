@@ -1,6 +1,7 @@
 package overlayplan
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,7 +28,8 @@ func Build(pending []LatestResult) api.OverlayMergePlan {
 		for _, job := range named.Jobs {
 			paths = append(paths, planPaths(job)...)
 		}
-		paths = idset.UnionSorted(paths)
+		slices.Sort(paths)
+		paths = slices.Compact(paths)
 		for _, p := range paths {
 			pathToHandles[p] = append(pathToHandles[p], named.Handle)
 		}
@@ -63,18 +65,12 @@ func planPaths(task api.WorkerTask) []string {
 		return nil
 	}
 	paths := task.Result.ChangeReport.ChangedPaths
-	seen := map[string]struct{}{}
 	var out []string
 	for _, p := range paths {
 		if p == "" || p == "." || sandbox.HasParentTraversal(p) {
 			continue
 		}
-		if _, ok := seen[p]; ok {
-			continue
-		}
-		seen[p] = struct{}{}
 		out = append(out, p)
 	}
-	sort.Strings(out)
 	return out
 }

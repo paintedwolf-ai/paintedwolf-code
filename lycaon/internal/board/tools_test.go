@@ -526,3 +526,26 @@ func TestPackBoardToolForensicBoundsLargeChangeReportAndNestedPaths(t *testing.T
 		t.Fatalf("forensic files/scope.paths not bounded: files=%d+%d scope=%d+%d", len(ft.Files), ft.FilesOmitted, len(ft.Scope.Paths), ft.Scope.PathsOmitted)
 	}
 }
+
+func TestPackBoardUnreadableResultsHaveNoCount(t *testing.T) {
+	reg := tools.NewDefaultRegistry()
+	builder := &SnapshotBuilder{Repo: repotest.NewProvider(t), OverlayMergePlan: func(context.Context, string, []api.WorkerTask) (api.OverlayMergePlan, error) {
+		return api.OverlayMergePlan{PendingCount: 2}, fmt.Errorf("partial read")
+	}}
+	testutil.FailErr(t, "register board", RegisterBoardTools(reg, ToolDeps{Builder: builder}))
+	dir := t.TempDir()
+	raw, err := reg.Run(t.Context(), "pack_board", nil, tools.ToolContext{
+		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: dir, IsPrimary: true}}, ActiveRootID: "r1"},
+		Identity: tools.InvocationIdentity{SessionID: "coord"},
+	})
+	testutil.FailErr(t, "pack board", err)
+	var view struct {
+		Plan  map[string]any `json:"overlay_merge_plan"`
+		Board string         `json:"board"`
+	}
+	testutil.FailErr(t, "decode board", json.Unmarshal([]byte(raw), &view))
+	reason, ok := view.Plan["unreadable"].(string)
+	if !ok || reason == "" || len(view.Plan) != 1 || !strings.Contains(view.Board, reason) {
+		t.Fatalf("unavailable projection: %+v", view)
+	}
+}

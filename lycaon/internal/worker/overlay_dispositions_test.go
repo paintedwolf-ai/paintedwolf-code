@@ -989,7 +989,7 @@ func TestPreviewOverlapAfterProjectEdit(t *testing.T) {
 
 func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 	ctx := t.Context()
-	for _, variant := range []string{"shelve", "round"} {
+	for _, variant := range []string{"shelve", "round", "unchanged", "close", "reject", "land", "applying", "rebasing", "missing job", "three workers"} {
 		t.Run(variant, func(t *testing.T) {
 			files := func(body string) map[string][]byte { return map[string][]byte{"file.txt": []byte(body + "\n")} }
 			h := overlayNewDispositionHarness(t, files("base"))
@@ -997,7 +997,7 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			h.merge.Sessions = q
 			paths := []string{"file.txt"}
 			_, _, a := h.createWorkerAndRound(t, "author", "implementer", "write", "a", paths, files("a"))
-			_, _, b := h.createWorkerAndRound(t, "editor", "implementer", "write", "b", paths, files("b"))
+			editor, _, b := h.createWorkerAndRound(t, "editor", "implementer", "write", "b", paths, files("b"))
 			roster := workerroster.Source{Reader: h.ops.Reader}
 			check := func(job string, want ...string) {
 				t.Helper()
@@ -1007,12 +1007,54 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 				testutil.FailErr(t, "plan", err)
 				result, err := h.merge.PreviewForSession(ctx, h.parent, job, "summary", nil)
 				testutil.FailErr(t, "preview", err)
-				if plan.PendingCount != 1+len(want) || len(plan.SharedPaths) != len(want) || result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
+				shared := len(want) > 0
+				if plan.PendingCount != 1+len(want) || shared != (len(plan.SharedPaths) == 1) || result.UnknownOverlap != nil || !slices.Equal(result.OverlapOverlayIDs, want) {
+
 					t.Errorf("job %q plan %+v overlaps %v unknown %+v want %v", job, plan, result.OverlapOverlayIDs, result.UnknownOverlap, want)
 				}
 			}
 			check("a", b)
-			if variant == "shelve" {
+			switch variant {
+			case "missing job":
+				if _, err := roster.MergePlan(ctx, h.parent, nil); err == nil {
+					t.Fatal("missing jobs treated as settled")
+				}
+				return
+			case "close":
+				_, err := h.records.Close(ctx, h.coord, workerrecords.Op{ID: "close"}, editor, "finished")
+				testutil.FailErr(t, "close", err)
+				check("a")
+				return
+			case "reject", "land":
+				tool := "promote_overlay"
+				args := map[string]any{"overlay_id": b}
+				if variant == "reject" {
+					tool = "reject_overlay"
+					args["reason"] = "not needed"
+				}
+				_, err := h.runTool(t, tool, "decide", args)
+				testutil.FailErr(t, tool, err)
+				check("a")
+				return
+			case "applying":
+				_, won, err := q.store.BeginMergeApply(ctx, "b")
+				testutil.FailErr(t, "claim landing", err)
+				if !won {
+					t.Fatal("did not acquire landing")
+				}
+				check("a", b)
+				return
+			case "rebasing":
+				testutil.FailErr(t, "rebase", q.store.SetMergeStatus(ctx, "b", api.WorkerMergeStatusRebasing))
+				check("a", b)
+				return
+			case "three workers":
+				_, _, c := h.createWorkerAndRound(t, "reviewer", "implementer", "write", "c", paths, files("c"))
+				want := []string{b, c}
+				slices.Sort(want)
+				check("a", want...)
+				return
+			case "shelve":
 				_, err := h.runTool(t, ShelveOverlayTool, "shelve", map[string]any{"overlay_id": b, "reason": "later"})
 				testutil.FailErr(t, "shelve", err)
 				check("a")
@@ -1024,6 +1066,15 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			testutil.FailErr(t, "claim", err)
 			if claimed == nil {
 				t.Fatal("continuation did not run")
+			}
+			if variant == "unchanged" {
+				comp, err := q.store.CompleteJob(ctx, claimed.ID, api.WorkerResult{Status: "complete", Summary: "unchanged"}, claimed.ClaimToken, "", false, "", "", "")
+				testutil.FailErr(t, "complete unchanged", err)
+				if !comp.Committed {
+					t.Fatal("continuation did not commit")
+				}
+				check("a", b)
+				return
 			}
 			prior, ok := q.Get("b")
 			if !ok {
@@ -1049,6 +1100,9 @@ func TestPendingPeersMatchTheResultsOnTheBoard(t *testing.T) {
 			check("b", a)
 			_, err = h.runTool(t, "preview_overlay", "older", map[string]any{"overlay_id": b})
 			testutil.FailErr(t, "preview older result", err)
+			_, err = h.runTool(t, ShelveOverlayTool, "shelve-new", map[string]any{"overlay_id": b2, "reason": "later"})
+			testutil.FailErr(t, "shelve latest", err)
+			check("a", b)
 		})
 	}
 }
