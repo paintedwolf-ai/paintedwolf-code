@@ -405,7 +405,7 @@ func TestDeclarationProofRequiresLiveOwner(t *testing.T) {
 	// Evict both handles before replacing the database with an exact
 	// byte copy. Even identical revision numbers cannot certify a new file.
 	second.Clear(ctx)
-	owner, err := first.StoreFor("k", "p", "r", root)
+	owner, err := first.StoreFor(ctx, "k", "p", "r", root)
 	testutil.FailErr(t, "first owner", err)
 	owner.drainAndCloseDB()
 	saved, err := os.ReadFile(owner.File())
@@ -433,7 +433,7 @@ func TestDeclarationLegacyStoreRecovery(t *testing.T) {
 	}
 	_, err := mgr.Enumerate(ctx, "k", q)
 	testutil.FailErr(t, "seed", err)
-	store, err := mgr.StoreFor("k", "p", "r", root)
+	store, err := mgr.StoreFor(ctx, "k", "p", "r", root)
 	testutil.FailErr(t, "store", err)
 	for _, change := range []string{"UPDATE decl_incarnation SET token=randomblob(16)", "DROP TABLE decl_incarnation"} {
 		store.drainAndCloseDB()

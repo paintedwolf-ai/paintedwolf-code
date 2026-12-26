@@ -19,9 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workcount"
 )
 
-// treeTouchInterval bounds how often an open stamps last use on the file.
-const treeTouchInterval = 24 * time.Hour
-
 // Structural scratch is unlinked as it is created, so one still visible this
 // long after its last write was left behind by an interrupted engine.
 const structuralScratchGrace = time.Minute
@@ -166,10 +163,21 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 				continue
 			}
 			if _, live := open[file]; live {
-				total += treeStoreBytes(file)
+				_, size, statErr := statTreeStore(file)
+				if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+					errs = append(errs, statErr)
+				}
+				total += size
 				continue
 			}
-			if lastTreeUse(file).Before(cutoff) {
+			lastUsed, _, statErr := statTreeStore(file)
+			if statErr != nil {
+				if !errors.Is(statErr, os.ErrNotExist) {
+					errs = append(errs, statErr)
+				}
+				continue
+			}
+			if lastUsed.Before(cutoff) {
 				if removeErr := removeTreeStore(file); removeErr != nil {
 					errs = append(errs, removeErr)
 					continue
@@ -180,9 +188,15 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 			if cpErr := checkpointTreeStore(ctx, file, policy.vacuumPages); cpErr != nil {
 				errs = append(errs, cpErr)
 			}
-			size := treeStoreBytes(file)
+			lastUsed, size, statErr := statTreeStore(file)
+			if statErr != nil {
+				if !errors.Is(statErr, os.ErrNotExist) {
+					errs = append(errs, statErr)
+				}
+				continue
+			}
 			total += size
-			kept = append(kept, generation{file: file, lastUsed: lastTreeUse(file), bytes: size})
+			kept = append(kept, generation{file: file, lastUsed: lastUsed, bytes: size})
 		}
 	}
 	sort.Slice(kept, func(i, j int) bool { return kept[i].lastUsed.Before(kept[j].lastUsed) })
@@ -203,16 +217,35 @@ func (c *TreeStores) reconcileTreeStores(ctx context.Context, policy treeStorePo
 	return removed, errors.Join(errs...)
 }
 
-// treeStoreBytes is the size of a generation with its sidecars.
-func treeStoreBytes(file string) int64 {
+// statTreeStore returns the newest modification time and total byte size of a
+// generation and its sidecars. Missing sidecars are ignored; if the main file
+// is absent, os.ErrNotExist is returned.
+func statTreeStore(file string) (time.Time, int64, error) {
 	holds.filesystemCall()
+	var newest time.Time
 	var total int64
-	for _, candidate := range enginepaths.SQLiteFiles(file) {
-		if info, err := os.Stat(candidate); err == nil {
-			total += info.Size()
+	var errs []error
+	for i, candidate := range enginepaths.SQLiteFiles(file) {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				if i == 0 {
+					return time.Time{}, 0, err
+				}
+				continue
+			}
+			errs = append(errs, err)
+			continue
+		}
+		total += info.Size()
+		if info.ModTime().After(newest) {
+			newest = info.ModTime()
 		}
 	}
-	return total
+	if len(errs) > 0 {
+		return time.Time{}, 0, errors.Join(errs...)
+	}
+	return newest, total, nil
 }
 
 // ClearTreeStores drains all cache writers and runs clearStorage while new
@@ -409,18 +442,6 @@ func lockProjectionWriters(ctx context.Context, stores []projectionStore) func()
 	}
 }
 
-// lastTreeUse is the newest modification among a generation's files.
-func lastTreeUse(file string) time.Time {
-	holds.filesystemCall()
-	var newest time.Time
-	for _, candidate := range enginepaths.SQLiteFiles(file) {
-		if info, err := os.Stat(candidate); err == nil && info.ModTime().After(newest) {
-			newest = info.ModTime()
-		}
-	}
-	return newest
-}
-
 func removeTreeStore(file string) error {
 	holds.filesystemCall()
 	var errs []error
@@ -435,7 +456,7 @@ func removeTreeStore(file string) error {
 // Rate-limited timestamps keep actively read generations eligible for
 // retention. The returned stamp runs after the store is unlocked.
 func (s *storeCore) touchLocked(now time.Time) func() {
-	if now.Sub(s.touched) < treeTouchInterval {
+	if now.Sub(s.touched) < declindex.DefaultTouchInterval {
 		return func() {}
 	}
 	s.touched = now
