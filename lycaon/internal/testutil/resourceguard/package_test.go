@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/descriptors"
@@ -100,40 +101,70 @@ func TestRunRejectsUnreleasedManagedReservation(t *testing.T) {
 }
 
 func TestRunAcceptsClosingManagedReservation(t *testing.T) {
-	zero := 0
-	suite := suiteFunc(func() int {
-		lease, ok := descriptors.Process().TryAcquire(descriptors.Outbound, 4)
-		if !ok {
-			t.Fatal("could not reserve outbound lease for closing fixture")
-		}
+	synctest.Test(t, func(t *testing.T) {
+		zero := 0
+		var lease *descriptors.Lease
+		acquired := make(chan struct{})
+		done := make(chan int, 1)
 		go func() {
-			time.Sleep(25 * time.Millisecond)
-			lease.Release()
+			done <- Run(suiteFunc(func() int {
+				var ok bool
+				lease, ok = descriptors.Process().TryAcquire(descriptors.Outbound, 4)
+				if !ok {
+					t.Error("could not reserve outbound lease for closing fixture")
+					return 1
+				}
+				close(acquired)
+				return 0
+			}), Budget{Goroutines: 16, NativeHandles: &zero, Settle: time.Second})
 		}()
-		return 0
+		<-acquired
+		synctest.Wait()
+		select {
+		case code := <-done:
+			lease.Release()
+			t.Fatalf("Run returned early (%d) before lease was released", code)
+		default:
+		}
+		lease.Release()
+		if got := <-done; got != 0 {
+			t.Fatalf("suite with a closing managed reservation exit = %d, want 0", got)
+		}
 	})
-	if got := Run(suite, Budget{Goroutines: 16, NativeHandles: &zero, Settle: time.Second}); got != 0 {
-		t.Fatalf("suite with a closing managed reservation exit = %d, want 0", got)
-	}
 }
 
 func TestLeakCheckedMainAcceptsClosingLease(t *testing.T) {
-	main := leakCheckedMain{
-		m: suiteFunc(func() int {
-			lease, ok := descriptors.Process().TryAcquire(descriptors.Outbound, 4)
-			if !ok {
-				t.Fatal("could not reserve outbound lease for closing fixture")
-			}
-			go func() {
-				time.Sleep(25 * time.Millisecond)
-				lease.Release()
-			}()
-			return 0
-		}),
-	}
-	if got := main.Run(); got != 0 {
-		t.Fatalf("leakCheckedMain with a closing outbound lease exit = %d, want 0", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var lease *descriptors.Lease
+		acquired := make(chan struct{})
+		done := make(chan int, 1)
+		go func() {
+			done <- leakCheckedMain{
+				m: suiteFunc(func() int {
+					var ok bool
+					lease, ok = descriptors.Process().TryAcquire(descriptors.Outbound, 4)
+					if !ok {
+						t.Error("could not reserve outbound lease for closing fixture")
+						return 1
+					}
+					close(acquired)
+					return 0
+				}),
+			}.Run()
+		}()
+		<-acquired
+		synctest.Wait()
+		select {
+		case code := <-done:
+			lease.Release()
+			t.Fatalf("leakCheckedMain returned early (%d) before lease was released", code)
+		default:
+		}
+		lease.Release()
+		if got := <-done; got != 0 {
+			t.Fatalf("leakCheckedMain with a closing outbound lease exit = %d, want 0", got)
+		}
+	})
 }
 
 func TestLeakCheckedMainRejectsUnreleasedLeaseWithClassAndWait(t *testing.T) {

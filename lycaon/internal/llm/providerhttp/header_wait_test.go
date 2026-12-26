@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/httpclient"
 	"github.com/lycaon/lycaon/internal/llm/failure"
 	"github.com/lycaon/lycaon/internal/llm/providerretry"
+	"github.com/lycaon/lycaon/internal/testutil/resourceguard"
 )
 
 func TestStreamingHeaderWaitDelayedHeadersSucceedOnSingleWrite(t *testing.T) {
@@ -644,21 +645,24 @@ func TestRoundTripWaitHooksLateWroteRequest(t *testing.T) {
 	}
 }
 
-type delayedCloseConn struct {
+type gatedCloseConn struct {
 	net.Conn
-	delay time.Duration
-	once  sync.Once
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
 }
 
-func (c *delayedCloseConn) Close() error {
+func (c *gatedCloseConn) Close() error {
 	c.once.Do(func() {
-		time.Sleep(c.delay)
+		close(c.closing)
+		<-c.release
 	})
 	return c.Conn.Close()
 }
 
 func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
-	release := make(chan struct{})
+	handles := resourceguard.CaptureHandles()
+	releaseServer := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Length", "4096")
 		w.WriteHeader(http.StatusOK)
@@ -666,12 +670,18 @@ func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
-		<-release
+		<-releaseServer
 	}))
 	defer func() {
-		close(release)
+		close(releaseServer)
 		srv.Close()
 	}()
+
+	closing := make(chan struct{})
+	releaseClose := make(chan struct{})
+	var releaseCloseOnce sync.Once
+	unlockClose := func() { releaseCloseOnce.Do(func() { close(releaseClose) }) }
+	defer unlockClose()
 
 	client := NewStreamingClient(time.Minute)
 	defer Retire(client)
@@ -682,7 +692,7 @@ func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		return &delayedCloseConn{Conn: conn, delay: 150 * time.Millisecond}, nil
+		return &gatedCloseConn{Conn: conn, closing: closing, release: releaseClose}, nil
 	}
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL, strings.NewReader("hi"))
@@ -696,4 +706,19 @@ func TestDelayedConnCloseAfterUnreadBodyCloseDrainsLease(t *testing.T) {
 	// Closing an unread response body returns immediately while persistConn.readLoop
 	// closes the underlying connection asynchronously.
 	_ = resp.Body.Close()
+	Retire(client)
+
+	<-closing
+	if err := handles.Wait(0); err == nil || !strings.Contains(err.Error(), "outbound") {
+		t.Fatalf("Wait(0) while conn is closing = %v, want outbound lease imbalance", err)
+	}
+
+	waitDone := make(chan error, 1)
+	go func() {
+		waitDone <- handles.Wait(resourceguard.DefaultHandleSettle)
+	}()
+	unlockClose()
+	if err := <-waitDone; err != nil {
+		t.Fatalf("Wait after gated conn close failed: %v", err)
+	}
 }
