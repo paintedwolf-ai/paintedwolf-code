@@ -38,6 +38,7 @@ func TestSandboxReconciliationPreservesDetachedDurableWorker(t *testing.T) {
 		testutil.FailErr(t, "write sandbox evidence", os.WriteFile(filepath.Join(dir, "evidence.txt"), []byte("worker evidence"), 0600))
 	}
 
+	testbaseline.InterruptedPreparation(t, detached, orphan)
 	canceled, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := runtime.ReconcileWorkerSandboxes(canceled, []string{detached}); !errors.Is(err, context.Canceled) {
@@ -99,6 +100,9 @@ func TestProjectOpenKeepsOnlyReferencedWorkerFolders(t *testing.T) {
 			testutil.FailErr(t, "enqueue job", err)
 			dir := enginepaths.JobBranchDir(root, project, id)
 			testutil.FailErr(t, "create branch", os.MkdirAll(dir, 0o755))
+			if !keep {
+				testbaseline.InterruptedPreparation(t, project, dir)
+			}
 			testutil.FailErr(t, "record evidence", os.WriteFile(filepath.Join(dir, "edit"), []byte(id), 0o600))
 			rel, err := filepath.Rel(filepath.Dir(root), dir)
 			testutil.FailErr(t, "relative branch", err)

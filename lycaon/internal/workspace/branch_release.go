@@ -48,7 +48,7 @@ func removeBranchMetadata(root string) error {
 
 // The caller owns the folder exclusively and has settled any view.
 // Only an unfinished preparation has never been exposed to a worker.
-func removeReleasedTree(ctx context.Context, root string) error {
+func removeReleasedTree(ctx context.Context, root string, owner *Manager) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -86,9 +86,24 @@ func removeReleasedTree(ctx context.Context, root string) error {
 	if p := meta.Release; p != nil && fspath.SameEntryAcrossRestart(p.Identity, identity) && p.Digest == digest {
 		return removeVerifiedTree(tree)
 	}
-	// Earlier releases did not record a proof. An identical project
-	// file is still another copy, even after the job is gone.
-	checked, err := InspectBranch(ctx, root, ReleaseSavedBranch, BranchEvidence{})
+	// A direct teardown can still prove a published result through its
+	// runtime. Sweeps without a receipt can rely only on project copies.
+	var evidence BranchEvidence
+	if owner != nil && meta.LastPublishedCheckpointID != "" {
+		coord, journal, err := owner.recoveryCoordinatorForJob(jobIDForBranch(root)) //nolint:contextcheck // The coordinator is shared across jobs.
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
+		}
+		if journal.LastPublishedCheckpointID != meta.LastPublishedCheckpointID || journal.ActivePhase != "" {
+			return ErrBranchRetained
+		}
+		m, err := coord.VerifyCheckpointReconstructible(ctx, meta.LastPublishedCheckpointID)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrBranchRetained, err)
+		}
+		evidence.Checkpoint = &m
+	}
+	checked, err := InspectBranch(ctx, root, ReleaseSavedBranch, evidence)
 	if err != nil {
 		return fmt.Errorf("%w: worker folder %s: %w", ErrBranchRetained, root, err)
 	}

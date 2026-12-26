@@ -337,7 +337,7 @@ func removeJobSandboxTreeAndMeta(ctx context.Context, root string) error {
 	if strings.TrimSpace(root) == "" {
 		return fmt.Errorf("sandbox root required")
 	}
-	if err := removeReleasedTree(ctx, root); err != nil {
+	if err := removeReleasedTree(ctx, root, nil); err != nil {
 		return err
 	}
 	return removeBranchMetadata(root)

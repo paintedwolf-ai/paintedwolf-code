@@ -352,7 +352,12 @@ func TestCanceledWorkKeepsOnlyWhatChanged(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(records[0].QuarantineDir, "changed", "primary", "kept", "untouched.go")); !os.IsNotExist(err) {
 		t.Fatalf("an unchanged file was retained: %v", err)
 	}
-	testutil.FailErr(t, "destroy", mgr.DestroyWorkerWorkspace(t.Context(), binding))
+	if err := mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("discarded an unpublished canceled branch: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(binding.Root, "main.go")); err != nil || string(got) != string(raw) {
+		t.Fatalf("canceled edit = %q: %v", got, err)
+	}
 }
 
 func TestOneMaterializedViewServesEveryRoot(t *testing.T) {

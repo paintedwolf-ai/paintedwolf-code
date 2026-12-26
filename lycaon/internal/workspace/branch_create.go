@@ -311,7 +311,7 @@ func (m *Manager) createBranchSkeleton(
 		return nil, classifyProvisionError(err)
 	}
 	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	if err := removeReleasedTree(ctx, branchRoot); err != nil {
+	if err := removeReleasedTree(ctx, branchRoot, nil); err != nil {
 		return nil, err
 	}
 	if err := removeBranchMetadata(branchRoot); err != nil {

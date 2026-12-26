@@ -475,6 +475,13 @@ func TestEjectedVolumeKeepsRecordsAndTheWorkerRecoversOnRemount(t *testing.T) {
 	if len(trees) != 1 || trees[0].Unavailable || !trees[0].Present || trees[0].Root != binding.Root {
 		t.Fatalf("trees after remount = %+v", trees)
 	}
+	if err := fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) {
+		t.Fatalf("unpublished edit after remount: %v", err)
+	}
+	if raw, err := os.ReadFile(edit); err != nil || string(raw) != "kept" {
+		t.Fatalf("lost edit after remount: %q %v", raw, err)
+	}
+	testutil.FailErr(t, "withdraw edit", os.Remove(edit))
 	testutil.FailErr(t, "destroy after remount", fixture.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 	registry, err := workerplacement.Load(fixture.state)
 	testutil.FailErr(t, "registry", err)
