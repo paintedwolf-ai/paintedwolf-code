@@ -80,4 +80,26 @@ func TestLinuxRootLstat(t *testing.T) {
 	if _, e := lstatInRoot(root, o, "sub/f/child"); !errors.Is(e, syscall.ENOTDIR) {
 		t.Errorf("fallback sub/f/child: got %v, want ENOTDIR", e)
 	}
+	if _, e := lstatInRoot(root, o, "."); e != nil {
+		t.Errorf("lstatInRoot(.): got %v", e)
+	}
+	if _, e := LstatInRoot(nil, "sub/f"); !errors.Is(e, os.ErrInvalid) {
+		t.Errorf("LstatInRoot(nil): got %v, want ErrInvalid", e)
+	}
+	if sameRootFile(nil, fb) {
+		t.Error("sameRootFile(nil, fb) = true, want false")
+	}
+	for _, tc := range []struct {
+		raw  uint32
+		want os.FileMode
+	}{
+		{syscall.S_IFBLK | 0o600, os.ModeDevice | 0o600},
+		{syscall.S_IFCHR | 0o600, os.ModeDevice | os.ModeCharDevice | 0o600},
+		{syscall.S_IFSOCK | 0o600, os.ModeSocket | 0o600},
+		{0o600, os.ModeIrregular | 0o600},
+	} {
+		if got := statModeToFileMode(tc.raw); got != tc.want {
+			t.Errorf("statModeToFileMode(%#x) = %v, want %v", tc.raw, got, tc.want)
+		}
+	}
 }
