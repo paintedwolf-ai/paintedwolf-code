@@ -196,14 +196,14 @@ func TestWalkUserRepoTreePropagatesCallbackNotExist(t *testing.T) {
 	testutil.FailErr(t, "open root", err)
 	defer func() { _ = root.Close() }()
 
-	err = walkUserRepoTree(root, ".", func(rel string, d fs.DirEntry) error {
+	err = allowIncomplete.walk(root, ".", func(rel string, d fs.DirEntry) error {
 		if !d.IsDir() && filepath.ToSlash(rel) == "sub/file" {
 			return fs.ErrNotExist
 		}
 		return nil
 	})
 	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("walkUserRepoTree callback ErrNotExist = %v, want fs.ErrNotExist", err)
+		t.Fatalf("allowIncomplete.walk callback ErrNotExist = %v, want fs.ErrNotExist", err)
 	}
 }
 
@@ -224,5 +224,73 @@ func TestStrictWalkRootTreeRefusesDisappearedSubfolder(t *testing.T) {
 	})
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("strict walkRootTree on disappeared subfolder = %v, want fs.ErrNotExist", err)
+	}
+}
+
+func TestCaptureWhenListedMetadataDisappears(t *testing.T) {
+	for _, requirement := range []metadataRequirement{allowIncomplete, requireComplete} {
+		for _, name := range []string{"refs/heads/main", "refs/heads", "packed-refs", "index"} {
+			mode := "copy"
+			if requirement == requireComplete {
+				mode = "proof"
+			}
+			t.Run(mode+"/"+name, func(t *testing.T) {
+				layout := seedMinimalGitLayout(t, false)
+				source, err := os.OpenRoot(layout.gitDir)
+				testutil.FailErr(t, "open source", err)
+				defer func() { _ = source.Close() }()
+				target, err := os.OpenRoot(t.TempDir())
+				testutil.FailErr(t, "open stage", err)
+				defer func() { _ = target.Close() }()
+				remove := func() error { return source.RemoveAll(name) }
+				var hooks indexCaptureHooks
+				switch name {
+				case "refs/heads/main":
+					hooks.refOpening = remove
+				case "refs/heads":
+					hooks.refDirOpening = func(string) error { return remove() }
+				case "packed-refs":
+					testutil.FailErr(t, "publish packed refs", source.WriteFile(name, []byte("# pack-refs\n"), 0o600))
+					hooks.refsRead = remove
+				case "index":
+					testutil.FailErr(t, "publish index", source.WriteFile(name, []byte("index"), 0o600))
+					listed, _, err := readDirEntryNamesFromRoot(source, requirement)
+					testutil.FailErr(t, "list", err)
+					testutil.FailErr(t, "remove", remove())
+					_, err = stageCapturedIndex(source, target, listed[name], requirement, hooks)
+					assertVanishedMetadata(t, requirement, err)
+					return
+				}
+				_, _, err = stageMetadata(source, source, target, CopiedWorktree, requirement, hooks)
+				assertVanishedMetadata(t, requirement, err)
+				if _, err := source.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("source entry did not disappear: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func assertVanishedMetadata(t *testing.T, requirement metadataRequirement, err error) {
+	t.Helper()
+	if requirement == requireComplete {
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("expected a missing entry, got %v", err)
+		}
+		return
+	}
+	testutil.FailErr(t, "copy", err)
+}
+
+func TestChangingStashCannotProveRelease(t *testing.T) {
+	layout := seedMinimalGitLayout(t, false)
+	stash := filepath.Join(layout.commonDir, "logs", "refs", "stash")
+	testutil.FailErr(t, "seed stash history", os.WriteFile(stash, []byte("old\n"), 0o600))
+	ok, err := tryCaptureSourceMetadataOnce(layout, t.TempDir(), CopiedWorktree, requireComplete, 0, func(string, int) {
+		testutil.FailErr(t, "replace history", os.WriteFile(stash, []byte("new\n"), 0o600))
+	})
+	testutil.FailErr(t, "inspect stash", err)
+	if ok {
+		t.Fatal("accepted repository while its stash history changed")
 	}
 }

@@ -34,8 +34,8 @@ type indexCaptureHooks struct {
 	refDirOpening         func(rel string) error
 }
 
-func stageCapturedIndex(source, stage *os.Root, requirement metadataRequirement, hooks indexCaptureHooks) (string, error) {
-	if _, err := source.Lstat("index"); os.IsNotExist(err) {
+func stageCapturedIndex(source, stage *os.Root, listed bool, requirement metadataRequirement, hooks indexCaptureHooks) (string, error) {
+	if _, err := source.Lstat("index"); (!listed || requirement == allowIncomplete) && os.IsNotExist(err) {
 		return "absent", nil
 	} else if err != nil {
 		return "", err
