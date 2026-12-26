@@ -94,7 +94,7 @@ func TestLostFolderNoticeFollowsFirstRoundToBeginAndSurvivesRefresh(t *testing.T
 				Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 			}
 			roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
-			preparedRoot, _, err := lanes.Prepare(t.Context(), &task2, roots)
+			preparedRoot, _, err := lanes.Prepare(t.Context(), task2, roots)
 			testutil.FailErr(t, "prepare folder for job-2", err)
 			testutil.FailErr(t, "cancel job-2 before begin", w.engine.Queue.Cancel(t.Context(), "job-2", nil))
 
@@ -181,7 +181,7 @@ func TestLostFolderCopyMatchesFolderContentsBeforeAndAfterCheckpoint(t *testing.
 		j, err := w.engine.Recovery.LoadWorkerJournal(laneID)
 		testutil.FailErr(t, "load journal", err)
 		j.LastPublishedCheckpointID = ""
-		j.LastReconstructibleCheckpointID = ""
+		j.ParentCheckpointIDs = nil
 		testutil.FailErr(t, "save journal without rebuild checkpoint", w.engine.Recovery.SaveWorkerJournal(j))
 
 		engine := w.boot()
@@ -286,7 +286,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 					Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 				}
 				roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
-				if refreshed, err := lanes.Refresh(t.Context(), &task1, roots); err != nil || refreshed {
+				if refreshed, err := lanes.Refresh(t.Context(), task1, roots); err != nil || refreshed {
 					t.Fatalf("RefreshIdle with corrupt journal + absent tree = (%v, %v), want (false, nil)", refreshed, err)
 				}
 
@@ -343,7 +343,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 					Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 				}
 				roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
-				if _, err := lanes.Refresh(t.Context(), &task1, roots); err == nil {
+				if _, err := lanes.Refresh(t.Context(), task1, roots); err == nil {
 					t.Fatal("RefreshIdle succeeded while branches volume was missing")
 				}
 				w.admitRound("job-2")
@@ -353,7 +353,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 
 				// Volume returns -> next try works.
 				testutil.FailErr(t, "restore volume", os.Rename(hiddenRoot, branchRoot))
-				if _, err := lanes.Refresh(t.Context(), &task1, roots); err != nil {
+				if _, err := lanes.Refresh(t.Context(), task1, roots); err != nil {
 					t.Fatalf("RefreshIdle after volume returned: %v", err)
 				}
 				_, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), "job-2")
@@ -388,7 +388,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 					Lanes: workerlane.New(w.engine.Workspace, w.records), Records: w.records, State: workerlane.NewM14State(w.engine.Queue),
 				}
 				roots := []projectroot.RootRef{{ID: fixtureRootID, Path: w.project, IsPrimary: true}}
-				if _, err := lanes.Refresh(t.Context(), &task1, roots); err == nil {
+				if _, err := lanes.Refresh(t.Context(), task1, roots); err == nil {
 					t.Fatal("RefreshIdle succeeded while journal was unreadable")
 				}
 				w.admitRound("job-2")
@@ -398,7 +398,7 @@ func TestDamagedJournalRecoveryAndTransientErrors(t *testing.T) {
 
 				// Restore permissions -> next try works.
 				testutil.FailErr(t, "restore journal 0600", os.Chmod(journalPath, 0o600))
-				if _, err := lanes.Refresh(t.Context(), &task1, roots); err != nil {
+				if _, err := lanes.Refresh(t.Context(), task1, roots); err != nil {
 					t.Fatalf("RefreshIdle after journal permissions restored: %v", err)
 				}
 				_, err := w.engine.Queue.Branches.ClaimWorkerBranch(t.Context(), "job-2")
