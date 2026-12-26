@@ -73,9 +73,9 @@ func (s *Responder) OverlayFormatError(w http.ResponseWriter, err error) bool {
 	}
 	var code wire.ApiErrorCode
 	switch format.NoticeCode() {
-	case string(wire.ApiErrorCodeOverlayFormatUnsupported):
+	case wire.NoticeCodeOverlayFormatUnsupported:
 		code = wire.ApiErrorCodeOverlayFormatUnsupported
-	case string(wire.ApiErrorCodeOverlayFormatUnreadable):
+	case wire.NoticeCodeOverlayFormatUnreadable:
 		code = wire.ApiErrorCodeOverlayFormatUnreadable
 	default:
 		code = wire.ApiErrorCodeOverlayFormatInvalid

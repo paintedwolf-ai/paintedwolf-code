@@ -238,7 +238,9 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 					frame.Close()
 				}
 				if phase == "deny-during-review" {
-					testutil.FailErr(t, "install deny during approval", store.PutProject(root, settings.ApprovalConfig{Rules: []settings.ApprovalRule{{Category: settings.ApprovalCategoryTool, Pattern: "read", Effect: settings.ApprovalEffectDeny}}}))
+					overlayDir := filepath.Join(root, ".paintedwolf")
+					testutil.FailErr(t, "create overlay dir", os.MkdirAll(overlayDir, 0o755))
+					testutil.FailErr(t, "install deny during approval", os.WriteFile(filepath.Join(overlayDir, "approvals.yaml"), []byte("rules:\n  - category: tool\n    pattern: read\n    effect: deny\n"), 0o600))
 				}
 			}
 			executor.Approvals.SetCheckpointManager(t.Context(), manager, gate)
