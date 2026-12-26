@@ -6563,7 +6563,7 @@ export interface components {
             read_omitted?: number;
             changed_paths?: string[];
             changed_omitted?: number;
-            /** @description Repo-relative paths the worker's live round holds with handoff_reserve. */
+            /** @description Repo-relative paths held in path_reservations by the worker's live round. */
             reservations?: string[];
         };
         /** @description Project orientation summary — languages detected by content via enry, listed in dominant-bytes order. */

@@ -202,19 +202,59 @@ func bindProgramWorktree(t *testing.T, s *commandProgramSession) {
 		wire.GitWorktreeBindRequest{RepoID: repos.Repos[0].RepoID, Branch: "session/rows"}, http.StatusOK)
 }
 
+// startsWorkerLeg starts a worker child session linked to a running worker_jobs
+// row so worker-leg record operations (such as path_reservations) are authorized.
+func (p *programHost) startsWorkerLeg(t *testing.T, program string, rules string) *commandProgramSession {
+	t.Helper()
+	s := p.withClient(t, programModel(map[string]any{"command": program}), wire.CreateSessionRequest{}, rules)
+	parent, err := s.h.Store.Sessions.Create(t.Context(), wire.CreateSessionRequest{ProjectID: s.project}, s.project)
+	testutil.FailErr(t, "create parent session", err)
+	_, err = s.h.DB.ExecContext(t.Context(), `UPDATE sessions SET parent_session_id = ? WHERE id = ?`, parent.ID, s.session)
+	testutil.FailErr(t, "bind child parent_session_id", err)
+	jobID := "job-" + s.session
+	legID := "leg-" + s.session
+	_, err = s.h.DB.ExecContext(t.Context(), `
+		INSERT INTO worker_jobs (
+			id, project_id, workspace_path, leg_id, parent_session_id, child_session_id,
+			agent_type, status, prompt, brief, files_json, scope_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, 'implementer', 'running', 'reserve', '{}', '[]', '{}', '2026-01-01T00:00:00Z')`,
+		jobID, s.project, s.dir, legID, parent.ID, s.session)
+	testutil.FailErr(t, "insert worker_jobs row", err)
+	return s
+}
+
 // What the person changes while the card is open holds for the commit that they
 // then approve. Every record operation that the host serves and that stands for
 // a tool has a case here.
 func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 	p := newProgramHost(t)
-	const started, stopped = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`, `SELECT name FROM workers WHERE session_id = ? AND stop_requested_at != '' ORDER BY rowid`
+	const (
+		started  = `SELECT name FROM workers WHERE session_id = ? ORDER BY rowid`
+		stopped  = `SELECT name FROM workers WHERE session_id = ? AND stop_requested_at != '' ORDER BY rowid`
+		reserved = `SELECT path FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) ORDER BY path`
+		released = `SELECT 'one' WHERE NOT EXISTS (SELECT 1 FROM call_reservations WHERE agent = (SELECT id FROM worker_jobs WHERE child_session_id = ?) AND path = 'one')`
+	)
 	cases := map[string]struct {
-		before, program, applied string
+		before, beforeTool, program, applied string
+		workerLeg                            bool
 	}{
 		"workers.insert": {program: insertsWorkers("path-explorer", readScope, "one"), applied: started},
 		"workers.stop": {
-			before:  insertsWorkers("path-explorer", readScope, "one"),
-			program: `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`, applied: stopped,
+			before:     insertsWorkers("path-explorer", readScope, "one"),
+			beforeTool: "task",
+			program:    `sqlite3 "$db/records.db" "UPDATE workers SET stop = 'requested' WHERE name = 'one'"`, applied: stopped,
+		},
+		"path_reservations.reserve": {
+			workerLeg: true,
+			program:   `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('one')"`,
+			applied:   reserved,
+		},
+		"path_reservations.release": {
+			workerLeg:  true,
+			before:     `sqlite3 "$db/records.db" "INSERT INTO path_reservations(path) VALUES ('one')"`,
+			beforeTool: "handoff_reserve",
+			program:    `sqlite3 "$db/records.db" "DELETE FROM path_reservations WHERE path = 'one'"`,
+			applied:    released,
 		},
 	}
 	for _, relation := range recordrelations.All() {
@@ -270,10 +310,15 @@ func TestAnApprovedCommitFollowsWhatChangedWhileItsCardWasOpen(t *testing.T) {
 				t.Run(op.ID+"/"+name, func(t *testing.T) {
 					rules, first, call := rule("ask"), c.program, "program-1"
 					if c.before != "" {
-						rules += "  - category: tool\n    pattern: task\n    effect: allow\n"
+						rules += "  - category: tool\n    pattern: " + c.beforeTool + "\n    effect: allow\n"
 						first, call = c.before, "program-2"
 					}
-					s := p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+					var s *commandProgramSession
+					if c.workerLeg {
+						s = p.startsWorkerLeg(t, first, rules)
+					} else {
+						s = p.startsWorkers(t, first, wire.CreateSessionRequest{}, rules)
+					}
 					if change.prepare != nil {
 						change.prepare(t, s)
 					}
