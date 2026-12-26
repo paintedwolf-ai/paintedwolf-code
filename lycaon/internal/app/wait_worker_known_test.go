@@ -3,9 +3,11 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	awaitstore "github.com/lycaon/lycaon/internal/await"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/coordinator/loopwake"
@@ -22,15 +24,16 @@ import (
 )
 
 type namedWait struct {
-	t       *testing.T
-	db      *testdbfixture.FailOnce
-	loop    *loopwake.LoopEngine
-	leases  *awaitstore.Store
-	reg     *tools.DefaultRegistry
-	records *workerrecords.Store
-	queue   *worker.SQLQueue
-	actor   workerrecords.Actor
-	repair  string
+	t               *testing.T
+	db              *testdbfixture.FailOnce
+	loop            *loopwake.LoopEngine
+	leases          *awaitstore.Store
+	reg             *tools.DefaultRegistry
+	records         *workerrecords.Store
+	queue           *worker.SQLQueue
+	actor           workerrecords.Actor
+	repair          string
+	nameUnavailable atomic.Bool
 }
 
 func newNamedWait(t *testing.T) *namedWait {
@@ -71,6 +74,9 @@ func newNamedWait(t *testing.T) *namedWait {
 	}
 	deps.ObserveCompletion = outcomes.ObserveCompletion
 	deps.WorkerName = func(ctx context.Context, id string) (string, error) {
+		if f.nameUnavailable.Load() {
+			f.db.Arm("GetWorkerJobNames", 1)
+		}
 		names, _, err := f.records.NamesByJob(ctx, id)
 		return names.Worker, err
 	}
@@ -182,14 +188,19 @@ func (f *namedWait) checkActive(want bool) {
 }
 
 func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
+	testutil.FailErr(t, "install wake policies", anchorcatalog.InstallBundled())
 	for _, kind := range []string{"round", "blocked", "message"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newNamedWait(t)
 			id := f.job(f.add("reader"), "child-reader", "job-reader", "parent")
 			peer := f.job(f.add("peer"), "child-peer", "job-peer", "parent")
-			_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running'")
-			testutil.FailErr(t, "run workers", err)
-			f.arm()
+			if kind != "blocked" {
+				_, err := f.db.ExecContext(t.Context(), "UPDATE worker_jobs SET status='running'")
+				testutil.FailErr(t, "run workers", err)
+			}
+			_, err := f.call("wait", "reader")
+			testutil.FailErr(t, "wait for reader", err)
+			f.checkActive(true)
 			nudge := func(job string) {
 				switch kind {
 				case "round":
@@ -202,12 +213,13 @@ func TestNamedWaitReceivesRunningWorkerNotices(t *testing.T) {
 			}
 			nudge(peer)
 			f.checkActive(true)
-			f.db.Arm("GetWorkerJobNames", 1)
+			f.nameUnavailable.Store(true)
 			nudge(id)
 			if !f.db.Fired() {
 				t.Fatal("notice bypassed the worker name lookup")
 			}
 			f.checkActive(true)
+			f.nameUnavailable.Store(false)
 			f.loop.Subscriptions.AskAgain(t.Context())
 			f.checkActive(false)
 		})
