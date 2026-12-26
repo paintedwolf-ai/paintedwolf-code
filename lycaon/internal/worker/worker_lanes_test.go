@@ -852,7 +852,7 @@ func (f laneRounds) reviewSequences(t *testing.T, writer *api.WorkerTask) {
 }
 
 // Each writer adds one new file on top of all earlier publications.
-// Only the first copy can account for everything from its immediate parent.
+// A clean review can be released at every depth through its own preparation.
 func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bool) {
 	ctx := t.Context()
 	checkMount := func(root string) {
@@ -904,10 +904,7 @@ func (f laneRounds) reviewStack(t *testing.T, writer *api.WorkerTask, mounted bo
 	testutil.FailErr(t, "release clean reviews", err)
 	for i, root := range reviews {
 		_, err := os.Lstat(root)
-		if !mounted && i > 0 {
-			testutil.FailErr(t, "retain inherited files", err)
-			assertFileHolds(t, filepath.Join(root, "layer0"), "layer0")
-		} else if !os.IsNotExist(err) {
+		if !os.IsNotExist(err) {
 			t.Errorf("clean review %d remained: %v", i, err)
 		}
 	}

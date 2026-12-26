@@ -15,7 +15,7 @@ import (
 )
 
 func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
-	for _, change := range []string{"added directory", "removed directory", "attribute", "foreign preparation"} {
+	for _, change := range []string{"added directory", "removed directory", "attribute", "hard link", "foreign preparation"} {
 		t.Run(change, func(t *testing.T) {
 			ctx, source := t.Context(), materializedSource(t)
 			mgr := newMaterializedManager(t, t.TempDir(), platform.NewSelector(platform.Config{}), nil)
@@ -41,6 +41,8 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 				testutil.FailErr(t, "remove folder", os.Remove(filepath.Join(root, "empty")))
 			case "attribute":
 				testutil.FailErr(t, "set attribute", unix.Lsetxattr(file, "user.worker", []byte("late"), 0))
+			case "hard link":
+				testutil.FailErr(t, "create link", os.Link(file, filepath.Join(root, "alias")))
 			case "foreign preparation":
 				testutil.FailErr(t, "remove file", os.Remove(filepath.Join(root, "additional")))
 				testutil.FailErr(t, "replace preparation", os.WriteFile(enginepaths.StatManifestForBranchRoot(root), other, 0o600))
@@ -62,6 +64,13 @@ func TestEvictionAccountsForThePreparedCopy(t *testing.T) {
 				n, err := unix.Lgetxattr(file, "user.worker", value)
 				if err != nil || string(value[:n]) != "late" {
 					t.Fatalf("attribute: %q, %v", value, err)
+				}
+			case "hard link":
+				alias, err := os.Stat(filepath.Join(root, "alias"))
+				testutil.FailErr(t, "read link", err)
+				original, err := os.Stat(file)
+				if err != nil || !os.SameFile(original, alias) {
+					t.Fatalf("lost hard link: %v", err)
 				}
 			default:
 				name := "empty"

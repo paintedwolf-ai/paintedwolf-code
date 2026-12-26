@@ -112,7 +112,9 @@ func (w branchWalker) directory(rel string) error {
 				if err := w.directory(path); err != nil {
 					return err
 				}
-				continue
+				if !w.entire {
+					continue
+				}
 			}
 			abs := filepath.Join(w.abs, filepath.FromSlash(path))
 			if !w.entire && sandbox.IsGitlinkDirEntry(entry.Name(), abs, entry) {
