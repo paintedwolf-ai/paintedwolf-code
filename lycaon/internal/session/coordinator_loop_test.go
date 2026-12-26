@@ -607,7 +607,7 @@ func simulateWorkerJobComplete(t *testing.T, mgr *session.Host, q worker.WorkerQ
 	if !won {
 		t.Fatal("completion claim lost")
 	}
-	bridge := &worker.SessionOutcomeBridge{Workers: mgr.Coordinator.Workers, Loop: mgr.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: mgr.Workers.Results, State: mgr.Workers.State, Closure: mgr.Coordinator.ProgressClosure}
+	bridge := &worker.SessionOutcomeBridge{Workers: mgr.Coordinator.Workers, Loop: mgr.Coordinator.Runtime.CoordinatorLoop().Nudges, Results: mgr.Workers.Results, State: mgr.Workers.State}
 	testutil.FailErr(t, "OnWorkerComplete", bridge.OnWorkerComplete(ctx, jobID, result))
 	testutil.FailErr(t, "acknowledge worker outcome", q.MarkOutcomeDelivered(ctx, jobID))
 	bridge.OnOutcomeDelivered(ctx, *claimed)

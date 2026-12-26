@@ -12,7 +12,6 @@ func (m *Host) SetProgressStore(store progress.Store) {
 	m.Runner.PostTurn.SetProgress(store)
 	m.Coordinator.Batch.SetProgress(store)
 	m.Coordinator.Guidance.SetProgress(store)
-	m.Coordinator.ProgressClosure.SetProgress(store)
 	m.Stops.SetProgress(store)
 	m.Workers.State.SetProgress(store)
 	m.Workers.State.SetProgressReconciliation(m.Coordinator.ProgressClosure)

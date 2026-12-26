@@ -1040,7 +1040,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		Loop:    harness,
 		Results: harness,
 		State:   harness,
-		Closure: harness,
 	}
 
 	var ran atomic.Int32
@@ -1112,9 +1111,6 @@ func TestOutcomeDeliveryParentProjectionAndIdempotentWakes(t *testing.T) {
 		if harness.terminals[id] != 1 {
 			t.Fatalf("job[%d] %s terminal notices=%d, want 1", i, id, harness.terminals[id])
 		}
-	}
-	if len(harness.armed) != fanoutWidth {
-		t.Fatalf("armed progress closures = %d, want %d", len(harness.armed), fanoutWidth)
 	}
 
 	// Explicit context.Canceled failure projects failure + proof without waking the coordinator.

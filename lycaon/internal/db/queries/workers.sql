@@ -517,12 +517,18 @@ FROM workers w
 WHERE w.id = ?;
 
 -- name: ListUnaccountedWorkerResultJobs :many
-SELECT r.job_id
-FROM worker_rounds r
-JOIN worker_results res ON res.worker_job_id = r.job_id
-LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
-WHERE r.worker_id = sqlc.arg(worker_id) AND r.settled_at IS NOT NULL AND d.accounted_at IS NULL
-ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
+SELECT job_id
+FROM unaccounted_worker_results
+WHERE worker_id = sqlc.arg(worker_id)
+ORDER BY ordinal DESC LIMIT sqlc.arg(page_limit);
+
+-- name: ListUnaccountedSucceededWorkerResults :many
+SELECT u.job_id, u.worker_name, u.agent_type, u.brief, u.result_id, u.result_json,
+       CAST(p.result_id IS NOT NULL AS INTEGER) AS presented
+FROM unaccounted_worker_results u
+LEFT JOIN worker_result_presentations p ON p.result_id = u.result_id
+WHERE u.session_id = sqlc.arg(session_id) AND u.result_status = 'complete'
+ORDER BY u.settled_at ASC, u.job_id ASC;
 
 -- name: GetWorkerRoundProvenanceByJob :one
 SELECT w.name, r.ordinal, w.workflow_work_id,

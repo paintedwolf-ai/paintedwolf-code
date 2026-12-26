@@ -1,35 +1,29 @@
 package workerops_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/progress"
 	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type openChecklist struct{}
-
-func (openChecklist) Snapshot(context.Context, string) (progress.Snapshot, error) {
-	return progress.Snapshot{Rows: []progress.Row{{ID: "review", State: progress.ProgressStatePending}}}, nil
-}
-
 func TestVerdictRecoveryAccountsOnlyAcceptedResults(t *testing.T) {
 	f := newFixture(t)
 	ctx := t.Context()
 	session := f.coord.SessionID
-	latch := progressclosure.New(f.records)
-	latch.SetNames(f.records)
-	latch.SetProgress(openChecklist{})
-	f.svc.Accounted = latch.Release
+	closure := progressclosure.New(f.records)
+	present := func(jobID string) {
+		t.Helper()
+		_, err := f.db.ExecContext(ctx, `INSERT INTO worker_result_presentations (result_id, notice_id) VALUES (?, ?)`, "result-"+jobID, "notice-"+jobID)
+		testutil.FailErr(t, "present "+jobID, err)
+	}
 
 	f.round(t, "first", "complete", "")
-	latch.Arm(ctx, session, "first")
+	present("first")
 	f.job(t, "next", api.WorkerStatusRunning, "")
 	_, err := f.records.AdmitRound(ctx, f.coord, op("admit-next"), f.workerID, workerrecords.RoundSpec{JobID: "next", ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit next round", err)
@@ -52,14 +46,14 @@ func TestVerdictRecoveryAccountsOnlyAcceptedResults(t *testing.T) {
 	if len(first) != 1 || first[0].ResultID != "result-first" || first[0].AccountedAt == "" {
 		t.Fatalf("partial accounting = %+v", first)
 	}
-	if b, ok := latch.Baseline(session); !ok || !slices.Equal(b.JobIDs, accepted[:1]) {
-		t.Fatalf("incomplete publication released the latch: %+v", b)
+	if rec, err := closure.Reconciliation(ctx, session); err != nil || rec != nil {
+		t.Fatalf("accounted first result still owed: %+v, err=%v", rec, err)
 	}
 
 	f.settle(t, "next", "complete", "")
-	latch.Arm(ctx, session, "next")
+	present("next")
 	f.round(t, "late", "complete", "")
-	latch.Arm(ctx, session, "late")
+	present("late")
 	for _, owner := range []string{session, "unrelated"} {
 		ok, err := f.records.SettledJobs(ctx, owner, accepted)
 		testutil.FailErr(t, "check settled jobs", err)
@@ -75,8 +69,8 @@ func TestVerdictRecoveryAccountsOnlyAcceptedResults(t *testing.T) {
 			got[0].AccountedAt != first[0].AccountedAt || got[1].ResultID != "result-next" || got[1].AccountedAt == "" {
 			t.Fatalf("replayed accounting = %+v", got)
 		}
-		if b, ok := latch.Baseline(session); !ok || !slices.Equal(b.JobIDs, []string{"late"}) {
-			t.Fatalf("only the late result should remain outstanding: %+v", b)
+		if rec, err := closure.Reconciliation(ctx, session); err != nil || rec == nil || !slices.Equal(rec.Jobs, []string{"late"}) {
+			t.Fatalf("only the late result should remain outstanding: %+v, err=%v", rec, err)
 		}
 	}
 }
