@@ -68,7 +68,7 @@ func removeReleasedTree(ctx context.Context, stateRoot string, project *os.Root,
 		}
 	}
 	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
-		if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
 			return nil
 		}
 		return removeVerifiedTree(stateRoot, project, verifiedTree{root: root}, storage, false)

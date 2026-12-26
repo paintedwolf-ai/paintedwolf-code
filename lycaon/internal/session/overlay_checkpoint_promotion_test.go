@@ -31,7 +31,7 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "checkpointed.go"), []byte("package p\n// v1\n"), 0o644))
 	testutil.FailErr(t, "write deleted", os.WriteFile(filepath.Join(primary, "deleted.go"), []byte("package p\n// del\n"), 0o644))
 	folders := testbaseline.Folders(t, overlay)
-	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, checkpointRoots(primary))
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-session-cp", BackingDir: t.TempDir(),
 		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}},
@@ -124,7 +124,7 @@ func TestCheckpointPromotionRetryUnresolvedRootAndErrorPropagation(t *testing.T)
 
 	overlay := t.TempDir()
 	folders := testbaseline.Folders(t, overlay)
-	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, checkpointRoots(primary))
 
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-retry", BackingDir: t.TempDir(),
@@ -173,15 +173,16 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	primary, secondary, overlay := t.TempDir(), t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "seed secondary", os.WriteFile(filepath.Join(secondary, "mod.txt"), []byte("v1\n"), 0o644))
 	folders := testbaseline.Folders(t, overlay)
-	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
-
+	roots := append(checkpointRoots(primary), projectroot.RootRef{ID: "root-sec", Label: "docs", Path: secondary})
+	store, bindCheckpoint := recoveryStoreFor(t, folders, roots)
+	var specs []layeredfs.RootSpec
+	for _, r := range roots {
+		specs = append(specs, layeredfs.RootSpec{ID: r.ID, Label: r.Label, TrunkPath: r.Path, IsPrimary: r.IsPrimary})
+	}
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID:     "view-multiroot-cp",
 		BackingDir: t.TempDir(),
-		Roots: []layeredfs.RootSpec{
-			{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true},
-			{ID: "root-sec", Label: "docs", TrunkPath: secondary},
-		},
+		Roots:      specs,
 	})
 	testutil.FailErr(t, "New Core", err)
 	defer func() { _ = core.ReleaseView() }()
@@ -198,10 +199,6 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	testutil.FailErr(t, "Publish", err)
 	bindCheckpoint("chk-multi-1")
 
-	roots := []projectroot.RootRef{
-		{ID: "primary", Label: "primary", Path: primary, IsPrimary: true},
-		{ID: "root-sec", Label: "docs", Path: secondary},
-	}
 	if got := session.QualifyCheckpointPath(layeredfs.QualifiedPath{RootID: "root-sec", Rel: "mod.txt"}, roots); got != "@docs/mod.txt" {
 		t.Fatalf("QualifyCheckpointPath = %q, want @docs/mod.txt", got)
 	}
@@ -212,19 +209,29 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 	if len(changed) != 1 || changed[0] != "@docs/mod.txt" {
 		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [@docs/mod.txt]", changed)
 	}
+	if restored, err := session.InspectOverlayChanges(t.Context(), task, nil, ""); err != nil || !reflect.DeepEqual(restored, changed) {
+		t.Fatalf("changes from restored layout = %v, %v", restored, err)
+	}
 	testutil.FailErr(t, "land secondary edit", commitTaskCheckpoint(t, task, roots, "chk-multi-1"))
 	if got, err := os.ReadFile(filepath.Join(secondary, "mod.txt")); err != nil || string(got) != "v2\n" {
 		t.Fatalf("secondary file = %q, err = %v", got, err)
 	}
 }
 
-func recoveryStoreFor(t *testing.T, folders api.WorkerFolders, source string) (*checkpoint.Store, func(checkpointID string)) {
+func checkpointRoots(primary string) []projectroot.RootRef {
+	return []projectroot.RootRef{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}}
+}
+
+func recoveryStoreFor(t *testing.T, folders api.WorkerFolders, roots []projectroot.RootRef) (*checkpoint.Store, func(checkpointID string)) {
 	t.Helper()
 	store, err := checkpoint.NewStore(filepath.Join(enginepaths.WorkerRecoveryRootUnder(folders.WorkspaceStateRoot), "checkpoints"))
 	testutil.FailErr(t, "open recovery checkpoint store", err)
 	return store, func(checkpointID string) {
 		t.Helper()
-		meta := workspace.JobMeta{Roots: []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: source, IsPrimary: true}}, SnapshotComplete: true}
+		meta := workspace.JobMeta{SnapshotComplete: true}
+		for _, r := range roots {
+			meta.Roots = append(meta.Roots, workspace.JobMetaRoot{ID: r.ID, Label: r.Label, Path: r.Path, IsPrimary: r.IsPrimary})
+		}
 		meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
 		testutil.FailErr(t, "record branch checkpoint", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(filepath.Clean(folders.WorkspaceRoot)), meta))
 	}
@@ -251,7 +258,7 @@ func TestCheckpointPromotionUsesBoundPreviewAfterNewPublication(t *testing.T) {
 
 			primary, overlay := t.TempDir(), t.TempDir()
 			folders := testbaseline.Folders(t, overlay)
-			store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
+			store, bindCheckpoint := recoveryStoreFor(t, folders, checkpointRoots(primary))
 			core, err := layeredfs.New(layeredfs.Config{
 				ViewID: "view-bound-preview", BackingDir: t.TempDir(),
 				Roots: []layeredfs.RootSpec{{ID: "primary", TrunkPath: primary, IsPrimary: true}},
@@ -382,7 +389,7 @@ func TestEachRoundOpensItsOwnCheckpointInASharedLane(t *testing.T) {
 	primary, lane := t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "total.go"), []byte("v0\n"), 0o644))
 	folders := testbaseline.Folders(t, lane)
-	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, checkpointRoots(primary))
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "lane-view", BackingDir: t.TempDir(),
 		Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: primary, IsPrimary: true}},
@@ -469,7 +476,7 @@ func TestOpenTaskCheckpointStoreFailedRoundLookupKeepsUnreadableMark(t *testing.
 	primary, lane := t.TempDir(), t.TempDir()
 	testutil.FailErr(t, "write primary", os.WriteFile(filepath.Join(primary, "total.go"), []byte("v0\n"), 0o644))
 	folders := testbaseline.Folders(t, lane)
-	store, bindCheckpoint := recoveryStoreFor(t, folders, primary)
+	store, bindCheckpoint := recoveryStoreFor(t, folders, checkpointRoots(primary))
 	publishNamedCheckpoint(t, store, bindCheckpoint, primary, "chk-round-b", func(core *layeredfs.Core) {
 		_, err := core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "total.go"}, []byte("vB\n"), 0o644)
 		testutil.FailErr(t, "write B", err)

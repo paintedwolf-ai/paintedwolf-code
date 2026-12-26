@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
@@ -79,6 +80,25 @@ func (c *workerBranchFeedCapture) Deliver() {}
 
 // A write worker's edit lands in its branch tree and records against the
 // worker branch at the project root path the branch mirrors.
+type preparedWorker struct{ *workspace.Manager }
+
+func (preparedWorker) ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error) {
+	return nil, errors.New("unexpected second claim")
+}
+
+func (preparedWorker) ReviewsWorker(context.Context, *api.WorkerTask) (bool, error) {
+	return false, errors.New("unexpected review lookup")
+}
+
+func preparedWorkerService(t *testing.T, manager *workspace.Manager) *workerworkspace.Service {
+	t.Helper()
+	service := workerworkspace.New(nil, nil, newBranchWorkspace)
+	service.SetBranches(preparedWorker{manager})
+	t.Cleanup(manager.CloseRecovery)
+	t.Cleanup(service.Close)
+	return service
+}
+
 func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 	cases := []struct {
 		name      string

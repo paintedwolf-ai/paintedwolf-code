@@ -357,10 +357,12 @@ type WorkerTask struct {
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
 	// Brief is the worker card title.
-	Brief                 string            `json:"brief,omitempty"`
-	Scope                 *TaskScope        `json:"scope,omitempty"`
-	Files                 []string          `json:"files,omitempty"`
-	WorkerFolders                           `json:"-"`
+	Brief string     `json:"brief,omitempty"`
+	Scope *TaskScope `json:"scope,omitempty"`
+	Files []string   `json:"files,omitempty"`
+
+	WorkerFolders `json:"-"`
+
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`

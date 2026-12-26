@@ -145,7 +145,7 @@ func discardFailedCopy() { removeReleasedTree() }`,
 		"reconcile": `func reconcileStaleSandboxCandidate() { sweepFolder() }
 func sweepFolder() { releaseFolder(); new(exclusiveBranch).removeHeldLocks() }`,
 		"sandbox_layout": "func prepareReserved() { withdrawEmptyRecord() }",
-		"branch_create": "func removeCreated() { removeBranchLock() }\nfunc createBranchSkeleton() { removeEmptySkeleton(); removeReleasedTree(); removeBranchMetadata() }",
+		"branch_create":  "func removeCreated() { removeBranchLock() }\nfunc createBranchSkeleton() { removeEmptySkeleton(); removeReleasedTree(); removeBranchMetadata() }",
 		"overlay_copy": `import "github.com/lycaon/lycaon/internal/layeredfs/recovery"
 type Manager struct{}
 func markSnapshotCompleteWithClaim(m *JobMeta) { m.ParentCheckpointIDs = nil }

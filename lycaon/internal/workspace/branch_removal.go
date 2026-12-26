@@ -138,6 +138,7 @@ func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTr
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	defer fseffect.ReleaseCachedParents(dir.Name())
 	for _, part := range []enginepaths.WorkerMetadata{enginepaths.WorkerPristine, enginepaths.WorkerStatManifest} {
 		info, err := dir.Lstat(part.Name())
 		if errors.Is(err, os.ErrNotExist) {
@@ -153,7 +154,6 @@ func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTr
 		if err != nil {
 			return err
 		}
-		defer fseffect.ReleaseCachedParents(dir.Name())
 		if err := fseffect.RenameGuarded(dir.Name(), part.Name(), filepath.Join(enginepaths.WorkerRemoving.Name(), part.Name()), id); err != nil {
 			return err
 		}
