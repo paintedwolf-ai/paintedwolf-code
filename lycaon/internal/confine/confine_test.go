@@ -819,12 +819,12 @@ func TestBoundaryEgress(t *testing.T) {
 		_, _ = w.Write([]byte("ambient"))
 	}))
 	defer unrelated.Close()
-	if code := confinedExit(t, self, proxyOnly, "/usr/bin/curl", "-s", "--max-time", "3", unrelated.URL); code == 0 {
+	if code := confinedExit(t, self, proxyOnly, "/usr/bin/curl", "--noproxy", "*", "-s", "--max-time", "3", unrelated.URL); code == 0 {
 		t.Fatal("proxy-only profile reached an unrelated host-local TCP port")
 	}
 
 	// Direct external HTTP denied (not through the proxy).
-	if code := confinedExit(t, self, proxyOnly, "/usr/bin/curl", "-s", "--max-time", "3", "http://example.com"); code == 0 {
+	if code := confinedExit(t, self, proxyOnly, "/usr/bin/curl", "--noproxy", "*", "-s", "--max-time", "3", "http://example.com"); code == 0 {
 		t.Fatal("direct external HTTP must be denied under proxy-only")
 	}
 
@@ -890,7 +890,6 @@ func TestProxyOnlyRoutesThroughInAppProxy(t *testing.T) {
 			[]string{"-sf", "--max-time", "5", upstream.URL}, c)
 		testutil.FailErr(t, "confine.Command failed", err)
 		defer cleanup()
-		cmd.Env = confine.ProcessEnvironment(os.Environ(), c)
 		_ = cmd.Run()
 		return cmd.ProcessState.ExitCode()
 	}
@@ -922,7 +921,7 @@ func TestBoundaryProxyOnlyEgress(t *testing.T) {
 		t.Fatalf("curl to the proxy address should succeed under proxy-only egress, exit=%d out=%s", code, out)
 	}
 	// Other addresses remain denied.
-	if ext, _ := confinedRun(t, self, c, "/usr/bin/curl", "-s", "--max-time", "3", "http://example.com"); ext == 0 {
+	if ext, _ := confinedRun(t, self, c, "/usr/bin/curl", "--noproxy", "*", "-s", "--max-time", "3", "http://example.com"); ext == 0 {
 		t.Fatal("external egress should be denied under proxy-only")
 	}
 }

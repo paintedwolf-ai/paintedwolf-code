@@ -22,23 +22,6 @@ import (
 )
 
 func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
-	// workerDescriptorsEqual
-	d1 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateReady}
-	d2 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i2", State: wire.WorkerWorkspaceStateReady}
-	d3 := wire.WorkerWorkspaceDescriptor{WorkspaceKey: "k1", Incarnation: "i1", State: wire.WorkerWorkspaceStateCleared}
-	if !workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d1}) {
-		t.Fatal("expected identical descriptor slices to be equal")
-	}
-	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, nil) {
-		t.Fatal("expected different lengths to be unequal")
-	}
-	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d2}) {
-		t.Fatal("expected different incarnations to be unequal")
-	}
-	if workerDescriptorsEqual([]wire.WorkerWorkspaceDescriptor{d1}, []wire.WorkerWorkspaceDescriptor{d3}) {
-		t.Fatal("expected different states to be unequal")
-	}
-
 	// workersource.Descriptor with nil, ready, and unavailable marks
 	desc := workerworkspace.Descriptor{
 		WorkspaceKey:   "k1",
@@ -93,17 +76,6 @@ func TestWorkerWorkspaceHelpersAndDescriptorMapping(t *testing.T) {
 	if len(secs) != 3 || secs[0].Kind != wire.SourceTreeSectionKindProject || secs[1].Start != 3 || secs[2].Kind != wire.SourceTreeSectionKindWorkers {
 		t.Fatalf("wireTreeSections = %+v", secs)
 	}
-
-	// treeWorkerResolver nil guard
-	var nilResolver *treeWorkerResolver
-	if _, err := nilResolver.ResolveLive(t.Context(), "k1", ""); err == nil {
-		t.Fatal("expected error from nil treeWorkerResolver")
-	}
-	var fault *workerworkspace.Fault
-	_, err := (&treeWorkerResolver{}).ResolveLive(t.Context(), "k1", "")
-	if !errors.As(err, &fault) || fault.Kind != workerworkspace.FaultNotFound {
-		t.Fatalf("ResolveLive(empty) err = %v, want FaultNotFound", err)
-	}
 }
 
 func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
@@ -146,14 +118,14 @@ func TestChatWorkerWorkspacesGuardsAndSelectTreeChat(t *testing.T) {
 	err = server.Trees.selectTreeChat(t.Context(), view, "")
 	testutil.FailErr(t, "selectTreeChat identical", err)
 
-	// Seed a worker on the view, then switch to empty chat -> hits !workersSame and clears workers.
+	// Seed a worker on the view, then switch to empty chat -> clears workers.
 	key1 := uuid.NewString()
 	view.mu.Lock()
 	view.navigation.workers = []wire.WorkerWorkspaceDescriptor{
 		{WorkspaceKey: key1, BindingJobID: "job-1", State: wire.WorkerWorkspaceStateReady, Incarnation: "inc-1"},
 	}
 	view.mu.Unlock()
-	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), []sourcetree.WorkerWorkspace{
+	_, err = view.navigation.tree.ReplaceWorkerWorkspaces(t.Context(), "", []sourcetree.WorkerWorkspace{
 		{WorkspaceKey: key1, BindingJobID: "job-1", Label: "alpha", State: workerworkspace.StateReady, Incarnation: "inc-1"},
 	})
 	testutil.FailErr(t, "seed worker on tree", err)
@@ -206,7 +178,7 @@ type testStaticWorkerResolver struct {
 	resolves    atomic.Int64
 }
 
-func (r *testStaticWorkerResolver) ResolveLive(_ context.Context, _, _ string) (*sourcetree.MountedWorkerWorkspace, error) {
+func (r *testStaticWorkerResolver) ResolveLive(context.Context, pagedview.Scope, string, sourcetree.WorkerWorkspace) (*sourcetree.MountedWorkerWorkspace, error) {
 	r.resolves.Add(1)
 	return &sourcetree.MountedWorkerWorkspace{
 		BranchRoot:  r.branchRoot,

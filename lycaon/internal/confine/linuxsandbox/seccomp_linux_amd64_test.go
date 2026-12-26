@@ -56,4 +56,10 @@ func TestSeccompProgramNotifiesLegacyPathCreators(t *testing.T) {
 	if a, _ := pathArgsOf(unix.SYS_CREAT); a.fixedFlags != unix.O_CREAT|unix.O_WRONLY|unix.O_TRUNC {
 		t.Errorf("creat flags %#x", a.fixedFlags)
 	}
+	if got := run(unix.SYS_GETDENTS); got != notify {
+		t.Errorf("getdents: %#x, want notify", got)
+	}
+	if !isDirListCall(unix.SYS_GETDENTS) {
+		t.Error("isDirListCall(SYS_GETDENTS) = false, want true")
+	}
 }

@@ -23,10 +23,10 @@ import (
 
 // CheckpointStoreDirForTask names the recovery store holding the checkpoint a task's branch published.
 func CheckpointStoreDirForTask(task *api.WorkerTask) string {
-	if task == nil {
+	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return ""
 	}
-	dir, _, _ := taskBranchCheckpoint(task)
+	dir, _, _ := workspace.BranchCheckpoint(task.WorkspaceRoot)
 	return dir
 }
 
@@ -34,58 +34,72 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 // newer: a view rebuilt as a materialized tree after that checkpoint captures its result there. A
 // worker's rounds share one lane, whose record holds only its latest checkpoint, so a round's job
 // names the checkpoint its round published.
-func taskBranchCheckpoint(task *api.WorkerTask) (storeDir, checkpointID string, ok bool) {
-	if strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
-		return "", "", false
+func taskBranchCheckpoint(task *api.WorkerTask) (storeDir, checkpointID string, ok bool, err error) {
+	if task == nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+		return "", "", false, nil
 	}
 	storeDir, checkpointID, ok = workspace.BranchCheckpoint(task.WorkspaceRoot)
-	if !ok {
-		return storeDir, checkpointID, ok
+	if !ok || storeDir == "" {
+		return "", "", false, nil
 	}
-	if round, found := roundCheckpoint(task.ID); found {
+	round, found, err := roundCheckpoint(task.ID)
+	if err != nil {
+		return storeDir, "", true, err
+	}
+	if found {
 		checkpointID = round
 	}
-	return storeDir, checkpointID, ok
+	return storeDir, checkpointID, true, nil
 }
 
 var (
 	roundCheckpointsMu sync.RWMutex
-	roundCheckpoints   func(jobID string) (checkpointID string, ok bool)
+	roundCheckpoints   func(jobID string) (checkpointID string, ok bool, err error)
 )
 
 // SetRoundCheckpoints names the checkpoint each worker round published.
-func SetRoundCheckpoints(fn func(jobID string) (string, bool)) {
+func SetRoundCheckpoints(fn func(jobID string) (string, bool, error)) {
 	roundCheckpointsMu.Lock()
 	defer roundCheckpointsMu.Unlock()
 	roundCheckpoints = fn
 }
 
-func roundCheckpoint(jobID string) (string, bool) {
+func roundCheckpoint(jobID string) (string, bool, error) {
 	roundCheckpointsMu.RLock()
 	fn := roundCheckpoints
 	roundCheckpointsMu.RUnlock()
 	if fn == nil {
-		return "", false
+		return "", false, nil
 	}
-	checkpointID, ok := fn(jobID)
-	return checkpointID, ok && checkpointID != ""
+	checkpointID, ok, err := fn(jobID)
+	if err != nil {
+		return "", false, err
+	}
+	return checkpointID, ok && checkpointID != "", nil
 }
 
 // OpenTaskCheckpointStore loads the selected checkpoint or the current branch checkpoint.
 func OpenTaskCheckpointStore(task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
-	dir := CheckpointStoreDirForTask(task)
-	if dir == "" {
+	// Ask for store and checkpoint once: a failed round lookup must neither open
+	// another round's checkpoint nor change the job's unreadable-result mark.
+	dir, own, ok, err := taskBranchCheckpoint(task)
+	if !ok {
 		return nil, checkpoint.Manifest{}, false, nil
+	}
+	if err != nil {
+		return nil, checkpoint.Manifest{}, true, err
 	}
 	store, err := checkpoint.NewStore(dir)
 	if err != nil {
 		return nil, checkpoint.Manifest{}, true, err
 	}
-	// The store is shared across workers, so only the branch's own record can name its checkpoint.
 	if checkpointID == "" {
-		_, checkpointID, _ = taskBranchCheckpoint(task)
+		checkpointID = own
 	}
 	manifest, err := store.LoadManifest(checkpointID)
+	if checkpointID == own && own != "" {
+		err = observeResult(task, err)
+	}
 	if err != nil {
 		return nil, checkpoint.Manifest{}, true, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -11,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/projectroot"
 )
 
 func branchLifecycleDataDir(branchRoot string) string {
@@ -35,7 +35,7 @@ var ErrBranchRetained = errors.New("worker branch is retained")
 // EvictWorkerBranch is the retention path. A worker with a recovery journal evicts only from a
 // complete verified checkpoint; any other tree evicts on its sealed overlay record.
 func (m *Manager) EvictWorkerBranch(ctx context.Context, branchRoot string) error {
-	jobID := jobIDForBranch(branchRoot)
+	jobID := BranchName(branchRoot)
 	coord, journal, err := m.recoveryCoordinatorForJob(jobID) //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if errors.Is(err, os.ErrNotExist) || coord == nil {
 		if evictErr := EvictJobTree(ctx, branchRoot); evictErr != nil {
@@ -116,33 +116,17 @@ func (m *Manager) RebuildWorkerWorkspaceFromCheckpoint(ctx context.Context, bran
 	return recRes, layout, err
 }
 
-// fillRecoveryTargets maps each root to its place in the branch, as the original claim did.
+// fillRecoveryTargets places each root in the branch, as the original claim did.
 func fillRecoveryTargets(req *adapter.PrepareRequest, layout SandboxLayout, root string) error {
-	if req.TargetRootDirs == nil {
-		req.TargetRootDirs = make(map[string]string, len(layout.Roots))
+	grants := grantsForSources(layout.Roots)
+	targets, err := branchTargetDirs(root, grants)
+	if err != nil {
+		return err
 	}
-	for _, r := range layout.Roots {
-		if req.TargetRootDirs[r.ID] != "" {
-			continue
-		}
-		if len(layout.Roots) == 1 {
-			req.TargetRootDirs[r.ID] = root
-			continue
-		}
-		dir, err := projectroot.BranchDirForID(r.ID)
-		if err != nil {
-			return err
-		}
-		req.TargetRootDirs[r.ID] = filepath.Join(root, dir)
-	}
+	maps.Copy(targets, req.TargetRootDirs)
+	req.BranchDir, req.TargetRootDirs = root, targets
 	if len(req.Grants) == 0 {
-		for _, r := range layout.Roots {
-			label := r.Label
-			if label == "" {
-				label = r.ID
-			}
-			req.Grants = append(req.Grants, adapter.RootGrant{RootID: r.ID, Label: label, SourcePath: r.Path, IsPrimary: r.IsPrimary})
-		}
+		req.Grants = grants
 	}
 	return nil
 }

@@ -8,12 +8,24 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 type authorizedObjectDir struct {
 	path string
 	info fs.FileInfo
 }
+
+// BorrowedObjectsError refuses a repository that borrows objects from Folder, which is in none of the
+// project's folders.
+type BorrowedObjectsError struct{ Folder string }
+
+func (e *BorrowedObjectsError) Error() string {
+	return ErrUnauthorizedGitTarget.Error() + ": objects borrowed from " + e.Folder
+}
+
+func (e *BorrowedObjectsError) Unwrap() error { return ErrUnauthorizedGitTarget }
 
 type sourceRepoLayout struct {
 	worktreeDir       string
@@ -88,7 +100,7 @@ func resolveSourceRepoLayout(
 		}
 		commonDir = gitDir
 	} else if linfo.Mode().IsRegular() {
-		raw, _, rErr := readBoundedRegularFromRoot(wtRoot, ".git", maxGitPointerBytes)
+		raw, _, rErr := readBoundedRegularFromRoot(wtRoot, ".git", gitrepo.MaxRefBytes)
 		if rErr != nil {
 			return sourceRepoLayout{}, rErr
 		}
@@ -152,6 +164,13 @@ func resolveSourceRepoLayout(
 	}, nil
 }
 
+// SourceObjectDirs names the folders holding the objects of the project's repository at repoRel below
+// projectDir. granted are the project's folders.
+func (m *Manager) SourceObjectDirs(viewID, projectDir, repoRel string, granted []string) ([]string, error) {
+	layout, err := resolveSourceRepoLayout(projectDir, repoRel, granted, forbiddenTargetDirs(m, viewID))
+	return layout.objectDirs, err
+}
+
 func parseGitdirPointer(baseDir, content string) (string, bool) {
 	line := strings.TrimSpace(content)
 	if !strings.HasPrefix(line, "gitdir:") {
@@ -168,7 +187,7 @@ func parseGitdirPointer(baseDir, content string) (string, bool) {
 }
 
 func resolveCommonDirFile(gitDir string) (string, bool, error) {
-	raw, err := readBoundedRegularFromDir(gitDir, "commondir", maxGitPointerBytes)
+	raw, err := readBoundedRegularFromDir(gitDir, "commondir", gitrepo.MaxRefBytes)
 	if errors.Is(err, fs.ErrNotExist) {
 		return gitDir, false, nil
 	}
@@ -232,7 +251,7 @@ func ProveLinkedWorktree(dotGit, gitDir string) (string, error) {
 }
 
 func readRegularGitFile(path string) (string, error) {
-	raw, err := readBoundedRegularFromDir(filepath.Dir(path), filepath.Base(path), maxGitPointerBytes)
+	raw, err := readBoundedRegularFromDir(filepath.Dir(path), filepath.Base(path), gitrepo.MaxRefBytes)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", ErrUnauthorizedGitTarget
@@ -243,27 +262,17 @@ func readRegularGitFile(path string) (string, error) {
 }
 
 func statVerifiedSubdirInRoot(root *os.Root, rel string) (fs.FileInfo, bool, error) {
-	linfo, err := root.Lstat(rel)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, false, nil
-		}
-		return nil, false, rootAccessError(root, rel, false, err, ErrUnauthorizedGitTarget)
+	dir, err := openFolderIn(root, rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, nil
 	}
-	if linfo.Mode()&fs.ModeSymlink != 0 || !linfo.IsDir() {
-		return nil, false, ErrUnauthorizedGitTarget
-	}
-	dir, err := root.Open(rel)
 	if err != nil {
 		return nil, false, rootAccessError(root, rel, true, err, ErrUnauthorizedGitTarget)
 	}
-	openedInfo, stErr := dir.Stat()
+	openedInfo, err := dir.Stat(".")
 	_ = dir.Close()
-	if stErr != nil {
-		return nil, false, stErr
-	}
-	if !openedInfo.IsDir() || !os.SameFile(linfo, openedInfo) {
-		return nil, false, ErrUnauthorizedGitTarget
+	if err != nil {
+		return nil, false, err
 	}
 	return openedInfo, true, nil
 }
@@ -351,8 +360,11 @@ func collectAuthorizedObjectDirs(commonDir, gitDir string, allowed, forbidden []
 			target = filepath.Join(primaryObj, target)
 		}
 		cleanTarget := canonicalCleanPath(target)
-		if cleanTarget == "" || isUnderAny(cleanTarget, forbidden) || !isUnderAny(cleanTarget, allowed) {
+		if cleanTarget == "" || isUnderAny(cleanTarget, forbidden) {
 			return nil, ErrUnauthorizedGitTarget
+		}
+		if !isUnderAny(cleanTarget, allowed) {
+			return nil, &BorrowedObjectsError{Folder: cleanTarget}
 		}
 		altInfo, altExists, aErr := statVerifiedObjectDir(cleanTarget)
 		if aErr != nil {

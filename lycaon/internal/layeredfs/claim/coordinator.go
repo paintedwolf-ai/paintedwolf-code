@@ -132,7 +132,7 @@ func (c *Coordinator) ClaimSelectedView(
 	}
 
 	if req.Hooks.PrivateGit != nil && adp.Facts().PreparationKind == adapter.PreparationMounted {
-		if bErr := bindMountedPrivateGitLazy(req, adp); bErr != nil {
+		if bErr := adapter.RequireWorkerGit(req.Hooks.PrivateGit, prepared, req.Identity.WorkerID, req.Storage.BranchDir); bErr != nil {
 			return fail(adapter.ReasonMountDenied, bErr)
 		}
 	}
@@ -260,8 +260,10 @@ func (c *Coordinator) settleView(ctx context.Context, identity ClaimIdentity, vi
 func buildPrepareRequest(req ClaimRequest, kind adapter.PreparationKind) adapter.PrepareRequest {
 	prepReq := adapter.PrepareRequest{
 		ViewID:           req.Identity.ViewID,
+		WorkerID:         req.Identity.WorkerID,
 		RuntimeDir:       req.Storage.RuntimeDir,
 		BackingDir:       req.Storage.BackingDir,
+		BranchDir:        req.Storage.BranchDir,
 		TargetRootDirs:   req.Storage.TargetRootDirs,
 		Grants:           req.Grants,
 		HiddenPaths:      req.HiddenPaths,
@@ -285,14 +287,6 @@ func buildPrepareRequest(req ClaimRequest, kind adapter.PreparationKind) adapter
 		prepReq.GitInterceptor = req.Hooks.PrivateGit
 	}
 	return prepReq
-}
-
-func bindMountedPrivateGitLazy(req ClaimRequest, adp adapter.Adapter) error {
-	supervisor, ok := adp.(adapter.MountSupervisor)
-	if !ok {
-		return fmt.Errorf("adapter %s holds no mount supervision to bind private Git to", adp.ID())
-	}
-	return supervisor.BindPrivateGit(req.Identity.ViewID, req.Identity.WorkerID, req.Hooks.PrivateGit)
 }
 
 // verifyPreparedConfinement establishes that a view is usable under enforcement. The path checks

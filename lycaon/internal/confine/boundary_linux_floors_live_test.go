@@ -4,12 +4,15 @@ package confine_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -113,6 +116,17 @@ func floorsOp(op string, args []string) error {
 		}
 		defer func() { _ = unix.Close(fd) }()
 		return openClose("/proc/self/fd/"+strconv.Itoa(fd), unix.O_WRONLY)
+	case "chdir":
+		return unix.Chdir(arg(0))
+	case "descend":
+		// Enter every folder that deepFolder made below this one.
+		for {
+			if err := unix.Chdir(deepSegment); errors.Is(err, unix.ENOENT) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
 	case "mkdir":
 		return unix.Mkdir(arg(0), 0o755)
 	case "mkfifo":
@@ -149,6 +163,14 @@ func floorsOp(op string, args []string) error {
 	case "ready":
 		// The boundary is applied; the test may now change the host.
 		return nil
+	case "waitfor":
+		// Wait for a path another process creates after launch.
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if _, err := os.Lstat(arg(0)); err == nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("never appeared")
 	case "waitread":
 		// Wait for a path another process creates after launch, then read it.
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -232,6 +254,13 @@ func unwrapErrno(err error) error {
 // floorsRun runs script under c from dir and returns each line's result.
 func floorsRun(t *testing.T, c confine.Confinement, dir string, script ...string) map[string]string {
 	t.Helper()
+	return floorsRunDuring(t, c, dir, nil, script...)
+}
+
+// floorsRunDuring also calls onReady, to change the host, once the "ready" line
+// reports that the boundary stands.
+func floorsRunDuring(t *testing.T, c confine.Confinement, dir string, onReady func(), script ...string) map[string]string {
+	t.Helper()
 	self := requireLinuxSandbox(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -240,15 +269,23 @@ func floorsRun(t *testing.T, c confine.Confinement, dir string, script ...string
 	defer cleanup()
 	cmd.Env = append(probeEnv("floors"), floorsScriptEnv+"="+strings.Join(script, "\n"))
 	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("floors probe: %v\n%s", err, out)
-	}
+	stdout, err := cmd.StdoutPipe()
+	testutil.FailErr(t, "floors probe output", err)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	testutil.FailErr(t, "start floors probe", cmd.Start())
 	results := map[string]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for lines := bufio.NewScanner(stdout); lines.Scan(); {
+		line := lines.Text()
 		if i := strings.LastIndex(line, ": "); i > 0 {
 			results[line[:i]] = line[i+2:]
 		}
+		if line == "ready: ok" && onReady != nil {
+			onReady()
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("floors probe: %v\n%v\n%s", err, results, stderr.String())
 	}
 	return results
 }
@@ -259,11 +296,17 @@ type floorStep struct{ line, want string }
 // expectFloorTable runs the steps in order under c from dir and checks each.
 func expectFloorTable(t *testing.T, c confine.Confinement, dir string, steps []floorStep) {
 	t.Helper()
+	expectFloorTableDuring(t, c, dir, nil, steps)
+}
+
+// expectFloorTableDuring also changes the host when the "ready" step is reached.
+func expectFloorTableDuring(t *testing.T, c confine.Confinement, dir string, onReady func(), steps []floorStep) {
+	t.Helper()
 	script := make([]string, len(steps))
 	for i, step := range steps {
 		script[i] = step.line
 	}
-	results := floorsRun(t, c, dir, script...)
+	results := floorsRunDuring(t, c, dir, onReady, script...)
 	for _, step := range steps {
 		if results[step.line] != step.want {
 			t.Errorf("%s: got %q, want %q", step.line, results[step.line], step.want)
@@ -386,6 +429,103 @@ func TestLinuxApprovedProtectedWritesCreateAbsentPaths(t *testing.T) {
 	})
 }
 
+// A protected folder that another process creates while the command runs holds
+// every name in it, also for a command that works from inside the folder.
+func TestLinuxProtectedFolderCreatedDuringTheCommandStaysClosed(t *testing.T) {
+	for name, folder := range map[string]string{
+		"written by nobody": filepath.Join(".paintedwolf", "rules"),
+		"read by nobody":    "store",
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			staged := filepath.Join(t.TempDir(), "staged")
+			testutil.FailErr(t, "prepare the folder", os.MkdirAll(filepath.Join(staged, "nested"), 0o755))
+			testutil.FailErr(t, "prepare its file", os.WriteFile(filepath.Join(staged, "present"), []byte("outside"), 0o644))
+			late := filepath.Join(root, folder)
+			testutil.FailErr(t, "make its parent", os.MkdirAll(filepath.Dir(late), 0o755))
+			c := denyConfinement(root)
+			c.ReadDenyPaths = []string{filepath.Join(root, "store")}
+			var steps []floorStep
+			for _, dir := range []string{folder, "nested"} {
+				steps = append(steps, []floorStep{
+					{"chdir " + dir, "ok"},
+					{"create made-in-" + filepath.Base(dir), "EACCES"},
+					{"openat2 opened-in-" + filepath.Base(dir), "EACCES"},
+					{"mkdir dir-in-" + filepath.Base(dir), "EACCES"},
+					{"mkfifo fifo-in-" + filepath.Base(dir), "EACCES"},
+					{"symlink present link-in-" + filepath.Base(dir), "EACCES"},
+				}...)
+			}
+			steps = append([]floorStep{{"ready", "ok"}, {"waitfor " + folder, "ok"}}, steps...)
+			steps = append(steps, []floorStep{
+				{"chdir ..", "ok"},
+				{"write present", "EACCES"},
+				{"unlink present", "EACCES"},
+				{"chdir " + root, "ok"},
+				{"create ordinary.txt", "ok"},
+			}...)
+			expectFloorTableDuring(t, c, root, func() {
+				testutil.FailErr(t, "create the folder after launch", os.Rename(staged, late))
+			}, steps)
+			var held []string
+			testutil.FailErr(t, "list the folder", filepath.WalkDir(late, func(path string, _ fs.DirEntry, err error) error {
+				held = append(held, strings.TrimPrefix(path, late))
+				return err
+			}))
+			if want := []string{"", "/nested", "/present"}; !slices.Equal(held, want) {
+				t.Errorf("the folder holds %q after the command, want %q", held, want)
+			}
+		})
+	}
+}
+
+// deepSegment is the name of each folder that deepFolder makes.
+var deepSegment = strings.Repeat("d", 200)
+
+// deepFolder makes folders below dir until the kernel can no longer spell the
+// path of the last one.
+func deepFolder(t *testing.T, dir string) {
+	t.Helper()
+	testutil.FailErr(t, "make "+dir, os.MkdirAll(dir, 0o755))
+	at, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	testutil.FailErr(t, "open "+dir, err)
+	for range unix.PathMax/len(deepSegment) + 2 {
+		testutil.FailErr(t, "make a deep folder", unix.Mkdirat(at, deepSegment, 0o755))
+		below, err := unix.Openat(at, deepSegment, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		testutil.FailErr(t, "open a deep folder", err)
+		_ = unix.Close(at)
+		at = below
+	}
+	_ = unix.Close(at)
+}
+
+// A folder too deep for the kernel to spell its path is decided like any other.
+func TestLinuxFoldersTooDeepToSpellAreDecided(t *testing.T) {
+	root := t.TempDir()
+	staged := filepath.Join(t.TempDir(), "staged")
+	deepFolder(t, filepath.Join(root, "build"))
+	deepFolder(t, staged)
+	c := denyConfinement(root)
+	c.ReadDenyPaths = []string{filepath.Join(root, "store")}
+	expectFloorTableDuring(t, c, root, func() {
+		testutil.FailErr(t, "create the folder after launch", os.Rename(staged, filepath.Join(root, "store")))
+	}, []floorStep{
+		{"ready", "ok"},
+		{"waitfor store", "ok"},
+		{"chdir build", "ok"},
+		{"descend", "ok"},
+		{"create plain", "ok"},
+		{"mkdir folder", "ok"},
+		{"create folder/below", "ok"},
+		{"create AGENTS.md", "EACCES"},
+		{"chdir " + root + "/store", "ok"},
+		{"descend", "ok"},
+		{"create held", "EACCES"},
+		{"mkdir held-folder", "EACCES"},
+		{"create ../held-beside", "EACCES"},
+	})
+}
+
 // A read-denied path that does not exist at launch, created by another
 // process while the command runs, is unreadable inside the sandbox.
 func TestLinuxAbsentReadDeniedPathCreatedDuringTheCommandIsUnreadable(t *testing.T) {
@@ -438,7 +578,6 @@ func TestLinuxAbsentReadDeniedPathCreatedDuringTheCommandIsUnreadable(t *testing
 // shared mmap is refused at enforcement time, and routine project writes run
 // at full speed.
 func TestLinuxLateTrunkPolicyFilesAreProtectedInsideInstalledSandbox(t *testing.T) {
-	self := requireLinuxSandbox(t)
 	root := t.TempDir()
 	for _, dir := range []string{"mounted", "sub", "renamed", "stage", "build"} {
 		testutil.FailErr(t, "mkdir "+dir, os.MkdirAll(filepath.Join(root, dir), 0o755))
@@ -510,46 +649,14 @@ func TestLinuxLateTrunkPolicyFilesAreProtectedInsideInstalledSandbox(t *testing.
 		{"unlink sub/app.go", "ok"},
 		{"bulk build 200", "ok"},
 	}
-	script := make([]string, len(steps))
-	for i, s := range steps {
-		script[i] = s.line
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	cmd, cleanup, err := confinetest.Command(ctx, helperBinary(t, self), self, []string{probeTestFlag}, c)
-	testutil.FailErr(t, "confine.Command", err)
-	defer cleanup()
-	cmd.Env = append(probeEnv("floors"), floorsScriptEnv+"="+strings.Join(script, "\n"))
-	cmd.Dir = root
-	stdout, err := cmd.StdoutPipe()
-	testutil.FailErr(t, "stdout pipe", err)
-	testutil.FailErr(t, "start confined probe", cmd.Start())
-
-	results := map[string]string{}
-	scanner := bufio.NewScanner(stdout)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if i := strings.LastIndex(line, ": "); i > 0 {
-			results[line[:i]] = line[i+2:]
-		}
-		if line == "ready: ok" {
-			// Simulate live-trunk policy file creation and rename after sandbox launch.
-			testutil.FailErr(t, "create late sub/AGENTS.md", os.WriteFile(filepath.Join(root, "sub", "AGENTS.md"), []byte("live-policy"), 0o644))
-			testutil.FailErr(t, "rename draft -> renamed/AGENTS.md", os.Rename(
-				filepath.Join(root, "renamed", "draft.txt"),
-				filepath.Join(root, "renamed", "AGENTS.md"),
-			))
-		}
-	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("confined probe failed: %v", err)
-	}
-	for _, step := range steps {
-		if results[step.line] != step.want {
-			t.Errorf("%s: got %q, want %q", step.line, results[step.line], step.want)
-		}
-	}
+	expectFloorTableDuring(t, c, root, func() {
+		// Simulate live-trunk policy file creation and rename after sandbox launch.
+		testutil.FailErr(t, "create late sub/AGENTS.md", os.WriteFile(filepath.Join(root, "sub", "AGENTS.md"), []byte("live-policy"), 0o644))
+		testutil.FailErr(t, "rename draft -> renamed/AGENTS.md", os.Rename(
+			filepath.Join(root, "renamed", "draft.txt"),
+			filepath.Join(root, "renamed", "AGENTS.md"),
+		))
+	}, steps)
 	for path, want := range map[string]string{
 		"mounted/AGENTS.md": "mounted-policy",
 		"sub/AGENTS.md":     "live-policy",

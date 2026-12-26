@@ -161,6 +161,7 @@ func TestSeccompProgramDecides(t *testing.T) {
 		{"renameat", record(unix.SYS_RENAMEAT, 3, 0, 0), notify},
 		{"renameat2", record(unix.SYS_RENAMEAT2, 3, 0, 0), notify},
 		{"openat2", record(unix.SYS_OPENAT2, 3, 0, 0), notify},
+		{"getdents64", record(unix.SYS_GETDENTS64, 3, 0, 0), notify},
 		{"openat with O_CREAT", argsRecord(unix.SYS_OPENAT, 3, 0, unix.O_CREAT|unix.O_WRONLY), notify},
 		{"openat with O_RDWR|O_TRUNC", argsRecord(unix.SYS_OPENAT, 3, 0, unix.O_RDWR|unix.O_TRUNC), notify},
 		{"openat with O_WRONLY", argsRecord(unix.SYS_OPENAT, 3, 0, unix.O_WRONLY), notify},
