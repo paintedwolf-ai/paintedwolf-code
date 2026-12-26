@@ -661,7 +661,7 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 	// The reserved head still drains, while the remaining item stays held by
 	// the arranging hold so the next turn cannot beat the editor.
 	var sent []api.QueueItem
-	afterTake, ok, err := s.TakeSendTurn("sess", func(items []api.QueueItem) error {
+	_, ok, err := s.TakeSendTurn("sess", func(items []api.QueueItem) error {
 		sent = append(sent, items...)
 		return nil
 	})
@@ -669,6 +669,7 @@ func TestSetTransientHoldDuringSendHoldsRemainingItems(t *testing.T) {
 	if !ok || len(sent) != 1 || sent[0].ID != "a" {
 		t.Fatalf("sent = %+v, want [a]", sent)
 	}
+	afterTake := s.Snapshot("sess")
 	if !afterTake.Arranging || !afterTake.Hold || afterTake.Sending {
 		t.Fatalf("after take = %+v, want Arranging=true Hold=true Sending=false", afterTake)
 	}
