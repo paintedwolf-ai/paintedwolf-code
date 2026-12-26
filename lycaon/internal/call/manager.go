@@ -6,6 +6,7 @@ import "context"
 // ReservationResult is the outcome of file reservation.
 type ReservationResult struct {
 	Reserved []string
+	Added    []string
 	Blocked  []string
 }
 

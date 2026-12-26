@@ -79,7 +79,7 @@ type WriteAttempt struct {
 	Values  map[string]any
 	// Before is the row an update reads.
 	Before map[string]any
-	// TargetRow holds the row's session, worker and leg where it has them.
+	// TargetRow holds the row's session, worker, leg and job where it has them.
 	TargetRow         map[string]any
 	Context           WriteContext
 	Mode              WriteMode
@@ -372,7 +372,16 @@ func (r Reach) AuthorizeWrite(rel Relation, req WriteAttempt) WriteDecision {
 		return refuse(reason, col)
 	}
 	changes := req.Form == WriteFormUpdate || req.Form == WriteFormDelete
-	if !(changes && rel.Write.OwnRows) && !r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow) {
+	var owns bool
+	switch {
+	case changes && rel.Write.OwnRows:
+		owns = true
+	case changes && rel.Write.JobColumn != "":
+		owns = r.Topology.ownsJobRow(rel.Write.JobColumn, req.TargetRow)
+	default:
+		owns = r.Topology.ownsWriteTarget(ownerRule.Role, req.Form, req.TargetRow)
+	}
+	if !owns {
 		return refuse(ReasonNotOwnWorker, "")
 	}
 	return WriteDecision{
@@ -490,6 +499,12 @@ func boundLeg(row map[string]any) (val string, present bool, ok bool) {
 		return "", false, true
 	}
 	return extractBoundID(row, "leg_id")
+}
+
+// ownsJobRow reports whether an existing row belongs to the worker's running job.
+func (top Topology) ownsJobRow(column string, row map[string]any) bool {
+	job, present, ok := extractBoundID(row, column)
+	return present && ok && top.IsWorker && job == top.JobID
 }
 
 // ownsWriteTarget separates host binding of new rows (INSERT / INSERT ... SELECT)

@@ -52,7 +52,7 @@ func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
 		t.Fatalf("peer holds=%+v lookup=%q", peers, rows.session)
 	}
 	board := service.ReservationEntries(" parent ")
-	if rows.session != "parent" || len(board) != 3 || board[0].Path != "own.txt" || board[0].JobID != "own" || board[0].LegLabel != "local" {
+	if rows.session != "parent" || len(board) != 3 || board[0].Path != " own.txt " || board[0].JobID != "own" || board[0].LegLabel != "local" {
 		t.Fatalf("board holds=%+v lookup=%q", board, rows.session)
 	}
 }

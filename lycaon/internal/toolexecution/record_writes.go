@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordcommits"
@@ -51,8 +52,45 @@ func (r *Records) requests(tc tools.ToolContext) *shell.RecordRequestHost {
 			c := &recordCommit{r: r, tc: tc}
 			return recordcommits.Admission{Admit: c.admit, Approve: c.approve}
 		},
+		OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) {
+			attachOutcomeNotices(tc, res)
+		},
 	}
 	return host
+}
+
+// attachOutcomeNotices records declared relation outcome notices collected at
+// the end of a writing call onto the tool result's structured facts.
+func attachOutcomeNotices(tc tools.ToolContext, res recordcommits.CallOutcomeNoticesResult) {
+	if tc.Effects.Out == nil || res.State == recordcommits.OutcomeNoticesNone {
+		return
+	}
+	var facts []guidance.RecordOutcomeNotice
+	if len(res.Notices) > 0 {
+		facts = make([]guidance.RecordOutcomeNotice, len(res.Notices))
+		for i, n := range res.Notices {
+			facts[i] = guidance.RecordOutcomeNotice{
+				Relation: string(n.Relation),
+				RowID:    n.RowID,
+				Outcome:  n.Outcome,
+			}
+		}
+	}
+	var unknownRels []string
+	if res.State == recordcommits.OutcomeNoticesUnknown && len(res.UnknownRelations) > 0 {
+		unknownRels = make([]string, len(res.UnknownRelations))
+		for i, rel := range res.UnknownRelations {
+			unknownRels[i] = string(rel)
+		}
+	}
+	tc.Effects.Out.WithLock(func(out *tools.ToolInvocationOut) {
+		if len(facts) > 0 {
+			out.Facts = out.Facts.WithRecordOutcomeNotices(facts...)
+		}
+		if res.State == recordcommits.OutcomeNoticesUnknown {
+			out.Facts = out.Facts.WithRecordOutcomeNoticesUnknown(unknownRels...)
+		}
+	})
 }
 
 // writeMode is the mode for record writes. A read scope is about files. A worker

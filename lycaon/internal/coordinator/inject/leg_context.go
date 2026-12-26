@@ -39,7 +39,7 @@ type SiblingNote struct {
 	Ref     string
 }
 
-// ReservedPath is one path held by a sibling worker via handoff_reserve.
+// ReservedPath is one path held by a sibling worker in path_reservations.
 type ReservedPath struct {
 	Path string
 	// Worker names the sibling holding the path.

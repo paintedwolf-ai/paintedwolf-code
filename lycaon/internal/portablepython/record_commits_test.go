@@ -2,11 +2,14 @@ package portablepython
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/pythonruntime"
@@ -138,5 +141,123 @@ func TestRecordCommitsPythonConnectionsShareOneCall(t *testing.T) {
 	testutil.FailErr(t, "two connections", report.Err)
 	if got := r.bench.Effects(recordcommitstest.Resources, "op"); len(got) != 2 || got[0] != "one" || got[1] != "two" {
 		t.Fatalf("applied %v", got)
+	}
+}
+
+type fakeReservationService struct{}
+
+func (fakeReservationService) Validate(context.Context, *sql.Tx, recordcommits.Commit, recordcommits.Owed, []recordrelations.WriteRequest) error {
+	return nil
+}
+
+func (fakeReservationService) Apply(_ context.Context, _ *sql.Tx, _ recordcommits.Commit, reqs []recordrelations.WriteRequest) ([]recordcommits.RowResult, error) {
+	out := make([]recordcommits.RowResult, len(reqs))
+	for i, req := range reqs {
+		path, _ := req.Values["path"].(string)
+		switch path {
+		case "src/a.go":
+			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: path, Changed: false, Outcome: "blocked"}
+		case "./src/c.go":
+			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: "src/c.go", Changed: true, Outcome: "reserved_normalized"}
+		default:
+			out[i] = recordcommits.RowResult{Relation: recordrelations.PathReservations, RowID: path, Changed: true, Outcome: "reserved"}
+		}
+	}
+	return out, nil
+}
+
+type reservationBroker struct {
+	shell.Broker
+	ops []string
+}
+
+func (b reservationBroker) Open(ctx context.Context, operand string, readonly bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, operand, readonly)
+	if err == nil && lease.Records {
+		if lease.RecordReaders != nil {
+			lease.RecordReaders.PathReservations = recordrelations.CompleteReader(func(context.Context, recordrelations.Request) ([]recordrelations.PathReservationsRow, error) {
+				return nil, nil
+			})
+		}
+		if lease.Reach != nil {
+			lease.Reach.Topology.IsWorker = true
+			lease.Reach.Topology.LegID = "leg-1"
+			lease.Reach.Topology.WorkerID = "worker-1"
+			lease.Reach.Topology.JobID = "job-1"
+			for _, op := range b.ops {
+				lease.Reach.WriteOperations[op] = true
+			}
+		}
+	}
+	return lease, nil
+}
+
+// Python writes settled through workspaceDevice.close preserve their outcome
+// notices in recordcommits.Store.CallOutcomeNotices so tool-result feedback
+// renders blocked and normalized paths once without touching stdout.
+func TestPythonWorkspaceDeviceCollectsOutcomeNotices(t *testing.T) {
+	r := newRecordRun(t)
+	rel, ok := recordrelations.Lookup(string(recordrelations.PathReservations))
+	if !ok {
+		t.Fatal("path_reservations relation not found")
+	}
+	var opIDs []string
+	for _, op := range rel.Write.Operations {
+		opIDs = append(opIDs, op.ID)
+		if !r.bench.Store.Serves(op.Service) {
+			testutil.FailErr(t, "bind "+op.Service, r.bench.Store.Bind(op.Service, fakeReservationService{}))
+		}
+	}
+
+	var gotRes recordcommits.CallOutcomeNoticesResult
+	p := &deviceProbe{budget: 64 << 20, entered: make(chan struct{})}
+	s := newWorkspaceSession(context.Background(), Databases{
+		Namespace: "db", Order: []string{workspace.RecordsName},
+		Roots:  map[string]string{workspace.RecordsName: filepath.Join(r.public, workspace.RecordsName)},
+		Broker: reservationBroker{Broker: r.broker, ops: opIDs}, Budget: p, Validate: func(ctx context.Context) error { return ctx.Err() }, Refusal: testRefusal,
+		OperationID: "py-reserve", ToolCallID: "call-py-reserve",
+		RecordRequests: &shell.RecordRequestHost{
+			Store: r.bench.Store, SessionID: "s", Principal: "worker",
+			Context: recordrelations.WriteContextForegroundPython, Mode: recordrelations.WriteModeNormal,
+			Relations: []recordrelations.Relation{rel}, IDMinter: r.bench.Mint,
+			OnOutcomeNotices: func(res recordcommits.CallOutcomeNoticesResult) { gotRes = res },
+		},
+	}, pythonruntime.NewStopLatch(nil), p)
+	if s == nil {
+		t.Fatal("no Python database session")
+	}
+	dev := &workspaceDevice{session: s}
+	defer func() { _ = dev.close(context.Background()) }()
+	reply, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "$db/" + workspace.RecordsName})
+	testutil.FailErr(t, "connect", err)
+	for _, sqlText := range []string{
+		"BEGIN",
+		"INSERT INTO path_reservations(path) VALUES ('src/b.go'), ('src/a.go'), ('./src/c.go')",
+		"COMMIT",
+	} {
+		_, _, err = s.handle(workspaceRequestFrame{
+			Action: "execute", Connection: reply.Connection,
+			SQL: sqlText,
+		})
+		testutil.FailErr(t, "execute "+sqlText, err)
+	}
+	_, _, err = s.handle(workspaceRequestFrame{Action: "close", Connection: reply.Connection})
+	testutil.FailErr(t, "close conn", err)
+	testutil.FailErr(t, "close device", dev.close(context.Background()))
+
+	if gotRes.State != recordcommits.OutcomeNoticesPresent {
+		t.Fatalf("CallOutcomeNotices state = %v, want OutcomeNoticesPresent", gotRes.State)
+	}
+	facts := make([]guidance.RecordOutcomeNotice, len(gotRes.Notices))
+	for i, n := range gotRes.Notices {
+		facts[i] = guidance.RecordOutcomeNotice{Relation: string(n.Relation), RowID: n.RowID, Outcome: n.Outcome}
+	}
+	got := guidance.RenderRecordOutcomeNotices(facts)
+	want := []string{
+		"path_reservations src/a.go: held by another worker; not reserved",
+		"path_reservations src/c.go: stored under normalized path",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("Python rendered notices = %#v, want %#v", got, want)
 	}
 }
