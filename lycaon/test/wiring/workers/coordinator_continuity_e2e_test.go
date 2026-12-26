@@ -471,8 +471,11 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 	awaitStore := &await.Store{DB: h.DB}
 	h.Start(t)
 
-	_, err = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Audit all five rows before reporting.")
-	testutil.FailErr(t, "initial prompt", err)
+	prompt := make(chan error, 1)
+	go func() {
+		_, err := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "Audit all five rows before reporting.")
+		prompt <- err
+	}()
 
 	testutil.WaitFor(t, "first worker result before final start", func() bool {
 		base, armed := h.Sessions.Manager.Coordinator.ProgressClosure.Baseline(sess.ID)
@@ -487,6 +490,7 @@ func runWorkerRoundContinuity(t *testing.T, idleLeaseSettledEarly bool) {
 		return true
 	})
 	close(gate.allow)
+	testutil.FailErr(t, "initial prompt", testutil.Receive(t, "prompt released", prompt))
 	testutil.WaitFor(t, "first worker batch returned", func() bool { return stage.Load() >= 3 })
 	requireWorkerStarts(t, ctx, h, sess, 1, "w1", "w2", "w3", "w4", "w5", "w6", "w7")
 
