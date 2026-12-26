@@ -40,6 +40,14 @@ func TestUpgradedReleasedChatAgreesOnInterruptedAndNeverStartedReceipts(t *testi
 			('int-cmd', 'fixture-project', 'fixture-session', 'tc-int-cmd', 'command', 'cd', 'ad-1', 'command', 'effect_attempt', 'irreversible', 'attempt', 'abandon', 'interrupted', 0, 'recovery', 'TOOL_OWNER_INTERRUPTED', 'interrupted', 1, 'command', '2026-01-01T00:00:01Z', '2026-01-01T00:00:05Z'),
 			('rej-cmd', 'fixture-project', 'fixture-session', 'tc-rej-cmd', 'command', 'cd', 'ad-2', 'command', 'effect_attempt', 'irreversible', 'attempt', 'abandon', 'rejected', 0, 'rejection', 'COMMAND_NOT_FOUND', 'host_rejection', 0, 'command', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z'),
 			('rej-write', 'fixture-project', 'fixture-session', 'tc-rej-write', 'write', 'cd', 'ad-3', 'filesystem', 'effect_attempt', 'reversible', 'attempt', 'abandon', 'rejected', 0, 'rejection', 'PROGRESS_MISSING', 'host_rejection', 0, 'filesystem', '2026-01-01T00:00:03Z', '2026-01-01T00:00:03Z');
+		INSERT INTO session_entries(id, session_id, ord, resource_kind, resource_id, created_at)
+		VALUES
+			('msg-user', 'fixture-session', 1, 'utterance', 'msg-user', '2026-01-01T00:00:00Z'),
+			('msg-asst', 'fixture-session', 2, 'utterance', 'msg-asst', '2026-01-01T00:00:01Z'),
+			('msg-int-cmd', 'fixture-session', 3, 'utterance', 'msg-int-cmd', '2026-01-01T00:00:05Z'),
+			('msg-rej-cmd', 'fixture-session', 4, 'utterance', 'msg-rej-cmd', '2026-01-01T00:00:05Z'),
+			('msg-rej-write', 'fixture-session', 5, 'utterance', 'msg-rej-write', '2026-01-01T00:00:05Z'),
+			('msg-orphan-int', 'fixture-session', 6, 'utterance', 'msg-orphan-int', '2026-01-01T00:00:05Z');
 		INSERT INTO messages(id, entry_id, session_id, role, content, origin, authority, trust_tier, ord, seq, ts)
 		VALUES
 			('msg-user', 'msg-user', 'fixture-session', 'user', 'Run deploy and update notes', 'user', 'user', 'trusted', 1, 1, '2026-01-01T00:00:00Z'),
