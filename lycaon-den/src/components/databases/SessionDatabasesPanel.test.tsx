@@ -10,6 +10,7 @@ import {
   DATABASE_FILE_RESULT, DATABASE_REVIEW_OPERATION, DATABASE_REVIEW_REASON, DATABASE_REVIEW_STATE, DATABASE_WRITE_EFFECT,
 } from "../../api/vocab.generated.ts";
 import { installLiveRegionBridge } from "../../platform/desktop/live-region-bridge.ts";
+import { registerApprovalRevealSink } from "../../chat/checkpoint/approval-reveal.ts";
 import { stubClient } from "../../test/client-fixture.ts";
 import { noteHostInfo } from "../../platform/connection/host-identity.ts";
 import { testHostInfo } from "../../platform/connection/host-identity-test.ts";
@@ -389,7 +390,7 @@ it("marks incomplete generations in the list, archive review, worker offer, and 
         ],
         coverage: { gaps: [] },
       }),
-      reviewSessionDatabaseArchive: async (_session, req: DatabaseArchiveRequest) => {
+      reviewSessionDatabaseArchive: async (_session: string, req: DatabaseArchiveRequest) => {
         if (req.mode === "inspect" && req.action === "export") {
           return {
             generation: 3, source_generation: 2, digest: "e".repeat(64),
@@ -429,7 +430,7 @@ it("marks incomplete generations in the list, archive review, worker offer, and 
   expect(partialLine.textContent).toContain("Generation 3 · Incomplete inputs");
 
   const archiveButtons = screen.getAllByRole("button", { name: "Files and recovery" });
-  fireEvent.click(archiveButtons[1]);
+  fireEvent.click(archiveButtons[1]!);
   flush();
   fireEvent.input(await screen.findByRole("textbox", { name: "Table to export" }), { target: { value: "work" } });
   flush();
@@ -446,7 +447,7 @@ it("marks incomplete generations in the list, archive review, worker offer, and 
   });
 
   const workerButtons = screen.getAllByRole("button", { name: "Review worker tables" });
-  fireEvent.click(workerButtons[1]);
+  fireEvent.click(workerButtons[1]!);
   const picker = await screen.findByRole("button", { name: "Worker table" });
   fireEvent.click(picker);
   flush();
@@ -466,5 +467,52 @@ it("marks incomplete generations in the list, archive review, worker offer, and 
   await waitFor(() => {
     expect(screen.getByText(/Committed at generation 4 · Incomplete inputs\./)).toBeTruthy();
     expect(screen.getByText("Copied at generation 5 · Incomplete inputs.")).toBeTruthy();
+  });
+});
+
+it("links each SQL write challenge to its command and shows SQL only when not in the visible command", async () => {
+  const sink = vi.fn();
+  onTestFinished(registerApprovalRevealSink(sink));
+  const first: DatabasePlan = {
+    proposal_id: "1".repeat(64), digest: "a".repeat(64), operation: "sql", state: "awaiting_approval",
+    files: 0, generation: row.generation, parameter_count: 1,
+    session_id: sessionId, message_id: "msg-1", tool_call_id: "call-1",
+    impacts: [{ table: "work", effect: "delete_filtered", existing_rows: 10 }],
+    allowed_actions: ["authorize", "decline"],
+  };
+  const second: DatabasePlan = {
+    proposal_id: "2".repeat(64), digest: "b".repeat(64), operation: "sql", state: "awaiting_approval",
+    files: 0, generation: row.generation, parameter_count: 1,
+    session_id: "worker-session-1", message_id: "msg-2", tool_call_id: "call-2",
+    statement: "DELETE FROM work WHERE id = 2",
+    impacts: [{ table: "work", effect: "delete_filtered", existing_rows: 10 }],
+    allowed_actions: ["authorize", "decline"],
+  };
+  const review = vi.fn(async () => ({ plan: { ...first, state: "authorized" as const, allowed_actions: [] }, changes: [] }));
+  const client = stubClient({
+    listSessionDatabases: async () => ({ entries: [{ ...row, plans: [first, second] }], coverage: { gaps: [] } }),
+    reviewSessionDatabase: review,
+  });
+  render(() => <SessionDatabasesPanel client={client} projectId={projectId} sessionId={sessionId} revision="1" review />);
+  fireEvent.click(screen.getByRole("button", { name: "Database reviews" }));
+
+  const showButtons = await screen.findAllByRole("button", { name: "Show command" });
+  expect(showButtons).toHaveLength(2);
+  fireEvent.click(showButtons[0]!);
+  expect(sink).toHaveBeenNthCalledWith(1, { toolCallId: "call-1", sessionId });
+  fireEvent.click(showButtons[1]!);
+  expect(sink).toHaveBeenNthCalledWith(2, { toolCallId: "call-2", sessionId: "worker-session-1" });
+
+  expect(screen.getByText("DELETE FROM work WHERE id = 2")).toBeTruthy();
+  expect(screen.queryByText(/id = 1/)).toBeNull();
+
+  const authorizeButtons = screen.getAllByRole("button", { name: "Authorize one retry" });
+  fireEvent.click(authorizeButtons[0]!);
+  await waitFor(() => expect(review).toHaveBeenCalledTimes(1));
+  expect(review).toHaveBeenCalledWith(sessionId, {
+    root_id: row.root_id,
+    proposal_id: first.proposal_id,
+    digest: first.digest,
+    action: "authorize",
   });
 });
