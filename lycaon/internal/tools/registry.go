@@ -439,6 +439,7 @@ type InvocationDirect struct {
 
 // InvocationExecution carries process authority.
 type InvocationExecution struct {
+	Capture *CaptureDirectory
 	// VerificationCheck is host-resolved check intent for command execution.
 	VerificationCheck   bool
 	ProcessReview       ProcessReviewer

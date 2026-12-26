@@ -141,12 +141,11 @@ func runCommandForeground(
 		return RunOutcome{}, err
 	}
 	stages := plan.Stages
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
-	if err != nil {
+	if err := projectpaths.BindCaptureDirectory(ctx, &tctx, &plan); err != nil {
 		return RunOutcome{}, err
 	}
-	cwdArg, _ := args["cwd"].(string)
-	cwd, cwdDisplay, err := projectpaths.CommandCwd(ctx, tctx, cwdArg)
+	cwd, cwdDisplay := plan.IO.Cwd, tctx.Execution.Capture.Display
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}

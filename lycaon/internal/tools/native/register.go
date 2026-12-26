@@ -80,6 +80,12 @@ func init() {
 }
 
 func commitCommandOutput(ctx context.Context, tc tools.ToolContext, loc fseffect.Location, output io.Reader, appendMode bool) error {
+	capture := tc.Execution.Capture
+	if capture != nil {
+		if err := capture.Check(ctx); err != nil {
+			return err
+		}
+	}
 	req := agentStreamRequest{Target: mutationTarget{Abs: filepath.Join(loc.Root, loc.Rel), Location: loc}, Source: output}
 	if appendMode {
 		before, err := fseffect.OpenRead(loc)
@@ -92,6 +98,18 @@ func commitCommandOutput(ctx context.Context, tc tools.ToolContext, loc fseffect
 			}
 		} else if !os.IsNotExist(err) {
 			return err
+		}
+	}
+	if capture != nil {
+		check := req.BeforeCommit
+		req.BeforeCommit = func(target fseffect.Target, result fseffect.Result) error {
+			if err := capture.Check(ctx); err != nil {
+				return err
+			}
+			if check != nil {
+				return check(target, result)
+			}
+			return nil
 		}
 	}
 	_, err := applyAgentStream(ctx, tc, req)

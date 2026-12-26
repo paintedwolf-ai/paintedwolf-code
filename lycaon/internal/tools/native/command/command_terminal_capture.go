@@ -51,12 +51,11 @@ func runCommandTerminalCapture(
 		// The terminal owns stdin, stdout, and stderr; a file redirection has nowhere to attach.
 		return RunOutcome{}, &argv.RedirectionError{Issue: argv.IssueSurfaceUnsupported, Operator: argv.RenderRedirects(stages[0].Redirects)}
 	}
-	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
-	if err != nil {
+	if err := projectpaths.BindCaptureDirectory(ctx, &tctx, &plan); err != nil {
 		return RunOutcome{}, err
 	}
-	cwdArg, _ := args["cwd"].(string)
-	cwd, cwdDisplay, err := projectpaths.CommandCwd(ctx, tctx, cwdArg)
+	cwd, cwdDisplay := plan.IO.Cwd, tctx.Execution.Capture.Display
+	ioParams, err := CommandIO(ctx, boundary, tctx, plan, args, toolName)
 	if err != nil {
 		return RunOutcome{}, err
 	}

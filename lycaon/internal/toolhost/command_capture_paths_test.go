@@ -10,8 +10,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/argv"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 )
 
@@ -48,14 +49,13 @@ func TestCommandCaptureRedirects(t *testing.T) {
 				raw, err := invokeReviewedCommand(t, f, args)
 				want := "original"
 				if mode == tools.CommandTerminalCapture {
-					var reject *argv.RedirectionError
-					if !errors.As(err, &reject) || reject.Issue != argv.IssueSurfaceUnsupported {
+					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != policycode.CommandRedirectionUnsupported {
 						t.Fatalf("terminal redirection returned %s, %v", raw, err)
 					}
 				} else {
 					testutil.FailErr(t, "run snapshot", err)
 					var result struct {
-						OK bool   `json:"ok"`
+						OK  bool   `json:"ok"`
 						Cwd string `json:"cwd"`
 					}
 					testutil.FailErr(t, "decode snapshot", json.Unmarshal([]byte(raw), &result))

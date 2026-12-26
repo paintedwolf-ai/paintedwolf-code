@@ -257,7 +257,7 @@ func socketCapabilityProposedAction(
 			NativeInputs:  tc.Invocation.NativeInputs,
 			Tool:          tool,
 			Args:          args,
-			Files:         filesFromArgs(tool, args, tc.Invocation.PathArguments, tc.Invocation.NativeOperation),
+			Files:         invocationFiles(tool, args, tc),
 			ResolvedFiles: ResolvedApprovalFiles(tool, args, tc),
 			ActionID:      tc.EffectActionID(),
 		},

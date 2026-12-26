@@ -5,6 +5,7 @@ import "github.com/lycaon/lycaon/internal/confine"
 // BeginInvocation clears inherited reviews and opens one-call capability state.
 func (tc *ToolContext) BeginInvocation() {
 	tc.Execution.ProcessControl, tc.Execution.CredentialStore, tc.Execution.HostExecution = false, false, false
+	tc.Execution.Capture = nil
 	tc.Execution.executionPermit = nil
 	tc.Execution.currentActionReview = nil
 	tc.Effects.Secrets = nil

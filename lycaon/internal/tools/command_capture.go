@@ -1,5 +1,34 @@
 package tools
 
+import (
+	"context"
+
+	"github.com/lycaon/lycaon/internal/confine"
+)
+
+// CaptureDirectory binds a one-shot command's streams to its launch directory.
+type CaptureDirectory struct {
+	Abs, Display string
+	Files        []string
+	Paths        confine.LaunchPaths
+}
+
+// Check verifies that the launch directory still refers to the reviewed folder.
+func (d *CaptureDirectory) Check(ctx context.Context) error {
+	file, err := d.Paths.OpenCwd(ctx)
+	if err != nil {
+		return err
+	}
+	return file.Close()
+}
+
+// CaptureInvocation identifies a command using one of the two retained capture modes.
+func CaptureInvocation(args map[string]any) bool {
+	_, terminal := args[CommandTerminalCapture]
+	_, snapshot := args[CommandSnapshotCapture]
+	return terminal || snapshot
+}
+
 // Command capture modes; each runs the command alone in a host-owned session.
 const (
 	CommandTerminalCapture = "terminal_capture"

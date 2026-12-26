@@ -192,7 +192,16 @@ func (e *Boundary) expandPlanOperands(
 	stages := plan.Stages
 	expanded := false
 	var err error
-	if dir, ok := commandDir(plan, *tc); ok {
+	var dir string
+	if tool == "command" && tools.CaptureInvocation(args) {
+		if err := projectpaths.BindCaptureDirectory(ctx, tc, &plan); err != nil {
+			return nil, err
+		}
+		dir = plan.IO.Cwd
+	} else {
+		dir, _ = commandDir(plan, *tc)
+	}
+	if dir != "" {
 		confReq := e.actionConfineRequest(ctx, *tc)
 		stages, expanded, err = commandsurface.ExpandGlobs(ctx, stages, commandsurface.GlobScope{
 			Dir: dir, Readable: globReadable(confReq),

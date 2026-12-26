@@ -53,7 +53,7 @@ func (c ConfinedForeground) Run(
 	res := CommandResultFromOutcome(outcome, tools.LocalNetworkGrantOf(tctx), tctx.Files.PackageExecution)
 	res.Tail = rewriteTailDisplayPaths(tctx, res.Tail)
 
-	if err := rejectCommandNotFound(res, args); err != nil && !CaptureInvocation(args) {
+	if err := rejectCommandNotFound(res, args); err != nil && !tools.CaptureInvocation(args) {
 		outcome.IndexWatch.Release()
 		return nil, outcome, nameCatalogAlternates(err, tctx.Host.ExecutableAlternates)
 	}

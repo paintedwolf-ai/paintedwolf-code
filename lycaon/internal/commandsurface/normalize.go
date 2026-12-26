@@ -232,7 +232,7 @@ func bindIO(stages []exec.Stage, args map[string]any) (IOBinding, error) {
 		StdinFrom: strings.TrimSpace(stringArg(args, "stdin_from")),
 		StdoutTo:  strings.TrimSpace(stringArg(args, "stdout_to")),
 		StderrTo:  strings.TrimSpace(stringArg(args, "stderr_to")),
-		Cwd:       strings.TrimSpace(stringArg(args, "cwd")),
+		Cwd:       stringArg(args, "cwd"),
 	}
 	io.Append, _ = args["append"].(bool)
 	if io.Stdin != "" && io.StdinFrom != "" {
