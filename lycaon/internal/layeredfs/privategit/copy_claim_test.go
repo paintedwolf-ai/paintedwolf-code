@@ -3,6 +3,7 @@ package privategit_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -10,12 +11,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
+
+func runGitInHook(ctx context.Context, dir string, args ...string) error {
+	out, code, err := gitexec.Run(ctx, dir, args, gitexec.Opts{})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("git %s exited %d: %s", strings.Join(args, " "), code, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
 
 func copySource(t *testing.T) string {
 	t.Helper()
@@ -210,8 +223,7 @@ func TestCopyClaimPreservesRefsAcrossPackRefs(t *testing.T) {
 					return nil
 				}
 				packed = true
-				gittest.Run(t, source, "pack-refs", "--all")
-				return nil
+				return runGitInHook(t.Context(), source, "pack-refs", "--all")
 			}
 			var ctx context.Context
 			if tc.packAtRefOpening {
@@ -254,8 +266,7 @@ func TestCopyClaimContinuesWhenRefSubfolderDisappears(t *testing.T) {
 			return nil
 		}
 		removed = true
-		gittest.Run(t, source, "branch", "-D", "aaa/disappearing")
-		return nil
+		return runGitInHook(t.Context(), source, "branch", "-D", "aaa/disappearing")
 	})
 	worker, _, err := claimCopy(t, ctx, source)
 	testutil.FailErr(t, "copy when ref subfolder disappears", err)
