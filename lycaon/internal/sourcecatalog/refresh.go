@@ -350,6 +350,7 @@ func (c *Catalog) currentSettlement(ctx context.Context, projectID string, roots
 		}
 		parts[i] = part
 		switch placeState {
+		case placesProven:
 		case placesFailed:
 			settled = false
 		case placesNotAsked:
