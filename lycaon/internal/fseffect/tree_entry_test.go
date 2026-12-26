@@ -3,6 +3,8 @@ package fseffect
 import (
 	"encoding/json"
 	"testing"
+
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func TestTreeEntryPreservesPathBytes(t *testing.T) {
@@ -15,9 +17,7 @@ func TestTreeEntryPreservesPathBytes(t *testing.T) {
 		{Rel: "link", Kind: "symlink", Target: string(raw[:])},
 	} {
 		data, err := json.Marshal(entry)
-		if err != nil {
-			t.Fatal(err)
-		}
+		testutil.FailErr(t, "encode tree entry", err)
 		var got TreeEntry
 		if err := json.Unmarshal(data, &got); err != nil || got != entry {
 			t.Fatalf("entry after restart = %+v, %v, want %+v", got, err, entry)

@@ -20,10 +20,8 @@ const (
 	stageStateFilename    = "promotion-stage-state.json"
 )
 
-// errPreparedCopyChanged is returned only when StagePath is proven to contain
-// an entry the host did not write (or was replaced/modified). I/O, permission,
-// and context cancellation errors are returned unwrapped so callers do not
-// record RemovalRefused or overwrite an unread stage state.
+// An identity or inventory mismatch prevents removal, as does missing proof
+// of identity. Read errors stay separate so a failed inspection records no refusal.
 var errPreparedCopyChanged = errors.New("prepared workspace changed; it was preserved")
 
 // The plan written before copying distinguishes an empty draft from one
