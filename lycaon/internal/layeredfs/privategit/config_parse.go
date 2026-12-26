@@ -24,14 +24,13 @@ type gitConfigParser struct {
 }
 
 func parseGitConfig(raw []byte) ([]configEntry, error) {
-	start := len(raw) - len(strings.TrimPrefix(string(raw), "\uFEFF"))
+	raw = []byte(strings.TrimPrefix(string(raw), "\uFEFF"))
 	for _, b := range raw {
 		if b == 0 {
 			return nil, ErrSourceConfigUnreadable
 		}
 	}
-	p := &gitConfigParser{raw: raw, pos: start}
-	header := -1
+	p := &gitConfigParser{raw: raw}
 	var entries []configEntry
 	base := ""
 	comment := false
@@ -52,7 +51,6 @@ func parseGitConfig(raw []byte) ([]configEntry, error) {
 			continue
 		}
 		if c == '[' {
-			header = p.pos - 1
 			name, ok := p.header()
 			if !ok || name == "" {
 				return nil, ErrSourceConfigUnreadable
@@ -68,7 +66,6 @@ func parseGitConfig(raw []byte) ([]configEntry, error) {
 		if !ok {
 			return nil, ErrSourceConfigUnreadable
 		}
-		entry.headerOffset = header
 		entries = append(entries, entry)
 	}
 }
