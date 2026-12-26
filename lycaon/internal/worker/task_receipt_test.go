@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -87,10 +88,16 @@ type endingQueue struct {
 	end func()
 }
 
-func (q endingQueue) Enqueue(ctx context.Context, task api.WorkerTask) (string, error) {
-	id, err := q.WorkerQueue.Enqueue(ctx, task)
-	q.end()
-	return id, err
+func (q endingQueue) EnqueueWithTx(
+	ctx context.Context,
+	projectID string,
+	task api.WorkerTask,
+	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+) (string, error) {
+	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+		q.end()
+		return write(ctx, prepared, insert)
+	})
 }
 
 // A run can end between the job and the round of a task. The coordinator hears

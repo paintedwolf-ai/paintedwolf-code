@@ -258,7 +258,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 
 	priorDiscoveryIncomplete := discoveryIncomplete
-	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
+	revision, filesScanned, reused, prePublishErrors, tombstoneErrors, tombstoneIncomplete, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
 		dirty, catalogClean, restrictedCaller, subtree,
 		broadFiles, broadSet, admittedSet, draftPaths,
@@ -276,7 +276,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}, err
 	}
 
-	if proof.valid() && !req.WarmOnly && !priorDiscoveryIncomplete &&
+	if proof.valid() && !req.WarmOnly && !priorDiscoveryIncomplete && !tombstoneIncomplete &&
 		!slices.Contains(incompleteReasons, ReasonAuthorityRevoked) &&
 		subtree == "." && len(drafts) == 0 && !m.isRootFenced(req.ProjectID, store.rootPath) {
 		complete := !skippedByAdmits
@@ -299,8 +299,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 		}
 	}
 
-	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(prePublishErrors))
+	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(tombstoneErrors)+len(prePublishErrors))
 	allDiscErrors = append(allDiscErrors, discoveryErrors...)
+	allDiscErrors = append(allDiscErrors, tombstoneErrors...)
 	allDiscErrors = append(allDiscErrors, prePublishErrors...)
 	res, err := finalizeResult(
 		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
@@ -331,24 +332,31 @@ func (m *Manager) reconcileStore(
 	draftPaths map[string]struct{},
 	discoveryIncomplete bool,
 	incompleteReasons []IncompleteReason,
-) (uint64, int, int, []DeclarationFileError, bool, []IncompleteReason, error) {
+) (uint64, int, int, []DeclarationFileError, []DeclarationFileError, bool, bool, []IncompleteReason, error) {
 	existing, maxGen, err := loadFiles(ctx, db)
 	if err != nil {
-		return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, err
+		return revision, 0, 0, nil, nil, false, discoveryIncomplete, incompleteReasons, err
 	}
 	store.syncGenFloor(maxGen)
 	scanGen := store.nextGeneration()
 
-	tombstones := computeTombstones(osRoot, existing, broadSet, subtree, restrictedCaller, catalogClean, req, m.pathAllowed)
+	tombstones, tombstoneErrors, tombstoneReasons := computeTombstones(osRoot, existing, broadSet, subtree, restrictedCaller, catalogClean, req, m.pathAllowed)
+	tombstoneIncomplete := len(tombstoneErrors) > 0
+	if tombstoneIncomplete {
+		discoveryIncomplete = true
+		for _, r := range tombstoneReasons {
+			incompleteReasons = appendUniqueReason(incompleteReasons, r)
+		}
+	}
 	if len(tombstones) > 0 && !req.WarmOnly {
 		if store.IsRetired() || m.isRootFenced(req.ProjectID, store.rootPath) {
-			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
+			return revision, 0, 0, nil, tombstoneErrors, tombstoneIncomplete, discoveryIncomplete, incompleteReasons, pagedview.ErrExpired
 		}
 		store.writeMu.Lock()
 		rev, published, tErr := applyUpdates(ctx, db, parserVersion, scanGen, nil, tombstones, false)
 		store.writeMu.Unlock()
 		if tErr != nil {
-			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
+			return revision, 0, 0, nil, tombstoneErrors, tombstoneIncomplete, discoveryIncomplete, incompleteReasons, tErr
 		}
 		revision = rev
 		store.markPathsCleaned(published, dirty.seq)
@@ -384,11 +392,11 @@ func (m *Manager) reconcileStore(
 			}
 		}
 		if scanErr != nil {
-			return revision, filesScanned, reused, prePublishErrors, true, incompleteReasons, scanErr
+			return revision, filesScanned, reused, prePublishErrors, tombstoneErrors, tombstoneIncomplete, true, incompleteReasons, scanErr
 		}
 	}
 
-	return revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, nil
+	return revision, filesScanned, reused, prePublishErrors, tombstoneErrors, tombstoneIncomplete, discoveryIncomplete, incompleteReasons, nil
 }
 
 func partitionStaleFiles(
@@ -429,8 +437,12 @@ func computeTombstones(
 	catalogClean bool,
 	req Query,
 	pathAllowed func(string, Scope) bool,
-) []string {
-	var tombstones []string
+) ([]string, []DeclarationFileError, []IncompleteReason) {
+	var (
+		tombstones     []string
+		inspectErrors  []DeclarationFileError
+		inspectReasons []IncompleteReason
+	)
 	for p := range existing {
 		if !PathInSubtree(p, subtree) {
 			continue
@@ -445,11 +457,23 @@ func computeTombstones(
 			tombstones = append(tombstones, p)
 			continue
 		}
-		if _, lstatErr := osRoot.Lstat(filepath.FromSlash(p)); errors.Is(lstatErr, os.ErrNotExist) {
+		fi, lstatErr := osRoot.Lstat(filepath.FromSlash(p))
+		if lstatErr != nil {
+			if errors.Is(lstatErr, os.ErrNotExist) {
+				tombstones = append(tombstones, p)
+				continue
+			}
+			// An inspection error does not prove the file is gone: keep the
+			// entry, report incomplete, and prevent recording folder coverage.
+			inspectErrors = append(inspectErrors, DeclarationFileError{Path: p, Error: lstatErr.Error()})
+			inspectReasons = appendUniqueReason(inspectReasons, discoveryReason(lstatErr))
+			continue
+		}
+		if !isIndexableFile(fi) {
 			tombstones = append(tombstones, p)
 		}
 	}
-	return tombstones
+	return tombstones, inspectErrors, inspectReasons
 }
 
 func finalizeResult(
@@ -554,6 +578,9 @@ func finalizeResult(
 	}
 	if result.FilesReused > 0 {
 		declFilesReused.Add(store.rootID, int64(result.FilesReused))
+	}
+	if req.BackgroundWarm {
+		return result, nil
 	}
 
 	persistedRows, examined, subseqSteps, err := queryPersisted(ctx, db, req, draftPaths, subtree, pathAllowed)
