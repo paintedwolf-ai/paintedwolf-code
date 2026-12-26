@@ -108,7 +108,7 @@ func (s *Store) BaseResultByJob(ctx context.Context, jobID string) (string, erro
 // in result_json). An unreadable result_json returns an error rather than true.
 func (s *Store) ResultUnchanged(ctx context.Context, jobID string) (bool, error) {
 	var mergeStatus, overlayID, resultJSON string
-	err := s.db.QueryRowContext(ctx,
+	err := s.handle.QueryRowContext(ctx,
 		`SELECT COALESCE(merge_status, ''), COALESCE(workspace_overlay_id, ''), COALESCE(result_json, '') FROM worker_jobs WHERE id = ?`,
 		strings.TrimSpace(jobID),
 	).Scan(&mergeStatus, &overlayID, &resultJSON)
