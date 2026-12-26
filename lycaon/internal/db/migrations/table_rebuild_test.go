@@ -246,12 +246,23 @@ func TestInvocationReceiptStartStateApplyAndWrites(t *testing.T) {
 		`CREATE INDEX idx_invocation_receipts_status ON invocation_receipts(status)`,
 		`CREATE TRIGGER trg_invocation_receipts_audit AFTER INSERT ON invocation_receipts BEGIN INSERT INTO rebuild_audit(note) VALUES (NEW.id); END`,
 		`CREATE VIEW v_invocation_receipts AS SELECT id, status, invoked FROM invocation_receipts`,
+		`CREATE TABLE messages (id TEXT PRIMARY KEY, tool_result_json TEXT)`,
+		`CREATE TABLE compaction_views (session_id TEXT PRIMARY KEY, view_json TEXT NOT NULL)`,
 		`INSERT INTO invocation_receipts (id, status, recovery_policy, failure_retryable, invoked, settled_at, created_at) VALUES
 			('running_read', 'running', 'none', 0, 0, NULL, '2026-01-01T00:00:00Z'),
 			('interrupted_read', 'interrupted', 'none', 0, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
 			('interrupted_write', 'interrupted', 'explicit', 1, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
 			('completed_call', 'completed', 'none', 0, 1, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z'),
 			('rejected_call', 'rejected', 'none', 0, 0, '2026-01-01T00:00:01Z', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO messages (id, tool_result_json) VALUES
+			('m_int_read', '{"content":"stopped","tool":"read","invocation":{"id":"interrupted_read","status":"interrupted","invoked":false,"recovery_policy":"none","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":false}}}'),
+			('m_int_write', '{"content":"stopped","tool":"write","tool_args":{"path":"a.txt"},"invocation":{"id":"interrupted_write","status":"interrupted","invoked":false,"recovery_policy":"explicit","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_orphan_int', '{"content":"orphan","tool":"write","invocation":{"id":"deleted_receipt","status":"interrupted","invoked":false,"recovery_policy":"abandon","failure":{"code":"TOOL_OWNER_INTERRUPTED","class":"interrupted","retryable":true}}}'),
+			('m_rejected', '{"content":"denied","tool":"write","invocation":{"id":"rejected_call","status":"rejected","invoked":false,"recovery_policy":"abandon","failure":{"code":"DENIED","class":"host_rejection","retryable":false}}}'),
+			('m_completed', '{"content":"ok","tool":"read","invocation":{"id":"completed_call","status":"completed","invoked":true,"recovery_policy":"none"}}')`,
+		`INSERT INTO compaction_views (session_id, view_json) VALUES
+			('sess_stale', '{"format":1,"messages":[{"tool_result":{"invocation":{"status":"interrupted","invoked":false}}}]}'),
+			('sess_clean', '{"format":1,"messages":[{"tool_result":{"invocation":{"status":"completed","invoked":true}}}]}')`,
 	} {
 		_, err := db.Exec(stmt)
 		testutil.FailErr(t, "setup invocation_receipts fixture", err)
@@ -301,5 +312,51 @@ func TestInvocationReceiptStartStateApplyAndWrites(t *testing.T) {
 	).Scan(&count))
 	if count != 3 {
 		t.Fatalf("restored schema object count = %d, want 3", count)
+	}
+
+	// Verify messages.tool_result_json copies match ledger and orphan rules
+	// without touching unrelated fields.
+	type wantMsg struct {
+		invokedType   sql.NullString
+		ownerStarted  sql.NullString
+		retryableType sql.NullString
+		content       string
+	}
+	wantMsgs := map[string]wantMsg{
+		"m_int_read":   {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "true", Valid: true}, content: "stopped"},
+		"m_int_write":  {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "false", Valid: true}, content: "stopped"},
+		"m_orphan_int": {invokedType: sql.NullString{}, ownerStarted: sql.NullString{String: "true", Valid: true}, retryableType: sql.NullString{String: "false", Valid: true}, content: "orphan"},
+		"m_rejected":   {invokedType: sql.NullString{String: "false", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{String: "false", Valid: true}, content: "denied"},
+		"m_completed":  {invokedType: sql.NullString{String: "true", Valid: true}, ownerStarted: sql.NullString{}, retryableType: sql.NullString{}, content: "ok"},
+	}
+	for id, w := range wantMsgs {
+		var invokedType, ownerStarted, retryableType sql.NullString
+		var content string
+		testutil.FailErr(t, "read message "+id, db.QueryRow(
+			`SELECT json_type(tool_result_json, '$.invocation.invoked'),
+			        json_type(tool_result_json, '$.invocation.owner_started'),
+			        json_type(tool_result_json, '$.invocation.failure.retryable'),
+			        json_extract(tool_result_json, '$.content')
+			 FROM messages WHERE id = ?`, id,
+		).Scan(&invokedType, &ownerStarted, &retryableType, &content))
+		if invokedType != w.invokedType || ownerStarted != w.ownerStarted || retryableType != w.retryableType || content != w.content {
+			t.Errorf("message %s = (invoked=%+v, owner_started=%+v, retryable=%+v, content=%q), want (%+v, %+v, %+v, %q)",
+				id, invokedType, ownerStarted, retryableType, content, w.invokedType, w.ownerStarted, w.retryableType, w.content)
+		}
+	}
+	var keptPath string
+	testutil.FailErr(t, "read untouched tool_args.path", db.QueryRow(
+		`SELECT json_extract(tool_result_json, '$.tool_args.path') FROM messages WHERE id = 'm_int_write'`,
+	).Scan(&keptPath))
+	if keptPath != "a.txt" {
+		t.Fatalf("m_int_write tool_args.path = %q, want a.txt", keptPath)
+	}
+
+	// Stale compaction view with interrupted receipts is invalidated; clean view stays.
+	var remainingViews int
+	var remainingSession string
+	testutil.FailErr(t, "count remaining compaction views", db.QueryRow(`SELECT COUNT(*), COALESCE(MIN(session_id), '') FROM compaction_views`).Scan(&remainingViews, &remainingSession))
+	if remainingViews != 1 || remainingSession != "sess_clean" {
+		t.Fatalf("compaction_views after apply = (%d, %q), want (1, sess_clean)", remainingViews, remainingSession)
 	}
 }
