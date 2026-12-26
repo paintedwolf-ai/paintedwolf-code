@@ -265,7 +265,7 @@ func splitGitRelPath(rel string) (repoRel, subRel string, isGit bool) {
 }
 
 func cleanSlashRel(rel string) string {
-	rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+	rel = filepath.ToSlash(filepath.Clean(rel))
 	rel = strings.TrimPrefix(rel, "./")
 	if rel == "" || rel == "/" {
 		return "."

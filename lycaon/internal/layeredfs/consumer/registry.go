@@ -14,7 +14,7 @@ var branchEngineRegistry sync.Map // map[string]*Engine
 
 // RegisterBranchEngine associates a worker branch root or mount directory with its consumer Engine.
 func RegisterBranchEngine(branchRoot string, eng *Engine) {
-	cleaned := filepath.Clean(strings.TrimSpace(branchRoot))
+	cleaned := filepath.Clean(branchRoot)
 	if cleaned == "" || cleaned == "." || eng == nil {
 		return
 	}
@@ -46,7 +46,7 @@ func RestoreEngine(eng *Engine, branchRoot string) {
 
 // LookupBranchEngine finds the registered consumer Engine for branchRoot or a path below it.
 func LookupBranchEngine(branchRoot string) (*Engine, bool) {
-	cleaned := filepath.Clean(strings.TrimSpace(branchRoot))
+	cleaned := filepath.Clean(branchRoot)
 	if cleaned == "" || cleaned == "." {
 		return nil, false
 	}
@@ -70,9 +70,12 @@ func ResolveBranchEnginePath(branchRoot, rel string) (*Engine, string, string, b
 	if !ok || eng == nil {
 		return nil, "", "", false
 	}
-	targetAbs := filepath.Clean(strings.TrimSpace(branchRoot))
-	cleanRel := strings.Trim(filepath.ToSlash(strings.TrimSpace(rel)), "/")
-	if cleanRel != "" && cleanRel != "." {
+	targetAbs := filepath.Clean(branchRoot)
+	cleanRel, err := layeredfs.SanitizeRelPath(rel)
+	if err != nil {
+		return nil, "", "", false
+	}
+	if cleanRel != "." {
 		targetAbs = filepath.Join(targetAbs, filepath.FromSlash(cleanRel))
 	}
 	for _, rootID := range eng.rootOrder {
@@ -91,9 +94,6 @@ func ResolveBranchEnginePath(branchRoot, rel string) (*Engine, string, string, b
 	rootID := eng.PrimaryRootID()
 	if rootID == "" {
 		return nil, "", "", false
-	}
-	if cleanRel == "" {
-		cleanRel = "."
 	}
 	if len(eng.rootOrder) > 1 && cleanRel != "." {
 		parts := strings.SplitN(cleanRel, "/", 2)

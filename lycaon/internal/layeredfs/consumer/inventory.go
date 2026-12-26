@@ -55,7 +55,7 @@ func (e *Engine) SurveyBranch(ctx context.Context, opts SurveyOptions) (SurveyRe
 	if err != nil {
 		return SurveyResult{}, err
 	}
-	prefix := strings.Trim(strings.TrimSpace(opts.PathPrefix), "/")
+	prefix := strings.Trim(opts.PathPrefix, "/")
 	var idxRes SourceIndexResult
 	if e.index != nil {
 		idxRes, err = e.index.QueryIndex(ctx, SourceIndexQuery{

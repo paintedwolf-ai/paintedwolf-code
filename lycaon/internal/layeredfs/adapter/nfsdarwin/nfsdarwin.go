@@ -208,7 +208,7 @@ func (a *Adapter) TrackDirtyClientPath(viewID, rootID, relPath string) {
 	a.mu.RLock()
 	st := a.views[viewID]
 	a.mu.RUnlock()
-	if st == nil || strings.TrimSpace(relPath) == "" {
+	if st == nil || relPath == "" {
 		return
 	}
 	if rootID == "" {

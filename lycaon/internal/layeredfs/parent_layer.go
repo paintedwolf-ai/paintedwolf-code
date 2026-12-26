@@ -166,7 +166,7 @@ func cloneParentEntry(e ParentEntry) ParentEntry {
 }
 
 func cleanRelPath(rel string) string {
-	rel = filepath.ToSlash(filepath.Clean(strings.TrimSpace(rel)))
+	rel = filepath.ToSlash(filepath.Clean(rel))
 	rel = strings.TrimPrefix(rel, "./")
 	if rel == "" || rel == "/" {
 		return "."

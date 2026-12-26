@@ -221,7 +221,7 @@ func rootGenLocked(t *Tracker, rootID string) uint64 {
 }
 
 func normalizeQPath(qp layeredfs.QualifiedPath) layeredfs.QualifiedPath {
-	rel := filepath.ToSlash(strings.TrimSpace(qp.Rel))
+	rel := filepath.ToSlash(qp.Rel)
 	rel = strings.TrimPrefix(rel, "/")
 	if rel == "" {
 		rel = "."
