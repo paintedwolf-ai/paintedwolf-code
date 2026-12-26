@@ -7,6 +7,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
 )
@@ -39,16 +40,17 @@ func TestTaskStacksOnTheNamedResult(t *testing.T) {
 	args, err := stack("consumer", first.ResultID)
 	testutil.FailErr(t, "admit consumer on pending result", err)
 
+	// A base can land between the guard and execution of another call.
+	stale, err := stack("late", first.ResultID)
+	testutil.FailErr(t, "admit before landing", err)
+
 	copySource := api.ToolCall{ID: uuid.NewString(), Name: "command", Args: map[string]any{"command": "cat source.txt > copy.txt"}}
 	f.scripts.Push("implementer", copySource, delivers("complete", "Copied source."))
 	f.run("task", args)
 	f.drain()
+	f.wantState("consumer", workerstate.Delivered, workerstate.ReasonUnaccounted)
 	second := f.result("consumer", 1)
-	f.account("Copied the source.")
 	f.wantPrimary("source.txt", "original\n")
-	// A base can land between the guard and execution of another call.
-	stale, err := stack("late", first.ResultID)
-	testutil.FailErr(t, "admit before landing", err)
 	f.run("promote_overlay", map[string]any{"overlay_id": first.ResultID})
 	rej := f.refused("task", stale, policycode.OverlayBaseNotPending.String())
 	if rej.Data["base_overlay_id"] != first.ResultID || f.workerCount() != 2 {
