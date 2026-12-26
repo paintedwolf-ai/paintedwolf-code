@@ -354,6 +354,7 @@ func TestAgentPolicyFolderAndUnlinkGrantOpening(t *testing.T) {
 		"write_file": {Roots: []string{root}, GrantedPaths: confine.GrantedPathSet{WriteFiles: []string{pwDir}}},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			b := confine.BoundaryOf(&c)
 			if got := b.Filesystem.Verdict(confine.AccessWrite, approvals); got.Allowed || got.Layer != confine.FloorAgentPolicy {
 				t.Fatalf("approvals.yaml verdict with folder grant = %+v, want FloorAgentPolicy denial", got)
