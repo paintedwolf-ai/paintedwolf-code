@@ -282,14 +282,16 @@ func TestSpecPromptToolCountLessThanBuild(t *testing.T) {
 	specFix := setupContextualToolsFixture(t, api.SessionPostureSpec)
 	buildFix := setupContextualToolsFixture(t, api.SessionPostureBuild)
 	ctx := context.Background()
-	specCount, listErr := len(specFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, specFix.Sess, specFix.ProfileID))
+	specListed, listErr := specFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, specFix.Sess, specFix.ProfileID)
 	if listErr != nil {
 		t.Fatalf("ListForPrompt: %v", listErr)
 	}
-	buildCount, listErr := len(buildFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, buildFix.Sess, buildFix.ProfileID))
+	specCount := len(specListed)
+	buildListed, listErr := buildFix.Mgr.Coordinator.Guards.Policy().ListForPrompt(ctx, buildFix.Sess, buildFix.ProfileID)
 	if listErr != nil {
 		t.Fatalf("ListForPrompt: %v", listErr)
 	}
+	buildCount := len(buildListed)
 	if specCount >= buildCount {
 		t.Fatalf("spec tool count = %d want < build %d", specCount, buildCount)
 	}
