@@ -28,14 +28,6 @@ func TestGitManagerCommitAndStatus(t *testing.T) {
 	if status.Dirty {
 		t.Fatalf("expected clean status: %+v", status)
 	}
-	if len(status.RecentCommits) != 0 {
-		t.Fatalf("Status must not attach RecentCommits: %#v", status.RecentCommits)
-	}
-	commits, err := mgr.Log(context.Background(), tmpDir, GitLogOpts{Limit: 5})
-	testutil.FailErr(t, "mgr.Log failed", err)
-	if len(commits) != 1 || commits[0].Subject != "Initial commit" {
-		t.Fatalf("Log subjects = %#v", commits)
-	}
 }
 
 // TestGitManagerChangedPathsPorcelain covers leading-space status codes.

@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"golang.org/x/sys/unix"
 )
 
 func TestCredentialStoreSeatbeltProfileAndVerdicts(t *testing.T) {
@@ -568,4 +569,8 @@ func TestDirectIPProfileRules(t *testing.T) {
 			t.Errorf("socket-only profile allows network beyond exact literals: %s", line)
 		}
 	}
+}
+
+func init() {
+	exchangeNames = func(a, b string) error { return unix.RenamexNp(a, b, unix.RENAME_SWAP) }
 }

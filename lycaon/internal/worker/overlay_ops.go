@@ -306,7 +306,8 @@ type promoteWork struct {
 	lease *BranchLease
 }
 
-func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string) (promoteWork, error) {
+func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string) (work promoteWork, err error) {
+	defer func() { err = s.refuseUnreadableResult(ctx, overlayID, err) }()
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
 		return promoteWork{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})

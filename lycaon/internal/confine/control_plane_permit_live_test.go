@@ -91,10 +91,14 @@ func TestControlPlaneWritePermitDoesNotAuthorizeReading(t *testing.T) {
 		if cat "$1" 2>/dev/null; then exit 91; fi
 		if (printf wrong > "$2") 2>/dev/null; then exit 92; fi
 		if ln "$1" "$3" 2>/dev/null; then exit 93; fi
+		printf other > "$3-other"
+		/usr/bin/python3 -I -c "$4" "$1" "$3" && exit 94
+		/usr/bin/python3 -I -c "$4" "$3-other" "$1" && exit 95
 		printf reviewed > "$1"
 	`
 	cmd, closeCommand, err := confinetest.Command(t.Context(), self, "/bin/sh",
-		[]string{"-c", script, "one-use-writer", target, sibling, filepath.Join(root, "export")}, c)
+		[]string{"-c", script, "one-use-writer", target, sibling, filepath.Join(root, "export"),
+			"import os, sys; os.rename(sys.argv[1], sys.argv[2])"}, c)
 	testutil.FailErr(t, "build write-only command", err)
 	out, err := cmd.CombinedOutput()
 	closeCommand()

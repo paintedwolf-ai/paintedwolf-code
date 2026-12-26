@@ -21,17 +21,11 @@ import (
 type countingLoader struct {
 	inner   *git.Manager
 	statusN atomic.Int32
-	logN    atomic.Int32
 }
 
 func (c *countingLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
 	c.statusN.Add(1)
 	return c.inner.Status(ctx, projectDir)
-}
-
-func (c *countingLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
-	c.logN.Add(1)
-	return c.inner.Log(ctx, projectDir, opts)
 }
 
 func initTestRepo(t *testing.T) string {
@@ -73,27 +67,12 @@ func TestStatusCache_hitSkipsExec(t *testing.T) {
 	loader := &countingLoader{inner: git.NewManager()}
 	cache := git.NewStatusCache(loader)
 
-	_, err := cache.GetOrLoad(context.Background(), dir, false)
+	_, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "first load", err)
-	_, err = cache.GetOrLoad(context.Background(), dir, false)
+	_, err = cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "second load", err)
 	if loader.statusN.Load() != 1 {
 		t.Fatalf("status execs = %d want 1", loader.statusN.Load())
-	}
-}
-
-func TestStatusCache_forceAlwaysExecs(t *testing.T) {
-	t.Parallel()
-	dir := initTestRepo(t)
-	loader := &countingLoader{inner: git.NewManager()}
-	cache := git.NewStatusCache(loader)
-
-	_, err := cache.GetOrLoad(context.Background(), dir, true)
-	testutil.FailErr(t, "force1", err)
-	_, err = cache.GetOrLoad(context.Background(), dir, true)
-	testutil.FailErr(t, "force2", err)
-	if loader.statusN.Load() != 2 {
-		t.Fatalf("status execs = %d want 2", loader.statusN.Load())
 	}
 }
 
@@ -103,10 +82,10 @@ func TestStatusCache_NotifyInvalidates(t *testing.T) {
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
 
-	_, err := cache.GetOrLoad(context.Background(), dir, false)
+	_, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "load", err)
 	repochange.Notify(context.Background(), repochange.Event{ProjectDir: dir, Kind: repochange.HeadMoved})
-	_, err = cache.GetOrLoad(context.Background(), dir, false)
+	_, err = cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "reload", err)
 	if loader.statusN.Load() != 2 {
 		t.Fatalf("status execs = %d want 2 after invalidate", loader.statusN.Load())
@@ -119,7 +98,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
 
-	_, err := cache.GetOrLoad(context.Background(), dir, false)
+	_, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "load", err)
 	// The load's own index refresh reaches the watcher later and would
 	// supersede the reload below.
@@ -129,10 +108,7 @@ func TestStatusCache_WorktreeChangedInvalidates(t *testing.T) {
 		Paths:      []string{"a.txt"},
 		Source:     repochange.SourceMutation,
 	})
-	if cache.LastChangeSignal(dir) != repochange.SourceMutation {
-		t.Fatalf("LastChangeSignal=%q", cache.LastChangeSignal(dir))
-	}
-	miss, err := cache.GetOrLoad(context.Background(), dir, false)
+	miss, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "reload after WorktreeChanged", err)
 	if loader.statusN.Load() != 2 {
 		t.Fatalf("status execs = %d want 2 after WorktreeChanged", loader.statusN.Load())
@@ -156,7 +132,7 @@ func TestStatusCache_singleflightConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := cache.GetOrLoad(context.Background(), dir, false)
+			_, err := cache.GetOrLoad(context.Background(), dir)
 			if err != nil {
 				t.Errorf("GetOrLoad: %v", err)
 			}
@@ -175,34 +151,13 @@ func TestStatusCache_ttlExpiryReloads(t *testing.T) {
 	clock := time.Now()
 	cache := git.NewStatusCache(loader, git.WithStatusCacheClock(func() time.Time { return clock }))
 
-	_, err := cache.GetOrLoad(context.Background(), dir, false)
+	_, err := cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "load", err)
 	clock = clock.Add(git.DefaultStatusCacheTTL + time.Millisecond)
-	_, err = cache.GetOrLoad(context.Background(), dir, false)
+	_, err = cache.GetOrLoad(context.Background(), dir)
 	testutil.FailErr(t, "after ttl", err)
 	if loader.statusN.Load() != 2 {
 		t.Fatalf("status execs = %d want 2 after TTL", loader.statusN.Load())
-	}
-}
-
-func TestStatusCache_RecentSubjectsSeparate(t *testing.T) {
-	t.Parallel()
-	dir := initTestRepo(t)
-	loader := &countingLoader{inner: git.NewManager()}
-	cache := git.NewStatusCache(loader)
-
-	_, err := cache.GetOrLoad(context.Background(), dir, false)
-	testutil.FailErr(t, "status", err)
-	if loader.logN.Load() != 0 {
-		t.Fatalf("Status hot path must not Log; logN=%d", loader.logN.Load())
-	}
-	subjects, err := cache.RecentSubjects(context.Background(), dir, false, 5)
-	testutil.FailErr(t, "subjects", err)
-	if len(subjects) == 0 {
-		t.Fatal("expected at least one subject")
-	}
-	if loader.logN.Load() != 1 {
-		t.Fatalf("logN=%d want 1", loader.logN.Load())
 	}
 }
 
@@ -350,10 +305,6 @@ func (g *invalidationGatedLoader) Status(ctx context.Context, _ string) (*git.Gi
 	}
 }
 
-func (g *invalidationGatedLoader) Log(context.Context, string, git.GitLogOpts) ([]git.GitCommit, error) {
-	return nil, nil
-}
-
 func (g *coldGatedLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
 	// Later loads find both channels full; only the first is awaited.
 	select {
@@ -373,10 +324,6 @@ func (g *coldGatedLoader) Status(ctx context.Context, projectDir string) (*git.G
 	return status, err
 }
 
-func (g *coldGatedLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
-	return g.inner.Log(ctx, projectDir, opts)
-}
-
 func (g *gatedLoader) Status(ctx context.Context, projectDir string) (*git.GitStatus, error) {
 	if n := g.statusN.Add(1); n > 1 {
 		select {
@@ -386,10 +333,6 @@ func (g *gatedLoader) Status(ctx context.Context, projectDir string) (*git.GitSt
 		<-g.release
 	}
 	return g.inner.Status(ctx, projectDir)
-}
-
-func (g *gatedLoader) Log(ctx context.Context, projectDir string, opts git.GitLogOpts) ([]git.GitCommit, error) {
-	return g.inner.Log(ctx, projectDir, opts)
 }
 
 func TestStatusCache_RevalidateServesStaleWhileReloading(t *testing.T) {
@@ -402,7 +345,7 @@ func TestStatusCache_RevalidateServesStaleWhileReloading(t *testing.T) {
 	cache := git.NewStatusCache(loader)
 	t.Cleanup(cache.RegisterRepochangeObserver())
 
-	first, err := cache.GetOrRevalidate(t.Context(), dir)
+	first, err := cache.GetOrLoad(t.Context(), dir)
 	testutil.FailErr(t, "first load", err)
 	if first.Status.Dirty {
 		t.Fatal("fresh repo reported dirty")
@@ -412,7 +355,7 @@ func TestStatusCache_RevalidateServesStaleWhileReloading(t *testing.T) {
 	repochange.Notify(t.Context(), repochange.Event{ProjectDir: dir, Kind: repochange.WorktreeChanged})
 
 	// The reload is gated, so this call can only return by serving the stale value.
-	stale, err := cache.GetOrRevalidate(t.Context(), dir)
+	stale, _, err := cache.PeekOrRevalidate(t.Context(), dir)
 	testutil.FailErr(t, "revalidate", err)
 	if stale.CacheHit {
 		t.Fatal("superseded entry reported as a cache hit")
@@ -429,7 +372,7 @@ func TestStatusCache_RevalidateServesStaleWhileReloading(t *testing.T) {
 	close(loader.release)
 
 	for {
-		got, err := cache.GetOrRevalidate(t.Context(), dir)
+		got, _, err := cache.PeekOrRevalidate(t.Context(), dir)
 		testutil.FailErr(t, "post-reload read", err)
 		if got.Status.Dirty {
 			break
@@ -441,36 +384,20 @@ func TestStatusCache_RevalidateServesStaleWhileReloading(t *testing.T) {
 	}
 }
 
-func TestStatusCache_RevalidateColdLoadsInline(t *testing.T) {
-	t.Parallel()
-	dir := initTestRepo(t)
-	loader := &countingLoader{inner: git.NewManager()}
-	cache := git.NewStatusCache(loader)
-
-	got, err := cache.GetOrRevalidate(t.Context(), dir)
-	testutil.FailErr(t, "cold revalidate", err)
-	if got.Status == nil {
-		t.Fatal("cold revalidate returned no status")
-	}
-	if loader.statusN.Load() != 1 {
-		t.Fatalf("status execs = %d want 1", loader.statusN.Load())
-	}
-}
-
 func TestStatusCache_InvalidationDuringLoadRetriesBeforePublishingFresh(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	loader := &invalidationGatedLoader{entered: make(chan struct{}), release: make(chan struct{})}
 	cache := git.NewStatusCache(loader)
 
-	_, err := cache.GetOrLoad(t.Context(), dir, false)
+	_, err := cache.GetOrLoad(t.Context(), dir)
 	testutil.FailErr(t, "prime cache", err)
 	cache.InvalidateWithSource(dir, repochange.SourceMutation)
 
 	done := make(chan git.CachedStatus, 1)
 	errs := make(chan error, 1)
 	go func() {
-		got, loadErr := cache.GetOrLoad(t.Context(), dir, false)
+		got, loadErr := cache.GetOrLoad(t.Context(), dir)
 		done <- got
 		errs <- loadErr
 	}()

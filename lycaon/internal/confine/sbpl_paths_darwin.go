@@ -232,6 +232,8 @@ func (op fsOperation) sbpl() string {
 		return "file-write-data"
 	case opUnlink:
 		return "file-write-unlink"
+	case opCreate:
+		return "file-write-create"
 	default:
 		return "file-write*"
 	}
@@ -241,6 +243,9 @@ func (op fsOperation) sbpl() string {
 // denyDir carries the directory-creation modifier for file-write-create twins.
 func (r FilesystemRules) render(b *strings.Builder, paths *sbplPathRuleWriter, deny, denyDir string) {
 	for _, rule := range r.rules {
+		if rule.op == opCreate {
+			continue
+		}
 		effect, modifier := "allow", ""
 		if !rule.allow {
 			effect, modifier = "deny", deny
@@ -258,15 +263,13 @@ func (r FilesystemRules) render(b *strings.Builder, paths *sbplPathRuleWriter, d
 		}
 		b.WriteString(")\n")
 	}
-	if denyDir == "" {
-		return
-	}
-	// Directory-typed file-write-create twins let macOS reports distinguish a
-	// refused folder creation from a refused file creation. Because a rule on
-	// the exact operation outranks file-write*, the outside-write-roots rule
-	// excludes every write allow with require-not, and write allows after a
-	// write deny emit matching directory-create allows to preserve precedence.
-	trimmedDenyDir := strings.TrimSpace(denyDir)
+	if denyDir != "" {
+		// Directory-typed file-write-create twins let macOS reports distinguish a
+		// refused folder creation from a refused file creation. Because a rule on
+		// the exact operation outranks file-write*, the outside-write-roots rule
+		// excludes every write allow with require-not, and write allows after a
+		// write deny emit matching directory-create allows to preserve precedence.
+		trimmedDenyDir := strings.TrimSpace(denyDir)
 	allowEverywhere := false
 	var allowMatches []fsMatch
 	for _, rule := range r.rules {
@@ -343,6 +346,31 @@ func (r FilesystemRules) render(b *strings.Builder, paths *sbplPathRuleWriter, d
 			b.WriteString("  " + modifier + "\n")
 		}
 		b.WriteString(")\n")
+	}
+	}
+	// These come last: an allow of the directory rules would reopen them.
+	// Seatbelt does not tell a new folder from one that is moved, exchanged or
+	// cloned to the name, so a name refuses both or neither. Only the rule for
+	// folders carries the folder marker.
+	writeCreate := func(m fsMatch, kind, modifier string) {
+		b.WriteString("(deny " + opCreate.sbpl() + "\n  (require-all\n    " + kind + "\n")
+		m.render(b, paths, "    ")
+		b.WriteString("  )\n")
+		if modifier != "" {
+			b.WriteString("  " + strings.TrimSpace(modifier) + "\n")
+		}
+		b.WriteString(")\n")
+	}
+	for _, rule := range r.rules {
+		if rule.op != opCreate {
+			continue
+		}
+		for _, m := range rule.matches {
+			writeCreate(m, "(require-not (vnode-type DIRECTORY))", deny)
+			if !m.newFolder {
+				writeCreate(m, "(vnode-type DIRECTORY)", denyDir)
+			}
+		}
 	}
 }
 

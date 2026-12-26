@@ -1,5 +1,5 @@
-// Command doc-link-check validates documentation links and anchors under
-// docs/, and the links into docs/ from the files that cite it.
+// Command doc-link-check validates documentation links, anchors and named files
+// under docs/, and the links into docs/ from the files that cite it.
 package main
 
 import (
@@ -19,6 +19,8 @@ var (
 	explicitRe = regexp.MustCompile(`\s*\{#([A-Za-z0-9_-]+)\}\s*$`)
 	htmlAnchor = regexp.MustCompile(`<a\s+(?:id|name)="([A-Za-z0-9_-]+)"`)
 	inlineCode = regexp.MustCompile("`[^`]*`")
+	labelRe    = regexp.MustCompile(`\[[^\]]*\]\([^()\s]+\)`)
+	codePath   = regexp.MustCompile("`([A-Za-z0-9_-][A-Za-z0-9_.@-]*)/([A-Za-z0-9_.@/-]*)(?::[0-9]+)?`")
 )
 
 func main() {
@@ -35,8 +37,8 @@ func main() {
 	os.Exit(run(*root, os.Stderr))
 }
 
-// run checks every link in docs/, and the links into docs/ from the agent
-// policy, READMEs, and shipped config that cite it.
+// run checks every link and named file in docs/, and the links into docs/ from
+// the agent policy, READMEs, and shipped config that cite it.
 func run(root string, stderr io.Writer) int {
 	docsDir := filepath.Join(root, "docs")
 	docs, err := markdownUnder(docsDir)
@@ -57,6 +59,7 @@ func run(root string, stderr io.Writer) int {
 	}
 	for _, file := range docs {
 		problems = append(problems, checkFile(file, "", anchors)...)
+		problems = append(problems, checkNamedFiles(root, file)...)
 	}
 	for _, file := range inbound {
 		problems = append(problems, checkFile(file, docsDir, anchors)...)
@@ -98,6 +101,25 @@ func inboundFiles(root string) ([]string, error) {
 		return nil, err
 	}
 	return append(files, config...), nil
+}
+
+// checkNamedFiles reports the files and directories that file names in code
+// style but the repository lacks. A name counts when it starts at a directory of
+// the repository root. Patterns, placeholders and link labels are not names.
+func checkNamedFiles(root, file string) []string {
+	var problems []string
+	for i, line := range prunedLines(file) {
+		for _, m := range codePath.FindAllStringSubmatch(labelRe.ReplaceAllString(line, ""), -1) {
+			if info, err := os.Stat(filepath.Join(root, m[1])); err != nil || !info.IsDir() {
+				continue
+			}
+			name := m[1] + "/" + m[2]
+			if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(name))); err != nil {
+				problems = append(problems, fmt.Sprintf("%s:%d: named file does not exist: %s", file, i+1, name))
+			}
+		}
+	}
+	return problems
 }
 
 // markdownUnder lists the .md files below dir, skipping hidden and dependency

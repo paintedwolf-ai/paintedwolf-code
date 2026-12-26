@@ -3590,7 +3590,8 @@
         "preparing",
         "refreshed",
         "reset",
-        "recovering"
+        "recovering",
+        "unreadable"
       ]
     },
     "WorkerStatus": {

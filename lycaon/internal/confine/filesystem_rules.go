@@ -32,7 +32,8 @@ const (
 	// FloorAgentPolicy requires an invocation-specific approval naming the
 	// trust-surface file.
 	FloorAgentPolicy FloorLayer = "agent_policy"
-	// FloorControlPlane protects the launcher, the host state tree, and raw devices.
+	// FloorControlPlane protects the launcher, the host state tree, raw devices,
+	// and the terminals of other programs.
 	FloorControlPlane FloorLayer = "control_plane"
 	// FloorReadConfigured holds per-action and operator read exclusions.
 	FloorReadConfigured FloorLayer = "read_configured"
@@ -40,7 +41,8 @@ const (
 	FloorReadKeyMaterial FloorLayer = "read_key_material"
 	// FloorReadCredentialStore holds the host OS credential store read floor.
 	FloorReadCredentialStore FloorLayer = "os_credential_store"
-	// FloorReadControlPlane holds the host state tree's read floor.
+	// FloorReadControlPlane holds the read floor of the host state tree and of
+	// the terminals of other programs.
 	FloorReadControlPlane FloorLayer = "read_control_plane"
 )
 
@@ -97,6 +99,8 @@ const (
 	opWrite
 	opWriteData
 	opUnlink
+	// opCreate decides what may newly take a name. Writing there is opWrite's.
+	opCreate
 )
 
 // fsMatch is one SBPL path filter. Deny filters carry the layer they protect.
@@ -105,7 +109,13 @@ type fsMatch struct {
 	subpath string
 	regex   string
 	except  []string
-	layer   FloorLayer
+	// extension narrows regex to the files macOS has marked with it for the
+	// process that asks.
+	extension string
+	layer     FloorLayer
+	// newFolder leaves an opCreate denial open to a new folder, which leads to
+	// an approved path below it.
+	newFolder bool
 }
 
 // fsRule is one SBPL filesystem block; later blocks override earlier ones.
@@ -197,6 +207,9 @@ func (r FilesystemRules) verdict(access FilesystemAccess, path, operation string
 
 func (r FilesystemRules) matches(m fsMatch, path string) bool {
 	switch {
+	case m.extension != "":
+		// Only the running process holds the mark.
+		return false
 	case m.literal != "":
 		return PathEqual(path, m.literal)
 	case m.regex != "":
@@ -254,4 +267,30 @@ func (r *FilesystemRules) compilePatterns() error {
 		}
 	}
 	return nil
+}
+
+// macOS keeps the terminals of every window and program of a user in one
+// directory, each open to all of the user's programs.
+const (
+	terminalPattern = "^/dev/ttys"
+	// allocatedTerminal marks a terminal for the process that allocated it and
+	// the processes that one starts.
+	allocatedTerminal = "com.apple.sandbox.pty"
+)
+
+// addTerminalRules lets a command open the terminal it was given and those it
+// allocates. Every other one belongs to another program or to the person, who
+// would see what is written to it and whose typing could be read from it, so
+// no grant opens it.
+func addTerminalRules(rules *FilesystemRules, given string) {
+	own := []fsMatch{{regex: terminalPattern, extension: allocatedTerminal}}
+	if given != "" {
+		own = append(own, fsMatch{literal: given})
+	}
+	rules.add(fsRule{op: opRead, matches: []fsMatch{{regex: terminalPattern, layer: FloorReadControlPlane}}})
+	rules.add(fsRule{op: opRead, allow: true, matches: own})
+	// Finding the name of a held terminal looks through all of them.
+	rules.add(fsRule{op: opReadMetadata, allow: true, matches: []fsMatch{{regex: terminalPattern}}})
+	rules.add(fsRule{op: opWrite, matches: []fsMatch{{regex: terminalPattern, layer: FloorControlPlane}}})
+	rules.add(fsRule{op: opWrite, allow: true, matches: own})
 }

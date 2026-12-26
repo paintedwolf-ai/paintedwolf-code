@@ -50,16 +50,20 @@ type Load struct {
 	// Identity binds the load to its catalog origin (empty for native tools,
 	// "mcp:<source_id>" for MCP tools) so collisions cannot inherit activation.
 	Identity string `json:"identity,omitempty"`
-	// RequestID is the monotonic activation sequence assigned when
-	// request_tools added or rebound this standing tool; retired automatically
-	// when the tool leaves standing.
-	RequestID uint64 `json:"-"`
+	// Joined is the event that added or rebound the tool. A restored load has none.
+	Joined Joining `json:"-"`
 }
 
-// ActivationRecord identifies one explicit successful request_tools activation
-// whose tools currently stand in the session.
+// Joining identifies one event that loaded tools: a request_tools call, or the
+// host's own loads for a turn.
+type Joining struct {
+	ID        uint64
+	Requested bool
+}
+
+// ActivationRecord lists the tools of one joining that still stand.
 type ActivationRecord struct {
-	ID    uint64
+	Joining
 	Tools []string
 }
 
@@ -114,9 +118,13 @@ type sessionLoads struct {
 	openingMessageID string
 	// kind is the current turn's decided kind, empty when undecided.
 	kind string
-	// activationSeq assigns a distinct monotonic ID to each successful
-	// request_tools activation that expands standing tools.
-	activationSeq uint64
+	// joinings numbers the events that load tools.
+	joinings uint64
+}
+
+func (s *sessionLoads) nextJoining(requested bool) Joining {
+	s.joinings++
+	return Joining{ID: s.joinings, Requested: requested}
 }
 
 // WithdrawalReason classifies why a standing tool was mandatorily withdrawn.
@@ -200,7 +208,7 @@ func (l *Ledger) RequiredActive(sessionID string) map[string]bool {
 			kept[name] = load
 		}
 	}
-	completeFamilies(kept, s.loadable, s.identities, s.openingMessageID)
+	completeFamilies(kept, s.loadable, s.identities, s.openingMessageID, Joining{})
 	if len(kept) == 0 {
 		return nil
 	}
@@ -224,7 +232,7 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.session(sessionID)
-	var requestID uint64
+	joining := s.nextJoining(true)
 	for _, name := range names {
 		if name = strings.TrimSpace(name); name != "" {
 			if s.surfaceKnown && !s.loadable[name] {
@@ -233,22 +241,18 @@ func (l *Ledger) Activate(sessionID string, names []string, need string) {
 			s.requested[name] = need
 			id := strings.TrimSpace(s.identities[name])
 			if cur, standing := s.standing[name]; !standing || cur.Source != SourceRequested || cur.Identity != id {
-				reqID := cur.RequestID
+				joined := cur.Joined
 				if !standing || cur.Identity != id {
-					if requestID == 0 {
-						s.activationSeq++
-						requestID = s.activationSeq
-					}
-					reqID = requestID
+					joined = joining
 				}
-				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID, Identity: id, RequestID: reqID}
+				s.standing[name] = Load{Tool: name, Source: SourceRequested, Need: need, Turn: s.openingMessageID, Identity: id, Joined: joined}
 			}
 		}
 	}
 }
 
-// StandingActivations returns the active request_tools activations bound to
-// current standing membership, bounded by the number of standing tools.
+// StandingActivations groups the standing tools by the event that loaded them,
+// oldest first.
 func (l *Ledger) StandingActivations(sessionID string) []ActivationRecord {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return nil
@@ -259,20 +263,20 @@ func (l *Ledger) StandingActivations(sessionID string) []ActivationRecord {
 	if s == nil || len(s.standing) == 0 {
 		return nil
 	}
-	byID := make(map[uint64][]string)
+	byJoining := make(map[Joining][]string)
 	for _, load := range s.standing {
-		if load.RequestID == 0 {
+		if load.Joined.ID == 0 {
 			continue
 		}
-		byID[load.RequestID] = append(byID[load.RequestID], load.Tool)
+		byJoining[load.Joined] = append(byJoining[load.Joined], load.Tool)
 	}
-	if len(byID) == 0 {
+	if len(byJoining) == 0 {
 		return nil
 	}
-	out := make([]ActivationRecord, 0, len(byID))
-	for id, tools := range byID {
+	out := make([]ActivationRecord, 0, len(byJoining))
+	for joining, tools := range byJoining {
 		sort.Strings(tools)
-		out = append(out, ActivationRecord{ID: id, Tools: tools})
+		out = append(out, ActivationRecord{Joining: joining, Tools: tools})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
@@ -375,15 +379,16 @@ func (l *Ledger) BeginTurn(sessionID string, opening TurnOpening, decision Decis
 			standing[name] = load
 		}
 	}
+	joining := s.nextJoining(false)
 	for tool, p := range decision.Tools {
 		if !s.loadable[tool] || !s.authorized[tool] {
 			continue
 		}
 		if _, kept := standing[tool]; !kept {
-			standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID, Identity: s.identities[tool]}
+			standing[tool] = Load{Tool: tool, Source: SourcePredicted, P: p, Turn: s.openingMessageID, Identity: s.identities[tool], Joined: joining}
 		}
 	}
-	completeFamilies(standing, s.loadable, s.identities, s.openingMessageID)
+	completeFamilies(standing, s.loadable, s.identities, s.openingMessageID, joining)
 	s.standing = standing
 	s.kind = decision.Kind
 	if decision.Failure.RequiresFullCatalog() || s.fullCatalog {
@@ -408,7 +413,7 @@ func (l *Ledger) BeginUndecidedTurn(sessionID string, opening TurnOpening) {
 			standing[name] = load
 		}
 	}
-	completeFamilies(standing, s.loadable, s.identities, s.openingMessageID)
+	completeFamilies(standing, s.loadable, s.identities, s.openingMessageID, s.nextJoining(false))
 	s.standing = standing
 	s.kind = ""
 	if s.fullCatalog {
