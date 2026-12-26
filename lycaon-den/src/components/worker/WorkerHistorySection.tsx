@@ -54,7 +54,6 @@ export function WorkerHistorySection(props: {
   const [before, setBefore] = createSignal<number | undefined>();
   const [beforeRound, setBeforeRound] = createSignal<number | undefined>();
   const [loading, setLoading] = createSignal(false);
-  const [loadingEarlier, setLoadingEarlier] = createSignal(false);
   const [expandedSummaries, setExpandedSummaries] = createSignal<Record<number, boolean>>({});
   const [highlightedKey, setHighlightedKey] = createSignal<string | null>(null);
   let sectionBodyEl: HTMLElement | undefined;
@@ -69,10 +68,15 @@ export function WorkerHistorySection(props: {
   const repliesWaiting = () => boardWorker()?.replies_waiting ?? 0;
   const messageHistoryRevision = () => boardWorker()?.message_history_revision ?? 0;
 
-  // Each request tracks its own error independently so loading earlier pages
-  // never hides a failed newest-page refresh, and vice versa.
   const [latestFailed, setLatestFailed] = createSignal(false);
-  const [earlierFailed, setEarlierFailed] = createSignal(false);
+  const [earlier, setEarlier] = createSignal<{
+    id: symbol;
+    status: "loading" | "failed";
+    before: number | undefined;
+    beforeRound: number | undefined;
+  }>();
+  const loadingEarlier = () => earlier()?.status === "loading";
+  const earlierFailed = () => earlier()?.status === "failed";
   const [retries, setRetries] = createSignal(0);
 
   const refreshKey = createMemo(() => {
@@ -95,8 +99,6 @@ export function WorkerHistorySection(props: {
   let appliedTarget = "";
   let appliedRevision: number | undefined;
   let appliedRounds = false;
-  let historyGeneration = 0;
-  let earlierRequestSeq = 0;
   // Fetch when the request's facts change, not when the roster delivers a new row object.
   const historyRequest = createMemo(() => {
     const pid = projectId();
@@ -115,11 +117,8 @@ export function WorkerHistorySection(props: {
       appliedTarget = targetKey;
       appliedRevision = undefined;
       appliedRounds = false;
-      historyGeneration += 1;
-      earlierRequestSeq += 1;
-      setLoadingEarlier(false);
+      setEarlier(undefined);
       setLatestFailed(false);
-      setEarlierFailed(false);
       setRounds([]);
       props.onRoundsChange?.([]);
       props.onBriefChange?.(undefined);
@@ -142,10 +141,8 @@ export function WorkerHistorySection(props: {
         const resetMessages = appliedRevision === undefined || revision !== appliedRevision;
         const resetRounds = !appliedRounds;
         if (resetMessages) {
-          historyGeneration += 1;
-          earlierRequestSeq += 1;
-          setLoadingEarlier(false);
-          setEarlierFailed(false);
+          // A message revision invalidates only the message cursor, even on a combined page.
+          setEarlier((prev) => prev?.beforeRound ? { ...prev, before: undefined } : undefined);
         }
         appliedRevision = revision;
         appliedRounds = true;
@@ -186,23 +183,22 @@ export function WorkerHistorySection(props: {
     const target = workerTarget();
     const client = getLycaonClient();
     if (!pid || !sid || !target || !client || loadingEarlier() || !hasMoreEarlier()) return;
-    const reqTarget = `${pid}|${sid}|${target}`;
-    const reqGeneration = historyGeneration;
-    const reqSeq = ++earlierRequestSeq;
-    const reqBefore = (before() ?? 0) > 0 ? before() : undefined;
-    const reqBeforeRound = (beforeRound() ?? 0) > 0 ? beforeRound() : undefined;
-    setEarlierFailed(false);
-    setLoadingEarlier(true);
+    const id = Symbol();
+    const cursors = {
+      before: (before() ?? 0) > 0 ? before() : undefined,
+      beforeRound: (beforeRound() ?? 0) > 0 ? beforeRound() : undefined,
+    };
+    setEarlier({ id, status: "loading", ...cursors });
     try {
       const page = await client.getWorkerHistory(pid, {
         sessionId: sid,
         worker: target,
-        before: reqBefore,
-        beforeRound: reqBeforeRound,
+        ...cursors,
         limit: WORKER_HISTORY_PAGE_LIMIT,
       });
-      if (reqGeneration !== historyGeneration || reqTarget !== appliedTarget) return;
-      if (reqBeforeRound !== undefined) {
+      const current = earlier();
+      if (current?.id !== id) return;
+      if (current.beforeRound !== undefined) {
         setRounds((prev) => {
           const next = mergeWorkerHistoryRounds(prev, page.rounds ?? []);
           props.onRoundsChange?.(next);
@@ -210,14 +206,13 @@ export function WorkerHistorySection(props: {
         });
         setBeforeRound(page.before_round);
       }
-      if (reqBefore !== undefined) {
+      if (current.before !== undefined) {
         setMessages((prev) => mergeWorkerHistoryMessages(prev, page.messages ?? []));
         setBefore(page.before);
       }
+      setEarlier(undefined);
     } catch {
-      if (reqSeq === earlierRequestSeq) setEarlierFailed(true);
-    } finally {
-      if (reqSeq === earlierRequestSeq) setLoadingEarlier(false);
+      setEarlier((prev) => prev?.id === id ? { ...prev, status: "failed" } : prev);
     }
   };
 
