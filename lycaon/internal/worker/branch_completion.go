@@ -76,39 +76,50 @@ type keptChanges struct {
 	// unsaved is why no checkpoint could take the changes yet. The workspace stays, and
 	// KeepEndedChanges tries again.
 	unsaved error
+	// recoveryRecord names the recovery record holding the stopped round's
+	// files when its workspace was released without publishing a checkpoint.
+	recoveryRecord string
 }
 
-func (k keptChanges) any() bool { return k.checkpointID != "" || k.unsaved != nil }
+func (k keptChanges) any() bool            { return k.checkpointID != "" || k.unsaved != nil }
+func (k keptChanges) keepsWorkspace() bool { return k.unsaved != nil && k.checkpointID == "" }
 
-// record states in a result why its changes are not saved.
+// record states in a result why its changes are not saved or which recovery record holds them.
 func (k keptChanges) record(result *api.WorkerResult) {
-	if k.unsaved != nil && result != nil {
+	if result == nil {
+		return
+	}
+	if k.unsaved != nil {
 		result.UnsavedChanges = k.unsaved.Error()
+	} else if k.recoveryRecord != "" {
+		result.UnsavedChanges = fmt.Sprintf("changes saved in recovery record %s", k.recoveryRecord)
 	}
 }
 
 // keepChanges publishes the checkpoint of a write round that ends without delivering, so its changes
-// stay under its result. The round's view must still be held.
+// stay under its result. As long as the branch still has a view to capture from, changes are
+// captured fresh so edits made after an earlier checkpoint are never dropped. An already-published
+// unsettled checkpoint stands in only when no view remains to capture from.
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (keptChanges, error) {
 	if task == nil || !task.EffectiveScope().IsWrite() || strings.TrimSpace(task.WorkspaceRoot) == "" ||
 		strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 		return keptChanges{}, nil
 	}
-	// Always check first whether an earlier attempt to end this round already
-	// published a checkpoint, for both materialized and mounted workspaces.
-	settled, err := b.settledCheckpoints(ctx, task.ID)
-	if err != nil {
-		return keptChanges{}, err
-	}
-	checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, task.ID, settled)
-	if err != nil {
-		workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
-		return keptChanges{unsaved: err}, nil
-	}
-	if checkpointID != "" {
-		return keptChanges{checkpointID: checkpointID}, nil
-	}
 	if !workspace.BranchHasView(task.WorkspaceRoot) {
+		// Nothing remains to capture from; reuse an unsettled checkpoint that
+		// this round already published if one exists.
+		settled, err := b.settledCheckpoints(ctx, task.ID)
+		if err != nil {
+			return keptChanges{}, err
+		}
+		checkpointID, err := workspace.UnsettledCheckpoint(task.WorkspaceRoot, task.ID, settled)
+		if err != nil {
+			workerWorkspaceLog.Warn("ended round's checkpoint could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
+			return keptChanges{unsaved: err}, nil
+		}
+		if checkpointID != "" {
+			return keptChanges{checkpointID: checkpointID}, nil
+		}
 		kind, err := workspace.ReadBranchKind(task.WorkspaceRoot)
 		if err != nil {
 			workerWorkspaceLog.Warn("ended round's workspace kind could not be read", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
@@ -140,7 +151,7 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) (
 	if _, status, _, err := b.resolveWriteCompletionTarget(ctx, task, api.WorkerResult{}); err != nil || status != api.WorkerMergeStatusPending {
 		return keptChanges{}, err
 	}
-	checkpointID, err = publishRound(ctx, task)
+	checkpointID, err := publishRound(ctx, task)
 	if err != nil {
 		workerWorkspaceLog.Warn("ended round's changes stay in its workspace: they could not be published", "job_id", task.ID, "workspace", task.WorkspaceRoot, "error", err)
 	}

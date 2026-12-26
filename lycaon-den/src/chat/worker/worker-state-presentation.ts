@@ -139,8 +139,8 @@ export function workerDispositionPresentation(
 export function workerKeptChangesLine(
   worker?: Pick<WorkerTask, "kept_workspace" | "result">,
 ): string | undefined {
-  if (!worker?.kept_workspace) return undefined;
-  const reason = clipOneLine(worker.result?.unsaved_changes, 160);
+  const reason = clipOneLine(worker?.result?.unsaved_changes, 160);
+  if (!worker?.kept_workspace) return reason || undefined;
   const line = `Changes are still in ${worker.kept_workspace}`;
   return reason ? `${line} · ${reason}` : line;
 }

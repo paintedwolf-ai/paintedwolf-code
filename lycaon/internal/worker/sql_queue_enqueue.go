@@ -276,8 +276,10 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 		return err
 	}
 	if rel.Files == workspace.StoppedFilesRecovery && rel.RecoveryRecord != "" {
-		// Files moved to a recovery record do not stay unsaved in the workspace.
+		// Files moved to a recovery record do not stay unsaved in the workspace,
+		// but the result still names the recovery record so the user can find them.
 		kept.unsaved = nil
+		kept.recoveryRecord = rel.RecoveryRecord
 	}
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {

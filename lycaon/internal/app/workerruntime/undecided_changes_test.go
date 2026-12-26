@@ -341,16 +341,28 @@ func TestARepeatedStopKeepsWhatTheFirstOnePublished(t *testing.T) {
 				t.Fatal("first stop did not record a published checkpoint")
 			}
 
-			// Refuse every further publication before retrying the stop; the
-			// repeated stop must reuse firstCheckpoint as the round's result.
+			// Refuse every further publication before retrying the stop.
 			refusePublish = true
 			_, err = w.database.ExecContext(t.Context(), `DROP TRIGGER refuse_the_stop`)
 			testutil.FailErr(t, "repair the store", err)
 			testutil.FailErr(t, "stop again", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
-			var recordedCheckpoint string
-			testutil.FailErr(t, "read round checkpoint", w.database.QueryRowContext(t.Context(), `SELECT checkpoint_id FROM worker_rounds WHERE job_id = ?`, round.ID).Scan(&recordedCheckpoint))
-			if recordedCheckpoint != firstCheckpoint {
-				t.Fatalf("recorded checkpoint = %q, want first checkpoint %q", recordedCheckpoint, firstCheckpoint)
+			if kind == "mounted" {
+				// Mounted view was released on the first stop, so nothing remains
+				// to capture from and firstCheckpoint stands in.
+				var recordedCheckpoint string
+				testutil.FailErr(t, "read round checkpoint", w.database.QueryRowContext(t.Context(), `SELECT checkpoint_id FROM worker_rounds WHERE job_id = ?`, round.ID).Scan(&recordedCheckpoint))
+				if recordedCheckpoint != firstCheckpoint {
+					t.Fatalf("recorded checkpoint = %q, want first checkpoint %q", recordedCheckpoint, firstCheckpoint)
+				}
+			} else {
+				// Copied folder still exists on disk: when re-publishing fails,
+				// the old checkpoint does not stand in as complete; unsaved + folder stay.
+				got, ok := w.engine.Queue.Get(round.ID)
+				if !ok || got.MergeStatus != api.WorkerMergeStatusAborted || got.KeptWorkspace == "" || got.Result == nil || got.Result.UnsavedChanges == "" {
+					t.Fatalf("copied stop with refused publish = %+v, want kept workspace and unsaved reason", got)
+				}
+				refusePublish = false
+				testutil.FailErr(t, "settle kept changes once publish works", w.engine.Queue.Branches.KeepEndedChanges(t.Context(), round.WorkspaceRoot))
 			}
 			if got := w.land(w.lanes, round); got != "stopped edit\n" {
 				t.Fatalf("landed %q", got)
@@ -414,5 +426,97 @@ func TestStoppedCopyWithUnreadableStatManifestOffersChangesOnNextStart(t *testin
 	}
 	if got := w.land(w.lanes, round); got != edit {
 		t.Fatalf("landed %q, want %q", got, edit)
+	}
+}
+
+// TestEditsAfterPublishedCheckpointAreCapturedOnEnd verifies that when a round
+// publishes a checkpoint and then continues under the same job ID (after a
+// commit failure, a decision suspension, or a lost claim), ending the round by
+// stop or failure captures any later edits instead of reusing the stale
+// checkpoint, and keeps unsaved + folder if the fresh publication fails.
+func TestEditsAfterPublishedCheckpointAreCapturedOnEnd(t *testing.T) {
+	const (
+		firstEdit  = "first edit\n"
+		secondEdit = "second edit after checkpoint\n"
+	)
+	for _, kind := range []string{"copied", "mounted"} {
+		for _, afterPublish := range []string{"commit_fails", "decision_suspends", "claim_lost"} {
+			for _, moreEdits := range []bool{false, true} {
+				for _, endMode := range []string{"stop", "fail"} {
+					restarts := []bool{false}
+					if kind == "copied" {
+						restarts = []bool{false, true}
+					}
+					for _, withRestart := range restarts {
+						name := fmt.Sprintf("%s/%s/more=%v/%s/restart=%v", kind, afterPublish, moreEdits, endMode, withRestart)
+						t.Run(name, func(t *testing.T) {
+							f := newEngineFixture(t)
+							if kind == "mounted" {
+								f.selector = mountedSelector()
+							} else {
+								f.selector = materializedSelector()
+							}
+							f.boot()
+							w := f.newLaneWorker()
+							round := w.startRound("job-1")
+							applyEdit := func(body string) {
+								if kind == "mounted" {
+									mutate(t, w.liveView(round.WorkspaceRoot), body)
+								} else {
+									writeTreeFile(t, round.WorkspaceRoot, "app.txt", body)
+								}
+							}
+							applyEdit(firstEdit)
+
+							// Simulate an earlier publication for this same job ID that did
+							// not settle the round (commit failed, decision suspended, or claim lost).
+							firstCP, err := workspace.PublishRoundCheckpoint(t.Context(), round.WorkspaceRoot, round.ID)
+							testutil.FailErr(t, "first publish", err)
+							if firstCP == "" {
+								t.Fatal("expected non-empty first checkpoint")
+							}
+							switch afterPublish {
+							case "decision_suspends":
+								_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'held' WHERE id = ?`, round.ID)
+								testutil.FailErr(t, "suspend job", err)
+								_, err = w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET status = 'running' WHERE id = ?`, round.ID)
+								testutil.FailErr(t, "resume job", err)
+							case "claim_lost":
+								_, err := w.database.ExecContext(t.Context(), `UPDATE worker_jobs SET claim_token = 'reclaimed-token', attempt = attempt + 1 WHERE id = ?`, round.ID)
+								testutil.FailErr(t, "reclaim job", err)
+								round.ClaimLease.ClaimToken = "reclaimed-token"
+							case "commit_fails":
+								// Job stayed running after publication failed to commit.
+							}
+
+							if withRestart {
+								w.boot()
+								w.bindRecords()
+								testutil.FailErr(t, "recover after restart", w.engine.RecoverWorkerViews(t.Context()))
+							}
+							want := firstEdit
+							if moreEdits {
+								applyEdit(secondEdit)
+								want = secondEdit
+							}
+
+							if endMode == "stop" {
+								testutil.FailErr(t, "stop round", w.engine.Queue.Cancel(t.Context(), round.ID, nil))
+							} else {
+								won, err := w.engine.Queue.Fail(t.Context(), round, errors.New("round failed"))
+								testutil.FailErr(t, "fail round", err)
+								if !won {
+									t.Fatal("fail did not win")
+								}
+							}
+
+							if got := w.land(w.lanes, round); got != want {
+								t.Fatalf("landed %q, want %q", got, want)
+							}
+						})
+					}
+				}
+			}
+		}
 	}
 }
