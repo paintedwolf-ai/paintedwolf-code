@@ -14,7 +14,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -306,7 +305,7 @@ func (r *applyRun) stage(sections []*applySection) error {
 	if err != nil {
 		return err
 	}
-	result, err := native.GitMutations{Git: r.p.owners.Git, Boundary: r.p.owners.Boundary, PrivateGit: r.p.owners.PrivateGit}.Operate(r.ctx, tc, git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
+	result, err := r.p.mutations().Operate(r.ctx, tc, git.OperationRequest{Kind: "stage", Entries: entries, Paths: paths})
 	if result.Attempted {
 		r.effects++
 	}

@@ -17,12 +17,8 @@ import (
 // Restore restores explicit active-root paths in the index, the work tree or
 // both after host review, returning the restored paths.
 func (m GitMutations) Restore(ctx context.Context, tctx tools.ToolContext, opts git.GitRestoreOpts) (paths []string, err error) {
-	gitRoot, finish, managed, prepErr := tools.PrepareGitView(ctx, tctx, m.PrivateGit)
-	if prepErr != nil {
-		return nil, prepErr
-	}
-	defer func() { err = tools.FinishGitView(finish, err) }()
-	if err := workerGitPrecondition(tctx, managed); err != nil {
+	gitRoot, err := m.View.MutationRoot(tctx)
+	if err != nil {
 		return nil, err
 	}
 	gitPaths := make([]string, 0, len(opts.Paths))
@@ -100,12 +96,8 @@ type GitCommitRequest struct {
 
 // Commit admits, records and creates or amends one commit.
 func (m GitMutations) Commit(ctx context.Context, tc tools.ToolContext, request GitCommitRequest) (hash string, staging git.CommitStaging, err error) {
-	cwd, finish, managed, prepErr := tools.PrepareGitView(ctx, tc, m.PrivateGit)
-	if prepErr != nil {
-		return "", git.CommitStaging{}, prepErr
-	}
-	defer func() { err = tools.FinishGitView(finish, err) }()
-	if err := workerGitPrecondition(tc, managed); err != nil {
+	cwd, err := m.View.MutationRoot(tc)
+	if err != nil {
 		return "", git.CommitStaging{}, err
 	}
 	switch {

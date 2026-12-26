@@ -13,42 +13,53 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// PrepareGitView checks the requested directory against the job's recorded
-// branch. A Git command can change directories, never branch identity.
-func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Manager) (string, func() error, bool, error) {
-	root := HostWriteRoot(tc)
-	if tc.Identity.WorkerJobID != "" && tc.Source.WorkerBranchRoot != "" && tc.Source.WorkerBranchID == "" {
-		return "", nil, false, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+// GitView binds one command to the worker folder selected before launch.
+type GitView struct {
+	dir, branch, root string
+}
+
+// MutationRoot checks the repository chosen by the command against its prepared view.
+func (v GitView) MutationRoot(tc ToolContext) (string, error) {
+	if tc.Identity.WorkerJobID == "" {
+		return HostWriteRoot(tc), nil
 	}
-	if tc.Source.WorkerBranchRoot != "" && len(tc.Source.Roots) > 1 {
+	if v.dir == "" || v.branch != tc.Source.WorkerBranchID || v.root != tc.Source.ActiveRootID {
+		return "", gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+	}
+	return v.dir, nil
+}
+
+// PrepareGitView opens the addressed root once for all operations in the command.
+func PrepareGitView(ctx context.Context, tc ToolContext, manager *privategit.Manager) (GitView, func() error, error) {
+	root := HostWriteRoot(tc)
+	if tc.Source.WorkerBranchID == "" || tc.Source.WorkerBranchRoot == "" {
+		return GitView{}, nil, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+	}
+	if len(tc.Source.Roots) > 1 {
 		rel, _, err := projectroot.WorkerBranchRelative(tc.Source.Roots, tc.Source.ActiveRootID, ".")
 		if err != nil {
-			return "", nil, false, gitViewError("git_view_unavailable", err)
+			return GitView{}, nil, gitViewError("git_view_unavailable", err)
 		}
 		root = filepath.Join(root, rel)
 	}
 	dir, finish, managed, err := privategit.PrepareManagerViewOperation(ctx, manager, root, tc.Source.WorkerBranchID)
 	if err != nil {
-		return "", nil, managed, gitViewError("git_view_unavailable", err)
+		return GitView{}, nil, gitViewError("git_view_unavailable", err)
 	}
-	return dir, func() error {
+	if !managed {
+		return GitView{}, nil, gitViewError("git_view_unavailable", privategit.ErrIdentityMismatch)
+	}
+	view := GitView{dir: dir, branch: tc.Source.WorkerBranchID, root: tc.Source.ActiveRootID}
+	return view, func() error {
 		if err := finish(); err != nil {
 			return gitViewError("git_view_sync_failed", err)
 		}
 		return nil
-	}, managed, nil
+	}, nil
 }
 
 func gitViewError(reason string, cause error) error {
 	return errors.Join(&toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": reason, reason: true}}, cause)
-}
-
-// FinishGitView keeps a failed synchronization visible even if Git also failed.
-func FinishGitView(finish func() error, prior error) error {
-	if err := finish(); err != nil {
-		return errors.Join(err, prior)
-	}
-	return prior
 }
 
 // GitHistoryContext supplies invocation identity without teaching Git about tools.

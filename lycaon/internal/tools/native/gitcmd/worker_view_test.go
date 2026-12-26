@@ -51,7 +51,7 @@ func TestWorkerGitRetainsOnceAfterTheCommandEvenOnFailure(t *testing.T) {
 
 	for _, args := range [][]string{
 		{"status"}, {"add", "new.txt"}, {"commit", "-m", "worker", "--", "new.txt"},
-		{"restore", "--", "a.txt"}, {"checkout", "absent-branch"},
+		{"restore", "--", "a.txt"}, {"checkout", "-b", "draft"}, {"checkout", "absent-branch"},
 	} {
 		calls = 0
 		got := h.exec(append([]string{"git"}, args...)...)
@@ -59,6 +59,9 @@ func TestWorkerGitRetainsOnceAfterTheCommandEvenOnFailure(t *testing.T) {
 		if calls != 1 || !errors.Is(got.err, fault) || reject == nil || reject.Data["reason"] != "git_view_sync_failed" || got.result.EffectCertainty != toolcontract.EffectUnknown {
 			t.Errorf("%v: %d retention calls, result %+v, error %v", args, calls, got.result, got.err)
 		}
+	}
+	if branch := strings.TrimSpace(h.git("branch", "--show-current")); branch != "draft" {
+		t.Fatalf("checked out branch = %q", branch)
 	}
 	if body := h.git("show", "HEAD:new.txt"); body != "untracked\n" {
 		t.Fatalf("committed file = %q", body)

@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 
 	"github.com/lycaon/lycaon/internal/git"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -21,9 +20,9 @@ import (
 // host review of every file effect, source history, and the Git owner's
 // rehearsed, revalidated operation.
 type GitMutations struct {
-	Git        git.GitManager
-	Boundary   *sandbox.Boundary
-	PrivateGit *privategit.Manager
+	Git      git.GitManager
+	Boundary *sandbox.Boundary
+	View     tools.GitView
 	// BeforeWorktree publishes admitted inputs before Git inspects the tree.
 	BeforeWorktree func(context.Context) error
 }
@@ -32,12 +31,8 @@ type GitMutations struct {
 // precondition refusal returns before any effect; an attempted operation
 // returns its observed result, with an error only when Git could not finish.
 func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git.OperationRequest) (result git.OperationResult, err error) {
-	cwd, finish, managed, prepErr := tools.PrepareGitView(ctx, tc, m.PrivateGit)
-	if prepErr != nil {
-		return git.OperationResult{}, prepErr
-	}
-	defer func() { err = tools.FinishGitView(finish, err) }()
-	if err := workerGitPrecondition(tc, managed); err != nil {
+	cwd, err := m.View.MutationRoot(tc)
+	if err != nil {
 		return git.OperationResult{}, err
 	}
 	root, err := projectpaths.ResolveGitStage(ctx, m.Boundary, tc, ".")
@@ -64,7 +59,7 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		return git.OperationResult{}, historyErr
 	}
 	target := root.Abs
-	if managed {
+	if tc.Identity.WorkerJobID != "" {
 		target = cwd
 	}
 	req.BeforeWorktree = m.BeforeWorktree
@@ -81,15 +76,6 @@ func (m GitMutations) Operate(ctx context.Context, tc tools.ToolContext, req git
 		tc.RecordSourcePath(path, api.NavigationEntryKindFile)
 	}
 	return result, err
-}
-
-// workerGitPrecondition admits a worker's Git only through its managed prepared view. A session has
-// no such constraint: its repository effects run in its own addressed root.
-func workerGitPrecondition(tc tools.ToolContext, managed bool) error {
-	if tc.Identity.WorkerJobID == "" || managed {
-		return nil
-	}
-	return &toolrejection.ToolReject{Code: policycode.GitOperationPrecondition, Data: map[string]any{"reason": "addressed_session_required", "git_addressed_session_required": true}}
 }
 
 func assertGitOperationPath(ctx context.Context, boundary *sandbox.Boundary, tc tools.ToolContext, path, tool string) error {
