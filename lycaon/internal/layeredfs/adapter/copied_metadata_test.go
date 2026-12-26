@@ -107,3 +107,28 @@ func TestCopyUsesTheSurveyedFolderAndAllowsExpiredLogs(t *testing.T) {
 		t.Fatalf("expired log in new copy: %v", err)
 	}
 }
+
+func TestLinkedRepositoryMustOwnTheOpenWorktreeFolder(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	testutil.FailErr(t, "resolve fixture", err)
+	testutil.FailErr(t, "seed", os.WriteFile(filepath.Join(base, "file"), []byte("base"), 0o644))
+	gittest.InitCommit(t, base, "base")
+	tree := filepath.Join(base, "linked")
+	gittest.Run(t, base, "worktree", "add", "-b", "linked", tree)
+	admin := filepath.Join(base, ".git", "worktrees", "linked")
+	git, err := openSeedFolder(admin)
+	testutil.FailErr(t, "open worktree", err)
+	held := &seedGitSource{git: git, common: git}
+	defer held.close()
+
+	// Both folders carry valid markers. Only one still belongs to the repository.
+	moved := filepath.Join(base, "old")
+	testutil.FailErr(t, "move worktree metadata", os.Rename(admin, moved))
+	testutil.FailErr(t, "replace worktree metadata", os.CopyFS(admin, os.DirFS(moved)))
+	spec := SeedGitRepoSpec{SourceGitPath: filepath.Join(tree, ".git"), IsGitlink: true}
+	err = held.authorize(spec, []string{tree})
+	var refused *AdapterError
+	if !errors.As(err, &refused) || refused.ReasonCode != ReasonUnauthorizedRoot || errors.Is(err, errExternalGitlink) {
+		t.Fatalf("worktree no longer in this repository returned %v", err)
+	}
+}
