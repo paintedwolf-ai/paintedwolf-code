@@ -292,7 +292,7 @@ func TestGzipSourceChangedBetweenPublishAndRemove(t *testing.T) {
 
 	r := h.run("", "gzip", "a.txt")
 	if !mutated {
-		t.Fatal("post-publish hook did not fire for a.txt.gz")
+		t.Fatalf("post-publish hook did not fire for a.txt.gz (status=%d err=%v stderr=%q)", r.result.Status, r.err, r.stderr)
 	}
 	if r.err == nil {
 		t.Fatal("gzip succeeded after source changed between publish and remove, want revision conflict")
@@ -356,6 +356,10 @@ func TestGzipAndGunzipPreserveUnsavedEditorText(t *testing.T) {
 
 	gz := h.run("", "gzip", "a.txt")
 	if gz.err != nil || gz.result.Status != 0 {
+		var conflict *native.ExecutionRevisionConflict
+		if errors.As(gz.err, &conflict) {
+			t.Fatalf("gzip a.txt with unsaved text failed: status=%d err=%v pinned=%+v current=%+v cause=%v stderr=%q", gz.result.Status, gz.err, conflict.Pinned, conflict.Current, conflict.Cause, gz.stderr)
+		}
 		t.Fatalf("gzip a.txt with unsaved text failed: status=%d err=%v stderr=%q", gz.result.Status, gz.err, gz.stderr)
 	}
 	if !h.absent("a.txt") {

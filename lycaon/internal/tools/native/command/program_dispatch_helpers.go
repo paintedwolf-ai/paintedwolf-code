@@ -37,7 +37,15 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	sort.Strings(entries)
 	child := commandprogram.NextExecution(parent.Invocation, parent.Invocation.Identity.NodeID, parent.Invocation.Span)
 	child.Scope = parent.Invocation.Scope
-	request := commandprogram.OperationRequest{Wait: parent.Wait, Invocation: child, OperationID: argv[0].Value, Statement: parent.Statement, Argv: argv, Environment: entries, Exported: parent.Exported, Process: parent.Process, Pipeline: parent.Pipeline}
+	request := parent
+	request.Invocation = child
+	request.OperationID = argv[0].Value
+	request.Argv = argv
+	request.Environment = entries
+	request.StreamPreparation = nil
+	request.EffectMode = ""
+	request.ReviewedInputs = nil
+	request.Gap = nil
 	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name

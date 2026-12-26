@@ -308,6 +308,20 @@ func removeAgentPathExpected(ctx context.Context, tctx tools.ToolContext, target
 	return removeAgentPathWithExpected(ctx, tctx, target, memory, expected, nil)
 }
 
+func currentDiskRevision(role toolcontract.RevisionRole, rootID, rel, sha string, size int64) toolcontract.ExecutionRevision {
+	return toolcontract.ExecutionRevision{
+		Role:           role,
+		Mode:           toolcontract.PublishedDiskRevision,
+		Basis:          toolcontract.CapturedRevision,
+		RootID:         rootID,
+		Path:           rel,
+		DiskSHA256:     sha,
+		Representation: toolcontract.OriginalEncodedBytes,
+		ContentSHA256:  sha,
+		ContentBytes:   size,
+	}
+}
+
 func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
 	return removeAgentPathWithExpected(ctx, tctx, target, memory, nil, onRemoved)
 }
@@ -334,19 +348,9 @@ func removeAgentPathWithExpected(ctx context.Context, tctx tools.ToolContext, ta
 	if expected != nil {
 		if before.isDir || before.isLink || before.sha256 != expected.ContentSHA256 || before.size != expected.ContentBytes {
 			return &ExecutionRevisionConflict{
-				Path:   display,
-				Pinned: *expected,
-				Current: toolcontract.ExecutionRevision{
-					Role:           expected.Role,
-					Mode:           toolcontract.PublishedDiskRevision,
-					Basis:          toolcontract.CapturedRevision,
-					RootID:         expected.RootID,
-					Path:           expected.Path,
-					DiskSHA256:     before.sha256,
-					Representation: toolcontract.OriginalEncodedBytes,
-					ContentSHA256:  before.sha256,
-					ContentBytes:   before.size,
-				},
+				Path:    display,
+				Pinned:  *expected,
+				Current: currentDiskRevision(expected.Role, expected.RootID, expected.Path, before.sha256, before.size),
 			}
 		}
 	}
