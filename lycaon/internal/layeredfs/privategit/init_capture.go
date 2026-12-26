@@ -441,7 +441,7 @@ func stageCapturedIndex(gitRoot, stageRoot *os.Root, gitDir string, present bool
 	if err := stageRoot.WriteFile("index", idxBytes, 0o644); err != nil {
 		return "", err
 	}
-	// Keep the source index timestamp so Git re-hashes same-second same-size edits under checkStat=minimal.
+	// Preserve the source index timestamp for Git’s racy-entry check.
 	if err := stageRoot.Chtimes("index", idxInfo.ModTime(), idxInfo.ModTime()); err != nil {
 		return "", err
 	}

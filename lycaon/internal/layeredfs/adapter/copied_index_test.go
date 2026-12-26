@@ -39,6 +39,8 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 				testutil.FailErr(t, "set version time", os.Chtimes(path, at, at))
 			}
 			write("initial", 0)
+			testutil.FailErr(t, "declare line endings", os.WriteFile(filepath.Join(trunk, ".gitattributes"), []byte("lines text eol=crlf\n"), 0o644))
+			testutil.FailErr(t, "write checkout lines", os.WriteFile(filepath.Join(trunk, "lines"), []byte("first\r\nsecond\r\n"), 0o644))
 			gittest.InitCommit(t, trunk, "base")
 			write("next", time.Second/4)
 			git(trunk, "add", "file")
@@ -51,6 +53,9 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 			testutil.FailErr(t, "set index time", os.Chtimes(index, later, later))
 			check := func(dir string) {
 				t.Helper()
+				if normalized := git(dir, "show", ":lines"); normalized != "first\nsecond\n" {
+					t.Fatalf("normalized lines = %q", normalized)
+				}
 				staged := git(dir, "show", ":file")
 				actual, err := os.ReadFile(filepath.Join(dir, "file"))
 				testutil.FailErr(t, "read worktree", err)
@@ -75,7 +80,20 @@ func TestCopiedIndexPreservesBothVersionsOfAFile(t *testing.T) {
 				Repos: []privategit.SeededRepo{{RepoRel: ".", PrivateGitDir: seed.PrivateMetaDir}},
 			}))
 			defer func() { _ = mgr.ReleaseView(view.ViewID) }()
-			check(view.PrimaryWorkPath)
+			root := view.PrimaryWorkPath
+			check(root)
+			testutil.FailErr(t, "stage worker version", os.WriteFile(filepath.Join(root, "file"), []byte("work"), 0o644))
+			before := later.Add(time.Second)
+			target := filepath.Join(root, "file")
+			testutil.FailErr(t, "set worker version time", os.Chtimes(target, before, before))
+			git(root, "add", "file")
+			after := before.Add(time.Second / 2)
+			testutil.FailErr(t, "write worker edit", os.WriteFile(target+".new", []byte("more"), 0o644))
+			testutil.FailErr(t, "set worker edit time", os.Chtimes(target+".new", after, after))
+			testutil.FailErr(t, "replace worker file", os.Rename(target+".new", target))
+			if staged, status := git(root, "show", ":file"), git(root, "status", "--porcelain"); staged != "work" || status != "MM file\n" {
+				t.Fatalf("worker staged %q, status %q", staged, status)
+			}
 			check(trunk)
 		})
 	}

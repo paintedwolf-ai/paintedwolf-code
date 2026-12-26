@@ -13,12 +13,7 @@ import (
 var ErrSourceConfigUnreadable = errors.New("privategit: source repository config is not valid Git config")
 
 // privateGitBaseConfig is the host's own setting for every private repository.
-// A view's files carry the source's size and modification time but their own inode and change
-// time, so the index trusts only the first two; otherwise a worker's first status reads every file.
-// Git still re-reads an entry whose time is not older than the index, so an edit in the second the
-// index was written is caught. A change that keeps both the size and the whole-second time, such as
-// a same-size replacement that restores the old timestamp, is not.
-const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n\tcheckStat = minimal\n\ttrustctime = false\n[gc]\n\tauto = 0\n"
+const privateGitBaseConfig = "[core]\n\tbare = false\n\tlogallrefupdates = true\n[gc]\n\tauto = 0\n"
 
 // SanitizeGitConfig rewrites a source repository's config for a private repository: it keeps
 // only the keys config.PrivateGitConfig allows, written out afresh, then the host's base settings.
