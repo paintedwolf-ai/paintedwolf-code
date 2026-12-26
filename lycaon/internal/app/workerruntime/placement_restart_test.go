@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -44,16 +45,16 @@ func TestOfflineWorkerStartup(t *testing.T) {
 		return
 	}
 	f := restartFixture(t, volume.Dir(t, "project"))
-	task := f.claimMountedWorker()
-	journalFromBranch(f, task)
+	task := f.claimDefaultWorker()
 	if enginepaths.WorkerPlacementFolderOf(task.WorkspaceRoot) == "" {
 		t.Fatal("worker was not placed on the second volume")
 	}
-	journal, err := f.engine.Recovery.LoadWorkerJournal(task.ID)
-	testutil.FailErr(t, "journal", err)
-	journal.ViewID = "rebuilt-view"
+	journal := recovery.WorkerLifecycleJournal{
+		WorkerID: task.ID, ViewID: "rebuilt-view", TaskID: task.ID, ProjectID: task.ProjectID,
+		AdapterID: adapter.AdapterFUSELinux, BootID: "test-boot",
+	}
 	testutil.FailErr(t, "record rebuilt view", f.engine.Recovery.SaveWorkerJournal(journal))
-	journal, err = f.engine.Recovery.LoadWorkerJournal(task.ID)
+	journal, err := f.engine.Recovery.LoadWorkerJournal(task.ID)
 	testutil.FailErr(t, "read rebuilt journal", err)
 	dir := filepath.Join(f.engine.BranchRoot, ".adapter", filepath.Base(filepath.Dir(task.WorkspaceRoot)), journal.ViewID)
 	testutil.FailErr(t, "record rebuilt connection", adapter.WriteRecordedConnection(dir, adapter.RecordedConnection{
@@ -62,6 +63,10 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	}))
 	before, err := adapter.LoadRecordedConnections(dir)
 	testutil.FailErr(t, "connections before startup", err)
+	testutil.FailErr(t, "adopt rebuilt view", f.engine.Recovery.AdoptRecordedView(recovery.RecordedView{
+		WorkerID: task.ID, ViewID: journal.ViewID, TaskID: task.ID, ProjectID: task.ProjectID,
+		AdapterID: adapter.AdapterFUSELinux, Mounted: true, Connections: before, RuntimeViewDir: dir,
+	}))
 	fseffect.ReleaseCachedParents(volume.Root)
 	volume.Eject(t)
 	next := f.boot()
@@ -249,4 +254,22 @@ func TestReturningWorkerVolume(t *testing.T) {
 	claimed, err := next.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
 	testutil.FailErr(t, "resume with the disk back", err)
 	assertBranchBytes(t, claimed.WorkspaceRoot, "kept")
+}
+
+func TestDestroyMissingProject(t *testing.T) {
+	volume, ran := testvolume.New(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	for _, project := range []string{t.TempDir(), volume.Dir(t, "project")} {
+		f := restartFixture(t, project)
+		root := seedPreparation(t, f, "job", "reservation", filepath.Dir(project) == volume.Root)
+		err := f.engine.Workspace.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: "job", Root: root})
+		testutil.FailErr(t, "remove absent worker", err)
+		r, err := workerplacement.Load(f.stateRoot)
+		testutil.FailErr(t, "read registry", err)
+		if len(r.Branches) != 0 {
+			t.Fatalf("missing project retained registration: %+v", r)
+		}
+	}
 }

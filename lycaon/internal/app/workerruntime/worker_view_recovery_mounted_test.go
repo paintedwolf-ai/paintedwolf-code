@@ -82,6 +82,8 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 	// same adapter, with its records kept where the engine never looks.
 	foreignRoot := workers[0].Root + "-foreign"
 	testutil.FailErr(t, "foreign mount point", os.MkdirAll(foreignRoot, 0o755))
+	healthy := filepath.Join(filepath.Dir(foreignRoot), "stale")
+	testutil.FailErr(t, "healthy sibling", os.Mkdir(healthy, 0o700))
 	foreignRuntime := t.TempDir()
 	encoded, err := json.Marshal(workers)
 	testutil.FailErr(t, "encode workers", err)
@@ -190,12 +192,50 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 	if mounted, err := adapter.MountBoundaryPresent(foreignRoot); err != nil || !mounted {
 		t.Fatalf("startup touched a mount it never recorded: mounted=%v err=%v", mounted, err)
 	}
+	checkSweepBesideDeadMount(t, next, f.project, workers, healthy, foreignRoot)
 	if err := holder.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("holder inside the mount was affected: %v", err)
 	}
 	_ = holderIn.Close()
 	if err := <-holderDone; err != nil {
 		t.Fatalf("holder exit: %v", err)
+	}
+}
+
+func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, workers []helperWorker, healthy, foreign string) {
+	t.Helper()
+	trees, err := workspace.ListJobTrees(t.Context(), engine.BranchRoot)
+	testutil.FailErr(t, "inventory after restart", err)
+	var found, unavailable bool
+	for _, tree := range trees {
+		if tree.Root == healthy {
+			found = tree.Present && !tree.Unavailable
+		}
+		if tree.Root == foreign {
+			unavailable = tree.Unavailable && !tree.Present
+		}
+	}
+	if !found || !unavailable {
+		t.Fatalf("worker inventory beside the dead mount: %+v", trees)
+	}
+	checked := false
+	settle := func(ctx context.Context, id, root string) error {
+		if root == foreign {
+			checked = true
+		}
+		return engine.Workspace.SettleBranchRuntime(ctx, id, root)
+	}
+	n, err := workspace.ReconcileStaleSandboxes(t.Context(), engine.BranchRoot, project, settle, func(context.Context) (map[string]struct{}, error) {
+		return map[string]struct{}{workers[0].Task: {}, workers[1].Task: {}}, nil
+	})
+	if n != 1 || !checked || !errors.Is(err, workspace.ErrBranchMounted) {
+		t.Fatalf("sweep removed=%d checked foreign=%v err=%v", n, checked, err)
+	}
+	if _, err := os.Lstat(healthy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale sibling not removed: %v", err)
+	}
+	if mounted, err := adapter.MountBoundaryPresent(foreign); err != nil || !mounted {
+		t.Fatalf("sweep touched an unrecorded mount: mounted=%v err=%v", mounted, err)
 	}
 }
 
