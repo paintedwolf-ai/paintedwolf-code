@@ -317,14 +317,19 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 
 	vars, err := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 	testutil.FailErr(t, "get final vars", err)
-	out := runstate.TopologyStageOutput(vars, tc.stage)
-	if !strings.Contains(out, "visit-2:") {
+	if out := runstate.TopologyStageOutput(vars, tc.stage); !strings.Contains(out, "visit-2:") {
 		t.Fatalf("final stage output = %q, want visit-2 result", out)
 	}
-	allWorkers, err := records.ByWorkflowRun(ctx, run.ID)
+	assertVisit2WorkersDispatchedOnce(t, records, run.ID, tc.workersPerVisit, &mu, dispatchCount)
+}
+
+func assertVisit2WorkersDispatchedOnce(t *testing.T, records *workerrecords.Store, runID string, want int, mu *sync.Mutex, dispatchCount map[string]int) {
+	t.Helper()
+	allWorkers, err := records.ByWorkflowRun(t.Context(), runID)
 	testutil.FailErr(t, "list workers after reentry", err)
 	openWorkers := 0
 	mu.Lock()
+	defer mu.Unlock()
 	for _, w := range allWorkers {
 		if w.ClosedReason == "" {
 			openWorkers++
@@ -333,9 +338,8 @@ func runReentryPatternCase(t *testing.T, tc reentryPatternCase, timing string) {
 			}
 		}
 	}
-	mu.Unlock()
-	if openWorkers != tc.workersPerVisit {
-		t.Fatalf("visit-2 open workers = %d, want %d", openWorkers, tc.workersPerVisit)
+	if openWorkers != want {
+		t.Fatalf("visit-2 open workers = %d, want %d", openWorkers, want)
 	}
 }
 
