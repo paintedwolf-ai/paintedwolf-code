@@ -460,3 +460,80 @@ func TestPromotionFinishesOnlyTheClaimedWork(t *testing.T) {
 		}
 	}
 }
+
+func TestPromoteProjectEntries(t *testing.T) {
+	for _, scenario := range []string{"delete empty", "both deleted", "changed drop", "changed equal", "link on claim", "replaced link", "changed write", "changed after drop"} {
+		t.Run(scenario, func(t *testing.T) {
+			primary, branch := t.TempDir(), t.TempDir()
+			path := filepath.Join(primary, "edit.txt")
+			proposed := filepath.Join(branch, "edit.txt")
+			original := "base"
+			if scenario == "delete empty" {
+				original = ""
+			}
+			baseline := map[string]testbaseline.File{"edit.txt": {Content: original}}
+			if scenario != "both deleted" {
+				testutil.FailErr(t, "seed project", os.WriteFile(path, []byte(original), 0644))
+			}
+			deletion := scenario == "delete empty" || scenario == "both deleted"
+			if !deletion {
+				testutil.FailErr(t, "seed worker", os.WriteFile(proposed, []byte("chosen"), 0644))
+			}
+			if scenario == "changed equal" {
+				testutil.FailErr(t, "match project", os.WriteFile(path, []byte("chosen"), 0644))
+			}
+			task := promoteTask(t, primary, branch, baseline, []string{"edit.txt"})
+			jobs := promotionJobs{chosen: task, other: &api.WorkerTask{ID: "other"}}
+			store := &promotionClaimStore{mergeStoreStub: &mergeStoreStub{status: api.WorkerMergeStatusPending}}
+			store.onClaim = func() {
+				store.status = api.WorkerMergeStatusApplying
+				switch scenario {
+				case "changed drop":
+					testutil.FailErr(t, "change dropped project file", os.WriteFile(path, []byte("later"), 0644))
+				case "link on claim", "replaced link":
+					testutil.FailErr(t, "unlink", os.Remove(path))
+					testutil.FailErr(t, "make alias", os.Symlink("second.txt", path))
+				}
+			}
+			if scenario == "link on claim" || scenario == "replaced link" {
+				testutil.FailErr(t, "seed destination", os.WriteFile(filepath.Join(primary, "second.txt"), []byte("base"), 0644))
+				if scenario == "replaced link" {
+					testutil.FailErr(t, "unlink", os.Remove(path))
+					testutil.FailErr(t, "seed alias", os.Symlink("first.txt", path))
+				}
+			}
+			if scenario == "changed equal" || scenario == "changed write" || scenario == "changed after drop" {
+				jobs.afterApply = func() {
+					if scenario != "changed after drop" {
+						assertFileContent(t, path, "chosen")
+					}
+					testutil.FailErr(t, "replace after applying", os.WriteFile(path, []byte("later"), 0644))
+				}
+			}
+			svc := &worker.MergeService{Queue: jobs, Branches: jobs, Sessions: jobs, Store: store, Reject: mergeRejectFmt(t), DataDir: t.TempDir()}
+			in := api.PromoteOverlayInput{}
+			if scenario == "changed drop" || scenario == "changed after drop" || scenario == "replaced link" {
+				in.Resolutions = []api.WorkerPromoteResolution{{Path: "edit.txt", Action: api.WorkerPromoteResolutionActionDrop}}
+			}
+			out, err := svc.PromoteOverlay(t.Context(), task.ParentSessionID, task.ID, in)
+			if deletion {
+				testutil.FailErr(t, "land deletion", err)
+				if _, err := os.Lstat(path); !os.IsNotExist(err) || out.Status != api.WorkerMergeStatusMerged {
+					t.Fatalf("project entry %v, status %s", err, out.Status)
+				}
+				return
+			}
+			if err == nil || !store.claimed || out.Status == api.WorkerMergeStatusMerged || store.released == (scenario == "changed write") {
+				t.Fatalf("status %s, claim %v, release %v, err %v", out.Status, store.claimed, store.released, err)
+			}
+			if scenario == "link on claim" || scenario == "replaced link" {
+				if dest, err := os.Readlink(path); err != nil || dest != "second.txt" {
+					t.Fatalf("project link %q, error %v", dest, err)
+				}
+				assertFileContent(t, filepath.Join(primary, "second.txt"), "base")
+			} else {
+				assertFileContent(t, path, "later")
+			}
+		})
+	}
+}
