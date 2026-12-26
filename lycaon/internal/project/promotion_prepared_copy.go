@@ -30,6 +30,7 @@ var errPreparedCopyChanged = errors.New("prepared workspace changed; it was pres
 // staged copy is removed), recording every planned entry in copy order.
 type stageManifest struct {
 	StagePath string               `json:"stage_path"`
+	SourceID  string               `json:"source_id"`
 	RootMode  os.FileMode          `json:"root_mode"`
 	Entries   []fseffect.TreeEntry `json:"entries"`
 }
@@ -46,11 +47,11 @@ type stageManifest struct {
 //     removal of a copy already verified against ManifestSHA256).
 type stageState struct {
 	StagePath      string               `json:"stage_path"`
-	StageID        string                `json:"stage_id,omitempty"`
-	TempName       string                `json:"temp_name,omitempty"`
+	StageID        string               `json:"stage_id,omitempty"`
+	TempName       string               `json:"temp_name,omitempty"`
 	GitEntries     []fseffect.TreeEntry `json:"git_entries,omitempty"`
-	Removing       bool                  `json:"removing,omitempty"`
-	RemovalRefused bool                  `json:"removal_refused,omitempty"`
+	Removing       bool                 `json:"removing,omitempty"`
+	RemovalRefused bool                 `json:"removal_refused,omitempty"`
 }
 
 // stageTestHooks lets tests interrupt real stage/removal steps and observe
@@ -171,12 +172,13 @@ func markStageRemovalRefused(promotion *Promotion, hooks *stageTestHooks) {
 
 // recordStagePlan announces StagePath and every planned entry from SourcePath
 // once before StagePath is created.
-func recordStagePlan(promotion *Promotion, entries []fseffect.TreeEntry, rootMode os.FileMode, hooks *stageTestHooks) (*stageManifest, *stageState, *workspace.CopyTreeRecorder, error) {
+func recordStagePlan(promotion *Promotion, source *promotionTree, hooks *stageTestHooks) (*stageManifest, *stageState, *workspace.CopyTreeRecorder, error) {
 	clearStageRecord(promotion)
 	manifest := &stageManifest{
 		StagePath: filepath.Clean(promotion.StagePath),
-		RootMode:  rootMode.Perm(),
-		Entries:   entries,
+		SourceID:  source.identity,
+		RootMode:  source.RootMode,
+		Entries:   source.Entries,
 	}
 	if err := writeStageJSON(promotion, stageManifestFilename, manifest, hooks); err != nil {
 		return nil, nil, nil, fmt.Errorf("record staged workspace plan: %w", err)
