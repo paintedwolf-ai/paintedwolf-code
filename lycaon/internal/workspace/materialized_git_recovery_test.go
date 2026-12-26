@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -122,6 +123,34 @@ func TestReopenedCheckpointKeepsEveryIntactRepository(t *testing.T) {
 				saved, err := next.recovery.CheckpointStore().LoadManifest(prior.CheckpointID)
 				testutil.FailErr(t, "load whole checkpoint after collection", err)
 				check(saved)
+			}
+		})
+	}
+}
+
+func TestReadOnlySurveyNeedsTheRecordedBase(t *testing.T) {
+	for _, fault := range []string{"metadata", "parents"} {
+		t.Run(fault, func(t *testing.T) {
+			ctx := t.Context()
+			branches := t.TempDir()
+			manager := newMaterializedManager(t, branches, platform.NewSelector(platform.Config{}), nil)
+			binding, err := manager.CreateWorkerWorkspace(ctx, materializedSource(t), "read-only")
+			testutil.FailErr(t, "prepare branch", err)
+			root := binding.Root
+			releaseBranchClaimState(root)
+			sharedBranchViews.Delete(filepath.Clean(root))
+			dir := enginepaths.MetaDirForBranchRoot(root)
+			meta, err := LoadJobMeta(dir)
+			testutil.FailErr(t, "load original metadata", err)
+			switch fault {
+			case "metadata":
+				testutil.FailErr(t, "damage metadata", os.WriteFile(jobMetaPath(dir), []byte("{"), 0o600))
+			case "parents":
+				meta.ParentCheckpointIDs = []string{"absent"}
+				testutil.FailErr(t, "record unavailable parent", WriteJobMeta(dir, meta))
+			}
+			if paths, handled, err := OverlayWorkspaceDivergencePaths(ctx, root); !handled || err == nil {
+				t.Fatalf("survey without a base returned paths %v, handled %v, err %v", paths, handled, err)
 			}
 		})
 	}
