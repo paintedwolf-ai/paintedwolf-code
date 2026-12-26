@@ -123,5 +123,25 @@ func ReviewCoupledBatch[S any](ctx context.Context, tc tools.ToolContext, steps 
 	if err := tc.ReviewFileChanges(ctx, asked...); err != nil {
 		return tc, err
 	}
+	review := tc.Files.FileChangeReview
+	tc.Files.FileChangeReview = func(ctx context.Context, changes []tools.FileChange) error {
+		var remaining []tools.FileChange
+		for _, change := range changes {
+			approved := false
+			for _, done := range asked {
+				if change.Path == done.Path && change.Kind == done.Kind {
+					approved = true
+					break
+				}
+			}
+			if !approved {
+				remaining = append(remaining, change)
+			}
+		}
+		if len(remaining) == 0 {
+			return nil
+		}
+		return review(ctx, remaining)
+	}
 	return tc, nil
 }

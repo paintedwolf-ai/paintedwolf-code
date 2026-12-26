@@ -43,7 +43,7 @@ func TestChildArgvsAndMutatingMixedModeDispatchers(t *testing.T) {
 	}
 
 	// MutatingMixedModeInvocationsIn flags mixed-mode commands that mutate or dispatch mutating children.
-	hits := MutatingMixedModeInvocationsIn("Use `sed -i s/a/b/ f` or `xargs rm foo` to clean up.")
+	hits := MutatingMixedModeInvocationsIn("Use `sed -i s/a/b/ f` or `find . -name '*.go' -delete` to clean up.")
 	if len(hits) != 2 {
 		t.Fatalf("MutatingMixedModeInvocationsIn = %v, want 2 hits", hits)
 	}

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -278,15 +280,60 @@ func (inv *invocation) captureGzipInput(operand string, maximum int64, limit str
 	return data, captured.ModTime, captured.Revision, bound.Resolved.Abs, nil
 }
 
+func (inv *invocation) resolveLinkEntryAbs(operand string) (string, string, string, error) {
+	parent := filepath.Dir(operand)
+	base := filepath.Base(operand)
+	if base == "" || base == "." || base == ".." || base == string(filepath.Separator) {
+		bound, err := inv.bindPath(operand, true)
+		if err != nil {
+			return "", "", "", err
+		}
+		return bound.Resolved.Abs, bound.Resolved.Root.ID, filepath.ToSlash(bound.Resolved.ScopeRel), nil
+	}
+	parentBound, err := inv.bindPath(parent, true)
+	if err != nil {
+		return "", "", "", err
+	}
+	entryAbs := filepath.Join(parentBound.Resolved.Abs, base)
+	scopeRel := base
+	if parentBound.Resolved.ScopeRel != "" && parentBound.Resolved.ScopeRel != "." {
+		scopeRel = filepath.ToSlash(filepath.Join(parentBound.Resolved.ScopeRel, base))
+	}
+	return entryAbs, parentBound.Resolved.Root.ID, scopeRel, nil
+}
+
 func (inv *invocation) inspectReplaceLink(operand string) (toolcontract.ExecutionRevision, bool, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, true)
+	entryAbs, rootID, scopeRel, err := inv.resolveLinkEntryAbs(operand)
 	if err != nil {
 		return toolcontract.ExecutionRevision{}, false, err
 	}
-	if bound.Null {
+	info, err := os.Lstat(entryAbs)
+	if errors.Is(err, os.ErrNotExist) {
 		return toolcontract.ExecutionRevision{}, false, nil
 	}
-	return inv.owners.Revisions.CaptureLinkRevision(inv.ctx, inv.tc, bound.Resolved.Abs)
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return toolcontract.ExecutionRevision{}, false, nil
+	}
+	target, err := os.Readlink(entryAbs)
+	if err != nil {
+		return toolcontract.ExecutionRevision{}, false, err
+	}
+	sha := textfile.SHA256([]byte(target))
+	pin := toolcontract.ExecutionRevision{
+		Role:           toolcontract.SourceRevision,
+		Mode:           toolcontract.PublishedDiskRevision,
+		Basis:          toolcontract.CapturedRevision,
+		RootID:         rootID,
+		Path:           scopeRel,
+		DiskSHA256:     sha,
+		Representation: toolcontract.OriginalEncodedBytes,
+		ContentSHA256:  sha,
+		ContentBytes:   int64(len(target)),
+	}
+	return pin, true, nil
 }
 
 func (inv *invocation) gunzipFile(operand string) ([]byte, toolcontract.ExecutionRevision, string, error) {
@@ -349,7 +396,7 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 			if !publishes {
 				return nil
 			}
-			_, _, err := preparing.removeReplaced(next.operand, nil, false)
+			_, _, err := preparing.removeReplaced(next.operand, nil, prepared[next.index].isLink)
 			return stopping(err)
 		}
 		publishes = false
@@ -458,21 +505,28 @@ func (inv *invocation) replaceEach(convert func(*invocation, string) (replacemen
 }
 
 func (inv *invocation) removeReplaced(operand string, expected *toolcontract.ExecutionRevision, expectedLink bool) (int, string, error) {
-	bound, err := inv.paths.Bind(inv.ctx, operand, true)
-	if err != nil {
-		return 0, "", err
-	}
-	if bound.Null {
-		return 0, "", inv.usage(operand, "a filesystem path, not the null device")
+	var targetAbs string
+	if expectedLink {
+		abs, _, _, err := inv.resolveLinkEntryAbs(operand)
+		if err != nil {
+			return 0, "", err
+		}
+		targetAbs = abs
+	} else {
+		bound, err := inv.bindPath(operand, true)
+		if err != nil {
+			return 0, "", err
+		}
+		targetAbs = bound.Resolved.Abs
 	}
 	result, err := inv.owners.Operations.Delete.Delete(inv.ctx, native.DeleteInput{
 		Memory:           inv.owners.Revisions.Memory,
 		ExpectedRevision: expected,
 		ExpectedLink:     expectedLink,
-		Paths:            []string{bound.Resolved.Abs},
+		Paths:            []string{targetAbs},
 		FilesOnly:        true,
 	}, inv.tc)
-	return len(result.Deleted), bound.Resolved.Abs, err
+	return len(result.Deleted), targetAbs, err
 }
 
 func runZcat(inv *invocation) error {

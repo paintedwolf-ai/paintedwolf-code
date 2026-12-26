@@ -265,6 +265,14 @@ func (t *DeleteTool) deletePath(ctx context.Context, in DeleteInput, path string
 	} else {
 		removed = removedText(ctx, tctx, resolved, info)
 	}
+	if draftEvidence == nil {
+		beforeRemove = func() (agentFileEvidence, error) {
+			if err := SaveResolvedDrafts(ctx, tctx, resolved, false); err != nil {
+				return agentFileEvidence{}, err
+			}
+			return captureRemovedEntry(ctx, resolved.EffectLocation(), in.Memory, true)
+		}
+	}
 	if err := removeAgentPathDraft(ctx, tctx, resolvedMutationTarget(resolved), in.Memory, in.ExpectedRevision, in.ExpectedLink, draftEvidence, beforeRemove); err != nil {
 		var conflict *ExecutionRevisionConflict
 		if errors.As(err, &conflict) {

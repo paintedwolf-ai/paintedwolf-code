@@ -597,8 +597,8 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 		}
 		after = savedAfter
 		mutation.After, mutation.AfterSHA256, mutation.AfterSize, mutation.AfterFromDraft = savedAfter.content, savedAfter.sha256, savedAfter.size, false
-	} else if after.isDir && srcResolved.Abs != "" {
-		if err := SaveResolvedDrafts(ctx, tctx, srcResolved, true); err != nil {
+	} else if srcResolved.Abs != "" {
+		if err := SaveResolvedDrafts(ctx, tctx, srcResolved, after.isDir); err != nil {
 			return err
 		}
 	}
@@ -619,8 +619,8 @@ func renameAgentEntryWithDrafts(ctx context.Context, tctx tools.ToolContext, fro
 		before = savedBefore
 		beforeSize = before.size
 		mutation.Before, mutation.BeforeSHA256, mutation.BeforeSize, mutation.BeforeFromDraft = before.content, before.sha256, beforeSize, false
-	} else if before.isDir && dstResolved.Abs != "" {
-		if err := SaveResolvedDrafts(ctx, tctx, dstResolved, true); err != nil {
+	} else if dstResolved.Abs != "" {
+		if err := SaveResolvedDrafts(ctx, tctx, dstResolved, before.isDir); err != nil {
 			return err
 		}
 	}

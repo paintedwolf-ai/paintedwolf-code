@@ -57,7 +57,11 @@ func TestAskBeforeSavingUnsavedDraft(t *testing.T) {
 		for _, fk := range fileKinds {
 			for _, outcome := range outcomes {
 				t.Run(cmd.name+"_"+fk.name+"_"+outcome, func(t *testing.T) {
-					h := newHarness(t, fk.initial)
+					seed := fk.initial
+					if fk.diskText == "" {
+						seed = map[string]string{"secret.txt": "placeholder\n"}
+					}
+					h := newHarness(t, seed)
 					svc, _ := wireRealEditorDocs(t, h)
 					h.tc.Source.EditorDocuments = unsavedEditorAdapter{testEditorAdapter: testEditorAdapter{service: svc}}
 
@@ -74,6 +78,16 @@ func TestAskBeforeSavingUnsavedDraft(t *testing.T) {
 						EOL:     "lf",
 					})
 					testutil.FailErr(t, "replace snapshot", err)
+					if fk.diskText == "" {
+						testutil.FailErr(t, "remove placeholder from disk", os.Remove(h.path("secret.txt")))
+						testutil.FailErr(t, "observe absent on disk", svc.ObserveExternal(ctx, h.project, []editordoc.PathRef{{RootID: h.project.Roots[0].ID, Path: "secret.txt"}}))
+						var ok bool
+						updated, ok, err = svc.OpenText(ctx, h.project.ID, sourcebranch.Trunk, h.project.Roots[0].ID, "secret.txt")
+						testutil.FailErr(t, "reload absent draft", err)
+						if !ok || !updated.Absent {
+							t.Fatalf("expected absent unsaved draft, got ok=%v absent=%v", ok, updated != nil && updated.Absent)
+						}
+					}
 					if !updated.Dirty {
 						t.Fatal("expected secret.txt draft to be dirty before command")
 					}
