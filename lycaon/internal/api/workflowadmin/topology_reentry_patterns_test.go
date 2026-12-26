@@ -56,7 +56,7 @@ pipeline:
 pattern: fan_out
 task: "fanout work"
 fan_out:
-  profile_id: implementer
+  profile: implementer
   subtasks:
     - "subtask-a"
     - "subtask-b"
@@ -70,7 +70,7 @@ fan_out:
 pattern: pack
 task: "pack work"
 pack:
-  profile_id: implementer
+  profile: implementer
   count: 2
 `,
 		workersPerVisit: 2,
@@ -82,7 +82,6 @@ pack:
 pattern: supervisor
 task: "supervisor work"
 supervisor:
-  supervisor_profile_id: implementer
   profile_ids:
     - implementer
   strategy: parallel
@@ -382,7 +381,7 @@ controls:
 pattern: pack
 task: "pack work"
 pack:
-  profile_id: implementer
+  profile: implementer
   count: 1
 `
 	cat := customPatternCatalog(t, wfID, topoID, wfYAML, topoYAML)
@@ -454,6 +453,10 @@ pack:
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
 
 	testutil.WaitFor(t, "pack stage recorded", func() bool {
+		cur, curErr := wfMgr.Store.Runs.Get(ctx, run.ID)
+		if curErr == nil && cur != nil && cur.Status == wire.WorkflowRunStatusFailed {
+			t.Fatalf("run failed unexpectedly in TestUndeliveredBoundStageStartsAtMostOnceMore")
+		}
 		vars, getErr := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		return getErr == nil && runstate.TopologyStageComplete(vars, orchestration.TopologyBindStagePack)
 	})
