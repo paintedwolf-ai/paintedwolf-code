@@ -9,7 +9,6 @@ import {
 import { loadSettingsPanel } from "./settings-actions.ts";
 import { mswServer } from "../api/mocks/setup.ts";
 import { createLycaonClient } from "../api/client-impl.ts";
-import { emptyProjects } from "../test/projects-fixture.ts";
 
 const base = "http://127.0.0.1:8787";
 
@@ -55,7 +54,7 @@ describe("settings-actions MSW", () => {
       ...INITIAL_SETTINGS_STATE,
     });
 
-    await loadSettingsPanel(settingsStore, client, emptyProjects, "providers");
+    await loadSettingsPanel(settingsStore, client, "providers");
     expect(settingsStore.state.modelPolicy?.coordinator?.model).toBe("gpt-4o");
     expect(settingsStore.state.providers[0]?.id).toBe("openai");
     expect(settingsStore.state.modelRuleWarnings).toEqual([warning]);
@@ -71,7 +70,7 @@ describe("settings-actions MSW", () => {
       ...INITIAL_SETTINGS_STATE,
     });
 
-    await loadSettingsPanel(settingsStore, client, emptyProjects, "pricing");
+    await loadSettingsPanel(settingsStore, client, "pricing");
     expect(settingsStore.state.pricing?.cost_tracking_enabled).toBe(true);
     expect(settingsStore.state.pricing?.available_sources?.length).toBeGreaterThan(
       0,

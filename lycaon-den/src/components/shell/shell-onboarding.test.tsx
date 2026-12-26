@@ -19,7 +19,7 @@ function mountGate() {
   const appStore = createAppStore(); const settingsStore = createSettingsStore();
   let controller!: ReturnType<typeof createShellOnboarding>;
   const view = render(() => {
-    controller = createShellOnboarding(appStore, { state: { projects: [] } } as never, settingsStore);
+    controller = createShellOnboarding(appStore, settingsStore);
     controller.observeProviders(); controller.observeBootFallback();
     return <ShellOnboardingGate appStore={appStore} settingsStore={settingsStore} gate={controller}><div data-testid="workspace" /></ShellOnboardingGate>;
   });

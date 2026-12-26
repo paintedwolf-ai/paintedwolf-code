@@ -95,7 +95,6 @@ type Props = Pick<ShellScope, "shell" | "appStore" | "projects" | "recents" | "a
   openCloneDialog: () => void;
   deleteProject: ReturnType<typeof createProjectRemoval>;
   setFoldersPanelProjectId: (id: string) => void;
-  settingsProjectDir: () => string | undefined;
   setSecurityScannersFeature: (enabled: boolean) => void;
   selectContextSection: (section: ProjectContextSection) => void;
   openProjectTrustSettings: () => void;
@@ -117,7 +116,6 @@ export function WorkspaceStage(props: Props) {
     openCloneDialog,
     deleteProject,
     setFoldersPanelProjectId,
-    settingsProjectDir,
     setSecurityScannersFeature,
     selectContextSection,
     openProjectTrustSettings,
@@ -297,8 +295,6 @@ export function WorkspaceStage(props: Props) {
         appStore={props.appStore}
         settingsStore={props.settingsStore}
         costStore={props.costStore}
-        projects={props.projects}
-        projectDir={settingsProjectDir()}
         projectName={
           props.projects.summary(
             props.shell.state.activeProjectId ?? "",
@@ -365,7 +361,6 @@ export function WorkspaceStage(props: Props) {
         onSectionChange={selectContextSection}
         projectId={projectId}
         sessionId={activeChat()?.projectId === projectId ? activeChat()?.sessionId : undefined}
-        projectDir={settingsProjectDir()}
         appStore={props.appStore}
         settingsStore={props.settingsStore}
         projects={props.projects}

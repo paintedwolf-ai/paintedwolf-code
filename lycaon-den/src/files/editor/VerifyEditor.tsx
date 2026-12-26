@@ -15,7 +15,6 @@ type Props = {
   client: LycaonClient;
   appStore: AppStore;
   projectId: string;
-  projectDir?: string;
 };
 
 export function VerifyEditor(props: Props) {

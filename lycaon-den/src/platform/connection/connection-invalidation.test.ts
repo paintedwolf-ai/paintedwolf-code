@@ -126,7 +126,7 @@ beforeEach(() => {
 });
 
 describe("connection invalidation", () => {
-  it("binds the cost scheduler to live cost consumers and settings to the foreground workspace", () => {
+  it("binds the cost scheduler to live cost consumers", () => {
     const appStore = foregroundStore();
     const { costs } = bound(appStore);
 
@@ -137,11 +137,6 @@ describe("connection invalidation", () => {
     expect(isCostLive()).toBe(true);
     release();
     expect(isCostLive()).toBe(false);
-
-    const [, , , projectDir] = mocks.createSettingsInvalidationScheduler.mock.calls[0]!;
-    expect(projectDir()).toBe("/tmp/p");
-    appStore.actions.setCurrentSession(undefined);
-    expect(projectDir()).toBeUndefined();
   });
 
   it("rebinding cancels the previous schedulers", () => {
@@ -338,7 +333,7 @@ describe("connection invalidation", () => {
     await expect(invalidation.hydrate(client, shouldApply)).resolves.toBeUndefined();
     expectCall(mocks.refreshProviders, settings, client, shouldApply);
     expectCall(mocks.refreshProviderKinds, settings, client, shouldApply);
-    expectCall(mocks.refreshModelPolicy, settings, client, projects, shouldApply);
+    expectCall(mocks.refreshModelPolicy, settings, client, shouldApply);
     expectCall(mocks.refreshPricing, settings, client, shouldApply);
   });
 

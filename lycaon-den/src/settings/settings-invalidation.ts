@@ -1,4 +1,3 @@
-import type { Project } from "../api/types.ts";
 import type { LycaonClient } from "../api/client.ts";
 import type { SettingsStore } from "../store/settings-store.ts";
 import {
@@ -17,8 +16,6 @@ export type SettingsInvalidationScheduler = {
 export function createSettingsInvalidationScheduler(
   store: SettingsStore,
   client: () => LycaonClient | null,
-  projects: () => readonly Project[],
-  projectDir: () => string | undefined,
 ): SettingsInvalidationScheduler {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let pending = new Set<SettingsInvalidationSlice>();
@@ -29,7 +26,7 @@ export function createSettingsInvalidationScheduler(
     pending = new Set();
     const c = client();
     if (!c || slices.length === 0) return;
-    void refreshSettingsSlices(store, c, projects(), slices, projectDir()).catch(
+    void refreshSettingsSlices(store, c, slices).catch(
       (err) =>
         store.actions.setError(err instanceof Error ? err.message : String(err)),
     );
