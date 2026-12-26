@@ -2,6 +2,7 @@ package project
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -486,7 +487,7 @@ func TestFinderNameDoesNotHideADirectory(t *testing.T) {
 }
 
 func TestInterruptedRemovalCannotAdoptAReplacementPlan(t *testing.T) {
-	for _, initial := range []string{"queued", "staged", "no state", "digest only"} {
+	for _, initial := range []string{"queued", "staged", "no state", "digest only", "plan lost"} {
 		t.Run(initial, func(t *testing.T) {
 			f, reg := newPromotionCrashFixture(t)
 			stopPromotionAt(t, f, reg, string(PromotionStaged), initial != "queued")
@@ -515,13 +516,56 @@ func TestInterruptedRemovalCannotAdoptAReplacementPlan(t *testing.T) {
 			}
 			leaveOnlyFinderMetadata(t, f.source)
 			testutil.FailErr(t, "empty draft", os.Remove(filepath.Join(f.source, finderFile)))
-			plan.Entries = plan.Entries[:0]
-			testutil.FailErr(t, "replace plan", writeStageJSON(p, stageManifestFilename, plan, nil))
+			if initial == "plan lost" {
+				testutil.FailErr(t, "lose plan", os.Remove(stageFilePath(p, stageManifestFilename)))
+			} else {
+				plan.Entries = plan.Entries[:0]
+				testutil.FailErr(t, "replace plan", writeStageJSON(p, stageManifestFilename, plan, nil))
+			}
 			for range 2 {
 				err := run(NewPromotionEngine(f.reopen(t), nil))
 				got, readErr := workspace.TreeSHA256(t.Context(), p.StagePath)
 				if err == nil || readErr != nil || got != f.digest {
 					t.Fatalf("removal returned %v, last copy = %q, %v", err, got, readErr)
+				}
+			}
+		})
+	}
+}
+
+func TestInterruptedRemovalUsesOnlyItsOwnProofOfAnEmptyDraft(t *testing.T) {
+	for _, change := range []string{"plan lost", "proof lost"} {
+		t.Run(change, func(t *testing.T) {
+			f, reg := newPromotionCrashFixture(t)
+			leaveOnlyFinderMetadata(t, f.source)
+			stopPromotionAt(t, f, reg, string(PromotionStaged), true)
+			p, err := reg.GetPromotion(t.Context(), f.projectID)
+			testutil.FailErr(t, "read promotion", err)
+			engine := NewPromotionEngine(f.reopen(t), nil)
+			engine.stageHooks = &stageTestHooks{removeTree: func(string) error { return errPromotionCrash }}
+			if _, err := engine.Cancel(t.Context(), f.projectID); !errors.Is(err, errPromotionCrash) {
+				t.Fatalf("stop before first unlink: %v", err)
+			}
+			if change == "plan lost" {
+				testutil.FailErr(t, "lose plan", os.Remove(stageFilePath(p, stageManifestFilename)))
+				_, err = NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)
+				testutil.FailErr(t, "finish removal", err)
+				if _, err := os.Lstat(p.StagePath); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("prepared copy remains: %v", err)
+				}
+				return
+			}
+			raw, err := os.ReadFile(stageFilePath(p, stageStateFilename))
+			testutil.FailErr(t, "read removal record", err)
+			var state map[string]any
+			testutil.FailErr(t, "decode removal record", json.Unmarshal(raw, &state))
+			delete(state["removal"].(map[string]any), "empty_draft")
+			testutil.FailErr(t, "drop proof", writeStageJSON(p, stageStateFilename, state, nil))
+			for range 2 {
+				_, err = NewPromotionEngine(f.reopen(t), nil).Cancel(t.Context(), f.projectID)
+				got, readErr := workspace.TreeSHA256(t.Context(), p.StagePath)
+				if err == nil || readErr != nil || got != p.ManifestSHA256 {
+					t.Fatalf("removal returned %v, prepared copy = %q, %v", err, got, readErr)
 				}
 			}
 		})
