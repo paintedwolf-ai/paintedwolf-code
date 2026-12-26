@@ -610,6 +610,7 @@ class BatchAdmissionIoTests(unittest.TestCase):
                 self.assertFalse(step_state["expansion_allowed"])
 
     def test_real_plan_build_cache_throttles_build_cross_and_rust_but_not_gocache_trim(self):
+        import os
         from verification_plan import catalog, expand
         from verification_resources import allocated_resources, demand, stage_profile
 
@@ -618,49 +619,50 @@ class BatchAdmissionIoTests(unittest.TestCase):
         pressured = io_pressure.evaluate_io_pressure(
             [{"at": 10.0, "avg60": 14.0}], now=10.0, platform_name="linux",
         )
-        # Running cold build derived from the real plan ("build").
-        build_stage = expand(["build"])[0]
-        build_spec = stage_profile(self.queue, build_stage, data, 12, {})
-        running_build = {
-            **allocated_resources(build_spec, workers=demand(build_spec, 12)),
-            "ticket": "r-build", "name": "build", "state": "running", "order": 1,
-            "memory_mib": 4096, "cold_build": True,
-        }
-        self.assertEqual(running_build["build_cache"], "go")
+        with patch.dict(os.environ, {"PW_TEST_CAPACITY": "12", "PW_TEST_HOST": "shared"}):
+            # Running cold build derived from the real plan ("build").
+            build_stage = expand(["build"])[0]
+            build_spec = stage_profile(self.queue, build_stage, data, 12, {})
+            running_build = {
+                **allocated_resources(build_spec, workers=demand(build_spec, 12)),
+                "ticket": "r-build", "name": "build", "state": "running", "order": 1,
+                "memory_mib": 4096, "cold_build": True,
+            }
+            self.assertEqual(running_build["build_cache"], "go")
 
-        # Real-plan build:cross (empty locks, build_cache="go") and den:test:rust (rust lock, build_cache="rust")
-        # must both be throttled as cold builds under IO pressure.
-        for name, expected_cache in (("build:cross", "go"), ("den:test:rust", "rust")):
-            with self.subTest(stage=name):
-                stage = expand([name])[0]
-                spec = stage_profile(self.queue, stage, data, 12, {})
-                cand = {
-                    **allocated_resources(spec, workers=demand(spec, 12)),
-                    "ticket": f"q-{name}", "name": name, "state": "queued", "order": 2,
-                }
-                self.assertEqual(cand["build_cache"], expected_cache)
-                self.assertTrue(io_pressure.is_build_operation(cand))
-                dec = decide_operation(
-                    cand, [running_build], capacity_limit=12, memory=mem_64,
-                    io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
-                )
-                self.assertEqual(dec["admission_state"], "blocked")
-                self.assertEqual(dec["first_blocker"]["kind"], "io_pressure")
+            # Real-plan build:cross (empty locks, build_cache="go") and den:test:rust (rust lock, build_cache="rust")
+            # must both be throttled as cold builds under IO pressure.
+            for name, expected_cache in (("build:cross", "go"), ("den:test:rust", "rust")):
+                with self.subTest(stage=name):
+                    stage = expand([name])[0]
+                    spec = stage_profile(self.queue, stage, data, 12, {})
+                    cand = {
+                        **allocated_resources(spec, workers=demand(spec, 12)),
+                        "ticket": f"q-{name}", "name": name, "state": "queued", "order": 2,
+                    }
+                    self.assertEqual(cand["build_cache"], expected_cache)
+                    self.assertTrue(io_pressure.is_build_operation(cand))
+                    dec = decide_operation(
+                        cand, [running_build], capacity_limit=12, memory=mem_64,
+                        io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
+                    )
+                    self.assertEqual(dec["admission_state"], "blocked")
+                    self.assertEqual(dec["first_blocker"]["kind"], "io_pressure")
 
-        # Real-plan gocache:trim holds the lint lock but declares no build_cache, so it is NOT a build.
-        trim_stage = expand(["gocache:trim"])[0]
-        trim_spec = stage_profile(self.queue, trim_stage, data, 12, {})
-        trim_cand = {
-            **allocated_resources(trim_spec, workers=demand(trim_spec, 12)),
-            "ticket": "q-trim", "name": "gocache:trim", "state": "queued", "order": 3,
-        }
-        self.assertNotIn("build_cache", trim_cand)
-        self.assertFalse(io_pressure.is_build_operation(trim_cand))
-        trim_dec = decide_operation(
-            trim_cand, [running_build], capacity_limit=12, memory=mem_64,
-            io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
-        )
-        self.assertEqual(trim_dec["admission_state"], "admissible")
+            # Real-plan gocache:trim holds the lint lock but declares no build_cache, so it is NOT a build.
+            trim_stage = {"kind": "task", "name": "gocache:trim", "arguments": ["gocache:trim"]}
+            trim_spec = stage_profile(self.queue, trim_stage, data, 12, {})
+            trim_cand = {
+                **allocated_resources(trim_spec, workers=demand(trim_spec, 12)),
+                "ticket": "q-trim", "name": "gocache:trim", "state": "queued", "order": 3,
+            }
+            self.assertNotIn("build_cache", trim_cand)
+            self.assertFalse(io_pressure.is_build_operation(trim_cand))
+            trim_dec = decide_operation(
+                trim_cand, [running_build], capacity_limit=12, memory=mem_64,
+                io_state=pressured, warm_builds=set(), dedicated=False, platform_name="linux", now=10.0,
+            )
+            self.assertEqual(trim_dec["admission_state"], "admissible")
 
     def test_backward_clock_jump_breaks_healthy_window_and_treats_negative_age_as_not_fresh(self):
         # Establish an expanded healthy state at t=100.0.
