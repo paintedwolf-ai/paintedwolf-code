@@ -116,3 +116,14 @@ func TestWorkerDefaultsThroughAStagedUpdate(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerInvalidWorkflowIDCannotStartAnUnplannedWorker(t *testing.T) {
+	p := newProgramHost(t)
+	const allow = "  - category: tool\n    pattern: task\n    effect: allow\n"
+	program := `sqlite3 "$db/records.db" "INSERT INTO workers(agent_type, brief, scope, workflow_work_id) VALUES ('path-explorer', '{\"goal\":\"Read the notes\",\"done_when\":[\"The notes are read\"]}', '{\"mode\":\"read\"}', X'616263')"`
+	s := p.startsWorkers(t, program, wire.CreateSessionRequest{}, allow)
+	testutil.FailErr(t, "start worker", s.prompt(t.Context()))
+	if names := s.startedWorkers(t); len(names) != 0 || !strings.Contains(s.toolText(t), policycode.ToolArgsInvalid.String()) {
+		t.Fatalf("binary workflow identity started %v: %s", names, s.toolText(t))
+	}
+}
