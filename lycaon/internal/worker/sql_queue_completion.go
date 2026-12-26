@@ -80,14 +80,11 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 		return false, fmt.Errorf("claimed worker task required")
 	}
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
-	task := claimed
-	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		if loaded, ok := q.store.getTask(ctx, claimed.ID); ok && loaded != nil {
-			loaded.ClaimToken = claimed.ClaimToken
-			task = loaded
-		}
+	task, err := q.Branches.settlementTask(ctx, claimed)
+	if err != nil {
+		return false, err
 	}
-	kept := q.Branches.keptCheckpoint(ctx, task)
+	kept := q.Branches.keepChanges(ctx, task)
 	criteriaJSON := q.evaluateRoundCriteria(ctx, task, false, "", nil)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
 	if err != nil {
@@ -96,7 +93,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	if !won {
 		return false, nil
 	}
-	if task != nil && kept == "" {
+	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)
 	}
 	q.changes.byID(ctx, claimed.ID)

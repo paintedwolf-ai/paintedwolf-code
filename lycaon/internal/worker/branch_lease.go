@@ -388,8 +388,11 @@ func (s *MergeService) releaseMergeClaim(ctx context.Context, claim *mergeApplyC
 }
 
 func (s *MergeService) teardownBranch(ctx context.Context, task *api.WorkerTask) error {
-	if s == nil || s.Workspace == nil || task == nil || s.Lanes.Holds(ctx, task) {
+	if s == nil || s.Workspace == nil || task == nil {
 		return nil
+	}
+	if held, err := s.Lanes.Holds(ctx, task); err != nil || held {
+		return err
 	}
 	cleanupCtx, cancel := promoteCleanupContext(ctx)
 	defer cancel()
