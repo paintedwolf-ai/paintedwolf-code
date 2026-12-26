@@ -101,7 +101,7 @@ func TestResolvePendingFeedbackStopsOnMissingPhase(t *testing.T) {
 		"ask-user-host@1.0.0": withoutPhases,
 	})
 
-	err = mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "msg-1", "person-1", "red")
+	err = mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "reply-msg-2", "person-1", "red")
 	var missing *workflowdef.PhaseMissingError
 	if !errors.As(err, &missing) {
 		t.Fatalf("TryResolveUserFeedback error = %v, want PhaseMissingError", err)
