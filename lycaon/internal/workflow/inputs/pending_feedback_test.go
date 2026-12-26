@@ -94,6 +94,9 @@ func TestResolvePendingFeedbackStopsOnMissingPhase(t *testing.T) {
 	})
 	testutil.FailErr(t, "stamp pending decision", err)
 
+	// A pending decision whose key is not in the current phase's intake is ignored.
+	testutil.FailErr(t, "TryResolveUserFeedback ignores unowned key", mgr.Feedback.TryResolveUserFeedback(ctx, "sess-1", "reply-msg-1", "person-1", "red"))
+
 	withoutPhases := manifest
 	withoutPhases.Phases = nil
 	withoutPhases.PhaseDefs = nil
