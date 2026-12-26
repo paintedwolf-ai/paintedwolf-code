@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -27,6 +28,7 @@ type DisposalProof struct {
 	Baseline, Overlay string
 	Landed            bool
 	Checkpoint        map[ProvenFile]bool
+	Repositories      map[string]string
 }
 
 // VerifyDisposal checks surviving files before giving up a baseline-backed
@@ -49,7 +51,7 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 		}
 		defer func() { _ = overlay.Close() }()
 	}
-	return folderDigest(ctx, roots, branch, func(file CaptureFile, body string, buffer []byte) error {
+	return folderDigest(ctx, roots, branch, proof.Repositories, func(file CaptureFile, body string, buffer []byte) error {
 		if proof.Checkpoint[ProvenFile{RootID: file.RootID, Rel: file.ScopeRel, Mode: file.Info.Mode(), Body: body}] {
 			return nil
 		}
@@ -97,12 +99,12 @@ func VerifyDisposal(ctx context.Context, roots []projectroot.RootRef, branch str
 
 // ReleasedDigest reads the same physical files after the database has let
 // go of the last owner. Only a digest from a completed check may match it.
-func ReleasedDigest(ctx context.Context, branch string) (digest string, empty bool, err error) {
-	digest, err = folderDigest(ctx, nil, branch, nil)
+func ReleasedDigest(ctx context.Context, branch string, repositories map[string]string) (digest string, empty bool, err error) {
+	digest, err = folderDigest(ctx, nil, branch, repositories, nil)
 	return digest, err == nil && digest == fmt.Sprintf("%x", sha256.Sum256(nil)), err
 }
 
-func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch string, check func(CaptureFile, string, []byte) error) (string, error) {
+func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch string, repositories map[string]string, check func(CaptureFile, string, []byte) error) (string, error) {
 	held, err := fseffect.OpenReadRoot(branch)
 	if err != nil {
 		return "", err
@@ -110,8 +112,14 @@ func folderDigest(ctx context.Context, roots []projectroot.RootRef, branch strin
 	defer func() { _ = held.Close() }()
 	buffer := make([]byte, 128<<10)
 	var leaves []string
+	for path, state := range repositories {
+		leaves = append(leaves, fmt.Sprintf("%q git %q\n", path, state))
+	}
 	err = EntireBranch(roots, branch)(ctx, func(file CaptureFile) error {
 		if fseffect.FinderMetadata(file.Info.Name(), file.Info.Mode().IsRegular()) {
+			return nil
+		}
+		if file.Info.Mode().IsRegular() && repositoryEntry(file.Path, repositories) {
 			return nil
 		}
 		if check != nil && file.RootID == "" {
@@ -183,4 +191,22 @@ func disposalIdentity(ctx context.Context, root *fseffect.ReadRoot, rel string, 
 		return "", sourceblob.ErrFileChanged
 	}
 	return digest, nil
+}
+
+// Only recorded repositories have a semantic proof. Arbitrary files,
+// including hooks and info/exclude, still require their own evidence.
+func repositoryEntry(path string, repositories map[string]string) bool {
+	if len(repositories) == 0 {
+		return false
+	}
+	dir, rel, ok := strings.Cut(path, ".git/")
+	if !ok || repositories[dir+".git"] == "" {
+		return false
+	}
+	switch rel {
+	case "HEAD", "packed-refs", "config", "index", "COMMIT_EDITMSG", "objects/info/alternates":
+		return true
+	}
+	return strings.HasPrefix(rel, "refs/") || strings.HasPrefix(rel, "logs/") ||
+		strings.HasPrefix(rel, "objects/") || strings.HasPrefix(rel, "sharedindex.")
 }

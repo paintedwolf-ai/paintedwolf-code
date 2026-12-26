@@ -153,6 +153,10 @@ func accountBranchFiles(ctx context.Context, root string, use BranchUse, evidenc
 			}] = true
 		}
 	}
+	proof.Repositories, err = repositoryEvidence(ctx, root, layout.Roots, evidence.Checkpoint, true)
+	if err != nil {
+		return BranchChanges{}, err
+	}
 	digest, err := workspacebaseline.VerifyDisposal(ctx, layout.Roots, root, proof)
 	if err != nil {
 		return BranchChanges{}, err

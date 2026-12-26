@@ -69,7 +69,11 @@ func removeReleasedTree(ctx context.Context, root string) error {
 	if readErr == nil && !meta.SnapshotComplete && fspath.SameEntryAcrossRestart(meta.Preparing, identity) {
 		return removeVerifiedTree(tree)
 	}
-	digest, empty, err := workspacebaseline.ReleasedDigest(ctx, root)
+	repos, err := repositoryEvidence(ctx, root, nil, nil, false)
+	if err != nil {
+		return err
+	}
+	digest, empty, err := workspacebaseline.ReleasedDigest(ctx, root, repos)
 	if err != nil {
 		return err
 	}
