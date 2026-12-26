@@ -268,7 +268,7 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 		for name, tc := range map[string]struct {
 			workflow   workflowReview
 			reject     bool
-			wantCode   api.ApiErrorCode
+			wantCode   policycode.Code
 			wantExists bool
 			wantAsks   int
 		}{
@@ -300,9 +300,9 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 					},
 					Identity: tools.InvocationIdentity{ProjectID: "proj", SessionID: "chat", ToolCallID: "restore", Agent: "implement"},
 				})
-				if tc.wantCode != "" {
+				if tc.wantCode != (policycode.Code{}) {
 					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.wantCode {
-						t.Fatalf("restore error = %v, want %s", err, tc.wantCode)
+						t.Fatalf("restore error = %v, want %v", err, tc.wantCode)
 					}
 				} else {
 					testutil.FailErr(t, "restore", err)
@@ -326,7 +326,7 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 		for name, tc := range map[string]struct {
 			workflow  workflowReview
 			reject    bool
-			wantCode  api.ApiErrorCode
+			wantCode  policycode.Code
 			wantBytes []byte
 			wantAsks  int
 		}{
@@ -359,9 +359,9 @@ func TestWorkflowReviewCoversAbsentRestoreAndBinaryWrites(t *testing.T) {
 					Exact:       true,
 					Bytes:       payload,
 				}, tctx)
-				if tc.wantCode != "" {
+				if tc.wantCode != (policycode.Code{}) {
 					if reject := toolrejection.AsToolReject(err); reject == nil || reject.Code != tc.wantCode {
-						t.Fatalf("binary write error = %v, want %s", err, tc.wantCode)
+						t.Fatalf("binary write error = %v, want %v", err, tc.wantCode)
 					}
 				} else {
 					testutil.FailErr(t, "binary write", err)
