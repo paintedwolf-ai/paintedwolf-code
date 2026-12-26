@@ -174,9 +174,9 @@ func (p *Provider) BindRoot(readers *recordrelations.Readers, scope RootScope, s
 	readers.ScanComparison = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanComparisonRow, []recordrelations.Incomplete, error) {
 		return p.readScanComparison(ctx, scope, cache, req)
 	}
-	readers.ScanCurrentAssessment = recordrelations.CompleteReader(func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, error) {
+	readers.ScanCurrentAssessment = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanCurrentAssessmentRow, []recordrelations.Incomplete, error) {
 		return p.readScanCurrentAssessment(ctx, scope, req)
-	})
+	}
 	readers.ScanLatestAttempt = func(ctx context.Context, req recordrelations.Request) ([]recordrelations.ScanLatestAttemptRow, []recordrelations.Incomplete, error) {
 		return p.readScanLatestAttempt(ctx, scope, req)
 	}
