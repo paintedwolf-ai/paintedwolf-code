@@ -80,6 +80,41 @@ var rawFilesystemTargets = []invariants.Identity{
 }
 
 var agentDoors = []invariants.Invariant{{
+	Name: "private-git-effects",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitexec", "WithHostPurpose"),
+		invariants.Func("internal/layeredfs/privategit", "retainNewPrivateObjects"),
+		invariants.Decl("internal/layeredfs", "Core"),
+	},
+	Exempt: []invariants.Exemption{{
+		Key:    "internal/layeredfs/privategit/init_repo.go:retainNewPrivateObjects",
+		Reason: "the host retains objects named by the private index and refs after Git returns",
+	}},
+	Check: func(r *invariants.Run) {
+		const fs = "internal/layeredfs"
+		core := r.TypedPackage(fs).Types.Scope().Lookup("Core")
+		methods := types.NewMethodSet(types.NewPointer(core.Type()))
+		var forbidden []invariants.Identity
+		for method := range methods.Len() {
+			name := methods.At(method).Obj().Name()
+			switch name {
+			case "BeginCheckpointBarrier", "EndCheckpointBarrier", "ViewID", "RegisterLowerProvider", "RegisterSeedBase":
+				continue
+			}
+			forbidden = append(forbidden, invariants.Identity{Pkg: r.Go().Module + "/" + fs, Recv: "Core", Name: name})
+		}
+		for _, f := range r.GoFiles(invariants.Production, fs+"/privategit") {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall || !r.Exempt(f.Site(ref.Pos)) {
+					r.ReportAt(ref.Pos, "private Git commands must keep the worker launch")
+				}
+			}, invariants.Identity{Pkg: r.Go().Module + "/internal/gitexec", Name: "WithHostPurpose"})
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, "private Git must leave worker file capture to the view")
+			}, forbidden...)
+		}
+	},
+}, {
 	// Agent code launches through confined launch plans, reaches the network
 	// through outboundhttp and holds credentials only through scoped services.
 	Name: "agent-effects-through-their-doors",

@@ -243,3 +243,37 @@ func TestPrivateGitUsesTheRecordedBranch(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateGitEffects(t *testing.T) {
+	t.Parallel()
+	check := invariantstest.Rule(t, forbiddencalls.Family, "private-git-effects")
+	const file = "internal/layeredfs/privategit/init_repo.go"
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"binding", "c.RegisterSeedBase()"},
+		{"second writer", "c.WriteFile()"},
+		{"method value", "_ = c.Apply"},
+		{"launch", "git.WithHostPurpose()"},
+		{"launch alias", "_ = git.WithHostPurpose"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"lycaon/internal/gitexec/git.go": "package gitexec; func WithHostPurpose() {}",
+				"lycaon/internal/layeredfs/core.go": "package layeredfs; type Core struct{}; func (*Core) RegisterSeedBase() {}; func (*Core) WriteFile() {}; func (*Core) Apply() {}",
+				"lycaon/" + file: `package privategit
+import git "github.com/lycaon/lycaon/internal/gitexec"
+import fs "github.com/lycaon/lycaon/internal/layeredfs"
+func retainNewPrivateObjects() { git.WithHostPurpose() }
+func command(c *fs.Core) { ` + tc.body + " }",
+			}
+			res := invariants.Evaluate(invariantstest.Fixture(t, files), check)
+			if tc.name == "binding" {
+				invariantstest.Expect(t, res, invariantstest.Passes, 0)
+				return
+			}
+			invariantstest.Expect(t, res, invariantstest.Violates, 1)
+			invariantstest.ExpectSite(t, res.Violations, file, 5, "")
+		})
+	}
+}
