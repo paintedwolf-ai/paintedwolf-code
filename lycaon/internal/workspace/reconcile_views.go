@@ -25,7 +25,7 @@ type discoveredView struct {
 
 // discoverRecordedViews reads durable job metadata and adapter connection records. Every
 // result names one recorded identity; nothing is inferred from mount paths or the kernel.
-func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+func discoverRecordedViews(ctx context.Context, branchRoot string, coord *recovery.Coordinator) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	trees, err := ListJobTrees(ctx, branchRoot)
 	if err != nil {
 		return nil, nil, err
@@ -33,8 +33,21 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	seen := make(map[string]struct{})
+	unknown := make(map[string]bool)
 	for _, tree := range trees {
 		meta, err := readBranchMeta(filepath.Dir(branchRoot), tree.Root)
+		if errors.Is(err, ErrBranchVolumeUnavailable) {
+			if identityErr := keepOfflineViews(coord, tree.JobID, seen); identityErr != nil {
+				// Without a complete identity list, no connection in this
+				// project can safely be declared an orphan.
+				unknown[tree.ProjectKey] = true
+				err = errors.Join(err, identityErr)
+			}
+			refused = append(refused, recovery.WorkerRuntimeReport{
+				WorkerID: tree.JobID, Disposition: recovery.RuntimeUnresolved, Reason: recovery.ReasonVolumeUnavailable, Err: err,
+			})
+			continue
+		}
 		view, ok, err := recordedViewForBranch(branchRoot, tree.JobID, tree.Root, meta, err)
 		if err != nil {
 			refused = append(refused, recovery.WorkerRuntimeReport{
@@ -48,16 +61,36 @@ func discoverRecordedViews(ctx context.Context, branchRoot string) ([]discovered
 			seen[view.ViewID] = struct{}{}
 		}
 	}
-	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen)
+	orphans, orphanRefused, err := discoverOrphanConnections(branchRoot, seen, unknown)
 	if err != nil {
 		return nil, nil, err
 	}
 	return append(views, orphans...), append(refused, orphanRefused...), nil
 }
 
+// A rebuild may choose a different view ID. The job, its journal and
+// earlier recorded connections all stay in custody while the disk is away.
+func keepOfflineViews(coord *recovery.Coordinator, jobID string, seen map[string]struct{}) error {
+	seen[jobID] = struct{}{}
+	journal, err := coord.LoadWorkerJournal(jobID)
+	if err == nil {
+		seen[journal.ViewID] = struct{}{}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	mounts, err := coord.ListMountIdentities(jobID)
+	if err != nil {
+		return err
+	}
+	for _, mount := range mounts {
+		seen[mount.ViewID] = struct{}{}
+	}
+	return nil
+}
+
 // discoverOrphanConnections finds mounts recorded before their job metadata completed. The view
 // id doubles as the worker id, as the claim path assigns it.
-func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
+func discoverOrphanConnections(branchRoot string, seen map[string]struct{}, unknown map[string]bool) ([]discoveredView, []recovery.WorkerRuntimeReport, error) {
 	runtimeBase := filepath.Join(branchRoot, adapterRuntimeDirName)
 	projects, err := os.ReadDir(runtimeBase)
 	if errors.Is(err, os.ErrNotExist) {
@@ -69,7 +102,7 @@ func discoverOrphanConnections(branchRoot string, seen map[string]struct{}) ([]d
 	var views []discoveredView
 	var refused []recovery.WorkerRuntimeReport
 	for _, project := range projects {
-		if !project.IsDir() {
+		if !project.IsDir() || unknown[project.Name()] {
 			continue
 		}
 		entries, err := os.ReadDir(filepath.Join(runtimeBase, project.Name()))
@@ -179,7 +212,7 @@ func (m *Manager) RecoverWorkerViews(ctx context.Context) ([]recovery.WorkerRunt
 	if coord == nil {
 		return nil, nil
 	}
-	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot)
+	discovered, reports, err := discoverRecordedViews(ctx, m.branchRoot, coord)
 	if err != nil {
 		return nil, err
 	}

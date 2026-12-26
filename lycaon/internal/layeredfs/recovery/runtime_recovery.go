@@ -126,6 +126,7 @@ type RecoveryReason string
 const (
 	ReasonRecovered            RecoveryReason = ""
 	ReasonUnresolvedSettlement RecoveryReason = "unresolved_settlement"
+	ReasonVolumeUnavailable    RecoveryReason = "volume_unavailable"
 	ReasonInvalidMetadata      RecoveryReason = "invalid_recovery_metadata"
 	ReasonNoCheckpoint         RecoveryReason = "no_published_checkpoint"
 	ReasonCheckpointUnusable   RecoveryReason = "checkpoint_unusable"

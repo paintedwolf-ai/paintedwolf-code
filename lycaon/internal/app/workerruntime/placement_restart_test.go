@@ -67,6 +67,10 @@ func TestOfflineWorkerStartup(t *testing.T) {
 		WorkerID: task.ID, ViewID: journal.ViewID, TaskID: task.ID, ProjectID: task.ProjectID,
 		AdapterID: adapter.AdapterFUSELinux, Mounted: true, Connections: before, RuntimeViewDir: dir,
 	}))
+	identities, err := f.engine.Recovery.ListMountIdentities(task.ID)
+	testutil.FailErr(t, "identities before startup", err)
+	metadata, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
+	testutil.FailErr(t, "metadata before startup", err)
 	fseffect.ReleaseCachedParents(volume.Root)
 	volume.Eject(t)
 	next := f.boot()
@@ -76,6 +80,14 @@ func TestOfflineWorkerStartup(t *testing.T) {
 	testutil.FailErr(t, "worker after restart", err)
 	if row.CancelRequestedAt.Valid || row.Status != string(task.Status) || len(f.script.calls()) != 0 {
 		t.Errorf("offline worker status=%s cancellation=%v settlements=%v", row.Status, row.CancelRequestedAt.Valid, f.script.calls())
+	}
+	mounts, err := next.Recovery.ListMountIdentities(task.ID)
+	if err != nil || len(mounts) == 0 || !reflect.DeepEqual(identities, mounts) {
+		t.Fatalf("offline view identities changed: %+v err=%v", mounts, err)
+	}
+	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(task.WorkspaceRoot))
+	if err != nil || !meta.SnapshotComplete || !reflect.DeepEqual(metadata, meta) {
+		t.Fatalf("offline branch marked for rebuild: %+v err=%v", meta, err)
 	}
 	after, err := adapter.LoadRecordedConnections(dir)
 	testutil.FailErr(t, "connections after startup", err)
@@ -251,6 +263,7 @@ func TestReturningWorkerVolume(t *testing.T) {
 	if row.CancelRequestedAt.Valid || row.Status != string(task.Status) || !reflect.DeepEqual(before, after) {
 		t.Fatalf("status=%s cancel=%v registry=%+v want %+v", row.Status, row.CancelRequestedAt.Valid, after, before)
 	}
+	assertBranchBytes(t, task.WorkspaceRoot, "kept")
 	claimed, err := next.Queue.Branches.ClaimWorkerBranch(t.Context(), task.ID)
 	testutil.FailErr(t, "resume with the disk back", err)
 	assertBranchBytes(t, claimed.WorkspaceRoot, "kept")
