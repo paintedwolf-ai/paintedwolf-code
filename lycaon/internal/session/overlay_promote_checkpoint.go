@@ -18,8 +18,15 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// TaskCheckpointReview binds the job's checkpoint to the targets it was
+// reviewed against. A stacked job previews a composed manifest with its own ID.
+type TaskCheckpointReview struct {
+	CheckpointID string
+	Preview      *checkpoint.PromotionPreview
+}
+
 // RevalidateTaskCheckpointPreview checks whether any bound PromotionPreview target observations drifted.
-func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *checkpoint.PromotionPreview) error {
+func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, bound *TaskCheckpointReview) error {
 	if task == nil || bound == nil {
 		return nil
 	}
@@ -40,7 +47,7 @@ func RevalidateTaskCheckpointPreview(ctx context.Context, task *api.WorkerTask, 
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
-	return promoter.RevalidatePreviewTargets(bound)
+	return promoter.RevalidatePreviewTargets(bound.Preview)
 }
 
 // taskPrimaryRoot names the root that holds a task's top-level checkpoint Git refs: the project's

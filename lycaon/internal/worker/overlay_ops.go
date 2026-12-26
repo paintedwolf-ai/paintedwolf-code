@@ -117,6 +117,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	}
 	if assessment.checkpointPreview == nil {
 		assessment.checkpointPreview = preview
+		assessment.checkpointID = work.inspection.CheckpointID
 	}
 	autoResolutions := automaticResolutions(assessment.Conflicts)
 	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
@@ -170,7 +171,7 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	s.registerReconcilePaths(work.sessionID, assessment)
 	if work.review == nil {
-		s.reviews.replace(work.overlayID, assessment.checkpointPreview)
+		s.reviews.replace(work.overlayID, assessment.review())
 	}
 	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
 	return out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
@@ -312,7 +313,7 @@ type promoteWork struct {
 	sessionID  string
 	overlayID  string
 	task       *api.WorkerTask
-	review     *checkpoint.PromotionPreview
+	review     *session.TaskCheckpointReview
 	roots      []projectroot.RootRef
 	inspection session.OverlayInspection
 	targets    map[string]promoteTarget
@@ -435,7 +436,7 @@ func (s *MergeService) applyPromoteEffects(ctx context.Context, tx *promoteTrans
 		return errors.Join(err, tx.rollback(context.WithoutCancel(ctx)))
 	}
 	if plans.preview != nil {
-		if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, plans.preview); err != nil {
+		if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, &session.TaskCheckpointReview{CheckpointID: work.inspection.CheckpointID, Preview: plans.preview}); err != nil {
 			return errors.Join(err, tx.rollback(context.WithoutCancel(ctx)))
 		}
 	}

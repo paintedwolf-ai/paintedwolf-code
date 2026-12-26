@@ -99,6 +99,10 @@ func preparePromoteResolution(promote PromoteRoots, work promoteWork, assessment
 	if action == api.WorkerPromoteResolutionActionKeepTheirs && (originalEntry.exists && !originalEntry.mode.IsRegular() || special) {
 		return promoteMutation{path: path, rootID: identity.RootID, notFile: true}, true, nil
 	}
+	if originalEntry.mode&os.ModeSymlink != 0 && work.inspection.CheckpointID != "" {
+		// A manual replacement uses the supplied bytes, never the link destination.
+		originalEntry = promotePrimarySnapshot{}
+	}
 	if originalEntry.exists && !originalEntry.mode.IsRegular() {
 		return promoteMutation{}, false, fmt.Errorf("merged content cannot replace project entry %q", path)
 	}

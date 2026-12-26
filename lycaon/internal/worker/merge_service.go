@@ -199,7 +199,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, inspection.Entries)
-	s.reviews.replace(jobID, assessment.checkpointPreview)
+	s.reviews.replace(jobID, assessment.review())
 	s.recordPromoteOutput(sessionID, jobID, &out)
 	return out, nil
 }

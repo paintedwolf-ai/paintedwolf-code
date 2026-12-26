@@ -3,21 +3,21 @@ package worker
 import (
 	"sync"
 
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/session"
 )
 
 type checkpointReviews struct {
 	mu    sync.Mutex
-	byJob map[string]*checkpoint.PromotionPreview
+	byJob map[string]*session.TaskCheckpointReview
 }
 
-func (r *checkpointReviews) get(jobID string) *checkpoint.PromotionPreview {
+func (r *checkpointReviews) get(jobID string) *session.TaskCheckpointReview {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.byJob[jobID]
 }
 
-func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview) {
+func (r *checkpointReviews) replace(jobID string, preview *session.TaskCheckpointReview) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if preview == nil {
@@ -25,7 +25,7 @@ func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionP
 		return
 	}
 	if r.byJob == nil {
-		r.byJob = make(map[string]*checkpoint.PromotionPreview)
+		r.byJob = make(map[string]*session.TaskCheckpointReview)
 	}
 	r.byJob[jobID] = preview
 }

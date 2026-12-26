@@ -85,6 +85,13 @@ type PromoteAssessment struct {
 	primary           map[string]promotePrimarySnapshot
 }
 
+func (a PromoteAssessment) review() *session.TaskCheckpointReview {
+	if a.checkpointPreview == nil {
+		return nil
+	}
+	return &session.TaskCheckpointReview{CheckpointID: a.checkpointID, Preview: a.checkpointPreview}
+}
+
 type promotionSibling struct {
 	reclaimed bool
 	task      *api.WorkerTask
