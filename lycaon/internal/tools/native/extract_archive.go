@@ -92,7 +92,8 @@ func (t *ExtractArchiveTool) Extract(ctx context.Context, in ExtractInput, tctx 
 // Failed extraction retains the paths and byte counts already committed.
 func extractionFailure(cause error, archive, dest string, budget *extractBudget) error {
 	reject := toolrejection.ToolReject{Code: policycode.ToolOwnerFailed}
-	if original := toolrejection.AsToolReject(cause); original != nil {
+	original := toolrejection.AsToolReject(cause)
+	if original != nil {
 		reject = *original
 	}
 	data := make(map[string]any, len(reject.Data)+6)

@@ -28,7 +28,7 @@ var Family = invariants.Family{Name: "refusalwrites", Invariants: []invariants.I
 			if pkg.Types == rejectPkg || !strings.HasPrefix(pkg.Types.Path(), modulePrefix) {
 				continue
 			}
-			for _, file := range pkg.Syntax {
+			for _, file := range pkg.Syntax() {
 				checkFile(r, pkg, file, reject)
 			}
 		}

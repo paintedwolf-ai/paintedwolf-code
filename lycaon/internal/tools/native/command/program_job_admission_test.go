@@ -115,7 +115,7 @@ func TestKillInvalidSignalNamesCommand(t *testing.T) {
 		t.Fatal("kill specification not found in catalog")
 	}
 	op := killOperation(&SessionJobs{}, spec)
-	_, err = op.Prepare(t.Context(), nil, commandprogram.Dispatch{}, commandprogram.OperationRequest{
+	_, err = op.Prepare(t.Context(), nil, nil, commandprogram.OperationRequest{
 		Argv: commandprogram.Fields{{Value: "kill"}, {Value: "-s"}, {Value: "NOTASIG"}, {Value: "%1"}},
 	})
 	reject := toolrejection.AsToolReject(err)
