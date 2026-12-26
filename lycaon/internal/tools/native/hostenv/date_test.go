@@ -24,6 +24,7 @@ func TestDateReadsTheClockOnceAndPrintsEachOutputForm(t *testing.T) {
 		{"date '+%Y/%m/%d %H:%M:%S %s %z %% literal'", "2026/01/01 22:04:05 1767305045 +0000 % literal\n"},
 		{"date -u +", "\n"},
 		{"date +%a,%A,%j,%-d,%_m,%V", "Thu,Thursday,001,1, 1,01\n"},
+		{"date '+%20Y|%-20Y|%_8Y|%020d|%^8a|%12z|%12:z|%12N|%3N'", "00000000000000002026|2026|    2026|00000000000000000001|     THU|+00000000000|+00000000:00|000000000000|000\n"},
 		{"date -I", "2026-01-01\n"},
 		{"date -Iseconds", "2026-01-01T22:04:05+00:00\n"},
 		{"date -Ih", "2026-01-01T22+00:00\n"},

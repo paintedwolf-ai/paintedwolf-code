@@ -63,8 +63,8 @@ type cutSpec struct {
 // scalars (-c) from each record, in record order with no duplicates, or with
 // --complement every other one. Selected fields join with the output
 // delimiter (default the input one); with --output-delimiter, separate byte
-// and character ranges are joined by it too. BSD -w splits fields on blank
-// runs. A record without the delimiter is kept whole unless -s. Invalid
+// and character ranges are joined by it too. BSD -w splits fields on runs
+// of spaces and tabs. A record without the delimiter is kept whole unless -s. Invalid
 // UTF-8 refuses -c.
 func runCut(inv *invocation) error {
 	spec, list, err := parseCut(inv)
@@ -140,11 +140,25 @@ func parseCut(inv *invocation) (cutSpec, commandprogram.Field, error) {
 	return spec, list, nil
 }
 
-// delimited reports a record with a field delimiter (with BSD -w, a blank
-// between fields).
+// blankFields splits a record at each run of spaces and tabs, as BSD cut -w
+// does: a leading or trailing run bounds an empty field.
+func blankFields(record []byte) [][]byte {
+	blank := func(c rune) bool { return c == ' ' || c == '\t' }
+	var fields [][]byte
+	for {
+		end := bytes.IndexFunc(record, blank)
+		if end < 0 {
+			return append(fields, record)
+		}
+		fields = append(fields, record[:end])
+		record = bytes.TrimLeftFunc(record[end:], blank)
+	}
+}
+
+// delimited reports a record with a field delimiter; with BSD -w, any blank.
 func (c cutSpec) delimited(record []byte) bool {
 	if c.blanks {
-		return len(bytes.Fields(record)) > 1
+		return bytes.ContainsAny(record, " \t")
 	}
 	return bytes.IndexByte(record, c.delimiter) >= 0
 }
@@ -159,7 +173,7 @@ func (c cutSpec) cut(record []byte) []byte {
 		}
 		fields := bytes.Split(record, []byte{c.delimiter})
 		if c.blanks {
-			fields = bytes.Fields(record)
+			fields = blankFields(record)
 		}
 		first := true
 		for i, field := range fields {

@@ -83,6 +83,7 @@ type interp struct {
 	outputStreams  map[string]outputStream
 	noExec         bool
 	budget         Budget
+	lineBytes      int
 	maxInputRecord int
 	arrayHighWater []int
 	noFileWrites   bool
@@ -884,11 +885,14 @@ func (p *interp) setSpecial(index int, v value) error {
 			p.fields = p.fields[:numFields]
 			p.fieldsIsTrueStr = p.fieldsIsTrueStr[:numFields]
 		}
-		for i := len(p.fields); i < numFields; i++ {
-			p.fields = append(p.fields, "")
-			p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, false)
+		if err := p.growFields(numFields, false); err != nil {
+			return err
 		}
-		p.line = p.joinFields(p.fields)
+		line, err := p.joinFields(p.fields)
+		if err != nil {
+			return err
+		}
+		p.line = line
 		p.lineIsTrueStr = true
 	case ast.V_NR:
 		p.lineNum = v
@@ -1075,28 +1079,46 @@ func (p *interp) setField(index int, value string) error {
 			return nil
 		}
 	}
-	for i := len(p.fields); i < index; i++ {
-		p.fields = append(p.fields, "")
-		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, true)
+	if err := p.growFields(index, true); err != nil {
+		return err
 	}
 	p.fields[index-1] = value
 	p.fieldsIsTrueStr[index-1] = true
 	p.numFields = num(float64(len(p.fields)))
-	p.line = p.joinFields(p.fields)
+	line, err := p.joinFields(p.fields)
+	if err != nil {
+		return err
+	}
+	p.line = line
 	p.lineIsTrueStr = true
 	return nil
 }
 
-func (p *interp) joinFields(fields []string) string {
+func (p *interp) joinFields(fields []string) (string, error) {
 	switch p.outputMode {
 	case CSVMode, TSVMode:
+		// A quote doubles, and a field adds two quotes and a separator.
+		n := 6 * len(fields)
+		for _, field := range fields {
+			n += 2 * len(field)
+		}
+		if err := p.allocateLine(2 * n); err != nil {
+			return "", err
+		}
 		p.csvJoinFieldsBuf.Reset()
 		_ = p.writeCSV(&p.csvJoinFieldsBuf, fields)
 		line := p.csvJoinFieldsBuf.Bytes()
 		line = line[:len(line)-lenNewline(line)]
-		return string(line)
+		return string(line), nil
 	default:
-		return strings.Join(fields, p.outputFieldSep)
+		n := len(p.outputFieldSep) * len(fields)
+		for _, field := range fields {
+			n += len(field)
+		}
+		if err := p.allocateLine(n); err != nil {
+			return "", err
+		}
+		return strings.Join(fields, p.outputFieldSep), nil
 	}
 }
 

@@ -38,6 +38,9 @@ type ProgramOptions struct {
 	// Position names the current input for input_filename and
 	// input_line_number; nil reports null and 0.
 	Position func() (name any, line int)
+	// Memory resizes the account of what an evaluation holds, before it holds
+	// more; its error ends the evaluation. nil leaves it uncounted.
+	Memory func(bytes int64) error
 }
 
 // CompileProgram parses and compiles query once.
@@ -59,6 +62,9 @@ func CompileProgram(query string, options ProgramOptions) (*Program, error) {
 	}
 	if options.Inputs != nil {
 		compilerOptions = append(compilerOptions, gojq.WithInputIter(options.Inputs))
+	}
+	if options.Memory != nil {
+		compilerOptions = append(compilerOptions, gojq.WithMemory(options.Memory))
 	}
 	code, err := gojq.Compile(q, compilerOptions...)
 	if err != nil {
@@ -161,6 +167,10 @@ func (p *Program) Run(ctx context.Context, input any, emit func(any) error) (*Ha
 		if err, isErr := v.(error); isErr {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return nil, ctxErr
+			}
+			var refused *gojq.MemoryError
+			if errors.As(err, &refused) {
+				return nil, refused.Unwrap()
 			}
 			var halt *gojq.HaltError
 			if errors.As(err, &halt) {

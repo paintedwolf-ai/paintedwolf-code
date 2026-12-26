@@ -23,6 +23,9 @@ func TestGeneratorsGolden(t *testing.T) {
 		{"seq 5 1", "", "", 0},
 		{"seq 1e1 1e1", "", "10\n", 0},
 	})
+	for _, format := range []string{"%5%", "%", "%a", "%d", "%g%g", "none"} {
+		newHarness(t).run("seq -f '"+format+"' 1", "").expectRefusal(t, "seq -f "+format, "COMMAND_OPERAND_INVALID")
+	}
 	r := newHarness(t).run("seq 1 0 3", "")
 	r.expectRefusal(t, "zero increment", "COMMAND_OPERAND_INVALID")
 }
@@ -153,6 +156,12 @@ func TestEveryDialectSpelling(t *testing.T) {
 		{"join -i left right", "", "A 1 x\nb 2 y\n", 0},
 		{"cut -w -f 2", "a  b\tc\nsolo\n", "b\nsolo\n", 0},
 		{"cut -w -f 1,3 -s", "x y z\nsolo\n", "x\tz\n", 0},
+		{"cut -w -f 1", " a b\n a \n\t \n\nsolo\n", "\n\n\n\nsolo\n", 0},
+		{"cut -w -f 2", " a b\n a \na \n \t\n", "a\na\n\n\n", 0},
+		{"cut -w -f 1,2", " a b\na \n", "\ta\na\t\n", 0},
+		{"cut -w -f 2-", " a \n", "a\t\n", 0},
+		{"cut -w -s -f 1", " a\n\nsolo\na\vb\n", "\n", 0},
+		{"cut -w -f 2", "a\vb\na\rb\na\fb\n", "a\vb\na\rb\na\fb\n", 0},
 		{"awk -f prog.awk", "a b\nc d\n", "b\nd\n", 0},
 	})
 	cases := []struct {

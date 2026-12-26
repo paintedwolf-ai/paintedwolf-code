@@ -1,12 +1,15 @@
 package textutil
 
 import (
+	"bufio"
 	"bytes"
-	"fmt"
+	"errors"
+	"io"
 	"math/big"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
 // runSeq prints FIRST, FIRST+INCREMENT, ... up to LAST in exact decimal
@@ -22,6 +25,11 @@ func runSeq(inv *invocation) error {
 	}
 	numbers := make([]seqNumber, len(operands))
 	for i, operand := range operands {
+		// A number, its text and the text of its successors each hold at
+		// most these digits.
+		if err := inv.reserve(seqNumberCopies * decimalDigits(operand.Value)); err != nil {
+			return err
+		}
 		n, ok := parseDecimal(operand.Value)
 		if !ok {
 			return inv.usage(operand, "a decimal number")
@@ -38,10 +46,15 @@ func runSeq(inv *invocation) error {
 			return inv.usage(operands[1], "a nonzero INCREMENT")
 		}
 	}
-	format, err := seqFormat(inv, first, step, last)
+	if err := inv.reserve(seqBufferBytes); err != nil {
+		return err
+	}
+	out := bufio.NewWriterSize(inv.out, seqBufferBytes)
+	write, release, err := seqFormat(inv, out, first, step, last)
 	if err != nil {
 		return err
 	}
+	defer release()
 	separator, terminator := "\n", "\n"
 	if value, ok := inv.value("-s"); ok {
 		separator = value.Value
@@ -51,34 +64,35 @@ func runSeq(inv *invocation) error {
 		decodeEscapes(&decoded, value.Value, escapeFormat)
 		terminator = decoded.String()
 	}
-	var buffer bytes.Buffer
 	count := 0
 	for current := new(big.Rat).Set(first.value); step.value.Sign() > 0 && current.Cmp(last.value) <= 0 || step.value.Sign() < 0 && current.Cmp(last.value) >= 0; current.Add(current, step.value) {
 		if count > 0 {
-			buffer.WriteString(separator)
+			_, _ = out.WriteString(separator)
 		}
-		buffer.WriteString(format(current))
+		if err := write(current); err != nil {
+			return err
+		}
 		count++
-		if buffer.Len() >= 32<<10 {
-			if err := flushChunk(inv, &buffer); err != nil {
-				return err
-			}
-		}
 	}
 	if count > 0 {
-		buffer.WriteString(terminator)
+		_, _ = out.WriteString(terminator)
 	}
-	return flushChunk(inv, &buffer)
+	return out.Flush()
 }
 
-// flushChunk writes a bounded chunk of generated output and checks for cancellation.
-func flushChunk(inv *invocation, buffer *bytes.Buffer) error {
-	if err := inv.ctx.Err(); err != nil {
-		return err
-	}
-	_, err := inv.out.Write(buffer.Bytes())
-	buffer.Reset()
-	return err
+const (
+	seqBufferBytes = 32 << 10
+	// seqNumberCopies covers a number's numerator, denominator, sum and text.
+	seqNumberCopies = 8
+	// largestExponent is the largest that big.Rat reads.
+	largestExponent = 1_000_000
+)
+
+// decimalDigits bounds the digits the number in text has when written out.
+func decimalDigits(text string) int64 {
+	_, exponent, _ := strings.Cut(strings.ToLower(text), "e")
+	value, _ := nativeutility.Digits(strings.TrimLeft(exponent, "+-"))
+	return int64(len(text) + min(value, largestExponent))
 }
 
 type seqNumber struct {
@@ -118,60 +132,98 @@ func allDigits(text string) bool {
 	return true
 }
 
-func seqFormat(inv *invocation, first, step, last seqNumber) (func(*big.Rat) string, error) {
+// seqFormat writes one number at a time to out; release returns what the
+// format holds.
+func seqFormat(inv *invocation, out io.Writer, first, step, last seqNumber) (write func(*big.Rat) error, release func(), err error) {
 	if value, ok := inv.value("-f"); ok {
 		if inv.flag("-w") {
-			return nil, inv.usage(value, "-f or -w, not both")
+			return nil, nil, inv.usage(value, "-f or -w, not both")
 		}
-		if !oneFloatConversion(value.Value) {
-			return nil, inv.usage(value, "a FORMAT with exactly one %e, %f, %g, %E, %F, %G, %a or %A conversion")
-		}
-		return func(v *big.Rat) string {
-			f, _ := v.Float64()
-			return fmt.Sprintf(value.Value, f)
-		}, nil
+		return seqConversion(inv, out, value)
 	}
 	precision := max(first.precision, step.precision)
-	format := func(v *big.Rat) string { return v.FloatString(precision) }
-	if !inv.flag("-w") {
-		return format, nil
+	width := 0
+	if inv.flag("-w") {
+		width = max(len(first.value.FloatString(precision)), len(last.value.FloatString(precision)))
 	}
-	width := max(len(format(first.value)), len(format(last.value)))
-	return func(v *big.Rat) string {
-		text := format(v)
+	return func(v *big.Rat) error {
+		text := v.FloatString(precision)
 		digits := strings.TrimPrefix(text, "-")
-		padding := strings.Repeat("0", max(width-len(text), 0))
-		if digits != text {
-			return "-" + padding + digits
+		if _, err := io.WriteString(out, text[:len(text)-len(digits)]); err != nil {
+			return err
 		}
-		return padding + text
-	}, nil
+		if err := nativeutility.WritePadding(out, '0', width-len(text)); err != nil {
+			return err
+		}
+		_, err := io.WriteString(out, digits)
+		return err
+	}, func() {}, nil
 }
 
-// oneFloatConversion admits literal text, %% and one conversion with flags,
-// width and precision.
-func oneFloatConversion(format string) bool {
+// seqConversion is -f: literal text, %% and one floating conversion with
+// printf's flags, width and precision. The C locale has no digit grouping, so
+// the ' flag changes nothing.
+func seqConversion(inv *invocation, out io.Writer, word commandprogram.Field) (func(*big.Rat) error, func(), error) {
+	const expected = "a FORMAT with exactly one %e, %f, %g, %E, %F or %G conversion"
+	format, release, err := parseFormat(inv.ctx, inv.ports.Memory, withoutGrouping(word.Value))
+	var invalid formatError
+	if errors.As(err, &invalid) {
+		return nil, nil, inv.usage(word, expected)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
 	conversions := 0
-	for i := 0; i < len(format); i++ {
-		if format[i] != '%' {
+	for _, d := range format {
+		if d.verb == 0 {
 			continue
-		}
-		i++
-		if i < len(format) && format[i] == '%' {
-			continue
-		}
-		for i < len(format) && strings.IndexByte("-+ #0'", format[i]) >= 0 {
-			i++
-		}
-		for i < len(format) && (format[i] >= '0' && format[i] <= '9' || format[i] == '.') {
-			i++
-		}
-		if i >= len(format) || strings.IndexByte("efgEFGaA", format[i]) < 0 {
-			return false
 		}
 		conversions++
+		if strings.IndexByte("efgEFG", d.verb) < 0 {
+			conversions++
+		}
 	}
-	return conversions == 1
+	if conversions != 1 {
+		release()
+		return nil, nil, inv.usage(word, expected)
+	}
+	return func(v *big.Rat) error {
+		number, _ := v.Float64()
+		for _, d := range format {
+			if d.verb == 0 {
+				if _, err := io.WriteString(out, d.literal); err != nil {
+					return err
+				}
+				continue
+			}
+			if d.precision == "" {
+				d.precision = ".6"
+			}
+			if err := writeNumber(inv, out, d, string(rune(d.verb)), number); err != nil {
+				return err
+			}
+		}
+		return nil
+	}, release, nil
+}
+
+// withoutGrouping drops the ' flag from each conversion of a format.
+func withoutGrouping(format string) string {
+	var out strings.Builder
+	flags := false
+	for i := 0; i < len(format); i++ {
+		c := format[i]
+		switch {
+		case !flags:
+			flags = c == '%'
+		case c == '\'':
+			continue
+		default:
+			flags = strings.IndexByte("-+ #0", c) >= 0
+		}
+		out.WriteByte(c)
+	}
+	return out.String()
 }
 
 // runYes repeats its operands (default y) as lines until the consumer closes

@@ -4,11 +4,15 @@ import (
 	"context"
 	"math"
 	"reflect"
+	"unsafe"
 )
 
 func (env *env) execute(bc *Code, v any, vars ...any) Iter {
 	env.codes = bc.codes
 	env.codeinfos = bc.codeinfos
+	if bc.resize != nil {
+		env.memory = &memory{env: env, resize: bc.resize, outside: append([]any{v}, vars...)}
+	}
 	env.push(v)
 	for i := len(vars) - 1; i >= 0; i-- {
 		env.push(vars[i])
@@ -57,6 +61,9 @@ loop:
 				break loop
 			}
 			n := code.v.(int)
+			if err = env.memory.grow(objectSize(n)); err != nil {
+				goto stop
+			}
 			// Pairs pop in reverse; insert them as written, the last value
 			// of a repeated key winning at its first position.
 			pairs := make([]any, 2*n)
@@ -75,6 +82,9 @@ loop:
 			env.push(m)
 		case opappend:
 			i := env.index(code.v.([2]int))
+			if err = env.memory.grow(appendedBytes(env.values[i].([]any))); err != nil {
+				goto stop
+			}
 			env.values[i] = append(env.values[i].([]any), env.pop())
 		case opfork:
 			if backtrack {
@@ -185,7 +195,20 @@ loop:
 				for i := range argcnt {
 					args[i] = env.pop()
 				}
-				w := v[0].(func(any, []any) any)(x, args)
+				if err = env.memory.growFor(v[2].(string), x, args); err != nil {
+					goto stop
+				}
+				var w any
+				switch f := v[0].(type) {
+				case func(any, []any) any:
+					w = f(x, args)
+				case func(*memory, any, []any) any:
+					w = f(env.memory, x, args)
+				}
+				if e, ok := w.(*MemoryError); ok {
+					err = e
+					goto stop
+				}
 				if e, ok := w.(error); ok {
 					err = e
 					break loop
@@ -254,6 +277,9 @@ loop:
 				copy(vs, env.values)
 				env.values = vs
 			}
+			if err = env.memory.growStacks(); err != nil {
+				goto stop
+			}
 		case opret:
 			if backtrack {
 				break loop
@@ -279,6 +305,9 @@ loop:
 				if len(v) == 0 {
 					break loop
 				}
+				if err = env.memory.grow(int64(len(v)) * int64(unsafe.Sizeof(pathValue{}))); err != nil {
+					goto stop
+				}
 				xs = make([]pathValue, len(v))
 				for i, v := range v {
 					xs[i] = pathValue{path: i, value: v}
@@ -290,6 +319,9 @@ loop:
 				}
 				if v.Len() == 0 {
 					break loop
+				}
+				if err = env.memory.grow(int64(v.Len()) * int64(unsafe.Sizeof(pathValue{}))); err != nil {
+					goto stop
 				}
 				xs = make([]pathValue, 0, v.Len())
 				v.Range(func(k string, value any) bool {
@@ -354,6 +386,10 @@ loop:
 		return err, true
 	}
 	return nil, false
+stop:
+	// A run that was refused memory ends here; the query cannot catch it.
+	pc, env.forks = len(env.codes), nil
+	return err, true
 }
 
 func (env *env) push(v any) {

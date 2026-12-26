@@ -36,6 +36,36 @@ rows:
       allocation budget. The rationale and update procedure are in
       [`third_party/README.md`](../../third_party/README.md).
 
+  - id: gojq
+    name: '`third_party/gojq`'
+    pins:
+      - go-require lycaon/go.mod github.com/itchyny/gojq
+    upstream:
+      - go-module github.com/itchyny/gojq
+    urgency: moderate
+    urgency_reason: |
+      Interprets model-authored `jq` programs; the module loader is never configured.
+    friction: high
+    friction_reason: |
+      `third_party/gojq.patch` gives the library jq's key order, number literals, errors and
+      output layout, and accounts for what a program holds. The rationale and update procedure
+      are in [`third_party/README.md`](../../third_party/README.md).
+
+  - id: yq
+    name: '`third_party/yq`'
+    pins:
+      - go-require lycaon/go.mod github.com/mikefarah/yq/v4
+    upstream:
+      - go-module github.com/mikefarah/yq/v4
+    urgency: moderate
+    urgency_reason: |
+      Interprets model-authored `yq` expressions; environment and file operators are disabled
+      by the host.
+    friction: moderate
+    friction_reason: |
+      `third_party/yq.patch` reports what an expression is about to hold. The rationale and
+      update procedure are in [`third_party/README.md`](../../third_party/README.md).
+
   - id: go-nfs
     name: '`third_party/go-nfs`'
     pins:

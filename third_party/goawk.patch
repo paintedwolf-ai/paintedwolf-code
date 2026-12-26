@@ -1,6 +1,6 @@
 --- /dev/null
 +++ b/interp/budget.go
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,149 @@
 +package interp
 +
 +import "strings"
@@ -51,6 +51,43 @@
 +		}
 +	}
 +	return v, nil
++}
++
++// growFields adds empty fields until there are n, charging their storage
++// first: NF = n and $n = value name a number of fields, not their content.
++func (p *interp) growFields(n int, trueStr bool) error {
++	if n > cap(p.fields) || n > cap(p.fieldsIsTrueStr) {
++		capacity := 2 * len(p.fields)
++		if capacity < n {
++			capacity = n
++		}
++		if err := p.allocate(capacity * fieldBytes); err != nil {
++			return err
++		}
++		p.fields = append(make([]string, 0, capacity), p.fields...)
++		p.fieldsIsTrueStr = append(make([]bool, 0, capacity), p.fieldsIsTrueStr...)
++	}
++	for i := len(p.fields); i < n; i++ {
++		p.fields = append(p.fields, "")
++		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, trueStr)
++	}
++	return nil
++}
++
++// fieldBytes is one field's string header and its string flag.
++const fieldBytes = 17
++
++// allocateLine charges a record rebuilt from its fields. Each rebuilt record
++// replaces the one before, so only growth past the longest is charged.
++func (p *interp) allocateLine(n int) error {
++	if n <= p.lineBytes {
++		return nil
++	}
++	if err := p.allocate(n - p.lineBytes); err != nil {
++		return err
++	}
++	p.lineBytes = n
++	return nil
 +}
 +
 +// elementOverhead covers one map entry and value header beyond its bytes.
@@ -115,7 +152,7 @@
 +}
 --- /dev/null
 +++ b/interp/budget_test.go
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,168 @@
 +package interp_test
 +
 +import (
@@ -201,6 +238,34 @@
 +	}
 +}
 +
++// A field number asks for that many fields and separators, whatever the
++// record holds; both are charged before they exist.
++func TestBudgetMetersFieldsBeforeCreatingThem(t *testing.T) {
++	const fields = 1000
++	for _, c := range []struct {
++		src    string
++		charge int
++	}{
++		{fmt.Sprintf(`{ NF = %d }`, fields), 17*fields + fields},
++		{fmt.Sprintf(`{ $%d = "x" }`, fields), 17*fields + fields},
++		{fmt.Sprintf(`BEGIN { OFS = sprintf("%%50s", "") } { NF = %d }`, fields), 17*fields + 50*fields},
++		{fmt.Sprintf(`BEGIN { OUTPUTMODE = "csv" } { NF = %d }`, fields), 17*fields + fields},
++	} {
++		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: c.charge - 1}); !errors.Is(err, errBudget) {
++			t.Errorf("%s ran on less than %d bytes: %v", c.src, c.charge, err)
++		}
++		if _, err := run(t, c.src, &countingBudget{maxSteps: 1, maxBytes: 8 * c.charge}); err != nil {
++			t.Errorf("%s: %v", c.src, err)
++		}
++	}
++	// Assigning every field in turn rebuilds the record without charging each
++	// replaced copy.
++	rebuild := `{ NF = 1000 } { for (i = 1; i <= NF; i++) $i = "x" }`
++	if _, err := run(t, rebuild, &countingBudget{maxSteps: 1 << 20, maxBytes: 64 * fields}); err != nil {
++		t.Errorf("%s: %v", rebuild, err)
++	}
++}
++
 +func TestBudgetReconcilesOnlyDeadRecordTemporaries(t *testing.T) {
 +	cases := []struct {
 +		source string
@@ -272,16 +337,10 @@
  	array := make(map[string]value, len(parts))
  	for i, part := range parts {
 -		array[strconv.Itoa(i+1)] = numStr(part)
--	}
--	p.arrays[p.arrayIndex(scope, index)] = array
 +		array[strconv.Itoa(i+1)] = numStr(strings.Clone(part))
-+	}
-+	arrayIndex := p.arrayIndex(scope, index)
-+	p.arrays[arrayIndex] = array
-+	if arrayIndex < len(p.arrayHighWater) {
-+		p.arrayHighWater[arrayIndex] = len(array)
-+	}
- 	return len(array), nil
+ 	}
+-	p.arrays[p.arrayIndex(scope, index)] = array
+-	return len(array), nil
 -}
 -
 -// Guts of the sub() and gsub() functions
@@ -289,7 +348,11 @@
 -	re, err := p.compileRegex(regex)
 -	if err != nil {
 -		return "", 0, err
--	}
++	arrayIndex := p.arrayIndex(scope, index)
++	p.arrays[arrayIndex] = array
++	if arrayIndex < len(p.arrayHighWater) {
++		p.arrayHighWater[arrayIndex] = len(array)
+ 	}
 -	count := 0
 -	out = re.ReplaceAllStringFunc(in, func(s string) string {
 -		// Only do the first replacement for sub(), or all for gsub()
@@ -324,6 +387,7 @@
 -		return string(r)
 -	})
 -	return out, count, nil
++	return len(array), nil
  }
  
  type cachedFormat struct {
@@ -339,7 +403,7 @@
  
 --- a/interp/interp.go
 +++ b/interp/interp.go
-@@ -70,25 +70,28 @@
+@@ -70,25 +70,29 @@
  
  type interp struct {
  	// Input/output
@@ -375,6 +439,7 @@
 +	outputStreams  map[string]outputStream
 +	noExec         bool
 +	budget         Budget
++	lineBytes      int
 +	maxInputRecord int
 +	arrayHighWater []int
 +	noFileWrites   bool
@@ -387,7 +452,7 @@
  
  	// Scalars, arrays, and function state
  	globals       []value
-@@ -109,6 +112,7 @@
+@@ -109,6 +113,7 @@
  	lineNum         value
  	fileLineNum     value
  	fields          []string
@@ -395,19 +460,19 @@
  	fieldsIsTrueStr []bool
  	numFields       value
  	haveFields      bool
-@@ -258,6 +262,11 @@
- 	NoExec       bool
+@@ -259,6 +264,11 @@
  	NoFileWrites bool
  	NoFileReads  bool
-+
+ 
 +	// Budget, when set, meters work and allocation for an embedding host.
 +	Budget Budget
 +	// MaxInputRecord bounds one record; zero retains the upstream default.
 +	MaxInputRecord int
- 
++
  	// Exec args used to run system shell. Typically, this will
  	// be {"/bin/sh", "-c"}
-@@ -576,6 +585,11 @@
+ 	ShellCommand []string
+@@ -576,6 +586,11 @@
  
  	// Set up I/O structures
  	p.noExec = config.NoExec
@@ -419,7 +484,7 @@
  	p.noFileWrites = config.NoFileWrites
  	p.noFileReads = config.NoFileReads
  	p.stdin = config.Stdin
-@@ -704,6 +718,9 @@
+@@ -704,6 +719,9 @@
  	var inRange []bool
  lineLoop:
  	for {
@@ -429,7 +494,7 @@
  		// Read and setup next line of input
  		line, err := p.nextLine()
  		if err == io.EOF {
-@@ -842,6 +859,13 @@
+@@ -842,6 +860,13 @@
  
  // Set special variable by index to given value
  func (p *interp) setSpecial(index int, v value) error {
@@ -443,7 +508,7 @@
  	switch index {
  	case ast.V_NF:
  		numFields := int(v.num())
-@@ -854,6 +878,9 @@
+@@ -854,14 +879,20 @@
  		p.ensureFields()
  		p.numFields = v
  		if numFields < len(p.fields) {
@@ -453,7 +518,22 @@
  			p.fields = p.fields[:numFields]
  			p.fieldsIsTrueStr = p.fieldsIsTrueStr[:numFields]
  		}
-@@ -999,9 +1026,12 @@
+-		for i := len(p.fields); i < numFields; i++ {
+-			p.fields = append(p.fields, "")
+-			p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, false)
++		if err := p.growFields(numFields, false); err != nil {
++			return err
++		}
++		line, err := p.joinFields(p.fields)
++		if err != nil {
++			return err
+ 		}
+-		p.line = p.joinFields(p.fields)
++		p.line = line
+ 		p.lineIsTrueStr = true
+ 	case ast.V_NR:
+ 		p.lineNum = v
+@@ -999,9 +1030,12 @@
  		return str("")
  	}
  	if p.fieldsIsTrueStr[index-1] {
@@ -468,7 +548,7 @@
  	}
  }
  
-@@ -1026,6 +1056,10 @@
+@@ -1026,6 +1060,10 @@
  
  // Sets a single field, equivalent to "$index = value"
  func (p *interp) setField(index int, value string) error {
@@ -479,7 +559,61 @@
  	if index == 0 {
  		p.setLine(value, true)
  		return nil
-@@ -1112,7 +1146,7 @@
+@@ -1041,28 +1079,46 @@
+ 			return nil
+ 		}
+ 	}
+-	for i := len(p.fields); i < index; i++ {
+-		p.fields = append(p.fields, "")
+-		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, true)
++	if err := p.growFields(index, true); err != nil {
++		return err
+ 	}
+ 	p.fields[index-1] = value
+ 	p.fieldsIsTrueStr[index-1] = true
+ 	p.numFields = num(float64(len(p.fields)))
+-	p.line = p.joinFields(p.fields)
++	line, err := p.joinFields(p.fields)
++	if err != nil {
++		return err
++	}
++	p.line = line
+ 	p.lineIsTrueStr = true
+ 	return nil
+ }
+ 
+-func (p *interp) joinFields(fields []string) string {
++func (p *interp) joinFields(fields []string) (string, error) {
+ 	switch p.outputMode {
+ 	case CSVMode, TSVMode:
++		// A quote doubles, and a field adds two quotes and a separator.
++		n := 6 * len(fields)
++		for _, field := range fields {
++			n += 2 * len(field)
++		}
++		if err := p.allocateLine(2 * n); err != nil {
++			return "", err
++		}
+ 		p.csvJoinFieldsBuf.Reset()
+ 		_ = p.writeCSV(&p.csvJoinFieldsBuf, fields)
+ 		line := p.csvJoinFieldsBuf.Bytes()
+ 		line = line[:len(line)-lenNewline(line)]
+-		return string(line)
++		return string(line), nil
+ 	default:
+-		return strings.Join(fields, p.outputFieldSep)
++		n := len(p.outputFieldSep) * len(fields)
++		for _, field := range fields {
++			n += len(field)
++		}
++		if err := p.allocateLine(n); err != nil {
++			return "", err
++		}
++		return strings.Join(fields, p.outputFieldSep), nil
+ 	}
+ }
+ 
+@@ -1112,7 +1168,7 @@
  	re.Longest() // other awks use leftmost-longest matching
  	// Dumb, non-LRU cache: just cache the first N regexes
  	if len(p.regexCache) < maxCachedRegexes {
@@ -574,7 +708,7 @@
  		}
 --- /dev/null
 +++ b/interp/live_budget.go
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,65 @@
 +package interp
 +
 +import "fmt"
@@ -637,15 +771,17 @@
 +	for key := range p.formatCache {
 +		bytes += len(key)
 +	}
++	p.lineBytes = 0
 +	return p.budget.Retain(bytes)
 +}
 --- a/interp/newexecute.go
 +++ b/interp/newexecute.go
-@@ -107,6 +107,8 @@
+@@ -107,6 +107,9 @@
  	p.lineNum = num(0)
  	p.fileLineNum = num(0)
  	p.fields = nil
 +	p.fieldBacking = ""
++	p.lineBytes = 0
 +	p.arrayHighWater = nil
  	p.fieldsIsTrueStr = nil
  	p.numFields = num(0)
@@ -1113,7 +1249,7 @@
  
  	case compiler.BuiltinSystem:
  		if p.noExec {
-@@ -1147,25 +1245,21 @@
+@@ -1147,27 +1245,23 @@
  		p.replaceTop(num(float64(exitCode)))
  
  	case compiler.BuiltinTolower:
@@ -1134,8 +1270,8 @@
  	}
  
  	return nil
--}
--
+ }
+ 
 -// Fetch the value at the given index from array. This handles the strange
 -// POSIX behavior of creating a null entry for non-existent array elements.
 -// Per the POSIX spec, "Any other reference to a nonexistent array element
@@ -1146,9 +1282,11 @@
 -		array[index] = v
 -	}
 -	return v
- }
- 
+-}
+-
  // Stack operations follow. These should be inlined. Instead of just push and
+ // pop, for efficiency we have custom operations for when we're replacing the
+ // top of stack without changing the stack pointer. Primarily this avoids the
 --- /dev/null
 +++ b/parser/inspect.go
 @@ -0,0 +1,86 @@

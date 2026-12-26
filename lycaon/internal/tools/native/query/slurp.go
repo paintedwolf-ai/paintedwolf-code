@@ -2,7 +2,6 @@ package query
 
 import (
 	"encoding/json"
-	nativejq "github.com/lycaon/lycaon/internal/tools/native/jq"
 	"math"
 
 	"github.com/itchyny/gojq"
@@ -42,11 +41,7 @@ func (r *jqRun) slurpInputs() ([]any, func(), error) {
 		if len(values) > 0 {
 			comma = 1
 		}
-		next, err := nativejq.JSONSize(r.inv.ctx, value, max(0, maximum-size-comma))
-		if err != nil {
-			close()
-			return nil, nil, err
-		}
+		next := gojq.EncodedSize(value, gojq.MarshalOptions{}, max(0, maximum-size-comma))
 		if next > maximum-size-comma {
 			close()
 			return nil, nil, tools.CommandLimitExceeded("query_value_bytes", maximum, size+comma+next)

@@ -297,7 +297,8 @@ host-facing entry points:
   unbounded execution path; loops test their condition at the bottom, so `n`
   iterations take `n-1` steps. `Allocate` runs before concatenation,
   `sprintf`/`printf` (bounded by literal bytes, widths, precisions and argument
-  sizes before formatting), `sub`/`gsub` results, `toupper`/`tolower`, `split`
+  sizes before formatting), fields and record text a field number asks for
+  (`NF = n`, `$n = value`), `sub`/`gsub` results, `toupper`/`tolower`, `split`
   and new array elements. `Retain` reconciles the same allocation ledger between
   completed input records against reachable globals, array keys and values,
   active stack values and fields. Fields and substrings keep their actual full
@@ -360,6 +361,11 @@ way. The command language promises jq's results, so
   (`Cannot index number with string "a"`, `Cannot iterate over null (null)`,
   `number (1) and string ("a") cannot be added`). Indexing a string with a
   number is an error, as in jq.
+- `WithMemory` accounts for what a program holds. Every built-in function that
+  builds a value states its size in `result_size.go`, the interpreter reserves
+  it before the call, and values the program has dropped are found by walking
+  what it still holds. A refusal ends the run and cannot be caught.
+  `EncodedSize` gives the length of a value's JSON without building it.
 - `MarshalWith` adds jq's output options: pretty layout with any indent
   (including `--indent 0`), `--sort-keys` and `--ascii-output`.
 
@@ -379,6 +385,40 @@ together, then run `./task test:digest -- github.com/itchyny/gojq
 ./internal/tools/native/jq/ ./internal/tools/native/query/`. The query
 package's jq goldens were recorded from jq 1.8.1 and its differential test
 re-runs them through any installed jq.
+
+## yq engine
+
+`yq/` contains `pkg/yqlib` of `github.com/mikefarah/yq/v4` v4.54.3, the engine
+behind the `yq` command. Upstream module checksum:
+`h1:1SnmdehRmL1Z56SuPH8IQUW3D73Q74F3mpGWW0jAb3E=`; module metadata checksum:
+`h1:sp5Vt/XocWgI8kulOlHFIevBmubienfQUBd39KiyHXg=`. The upstream license, readme
+and module files are kept. The snapshot omits the command-line program, the
+upstream tests, the operator documentation and the repository's build files.
+
+An expression can ask for more than its input holds: `.a[500000000]` adds a
+node for every missing element, even to read it, and copying operators multiply
+what they are given. [yq.patch](yq.patch) adds `Memory`, the account of one
+evaluation: a host creates evaluators from it and learns of every node and text
+before an expression holds it. Nodes carry their account, copies and children
+inherit it, and the navigator puts whatever an operator yields into it, so
+operators need no change unless one step of them multiplies nodes or builds
+text. The host refuses by unwinding the evaluation, and finds dropped nodes by
+looking again at which ones are still in use.
+
+The patch also removes the two package variables that evaluations wrote: an
+operator's name that parsing `envsubst` changed, and the flag of a warning that
+is given once. Evaluations share only what `SetupYqlib` in
+`lycaon/internal/tools/native/jq` writes before the first one, so they can run
+at the same time.
+
+To update this copy, verify the release against the module checksum, extract
+the same subset into a clean directory and apply `yq.patch` with `patch -p1`;
+regenerate the patch against that subset whenever owned files change. Look
+for package variables that are written after initialization, and for new
+operators that multiply nodes or build text within one step.
+Review the pin, the `lycaon/go.mod` replacement and this record together, then
+run `./task test:digest -- ./internal/tools/native/query/`.
+
 ## MLX build inputs
 
 `mlx/` holds the checksummed MLX 0.32.4 archives and Metal patch. Bialy

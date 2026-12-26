@@ -3,6 +3,7 @@ package query
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -102,6 +103,15 @@ type run struct {
 // exec binds and invokes one utility the way native dispatch does.
 func (h *harness) exec(stdin string, words ...string) run {
 	h.t.Helper()
+	var stdout bytes.Buffer
+	return h.execStreams(strings.NewReader(stdin), &stdout, words...)
+}
+
+func (h *harness) execStreams(stdin io.Reader, stdout interface {
+	io.Writer
+	fmt.Stringer
+}, words ...string) run {
+	h.t.Helper()
 	inv := toolcontract.OperationInvocation{Kind: toolcontract.ProgramChildInvocation, Identity: toolcontract.ExecutionIdentity{ProgramID: "program", NodeID: "n1", ExecutionID: uuid.NewString()},
 		ActorID: "actor", SessionID: "s1", Scope: toolcontract.OperationScope{Kind: toolcontract.ProjectOperationScope, ProjectID: "p1", RootID: "r1"},
 		SourceUnitID: "program", Span: toolcontract.SourceSpan{Line: 1, Column: 1}, CatalogDigest: toolcontract.LanguageCatalogDigest()}
@@ -114,8 +124,8 @@ func (h *harness) exec(stdin string, words ...string) run {
 	}
 	statement := commandsurface.Statement{SyntaxLocation: commandsurface.SyntaxLocation{ID: commandsurface.NodeID(inv.Identity.NodeID), Span: inv.Span}}
 	request := commandprogram.OperationRequest{Invocation: inv, OperationID: words[0], Statement: statement, Argv: argv, Environment: h.env}
-	var stdout, stderr bytes.Buffer
-	result, err := h.owners.Invoke(h.t.Context(), h.tc, h.program, request, commandprogram.Streams{Input: io.NopCloser(strings.NewReader(stdin)), Output: &stdout, Error: &stderr})
+	var stderr bytes.Buffer
+	result, err := h.owners.Invoke(h.t.Context(), h.tc, h.program, request, commandprogram.Streams{Input: io.NopCloser(stdin), Output: stdout, Error: &stderr})
 	if invalid := result.Validate(); invalid != nil {
 		h.t.Fatalf("%v produced an invalid result %+v: %v", words, result, invalid)
 	}

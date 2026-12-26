@@ -1,23 +1,32 @@
 package datetext
 
 import (
+	"io"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 )
 
 // Default is date's output format with no +FORMAT.
 const Default = "%a %b %e %H:%M:%S %Z %Y"
 
-// Format renders t with a +FORMAT string in the C locale. A conversion takes
+// Format writes t with a +FORMAT string in the C locale. A conversion takes
 // optional flags (- no padding, _ space padding, 0 zero padding, ^ upper case,
 // # opposite case), a field width and, for %z, up to three colons. Unknown
-// conversions are copied as written.
-func Format(t time.Time, format string) string {
-	var out strings.Builder
+// conversions are copied as written. The only error is out's.
+func Format(out io.Writer, t time.Time, format string) error {
 	for i := 0; i < len(format); i++ {
 		if format[i] != '%' {
-			out.WriteByte(format[i])
+			end := i
+			for end < len(format) && format[end] != '%' {
+				end++
+			}
+			if _, err := io.WriteString(out, format[i:end]); err != nil {
+				return err
+			}
+			i = end - 1
 			continue
 		}
 		start := i
@@ -39,24 +48,36 @@ func Format(t time.Time, format string) string {
 			break
 		}
 		width := -1
-		for ; i < len(format) && isDigit(format[i]); i++ {
-			width = max(width, 0)*10 + int(format[i]-'0')
+		if number, digits := nativeutility.Digits(format[i:]); digits > 0 {
+			width = number
+			i += digits
 		}
 		colons := 0
 		for ; i < len(format) && format[i] == ':'; i++ {
 			colons++
 		}
 		if i >= len(format) {
-			out.WriteString(format[start:])
-			break
+			_, err := io.WriteString(out, format[start:])
+			return err
 		}
 		text, ok := conversion(t, format[i], colons, width)
 		if !ok {
-			out.WriteString(format[start : i+1])
+			if _, err := io.WriteString(out, format[start:i+1]); err != nil {
+				return err
+			}
 			continue
 		}
-		out.WriteString(field(text, pad, width, upper, swap, format[i]))
+		if err := field(out, text, pad, width, upper, swap, format[i]); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// composed is a conversion defined by other conversions.
+func composed(t time.Time, format string) string {
+	var out strings.Builder
+	_ = Format(&out, t, format) // A strings.Builder never fails.
 	return out.String()
 }
 
@@ -88,17 +109,17 @@ func conversion(t time.Time, c byte, colons, width int) (conv, bool) {
 	case 'B':
 		return text(month.String()), true
 	case 'c':
-		return text(Format(t, "%a %b %e %H:%M:%S %Y")), true
+		return text(composed(t, "%a %b %e %H:%M:%S %Y")), true
 	case 'C':
 		return num(year/100, 2), true
 	case 'd':
 		return num(day, 2), true
 	case 'D', 'x':
-		return text(Format(t, "%m/%d/%y")), true
+		return text(composed(t, "%m/%d/%y")), true
 	case 'e':
 		return spaced(day, 2), true
 	case 'F':
-		return text(Format(t, "%Y-%m-%d")), true
+		return text(composed(t, "%Y-%m-%d")), true
 	case 'g':
 		y, _ := t.ISOWeek()
 		return num(y%100, 2), true
@@ -127,7 +148,7 @@ func conversion(t time.Time, c byte, colons, width int) (conv, bool) {
 		if width > 0 && width < 9 {
 			digits = digits[:width]
 		}
-		return text(digits), true
+		return conv{text: digits, fill: '0'}, true
 	case 'p':
 		return text(meridian(hour)), true
 	case 'P':
@@ -135,9 +156,9 @@ func conversion(t time.Time, c byte, colons, width int) (conv, bool) {
 	case 'q':
 		return num((int(month)-1)/3+1, 1), true
 	case 'r':
-		return text(Format(t, "%I:%M:%S %p")), true
+		return text(composed(t, "%I:%M:%S %p")), true
 	case 'R':
-		return text(Format(t, "%H:%M")), true
+		return text(composed(t, "%H:%M")), true
 	case 's':
 		return conv{text: strconv.FormatInt(t.Unix(), 10), fill: '0', width: 1}, true
 	case 'S':
@@ -145,7 +166,7 @@ func conversion(t time.Time, c byte, colons, width int) (conv, bool) {
 	case 't':
 		return text("\t"), true
 	case 'T', 'X':
-		return text(Format(t, "%H:%M:%S")), true
+		return text(composed(t, "%H:%M:%S")), true
 	case 'u':
 		return num((int(t.Weekday())+6)%7+1, 1), true
 	case 'U':
@@ -165,7 +186,7 @@ func conversion(t time.Time, c byte, colons, width int) (conv, bool) {
 		if colons > 3 {
 			return conv{}, false
 		}
-		return text(numericZone(t, colons)), true
+		return conv{text: numericZone(t, colons), fill: '0'}, true
 	case 'Z':
 		name, _ := t.Zone()
 		if name == "" {
@@ -173,14 +194,14 @@ func conversion(t time.Time, c byte, colons, width int) (conv, bool) {
 		}
 		return text(name), true
 	case '+':
-		return text(Format(t, Default)), true
+		return text(composed(t, Default)), true
 	}
 	return conv{}, false
 }
 
 // field applies flags and width. A numeric conversion pads with its default
 // fill unless a flag changes it; text pads with spaces only when widened.
-func field(c conv, pad byte, width int, upper, swap bool, letter byte) string {
+func field(out io.Writer, c conv, pad byte, width int, upper, swap bool, letter byte) error {
 	s := c.text
 	switch {
 	case upper:
@@ -189,9 +210,6 @@ func field(c conv, pad byte, width int, upper, swap bool, letter byte) string {
 		s = strings.ToLower(s)
 	case swap:
 		s = strings.ToUpper(s)
-	}
-	if letter == 'N' {
-		return s
 	}
 	w, fill := c.width, c.fill
 	if width >= 0 {
@@ -202,7 +220,7 @@ func field(c conv, pad byte, width int, upper, swap bool, letter byte) string {
 		if c.fill != 0 {
 			s = strings.TrimLeft(s, " ")
 		}
-		return s
+		w = 0
 	case '_':
 		fill = ' '
 	case '0':
@@ -211,21 +229,28 @@ func field(c conv, pad byte, width int, upper, swap bool, letter byte) string {
 	if fill == 0 {
 		fill = ' '
 	}
-	if c.fill == 0 && width < 0 {
-		return s
+	fraction := 0
+	if letter == 'N' {
+		// Nanoseconds are a fraction, whose further digits are zeros.
+		if fill == '0' && pad != '-' {
+			fraction = max(width-len(s), 0)
+		}
+		w = 0
 	}
-	negative := strings.HasPrefix(s, "-")
-	if negative && fill == '0' {
-		s = s[1:]
-		w--
+	sign := ""
+	if fill == '0' && s != "" && (s[0] == '-' || letter == 'z') {
+		sign, s = s[:1], s[1:]
 	}
-	if len(s) < w {
-		s = strings.Repeat(string(fill), w-len(s)) + s
+	if _, err := io.WriteString(out, sign); err != nil {
+		return err
 	}
-	if negative && fill == '0' {
-		s = "-" + s
+	if err := nativeutility.WritePadding(out, fill, w-len(sign)-len(s)); err != nil {
+		return err
 	}
-	return s
+	if _, err := io.WriteString(out, s); err != nil {
+		return err
+	}
+	return nativeutility.WritePadding(out, '0', fraction)
 }
 
 // numericZone renders %z (+hhmm), %:z (+hh:mm), %::z (+hh:mm:ss) and %:::z

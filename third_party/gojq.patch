@@ -51,7 +51,31 @@
  }
 --- a/compiler.go
 +++ b/compiler.go
-@@ -146,7 +146,7 @@
+@@ -22,6 +22,7 @@
+ 	scopes        []*scopeinfo
+ 	scopecnt      int
+ 	regexpCache   sync.Map
++	resize        func(int64) error
+ }
+ 
+ // Code is a compiled jq query.
+@@ -29,6 +30,7 @@
+ 	variables []string
+ 	codes     []*code
+ 	codeinfos []codeinfo
++	resize    func(int64) error
+ }
+ 
+ // Run runs the code with the variable values (which should be in the
+@@ -114,6 +116,7 @@
+ 		variables: c.variables,
+ 		codes:     c.codes,
+ 		codeinfos: c.codeinfos,
++		resize:    c.resize,
+ 	}, nil
+ }
+ 
+@@ -146,7 +149,7 @@
  		if moduleLoader, ok := c.moduleLoader.(interface {
  			LoadJSONWithMeta(string, map[string]any) (any, error)
  		}); ok {
@@ -60,7 +84,7 @@
  				return err
  			}
  		} else if moduleLoader, ok := c.moduleLoader.(interface {
-@@ -168,7 +168,7 @@
+@@ -168,7 +171,7 @@
  	if moduleLoader, ok := c.moduleLoader.(interface {
  		LoadModuleWithMeta(string, map[string]any) (*Query, error)
  	}); ok {
@@ -69,7 +93,7 @@
  			return err
  		}
  	} else if moduleLoader, ok := c.moduleLoader.(interface {
-@@ -895,11 +895,11 @@
+@@ -895,11 +898,11 @@
  			}
  			return nil
  		} else if e.Name == "$ENV" || e.Name == "env" {
@@ -83,7 +107,23 @@
  					}
  				}
  			}
-@@ -1238,10 +1238,10 @@
+@@ -1205,11 +1208,14 @@
+ 	return ys
+ }
+ 
+-func (c *compiler) funcInput(any, []any) any {
++func (c *compiler) funcInput(m *memory, _ any, _ []any) any {
+ 	v, ok := c.inputIter.Next()
+ 	if !ok {
+ 		return errors.New("break")
+ 	}
++	if err := m.growBy(v); err != nil {
++		return err
++	}
+ 	return v
+ }
+ 
+@@ -1238,10 +1244,10 @@
  	}
  	meta := q.Meta.ToValue()
  	if meta == nil {
@@ -97,7 +137,7 @@
  	return meta
  }
  
-@@ -1272,17 +1272,17 @@
+@@ -1272,30 +1278,30 @@
  	for j, i := range q.Imports {
  		v := i.Meta.ToValue()
  		if v == nil {
@@ -119,7 +159,14 @@
  		deps[j] = v
  	}
  	return deps
-@@ -1295,7 +1295,7 @@
+ }
+ 
+-func (c *compiler) funcMatch(v any, args []any) any {
+-	return funcMatch(v, args[0], args[1], args[2], &c.regexpCache)
++func (c *compiler) funcMatch(m *memory, v any, args []any) any {
++	return funcMatch(m, v, args[0], args[1], args[2], &c.regexpCache)
+ }
+ 
  func (c *compiler) compileObject(e *Object) error {
  	c.appendCodeInfo(e)
  	if len(e.KeyVals) == 0 {
@@ -128,7 +175,7 @@
  		return nil
  	}
  	defer c.newScopeDepth()()
-@@ -1320,9 +1320,9 @@
+@@ -1320,9 +1326,9 @@
  			return nil
  		}
  	}
@@ -140,9 +187,9 @@
  	}
  	c.codes[pc-1] = &code{op: opconst, v: w}
  	c.codes = c.codes[:pc]
---- a/decoder.go
+--- /dev/null
 +++ b/decoder.go
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,184 @@
 +package gojq
 +
 +import (
@@ -158,14 +205,48 @@
 +// and numbers keep their literal in decNumber's canonical scientific form, so
 +// an unmodified 2.0 prints as 2.0 and 1e3 as 1E+3.
 +type Decoder struct {
-+	dec *json.Decoder
++	dec   *json.Decoder
++	input *inputExtent
 +}
 +
 +// NewDecoder reads JSON values from r.
 +func NewDecoder(r io.Reader) *Decoder {
-+	dec := json.NewDecoder(r)
++	input := &inputExtent{r: r}
++	dec := json.NewDecoder(input)
 +	dec.UseNumber()
-+	return &Decoder{dec: dec}
++	return &Decoder{dec: dec, input: input}
++}
++
++// inputExtent records where the input's last non-space byte ends and whether
++// the reader is exhausted, so truncation is decided from positions.
++type inputExtent struct {
++	r          io.Reader
++	read       int64
++	contentEnd int64
++	ended      bool
++}
++
++func (in *inputExtent) Read(p []byte) (int, error) {
++	n, err := in.r.Read(p)
++	for i := n - 1; i >= 0; i-- {
++		if !IsWhitespace(p[i]) {
++			in.contentEnd = in.read + int64(i) + 1
++			break
++		}
++	}
++	in.read += int64(n)
++	if errors.Is(err, io.EOF) {
++		in.ended = true
++	}
++	return n, err
++}
++
++// truncated reports a syntax error positioned at or past the end of all
++// content in an exhausted input: the value is incomplete, not malformed. The
++// encoding/json scanner positions a malformed byte before that byte.
++func (in *inputExtent) truncated(err error) bool {
++	var syntax *json.SyntaxError
++	return in.ended && errors.As(err, &syntax) && syntax.Offset >= in.contentEnd
 +}
 +
 +// Decode returns the next complete value, io.EOF after the last one, or
@@ -173,10 +254,13 @@
 +func (d *Decoder) Decode() (any, error) {
 +	tok, err := d.dec.Token()
 +	if err != nil {
++		if d.input.truncated(err) {
++			return nil, io.ErrUnexpectedEOF
++		}
 +		return nil, err
 +	}
 +	v, err := d.value(tok)
-+	if errors.Is(err, io.EOF) {
++	if errors.Is(err, io.EOF) || d.input.truncated(err) {
 +		err = io.ErrUnexpectedEOF
 +	}
 +	return v, err
@@ -311,7 +395,7 @@
  // possible types a gojq iterator can emit. This method marshals NaN to null,
  // truncates infinities to (+|-) math.MaxFloat64, uses \b and \f in strings,
  // and does not escape '<', '>', '&', '\u2028', and '\u2029'. These behaviors
-@@ -28,6 +28,25 @@
+@@ -28,6 +28,53 @@
  	return b.Bytes(), nil
  }
  
@@ -334,10 +418,38 @@
 +	return b.Bytes(), nil
 +}
 +
++// EncodedSize is the length of MarshalWith's result, found without building it.
++// Counting stops past limit, so any larger answer means only that.
++func EncodedSize(v any, options MarshalOptions, limit int64) int64 {
++	n := &encodedLimit{limit: limit}
++	(&encoder{w: n, limit: n, sortKeys: options.SortKeys, ascii: options.ASCII, pretty: options.Pretty, indent: options.Indent}).encode(v)
++	return n.written
++}
++
++// encodedLimit counts what an encoder writes.
++type encodedLimit struct{ written, limit int64 }
++
++func (n *encodedLimit) reached() bool { return n != nil && n.written > n.limit }
++
++func (n *encodedLimit) Write(p []byte) (int, error) {
++	n.written += int64(len(p))
++	return len(p), nil
++}
++
++func (n *encodedLimit) WriteString(s string) (int, error) {
++	n.written += int64(len(s))
++	return len(s), nil
++}
++
++func (n *encodedLimit) WriteByte(byte) error {
++	n.written++
++	return nil
++}
++
  func jsonMarshal(v any) string {
  	var sb strings.Builder
  	(&encoder{w: &sb}).encode(v)
-@@ -44,9 +63,25 @@
+@@ -44,7 +91,24 @@
  		io.ByteWriter
  		io.StringWriter
  	}
@@ -348,8 +460,9 @@
 +	pretty   bool
 +	indent   string
 +	depth    int
- }
- 
++	limit    *encodedLimit // stops an encoder that only counts
++}
++
 +// newline starts a line at the current depth in indented output.
 +func (e *encoder) newline() {
 +	if !e.pretty {
@@ -359,12 +472,10 @@
 +	for range e.depth {
 +		e.w.WriteString(e.indent)
 +	}
-+}
-+
+ }
+ 
  func (e *encoder) encode(v any) {
- 	switch v := v.(type) {
- 	case nil:
-@@ -58,44 +93,77 @@
+@@ -58,44 +122,77 @@
  			e.w.WriteString("false")
  		}
  	case int:
@@ -405,20 +516,21 @@
 -	format := byte('f')
 -	if x := math.Abs(f); x != 0 && x < 1e-6 || x >= 1e21 {
 -		format = 'e'
-+	if f == 0 {
-+		if math.Signbit(f) {
-+			e.w.WriteString("-0")
-+		} else {
-+			e.w.WriteString("0")
-+		}
-+		return
- 	}
+-	}
 -	buf := strconv.AppendFloat(e.buf[:0], f, format, -1, 64)
 -	if format == 'e' {
 -		// clean up e-09 to e-9
 -		if n := len(buf); n >= 4 && buf[n-4] == 'e' && buf[n-3] == '-' && buf[n-2] == '0' {
 -			buf[n-2] = buf[n-1]
 -			buf = buf[:n-1]
++	if f == 0 {
++		if math.Signbit(f) {
++			e.w.WriteString("-0")
++		} else {
++			e.w.WriteString("0")
+ 		}
++		return
++	}
 +	sci := strconv.AppendFloat(e.buf[:0], f, 'e', -1, 64)
 +	negative := sci[0] == '-'
 +	if negative {
@@ -437,7 +549,7 @@
 +		out.WriteString(digits[:1])
 +		if len(digits) > 1 {
 +			out.WriteString("." + digits[1:])
- 		}
++		}
 +		sign := "+"
 +		if exp < 0 {
 +			sign, exp = "-", -exp
@@ -455,7 +567,7 @@
  }
  
  // ref: encodeState#string in encoding/json
-@@ -146,6 +214,20 @@
+@@ -146,6 +243,20 @@
  			start = i
  			continue
  		}
@@ -476,7 +588,7 @@
  		i += size
  	}
  	if start < len(s) {
-@@ -156,37 +238,48 @@
+@@ -156,37 +267,54 @@
  
  func (e *encoder) encodeArray(vs []any) {
  	e.w.WriteByte('[')
@@ -486,6 +598,9 @@
 +	}
 +	e.depth++
  	for i, v := range vs {
++		if e.limit.reached() {
++			return
++		}
  		if i > 0 {
  			e.w.WriteByte(',')
  		}
@@ -503,25 +618,30 @@
 -	type keyVal struct {
 -		key string
 -		val any
-+	keys := vs.Keys()
-+	if e.sortKeys {
-+		keys = vs.SortedKeys()
- 	}
+-	}
 -	kvs := make([]keyVal, len(vs))
 -	var i int
 -	for k, v := range vs {
 -		kvs[i] = keyVal{k, v}
 -		i++
-+	if len(keys) == 0 {
-+		e.w.WriteByte('}')
-+		return
- 	}
+-	}
 -	sort.Slice(kvs, func(i, j int) bool {
 -		return kvs[i].key < kvs[j].key
 -	})
 -	for i, kv := range kvs {
++	keys := vs.Keys()
++	if e.sortKeys {
++		keys = vs.SortedKeys()
++	}
++	if len(keys) == 0 {
++		e.w.WriteByte('}')
++		return
++	}
 +	e.depth++
 +	for i, k := range keys {
++		if e.limit.reached() {
++			return
++		}
  		if i > 0 {
  			e.w.WriteByte(',')
  		}
@@ -540,9 +660,19 @@
 +	e.newline()
  	e.w.WriteByte('}')
  }
+--- a/env.go
++++ b/env.go
+@@ -17,6 +17,7 @@
+ 	label     int
+ 	args      [32]any // len(env.args) > maxarity
+ 	ctx       context.Context
++	memory    *memory
+ }
+ 
+ func newEnv(ctx context.Context) *env {
 --- a/error.go
 +++ b/error.go
-@@ -11,28 +11,42 @@
+@@ -11,20 +11,34 @@
  	Value() any
  }
  
@@ -566,8 +696,8 @@
  func (err *expectedArrayError) Error() string {
 -	return "expected an array but got: " + typeErrorPreview(err.v)
 +	return indexErrorMessage(err.v, err.key, "number")
- }
- 
++}
++
 +func indexErrorMessage(v, key any, fallback string) string {
 +	with := fallback
 +	switch k := key.(type) {
@@ -578,10 +708,10 @@
 +		with = TypeOf(k)
 +	}
 +	return "Cannot index " + TypeOf(v) + " with " + with
-+}
-+
+ }
+ 
  type iteratorError struct {
- 	v any
+@@ -32,7 +46,7 @@
  }
  
  func (err *iteratorError) Error() string {
@@ -808,15 +938,24 @@
  }
 --- a/execute.go
 +++ b/execute.go
-@@ -4,7 +4,6 @@
+@@ -4,12 +4,15 @@
  	"context"
  	"math"
  	"reflect"
 -	"sort"
++	"unsafe"
  )
  
  func (env *env) execute(bc *Code, v any, vars ...any) Iter {
-@@ -58,17 +57,20 @@
+ 	env.codes = bc.codes
+ 	env.codeinfos = bc.codeinfos
++	if bc.resize != nil {
++		env.memory = &memory{env: env, resize: bc.resize, outside: append([]any{v}, vars...)}
++	}
+ 	env.push(v)
+ 	for i := len(vars) - 1; i >= 0; i-- {
+ 		env.push(vars[i])
+@@ -58,21 +61,30 @@
  				break loop
  			}
  			n := code.v.(int)
@@ -824,6 +963,9 @@
 -			for range n {
 -				v, k := env.pop(), env.pop()
 -				s, ok := k.(string)
++			if err = env.memory.grow(objectSize(n)); err != nil {
++				goto stop
++			}
 +			// Pairs pop in reverse; insert them as written, the last value
 +			// of a repeated key winning at its first position.
 +			pairs := make([]any, 2*n)
@@ -845,7 +987,14 @@
  			}
  			env.push(m)
  		case opappend:
-@@ -152,7 +154,7 @@
+ 			i := env.index(code.v.([2]int))
++			if err = env.memory.grow(appendedBytes(env.values[i].([]any))); err != nil {
++				goto stop
++			}
+ 			env.values[i] = append(env.values[i].([]any), env.pop())
+ 		case opfork:
+ 			if backtrack {
+@@ -152,7 +164,7 @@
  			p, v := code.v, env.pop()
  			if code.op == opindexarray && v != nil {
  				if _, ok := v.([]any); !ok {
@@ -854,7 +1003,29 @@
  					break loop
  				}
  			}
-@@ -203,7 +205,7 @@
+@@ -183,7 +195,20 @@
+ 				for i := range argcnt {
+ 					args[i] = env.pop()
+ 				}
+-				w := v[0].(func(any, []any) any)(x, args)
++				if err = env.memory.growFor(v[2].(string), x, args); err != nil {
++					goto stop
++				}
++				var w any
++				switch f := v[0].(type) {
++				case func(any, []any) any:
++					w = f(x, args)
++				case func(*memory, any, []any) any:
++					w = f(env.memory, x, args)
++				}
++				if e, ok := w.(*MemoryError); ok {
++					err = e
++					goto stop
++				}
+ 				if e, ok := w.(error); ok {
+ 					err = e
+ 					break loop
+@@ -203,7 +228,7 @@
  							break loop
  						}
  						env.paths.push(pathValue{
@@ -863,7 +1034,24 @@
  							value: w,
  						})
  					case "getpath":
-@@ -281,22 +283,18 @@
+@@ -252,6 +277,9 @@
+ 				copy(vs, env.values)
+ 				env.values = vs
+ 			}
++			if err = env.memory.growStacks(); err != nil {
++				goto stop
++			}
+ 		case opret:
+ 			if backtrack {
+ 				break loop
+@@ -277,26 +305,28 @@
+ 				if len(v) == 0 {
+ 					break loop
+ 				}
++				if err = env.memory.grow(int64(len(v)) * int64(unsafe.Sizeof(pathValue{}))); err != nil {
++					goto stop
++				}
+ 				xs = make([]pathValue, len(v))
  				for i, v := range v {
  					xs[i] = pathValue{path: i, value: v}
  				}
@@ -882,7 +1070,9 @@
 -				for k, v := range v {
 -					xs[i] = pathValue{path: k, value: v}
 -					i++
--				}
++				if err = env.memory.grow(int64(v.Len()) * int64(unsafe.Sizeof(pathValue{}))); err != nil {
++					goto stop
+ 				}
 -				sort.Slice(xs, func(i, j int) bool {
 -					return xs[i].path.(string) < xs[j].path.(string)
 +				xs = make([]pathValue, 0, v.Len())
@@ -892,7 +1082,18 @@
  				})
  			case Iter:
  				if w, ok := v.Next(); ok {
-@@ -413,9 +411,11 @@
+@@ -356,6 +386,10 @@
+ 		return err, true
+ 	}
+ 	return nil, false
++stop:
++	// A run that was refused memory ends here; the query cannot catch it.
++	pc, env.forks = len(env.codes), nil
++	return err, true
+ }
+ 
+ func (env *env) push(v any) {
+@@ -413,9 +447,11 @@
  func (env *env) pathIntact(v any) bool {
  	w := env.paths.top().(pathValue).value
  	switch v := v.(type) {
@@ -1314,7 +1515,33 @@
  			v = funcIndex2(nil, v, x)
  			if err, ok := v.(error); ok {
  				return &func1WrapError{"getpath", u, p, err}
-@@ -2018,27 +2018,16 @@
+@@ -1972,7 +1972,7 @@
+ 	return timeToEpoch(time.Now())
+ }
+ 
+-func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
++func funcMatch(m *memory, v, re, fs, testing any, cache *sync.Map) any {
+ 	var name string
+ 	if testing == true {
+ 		name = "test"
+@@ -2002,13 +2002,10 @@
+ 	if testing == true {
+ 		return r.MatchString(s)
+ 	}
+-	var n int
+-	if strings.ContainsRune(flags, 'g') {
+-		n = -1
+-	} else {
+-		n = 1
++	xs, err := findMatches(m, r, s, strings.ContainsRune(flags, 'g'))
++	if err != nil {
++		return err
+ 	}
+-	xs := r.FindAllStringSubmatchIndex(s, n)
+ 	res, names := make([]any, len(xs)), r.SubexpNames()
+ 	for i, x := range xs {
+ 		captures := make([]any, (len(x)-2)/2)
+@@ -2018,31 +2015,39 @@
  				name = n
  			}
  			if x[j*2] < 0 {
@@ -1333,23 +1560,47 @@
 -				"length": len([]rune(s[:x[j*2+1]])) - len([]rune(s[:x[j*2]])),
 -				"string": s[x[j*2]:x[j*2+1]],
 -			}
-+			captures[j-1] = ObjectOf("offset", len([]rune(s[:x[j*2]])),
-+				"length", len([]rune(s[:x[j*2+1]]))-len([]rune(s[:x[j*2]])),
-+				"string", s[x[j*2]:x[j*2+1]], "name", name)
- 		}
+-		}
 -		res[i] = map[string]any{
 -			"offset":   len([]rune(s[:x[0]])),
 -			"length":   len([]rune(s[:x[1]])) - len([]rune(s[:x[0]])),
 -			"string":   s[x[0]:x[1]],
 -			"captures": captures,
 -		}
++			captures[j-1] = ObjectOf("offset", len([]rune(s[:x[j*2]])),
++				"length", len([]rune(s[:x[j*2+1]]))-len([]rune(s[:x[j*2]])),
++				"string", s[x[j*2]:x[j*2+1]], "name", name)
++		}
 +		res[i] = ObjectOf("offset", len([]rune(s[:x[0]])),
 +			"length", len([]rune(s[:x[1]]))-len([]rune(s[:x[0]])),
 +			"string", s[x[0]:x[1]], "captures", captures)
  	}
  	return res
  }
-@@ -2070,13 +2059,16 @@
+ 
++// findMatches looks for a few matches first and for more only when there are
++// more, so that their number is known before they are kept.
++func findMatches(m *memory, r *regexp.Regexp, s string, all bool) ([][]int, error) {
++	if !all {
++		return r.FindAllStringSubmatchIndex(s, 1), nil
++	}
++	groups := int64(r.NumSubexp())
++	for n := 256; ; n *= 4 {
++		n = min(n, len(s)+2)
++		if err := m.grow(int64(n) * (sliceBytes + 2*numberBytes*(groups+1))); err != nil {
++			return nil, err
++		}
++		xs := r.FindAllStringSubmatchIndex(s, n)
++		if len(xs) < n {
++			return xs, m.grow(int64(len(xs)) * (matchBytes + groups*(slotBytes+matchBytes)))
++		}
++	}
++}
++
+ func compileRegexp(re, flags string, cache *sync.Map) (*regexp.Regexp, error) {
+ 	key := [2]string{re, flags}
+ 	if r, ok := cache.Load(key); ok {
+@@ -2070,13 +2075,16 @@
  func funcCaptures(v any) any {
  	captures, ok := v.([]any)
  	if !ok {
@@ -1371,7 +1622,7 @@
  			}
  		}
  	}
-@@ -2173,6 +2165,9 @@
+@@ -2173,6 +2181,9 @@
  
  func parseNumber(v json.Number) any {
  	if i, err := v.Int64(); err == nil && math.MinInt <= i && i <= math.MaxInt {
@@ -1381,7 +1632,7 @@
  		return int(i)
  	}
  	if strings.ContainsAny(v.String(), ".eE") {
-@@ -2180,8 +2175,8 @@
+@@ -2180,8 +2191,8 @@
  			return f
  		}
  	}
@@ -1432,7 +1683,409 @@
 -golang.org/x/sys v0.6.0/go.mod h1:oPkhp1MJrh7nUepCBck5+mAzfO9JrbApNNgaTdGDITg=
 -golang.org/x/sys v0.38.0 h1:3yZWxaJjBmCWXqhN1qh02AkOnCQ1poK6oF+a7xWL6Gc=
 -golang.org/x/sys v0.38.0/go.mod h1:OgkHotnGiDImocRcuBABYBEXf8A9a87e/uXjp9XT3ks=
---- a/object.go
+--- a/lexer.go
++++ b/lexer.go
+@@ -251,7 +251,7 @@
+ 			if l.skipComment() {
+ 				return 0, true
+ 			}
+-		} else if !isWhite(ch) {
++		} else if !IsWhitespace(ch) {
+ 			return ch, false
+ 		} else if len(l.source) == l.offset {
+ 			return 0, true
+@@ -552,7 +552,9 @@
+ 	l.err = &ParseError{offset, token, l.tokenType}
+ }
+ 
+-func isWhite(ch byte) bool {
++// IsWhitespace reports the whitespace jq and JSON (RFC 8259) both allow
++// between tokens. It is the one definition of that set.
++func IsWhitespace(ch byte) bool {
+ 	switch ch {
+ 	case '\t', '\n', '\r', ' ':
+ 		return true
+--- /dev/null
++++ b/memory.go
+@@ -0,0 +1,223 @@
++package gojq
++
++import (
++	"encoding/json"
++	"math"
++	"math/big"
++	"unsafe"
++)
++
++// WithMemory is a compiler option that accounts for the values a run holds.
++// resize is called with the bytes the run needs in total, before they are
++// allocated; its error ends the run as a [*MemoryError]. The input and the
++// variables belong to the caller and are not counted.
++func WithMemory(resize func(bytes int64) error) CompilerOption {
++	return func(c *compiler) {
++		c.resize = resize
++	}
++}
++
++// MemoryError ends a run whose next value was refused by [WithMemory]. A query
++// cannot catch it.
++type MemoryError struct{ err error }
++
++func (err *MemoryError) Error() string { return err.err.Error() }
++func (err *MemoryError) Unwrap() error { return err.err }
++
++const (
++	slotBytes    = int64(unsafe.Sizeof([1]any{}))
++	stringBytes  = int64(unsafe.Sizeof(""))
++	objectBytes  = 128
++	memberBytes  = 112
++	sliceBytes   = int64(unsafe.Sizeof([]any{}))
++	numberBytes  = 32
++	matchBytes   = objectBytes + 4*memberBytes + 3*numberBytes
++	memoryStep   = 64 << 10
++	memoryRescan = 1 << 20
++)
++
++// memory accounts for one run. Bytes are added before they are allocated.
++// What the run has dropped since is found by walking the values it still
++// holds, each time the account has grown by as much as the last walk read.
++type memory struct {
++	env        *env
++	resize     func(int64) error
++	outside    []any
++	used, held int64
++	rescan     int64
++	stacks     int64
++}
++
++func (m *memory) grow(n int64) error {
++	if m == nil || n <= 0 {
++		return nil
++	}
++	if m.used = add64(m.used, n); m.used <= m.held {
++		return nil
++	}
++	if m.used > m.rescan {
++		m.recount(n)
++	}
++	err := m.hold(add64(m.used, memoryStep) / memoryStep * memoryStep)
++	if err != nil {
++		m.recount(n)
++		if err = m.hold(m.used); err != nil {
++			return &MemoryError{err}
++		}
++	}
++	return nil
++}
++
++func (m *memory) hold(bytes int64) error {
++	if err := m.resize(bytes); err != nil {
++		return err
++	}
++	m.held = bytes
++	return nil
++}
++
++// recount replaces the account with what the run still holds and what it is
++// about to add.
++func (m *memory) recount(pending int64) {
++	seen := &reachable{ends: map[uintptr]int64{}, objects: map[*OrderedObject]struct{}{}}
++	for _, v := range m.outside {
++		seen.walk(v)
++	}
++	outside := seen.bytes
++	for _, b := range m.env.stack.data {
++		seen.walk(b.value)
++	}
++	for _, b := range m.env.paths.data {
++		seen.walk(b.value)
++	}
++	for _, v := range m.env.values {
++		seen.walk(v)
++	}
++	m.stacks = m.env.stackBytes()
++	m.used = add64(seen.bytes-outside+m.stacks, pending)
++	m.rescan = add64(m.used, max(memoryRescan, seen.bytes))
++}
++
++// growBy accounts for a value that came from outside the run.
++func (m *memory) growBy(v any) error {
++	if m == nil {
++		return nil
++	}
++	seen := &reachable{ends: map[uintptr]int64{}, objects: map[*OrderedObject]struct{}{}}
++	seen.walk(v)
++	return m.grow(seen.bytes)
++}
++
++// appendedBytes is what appending one more element allocates.
++func appendedBytes(vs []any) int64 {
++	if len(vs) < cap(vs) {
++		return 0
++	}
++	return int64(2*len(vs)+4) * slotBytes
++}
++
++// growStacks accounts for the interpreter's own stacks, which recursion and
++// backtracking lengthen.
++func (m *memory) growStacks() error {
++	if m == nil {
++		return nil
++	}
++	bytes := m.env.stackBytes()
++	if bytes <= m.stacks {
++		return nil
++	}
++	n := bytes - m.stacks
++	m.stacks = bytes
++	return m.grow(n)
++}
++
++func (env *env) stackBytes() int64 {
++	return int64(cap(env.stack.data)+cap(env.paths.data))*int64(unsafe.Sizeof(block{})) +
++		int64(cap(env.scopes.data))*int64(unsafe.Sizeof(scopeBlock{})) +
++		int64(cap(env.forks))*int64(unsafe.Sizeof(fork{})) +
++		int64(cap(env.values))*slotBytes
++}
++
++// reachable adds up values, counting shared storage once. Slices and strings
++// cut from one another share their end, so storage is known by where it ends.
++type reachable struct {
++	bytes   int64
++	ends    map[uintptr]int64
++	objects map[*OrderedObject]struct{}
++}
++
++func (r *reachable) storage(end uintptr, bytes int64) (known bool) {
++	counted, known := r.ends[end]
++	if bytes > counted {
++		r.ends[end] = bytes
++		r.bytes += bytes - counted
++		return false
++	}
++	return known
++}
++
++func (r *reachable) text(s string) {
++	if len(s) > 0 {
++		r.storage(uintptr(unsafe.Pointer(unsafe.StringData(s)))+uintptr(len(s)), int64(len(s)))
++	}
++}
++
++func (r *reachable) walk(v any) {
++	switch v := v.(type) {
++	case string:
++		r.text(v)
++	case json.Number:
++		r.text(string(v))
++	case []any:
++		if cap(v) == 0 {
++			return
++		}
++		bytes := int64(cap(v)) * slotBytes
++		end := uintptr(unsafe.Pointer(unsafe.SliceData(v))) + uintptr(bytes)
++		if r.storage(end, bytes) {
++			return
++		}
++		for _, x := range v[:cap(v)] {
++			r.walk(x)
++		}
++	case *OrderedObject:
++		if v == nil {
++			return
++		}
++		if _, ok := r.objects[v]; ok {
++			return
++		}
++		r.objects[v] = struct{}{}
++		r.bytes += objectSize(v.Len())
++		for _, k := range v.keys {
++			r.text(k)
++			r.walk(v.values[k])
++		}
++	case pathValue:
++		r.walk(v.path)
++		r.walk(v.value)
++	case []pathValue:
++		for _, x := range v {
++			r.bytes += int64(unsafe.Sizeof(x))
++			r.walk(x)
++		}
++	case int, float64, *big.Int:
++		r.bytes += numberBytes
++	}
++}
++
++func add64(a, b int64) int64 {
++	if a > math.MaxInt64-b {
++		return math.MaxInt64
++	}
++	return a + b
++}
++
++func mul64(a, b int64) int64 {
++	if a > 0 && b > math.MaxInt64/a {
++		return math.MaxInt64
++	}
++	return a * b
++}
++
++func objectSize(n int) int64 { return objectBytes + int64(n)*memberBytes }
+--- /dev/null
++++ b/memory_test.go
+@@ -0,0 +1,151 @@
++package gojq
++
++import (
++	"errors"
++	"runtime"
++	"strings"
++	"testing"
++)
++
++var errNoMemory = errors.New("no memory")
++
++// evaluate runs query with room for limit bytes and returns its first result,
++// the most it asked for and what it allocated.
++func evaluate(t *testing.T, query string, input any, limit int64) (result any, asked, allocated int64) {
++	t.Helper()
++	parsed, err := Parse(query)
++	if err != nil {
++		t.Fatalf("parse %s: %v", query, err)
++	}
++	code, err := Compile(parsed, WithMemory(func(bytes int64) error {
++		if bytes > limit {
++			return errNoMemory
++		}
++		asked = max(asked, bytes)
++		return nil
++	}))
++	if err != nil {
++		t.Fatalf("compile %s: %v", query, err)
++	}
++	var before, after runtime.MemStats
++	runtime.ReadMemStats(&before)
++	result, _ = code.Run(input).Next()
++	runtime.ReadMemStats(&after)
++	return result, asked, int64(after.TotalAlloc - before.TotalAlloc)
++}
++
++// Every built-in function, given large values of each kind, allocates no more
++// than a small multiple of what it accounted for.
++func TestEveryFunctionAccountsForWhatItBuilds(t *testing.T) {
++	const length = 1 << 17
++	text := strings.Repeat("a1,", length/3)
++	numbers, texts, rows := make([]any, length), make([]any, length), make([]any, 256)
++	object := NewObject(length / 8)
++	for i := range numbers {
++		numbers[i], texts[i] = i%251, "ab"
++	}
++	for i := range rows {
++		rows[i] = numbers[:length/256]
++	}
++	for i := range length / 8 {
++		object.Set(strings.Repeat("k", 1+i%5)+string(rune('0'+i%10))+text[i:i+4]+string(rune(0x4e00+i)), i)
++	}
++	inputs := []any{text, strings.Repeat("[1],", length/4), numbers, texts, rows, object, 1e9}
++	arguments := []any{text, ",", "", "g", numbers, []any{length * 8}, []any{[]any{0}, []any{"a"}}, 1e9, object, nil}
++	for name, fn := range internalFuncs {
++		if fn.callback == nil {
++			continue
++		}
++		for _, input := range inputs {
++			for arity := range 4 {
++				if !fn.accept(arity) {
++					continue
++				}
++				for _, argument := range arguments {
++					args := []any{input, argument, argument}[:arity]
++					if arity == 1 {
++						args[0] = argument
++					}
++					assertAccounted(t, name, fn, input, args)
++					if arity == 0 {
++						break
++					}
++				}
++			}
++		}
++	}
++}
++
++func assertAccounted(t *testing.T, name string, fn function, input any, args []any) {
++	t.Helper()
++	const limit, factor, fixed = 64 << 20, 3, 256 << 10
++	var asked int64
++	m := &memory{env: newEnv(t.Context()), resize: func(bytes int64) error {
++		if bytes > limit {
++			return errNoMemory
++		}
++		asked = max(asked, bytes)
++		return nil
++	}}
++	if err := m.growFor(name, input, args); err != nil {
++		return
++	}
++	var before, after runtime.MemStats
++	runtime.ReadMemStats(&before)
++	fn.callback(input, args)
++	runtime.ReadMemStats(&after)
++	if allocated := int64(after.TotalAlloc - before.TotalAlloc); allocated > factor*asked+fixed {
++		t.Errorf("%s(%T; %d arguments) allocated %d bytes and accounted for %d", name, input, len(args), allocated, asked)
++	}
++}
++
++// A query is refused before it holds more than its room, however it gets
++// there, and it cannot catch the refusal.
++func TestQueriesEndBeforeTheyHoldMoreThanTheirRoom(t *testing.T) {
++	const limit = 8 << 20
++	for _, query := range []string{
++		`"x" * 2000000000`,
++		`.[500000000] = 1`,
++		`[range(1000000000)]`,
++		`reduce range(1000000000) as $i ([]; . + [$i])`,
++		`reduce range(60) as $i ("x"; . + .)`,
++		`reduce range(60) as $i ([1]; . + .)`,
++		`reduce range(60) as $i ([1]; [., .]) | tojson`,
++		`reduce range(60) as $i ([1]; [., .]) | flatten`,
++		`reduce range(60) as $i ([1]; [., .]) | delpaths([[0]])`,
++		`def deeper: 1 + deeper; deeper`,
++		`[limit(1000000000; repeat("a long enough text" + "x"))]`,
++		`[range(100000)] | [., .] | transpose | [., ., ., .] | transpose | tojson * 1000`,
++		`("a" * 1000000) | [match("a"; "g")]`,
++		`("a" * 1000000) | explode | map([.])`,
++	} {
++		for _, form := range []string{query, "try (" + query + ") catch 1", "(" + query + ")? // 1"} {
++			result, _, allocated := evaluate(t, form, nil, limit)
++			err, ok := result.(error)
++			var refused *MemoryError
++			if !ok || !errors.As(err, &refused) || !errors.Is(err, errNoMemory) {
++				t.Errorf("%s: got %.80v, want a refusal", form, result)
++			}
++			if allocated > 64*limit {
++				t.Errorf("%s: allocated %d bytes with room for %d", form, allocated, limit)
++			}
++		}
++	}
++}
++
++// What a query has dropped is free again: work far above the room succeeds as
++// long as little of it is held at once.
++func TestDroppedValuesFreeTheirRoom(t *testing.T) {
++	const limit = 8 << 20
++	for query, want := range map[string]any{
++		`reduce range(2000) as $i (0; . + ("x" * 100000 | length))`:                    200000000,
++		`[range(100000)] | reduce range(100) as $i (.; map(. + 1)) | length`:           100000,
++		`reduce range(100000) as $i ({}; .[($i % 10 | tostring)] += [$i][0]) | length`: 10,
++		`last(range(3000000))`: 2999999,
++	} {
++		result, _, _ := evaluate(t, query, nil, limit)
++		if result != want {
++			t.Errorf("%s = %.80v, want %v", query, result, want)
++		}
++	}
++}
+--- /dev/null
 +++ b/object.go
 @@ -0,0 +1,193 @@
 +package gojq
@@ -1855,6 +2508,371 @@
  	}
  	return v
  }
+--- /dev/null
++++ b/result_size.go
+@@ -0,0 +1,362 @@
++package gojq
++
++import (
++	"encoding/json"
++	"math"
++	"math/big"
++	"strings"
++)
++
++// resultSizes gives, for each built-in function that builds a value, the most
++// bytes it can allocate for these arguments. Counting stops once the answer
++// passes room. A function without an entry returns one of its arguments, a
++// part of one, or a value of fixed size.
++var resultSizes = map[string]func(v any, args []any, room int64) int64{
++	"keys":           sizeOfKeys,
++	"keys_unsorted":  sizeOfKeys,
++	"add":            func(v any, _ []any, room int64) int64 { return sizeOfSum(v, 0, room) },
++	"join":           func(v any, args []any, room int64) int64 { return sizeOfSum(v, textLength(args[0]), room) },
++	"tostring":       sizeOfText(1),
++	"tojson":         sizeOfText(1),
++	"error":          sizeOfText(1),
++	"format":         sizeOfText(6),
++	"_tohtml":        sizeOfText(5),
++	"_touri":         sizeOfText(3),
++	"_tourid":        sizeOfText(1),
++	"_tocsv":         sizeOfText(2),
++	"_totsv":         sizeOfText(2),
++	"_tosh":          sizeOfText(4),
++	"_tobase64":      sizeOfText(2),
++	"_tobase64d":     sizeOfText(1),
++	"tonumber":       sizeOfString(1),
++	"ascii_downcase": sizeOfString(1),
++	"ascii_upcase":   sizeOfString(1),
++	"explode":        sizeOfString(slotBytes + numberBytes),
++	"implode":        func(v any, _ []any, _ int64) int64 { return 4 * length(v) },
++	"fromjson":       func(v any, _ []any, _ int64) int64 { return sizeOfParsed(v) },
++	"reverse":        func(v any, _ []any, _ int64) int64 { return max(5*textLength(v), slots(v)) },
++	"indices":        sizeOfSearch,
++	"index":          sizeOfSearch,
++	"rindex":         sizeOfSearch,
++	"split":          func(v any, args []any, _ int64) int64 { return sizeOfSplit(v, args[0]) },
++	"_add":           func(_ any, args []any, _ int64) int64 { return copied(args[0]) + copied(args[1]) },
++	"_subtract":      func(_ any, args []any, _ int64) int64 { return copied(args[0]) },
++	"_multiply":      sizeOfProduct,
++	"_divide":        func(_ any, args []any, _ int64) int64 { return sizeOfSplit(args[0], args[1]) },
++	"flatten":        sizeOfFlattened,
++	"min":            sizeOfSorted,
++	"max":            sizeOfSorted,
++	"_min_by":        sizeOfSorted,
++	"_max_by":        sizeOfSorted,
++	"sort":           sizeOfSorted,
++	"_sort_by":       sizeOfSorted,
++	"_group_by":      sizeOfSorted,
++	"unique":         sizeOfSorted,
++	"_unique_by":     sizeOfSorted,
++	"transpose":      func(v any, _ []any, _ int64) int64 { return sizeOfTransposed(v) },
++	"setpath": func(v any, args []any, _ int64) int64 {
++		return sizeOfUpdate(v, args[0], nil)
++	},
++	"_setpath": func(v any, args []any, _ int64) int64 {
++		return sizeOfUpdate(v, args[0], args[2].(allocator))
++	},
++	"delpaths":      sizeOfDeletion,
++	"_delpaths":     sizeOfDeletion,
++	"_captures":     func(v any, _ []any, _ int64) int64 { return objectSize(int(length(v))) },
++	"strftime":      func(_ any, args []any, _ int64) int64 { return sizeOfTime(args[0]) },
++	"strflocaltime": func(_ any, args []any, _ int64) int64 { return sizeOfTime(args[0]) },
++}
++
++// growFor accounts for the value a built-in function is about to build. What a
++// host function builds depends on the host; its arguments may be printed.
++func (m *memory) growFor(name string, v any, args []any) error {
++	if m == nil {
++		return nil
++	}
++	size, ok := resultSizes[name]
++	if !ok {
++		if _, builtin := internalFuncs[name]; builtin || strings.HasPrefix(name, "_") {
++			return nil
++		}
++		size = sizeOfText(1)
++	}
++	room := m.held + roomToCount
++	n := size(v, args, room)
++	if n > room {
++		n = math.MaxInt64
++	}
++	return m.grow(n)
++}
++
++// roomToCount is the most that one step may add; a larger size is not counted
++// to its end and is always refused.
++const roomToCount = 256 << 20
++
++func textLength(v any) int64 {
++	switch v := v.(type) {
++	case string:
++		return int64(len(v))
++	case json.Number:
++		return int64(len(v))
++	case *big.Int:
++		return int64(v.BitLen()/3 + 2)
++	case bool, int, float64:
++		return numberBytes
++	default:
++		return 0
++	}
++}
++
++func length(v any) int64 {
++	switch v := v.(type) {
++	case []any:
++		return int64(len(v))
++	case *OrderedObject:
++		return int64(v.Len())
++	default:
++		return 0
++	}
++}
++
++func slots(v any) int64 { return length(v) * slotBytes }
++
++// copied is the size of a copy that shares its elements.
++func copied(v any) int64 {
++	switch v := v.(type) {
++	case string:
++		return int64(len(v))
++	case []any:
++		return slots(v)
++	case *OrderedObject:
++		return objectSize(v.Len())
++	default:
++		return 0
++	}
++}
++
++func sizeOfKeys(v any, _ []any, _ int64) int64 {
++	return length(v) * (slotBytes + 2*stringBytes)
++}
++
++func sizeOfText(factor int64) func(any, []any, int64) int64 {
++	return func(v any, args []any, room int64) int64 {
++		size := encodedLength(v, room)
++		for _, x := range args {
++			size = add64(size, encodedLength(x, room))
++		}
++		return mul64(factor+1, size)
++	}
++}
++
++func encodedLength(v any, room int64) int64 {
++	if s, ok := v.(string); ok {
++		return int64(len(s))
++	}
++	return EncodedSize(v, MarshalOptions{}, room)
++}
++
++func sizeOfString(factor int64) func(any, []any, int64) int64 {
++	return func(v any, _ []any, _ int64) int64 { return mul64(factor, textLength(v)) }
++}
++
++// sizeOfSum allows for a builder that doubles as it grows.
++func sizeOfSum(v any, separator, room int64) int64 {
++	vs, ok := values(v)
++	if !ok {
++		return 0
++	}
++	size := slots(v)
++	for _, x := range vs {
++		size = add64(size, add64(separator, max(textLength(x), copied(x))))
++		if size > room {
++			break
++		}
++	}
++	return mul64(2, size)
++}
++
++func sizeOfSearch(v any, args []any, _ int64) int64 {
++	return add64(slots(v), (slotBytes+numberBytes)*(textLength(v)+textLength(args[0])))
++}
++
++func sizeOfSplit(v, separator any) int64 {
++	s, ok := v.(string)
++	if !ok {
++		return 0
++	}
++	sep, ok := separator.(string)
++	if !ok {
++		return 0
++	}
++	return int64(strings.Count(s, sep)+1) * (slotBytes + 2*stringBytes)
++}
++
++func sizeOfProduct(_ any, args []any, room int64) int64 {
++	l, r := args[0], args[1]
++	if l, ok := l.(*OrderedObject); ok {
++		if r, ok := r.(*OrderedObject); ok {
++			return sizeOfMerge(l, r, room)
++		}
++	}
++	if _, ok := l.(string); !ok {
++		l, r = r, l
++	}
++	s, ok := l.(string)
++	if !ok {
++		return 0
++	}
++	n, ok := toFloat(r)
++	if !ok || !(n > 0) {
++		return 0
++	}
++	return mul64(int64(len(s)), int64(min(n, 1<<31)))
++}
++
++func sizeOfMerge(l, r *OrderedObject, room int64) int64 {
++	size := objectSize(l.Len() + r.Len())
++	r.Range(func(k string, v any) bool {
++		if v, ok := v.(*OrderedObject); ok {
++			if w, ok := l.values[k].(*OrderedObject); ok {
++				size = add64(size, sizeOfMerge(w, v, room-size))
++			}
++		}
++		return size <= room
++	})
++	return size
++}
++
++func sizeOfFlattened(v any, args []any, room int64) int64 {
++	vs, _ := values(v)
++	depth := float64(-1)
++	if len(args) > 0 {
++		depth, _ = toFloat(args[0])
++	}
++	return slots(v) + 2*slotBytes*countFlattened(vs, depth, room/slotBytes)
++}
++
++func countFlattened(vs []any, depth float64, room int64) int64 {
++	var n int64
++	for _, v := range vs {
++		if vs, ok := v.([]any); ok && depth != 0 {
++			n += 1 + countFlattened(vs, depth-1, room-n)
++		} else {
++			n++
++		}
++		if n > room {
++			break
++		}
++	}
++	return n
++}
++
++func sizeOfSorted(v any, _ []any, _ int64) int64 { return 8 * slots(v) }
++
++func sizeOfTransposed(v any) int64 {
++	var longest int64
++	rows, _ := v.([]any)
++	for _, row := range rows {
++		longest = max(longest, length(row))
++	}
++	return mul64(longest, slots(v)+4*slotBytes)
++}
++
++// sizeOfUpdate follows update: each container on the path is copied, unless
++// the allocator already owns it, and an index past the end lengthens an array.
++func sizeOfUpdate(v, p any, a allocator) int64 {
++	path, _ := p.([]any)
++	var size int64
++	for _, k := range path {
++		switch k := k.(type) {
++		case string:
++			o, _ := v.(*OrderedObject)
++			if o == nil || !a.allocated(o) {
++				size = add64(size, objectSize(o.Len()+1))
++			} else {
++				size = add64(size, memberBytes)
++			}
++			v, _ = o.Get(k)
++		case *OrderedObject:
++			vs, _ := v.([]any)
++			start, _ := k.Get("start")
++			end, _ := k.Get("end")
++			size = add64(size, 2*slots(v))
++			if v = slice(vs, end, start); v == nil {
++				return size
++			}
++		default:
++			i, ok := toInt(k)
++			if !ok {
++				return size
++			}
++			vs, _ := v.([]any)
++			if i < 0 {
++				i += len(vs)
++			}
++			if vs == nil || !a.allocated(vs) || i >= cap(vs) {
++				size = add64(size, mul64(slotBytes, max(int64(i)+1, 2*int64(cap(vs)))))
++			}
++			v = index(vs, i)
++		}
++	}
++	return size
++}
++
++func sizeOfDeletion(v any, args []any, room int64) int64 {
++	paths, _ := args[0].([]any)
++	if len(paths) == 0 {
++		return 0
++	}
++	return 2 * containers(v, room)
++}
++
++func containers(v any, room int64) int64 {
++	size := copied(v)
++	switch v := v.(type) {
++	case string:
++		return 0
++	case []any:
++		for _, x := range v {
++			if size > room {
++				break
++			}
++			size = add64(size, containers(x, room-size))
++		}
++	case *OrderedObject:
++		v.Range(func(_ string, x any) bool {
++			size = add64(size, containers(x, room-size))
++			return size <= room
++		})
++	}
++	return size
++}
++
++func sizeOfTime(format any) int64 {
++	s, ok := format.(string)
++	if !ok {
++		return 0
++	}
++	const widest = 1024
++	return 2 * (int64(len(s)) + widest*int64(strings.Count(s, "%")))
++}
++
++// sizeOfParsed counts what each delimiter of a JSON text can introduce.
++func sizeOfParsed(v any) int64 {
++	s, ok := v.(string)
++	if !ok {
++		return 0
++	}
++	size := 2 * int64(len(s))
++	for i := range len(s) {
++		switch s[i] {
++		case '{':
++			size += 3 * objectBytes
++		case ':':
++			size += 2 * memberBytes
++		case '[':
++			size += 4 * slotBytes
++		case ',':
++			size += 2*slotBytes + numberBytes
++		}
++	}
++	return size
++}
 --- a/type.go
 +++ b/type.go
 @@ -10,7 +10,7 @@

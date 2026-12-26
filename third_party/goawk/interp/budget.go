@@ -50,6 +50,43 @@ func (p *interp) arrayGet(array map[string]value, key string) (value, error) {
 	return v, nil
 }
 
+// growFields adds empty fields until there are n, charging their storage
+// first: NF = n and $n = value name a number of fields, not their content.
+func (p *interp) growFields(n int, trueStr bool) error {
+	if n > cap(p.fields) || n > cap(p.fieldsIsTrueStr) {
+		capacity := 2 * len(p.fields)
+		if capacity < n {
+			capacity = n
+		}
+		if err := p.allocate(capacity * fieldBytes); err != nil {
+			return err
+		}
+		p.fields = append(make([]string, 0, capacity), p.fields...)
+		p.fieldsIsTrueStr = append(make([]bool, 0, capacity), p.fieldsIsTrueStr...)
+	}
+	for i := len(p.fields); i < n; i++ {
+		p.fields = append(p.fields, "")
+		p.fieldsIsTrueStr = append(p.fieldsIsTrueStr, trueStr)
+	}
+	return nil
+}
+
+// fieldBytes is one field's string header and its string flag.
+const fieldBytes = 17
+
+// allocateLine charges a record rebuilt from its fields. Each rebuilt record
+// replaces the one before, so only growth past the longest is charged.
+func (p *interp) allocateLine(n int) error {
+	if n <= p.lineBytes {
+		return nil
+	}
+	if err := p.allocate(n - p.lineBytes); err != nil {
+		return err
+	}
+	p.lineBytes = n
+	return nil
+}
+
 // elementOverhead covers one map entry and value header beyond its bytes.
 const elementOverhead = 192
 

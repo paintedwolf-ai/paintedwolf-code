@@ -1972,7 +1972,7 @@ func funcNow(any) any {
 	return timeToEpoch(time.Now())
 }
 
-func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
+func funcMatch(m *memory, v, re, fs, testing any, cache *sync.Map) any {
 	var name string
 	if testing == true {
 		name = "test"
@@ -2002,13 +2002,10 @@ func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
 	if testing == true {
 		return r.MatchString(s)
 	}
-	var n int
-	if strings.ContainsRune(flags, 'g') {
-		n = -1
-	} else {
-		n = 1
+	xs, err := findMatches(m, r, s, strings.ContainsRune(flags, 'g'))
+	if err != nil {
+		return err
 	}
-	xs := r.FindAllStringSubmatchIndex(s, n)
 	res, names := make([]any, len(xs)), r.SubexpNames()
 	for i, x := range xs {
 		captures := make([]any, (len(x)-2)/2)
@@ -2030,6 +2027,25 @@ func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
 			"string", s[x[0]:x[1]], "captures", captures)
 	}
 	return res
+}
+
+// findMatches looks for a few matches first and for more only when there are
+// more, so that their number is known before they are kept.
+func findMatches(m *memory, r *regexp.Regexp, s string, all bool) ([][]int, error) {
+	if !all {
+		return r.FindAllStringSubmatchIndex(s, 1), nil
+	}
+	groups := int64(r.NumSubexp())
+	for n := 256; ; n *= 4 {
+		n = min(n, len(s)+2)
+		if err := m.grow(int64(n) * (sliceBytes + 2*numberBytes*(groups+1))); err != nil {
+			return nil, err
+		}
+		xs := r.FindAllStringSubmatchIndex(s, n)
+		if len(xs) < n {
+			return xs, m.grow(int64(len(xs)) * (matchBytes + groups*(slotBytes+matchBytes)))
+		}
+	}
 }
 
 func compileRegexp(re, flags string, cache *sync.Map) (*regexp.Regexp, error) {

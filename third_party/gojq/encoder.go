@@ -47,6 +47,34 @@ func MarshalWith(v any, options MarshalOptions) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
+// EncodedSize is the length of MarshalWith's result, found without building it.
+// Counting stops past limit, so any larger answer means only that.
+func EncodedSize(v any, options MarshalOptions, limit int64) int64 {
+	n := &encodedLimit{limit: limit}
+	(&encoder{w: n, limit: n, sortKeys: options.SortKeys, ascii: options.ASCII, pretty: options.Pretty, indent: options.Indent}).encode(v)
+	return n.written
+}
+
+// encodedLimit counts what an encoder writes.
+type encodedLimit struct{ written, limit int64 }
+
+func (n *encodedLimit) reached() bool { return n != nil && n.written > n.limit }
+
+func (n *encodedLimit) Write(p []byte) (int, error) {
+	n.written += int64(len(p))
+	return len(p), nil
+}
+
+func (n *encodedLimit) WriteString(s string) (int, error) {
+	n.written += int64(len(s))
+	return len(s), nil
+}
+
+func (n *encodedLimit) WriteByte(byte) error {
+	n.written++
+	return nil
+}
+
 func jsonMarshal(v any) string {
 	var sb strings.Builder
 	(&encoder{w: &sb}).encode(v)
@@ -69,6 +97,7 @@ type encoder struct {
 	pretty   bool
 	indent   string
 	depth    int
+	limit    *encodedLimit // stops an encoder that only counts
 }
 
 // newline starts a line at the current depth in indented output.
@@ -244,6 +273,9 @@ func (e *encoder) encodeArray(vs []any) {
 	}
 	e.depth++
 	for i, v := range vs {
+		if e.limit.reached() {
+			return
+		}
 		if i > 0 {
 			e.w.WriteByte(',')
 		}
@@ -267,6 +299,9 @@ func (e *encoder) encodeObject(vs *OrderedObject) {
 	}
 	e.depth++
 	for i, k := range keys {
+		if e.limit.reached() {
+			return
+		}
 		if i > 0 {
 			e.w.WriteByte(',')
 		}

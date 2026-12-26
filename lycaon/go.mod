@@ -42,7 +42,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/osv-scalibr v0.5.4
 	github.com/google/uuid v1.6.0
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.19
 	github.com/jimsmart/grobotstxt v1.0.3
 	github.com/johnfercher/go-tree v1.1.0
 	github.com/johnfercher/maroto/v2 v2.4.4
@@ -84,7 +84,6 @@ require (
 	golang.org/x/time v0.16.0
 	golang.org/x/tools v0.53.0
 	google.golang.org/protobuf v1.36.12
-	gopkg.in/op/go-logging.v1 v1.0.0-20160211212156-b2cb9fa56473
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.63.0
 	mvdan.cc/sh/v3 v3.14.1
@@ -331,6 +330,9 @@ replace github.com/benhoyt/goawk => ../third_party/goawk
 
 // jq key order, number literals and error text; provenance and patch in third_party/README.md.
 replace github.com/itchyny/gojq => ../third_party/gojq
+
+// yq's memory account; provenance and patch in third_party/README.md.
+replace github.com/mikefarah/yq/v4 => ../third_party/yq
 
 replace github.com/zricethezav/gitleaks/v8 => ../third_party/gitleaks
 

@@ -9,10 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/mikefarah/yq/v4/pkg/yqlib"
-	"gopkg.in/op/go-logging.v1"
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/tools/safecmd"
@@ -20,10 +18,7 @@ import (
 
 const maxDocumentDepth = 32
 
-var (
-	errDocumentDepthExceeded = errors.New("document depth exceeded")
-	silenceYqlibLogging      sync.Once
-)
+var errDocumentDepthExceeded = errors.New("document depth exceeded")
 
 type documentFormat struct {
 	priority   int
@@ -76,10 +71,8 @@ func DetectFormat(path, explicit string) (string, error) {
 
 // DecodeYAMLStream returns all documents in source order.
 func DecodeYAMLStream(data []byte) ([]any, error) {
-	silenceYqlibLogging.Do(func() {
-		logging.SetLevel(logging.ERROR, "yq-lib")
-	})
-	docs, err := yqlib.ReadDocuments(bytes.NewReader(data), yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
+	SetupYqlib()
+	docs, err := yqlib.ReadDocuments(NewDocumentBound(bytes.NewReader(data), "yaml"), yqlib.NewYamlDecoder(yqlib.ConfiguredYamlPreferences))
 	if err != nil {
 		return nil, err
 	}
@@ -87,13 +80,14 @@ func DecodeYAMLStream(data []byte) ([]any, error) {
 		return nil, errors.New("no document in file")
 	}
 	var inputs []any
+	var resolved resolution
 	for e := docs.Front(); e != nil; e = e.Next() {
 		node, ok := e.Value.(*yqlib.CandidateNode)
 		if !ok || node == nil {
 			continue
 		}
-		if candidateDepth(node) > maxDocumentDepth {
-			return nil, errDocumentDepthExceeded
+		if err := resolved.add(node, 1); err != nil {
+			return nil, err
 		}
 		v, err := candidateToAny(node)
 		if err != nil {
@@ -105,19 +99,6 @@ func DecodeYAMLStream(data []byte) ([]any, error) {
 		return nil, errors.New("no document in file")
 	}
 	return inputs, nil
-}
-
-func candidateDepth(n *yqlib.CandidateNode) int {
-	if n == nil {
-		return 0
-	}
-	maxChild := 0
-	for _, c := range n.Content {
-		if d := candidateDepth(c); d > maxChild {
-			maxChild = d
-		}
-	}
-	return maxChild + 1
 }
 
 func candidateToAny(node *yqlib.CandidateNode) (any, error) {
