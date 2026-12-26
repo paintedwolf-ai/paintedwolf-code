@@ -456,85 +456,95 @@ func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
 
 	t.Run("backing_folder_refused_keeps_git_object_and_checkpoint", func(t *testing.T) {
 		t.Parallel()
-		ctx := t.Context()
-		fx := newRecoveryFixture(t)
-		cpGit := publishGitCommitInView(t, fx, "w-git-backing", "view-git-backing", "cp-git-backing", true)
-		backingDir := filepath.Join(fx.baseDir, "backing-git-refused")
-		testutil.FailErr(t, "mkdir backing", os.MkdirAll(backingDir, 0o700))
-		testutil.FailErr(t, "seed backing file", os.WriteFile(filepath.Join(backingDir, "data"), []byte("keep"), 0o600))
-		j, err := fx.coord.LoadWorkerJournal("w-git-backing")
-		testutil.FailErr(t, "load journal", err)
-		j.BackingDir = backingDir
-		testutil.FailErr(t, "save journal with backing dir", fx.coord.SaveWorkerJournal(j))
-
-		testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(backingDir, 0o700) })
-		if err := fx.coord.ReleaseWorkerResult("w-git-backing"); err == nil {
-			t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
-		}
-		_, err = fx.coord.CollectGarbage(ctx)
-		testutil.FailErr(t, "collect while backing removal refused", err)
-
-		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
-		testutil.FailErr(t, "reopen stores", err)
-		if _, err := coord2.VerifyCheckpointReconstructible(ctx, "cp-git-backing"); err != nil {
-			t.Fatalf("VerifyCheckpointReconstructible after backing refusal: %v", err)
-		}
-		for _, oid := range cpGit.Artifact.ReachableOIDs {
-			if !gitMgr2.Store().HasObject(oid) {
-				t.Fatalf("expected git object %s retained while checkpoint lives", oid)
-			}
-		}
-
-		testutil.FailErr(t, "restore backing permissions", os.Chmod(backingDir, 0o700))
-		testutil.FailErr(t, "release after restore", coord2.ReleaseWorkerResult("w-git-backing"))
-		_, err = coord2.CollectGarbage(ctx)
-		testutil.FailErr(t, "collect after restore", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
-		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
-			t.Errorf("ActiveLeases = %d, want 0", got)
-		}
-		if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
-			t.Errorf("RetainedObjects = %d, want 0", got)
-		}
+		testBackingFolderRefusalKeepsGitCheckpoint(t)
 	})
 
 	t.Run("checkpoint_move_refused_keeps_git_object_and_checkpoint", func(t *testing.T) {
 		t.Parallel()
-		ctx := t.Context()
-		fx := newRecoveryFixture(t)
-		cpGit := publishGitCommitInView(t, fx, "w-git-move", "view-git-move", "cp-git-move", true)
-		testutil.FailErr(t, "release worker result", fx.coord.ReleaseWorkerResult("w-git-move"))
-
-		checkpointsDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints")
-		testutil.FailErr(t, "chmod checkpoints read-only", os.Chmod(checkpointsDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(checkpointsDir, 0o700) })
-		if _, err := fx.coord.CollectGarbage(ctx); err == nil {
-			t.Fatal("CollectGarbage err = nil, want checkpoint move refusal error")
-		}
-
-		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
-		testutil.FailErr(t, "reopen stores", err)
-		if _, err := coord2.VerifyCheckpointReconstructible(ctx, "cp-git-move"); err != nil {
-			t.Fatalf("VerifyCheckpointReconstructible after move refusal: %v", err)
-		}
-		for _, oid := range cpGit.Artifact.ReachableOIDs {
-			if !gitMgr2.Store().HasObject(oid) {
-				t.Fatalf("expected git object %s retained while checkpoint lives", oid)
-			}
-		}
-
-		testutil.FailErr(t, "restore checkpoints permissions", os.Chmod(checkpointsDir, 0o700))
-		_, err = coord2.CollectGarbage(ctx)
-		testutil.FailErr(t, "collect after restore", err)
-		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
-		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
-			t.Errorf("ActiveLeases = %d, want 0", got)
-		}
-		if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
-			t.Errorf("RetainedObjects = %d, want 0", got)
-		}
+		testCheckpointMoveRefusalKeepsGitCheckpoint(t)
 	})
+}
+
+func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	fx := newRecoveryFixture(t)
+	cpGit := publishGitCommitInView(t, fx, "w-git-backing", "view-git-backing", "cp-git-backing", true)
+	backingDir := filepath.Join(fx.baseDir, "backing-git-refused")
+	testutil.FailErr(t, "mkdir backing", os.MkdirAll(backingDir, 0o700))
+	testutil.FailErr(t, "seed backing file", os.WriteFile(filepath.Join(backingDir, "data"), []byte("keep"), 0o600))
+	j, err := fx.coord.LoadWorkerJournal("w-git-backing")
+	testutil.FailErr(t, "load journal", err)
+	j.BackingDir = backingDir
+	testutil.FailErr(t, "save journal with backing dir", fx.coord.SaveWorkerJournal(j))
+
+	testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(backingDir, 0o700) })
+	if err := fx.coord.ReleaseWorkerResult("w-git-backing"); err == nil {
+		t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
+	}
+	_, err = fx.coord.CollectGarbage(ctx)
+	testutil.FailErr(t, "collect while backing removal refused", err)
+
+	cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+	testutil.FailErr(t, "reopen stores", err)
+	if _, err := coord2.VerifyCheckpointReconstructible(ctx, "cp-git-backing"); err != nil {
+		t.Fatalf("VerifyCheckpointReconstructible after backing refusal: %v", err)
+	}
+	for _, oid := range cpGit.Artifact.ReachableOIDs {
+		if !gitMgr2.Store().HasObject(oid) {
+			t.Fatalf("expected git object %s retained while checkpoint lives", oid)
+		}
+	}
+
+	testutil.FailErr(t, "restore backing permissions", os.Chmod(backingDir, 0o700))
+	testutil.FailErr(t, "release after restore", coord2.ReleaseWorkerResult("w-git-backing"))
+	_, err = coord2.CollectGarbage(ctx)
+	testutil.FailErr(t, "collect after restore", err)
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+		t.Errorf("ActiveLeases = %d, want 0", got)
+	}
+	if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
+		t.Errorf("RetainedObjects = %d, want 0", got)
+	}
+}
+
+func testCheckpointMoveRefusalKeepsGitCheckpoint(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	fx := newRecoveryFixture(t)
+	cpGit := publishGitCommitInView(t, fx, "w-git-move", "view-git-move", "cp-git-move", true)
+	testutil.FailErr(t, "release worker result", fx.coord.ReleaseWorkerResult("w-git-move"))
+
+	checkpointsDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints")
+	testutil.FailErr(t, "chmod checkpoints read-only", os.Chmod(checkpointsDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(checkpointsDir, 0o700) })
+	if _, err := fx.coord.CollectGarbage(ctx); err == nil {
+		t.Fatal("CollectGarbage err = nil, want checkpoint move refusal error")
+	}
+
+	cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+	testutil.FailErr(t, "reopen stores", err)
+	if _, err := coord2.VerifyCheckpointReconstructible(ctx, "cp-git-move"); err != nil {
+		t.Fatalf("VerifyCheckpointReconstructible after move refusal: %v", err)
+	}
+	for _, oid := range cpGit.Artifact.ReachableOIDs {
+		if !gitMgr2.Store().HasObject(oid) {
+			t.Fatalf("expected git object %s retained while checkpoint lives", oid)
+		}
+	}
+
+	testutil.FailErr(t, "restore checkpoints permissions", os.Chmod(checkpointsDir, 0o700))
+	_, err = coord2.CollectGarbage(ctx)
+	testutil.FailErr(t, "collect after restore", err)
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+		t.Errorf("ActiveLeases = %d, want 0", got)
+	}
+	if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
+		t.Errorf("RetainedObjects = %d, want 0", got)
+	}
 }
 
 func TestCollectionUnreferencedChildManifestUnreadable(t *testing.T) {
