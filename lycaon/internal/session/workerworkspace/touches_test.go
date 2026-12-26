@@ -24,3 +24,33 @@ func TestTouchLedgerDropsOnlySettledJobAndReturnsDetachedPaths(t *testing.T) {
 		t.Fatal("settled job cleanup changed another active job")
 	}
 }
+
+func TestTouchLedgerCompletenessTracksFreshRunningClearedAndRestartedRounds(t *testing.T) {
+	ledger := NewTouchLedger()
+
+	// Fresh running round with no writes: empty and complete.
+	ledger.BeginJob("job-running-clean")
+	if paths, complete := ledger.Lookup("job-running-clean"); len(paths) != 0 || !complete {
+		t.Fatalf("running clean round = (%v, %v), want (nil, true)", paths, complete)
+	}
+
+	// Fresh round with writes: complete until cleared.
+	ledger.BeginJob("job-written")
+	ledger.RecordTouch("job-written", "src/changed.go")
+	if paths, complete := ledger.Lookup("job-written"); !reflect.DeepEqual(paths, []string{"src/changed.go"}) || !complete {
+		t.Fatalf("written round = (%v, %v), want ([src/changed.go], true)", paths, complete)
+	}
+
+	// Cleared round: empty and incomplete (gap).
+	ledger.ClearJob("job-written")
+	if paths, complete := ledger.Lookup("job-written"); len(paths) != 0 || complete {
+		t.Fatalf("cleared round = (%v, %v), want (nil, false)", paths, complete)
+	}
+
+	// Resumed round after restart (new ledger, no BeginJob): new write recorded, but incomplete (gap).
+	restarted := NewTouchLedger()
+	restarted.RecordTouch("job-restarted", "src/after_restart.go")
+	if paths, complete := restarted.Lookup("job-restarted"); !reflect.DeepEqual(paths, []string{"src/after_restart.go"}) || complete {
+		t.Fatalf("restarted round = (%v, %v), want ([src/after_restart.go], false)", paths, complete)
+	}
+}

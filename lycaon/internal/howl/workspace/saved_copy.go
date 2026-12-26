@@ -75,6 +75,10 @@ func claimWrite(ctx context.Context, path string) (func(), error) { return claim
 // ID), and every database the copied ledger records is present in the copy. A
 // chat deleted meanwhile leaves nothing.
 func CopySaved(ctx context.Context, source, destination string, copied func(path string) error) error {
+	return copySavedWithHook(ctx, source, destination, copied, nil)
+}
+
+func copySavedWithHook(ctx context.Context, source, destination string, copied func(path string) error, onStep func(step string)) error {
 	chats, err := os.ReadDir(source)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -87,7 +91,7 @@ func CopySaved(ctx context.Context, source, destination string, copied func(path
 			continue
 		}
 		from, to := filepath.Join(source, chat.Name()), filepath.Join(destination, chat.Name())
-		files, err := copyChat(ctx, from, to)
+		files, err := copyChat(ctx, from, to, onStep)
 		if _, gone := os.Lstat(from); errors.Is(gone, os.ErrNotExist) {
 			if err := os.RemoveAll(to); err != nil {
 				return err
@@ -106,15 +110,6 @@ func CopySaved(ctx context.Context, source, destination string, copied func(path
 	return nil
 }
 
-// copyChatHook is an optional test hook invoked at each step of copyChat.
-var copyChatHook func(step string)
-
-func notifyCopyChatStep(step string) {
-	if copyChatHook != nil {
-		copyChatHook(step)
-	}
-}
-
 type chatDBEntry struct {
 	name    string
 	key     string
@@ -128,7 +123,12 @@ type chatDBEntry struct {
 // concurrent outbox handover cannot remove a review from a database before
 // either the database or the ledger captures it, and lock order matches writers
 // (database before ledger).
-func copyChat(ctx context.Context, from, to string) ([]string, error) {
+func copyChat(ctx context.Context, from, to string, onStep func(step string)) ([]string, error) {
+	notify := func(step string) {
+		if onStep != nil {
+			onStep(step)
+		}
+	}
 	entries, err := os.ReadDir(from)
 	if err != nil {
 		return nil, err
@@ -160,7 +160,7 @@ func copyChat(ctx context.Context, from, to string) ([]string, error) {
 		}
 	}()
 
-	notifyCopyChatStep("before_claim_dbs")
+	notify("before_claim_dbs")
 	for i := range dbs {
 		free, err := claimFile(ctx, dbs[i].srcPath, true)
 		if err != nil {
@@ -168,7 +168,7 @@ func copyChat(ctx context.Context, from, to string) ([]string, error) {
 		}
 		dbs[i].free = free
 	}
-	notifyCopyChatStep("after_claim_dbs")
+	notify("after_claim_dbs")
 
 	var files []string
 	var known map[string]bool
@@ -185,7 +185,7 @@ func copyChat(ctx context.Context, from, to string) ([]string, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	notifyCopyChatStep("after_copy_ledger")
+	notify("after_copy_ledger")
 
 	copiedKeys := make(map[string]bool, len(dbs))
 	for i := range dbs {
@@ -200,7 +200,7 @@ func copyChat(ctx context.Context, from, to string) ([]string, error) {
 		dbs[i].free()
 		dbs[i].free = nil
 	}
-	notifyCopyChatStep("after_copy_dbs")
+	notify("after_copy_dbs")
 
 	// A database activated between ReadDir and claiming the ledger appears in
 	// known without having been claimed above. The ledger claim is already

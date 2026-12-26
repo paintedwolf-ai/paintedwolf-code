@@ -314,7 +314,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			add(task.ID, rootID, "scope", task.Scope.Paths)
 		}
 		add(task.ID, rootID, "file", task.Files)
-		readPaths, complete, err := d.Workers.WorkerReadPaths(ctx, task.ID)
+		touchedPaths, complete, err := d.Workers.WorkerTouchedPaths(ctx, task.ID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -325,8 +325,7 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 				Count:   1,
 			})
 		}
-		add(task.ID, rootID, "read", readPaths)
-		add(task.ID, rootID, "touched", task.TouchedPaths)
+		add(task.ID, rootID, "touched", touchedPaths)
 		if task.Result != nil && task.Result.CompletionReport != nil {
 			add(task.ID, rootID, "reported", task.Result.CompletionReport.FilesModified)
 		}

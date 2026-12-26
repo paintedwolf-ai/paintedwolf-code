@@ -329,15 +329,12 @@ func TestCopySavedPreservesOutboxReviewAcrossHandoverAtEveryStep(t *testing.T) {
 			}
 
 			triggered := false
-			copyChatHook = func(step string) {
+			err = copySavedWithHook(t.Context(), source, destination, func(string) error { return nil }, func(step string) {
 				if step == triggerStep && !triggered {
 					triggered = true
 					handover()
 				}
-			}
-			t.Cleanup(func() { copyChatHook = nil })
-
-			_, err = copySaved(t.Context(), source, destination)
+			})
 			testutil.FailErr(t, "CopySaved at "+triggerStep, err)
 			if !triggered {
 				t.Fatalf("hook never reached step %q", triggerStep)

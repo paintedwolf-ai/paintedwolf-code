@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,8 +20,7 @@ type stubWorkerSource struct {
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
-	readPaths    map[string][]string
-	readMissing  map[string]bool
+	touches      *workerworkspace.TouchLedger
 	reservations []api.BoardReservationEntry
 }
 
@@ -36,11 +36,12 @@ func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerr
 func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.messages[workerID], nil
 }
-func (s *stubWorkerSource) WorkerReadPaths(_ context.Context, jobID string) ([]string, bool, error) {
-	if s.readMissing[jobID] {
-		return nil, false, nil
+func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]string, bool, error) {
+	if s.touches == nil {
+		return nil, true, nil
 	}
-	return s.readPaths[jobID], true, nil
+	paths, complete := s.touches.Lookup(jobID)
+	return paths, complete, nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
@@ -356,33 +357,46 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	}
 }
 
-func TestWorkerPathsReadsByRoundReportsGapsAndPreservesTrailingSpace(t *testing.T) {
+func TestWorkerPathsTouchedByRoundDistinguishesUnchangedClearedAndRestarted(t *testing.T) {
 	ctx := t.Context()
-	// 12 paths exceeds the board roster display limit (MaxPaths = 5).
-	manyRound1 := make([]string, 0, 12)
+	touches := workerworkspace.NewTouchLedger()
+
+	// Round 1: began fresh, read src/only_read.go (never recorded in TouchLedger),
+	// and wrote 12 files (> board display cap).
+	touches.BeginJob("job-r1")
 	for i := 0; i < 12; i++ {
-		manyRound1 = append(manyRound1, fmt.Sprintf("src/r1_%02d.go", i))
+		touches.RecordTouch("job-r1", fmt.Sprintf("src/r1_%02d.go", i))
 	}
-	round2Paths := []string{"src/r2_only.go", "src/trailing "}
+
+	// Round 2 (same worker): wrote two files including one with a trailing space.
+	touches.BeginJob("job-r2")
+	touches.RecordTouch("job-r2", "src/r2_only.go")
+	touches.RecordTouch("job-r2", "src/trailing ")
+
+	// Round 3: running round with zero writes -> empty, complete (no gap).
+	touches.BeginJob("job-r3-clean")
+
+	// Round 4: cleared round -> empty, incomplete (gap).
+	touches.BeginJob("job-r4-cleared")
+	touches.RecordTouch("job-r4-cleared", "src/gone.go")
+	touches.ClearJob("job-r4-cleared")
+
+	// Round 5: resumed under same job ID after restart (no BeginJob in this ledger),
+	// then writes a file -> returns known write AND reports a gap.
+	touches.RecordTouch("job-r5-restarted", "src/after_restart.go")
 
 	src := &stubWorkerSource{
-		// BoardWorkers intentionally carries only a truncated display list on the latest job
-		// to prove worker_paths does not read from BoardWorkers.
 		workers: []api.BoardWorker{
-			{WorkerID: "w-1", Name: "scout", LatestJobID: "job-r2", ReadPaths: []string{"src/truncated_display_only.go"}},
+			{WorkerID: "w-1", Name: "scout", LatestJobID: "job-r2", ReadPaths: []string{"src/only_read.go"}},
 		},
 		tasks: []api.WorkerTask{
 			{ID: "job-r1", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
 			{ID: "job-r2", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
-			{ID: "job-r3-missing", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r3-clean", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r4-cleared", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r5-restarted", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
 		},
-		readPaths: map[string][]string{
-			"job-r1": manyRound1,
-			"job-r2": round2Paths,
-		},
-		readMissing: map[string]bool{
-			"job-r3-missing": true,
-		},
+		touches: touches,
 	}
 
 	readers := &recordrelations.Readers{}
@@ -398,19 +412,33 @@ func TestWorkerPathsReadsByRoundReportsGapsAndPreservesTrailingSpace(t *testing.
 	byTask := map[string][]string{}
 	for _, r := range rows {
 		if r.Kind == "read" {
+			t.Fatalf("unexpected kind=read row in worker_paths: %+v", r)
+		}
+		if r.Kind == "touched" {
 			byTask[r.TaskId] = append(byTask[r.TaskId], r.Path)
 		}
 	}
 	if len(byTask["job-r1"]) != 12 {
-		t.Fatalf("job-r1 read paths = %d (%v), want all 12 paths", len(byTask["job-r1"]), byTask["job-r1"])
+		t.Fatalf("job-r1 touched paths = %d (%v), want all 12 written paths", len(byTask["job-r1"]), byTask["job-r1"])
 	}
 	if len(byTask["job-r2"]) != 2 || byTask["job-r2"][0] != "src/r2_only.go" || byTask["job-r2"][1] != "src/trailing " {
-		t.Fatalf("job-r2 read paths = %q, want [\"src/r2_only.go\" \"src/trailing \"]", byTask["job-r2"])
+		t.Fatalf("job-r2 touched paths = %q, want [\"src/r2_only.go\" \"src/trailing \"]", byTask["job-r2"])
 	}
-	if len(byTask["job-r3-missing"]) != 0 {
-		t.Fatalf("job-r3-missing read paths = %v, want empty", byTask["job-r3-missing"])
+	if len(byTask["job-r3-clean"]) != 0 {
+		t.Fatalf("job-r3-clean touched paths = %v, want empty", byTask["job-r3-clean"])
 	}
-	if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonNotRetained || gaps[0].Subject != "job-r3-missing" {
-		t.Fatalf("gaps = %+v, want 1 not_retained gap for job-r3-missing", gaps)
+	if len(byTask["job-r4-cleared"]) != 0 {
+		t.Fatalf("job-r4-cleared touched paths = %v, want empty", byTask["job-r4-cleared"])
+	}
+	if len(byTask["job-r5-restarted"]) != 1 || byTask["job-r5-restarted"][0] != "src/after_restart.go" {
+		t.Fatalf("job-r5-restarted touched paths = %v, want [src/after_restart.go]", byTask["job-r5-restarted"])
+	}
+
+	gapSubjects := map[string]recordrelations.IncompleteReason{}
+	for _, g := range gaps {
+		gapSubjects[g.Subject] = g.Reason
+	}
+	if len(gapSubjects) != 2 || gapSubjects["job-r4-cleared"] != recordrelations.ReasonNotRetained || gapSubjects["job-r5-restarted"] != recordrelations.ReasonNotRetained {
+		t.Fatalf("gaps = %+v, want not_retained gaps only for job-r4-cleared and job-r5-restarted", gaps)
 	}
 }
