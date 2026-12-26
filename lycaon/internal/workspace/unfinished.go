@@ -142,16 +142,11 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 			return err
 		}
 	}
-	unlock, err := tryExclusiveBranchUse(project, root)
+	locks, err := tryBranchRemoval(project, root)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	provision, err := tryWorkspaceProvisionLock(project, jobID)
-	if err != nil {
-		return err
-	}
-	defer provision()
+	defer locks.close()
 	meta, err := readProjectMeta(project, jobID)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -178,7 +173,9 @@ func (m *Manager) DiscardUnboundBranch(ctx context.Context, roots []projectroot.
 	} else if result != metadataGone {
 		return ErrBranchRetained
 	}
-	removeHeldLocks(project, jobID)
+	if err := locks.removeHeldLocks(); err != nil {
+		return err
+	}
 	return forgetPlacedBranch(ctx, m.stateRoot, root)
 }
 

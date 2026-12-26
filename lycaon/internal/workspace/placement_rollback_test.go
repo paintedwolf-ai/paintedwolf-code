@@ -255,9 +255,9 @@ func TestPlacementRollbackDoesNotUnlinkAReplacementLock(t *testing.T) {
 		}
 		t.Fatalf("waiter admitted on retired lock: %v", err)
 	}
-	if release, err := tryWorkspaceProvisionLock(current.project, "worker"); !errors.Is(err, ErrBranchInUse) {
-		if release != nil {
-			release()
+	if file, err := tryBranchFile(current.project, "worker"+provisionLockSuffix); !errors.Is(err, ErrBranchInUse) {
+		if file != nil {
+			_ = file.Close()
 		}
 		t.Fatalf("replacement lock lost its exclusion: %v", err)
 	}

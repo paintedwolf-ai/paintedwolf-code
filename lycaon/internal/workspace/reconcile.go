@@ -86,26 +86,14 @@ func reconcileStaleSandboxCandidate(
 		return false, nil, err
 	}
 	defer releaseLifecycle()
-	releaseUse, err := tryExclusiveBranchUse(dir.project, dir.root)
+	locks, err := tryBranchRemoval(dir.project, dir.root)
 	if errors.Is(err, ErrBranchInUse) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
-	releaseProvision, err := tryWorkspaceProvisionLock(dir.project, dir.jobID)
-	if errors.Is(err, ErrBranchInUse) {
-		releaseUse()
-		return false, nil, nil
-	}
-	if err != nil {
-		releaseUse()
-		return false, nil, err
-	}
-	releaseFileLocks := func() {
-		releaseProvision()
-		releaseUse()
-	}
+	defer locks.close()
 	eligible := func() (bool, error) {
 		latest, err := loadRetainedBranches(ctx)
 		if err != nil {
@@ -134,18 +122,18 @@ func reconcileStaleSandboxCandidate(
 		return err == nil, err
 	}
 	if ok, err := eligible(); !ok {
-		releaseFileLocks()
 		return false, nil, err
 	}
 	metadata, err := sweepFolder(ctx, stateRoot, dir.project, dir.root, settle, eligible)
-	releaseFileLocks()
 	if err != nil {
 		return false, err, nil
 	}
 	if metadata != metadataGone {
 		return metadata == metadataKept, nil, nil
 	}
-	removeHeldLocks(dir.project, dir.jobID)
+	if err := locks.removeHeldLocks(); err != nil {
+		return false, nil, err
+	}
 	if err := forgetPlacedBranch(ctx, stateRoot, dir.root); err != nil {
 		return false, nil, err
 	}

@@ -141,49 +141,80 @@ func AcquireBranchUse(ctx context.Context, stateRoot, branchRoot string) (releas
 	}
 }
 
-// tryExclusiveBranchUse takes the lease exclusively without waiting; a held
-// lease means the tree is in use and eviction steps aside.
-func tryExclusiveBranchUse(project *os.Root, branchRoot string) (release func(), err error) {
-	inProcess := branchUseLock(branchRoot)
-	if !inProcess.TryLock() {
-		return nil, ErrBranchInUse
-	}
-	file, err := openBranchLock(project, filepath.Base(branchRoot)+branchUseLockSuffix)
+func tryBranchFile(project *os.Root, name string) (*os.File, error) {
+	file, err := openBranchLock(project, name)
 	if err != nil {
-		inProcess.Unlock()
 		return nil, err
 	}
 	held, err := filelock.TryExclusive(file)
+	if err == nil && !held {
+		err = ErrBranchInUse
+	}
+	if err == nil {
+		err = checkHeldLock(project, file)
+	}
 	if err != nil {
 		_ = file.Close()
-		inProcess.Unlock()
 		return nil, err
 	}
-	if !held {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, ErrBranchInUse
-	}
-	if err := checkHeldLock(project, file); err != nil {
-		_ = file.Close()
-		inProcess.Unlock()
-		return nil, err
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-		inProcess.Unlock()
-	}, nil
+	return file, nil
 }
 
-// removeBranchLocks drops the lock files that sit beside a branch tree.
-func removeBranchLocks(stateRoot, branchRoot string) {
-	project, err := openBranchProject(stateRoot, branchRoot, false)
-	if err != nil {
-		return
+type exclusiveBranch struct {
+	project   *os.Root
+	inProcess *sync.RWMutex
+	use       *os.File
+	provision *os.File
+}
+
+func tryExclusiveBranchUse(project *os.Root, root string) (*exclusiveBranch, error) {
+	inProcess := branchUseLock(root)
+	if !inProcess.TryLock() {
+		return nil, ErrBranchInUse
 	}
-	defer func() { _ = project.Close() }()
-	removeHeldLocks(project, BranchName(branchRoot))
+	use, err := tryBranchFile(project, BranchName(root)+branchUseLockSuffix)
+	if err != nil {
+		inProcess.Unlock()
+		return nil, err
+	}
+	return &exclusiveBranch{project: project, inProcess: inProcess, use: use}, nil
+}
+
+// Removal excludes both readers and preparation until the names are withdrawn.
+func tryBranchRemoval(project *os.Root, root string) (*exclusiveBranch, error) {
+	locks, err := tryExclusiveBranchUse(project, root)
+	if err != nil {
+		return nil, err
+	}
+	locks.provision, err = tryBranchFile(project, BranchName(root)+provisionLockSuffix)
+	if err != nil {
+		locks.close()
+		return nil, err
+	}
+	return locks, nil
+}
+
+func (l *exclusiveBranch) close() {
+	if l.provision != nil {
+		_ = filelock.Unlock(l.provision)
+		_ = l.provision.Close()
+	}
+	_ = filelock.Unlock(l.use)
+	_ = l.use.Close()
+	l.inProcess.Unlock()
+}
+
+func (l *exclusiveBranch) removeHeldLocks() error {
+	if l.provision == nil {
+		return ErrBranchInUse
+	}
+	if err := checkHeldLock(l.project, l.provision); err != nil {
+		return err
+	}
+	if err := removeBranchLock(l.project, l.use); err != nil {
+		return err
+	}
+	return removeBranchLock(l.project, l.provision)
 }
 
 // BranchTreePresent reports whether the branch tree is on disk and, when it

@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,7 +26,13 @@ func TestRemoveBranchLocksBoundary(t *testing.T) {
 		testutil.FailErr(t, "write "+filepath.Base(p), os.WriteFile(p, []byte("x"), 0o644))
 	}
 
-	removeBranchLocks(dir, branchRoot)
+	project, err := os.OpenRoot(dir)
+	testutil.FailErr(t, "hold project", err)
+	defer func() { _ = project.Close() }()
+	locks, err := tryBranchRemoval(project, branchRoot)
+	testutil.FailErr(t, "hold locks", err)
+	defer locks.close()
+	testutil.FailErr(t, "withdraw locks", locks.removeHeldLocks())
 
 	if _, err := os.Stat(useLock); !os.IsNotExist(err) {
 		t.Fatalf("use lock not removed: %v", err)
@@ -176,6 +183,31 @@ func TestPlacedMirrorReleasePreservesUnverifiedLogicalData(t *testing.T) {
 				locks[name], err = os.Lstat(name)
 				testutil.FailErr(t, "identify logical lock", err)
 			}
+			if variant == "mirror" {
+				release, err := AcquireBranchUse(ctx, state, logical)
+				testutil.FailErr(t, "hold logical lease", err)
+				err = forgetPlacedBranch(ctx, state, physical)
+				release()
+				if !errors.Is(err, ErrBranchInUse) {
+					t.Fatalf("forgot while leased: %v", err)
+				}
+				lock, err := acquireWorkspaceProvisionLock(ctx, state, logical)
+				testutil.FailErr(t, "hold logical preparation", err)
+				err = forgetPlacedBranch(ctx, state, physical)
+				lock.close()
+				if !errors.Is(err, ErrBranchInUse) {
+					t.Fatalf("forgot while preparing: %v", err)
+				}
+				for name, before := range locks {
+					after, err := os.Lstat(name)
+					if err != nil || !os.SameFile(before, after) {
+						t.Fatalf("lost busy lock %s: %v", name, err)
+					}
+				}
+				if _, err := os.Stat(record); err != nil {
+					t.Fatalf("removed busy mirror: %v", err)
+				}
+			}
 			testutil.FailErr(t, "forget physical branch", forgetPlacedBranch(ctx, state, physical))
 			for name, before := range locks {
 				after, err := os.Lstat(name)
@@ -276,5 +308,32 @@ func checkLastPlacement(t *testing.T, variant, state, branches, project, root, s
 	}
 	if _, err := os.Lstat(enginepaths.WorkerPlacementFolderOf(root)); !os.IsNotExist(err) {
 		t.Fatalf("placement folder after last worker: %v", err)
+	}
+}
+
+func TestBranchRemovalRefusesReplacedLock(t *testing.T) {
+	for _, suffix := range []string{branchUseLockSuffix, provisionLockSuffix} {
+		t.Run(suffix, func(t *testing.T) {
+			dir := t.TempDir()
+			root := filepath.Join(dir, "worker")
+			project, err := os.OpenRoot(dir)
+			testutil.FailErr(t, "open project", err)
+			defer func() { _ = project.Close() }()
+			locks, err := tryBranchRemoval(project, root)
+			testutil.FailErr(t, "hold both locks", err)
+			defer locks.close()
+			testutil.FailErr(t, "retire old lock", os.Rename(root+suffix, root+".old"))
+			testutil.FailErr(t, "replace lock", os.WriteFile(root+suffix, []byte("new"), 0o600))
+			if err := locks.removeHeldLocks(); !errors.Is(err, ErrBranchInUse) {
+				t.Fatalf("withdraw replaced lock: %v", err)
+			}
+			data, err := os.ReadFile(root + suffix)
+			if err != nil || string(data) != "new" {
+				t.Fatalf("replacement data=%q err=%v", data, err)
+			}
+			if _, err := os.Stat(root + branchUseLockSuffix); err != nil {
+				t.Fatalf("lease missing: %v", err)
+			}
+		})
 	}
 }

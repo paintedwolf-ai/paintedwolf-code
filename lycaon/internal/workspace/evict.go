@@ -84,11 +84,11 @@ func withExclusiveProject(stateRoot, branchRoot string, fn func(*os.Root) error)
 		return err
 	}
 	defer func() { _ = project.Close() }()
-	releaseUse, err := tryExclusiveBranchUse(project, branchRoot)
+	locks, err := tryExclusiveBranchUse(project, branchRoot)
 	if err != nil {
 		return err
 	}
-	defer releaseUse()
+	defer locks.close()
 	return fn(project)
 }
 

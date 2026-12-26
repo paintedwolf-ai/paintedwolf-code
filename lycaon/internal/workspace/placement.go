@@ -151,17 +151,37 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	}
 	projectKey, jobID := branchIdentity(branchRoot)
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
+	project, err := openBranchProject(stateRoot, logical, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	locks, err := tryBranchRemoval(project, logical)
+	if err != nil {
+		return err
+	}
+	defer locks.close()
+	clearLocks := false
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
 		if result, err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
 			reportMetadataOnce(ctx, enginepaths.MetaDirForBranchRoot(logical), err)
 		} else if result == metadataGone {
-			removeBranchLocks(stateRoot, logical)
+			clearLocks = true
 		}
 	} else if err != nil {
 		return err
 	}
-	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
+	if err := workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID); err != nil {
+		return err
+	}
+	if clearLocks {
+		return locks.removeHeldLocks()
+	}
+	return nil
 }
 
 // Placement writes only a layout here. It has no authority over a
