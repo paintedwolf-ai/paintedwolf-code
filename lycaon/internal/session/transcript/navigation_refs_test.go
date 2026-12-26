@@ -38,11 +38,6 @@ func (s stubWorkers) ReadTask(_ context.Context, id string) (*api.WorkerTask, bo
 	return task, ok, nil
 }
 
-func (s stubWorkers) Get(id string) (*api.WorkerTask, bool) {
-	task, ok := s.tasks[id]
-	return task, ok
-}
-
 type stubWorkspace struct{}
 
 func (stubWorkspace) Roots(context.Context, *api.Session) ([]projectroot.RootRef, error) {

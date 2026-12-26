@@ -39,7 +39,7 @@ type Workflow interface {
 	ResolvedRequest(ctx context.Context, sessionID string) (workflowfacts.ResolvedWorkflowRequest, error)
 }
 type Workers interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Models interface {
 	ModelResident(context.Context, string, string) (bool, bool)

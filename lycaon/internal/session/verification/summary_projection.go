@@ -276,8 +276,13 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		configured = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
 	}
 	var rev, rootDigest string
-	if readRevision != nil {
-		rev, rootDigest = readRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	var root string
+	var rootErr error
+	if readRevision != nil || m.workspaceTrackers != nil {
+		root, rootErr = m.sourceEvidenceRoot(ctx, sess)
+	}
+	if rootErr == nil && readRevision != nil {
+		rev, rootDigest = readRevision(ctx, root)
 	}
 	currentTurnID := ""
 	if msg, ok := api.LastUserIntentMessage(history); ok {
@@ -290,7 +295,7 @@ func (m *Service) verificationSummary(ctx context.Context, sess *api.Session, hi
 		return m.transcript.ScreenText(ctx, s)
 	}
 	freshness := func(checkID string) (bool, string) {
-		if checkStaleByObservation(m, ctx, sess, checkID) {
+		if rootErr == nil && m.checkStaleByObservation(ctx, sess, root, checkID) {
 			return true, "observed_file_change"
 		}
 		return false, ""

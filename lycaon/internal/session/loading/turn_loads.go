@@ -250,7 +250,10 @@ func (m *Service) Begin(
 		return nil, nil
 	}
 	if sess.IsWorkerChild() {
-		text, ok = m.WorkerRequest(sess, in.WorkerJobID, openingMessageID, source)
+		text, ok, err = m.WorkerRequest(ctx, sess, in.WorkerJobID, openingMessageID, source)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			m.beginUndecidedTurn(ctx, sess, surfaceID, profileID, openingMessageID)
 			m.Ledger.ExposeCatalog(sessionID, availability)

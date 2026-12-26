@@ -576,10 +576,9 @@ func (m *State) ForSessionWithReading(ctx context.Context, sess *api.Session) Se
 			progressSnapshot = snapshot
 			var sourceArtifact *progress.VerificationArtifact
 			if src, ok := m.verification.(interface {
-				Revision(context.Context, string) (string, string)
-				SourceEvidenceRoot(context.Context, *api.Session) string
+				SessionRevision(context.Context, *api.Session) (string, string)
 			}); ok {
-				if rev, digest := src.Revision(ctx, src.SourceEvidenceRoot(ctx, sess)); rev != "" && digest != "" {
+				if rev, digest := src.SessionRevision(ctx, sess); rev != "" && digest != "" {
 					sourceArtifact = &progress.VerificationArtifact{
 						Kind:     "source_tree",
 						Identity: digest,

@@ -137,22 +137,38 @@ func (m *Service) SourceVerifyCommand(ctx context.Context, projectDir string) st
 	return strings.TrimSpace(m.verifyConfig.VerifyTestCommand(projectDir))
 }
 
-func (m *Service) SourceEvidenceRoot(ctx context.Context, sess *api.Session) string {
+func (m *Service) sourceEvidenceRoot(ctx context.Context, sess *api.Session) (string, error) {
 	if m == nil || sess == nil {
-		return ""
+		return "", nil
 	}
 	if m.workerQueue != nil && sess.IsWorkerChild() {
-		if task, ok := m.workerQueue.Get(workercontext.Job(ctx)); ok && task != nil {
+		task, ok, err := m.workerQueue.ReadTask(ctx, workercontext.Job(ctx))
+		if err != nil {
+			return "", err
+		}
+		if ok && task != nil {
 			if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-				return root
+				return root, nil
 			}
 		}
 	}
-	root, _ := m.workspace.ActivePath(ctx, sess)
+	root, err := m.workspace.ActivePath(ctx, sess)
+	if err != nil {
+		return "", err
+	}
 	if strings.TrimSpace(root) == "" {
 		root = sess.WorkspacePath
 	}
-	return strings.TrimSpace(root)
+	return strings.TrimSpace(root), nil
+}
+
+// SessionRevision leaves the revision unknown if the session's source cannot be established.
+func (m *Service) SessionRevision(ctx context.Context, sess *api.Session) (string, string) {
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return "", ""
+	}
+	return m.Revision(ctx, root)
 }
 
 // EvidenceRootFor returns the host data dir when the session has a project_id.
@@ -225,7 +241,11 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 		declared = strings.TrimSpace(m.verifyConfig.VerifyTestCommand(m.workspace.SettingsPath(ctx, sess)))
 	}
 	bound := boundaryTime(history)
-	currentRevision, currentRootDigest := m.SettledRevision(ctx, m.SourceEvidenceRoot(ctx, sess))
+	root, err := m.sourceEvidenceRoot(ctx, sess)
+	if err != nil {
+		return false, false, false
+	}
+	currentRevision, currentRootDigest := m.SettledRevision(ctx, root)
 	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
 		return false, false, false
@@ -263,7 +283,7 @@ func (m *Service) GateState(ctx context.Context, sess *api.Session, history []ap
 		if currentRevision == "" || currentRootDigest == "" || revision != currentRevision || rootDigest != currentRootDigest {
 			continue
 		}
-		if checkStaleByObservation(m, ctx, sess, checkID) {
+		if m.checkStaleByObservation(ctx, sess, root, checkID) {
 			continue
 		}
 		cwd, _ := rec.Artifacts["cwd"].(string)

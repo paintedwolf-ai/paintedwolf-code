@@ -69,7 +69,7 @@ type Workspace interface {
 	Binding(context.Context, *api.Session) (project.Binding, bool, error)
 }
 type Workers interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type WorkflowDomains struct {
 	Feedback   WorkflowFeedback

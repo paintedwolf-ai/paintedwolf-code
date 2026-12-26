@@ -44,7 +44,7 @@ func (m *Service) SourceEvidence(
 	return m.ToolPolicy.FinishBlock(ctx, sess, func(gc *oar.GuardContext) error {
 		gc.Progress.VerifyRequired = true
 		gc.Progress.VerifierPass = false
-		revision, _ := m.Verification.Revision(ctx, m.Verification.SourceEvidenceRoot(ctx, sess))
+		revision, _ := m.Verification.SessionRevision(ctx, sess)
 		gc.PutRejectData(policycode.SourceEvidenceUnmetBeforeCloseout.String(), map[string]any{
 			"source_revision": revision,
 			"cap":             sessionverification.MaxAttemptsPerRun,

@@ -247,22 +247,22 @@ func TestWorkerDecisionUsesBoundJobInsteadOfRenderedPreamble(t *testing.T) {
 	mgr.SetWorkerQueue(decisionWorkerJobs{job: job}, nil)
 	history := []api.Message{{ID: "opening", WorkerID: job.ID, Content: strings.Repeat("host instructions ", 200)}}
 	for _, jobID := range []string{job.ID, ""} {
-		text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, jobID, "opening", history)
-		if !ok || text != job.Brief {
+		text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, jobID, "opening", history)
+		if err != nil || !ok || text != job.Brief {
 			t.Fatalf("worker request = %q, %v", text, ok)
 		}
 	}
 	job.LegID = "leg"
 	job.Prompt = "Add a Dockerfile and run the container"
-	if text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); !ok || text != job.Prompt {
+	if text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || !ok || text != job.Prompt {
 		t.Fatalf("delegation request = %q, %v", text, ok)
 	}
 	job.ChildSessionID = "another child"
-	if text, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); ok || text != "" {
+	if text, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || ok || text != "" {
 		t.Fatalf("mismatched job supplied request = %q, %v", text, ok)
 	}
 	mgr.Coordinator.Loading.SetWorkers(nil)
-	if _, ok := mgr.Coordinator.Loading.WorkerRequest(worker, job.ID, "opening", history); ok {
+	if _, ok, err := mgr.Coordinator.Loading.WorkerRequest(t.Context(), worker, job.ID, "opening", history); err != nil || ok {
 		t.Fatal("missing job ledger supplied a request")
 	}
 }

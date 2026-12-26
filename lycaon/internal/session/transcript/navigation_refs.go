@@ -62,7 +62,11 @@ func (m *Service) NavigationRefs(ctx context.Context, sessionID string, msgs []a
 				ownerSessionID = strings.TrimSpace(msgs[i].WorkerSummary.ChildSessionID)
 			}
 			if m.workerQueue != nil && msgs[i].WorkerID != "" {
-				if task, ok := m.workerQueue.Get(msgs[i].WorkerID); ok && task != nil && task.ProjectID == p.ID {
+				task, ok, err := m.workerQueue.ReadTask(ctx, msgs[i].WorkerID)
+				if err != nil {
+					continue
+				}
+				if ok && task != nil && task.ProjectID == p.ID {
 					if ownerSessionID == sess.ID && strings.TrimSpace(task.ChildSessionID) != "" {
 						ownerSessionID = strings.TrimSpace(task.ChildSessionID)
 					}

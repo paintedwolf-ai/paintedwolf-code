@@ -26,7 +26,7 @@ type Transcript interface {
 	GetMessages(ctx context.Context, id string) ([]api.Message, error)
 }
 type Workers interface {
-	Get(string) (*api.WorkerTask, bool)
+	ReadTask(context.Context, string) (*api.WorkerTask, bool, error)
 }
 type Workflow interface {
 	ActivePhaseRequiresEvidence(ctx context.Context, sessionID, evidenceType string) bool
@@ -41,7 +41,6 @@ type WorkspaceTrackerProvider interface {
 
 // ObservationBindings manages session- and workspace-scoped observation trackers and check bindings.
 type ObservationBindings struct {
-	svc               *Service
 	workspaceTrackers WorkspaceTrackerProvider
 	obsMu             sync.RWMutex
 	obsBindings       map[string]observation.VerificationBinding
@@ -68,9 +67,7 @@ type Service struct {
 }
 
 func New(sessionStore Sessions, transcriptStore Transcript, workspace *sessionscope.Service, transcript *transcript.Service) *Service {
-	s := &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, transcript: transcript}
-	s.svc = s
-	return s
+	return &Service{sessionStore: sessionStore, transcriptStore: transcriptStore, workspace: workspace, transcript: transcript}
 }
 func (m *Service) SetDataDir(dir string)                       { m.dataDir = strings.TrimSpace(dir) }
 func (m *Service) SetProgressStore(store progress.Store)       { m.progressStore = store }

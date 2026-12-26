@@ -111,7 +111,7 @@ func TestObservedDependencyAndIncompleteAttributionInvalidateVerificationChecks(
 	if m.CheckMatchesCurrentSource(ctx, sess, "chk-cross-root", "rev-1", "root-1") {
 		t.Fatal("expected cross-root dependency change to invalidate CheckMatchesCurrentSource")
 	}
-	res, _, ok := m.EvaluateCheckFreshness(ctx, sess, "chk-cross-root")
+	res, ok := m.evaluateCheckFreshness(ctx, sess, sess.WorkspacePath, "chk-cross-root")
 	if !ok || !res.Stale || res.StaleReason != observation.StaleReasonObservedDependencyChanged {
 		t.Fatalf("expected StaleReasonObservedDependencyChanged, got ok=%v res=%+v", ok, res)
 	}
@@ -157,15 +157,16 @@ func (evidenceJobs) ReadTask(_ context.Context, id string) (*api.WorkerTask, boo
 	return nil, false, nil
 }
 
-func (j evidenceJobs) Get(id string) (*api.WorkerTask, bool) {
-	task, ok, _ := j.ReadTask(context.Background(), id)
-	return task, ok
-}
-
 func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testing.T) {
-	sess := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer", WorkspacePath: "parent-root"}
+	sess := &api.Session{ID: "child", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", WorkspacePath: "parent-root"}
 	m := New(nil, nil, nil, nil)
 	m.SetWorkers(evidenceJobs{})
+	m.SetDataDir(t.TempDir())
+	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	rec := checkRecord("check", "revision", sess.WorkspacePath, time.Now().UTC())
+	rec.RunID = sess.ID
+	ctx := workercontext.WithJob(t.Context(), "unreadable")
+	testutil.FailErr(t, "record parent check", m.evidenceStore.Append(ctx, m.EvidenceRootFor(sess), rec))
 	var roots []string
 	m.SetRevisionSource(func(_ context.Context, root string) (string, string) {
 		roots = append(roots, root)
@@ -174,8 +175,20 @@ func TestWorkerVerificationDoesNotSubstituteTheParentAfterAReadFailure(t *testin
 	matches := func(job, root string) bool {
 		return m.CheckMatchesCurrentSource(workercontext.WithJob(t.Context(), job), sess, "check", "revision", root)
 	}
+	if passed, repair, exhausted := m.GateState(ctx, sess, nil); passed || repair || exhausted {
+		t.Fatalf("missing worker source produced a gate decision: %v %v %v", passed, repair, exhausted)
+	}
+	if summary := m.VerificationSummary(ctx, sess, nil); summary == nil || len(summary.Attempts) != 1 || summary.Attempts[0].SourceMatch != api.VerificationSourceMatchUnknown {
+		t.Fatalf("expected the recorded check without a source match, got %+v", summary)
+	}
+	if rev, digest := m.SessionRevision(ctx, sess); rev != "" || digest != "" {
+		t.Fatalf("assigned a revision without a worker source: %q %q", rev, digest)
+	}
 	if matches("unreadable", sess.WorkspacePath) || len(roots) != 0 {
 		t.Fatalf("read source roots %v without establishing the worker binding", roots)
+	}
+	if passed, _, _ := m.GateState(workercontext.WithJob(t.Context(), "absent"), sess, nil); !passed {
+		t.Fatal("missing job lost the session workspace check")
 	}
 	if !matches("absent", sess.WorkspacePath) || !matches("assigned", "branch") {
 		t.Fatalf("verification did not use the established root: %v", roots)

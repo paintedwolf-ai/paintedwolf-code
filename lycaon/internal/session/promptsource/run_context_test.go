@@ -54,13 +54,9 @@ func (c *countingRevisionVerification) SourceVerifyCommand(context.Context, stri
 	return ""
 }
 
-func (c *countingRevisionVerification) Revision(context.Context, string) (string, string) {
+func (c *countingRevisionVerification) SessionRevision(context.Context, *api.Session) (string, string) {
 	c.revisionCalls++
 	return "rev-1", "digest-1"
-}
-
-func (c *countingRevisionVerification) SourceEvidenceRoot(context.Context, *api.Session) string {
-	return "/tmp/repo"
 }
 
 func TestRunContextProjectsBatchWithoutTriggeringRevisionOrProgress(t *testing.T) {

@@ -31,8 +31,6 @@ func (w requestWorker) ReadTask(context.Context, string) (*api.WorkerTask, bool,
 	return w.task, w.task != nil, w.err
 }
 
-func (w requestWorker) Get(string) (*api.WorkerTask, bool) { return w.task, w.task != nil }
-
 func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	history := []api.Message{{ID: "opening", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "/build", WorkflowRunID: "run"}, {ID: "foreign", Role: api.MessageRoleUser, Origin: api.MessageOriginUser, Content: "unrelated", WorkflowRunID: "other"}}
 	resolved := workflowfacts.ResolvedWorkflowRequest{RunID: "run", OpeningMessageID: "opening", Text: "Build the requested API"}
@@ -57,12 +55,12 @@ func TestTurnRequestRetainsResolvedWorkflowAndRecordedDecision(t *testing.T) {
 	}
 	s := &Service{workerQueue: requestWorker{task: &api.WorkerTask{ID: "job", ParentSessionID: "parent", ChildSessionID: "child", AgentType: "implementer", Brief: "Original charter", LegID: "leg", Prompt: "Scoped follow-up"}}}
 	child := &api.Session{ID: "child", ParentSessionID: "parent", AgentType: "implementer"}
-	text, ok := s.WorkerRequest(child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
-	if !ok || text != "Scoped follow-up" {
+	text, ok, err := s.WorkerRequest(t.Context(), child, "", "opening", []api.Message{{ID: "opening", WorkerID: "job"}})
+	if err != nil || !ok || text != "Scoped follow-up" {
 		t.Fatalf("worker request=%q ok=%v", text, ok)
 	}
 	child.ParentSessionID = "foreign"
-	if _, ok = s.WorkerRequest(child, "job", "", nil); ok {
+	if _, ok, err = s.WorkerRequest(t.Context(), child, "job", "", nil); err != nil || ok {
 		t.Fatal("assignment crossed parent session")
 	}
 }

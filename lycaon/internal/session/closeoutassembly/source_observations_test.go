@@ -177,7 +177,7 @@ func TestCloseoutObservationsTransitionFromPendingUnknownToPersistedSourceMatch(
 
 	recordPassingCheck := func(checkID string, ts time.Time) {
 		t.Helper()
-		rev, rootDigest := v.Revision(ctx, v.SourceEvidenceRoot(ctx, sess))
+		rev, rootDigest := v.SessionRevision(ctx, sess)
 		if rev == "" || rootDigest == "" {
 			t.Fatalf("empty verification revision/root: rev=%q root=%q", rev, rootDigest)
 		}
