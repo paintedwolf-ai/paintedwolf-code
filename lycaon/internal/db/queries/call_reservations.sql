@@ -1,8 +1,9 @@
 -- Path reservations held by agents for the duration of a call.
 
 -- name: InsertCallReservation :execrows
-INSERT OR IGNORE INTO call_reservations (path, agent, session_id, created_at)
-VALUES (?, ?, ?, ?);
+INSERT INTO call_reservations (path, agent, session_id, created_at)
+VALUES (?, ?, ?, ?)
+ON CONFLICT(path, agent) DO NOTHING;
 
 -- name: GetCallReservationHolder :one
 SELECT r.agent

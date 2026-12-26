@@ -74,8 +74,9 @@ func (q *Queries) GetCallReservationHolder(ctx context.Context, arg GetCallReser
 
 const insertCallReservation = `-- name: InsertCallReservation :execrows
 
-INSERT OR IGNORE INTO call_reservations (path, agent, session_id, created_at)
+INSERT INTO call_reservations (path, agent, session_id, created_at)
 VALUES (?, ?, ?, ?)
+ON CONFLICT(path, agent) DO NOTHING
 `
 
 type InsertCallReservationParams struct {
