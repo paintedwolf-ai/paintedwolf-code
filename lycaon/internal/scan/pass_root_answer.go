@@ -65,6 +65,10 @@ func MissingPassResults(wanted []string, scans []api.CodeScan) []string {
 // its scans of that root: each covers the whole root since the pass started, is
 // pending while the pass runs, and was canceled once it settled.
 func (p PassRecord) OwedScans(rootID string, scans []api.CodeScan) ([]api.CodeScan, error) {
+	canonicalPath := ""
+	if i := slices.IndexFunc(p.RequiredRoots, func(r RequiredRoot) bool { return r.RootID == rootID }); i >= 0 {
+		canonicalPath = p.RequiredRoots[i].CanonicalPath
+	}
 	var out []api.CodeScan
 	for _, scannerID := range MissingPassResults(p.WantedScanners(rootID), scans) {
 		if slices.ContainsFunc(scans, func(s api.CodeScan) bool { return s.ScannerID == scannerID }) {
@@ -78,7 +82,7 @@ func (p PassRecord) OwedScans(rootID string, scans []api.CodeScan) ([]api.CodeSc
 		if p.State == PassStateRunning {
 			status = api.CodeScanStatusPending
 		}
-		out = append(out, api.CodeScan{ScannerID: scannerID, AssessmentID: p.PassID, Status: status, TargetKind: api.ScanTargetFull, CreatedAt: since})
+		out = append(out, api.CodeScan{CanonicalPath: canonicalPath, ScannerID: scannerID, AssessmentID: p.PassID, Status: status, TargetKind: api.ScanTargetFull, CreatedAt: since})
 	}
 	return out, nil
 }
