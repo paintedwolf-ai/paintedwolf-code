@@ -4,8 +4,8 @@ import "github.com/lycaon/lycaon/internal/howl/hardening"
 
 // TableRef summarizes how a table appears in a statement's FROM/JOIN clauses.
 type TableRef struct {
-	Count          int
-	Nullable       bool
+	Count    int
+	Nullable bool
 	// Nested marks a table a subquery outside FROM reads.
 	Nested         bool
 	Schemas        map[string]int
