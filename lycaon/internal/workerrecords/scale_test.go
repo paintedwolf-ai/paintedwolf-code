@@ -70,45 +70,49 @@ func TestLongHistoryPagingFrameBoundsAndRevisionCache(t *testing.T) {
 		t.Fatalf("state summary = %+v", summary)
 	}
 
-	// Page all 121 rounds 20 at a time via RoundsBefore.
+	// Page all 121 rounds 20 at a time via ReadWorkerHistory.
 	var pagedOrdinals []int64
 	beforeOrd := int64(0)
 	roundPages := 0
 	for {
-		rows, rErr := f.store.RoundsBefore(t.Context(), f.coord, w.WorkerID, beforeOrd, workerrecords.MaxPageRounds+1)
-		testutil.FailErr(t, "rounds before", rErr)
-		hasMore := len(rows) > workerrecords.MaxPageRounds
-		if hasMore {
-			rows = rows[:workerrecords.MaxPageRounds]
-		}
-		for _, r := range rows {
-			pagedOrdinals = append(pagedOrdinals, r.Ordinal)
+		snap, rErr := f.store.ReadWorkerHistory(t.Context(), f.coord, w.WorkerID, workerrecords.HistoryReadSpec{
+			BeforeRound: beforeOrd, RoundLimit: workerrecords.MaxPageRounds, SkipMessages: true,
+		})
+		testutil.FailErr(t, "read worker history rounds", rErr)
+		for i := len(snap.Rounds) - 1; i >= 0; i-- {
+			pagedOrdinals = append(pagedOrdinals, snap.Rounds[i].Ordinal)
 		}
 		roundPages++
-		if !hasMore || len(rows) == 0 {
+		if snap.BeforeRound == 0 || len(snap.Rounds) == 0 {
 			break
 		}
-		beforeOrd = rows[len(rows)-1].Ordinal
+		beforeOrd = snap.BeforeRound
 	}
 	if len(pagedOrdinals) != 121 || pagedOrdinals[0] != 121 || pagedOrdinals[120] != 1 || roundPages != 7 {
 		t.Fatalf("paged rounds count=%d pages=%d first=%d last=%d", len(pagedOrdinals), roundPages, pagedOrdinals[0], pagedOrdinals[len(pagedOrdinals)-1])
 	}
 
-	// HistoryBounded enforces byte limits and never records reads.
+	// ReadWorkerHistory enforces byte limits and never records reads.
 	readsBefore := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID)
-	hist1, next1, err := f.store.Messages.HistoryBounded(t.Context(), f.coord, w.WorkerID, 0, 50, workerrecords.MaxMessageBodyBytes)
+	snap1, err := f.store.ReadWorkerHistory(t.Context(), f.coord, w.WorkerID, workerrecords.HistoryReadSpec{
+		RoundLimit: 1, MessageLimit: 50, MaxMessageBytes: workerrecords.MaxMessageBodyBytes,
+	})
 	testutil.FailErr(t, "history bounded 1", err)
+	hist1, next1 := snap1.Messages, snap1.BeforeSeq
 	if len(hist1) != 1 || next1 == 0 || len(hist1[0].Body) != len(bigBody) {
 		t.Fatalf("history page 1: len=%d next=%d bodyLen=%d want=%d", len(hist1), next1, len(hist1[0].Body), len(bigBody))
 	}
-	hist2, next2, err := f.store.Messages.HistoryBounded(t.Context(), f.coord, w.WorkerID, next1, 50, workerrecords.MaxHistoryPageBytes)
+	snap2, err := f.store.ReadWorkerHistory(t.Context(), f.coord, w.WorkerID, workerrecords.HistoryReadSpec{
+		RoundLimit: 1, BeforeSeq: next1, MessageLimit: 50, MaxMessageBytes: workerrecords.MaxHistoryPageBytes,
+	})
 	testutil.FailErr(t, "history bounded 2", err)
+	hist2, next2 := snap2.Messages, snap2.BeforeSeq
 	if len(hist2) == 0 || len(hist2) >= 50 || next2 == 0 {
 		t.Fatalf("byte-capped history page 2: len=%d next=%d", len(hist2), next2)
 	}
 	readsAfter := countRows(t, f.db, `SELECT COUNT(*) FROM worker_message_reads WHERE worker_id = ?`, w.WorkerID)
 	if readsAfter != readsBefore {
-		t.Fatalf("HistoryBounded mutated reads: before=%d after=%d", readsBefore, readsAfter)
+		t.Fatalf("ReadWorkerHistory mutated reads: before=%d after=%d", readsBefore, readsAfter)
 	}
 
 	// Verify RoundFrame bounds and revision cache hit/invalidation.

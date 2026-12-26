@@ -75,27 +75,25 @@ func (m *Service) PeerReservations(ctx context.Context, childSessionID string) [
 			ownJob = strings.TrimSpace(task.ID)
 		}
 	}
-	rows, err := m.calls.ListActiveReservations(ctx, parentID)
-	if err != nil || len(rows) == 0 {
+	entries, err := m.Reservations(ctx, parentID)
+	if err != nil || len(entries) == 0 {
 		return nil
 	}
 	ownWorker := m.names.Name(ctx, ownJob)
-	out := make([]inject.ReservedPath, 0, len(rows))
-	for _, row := range rows {
-		path := strings.TrimSpace(row.Path)
-		jobID := strings.TrimSpace(row.Agent)
-		if path == "" || jobID == "" || jobID == ownJob {
+	out := make([]inject.ReservedPath, 0, len(entries))
+	for _, entry := range entries {
+		if entry.JobID == ownJob {
 			continue
 		}
 		// The worker's own earlier rounds are not siblings.
-		worker := m.names.Name(ctx, jobID)
+		worker := m.names.Name(ctx, entry.JobID)
 		if ownWorker != "" && worker == ownWorker {
 			continue
 		}
 		out = append(out, inject.ReservedPath{
-			Path:     path,
+			Path:     entry.Path,
 			Worker:   worker,
-			LegLabel: m.legLabel(jobID),
+			LegLabel: entry.LegLabel,
 		})
 	}
 	return out

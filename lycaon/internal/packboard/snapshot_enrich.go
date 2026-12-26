@@ -71,18 +71,23 @@ func EnrichSnapshotOverlay(
 	sessionID string,
 	snap *api.BoardSnapshot,
 	promoteFn func(string) []api.WorkerPromoteJobPathStatus,
-	planFn func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan,
-) {
+	planFn func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error),
+) error {
 	if snap == nil {
-		return
+		return nil
 	}
 	if promoteFn != nil {
 		EnrichSnapshotPromotePaths(snap, promoteFn(sessionID))
 	}
 	if planFn != nil {
 		tasks := WorkerTasksFromSnapshot(*snap)
-		EnrichSnapshotOverlayMergePlan(snap, planFn(ctx, sessionID, tasks))
+		plan, err := planFn(ctx, sessionID, tasks)
+		if err != nil {
+			return err
+		}
+		EnrichSnapshotOverlayMergePlan(snap, plan)
 	}
+	return nil
 }
 
 // ChangedSummariesFromSnapshot returns stored changed-path summaries keyed by job ID.

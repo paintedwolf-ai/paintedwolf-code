@@ -7,10 +7,11 @@ import (
 )
 
 type Service struct {
-	mu                sync.Mutex
-	mergeReconcile    scopedstore.LRU[map[string]struct{}]
-	promotePathStatus scopedstore.LRU[*promotePathSessionStore]
-	latestResults     LatestResults
+	mu                    sync.Mutex
+	mergeReconcile        scopedstore.LRU[map[string]struct{}]
+	promotePathStatus     scopedstore.LRU[*promotePathSessionStore]
+	latestResults         LatestResults
+	latestResultForWorker LatestResultForWorker
 }
 
 func New() *Service { return &Service{} }

@@ -142,15 +142,39 @@ type ReviewSource interface {
 	Subjects(ctx context.Context, sessionID string) ([]ReviewSubjectRecord, error)
 }
 
+// WorkerStateRecord pairs a worker's ledger row with the board row derived from
+// workerstate at the same snapshot.
+type WorkerStateRecord struct {
+	Worker workerrecords.Worker
+	Board  api.BoardWorker
+}
+
 // WorkerRosterSource supplies the session's workers, rounds, jobs, and reservations.
 type WorkerRosterSource interface {
 	BoardWorkers(ctx context.Context, sessionID string) ([]api.BoardWorker, error)
+	// BoardWorker returns one open worker's board row in sessionID without
+	// reading sibling workers.
+	BoardWorker(ctx context.Context, sessionID, workerID string) (api.BoardWorker, bool, error)
+	// WorkerStates returns every worker in sessionID (open and closed) paired
+	// with its board row derived from workerstate at the same snapshot.
+	WorkerStates(ctx context.Context, sessionID string) ([]WorkerStateRecord, error)
+	// WorkerState returns one worker's record in sessionID (open or closed)
+	// paired with its board row without reading sibling workers.
+	WorkerState(ctx context.Context, sessionID, workerID string) (WorkerStateRecord, bool, error)
 	WorkerTasks(ctx context.Context, sessionID string) ([]api.WorkerTask, error)
+	// WorkerTasksForWorker returns jobs belonging to one worker under
+	// parentSessionID without reading sibling workers' jobs.
+	WorkerTasksForWorker(ctx context.Context, parentSessionID, workerID string) ([]api.WorkerTask, error)
 	WorkerRecords(ctx context.Context, sessionID string) ([]workerrecords.Worker, error)
-	WorkerRounds(ctx context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error)
-	// MessageStates returns each of a worker's messages' standing with its
-	// recipient, keyed by sequence.
-	MessageStates(ctx context.Context, workerID string) (map[int64]workerrecords.MessageState, error)
+	// WorkerRecord returns one worker's ledger row in sessionID without
+	// reading sibling workers.
+	WorkerRecord(ctx context.Context, sessionID, workerID string) (workerrecords.Worker, bool, error)
+	// WorkerRounds returns one worker's rounds, messages, and per-message read
+	// states captured at a single point in time.
+	WorkerRounds(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.WorkerSnapshot, error)
+	// WorkerMessageCounts returns a narrow single-transaction count of unread
+	// messages, waiting replies, and message history revision for actor.
+	WorkerMessageCounts(ctx context.Context, actor workerrecords.Actor, workerID string) (workerrecords.MessageCounts, error)
 	Reservations(ctx context.Context, sessionID string) ([]api.BoardReservationEntry, error)
 }
 
@@ -173,15 +197,16 @@ type SecretListSource interface {
 // Deps holds the host services that back coordination, catalog, cost, and
 // secret relations for one invocation.
 type Deps struct {
-	SessionID      string
-	RootSessionID  string
-	ProjectID      string
-	ChatSessionID  string
-	ActiveRootPath string
-	IsWorker       bool
-	WorkerID       string
-	WorkerJobID    string
-	ActiveRunID    string
+	SessionID       string
+	ParentSessionID string
+	RootSessionID   string
+	ProjectID       string
+	ChatSessionID   string
+	ActiveRootPath  string
+	IsWorker        bool
+	WorkerID        string
+	WorkerJobID     string
+	ActiveRunID     string
 	// ActiveRunErr says the active run is unknown. Reads that depend on it fail
 	// rather than answer as if no run were active.
 	ActiveRunErr      error
@@ -250,6 +275,30 @@ func (d Deps) effectiveRootSession() string {
 		return s
 	}
 	return strings.TrimSpace(d.SessionID)
+}
+
+func (d Deps) readerSession() string {
+	if s := strings.TrimSpace(d.SessionID); s != "" {
+		return s
+	}
+	return d.effectiveRootSession()
+}
+
+func (d Deps) selfParentSession() string {
+	if s := strings.TrimSpace(d.ParentSessionID); s != "" {
+		return s
+	}
+	return d.effectiveRootSession()
+}
+
+func (d Deps) selfActor() workerrecords.Actor {
+	id := d.readerSession()
+	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleWorker, PrincipalID: id}
+}
+
+func (d Deps) coordinatorActor() workerrecords.Actor {
+	id := d.readerSession()
+	return workerrecords.Actor{SessionID: id, Role: workerrecords.RoleCoordinator, PrincipalID: id}
 }
 
 func strPtr(s string) *string {

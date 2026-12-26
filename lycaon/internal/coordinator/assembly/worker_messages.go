@@ -13,7 +13,7 @@ import (
 // MessageDeliveryRecorder prepares the outstanding messages for a session's
 // next request and records reads after a successful response.
 type MessageDeliveryRecorder interface {
-	PrepareMessages(ctx context.Context, sess *api.Session) (MessageDelivery, error)
+	PrepareMessages(ctx context.Context, sess *api.Session) ([]MessageDelivery, error)
 	CommitMessages(ctx context.Context, sessionID, responseID string, pending []PendingMessageRead) error
 	// RoundFrame reads a worker session's running round; ok is false for a
 	// coordinator or a worker with no running round.
@@ -77,29 +77,34 @@ type WorkerRoundDelivery struct {
 	Pending []PendingMessageRead
 }
 
-// workerMessagesInject renders the messages the recorder prepared, for a
-// coordinator or a worker alike.
-func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) (api.Message, bool, error) {
+// workerMessagesInject renders the messages the recorder prepared for each
+// side a session holds: its own instructions as a worker and reports from the
+// workers it coordinates.
+func (e *turnContextAssembler) workerMessagesInject(ctx context.Context, sess *api.Session, turn *TurnAssemblyScratch) ([]api.Message, error) {
 	recorder := e.deps.Deliveries.Messages
 	if recorder == nil || sess == nil {
-		return api.Message{}, false, nil
+		return nil, nil
 	}
-	delivery, err := recorder.PrepareMessages(ctx, sess)
+	deliveries, err := recorder.PrepareMessages(ctx, sess)
 	if err != nil {
-		return api.Message{}, false, err
+		return nil, err
 	}
-	block := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
-	if block.Header == "" {
-		return api.Message{}, false, nil
+	var out []api.Message
+	for _, delivery := range deliveries {
+		block := inject.RenderWorkerMessagesBlock(ctx, e.deps.Injects, sess.ID, delivery.Recipient, delivery.Lines, delivery.More)
+		if block.Header == "" {
+			continue
+		}
+		if turn != nil && len(delivery.Pending) > 0 {
+			turn.PendingMessages = append(turn.PendingMessages, delivery.Pending...)
+		}
+		out = append(out, api.Message{
+			Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),
+			Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
+			ContentParts: inject.WorkerMessagesParts(block, delivery.Recipient),
+		})
 	}
-	if turn != nil && len(delivery.Pending) > 0 {
-		turn.PendingMessages = append(turn.PendingMessages, delivery.Pending...)
-	}
-	return api.Message{
-		Role: api.MessageRoleSystem, Content: strings.TrimSpace(block.Header + "\n\n" + block.Messages),
-		Origin: api.MessageOriginHost, Authority: api.ContentAuthorityNone, TrustTier: api.ContentTrustTierTrusted,
-		ContentParts: inject.WorkerMessagesParts(block, delivery.Recipient),
-	}, true, nil
+	return out, nil
 }
 
 // workerRoundInject renders a worker's standing round frame.

@@ -172,10 +172,10 @@ func (e *turnContextAssembler) buildTailSystemInjects(
 	} else if ok {
 		tail = append(tail, msg)
 	}
-	if msg, ok, err := e.workerMessagesInject(ctx, sess, turn); err != nil {
+	if msgs, err := e.workerMessagesInject(ctx, sess, turn); err != nil {
 		return tail, closeoutObs, err
-	} else if ok {
-		tail = append(tail, msg)
+	} else {
+		tail = append(tail, msgs...)
 	}
 	if msg, ok := e.watchDeliveryInject(turn); ok {
 		tail = append(tail, msg)

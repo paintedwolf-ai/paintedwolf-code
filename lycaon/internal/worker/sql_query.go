@@ -22,6 +22,35 @@ func (s *SQLStore) ListBySession(ctx context.Context, projectID, sessionID strin
 	return s.list(ctx, workerListScope{projectID: projectID, sessionID: strings.TrimSpace(sessionID)}, statuses...)
 }
 
+// ListByWorker returns jobs for a project scoped to one worker's rounds under
+// parentSessionID without decoding sibling workers' jobs.
+func (s *SQLStore) ListByWorker(ctx context.Context, projectID, parentSessionID, workerID string) ([]api.WorkerTask, error) {
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	workerID = strings.TrimSpace(workerID)
+	if parentSessionID == "" || workerID == "" {
+		return nil, nil
+	}
+	rows, err := s.queries.ListWorkerJobsByWorker(ctx, db.ListWorkerJobsByWorkerParams{
+		WorkerID:        workerID,
+		ParentSessionID: db.NullString(parentSessionID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.WorkerTask, 0, len(rows))
+	for _, r := range rows {
+		if projectID != "" && r.ProjectID != projectID {
+			continue
+		}
+		task, err := s.jobs.FromRow(ctx, s.db, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *task)
+	}
+	return out, nil
+}
+
 // ListByWorkflowRunID returns jobs bound to a workflow run.
 func (s *SQLStore) ListByWorkflowRunID(ctx context.Context, runID string, statuses ...api.WorkerStatus) ([]api.WorkerTask, error) {
 	return s.list(ctx, workerListScope{workflowRunID: strings.TrimSpace(runID)}, statuses...)

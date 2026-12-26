@@ -33,6 +33,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -152,12 +153,20 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 		},
 	}
 
-	makePlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, []api.WorkerTask) *api.OverlayMergePlan {
-		return func(_ context.Context, _ string, _ []api.WorkerTask) *api.OverlayMergePlan {
+	makePlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return func(_ context.Context, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{
 				PendingCount: len(entries),
 				Entries:      entries,
-			}
+			}, nil
+		}
+	}
+	makeWorkerPlanEntries := func(entries ...api.OverlayMergePlanEntry) func(context.Context, string, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
+		return func(_ context.Context, _, _ string, _ []api.WorkerTask) (*api.OverlayMergePlan, error) {
+			return &api.OverlayMergePlan{
+				PendingCount: len(entries),
+				Entries:      entries,
+			}, nil
 		}
 	}
 
@@ -224,7 +233,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			tasks:          services.Tasks,
 			records:        recStore,
 			checkpoints:    loader,
-			mergePlan: makePlanEntries(
+			mergePlanForWorker: makeWorkerPlanEntries(
 				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-1-missing", Worker: "builder-a", ChangedPaths: []string{"own-lost.go"}},
 			),
@@ -248,7 +257,7 @@ func TestAppOverlaySourceDurableRootsAndChangeKinds(t *testing.T) {
 			tasks:          services.Tasks,
 			records:        recStore,
 			checkpoints:    loader,
-			mergePlan: makePlanEntries(
+			mergePlanForWorker: makeWorkerPlanEntries(
 				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: stale, ChangedPaths: []string{"main.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
@@ -580,6 +589,18 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 					}, nil
 				},
 			},
+			AllWorkerRecords: func(_ context.Context, _ string) ([]workerroster.WorkerRecord, error) {
+				return []workerroster.WorkerRecord{
+					{
+						Worker: workerrecords.Worker{ID: w1.WorkerID, SessionID: "sess-root", Name: "worker-a", AgentType: "implementer", ChildSessionID: "sess-child-1"},
+						Board:  api.BoardWorker{WorkerID: w1.WorkerID, Name: "worker-a", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-1", ChildSessionID: "sess-child-1", UpdatedAt: now},
+					},
+					{
+						Worker: workerrecords.Worker{ID: w2.WorkerID, SessionID: "sess-root", Name: "worker-b", AgentType: "implementer", ChildSessionID: "sess-child-2"},
+						Board:  api.BoardWorker{WorkerID: w2.WorkerID, Name: "worker-b", AgentType: "implementer", State: api.WorkerStateIdle, LatestJobID: "job-2", ChildSessionID: "sess-child-2", UpdatedAt: now},
+					},
+				}, nil
+			},
 		},
 		workerRuntime: &workerruntime.Runtime{
 			Tasks:   services.Tasks,
@@ -702,8 +723,18 @@ func TestBoundCommandReaderWorkerMissingIDAndMultiRoot(t *testing.T) {
 			t.Fatalf("append message %d: %v", i, err)
 		}
 	}
-	_, history, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID, "sess-coord").WorkerRounds(ctx, w1.WorkerID)
-	if err != nil || len(history) != workerrecords.MaxPageMessages+6 || history[len(history)-1].Body != "round one for w1" {
-		t.Fatalf("history has %d messages (%v), want every one back to the first", len(history), err)
+	snap, err := b.recordReaders().newWorkerRosterSource(testdbseed.DefaultProjectID).WorkerRounds(ctx, coord, w1.WorkerID)
+	if err != nil || len(snap.Messages) != workerrecords.MaxPageMessages+6 || snap.Messages[len(snap.Messages)-1].Body != "round one for w1" {
+		t.Fatalf("history has %d messages (%v), want every one back to the first", len(snap.Messages), err)
+	}
+}
+
+func TestAppWorkerRosterSourceWorkerStatesErrorsWhenUnwired(t *testing.T) {
+	src := appWorkerRosterSource{}
+	if rows, err := src.WorkerStates(t.Context(), "sess-root"); err == nil {
+		t.Fatalf("unwired WorkerStates returned rows=%+v err=nil, want error", rows)
+	}
+	if rows, err := src.WorkerStates(t.Context(), "   "); err != nil || len(rows) != 0 {
+		t.Fatalf("empty session WorkerStates returned rows=%+v err=%v, want nil, nil", rows, err)
 	}
 }

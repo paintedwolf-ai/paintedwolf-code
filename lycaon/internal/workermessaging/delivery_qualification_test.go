@@ -102,8 +102,9 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 		t.Fatalf("history slice = len %d [%d..%d], want 10 [19..10]", len(hist), hist[0].Seq, hist[len(hist)-1].Seq)
 	}
 
-	first, err := delivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
+	firstPages, err := delivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
 	testutil.FailErr(t, "prepare first", err)
+	first := singlePage(t, firstPages)
 	if len(first.Lines) != 31 || !first.More || first.Lines[0].Worker != "alpha" || first.Lines[0].Seq != 1 || first.Lines[15].Seq != 16 || first.Lines[16].Worker != "beta" || first.Lines[30].Seq != 15 {
 		t.Fatalf("first page = %+v", first)
 	}
@@ -114,16 +115,18 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 	restartedRecords := workerrecords.New(f.sqlDB)
 	restartedDelivery := &workermessaging.Delivery{Records: restartedRecords}
 
-	replayed, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
+	replayedPages, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
 	testutil.FailErr(t, "replay after restart", err)
+	replayed := singlePage(t, replayedPages)
 	if len(replayed.Pending) != len(first.Pending) || replayed.Pending[0] != first.Pending[0] || len(replayed.Lines) != 31 || replayed.Lines[0].Seq != 1 {
 		t.Fatalf("replay = %+v, want pending %+v", replayed, first.Pending)
 	}
 
 	// Commit page 1; page 2 delivers the remaining 24 alpha messages.
 	testutil.FailErr(t, "commit page 1", restartedDelivery.CommitMessages(t.Context(), "coord", "resp-c1", replayed.Pending))
-	second, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
+	secondPages, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord"})
 	testutil.FailErr(t, "prepare second", err)
+	second := singlePage(t, secondPages)
 	if len(second.Lines) != 24 || second.More {
 		t.Fatalf("second page = %d lines (more=%v), want 24 (more=false)", len(second.Lines), second.More)
 	}
@@ -136,7 +139,7 @@ func TestMultiWorkerOverflowProviderFailureRestartAndHistoryIsolation(t *testing
 	for _, gen := range []int{1, 2} {
 		after, err := restartedDelivery.PrepareMessages(t.Context(), &api.Session{ID: "coord", CompactionGeneration: gen})
 		testutil.FailErr(t, "after compaction", err)
-		if len(after.Lines) != 0 || len(after.Pending) != 0 {
+		if len(after) != 0 {
 			t.Fatalf("gen %d replayed committed messages: %+v", gen, after)
 		}
 	}
@@ -154,24 +157,27 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 		testutil.FailErr(t, "append instruction", err)
 	}
 
-	page1, err := delivery.PrepareMessages(t.Context(), alphaSess)
+	page1Pages, err := delivery.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "prepare worker page 1", err)
+	page1 := singlePage(t, page1Pages)
 	if len(page1.Lines) != workerrecords.MaxPageMessages || !page1.More || page1.Lines[0].Seq != 1 || page1.Lines[63].Seq != 64 {
 		t.Fatalf("worker page 1 = len %d more=%v", len(page1.Lines), page1.More)
 	}
 
 	// Provider failure + restart replays page 1 identically; CommitMessages records reads through seq 64.
 	restarted := &workermessaging.Delivery{Records: workerrecords.New(f.sqlDB)}
-	replay1, err := restarted.PrepareMessages(t.Context(), alphaSess)
+	replay1Pages, err := restarted.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "replay worker page 1", err)
+	replay1 := singlePage(t, replay1Pages)
 	if len(replay1.Pending) != len(page1.Pending) || replay1.Pending[0] != page1.Pending[0] {
 		t.Fatalf("worker replay mismatch: %+v vs %+v", replay1.Pending, page1.Pending)
 	}
 	testutil.FailErr(t, "commit worker page 1", restarted.CommitMessages(t.Context(), alphaSess.ID, "resp-w1", replay1.Pending))
 
 	// Open page 2 (seq 65..70) without committing, then race round delivery settlement.
-	page2, err := restarted.PrepareMessages(t.Context(), alphaSess)
+	page2Pages, err := restarted.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "prepare worker page 2", err)
+	page2 := singlePage(t, page2Pages)
 	if len(page2.Lines) != 6 || page2.Lines[0].Seq != 65 || page2.Lines[5].Seq != 70 {
 		t.Fatalf("worker page 2 = %+v", page2)
 	}
@@ -196,10 +202,10 @@ func TestWorkerInstructionOverflowUnappliedSettlementRaceAndRestart(t *testing.T
 	}
 
 	// Settled worker receives neither round frame nor undelivered round-1 pages.
-	settledPage, err := restarted.PrepareMessages(t.Context(), alphaSess)
+	settledPages, err := restarted.PrepareMessages(t.Context(), alphaSess)
 	testutil.FailErr(t, "settled prepare", err)
-	if len(settledPage.Lines) != 0 {
-		t.Fatalf("settled worker received messages: %+v", settledPage)
+	if len(settledPages) != 0 {
+		t.Fatalf("settled worker received messages: %+v", settledPages)
 	}
 	if _, ok, err := restarted.RoundFrame(t.Context(), alphaSess); err != nil || ok {
 		t.Fatalf("settled worker kept active round frame: ok=%v err=%v", ok, err)

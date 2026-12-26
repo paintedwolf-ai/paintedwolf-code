@@ -571,7 +571,7 @@ FROM wait_leases
 WHERE worker_job_id = sqlc.arg(worker_job_id) AND status = 'armed'
 ORDER BY created_at DESC, id DESC LIMIT 1;
 
--- name: CountUnreadCoordinatorWorkerMessages :one
+-- name: CountUnreadWorkerMessagesByRole :one
 SELECT COUNT(*)
 FROM worker_messages m
 LEFT JOIN worker_message_reads r
@@ -579,7 +579,7 @@ LEFT JOIN worker_message_reads r
 LEFT JOIN worker_message_blocks b
   ON b.worker_id = m.worker_id AND b.seq = m.seq AND b.reader_session_id = sqlc.arg(reader_session_id)
 WHERE m.worker_id = sqlc.arg(worker_id)
-  AND m.recipient_role = 'coordinator'
+  AND m.recipient_role = sqlc.arg(recipient_role)
   AND r.seq IS NULL
   AND b.seq IS NULL;
 

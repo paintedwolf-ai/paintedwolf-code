@@ -277,9 +277,13 @@ func (r *Runtime) wireDecisionAndCallTools(ctx context.Context) error {
 	}
 	r.deps.Sessions.Manager.SetWorkerRoster(roster.Template)
 	r.deps.Sessions.Manager.Promotion.SetLatestResults(roster.LatestResults)
+	r.deps.Sessions.Manager.Promotion.SetLatestResultForWorker(roster.LatestResultForWorker)
 	if r.Snapshot != nil {
 		r.Snapshot.NamedWorkers = roster.Board
 	}
+	r.AllWorkerRecords = roster.AllRecords
+	r.WorkerRecord = roster.Record
+	r.BoardWorker = roster.BoardWorker
 	r.deps.Sessions.Manager.SetWorkerResultNotices(roster.ResultNotice)
 	r.deps.Sessions.Manager.SetWorkerResultFacts(roster.ResultFacts)
 	records := r.WorkerRecords

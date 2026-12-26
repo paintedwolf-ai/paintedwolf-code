@@ -229,7 +229,11 @@ func (s *Store) Dispositions(ctx context.Context, actor Actor, workerID string) 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.q.ListWorkerResultDispositions(ctx, w.ID)
+	return dispositionsWithQueries(ctx, s.q, w.ID)
+}
+
+func dispositionsWithQueries(ctx context.Context, q *db.Queries, workerID string) ([]Disposition, error) {
+	rows, err := q.ListWorkerResultDispositions(ctx, workerID)
 	if err != nil {
 		return nil, err
 	}

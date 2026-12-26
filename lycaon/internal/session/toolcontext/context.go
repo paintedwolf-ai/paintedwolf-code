@@ -163,9 +163,9 @@ func (m *Service) recordBinding(sess *api.Session) func(context.Context, *tools.
 }
 
 // bindWorkerSubtree populates authoritative descendant worker and child session
-// identities for non-worker sessions from the worker ledger.
+// identities for any session from the worker ledger.
 func (m *Service) bindWorkerSubtree(ctx context.Context, sess *api.Session, tctx *tools.ToolContext) error {
-	if m == nil || m.workers == nil || sess == nil || sess.IsWorkerChild() || strings.TrimSpace(sess.ID) == "" {
+	if m == nil || m.workers == nil || sess == nil || strings.TrimSpace(sess.ID) == "" {
 		return nil
 	}
 	queue := []string{strings.TrimSpace(sess.ID)}
