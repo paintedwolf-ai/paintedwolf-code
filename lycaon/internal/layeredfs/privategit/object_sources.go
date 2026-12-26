@@ -5,9 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 
-	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
 // ObjectSources binds discovered directories to the identities checked during discovery.
@@ -52,22 +51,15 @@ func (s *RetainedObjectStore) privateSources(gitDir, seed string) (ObjectSources
 			dirs = append(dirs, authorizedObjectDir{path: seed, info: info})
 		}
 	}
-	want := s.ObjectsDir() + "\n"
+	want := gitrepo.AlternateEntries(s.ObjectsDir())
 	match, err := hasStoreBinding(root, want)
 	if err != nil {
 		return nil, err
 	}
 	if !match {
-		if _, err := fseffect.Replace(fseffect.ReplaceRequest{
-			Location: fseffect.Location{Root: gitDir, Rel: "objects/info/alternates"},
-			Source:   strings.NewReader(want),
-			Mode:     0o644,
-			DirMode:  0o700,
-		}); err != nil {
-			return nil, err
-		}
+		err = gitrepo.WriteAlternates(gitDir, 0o644, s.ObjectsDir())
 	}
-	return dirs, nil
+	return dirs, err
 }
 
 // RestoreRepositoryObjects includes the original project only while reopening

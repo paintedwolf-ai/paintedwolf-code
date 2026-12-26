@@ -473,8 +473,7 @@ func verifyStoreConnectivity(ctx context.Context, objectsDir string, tipOIDs []s
 	if err := os.WriteFile(filepath.Join(tmpRepo, "config"), []byte("[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n"), 0o600); err != nil {
 		return nil, err
 	}
-	altFile := filepath.Join(tmpRepo, "objects", "info", "alternates")
-	if err := os.WriteFile(altFile, []byte(objectsDir+"\n"), 0o600); err != nil {
+	if err := gitrepo.WriteAlternates(tmpRepo, 0o600, objectsDir); err != nil {
 		return nil, err
 	}
 

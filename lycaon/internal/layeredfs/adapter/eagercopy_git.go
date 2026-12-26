@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
@@ -186,8 +187,7 @@ func defaultSeedGitInitializer(ctx context.Context, spec SeedGitRepoSpec) (SeedG
 		cleanupStage()
 		return SeedGitInitResult{}, err
 	}
-	altPath := filepath.Join(stageDir, "objects", "info", "alternates")
-	if err := os.WriteFile(altPath, []byte(store.ObjectsDir()+"\n"), 0o600); err != nil {
+	if err := gitrepo.WriteAlternates(stageDir, 0o600, store.ObjectsDir()); err != nil {
 		_ = store.ReleaseLease(leaseID)
 		cleanupStage()
 		return SeedGitInitResult{}, err

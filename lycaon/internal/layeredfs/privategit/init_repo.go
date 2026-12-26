@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -94,13 +95,7 @@ func initializePrivateRepo(
 		return nil, err
 	}
 
-	altPath := filepath.Join(stageGitDir, "objects", "info", "alternates")
-	if err := os.MkdirAll(filepath.Dir(altPath), 0o755); err != nil {
-		_ = mgr.store.ReleaseLease(leaseID)
-		cleanupStage()
-		return nil, err
-	}
-	if err := os.WriteFile(altPath, []byte(mgr.store.ObjectsDir()+"\n"), 0o644); err != nil {
+	if err := gitrepo.WriteAlternates(stageGitDir, 0o644, mgr.store.ObjectsDir()); err != nil {
 		_ = mgr.store.ReleaseLease(leaseID)
 		cleanupStage()
 		return nil, err

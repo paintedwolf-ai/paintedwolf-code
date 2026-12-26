@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -36,7 +37,7 @@ func readoptMaterializedRepos(ctx context.Context, services *layeredServices, br
 		return fmt.Errorf("%w: unsupported materialized Git record format %d", recovery.ErrIncompleteCheckpoint, record.Format)
 	}
 	for _, gitView := range record.Views {
-		resolvedWT, _, _, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, ".")
+		resolvedWT, _, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, ".")
 		if err != nil {
 			return err
 		}
@@ -58,42 +59,42 @@ func isLocalOrDotRel(rel string) bool {
 	return !strings.Contains(rel, "\\") && (rel == "." || filepath.IsLocal(filepath.FromSlash(rel)))
 }
 
-func resolveConfinedRepoGitDir(branchRoot, worktreeDir, worktreeRel, repoRel string) (targetDir, gitDir, altPath string, err error) {
+func resolveConfinedRepoGitDir(branchRoot, worktreeDir, worktreeRel, repoRel string) (targetDir, gitDir string, err error) {
 	branchRoot = filepath.Clean(branchRoot)
 	if info, statErr := os.Lstat(branchRoot); statErr != nil {
-		return "", "", "", fmt.Errorf("%w: stat branch root %s: %w", recovery.ErrIncompleteCheckpoint, branchRoot, statErr)
+		return "", "", fmt.Errorf("%w: stat branch root %s: %w", recovery.ErrIncompleteCheckpoint, branchRoot, statErr)
 	} else if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return "", "", "", fmt.Errorf("%w: branch root %s is not a confined directory", recovery.ErrIncompleteCheckpoint, branchRoot)
+		return "", "", fmt.Errorf("%w: branch root %s is not a confined directory", recovery.ErrIncompleteCheckpoint, branchRoot)
 	}
 	if worktreeRel != "" {
 		if !isLocalOrDotRel(worktreeRel) {
-			return "", "", "", fmt.Errorf("%w: invalid materialized worktree_rel %q", recovery.ErrIncompleteCheckpoint, worktreeRel)
+			return "", "", fmt.Errorf("%w: invalid materialized worktree_rel %q", recovery.ErrIncompleteCheckpoint, worktreeRel)
 		}
 		worktreeDir = filepath.Join(branchRoot, filepath.FromSlash(worktreeRel))
 	}
 	if strings.TrimSpace(worktreeDir) == "" {
-		return "", "", "", fmt.Errorf("%w: empty materialized worktree directory", recovery.ErrIncompleteCheckpoint)
+		return "", "", fmt.Errorf("%w: empty materialized worktree directory", recovery.ErrIncompleteCheckpoint)
 	}
 	worktreeDir = filepath.Clean(worktreeDir)
 	if relWT, relErr := filepath.Rel(branchRoot, worktreeDir); relErr != nil || !isLocalOrDotRel(filepath.ToSlash(relWT)) {
-		return "", "", "", fmt.Errorf("%w: materialized worktree %s escapes branch root %s", recovery.ErrIncompleteCheckpoint, worktreeDir, branchRoot)
+		return "", "", fmt.Errorf("%w: materialized worktree %s escapes branch root %s", recovery.ErrIncompleteCheckpoint, worktreeDir, branchRoot)
 	}
 	targetDir = worktreeDir
 	if repoRel != "" && repoRel != "." {
 		if !isLocalOrDotRel(repoRel) {
-			return "", "", "", fmt.Errorf("%w: invalid materialized repo_rel %q", recovery.ErrIncompleteCheckpoint, repoRel)
+			return "", "", fmt.Errorf("%w: invalid materialized repo_rel %q", recovery.ErrIncompleteCheckpoint, repoRel)
 		}
 		targetDir = filepath.Join(worktreeDir, filepath.FromSlash(repoRel))
 	}
 	targetDir = filepath.Clean(targetDir)
 	if relTarget, relErr := filepath.Rel(branchRoot, targetDir); relErr != nil || !isLocalOrDotRel(filepath.ToSlash(relTarget)) {
-		return "", "", "", fmt.Errorf("%w: materialized repo %s escapes branch root %s", recovery.ErrIncompleteCheckpoint, targetDir, branchRoot)
+		return "", "", fmt.Errorf("%w: materialized repo %s escapes branch root %s", recovery.ErrIncompleteCheckpoint, targetDir, branchRoot)
 	}
 	gitDir = filepath.Join(targetDir, ".git")
-	altPath = filepath.Join(gitDir, "objects", "info", "alternates")
+	altPath := gitrepo.AlternatesPath(gitDir)
 	relAlt, relErr := filepath.Rel(branchRoot, altPath)
 	if relErr != nil || !isLocalOrDotRel(filepath.ToSlash(relAlt)) {
-		return "", "", "", fmt.Errorf("%w: alternates path %s escapes branch root %s", recovery.ErrIncompleteCheckpoint, altPath, branchRoot)
+		return "", "", fmt.Errorf("%w: alternates path %s escapes branch root %s", recovery.ErrIncompleteCheckpoint, altPath, branchRoot)
 	}
 	cur := branchRoot
 	for _, seg := range strings.Split(relAlt, string(filepath.Separator)) {
@@ -106,13 +107,13 @@ func resolveConfinedRepoGitDir(branchRoot, worktreeDir, worktreeRel, repoRel str
 			break
 		}
 		if lstatErr != nil {
-			return "", "", "", fmt.Errorf("%w: inspect %s: %w", recovery.ErrIncompleteCheckpoint, cur, lstatErr)
+			return "", "", fmt.Errorf("%w: inspect %s: %w", recovery.ErrIncompleteCheckpoint, cur, lstatErr)
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", "", "", fmt.Errorf("%w: symlink confinement violation at %s", recovery.ErrIncompleteCheckpoint, cur)
+			return "", "", fmt.Errorf("%w: symlink confinement violation at %s", recovery.ErrIncompleteCheckpoint, cur)
 		}
 	}
-	return targetDir, gitDir, altPath, nil
+	return targetDir, gitDir, nil
 }
 
 func isHexGitOID(s string) bool {
@@ -189,7 +190,7 @@ func refreshMaterializedRepoAlternates(ctx context.Context, services *layeredSer
 	adapterRetainedObjects := adapter.RetainedGitObjectsDir(branchRuntimeDir(branchRoot))
 
 	for _, at := range gitView.Repos {
-		target, gitDir, _, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
+		target, gitDir, err := resolveConfinedRepoGitDir(branchRoot, gitView.WorktreeDir, gitView.WorktreeRel, at.RepoRel)
 		if err != nil {
 			return err
 		}

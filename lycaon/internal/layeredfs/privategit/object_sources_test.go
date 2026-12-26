@@ -1,11 +1,13 @@
 package privategit
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/gitrepo"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -77,4 +79,43 @@ func fixtureSources(t *testing.T, dir string) ObjectSources {
 		t.Fatalf("missing fixture %s", dir)
 	}
 	return ObjectSources{{path: dir, info: info}}
+}
+
+func TestProjectObjectChainChecksEachStore(t *testing.T) {
+	base := canonicalCleanPath(t.TempDir())
+	project := filepath.Join(base, "project")
+	first := filepath.Join(base, "first")
+	last := filepath.Join(base, "last\nquoted")
+	for _, dir := range []string{project, first, last} {
+		testutil.FailErr(t, "make repository", os.MkdirAll(dir, 0o700))
+		testutil.FailErr(t, "write", os.WriteFile(filepath.Join(dir, "content"), []byte(dir), 0o600))
+		gittest.InitCommit(t, dir, "start")
+	}
+	obj := func(dir string) string { return filepath.Join(dir, ".git", "objects") }
+	set := func(repo, target string) {
+		t.Helper()
+		testutil.FailErr(t, "bind object store", gitrepo.WriteAlternates(filepath.Join(repo, ".git"), 0o600, obj(target)))
+	}
+	set(project, first)
+	set(first, last)
+	set(last, project)
+	if _, err := resolveSourceRepoLayout(project, ".", []string{first}, nil); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("ungranted second alternate = %v", err)
+	}
+	if _, err := resolveSourceRepoLayout(project, ".", []string{base}, []string{last}); !errors.Is(err, ErrUnauthorizedGitTarget) {
+		t.Fatalf("forbidden second alternate = %v", err)
+	}
+	layout, err := resolveSourceRepoLayout(project, ".", []string{base}, nil)
+	testutil.FailErr(t, "inspect authorized cycle", err)
+	if len(layout.authorizedObjects) != 3 {
+		t.Fatalf("discovered stores = %v", layout.authorizedObjects.Paths())
+	}
+	oid := strings.TrimSpace(gittest.Run(t, last, "rev-parse", "HEAD"))
+	store, err := NewRetainedObjectStore(t.TempDir())
+	testutil.FailErr(t, "store", err)
+	_, _, err = store.ImportRepositoryObjects(t.Context(), layout.authorizedObjects, []string{oid})
+	testutil.FailErr(t, "retain alternate commit", err)
+	if got := gittest.Run(t, project, "show", oid+":content"); got != last {
+		t.Fatalf("Git read %q instead of %q", got, last)
+	}
 }

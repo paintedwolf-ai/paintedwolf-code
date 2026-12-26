@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
@@ -44,7 +45,7 @@ func TestWorkerGitObjectSourceFile(t *testing.T) {
 	f.wantPrimary("a.go", "package a\n")
 	messages, err := f.h.Sessions.Manager.Runner.Transcript.GetMessages(f.ctx, job.ChildSessionID)
 	testutil.FailErr(t, "read worker transcript", err)
-	var wrote, observed, changeSeen, readSeen bool
+	var changeSeen, readSeen bool
 	for _, msg := range messages {
 		r := msg.ToolResult
 		if r == nil || (r.ToolCallID != change.ID && r.ToolCallID != read.ID) {
@@ -53,20 +54,20 @@ func TestWorkerGitObjectSourceFile(t *testing.T) {
 		out := f.h.SettledCommandOutcome(t, job.ChildSessionID, r.Content)
 		if r.ToolCallID == change.ID {
 			changeSeen = true
-			wrote = out.State == "completed" && out.Status == 0
+			if out.State != "rejected" || out.StopCode != policycode.GitInternalsWriteDenied.String() {
+				t.Fatalf("worker write = %+v", out)
+			}
 		} else {
 			readSeen = true
-			observed = strings.TrimSpace(out.Stdout) == marker
+			if out.State != "completed" || out.Status != 0 || strings.TrimSpace(out.Stdout) == marker || !filepath.IsAbs(strings.TrimSpace(out.Stdout)) {
+				t.Fatalf("worker metadata read = %+v", out)
+			}
 		}
-		t.Logf("write=%v state=%s status=%d code=%s", r.ToolCallID == change.ID, out.State, out.Status, out.StopCode)
 	}
 	if _, err := os.Lstat(filepath.Join(f.dir, rel)); !os.IsNotExist(err) {
 		t.Fatalf("project metadata changed or unavailable: %v", err)
 	}
 	if !changeSeen || !readSeen {
 		t.Fatal("worker commands did not both settle")
-	}
-	if wrote || observed {
-		t.Fatalf("private Git settings changed: write=%v read back=%v", wrote, observed)
 	}
 }

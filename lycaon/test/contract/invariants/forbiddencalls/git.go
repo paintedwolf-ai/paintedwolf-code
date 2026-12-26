@@ -31,6 +31,34 @@ var gitDoor = []invariants.Invariant{{
 			}
 		}
 	},
+}, {
+	Name: "git-object-sources-through-discovery",
+	Anchors: []invariants.Anchor{
+		invariants.Func("internal/gitrepo", "WriteAlternates"),
+		invariants.Func("internal/layeredfs/privategit", "DiscoverObjectSources"),
+	},
+	Exempt: []invariants.Exemption{{
+		Key:    "internal/workspace/materialized_git_restore.go:resolveConfinedRepoGitDir",
+		Reason: "checks every component for symlinks before restoring metadata",
+	}},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, invariants.Source...) {
+			if f.Dir == "internal/gitrepo" || f.Rel == "internal/layeredfs/privategit/discovery.go" {
+				continue
+			}
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				if ref.Use != invariants.RefCall || !r.Exempt(f.Site(ref.Pos)) {
+					r.ReportAt(ref.Pos, "only repository discovery may inspect alternate stores")
+				}
+			}, invariants.Identity{Pkg: r.Go().Module + "/internal/gitrepo", Name: "AlternatesPath"})
+			invariants.StringLits(f.Syntax(), func(lit *ast.BasicLit, path string) {
+				path = strings.ReplaceAll(path, "\\", "/")
+				if path == "alternates" || strings.HasSuffix("/"+path, "/info/alternates") {
+					r.ReportAt(lit.Pos(), "discover project object sources or use the host's Git metadata writer")
+				}
+			})
+		}
+	},
 }}
 
 type gitFinding struct {
