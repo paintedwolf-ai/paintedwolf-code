@@ -43,7 +43,7 @@ func TestPromoteExcludesUnchangedSiblingPath(t *testing.T) {
 		AgentType:             "implementer",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		ChildSessionID:        "child-1",
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,

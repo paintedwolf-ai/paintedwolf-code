@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
@@ -123,7 +124,7 @@ func TestPromoteOverlayEmitsRootScopeSourceChanges(t *testing.T) {
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceRootID:       rootID,
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,
@@ -340,7 +341,7 @@ func newEditorSyncPromotion(t *testing.T, store *mergeStoreStub) editorSyncPromo
 		ParentSessionID:       "parent-coord",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceRootID:       rootID,
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,
@@ -459,7 +460,7 @@ func promoteSyntheticFiles(t *testing.T, jobID string, count, fileBytes int) (ap
 		ParentSessionID:       "parent-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: overlay},
+		WorkerFolders:         testbaseline.Folders(t, overlay),
 		WorkspaceRootID:       rootID,
 		WorkspaceBaselinePath: baseline,
 		MergeStatus:           api.WorkerMergeStatusPending,

@@ -33,7 +33,7 @@ func plantTrees(t *testing.T, branchRoot, project string, trees []fixtureTree) m
 		testutil.FailErr(t, "seed project", os.WriteFile(filepath.Join(source, "payload.bin"), make([]byte, tree.bytes), 0o644))
 		binding, _, err := mgr.CreateWorkerBranch(context.Background(), roots, "primary", tree.jobID)
 		testutil.FailErr(t, "create "+tree.jobID, err)
-		workspace.TouchBranchUse("", binding.Root)
+		workspace.TouchBranchUse(binding.StateRoot, binding.Root)
 		stamp := filepath.Join(enginepaths.MetaDirForBranchRoot(binding.Root), "LAST_USED")
 		testutil.FailErr(t, "age "+tree.jobID, os.Chtimes(stamp, tree.lastUsed, tree.lastUsed))
 		paths[tree.jobID] = binding.Root
@@ -73,7 +73,7 @@ func TestSweepReclaimsIdleThenBudgetOldestFirst(t *testing.T) {
 		},
 		Evict: func(ctx context.Context, root string) error {
 			evicted = append(evicted, filepath.Base(root))
-			return workspace.EvictJobTree(ctx, "", root, nil)
+			return workspace.EvictJobTree(ctx, filepath.Dir(branchRoot), root, nil)
 		},
 		Now: func() time.Time { return now },
 	}
@@ -108,7 +108,7 @@ func TestSweepSkipsLeasedTrees(t *testing.T) {
 	paths := plantTrees(t, branchRoot, t.TempDir(), []fixtureTree{
 		{jobID: "held", lastUsed: now.Add(-30 * 24 * time.Hour), bytes: 1024},
 	})
-	release, err := workspace.AcquireBranchUse(context.Background(), "", paths["held"])
+	release, err := workspace.AcquireBranchUse(context.Background(), filepath.Dir(branchRoot), paths["held"])
 	testutil.FailErr(t, "lease", err)
 	defer release()
 	deps := Deps{
@@ -166,7 +166,7 @@ func TestSweepRequiresKnownAge(t *testing.T) {
 		Jobs: func(context.Context) (map[string]JobState, error) {
 			return map[string]JobState{"sealed": {Sealed: true}}, nil
 		},
-		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, "", root, nil) },
+		Evict: func(ctx context.Context, root string) error { return workspace.EvictJobTree(ctx, filepath.Dir(base), root, nil) },
 		Now:   func() time.Time { return now },
 	}
 	cfg := Config{IdleAge: time.Hour, BudgetBytes: 1 << 20, SweepInterval: time.Hour}
