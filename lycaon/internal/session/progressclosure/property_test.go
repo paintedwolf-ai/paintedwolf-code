@@ -240,9 +240,10 @@ func (d *closurePropDriver) presentReply(shown []*trackedJob) trackedReply {
 			summaries = append(summaries, j.summaryID)
 		}
 	}
+	outputID := uuid.NewString()
 	replyMsgID := uuid.NewString()
 	_, err = d.repos.Turns.SettleModelOutput(ctx, sessionstore.ModelOutput{
-		ID: uuid.NewString(), TurnAttemptID: turnExec.Attempt.ID, SessionID: d.sessID,
+		ID: outputID, TurnAttemptID: turnExec.Attempt.ID, SessionID: d.sessID,
 		Iteration: 1, MessageID: replyMsgID, Content: "reply",
 		WorkerNotices: notices, WorkerSummaries: summaries,
 	})
@@ -251,7 +252,7 @@ func (d *closurePropDriver) presentReply(shown []*trackedJob) trackedReply {
 		ID: replyMsgID, Role: api.MessageRoleAssistant, Content: "reply",
 	})
 	testutil.FailErr(d.t, "project reply message", err)
-	err = d.repos.Turns.FinishTurn(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, sessionstore.TurnStatusComplete, "{}", "")
+	_, err = d.repos.Turns.FinishTurn(ctx, turnExec.Turn.ID, turnExec.Attempt.ID, sessionstore.TurnStatusComplete, outputID, "{}", "")
 	testutil.FailErr(d.t, "finish turn", err)
 
 	saved, err := d.repos.Transcript.GetMessage(ctx, d.sessID, replyMsgID)

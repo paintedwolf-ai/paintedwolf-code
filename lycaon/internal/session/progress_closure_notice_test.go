@@ -61,7 +61,7 @@ func TestFinishNoticeMatchesFollowingRefusal(t *testing.T) {
 			}
 
 			mgr, repos := newClosureGuardManager(t, store)
-			mgr.Coordinator.Guidance.SetPromptEngine(engine)
+			mgr.SetPromptEngine(engine)
 			mgr.Coordinator.Guidance.SetRequestReader(func(context.Context, *api.Session, []api.Message) (prompts.Reader, error) {
 				return reader, nil
 			})
