@@ -89,13 +89,27 @@ func readDirEntryNamesFromRoot(root *os.Root, kind WorktreeKind) (map[string]boo
 }
 
 func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
+	return walkRootTreeMode(root, relDir, false, false, fn)
+}
+
+func walkUserRepoTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntry) error) error {
+	return walkRootTreeMode(root, relDir, true, false, fn)
+}
+
+func walkRootTreeMode(root *os.Root, relDir string, skipGoneSubdirs, isSubdir bool, fn func(rel string, d fs.DirEntry) error) error {
 	dir, err := openFolderIn(root, relDir)
 	if err != nil {
+		if skipGoneSubdirs && isSubdir && errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return metadataReadError(relDir, err)
 	}
 	entries, readErr := fs.ReadDir(dir.FS(), ".")
 	_ = dir.Close()
 	if readErr != nil {
+		if skipGoneSubdirs && isSubdir && errors.Is(readErr, fs.ErrNotExist) {
+			return nil
+		}
 		return metadataReadError(relDir, readErr)
 	}
 	for _, d := range entries {
@@ -113,12 +127,9 @@ func walkRootTree(root *os.Root, relDir string, fn func(rel string, d fs.DirEntr
 			return err
 		}
 		if d.IsDir() {
-			if err := walkRootTree(root, childRel, fn); err != nil {
+			if err := walkRootTreeMode(root, childRel, skipGoneSubdirs, true, fn); err != nil {
 				if errors.Is(err, fs.SkipAll) {
 					return fs.SkipAll
-				}
-				if errors.Is(err, fs.ErrNotExist) {
-					continue
 				}
 				return err
 			}
@@ -204,7 +215,7 @@ func snapshotMetadataDigests(layout sourceRepoLayout, kind WorktreeKind) (map[st
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			walkErr := walkRootTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+			walkErr := walkUserRepoTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 				if d.IsDir() {
 					return nil
 				}
@@ -324,7 +335,11 @@ func copyMetadataTreeFromRoot(srcRoot *os.Root, relDir string, dstRoot *os.Root)
 			return err
 		}
 	}
-	return walkRootTree(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
+	walk := walkRootTree
+	if relDir == "logs" {
+		walk = walkUserRepoTree
+	}
+	return walk(srcRoot, relDir, func(rel string, d fs.DirEntry) error {
 		if d.IsDir() {
 			return dstRoot.MkdirAll(rel, 0o755)
 		}

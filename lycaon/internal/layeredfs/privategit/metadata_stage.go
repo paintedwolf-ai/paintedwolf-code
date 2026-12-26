@@ -170,7 +170,7 @@ func stageRefsAndPackedRefs(
 	// during the loose walk is still captured from packed-refs below.
 	hasLock := false
 	if hasRefs {
-		walkErr := walkRootTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
+		walkErr := walkUserRepoTree(commonRoot, "refs", func(rel string, d fs.DirEntry) error {
 			if d.IsDir() {
 				if err := stageRoot.MkdirAll(rel, 0o755); err != nil {
 					return err
