@@ -304,7 +304,7 @@ func recordBranchCheckpoint(branchRoot string, store *checkpoint.Store, checkpoi
 	lifecycle.Lock()
 	defer lifecycle.Unlock()
 	return updateJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot), func(meta *JobMeta) {
-		meta.LastCurrentCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
+		meta.LastPublishedCheckpointID, meta.CheckpointStoreDir = checkpointID, store.RootDir()
 		if finish != nil {
 			finish(meta)
 		}
