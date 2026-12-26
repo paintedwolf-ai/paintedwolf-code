@@ -119,7 +119,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	}
 
 	execNoGate := toolexecution.NewExecutor(nil, nil, "implement")
-	_, err = execNoGate.Boundary.ReviewRedirectRead(ctx, baseTC, "<", outsideRead)
+	_, err = execNoGate.Boundary.ReviewRedirectRead(ctx, baseTC, tools.RedirectRead{Operator: "<", Path: outsideRead, Closed: true})
 	witnesses.record(t,
 		"redirect read without approval gate",
 		err,
@@ -136,7 +136,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		},
 	})
 	t.Cleanup(func() { _ = execGateDeny.Approvals.ReleaseEgressResolver(context.Background()) })
-	_, err = execGateDeny.Boundary.ReviewRedirectRead(ctx, baseTC, "<", outsideRead)
+	_, err = execGateDeny.Boundary.ReviewRedirectRead(ctx, baseTC, tools.RedirectRead{Operator: "<", Path: outsideRead, Closed: true})
 	witnesses.record(t,
 		"redirect read denied by approval gate",
 		err,
@@ -148,7 +148,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execNoReadPreflight := toolexecution.NewExecutor(nil, nil, "implement")
 	execNoReadPreflight.Approvals.SetCheckpointManager(ctx, nil, batch4StubApprovalGate{result: &hitl.ApprovalResult{}})
 	t.Cleanup(func() { _ = execNoReadPreflight.Approvals.ReleaseEgressResolver(context.Background()) })
-	_, err = execNoReadPreflight.Boundary.ReviewRedirectRead(ctx, baseTC, "<", outsideRead)
+	_, err = execNoReadPreflight.Boundary.ReviewRedirectRead(ctx, baseTC, tools.RedirectRead{Operator: "<", Path: outsideRead, Closed: true})
 	witnesses.record(t,
 		"redirect read without readPathPreflight",
 		err,
@@ -165,7 +165,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			DenialCause: isolation.PathDenialUserDeclined,
 		}, nil
 	})
-	_, err = execReadDeclined.Boundary.ReviewRedirectRead(ctx, baseTC, "<", outsideRead)
+	_, err = execReadDeclined.Boundary.ReviewRedirectRead(ctx, baseTC, tools.RedirectRead{Operator: "<", Path: outsideRead, Closed: true})
 	witnesses.record(t,
 		"redirect read preflight declined by user",
 		err,
@@ -179,7 +179,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 	execReadDefaultUnavailable.Boundary.SetReadPathPreflight(func(context.Context, string, map[string]any, tools.ToolContext, string) (toolexecution.PathPreflightResult, error) {
 		return toolexecution.PathPreflightResult{Authorized: false}, nil
 	})
-	_, err = execReadDefaultUnavailable.Boundary.ReviewRedirectRead(ctx, baseTC, "<", outsideRead)
+	_, err = execReadDefaultUnavailable.Boundary.ReviewRedirectRead(ctx, baseTC, tools.RedirectRead{Operator: "<", Path: outsideRead, Closed: true})
 	witnesses.record(t,
 		"redirect read preflight did not install authority",
 		err,
@@ -198,7 +198,7 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 			ApprovalResolvedBy: authzledger.ResolvedByPolicy,
 		}, nil
 	})
-	_, err = execReadNonHuman.Boundary.ReviewRedirectRead(ctx, baseTC, "<", outsideRead)
+	_, err = execReadNonHuman.Boundary.ReviewRedirectRead(ctx, baseTC, tools.RedirectRead{Operator: "<", Path: outsideRead, Closed: true})
 	witnesses.record(t,
 		"redirect read non-human policy refusal",
 		err,
@@ -218,8 +218,8 @@ func collectBatch4AuthorityWitnesses(t *testing.T) []rejectinventory.Witness {
 		"redirect write declined by user",
 		err,
 		policycode.SandboxWriteRootDenied.String(),
-		"field github.com/lycaon/lycaon/internal/hitl.CheckpointResponse.Status",
-		rejectinventory.Source{Function: executionPackage + ".reviewedAccessReject", Target: executionPackage + ".isolationCheckpointReject"},
+		rejectinventory.DecisionIdentity(hitl.CheckpointAuthorizes),
+		rejectinventory.Source{Function: rejectinventory.MethodIdentity((*toolexecution.Boundary)(nil), "reviewOutsideOutput"), Target: executionPackage + ".reviewedAccessReject"},
 	)
 
 	execNoWritePreflight := toolexecution.NewExecutor(nil, nil, "implement")

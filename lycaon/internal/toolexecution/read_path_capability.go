@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
+	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/hitl"
@@ -41,17 +42,24 @@ func (e *Boundary) preflightReadPath(ctx context.Context, tool string, args map[
 	return nil
 }
 
-// ReviewRedirectRead asks for an input redirect or sourced script the way a
-// native read of the same file asks, then for protected-read access when the
-// file needs it. A refusal returns tc unchanged.
-func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, operator, path string) (tools.ToolContext, error) {
-	args := map[string]any{"command": operator + " " + path}
-	access, err := e.reviewOutsideRead(ctx, tc, args, path)
+// ReviewRedirectRead asks for an input redirect or sourced script that belongs
+// to no single command, then for protected-read access when the call may not
+// open the file yet. A refusal returns tc unchanged.
+func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext, read tools.RedirectRead) (tools.ToolContext, error) {
+	if !read.Closed && e.Approvals.approvalGate == nil {
+		return tc, nil
+	}
+	path := read.Path
+	args := map[string]any{"command": read.Operator + " " + path}
+	access, err := e.reviewOutsideRead(ctx, tc, read)
 	if err != nil {
 		return tc, err
 	}
 	reviewed := tc
 	reviewed.Files.ApprovedFileAccess = access
+	if !read.Closed {
+		return reviewed, nil
+	}
 	if err := e.authorizeReadPath(ctx, "command", args, &reviewed, path); err != nil {
 		return tc, err
 	}
@@ -63,42 +71,77 @@ func (e *Boundary) ReviewRedirectRead(ctx context.Context, tc tools.ToolContext,
 	return reviewed, nil
 }
 
-// reviewOutsideRead evaluates one outside file read through the action gate
+// reviewOutsideRead evaluates the opening of one file through the action gate
 // and returns the exact access this invocation has once it is allowed.
-func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, args map[string]any, path string) ([]pathgrant.Path, error) {
+func (e *Boundary) reviewOutsideRead(ctx context.Context, tc tools.ToolContext, read tools.RedirectRead) ([]pathgrant.Path, error) {
 	if e.Approvals.approvalGate == nil {
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, "command", tc.Identity.Agent, args, &toolrejection.ToolReject{
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, toolcontract.ToolRead, tc.Identity.Agent, map[string]any{"path": read.Path}, &toolrejection.ToolReject{
 			Code: policycode.SandboxApprovalUnavailable, Data: map[string]any{"reason": "file approval is not configured"},
 		})
 	}
-	tc.AdoptProgramReads()
+	tc.AdoptProgramReads(read.At)
 	for {
-		action := e.outsideFileAction(ctx, tc, "command", args, hitl.NativePathTarget{Path: path})
-		action.Presentation.Command = args["command"].(string)
-		result, err := e.evaluateOutsideFile(ctx, tc, action)
+		action, result, err := e.decideRedirect(ctx, &tc, tc.EffectActionID(), read.Operator, hitl.NativePathTarget{Path: read.Path})
 		if err != nil {
 			return nil, err
 		}
 		if result == nil {
 			return tc.Files.ApprovedFileAccess, nil
 		}
-		if result.Required() {
-			answered, err := tc.Files.ProgramReads.Ask(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if tc.AdoptProgramReads() {
-				answered()
-				continue
-			}
-			_, err = e.Approvals.awaitActionApproval(ctx, action, args, tc, result)
+		if !result.Required() {
+			return append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...), nil
+		}
+		answered, err := tc.Files.ProgramReads.Ask(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if tc.AdoptProgramReads(read.At) {
 			answered()
-			if err != nil {
-				return nil, err
-			}
+			continue
+		}
+		named := hitl.NamedReads(action, result.Decision)
+		_, err = e.Approvals.awaitActionApproval(ctx, action, action.Invocation.Args, tc, result)
+		if err == nil && read.At != "" {
+			tc.Files.ProgramReads.OpenAt(named, read.At)
+		}
+		answered()
+		if err != nil {
+			return nil, err
 		}
 		return append(slices.Clone(tc.Files.ApprovedFileAccess), result.FileAccess...), nil
 	}
+}
+
+// decideRedirect puts the opening of a redirect's file, in either direction,
+// before the action gate together with what the call's card already answered.
+// A result that is not Required opens the file without another question.
+func (e *Boundary) decideRedirect(ctx context.Context, tc *tools.ToolContext, executionID, operator string, target hitl.NativePathTarget) (hitl.ProposedAction, *hitl.ApprovalResult, error) {
+	tc.Execution = tools.InvocationExecution{}
+	action := e.outsideFileAction(ctx, *tc, executionID, operator, target)
+	args, tool := action.Invocation.Args, action.Invocation.Tool
+	approved, _ := ctx.Value(preInvokeToolPolicyApprovedKey{}).([]preInvokeToolPolicyApproved)
+	for _, part := range approved {
+		if !hitl.CheckpointAuthorizes(part.final) || part.approval == nil {
+			continue
+		}
+		tc.Files.ApprovedFileAccess = append(slices.Clone(tc.Files.ApprovedFileAccess), part.accessFor(tool, *tc)...)
+		action = e.outsideFileAction(ctx, *tc, executionID, operator, target)
+		confReq := e.actionConfineRequest(ctx, *tc)
+		tc.RecordCurrentActionReview(args, confReq, action, part.shownTo(tool, *tc))
+		if review := tc.CurrentActionReview(args, confReq); review != nil {
+			review.ActionID = executionID
+			action.Invocation.CurrentActionReview = review
+		}
+	}
+	result, err := e.evaluateOutsideFile(ctx, *tc, action)
+	if err != nil || result == nil {
+		return action, nil, err
+	}
+	if hitl.CurrentActionReviewCovers(action, result) {
+		covered := *result
+		covered.Decision, result = nil, &covered
+	}
+	return action, result, nil
 }
 
 // evaluateOutsideFile puts the opening of one file before the action gate.
@@ -116,12 +159,22 @@ func (e *Boundary) evaluateOutsideFile(ctx context.Context, tc tools.ToolContext
 }
 
 // outsideFileAction is the action of opening one file for a redirect or a
-// sourced script.
-func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, tool string, args map[string]any, target hitl.NativePathTarget) hitl.ProposedAction {
-	action := callAction(tool, args, tc, e.actionConfineRequest(ctx, tc))
+// sourced script. The host opens it and starts no program, so it is a native
+// read or write of the file.
+func (e *Boundary) outsideFileAction(ctx context.Context, tc tools.ToolContext, executionID, operator string, target hitl.NativePathTarget) hitl.ProposedAction {
+	tool := toolcontract.ToolRead
+	if target.Write {
+		tool = toolcontract.ToolWrite
+	}
+	words := commandprogram.ArgvReview{OperationID: tool, Command: operator, Operands: []string{target.Path}, Options: []commandprogram.ReviewedOption{}}
+	action := callAction(tool, words.Arguments(), tc, e.actionConfineRequest(ctx, tc))
+	action.Invocation.ActionID = executionID
+	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, target.Path}}}
+	action.Presentation.Command = operator + " " + target.Path
 	action.Invocation.Files = []string{target.Path}
 	action.Invocation.ResolvedFiles = []string{fspath.CanonicalPath(target.Path)}
 	action.Invocation.NativePathTargets = []hitl.NativePathTarget{target}
+	action.Invocation.OnlyReads = !target.Write
 	return action
 }
 

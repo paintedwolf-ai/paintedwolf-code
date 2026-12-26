@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/protectedpath"
 	"github.com/lycaon/lycaon/internal/securityoverlay"
 )
 
@@ -70,7 +71,9 @@ type Match struct {
 	Pattern string
 	// Protected carries the entry's ask-inside-roots flag.
 	Protected bool
-	fallback  bool
+	// Below reports that the place lies below the path, which is no such place.
+	Below    bool
+	fallback bool
 	// readName is a name that asks before a read. With unlessPublic it asks
 	// only for a file that holds more than public parts.
 	readName, unlessPublic bool
@@ -293,7 +296,9 @@ func (c *Catalog) MatchCovering(root string, mode Mode) (Match, bool) {
 		if entry.loc.ExistingFallback && pathAbsent(entry.prefix) {
 			continue
 		}
-		return entry.match(), true
+		match := entry.match()
+		match.Below = true
+		return match, true
 	}
 	return Match{}, false
 }
@@ -303,8 +308,13 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 	if c == nil {
 		return Match{}, false
 	}
-	clean := fspath.CanonicalPath(path)
-	if clean == "" {
+	return c.MatchEntry(fspath.CanonicalPath(path), mode)
+}
+
+// MatchEntry is Match for the entry at a canonical path, whatever a link there
+// points at.
+func (c *Catalog) MatchEntry(clean string, mode Mode) (Match, bool) {
+	if c == nil || clean == "" {
 		return Match{}, false
 	}
 	match, ok := c.matchPlace(clean, mode)
@@ -316,7 +326,7 @@ func (c *Catalog) Match(path string, mode Mode) (Match, bool) {
 		if !entry.loc.Mode.covers(mode) {
 			continue
 		}
-		if confine.GlobMatchesName(clean, entry.glob, base) {
+		if entry.matches(clean, base) {
 			named := Match{
 				ID: entry.loc.ID, Title: entry.loc.Title, Pattern: entry.glob, Protected: entry.loc.Protected,
 				readName: mode == ModeRead, unlessPublic: entry.loc.UnlessPublic,
@@ -355,6 +365,12 @@ func (c *Catalog) matchPlace(clean string, mode Mode) (Match, bool) {
 		return entry.match(), true
 	}
 	return Match{}, false
+}
+
+// matches reports whether the file at path carries the name. The example of a
+// credential file holds no values.
+func (e nameEntry) matches(path, base string) bool {
+	return confine.GlobMatchesName(path, e.glob, base) && !protectedpath.IsCredentialTemplate(path)
 }
 
 func (e prefixEntry) match() Match {
@@ -487,5 +503,5 @@ func (e Entries) Match(path string) bool {
 		return true
 	}
 	base := filepath.Base(path)
-	return slices.ContainsFunc(e.names, func(entry nameEntry) bool { return confine.GlobMatchesName(path, entry.glob, base) })
+	return slices.ContainsFunc(e.names, func(entry nameEntry) bool { return entry.matches(path, base) })
 }

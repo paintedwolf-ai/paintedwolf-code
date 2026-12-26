@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
-	"github.com/lycaon/lycaon/internal/gate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/pathgrant"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -43,6 +42,7 @@ func (e *Approvals) awaitApproval(
 			NativePathTargets:  nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation),
 			ApprovedFileAccess: append([]pathgrant.Path(nil), tc.Files.ApprovedFileAccess...),
 			ActionID:           tc.EffectActionID(),
+			OnlyReads:          onlyReads(tc.Invocation.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			HostResources:        append([]string(nil), tc.Host.HostResources...),
@@ -187,6 +187,10 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	if err != nil {
 		return nil, err
 	}
+	var opens []hitl.ProgramRead
+	if review.Plan == nil && explanation != nil && explanation.ProgramRead != nil {
+		opens = hitl.ProgramReads(action, decision)
+	}
 	final, err := e.raiseAndWaitToolApproval(ctx, review)
 	if err != nil {
 		return nil, err
@@ -194,18 +198,11 @@ func (e *Approvals) answerForAction(ctx context.Context, action hitl.ProposedAct
 	if hitl.CheckpointAuthorizes(final) {
 		approveSecretPermission(tc.Effects.Secrets, permission)
 		recordAuthorizedCheckpoint(ctx, action, final)
-		if review.Plan == nil {
-			openProgramReads(tc, final, action, explanation, decision)
+		// A lasting answer installed a grant instead, which can be revoked
+		// while the program runs.
+		if len(final.Result.GrantIDs) == 0 {
+			tc.Files.ProgramReads.Open(opens)
 		}
 	}
 	return final, nil
-}
-
-// openProgramReads lets the program's later commands read what this answer
-// opened. A lasting answer installed a grant instead, which a person can revoke
-// while the program runs.
-func openProgramReads(tc tools.ToolContext, final *hitl.CheckpointResponse, action hitl.ProposedAction, explanation *hitl.ApprovalExplanation, decision *gate.Decision) {
-	if len(final.Result.GrantIDs) == 0 && explanation != nil && explanation.ProgramRead != nil {
-		tc.Files.ProgramReads.Open(hitl.ProgramReads(action, decision))
-	}
 }

@@ -301,9 +301,9 @@ func (e *Executor) applyPreInvokePolicy(
 			if !hitl.CheckpointAuthorizes(preApproved.final) || preApproved.approval == nil {
 				continue
 			}
-			fileAccess = append(fileAccess, preApproved.approval.FileAccess...)
+			fileAccess = append(fileAccess, preApproved.accessFor(tool, *tc)...)
 			tc.Files.ApprovedFileAccess = fileAccess
-			confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+			confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 			priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 			tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), preApproved.shownTo(tool, *tc))
 			final = preApproved.final
@@ -315,7 +315,7 @@ func (e *Executor) applyPreInvokePolicy(
 		}
 	}
 	if output := tc.Files.OutputApproval; output != nil && output.ExecutionID == tc.Invocation.ID {
-		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+		confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 		priorEval := e.Boundary.preInvokePolicyContext(tool, profileID, args, *tc, confReq)
 		tc.RecordCurrentActionReview(args, confReq, proposedActionFromPolicy(priorEval), output.Shown)
 	}
@@ -356,9 +356,9 @@ func (e *Executor) applyPreInvokePolicy(
 			if answered, err = tc.Files.ProgramReads.Ask(ctx); err != nil {
 				return nil, err
 			}
-			if tc.AdoptProgramReads() {
+			if tc.AdoptProgramReads("") {
 				answered()
-				confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+				confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 				if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, nil); err != nil {
 					return nil, err
 				}
@@ -379,7 +379,7 @@ func (e *Executor) applyPreInvokePolicy(
 		if e.Boundary.pathGrantsSource != nil {
 			tc.Files.PathGrants = e.Boundary.pathGrants(*tc)
 		}
-		confReq = e.approvedConfineRequest(ctx, *tc, confReq)
+		confReq = e.Boundary.approvedConfineRequest(ctx, *tc, confReq)
 		if policyEval, decision, err = e.decideInvocation(ctx, tool, profileID, args, tc, confReq, boundaryApprovalSatisfied, reviewedApproval); err != nil {
 			return nil, err
 		}
@@ -417,11 +417,11 @@ func (e *Executor) decideInvocation(
 // approvedConfineRequest is the boundary the action runs under once an approval
 // opened its files, so the approval's receipt still matches at the launch and at
 // the write. An execution permit already fixed its own boundary.
-func (e *Executor) approvedConfineRequest(ctx context.Context, tc tools.ToolContext, reviewed confine.Request) confine.Request {
+func (e *Boundary) approvedConfineRequest(ctx context.Context, tc tools.ToolContext, reviewed confine.Request) confine.Request {
 	if tc.HasExecutionApproval() {
 		return reviewed
 	}
-	return e.Boundary.actionConfineRequest(ctx, tc)
+	return e.actionConfineRequest(ctx, tc)
 }
 
 func (b *Boundary) preflightFileAccess(ctx context.Context, tool string, args map[string]any, tc *tools.ToolContext) error {

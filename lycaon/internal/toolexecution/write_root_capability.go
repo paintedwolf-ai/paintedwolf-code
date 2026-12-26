@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/capabilityrequest"
-	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -139,22 +138,14 @@ func (e *Boundary) ReviewRedirectRoot(ctx context.Context, tc tools.ToolContext,
 // place and every rule on the file in one approval. It returns nil when nothing
 // about that write needs an answer.
 func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext, executionID, operator, path string) (*hitl.ApprovalResult, error) {
-	// A file of the app itself takes a one-use approval of its own.
-	if e.Approvals.approvalGate == nil ||
-		confine.ControlPlanePathDenied(path, true, tc.Host.SessionScratchDir, tc.Host.SessionOutputDir) {
+	if e.Approvals.approvalGate == nil {
 		return nil, nil
 	}
-	const tool = toolcontract.ToolWrite
-	words := commandprogram.ArgvReview{OperationID: tool, Command: operator, Operands: []string{path}, Options: []commandprogram.ReviewedOption{}}
-	args := words.Arguments()
-	action := e.outsideFileAction(ctx, tc, tool, args, hitl.NativePathTarget{Path: path, Write: true})
-	action.Invocation.ActionID = executionID
-	action.Invocation.BoundStages = []toolcontract.ExecutionStage{{ExecutionID: executionID, OperationID: tool, Argv: []string{operator, path}}}
-	action.Presentation.Command = operator + " " + path
-	result, err := e.evaluateOutsideFile(ctx, tc, action)
-	if err != nil || !result.Required() {
+	action, result, err := e.decideRedirect(ctx, &tc, executionID, operator, hitl.NativePathTarget{Path: path, Write: true})
+	if err != nil || result == nil || !result.Required() {
 		return nil, err
 	}
+	args := action.Invocation.Args
 	final, err := e.Approvals.answerForAction(ctx, action, args, tc, result)
 	if err != nil {
 		return nil, err
@@ -165,7 +156,7 @@ func (e *Boundary) reviewOutsideOutput(ctx context.Context, tc tools.ToolContext
 			reject.Data = map[string]any{}
 		}
 		reject.Data["path"] = path
-		return nil, e.Rejections.rejectBeforeInvoke(ctx, tool, tc.Identity.Agent, args, reject)
+		return nil, e.Rejections.rejectBeforeInvoke(ctx, action.Invocation.Tool, tc.Identity.Agent, args, reject)
 	}
 	return result, nil
 }

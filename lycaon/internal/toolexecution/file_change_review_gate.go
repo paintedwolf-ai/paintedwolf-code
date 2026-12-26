@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // callAction is the action of the running call without its files, which each
@@ -52,21 +53,14 @@ func reviewedAs(action *hitl.ProposedAction, args map[string]any, tc tools.ToolC
 	}
 }
 
-// leftOutFiles returns what the call's walks pass over. What lies in a place the
-// call changes stays in: its question covers the place with its contents.
+// leftOutFiles returns what the call's reads of found files pass over.
 func (e *Boundary) leftOutFiles(ctx context.Context, tool string, args map[string]any, tc tools.ToolContext) sandbox.LeftOutFiles {
 	if e.Approvals.approvalGate == nil {
 		return nil
 	}
-	var changes []string
-	for _, target := range nativePathTargetsFromArgs(tool, args, tc.Invocation.NativeOperation) {
-		if path, err := tools.ApprovalFilePath(tc, target.Path); err == nil && target.Write {
-			changes = append(changes, path)
-		}
-	}
 	// Stored listings outlive the call that asked for them.
 	ctx = context.WithoutCancel(ctx)
-	return tools.NewLeftOutFiles(tc, changes, func() *hitl.ReadHolds {
+	return projectpaths.NewLeftOutFiles(tc, func() *hitl.ReadHolds {
 		confReq := e.actionConfineRequest(ctx, tc)
 		action := callAction(tool, args, tc, confReq)
 		reviewedAs(&action, args, tc, confReq)

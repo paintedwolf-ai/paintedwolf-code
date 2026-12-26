@@ -194,6 +194,9 @@ type FileTarget struct {
 	Sensitive bool
 	// ProtectedSubject asks even inside attached roots.
 	ProtectedSubject bool
+	// OnlyHolds reports that the sensitive place lies below the path. A command
+	// that reads it is asked about apart.
+	OnlyHolds bool
 	// CatalogID and CatalogTitle name the entry that matched, for citation.
 	CatalogID    string
 	CatalogTitle string

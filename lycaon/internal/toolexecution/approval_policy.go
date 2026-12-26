@@ -191,6 +191,11 @@ func nativePathTargetsFromArgs(tool string, args map[string]any, native *toolcon
 			targets = append(targets, hitl.NativePathTarget{Path: path, NamesOnly: native != nil && native.NamesOnly()})
 		}
 	}
+	for _, path := range paths.Inputs {
+		if path != "" {
+			targets = append(targets, hitl.NativePathTarget{Path: path})
+		}
+	}
 	for _, path := range paths.Writes {
 		if path != "" {
 			targets = append(targets, hitl.NativePathTarget{Path: path, Write: true})
@@ -207,6 +212,11 @@ func ownerBoundPaths(tool string, native *toolcontract.BoundOperation) bool {
 		return true
 	}
 	return native != nil && native.Definition().ReadOnlyFacts().Identity == tool
+}
+
+// onlyReads is the operation's own declaration; an undeclared action may do more.
+func onlyReads(native *toolcontract.BoundOperation) bool {
+	return native != nil && native.OnlyReads()
 }
 
 // commandStreamFiles reads redirection and stream-field paths from the plan.
@@ -245,6 +255,7 @@ func proposedActionFromPolicy(eval platform.PolicyContext) hitl.ProposedAction {
 			ApprovedFileAccess:  append([]pathgrant.Path(nil), eval.ApprovedFileAccess...),
 			CurrentActionReview: eval.CurrentActionReview,
 			ActionID:            eval.ActionID,
+			OnlyReads:           onlyReads(eval.NativeOperation),
 		},
 		Resources: hitl.ActionResources{
 			ApprovalCategory:     eval.ApprovalCategory,

@@ -49,17 +49,40 @@ type preInvokeToolPolicyApproved struct {
 // shownTo returns what the card showed for the command now starting. Its reasons
 // hold for the whole call, the files it named only for the command naming them.
 func (p preInvokeToolPolicyApproved) shownTo(tool string, tc tools.ToolContext) *hitl.ApprovalResult {
-	own := tool == p.tool && len(p.nodes) == 0
-	if op := tc.Invocation.NativeOperation; op != nil {
-		in := op.Invocation()
-		own = in.SourceUnitID == commandprogram.SubmittedSourceUnit && slices.Contains(p.nodes, in.Identity.NodeID)
-	}
-	if own {
+	if p.isAbout(tool, tc) {
 		return p.approval
 	}
 	approval := *p.approval
 	approval.Shown.Files = nil
 	return &approval
+}
+
+func (p preInvokeToolPolicyApproved) isAbout(tool string, tc tools.ToolContext) bool {
+	op := tc.Invocation.NativeOperation
+	if op == nil {
+		return tool == p.tool && len(p.nodes) == 0
+	}
+	in := op.Invocation()
+	return in.SourceUnitID == commandprogram.SubmittedSourceUnit && slices.Contains(p.nodes, in.Identity.NodeID)
+}
+
+// accessFor returns the file access this part of the card gives the command now
+// starting. Another command takes over only the reading that the card named,
+// through the program's reads.
+func (p preInvokeToolPolicyApproved) accessFor(tool string, tc tools.ToolContext) []pathgrant.Path {
+	if p.isAbout(tool, tc) {
+		return p.approval.FileAccess
+	}
+	op := tc.Invocation.NativeOperation
+	if op == nil || len(p.nodes) > 0 {
+		return nil
+	}
+	if !op.OnlyReads() {
+		return p.approval.FileAccess
+	}
+	return slices.DeleteFunc(slices.Clone(p.approval.FileAccess), func(access pathgrant.Path) bool {
+		return access.Access != pathgrant.AccessRead
+	})
 }
 
 // namedFiles records the files a command's own words can name, as they are while
@@ -70,7 +93,7 @@ func namedFiles(op commandprogram.ResolvedNativeOperation, tc tools.ToolContext)
 		return nil
 	}
 	var files []hitl.ShownFile
-	for _, word := range op.Argv[1:] {
+	for _, word := range append(slices.Clone(op.Argv[1:]), op.Inputs...) {
 		names := []string{word}
 		if _, value, ok := strings.Cut(word, "="); ok && strings.HasPrefix(word, "-") {
 			names = append(names, value)
@@ -156,6 +179,10 @@ func reviewPreInvokeApprovals(
 		reject.Data["reason"] = err.Error()
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
+	var named []hitl.ProgramRead
+	for _, review := range collected.toolPolicyReviews {
+		named = append(named, hitl.NamedReads(*review.Request.ProposedAction, review.Request.Decision)...)
+	}
 	raise := buildComposedApprovalRaise(action, plan, decision, collected, tc)
 	final, err := e.Approvals.raiseAndWaitToolApproval(ctx, raise)
 	if err != nil {
@@ -179,8 +206,10 @@ func reviewPreInvokeApprovals(
 		return ctx, e.Approvals.rejectApprovalErr(ctx, tool, tc.Identity.Agent, inspectArgs, reject)
 	}
 	commitPreRunEgressApprovals(e, ctx, collected.pendingEgress)
-	for _, review := range collected.toolPolicyReviews {
-		openProgramReads(tc, final, *review.Request.ProposedAction, review.Request.Explanation, review.Request.Decision)
+	// A lasting answer installed a grant instead, which can be revoked while the
+	// program runs.
+	if len(final.Result.GrantIDs) == 0 {
+		tc.Files.ProgramReads.Open(named)
 	}
 	if len(collected.toolPolicyApprovals) > 0 {
 		approved := slices.Clone(collected.toolPolicyApprovals)
@@ -526,7 +555,7 @@ func (e *Executor) collectToolPolicyReviews(
 		}
 
 		sameForm := func(op commandprogram.ResolvedNativeOperation) string {
-			return e.Metadata.registry.ProgramStageTool(op.Tool, op.Command) + "\x00" + strconv.FormatBool(op.Dynamic) + "\x00" + strings.Join(op.Argv, "\x00")
+			return e.Metadata.registry.ProgramStageTool(op.Tool, op.Command) + "\x00" + strconv.FormatBool(op.Dynamic) + "\x00" + strings.Join(op.Argv, "\x00") + "\x00<\x00" + strings.Join(op.Inputs, "\x00")
 		}
 		nodes := map[string][]string{}
 		for _, op := range resolvedOps {

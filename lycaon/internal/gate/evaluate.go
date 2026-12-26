@@ -738,6 +738,9 @@ func sensitiveLocation(f Facts) (bool, []Fact, string) {
 	targets := f.concerned(api.GateSensitiveLocation)
 	facts := fileFacts(targets)
 	for _, target := range targets {
+		if target.OnlyHolds {
+			continue // The title names a place that this action does not read.
+		}
 		catalog := fact("location.catalog", firstNonEmpty(target.CatalogTitle, target.CatalogID, "protected path"), "sensitive_locations")
 		if !slices.Contains(facts, catalog) {
 			facts = append(facts, catalog)

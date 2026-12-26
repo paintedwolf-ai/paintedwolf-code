@@ -190,7 +190,7 @@ func TestNoProtectedFileChangesBeforeItsRuleAsks(t *testing.T) {
 					}}})
 					s := p.withClientAt(t, home, model, wire.CreateSessionRequest{}, "")
 					s.h.SeedProgress(t, t.Context(), s.session)
-					answerCards(t, s, decline, func(plan wire.ApprovalPlan) {
+					answerCards(t, s, func(_ string, plan wire.ApprovalPlan) string {
 						requireAllowed()
 						cited := map[shippedRule]bool{}
 						citedRules(cited, plan)
@@ -200,7 +200,11 @@ func TestNoProtectedFileChangesBeforeItsRuleAsks(t *testing.T) {
 							}
 							allowed[rule] = allowed[rule] || !decline
 						}
-					})
+						if decline {
+							return ""
+						}
+						return onceOptionID(plan)
+					}, func() {})
 					requireAllowed()
 				}
 				for _, rel := range files {

@@ -116,7 +116,14 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 // OpenInput serves a < operand from its pinned published-disk capture. The
 // pin is recorded first.
 func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.InputDestination) (io.ReadCloser, error) {
-	bound, tc, err := p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value)
+	var bound projectpaths.BoundPath
+	var tc tools.ToolContext
+	var err error
+	if files, ok := tools.ReviewedInput(ctx, destination.Statement, destination.Target.Value); ok {
+		bound, tc, err = p.bindReviewedInput(ctx, files, destination.Target.Value)
+	} else {
+		bound, tc, err = p.bindInput(ctx, destination.Redirect.Operator, destination.Target.Value, destination.Invocation.SourceUnitID+"/"+string(destination.Statement))
+	}
 	if err != nil {
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
@@ -136,7 +143,7 @@ func (p *Publication) OpenInput(ctx context.Context, destination commandprogram.
 
 // Capture pins one source script from its accepted document or published disk.
 func (p *Publication) Capture(ctx context.Context, inv toolcontract.OperationInvocation, request commandprogram.SourceCaptureRequest) (commandprogram.CapturedSource, error) {
-	bound, tc, err := p.bindInput(ctx, "source", request.Path)
+	bound, tc, err := p.bindInput(ctx, "source", request.Path, "")
 	if err != nil {
 		return commandprogram.CapturedSource{}, wrapPathError("source", err)
 	}
