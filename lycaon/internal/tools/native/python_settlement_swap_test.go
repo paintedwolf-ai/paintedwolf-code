@@ -3052,7 +3052,7 @@ func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
 		}
 		ov := newTestPythonOverlay(t, ovDir, provenanceCtx(ovDir, &fakeSourceLedger{}))
 		for step := 0; step < 5; step++ {
-			op := rng.Intn(4)
+			op := rng.Intn(5)
 			a := names[rng.Intn(len(names))]
 			b := names[rng.Intn(len(names))]
 			switch op {
@@ -3092,9 +3092,31 @@ func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
 				if (refErr == nil) != (ovErrno == pythonruntime.ErrnoSuccess) {
 					t.Fatalf("seed %d step %d mkdir(%s): os=%v ov=%v", seed, step, a, refErr, ovErrno)
 				}
+			case 4: // refill-then-move-folder: move child out, refill child slot, move folder
+				childSrc := "d1/a"
+				childDst := "top"
+				if rng.Intn(2) == 0 {
+					childDst = "d1/b"
+				}
+				_ = os.Rename(filepath.Join(refDir, filepath.FromSlash(childSrc)), filepath.Join(refDir, filepath.FromSlash(childDst)))
+				_ = ov.Rename(ctx, childSrc, childDst)
+				body := []byte(fmt.Sprintf("refill-%d-%d\n", seed, step))
+				if os.WriteFile(filepath.Join(refDir, filepath.FromSlash(childSrc)), body, 0o644) == nil {
+					if h, errno := ov.Open(ctx, pythonruntime.OpenRequest{
+						Path:  childSrc,
+						Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+						Mode:  0o644,
+					}); errno == pythonruntime.ErrnoSuccess {
+						_, _ = h.Write(body)
+						_ = h.Close()
+					}
+				}
+				_ = os.Rename(filepath.Join(refDir, "d1"), filepath.Join(refDir, "d2"))
+				_ = ov.Rename(ctx, "d1", "d2")
 			}
 		}
-		if _, err := ov.Settle(ctx, true); err != nil {
+		rep, err := ov.Settle(ctx, true)
+		if err != nil {
 			t.Fatalf("seed %d Settle failed: %v", seed, err)
 		}
 		refFiles := collectAllRegularContents(t, refDir)
@@ -3103,6 +3125,7 @@ func TestRenamedFolderGeneratedEquivalence(t *testing.T) {
 			t.Fatalf("seed %d disk mismatch:\nwant=%v\ngot =%v", seed, refFiles, ovFiles)
 		}
 		verifyUncleanDiscardedTargetsOnce(t, ctx, seed, names, ovFiles)
+		verifyStopAfterEachStepPreservesOriginalContent(t, ctx, seed, names, refFiles, len(rep.Published))
 	}
 }
 
@@ -3118,7 +3141,7 @@ func verifyUncleanDiscardedTargetsOnce(t *testing.T, ctx context.Context, seed i
 	uov := newTestPythonOverlay(t, uncleanDir, provenanceCtx(uncleanDir, &fakeSourceLedger{}))
 	rng := rand.New(rand.NewSource(seed * 9973))
 	for step := 0; step < 5; step++ {
-		op := rng.Intn(4)
+		op := rng.Intn(5)
 		a := names[rng.Intn(len(names))]
 		b := names[rng.Intn(len(names))]
 		switch op {
@@ -3136,6 +3159,19 @@ func verifyUncleanDiscardedTargetsOnce(t *testing.T, ctx context.Context, seed i
 			}
 		case 3:
 			_ = uov.Mkdir(ctx, a, 0o755)
+		case 4:
+			childSrc := "d1/a"
+			childDst := "top"
+			if rng.Intn(2) == 0 {
+				childDst = "d1/b"
+			}
+			_ = uov.Rename(ctx, childSrc, childDst)
+			body := []byte(fmt.Sprintf("refill-%d-%d\n", seed, step))
+			if h, errno := uov.Open(ctx, pythonruntime.OpenRequest{Path: childSrc, Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate, Mode: 0o644}); errno == pythonruntime.ErrnoSuccess {
+				_, _ = h.Write(body)
+				_ = h.Close()
+			}
+			_ = uov.Rename(ctx, "d1", "d2")
 		}
 	}
 	rep, err := uov.Settle(ctx, false)
@@ -3245,5 +3281,215 @@ func TestPythonMutationDoorAppliedErrorOutcomes(t *testing.T) {
 	}
 	if got := errorPublishOutcome(errors.New("unknown")); got != pythondocuments.PublishOutcomeUnknown {
 		t.Fatalf("errorPublishOutcome(other) = %v, want Unknown", got)
+	}
+}
+
+type stepStopDoor struct {
+	pythondocuments.MutationDoor
+	failAt int
+	calls  int
+}
+
+func (d *stepStopDoor) nextFail() (pythondocuments.PublishResult, error, bool) {
+	d.calls++
+	if d.calls == d.failAt {
+		return pythondocuments.PublishResult{Outcome: pythondocuments.PublishOutcomeNotChanged}, errors.New("injected mid-plan stop"), true
+	}
+	return pythondocuments.PublishResult{}, nil, false
+}
+
+func (d *stepStopDoor) ApplyFile(ctx context.Context, req pythondocuments.PublishFileRequest) (pythondocuments.PublishResult, error) {
+	if res, err, stop := d.nextFail(); stop {
+		return res, err
+	}
+	return d.MutationDoor.ApplyFile(ctx, req)
+}
+
+func (d *stepStopDoor) RenamePath(ctx context.Context, req pythondocuments.PublishMoveRequest) (pythondocuments.PublishResult, error) {
+	if res, err, stop := d.nextFail(); stop {
+		return res, err
+	}
+	return d.MutationDoor.RenamePath(ctx, req)
+}
+
+func (d *stepStopDoor) RemovePath(ctx context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
+	if res, err, stop := d.nextFail(); stop {
+		return res, err
+	}
+	return d.MutationDoor.RemovePath(ctx, req)
+}
+
+func (d *stepStopDoor) MkdirPath(ctx context.Context, req pythondocuments.PublishMkdirRequest) (pythondocuments.PublishResult, error) {
+	if res, err, stop := d.nextFail(); stop {
+		return res, err
+	}
+	return d.MutationDoor.MkdirPath(ctx, req)
+}
+
+func verifyStopAfterEachStepPreservesOriginalContent(t *testing.T, ctx context.Context, seed int64, names []string, finalFiles map[string]string, maxSteps int) {
+	t.Helper()
+	initContents := map[string]bool{
+		"init-d1-a\n": true, "init-d1-b\n": true, "pre-d1-stage\n": true,
+		"pre-root-stage\n": true, "init-top\n": true,
+	}
+	wantedOriginals := make(map[string]bool)
+	for _, body := range finalFiles {
+		if initContents[body] {
+			wantedOriginals[body] = true
+		}
+	}
+	if len(wantedOriginals) == 0 || maxSteps == 0 {
+		return
+	}
+	for failAt := 1; failAt <= maxSteps; failAt++ {
+		stopDir := t.TempDir()
+		testutil.FailErr(t, "seed d1", os.MkdirAll(filepath.Join(stopDir, "d1"), 0o755))
+		testutil.FailErr(t, "seed d1/a", os.WriteFile(filepath.Join(stopDir, "d1", "a"), []byte("init-d1-a\n"), 0o644))
+		testutil.FailErr(t, "seed d1/b", os.WriteFile(filepath.Join(stopDir, "d1", "b"), []byte("init-d1-b\n"), 0o644))
+		testutil.FailErr(t, "seed d1/.pw-settle-1", os.WriteFile(filepath.Join(stopDir, "d1", ".pw-settle-1"), []byte("pre-d1-stage\n"), 0o644))
+		testutil.FailErr(t, "seed .pw-settle-1", os.WriteFile(filepath.Join(stopDir, ".pw-settle-1"), []byte("pre-root-stage\n"), 0o644))
+		testutil.FailErr(t, "seed top", os.WriteFile(filepath.Join(stopDir, "top"), []byte("init-top\n"), 0o644))
+
+		baseDoor := NewPythonMutationDoor(PythonMutationDoorConfig{
+			ToolCtx: provenanceCtx(stopDir, &fakeSourceLedger{}),
+			Roots:   []pythondocuments.HostRootConfig{{ID: "r1", Dir: stopDir}},
+		})
+		door := &stepStopDoor{MutationDoor: baseDoor, failAt: failAt}
+		store := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{{ID: "r1", Dir: stopDir}}, nil, door)
+		ov := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+			ExecutionID: fmt.Sprintf("stop-%d-%d", seed, failAt),
+			Store:       store,
+			Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "work", GuestPath: "/work", Default: true}},
+			CWD:         "/work",
+		})
+		rng := rand.New(rand.NewSource(seed * 9973))
+		for step := 0; step < 5; step++ {
+			op := rng.Intn(5)
+			a := names[rng.Intn(len(names))]
+			b := names[rng.Intn(len(names))]
+			switch op {
+			case 0:
+				_ = ov.Rename(ctx, a, b)
+			case 1:
+				body := []byte(fmt.Sprintf("seed-%d-step-%d\n", seed, step))
+				if h, errno := ov.Open(ctx, pythonruntime.OpenRequest{Path: a, Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate, Mode: 0o644}); errno == pythonruntime.ErrnoSuccess {
+					_, _ = h.Write(body)
+					_ = h.Close()
+				}
+			case 2:
+				if errno := ov.Unlink(ctx, a); errno == pythonruntime.ErrnoEISDIR || errno == pythonruntime.ErrnoEPERM {
+					_ = ov.Rmdir(ctx, a)
+				}
+			case 3:
+				_ = ov.Mkdir(ctx, a, 0o755)
+			case 4:
+				childSrc := "d1/a"
+				childDst := "top"
+				if rng.Intn(2) == 0 {
+					childDst = "d1/b"
+				}
+				_ = ov.Rename(ctx, childSrc, childDst)
+				body := []byte(fmt.Sprintf("refill-%d-%d\n", seed, step))
+				if h, errno := ov.Open(ctx, pythonruntime.OpenRequest{Path: childSrc, Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate, Mode: 0o644}); errno == pythonruntime.ErrnoSuccess {
+					_, _ = h.Write(body)
+					_ = h.Close()
+				}
+				_ = ov.Rename(ctx, "d1", "d2")
+			}
+		}
+		_ = ov.Settle(ctx)
+		_ = ov.Close()
+
+		onDisk := collectAllRegularContents(t, stopDir)
+		present := make(map[string]bool, len(onDisk))
+		for _, body := range onDisk {
+			present[body] = true
+		}
+		for want := range wantedOriginals {
+			if !present[want] {
+				t.Fatalf("seed %d stop at step %d: wanted original content %q disappeared from disk; onDisk=%v", seed, failAt, want, onDisk)
+			}
+		}
+	}
+}
+
+func TestRefillSlotThenMoveEnclosingFolderPreservesContentAtEveryStep(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name     string
+		dst      string
+		wantDst  string
+		wantNewX string
+	}{
+		{name: "move_out_of_folder_refill_then_rename_folder", dst: "b", wantDst: "b", wantNewX: "c/x"},
+		{name: "move_within_folder_refill_then_rename_folder", dst: "a/y", wantDst: "c/y", wantNewX: "c/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runSeq := func(dir string, failAt int) (pythondocuments.SettlementReport, error) {
+				testutil.FailErr(t, "mkdir a", os.MkdirAll(filepath.Join(dir, "a"), 0o755))
+				testutil.FailErr(t, "write a/x", os.WriteFile(filepath.Join(dir, "a", "x"), []byte("content-X\n"), 0o644))
+				baseDoor := NewPythonMutationDoor(PythonMutationDoorConfig{
+					ToolCtx: provenanceCtx(dir, &fakeSourceLedger{}),
+					Roots:   []pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}},
+				})
+				var door pythondocuments.MutationDoor = baseDoor
+				if failAt > 0 {
+					door = &stepStopDoor{MutationDoor: baseDoor, failAt: failAt}
+				}
+				store := pythondocuments.NewHostDocumentStore([]pythondocuments.HostRootConfig{{ID: "r1", Dir: dir}}, nil, door)
+				ov := pythondocuments.NewOverlayAdapter(pythondocuments.OverlayConfig{
+					ExecutionID: fmt.Sprintf("refill-%s-%d", tc.name, failAt),
+					Store:       store,
+					Roots:       []pythondocuments.RootSpec{{ID: "r1", Label: "work", GuestPath: "/work", Default: true}},
+					CWD:         "/work",
+				})
+				defer func() { _ = ov.Close() }()
+				if errno := ov.Rename(ctx, "a/x", tc.dst); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("rename a/x -> %s: %v", tc.dst, errno)
+				}
+				h, errno := ov.Open(ctx, pythonruntime.OpenRequest{
+					Path:  "a/x",
+					Flags: pythonruntime.OpenWrite | pythonruntime.OpenCreate | pythonruntime.OpenTruncate,
+					Mode:  0o644,
+				})
+				if errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("open a/x: %v", errno)
+				}
+				_, _ = h.Write([]byte("content-Y\n"))
+				_ = h.Close()
+				if errno := ov.Rename(ctx, "a", "c"); errno != pythonruntime.ErrnoSuccess {
+					t.Fatalf("rename a -> c: %v", errno)
+				}
+				rep := ov.Settle(ctx)
+				return rep, nil
+			}
+
+			fullDir := t.TempDir()
+			rep, _ := runSeq(fullDir, 0)
+			if rep.HasConflict || rep.PartialFailureError != "" {
+				t.Fatalf("clean settle failed: %+v", rep)
+			}
+			got := collectAllRegularContents(t, fullDir)
+			want := map[string]string{tc.wantDst: "content-X\n", tc.wantNewX: "content-Y\n"}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("final disk = %v, want %v", got, want)
+			}
+
+			for failAt := 1; failAt <= len(rep.Published); failAt++ {
+				stopDir := t.TempDir()
+				_, _ = runSeq(stopDir, failAt)
+				onDisk := collectAllRegularContents(t, stopDir)
+				foundX := false
+				for _, body := range onDisk {
+					if body == "content-X\n" {
+						foundX = true
+						break
+					}
+				}
+				if !foundX {
+					t.Fatalf("stop at step %d lost content-X from disk: onDisk=%v", failAt, onDisk)
+				}
+			}
+		})
 	}
 }

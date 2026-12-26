@@ -14,6 +14,7 @@ func buildCycleSteps(
 	ctx context.Context,
 	cyc []*endStateEntry,
 	st overlayEndState,
+	fm folderMoveMap,
 	deletedBeforeEntry map[CanonicalKey]bool,
 	pins *RevisionPinTable,
 	store DocumentStore,
@@ -28,7 +29,7 @@ func buildCycleSteps(
 			break
 		}
 	}
-	stagingTarget, err := allocStagingTarget(ctx, cyc[0].key, st, pins, store, keyFn, usedStaging)
+	stagingTarget, err := allocStagingTarget(ctx, cyc[0].key, st, fm, pins, store, keyFn, usedStaging)
 	if err != nil {
 		return nil, err
 	}
@@ -213,6 +214,7 @@ func allocStagingTarget(
 	ctx context.Context,
 	near CanonicalKey,
 	st overlayEndState,
+	fm folderMoveMap,
 	pins *RevisionPinTable,
 	store DocumentStore,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
@@ -246,7 +248,7 @@ func allocStagingTarget(
 		}
 		// Check where the parent folder's content comes from on disk so a
 		// pre-existing staging file inside a renamed parent folder is avoided.
-		if diskCand, hasDiskOrigin := hostOriginFromEndStateAncestors(st, cand, keyFn); hasDiskOrigin {
+		if diskCand, hasDiskOrigin := fm.finalToDisk(cand); hasDiskOrigin {
 			dk := keyFn(diskCand)
 			if dk != k {
 				if _, isDel := st.deletes[dk]; isDel {

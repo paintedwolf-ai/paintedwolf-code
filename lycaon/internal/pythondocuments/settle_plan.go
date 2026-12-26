@@ -262,7 +262,8 @@ func buildSettlementPlan(
 		addCheck(target, rev)
 		return rev
 	}
-	resolveMovedOrigins(&st, keyFn)
+	fm := newFolderMoveMap(st, keyFn)
+	resolveMovedOrigins(&st, fm)
 	if len(st.entries) == 0 && len(st.deletes) == 0 && len(st.fileTimes) == 0 && len(st.dirTimes) == 0 {
 		return nil, nil, nil
 	}
@@ -272,12 +273,12 @@ func buildSettlementPlan(
 
 	vacatedByDiskMove := make(map[CanonicalKey]bool)
 	for k, e := range st.entries {
-		if !inCycle[k] && movesOnDisk(e.kind) && e.sourceKind == entrySourceExplicit {
+		if !inCycle[k] && e.sourceKind == entrySourceExplicit && (movesOnDisk(e.kind) || !st.filled[e.sourceKey]) {
 			vacatedByDiskMove[e.sourceKey] = true
 		}
 	}
 
-	ordered, deletedBeforeEntry, err := orderCondensedNodes(st, sortedKeys, inCycle, cycles)
+	ordered, deletedBeforeEntry, err := orderCondensedNodes(st, fm, sortedKeys, inCycle, cycles)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -289,7 +290,7 @@ func buildSettlementPlan(
 		switch {
 		case len(gn.cycle) > 0:
 			cycStart := len(steps)
-			cycSteps, err := buildCycleSteps(ctx, gn.cycle, st, deletedBeforeEntry, pins, store, keyFn, origPin, usedStaging)
+			cycSteps, err := buildCycleSteps(ctx, gn.cycle, st, fm, deletedBeforeEntry, pins, store, keyFn, origPin, usedStaging)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -330,7 +331,7 @@ func buildSettlementPlan(
 				sourceBaseFromStep: -1,
 			})
 		default:
-			step := buildNonCycleStep(gn.entry, st, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
+			step := buildNonCycleStep(gn.entry, st, fm, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
 			stepIndexByTarget[gn.entry.key] = len(steps)
 			steps = append(steps, step)
 		}
@@ -344,12 +345,13 @@ func buildSettlementPlan(
 func buildNonCycleStep(
 	e *endStateEntry,
 	st overlayEndState,
+	fm folderMoveMap,
 	vacatedByDiskMove map[CanonicalKey]bool,
 	deletedBeforeEntry map[CanonicalKey]bool,
 	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
 	origPin func(pythonruntime.CanonicalTarget) DocumentRevision,
 ) plannedStep {
-	targetBase := targetBaseForEntry(st, e, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
+	targetBase := targetBaseForEntry(fm, e, vacatedByDiskMove, deletedBeforeEntry, keyFn, origPin)
 
 	if e.kind == nodeDir {
 		if e.sourceKind == entrySourceExplicit {

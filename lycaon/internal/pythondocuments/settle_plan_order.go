@@ -115,16 +115,102 @@ func (n *planGraphNode) dirDiskOrigins() []CanonicalKey {
 	return nil
 }
 
+// folderMoveMap is the single bidirectional mapping between original disk
+// slots and their final paths after enclosing folder moves. Sources, removals,
+// target versions, and staging names all consult it.
+type folderMoveMap struct {
+	byOrigin map[CanonicalKey]*endStateEntry
+	entries  map[CanonicalKey]*endStateEntry
+	deletes  map[CanonicalKey]*endStateEntry
+	keyFn    func(pythonruntime.CanonicalTarget) CanonicalKey
+}
+
+func newFolderMoveMap(st overlayEndState, keyFn func(pythonruntime.CanonicalTarget) CanonicalKey) folderMoveMap {
+	byOrigin := make(map[CanonicalKey]*endStateEntry)
+	for _, e := range st.entries {
+		if e.kind == nodeDir && e.origin != nil && e.originKey != e.key {
+			byOrigin[e.originKey] = e
+		}
+	}
+	return folderMoveMap{
+		byOrigin: byOrigin,
+		entries:  st.entries,
+		deletes:  st.deletes,
+		keyFn:    keyFn,
+	}
+}
+
+// diskToFinal maps an original disk location to where it lies once the moved
+// folders above it have moved.
+func (fm folderMoveMap) diskToFinal(diskTarget pythonruntime.CanonicalTarget) (pythonruntime.CanonicalTarget, *endStateEntry, bool) {
+	k := fm.keyFn(diskTarget)
+	rel := cleanRelPath(k.RelPath)
+	if rel == "" {
+		return diskTarget, nil, false
+	}
+	cur := rel
+	for {
+		parent := path.Dir(cur)
+		if parent == "." || parent == "" || parent == cur {
+			return diskTarget, nil, false
+		}
+		ancKey := CanonicalKey{
+			Namespace: k.Namespace,
+			RootID:    k.RootID,
+			Branch:    k.Branch,
+			RelPath:   parent,
+		}
+		if dirEntry, ok := fm.byOrigin[ancKey]; ok {
+			mapped := dirEntry.target
+			mapped.RelPath = joinRelPath(cleanRelPath(mapped.RelPath), strings.TrimPrefix(rel, parent+"/"))
+			mapped.DocumentID = ""
+			mapped.EntryID = ""
+			return mapped, dirEntry, true
+		}
+		cur = parent
+	}
+}
+
+// finalToDisk maps a final workspace location back to the original disk
+// location whose content arrives there once moved folders above it have moved.
+// It returns false when an ancestor folder was created or removed in the plan.
+func (fm folderMoveMap) finalToDisk(finalTarget pythonruntime.CanonicalTarget) (pythonruntime.CanonicalTarget, bool) {
+	rel := cleanRelPath(finalTarget.RelPath)
+	if rel == "" {
+		return finalTarget, true
+	}
+	cur := rel
+	for {
+		parent := path.Dir(cur)
+		if parent == "." || parent == "" || parent == cur {
+			return finalTarget, true
+		}
+		anc := finalTarget
+		anc.RelPath = parent
+		ancKey := fm.keyFn(anc)
+		if entry, ok := fm.entries[ancKey]; ok && entry.kind == nodeDir {
+			if entry.created {
+				return pythonruntime.CanonicalTarget{}, false
+			}
+			if entry.origin != nil {
+				mapped := *entry.origin
+				mapped.RelPath = joinRelPath(cleanRelPath(mapped.RelPath), strings.TrimPrefix(rel, parent+"/"))
+				mapped.DocumentID = ""
+				mapped.EntryID = ""
+				return mapped, true
+			}
+		}
+		if _, isDel := fm.deletes[ancKey]; isDel {
+			return pythonruntime.CanonicalTarget{}, false
+		}
+		cur = parent
+	}
+}
+
 // resolveMovedOrigins settles once per entry its sourceKind (none, carried
 // with folder, or explicit source at step time), before any entry is omitted
 // or ordered.
-func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.CanonicalTarget) CanonicalKey) {
-	movedDirByOrig := make(map[CanonicalKey]*endStateEntry)
-	for _, e := range st.entries {
-		if e.kind == nodeDir && e.origin != nil && e.originKey != e.key {
-			movedDirByOrig[e.originKey] = e
-		}
-	}
+func resolveMovedOrigins(st *overlayEndState, fm folderMoveMap) {
 	for k, e := range st.entries {
 		if e.origin == nil {
 			e.sourceKind = entrySourceNone
@@ -132,7 +218,7 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 		}
 		diskOrig := *e.origin
 		diskOrigKey := e.originKey
-		ancDir, suffix, hasMovedAnc := deepestMovedDirAncestor(diskOrigKey, movedDirByOrig)
+		finalSlot, ancDir, hasMovedAnc := fm.diskToFinal(diskOrig)
 		if !hasMovedAnc {
 			if diskOrigKey == e.key {
 				if !e.modified && !e.created {
@@ -151,28 +237,28 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 			e.sourceBeforeFolderMove = true
 			continue
 		}
-		if !isStrictDescendantKey(e.key, ancDir.key) && e.key != ancDir.key {
-			eff := ancDir.target
-			eff.RelPath = joinRelPath(cleanRelPath(eff.RelPath), suffix)
-			eff.DocumentID = ""
-			eff.EntryID = ""
-			effKey := keyFn(eff)
+		finalKey := fm.keyFn(finalSlot)
+		if finalKey == e.key {
 			dep := ancDir.key
 			e.dependsOnDirTarget = &dep
 			e.diskOrigin = diskOrig
 			e.diskOriginKey = diskOrigKey
-			if effKey == e.key {
-				if !e.modified && !e.created {
-					delete(st.deletes, diskOrigKey)
-					delete(st.entries, k)
-					continue
-				}
-				e.sourceKind = entrySourceCarriedWithFolder
+			if !e.modified && !e.created {
+				delete(st.deletes, diskOrigKey)
+				delete(st.entries, k)
 				continue
 			}
+			e.sourceKind = entrySourceCarriedWithFolder
+			continue
+		}
+		if isStrictDescendantKey(ancDir.key, e.key) {
+			dep := ancDir.key
+			e.dependsOnDirTarget = &dep
+			e.diskOrigin = diskOrig
+			e.diskOriginKey = diskOrigKey
 			e.sourceKind = entrySourceExplicit
-			e.sourcePath = eff
-			e.sourceKey = effKey
+			e.sourcePath = finalSlot
+			e.sourceKey = finalKey
 			e.sourceBeforeFolderMove = false
 			continue
 		}
@@ -185,32 +271,8 @@ func resolveMovedOrigins(st *overlayEndState, keyFn func(pythonruntime.Canonical
 	}
 }
 
-func deepestMovedDirAncestor(k CanonicalKey, movedDirByOrig map[CanonicalKey]*endStateEntry) (*endStateEntry, string, bool) {
-	rel := cleanRelPath(k.RelPath)
-	if rel == "" {
-		return nil, "", false
-	}
-	cur := rel
-	for {
-		parent := path.Dir(cur)
-		if parent == "." || parent == "" || parent == cur {
-			return nil, "", false
-		}
-		ancKey := CanonicalKey{
-			Namespace: k.Namespace,
-			RootID:    k.RootID,
-			Branch:    k.Branch,
-			RelPath:   parent,
-		}
-		if dirEntry, ok := movedDirByOrig[ancKey]; ok {
-			return dirEntry, strings.TrimPrefix(rel, parent+"/"), true
-		}
-		cur = parent
-	}
-}
-
 func targetBaseForEntry(
-	st overlayEndState,
+	fm folderMoveMap,
 	e *endStateEntry,
 	vacatedByDiskMove map[CanonicalKey]bool,
 	deletedBeforeEntry map[CanonicalKey]bool,
@@ -223,48 +285,15 @@ func targetBaseForEntry(
 	if e.sourceKind == entrySourceCarriedWithFolder {
 		return origPin(e.diskOrigin)
 	}
-	hostTarget, ok := hostOriginFromEndStateAncestors(st, e.target, keyFn)
-	if !ok || deletedBeforeEntry[keyFn(hostTarget)] {
+	hostTarget, ok := fm.finalToDisk(e.target)
+	if !ok {
+		return absentDocumentRevision(e.target)
+	}
+	hostKey := keyFn(hostTarget)
+	if deletedBeforeEntry[hostKey] || vacatedByDiskMove[hostKey] {
 		return absentDocumentRevision(e.target)
 	}
 	return origPin(hostTarget)
-}
-
-func hostOriginFromEndStateAncestors(
-	st overlayEndState,
-	target pythonruntime.CanonicalTarget,
-	keyFn func(pythonruntime.CanonicalTarget) CanonicalKey,
-) (pythonruntime.CanonicalTarget, bool) {
-	rel := cleanRelPath(target.RelPath)
-	if rel == "" {
-		return target, true
-	}
-	cur := rel
-	for {
-		parent := path.Dir(cur)
-		if parent == "." || parent == "" || parent == cur {
-			return target, true
-		}
-		anc := target
-		anc.RelPath = parent
-		ancKey := keyFn(anc)
-		if entry, ok := st.entries[ancKey]; ok {
-			if entry.kind == nodeDir {
-				if entry.created {
-					return pythonruntime.CanonicalTarget{}, false
-				}
-				if entry.sourceKind == entrySourceExplicit {
-					mapped := entry.diskOrigin
-					mapped.RelPath = joinRelPath(cleanRelPath(mapped.RelPath), strings.TrimPrefix(rel, parent+"/"))
-					return mapped, true
-				}
-			}
-		}
-		if _, isDel := st.deletes[ancKey]; isDel {
-			return pythonruntime.CanonicalTarget{}, false
-		}
-		cur = parent
-	}
 }
 
 func findOriginCycles(entries map[CanonicalKey]*endStateEntry, sortedKeys []CanonicalKey) (map[CanonicalKey]bool, [][]*endStateEntry) {
@@ -310,6 +339,7 @@ func findOriginCycles(entries map[CanonicalKey]*endStateEntry, sortedKeys []Cano
 
 func orderCondensedNodes(
 	st overlayEndState,
+	fm folderMoveMap,
 	sortedKeys []CanonicalKey,
 	inCycle map[CanonicalKey]bool,
 	cycles [][]*endStateEntry,
@@ -374,7 +404,9 @@ func orderCondensedNodes(
 		if subsumedDeletes[k] || subsumedDeleteOrigins[d.diskOriginKey] {
 			continue
 		}
-		if e, ok := st.entries[k]; ok && !inCycle[k] && d.mode&fs.ModeDir == 0 && d.mode&fs.ModeSymlink == 0 && e.kind == nodeFile {
+		finalSlot, _, _ := fm.diskToFinal(d.diskOrigin)
+		finalKey := fm.keyFn(finalSlot)
+		if e, ok := st.entries[finalKey]; ok && !inCycle[finalKey] && d.mode&fs.ModeDir == 0 && d.mode&fs.ModeSymlink == 0 && e.kind == nodeFile {
 			continue
 		}
 		delKeys = append(delKeys, k)
