@@ -130,25 +130,6 @@ func placementRoots(roots, sources []projectroot.RootRef) []string {
 	return out
 }
 
-// completeBranch returns a complete branch already prepared for this job.
-func (m *Manager) completeBranch(logicalRoot string, layout SandboxLayout) (string, error) {
-	projectKey, jobID := branchIdentity(logicalRoot)
-	physical, placed, err := workerplacement.PhysicalBranchRoot(m.stateRoot, projectKey, jobID)
-	if err != nil {
-		return "", err
-	}
-	if !placed {
-		physical = logicalRoot
-	}
-	if err := branchVolumeAvailable(physical); err != nil {
-		return "", err
-	}
-	if completeBranchMatchesLayout(physical, layout) {
-		return physical, nil
-	}
-	return "", nil
-}
-
 // createPlacedSkeleton records the placement before any tree exists there, so
 // nothing placed is ever unknown to the registry. A placed branch also keeps a
 // layout record under its logical address: backups retain it, and on another

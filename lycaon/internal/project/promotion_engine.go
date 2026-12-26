@@ -22,9 +22,10 @@ var (
 
 // PromotionEngine rolls durable promotion intents forward to completion.
 type PromotionEngine struct {
-	registry Registry
-	initGit  func(context.Context, string) error
-	files    promotionFiles
+	registry   Registry
+	initGit    func(context.Context, string) error
+	files      promotionFiles
+	stageHooks *stageTestHooks
 }
 
 // promotionFiles are the steps that decide whether the copy survives a power
@@ -35,6 +36,7 @@ type promotionFiles interface {
 	// FlushFolder makes the names in one folder stable.
 	FlushFolder(path string) error
 	Rename(from, to string) error
+	MoveDraft(from, to, identity string) error
 }
 
 type diskPromotionFiles struct{}
@@ -52,6 +54,10 @@ func (diskPromotionFiles) FlushFolder(path string) error {
 }
 
 func (diskPromotionFiles) Rename(from, to string) error { return os.Rename(from, to) }
+
+func (diskPromotionFiles) MoveDraft(from, to, identity string) error {
+	return fseffect.RenameGuarded(filepath.Dir(from), filepath.Base(from), filepath.Base(to), identity)
+}
 
 func NewPromotionEngine(registry Registry, initGit func(context.Context, string) error) *PromotionEngine {
 	return &PromotionEngine{registry: registry, initGit: initGit, files: diskPromotionFiles{}}
@@ -271,53 +277,68 @@ func (e *PromotionEngine) Cancel(ctx context.Context, projectID string) (*Projec
 	}
 	switch promotion.Phase {
 	case PromotionQueued:
-		err = restoreDestinationAfterInterruptedStage(promotion)
+		err = e.restoreDestinationAfterInterruptedStage(promotion)
 		if err == nil {
-			err = os.RemoveAll(promotion.StagePath)
+			err = e.removePreparedCopy(ctx, promotion)
 		}
 	case PromotionStaged, PromotionInstalled:
-		err = rollbackInstall(ctx, promotion)
+		err = e.rollbackInstall(ctx, promotion)
 	default:
 		return nil, fmt.Errorf("%w: unknown phase %q", ErrPromotionPhase, promotion.Phase)
+	}
+	if err == nil {
+		if flushErr := e.files.FlushFolder(filepath.Dir(promotion.DestinationPath)); flushErr != nil {
+			err = fmt.Errorf("flush the folder of the canceled promotion: %w", flushErr)
+		}
 	}
 	if err != nil {
 		return nil, e.recordStop(ctx, promotion, err)
 	}
-	return e.registry.CancelPromotion(context.WithoutCancel(ctx), projectID)
+	p, err := e.registry.CancelPromotion(context.WithoutCancel(ctx), projectID)
+	if err != nil {
+		return nil, wrapPromotionStoreError("cancel promotion", err)
+	}
+	clearStageRecord(promotion)
+	return p, nil
 }
 
 func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error {
-	if err := restoreDestinationAfterInterruptedStage(promotion); err != nil {
+	if err := e.restoreDestinationAfterInterruptedStage(promotion); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(promotion.StagePath); err != nil {
+	source, err := inspectPromotionTree(ctx, promotion.SourcePath)
+	if err != nil {
+		return fmt.Errorf("plan draft workspace: %w", err)
+	}
+	if err := e.removePreparedCopy(ctx, promotion); err != nil {
 		return err
 	}
-	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath); err != nil {
+	manifest, state, recorder, err := recordStagePlan(promotion, source, e.stageHooks)
+	if err != nil {
+		return err
+	}
+	if err := workspace.CopyTreeExact(ctx, promotion.SourcePath, promotion.StagePath, manifest.Entries, manifest.RootMode, recorder); err != nil {
 		return fmt.Errorf("stage draft workspace: %w", err)
 	}
+	if promotion.InitGit {
+		if err := e.stageGitInit(ctx, promotion, state); err != nil {
+			return err
+		}
+	}
+	prepared, err := inspectPromotionTree(ctx, promotion.StagePath)
+	if err != nil {
+		return fmt.Errorf("verify staged workspace: %w", err)
+	}
+	if err := prepared.matches(manifest, state, true); err != nil {
+		return err
+	}
+	digest := prepared.digest
 	sourceDigest, err := workspace.TreeSHA256(ctx, promotion.SourcePath)
 	if err != nil {
 		return fmt.Errorf("hash draft workspace: %w", err)
 	}
-	stagedSourceDigest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
-	if err != nil {
-		return fmt.Errorf("hash staged workspace: %w", err)
-	}
-	if stagedSourceDigest != sourceDigest {
+	if sourceDigest != source.digest {
 		return fmt.Errorf("draft workspace changed while it was staged")
-	}
-	if promotion.InitGit {
-		if e.initGit == nil {
-			return fmt.Errorf("git is not configured")
-		}
-		if err := e.initGit(ctx, promotion.StagePath); err != nil {
-			return fmt.Errorf("initialize staged repository: %w", err)
-		}
-	}
-	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
-	if err != nil {
-		return fmt.Errorf("hash staged workspace: %w", err)
 	}
 	if err := e.files.FlushTree(ctx, promotion.StagePath); err != nil {
 		return fmt.Errorf("flush staged workspace: %w", err)
@@ -351,6 +372,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 			return err
 		}
 		if digest != promotion.ManifestSHA256 {
+			markStageRemovalRefused(promotion, e.stageHooks)
 			return fmt.Errorf("staged workspace changed before install")
 		}
 		if _, err := resolvePromotionDestination(promotion.DestinationPath); err != nil {
@@ -369,6 +391,7 @@ func (e *PromotionEngine) install(ctx context.Context, promotion *Promotion) err
 			return err
 		}
 		if digest != promotion.ManifestSHA256 {
+			markStageRemovalRefused(promotion, e.stageHooks)
 			return fmt.Errorf("staged workspace changed before install")
 		}
 		if err := e.files.Rename(promotion.StagePath, promotion.DestinationPath); err != nil {
@@ -429,7 +452,8 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 	if !ok || root.Kind != RootKindAttached || !SamePath(root.Path, promotion.DestinationPath) {
 		return nil, fmt.Errorf("committed promotion root does not match destination")
 	}
-	if err := removePromotedDraft(ctx, promotion); err != nil {
+	clearStageRecord(promotion)
+	if err := e.removePromotedDraft(ctx, promotion); err != nil {
 		return nil, err
 	}
 	if gone, err := removeIfEmpty(promotion.ReservationPath); err != nil {
@@ -438,7 +462,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 		return nil, fmt.Errorf("%w: %s", ErrPromotionDestinationNotEmpty, promotion.ReservationPath)
 	}
 	p.Promotion = nil
-	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
+	if p.LeftoverDraft, err = leftoverDraft(ctx, p); err != nil {
 		return nil, err
 	}
 	if err := e.registry.DeletePromotion(ctx, promotion.ProjectID); err != nil {
@@ -452,7 +476,7 @@ func (e *PromotionEngine) cleanup(ctx context.Context, promotion *Promotion) (*P
 // any more, and removes it there only as it was copied. A first run and a restart
 // do the same. What was changed, or put there by somebody else, stays: the save
 // has ended all the same, and leftoverDraft names it.
-func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
+func (e *PromotionEngine) removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	moved := promotedDraftRemovalPath(promotion.SourcePath)
 	movedGone, movedErr := removeIfEmpty(moved)
 	sourceGone, sourceErr := removeIfEmpty(promotion.SourcePath)
@@ -462,11 +486,8 @@ func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	if movedGone && sourceGone {
 		return nil
 	}
-	if err := requireInstalledFolder(promotion); err != nil {
-		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
-	}
 	if !movedGone {
-		gone, err := removeUnchangedDraft(ctx, promotion, moved)
+		gone, err := e.removeUnchangedDraft(ctx, promotion, moved)
 		if err != nil || !gone || sourceGone {
 			return err
 		}
@@ -475,46 +496,40 @@ func removePromotedDraft(ctx context.Context, promotion *Promotion) error {
 	if err != nil || identity == "" {
 		return err
 	}
-	if err := fseffect.RenameGuarded(
-		filepath.Dir(promotion.SourcePath),
-		filepath.Base(promotion.SourcePath),
-		filepath.Base(moved),
-		identity,
-	); err != nil {
+	if err := e.files.MoveDraft(promotion.SourcePath, moved, identity); err != nil {
+		if errors.Is(err, fseffect.ErrUnsupported) {
+			return nil
+		}
 		return fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
-	_, err = removeUnchangedDraft(ctx, promotion, moved)
-	return err
-}
-
-// requireInstalledFolder refuses unless the folder the save installed is there
-// with something in it. Until then the draft may be the only copy. On a file
-// system that numbers its folders anew at each mount, the draft stays.
-func requireInstalledFolder(promotion *Promotion) error {
-	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
+	_, err = e.removeUnchangedDraft(ctx, promotion, moved)
 	if err != nil {
-		return fmt.Errorf("identify saved folder: %w", err)
-	}
-	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
-		return fmt.Errorf("another entry is in place of the saved folder %s", promotion.DestinationPath)
-	}
-	empty, err := dirIsEmpty(promotion.DestinationPath)
-	if err != nil {
-		return fmt.Errorf("read saved folder: %w", err)
-	}
-	if empty {
-		return fmt.Errorf("saved folder %s was emptied", promotion.DestinationPath)
+		restore := e.files.MoveDraft(moved, promotion.SourcePath, identity)
+		return errors.Join(err, restore)
 	}
 	return nil
 }
 
-func removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (gone bool, err error) {
-	identity, err := unchangedDraft(ctx, promotion, path)
-	if err != nil || identity == "" {
-		return false, err
-	}
+func (e *PromotionEngine) removeUnchangedDraft(ctx context.Context, promotion *Promotion, path string) (bool, error) {
 	dataDir := filepath.Dir(filepath.Dir(promotion.SourcePath))
-	if err := bloblifecycle.RemoveTree(dataDir, path); err != nil {
+	lock := bloblifecycle.ForDevice(dataDir)
+	lock.Lock()
+	defer lock.Unlock()
+
+	tree, err := inspectPromotionTree(ctx, path)
+	if errors.Is(err, errPreparedCopyChanged) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
+	}
+	if tree.digest != promotion.SourceSHA256 {
+		return false, nil
+	}
+	if err := e.remove(tree, survivingFolder{promotion.DestinationPath, promotion.DestinationIdentity}, ""); err != nil {
+		if errors.Is(err, fseffect.ErrPostcondition) || errors.Is(err, fseffect.ErrUnsupported) {
+			return false, nil
+		}
 		return false, fmt.Errorf("%w: %w", ErrPromotionCleanupFailed, err)
 	}
 	return true, nil
@@ -584,7 +599,7 @@ func validatePromotionPaths(promotion *Promotion) error {
 	return nil
 }
 
-func restoreDestinationAfterInterruptedStage(promotion *Promotion) error {
+func (e *PromotionEngine) restoreDestinationAfterInterruptedStage(promotion *Promotion) error {
 	reservationExists, err := promotionPathExists(promotion.ReservationPath)
 	if err != nil {
 		return err
@@ -599,8 +614,11 @@ func restoreDestinationAfterInterruptedStage(promotion *Promotion) error {
 	if destinationExists {
 		return fmt.Errorf("both promotion destination and reservation exist")
 	}
-	if err := os.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
+	if err := e.files.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
 		return fmt.Errorf("restore promotion destination: %w", err)
+	}
+	if err := e.files.FlushFolder(filepath.Dir(promotion.DestinationPath)); err != nil {
+		return fmt.Errorf("flush the folder of the restored destination: %w", err)
 	}
 	return nil
 }
@@ -609,7 +627,7 @@ func restoreDestinationAfterInterruptedStage(promotion *Promotion) error {
 // goes on from whatever an interrupted install or rollback left on disk. Files
 // in the prepared copy that the host did not write are kept and named, and do
 // not block putting the chosen folder back.
-func rollbackInstall(ctx context.Context, promotion *Promotion) error {
+func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promotion) error {
 	stageExists, err := promotionPathExists(promotion.StagePath)
 	if err != nil {
 		return err
@@ -629,39 +647,61 @@ func rollbackInstall(ctx context.Context, promotion *Promotion) error {
 			return fmt.Errorf("installed promotion cannot restore its destination")
 		}
 		if destinationExists {
-			if err := os.Rename(promotion.DestinationPath, promotion.StagePath); err != nil {
+			if err := e.files.Rename(promotion.DestinationPath, promotion.StagePath); err != nil {
 				return fmt.Errorf("uninstall promoted workspace: %w", err)
 			}
 			stageExists = true
 		}
-		if err := os.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
+		if err := e.files.Rename(promotion.ReservationPath, promotion.DestinationPath); err != nil {
 			if destinationExists {
-				return errors.Join(fmt.Errorf("restore chosen folder: %w", err), os.Rename(promotion.StagePath, promotion.DestinationPath))
+				return errors.Join(fmt.Errorf("restore chosen folder: %w", err), e.files.Rename(promotion.StagePath, promotion.DestinationPath))
 			}
 			return fmt.Errorf("restore chosen folder: %w", err)
 		}
 	}
+	// Only when neither reservation nor prepared copy exists may the saved copy
+	// still lie in the chosen folder. In every other state the cancel finishes
+	// even if the user deleted or replaced the empty chosen folder.
+	if !reservationExists && !stageExists {
+		return requireChosenFolderRestored(promotion)
+	}
 	if !stageExists {
 		return nil
 	}
-	if err := verifyUninstalled(ctx, promotion); err != nil {
-		return err
+	return e.removePreparedCopy(ctx, promotion)
+}
+
+// requireChosenFolderRestored confirms that the chosen empty folder from before
+// the first rename is back in its place. If it is missing or another entry
+// stands there, the cancel stops, keeping the record and files.
+func requireChosenFolderRestored(promotion *Promotion) error {
+	if promotion.DestinationIdentity == "" {
+		return requireEmptyChosenFolder(promotion.DestinationPath)
 	}
-	if err := os.RemoveAll(promotion.StagePath); err != nil {
-		return fmt.Errorf("remove canceled stage: %w", err)
+	identity, err := fspath.EntryIdentity(promotion.DestinationPath)
+	if err != nil {
+		return fmt.Errorf("chosen folder %s is not in place: %w", promotion.DestinationPath, err)
+	}
+	if !fspath.SameEntryAcrossRestart(promotion.DestinationIdentity, identity) {
+		return fmt.Errorf("chosen folder %s is not back in place; its contents were preserved", promotion.DestinationPath)
 	}
 	return nil
 }
 
-// verifyUninstalled checks the workspace once it left the chosen folder, so a
-// file saved there until then is not deleted with it.
-func verifyUninstalled(ctx context.Context, promotion *Promotion) error {
-	digest, err := workspace.TreeSHA256(ctx, promotion.StagePath)
+func requireEmptyChosenFolder(path string) error {
+	info, err := os.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("hash uninstalled workspace: %w", err)
+		return fmt.Errorf("chosen folder %s is not in place: %w", path, err)
 	}
-	if digest != promotion.ManifestSHA256 {
-		return fmt.Errorf("prepared workspace changed; it was preserved")
+	if !info.IsDir() {
+		return fmt.Errorf("chosen folder %s is not a directory; its contents were preserved", path)
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return fmt.Errorf("read chosen folder %s: %w", path, err)
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("chosen folder %s is not empty; its contents were preserved", path)
 	}
 	return nil
 }

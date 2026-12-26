@@ -2,6 +2,7 @@ package privategit
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -82,7 +83,7 @@ func (s *RetainedObjectStore) CollectGarbage(ctx context.Context) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := loadPersistedLeasesFromDiskLocked(ctx, s); err != nil {
+	if err := loadPersistedLeasesStrictLocked(s, ctx.Err); err != nil {
 		return 0, err
 	}
 
@@ -411,6 +412,57 @@ func copyFileAtomicReadOnlyFromRoot(ctx context.Context, srcRoot *os.Root, rel, 
 		return 0, true, err
 	}
 	return n, true, nil
+}
+
+// ReleaseOrphanedCheckpointLeases reloads persisted leases from disk, releases every
+// checkpoint lease whose checkpoint holder is no longer retained, and deduplicates
+// multiple checkpoint leases for the same live checkpoint (keeping the canonical
+// lowest-ID lease). Any unreadable or invalid lease file fails closed with
+// ErrCorruptObjectStore before releasing anything.
+func (s *RetainedObjectStore) ReleaseOrphanedCheckpointLeases(
+	hasHolder func(checkpointID string) (bool, error),
+) error {
+	if hasHolder == nil {
+		return fmt.Errorf("privategit: hasHolder callback is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := loadPersistedLeasesStrictLocked(s, nil); err != nil {
+		return err
+	}
+	byHolder := make(map[string][]string)
+	for id, rec := range s.leases {
+		if rec != nil && rec.kind == LeaseCheckpoint {
+			byHolder[rec.holder] = append(byHolder[rec.holder], id)
+		}
+	}
+	holders := make([]string, 0, len(byHolder))
+	for h := range byHolder {
+		holders = append(holders, h)
+	}
+	slices.Sort(holders)
+	var errs []error
+	for _, holder := range holders {
+		held, err := hasHolder(holder)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if held {
+			if _, err := consolidateCheckpointLeasesLocked(s, holder, nil, nil, false); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		ids := byHolder[holder]
+		slices.Sort(ids)
+		for _, id := range ids {
+			if err := releaseLeaseLocked(s, id); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func isHexString(s string) bool {

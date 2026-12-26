@@ -135,3 +135,42 @@ func probe() { _ = VisualArtifact{$: "id"} }
 		tc.checkRule(t, invariantstest.Rule(t, forbiddencalls.Family, tc.rule), tc.file+":probe")
 	})
 }
+
+func TestWorkerBranchPublication(t *testing.T) {
+	t.Parallel()
+	const name = "worker-claims-publish-prepared-branches"
+	rule := invariantstest.Rule(t, forbiddencalls.Family, name)
+	support := map[string]string{
+		"lycaon/internal/workerlane/preparation.go": `package workerlane
+type Preparation struct{}
+type Creator interface {
+ CreateWorkerBranch()
+ CreateStackedWorkerBranch()
+ SaveBranchSourceSnapshot()
+}
+func (Preparation) Publish(ws Creator) {
+ ws.CreateWorkerBranch()
+ ws.CreateStackedWorkerBranch()
+ ws.SaveBranchSourceSnapshot()
+}
+`,
+	}
+	for label, bypass := range map[string]string{
+		"create":       "ws.CreateWorkerBranch()",
+		"stack":        "ws.CreateStackedWorkerBranch()",
+		"snapshot":     "ws.SaveBranchSourceSnapshot()",
+		"method value": "_ = ws.CreateWorkerBranch",
+	} {
+		t.Run(label, func(t *testing.T) {
+			t.Parallel()
+			tc := argumentCase{
+				name, "internal/worker/claim.go",
+				`package worker
+import "github.com/lycaon/lycaon/internal/workerlane"
+func probe(p workerlane.Preparation, ws workerlane.Creator) { $ }
+`, bypass, "p.Publish(ws)", 3, support,
+			}
+			tc.checkRule(t, rule, tc.file+":probe")
+		})
+	}
+}

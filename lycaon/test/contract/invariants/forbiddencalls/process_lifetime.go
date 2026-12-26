@@ -167,6 +167,26 @@ func streamChunkChannels(f *ast.File) map[string]bool {
 }
 
 var workerViews = []invariants.Invariant{{
+	Name:    "worker-claims-publish-prepared-branches",
+	Claim:   "Job and lane claims create their branch and save its source snapshot through one guarded publication.",
+	Anchors: []invariants.Anchor{invariants.Func("internal/workerlane", "Preparation.Publish")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/workerlane/preparation.go:Publish", Reason: "holds the view until the owner records its binding"},
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, "internal/worker", "internal/workerlane") {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					switch sel.Sel.Name {
+					case "CreateWorkerBranch", "CreateStackedWorkerBranch", "SaveBranchSourceSnapshot":
+						r.ReportAt(sel.Pos(), f.Site(sel.Pos()), "%s bypasses workspace publication", sel.Sel.Name)
+					}
+				}
+				return true
+			})
+		}
+	},
+}, {
 	// The engine serves the view itself, so a child that enters it before exec can
 	// hang the engine.
 	Name:    "worker-view-processes-enter-through-the-launch-helper",

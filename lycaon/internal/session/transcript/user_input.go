@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -33,8 +34,9 @@ func MessageID(in promptinput.Input) string {
 	return uuid.NewString()
 }
 
-// AppendContinuation records direction inside the open visible turn.
-func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in promptinput.Input) (api.Message, error) {
+// AppendContinuation records direction inside the open visible turn. With
+// settle, the message and what settle writes are stored together or not at all.
+func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in promptinput.Input, settle func(*sql.Tx) error) (api.Message, error) {
 	msg := api.Message{
 		ID: MessageID(in), Role: api.MessageRoleUser,
 		ContentParts:  append([]api.MessageContentPart(nil), in.ContentParts...),
@@ -46,9 +48,16 @@ func (m *Service) AppendContinuation(ctx context.Context, sessionID string, in p
 		TrustTier:      api.ContentTrustTierTrusted, CreatedAt: time.Now().UTC(),
 	}
 	StampUserVisibility(&msg)
-	if stamped, err := m.AppendMessage(ctx, sessionID, msg); err == nil {
-		msg = stamped
-	} else if !errors.Is(err, store.ErrDuplicateMessageID) {
+	rows := []api.Message{msg}
+	var err error
+	if settle == nil {
+		err = m.Append(ctx, sessionID, rows...)
+	} else {
+		err = m.AppendWith(ctx, sessionID, settle, rows...)
+	}
+	if err == nil {
+		msg = rows[0]
+	} else if settle != nil || !errors.Is(err, store.ErrDuplicateMessageID) {
 		return api.Message{}, err
 	} else if stored, getErr := m.transcriptStore.GetMessage(ctx, sessionID, msg.ID); getErr == nil && stored.ID != "" {
 		msg = stored

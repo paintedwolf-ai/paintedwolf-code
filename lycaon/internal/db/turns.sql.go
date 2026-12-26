@@ -37,6 +37,45 @@ func (q *Queries) CheckpointTurnAttempt(ctx context.Context, arg CheckpointTurnA
 	return result.RowsAffected()
 }
 
+const closeSubmissionsOfEndedTurns = `-- name: CloseSubmissionsOfEndedTurns :exec
+UPDATE prompt_submissions
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    result_json = (
+        SELECT turns.result_json
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
+WHERE status = 'running' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN turns ON turns.id = turn_submissions.turn_id
+    WHERE turn_submissions.submission_id = prompt_submissions.id
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
+)
+`
+
+func (q *Queries) CloseSubmissionsOfEndedTurns(ctx context.Context, completedAt sql.NullString) error {
+	_, err := q.db.ExecContext(ctx, closeSubmissionsOfEndedTurns, completedAt)
+	return err
+}
+
 const completeFinalizingTurnAttempts = `-- name: CompleteFinalizingTurnAttempts :exec
 UPDATE turn_attempts
 SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
@@ -83,31 +122,6 @@ type CompleteFinalizingTurnsParams struct {
 
 func (q *Queries) CompleteFinalizingTurns(ctx context.Context, arg CompleteFinalizingTurnsParams) error {
 	_, err := q.db.ExecContext(ctx, completeFinalizingTurns, arg.UpdatedAt, arg.CompletedAt)
-	return err
-}
-
-const completeSubmissionsForRecoveredTurns = `-- name: CompleteSubmissionsForRecoveredTurns :exec
-UPDATE prompt_submissions
-SET status = 'complete',
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
-    ),
-    error = '', completed_at = ?
-WHERE status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
-)
-`
-
-func (q *Queries) CompleteSubmissionsForRecoveredTurns(ctx context.Context, completedAt sql.NullString) error {
-	_, err := q.db.ExecContext(ctx, completeSubmissionsForRecoveredTurns, completedAt)
 	return err
 }
 
@@ -535,6 +549,60 @@ func (q *Queries) ListPendingModelOutputs(ctx context.Context) ([]ModelOutputs, 
 			&i.FinishReason,
 			&i.CreatedAt,
 			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPendingPromptOpenings = `-- name: ListPendingPromptOpenings :many
+SELECT receipt.id, receipt.status,
+       CAST(COALESCE(member.turn_id, message.id, '') AS TEXT) AS opening,
+       CAST(COALESCE(turns.status, '') AS TEXT) AS turn_status
+FROM prompt_submissions receipt
+LEFT JOIN turn_submissions member ON member.submission_id = receipt.id
+LEFT JOIN turns ON turns.id = member.turn_id
+LEFT JOIN messages message ON message.session_id = receipt.session_id AND message.id = receipt.id
+WHERE receipt.session_id = ? AND receipt.status IN (
+    -- codegen:PromptSubmissionStatus.pending:start
+    'queued', 'running'
+    -- codegen:PromptSubmissionStatus.pending:end
+) AND receipt.origin = 'user'
+ORDER BY member.position, receipt.admission_seq
+`
+
+type ListPendingPromptOpeningsRow struct {
+	ID         string `json:"id"`
+	Status     string `json:"status"`
+	Opening    string `json:"opening"`
+	TurnStatus string `json:"turn_status"`
+}
+
+// What each pending prompt opened: its turn, which every message of several
+// prompts has, or the message stored under its own id. Empty when it opened
+// nothing yet.
+func (q *Queries) ListPendingPromptOpenings(ctx context.Context, sessionID string) ([]ListPendingPromptOpeningsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listPendingPromptOpenings, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPendingPromptOpeningsRow
+	for rows.Next() {
+		var i ListPendingPromptOpeningsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.Opening,
+			&i.TurnStatus,
 		); err != nil {
 			return nil, err
 		}

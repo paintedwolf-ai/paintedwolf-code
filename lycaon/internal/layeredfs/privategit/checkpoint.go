@@ -115,9 +115,12 @@ func captureCheckpointGitState(
 	if err != nil {
 		return nil, err
 	}
-	leaseID, err := m.store.RetainForCheckpoint(checkpointID, reachableOIDs)
-	if err != nil {
-		return nil, err
+	var leaseID string
+	if len(reachableOIDs) > 0 {
+		leaseID, err = m.store.RetainForCheckpoint(checkpointID, reachableOIDs)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	branches := make(map[string]string)

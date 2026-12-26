@@ -40,6 +40,7 @@ func (c *Catalog) InvalidateProject(projectID string) {
 		c.Trees.invalidateTrees(root, nil, repochange.Epoch{})
 		c.Literals.cache.invalidate(root, nil)
 		c.Trees.invalidateContent(root)
+		c.Trees.invalidateDeclarations(root, nil)
 	}
 }
 
@@ -97,6 +98,7 @@ func (c *Catalog) invalidateRootContent(rootPath string, paths []string) string 
 	if rootPath != "" {
 		c.Literals.cache.invalidate(rootPath, paths)
 		c.Trees.invalidateContent(rootPath)
+		c.Trees.invalidateDeclarations(rootPath, paths)
 	}
 	return rootPath
 }

@@ -33,22 +33,9 @@ func TestAmbientRunStampsRowsAtCreation(t *testing.T) {
 	ambient, err := mgr.Ambient.StartAmbient(ctx, sess.ID, ref.ID, ref.Version)
 	testutil.FailErr(t, "StartAmbient failed", err)
 
-	if err := mgr.Transcript.StampAndAppendMessages(ctx, sess.ID, api.Message{
-		Role:    api.MessageRoleAssistant,
-		Content: "ambient turn",
-	}); err != nil {
-		testutil.FailErr(t, "StampAndAppendMessages failed", err)
-	}
-
-	msgs, err := store.Transcript.GetMessages(ctx, sess.ID)
-	testutil.FailErr(t, "store.GetMessages failed", err)
-	var stamped bool
-	for _, m := range msgs {
-		if m.Content == "ambient turn" && m.WorkflowRunID == ambient.ID {
-			stamped = true
-		}
-	}
-	if !stamped {
-		t.Fatalf("ambient run %q did not stamp its row at creation (rows=%d)", ambient.ID, len(msgs))
+	rows := []api.Message{{Role: api.MessageRoleAssistant, Content: "ambient turn"}}
+	testutil.FailErr(t, "stamp the row", mgr.Transcript.StampMessages(ctx, sess.ID, rows))
+	if rows[0].WorkflowRunID != ambient.ID {
+		t.Fatalf("workflow_run_id = %q, want the ambient run %q", rows[0].WorkflowRunID, ambient.ID)
 	}
 }

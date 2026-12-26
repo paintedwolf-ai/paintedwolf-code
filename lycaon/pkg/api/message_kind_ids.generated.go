@@ -59,6 +59,10 @@ const (
 	// open requirements. HostSignalID carries the closeout code; content is that
 	// code's catalog message.
 	MessageKindCloseoutBlocked MessageKind = "closeout_blocked"
+	// MessageKindPromptNotRestored tags the host's notice that a stop canceled a
+	// prompt whose stored text it cannot read. HostSignalID carries the notice
+	// code; content is that code's catalog message.
+	MessageKindPromptNotRestored MessageKind = "prompt_not_restored"
 )
 
 var allMessageKindValues = []MessageKind{
@@ -84,6 +88,7 @@ var allMessageKindValues = []MessageKind{
 	MessageKindWorkerAssignment,
 	MessageKindWorkerDecisionAnswer,
 	MessageKindCloseoutBlocked,
+	MessageKindPromptNotRestored,
 }
 
 // AllMessageKindValues returns every MessageKind in vocab order.
@@ -147,6 +152,7 @@ var messageKindExcludedFromModelHistory = map[MessageKind]bool{
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindCloseoutBlocked:           true,
+	MessageKindPromptNotRestored:         true,
 }
 
 // ExcludedFromModelHistory reports whether rows of kind k stay out of model
@@ -179,6 +185,7 @@ var messageKindHiddenFromPerson = map[MessageKind]bool{
 	MessageKindWorkerAssignment:          false,
 	MessageKindWorkerDecisionAnswer:      false,
 	MessageKindCloseoutBlocked:           false,
+	MessageKindPromptNotRestored:         false,
 }
 
 // HiddenFromPerson reports whether rows of kind k are kept from people: Den

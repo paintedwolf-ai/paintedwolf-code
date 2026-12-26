@@ -42,6 +42,28 @@ var persistenceSharedDirs = []invariants.Invariant{{
 			})
 		}
 	},
+}, {
+	Name:    "project-tree-removal-uses-verified-plan",
+	Claim:   "Only verified promotion cleanup and project storage teardown remove project trees.",
+	Anchors: []invariants.Anchor{invariants.Package("internal/project")},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/project/host_data.go:RemoveDraftScratch", Reason: "explicit deletion of draft storage"},
+		{Key: "internal/project/host_data.go:ReconcileHostStorage", Reason: "prunes storage after checking live project IDs"},
+		{Key: "internal/project/promotion_removal.go:remove", Reason: "binds the inspected entries and root identity to conditional removal"},
+	},
+	Check: func(r *invariants.Run) {
+		for _, f := range r.GoFiles(invariants.Production, "internal/project") {
+			r.RefsTo(f, f.Syntax(), func(ref invariants.Reference) {
+				r.ReportAt(ref.Pos, f.Site(ref.Pos), "project tree removal outside verified cleanup")
+			},
+				invariants.Identity{Pkg: "os", Name: "RemoveAll"},
+				invariants.Identity{Pkg: "os", Recv: "Root", Name: "RemoveAll"},
+				invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/bloblifecycle", Name: "RemoveTree"},
+				invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/fseffect", Name: "RemoveTreeGuarded"},
+				invariants.Identity{Pkg: "github.com/lycaon/lycaon/internal/fseffect", Recv: "TreeRemoval", Name: "Remove"},
+			)
+		}
+	},
 }}
 
 // Follow directory uses through local assignments and calls in the selected

@@ -10,6 +10,50 @@ import (
 	"database/sql"
 )
 
+const closeSubmissionsOfEndedTurnsForSession = `-- name: CloseSubmissionsOfEndedTurnsForSession :exec
+UPDATE prompt_submissions
+SET status = (
+        SELECT turns.status
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    result_json = (
+        SELECT turns.result_json
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    error = (
+        SELECT turns.error
+        FROM turn_submissions
+        JOIN turns ON turns.id = turn_submissions.turn_id
+        WHERE turn_submissions.submission_id = prompt_submissions.id
+    ),
+    completed_at = ?
+WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'running' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN turns ON turns.id = turn_submissions.turn_id
+    WHERE turn_submissions.submission_id = prompt_submissions.id
+      AND turns.status NOT IN (
+          -- codegen:TurnStatus.unpublished:start
+          'running', 'recovering'
+          -- codegen:TurnStatus.unpublished:end
+      )
+)
+`
+
+type CloseSubmissionsOfEndedTurnsForSessionParams struct {
+	CompletedAt sql.NullString `json:"completed_at"`
+	SessionID   string         `json:"session_id"`
+}
+
+func (q *Queries) CloseSubmissionsOfEndedTurnsForSession(ctx context.Context, arg CloseSubmissionsOfEndedTurnsForSessionParams) error {
+	_, err := q.db.ExecContext(ctx, closeSubmissionsOfEndedTurnsForSession, arg.CompletedAt, arg.SessionID)
+	return err
+}
+
 const completeFinalizingTurnAttemptsForSession = `-- name: CompleteFinalizingTurnAttemptsForSession :exec
 UPDATE turn_attempts
 SET status = 'complete', phase = 'complete', error = '', updated_at = ?, completed_at = ?
@@ -65,36 +109,6 @@ func (q *Queries) CompleteFinalizingTurnsForSession(ctx context.Context, arg Com
 	return err
 }
 
-const completeSubmissionsForRecoveredTurnsForSession = `-- name: CompleteSubmissionsForRecoveredTurnsForSession :exec
-UPDATE prompt_submissions
-SET status = 'complete',
-    result_json = (
-        SELECT turns.result_json
-        FROM turn_submissions
-        JOIN turns ON turns.id = turn_submissions.turn_id
-        WHERE turn_submissions.submission_id = prompt_submissions.id
-          AND turns.status = 'complete'
-    ),
-    error = '', completed_at = ?
-WHERE prompt_submissions.session_id = ? AND prompt_submissions.status = 'running' AND EXISTS (
-    SELECT 1
-    FROM turn_submissions
-    JOIN turns ON turns.id = turn_submissions.turn_id
-    WHERE turn_submissions.submission_id = prompt_submissions.id
-      AND turns.status = 'complete'
-)
-`
-
-type CompleteSubmissionsForRecoveredTurnsForSessionParams struct {
-	CompletedAt sql.NullString `json:"completed_at"`
-	SessionID   string         `json:"session_id"`
-}
-
-func (q *Queries) CompleteSubmissionsForRecoveredTurnsForSession(ctx context.Context, arg CompleteSubmissionsForRecoveredTurnsForSessionParams) error {
-	_, err := q.db.ExecContext(ctx, completeSubmissionsForRecoveredTurnsForSession, arg.CompletedAt, arg.SessionID)
-	return err
-}
-
 const interruptRunningTurnAttemptsForSession = `-- name: InterruptRunningTurnAttemptsForSession :exec
 UPDATE turn_attempts
 SET status = 'interrupted', error = 'host stopped during turn execution',
@@ -112,6 +126,24 @@ type InterruptRunningTurnAttemptsForSessionParams struct {
 
 func (q *Queries) InterruptRunningTurnAttemptsForSession(ctx context.Context, arg InterruptRunningTurnAttemptsForSessionParams) error {
 	_, err := q.db.ExecContext(ctx, interruptRunningTurnAttemptsForSession, arg.UpdatedAt, arg.CompletedAt, arg.SessionID)
+	return err
+}
+
+const interruptTurnsOfCanceledSubmissions = `-- name: InterruptTurnsOfCanceledSubmissions :exec
+UPDATE turns
+SET status = 'interrupted', error = 'stopped before it ran again', revision = revision + 1,
+    updated_at = ?1, completed_at = ?1
+WHERE status = 'recovering' AND EXISTS (
+    SELECT 1
+    FROM turn_submissions
+    JOIN prompt_submissions ON prompt_submissions.id = turn_submissions.submission_id
+    WHERE turn_submissions.turn_id = turns.id AND prompt_submissions.status = 'canceled'
+)
+`
+
+// A canceled prompt never runs again, so neither does the turn it had opened.
+func (q *Queries) InterruptTurnsOfCanceledSubmissions(ctx context.Context, stamp string) error {
+	_, err := q.db.ExecContext(ctx, interruptTurnsOfCanceledSubmissions, stamp)
 	return err
 }
 

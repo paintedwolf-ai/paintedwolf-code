@@ -12,9 +12,12 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 )
 
 // collectedWorker is a worker that published one checkpoint, cp-<name>.
@@ -226,6 +229,778 @@ func TestCollectionRemovesNothingWhileARecordIsUnreadable(t *testing.T) {
 					t.Errorf("collection changed %s", file)
 				}
 			}
+		})
+	}
+}
+
+func reopenRecoveryStores(t *testing.T, fx *recoveryFixture, boot string) (*checkpoint.Store, *privategit.Manager, *recovery.Coordinator, error) {
+	t.Helper()
+	cpStore, err := checkpoint.NewStore(filepath.Join(fx.baseDir, "cpstore"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	gitMgr, err := privategit.NewManager(privategit.ManagerConfig{
+		BackingDir: filepath.Join(fx.baseDir, "privategit"),
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	coord, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
+		RootDir:         filepath.Join(fx.baseDir, "recovery"),
+		CheckpointStore: cpStore,
+		GitStore:        gitMgr.Store(),
+		GitManager:      gitMgr,
+		CurrentBootID:   boot,
+		MountReconciler: recovery.ConnectionReconciler{},
+	})
+	return cpStore, gitMgr, coord, err
+}
+
+func assertDiskAndInventoryMatch(t *testing.T, cpStore *checkpoint.Store, coord *recovery.Coordinator, recordsDir string, wantCheckpoints map[string]bool) {
+	t.Helper()
+	want := sortedKeys(wantCheckpoints)
+	storeDir := cpStore.RootDir()
+	inv, err := coord.LoadInventory()
+	testutil.FailErr(t, "load inventory", err)
+	invIDs := map[string]bool{}
+	for _, entry := range inv.Entries {
+		if entry.CheckpointID != "" {
+			invIDs[entry.CheckpointID] = true
+		}
+	}
+	for what, listed := range map[string][]string{
+		"checkpoint folders": storedNames(t, filepath.Join(storeDir, "checkpoints"), ""),
+		"retention records":  storedNames(t, filepath.Join(storeDir, "retention"), ".json"),
+		"landing receipts":   storedNames(t, filepath.Join(recordsDir, "landings"), ".json"),
+		"inventory entries":  sortedKeys(invIDs),
+	} {
+		if !slices.Equal(listed, want) {
+			t.Errorf("%s = %v, want %v", what, listed, want)
+		}
+	}
+	for id := range wantCheckpoints {
+		if _, err := cpStore.LoadManifest(id); err != nil {
+			t.Errorf("checkpoint %s is not whole: %v", id, err)
+		}
+	}
+}
+
+func publishGitCommitInView(t *testing.T, fx *recoveryFixture, workerID, viewID, checkpointID string, commitRetention bool) *privategit.CheckpointGitState {
+	t.Helper()
+	ctx := t.Context()
+	view, err := fx.mountedAdp.Prepare(ctx, fx.prepareRequest(viewID))
+	testutil.FailErr(t, "prepare view", err)
+	testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, workerID, fx.gitMgr))
+	_, err = view.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // "+checkpointID+"\n"), 0o644)
+	testutil.FailErr(t, "write app.go", err)
+	commitOnBranch(t, privategit.NewGitExecutor(fx.gitMgr, view.ViewID), "feat-"+checkpointID, "app.go")
+	cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, checkpointID)
+	testutil.FailErr(t, "capture git state", err)
+	if commitRetention {
+		pub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
+			Core: view.Core, Store: fx.cpStore, WorkerID: workerID, TaskID: "task", ProjectID: "project", SourceGeneration: "gen-1",
+			SelectedRoots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: fx.trunkDir, IsPrimary: true}},
+			Callbacks: checkpoint.BarrierCallbacks{
+				CommitRetention: func(ctx context.Context, id string, blobs, gitObjects []string) error {
+					return fx.coord.CommitCheckpointRetention(ctx, workerID, id, blobs, gitObjects, nil)
+				},
+			},
+		})
+		testutil.FailErr(t, "new publisher", err)
+		_, err = pub.Publish(ctx, checkpoint.PublishRequest{
+			CheckpointID: checkpointID,
+			PrivateGit: checkpoint.PrivateGitSnapshot{
+				HeadRef: cpGit.HeadSymbolic, Refs: cpGit.Refs, RetainedObjects: cpGit.Artifact.ReachableOIDs,
+			},
+		})
+		testutil.FailErr(t, "publish", err)
+		testutil.FailErr(t, "save journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+			FormatVersion: recovery.FormatVersion, WorkerID: workerID, ViewID: view.ViewID, TaskID: "task", ProjectID: "project",
+			AdapterID: fx.mountedAdp.ID(), LastPublishedCheckpointID: checkpointID,
+		}))
+		testutil.FailErr(t, "record landing", fx.coord.RecordCheckpointLanded(recovery.LandingReceipt{
+			CheckpointID: checkpointID, WorkerID: workerID, ProjectID: "project",
+		}))
+	}
+	_, err = fx.mountedAdp.Release(ctx, view.ViewID)
+	testutil.FailErr(t, "release view", err)
+	testutil.FailErr(t, "release private git view", fx.gitMgr.ReleaseView(view.ViewID))
+	return cpGit
+}
+
+func TestCollectionRemovalRefusedAtEachStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("checkpoint_folder", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		for _, w := range collectedWorkers() {
+			publishCollectedWorker(t, fx, w)
+		}
+		for _, name := range []string{"first", "second", "third"} {
+			testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
+		}
+		storeDir := fx.cpStore.RootDir()
+		recordsDir := filepath.Join(fx.baseDir, "recovery")
+		lockedDir := filepath.Join(storeDir, "checkpoints", "cp-second")
+		testutil.FailErr(t, "chmod cp-second read-only", os.Chmod(lockedDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(lockedDir, 0o700) })
+
+		report, err := fx.coord.CollectGarbage(t.Context())
+		if err == nil {
+			t.Fatalf("CollectGarbage err = nil, want removal refusal error for cp-second")
+		}
+		if !slices.Contains(report.CollectedCheckpoints, "cp-third") {
+			t.Errorf("CollectedCheckpoints = %v, want cp-third collected", report.CollectedCheckpoints)
+		}
+		// cp-second could not be removed, so cp-second and its parent cp-first stay whole alongside cp-apart.
+		kept := map[string]bool{"cp-first": true, "cp-second": true, "cp-apart": true}
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, recordsDir, kept)
+
+		testutil.FailErr(t, "restore cp-second permissions", os.Chmod(lockedDir, 0o700))
+		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores", err)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
+
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect after restoring permissions", err)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, map[string]bool{"cp-apart": true})
+	})
+
+	t.Run("blob", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		for _, w := range collectedWorkers() {
+			publishCollectedWorker(t, fx, w)
+		}
+		testutil.FailErr(t, "release apart", fx.coord.ReleaseWorkerResult("apart"))
+		blobsDir := filepath.Join(fx.cpStore.RootDir(), "blobs")
+		recordsDir := filepath.Join(fx.baseDir, "recovery")
+		testutil.FailErr(t, "chmod blobs read-only", os.Chmod(blobsDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(blobsDir, 0o700) })
+
+		if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
+			t.Fatalf("CollectGarbage err = nil, want blob removal refusal error")
+		}
+		kept := map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true}
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, recordsDir, kept)
+
+		testutil.FailErr(t, "restore blobs permissions", os.Chmod(blobsDir, 0o700))
+		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores", err)
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect after restoring blobs permissions", err)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, kept)
+	})
+
+	t.Run("landing_receipt", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		for _, w := range collectedWorkers() {
+			publishCollectedWorker(t, fx, w)
+		}
+		testutil.FailErr(t, "release apart", fx.coord.ReleaseWorkerResult("apart"))
+		recordsDir := filepath.Join(fx.baseDir, "recovery")
+		landingsDir := filepath.Join(recordsDir, "landings")
+		testutil.FailErr(t, "chmod landings read-only", os.Chmod(landingsDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(landingsDir, 0o700) })
+
+		if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
+			t.Fatalf("CollectGarbage err = nil, want landing receipt removal refusal error")
+		}
+		if _, err := os.Stat(filepath.Join(landingsDir, "cp-apart.json")); err != nil {
+			t.Fatalf("expected cp-apart landing receipt to remain after refusal: %v", err)
+		}
+
+		testutil.FailErr(t, "restore landings permissions", os.Chmod(landingsDir, 0o700))
+		cpStore2, _, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores", err)
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect after restoring landings permissions", err)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, recordsDir, map[string]bool{"cp-first": true, "cp-second": true, "cp-third": true})
+	})
+
+	t.Run("git_lease_release", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cpGit := publishGitCommitInView(t, fx, "w-git", "view-git-refuse", "cp-git-refuse", true)
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		if leases := storedNames(t, leasesDir, ".json"); len(leases) != 1 || leases[0] != cpGit.Artifact.LeaseID {
+			t.Fatalf("leases = %v, want single lease [%s]", leases, cpGit.Artifact.LeaseID)
+		}
+
+		testutil.FailErr(t, "chmod leases read-only", os.Chmod(leasesDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o700) })
+		// Releasing the worker result does not touch checkpoint leases, so nothing else is held up.
+		testutil.FailErr(t, "release worker result while leases read-only", fx.coord.ReleaseWorkerResult("w-git"))
+		if _, err := fx.coord.CollectGarbage(t.Context()); err == nil {
+			t.Fatalf("CollectGarbage err = nil, want lease removal refusal error")
+		}
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after refused lease removal = %d, want 1", got)
+		}
+
+		testutil.FailErr(t, "restore leases permissions", os.Chmod(leasesDir, 0o700))
+		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores", err)
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect after restore", err)
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+			t.Errorf("ActiveLeases = %d, want 0", got)
+		}
+		if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
+			t.Errorf("RetainedObjects = %d, want 0", got)
+		}
+	})
+
+	t.Run("backing_folder_refused_keeps_git_object_and_checkpoint", func(t *testing.T) {
+		t.Parallel()
+		testBackingFolderRefusalKeepsGitCheckpoint(t)
+	})
+
+	t.Run("checkpoint_move_refused_keeps_git_object_and_checkpoint", func(t *testing.T) {
+		t.Parallel()
+		testCheckpointMoveRefusalKeepsGitCheckpoint(t)
+	})
+}
+
+func testBackingFolderRefusalKeepsGitCheckpoint(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	fx := newRecoveryFixture(t)
+	cpGit := publishGitCommitInView(t, fx, "w-git-backing", "view-git-backing", "cp-git-backing", true)
+	backingDir := filepath.Join(fx.baseDir, "backing-git-refused")
+	testutil.FailErr(t, "mkdir backing", os.MkdirAll(backingDir, 0o700))
+	testutil.FailErr(t, "seed backing file", os.WriteFile(filepath.Join(backingDir, "data"), []byte("keep"), 0o600))
+	j, err := fx.coord.LoadWorkerJournal("w-git-backing")
+	testutil.FailErr(t, "load journal", err)
+	j.BackingDir = backingDir
+	testutil.FailErr(t, "save journal with backing dir", fx.coord.SaveWorkerJournal(j))
+
+	testutil.FailErr(t, "chmod backing read-only", os.Chmod(backingDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(backingDir, 0o700) })
+	if err := fx.coord.ReleaseWorkerResult("w-git-backing"); err == nil {
+		t.Fatal("ReleaseWorkerResult err = nil, want backing dir removal error")
+	}
+	_, err = fx.coord.CollectGarbage(ctx)
+	testutil.FailErr(t, "collect while backing removal refused", err)
+
+	cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+	testutil.FailErr(t, "reopen stores", err)
+	if _, err := coord2.VerifyCheckpointReconstructible(ctx, "cp-git-backing"); err != nil {
+		t.Fatalf("VerifyCheckpointReconstructible after backing refusal: %v", err)
+	}
+	for _, oid := range cpGit.Artifact.ReachableOIDs {
+		if !gitMgr2.Store().HasObject(oid) {
+			t.Fatalf("expected git object %s retained while checkpoint lives", oid)
+		}
+	}
+
+	testutil.FailErr(t, "restore backing permissions", os.Chmod(backingDir, 0o700))
+	testutil.FailErr(t, "release after restore", coord2.ReleaseWorkerResult("w-git-backing"))
+	_, err = coord2.CollectGarbage(ctx)
+	testutil.FailErr(t, "collect after restore", err)
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+		t.Errorf("ActiveLeases = %d, want 0", got)
+	}
+	if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
+		t.Errorf("RetainedObjects = %d, want 0", got)
+	}
+}
+
+func testCheckpointMoveRefusalKeepsGitCheckpoint(t *testing.T) {
+	t.Helper()
+	ctx := t.Context()
+	fx := newRecoveryFixture(t)
+	cpGit := publishGitCommitInView(t, fx, "w-git-move", "view-git-move", "cp-git-move", true)
+	testutil.FailErr(t, "release worker result", fx.coord.ReleaseWorkerResult("w-git-move"))
+
+	checkpointsDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints")
+	testutil.FailErr(t, "chmod checkpoints read-only", os.Chmod(checkpointsDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(checkpointsDir, 0o700) })
+	if _, err := fx.coord.CollectGarbage(ctx); err == nil {
+		t.Fatal("CollectGarbage err = nil, want checkpoint move refusal error")
+	}
+
+	cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+	testutil.FailErr(t, "reopen stores", err)
+	if _, err := coord2.VerifyCheckpointReconstructible(ctx, "cp-git-move"); err != nil {
+		t.Fatalf("VerifyCheckpointReconstructible after move refusal: %v", err)
+	}
+	for _, oid := range cpGit.Artifact.ReachableOIDs {
+		if !gitMgr2.Store().HasObject(oid) {
+			t.Fatalf("expected git object %s retained while checkpoint lives", oid)
+		}
+	}
+
+	testutil.FailErr(t, "restore checkpoints permissions", os.Chmod(checkpointsDir, 0o700))
+	_, err = coord2.CollectGarbage(ctx)
+	testutil.FailErr(t, "collect after restore", err)
+	assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+		t.Errorf("ActiveLeases = %d, want 0", got)
+	}
+	if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
+		t.Errorf("RetainedObjects = %d, want 0", got)
+	}
+}
+
+func TestCollectionUnreferencedChildManifestUnreadable(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	for _, w := range collectedWorkers() {
+		publishCollectedWorker(t, fx, w)
+	}
+	for _, name := range []string{"first", "second", "third"} {
+		testutil.FailErr(t, "release "+name, fx.coord.ReleaseWorkerResult(name))
+	}
+	storeDir := fx.cpStore.RootDir()
+	recordsDir := filepath.Join(fx.baseDir, "recovery")
+	badManifest := filepath.Join(storeDir, "checkpoints", "cp-second", "manifest.json")
+	testutil.FailErr(t, "drop manifest", os.Remove(badManifest))
+	testutil.FailErr(t, "corrupt manifest", os.WriteFile(badManifest, []byte("{"), 0o600))
+	before := treeContent(t, storeDir, recordsDir)
+
+	_, err := fx.coord.CollectGarbage(t.Context())
+	if err == nil || !strings.Contains(err.Error(), "cp-second") {
+		t.Fatalf("CollectGarbage err = %v, want error naming cp-second", err)
+	}
+	after := treeContent(t, storeDir, recordsDir)
+	for file, content := range before {
+		if after[file] != content {
+			t.Errorf("collection modified %s while unreferenced child manifest was unreadable", file)
+		}
+	}
+}
+
+func TestCheckpointGitLeaseSingleAndReconciledOnReopen(t *testing.T) {
+	t.Parallel()
+
+	t.Run("single_lease_across_capture_and_claim", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cpGit := publishGitCommitInView(t, fx, "w-single", "view-single", "cp-single", true)
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		leases := storedNames(t, leasesDir, ".json")
+		if len(leases) != 1 || leases[0] != cpGit.Artifact.LeaseID {
+			t.Fatalf("leases = %v, want single lease [%s]", leases, cpGit.Artifact.LeaseID)
+		}
+		claims, err := fx.coord.ListClaims()
+		testutil.FailErr(t, "list claims", err)
+		if len(claims) != 1 || claims[0].Kind != recovery.ClaimCheckpoint || claims[0].HolderID != "cp-single" {
+			t.Fatalf("claims = %+v, want checkpoint claim for cp-single", claims)
+		}
+
+		testutil.FailErr(t, "release worker", fx.coord.ReleaseWorkerResult("w-single"))
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases after release before checkpoint removal = %d, want 1", got)
+		}
+		_, err = fx.coord.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect", err)
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases after collect = %d, want 0", got)
+		}
+		if got := fx.gitMgr.Store().Metrics().RetainedObjects; got != 0 {
+			t.Errorf("RetainedObjects after collect = %d, want 0", got)
+		}
+		assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	})
+
+	t.Run("stop_between_capture_and_claim_reconciled_on_reopen", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cpGit := publishGitCommitInView(t, fx, "w-stop", "view-stop", "cp-abandoned", false)
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 1 {
+			t.Fatalf("ActiveLeases before reopen = %d, want 1 (%s)", got, cpGit.Artifact.LeaseID)
+		}
+		if got := fx.gitMgr.Store().Metrics().RetainedObjects; got == 0 {
+			t.Fatalf("expected retained git objects before reopen")
+		}
+
+		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores", err)
+		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases after reopen = %d, want 0", got)
+		}
+		if leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json"); len(leases) != 0 {
+			t.Fatalf("persisted leases after reopen = %v, want empty", leases)
+		}
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect after reopen", err)
+		if got := gitMgr2.Store().Metrics().RetainedObjects; got != 0 {
+			t.Errorf("RetainedObjects after collect = %d, want 0", got)
+		}
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
+	})
+
+	t.Run("preexisting_leaked_lease_cleared_while_live_kept", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cpGit := publishGitCommitInView(t, fx, "w-live", "view-live", "cp-live", true)
+		leakedID, err := fx.gitMgr.Store().RetainForCheckpoint("cp-already-gone", cpGit.Artifact.ReachableOIDs)
+		testutil.FailErr(t, "create leaked lease", err)
+		// Simulate a pre-existing duplicate checkpoint lease for the live checkpoint.
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		dupLease := filepath.Join(leasesDir, "lease-checkpoint-000099.json")
+		dupRaw := fmt.Sprintf(`{"format_version":1,"id":"lease-checkpoint-000099","kind":"checkpoint","holder":"cp-live","oids":[%q]}`, cpGit.Artifact.ReachableOIDs[0])
+		testutil.FailErr(t, "write duplicate live lease", os.WriteFile(dupLease, []byte(dupRaw), 0o600))
+
+		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores", err)
+		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
+		if !slices.Equal(leases, []string{cpGit.Artifact.LeaseID}) {
+			t.Fatalf("leases after reopen = %v, want only live lease [%s] (leaked %s and duplicate lease-checkpoint-000099 removed)", leases, cpGit.Artifact.LeaseID, leakedID)
+		}
+		assertDiskAndInventoryMatch(t, cpStore2, coord2, filepath.Join(fx.baseDir, "recovery"), map[string]bool{"cp-live": true})
+	})
+
+	t.Run("empty_git_capture_creates_no_lease", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		ctx := t.Context()
+		emptyTrunk := filepath.Join(fx.baseDir, "empty-trunk")
+		testutil.FailErr(t, "mkdir empty trunk", os.MkdirAll(emptyTrunk, 0o755))
+		gittest.Init(t, emptyTrunk)
+		view, err := fx.mountedAdp.Prepare(ctx, adapter.PrepareRequest{
+			ViewID:     "view-empty-git",
+			BackingDir: filepath.Join(fx.baseDir, "backing-view-empty-git"),
+			RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+			Grants: []adapter.RootGrant{
+				{RootID: "primary", Label: "primary", SourcePath: emptyTrunk, IsPrimary: true},
+			},
+		})
+		testutil.FailErr(t, "prepare view", err)
+		testutil.FailErr(t, "bind private git", fx.mountedAdp.BindPrivateGit(view.ViewID, "w-empty", fx.gitMgr))
+		_, err = privategit.NewGitExecutor(fx.gitMgr, view.ViewID).Run(ctx, ".", "status")
+		testutil.FailErr(t, "git status to initialize unborn repo", err)
+		cpGit, err := fx.gitMgr.CaptureCheckpointGitState(ctx, view.ViewID, "cp-empty-git")
+		testutil.FailErr(t, "capture empty git state", err)
+		_, err = fx.mountedAdp.Release(ctx, view.ViewID)
+		testutil.FailErr(t, "release view", err)
+		testutil.FailErr(t, "release private git view", fx.gitMgr.ReleaseView(view.ViewID))
+		if len(cpGit.Artifact.ReachableOIDs) != 0 {
+			t.Fatalf("ReachableOIDs = %v, want empty when no objects exist", cpGit.Artifact.ReachableOIDs)
+		}
+		if cpGit.Artifact.LeaseID != "" {
+			t.Fatalf("LeaseID = %q, want empty when no objects exist", cpGit.Artifact.LeaseID)
+		}
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases = %d, want 0", got)
+		}
+	})
+
+	t.Run("unreadable_lease_refuses_reconcile_and_keeps_all_leases", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cpGit := publishGitCommitInView(t, fx, "w-unreadable", "view-unreadable", "cp-unreadable", false)
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		badLease := filepath.Join(leasesDir, "lease-checkpoint-999999.json")
+		testutil.FailErr(t, "write corrupt lease", os.WriteFile(badLease, []byte("{"), 0o600))
+
+		if err := fx.gitMgr.Store().ReleaseOrphanedCheckpointLeases(func(_ string) (bool, error) {
+			return false, nil
+		}); !errors.Is(err, privategit.ErrCorruptObjectStore) {
+			t.Fatalf("ReleaseOrphanedCheckpointLeases err = %v, want ErrCorruptObjectStore", err)
+		}
+		// Startup succeeds despite the unreadable lease, while preserving all leases and refusing GC.
+		_, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-2")
+		testutil.FailErr(t, "reopen stores with unreadable lease", err)
+		if _, gcErr := coord2.CollectGarbage(t.Context()); !errors.Is(gcErr, privategit.ErrCorruptObjectStore) {
+			t.Fatalf("CollectGarbage err = %v, want ErrCorruptObjectStore while lease is unreadable", gcErr)
+		}
+		leases := storedNames(t, leasesDir, ".json")
+		if !slices.Contains(leases, cpGit.Artifact.LeaseID) || !slices.Contains(leases, "lease-checkpoint-999999") {
+			t.Fatalf("leases after unreadable-lease startup = %v, want both leases preserved", leases)
+		}
+		if got := gitMgr2.Store().Metrics().RetainedObjects; got == 0 {
+			t.Fatalf("expected git objects retained while lease is unreadable")
+		}
+	})
+}
+
+func TestReleaseWorkerResultKeepsJournalWhenBackingDirRemovalFails(t *testing.T) {
+	t.Parallel()
+	fx := newRecoveryFixture(t)
+	backingDir := filepath.Join(fx.baseDir, "backing-w-refused")
+	nestedDir := filepath.Join(backingDir, "nested")
+	testutil.FailErr(t, "mkdir nested backing", os.MkdirAll(nestedDir, 0o755))
+	testutil.FailErr(t, "write nested file", os.WriteFile(filepath.Join(nestedDir, "keep.txt"), []byte("keep"), 0o644))
+	testutil.FailErr(t, "save journal", fx.coord.SaveWorkerJournal(recovery.WorkerLifecycleJournal{
+		FormatVersion: recovery.FormatVersion,
+		WorkerID:      "w-backing-refused",
+		ViewID:        "view-backing-refused",
+		TaskID:        "task-backing-refused",
+		ProjectID:     "project",
+		AdapterID:     fx.mountedAdp.ID(),
+		BackingDir:    backingDir,
+	}))
+
+	// Lock nestedDir so os.RemoveAll(backingDir) fails on the first release.
+	testutil.FailErr(t, "chmod nestedDir 0555", os.Chmod(nestedDir, 0o555))
+	t.Cleanup(func() { _ = os.Chmod(nestedDir, 0o755) })
+
+	if err := fx.coord.ReleaseWorkerResult("w-backing-refused"); err == nil {
+		t.Fatal("expected ReleaseWorkerResult to fail when BackingDir cannot be removed")
+	}
+	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); err != nil {
+		t.Fatalf("journal should remain after failed BackingDir removal, got err=%v", err)
+	}
+
+	// Restore permissions; the second release removes both BackingDir and the journal.
+	testutil.FailErr(t, "restore nestedDir 0755", os.Chmod(nestedDir, 0o755))
+	testutil.FailErr(t, "second ReleaseWorkerResult", fx.coord.ReleaseWorkerResult("w-backing-refused"))
+	if _, err := os.Stat(backingDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("BackingDir stat after second release err = %v, want os.ErrNotExist", err)
+	}
+	if _, err := fx.coord.LoadWorkerJournal("w-backing-refused"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("journal after second release err = %v, want os.ErrNotExist", err)
+	}
+}
+
+func TestOldClaimReleaseDoesNotDropNewCheckpointsReusedLease(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	t.Run("checkpoint_claim_with_reused_lease_number", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cp1 := publishGitCommitInView(t, fx, "w-old", "view-old", "cp-old", true)
+		oldLeaseID := cp1.Artifact.LeaseID
+		if oldLeaseID == "" {
+			t.Fatal("expected cp-old lease")
+		}
+
+		// Record the old lease number in the claim file too (matching pre-existing stored claims),
+		// then remove the old checkpoint and its lease while the old claim file stays behind.
+		retentionDir := filepath.Join(fx.baseDir, "recovery", "retention")
+		claimPath := filepath.Join(retentionDir, "claim-cp-cp-old.json")
+		rawClaim, err := os.ReadFile(claimPath)
+		testutil.FailErr(t, "read old claim", err)
+		withLegacyLease := strings.Replace(string(rawClaim), `"holder_id": "cp-old"`, fmt.Sprintf(`"holder_id": "cp-old", "git_lease_id": %q`, oldLeaseID), 1)
+		testutil.FailErr(t, "write legacy git_lease_id", os.WriteFile(claimPath, []byte(withLegacyLease), 0o600))
+		testutil.FailErr(t, "remove old checkpoint", fx.cpStore.RemoveCheckpoint("cp-old"))
+		testutil.FailErr(t, "release old lease", fx.gitMgr.Store().ReleaseLease(oldLeaseID))
+		if got := fx.gitMgr.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("old lease should be gone before reopen, got ActiveLeases=%d", got)
+		}
+
+		// Reopen stores anew (nextLease starts from remaining files),
+		// and create a new checkpoint that gets the exact same lease number.
+		cpStore2, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-reopen")
+		testutil.FailErr(t, "reopen stores", err)
+		fx2 := &recoveryFixture{
+			baseDir:    fx.baseDir,
+			trunkDir:   fx.trunkDir,
+			cpStore:    cpStore2,
+			gitMgr:     gitMgr2,
+			coord:      coord2,
+			mountedAdp: fx.mountedAdp,
+		}
+		cp2 := publishGitCommitInView(t, fx2, "w-new", "view-new", "cp-new", true)
+		if cp2.Artifact.LeaseID != oldLeaseID {
+			t.Fatalf("new checkpoint lease = %q, want reused %q to exercise collision", cp2.Artifact.LeaseID, oldLeaseID)
+		}
+
+		// Releasing the old claim must NOT release cp-new's lease.
+		testutil.FailErr(t, "release old claim", coord2.ReleaseClaim("claim-cp-cp-old"))
+		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
+		if !slices.Equal(leases, []string{cp2.Artifact.LeaseID}) {
+			t.Fatalf("leases after old claim release = %v, want [%s] kept for cp-new", leases, cp2.Artifact.LeaseID)
+		}
+
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "collect garbage", err)
+		for _, oid := range cp2.Artifact.ReachableOIDs {
+			if !gitMgr2.Store().HasObject(oid) {
+				t.Errorf("cp-new git object %s was deleted after releasing old claim", oid)
+			}
+		}
+	})
+
+	t.Run("stacked_child_claim_with_reused_lease_number", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cp1 := publishGitCommitInView(t, fx, "w-parent", "view-parent", "cp-parent", true)
+		oldStackedLease, err := fx.gitMgr.Store().RetainForStackedChild("w-child-old", "cp-parent", cp1.Artifact.ReachableOIDs)
+		testutil.FailErr(t, "retain old stacked child", err)
+		testutil.FailErr(t, "acquire old stacked claim", fx.coord.AcquireClaim(recovery.RetentionClaim{
+			ClaimID:       "claim-stacked-w-child-old-cp-parent",
+			Kind:          recovery.ClaimStackedChild,
+			HolderID:      "w-child-old",
+			WorkerID:      "w-child-old",
+			CheckpointIDs: []string{"cp-parent"},
+			GitObjects:    cp1.Artifact.ReachableOIDs,
+			GitLeaseID:    oldStackedLease,
+		}))
+
+		retentionDir := filepath.Join(fx.baseDir, "recovery", "retention")
+		testutil.FailErr(t, "chmod retention 0555", os.Chmod(retentionDir, 0o555))
+		t.Cleanup(func() { _ = os.Chmod(retentionDir, 0o755) })
+		if err := fx.coord.ReleaseClaim("claim-stacked-w-child-old-cp-parent"); err == nil {
+			t.Fatal("expected stacked ReleaseClaim to fail when retention dir is read-only")
+		}
+		testutil.FailErr(t, "restore retention 0755", os.Chmod(retentionDir, 0o755))
+
+		_, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-stacked")
+		testutil.FailErr(t, "reopen stores", err)
+		newStackedLease, err := gitMgr2.Store().RetainForStackedChild("w-child-new", "cp-parent", cp1.Artifact.ReachableOIDs)
+		testutil.FailErr(t, "retain new stacked child", err)
+		if newStackedLease != oldStackedLease {
+			t.Fatalf("new stacked lease = %q, want reused %q", newStackedLease, oldStackedLease)
+		}
+
+		testutil.FailErr(t, "release old stacked claim", coord2.ReleaseClaim("claim-stacked-w-child-old-cp-parent"))
+		leases := storedNames(t, filepath.Join(gitMgr2.Store().RootDir(), "leases"), ".json")
+		if !slices.Contains(leases, newStackedLease) {
+			t.Fatalf("leases = %v, want new stacked lease %s preserved", leases, newStackedLease)
+		}
+	})
+
+	t.Run("unreadable_leases_dir_fails_closed_and_reloads_after_repair", func(t *testing.T) {
+		t.Parallel()
+		fx := newRecoveryFixture(t)
+		cp := publishGitCommitInView(t, fx, "w-unreadable-rel", "view-unreadable-rel", "cp-unreadable-rel", true)
+		if cp.Artifact.LeaseID == "" {
+			t.Fatal("expected checkpoint lease")
+		}
+		stackedLease, err := fx.gitMgr.Store().RetainForStackedChild("w-child-unreadable", "cp-unreadable-rel", cp.Artifact.ReachableOIDs)
+		testutil.FailErr(t, "retain stacked child", err)
+		testutil.FailErr(t, "acquire stacked claim", fx.coord.AcquireClaim(recovery.RetentionClaim{
+			ClaimID:       "claim-stacked-w-child-unreadable-cp-unreadable-rel",
+			Kind:          recovery.ClaimStackedChild,
+			HolderID:      "w-child-unreadable",
+			WorkerID:      "w-child-unreadable",
+			CheckpointIDs: []string{"cp-unreadable-rel"},
+			GitObjects:    cp.Artifact.ReachableOIDs,
+			GitLeaseID:    stackedLease,
+		}))
+		leasesDir := filepath.Join(fx.gitMgr.Store().RootDir(), "leases")
+		testutil.FailErr(t, "chmod leases 0000", os.Chmod(leasesDir, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(leasesDir, 0o700) })
+
+		// Reopen while leases/ is unreadable: startup is non-fatal, so in-memory leases map is empty.
+		_, gitMgr2, coord2, err := reopenRecoveryStores(t, fx, "boot-unreadable-leases")
+		testutil.FailErr(t, "reopen with unreadable leases dir", err)
+
+		// ReleaseClaim on the stacked-child claim must fail closed and keep the claim while leases/ cannot be read.
+		if err := coord2.ReleaseClaim("claim-stacked-w-child-unreadable-cp-unreadable-rel"); err == nil {
+			t.Fatal("expected ReleaseClaim to fail closed while leases/ is unreadable")
+		}
+		// ReleaseWorkerResult on the checkpoint succeeds (does not touch leases), and CollectGarbage fails closed on leases/.
+		testutil.FailErr(t, "release worker result", coord2.ReleaseWorkerResult("w-unreadable-rel"))
+		if _, err := coord2.CollectGarbage(t.Context()); err == nil {
+			t.Fatal("expected CollectGarbage to fail closed while leases/ is unreadable")
+		}
+
+		// Repair permissions without restarting: ReleaseClaim and CollectGarbage reload from disk and drop all leases.
+		testutil.FailErr(t, "restore leases 0700", os.Chmod(leasesDir, 0o700))
+		testutil.FailErr(t, "ReleaseClaim after repair", coord2.ReleaseClaim("claim-stacked-w-child-unreadable-cp-unreadable-rel"))
+		_, err = coord2.CollectGarbage(t.Context())
+		testutil.FailErr(t, "CollectGarbage after repair", err)
+		if got := storedNames(t, leasesDir, ".json"); len(got) != 0 {
+			t.Fatalf("leases after repaired cleanup = %v, want empty", got)
+		}
+		if got := gitMgr2.Store().ActiveLeases(); got != 0 {
+			t.Fatalf("ActiveLeases after repaired cleanup = %d, want 0", got)
+		}
+		claims, err := coord2.ListClaims()
+		testutil.FailErr(t, "list claims after repaired cleanup", err)
+		if len(claims) != 0 {
+			t.Fatalf("claims after repaired cleanup = %+v, want empty", claims)
+		}
+	})
+}
+
+func TestRemoveCheckpointStopsAfterEachStepAndNextCleanupFinishes(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permissions")
+	}
+
+	steps := []string{"after_rename", "after_latest", "after_record", "during_delete", "refused_rename"}
+	for _, step := range steps {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			fx := newRecoveryFixture(t)
+			cpID := "cp-" + step
+			publishCollectedWorker(t, fx, collectedWorker{name: step, files: map[string]string{step + ".txt": "payload-" + step}})
+			testutil.FailErr(t, "release worker claim", fx.coord.ReleaseWorkerResult(step))
+
+			cpDir := filepath.Join(fx.cpStore.RootDir(), "checkpoints", cpID)
+			removingDir := filepath.Join(fx.cpStore.RootDir(), "removing")
+			stagedDir := filepath.Join(removingDir, cpID)
+			latestPath := filepath.Join(fx.cpStore.RootDir(), "latest")
+			retentionPath := filepath.Join(fx.cpStore.RootDir(), "retention", cpID+".json")
+
+			switch step {
+			case "refused_rename":
+				// Block atomic rename out of live checkpoints/.
+				testutil.FailErr(t, "chmod removing 0555", os.Chmod(removingDir, 0o555))
+				t.Cleanup(func() { _ = os.Chmod(removingDir, 0o755) })
+				report, err := fx.coord.CollectGarbage(t.Context())
+				if err == nil {
+					t.Fatal("expected CollectGarbage error when rename into removing/ is refused")
+				}
+				if !slices.Contains(report.RetainedCheckpoints, cpID) {
+					t.Fatalf("RetainedCheckpoints = %v, want %s kept whole when rename failed", report.RetainedCheckpoints, cpID)
+				}
+				m, mErr := fx.cpStore.ReadManifest(cpID)
+				if mErr != nil {
+					t.Fatalf("kept checkpoint manifest broken after refused rename: %v", mErr)
+				}
+				if len(m.Entries) == 0 {
+					t.Fatalf("kept checkpoint manifest has no entries")
+				}
+				for _, entry := range m.Entries {
+					if entry.Final.SHA256 != "" {
+						raw, bErr := fx.cpStore.ReadBlob(entry.Final.SHA256)
+						if bErr != nil || string(raw) != "payload-"+step {
+							t.Fatalf("kept checkpoint blob %s unreadable after refused rename: raw=%q err=%v", entry.Final.SHA256, string(raw), bErr)
+						}
+					}
+				}
+				if gotLatest, lErr := fx.cpStore.LatestCheckpointID(); lErr != nil || gotLatest != cpID {
+					t.Fatalf("latest after refused rename = (%q, %v), want %q", gotLatest, lErr, cpID)
+				}
+				testutil.FailErr(t, "restore removing 0755", os.Chmod(removingDir, 0o755))
+
+			case "after_rename":
+				// Simulate stopping right after Step 1 (rename to removing/), before latest/record/delete.
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+
+			case "after_latest":
+				// Simulate stopping after Step 2 (latest removed), before retention record & delete.
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+				testutil.FailErr(t, "remove latest", os.Remove(latestPath))
+
+			case "after_record":
+				// Simulate stopping after Step 3 (retention record removed), before delete.
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+				testutil.FailErr(t, "remove latest", os.Remove(latestPath))
+				testutil.FailErr(t, "remove retention", os.Remove(retentionPath))
+
+			case "during_delete":
+				// Simulate stopping mid-Step 4 (manifest inside removing/<id> deleted, folder still present).
+				testutil.FailErr(t, "stage rename", os.Rename(cpDir, stagedDir))
+				testutil.FailErr(t, "remove latest", os.Remove(latestPath))
+				testutil.FailErr(t, "remove retention", os.Remove(retentionPath))
+				testutil.FailErr(t, "partial delete inside removing", os.Remove(filepath.Join(stagedDir, "manifest.json")))
+			}
+
+			// Next cleanup finishes everything cleanly, latest included.
+			_, err := fx.coord.CollectGarbage(t.Context())
+			testutil.FailErr(t, "next CollectGarbage", err)
+
+			for _, gone := range []string{cpDir, stagedDir, latestPath, retentionPath} {
+				if _, sErr := os.Stat(gone); !errors.Is(sErr, os.ErrNotExist) {
+					t.Errorf("%s still present after next cleanup: err=%v", gone, sErr)
+				}
+			}
+			assertDiskAndInventoryMatch(t, fx.cpStore, fx.coord, filepath.Join(fx.baseDir, "recovery"), map[string]bool{})
 		})
 	}
 }

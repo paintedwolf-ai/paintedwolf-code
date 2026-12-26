@@ -68,7 +68,6 @@ func discoverFilesFromRoot(
 				return []DiscoveredFile{{
 					Path:        rel,
 					RevisionKey: FormatRevisionKey(info, stampOf(info)),
-					Size:        info.Size(),
 				}}, nil, false, nil, false, nil
 			}
 		}
@@ -165,7 +164,6 @@ func discoverFilesFromRoot(
 			out = append(out, DiscoveredFile{
 				Path:        childRel,
 				RevisionKey: FormatRevisionKey(fi, stampOf(fi)),
-				Size:        fi.Size(),
 			})
 		}
 	}

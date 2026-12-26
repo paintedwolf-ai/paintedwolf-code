@@ -182,7 +182,6 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		if err != nil {
 			return prepareError(toks, err)
 		}
-		s.connected.note(p, s.store.policy)
 		return s.executePlan(ctx, p)
 	})
 	if err == nil {
@@ -268,7 +267,10 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 			}
 		}
 		if p.Explain == 0 && len(p.Writes) != 0 {
-			return s.store.record(ctx, p, deps)
+			if err := s.store.record(ctx, p, deps); err != nil {
+				return err
+			}
+			return s.connected.noteTemp(ctx, &s.store, p)
 		}
 		return nil
 	}); err != nil {

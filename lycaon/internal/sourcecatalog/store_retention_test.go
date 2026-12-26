@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,13 +63,13 @@ func TestVacuumPreservesIdleStoreLastUse(t *testing.T) {
 	}
 	lastUsed := time.Now().Add(-time.Hour)
 	testutil.FailErr(t, "mark old store idle", os.Chtimes(old, lastUsed, lastUsed))
-	lastUsed = lastTreeUse(old)
+	lastUsed = mustLastTreeUse(t, old)
 	_, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
 	testutil.FailErr(t, "reclaim idle stores without eviction", err)
-	if got := lastTreeUse(old); !got.Equal(lastUsed) {
+	if got := mustLastTreeUse(t, old); !got.Equal(lastUsed) {
 		t.Fatalf("vacuum renewed idle store use: got %s, want %s", got, lastUsed)
 	}
-	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: treeStoreBytes(recent), vacuumPages: 2048})
+	removed, err := catalog.Trees.reconcileTreeStores(t.Context(), treeStorePolicy{retention: 24 * time.Hour, maxBytes: mustTreeStoreBytes(t, recent), vacuumPages: 2048})
 	testutil.FailErr(t, "reconcile old and recent stores", err)
 	if removed != 1 {
 		t.Fatalf("removed=%d, want one oldest idle store", removed)
@@ -315,4 +317,329 @@ func TestTruncateTreeWALDoesNotStallWritersBehindAPinnedReader(t *testing.T) {
 	testutil.FailErr(t, "shorten writer wait", err)
 	_, err = writer.ExecContext(ctx, "INSERT INTO rows_written VALUES (3)")
 	testutil.FailErr(t, "write after the checkpoint", err)
+}
+
+func TestReconcileRemovesParkedAndDetachedDeclarationStoreAndKeepsInUse(t *testing.T) {
+	ctx := t.Context()
+	treeDir := filepath.Join(t.TempDir(), "trees")
+	rootDetached := Root{ID: "detached", Path: t.TempDir()}
+	rootActive := Root{ID: "active", Path: t.TempDir()}
+	testutil.FailErr(t, "write detached file", os.WriteFile(filepath.Join(rootDetached.Path, "a.go"), []byte("DECL function Detached\n"), 0o600))
+	testutil.FailErr(t, "write active file", os.WriteFile(filepath.Join(rootActive.Path, "b.go"), []byte("DECL function Active\n"), 0o600))
+
+	ext := &countingDeclExtractor{}
+	cat1 := New()
+	cat1.Trees.treeDir = treeDir
+	t.Cleanup(func() { testutil.FailErr(t, "drain cat1", cat1.Drain(context.Background())) })
+
+	for _, root := range []Root{rootDetached, rootActive} {
+		_, err := cat1.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "p1",
+			Root:      root,
+			Scope:     FileScope{Audience: HumanAudience, IncludeHidden: true},
+			Extractor: ext,
+		})
+		testutil.FailErr(t, "warm declarations for "+root.ID, err)
+	}
+	detachedStore, err := cat1.Trees.declManager().StoreFor(ctx, rootKey("p1", rootDetached), "p1", rootDetached.ID, rootDetached.Path)
+	testutil.FailErr(t, "detached decl store", err)
+	activeStore, err := cat1.Trees.declManager().StoreFor(ctx, rootKey("p1", rootActive), "p1", rootActive.ID, rootActive.Path)
+	testutil.FailErr(t, "active decl store", err)
+	detachedFile := detachedStore.File()
+	activeFile := activeStore.File()
+
+	// Park the project, then detach rootDetached while nothing is in memory.
+	cat1.Trees.SuspendProjectStores("p1")
+	testutil.FailErr(t, "detach parked root", cat1.Trees.ReleaseTreeRoot(ctx, rootDetached.Path))
+	if _, statErr := os.Stat(detachedFile); statErr != nil {
+		t.Fatalf("expected detached declaration DB to still exist before retention pass: %v", statErr)
+	}
+
+	// Age both declaration files past retention before reopening.
+	old := time.Now().Add(-48 * time.Hour)
+	for _, file := range []string{detachedFile, activeFile} {
+		testutil.FailErr(t, "age decl db", os.Chtimes(file, old, old))
+	}
+
+	// Open a fresh catalog (restart) and use rootActive so last-use stamping runs.
+	cat2 := New()
+	cat2.Trees.treeDir = treeDir
+	t.Cleanup(func() { testutil.FailErr(t, "drain cat2", cat2.Drain(context.Background())) })
+
+	res, err := cat2.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1",
+		Root:      rootActive,
+		Scope:     FileScope{Audience: HumanAudience, IncludeHidden: true},
+		Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate active after restart", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "Active" {
+		t.Fatalf("active declarations = %+v, want [Active]", res.Rows)
+	}
+	if got := mustLastTreeUse(t, activeFile); !got.After(old.Add(time.Hour)) {
+		t.Fatalf("active declaration DB mtime not stamped on use: got %s, old %s", got, old)
+	}
+
+	removed, err := cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	testutil.FailErr(t, "reconcile aged declaration stores", err)
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	if _, statErr := os.Stat(detachedFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("detached declaration DB survived retention pass: %v", statErr)
+	}
+	if _, statErr := os.Stat(activeFile); statErr != nil {
+		t.Fatalf("active declaration DB was removed: %v", statErr)
+	}
+
+	// Even after parking cat2, the freshly stamped active declaration DB stays
+	// within retention.
+	cat2.Trees.SuspendProjectStores("p1")
+	removed, err = cat2.Trees.reconcileTreeStores(ctx, treeStorePolicy{retention: 24 * time.Hour, maxBytes: 1 << 30, vacuumPages: 2048})
+	testutil.FailErr(t, "reconcile recently-used parked declaration store", err)
+	if removed != 0 {
+		t.Fatalf("removed = %d, want 0 for recently-stamped declaration DB", removed)
+	}
+	if _, statErr := os.Stat(activeFile); statErr != nil {
+		t.Fatalf("recently-stamped declaration DB was removed: %v", statErr)
+	}
+}
+
+func TestReconcileEvictsTreeAndDeclarationStoresUnderOneSizeBudget(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	declDir, err := catalog.Trees.declarationDirPath()
+	testutil.FailErr(t, "declaration dir", err)
+	testutil.FailErr(t, "mkdir declarations", os.MkdirAll(declDir, 0o700))
+
+	treeFile := filepath.Join(catalog.Trees.treeDir, "recent-tree"+treeFileSuffix)
+	declFile := filepath.Join(declDir, "older-decl.db")
+	for _, file := range []string{treeFile, declFile} {
+		db, openErr := openTreeDB(ctx, file)
+		testutil.FailErr(t, "open store fixture", openErr)
+		_, execErr := db.ExecContext(ctx, "CREATE TABLE fixture(body BLOB); INSERT INTO fixture VALUES(zeroblob(65536)); PRAGMA wal_checkpoint(TRUNCATE)")
+		testutil.FailErr(t, "seed store fixture", execErr)
+		testutil.FailErr(t, "close store fixture", db.Close())
+	}
+	older := time.Now().Add(-2 * time.Hour)
+	newer := time.Now().Add(-10 * time.Minute)
+	testutil.FailErr(t, "timestamp older decl", os.Chtimes(declFile, older, older))
+	testutil.FailErr(t, "timestamp newer tree", os.Chtimes(treeFile, newer, newer))
+
+	// Single combined size budget fits only the newer tree store.
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+		retention:   24 * time.Hour,
+		maxBytes:    mustTreeStoreBytes(t, treeFile),
+		vacuumPages: 2048,
+	})
+	testutil.FailErr(t, "reconcile combined size budget", err)
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1", removed)
+	}
+	if _, statErr := os.Stat(declFile); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("older declaration DB should be evicted under shared size budget, stat err=%v", statErr)
+	}
+	if _, statErr := os.Stat(treeFile); statErr != nil {
+		t.Fatalf("newer tree DB should remain under shared size budget, stat err=%v", statErr)
+	}
+}
+
+func TestReleaseTreeRootReportsDeclarationDeleteFailure(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory write permission bits")
+	}
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	root := Root{ID: "r1", Path: t.TempDir()}
+	testutil.FailErr(t, "write source file", os.WriteFile(filepath.Join(root.Path, "main.go"), []byte("DECL function Main\n"), 0o600))
+
+	_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "p1",
+		Root:      root,
+		Scope:     FileScope{Audience: HumanAudience, IncludeHidden: true},
+		Extractor: &countingDeclExtractor{},
+	})
+	testutil.FailErr(t, "warm declarations", err)
+
+	declDir, err := catalog.Trees.declarationDirPath()
+	testutil.FailErr(t, "declaration dir", err)
+	testutil.FailErr(t, "chmod declarations dir read-only", os.Chmod(declDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(declDir, 0o700) })
+
+	if releaseErr := catalog.Trees.ReleaseTreeRoot(ctx, root.Path); releaseErr == nil {
+		t.Fatal("ReleaseTreeRoot returned nil error when declaration DB could not be unlinked")
+	}
+}
+
+func TestConcurrentDeclarationEnumerateAndReleaseOrReconcileDoNotDeadlock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	catalog := treeTestCatalog(t)
+	root := Root{ID: "r1", Path: t.TempDir()}
+	testutil.FailErr(t, "write source file", os.WriteFile(filepath.Join(root.Path, "main.go"), []byte("DECL function Main\n"), 0o600))
+	ext := &countingDeclExtractor{}
+
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				if ctx.Err() != nil {
+					return
+				}
+				_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+					ProjectID: "p1",
+					Root:      root,
+					Scope:     FileScope{Audience: HumanAudience, IncludeHidden: true},
+					Extractor: ext,
+				})
+				if err != nil && !errors.Is(err, pagedview.ErrExpired) && !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("EnumerateDeclarations unexpected error: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := catalog.Trees.ReleaseTreeRoot(ctx, root.Path); err != nil {
+				t.Errorf("ReleaseTreeRoot error: %v", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 20 {
+			if ctx.Err() != nil {
+				return
+			}
+			if _, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+				retention:   time.Nanosecond,
+				maxBytes:    1,
+				vacuumPages: 2048,
+			}); err != nil {
+				t.Errorf("reconcileTreeStores error: %v", err)
+				return
+			}
+		}
+	}()
+
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("deadlock or timeout racing EnumerateDeclarations with ReleaseTreeRoot and reconcileTreeStores")
+	}
+}
+
+func mustLastTreeUse(t *testing.T, file string) time.Time {
+	t.Helper()
+	lastUsed, _, err := statTreeStore(file)
+	testutil.FailErr(t, "stat tree store "+file, err)
+	return lastUsed
+}
+
+func mustTreeStoreBytes(t *testing.T, file string) int64 {
+	t.Helper()
+	_, size, err := statTreeStore(file)
+	testutil.FailErr(t, "stat tree store "+file, err)
+	return size
+}
+
+func TestReconcileKeepsStatFailureAndRemovesOldPeerForTreeAndDeclarationStores(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	declDir, err := catalog.Trees.declarationDirPath()
+	testutil.FailErr(t, "declaration dir", err)
+	testutil.FailErr(t, "mkdir declarations", os.MkdirAll(declDir, 0o700))
+
+	oldTree := filepath.Join(catalog.Trees.treeDir, "old-tree"+treeFileSuffix)
+	badTree := filepath.Join(catalog.Trees.treeDir, "bad-tree"+treeFileSuffix)
+	oldDecl := filepath.Join(declDir, "old-decl.db")
+	badDecl := filepath.Join(declDir, "bad-decl.db")
+
+	old := time.Now().Add(-48 * time.Hour)
+	for _, file := range []string{oldTree, oldDecl} {
+		db, openErr := openTreeDB(ctx, file)
+		testutil.FailErr(t, "open old store "+file, openErr)
+		testutil.FailErr(t, "close old store "+file, db.Close())
+		testutil.FailErr(t, "age old store "+file, os.Chtimes(file, old, old))
+	}
+	for _, bad := range []string{badTree, badDecl} {
+		testutil.FailErr(t, "create symlink loop "+bad, os.Symlink(filepath.Base(bad), bad))
+	}
+
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+		retention:   24 * time.Hour,
+		maxBytes:    1 << 30,
+		vacuumPages: 2048,
+	})
+	if err == nil {
+		t.Fatal("expected reconcileTreeStores to report stat errors for unreadable generations")
+	}
+	for _, bad := range []string{badTree, badDecl} {
+		if !strings.Contains(err.Error(), filepath.Base(bad)) {
+			t.Fatalf("expected error to mention %s, got: %v", filepath.Base(bad), err)
+		}
+		if _, lstatErr := os.Lstat(bad); lstatErr != nil {
+			t.Fatalf("expected stat-failing generation %s to be kept, lstat err=%v", bad, lstatErr)
+		}
+	}
+	if removed != 2 {
+		t.Fatalf("removed = %d, want 2 (old tree and old declaration peer)", removed)
+	}
+	for _, oldFile := range []string{oldTree, oldDecl} {
+		if _, statErr := os.Stat(oldFile); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected expired peer %s to be removed, stat err=%v", oldFile, statErr)
+		}
+	}
+}
+
+func TestCheckpointTreeStoreHandlesStatErrorsAndFailedCheckpointDoesNotExemptSizeEviction(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+
+	missing := filepath.Join(catalog.Trees.treeDir, "missing"+treeFileSuffix)
+	if err := checkpointTreeStore(ctx, missing, 2048); err != nil {
+		t.Fatalf("checkpointTreeStore on missing file = %v, want nil", err)
+	}
+	if _, statErr := os.Stat(missing); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("checkpointTreeStore created missing file: %v", statErr)
+	}
+
+	bad := filepath.Join(catalog.Trees.treeDir, "bad-checkpoint"+treeFileSuffix)
+	testutil.FailErr(t, "create symlink loop", os.Symlink(filepath.Base(bad), bad))
+	if err := checkpointTreeStore(ctx, bad, 2048); err == nil {
+		t.Fatal("expected checkpointTreeStore to fail when stat fails")
+	}
+	testutil.FailErr(t, "remove symlink loop", os.Remove(bad))
+
+	corrupt := filepath.Join(catalog.Trees.treeDir, "corrupt"+treeFileSuffix)
+	testutil.FailErr(t, "write corrupt store", os.WriteFile(corrupt, []byte("not a sqlite database"), 0o600))
+	removed, err := catalog.Trees.reconcileTreeStores(ctx, treeStorePolicy{
+		retention:   24 * time.Hour,
+		maxBytes:    1,
+		vacuumPages: 2048,
+	})
+	if err == nil {
+		t.Fatal("expected reconcileTreeStores to report checkpoint failure for corrupt store")
+	}
+	if removed != 1 {
+		t.Fatalf("removed = %d, want 1 (failed checkpoint must not exempt size eviction)", removed)
+	}
+	if _, statErr := os.Stat(corrupt); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected corrupt store to be evicted under size budget, stat err=%v", statErr)
+	}
 }

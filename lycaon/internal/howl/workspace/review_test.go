@@ -440,12 +440,14 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 		}
 	}
 	for name, damage := range map[string]func(*testing.T, string){
-		"namespace":               execute("UPDATE namespaces SET name='other'"),
-		"generation":              execute("UPDATE generations SET epoch=epoch+1000"),
-		"proposal":                execute("UPDATE reviews SET payload=CAST('{}' AS BLOB)"),
-		"state of an SQL command": execute(`UPDATE reviews SET state='authorized',payload=CAST(replace(payload,'"State":"ready"','"State":"authorized"') AS BLOB)`),
-		"reason without an end":   execute(`UPDATE reviews SET payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"ready","Reason":"source_changed"') AS BLOB)`),
-		"reason of another state": execute(`UPDATE reviews SET state='failed',payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"failed","Reason":"unsafe_rename"') AS BLOB)`),
+		"namespace":                        execute("UPDATE namespaces SET name='other'"),
+		"generation":                       execute("UPDATE generations SET epoch=epoch+1000"),
+		"proposal":                         execute("UPDATE reviews SET payload=CAST('{}' AS BLOB)"),
+		"state of an SQL command":          execute(`UPDATE reviews SET state='authorized',payload=CAST(replace(payload,'"State":"ready"','"State":"authorized"') AS BLOB)`),
+		"reason without an end":            execute(`UPDATE reviews SET payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"ready","Reason":"source_changed"') AS BLOB)`),
+		"reason of another state":          execute(`UPDATE reviews SET state='failed',payload=CAST(replace(payload,'"State":"ready","Reason":""','"State":"failed","Reason":"unsafe_rename"') AS BLOB)`),
+		"invalid publication result value": execute(`UPDATE reviews SET payload=CAST(replace(payload,'"Results":null','"Results":["invalid"]') AS BLOB)`),
+		"wrong publication result count":   execute(`UPDATE reviews SET payload=CAST(replace(payload,'"Results":null','"Results":["saved","saved"]') AS BLOB)`),
 		"no content": func(t *testing.T, dir string) {
 			testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0))
 		},

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -22,6 +24,41 @@ func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, 
 	if err != nil {
 		return err
 	}
+	return m.retainPrompt(ctx, sessionID, acceptedPrompt(in, author))
+}
+
+// PreserveStoppedPrompt stores what is left of a stopped message in its place:
+// the text of inputs, and notice where a part of it cannot be read. messageID is
+// the message the prompt was sent as; if the chat has it, nothing is missing.
+func (m *Service) PreserveStoppedPrompt(ctx context.Context, sessionID, messageID string, inputs []promptinput.Input, notice *api.Message) error {
+	var rows []api.Message
+	if len(inputs) > 0 {
+		in := inputs[0]
+		if len(inputs) > 1 {
+			in = promptinput.Coalesce(inputs)
+		}
+		author, err := m.PromptAuthor(ctx, in)
+		if err != nil {
+			return err
+		}
+		msg := acceptedPrompt(in, author)
+		if msg.Content != "" || len(msg.ContentParts) > 0 || len(msg.ArtifactIDs) > 0 {
+			rows = append(rows, msg)
+		}
+	}
+	if notice != nil {
+		row := *notice
+		row.ID, row.CreatedAt = uuid.NewString(), time.Now().UTC()
+		rows = append(rows, row)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	rows[0].ID = messageID
+	return m.retainPrompt(ctx, sessionID, rows...)
+}
+
+func acceptedPrompt(in promptinput.Input, author string) api.Message {
 	msg := api.Message{
 		ID: MessageID(in), Role: api.MessageRoleUser,
 		Content:       strings.TrimSpace(in.Text),
@@ -39,7 +76,11 @@ func (m *Service) PreserveAcceptedPrompt(ctx context.Context, sessionID string, 
 		msg.Kind = api.MessageKindWorkerAssignment
 	}
 	StampUserVisibility(&msg)
-	if err := m.Append(ctx, sessionID, msg); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
+	return msg
+}
+
+func (m *Service) retainPrompt(ctx context.Context, sessionID string, rows ...api.Message) error {
+	if err := m.Append(ctx, sessionID, rows...); err != nil && !errors.Is(err, store.ErrDuplicateMessageID) {
 		return fmt.Errorf("retain accepted prompt: %w", err)
 	}
 	return nil

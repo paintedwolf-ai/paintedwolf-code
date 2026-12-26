@@ -63,7 +63,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 		t.Fatalf("unexpected v1 result: %+v", res1)
 	}
 
-	store, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 
 	// 1. Overlapping v1 lease + v2 parser switch: v2 MUST wait until the active
@@ -117,7 +117,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	cancel()
 	retireDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(canceledCtx, rootDir)
+		testutil.FailErr(t, "release root with canceled context", mgr.ReleaseRoot(canceledCtx, rootDir))
 		close(retireDone)
 	}()
 
@@ -173,7 +173,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 	})
 	testutil.FailErr(t, "enumerate initial", err)
 
-	store2, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store2, err := mgr.StoreFor(t.Context(), "p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	_, _, releaseLease2, err := store2.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire lease2", err)
@@ -192,7 +192,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	releaseDone := make(chan struct{})
 	go func() {
-		mgr.ReleaseRoot(ctx, rootDir)
+		testutil.FailErr(t, "release root during suspend", mgr.ReleaseRoot(ctx, rootDir))
 		close(releaseDone)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
@@ -213,7 +213,7 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 	ctx := context.Background()
 	mgr := newTestManager(t)
 	rootDir := t.TempDir()
-	store, err := mgr.StoreFor("p1|r1", "p1", "r1", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "p1|r1", "p1", "r1", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 
 	db, err := openDB(ctx, store.file)
@@ -229,7 +229,6 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		path:        "race.go",
 		revisionKey: "rev-2",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 2,
 		writeGen:    gen2,
 		rows: []DeclarationRow{{
 			Name: "NewGen", FoldKey: "newgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-2",
@@ -241,7 +240,6 @@ func TestApplyUpdatesOlderGenerationCannotOverwriteNewer(t *testing.T) {
 		path:        "race.go",
 		revisionKey: "rev-1",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 1,
 		writeGen:    gen1,
 		rows: []DeclarationRow{{
 			Name: "OldGen", FoldKey: "oldgen", Kind: "function", Path: "race.go", Line: 1, Ordinal: 0, RevisionKey: "rev-1",
@@ -316,7 +314,7 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 	ctx := t.Context()
 	rootDir := t.TempDir()
 	mgr := newTestManager(t)
-	store, err := mgr.StoreFor("k", "p", "r", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "k", "p", "r", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -334,7 +332,6 @@ func TestApplyUpdatesFastInsertMultiBatchAndReadFileBounded(t *testing.T) {
 			path:        rel,
 			revisionKey: "rev-1",
 			state:       DeclarationStateComplete,
-			verifiedSeq: 1,
 			writeGen:    gen,
 			rows: []DeclarationRow{{
 				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: rel, Line: 1, Ordinal: 0, RevisionKey: "rev-1",
@@ -379,7 +376,7 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 
 	makeStore := func() (*Store, *sql.DB) {
 		mgr := newTestManager(t)
-		store, err := mgr.StoreFor("k", "p", "r", t.TempDir())
+		store, err := mgr.StoreFor(t.Context(), "k", "p", "r", t.TempDir())
 		testutil.FailErr(t, "StoreFor", err)
 		db, err := openDB(ctx, store.file)
 		testutil.FailErr(t, "openDB", err)
@@ -394,7 +391,6 @@ func TestApplyUpdatesOverlappingScansBothOrdersAndCancel(t *testing.T) {
 			path:        path,
 			revisionKey: rev,
 			state:       DeclarationStateComplete,
-			verifiedSeq: gen,
 			writeGen:    gen,
 			rows: []DeclarationRow{{
 				Name: name, FoldKey: strings.ToLower(name), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: rev,
@@ -465,7 +461,7 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 	testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(rootDir, "b.go"), []byte("DECL Beta\n"), 0o644))
 
 	mgr := newTestManager(t)
-	store, err := mgr.StoreFor("k-cov", "p", "r", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "k-cov", "p", "r", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -480,7 +476,6 @@ func TestFinalizeResultReportsUncoveredOnConcurrentRemovalAndExtraDrafts(t *test
 		path:        "a.go",
 		revisionKey: "rev-a",
 		state:       DeclarationStateComplete,
-		verifiedSeq: 1,
 		writeGen:    gen,
 		rows: []DeclarationRow{{
 			Name: "Alpha", FoldKey: "alpha", Kind: "function", Path: "a.go", Line: 1, Ordinal: 0, RevisionKey: "rev-a",
@@ -524,7 +519,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	ctx := t.Context()
 	mgr := newTestManager(t)
 	rootDir := t.TempDir()
-	store, err := mgr.StoreFor("k-disjoint", "p", "r", rootDir)
+	store, err := mgr.StoreFor(t.Context(), "k-disjoint", "p", "r", rootDir)
 	testutil.FailErr(t, "StoreFor", err)
 	db, err := openDB(ctx, store.file)
 	testutil.FailErr(t, "openDB", err)
@@ -535,7 +530,7 @@ func TestApplyUpdatesBatchDisjointnessLaterChunkOverlapAndDuplicates(t *testing.
 	makeUpd := func(path, sym string, gen uint64) fileUpdate {
 		return fileUpdate{
 			path: path, revisionKey: "rev-" + sym, state: DeclarationStateComplete,
-			verifiedSeq: 1, writeGen: gen,
+			writeGen: gen,
 			rows: []DeclarationRow{{
 				Name: sym, FoldKey: strings.ToLower(sym), Kind: "function", Path: path, Line: 1, Ordinal: 0, RevisionKey: "rev-" + sym,
 			}},
@@ -720,10 +715,10 @@ func TestManagerEvictsIdleStoresAboveLimitAndReopensWarm(t *testing.T) {
 	}
 
 	// ReleaseRoot on an evicted root (roots[2] has its DB closed) must still unlink DB/WAL/SHM.
-	s2, err := mgr.StoreFor("k-2", "p", "r-2", roots[2])
+	s2, err := mgr.StoreFor(t.Context(), "k-2", "p", "r-2", roots[2])
 	testutil.FailErr(t, "store 2", err)
 	s2File := s2.File()
-	mgr.ReleaseRoot(t.Context(), roots[2])
+	testutil.FailErr(t, "release evicted root 2", mgr.ReleaseRoot(t.Context(), roots[2]))
 	for _, suffix := range []string{"", "-wal", "-shm"} {
 		if _, statErr := os.Stat(s2File + suffix); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("expected %s to be unlinked after ReleaseRoot on evicted store, stat err=%v", s2File+suffix, statErr)
@@ -748,7 +743,7 @@ func TestManagerConcurrentForegroundOverflowConvergesOnRelease(t *testing.T) {
 	releases := make([]func(), 4)
 	for i := range 4 {
 		r := t.TempDir()
-		s, err := mgr.StoreFor(fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
+		s, err := mgr.StoreFor(t.Context(), fmt.Sprintf("ov-%d", i), "p", fmt.Sprintf("r-%d", i), r)
 		testutil.FailErr(t, "StoreFor", err)
 		_, _, rel, err := s.acquireDB(t.Context(), "v1")
 		testutil.FailErr(t, "acquireDB", err)
@@ -898,5 +893,221 @@ func TestRecheckFileBeforePublishSameInodeReopenedChangePreventsPublication(t *t
 	testutil.FailErr(t, "count stale declarations", db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM decl_rows WHERE path = ?`, staleRel).Scan(&staleCount))
 	if validCount != 1 || staleCount != 0 {
 		t.Fatalf("decl_rows after mixed recheck publish: validCount=%d staleCount=%d, want 1 and 0", validCount, staleCount)
+	}
+}
+
+type parseErrorTestExtractor struct {
+	base       *testVersionedExtractor
+	brokenFile string
+	parseCalls *atomic.Int32
+}
+
+func (e *parseErrorTestExtractor) ParserVersion() string { return e.base.ParserVersion() }
+
+func (e *parseErrorTestExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) DeclarationExtraction {
+	if relPath == e.brokenFile {
+		e.parseCalls.Add(1)
+		return DeclarationExtraction{Supported: true, Err: errors.New("syntax error")}
+	}
+	return e.base.ExtractDeclarations(ctx, relPath, content)
+}
+
+// A transient read/open failure is not a property of the file's content: it
+// must not be stored under the file's revision or mark the file covered. When the
+// next query runs against the exact same unchanged file, it reads the file,
+// returns its declarations, and is complete.
+func TestTransientReadErrorNotPersistedAndRecoversWithoutFileChange(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write alpha.go", os.WriteFile(filepath.Join(root, "alpha.go"), []byte("DECL function Alpha\n"), 0o600))
+	testutil.FailErr(t, "write broken.go", os.WriteFile(filepath.Join(root, "broken.go"), []byte("PARSE_ERROR\n"), 0o600))
+
+	var failOpen atomic.Bool
+	failOpen.Store(true)
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "alpha.go" && failOpen.Load() {
+			return errors.New("too many open files")
+		}
+		return nil
+	}
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	var parseCalls atomic.Int32
+	baseExtractor := &testVersionedExtractor{version: "v1"}
+	extractor := &parseErrorTestExtractor{base: baseExtractor, brokenFile: "broken.go", parseCalls: &parseCalls}
+
+	watchState := func(context.Context) WatchProof {
+		return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+	}
+
+	// First query: alpha.go fails to open transiently; coverage is recorded with
+	// alpha.go owed for re-read on the next query.
+	first, err := mgr.Enumerate(t.Context(), "root-1", Query{
+		ProjectID:  "p1",
+		RootID:     "r1",
+		RootPath:   root,
+		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:  extractor,
+		WatchState: watchState,
+	})
+	testutil.FailErr(t, "first enumerate", err)
+	if !first.Incomplete {
+		t.Fatalf("first enumerate Incomplete = false, want true")
+	}
+	if len(first.Rows) != 0 {
+		t.Fatalf("first enumerate Rows = %+v, want none while alpha.go failed to open", first.Rows)
+	}
+	if len(first.Errors) != 2 {
+		t.Fatalf("first enumerate Errors = %+v, want alpha.go read error + broken.go parse error", first.Errors)
+	}
+
+	// Clear the transient open failure while leaving alpha.go and broken.go
+	// completely untouched on disk.
+	failOpen.Store(false)
+	second, err := mgr.Enumerate(t.Context(), "root-1", Query{
+		ProjectID:  "p1",
+		RootID:     "r1",
+		RootPath:   root,
+		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:  extractor,
+		WatchState: watchState,
+	})
+	testutil.FailErr(t, "second enumerate", err)
+	if second.TreeWalks != 0 {
+		t.Fatalf("second enumerate TreeWalks = %d, want 0 (owed read only, no whole-tree walk)", second.TreeWalks)
+	}
+	if second.FilesScanned != 1 {
+		t.Fatalf("second enumerate FilesScanned = %d, want 1 (only owed alpha.go)", second.FilesScanned)
+	}
+	if len(second.Rows) != 1 || second.Rows[0].Name != "Alpha" || second.Rows[0].Path != "alpha.go" {
+		t.Fatalf("second enumerate Rows = %+v, want [Alpha in alpha.go]", second.Rows)
+	}
+	// Content parse error on unchanged broken.go stayed persisted (not re-parsed).
+	if got := parseCalls.Load(); got != 1 {
+		t.Fatalf("broken.go parse calls = %d, want 1 (content parse error kept under revision)", got)
+	}
+
+	// Permanently unreadable file + transient recovery:
+	// - While beta.go stays unreadable, coverage is kept with beta.go recorded
+	//   as owed so subsequent queries do NOT walk the tree and only re-read beta.go.
+	// - Once beta.go's transient open error clears, the next query reads only the
+	//   owed file(s) without walking the tree and becomes complete when none remain.
+	root2 := t.TempDir()
+	testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(root2, "good.go"), []byte("DECL function Good\n"), 0o600))
+	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root2, "beta.go"), []byte("DECL function Beta\n"), 0o600))
+	failOpen.Store(true)
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "beta.go" && failOpen.Load() {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	q2 := Query{
+		ProjectID: "p1",
+		RootID:    "r2",
+		RootPath:  root2,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: baseExtractor,
+		WatchState: func(context.Context) WatchProof {
+			return WatchProof{WatchRoot: root2, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+		},
+	}
+	r1, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 first enumerate", err)
+	if !r1.Incomplete || len(r1.Rows) != 1 || r1.Rows[0].Name != "Good" || len(r1.Errors) != 1 || r1.Errors[0].Path != "beta.go" {
+		t.Fatalf("root2 first enumerate = incomplete:%v rows:%+v errs:%+v", r1.Incomplete, r1.Rows, r1.Errors)
+	}
+	// While beta.go remains unreadable, repeat query must NOT walk the tree; it
+	// reads Good from the store and re-attempts only owed beta.go.
+	rRepeat, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 repeat unreadable enumerate", err)
+	if rRepeat.TreeWalks != 0 {
+		t.Fatalf("root2 repeat TreeWalks = %d, want 0 (must reuse coverage and re-read only owed files)", rRepeat.TreeWalks)
+	}
+	if rRepeat.FilesScanned != 1 {
+		t.Fatalf("root2 repeat FilesScanned = %d, want 1 (only owed beta.go)", rRepeat.FilesScanned)
+	}
+	if !rRepeat.Incomplete || len(rRepeat.Rows) != 1 || rRepeat.Rows[0].Name != "Good" || len(rRepeat.Errors) != 1 || rRepeat.Errors[0].Path != "beta.go" {
+		t.Fatalf("root2 repeat enumerate = incomplete:%v rows:%+v errs:%+v", rRepeat.Incomplete, rRepeat.Rows, rRepeat.Errors)
+	}
+	// Once beta.go becomes readable (unchanged on disk), next query reads only
+	// beta.go (no tree walk), returns both declarations, and is complete.
+	failOpen.Store(false)
+	r2, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 recovered enumerate", err)
+	if r2.TreeWalks != 0 || r2.FilesScanned != 1 {
+		t.Fatalf("root2 recovered TreeWalks=%d FilesScanned=%d, want 0 and 1", r2.TreeWalks, r2.FilesScanned)
+	}
+	if r2.Incomplete || len(r2.Errors) != 0 || len(r2.Rows) != 2 {
+		t.Fatalf("root2 recovered = incomplete:%v errs:%+v rows:%+v, want complete with 2 rows", r2.Incomplete, r2.Errors, r2.Rows)
+	}
+	// Subsequent query hits pure zero-I/O coverage fast path (0 tree walks, 0 scans).
+	r3, err := mgr.Enumerate(t.Context(), "root-2", q2)
+	testutil.FailErr(t, "root2 clean fast-path enumerate", err)
+	if r3.TreeWalks != 0 || r3.FilesScanned != 0 || r3.Incomplete || len(r3.Rows) != 2 {
+		t.Fatalf("root2 clean fast-path = walks:%d scanned:%d incomplete:%v rows:%d, want 0, 0, false, 2", r3.TreeWalks, r3.FilesScanned, r3.Incomplete, len(r3.Rows))
+	}
+}
+
+func TestCoveredOwedReadPropagatesReadMetaFailureAndNextQuerySucceeds(t *testing.T) {
+	root := t.TempDir()
+	storeDir := t.TempDir()
+	testutil.FailErr(t, "write good.go", os.WriteFile(filepath.Join(root, "good.go"), []byte("DECL function Good\n"), 0o600))
+	testutil.FailErr(t, "write beta.go", os.WriteFile(filepath.Join(root, "beta.go"), []byte("DECL function Beta\n"), 0o600))
+
+	var failOpen atomic.Bool
+	failOpen.Store(true)
+	mgr := NewManager(Host{
+		DirPath: func() (string, error) { return storeDir, nil },
+	})
+	mgr.beforeOpen = func(fsPath string) error {
+		if filepath.ToSlash(fsPath) == "beta.go" && failOpen.Load() {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	t.Cleanup(func() { mgr.Clear(context.Background()) })
+
+	q := Query{
+		ProjectID: "p1",
+		RootID:    "r1",
+		RootPath:  root,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: &testVersionedExtractor{version: "v1"},
+		WatchState: func(context.Context) WatchProof {
+			return WatchProof{WatchRoot: root, WatchEpoch: 1, BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
+		},
+	}
+
+	// First query records coverage with beta.go owed.
+	r1, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "first enumerate", err)
+	if !r1.Incomplete || len(r1.Rows) != 1 || r1.Rows[0].Name != "Good" {
+		t.Fatalf("first enumerate = incomplete:%v rows:%+v, want incomplete with [Good]", r1.Incomplete, r1.Rows)
+	}
+
+	// Second query publishes beta.go, then readMeta fails once; error must propagate.
+	failOpen.Store(false)
+	readMetaErr := errors.New("simulated readMeta failure")
+	var failMetaOnce atomic.Bool
+	failMetaOnce.Store(true)
+	mgr.readMetaHook = func(ctx context.Context, db *sql.DB) (metaRecord, error) {
+		if failMetaOnce.Swap(false) {
+			return metaRecord{}, readMetaErr
+		}
+		return readMeta(ctx, db)
+	}
+	if _, err := mgr.Enumerate(t.Context(), "root-1", q); !errors.Is(err, readMetaErr) {
+		t.Fatalf("second enumerate err = %v, want %v", err, readMetaErr)
+	}
+
+	// Third query succeeds with both declarations and complete coverage.
+	r3, err := mgr.Enumerate(t.Context(), "root-1", q)
+	testutil.FailErr(t, "third enumerate", err)
+	if r3.Incomplete || len(r3.Errors) != 0 || len(r3.Rows) != 2 {
+		t.Fatalf("third enumerate = incomplete:%v errs:%+v rows:%+v, want complete with 2 rows", r3.Incomplete, r3.Errors, r3.Rows)
 	}
 }

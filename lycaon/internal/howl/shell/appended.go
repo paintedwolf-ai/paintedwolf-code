@@ -2,15 +2,19 @@ package shell
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/howl/hardening"
 	"github.com/lycaon/lycaon/internal/howl/internal/admit"
+	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 	"github.com/lycaon/lycaon/internal/howl/schema"
 	"modernc.org/sqlite"
 	lib "modernc.org/sqlite/lib"
@@ -26,48 +30,136 @@ const appendedBytes = 1 << 20
 type committed struct {
 	preimage
 	columns int
-	// Rows with a rowid are added in runs. Other tables name them by key.
-	key  []int
-	runs [][2]int64
-	keys [][]any
-	held int
-	err  error
+	// key holds key column positions for tables without an addressable rowid.
+	key []int
+	// staged is the precautionary copy table in main for a table without any
+	// reachable row identity, promoted on the first destructive change or
+	// dropped at commit.
+	staged string
 }
 
-func (b *committed) add(d sqlite.SQLitePreUpdateData) {
-	if d.Op != lib.SQLITE_INSERT || b.err != nil {
+type tableAppends struct {
+	runs [][2]int64
+	keys [][]any
+}
+
+// appended tracks the rows an open transaction added across all remembered
+// tables under one shared byte limit.
+type appended struct {
+	tables map[*committed]*tableAppends
+	held   int
+	err    error
+}
+
+type tableMark struct {
+	runs    int
+	lastEnd int64
+	keys    int
+}
+
+type appendMark struct {
+	tables map[*committed]tableMark
+	held   int
+	err    error
+}
+
+func (a *appended) table(b *committed) *tableAppends {
+	if a.tables == nil {
+		a.tables = map[*committed]*tableAppends{}
+	}
+	ta := &tableAppends{}
+	a.tables[b] = ta
+	return ta
+}
+
+func (a *appended) add(b *committed, d sqlite.SQLitePreUpdateData) {
+	if d.Op != lib.SQLITE_INSERT || a.err != nil {
 		return
 	}
+	ta := a.tables[b]
 	if b.RowID {
-		if n := len(b.runs); n > 0 && b.runs[n-1][1]+1 == d.NewRowID {
-			b.runs[n-1][1] = d.NewRowID
-			return
-		}
-		b.runs = append(b.runs, [2]int64{d.NewRowID, d.NewRowID})
-		b.held += 16
-	} else {
-		row := make([]any, d.Count())
-		if err := d.New(row...); err != nil {
-			b.err = err
-			return
-		}
-		key := make([]any, len(b.key))
-		for i, column := range b.key {
-			key[i] = row[column]
-			b.held += 32
-			switch v := key[i].(type) {
-			case string:
-				b.held += len(v)
-			case []byte:
-				key[i] = slices.Clone(v)
-				b.held += len(v)
+		if ta != nil {
+			if n := len(ta.runs); n > 0 && ta.runs[n-1][1] < math.MaxInt64 && ta.runs[n-1][1]+1 == d.NewRowID {
+				ta.runs[n-1][1] = d.NewRowID
+				return
 			}
 		}
-		b.keys = append(b.keys, key)
+		if a.held+16 > appendedBytes {
+			a.err = fail(BudgetExceeded, "too many scattered rows added before a destructive change")
+			return
+		}
+		if ta == nil {
+			ta = a.table(b)
+		}
+		ta.runs = append(ta.runs, [2]int64{d.NewRowID, d.NewRowID})
+		a.held += 16
+		return
 	}
-	if b.held > appendedBytes {
-		b.runs, b.keys = nil, nil
-		b.err = fail(BudgetExceeded, "too many scattered rows added before a destructive change")
+	row := make([]any, d.Count())
+	if err := d.New(row...); err != nil {
+		a.err = err
+		return
+	}
+	cost := 0
+	for _, column := range b.key {
+		cost += 32
+		switch v := row[column].(type) {
+		case string:
+			cost += len(v)
+		case []byte:
+			cost += len(v)
+		}
+	}
+	if a.held+cost > appendedBytes {
+		a.err = fail(BudgetExceeded, "too many scattered rows added before a destructive change")
+		return
+	}
+	key := make([]any, len(b.key))
+	for i, column := range b.key {
+		if raw, ok := row[column].([]byte); ok {
+			key[i] = slices.Clone(raw)
+		} else {
+			key[i] = row[column]
+		}
+	}
+	if ta == nil {
+		ta = a.table(b)
+	}
+	ta.keys = append(ta.keys, key)
+	a.held += cost
+}
+
+func (a *appended) snapshot() appendMark {
+	m := appendMark{held: a.held, err: a.err}
+	if len(a.tables) == 0 {
+		return m
+	}
+	m.tables = make(map[*committed]tableMark, len(a.tables))
+	for b, ta := range a.tables {
+		tm := tableMark{runs: len(ta.runs), keys: len(ta.keys)}
+		if tm.runs > 0 {
+			tm.lastEnd = ta.runs[tm.runs-1][1]
+		}
+		m.tables[b] = tm
+	}
+	return m
+}
+
+func (a *appended) restore(m appendMark) {
+	a.held = m.held
+	a.err = m.err
+	for b, ta := range a.tables {
+		tm, ok := m.tables[b]
+		if !ok {
+			delete(a.tables, b)
+			continue
+		}
+		ta.runs = ta.runs[:tm.runs]
+		if tm.runs > 0 {
+			ta.runs[tm.runs-1][1] = tm.lastEnd
+		}
+		clear(ta.keys[tm.keys:])
+		ta.keys = ta.keys[:tm.keys]
 	}
 }
 
@@ -87,12 +179,20 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 		if s.tx.covered[name] || s.tx.saved[name] != nil {
 			continue
 		}
+		if w.PriorRows[name] == 0 {
+			s.tx.cover(name)
+			continue
+		}
 		before, err := s.savedLayout(ctx, name, w.Generation+1)
 		if err != nil {
 			return err
 		}
-		if before.err = s.watchAppends(ctx); before.err != nil {
-			return before.err
+		if !before.RowID && len(before.key) == 0 {
+			if err := s.stageCopy(ctx, name, before); err != nil {
+				return err
+			}
+		} else if err := s.watchAppends(ctx); err != nil {
+			return err
 		}
 		s.tx.saved = maps.Clone(s.tx.saved)
 		if s.tx.saved == nil {
@@ -101,16 +201,35 @@ func (s *workspaceStore) remember(ctx context.Context, p *admit.Plan, w Write) e
 		s.tx.saved[name] = before
 	}
 	if from, to, ok := renamedTable(p.Tokens); ok {
-		s.tx.saved = maps.Clone(s.tx.saved)
-		if before := s.tx.saved[from]; before != nil {
-			delete(s.tx.saved, from)
-			s.tx.saved[to] = before
-		}
-		if s.tx.covered[from] {
-			s.tx.cover(to)
-		}
+		s.tx.rename(from, to)
 	}
 	return nil
+}
+
+// rename moves both saved and covered facts with the renamed table and clears
+// what either name held before.
+func (tx *transaction) rename(from, to string) {
+	if from == to {
+		return
+	}
+	if tx.saved != nil {
+		tx.saved = maps.Clone(tx.saved)
+		if before := tx.saved[from]; before != nil {
+			tx.saved[to] = before
+		} else {
+			delete(tx.saved, to)
+		}
+		delete(tx.saved, from)
+	}
+	if tx.covered != nil {
+		tx.covered = maps.Clone(tx.covered)
+		if tx.covered[from] {
+			tx.covered[to] = true
+		} else {
+			delete(tx.covered, to)
+		}
+		delete(tx.covered, from)
+	}
 }
 
 // cover says that a table needs no undo copy in this transaction any more.
@@ -151,8 +270,12 @@ func (s *workspaceStore) watchAppends(ctx context.Context) error {
 			if d.DatabaseName != "main" {
 				return
 			}
-			if before := s.tx.saved[admit.Fold(d.TableName)]; before != nil {
-				before.add(d)
+			name := admit.Fold(d.TableName)
+			if s.tx.covered[name] {
+				return
+			}
+			if before := s.tx.saved[name]; before != nil && before.staged == "" {
+				s.tx.appends.add(before, d)
 			}
 		})
 		return nil
@@ -198,17 +321,21 @@ func (s *workspaceStore) savedLayout(ctx context.Context, name string, generatio
 // undo copy. The copy of a table without rowids holds its key columns by
 // position among the stored ones.
 func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *committed, positions []int) error {
-	if b.err != nil {
-		return b.err
+	if s.tx.appends.err != nil {
+		return s.tx.appends.err
+	}
+	ta := s.tx.appends.tables[b]
+	if ta == nil {
+		return nil
 	}
 	backup := "main." + backupName(name)
-	for _, run := range b.runs {
+	for _, run := range ta.runs {
 		// #nosec G202 -- backupName uses a fixed prefix and a hex digest.
 		if _, err := s.c.ExecContext(ctx, "DELETE FROM "+backup+" WHERE rowid BETWEEN ? AND ?", run[0], run[1]); err != nil {
 			return err
 		}
 	}
-	if len(b.keys) == 0 {
+	if len(ta.keys) == 0 {
 		return nil
 	}
 	list, match := make([]string, len(positions)), make([]string, len(positions))
@@ -220,7 +347,7 @@ func (s *workspaceStore) removeAppended(ctx context.Context, name string, b *com
 	if _, err := s.c.ExecContext(ctx, "CREATE INDEX "+index+" ON "+backupName(name)+"("+strings.Join(list, ",")+")"); err != nil {
 		return err
 	}
-	for _, key := range b.keys {
+	for _, key := range ta.keys {
 		// #nosec G202 -- backupName uses a fixed prefix and a hex digest.
 		if _, err := s.c.ExecContext(ctx, "DELETE FROM "+backup+" WHERE "+strings.Join(match, " AND "), key...); err != nil {
 			return err
@@ -253,7 +380,97 @@ func wide(conns []*sql.Conn, work func() error) (err error) {
 	return work()
 }
 
+func stagedName(name string) string {
+	return fmt.Sprintf("howl_staged_%x", sha256.Sum256([]byte(admit.Fold(name))))
+}
+
+// stageCopy saves a precautionary copy of a table with no reachable row
+// identity before its first addition. It is not an undo until a destructive
+// change promotes it, rolls back with any enclosing savepoint, and is dropped
+// at commit if never promoted.
+func (s *workspaceStore) stageCopy(ctx context.Context, name string, b *committed) (err error) {
+	current, err := storedColumns(ctx, s.c, name)
+	if err != nil {
+		return err
+	}
+	if len(current.names) < b.columns {
+		return fail(Recovery, "changed table layout")
+	}
+	columns := make([]string, b.columns)
+	for i := range columns {
+		columns[i] = backupColumn(i)
+	}
+	staged := stagedName(b.Table)
+	if err := sqlconn.Change(ctx, s.c, "SAVEPOINT howl_stage"); err != nil {
+		return err
+	}
+	released := false
+	defer func() {
+		if err != nil && !released && !s.autocommit() {
+			err = errors.Join(err,
+				sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK TO howl_stage"),
+				sqlconn.Change(context.WithoutCancel(ctx), s.c, "RELEASE howl_stage"),
+			)
+		}
+	}()
+	// #nosec G202 -- stagedName uses a fixed prefix and a hex digest; quote escapes stored names.
+	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+staged+"("+strings.Join(columns, ",")+")"); err != nil {
+		return err
+	}
+	if err := wide([]*sql.Conn{s.c}, func() error {
+		// #nosec G202 -- stagedName uses a fixed prefix and a hex digest; quote escapes stored names.
+		_, err := s.c.ExecContext(ctx, "INSERT INTO main."+staged+"("+strings.Join(columns, ",")+") SELECT "+strings.Join(current.names[:b.columns], ",")+" FROM main."+quote(name))
+		return err
+	}); err != nil {
+		return err
+	}
+	released = true
+	if err := sqlconn.Change(ctx, s.c, "RELEASE howl_stage"); err != nil {
+		return err
+	}
+	b.staged = staged
+	return nil
+}
+
+// dropStaged removes precautionary copies that were never promoted to an undo.
+func (s *workspaceStore) dropStaged(ctx context.Context) error {
+	for _, b := range s.tx.saved {
+		if b.staged == "" {
+			continue
+		}
+		// #nosec G202 -- stagedName uses a fixed prefix and a hex digest.
+		if _, err := s.c.ExecContext(ctx, "DROP TABLE IF EXISTS main."+b.staged); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *workspaceStore) capture(ctx context.Context, name string, b *committed) (saved bool, _ error) {
+	key := admit.Fold(b.Table)
+	meta := b.preimage
+	columns := make([]string, b.columns)
+	for i := range columns {
+		columns[i] = backupColumn(i)
+	}
+	if b.staged != "" {
+		if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
+			return false, err
+		}
+		err := wide([]*sql.Conn{s.c}, func() error {
+			cols := strings.Join(columns, ",")
+			// #nosec G202 -- backupName, stagedName, and backupColumn use fixed prefixes and hex/integer tokens.
+			if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+cols+") SELECT "+cols+" FROM main."+b.staged); err != nil {
+				return err
+			}
+			// #nosec G202 -- stagedName uses a fixed prefix and a hex digest.
+			if _, err := s.c.ExecContext(ctx, "DROP TABLE main."+b.staged); err != nil {
+				return err
+			}
+			return s.finishCapture(ctx, key, b.columns, &meta)
+		})
+		return meta.Rows != 0, err
+	}
 	current, err := storedColumns(ctx, s.c, name)
 	if err != nil {
 		return false, err
@@ -262,14 +479,9 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 		return false, fail(Recovery, "changed table layout")
 	}
 	target, source := "", current.names[:b.columns]
-	columns := make([]string, b.columns)
-	for i := range columns {
-		columns[i] = backupColumn(i)
-	}
 	if b.RowID {
 		target, source = "rowid,", append([]string{current.rowid}, source...)
 	}
-	key := admit.Fold(b.Table)
 	if _, err := s.c.ExecContext(ctx, "CREATE TABLE main."+strings.TrimPrefix(backupDDL(key, b.columns), "CREATE TABLE ")); err != nil {
 		return false, err
 	}
@@ -278,26 +490,32 @@ func (s *workspaceStore) capture(ctx context.Context, name string, b *committed)
 		if _, err := s.c.ExecContext(ctx, "INSERT INTO main."+backupName(key)+"("+target+strings.Join(columns, ",")+") SELECT "+strings.Join(source, ",")+" FROM main."+quote(name)); err != nil {
 			return err
 		}
-		if err := s.removeAppended(ctx, key, b, current.at); err != nil {
-			return err
+		if s.tx.saved[name] == b {
+			if err := s.removeAppended(ctx, key, b, current.at); err != nil {
+				return err
+			}
 		}
-		if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&b.Rows); err != nil {
-			return err
-		}
-		if b.Rows == 0 {
-			_, err := s.c.ExecContext(ctx, "DROP TABLE main."+backupName(key))
-			return err
-		}
-		descriptor, err := json.Marshal(b.preimage)
-		if err != nil {
-			return err
-		}
-		digest, err := s.preimageDigest(ctx, key, string(descriptor), b.columns, b.Rows)
-		if err != nil {
-			return err
-		}
-		_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, b.Generation, digest, b.columns, string(descriptor))
-		return err
+		return s.finishCapture(ctx, key, b.columns, &meta)
 	})
-	return b.Rows != 0, err
+	return meta.Rows != 0, err
+}
+
+func (s *workspaceStore) finishCapture(ctx context.Context, key string, columns int, meta *preimage) error {
+	if err := s.c.QueryRowContext(ctx, "SELECT count(*) FROM main."+backupName(key)).Scan(&meta.Rows); err != nil {
+		return err
+	}
+	if meta.Rows == 0 {
+		_, err := s.c.ExecContext(ctx, "DROP TABLE main."+backupName(key))
+		return err
+	}
+	descriptor, err := json.Marshal(*meta)
+	if err != nil {
+		return err
+	}
+	digest, err := s.preimageDigest(ctx, key, string(descriptor), columns, meta.Rows)
+	if err != nil {
+		return err
+	}
+	_, err = s.c.ExecContext(ctx, "INSERT INTO main.howl_checkpoint VALUES(?,?,?,?,?)", key, meta.Generation, digest, columns, string(descriptor))
+	return err
 }

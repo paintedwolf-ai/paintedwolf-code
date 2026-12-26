@@ -1,4 +1,4 @@
-package migrations
+package grantrewrite
 
 import (
 	"bytes"
@@ -32,7 +32,7 @@ func isValidAuthorityKind(kind string) bool {
 	}
 }
 
-func rewriteAuthorityKindsDeltaJSON(raw []byte) ([]map[string]any, bool, error) {
+func AuthorityKindsDeltaJSON(raw []byte) ([]map[string]any, bool, error) {
 	var m map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -169,7 +169,7 @@ func rewriteAuthorityKindsOptionMap(opt map[string]any, native bool) (bool, erro
 	return changed, nil
 }
 
-func rewriteAuthorityKindsOptionJSON(raw []byte) ([]byte, bool, error) {
+func AuthorityKindsOptionJSON(raw []byte) ([]byte, bool, error) {
 	var opt map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -184,7 +184,7 @@ func rewriteAuthorityKindsOptionJSON(raw []byte) ([]byte, bool, error) {
 	return enc, true, err
 }
 
-func rewriteAuthorityKindsCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
+func AuthorityKindsCheckpointPayloadJSON(raw []byte) ([]byte, bool, error) {
 	var payload map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -217,7 +217,7 @@ func rewriteAuthorityKindsCheckpointPayloadJSON(raw []byte) ([]byte, bool, error
 	return enc, true, err
 }
 
-func rewriteAuthorityKindsNativeAuthorityBody(body string) (string, string, bool, error) {
+func AuthorityKindsNativeAuthorityBody(body string) (string, string, bool, error) {
 	val, err := decodeNativeAuthorityEnvelope(body)
 	if err != nil {
 		return "", "", false, err

@@ -124,14 +124,24 @@ type Promotion struct {
 	Phase           PromotionPhase
 	SourceSHA256    string
 	ManifestSHA256  string
-	// DestinationIdentity names the installed folder from commit on. It holds the
-	// only copy once the draft is gone.
+	// DestinationIdentity names the chosen empty folder before commit so cancel
+	// can confirm it is back in place, and names the installed folder from
+	// commit on so cleanup never removes the only copy.
 	DestinationIdentity string
 	CancelRequested     bool
 	RecoveryCode        PromotionRecoveryCode
 	Outcome             PromotionOutcome
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+}
+
+// WaitingFor returns what the promotion waits for, derived from the row first:
+// once cancel is requested, no wait to save exists.
+func (p *Promotion) WaitingFor() PromotionWait {
+	if p == nil || p.CancelRequested {
+		return PromotionWaitNone
+	}
+	return p.Outcome.WaitingFor
 }
 
 // Project is a materialized chat workspace.

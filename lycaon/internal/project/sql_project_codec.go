@@ -190,12 +190,9 @@ func (r *SQLRegistry) loadProjectRecord(ctx context.Context, q *db.Queries, id s
 		if err != nil {
 			return nil, err
 		}
-		p.Promotion.Outcome = r.promotionOutcome(id)
+		p.Promotion.Outcome = r.promotionOutcomeFor(p.Promotion)
 	} else if !errors.Is(promotionErr, sql.ErrNoRows) {
 		return nil, promotionErr
-	}
-	if p.LeftoverDraft, err = leftoverDraft(p); err != nil {
-		return nil, err
 	}
 	return p, ValidateLifecycle(p)
 }

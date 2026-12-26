@@ -32,9 +32,17 @@ describe.each(Object.entries(states))("a request that is %s", (name, { open, wai
     expect(request?.waitsFor({})).toBe(false);
   });
 
+  it("cannot be removed while open", () => {
+    const requests = new PendingRequests<string>();
+    const first = requests.start("key", at(state));
+    first?.remove();
+    expect(requests.at("key") === first).toBe(open);
+  });
+
   it("leaves the request that took its place alone", () => {
     const requests = new PendingRequests<string>();
     const first = requests.start("key", at(state));
+    if (open) first?.update({ state: "ended", message: "done" });
     first?.remove();
     const second = requests.start("key", at("unconfirmed"));
     first?.update({ state: "ended", message: "first" });

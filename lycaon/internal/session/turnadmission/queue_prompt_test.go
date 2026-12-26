@@ -57,7 +57,9 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 			var locks promptstate.MutexRegistry
 			lock := locks.Acquire("session")
 			lock.Lock()
-			_, got := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: turnkind.User}, lock)
+			turn, err := gate.Capture(t.Context(), "session")
+			testutil.FailErr(t, "capture the turn", err)
+			_, got := service.RunLocked(t.Context(), turn, "session", promptinput.Input{TurnKind: turnkind.User}, lock)
 			if tc.wantStop {
 				if !errors.Is(got, lifecycle.ErrStopping) || !errors.Is(turns.reported, lifecycle.ErrStopping) {
 					t.Fatalf("stop classification: returned %v, reported %v", got, turns.reported)
@@ -82,7 +84,8 @@ func TestRunLockedClassifiesCancellationBeforeReporting(t *testing.T) {
 // is told after it.
 func TestEndOfATurnIsReportedOnceTheChatIsSettled(t *testing.T) {
 	settlement := &recordingSettlement{}
-	service := &Service{Gate: lifecycle.New(nil), Workspace: readyWorkspace{}, Turns: &recordingTurns{}, Settlement: settlement}
+	gate := lifecycle.New(nil)
+	service := &Service{Gate: gate, Workspace: readyWorkspace{}, Turns: &recordingTurns{}, Settlement: settlement}
 	service.Runner = promptRunner(func() (*promptresult.Result, error) { return nil, nil })
 	var settled []bool
 	service.sessionStore, service.submissionStore = oneSession{}, oneSession{}
@@ -90,7 +93,9 @@ func TestEndOfATurnIsReportedOnceTheChatIsSettled(t *testing.T) {
 	var locks promptstate.MutexRegistry
 	lock := locks.Acquire("session")
 	lock.Lock()
-	_, err := service.RunLocked(t.Context(), "session", promptinput.Input{TurnKind: turnkind.User}, lock)
+	turn, err := gate.Capture(t.Context(), "session")
+	testutil.FailErr(t, "capture the turn", err)
+	_, err = service.RunLocked(t.Context(), turn, "session", promptinput.Input{TurnKind: turnkind.User}, lock)
 	testutil.FailErr(t, "run the turn", err)
 	if len(settled) == 0 || !settled[len(settled)-1] {
 		t.Fatalf("reports with the chat settled = %v, want one after it", settled)

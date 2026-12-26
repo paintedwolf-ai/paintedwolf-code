@@ -16,7 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/internal/toolvocab/toolvocabtest"
-	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/taskbrief"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpresentation "github.com/lycaon/lycaon/internal/workflow/presentation"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -428,7 +428,7 @@ func runWorkerInjectRenders(
 			}
 		}
 
-		// RenderWorkerLegInject, RenderWorkerTaskAssignment, RenderWorkerTaskPreamble
+		// RenderWorkerLegInject, RenderWorkerTaskAssignment, taskbrief.RenderPreamble
 		legVariants := workerLegContexts(wr.auth.Offered)
 		for lIdx, lc := range legVariants {
 			if lIdx > 0 && !firstOfReader[idx] {
@@ -549,8 +549,8 @@ func renderWorkerAssignmentAndPreamble(
 		}
 	}
 
-	// RenderWorkerTaskPreamble (plus direct linked_checkout / scope_absent variants)
-	pBlock, err := worker.RenderWorkerTaskPreamble(ctx, injRenderer, wr.auth.Reader, "wsess", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
+	// taskbrief.RenderPreamble (plus direct linked_checkout / scope_absent variants)
+	pBlock, err := taskbrief.RenderPreamble(ctx, injRenderer, wr.auth.Reader, "wsess", "", []string{"internal/**"}, &api.TaskScope{Mode: mode, Paths: []string{"internal/a/**"}})
 	if err != nil {
 		return err
 	}

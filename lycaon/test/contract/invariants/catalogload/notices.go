@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/egressclass"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/preflight"
+	"github.com/lycaon/lycaon/internal/session/stopping"
 	"github.com/lycaon/lycaon/internal/session/turnsettlement"
 	"github.com/lycaon/lycaon/internal/usernotice"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -124,6 +125,19 @@ var noticeClosure = []invariants.Invariant{{
 		surfaceClosure(r, "closeout_blocked", raised, noticeSurfaceCodes(notices(r), "closeout_blocked"), func(string) bool { return false })
 	},
 }, {
+	// The notice a stop leaves in the chat has visible copy, and it is the only
+	// transcript notice.
+	Name:    "user-notice-transcript-closure",
+	Claim:   "Transcript stop notices and visible transcript notices must agree.",
+	Anchors: []invariants.Anchor{invariants.Package("internal/session/stopping")},
+	Check: func(r *invariants.Run) {
+		pos := r.Declaration("internal/session/stopping", "PromptNotRestoredCode").Pos
+		raised := map[string]token.Pos{stopping.PromptNotRestoredCode: pos}
+		surfaceClosure(r, "transcript", raised, noticeSurfaceCodes(notices(r), "transcript"), func(string) bool { return false })
+	},
+}, {
+	// HTTP notices are raised by handlers or handed to them as typed values;
+	// a few are raised outside writeError by design.
 	Name:    "user-notice-http-closure",
 	Claim:   "HTTP error emissions and visible notices must agree.",
 	Anchors: []invariants.Anchor{invariants.Dir(noticesDir)},
@@ -157,7 +171,7 @@ var noticeClosure = []invariants.Invariant{{
 				r.ReportAt(r.FuncDecl("pkg/api", "AllApiErrorCodeValues").Pos(), "missing:"+string(code), "the ledger declares %s, which has no user notice", code)
 			}
 		}
-		for _, code := range turnsettlement.NoticeCodes() {
+		for _, code := range append(turnsettlement.NoticeCodes(), stopping.PromptNotRestoredCode) {
 			declared[code] = true
 		}
 		for code := range cfg.UserNotices {

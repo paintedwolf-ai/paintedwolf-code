@@ -88,7 +88,7 @@ func (c *Coordinator) PrepareStackedWorkerView(ctx context.Context, req StackedV
 	claimID := fmt.Sprintf("claim-stacked-%s-%s", req.ChildWorkerID, req.ParentCheckpointID)
 	if err := c.AcquireClaim(RetentionClaim{
 		ClaimID: claimID, Kind: ClaimStackedChild, HolderID: req.ChildWorkerID, WorkerID: req.ChildWorkerID, ViewID: req.ChildViewID,
-		CheckpointIDs: parents.CheckpointIDs, Blobs: blobs, GitObjects: gitObjs, GitLeaseID: gitLeaseID,
+		CheckpointIDs: parents.CheckpointIDs, Blobs: blobs, GitObjects: gitObjs,
 	}); err != nil {
 		return nil, err
 	}

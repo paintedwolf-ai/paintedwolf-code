@@ -64,7 +64,7 @@ export class PendingRequest<W> {
   get open(): boolean { return open.has(this.value.state); }
 
   remove() {
-    if (this.entries.get(this.key) !== this) return;
+    if (this.open || this.entries.get(this.key) !== this) return;
     this.entries.delete(this.key);
     this.revision.changed();
   }

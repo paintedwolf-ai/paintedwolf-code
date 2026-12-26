@@ -118,6 +118,14 @@ it("checks an uncertain restore without a second destructive approval", async ()
   await screen.findByRole("button", { name: "Approve restore" });
   review.mockRejectedValueOnce(new Error("lost response"));
   await click("Approve restore");
+  await screen.findByRole("button", { name: "Check transfer receipt" });
+  expect(screen.queryByRole("button", { name: "Dismiss review" })).toBeNull();
+  // Closing the form only closes the form; the open request stays.
+  await click("Files and recovery");
+  flush();
+  expect(sectionOpen()).toBe(false);
+  await click("Files and recovery");
+  flush();
   await click("Check transfer receipt");
   await waitFor(() => expect(review).toHaveBeenCalledTimes(3));
   expect(review.mock.calls[2]?.[1]).toEqual({ ...review.mock.calls[1]?.[1], mode: "check" });

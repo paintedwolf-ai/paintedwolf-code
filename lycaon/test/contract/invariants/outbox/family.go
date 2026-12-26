@@ -62,12 +62,13 @@ var silentMutators = []invariants.Exemption{
 	// Prompt submission receipts reach clients only as the reply to a prompt
 	// admission or its replay; the queue draft and the run announce the rest.
 	{Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionSQL", Reason: "claims one admitted receipt for execution; the run announces through its session and message events"},
-	{Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsSQL", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
-	{Key: "internal/session/store/sql_prompt_submission.go:FinishPromptSubmission", Reason: "finishes a claimed submission"},
+	{Key: "internal/session/store/sql_prompt_submission.go:claimPromptSubmissionsTx", Reason: "claims queued receipts for one dispatch; the queue snapshot is published through PublishQueue"},
+	{Key: "internal/session/store/sql_prompt_submission.go:finishPromptSubmission", Reason: "finishes a claimed submission"},
 	{Key: "internal/session/store/sql_prompt_submission.go:CancelQueuedPromptSubmissions", Reason: "cancels queued receipts; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_submission.go:UpdateQueuedPromptSubmissionInputs", Reason: "edits queued receipt inputs; the queue snapshot is published through PublishQueue"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:InterruptPromptSubmissionsBySession", Reason: "interrupts a stopped session's receipts; the stop path publishes the queue snapshot"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:InterruptRunningPromptSubmissionsBySession", Reason: "interrupts a stopped session's running receipt; the stop path publishes the queue snapshot"},
+	{Key: "internal/session/store/sql_prompt_attachment.go:ReturnStoppedPromptSubmissions", Reason: "lets a stopped session's unopened receipts wait again; the stop path publishes the queue snapshot"},
 	{Key: "internal/session/store/sql_prompt_attachment.go:recoverPromptSubmissionsSQL", Reason: "requeues interrupted receipts at boot, before any subscriber; recovered submissions announce as they dispatch"},
 	{Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsSQL", Reason: "completes running receipts whose turns finished before host exit, at boot before any subscriber; the idle transitions after it announce the sessions"},
 	{Key: "internal/session/store/turn_sql_recovery.go:recoverTurnsForSessionSQL", Reason: "completes a panicked session's running receipts whose turns finished; the session's idle transition after it announces the recovery"},

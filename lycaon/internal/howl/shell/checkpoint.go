@@ -18,11 +18,24 @@ import (
 // new name and a dropped view included, because no saved row was lost by it.
 //
 // SQLite rolls the copy back with the user's effects, including savepoints.
-func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
+func (s *workspaceStore) checkpoint(ctx context.Context, w Write) (err error) {
 	generation := w.Generation + 1
 	if err := sqlconn.Change(ctx, s.c, "SAVEPOINT howl_capture"); err != nil {
 		return err
 	}
+	prevCovered := s.tx.covered
+	released := false
+	defer func() {
+		if err != nil {
+			s.tx.covered = prevCovered
+			if !released && !s.autocommit() {
+				err = errors.Join(err,
+					sqlconn.Change(context.WithoutCancel(ctx), s.c, "ROLLBACK TO howl_capture"),
+					sqlconn.Change(context.WithoutCancel(ctx), s.c, "RELEASE howl_capture"),
+				)
+			}
+		}
+	}()
 	if err := s.clearCheckpoints(ctx, generation); err != nil {
 		return err
 	}
@@ -33,7 +46,6 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 		}
 		before := s.tx.saved[name]
 		if before == nil {
-			var err error
 			if before, err = s.savedLayout(ctx, name, generation); err != nil {
 				return err
 			}
@@ -53,6 +65,7 @@ func (s *workspaceStore) checkpoint(ctx context.Context, w Write) error {
 			return err
 		}
 	}
+	released = true
 	return sqlconn.Change(ctx, s.c, "RELEASE howl_capture")
 }
 

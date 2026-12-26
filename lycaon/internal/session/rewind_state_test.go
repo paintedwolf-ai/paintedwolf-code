@@ -30,7 +30,7 @@ func TestRewindClearsTheNextTurnQueue(t *testing.T) {
 	testutil.FailErr(t, "prompt", err)
 	anchor := visibleUserMessageIDs(t, mgr, sessionID)[0]
 
-	mgr.Resources.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{})
+	mgr.Resources.Queue.AppendOrdered(sessionID, "", testutil.HostOwner().ID, "queued follow-up", 0, time.Time{}, nil)
 	if got := mgr.Chats.Drafts.Snapshot(sessionID); len(got.QueueItems) != 1 {
 		t.Fatalf("queue setup failed: %d items", len(got.QueueItems))
 	}
