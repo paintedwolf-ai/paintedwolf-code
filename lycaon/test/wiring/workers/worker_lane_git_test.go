@@ -4,17 +4,25 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/confine/admissiontest"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestWorkerReadsPrivateGitAcrossRounds(t *testing.T) {
 	f := newWorkerFlow(t, "worker-private-git")
+	admissiontest.Enable(t)
+	t.Setenv("LYCAON_SANDBOX", "on")
 	const original = "package a\n"
 	f.seed("a.go", original)
 	gittest.InitCommit(t, f.dir, "initial")
-	f.scripts.Push("implementer", writes("a.go", original+"var First = 1\n"), delivers("complete", "First change."))
+	f.scripts.Push("implementer", writes("a.go", original+"var First = 1\n"),
+		api.ToolCall{ID: "first", Name: "command", Args: map[string]any{"command": "git status --short"}},
+		delivers("complete", "First change."))
 	f.start("builder", "implementer", "Change a.go.", "a.go")
 	f.drain()
 	first := f.result("builder", 1)
@@ -30,11 +38,24 @@ func TestWorkerReadsPrivateGitAcrossRounds(t *testing.T) {
 	if first.JobID == second.JobID || f.lane("builder").PreparationRef != lane.PreparationRef {
 		t.Fatal("expected different jobs in one worker folder")
 	}
+	meta, err := workspace.LoadJobMeta(enginepaths.MetaDirForBranchRoot(lane.PreparationRef))
+	testutil.FailErr(t, "read folder identity", err)
+	for name, id := range map[string]string{"first job": first.JobID, "second job": second.JobID, "view": meta.ViewID} {
+		t.Run(name, func(t *testing.T) {
+			_, finish, managed, err := privategit.PrepareViewGitOperation(f.ctx, lane.PreparationRef, id)
+			if finish != nil {
+				testutil.FailErr(t, "finish", finish())
+			}
+			if err != nil || !managed {
+				t.Fatalf("private Git managed=%v err=%v", managed, err)
+			}
+		})
+	}
 	f.wantPrimary("a.go", original)
 	child := f.worker("builder").Worker.ChildSessionID
 	messages, err := f.h.Sessions.Manager.Runner.Transcript.GetMessages(f.ctx, child)
 	testutil.FailErr(t, "read worker transcript", err)
-	for id, want := range map[string]string{"status": "M a.go", "diff": "+var First = 1"} {
+	for id, want := range map[string]string{"first": "M a.go", "status": "M a.go", "diff": "+var First = 1"} {
 		t.Run(id, func(t *testing.T) {
 			for _, msg := range messages {
 				r := msg.ToolResult
@@ -43,7 +64,7 @@ func TestWorkerReadsPrivateGitAcrossRounds(t *testing.T) {
 				}
 				out := f.h.SettledCommandOutcome(t, child, r.Content)
 				if out.State != "completed" || out.Status != 0 || !strings.Contains(out.Stdout, want) {
-					t.Fatalf("worker Git result = %+v", out)
+					t.Fatalf("worker Git result = %+v; transcript %s", out, r.Content)
 				}
 				return
 			}
