@@ -201,13 +201,11 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 // noteIncomplete tells the program that its cursor read an incomplete record
 // source, and counts each such cursor once whether or not the program looks.
 func (s *workspaceSession) noteIncomplete(reply *workspaceReply, c *shell.Cursor) {
-	if c == nil {
+	if c == nil || !c.Incomplete() {
 		return
 	}
-	if reply.page.data == nil {
-		reply.Incomplete = c.Incomplete()
-	}
-	if reply.Incomplete && s.partialCursor != c {
+	reply.Incomplete = true
+	if s.partialCursor != c {
 		s.partialCursor = c
 		s.usage.Partial++
 	}
@@ -364,8 +362,7 @@ func (s *workspaceSession) fetch(count int) (workspaceReply, *shell.Cursor, erro
 		if err != nil {
 			return out, c.Cursor, err
 		}
-		out.Incomplete = c.Incomplete()
-		fits, err := out.addRow(row, limit)
+		fits, err := out.addRow(row, c.Incomplete(), limit)
 		if err != nil {
 			return out, c.Cursor, err
 		}
