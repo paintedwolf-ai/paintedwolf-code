@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/agentpolicy"
@@ -37,11 +38,10 @@ func TestProgramPolicyAdmissionPreservesEarlierOutputAndSkipsUntakenEffects(t *t
 	})
 	raw, err := f.call(t, ctx, "pwd; false && external -- /bin/echo untaken; cd nested; external -- /usr/bin/touch sentinel")
 	testutil.FailErr(t, "settle reached policy barrier", err)
-	var result struct {
-		Stdout string `json:"stdout"`
-		Status int    `json:"status"`
+	result := decodeOutcome(t, raw)
+	if result.Refusal == nil || result.Refusal.Code != policycode.PolicyContextChanged.String() || strings.Count(result.Stderr, "\n") != 1 {
+		t.Fatalf("expected one diagnostic for the refused launch: %s", raw)
 	}
-	testutil.FailErr(t, "decode program result", json.Unmarshal([]byte(raw), &result))
 	if result.Stdout != f.Dir+"\n" || result.Status == 0 {
 		t.Fatalf("program outcome: %s", raw)
 	}
@@ -169,4 +169,29 @@ func policyOperandFixture(t *testing.T, tool string, invoked *int) *programtest.
 		}
 		return map[string]command.NativeOperation{"tee": operation}
 	}})
+}
+
+func TestExternalLaunchReportsOneDiagnosticBeforeStart(t *testing.T) {
+	for _, tc := range []struct {
+		program string
+		status  int
+	}{
+		{"external -- scrot shot.png", 2},
+		{"external -- paintedwolf-absent-command", 127},
+	} {
+		f := newProgramFixture(t)
+		raw, err := f.call(t, t.Context(), tc.program)
+		testutil.FailErr(t, "report launch failure", err)
+		out := decodeOutcome(t, raw)
+		if out.Status != tc.status || strings.Count(out.Stderr, "\n") != 1 || out.Stdout != "" {
+			t.Fatalf("%s: %s", tc.program, raw)
+		}
+		if tc.status == 127 {
+			if out.Refusal != nil {
+				t.Fatalf("missing executable was a policy refusal: %s", raw)
+			}
+		} else if out.Refusal == nil || out.Refusal.Code != policycode.DesktopCaptureDisallowed.String() {
+			t.Fatalf("lost launch refusal: %s", raw)
+		}
+	}
 }
