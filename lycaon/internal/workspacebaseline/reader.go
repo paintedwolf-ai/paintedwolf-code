@@ -109,6 +109,9 @@ func (r *Reader) Close() error { return r.db.Close() }
 
 const fileColumns = "size, mtime_ns, sha256, opaque, mode, link_target, deleted"
 
+const fileByDisplay = " FROM files WHERE path = ?"
+const fileByIdentity = " FROM files WHERE root_id = ? AND scope_rel = ?"
+
 const legacyKeyColumns = "path"
 const identityKeyColumns = "root_id, scope_rel, path"
 
@@ -118,7 +121,7 @@ func scanFile(scan func(dest ...any) error, f *File) error {
 
 func (r *Reader) Lookup(ctx context.Context, path string) (File, bool, error) {
 	var f File
-	row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM files WHERE path = ?", path)
+	row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+fileByDisplay, path)
 	err := scanFile(row.Scan, &f)
 	if errors.Is(err, sql.ErrNoRows) {
 		return File{}, false, nil
@@ -178,7 +181,7 @@ func (r *Reader) LookupIdentity(ctx context.Context, roots []projectroot.RootRef
 			return File{}, false, err
 		}
 		var f File
-		row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+" FROM files WHERE root_id = ? AND scope_rel = ?", rootID, scopeRel)
+		row := r.db.QueryRowContext(ctx, "SELECT "+fileColumns+fileByIdentity, rootID, scopeRel)
 		err := scanFile(row.Scan, &f)
 		if errors.Is(err, sql.ErrNoRows) {
 			return File{}, false, nil
@@ -190,6 +193,44 @@ func (r *Reader) LookupIdentity(ctx context.Context, roots []projectroot.RootRef
 		return File{}, false, err
 	}
 	return r.Lookup(ctx, display)
+}
+
+// The manifest pass has already compared every recorded file. The
+// additions walk needs only presence, not another copy of every row.
+func (r *Reader) visitAdditions(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(Change) error) error {
+	where := fileByIdentity
+	if r.format == 1 {
+		where = fileByDisplay
+	}
+	stmt, err := r.db.PrepareContext(ctx, "SELECT 1"+where)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	return Branch(roots, branch)(ctx, func(file CaptureFile) error {
+		present, err := overlayContent(file.Info)
+		if err != nil || !present {
+			return err
+		}
+		var row *sql.Row
+		if r.format == 1 {
+			display, err := displayPathFor(roots, file.RootID, file.ScopeRel)
+			if err != nil {
+				return err
+			}
+			row = stmt.QueryRowContext(ctx, display)
+		} else {
+			if err := validateIdentity(file.RootID, file.ScopeRel); err != nil {
+				return err
+			}
+			row = stmt.QueryRowContext(ctx, file.RootID, file.ScopeRel)
+		}
+		var found int
+		if err := row.Scan(&found); !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
+	})
 }
 
 // Each visits every manifest row in display-path order, tombstones included.

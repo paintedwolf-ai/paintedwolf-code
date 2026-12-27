@@ -102,20 +102,7 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 	if err != nil {
 		return err
 	}
-	return Branch(roots, branch)(ctx, func(file CaptureFile) error {
-		_, exists, err := r.LookupIdentity(ctx, roots, file.RootID, file.ScopeRel)
-		if err != nil {
-			return err
-		}
-		present, err := overlayContent(file.Info)
-		if err != nil {
-			return err
-		}
-		if !exists && present {
-			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
-		}
-		return nil
-	})
+	return r.visitAdditions(ctx, roots, branch, visit)
 }
 
 // Folders have no body but can replace a recorded entry. Temporary
