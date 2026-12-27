@@ -24,6 +24,20 @@ func (row SeriesRow) Unavailable() bool {
 	return row.UnavailableReason != "" || row.UnavailableDetail != ""
 }
 
+func (s *SeriesStore) isUnavailable(canonicalPath, scannerID string) bool {
+	if s == nil {
+		return false
+	}
+	raw, ok := s.runtimeStates.Load(seriesRuntimeKey{
+		canonicalPath: canonicalPath, scannerID: scannerID,
+	})
+	if !ok {
+		return false
+	}
+	state, ok := raw.(seriesRuntimeState)
+	return ok && (state.unavailableReason != "" || state.unavailableDetail != "")
+}
+
 // ClearUnavailable resets any recorded permanent scanner configuration fault.
 func (row *SeriesRow) ClearUnavailable() {
 	if row == nil {

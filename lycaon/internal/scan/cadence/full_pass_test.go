@@ -110,9 +110,9 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 	if waiting.Running == nil || waiting.Running.AssessmentID != pass.ID || waiting.Running.StartedAt != nil {
 		t.Fatalf("overview while waiting = %+v", waiting.Running)
 	}
-	owed, err := store.FullPasses.FullPassOwed(t.Context(), canonical)
+	owed, err := store.FullPasses.OwedPassesForPath(t.Context(), canonical)
 	testutil.FailErr(t, "pass owed", err)
-	if !owed {
+	if len(owed) == 0 {
 		t.Fatal("a waiting pass must keep scan_done from reading as settled")
 	}
 
@@ -130,10 +130,10 @@ func TestFullPassWaitsForABusyScannerThenStartsTogether(t *testing.T) {
 	if after.Running != nil || after.LastFull == nil || after.LastFull.AssessmentID != pass.ID || after.LastFull.CompletedAt == nil {
 		t.Fatalf("overview after the pass = running %+v last %+v", after.Running, after.LastFull)
 	}
-	owed, err = store.FullPasses.FullPassOwed(t.Context(), canonical)
+	owed, err = store.FullPasses.OwedPassesForPath(t.Context(), canonical)
 	testutil.FailErr(t, "pass owed after", err)
-	if owed {
-		t.Fatal("a finished pass is still owed")
+	if len(owed) != 0 {
+		t.Fatalf("a finished pass is still owed: %+v", owed)
 	}
 }
 

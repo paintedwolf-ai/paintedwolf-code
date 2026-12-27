@@ -159,17 +159,17 @@ func (c *Service) recordProofsForPassPath(ctx context.Context, passID, canonical
 	if err != nil {
 		return err
 	}
-	if c.series != nil {
-		series, err := c.series.ListSeriesForPath(ctx, canonicalPath)
+	if c.fullPasses != nil {
+		owes, err := c.fullPasses.PassOwesOnPath(ctx, passID, canonicalPath)
 		if err != nil {
 			return err
 		}
-		if slices.ContainsFunc(series, func(row scanbase.SeriesRow) bool { return row.OwesPass(passID) }) {
+		if owes {
 			return nil
 		}
 	}
 	rootScans := slices.DeleteFunc(passScans, func(s api.CodeScan) bool { return s.CanonicalPath != canonicalPath })
-	answer, err := scanbase.AnswerPassRoot(passID, root.WantedScanners(request.Scanners), rootScans)
+	answer, err := scanbase.AnswerRequiredRoot(passID, root, request.Scanners, rootScans)
 	if err != nil || answer.Running || len(rootScans) == 0 {
 		return err
 	}

@@ -58,11 +58,21 @@ type twoFolderFixture struct {
 
 func newTwoFolderFixture(t *testing.T) *twoFolderFixture {
 	t.Helper()
+	return newTwoFolderFixtureWithSecondName(t, "")
+}
+
+func newTwoFolderFixtureWithSecondName(t *testing.T, secondName string) *twoFolderFixture {
+	t.Helper()
+	dirB := t.TempDir()
+	if secondName != "" {
+		dirB = filepath.Join(dirB, secondName)
+		testutil.FailErr(t, "mkdir second folder", os.MkdirAll(dirB, 0o700))
+	}
 	f := &twoFolderFixture{
 		clock:  newTestClock(),
 		dbPath: filepath.Join(t.TempDir(), "two-folder.db"),
 		dirA:   t.TempDir(),
-		dirB:   t.TempDir(),
+		dirB:   dirB,
 	}
 	seedNonEmptyProject(t, f.dirA)
 	seedNonEmptyProject(t, f.dirB)

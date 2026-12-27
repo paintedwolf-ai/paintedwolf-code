@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,8 +26,9 @@ type FullPass struct {
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
 	// StartedAt is zero until the members are dispatched.
-	StartedAt time.Time
-	Members   []FullPassMember
+	StartedAt     time.Time
+	Members       []FullPassMember
+	RequiredRoots []RequiredRoot
 }
 
 type FullPassMember struct {
@@ -128,9 +130,24 @@ func (p FullPass) Wire() api.SecurityFullPass {
 	}
 	if p.Finished() {
 		out.CompletedAt = p.completedAt()
-		out.CoverageStatus = passCoverage(p.Members)
+		out.CoverageStatus = p.Coverage()
 	}
 	return out
+}
+
+// Coverage reports the pass's overall coverage, capping at partial when any
+// required root lacked a scanner for a requested category.
+func (p FullPass) Coverage() api.ScanCoverageStatus {
+	cov := passCoverage(p.Members)
+	for _, root := range p.RequiredRoots {
+		if len(root.MissingCategories) > 0 {
+			if cov == api.ScanCoverageComplete {
+				return api.ScanCoveragePartial
+			}
+			break
+		}
+	}
+	return cov
 }
 
 // Any incomplete member limits coverage, including scanners that never started.
@@ -153,12 +170,41 @@ func passCoverage(members []FullPassMember) api.ScanCoverageStatus {
 	return out
 }
 
-// Progress comes from the bound scan or the series that still owes it.
-func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, known, busy bool) api.FullPassMemberPhase {
+// FullPassObligationState is the single answer per (pass, folder, scanner) for
+// whether a full pass still owes a scanner a scan on a folder.
+type FullPassObligationState string
+
+const (
+	// FullPassObligationNotStarted means the pass has not started on this folder
+	// yet and still owes this scanner a scan here.
+	FullPassObligationNotStarted FullPassObligationState = "not_started"
+	// FullPassObligationPutBack means the pass has already started on this folder,
+	// and this scanner's claim is still held on scan_series (put back or in flight).
+	FullPassObligationPutBack FullPassObligationState = "put_back"
+	// FullPassObligationDone means this scanner finished its scan for the pass on
+	// this folder, became unavailable, or left the pass.
+	FullPassObligationDone FullPassObligationState = "done"
+	// FullPassObligationCorrupt means the pass's stored targets could not be read.
+	FullPassObligationCorrupt FullPassObligationState = "corrupt"
+)
+
+// FullPassMemberObligation is one owed (pass, folder, scanner) entry from the
+// unified full-pass obligation query.
+type FullPassMemberObligation struct {
+	PassID        string
+	CanonicalPath string
+	ScannerID     string
+	Trigger       api.ScanTrigger
+	State         FullPassObligationState
+	CorruptErr    error
+}
+
+// Progress comes from the bound scan or the single (pass, folder, scanner) obligation answer.
+func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, obligation FullPassObligationState, busy bool) api.FullPassMemberPhase {
 	switch {
 	case scan != nil:
 		return api.FullPassMemberStarted
-	case !known || !series.OwesPass(passID):
+	case obligation != FullPassObligationNotStarted && obligation != FullPassObligationPutBack:
 		return api.FullPassMemberNotStarted
 	case series.DispatchPassID == passID:
 		return api.FullPassMemberWaitingForPass
@@ -167,6 +213,138 @@ func fullPassMemberPhase(passID string, scan *api.CodeScan, series SeriesRow, kn
 	default:
 		return api.FullPassMemberWaitingForPass
 	}
+}
+
+// MemberObligations answers, per (pass, folder, scanner), which scanners are
+// still owed a scan (put-back claims first, then not-yet-started passes oldest
+// first). Unreadable stored targets are returned explicitly with CorruptErr.
+func (s *FullPassStore) MemberObligations(ctx context.Context, passID, canonicalPath, sessionID string) ([]FullPassMemberObligation, error) {
+	if s == nil || s.tx.db == nil {
+		return nil, nil
+	}
+	rows, err := s.tx.queries.ListFullPassMemberObligations(ctx, db.ListFullPassMemberObligationsParams{
+		PassID:        strings.TrimSpace(passID),
+		CanonicalPath: strings.TrimSpace(canonicalPath),
+		SessionID:     strings.TrimSpace(sessionID),
+	})
+	if err != nil {
+		return nil, err
+	}
+	validated := make(map[string]error)
+	corruptEmitted := make(map[string]bool)
+	out := make([]FullPassMemberObligation, 0, len(rows))
+	for _, row := range rows {
+		corruptErr, checked := validated[row.PassID]
+		if !checked {
+			corruptErr = validateStoredPassTargets(row.PassID, row.ScannersJson, row.RequiredRootsJson)
+			validated[row.PassID] = corruptErr
+		}
+		if row.ObligationState == string(FullPassObligationCorrupt) || corruptErr != nil {
+			if corruptEmitted[row.PassID] {
+				continue
+			}
+			corruptEmitted[row.PassID] = true
+			if corruptErr == nil {
+				corruptErr = fmt.Errorf("%w: pass %s: unreadable stored targets", ErrCorruptPassRoots, row.PassID)
+			}
+			out = append(out, FullPassMemberObligation{
+				PassID:        row.PassID,
+				CanonicalPath: row.CanonicalPath,
+				ScannerID:     row.ScannerID,
+				Trigger:       api.ScanTrigger(row.Trigger),
+				State:         FullPassObligationCorrupt,
+				CorruptErr:    corruptErr,
+			})
+			continue
+		}
+		if row.ObligationState == string(FullPassObligationNotStarted) && s.series.isUnavailable(row.CanonicalPath, row.ScannerID) {
+			continue
+		}
+		out = append(out, FullPassMemberObligation{
+			PassID:        row.PassID,
+			CanonicalPath: row.CanonicalPath,
+			ScannerID:     row.ScannerID,
+			Trigger:       api.ScanTrigger(row.Trigger),
+			State:         FullPassObligationState(row.ObligationState),
+		})
+	}
+	return out, nil
+}
+
+func validateStoredPassTargets(passID, scannersJSON, requiredRootsJSON string) error {
+	var scanners []string
+	if err := json.Unmarshal([]byte(scannersJSON), &scanners); err != nil {
+		return fmt.Errorf("%w: pass %s scanners: %w", ErrCorruptPassRoots, passID, err)
+	}
+	if _, err := parseRequiredRoots(passID, requiredRootsJSON); err != nil {
+		return err
+	}
+	return nil
+}
+
+// OwedFullPass names one open pass that still owes canonicalPath scans and the
+// scanners it still owes there (or CorruptErr if its stored targets cannot be read).
+type OwedFullPass struct {
+	ID         string
+	Trigger    api.ScanTrigger
+	Scanners   []string
+	PutBack    bool
+	CorruptErr error
+}
+
+// OwedPassesForPath returns the open passes that still owe canonicalPath a scan,
+// put-back claims first and then oldest unstarted passes first. Corrupt passes
+// are returned explicitly with CorruptErr so callers can release their rows.
+func (s *FullPassStore) OwedPassesForPath(ctx context.Context, canonicalPath string) ([]OwedFullPass, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(canonicalPath) == "" {
+		return nil, nil
+	}
+	obligations, err := s.MemberObligations(ctx, "", canonicalPath, "")
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]int, len(obligations))
+	out := make([]OwedFullPass, 0, len(obligations))
+	for _, ob := range obligations {
+		if idx, seen := byID[ob.PassID]; seen {
+			if ob.State == FullPassObligationPutBack {
+				out[idx].PutBack = true
+			}
+			if ob.ScannerID != "" && !slices.Contains(out[idx].Scanners, ob.ScannerID) {
+				out[idx].Scanners = append(out[idx].Scanners, ob.ScannerID)
+			}
+			continue
+		}
+		byID[ob.PassID] = len(out)
+		entry := OwedFullPass{
+			ID:         ob.PassID,
+			Trigger:    ob.Trigger,
+			PutBack:    ob.State == FullPassObligationPutBack,
+			CorruptErr: ob.CorruptErr,
+		}
+		if ob.CorruptErr == nil && ob.ScannerID != "" {
+			entry.Scanners = []string{ob.ScannerID}
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// PassOwesOnPath reports whether passID still owes any scanner a scan on canonicalPath.
+func (s *FullPassStore) PassOwesOnPath(ctx context.Context, passID, canonicalPath string) (bool, error) {
+	if s == nil || s.tx.db == nil || strings.TrimSpace(passID) == "" || strings.TrimSpace(canonicalPath) == "" {
+		return false, nil
+	}
+	obligations, err := s.MemberObligations(ctx, passID, canonicalPath, "")
+	if err != nil {
+		return false, err
+	}
+	for _, ob := range obligations {
+		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 type FullPassDraft struct {
@@ -356,12 +534,6 @@ func (s *FullPassStore) FullPassesForWorkflowRun(ctx context.Context, workflowRu
 	return s.fullPasses(ctx, rows)
 }
 
-// FullPassOwed reports whether any scanner of the root still owes a pass its scan.
-func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) (bool, error) {
-	owed, err := s.tx.queries.FullPassOwedForPath(ctx, canonicalPath)
-	return owed != 0, err
-}
-
 // PassScans returns all durable code_scans rows linked to passID across all
 // roots, newest first.
 func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
@@ -410,8 +582,16 @@ func (s *FullPassStore) SessionIDsForPass(ctx context.Context, passID string) ([
 // FullPassOwedForSession reports whether a full pass the session requested still has
 // scanners waiting to start or finish.
 func (s *FullPassStore) FullPassOwedForSession(ctx context.Context, sessionID string) (bool, error) {
-	owed, err := s.tx.queries.FullPassOwedForSession(ctx, strings.TrimSpace(sessionID))
-	return owed != 0, err
+	obligations, err := s.MemberObligations(ctx, "", "", sessionID)
+	if err != nil {
+		return false, err
+	}
+	for _, ob := range obligations {
+		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // fullPassRoot is the series state every pass of one root reads its waiting members from.
@@ -496,22 +676,37 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		scan.AssessmentID = row.ID
 		newest[key] = scan
 	}
+	obligations, err := s.MemberObligations(ctx, row.ID, "", "")
+	if err != nil {
+		return FullPass{}, err
+	}
+	obligationByTarget := make(map[FullPassTarget]FullPassObligationState, len(obligations))
+	for _, ob := range obligations {
+		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
+			obligationByTarget[FullPassTarget{CanonicalPath: ob.CanonicalPath, ScannerID: ob.ScannerID}] = ob.State
+		}
+	}
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
 		RequestedAt: parseCadenceTime(row.RequestedAt), StartedAt: parseCadenceTime(row.StartedAt),
-		Members: make([]FullPassMember, 0, len(targets)),
+		Members:       make([]FullPassMember, 0, len(targets)),
+		RequiredRoots: requiredRoots,
 	}
 	for _, target := range targets {
 		root, err := s.fullPassRoot(ctx, roots, target.CanonicalPath)
 		if err != nil {
 			return FullPass{}, err
 		}
-		series, known := root.series[target.ScannerID]
+		series := root.series[target.ScannerID]
 		scan := newest[target]
+		obligation := obligationByTarget[target]
+		if obligation == "" {
+			obligation = FullPassObligationDone
+		}
 		pass.Members = append(pass.Members, FullPassMember{
 			CanonicalPath: target.CanonicalPath,
 			ScannerID:     target.ScannerID,
-			Phase:         fullPassMemberPhase(row.ID, scan, series, known, root.busy[target.ScannerID]),
+			Phase:         fullPassMemberPhase(row.ID, scan, series, obligation, root.busy[target.ScannerID]),
 			Scan:          scan,
 		})
 	}
@@ -529,6 +724,7 @@ type FullScanContext struct {
 	SessionID           string
 	WorkflowRunID       string
 	ProjectID           string
+	Categories          []api.ScanCategory
 	RequiredRoots       []RequiredRoot
 	AdditionalRootPaths []string
 }
