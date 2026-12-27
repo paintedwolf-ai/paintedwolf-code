@@ -28,9 +28,9 @@ type analysis struct {
 	request        demand
 	rows           rows
 	counts         map[scope]tally
-	docs        []*document
-	modules     map[namespace][]*document
-	moduleIndex moduleIndex
+	docs           []*document
+	modules        map[namespace][]*document
+	moduleIndex    moduleIndex
 }
 
 func newAnalysis(r rows, request demand) *analysis {
