@@ -49,4 +49,13 @@ func TestPromotionOrderReadsQualifiedSecondaryRoot(t *testing.T) {
 	if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderCleanAfter || len(got.PathOrders[0].PromoteAfter) != 1 || got.PathOrders[0].PromoteAfter[0] != "sibling" {
 		t.Fatalf("promotion order = %+v", got.PathOrders)
 	}
+	for _, id := range []string{"before", "z-after"} {
+		other := makeTask(id, "current\n", "other\n")
+		svc.Sessions = overlapSessionLister{tasks: []api.WorkerTask{task, sibling, other}}
+		got, err := worker.AssessPromotePaths3Way(t.Context(), svc, "parent", &task, []string{"@library/shared.txt"})
+		testutil.FailErr(t, "assess competing siblings", err)
+		if len(got.PathOrders) != 1 || got.PathOrders[0].Order != api.WorkerPromoteOrderSequential || len(got.PathOrders[0].PromoteAfter) != 0 || len(got.PathOrders[0].BlockedBy) != 0 {
+			t.Errorf("with sibling %q, unproven order = %+v", id, got.PathOrders)
+		}
+	}
 }
