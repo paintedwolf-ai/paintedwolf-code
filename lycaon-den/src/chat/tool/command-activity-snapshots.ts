@@ -96,9 +96,9 @@ export function preferredCommandProgram(canonical: CommandProgramReceipt | null 
 
 // Progress lacks the result links. It bridges an active call, then only a
 // later revision can supersede a settled result or prevent its receipt read.
-function currentProgress(session: string | undefined, part: ToolPartView) {
+function currentProgress(session: string | undefined, part: ToolPartView, receipt?: CommandProgramReceipt) {
   const live = liveCommandProgram(session, part.toolCallId);
-  const saved = part.commandProgram;
+  const saved = preferredCommandProgram(part.commandProgram, receipt);
   if (!live || !saved) return live;
   if (saved.id !== live.id) return undefined;
   const delta = (live.activity_revision ?? 0) - (saved.activity_revision ?? 0);
@@ -161,23 +161,23 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
   });
   return (part: ToolPartView): CommandProgramReceipt | undefined => {
     const session = sessionId();
-    const live = currentProgress(session, part);
-    if (live) return live;
     const program = part.commandProgram;
-    if (!program) return undefined;
+    if (!program) return currentProgress(session, part);
     const client = getLycaonClient();
-    if (session && client) {
-      const warm = cacheForClient(client).settled.get(
-        summaryCacheKey(session, program.id, program.activity_revision),
-      );
-      if (warm) return warm;
-    }
-    const request = requests();
-    if (request && failed() === request) return { ...program, activities: undefined };
+    const warm = session && client
+      ? cacheForClient(client).settled.get(summaryCacheKey(session, program.id, program.activity_revision))
+      : undefined;
     const latest = settled();
-    const retained = latest?.session === session && latest?.client === client
+    const fetched = latest?.session === session && latest?.client === client
       ? latest?.results.get(program.id)
       : undefined;
+    const retained = preferredCommandProgram(fetched, warm);
+    const live = currentProgress(session, part, retained);
+    if (live) return live;
+    const request = requests();
+    if (!warm && request && failed() === request && request.programs.some(value => value.id === program.id)) {
+      return { ...program, activities: undefined };
+    }
     if (retained) {
       if (program.activity_revision !== undefined && (retained.activity_revision ?? 0) < program.activity_revision) {
         return { ...program, activities: program.activities };
