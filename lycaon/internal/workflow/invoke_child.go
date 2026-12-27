@@ -425,7 +425,13 @@ func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun) error {
 		return nil
 	}
 	if m.Publication != nil && m.Publication.OnPhaseAutoAdvanced != nil {
-		m.Publication.OnPhaseAutoAdvanced(hostCtx, run.SessionID, run.ID, "", run.CurrentPhase)
+		prev := ""
+		if m.Runs != nil {
+			if vars, err := m.Runs.GetScaffoldVars(hostCtx, run.ID); err == nil {
+				prev = runstate.PhaseWakeFromVars(vars, run).PreviousPhase
+			}
+		}
+		m.Publication.OnPhaseAutoAdvanced(hostCtx, run.SessionID, run.ID, prev, run.CurrentPhase)
 		return nil
 	}
 	m.woken.unclaim(run.ID, run.Revision)
