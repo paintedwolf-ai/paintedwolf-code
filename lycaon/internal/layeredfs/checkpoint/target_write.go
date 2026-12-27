@@ -77,13 +77,6 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 
 func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedChange) error {
 	data := ch.MergedBytes
-	if data == nil && ch.MergedSHA256 != "" {
-		var err error
-		data, err = tree.store.ReadBlob(ch.MergedSHA256)
-		if err != nil {
-			return err
-		}
-	}
 	parent := filepath.Dir(ch.Path.Rel)
 	if err := tree.ensureTargetParents(root, ch.Path); err != nil {
 		return err
