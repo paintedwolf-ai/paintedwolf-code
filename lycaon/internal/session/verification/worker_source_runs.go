@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/evidence"
@@ -13,15 +14,25 @@ import (
 
 // WorkerSourceRuns reads a child's terminal command results from the evidence store.
 func (m *Service) WorkerSourceRuns(ctx context.Context, sessionID string) ([]workercompletion.WorkerInvocationReceipt, error) {
-	if m == nil || m.evidenceStore == nil {
-		return nil, nil
+	if m == nil || m.evidenceStore == nil || m.sessionStore == nil {
+		return nil, errors.New("worker evidence store unavailable")
 	}
 	sess, err := m.sessionStore.Get(ctx, sessionID)
-	if err != nil || sess == nil {
+	if err != nil {
 		return nil, err
 	}
-	runID := sessiontree.RootID(ctx, m.sessionStore, sessionID)
-	records, err := m.evidenceStore.ReadAll(ctx, m.EvidenceRootFor(sess), runID, VerifySlot, evidence.GateTypeVerify)
+	root := m.EvidenceRootFor(sess)
+	if root == "" {
+		return nil, errors.New("worker evidence root unavailable")
+	}
+	runID := sessionID
+	if parent := strings.TrimSpace(sess.ParentSessionID); parent != "" {
+		runID, err = sessiontree.ResolveRoot(ctx, m.sessionStore, parent)
+		if err != nil {
+			return nil, err
+		}
+	}
+	records, err := m.evidenceStore.ReadAll(ctx, root, runID, VerifySlot, evidence.GateTypeVerify)
 	if err != nil {
 		return nil, err
 	}

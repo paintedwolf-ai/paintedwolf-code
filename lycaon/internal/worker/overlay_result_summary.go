@@ -747,16 +747,6 @@ func attachOverlayChangedEntries(out *api.WorkerMergeResult, entries []workercom
 	}
 }
 
-func taskSuggestedPaths(task *api.WorkerTask) []string {
-	if task == nil {
-		return nil
-	}
-	if paths := task.EffectiveScope().Paths; len(paths) != 0 {
-		return paths
-	}
-	return task.Files
-}
-
 func normalizeOverlayFilterPath(raw string) string {
 	p := filepath.ToSlash(raw)
 	for strings.HasPrefix(p, "./") && !strings.HasPrefix(p, "./@") {

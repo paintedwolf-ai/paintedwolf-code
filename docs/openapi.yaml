@@ -36212,6 +36212,11 @@ components:
         source_root_digest:
           type: string
           description: Root identity for the settled source revision.
+        settled_check_ids:
+          type: array
+          items:
+            type: string
+          description: Host receipt IDs available for comparison when the worker settled.
         mutation_tools:
           type: array
           items:

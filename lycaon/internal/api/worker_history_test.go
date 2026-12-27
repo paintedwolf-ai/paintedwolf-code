@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
@@ -192,13 +193,21 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	})
 	testutil.FailErr(t, "create worker", err)
 
+	public := wire.WorkerChangeReport{
+		ChangedPaths: []string{"retry.go"}, Changed: &wire.ChangedPathSummary{Files: 1, Sample: []string{"retry.go"}},
+		WorkspaceDirty: true, MutationTools: []string{"edit"}, SurveyTools: []string{"read"}, ReceiptCount: 2,
+		DiffStat: []wire.WorkerDiffStat{{Path: "retry.go", Insertions: 3, Deletions: 1}},
+	}
+	private := public
+	private.SourceRevision, private.SourceRootDigest = "revision", "root"
+	private.SettledCheckIds = []string{"check"}
 	enqueueTask := func(jobID string, status wire.WorkerStatus) {
 		t.Helper()
 		var res *wire.WorkerResult
 		if status == wire.WorkerStatusComplete {
 			res = &wire.WorkerResult{
 				Status:           "complete",
-				ChangeReport:     &wire.WorkerChangeReport{ChangedPaths: []string{"retry.go"}, SourceRevision: "revision", SourceRootDigest: "root"},
+				ChangeReport:     &private,
 				CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
 			}
 		}
@@ -284,9 +293,8 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if result == nil || result.ChangeReport == nil {
 			t.Fatal("missing worker report")
 		}
-		r := result.ChangeReport
-		if len(r.ChangedPaths) != 1 || r.ChangedPaths[0] != "retry.go" || r.SourceRevision != "" || r.SourceRootDigest != "" {
-			t.Fatalf("public worker report = %+v", r)
+		if !reflect.DeepEqual(*result.ChangeReport, public) {
+			t.Fatalf("public worker report = %+v, want %+v", *result.ChangeReport, public)
 		}
 	}
 	req := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+env.projectID+"&session_id="+env.sessionID, nil)
@@ -319,8 +327,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		}
 		checkReport(page.Rounds[0].Result)
 		stored, ok := env.tasks.Get(job1)
-		if !ok || stored.Result == nil || stored.Result.ChangeReport == nil ||
-			stored.Result.ChangeReport.SourceRevision != "revision" || stored.Result.ChangeReport.SourceRootDigest != "root" {
+		if !ok || stored.Result == nil || !reflect.DeepEqual(stored.Result.ChangeReport, &private) {
 			t.Fatal("worker verification identity missing from storage")
 		}
 		// Each round carries the brief it was admitted with; the record carries the standing one.

@@ -44,6 +44,7 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 	report.ChangedPaths = slices.Clone(c.Paths)
 	report.Changed = c.changed
 	report.DiffStat = nil
+	report.SettledCheckIds = c.checkIDs
 	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest
 	return &report
 }

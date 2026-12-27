@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -153,7 +154,7 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 		AgentType:      work.task.AgentType,
 		Paths:          work.paths,
 		SpillHostDir:   s.hostDataDirFor(work.task),
-		SuggestedPaths: taskSuggestedPaths(work.task),
+		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, work.paths)
@@ -283,7 +284,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		Paths:          work.paths,
 		Rebased:        rebased,
 		SpillHostDir:   s.hostDataDirFor(work.task),
-		SuggestedPaths: taskSuggestedPaths(work.task),
+		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
 		attachOverlayChangedEntries(&out, entries, work.paths)

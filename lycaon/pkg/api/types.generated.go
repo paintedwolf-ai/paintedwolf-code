@@ -13314,11 +13314,13 @@ type WorkerChangeReport struct {
 	// Source content identity at settlement, present only with source_root_digest.
 	SourceRevision string `json:"source_revision,omitempty"`
 	// Root identity for the settled source revision.
-	SourceRootDigest string           `json:"source_root_digest,omitempty"`
-	MutationTools    []string         `json:"mutation_tools,omitempty"`
-	SurveyTools      []string         `json:"survey_tools,omitempty"`
-	ReceiptCount     int              `json:"receipt_count,omitempty"`
-	DiffStat         []WorkerDiffStat `json:"diff_stat,omitempty"`
+	SourceRootDigest string `json:"source_root_digest,omitempty"`
+	// Host receipt IDs available for comparison when the worker settled.
+	SettledCheckIds []string         `json:"settled_check_ids,omitempty"`
+	MutationTools   []string         `json:"mutation_tools,omitempty"`
+	SurveyTools     []string         `json:"survey_tools,omitempty"`
+	ReceiptCount    int              `json:"receipt_count,omitempty"`
+	DiffStat        []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding

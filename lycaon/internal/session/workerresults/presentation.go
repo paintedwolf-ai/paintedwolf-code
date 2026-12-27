@@ -5,6 +5,7 @@ import "github.com/lycaon/lycaon/pkg/api"
 // PublicReport keeps the source identity used to assess receipts inside the host.
 func PublicReport(report api.WorkerChangeReport) api.WorkerChangeReport {
 	report.SourceRevision, report.SourceRootDigest = "", ""
+	report.SettledCheckIds = nil
 	return report
 }
 

@@ -200,7 +200,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	}
 	out.Paths = mergePaths
 	out.SpillHostDir = s.hostDataDirFor(task)
-	out.SuggestedPaths = taskSuggestedPaths(task)
+	out.SuggestedPaths = workercompletion.SuggestedPaths(task)
 	out.FilterFolder = detectPreviewFilterFolder(paths, mergePaths)
 	entries, entriesErr := session.InspectOverlayChangedEntries(ctx, task, s.taskRootRefs(ctx, task), checkpointID)
 	if entriesErr == nil {
@@ -221,7 +221,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if entriesErr != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Worker changes could not be inspected."}
 	} else {
-		s.attachSourceEvidence(ctx, task, &out, entries)
+		s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
 	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
 	s.recordPromoteOutput(sessionID, jobID, &out)
@@ -249,39 +249,24 @@ func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID strin
 	return mergePaths, nil
 }
 
-func (s *MergeService) overlayMessages(ctx context.Context, task *api.WorkerTask) []api.Message {
-	if s == nil || task == nil || s.Reports.Messages == nil {
-		return nil
-	}
-	childID := strings.TrimSpace(task.ChildSessionID)
-	if childID == "" {
-		return nil
-	}
-	msgs, err := s.Reports.Messages(ctx, childID)
-	if err != nil {
-		return nil
-	}
-	return msgs
-}
-
-func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry) {
+func (s *MergeService) attachSourceEvidence(ctx context.Context, task *api.WorkerTask, out *api.WorkerMergeResult, entries []workercompletion.ChangedEntry, checkpointID string) {
 	if s == nil || out == nil || task == nil {
 		return
 	}
-	if s.Evidence.Workspaces == nil {
+	if s.Evidence.Workspaces == nil || s.Evidence.JobMessages == nil || s.Evidence.SourceRuns == nil || task.ChildSessionID == "" {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace observations are unavailable."}
 		return
 	}
+	messages, err := s.Evidence.JobMessages(ctx, task.ChildSessionID, task.ID)
 	var runs []workercompletion.WorkerInvocationReceipt
-	if s.Reports.SourceRuns != nil {
-		var err error
-		runs, err = s.Reports.SourceRuns(ctx, task.ChildSessionID)
-		if err != nil {
-			out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
-			return
-		}
+	if err == nil {
+		runs, err = s.Evidence.SourceRuns(ctx, task.ChildSessionID)
 	}
-	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, s.overlayMessages(ctx, task), runs, s.Evidence.command(ctx, task), s.Evidence.revision(ctx, task))
+	if err != nil {
+		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Validation evidence could not be loaded."}
+		return
+	}
+	proof, err := session.OverlaySourceProofForEntries(s.Evidence.Workspaces, task, entries, messages, runs, s.Evidence.command(ctx, task), checkpointID)
 	if err != nil {
 		out.SourceEvidence = &api.WorkerSourceEvidence{Kind: "source_validation", Status: workercompletion.EvidenceStatusUnmet, Reason: "Workspace changes could not be summarized."}
 		return

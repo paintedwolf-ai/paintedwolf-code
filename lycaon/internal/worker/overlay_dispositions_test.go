@@ -16,12 +16,12 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/prompts"
-	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/scan/obligation"
 	"github.com/lycaon/lycaon/internal/session"
 	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
@@ -627,31 +627,25 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 		t.Fatal("expected non-empty source root digest for worker branch")
 	}
 
-	var currentRev, currentDigest string
-	currentRev, currentDigest = origRev, origDigest
-
-	f.merge.Reports = ChangeReportDeps{
-		Messages: func(context.Context, string) ([]api.Message, error) {
-			return []api.Message{{
-				Role: api.MessageRoleTool,
-				ToolResult: &api.ToolResult{
-					Content: `{"outcome":"passed"}`,
-					Invocation: &api.InvocationReceipt{
-						ID:               "overlay-receipt-1",
-						Tool:             "verify",
-						Status:           api.InvocationStatusCompleted,
-						SourceRevision:   origRev,
-						SourceRootDigest: origDigest,
-						SourceVerdict:    api.SourceVerdictPassed,
-					},
-				},
-			}}, nil
-		},
+	task.ChildSessionID = childSess.ID
+	task.Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{
+		SourceRevision: origRev, SourceRootDigest: origDigest, SettledCheckIds: []string{"overlay-receipt-1"},
+	}}
+	f.merge.Queue = &answerStubQueue{task: task}
+	workspaces := workerworkspace.New(nil, nil, nil)
+	t.Cleanup(workspaces.Close)
+	if _, ok := workspaces.BindVerificationReceipt(task.ID, childSess.ID, task.WorkspacePath, branch, "check", origRev, []string{task.WorkspaceRootID}); !ok {
+		t.Fatal("missing source binding")
+	}
+	receipt := &api.InvocationReceipt{
+		ID: "overlay-receipt-1", ToolCallID: "check", Tool: "verify", Status: api.InvocationStatusCompleted,
+		SourceRevision: origRev, SourceRootDigest: origDigest, SourceVerdict: api.SourceVerdictPassed,
 	}
 	f.merge.Evidence = SourceEvidenceContext{
-		Workspaces: workerworkspace.New(nil, nil, nil),
-		SourceRevision: func(context.Context, *api.WorkerTask) workercompletion.SourceRevision {
-			return workercompletion.SourceRevision{Revision: currentRev, RootDigest: currentDigest}
+		Workspaces:  workspaces,
+		SourceRuns:  func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
+		JobMessages: func(context.Context, string, string) ([]api.Message, error) {
+			return []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{Invocation: receipt}}}, nil
 		},
 	}
 
@@ -666,29 +660,35 @@ func TestVerificationReceiptsInvalidateOnSourceChange(t *testing.T) {
 			out.SourceEvidence.SourceRevision, out.SourceEvidence.SourceRootDigest, origRev, origDigest)
 	}
 
-	// 1. Mutating the branch source advances its revision epoch -> receipt stops counting as current.
+	for _, mismatch := range []string{"digest", "revision", "receipt", "dirty"} {
+		before := *task.Result.ChangeReport
+		switch mismatch {
+		case "digest":
+			task.Result.ChangeReport.SourceRootDigest += "-changed"
+		case "revision":
+			task.Result.ChangeReport.SourceRevision += "-changed"
+		case "receipt":
+			task.Result.ChangeReport.SettledCheckIds = []string{"other"}
+		case "dirty":
+			task.Result.ChangeReport.WorkspaceDirty = true
+		}
+		preview, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
+		testutil.FailErr(t, "preview mismatched check", err)
+		if preview.SourceEvidence == nil || preview.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
+			t.Fatalf("%s evidence = %+v, want unmet", mismatch, preview.SourceEvidence)
+		}
+		task.Result.ChangeReport = &before
+	}
 	overlayWriteFiles(t, branch, map[string][]byte{
 		"calc.go": []byte("package calc\n// edited after verify\nfunc Add(a, b int) int { return a + b + 1 }\n"),
 	})
-	repochangetest.Publish(t, repochange.Event{ProjectDir: branch, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "calc.go", Kind: repochange.WorktreeChangeContent}}})
-	newRev, newDigest := invocation.SourceRevisionForRoot(branch)
-	if newRev == origRev {
-		t.Fatal("expected source revision epoch to advance after edit")
-	}
-	currentRev, currentDigest = newRev, newDigest
-
+	workspaces.RecordLowerTrunkChange(task.ID, observation.TrunkChangeEvent{
+		Path: layeredfs.QualifiedPath{RootID: task.WorkspaceRootID, Rel: "calc.go"}, Kind: observation.TrunkWriteInPlace,
+	})
 	staleRevOut, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
 	testutil.FailErr(t, "PreviewForSession stale revision", err)
 	if staleRevOut.SourceEvidence == nil || staleRevOut.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
 		t.Fatalf("stale revision evidence = %+v, want unmet after source edit", staleRevOut.SourceEvidence)
-	}
-
-	// 2. Changing the root digest (even with original revision) also invalidates the receipt.
-	currentRev, currentDigest = origRev, origDigest+"-changed"
-	staleDigestOut, err := f.merge.PreviewForSession(ctx, f.parent, task.ID, "summary", nil)
-	testutil.FailErr(t, "PreviewForSession stale digest", err)
-	if staleDigestOut.SourceEvidence == nil || staleDigestOut.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet {
-		t.Fatalf("stale digest evidence = %+v, want unmet after digest change", staleDigestOut.SourceEvidence)
 	}
 }
 

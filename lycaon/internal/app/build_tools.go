@@ -282,15 +282,15 @@ func (b *serveBuilder) registerCoordinatorTools() error {
 		SourceLedger: b.storage.SourceLedger, SourceHistory: b.storage.SourceLedger.Walk,
 		DataDir: b.storage.Directory, Accounted: b.boards.ReleaseAccounted,
 		Reports: worker.ChangeReportDeps{
-			SourceRuns: b.sessions.Manager.Verification.WorkerSourceRuns,
 			Messages: func(ctx context.Context, childSessionID string) ([]wire.Message, error) {
 				return b.storage.Sessions.Transcript.GetMessages(ctx, childSessionID)
 			},
 		},
 	}
 	workerMergeSvc.Evidence = worker.SourceEvidenceContext{
-		Workspaces:     b.sessions.Manager.Workers.Workspaces,
-		SourceRevision: b.sessions.Manager.Verification.WorkerRevision,
+		Workspaces:      b.sessions.Manager.Workers.Workspaces,
+		JobMessages:     b.storage.Sessions.Transcript.GetWorkerJobMessages,
+		SourceRuns:      b.sessions.Manager.Verification.WorkerSourceRuns,
 		DeclaredCommand: func(ctx context.Context, task *wire.WorkerTask) string {
 			if task == nil {
 				return ""

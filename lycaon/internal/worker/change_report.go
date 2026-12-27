@@ -17,8 +17,7 @@ import (
 
 // ChangeReportDeps loads host observations for worker reports.
 type ChangeReportDeps struct {
-	Messages   func(ctx context.Context, childSessionID string) ([]api.Message, error)
-	SourceRuns func(ctx context.Context, childSessionID string) ([]workercompletion.WorkerInvocationReceipt, error)
+	Messages func(ctx context.Context, childSessionID string) ([]api.Message, error)
 }
 
 // A concurrent stop may have already observed and released the workspace.
@@ -76,7 +75,7 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
-		taskSuggestedPaths(&task),
+		workercompletion.SuggestedPaths(&task),
 		workercompletion.SourceRevision{},
 	)
 	if summaryErr != nil {
@@ -96,13 +95,14 @@ func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeRepo
 	}
 }
 
-// SourceEvidenceContext supplies source identity for advisory validation evidence.
+// SourceEvidenceContext loads the checks compared with a saved worker result.
 type SourceEvidenceContext struct {
 	// Workspaces owns the observation trackers that invalidate receipts made stale by source changes.
 	// Without it no receipt can be proved current, so evidence is unmet.
 	Workspaces      *workerworkspace.Service
 	DeclaredCommand func(context.Context, *api.WorkerTask) string
-	SourceRevision  func(context.Context, *api.WorkerTask) workercompletion.SourceRevision
+	JobMessages     func(context.Context, string, string) ([]api.Message, error)
+	SourceRuns      func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 
 func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask) string {
@@ -110,13 +110,6 @@ func (g SourceEvidenceContext) command(ctx context.Context, task *api.WorkerTask
 		return ""
 	}
 	return g.DeclaredCommand(ctx, task)
-}
-
-func (g SourceEvidenceContext) revision(ctx context.Context, task *api.WorkerTask) workercompletion.SourceRevision {
-	if g.SourceRevision == nil {
-		return workercompletion.SourceRevision{}
-	}
-	return g.SourceRevision(ctx, task)
 }
 
 // CancelToolDeps wires the coordinator worker_cancel tool.

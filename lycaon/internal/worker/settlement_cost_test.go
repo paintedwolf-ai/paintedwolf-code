@@ -11,10 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -26,7 +28,7 @@ import (
 )
 
 // Compare two independently prepared workers after an identical source observation.
-// Only the second worker reads the validation identity again at completion.
+// Only the second worker checks for evidence to compare at completion.
 func TestWorkerSettlementSurveyCost(t *testing.T) {
 	var before, after time.Duration
 	t.Run("before", func(t *testing.T) { before = measureWorkerSettlement(t, false) })
@@ -81,7 +83,12 @@ func measureWorkerSettlement(t *testing.T, lookup bool) time.Duration {
 	var calls int
 	var lookupTime time.Duration
 	if lookup {
-		f.queue.Branches.SetSettledRevision(func(ctx context.Context, path string) (string, string) {
+		repos := store.NewSQL(f.db)
+		checks := verification.New(repos.Sessions, repos.Transcript, nil, transcript.New(repos.Sessions, repos.Transcript, nil, nil, nil))
+		checks.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+		checks.SetDataDir(t.TempDir())
+		f.queue.Branches.SetSettledChecks(checks.SettledWorkerChecks)
+		checks.SetRevisionSource(func(ctx context.Context, path string) (string, string) {
 			calls++
 			start := time.Now()
 			revision, identity := verify.SettledRevision(ctx, path)
@@ -118,12 +125,8 @@ func measureWorkerSettlement(t *testing.T, lookup bool) time.Duration {
 	if report.WorkspaceDirty || !slices.Equal(report.ChangedPaths, []string{"main.go"}) || report.Changed == nil || report.Changed.Files != 1 {
 		t.Fatalf("unexpected saved changes: %+v", report)
 	}
-	if lookup {
-		if calls != 1 || report.SourceRevision != rev || report.SourceRootDigest != digest {
-			t.Fatalf("settled identity differs from the prior observation: calls=%d", calls)
-		}
-	} else if report.SourceRevision != "" || report.SourceRootDigest != "" {
-		t.Fatal("unexpected identity without a revision lookup")
+	if calls != 0 || surveys != 0 || confirms != 0 || report.SourceRevision != "" || report.SourceRootDigest != "" {
+		t.Fatalf("unnecessary lookup or identity without checks: calls=%d", calls)
 	}
 	return elapsed
 }
