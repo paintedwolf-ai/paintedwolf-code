@@ -395,17 +395,16 @@ func TestStackedReviewShownThenLandedAndParentEditInvalidates(t *testing.T) {
 	parent = f.completeWithChange(t, parent, func() {
 		writeThroughClaimedView(t, selector, parent, "parent.go", "package main\nvar p = 2\n")
 	})
+	child := f.claimChild(t, parent.ID)
+	child = f.completeWithChange(t, child, func() {
+		writeThroughClaimedView(t, selector, child, "child.go", "package main\nvar c = 2\n")
+	})
 	svc := newMergeServiceForFixture(t, f)
 	parentRes, err := svc.PromoteOverlay(ctx, "", parent.ID, api.PromoteOverlayInput{})
 	testutil.FailErr(t, "land parent", err)
 	if parentRes.Status != api.WorkerMergeStatusMerged {
 		t.Fatalf("parent status = %v", parentRes.Status)
 	}
-
-	child := f.claimChild(t, parent.ID)
-	child = f.completeWithChange(t, child, func() {
-		writeThroughClaimedView(t, selector, child, "child.go", "package main\nvar c = 2\n")
-	})
 	// Conflict on child.go so a stacked review is stored with BranchCheckpointID != CheckpointID.
 	testutil.FailErr(t, "edit child.go in project", os.WriteFile(filepath.Join(f.source, "child.go"), []byte("package main\nvar c = 9\n"), 0o644))
 	_, err = svc.PromoteOverlay(ctx, "", child.ID, api.PromoteOverlayInput{})
