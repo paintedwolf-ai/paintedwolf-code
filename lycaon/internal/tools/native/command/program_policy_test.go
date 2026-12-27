@@ -195,3 +195,26 @@ func TestExternalLaunchReportsOneDiagnosticBeforeStart(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalSocketRejectionBeforeStart(t *testing.T) {
+	for _, redirect := range []string{"", " 2>&1"} {
+		f := newProgramFixture(t)
+		raw, err := f.call(t, t.Context(), "external -- /bin/echo '{{paintedwolf-socket:/tmp/unbound}}'"+redirect)
+		testutil.FailErr(t, "report missing socket binding", err)
+		out := decodeOutcome(t, raw)
+		code := policycode.SandboxSocketPathChanged.String()
+		if out.Status != 2 || out.StopCode != code || out.Refusal == nil || out.Refusal.Code != code || out.CompletedEffects != 0 {
+			t.Fatalf("lost prelaunch rejection: %s", raw)
+		}
+		line, other := out.Stderr, out.Stdout
+		if redirect != "" {
+			line, other = other, line
+		}
+		if other != "" || strings.Count(line, "\n") != 1 || !strings.Contains(line, code) {
+			t.Fatalf("socket refusal with redirect %q: %s", redirect, raw)
+		}
+		if executions := f.executions(t); executions["command"] != "refused;" {
+			t.Fatalf("prelaunch socket refusal: %v", executions)
+		}
+	}
+}
