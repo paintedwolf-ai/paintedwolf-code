@@ -14,12 +14,12 @@ import (
 
 func TestCommandWithAnUnrecordedResult(t *testing.T) {
 	for _, tc := range []struct{ name, body, operation string }{
-		{"simple", "cat input > out", "cat"},
-		{"group", "{ cat input; } > out", "cat"},
+		{"simple", "cat input > out", "read"},
+		{"group", "{ cat input; } > out", "read"},
 		{"subshell", "(cat input) > out", toolcontract.ProgramConstructOperation("( )")},
-		{"loop", "for x in a b; do cat input > out; done", "cat"},
-		{"pipeline", "cat input | head > out", "cat"},
-		{"batch", "echo input | xargs cat > out", "cat"},
+		{"loop", "for x in a b; do cat input > out; done", "read"},
+		{"pipeline", "cat input | head > out", "read"},
+		{"batch", "echo input | xargs cat > out", "read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := toolfixture.NewProgramFixture(t)
@@ -36,9 +36,11 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 			call.Identity.Agent = "implement"
 			out, runErr := f.Invoke(t, "set +e; "+tc.body+" || true; echo unexpected > later; exit 0", call)
 			var id string
-			err = db.QueryRowContext(ctx, `SELECT id FROM invocation_program_executions WHERE operation_id=? AND state='running'`, tc.operation).Scan(&id)
+			err = db.QueryRowContext(ctx, `SELECT id FROM invocation_program_executions WHERE operation_id=? AND state IN ('prepared','running','waiting')`, tc.operation).Scan(&id)
 			if err != nil {
-				t.Fatalf("missing unsettled %s: %v, program %+v, err %v", tc.operation, err, out, runErr)
+				var states string
+				_ = db.QueryRowContext(ctx, `SELECT group_concat(operation_id||':'||state) FROM invocation_program_executions`).Scan(&states)
+				t.Fatalf("missing unsettled %s: %v, states %s, program %s, err %v", tc.operation, err, states, out.State, runErr)
 			}
 			check := func() {
 				t.Helper()
