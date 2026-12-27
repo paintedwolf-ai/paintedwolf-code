@@ -37,6 +37,7 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowpersistence "github.com/lycaon/lycaon/internal/workflow/persistence"
 	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
+	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,10 +78,22 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	}})
 	finishExecution := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()
+	crossVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		Revision: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand", PreviousPhase: "triage",
+	})
+	testutil.FailErr(t, "stamp cross-phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, crossVars))
+	run, err = wfStore.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload cross-phase run", err)
 	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "triage", "expand")
 
 	nudges := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Nudges
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
+	initVars := runstate.StampPhaseWake(nil, runstate.PhaseWakeRecord{
+		Revision: run.Revision + 1, Kind: runstate.PhaseWakeEntry, Phase: "expand",
+	})
+	testutil.FailErr(t, "stamp initial phase wake", wfStore.State.UpdateVars(ctx, run, projectDir, initVars))
+	run, err = wfStore.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload initial-phase run", err)
 	workersRt.OnWorkflowPhaseAutoAdvanced(ctx, sess.ID, run.ID, "", "expand")
 	if starts != 1 {
 		t.Fatalf("initial phase topology starts=%d", starts)
