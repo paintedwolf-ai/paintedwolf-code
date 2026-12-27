@@ -124,7 +124,7 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 	default:
 		out.CoverageStatus = pass.Coverage()
 		out.UncoveredRoots = uncoveredPassRoots(pass.RequiredRoots)
-		if out.Status == "" {
+		if len(out.ScanIDs) == 0 {
 			out.Status = api.CodeScanStatusComplete
 		}
 		if out.Status == api.CodeScanStatusComplete && out.CoverageStatus != api.ScanCoverageComplete {
