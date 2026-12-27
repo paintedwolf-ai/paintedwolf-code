@@ -2258,6 +2258,9 @@ host_facts:
  - name: paintedwolf.resource
    type: string
    diagnostic: true
+ - name: paintedwolf.command_refusal_unrecorded
+   type: bool
+   diagnostic: true
  - name: paintedwolf.command_redirect_outcome
    type: string
    diagnostic: true
