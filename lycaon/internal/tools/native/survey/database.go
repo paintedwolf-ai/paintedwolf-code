@@ -3,7 +3,6 @@ package survey
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -221,12 +220,16 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	if complete {
 		confirmSelected = selected
 	}
-	if confirmErr := v.confirmRead(ctx, confirmSelected, res.added, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
+	if confirmErr := v.confirmRead(ctx, confirmSelected, res.added, res.markers, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
 		res.closeTentative()
 		return nil, confirmErr
 	}
 	maps.Copy(v.files, res.added)
-	maps.Copy(v.markers, res.markers)
+	for dir, state := range res.markers {
+		if prev, ok := v.markers[dir]; !ok || prev == graph.PackageMarkerUnknown {
+			v.markers[dir] = state
+		}
+	}
 	v.module.blocked = res.moduleBlocked
 	if res.moduleItem.close != nil {
 		v.module.item = res.moduleItem
@@ -385,43 +388,42 @@ func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (gra
 		v.markers[dir] = graph.PackageMarkerAbsent
 		return graph.PackageMarkerAbsent, nil
 	}
-	return v.probePackageMarker(dir), nil
+	return v.probePackageMarker(ctx, dir)
 }
 
-func (v *DatabaseView) probePackageMarker(dir string) graph.PackageMarker {
+func (v *DatabaseView) probePackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
 	marker := dir + "/__init__.py"
 	if !v.admitsPath(marker) {
 		v.markers[dir] = graph.PackageMarkerAbsent
-		return graph.PackageMarkerAbsent
+		return graph.PackageMarkerAbsent, nil
 	}
-	root, err := os.OpenRoot(v.Root.Path)
+	var root *os.Root
+	var err error
+	if v.rootInfo != nil {
+		root, err = v.openVerifiedRoot()
+		if errors.Is(err, graph.ErrRevoked) {
+			return graph.PackageMarkerUnknown, err
+		}
+	} else {
+		root, err = os.OpenRoot(v.Root.Path)
+	}
 	if err != nil {
-		return graph.PackageMarkerUnknown
+		return graph.PackageMarkerUnknown, nil
 	}
 	defer func() { _ = root.Close() }()
-	d, err := root.Open(dir)
+	present, err := lookupRegularFile(ctx, root, marker)
 	if err != nil {
-		return graph.PackageMarkerUnknown
+		if ctx.Err() != nil {
+			return graph.PackageMarkerUnknown, ctx.Err()
+		}
+		return graph.PackageMarkerUnknown, nil
 	}
-	_, listErr := d.Readdirnames(1)
-	_ = d.Close()
-	if listErr != nil && !errors.Is(listErr, io.EOF) {
-		return graph.PackageMarkerUnknown
-	}
-	info, err := root.Lstat(marker)
-	if errors.Is(err, fs.ErrNotExist) {
+	if !present {
 		v.markers[dir] = graph.PackageMarkerAbsent
-		return graph.PackageMarkerAbsent
-	}
-	if err != nil {
-		return graph.PackageMarkerUnknown
-	}
-	if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		v.markers[dir] = graph.PackageMarkerAbsent
-		return graph.PackageMarkerAbsent
+		return graph.PackageMarkerAbsent, nil
 	}
 	v.markers[dir] = graph.PackageMarkerPresent
-	return graph.PackageMarkerPresent
+	return graph.PackageMarkerPresent, nil
 }
 
 func (v *DatabaseView) ensureScope() {

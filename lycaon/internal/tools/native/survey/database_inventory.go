@@ -113,7 +113,10 @@ const confirmReadSettleWait = 750 * time.Millisecond
 // that the folder stayed fully watched throughout, the watcher barrier settles
 // quiet after the last read, and the change counter has not moved. Everything
 // else reads and compares without waiting for reports.
-func (v *DatabaseView) confirmRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+func (v *DatabaseView) confirmRead(ctx context.Context, selected string, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+	if err := v.checkMarkerConsistency(addedMarkers, completeListing); err != nil {
+		return err
+	}
 	settle := v.settleRoot
 	if settle == nil {
 		settle = repochange.SettleRootStatus
@@ -133,16 +136,38 @@ func (v *DatabaseView) confirmRead(ctx context.Context, selected string, added m
 		}
 	}
 	epoch := repochange.CurrentEpoch(v.Root.Path)
-	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests, completeListing); err != nil {
+	if err := v.verifyRead(ctx, selected, added, addedMarkers, moduleItem, manifests, completeListing); err != nil {
 		return err
 	}
 	v.epoch = epoch
 	return nil
 }
 
-// verifyRead compares every file, absent path and complete listing of this view
-// with the disk.
-func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+func (v *DatabaseView) checkMarkerConsistency(addedMarkers map[string]graph.PackageMarker, completeListing bool) error {
+	for dir, state := range addedMarkers {
+		if prev, ok := v.markers[dir]; ok && prev != graph.PackageMarkerUnknown && prev != state {
+			return graph.ErrRevoked
+		}
+	}
+	if completeListing {
+		for dir, prev := range v.markers {
+			if prev != graph.PackageMarkerPresent {
+				continue
+			}
+			if draft, ok := v.draftsAtPin[dir+"/__init__.py"]; ok && draft.ID != "" {
+				continue
+			}
+			if addedMarkers[dir] != graph.PackageMarkerPresent {
+				return graph.ErrRevoked
+			}
+		}
+	}
+	return nil
+}
+
+// verifyRead compares every file, marker, absent path and complete listing of
+// this view with the disk.
+func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
 	currentDrafts, currentBlocked, err := v.drafts(ctx)
 	if err != nil || currentBlocked != v.blockedAtPin || !maps.Equal(currentDrafts, v.draftsAtPin) {
 		return graph.ErrRevoked
@@ -166,15 +191,49 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 			}
 		}
 	}
+	if err := v.verifyMarkers(ctx, root, addedMarkers); err != nil {
+		return err
+	}
 	if err := v.verifyAbsentPaths(ctx, root, selected, added); err != nil {
 		return err
 	}
 	if completeListing {
-		if err := v.verifyListings(ctx, added, manifests); err != nil {
+		if err := v.verifyListings(ctx, added, addedMarkers, manifests); err != nil {
 			return err
 		}
 	}
 	return ctx.Err()
+}
+
+func (v *DatabaseView) verifyMarkers(ctx context.Context, root *os.Root, addedMarkers map[string]graph.PackageMarker) error {
+	for _, pinned := range []map[string]graph.PackageMarker{v.markers, addedMarkers} {
+		for dir, state := range pinned {
+			if state == graph.PackageMarkerUnknown {
+				continue
+			}
+			marker := dir + "/__init__.py"
+			if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+				continue
+			}
+			if !v.admitsPath(marker) {
+				if state == graph.PackageMarkerPresent {
+					return graph.ErrRevoked
+				}
+				continue
+			}
+			present, err := lookupRegularFile(ctx, root, marker)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				return graph.ErrRevoked
+			}
+			if (state == graph.PackageMarkerPresent) != present {
+				return graph.ErrRevoked
+			}
+		}
+	}
+	return nil
 }
 
 func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned databaseCapture) error {
@@ -195,7 +254,7 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned dat
 // verifyListings proves that no admitted source file or module manifest has
 // joined or left a complete listing on disk. Files that left or changed are
 // caught by their own pins.
-func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]databaseCapture, manifests manifestState) error {
+func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, manifests manifestState) error {
 	joined := false
 	var seen manifestState
 	err := sandbox.SurveyWalk(ctx, v.Root.Path, sandbox.SurveyOptions{IncludeHidden: true}, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
@@ -217,6 +276,12 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 		}
 		if !info.Mode().IsRegular() {
 			return sandbox.SurveyContinue, nil
+		}
+		if path.Base(item.Rel) == "__init__.py" {
+			if addedMarkers[path.Dir(item.Rel)] != graph.PackageMarkerPresent {
+				joined = true
+				return sandbox.SurveyStop, nil
+			}
 		}
 		if item.Rel == "go.mod" {
 			seen.goMod = true
@@ -289,10 +354,10 @@ func listedName(ctx context.Context, dir *os.Root, name string) (bool, error) {
 	}
 }
 
-// verifyAbsent proves that name still leads to no regular file. It holds each
-// directory open while it looks at the next component, so replacing an
-// ancestor cannot redirect the check, and it never follows a symbolic link.
-func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
+// lookupRegularFile descends component by component under root, checking exact
+// directory entries with listedName and refusing symbolic links. It returns
+// true only when the exact path names a regular file.
+func lookupRegularFile(ctx context.Context, root *os.Root, name string) (bool, error) {
 	parts := strings.Split(name, "/")
 	dir := root
 	defer func() {
@@ -301,37 +366,48 @@ func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
 		}
 	}()
 	for i, part := range parts {
-		info, err := dir.Lstat(part)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return graph.ErrRevoked
-		}
 		listed, err := listedName(ctx, dir, part)
 		if err != nil {
-			return graph.ErrRevoked
+			return false, err
 		}
 		if !listed {
-			return nil
+			return false, nil
+		}
+		info, err := dir.Lstat(part)
+		if err != nil {
+			return false, err
 		}
 		if i == len(parts)-1 {
-			if info.Mode().IsRegular() {
-				return graph.ErrRevoked
-			}
-			return nil
+			return info.Mode()&fs.ModeSymlink == 0 && info.Mode().IsRegular(), nil
 		}
 		if !info.IsDir() {
-			return nil
+			return false, nil
 		}
 		next, err := openSameDirectory(dir.OpenRoot, part, info)
 		if err != nil {
-			return graph.ErrRevoked
+			return false, err
 		}
 		if dir != root {
 			_ = dir.Close()
 		}
 		dir = next
+	}
+	return false, nil
+}
+
+// verifyAbsent proves that name still leads to no regular file. It holds each
+// directory open while it looks at the next component, so replacing an
+// ancestor cannot redirect the check, and it never follows a symbolic link.
+func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
+	present, err := lookupRegularFile(ctx, root, name)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return graph.ErrRevoked
+	}
+	if present {
+		return graph.ErrRevoked
 	}
 	return nil
 }

@@ -48,7 +48,10 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 		}
 		return s.includeModule(ctx, v, r.e)
 	}
-	for ord, f := range s.inventory {
+	for _, f := range s.modules.uncertain {
+		v.omissions = append(v.omissions, omission{f, "inventory_partial"})
+	}
+	for ord, f := range s.modules.known {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
@@ -70,7 +73,7 @@ func (s *Source) streamModules(ctx context.Context, v *moduleView) error {
 		job := pendingSummary{f, cost, make(chan acquired, 1)}
 		pending = append(pending, job)
 		go func() {
-			e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.packages)
+			e, err := s.readSummary(ctx, key{s.id.RootID, s.id.Visibility, s.version, f}, v.moduleIndex)
 			job.result <- acquired{e, err}
 		}()
 	}
@@ -86,7 +89,7 @@ func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) err
 	s.releases = append(s.releases, func() { s.cache.unpin(e) })
 	v.visited += m.sites + len(m.defs)
 	v.docs = append(v.docs, m)
-	names := v.packages.moduleNames(m.file)
+	names := v.moduleIndex.knownModuleNames(m.file)
 	for _, name := range names {
 		if _, exists := v.modules[name]; exists || m.recovered {
 			v.modules[name] = nil

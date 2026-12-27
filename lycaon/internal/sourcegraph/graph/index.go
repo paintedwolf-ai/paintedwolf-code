@@ -100,6 +100,39 @@ func dotted(f File, p string) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
+// moduleIndex partitions a source's files once into those whose module name is
+// known and those left out because an enclosing Python package marker is
+// unknown. Module names are computed only for known files.
+type moduleIndex struct {
+	known     []File
+	uncertain []File
+	names     map[string][]string
+}
+
+func partitionModules(files []File, pk pythonPackages) moduleIndex {
+	out := moduleIndex{
+		names: make(map[string][]string, len(files)),
+	}
+	for _, f := range files {
+		if f.Lang == "python" && pk.uncertain(f) {
+			out.uncertain = append(out.uncertain, f)
+			continue
+		}
+		out.known = append(out.known, f)
+		out.names[f.Path] = pk.computeModuleNames(f)
+	}
+	return out
+}
+
+func (m moduleIndex) moduleNames(f File) ([]string, bool) {
+	names, ok := m.names[f.Path]
+	return names, ok
+}
+
+func (m moduleIndex) knownModuleNames(f File) []string {
+	return m.names[f.Path]
+}
+
 // pythonPackages records the observed __init__.py marker state for each
 // ancestor directory consulted for Python files.
 type pythonPackages map[string]PackageMarker
@@ -118,12 +151,12 @@ func (pk pythonPackages) uncertain(f File) bool {
 	return false
 }
 
-// moduleNames lists the names a file is importable under, the name it is
-// imported under first. A Python module beneath a regular package is named
+// computeModuleNames lists the names a file is importable under, the name it
+// is imported under first. A Python module beneath a regular package is named
 // from the parent of its highest enclosing package, its import root;
-// directories without __init__.py below that package are namespace
-// portions. The path from the attached root stays importable.
-func (pk pythonPackages) moduleNames(f File) []string {
+// directories without __init__.py below that package are namespace portions.
+// The path from the attached root stays importable.
+func (pk pythonPackages) computeModuleNames(f File) []string {
 	whole := moduleName(f)
 	if f.Lang != "python" {
 		return []string{whole}
@@ -146,7 +179,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
-	names := a.pythonPackages.moduleNames(u.file)
+	names := a.moduleIndex.knownModuleNames(u.file)
 	d.module = names[0]
 	for _, name := range names {
 		key := moduleKey(u.file.Lang, name)
