@@ -252,49 +252,69 @@ func TestAgentFileFingerprintDoesNotRetainContent(t *testing.T) {
 	}
 }
 
-func TestDirectoryRemovalPreservesPostReviewReplacement(t *testing.T) {
+func TestRemovalPreservesPostReviewReplacement(t *testing.T) {
+	kinds := []string{"directory", "file", "link"}
 	for _, branch := range []string{"project", "worker"} {
-		for _, kind := range []string{"file", "link"} {
-			t.Run(branch+"/"+kind, func(t *testing.T) {
-				f := newBranchScopeFixture(t)
-				tc := f.tc
-				if branch == "worker" {
-					tc = f.workerContext()
+		for _, reviewed := range kinds {
+			for _, arrived := range kinds {
+				if reviewed != arrived {
+					t.Run(branch+"/"+reviewed+"_to_"+arrived, func(t *testing.T) {
+						checkRemovalReplacement(t, branch, reviewed, arrived)
+					})
 				}
-				db := f.ledger.LedgerDB()
-				tc.Source.SourceMutations = projectsource.NewSourceMutationService(db, f.ledger)
-				ctx, memory := t.Context(), programDoorMemory(t)
-				path := filepath.Join(f.dir, "selected")
-				testutil.FailErr(t, "create directory", os.Mkdir(path, 0o700))
-				target := testMutationTarget(path)
-				target.requirement = directoryEntry
-				before, err := captureRemovedEntry(ctx, target.Location, memory, true)
-				testutil.FailErr(t, "capture directory", err)
-				if before.release != nil {
-					defer before.release()
-				}
-				mutation := agentMutation{Memory: memory, Op: wire.SourceChangeOpDelete, AbsPath: path, IsDir: before.isDir}
-				testutil.FailErr(t, "measure directory", measureAgentRemoval(ctx, tc, target, &mutation, "selected"))
-				if _, ok := recoverableRemoval(tc, mutation); ok != (branch == "project") || mutation.RemovalSnapshot != nil || !mutation.IsDir {
-					t.Fatalf("unexpected removal path recoverable=%t snapshot=%v directory=%t", ok, mutation.RemovalSnapshot, mutation.IsDir)
-				}
-				testutil.FailErr(t, "review directory", reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, false))
-				testutil.FailErr(t, "move selected directory", os.Rename(path, filepath.Join(f.dir, "moved")))
-				if kind == "link" {
-					testutil.FailErr(t, "replace with link", os.Symlink("moved", path))
-				} else {
-					testutil.FailErr(t, "replace with file", os.WriteFile(path, []byte("keep"), 0o600))
-				}
-				replacement, err := os.Lstat(path)
-				testutil.FailErr(t, "capture replacement", err)
-				err = discardAgentEntry(ctx, tc, target, mutation)
-				got, statErr := os.Lstat(path)
-				var recorded int
-				testutil.FailErr(t, "count operations", db.QueryRowContext(ctx, "SELECT count(*) FROM source_operations").Scan(&recorded))
-				if err == nil || statErr != nil || !os.SameFile(replacement, got) || recorded != 0 {
-					t.Fatalf("removal=%v replacement=%v recorded=%d", err, statErr, recorded)
-				}
-			})
+			}
 		}
+	}
+}
+
+func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string) {
+	f := newBranchScopeFixture(t)
+	tc := f.tc
+	if branch == "worker" {
+		tc = f.workerContext()
+	}
+	db := f.ledger.LedgerDB()
+	tc.Source.SourceMutations = projectsource.NewSourceMutationService(db, f.ledger)
+	ctx, memory := t.Context(), programDoorMemory(t)
+	path := filepath.Join(f.dir, "selected")
+	// A link and a regular file can have identical recorded bytes.
+	create := func(kind string) {
+		t.Helper()
+		switch kind {
+		case "directory":
+			testutil.FailErr(t, "create directory", os.Mkdir(path, 0o700))
+		case "file":
+			testutil.FailErr(t, "create file", os.WriteFile(path, []byte("main.go"), 0o600))
+		case "link":
+			testutil.FailErr(t, "create link", os.Symlink("main.go", path))
+		}
+	}
+	create(reviewed)
+	target := testMutationTarget(path)
+	if reviewed == "directory" {
+		target.requirement = directoryEntry
+	}
+	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
+	testutil.FailErr(t, "capture selected entry", err)
+	if before.release != nil {
+		defer before.release()
+	}
+	mutation := agentMutation{Memory: memory, Op: wire.SourceChangeOpDelete, AbsPath: path,
+		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
+	testutil.FailErr(t, "measure removal", measureAgentRemoval(ctx, tc, target, &mutation, "selected"))
+	if _, ok := recoverableRemoval(tc, mutation); ok != (branch == "project") || mutation.RemovalSnapshot != nil {
+		t.Fatalf("unexpected removal path recoverable=%t snapshot=%v", ok, mutation.RemovalSnapshot)
+	}
+	testutil.FailErr(t, "review entry", reviewAgentMutation(ctx, tc, mutation, target.Location, fseffect.Location{}, false))
+	testutil.FailErr(t, "move reviewed entry", os.Rename(path, filepath.Join(f.dir, "moved")))
+	create(arrived)
+	replacement, err := os.Lstat(path)
+	testutil.FailErr(t, "capture replacement", err)
+	err = discardAgentEntry(ctx, tc, target, mutation)
+	got, statErr := os.Lstat(path)
+	var recorded int
+	testutil.FailErr(t, "count operations", db.QueryRowContext(ctx, "SELECT count(*) FROM source_operations").Scan(&recorded))
+	if err == nil || statErr != nil || !os.SameFile(replacement, got) || recorded != 0 {
+		t.Fatalf("removal=%v replacement=%v recorded=%d", err, statErr, recorded)
 	}
 }

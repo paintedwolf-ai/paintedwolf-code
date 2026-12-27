@@ -96,24 +96,40 @@ func TestProgramFilesFollowChildDirectory(t *testing.T) {
 }
 
 func TestNestedCommandsUseTheChildDirectory(t *testing.T) {
-	for _, action := range []string{"rm marker", "env rm marker", "timeout 30 rm marker", "nohup rm marker", "echo marker | xargs rm", "env timeout 30 rm marker"} {
-		t.Run(action, func(t *testing.T) {
-			f := toolfixture.NewProgramFixture(t)
-			root := f.Seed.Dir
-			sub := filepath.Join(root, "sub")
-			contractcheck.FailErr(t, "create child directory", os.Mkdir(sub, 0o700))
-			for dir, value := range map[string]string{root: "outer", sub: "inner"} {
-				contractcheck.FailErr(t, "write marker", os.WriteFile(filepath.Join(dir, "marker"), []byte(value), 0o600))
-			}
-			tc := gitProgramContext(root)
-			tc.Identity.Agent = "implement"
-			out, err := f.Invoke(t, "(cd sub && "+action+")", tc)
-			contractcheck.FailErr(t, "run nested operation", err)
-			got, outerErr := os.ReadFile(filepath.Join(root, "marker"))
-			_, innerErr := os.Stat(filepath.Join(sub, "marker"))
-			if out.Status != 0 || out.Refusal != nil || outerErr != nil || string(got) != "outer" || !errors.Is(innerErr, os.ErrNotExist) {
-				t.Fatalf("status=%d refusal=%+v stderr=%q outer=%q err=%v inner=%v", out.Status, out.Refusal, out.Stderr, got, outerErr, innerErr)
-			}
-		})
+	const bisect = "git bisect start HEAD HEAD~2 && git bisect run rm marker && git bisect reset"
+	for _, action := range []string{"rm marker", "env rm marker", "timeout 30 rm marker", "nohup rm marker", "echo marker | xargs rm", "env timeout 30 rm marker", "find marker -exec rm marker \\;", bisect} {
+		for _, frame := range []struct{ name, program string }{
+			{"subshell", "(cd sub && " + action + ")"},
+			{"pipeline", "{ cd sub && " + action + "; } | cat"},
+			{"job", "{ cd sub && " + action + "; } & wait"},
+		} {
+			t.Run(action+"/"+frame.name, func(t *testing.T) {
+				var f *toolfixture.ProgramFixture
+				var opener *countingWindowOpener
+				if action == bisect {
+					f, opener = windowProgramRepo(t)
+				} else {
+					f = toolfixture.NewProgramFixture(t)
+				}
+				root := f.Seed.Dir
+				sub := filepath.Join(root, "sub")
+				contractcheck.FailErr(t, "create child directory", os.Mkdir(sub, 0o700))
+				for dir, value := range map[string]string{root: "outer", sub: "inner"} {
+					contractcheck.FailErr(t, "write marker", os.WriteFile(filepath.Join(dir, "marker"), []byte(value), 0o600))
+				}
+				tc := gitProgramContext(root)
+				tc.Identity.Agent = "implement"
+				if opener != nil {
+					tc.Source.Commands = opener
+				}
+				out, err := f.Invoke(t, frame.program, tc)
+				contractcheck.FailErr(t, "run nested operation", err)
+				got, outerErr := os.ReadFile(filepath.Join(root, "marker"))
+				_, innerErr := os.Stat(filepath.Join(sub, "marker"))
+				if out.Status != 0 || out.Refusal != nil || outerErr != nil || string(got) != "outer" || !errors.Is(innerErr, os.ErrNotExist) {
+					t.Fatalf("status=%d refusal=%+v stderr=%q outer=%q err=%v inner=%v", out.Status, out.Refusal, out.Stderr, got, outerErr, innerErr)
+				}
+			})
+		}
 	}
 }
