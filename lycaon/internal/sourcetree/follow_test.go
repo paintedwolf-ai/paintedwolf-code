@@ -135,21 +135,25 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 
 	view, root := viewFixture(t)
 	repochangetest.ControlStream(t, root.Path, repochange.SettleUnproven)
-	testutil.FailErr(t, "open root", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: "."}, Disclosure: Disclosure{Open: true}}))
+	entries := []IntentEntry{{Address: Address{Root: root.ID, Path: "."}, Disclosure: Disclosure{Open: true}}}
 	for i := range 199 {
 		name := fmt.Sprintf("a-%03d", i)
 		testutil.FailErr(t, "mkdir a", os.Mkdir(filepath.Join(root.Path, name), 0o700))
-		testutil.FailErr(t, "open a", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: name}, Disclosure: Disclosure{Open: true}}))
+		entries = append(entries, IntentEntry{Address: Address{Root: root.ID, Path: name}, Disclosure: Disclosure{Open: true}})
 	}
 	for i := range 199 {
 		name := fmt.Sprintf("b-%03d", i)
 		testutil.FailErr(t, "mkdir b", os.Mkdir(filepath.Join(root.Path, name), 0o700))
-		testutil.FailErr(t, "open b", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: name}, Disclosure: Disclosure{Open: true}}))
+		entries = append(entries, IntentEntry{Address: Address{Root: root.ID, Path: name}, Disclosure: Disclosure{Open: true}})
 	}
 	overDir := filepath.Join(root.Path, "c-over")
 	testutil.FailErr(t, "mkdir c-over", os.Mkdir(overDir, 0o700))
-	testutil.FailErr(t, "open c-over", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: "c-over"}, Disclosure: Disclosure{Open: true}}))
+	entries = append(entries, IntentEntry{Address: Address{Root: root.ID, Path: "c-over"}, Disclosure: Disclosure{Open: true}})
+	testutil.FailErr(t, "open folders", view.Disclose(t.Context(), nil, entries...))
 	shown := captureForTest(t, view)
+	if _, ext := shown.Revision(); ext.Rows != 400 {
+		t.Fatalf("initial tree rows = %d, want 400", ext.Rows)
+	}
 
 	// Rows 0..199: "." plus a-000..a-198 (200 folders); 312 + 200 = 512.
 	testutil.FailErr(t, "follow group A", view.Follow(t.Context(), "pane", shown, 0, 200))
