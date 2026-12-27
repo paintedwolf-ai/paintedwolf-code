@@ -245,7 +245,7 @@ func (s *SourceMutationService) execute(ctx context.Context, operationID, projec
 		release, err = s.Paths.reserveSourcePlan(row.Plan)
 	}
 	if err != nil {
-		if row != nil && errors.Is(err, ErrSourceBusy) {
+		if row != nil && !row.startedRecoveryMove() && errors.Is(err, ErrSourceBusy) {
 			row.Status, row.Error = SourceMutationFailed, err.Error()
 			_ = s.Journal.update(context.WithoutCancel(ctx), row)
 		}
@@ -313,7 +313,9 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 			return nil, err
 		}
 	}
-	if row.Status == SourceMutationPrepared {
+	// Even a file-applied move must still identify its recovery entry
+	// when resuming. A started move only verifies the two names.
+	if row.Status == SourceMutationPrepared || row.startedRecoveryMove() {
 		if err := s.Effects.applyMutation(ctx, row); err != nil {
 			var applied *sourceeffect.AppliedError
 			if errors.As(err, &applied) {
@@ -323,6 +325,10 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 					return nil, errors.Join(err, updateErr)
 				}
 				return nil, errors.Join(err, s.settlement.commit(settled, row))
+			}
+			if row.startedRecoveryMove() && !isSourceDivergence(err) && !errors.Is(err, ErrSourceRecoveryFailed) {
+				// An unreadable endpoint leaves the journal pending for recovery.
+				return nil, err
 			}
 			err = s.finishSourcePreparationFailure(ctx, row, err)
 			if row.Plan.CrossVolume && row.Plan.HoldStarted {

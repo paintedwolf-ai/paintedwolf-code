@@ -67,6 +67,11 @@ func TestTreeRemovalDistinguishesMissingChildFromRoot(t *testing.T) {
 	if _, err := os.Stat(child); err != nil {
 		t.Fatalf("lost remaining child: %v", err)
 	}
+	refused := errors.New("refused removal")
+	removal.BeforeFirstUnlink = func() error { return errors.Join(os.ErrNotExist, refused) }
+	if err := removal.Remove(loc, id); !errors.Is(err, refused) || errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lost independent refusal during tree removal: %v", err)
+	}
 	testutil.FailErr(t, "finish tree removal", RemoveTreeGuarded(loc, id))
 	if err := RemoveTreeGuarded(loc, id); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("absent tree: %v", err)

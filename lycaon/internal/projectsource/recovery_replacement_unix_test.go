@@ -144,6 +144,17 @@ func TestRecoveryAfterUnreadableMove(t *testing.T) {
 			checkPending(s.Recover(t.Context()))
 			testutil.FailErr(t, "remove loop", os.Remove(parent))
 			testutil.FailErr(t, "restore endpoint", os.Rename(parent+".held", parent))
+			if endpoint == "source" {
+				// Lose access to the destination with a receipt already saved.
+				parent = filepath.Dir(slot)
+				testutil.FailErr(t, "hold destination", os.Rename(parent, parent+".held"))
+				testutil.FailErr(t, "block destination", os.Symlink(parent, parent))
+				_, err := s.RemoveEntry(t.Context(), removal)
+				checkPending(err)
+				checkPending(s.Recover(t.Context()))
+				testutil.FailErr(t, "remove destination loop", os.Remove(parent))
+				testutil.FailErr(t, "restore destination", os.Rename(parent+".held", parent))
+			}
 			testutil.FailErr(t, "recover published move", s.Recover(t.Context()))
 			if moves != 1 {
 				t.Fatalf("rename count = %d", moves)
