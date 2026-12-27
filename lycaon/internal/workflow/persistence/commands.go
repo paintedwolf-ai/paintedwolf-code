@@ -213,6 +213,11 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	if target == nil {
 		return nil, fmt.Errorf("target workflow run required")
 	}
+	payload := runstate.CancelCommandPayload{Reason: reason, Boundary: true}
+	digest, err := runstate.CommandDigest("cancel", payload)
+	if err != nil {
+		return nil, err
+	}
 	tx, err := s.transactions.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -233,12 +238,20 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 	}
 	if changed == 0 {
 		_ = tx.Rollback()
+		replayed, ok, replayErr := s.ReplayCommand(ctx, target.ID, target.Revision, "cancel", digest)
+		if replayErr != nil {
+			return nil, replayErr
+		}
+		if ok && replayed != nil {
+			return []api.WorkflowRun{*replayed}, nil
+		}
 		return nil, s.transactions.revisionConflict(ctx, target.ID, target.Revision)
 	}
 	boundaries, err := s.transactions.planCancellationBoundaries(ctx, tx, runs, target.ID, "exited", reason)
 	if err != nil {
 		return nil, err
 	}
+	var canceledTarget api.WorkflowRun
 	for i := range runs {
 		op, planned := teardowns[runs[i].ID]
 		if err := s.transactions.insertTreeTeardownTx(ctx, tx, &runs[i], op, planned, reason); err != nil {
@@ -250,6 +263,9 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 		canceled.CompletedAt = &now
 		canceled.UpdatedAt = now
 		canceled.Revision++
+		if canceled.ID == target.ID {
+			canceledTarget = canceled
+		}
 		if err := s.transactions.enqueueRunTx(ctx, tx, &canceled, api.WorkflowEventKindRunCanceled, ""); err != nil {
 			return nil, err
 		}
@@ -264,6 +280,25 @@ func (s *Commands) CancelActiveTree(ctx context.Context, target *api.WorkflowRun
 		if err := s.transactions.sessions.SetPostureTx(ctx, tx, target.SessionID, posture); err != nil {
 			return nil, err
 		}
+	}
+	if canceledTarget.ID == "" {
+		canceledTarget = *target
+		canceledTarget.Status = api.WorkflowRunStatusCanceled
+		canceledTarget.PauseReason = reason
+		canceledTarget.CompletedAt = &now
+		canceledTarget.UpdatedAt = now
+		canceledTarget.Revision++
+	}
+	response, err := json.Marshal(&canceledTarget)
+	if err != nil {
+		return nil, err
+	}
+	if err := queries.InsertWorkflowCommand(ctx, db.InsertWorkflowCommandParams{
+		OperationID: runstate.CommandOperationID(ctx, target), RunID: target.ID, SourceRevision: target.Revision,
+		Kind: "cancel", InputDigest: digest, ResultRevision: canceledTarget.Revision,
+		ResponseJson: string(response), RejectionJson: "", CommittedAt: timelayout.Format(now),
+	}); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err

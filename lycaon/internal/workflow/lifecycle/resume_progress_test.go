@@ -60,12 +60,16 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 					mgr = fresh
 				}
 				wakes, resumedWakes := 0, 0
-				mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) { wakes++ }
-				mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, nudge bool) error {
-					if nudge {
-						resumedWakes++
+				mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+					if req.NudgeCoordinator {
+						if req.PreviousPhase != active.CurrentPhase {
+							wakes++
+						} else {
+							resumedWakes++
+						}
+						return workflow.WakeOutcomeWoken, nil
 					}
-					return nil
+					return workflow.WakeOutcomeHeld, nil
 				}
 				commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
 				resumed, err := mgr.Controls.Resume(commandCtx, run.ID)
@@ -100,8 +104,8 @@ func TestResumeRetainsUnfinishedPhaseWithoutReenteringIt(t *testing.T) {
 		entries++
 		return nil
 	}
-	mgr.Children.EnsurePhaseWork = func(ctx context.Context, resumed *api.WorkflowRun, nudge bool) error {
-		if nudge {
+	mgr.Children.EnsurePhaseWork = func(ctx context.Context, resumed *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if req.NudgeCoordinator {
 			wakes++
 		}
 		held, holdErr := mgr.Obligations.HostObligationHeld(ctx, resumed.SessionID)
@@ -109,7 +113,10 @@ func TestResumeRetainsUnfinishedPhaseWithoutReenteringIt(t *testing.T) {
 		if !held {
 			t.Fatal("unfinished topology lost its hold")
 		}
-		return nil
+		if req.NudgeCoordinator {
+			return workflow.WakeOutcomeWoken, nil
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 	commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
 	resumed, err := mgr.Controls.Resume(commandCtx, run.ID)
@@ -167,12 +174,13 @@ func TestResumeFinishesWithHostContextWhenRequestCanceledAfterCommit(t *testing.
 
 	wakes := 0
 	var wakeCtxErr error
-	mgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, _ *api.WorkflowRun, nudge bool) error {
-		if nudge {
+	mgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, _ *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if req.NudgeCoordinator {
 			wakes++
 			wakeCtxErr = resumeCtx.Err()
+			return workflow.WakeOutcomeWoken, nil
 		}
-		return nil
+		return workflow.WakeOutcomeHeld, nil
 	}
 
 	resumed, err := mgr.Controls.Resume(reqCtx, run.ID)
@@ -216,11 +224,12 @@ func TestResumeRecoversAfterPostCommitReadFailureWithoutDoubleNudge(t *testing.T
 			}
 
 			wakes := 0
-			mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, nudge bool) error {
-				if nudge {
+			mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+				if req.NudgeCoordinator {
 					wakes++
+					return workflow.WakeOutcomeWoken, nil
 				}
-				return nil
+				return workflow.WakeOutcomeHeld, nil
 			}
 
 			commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)

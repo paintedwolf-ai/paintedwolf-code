@@ -62,10 +62,10 @@ func TestStaleResumeAndApprovalReportInactiveRun(t *testing.T) {
 	s := sessions.For(run.SessionID)
 	for _, kind := range []api.ContinuationAction{api.ContinuationActionWorkflowResume, api.ContinuationActionPlanApproval} {
 		ctx, a := actionoutcome.Capture(t.Context(), kind)
-		if kind == api.ContinuationActionWorkflowResume {
-			_ = r.EnsureWorkflowPhaseActive(ctx, run, true)
-		} else {
-			r.OnWorkflowHumanApprovalAdvanced(ctx, run)
+		outcome, err := r.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+		testutil.FailErr(t, "EnsureWorkflowPhaseActive", err)
+		if outcome != workflow.WakeOutcomeHeld {
+			t.Fatalf("%s: outcome = %v, want WakeOutcomeHeld", kind, outcome)
 		}
 		a.Commit(s, run.SessionID, nil)
 		out, err := s.Actions.Await(ctx, a.ID())
@@ -84,8 +84,9 @@ func TestUnreadableObligationStopsTheWakeAndReportsLookupFailure(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	ctx, a := actionoutcome.Capture(cancelled, api.ContinuationActionWorkflowResume)
-	if !r.parkWorkflowObligation(ctx, "chat", false) {
-		t.Fatal("unreadable obligation allowed a wake")
+	outcome, err := r.parkWorkflowObligation(ctx, "chat", false)
+	if err == nil || outcome != workflow.WakeOutcomeError {
+		t.Fatalf("unreadable obligation = (%v, %v), want (WakeOutcomeError, error)", outcome, err)
 	}
 	var sessions actionoutcome.Sessions
 	s := sessions.For("chat")

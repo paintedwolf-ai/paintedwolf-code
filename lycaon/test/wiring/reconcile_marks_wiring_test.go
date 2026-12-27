@@ -2,7 +2,6 @@ package wiring
 
 import (
 	"context"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,15 +22,6 @@ func deliverAutoCompletedWorkerOutcomes(t *testing.T, h *Harness, ctx context.Co
 		testutil.FailErr(t, "mark auto-completed worker outcome delivered", h.Workers.Queue.MarkOutcomeDelivered(ctx, tasks[i].ID))
 		h.Sessions.Manager.Coordinator.Workers.Terminal(ctx, sessionID, tasks[i].ID)
 	}
-}
-
-func requestContainsText(messages []api.Message, needle string) bool {
-	for i := range messages {
-		if strings.Contains(messages[i].Content, needle) {
-			return true
-		}
-	}
-	return false
 }
 
 type enabledLoopLimits struct{ enabled atomic.Bool }
@@ -66,7 +56,7 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	req, err := h.Recording.AwaitRequest(waitCtx, 0)
+	_, err = h.Recording.AwaitRequest(waitCtx, 0)
 	if err != nil {
 		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 		t.Fatalf("await coordinator model request at expand: %v (wakes=%+v)", err, wakes)
@@ -77,8 +67,8 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("bugbash expand wakes = %d (%+v), want 1", len(wakes), wakes)
 	}
-	if !requestContainsText(req.Messages, "expand") {
-		t.Fatalf("bugbash expand model request missing expand phase prompt")
+	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "expand" {
+		t.Fatalf("bugbash expand wake PhaseEntryPrompt = %+v, want run=%s phase=expand", wakes[0].PhaseEntryPrompt, run.ID)
 	}
 }
 
@@ -104,7 +94,7 @@ func TestOptionsHumanStartWakesCoordinatorAtJudge(t *testing.T) {
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	req, err := h.Recording.AwaitRequest(waitCtx, 0)
+	_, err = h.Recording.AwaitRequest(waitCtx, 0)
 	if err != nil {
 		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 		t.Fatalf("await coordinator model request at judge: %v (wakes=%+v)", err, wakes)
@@ -115,8 +105,8 @@ func TestOptionsHumanStartWakesCoordinatorAtJudge(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("options judge wakes = %d (%+v), want 1", len(wakes), wakes)
 	}
-	if !requestContainsText(req.Messages, "judge") {
-		t.Fatalf("options judge model request missing judge phase prompt")
+	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "judge" {
+		t.Fatalf("options judge wake PhaseEntryPrompt = %+v, want run=%s phase=judge", wakes[0].PhaseEntryPrompt, run.ID)
 	}
 }
 

@@ -143,6 +143,39 @@ func (m *Requests) MarkRequestPhaseActive(ctx context.Context, runID string) (*a
 	})
 }
 
+func (m *Requests) activateResolvedRequestPhase(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, sess *api.Session) (*api.WorkflowRun, error) {
+	if m.Settlement == nil {
+		activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, true)
+		if err != nil {
+			return nil, err
+		}
+		return m.MarkRequestPhaseActive(ctx, activated.ID)
+	}
+	activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, false)
+	if err != nil {
+		return nil, err
+	}
+	activated, err = m.MarkRequestPhaseActive(ctx, activated.ID)
+	if err != nil {
+		return nil, err
+	}
+	switch activated.Status {
+	case api.WorkflowRunStatusRunning:
+		if err := m.Settlement.WakePhase(ctx, activated, ""); err != nil {
+			return activated, err
+		}
+	case api.WorkflowRunStatusPausedOnChild:
+		reconciled, err := m.Settlement.ReconcileRun(ctx, activated.ID)
+		if err != nil {
+			return activated, err
+		}
+		if reconciled != nil {
+			activated = reconciled
+		}
+	}
+	return activated, nil
+}
+
 func (m *Requests) ResumeResolvedRequestPhase(ctx context.Context, run *api.WorkflowRun) (bool, error) {
 	if m == nil || run == nil {
 		return false, nil
@@ -151,8 +184,7 @@ func (m *Requests) ResumeResolvedRequestPhase(ctx context.Context, run *api.Work
 	if err != nil {
 		return false, err
 	}
-	state, ok := runstate.RequestStateFromVars(vars)
-	if !ok || state.Status != runstate.RequestStatusResolved || runstate.RequestPhaseActive(vars) {
+	if runstate.PhaseEntryStatus(vars) != runstate.PhaseEntryNeedsInitialActivation {
 		return false, nil
 	}
 	manifest, err := m.Resolver.ForRun(ctx, run)
@@ -163,11 +195,7 @@ func (m *Requests) ResumeResolvedRequestPhase(ctx context.Context, run *api.Work
 	if err != nil {
 		return false, err
 	}
-	activated, err := m.Phases.ActivateInitial(ctx, run, manifest, sess.WorkspacePath, true)
-	if err != nil {
-		return false, err
-	}
-	activated, err = m.MarkRequestPhaseActive(ctx, activated.ID)
+	activated, err := m.activateResolvedRequestPhase(ctx, run, manifest, sess)
 	if err != nil {
 		return false, err
 	}
@@ -199,6 +227,7 @@ type Requests struct {
 	Vars              *runstate.Variables
 	Ambient           Ambient
 	Phases            RequestPhases
+	Settlement        RequestSettlement
 	Publication       *publication.Runs
 	Feedback          *Feedback
 	Cards             *Cards
@@ -263,15 +292,10 @@ func (m *Requests) ResolveWorkflowRequest(ctx context.Context, answererID, sessi
 	if err != nil {
 		return nil, err
 	}
-	activated, err := m.Phases.ActivateInitial(ctx, stamped, manifest, sess.WorkspacePath, true)
+	activated, err := m.activateResolvedRequestPhase(ctx, stamped, manifest, sess)
 	if err != nil {
 		return nil, err
 	}
-	activated, err = m.MarkRequestPhaseActive(ctx, activated.ID)
-	if err != nil {
-		return nil, err
-	}
-	m.Feedback.wakeResolved(ctx, activated)
 	m.Publication.Publish(ctx, sess, activated)
 	return activated, nil
 }

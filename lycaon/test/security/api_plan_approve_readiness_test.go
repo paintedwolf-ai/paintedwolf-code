@@ -20,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
+	workflowphases "github.com/lycaon/lycaon/internal/workflow/phases"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/test/wiring"
@@ -126,10 +127,10 @@ func TestApprovePlanHTTPPersistsBeforeAdvanceAndWakesCoordinator(t *testing.T) {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
 
-	originalAdvanceHook := h.Workflows.Manager.Approvals.OnHumanApprovalAdvanced
+	originalPhaseEnter := h.Workflows.Manager.Phases.PhaseEnterHook
 	var sawApprovalAdvance atomic.Bool
-	h.Workflows.Manager.Approvals.OnHumanApprovalAdvanced = func(ctx context.Context, advanced *wire.WorkflowRun) {
-		if advanced.ID == run.ID && advanced.CurrentPhase == "execute" {
+	h.Workflows.Manager.Phases.PhaseEnterHook = func(ctx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
+		if rc != nil && rc.RunID == run.ID && rc.Phase == "execute" {
 			plan, err := h.Workflows.Blueprints.Get(ctx, run.ProjectID, run.BlueprintPath)
 			testutil.FailErr(t, "Get blueprint during workflow advance", err)
 			if plan.Status != wire.BlueprintStatusApproved {
@@ -137,9 +138,10 @@ func TestApprovePlanHTTPPersistsBeforeAdvanceAndWakesCoordinator(t *testing.T) {
 			}
 			sawApprovalAdvance.Store(true)
 		}
-		if originalAdvanceHook != nil {
-			originalAdvanceHook(ctx, advanced)
+		if originalPhaseEnter != nil {
+			return originalPhaseEnter(ctx, rc, def)
 		}
+		return nil
 	}
 	requestCountBeforeApproval := len(h.Recording.AllRequests())
 	if requestCountBeforeApproval != 0 {

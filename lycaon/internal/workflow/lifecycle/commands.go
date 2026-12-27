@@ -144,6 +144,37 @@ func (m *Commands) decideAnew(ctx context.Context, decide func() (*api.WorkflowR
 }
 
 func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expectedRevision int64, reason string) (*api.WorkflowRun, error) {
+	ctx = runstate.WithExpectedRevision(ctx, expectedRevision)
+	hostCtx := context.WithoutCancel(ctx)
+	payload := runstate.CancelCommandPayload{Reason: reason, Boundary: true}
+	if replayed, ok, err := m.Journal.Replay(ctx, runID, "cancel", payload); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		if replayed.SessionID != sessionID {
+			return nil, runstate.ErrNotFound
+		}
+		m.Cleanup.Converge(hostCtx)
+		if runstate.RunHasBlueprint(replayed) {
+			_ = m.Plans.SyncTranscriptForRun(hostCtx, replayed, false)
+		}
+		m.Publication.PublishSession(hostCtx, replayed)
+		if m.Settlement != nil {
+			reconciled, recErr := m.Settlement.ReconcileRun(hostCtx, replayed.ID)
+			if recErr != nil {
+				return replayed, recErr
+			}
+			if reconciled != nil {
+				if replayed.ParentRunID != nil && strings.TrimSpace(*replayed.ParentRunID) != "" {
+					if parent, getErr := m.Runs.Get(hostCtx, strings.TrimSpace(*replayed.ParentRunID)); getErr == nil && parent != nil {
+						return parent, nil
+					}
+				}
+				return reconciled, nil
+			}
+		}
+		return replayed, nil
+	}
 	target, err := m.Runs.Get(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -160,7 +191,6 @@ func (m *Commands) exitRun(ctx context.Context, sessionID, runID string, expecte
 	if reason != runstate.ExitReasonSupersededByWorkflowStart {
 		m.Scaffold.ClearStartState(ctx, sessionID)
 	}
-	hostCtx := context.WithoutCancel(ctx)
 	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
 		run, err := m.CancelRun(ctx, target.ID, expectedRevision, reason, true)
 		if err != nil {
@@ -199,15 +229,12 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 	payload := struct {
 		Reason string `json:"reason"`
 	}{Reason: reason}
-	if replayed, ok, err := m.Journal.Replay(ctx, runID, "pause", payload); err != nil || ok {
-		if err != nil {
+	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, "pause", payload, unlock); err != nil || ok {
+		if !ok {
 			return nil, err
 		}
-		unlock()
-		if m.Settlement != nil {
-			if _, recErr := m.Settlement.ReconcileRun(ctx, runID); recErr != nil {
-				slog.ErrorContext(ctx, "report the workers held by a pause", "run_id", runID, "err", recErr)
-			}
+		if err != nil {
+			slog.ErrorContext(ctx, "report the workers held by a pause", "run_id", runID, "err", err)
 		}
 		return replayed, nil
 	}
@@ -271,21 +298,8 @@ func (m *Commands) Pause(ctx context.Context, runID, reason string) (*api.Workfl
 func (m *Commands) Resume(ctx context.Context, runID string) (*api.WorkflowRun, error) {
 	unlock := m.Vars.LockOnce(runID)
 	defer unlock()
-	if replayed, ok, err := m.Journal.Replay(ctx, runID, "resume", struct{}{}); err != nil || ok {
-		if err != nil {
-			return nil, err
-		}
-		unlock()
-		if m.Settlement != nil {
-			reconciled, recErr := m.Settlement.ReconcileRun(ctx, runID)
-			if recErr != nil {
-				return nil, recErr
-			}
-			if reconciled != nil && reconciled.Status == api.WorkflowRunStatusRunning {
-				return reconciled, nil
-			}
-		}
-		return replayed, nil
+	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, "resume", struct{}{}, unlock); err != nil || ok {
+		return replayed, err
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -351,6 +365,28 @@ func (m *Commands) cancelTree(ctx context.Context, target *api.WorkflowRun, reas
 
 // Cancel terminates a run and scopes worker/delegation teardown.
 func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.WorkflowRun, error) {
+	hostCtx := context.WithoutCancel(ctx)
+	payload := runstate.CancelCommandPayload{Reason: reason, Boundary: true}
+	if replayed, ok, err := m.Journal.Replay(ctx, runID, "cancel", payload); err != nil || ok {
+		if err != nil {
+			return nil, err
+		}
+		m.Cleanup.Converge(hostCtx)
+		if runstate.RunHasBlueprint(replayed) {
+			_ = m.Plans.SyncTranscriptForRun(hostCtx, replayed, false)
+		}
+		m.Publication.PublishSession(hostCtx, replayed)
+		if m.Settlement != nil {
+			reconciled, recErr := m.Settlement.ReconcileRun(hostCtx, replayed.ID)
+			if recErr != nil {
+				return replayed, recErr
+			}
+			if reconciled != nil {
+				return reconciled, nil
+			}
+		}
+		return replayed, nil
+	}
 	target, err := m.Runs.Get(ctx, runID)
 	if err != nil {
 		return nil, err
@@ -361,7 +397,6 @@ func (m *Commands) Cancel(ctx context.Context, runID, reason string) (*api.Workf
 	if target.Status.IsTerminal() && target.Status != api.WorkflowRunStatusCanceled {
 		return nil, &runstate.NotRunnableError{RunID: target.ID, Status: target.Status, Reason: string(target.Status)}
 	}
-	hostCtx := context.WithoutCancel(ctx)
 	if target.ParentRunID != nil && strings.TrimSpace(*target.ParentRunID) != "" {
 		run, err := m.CancelRun(ctx, target.ID, 0, reason, true)
 		if err != nil {
@@ -396,17 +431,8 @@ func (m *Commands) Fail(ctx context.Context, runID string, failure api.WorkflowF
 	payload := struct {
 		Failure api.WorkflowFailure `json:"failure"`
 	}{Failure: failure}
-	if replayed, ok, err := m.Journal.Replay(ctx, runID, "fail", payload); err != nil || ok {
-		if err != nil {
-			return nil, err
-		}
-		unlock()
-		if m.Settlement != nil {
-			if _, recErr := m.Settlement.ReconcileRun(ctx, runID); recErr != nil {
-				return replayed, recErr
-			}
-		}
-		return replayed, nil
+	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, "fail", payload, unlock); err != nil || ok {
+		return replayed, err
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -498,10 +524,7 @@ func (m *Commands) CancelRun(ctx context.Context, runID string, expectedRevision
 	}()
 	unlock := m.Vars.Lock(runID)
 	defer unlock()
-	payload := struct {
-		Reason   string `json:"reason"`
-		Boundary bool   `json:"boundary"`
-	}{Reason: reason, Boundary: appendBoundary}
+	payload := runstate.CancelCommandPayload{Reason: reason, Boundary: appendBoundary}
 	if replayed, ok, err := m.Journal.Replay(ctx, runID, "cancel", payload); err != nil || ok {
 		if err == nil {
 			m.Cleanup.Converge(ctx)

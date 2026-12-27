@@ -52,8 +52,11 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 			WorkflowID: "options", WorkflowVersion: "1.0.1",
 		})
 		testutil.FailErr(t, "StartHuman options without request", err)
-		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ bool) error {
-			return f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r)
+		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+				return workflow.WakeOutcomeError, err
+			}
+			return workflow.WakeOutcomeHeld, nil
 		}
 		testutil.FailErr(t, "RecoverOpenRuns with open request", wfMgr.Children.RecoverOpenRuns(ctx))
 		got, err := wfMgr.Store.Runs.Get(ctx, run.ID)
@@ -80,8 +83,11 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 		if err := f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run); !errors.Is(err, readErr) {
 			t.Fatalf("StartOrchestratedTopologyForRun err = %v, want %v", err, readErr)
 		}
-		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ bool) error {
-			return f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r)
+		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+				return workflow.WakeOutcomeError, err
+			}
+			return workflow.WakeOutcomeHeld, nil
 		}
 		testutil.FailErr(t, "RecoverOpenRuns with unreadable request", wfMgr.Children.RecoverOpenRuns(ctx))
 		held, err := wfMgr.Store.Runs.Get(ctx, run.ID)
@@ -108,8 +114,11 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 		if err := f.handler.Topology.StartOrchestratedTopologyForRun(ctx, f.sess.ID, run); !errors.Is(err, sessErr) {
 			t.Fatalf("StartOrchestratedTopologyForRun err = %v, want %v", err, sessErr)
 		}
-		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ bool) error {
-			return f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r)
+		wfMgr.Children.EnsurePhaseWork = func(recCtx context.Context, r *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+			if err := f.handler.Topology.StartOrchestratedTopologyForRun(recCtx, r.SessionID, r); err != nil {
+				return workflow.WakeOutcomeError, err
+			}
+			return workflow.WakeOutcomeHeld, nil
 		}
 		testutil.FailErr(t, "RecoverOpenRuns with unreadable session", wfMgr.Children.RecoverOpenRuns(ctx))
 		held, err := wfMgr.Store.Runs.Get(ctx, run.ID)

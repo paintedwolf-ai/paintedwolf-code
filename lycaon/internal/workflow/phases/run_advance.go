@@ -23,7 +23,7 @@ func (m *Service) Advance(ctx context.Context, runID string) (*api.WorkflowRun, 
 func (m *Service) advance(ctx context.Context, runID, actor string) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
-	if replayed, ok, err := m.Journal.Replay(ctx, runID, runstate.AdvanceCommandKind, struct{}{}); err != nil || ok {
+	if replayed, ok, err := m.Journal.ReplayAndReconcile(ctx, runID, runstate.AdvanceCommandKind, struct{}{}, unlockVars); err != nil || ok {
 		return replayed, err
 	}
 	ctx = runstate.WithCommand(ctx, runstate.AdvanceCommandKind, struct{}{})
@@ -240,13 +240,22 @@ func (m *Service) finishPhaseEntry(
 			// wake; publish session state without firing a premature wake.
 			m.Publication.PublishSession(ctx, run)
 		} else {
-			// Publish every committed phase transition.
-			m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+			// Publish every committed phase transition and wake through the shared wake place.
+			if m.Settlement != nil {
+				if err := m.Settlement.WakePhase(ctx, run, prevPhase); err != nil && enterErr == nil {
+					enterErr = err
+				}
+				m.Publication.PublishPhaseAdvancedEvent(ctx, run, prevPhase)
+			} else {
+				m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
+			}
 		}
 	} else {
 		m.Publication.PublishSession(ctx, run)
 		if auto {
-			m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase)
+			if err := m.invokePhaseAutoAdvancedIfConfigured(ctx, manifest, run, prevPhase); err != nil && enterErr == nil {
+				enterErr = err
+			}
 		}
 	}
 	if enterErr != nil {
@@ -265,13 +274,20 @@ func (m *Service) finishPhaseEntry(
 }
 
 // invokePhaseAutoAdvancedIfConfigured reports a configured same-phase re-entry.
-func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string) {
-	if m == nil || m.Publication.OnPhaseAutoAdvanced == nil || run == nil {
-		return
+func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manifest workflowdef.Manifest, run *api.WorkflowRun, previousPhase string) error {
+	if m == nil || run == nil {
+		return nil
 	}
-	if _, ok := ReenterLegForAdvance(manifest, previousPhase, run.CurrentPhase, run.SessionID); ok {
+	if _, ok := ReenterLegForAdvance(manifest, previousPhase, run.CurrentPhase, run.SessionID); !ok {
+		return nil
+	}
+	if m.Settlement != nil {
+		return m.Settlement.WakePhase(ctx, run, previousPhase)
+	}
+	if m.Publication.OnPhaseAutoAdvanced != nil {
 		m.Publication.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
 	}
+	return nil
 }
 
 // TryAutoAdvanceThroughCommittedGates advances across satisfied phases up to maxHops.
@@ -387,6 +403,14 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts Adva
 		return run, nil
 	}
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
+	switch runstate.PhaseEntryStatus(evaluation.vars) {
+	case runstate.PhaseEntryAwaitingRequest:
+		return run, nil
+	case runstate.PhaseEntryNeedsInitialActivation:
+		if !opts.ActivatingInitial {
+			return run, nil
+		}
+	}
 	check, refused := evaluation.Refusal()
 	if refused && check.Kind != CheckEntry {
 		if check.Reason == ReasonGateUnmet && !opts.InReconcile && m.Settlement != nil {

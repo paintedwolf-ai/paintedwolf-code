@@ -47,8 +47,11 @@ func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 		})
 		return nil
 	}
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
-		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
@@ -154,8 +157,11 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
 		return nil
 	}
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
-		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
@@ -215,8 +221,11 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 		})
 		return nil
 	}
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
-		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 
 	inner := f.handler.Topology.Orchestrator
@@ -314,8 +323,11 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 	}
 
 	// Simulate engine restart: boot recovery runs while paused and must leave the run paused.
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
-		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 	testutil.FailErr(t, "RecoverOpenRuns while paused", wfMgr.Children.RecoverOpenRuns(ctx))
 	pausedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
@@ -328,8 +340,11 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 	}
 
 	// Now wire EnsurePhaseWork on the restarted runtime and resume.
-	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
-		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+		if err := f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed); err != nil {
+			return workflow.WakeOutcomeError, err
+		}
+		return workflow.WakeOutcomeHeld, nil
 	}
 	resumed, err := wfMgr.Controls.Resume(ctx, run.ID)
 	testutil.FailErr(t, "Resume after restart", err)

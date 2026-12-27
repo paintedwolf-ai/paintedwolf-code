@@ -115,8 +115,11 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Controls.Asks = manager.Asks
 	manager.Recovery.Requests = manager.Requests
 	manager.Recovery.Approvals = manager.Approvals
-	manager.Children = &Children{Runs: store.Runs, Starts: store.Starts, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Vars: vars, Journal: journal, Blueprints: manager.Blueprints, Approvals: manager.Approvals, Phases: manager.Phases, Entries: entries, Publication: manager.Publication, Cleanup: cleanup}
+	manager.Children = &Children{Runs: store.Runs, Starts: store.Starts, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Vars: vars, Journal: journal, Blueprints: manager.Blueprints, Approvals: manager.Approvals, Phases: manager.Phases, Entries: entries, Publication: manager.Publication, Cleanup: cleanup, Requests: manager.Requests}
+	journal.Reconcile = manager.Children.ReconcileRun
 	manager.Approvals.Settlement = manager.Children
+	manager.Starts.Settlement = manager.Children
+	manager.Requests.Settlement = manager.Children
 	manager.Reports = &Reports{Runs: store.Runs, TranscriptStore: sessions.Transcript, Resolver: &manager.Resolver, Vars: vars, Controls: manager.Controls, Phases: manager.Phases}
 	manager.Ambient = &Ambient{Runs: store.Runs, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Starts: manager.Starts, Controls: manager.Controls}
 	explanations := &Explanations{Sessions: sessions.Sessions, Transcript: manager.Transcript, Obligations: manager.Obligations}

@@ -78,7 +78,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 			return err
 		})
 	}
-	deps.Workflows.Manager.Approvals.OnHumanApprovalAdvanced = r.OnWorkflowHumanApprovalAdvanced
+	deps.Workflows.Manager.Approvals.CancelSessionTurn = deps.Sessions.Manager.Runner.Execution.Cancel
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending
 	deps.Workflows.Manager.Asks.OnToolAskOpened = r.OnWorkflowToolAskOpened
 	deps.Workflows.Manager.Feedback.OnFeedbackResolved = r.OnWorkflowFeedbackResolved
