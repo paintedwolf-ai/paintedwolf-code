@@ -20,11 +20,12 @@ func (s Service) AfterWorkerWrite() { s.Ledger.RecordTouch() }
 		"lycaon/internal/tools/native/write.go": `package native
 import "github.com/lycaon/lycaon/internal/tools"
 func observeCommittedWorkerWrite(c tools.WorkerWriteCoordinator) { c.AfterWorkerWrite() }
+func applyWorkerEffect(c tools.WorkerWriteCoordinator) { c.BeginWorkerEffect() }
 `,
 		"lycaon/internal/tools/launch.go": `package tools
 import "github.com/lycaon/lycaon/internal/exec"
-type WorkerWriteCoordinator interface { AfterWorkerWrite(); BeginWorkerProcess() }
-func AgentCommandLaunch(c WorkerWriteCoordinator) { exec.AgentLaunch(); c.BeginWorkerProcess() }
+type WorkerWriteCoordinator interface { AfterWorkerWrite(); BeginWorkerEffect() }
+func AgentCommandLaunch(c WorkerWriteCoordinator) { exec.AgentLaunch(); c.BeginWorkerEffect() }
 `,
 		"lycaon/internal/exec/launch.go": "package exec\nfunc AgentLaunch() {}\n",
 	}

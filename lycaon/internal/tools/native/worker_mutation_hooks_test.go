@@ -2,6 +2,8 @@ package native
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -16,6 +18,8 @@ type workerCoordSpy struct {
 	path       string
 	after      int
 	writeFacts []tools.WorkerFileObservationFacts
+	pending    bool
+	untracked  bool
 }
 
 func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContext, path string) error {
@@ -24,7 +28,13 @@ func (s *workerCoordSpy) BeforeWorkerWrite(_ context.Context, _ tools.ToolContex
 	return nil
 }
 
-func (s *workerCoordSpy) BeginWorkerProcess(string) func(bool) { return nil }
+func (s *workerCoordSpy) BeginWorkerEffect(string) func(bool) {
+	s.pending = true
+	return func(untracked bool) {
+		s.pending = false
+		s.untracked = s.untracked || untracked
+	}
+}
 
 func (s *workerCoordSpy) ObserveWorkerRead(context.Context, tools.ToolContext, tools.WorkerFileObservationFacts) {
 }
@@ -92,5 +102,40 @@ func TestWorkerMutationHookMapsNativeAbsolutePaths(t *testing.T) {
 	}
 	if spy.before != 1 {
 		t.Fatal("outside branch path reached reservation")
+	}
+}
+
+func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
+	branch := t.TempDir()
+	spy := &workerCoordSpy{}
+	tc := tools.ToolContext{
+		Identity: tools.InvocationIdentity{WorkerJobID: "worker"},
+		Source: tools.InvocationSource{
+			Roots: []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}},
+			WorkerBranchRoot: branch, WorkerCoord: spy,
+		},
+	}
+	path := filepath.Join(branch, "item")
+	refused := errors.New("refused before publication")
+	err := applyAgentFileAdmitted(t.Context(), tc, testMutationTarget(path), []byte("blocked"), nil, "", func() error {
+		return refused
+	})
+	if !errors.Is(err, refused) || spy.after != 0 || spy.pending || spy.untracked {
+		t.Fatalf("refusal changed observations: err=%v observer=%+v", err, spy)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("refused destination: %v", err)
+	}
+
+	syncErr := errors.New("sync failed")
+	err = applyPreparedAgentMutation(t.Context(), tc, agentMutation{AbsPath: path}, nil, func() (writeOutcome, error) {
+		testutil.FailErr(t, "publish", os.WriteFile(path, []byte("published"), 0o600))
+		if !spy.pending {
+			t.Fatal("coverage was complete during publication")
+		}
+		return entryOutcome(syncErr)
+	})
+	if !errors.Is(err, syncErr) || spy.after != 0 || spy.pending || !spy.untracked {
+		t.Fatalf("uncertain publication: err=%v observer=%+v", err, spy)
 	}
 }

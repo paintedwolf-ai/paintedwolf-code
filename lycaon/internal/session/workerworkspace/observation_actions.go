@@ -95,12 +95,6 @@ func (o *WorkspaceObservationOps) RecordUpperWriteWithFacts(
 	if !facts.Complete {
 		sha = ""
 	}
-	if sha == "" {
-		if latest, ok := tr.LatestObservationForPath(qpath); ok && latest.Layer == layeredfs.LayerPrivate && latest.SHA256 != "" {
-			tr.RecordWorkerMutation(qpath, observation.TrunkWriteInPlace)
-			return
-		}
-	}
 	modNS := facts.ModTimeNS
 	if modNS == 0 {
 		modNS = time.Now().UnixNano()

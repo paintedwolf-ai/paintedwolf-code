@@ -75,6 +75,7 @@ func TestWorkerPathsFollowCommittedEffects(t *testing.T) {
 	for _, name := range []string{"old.txt", "remove.txt", "mode.txt", "source.txt"} {
 		testutil.FailErr(t, "seed "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte("data"), 0o600))
 	}
+	run("chmod 600 source.txt")
 	run("mkdir created")
 	run("cp source.txt created/copy.txt")
 	run("mv old.txt renamed.txt")
