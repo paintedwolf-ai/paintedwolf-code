@@ -812,7 +812,7 @@ func TestScanGroupsMixedDismissedDispositionsReportsMixed(t *testing.T) {
 			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
 			Locations:    []api.SecurityFindingLocation{{URI: "a.go", StartLine: 1}},
 			Properties: &api.SecurityFindingProperties{
-				Lycaon: &api.LycaonFindingProperties{
+				Lycaon: &api.SecurityFindingLycaonProperties{
 					Disposition: disp,
 				},
 			},
