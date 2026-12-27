@@ -34,6 +34,7 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 		{"batch_child", "echo input | xargs cat > out", "read", "", false},
 		{"batch", "echo input | xargs cat > out", "xargs", "", false},
 		{"batch_pipeline", "echo input | xargs cat > out", pipeline, "", false},
+		{"two_destinations", "cat input > out 2> other", "write", "written", true},
 		{"written", "cat input > out", "write", "written", true},
 		{"withheld", "false > out", "write", "withheld", false},
 		{"inner_write", "(cat input > out; cat out)", subshell, "", true},
@@ -45,8 +46,13 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 			in, dest, later := filepath.Join(root, "input"), filepath.Join(root, "out"), filepath.Join(root, "later")
 			contractcheck.FailErr(t, "prepare source", os.WriteFile(in, []byte("replacement\n"), 0o600))
 			contractcheck.FailErr(t, "prepare destination", os.WriteFile(dest, []byte("original\n"), 0o600))
+			other := filepath.Join(root, "other")
+			if tc.name == "two_destinations" {
+				contractcheck.FailErr(t, "prepare second destination", os.WriteFile(other, []byte("untouched"), 0o600))
+			}
 			_, err := db.ExecContext(ctx, `CREATE TRIGGER fail_child_receipt BEFORE UPDATE OF state ON invocation_program_executions
 				WHEN NEW.state IN ('completed','failed') AND NEW.operation_id='`+tc.operation+`'
+				AND ('`+tc.redirect+`'<>'written' OR NEW.published_revision<>'')
 				BEGIN SELECT RAISE(ABORT, 'cannot settle child'); END`)
 			contractcheck.FailErr(t, "interrupt settlement", err)
 			call := gitProgramContext(root)
@@ -75,6 +81,18 @@ func TestCommandWithAnUnrecordedResult(t *testing.T) {
 			}
 			check := func() {
 				t.Helper()
+				if tc.name == "two_destinations" {
+					data, err := os.ReadFile(other)
+					contractcheck.FailErr(t, "read second destination", err)
+					var writes, withheld int
+					err = db.QueryRowContext(ctx, `SELECT count(*),
+						count(*) FILTER (WHERE NOT owner_started AND state='failed' AND evidence_kind=? AND effect_certainty='none')
+						FROM invocation_program_executions WHERE operation_id='write'`, toolcontract.OutputWithheld).Scan(&writes, &withheld)
+					contractcheck.FailErr(t, "read destination receipts", err)
+					if string(data) != "untouched" || writes != 2 || withheld != 1 {
+						t.Errorf("second destination=%q writes=%d withheld=%d", data, writes, withheld)
+					}
+				}
 				content, err := os.ReadFile(dest)
 				contractcheck.FailErr(t, "read destination", err)
 				_, statErr := os.Stat(later)
