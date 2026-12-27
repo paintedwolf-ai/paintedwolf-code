@@ -16,6 +16,11 @@ import (
 // Compare every entry before recovery as well: undo can hide a removal
 // which went through the newly installed link.
 func TestReplacementAcrossRecovery(t *testing.T) {
+	// New symlink permissions depend on the filesystem and the process umask.
+	probe := filepath.Join(t.TempDir(), "link")
+	testutil.FailErr(t, "probe link permissions", os.Symlink("missing", probe))
+	link, err := os.Lstat(probe)
+	testutil.FailErr(t, "read link permissions", err)
 	for _, shape := range []string{"same", "case", "different", "outside", "missing", "changed", "second", "file", "folder", "empty", "restricted"} {
 		for _, order := range []string{"parent first", "child first"} {
 			if order == "child first" && (shape == "folder" || shape == "restricted" || shape == "empty") {
@@ -84,7 +89,7 @@ func TestReplacementAcrossRecovery(t *testing.T) {
 						changes[0].Action = ActionReplaceDirWithRegular
 						expected = append(expected, old+" "+os.FileMode(0640).String()+" \"worker\"")
 					default:
-						expected = append(expected, old+" "+(os.ModeSymlink|0777).String()+" -> "+target)
+						expected = append(expected, old+" "+link.Mode().String()+" -> "+target)
 					}
 					if shape == "case" {
 						changes[1].Path = inPrimary("OLD/nested")
