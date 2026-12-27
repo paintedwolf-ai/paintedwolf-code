@@ -213,21 +213,24 @@ func TestReclaimFinishesHalfRemovedDatabaseOnRetry(t *testing.T) {
 	_, err = e.runSQL("seed", `BEGIN; CREATE TABLE notes AS SELECT 'old' AS body; COMMIT;`)
 	testutil.FailErr(t, "seed database", err)
 
-	locked := filepath.Join(dirs.Database, "locked")
-	testutil.FailErr(t, "mkdir locked", os.MkdirAll(locked, 0o700))
-	testutil.FailErr(t, "write locked file", os.WriteFile(filepath.Join(locked, "keep"), []byte("x"), 0o600))
-	testutil.FailErr(t, "chmod locked", os.Chmod(locked, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	// Make session-databases non-writable so RemoveTreeGuarded removes the
+	// database files inside dirs.Database and then fails to unlink the folder.
+	dbParent := filepath.Dir(dirs.Database)
+	testutil.FailErr(t, "chmod database parent", os.Chmod(dbParent, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dbParent, 0o700) })
 
 	kept, err := e.folders.Reclaim(t.Context(), func(string) (func(), bool) { return func() {}, true })
 	if err == nil || len(kept) != 1 || kept[0] != e.name {
 		t.Fatalf("half-removed reclaim kept=%v err=%v, want error and kept [%s]", kept, err, e.name)
 	}
+	if _, err := os.Stat(dirs.Database); err != nil {
+		t.Fatalf("database directory unexpectedly gone: %v", err)
+	}
 	if _, err := e.service.DatabaseFrame(t.Context(), e.sess, toolprofiles.DefaultToolProfileID); !errors.Is(err, errDatabasesClosed) {
 		t.Fatalf("half-removed database frame err = %v, want errDatabasesClosed", err)
 	}
 
-	testutil.FailErr(t, "restore locked perms", os.Chmod(locked, 0o700))
+	testutil.FailErr(t, "restore database parent perms", os.Chmod(dbParent, 0o700))
 	kept, err = e.folders.Reclaim(t.Context(), func(string) (func(), bool) { return func() {}, true })
 	testutil.FailErr(t, "retry reclaim after partial removal", err)
 	if len(kept) != 0 {
