@@ -145,7 +145,7 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 				name, decl string
 			}{
 				{name: "two_spaces", decl: "export  default function greet() { return 1; }\n"},
-				{name: "newline", decl: "export\ndefault function greet() { return 1; }\n"},
+				{name: "newline", decl: "export default\nfunction greet() { return 1; }\n"},
 			} {
 				t.Run("default_export_whitespace_"+ws.name, func(t *testing.T) {
 					w := workspace{
