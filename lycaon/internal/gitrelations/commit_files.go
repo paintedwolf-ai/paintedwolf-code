@@ -274,6 +274,7 @@ func (r *Reader) projectCommitFileEntry(entry nameStatusEntry, stats map[string]
 				oldPtr = &srcPath
 			case repoPathUnnameable:
 				unlisted++
+			case repoPathOutside, repoPathHidden:
 			}
 		}
 		var addedPtr, deletedPtr *int64

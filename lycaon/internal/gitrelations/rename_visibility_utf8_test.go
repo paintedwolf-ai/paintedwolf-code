@@ -278,11 +278,9 @@ func runUnnameablePathCase(t *testing.T, layout, badName, body string) {
 	runGitFixture(t, repoDir, "update-index", "--add", "--cacheinfo", "100644,"+blob+","+prefix+badName)
 
 	reader := gitrelations.NewReader(gitrelations.Config{
-		RootID:  "root-1",
-		RootDir: rootDir,
-		PathVisible: func(rel string) bool {
-			return utf8.ValidString(rel)
-		},
+		RootID:      "root-1",
+		RootDir:     rootDir,
+		PathVisible: utf8.ValidString,
 	})
 
 	// Unfiltered status: good.txt appears as index deletion AND unnameable destination is counted as a gap.
