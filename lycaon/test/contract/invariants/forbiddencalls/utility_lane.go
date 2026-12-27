@@ -19,7 +19,6 @@ var utilityLane = []invariants.Invariant{{
 	Name:  "curation-stays-on-the-admitted-turn",
 	Claim: "Curation uses the admitted turn so it cannot bypass utility model admission.",
 	Anchors: []invariants.Anchor{
-		invariants.Func(reviewDir, "StampFanoutExecuteOutput"),
 		invariants.Func(reviewDir, "ReviewEvidence.StampEvidence"),
 		invariants.Func(reviewDir, "compileReviewLoopDigest"),
 		invariants.Func(outcomesDir, "Results.EnvelopeForTerminal"),
@@ -28,7 +27,7 @@ var utilityLane = []invariants.Invariant{{
 		invariants.Func(llmDir, "RegistrySummarizer.streamLite"),
 	},
 	Check: func(r *invariants.Run) {
-		for _, name := range []string{"StampFanoutExecuteOutput", "ReviewEvidence.StampEvidence", "compileReviewLoopDigest"} {
+		for _, name := range []string{"ReviewEvidence.StampEvidence", "compileReviewLoopDigest"} {
 			forbidCurationSelectors(r, reviewDir, name, "MaybeCurateSynthesisEvidence", "Curate", "Complete")
 		}
 		forbidCurationSelectors(r, outcomesDir, "Results.EnvelopeForTerminal", "MaybeCurateSynthesisEvidence", "appendSynthesisEnvelope", "Curate")

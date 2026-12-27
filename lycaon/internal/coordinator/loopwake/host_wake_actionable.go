@@ -160,14 +160,8 @@ func phaseTargetApplies(run *api.WorkflowRun, target *anchor.PhaseEntryPrompt) b
 	if run == nil || target == nil || run.Status != api.WorkflowRunStatusRunning {
 		return false
 	}
-	if run.ID != target.RunID {
+	if target.RunID == "" || target.PhaseID == "" || target.Revision <= 0 {
 		return false
 	}
-	if target.PhaseID != "" && run.CurrentPhase != target.PhaseID {
-		return false
-	}
-	if target.Revision > 0 && run.Revision != target.Revision {
-		return false
-	}
-	return true
+	return run.ID == target.RunID && run.CurrentPhase == target.PhaseID && run.Revision == target.Revision
 }
