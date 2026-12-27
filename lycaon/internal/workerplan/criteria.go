@@ -194,7 +194,7 @@ func (s *Service) deliveryChecks(ctx context.Context, in DeliveryInput) []worker
 		slog.WarnContext(ctx, "evaluate round criteria", "job_id", in.Job.ID, "err", err)
 		return nil
 	}
-	return proof.WithSettledChecks(in.ChangeReport).CurrentValidationReceipts()
+	return proof.WithSettledChecks(in.ChangeReport).CurrentChecks()
 }
 
 func checkTestPass(cmd string, checks []workercompletion.WorkerInvocationReceipt) string {

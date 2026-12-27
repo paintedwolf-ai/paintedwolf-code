@@ -46,18 +46,19 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, 
 	if err != nil {
 		return RoundChanges{Err: err}
 	}
-	if len(changes.Entries) == 0 {
-		return RoundChanges{observed: true}
+	result := RoundChanges{observed: true}
+	if len(changes.Entries) != 0 {
+		entries, err := session.WorkerChangedEntries(changes.Entries)
+		if err != nil {
+			return RoundChanges{Err: err}
+		}
+		summary, err := workercompletion.SummarizeChangedEntries(entries, workercompletion.SuggestedPaths(task))
+		if err != nil {
+			return RoundChanges{Err: err}
+		}
+		result.Paths, result.changed = changes.Paths(), &summary
 	}
-	entries, err := session.WorkerChangedEntries(changes.Entries)
-	if err != nil {
-		return RoundChanges{Err: err}
-	}
-	summary, err := workercompletion.SummarizeChangedEntries(entries, workercompletion.SuggestedPaths(task))
-	if err != nil {
-		return RoundChanges{Err: err}
-	}
-	result := RoundChanges{Paths: changes.Paths(), observed: true, changed: &summary}
+	// A plan can require a check even when this round made no edits.
 	if verify && task.ParentSessionID != "" {
 		b.mu.Lock()
 		read := b.settledChecks

@@ -6,7 +6,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/jsonfence"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/runeclamp"
@@ -363,7 +362,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 		return []EvidenceObligation{obligation}
 	}
 	failed := false
-	for _, receipt := range proof.CurrentValidationReceipts() {
+	for _, receipt := range proof.currentReceipts(proof.supportsValidation) {
 		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue
@@ -380,34 +379,6 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 		obligation.Reason = "A current check did not pass."
 	}
 	return []EvidenceObligation{obligation}
-}
-
-func sourceRunReceipt(receipt WorkerInvocationReceipt) bool {
-	if receipt.Status != api.InvocationStatusCompleted {
-		return false
-	}
-	return toolcontract.IsClass(receipt.Tool, toolcontract.ClassProgramExecution)
-}
-
-func validationReceipt(receipt WorkerInvocationReceipt, proof WorkerCompletionProof) bool {
-	assessment := proof.Verification
-	if assessment.Valid() && assessment.Method == verification.Inspection {
-		return receipt.Status == api.InvocationStatusCompleted && receipt.Tool == toolcontract.ToolCompleteLeg
-	}
-	if !sourceRunReceipt(receipt) || receipt.Verdict == "" {
-		return false
-	}
-	if assessment.Valid() && assessment.Method == verification.Targeted {
-		return receipt.IsCheck
-	}
-	if proof.DeclaredCommand == nil {
-		return receipt.Tool == toolcontract.ToolVerify
-	}
-	declared := strings.TrimSpace(*proof.DeclaredCommand)
-	if declared == "" {
-		return receipt.Tool == toolcontract.ToolVerify || receipt.IsCheck
-	}
-	return commandsurface.SameCommandLine(receipt.Command, declared) && receipt.Cwd == "."
 }
 
 // SourceEvidenceView returns the current source-validation obligation.

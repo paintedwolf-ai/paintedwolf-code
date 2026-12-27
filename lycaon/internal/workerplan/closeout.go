@@ -128,8 +128,11 @@ func (s *Service) checkWorkerCloseout(ctx context.Context, actor workerrecords.A
 	}
 	verdict := unsettled(w, "")
 	verdict.ResultID = last.ResultID
-	job, ok := s.jobs.Get(last.JobID)
-	if !ok || job.Status != api.WorkerStatusComplete {
+	job, ok, err := s.jobs.ReadTask(ctx, last.JobID)
+	if err != nil {
+		return CloseoutVerdict{}, err
+	}
+	if !ok || job == nil || job.Status != api.WorkerStatusComplete {
 		verdict.Code, verdict.Gap = policycode.CoordinatorUngroundedClaim.String(), GapRoundIncomplete
 		return verdict, nil
 	}

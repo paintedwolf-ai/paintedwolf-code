@@ -204,7 +204,6 @@ func TestStartedPlanWorkIsListedByItsWorkIdentity(t *testing.T) {
 }
 
 type unreadablePlanJob struct {
-	fakeJobs
 	err error
 }
 
