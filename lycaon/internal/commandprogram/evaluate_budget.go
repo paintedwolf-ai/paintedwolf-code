@@ -208,9 +208,10 @@ func (f *frame) refuse(loc commandsurface.SyntaxLocation, code policycode.Code, 
 }
 
 // interrupt latches cancellation observed between statements.
-func (f *frame) interrupt(err error) error {
+func (f *frame) interrupt(ctx context.Context) error {
+	err := context.Cause(ctx)
 	cause := InterruptProgramStopped
-	if f.producerPipe != nil && errors.Is(err, ErrConsumerClosed) {
+	if errors.Is(err, ErrConsumerClosed) {
 		cause = InterruptConsumerClosed
 	}
 	_ = f.state.latch.RecordWithCause(uuid.NewString(), toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, true, cause)

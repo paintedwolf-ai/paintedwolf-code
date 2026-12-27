@@ -152,7 +152,7 @@ func (e *evaluation) ProcessSubstitute(ctx context.Context, scope ExpansionScope
 		activity.finish()
 		_ = pipe.CloseConsumer()
 		run.close(ctx)
-		return nil, f.expansionRefusal(part.SyntaxLocation, err)
+		return nil, f.expansionRefusal(subCtx, part.SyntaxLocation, err)
 	}
 	g.wait = activity
 	g.io.wait = activity
@@ -343,7 +343,7 @@ func (e *evaluation) releaseProcSubstFD(fd int) {
 
 func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statement, c commandsurface.ArithmeticCommand) error {
 	var value int64
-	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
+	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var evalErr error
 		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
 		return evalErr

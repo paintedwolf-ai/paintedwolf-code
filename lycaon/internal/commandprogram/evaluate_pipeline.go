@@ -93,7 +93,7 @@ func (f *frame) pipeline(ctx context.Context, s commandsurface.Statement, c comm
 	for i := range stages {
 		g, release, err := f.isolate(pctx, nil)
 		if err != nil {
-			return f.stateRefusal(s.SyntaxLocation, err)
+			return f.stateRefusal(pctx, s.SyntaxLocation, err)
 		}
 		releases = append(releases, release)
 		g.wait = activities[i]
@@ -157,8 +157,8 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		}
 	}
 	out, settleErr := SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
-	if ctxErr := ctx.Err(); ctxErr != nil && stageErr == nil {
-		stageErr = f.interrupt(ctxErr)
+	if ctx.Err() != nil && stageErr == nil {
+		stageErr = f.interrupt(ctx)
 	}
 	allowPublication := out.PublicationEligible && stageErr == nil && settleErr == nil
 	if allowPublication && f.pipelineRedirects != nil {
