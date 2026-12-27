@@ -44,19 +44,19 @@ type ScanPackUncoveredRoot struct {
 }
 
 type ScanPackToolResult struct {
-	PassID          string                    `json:"pass_id,omitempty"`
-	ScanIDs         []string                  `json:"scan_ids"`
-	PerScan         []ScanPackPerScan         `json:"per_scan"`
-	Status          api.CodeScanStatus        `json:"status"`
-	CoverageStatus  api.ScanCoverageStatus    `json:"coverage_status,omitempty"`
-	UncoveredRoots  []ScanPackUncoveredRoot   `json:"uncovered_roots,omitempty"`
-	FindingsCount   int                       `json:"findings_count,omitempty"`
-	Error           string                    `json:"error,omitempty"`
+	PassID          string                  `json:"pass_id,omitempty"`
+	ScanIDs         []string                `json:"scan_ids"`
+	PerScan         []ScanPackPerScan       `json:"per_scan"`
+	Status          api.CodeScanStatus      `json:"status"`
+	CoverageStatus  api.ScanCoverageStatus  `json:"coverage_status,omitempty"`
+	UncoveredRoots  []ScanPackUncoveredRoot `json:"uncovered_roots,omitempty"`
+	FindingsCount   int                     `json:"findings_count,omitempty"`
+	Error           string                  `json:"error,omitempty"`
 	GuidancePreview []ScanPackGuidance      `json:"guidance_preview,omitempty"`
-	FindingsStored  int                       `json:"findings_stored,omitempty"`
-	Findings        []ScanPackFinding         `json:"findings,omitempty"`
-	Message         string                    `json:"message,omitempty"`
-	WaitTimedOut    bool                      `json:"wait_timed_out,omitempty"`
+	FindingsStored  int                     `json:"findings_stored,omitempty"`
+	Findings        []ScanPackFinding       `json:"findings,omitempty"`
+	Message         string                  `json:"message,omitempty"`
+	WaitTimedOut    bool                    `json:"wait_timed_out,omitempty"`
 }
 
 type ReceiptOptions struct {
