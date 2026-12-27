@@ -200,11 +200,14 @@ func (d *BoundDir) StatBoundChild(child BoundPath, name string) (fseffect.EntryS
 
 // StatChildFollowed resolves a symlink child's target through the held root.
 func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error) {
-	st, err := d.root.Stat(child.exactRelative, true, child.admitRead)
-	if err != nil {
-		return fseffect.EntryStat{}, PathOperationError(child.Resolved.DisplayPath, err)
-	}
-	return st, nil
+	st, _, err := child.statAt(d.root, true, false)
+	return st, err
+}
+
+// LookupChildFollowed distinguishes a dangling link from an unreadable target
+// while retaining the directory walk's root.
+func (d *BoundDir) LookupChildFollowed(child BoundPath) (fseffect.EntryStat, bool, error) {
+	return child.statAt(d.root, true, true)
 }
 
 // Stat reads entry metadata through the held root without opening content.
@@ -233,6 +236,10 @@ func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, err)
 	}
 	defer func() { _ = root.Close() }()
+	return p.statAt(root, follow, lookup)
+}
+
+func (p BoundPath) statAt(root *fseffect.ReadRoot, follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	admit := p.admitRead
 	if !follow {
 		admit = p.admitEntry
