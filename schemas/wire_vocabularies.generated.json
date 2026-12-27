@@ -4099,6 +4099,14 @@
         ]
       }
     },
+    "WorkerWorkspaceKind": {
+      "values": [
+        "project",
+        "own_folder",
+        "reviewed_state",
+        "unreadable"
+      ]
+    },
     "WorkflowBoundaryKind": {
       "values": [
         "started",

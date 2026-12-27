@@ -11548,6 +11548,8 @@ export interface components {
             /** Format: uuid */
             workspace_root_id?: string;
             workspace_path?: string;
+            /** @description Where this job works. */
+            workspace_kind?: components["schemas"]["WorkerWorkspaceKind"];
             /** @description Lifecycle of this write overlay; every transition is an explicit event */
             merge_status?: components["schemas"]["WorkerMergeStatus"];
             /**
@@ -13910,6 +13912,11 @@ export interface components {
             worker_id: string;
             state: components["schemas"]["WorkerDependencyState"];
         };
+        /**
+         * @description Where a worker job works.
+         * @enum {string}
+         */
+        WorkerWorkspaceKind: "project" | "own_folder" | "reviewed_state" | "unreadable";
         /** @description Per-worker context occupancy mirrored to the Den worker-card ring: prompt tokens on the latest turn against the model window, plus the compaction trigger point. Same shape the coordinator context ring uses. */
         WorkerContextUsage: {
             /** @description Prompt tokens on the worker's latest turn — current window occupancy */
@@ -36106,6 +36113,7 @@ export type CoordinatorBatchPhase = components["schemas"]["CoordinatorBatchPhase
 export type AdvanceWhenGateMet = components["schemas"]["AdvanceWhenGateMet"];
 export type WorkerDependencyState = components["schemas"]["WorkerDependencyState"];
 export type WorkerDependency = components["schemas"]["WorkerDependency"];
+export type WorkerWorkspaceKind = components["schemas"]["WorkerWorkspaceKind"];
 export type WorkerContextUsage = components["schemas"]["WorkerContextUsage"];
 export type WorkspaceProvisionStrategy = components["schemas"]["WorkspaceProvisionStrategy"];
 export type WorkspaceNotClonableReason = components["schemas"]["WorkspaceNotClonableReason"];

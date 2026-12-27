@@ -30095,6 +30095,9 @@ components:
           format: uuid
         workspace_path:
           type: string
+        workspace_kind:
+          $ref: '#/components/schemas/WorkerWorkspaceKind'
+          description: Where this job works.
         merge_status:
           $ref: '#/components/schemas/WorkerMergeStatus'
           description: Lifecycle of this write overlay; every transition is an explicit event
@@ -36020,6 +36023,14 @@ components:
           format: uuid
         state:
           $ref: '#/components/schemas/WorkerDependencyState'
+    WorkerWorkspaceKind:
+      type: string
+      description: Where a worker job works.
+      enum:
+        - project
+        - own_folder
+        - reviewed_state
+        - unreadable
     WorkerContextUsage:
       x-go-generate: true
       type: object
