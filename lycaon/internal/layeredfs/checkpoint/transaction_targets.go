@@ -60,6 +60,12 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return image, err
 	}
 	if held.IsDir() {
+		if managedFolder(held) {
+			image.identity, _, err = targetFileIdentityAndLinks(file, held)
+		}
+		if err != nil {
+			return image, err
+		}
 		if _, err := file.ReadDir(-1); err != nil {
 			return image, err
 		}
@@ -178,6 +184,7 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 	txn.keepOriginals = true
 	defer func() { txn.keepOriginals = false }()
 	before := make(map[layeredfs.QualifiedPath]targetImage, len(changes))
+	parents := map[layeredfs.QualifiedPath]targetImage{}
 	for _, change := range changes {
 		if err := txn.captureTree(change.Path, before); err != nil {
 			return err
@@ -198,9 +205,19 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 				return err
 			}
 			if current.Kind != layeredfs.EntryAbsent {
+				if current.Kind == layeredfs.EntryDirectory && current.Mode&0700 != 0700 && current.identity != "" {
+					parents[path] = current
+				}
 				break
 			}
 			before[path] = targetImage{Kind: layeredfs.EntryAbsent}
+		}
+	}
+	for path, img := range parents {
+		if _, explicit := before[path]; explicit {
+			delete(parents, path)
+		} else {
+			before[path] = img
 		}
 	}
 	after := make(map[layeredfs.QualifiedPath]targetImage, len(before))
@@ -243,7 +260,10 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 			}
 		}
 		txn.index[path] = idx
-		txn.journal.Targets = append(txn.journal.Targets, targetUndo{Path: path, Before: image, After: after[path], Prior: prior(path)})
+		_, parent := parents[path]
+		target := targetUndo{Path: path, Before: image, After: after[path], Prior: prior(path), ParentOnly: parent}
+		target.recordOpenModes()
+		txn.journal.Targets = append(txn.journal.Targets, target)
 	}
 	txn.journal.PendingSlots = nil
 	return txn.saveJournal(txn.journal)
@@ -312,7 +332,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 		next = images[ch.Path]
 		next.Kind = layeredfs.EntryDirectory
 		next.Size = 0
-		next.Mode = pickMode(ch.Mode, 0755).Perm()
+		next.Mode = ch.Mode.Perm()
 		next.Xattrs = cloneXattrs(ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
 		body := ch.MergedBytes
@@ -323,7 +343,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 				return err
 			}
 		}
-		next = targetImage{Kind: layeredfs.EntryRegular, Mode: pickMode(ch.Mode, 0644).Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
+		next = targetImage{Kind: layeredfs.EntryRegular, Mode: ch.Mode.Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
 	case ActionSymlink:
 		next = targetImage{Kind: layeredfs.EntrySymlink, LinkTarget: ch.LinkTarget}
 	case ActionHardLink:

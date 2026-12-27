@@ -553,10 +553,10 @@ func sameOutcome(a, b PlannedChange) bool {
 	switch a.Action {
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
 		return (b.Action == ActionWriteRegular || b.Action == ActionReplaceDirWithRegular) &&
-			pickMode(a.Mode, 0o644).Perm() == pickMode(b.Mode, 0o644).Perm() && a.contentSHA256() == b.contentSHA256() && maps.EqualFunc(a.Xattrs, b.Xattrs, bytes.Equal)
+			a.Mode.Perm() == b.Mode.Perm() && a.contentSHA256() == b.contentSHA256() && maps.EqualFunc(a.Xattrs, b.Xattrs, bytes.Equal)
 	case ActionMkdir, ActionReplaceWithDirectory:
 		return (b.Action == ActionMkdir || b.Action == ActionReplaceWithDirectory) &&
-			pickMode(a.Mode, 0o755).Perm() == pickMode(b.Mode, 0o755).Perm() && maps.EqualFunc(a.Xattrs, b.Xattrs, bytes.Equal)
+			a.Mode.Perm() == b.Mode.Perm() && maps.EqualFunc(a.Xattrs, b.Xattrs, bytes.Equal)
 	case ActionSymlink:
 		return b.Action == ActionSymlink && a.LinkTarget == b.LinkTarget
 	case ActionHardLink:

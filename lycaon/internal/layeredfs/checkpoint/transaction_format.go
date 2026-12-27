@@ -245,7 +245,13 @@ func (txn *Transaction) validateTargets(tx transactionJournal) error {
 		if !filepath.IsLocal(target.Path.Rel) || target.Path.Rel == "." {
 			return ErrInvalidManifest
 		}
-		if err := txn.captureTree(target.Path, known); err != nil {
+		if target.ParentOnly {
+			current, err := txn.captureTarget(target.Path)
+			if err != nil {
+				return err
+			}
+			known[target.Path] = current
+		} else if err := txn.captureTree(target.Path, known); err != nil {
 			return err
 		}
 		if err := txn.validateRetainedSlot(target.Path, target.Before); err != nil {

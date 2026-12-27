@@ -310,9 +310,12 @@ func resolvedChange(entry ManifestEntry, cur TargetObservation, res ConflictReso
 		}
 		return change, nil
 	case ResolutionManualBytes:
-		mode := pickMode(0, cur.Mode)
+		mode := cur.Mode
+		if cur.Kind != layeredfs.EntryRegular {
+			mode = 0644
+		}
 		if entry.Kind == layeredfs.EntryRegular && !entry.Deleted {
-			mode = pickMode(entry.Final.Mode, mode)
+			mode = entry.Final.Mode
 		}
 		change := PlannedChange{
 			Path:         entry.Path,

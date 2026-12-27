@@ -166,16 +166,6 @@ func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 	return nil
 }
 
-func pickMode(a, b fs.FileMode) fs.FileMode {
-	if a != 0 {
-		return a
-	}
-	if b != 0 {
-		return b
-	}
-	return 0o644
-}
-
 func pathKey(qp layeredfs.QualifiedPath) string {
 	return qp.RootID + ":" + qp.Rel
 }
