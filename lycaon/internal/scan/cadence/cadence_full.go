@@ -154,17 +154,14 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 		if len(anyCovered) == 0 {
 			return "", fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, bind.Categories)
 		}
-		setRootCoverage(validatedRoots, canonical, members, primaryCovered, anyCovered, members)
+		setRootCoverage(validatedRoots, canonical, members, primaryCovered, anyCovered)
 		for _, extra := range additional {
-			setRootCoverage(validatedRoots, extra.path, extra.scanners, extra.covered, anyCovered, members)
+			setRootCoverage(validatedRoots, extra.path, extra.scanners, extra.covered, anyCovered)
 		}
 	} else {
+		setRootScanners(validatedRoots, canonical, members)
 		for _, extra := range additional {
-			for i := range validatedRoots {
-				if validatedRoots[i].CanonicalPath == extra.path && !slices.Equal(extra.scanners, members) {
-					validatedRoots[i].Scanners = extra.scanners
-				}
-			}
+			setRootScanners(validatedRoots, extra.path, extra.scanners)
 		}
 	}
 	wanted := scanbase.PassTargets(canonical, members, validatedRoots)
@@ -182,7 +179,9 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 		}
 		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
 			if !passStarting(*open, series) && len(allPaths) == 1 {
-				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, unionSorted(open.ScannerIDs(), members))
+				widenedScanners := unionSorted(open.ScannerIDs(), members)
+				widenedRoots := widenRequiredRoots(openRoots, validatedRoots, canonical, widenedScanners)
+				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, widenedScanners, widenedRoots)
 				if err != nil {
 					return "", err
 				}
@@ -190,7 +189,7 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 					return open.ID, f.oweLocked(ctx, series, members, open.ID, trigger)
 				}
 			}
-			if open.Covers(wanted) {
+			if scanbase.PassServesRequest(openRoots, validatedRoots) && open.Covers(wanted) {
 				return open.ID, nil
 			}
 		}
@@ -230,7 +229,7 @@ type rootMembers struct {
 	covered  []api.ScanCategory
 }
 
-func setRootCoverage(roots []scanbase.RequiredRoot, path string, scanners []string, covered []api.ScanCategory, anyCovered map[api.ScanCategory]bool, primaryScanners []string) {
+func setRootCoverage(roots []scanbase.RequiredRoot, path string, scanners []string, covered []api.ScanCategory, anyCovered map[api.ScanCategory]bool) {
 	coveredSet := make(map[api.ScanCategory]bool, len(covered))
 	for _, c := range covered {
 		coveredSet[c] = true
@@ -247,10 +246,60 @@ func setRootCoverage(roots []scanbase.RequiredRoot, path string, scanners []stri
 			continue
 		}
 		roots[i].MissingCategories = missing
-		if len(scanners) > 0 && !slices.Equal(scanners, primaryScanners) {
-			roots[i].Scanners = scanners
+		roots[i].Scanners = rootScannerList(scanners)
+	}
+}
+
+func setRootScanners(roots []scanbase.RequiredRoot, path string, scanners []string) {
+	for i := range roots {
+		if roots[i].CanonicalPath != path {
+			continue
+		}
+		roots[i].Scanners = rootScannerList(scanners)
+	}
+}
+
+func rootScannerList(scanners []string) []string {
+	out := scanbase.UniqueSortedStrings(scanners)
+	if out == nil {
+		return []string{}
+	}
+	return out
+}
+
+func widenRequiredRoots(openRoots, reqRoots []scanbase.RequiredRoot, canonical string, widenedScanners []string) []scanbase.RequiredRoot {
+	if len(openRoots) == 0 {
+		return nil
+	}
+	reqByID := make(map[string]scanbase.RequiredRoot, len(reqRoots))
+	for _, r := range reqRoots {
+		reqByID[r.RootID] = r
+	}
+	out := slices.Clone(openRoots)
+	for i := range out {
+		if out[i].CanonicalPath != canonical && len(out) > 1 {
+			continue
+		}
+		out[i].Scanners = rootScannerList(unionSorted(out[i].Scanners, widenedScanners))
+		if req, ok := reqByID[out[i].RootID]; ok {
+			out[i].MissingCategories = intersectScanCategories(out[i].MissingCategories, req.MissingCategories)
 		}
 	}
+	return out
+}
+
+func intersectScanCategories(a, b []api.ScanCategory) []api.ScanCategory {
+	if len(a) == 0 || len(b) == 0 {
+		return nil
+	}
+	var out []api.ScanCategory
+	for _, c := range a {
+		if slices.Contains(b, c) {
+			out = append(out, c)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // members validates named scanners, selects a folder's runnable scanners for
