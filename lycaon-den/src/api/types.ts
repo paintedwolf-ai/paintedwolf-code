@@ -13998,6 +13998,10 @@ export interface components {
             changed_paths?: string[];
             changed?: components["schemas"]["ChangedPathSummary"];
             workspace_dirty?: boolean;
+            /** @description Source content identity at settlement, present only with source_root_digest. */
+            source_revision?: string;
+            /** @description Root identity for the settled source revision. */
+            source_root_digest?: string;
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
