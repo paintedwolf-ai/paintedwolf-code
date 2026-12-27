@@ -6729,6 +6729,7 @@ export interface components {
             turn_tools_done?: number;
             context_usage?: components["schemas"]["WorkerContextUsage"];
             workspace_kind?: components["schemas"]["WorkerWorkspaceKind"];
+            scope?: components["schemas"]["TaskScope"];
             workspace_preparation?: components["schemas"]["WorkspacePreparation"];
             result?: components["schemas"]["WorkerResult"];
             failure?: components["schemas"]["WorkerFailure"];
