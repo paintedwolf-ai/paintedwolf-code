@@ -30,15 +30,6 @@ func (v *ReadView) Close() error {
 }
 
 // OpenReadView starts one read snapshot transaction spanning History,
-// Comparisons, and Git.
-func (s *Store) OpenReadView(ctx context.Context) (*ReadView, error) {
-	if s == nil {
-		return nil, fmt.Errorf("ledger not configured")
-	}
-	return s.History.OpenReadView(ctx)
-}
-
-// OpenReadView starts one read snapshot transaction spanning History,
 // Comparisons, and Git. Calling OpenReadView on a History already bound to a
 // ReadView reuses its snapshot without opening another connection.
 func (s *History) OpenReadView(ctx context.Context) (*ReadView, error) {
