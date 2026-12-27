@@ -12,6 +12,7 @@ import (
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -138,8 +139,10 @@ func TestEnsureWorkflowPhaseActiveHoldsUnreadyRequestAndReturnsReadError(t *test
 		{name: "needs_initial_activation", vars: runstate.SetRequestState(nil, reqDef, runstate.RequestStatusResolved, "go", "explicit", 1, false)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			sessID := "sess-" + tc.name
+			testdbseed.InsertSession(t, db, sessID, testdbseed.DefaultProjectID)
 			run := &api.WorkflowRun{
-				SessionID: "sess-" + tc.name, WorkflowID: "plan", WorkflowVersion: "1.0.0",
+				SessionID: sessID, WorkflowID: "plan", WorkflowVersion: "1.0.0",
 				Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
 			}
 			testutil.FailErr(t, "create run", st.State.CreateState(t.Context(), run, "", tc.vars))
