@@ -16,7 +16,6 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -114,12 +113,7 @@ func TestDatabaseStopWithoutSavedChanges(t *testing.T) {
 		{"BEGIN; CREATE TABLE rolled_back(x); ", api.CommandActivityStateFailed},
 	} {
 		out := n.refused(t, fmt.Sprintf("sqlite3 \"$db/django.db\" \"%sATTACH 'other.db' AS p\"", tc.prefix))
-		program, err := n.f.Recorder.LiveActivitySummary(n.ctx, n.f.Session, out.ProgramID)
-		testutil.FailErr(t, tc.prefix, err)
-		if len(program.Activities) != 1 || program.Activities[0].State != tc.want ||
-			program.Activities[0].CompletedEffects != 0 || program.StopCode != out.Refusal.Code {
-			t.Errorf("prefix %q: %+v", tc.prefix, program)
-		}
+		n.checkActivity(t, out, tc.want, 0)
 	}
 }
 
@@ -156,18 +150,7 @@ func TestDatabaseRefusedAddressKeepsTheCommittedPrefix(t *testing.T) {
 			t.Fatalf("%s: prefix %+v %v after generation %v", address, out, facts, generation)
 		}
 		generation = reached
-		for route, read := range map[string]func(context.Context, string, string) (api.CommandProgramReceipt, error){
-			"live":   n.f.Recorder.LiveActivitySummary,
-			"reload": invocation.NewSQLRecorder(n.f.Database).ActivitySummary,
-		} {
-			program, err := read(n.ctx, n.f.Session, out.ProgramID)
-			testutil.FailErr(t, route, err)
-			if program.State != api.CommandProgramStateFailed || program.StopCode != out.Refusal.Code ||
-				len(program.Activities) != 1 || program.Activities[0].State != api.CommandActivityStateFailed ||
-				program.Activities[0].CompletedEffects != 1 {
-				t.Errorf("%s: stopped after saving: %+v", route, program)
-			}
-		}
+		n.checkActivity(t, out, api.CommandActivityStateFailed, 1)
 		if feedback := out.Refusal.Feedback; !strings.Contains(feedback, fmt.Sprint(int64(reached))) || !strings.Contains(feedback, workspace.QuotedOperand("db", "django.db")) {
 			t.Errorf("%s: generation %v or listed names missing from %q", address, reached, feedback)
 		}
