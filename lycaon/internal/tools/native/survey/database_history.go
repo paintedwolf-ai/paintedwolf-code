@@ -124,12 +124,12 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		if !databaseLanguage(name) {
 			return false
 		}
+		if path.Base(name) == "__init__.py" {
+			b.markers[path.Dir(name)] = graph.PackageMarkerPresent
+		}
 		if v.Boundary.AssertReadScope(ctx, v.Root.Path, name, v.Tools.ProfileID()) != nil {
 			partial = true
 			return false
-		}
-		if path.Base(name) == "__init__.py" {
-			b.markers[path.Dir(name)] = graph.PackageMarkerPresent
 		}
 		return true
 	}
@@ -176,9 +176,6 @@ func (b *historyView) PythonPackageMarker(ctx context.Context, dir string) (grap
 	marker := dir + "/__init__.py"
 	if b.live.Scope.Filter != nil && !b.live.Scope.Filter(marker, false) {
 		return graph.PackageMarkerUnknown, nil
-	}
-	if b.live.Boundary.AssertReadScope(ctx, b.live.Root.Path, marker, b.live.Tools.ProfileID()) != nil {
-		return graph.PackageMarkerUnknown, nil //nolint:nilerr // withheld marker reports unknown state
 	}
 	if state, ok := b.markers[dir]; ok {
 		return state, nil

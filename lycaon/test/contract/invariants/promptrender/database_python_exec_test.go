@@ -105,6 +105,9 @@ func (fixtureView) Read(_ context.Context, f graph.File) ([]byte, error) {
 	return []byte(pythonFixture), nil
 }
 func (fixtureView) Validate(ctx context.Context) error { return ctx.Err() }
+func (fixtureView) PythonPackageMarker(context.Context, string) (graph.PackageMarker, error) {
+	return graph.PackageMarkerAbsent, nil
+}
 
 type fixtureBudget struct{ held atomic.Int64 }
 

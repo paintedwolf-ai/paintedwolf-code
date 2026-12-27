@@ -46,6 +46,7 @@ type View interface {
 	Files(context.Context) ([]File, error)
 	Read(context.Context, File) ([]byte, error)
 	Validate(context.Context) error
+	PythonPackageMarker(ctx context.Context, dir string) (PackageMarker, error)
 }
 
 // CapturedView can prove membership in an immutable, already authorized
@@ -94,13 +95,6 @@ const (
 	// its content is oversized or unreadable), or drafted as present.
 	PackageMarkerPresent
 )
-
-// PythonPackageView reports Python package marker presence for a directory
-// directly from the view's own listing, without reading marker contents.
-type PythonPackageView interface {
-	View
-	PythonPackageMarker(ctx context.Context, dir string) (PackageMarker, error)
-}
 
 // Parser returns a bounded, owned projection of one live syntax tree. Version
 // changes on configuration or grammar changes, including path routing changes.

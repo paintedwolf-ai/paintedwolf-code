@@ -135,8 +135,11 @@ func ReadAheadBehind(projectDir string) (AheadBehind, error) {
 	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
 	upSHA, err := resolveRef(repo, upstreamRef)
 	if err != nil {
-		// An unfetched upstream has no tip to compare.
-		return AheadBehind{Upstream: upstreamRef, Exact: true}, nil //nolint:nilerr // no upstream tip to compare against
+		if errors.Is(err, ErrRefNotFound) {
+			// An unfetched upstream has no tip to compare.
+			return AheadBehind{Upstream: upstreamRef, Exact: true}, nil
+		}
+		return AheadBehind{}, err
 	}
 	out := AheadBehind{Upstream: upstreamRef}
 	if localSHA == upSHA {
@@ -285,7 +288,10 @@ func readLooseRefIn(root *os.Root, rel, ref string) (string, bool, error) {
 		return "", false, fmt.Errorf("ref %q is a symlink", ref)
 	}
 	if linfo.IsDir() {
-		return "", false, fmt.Errorf("ref %q is a directory", ref)
+		if rel == "HEAD" {
+			return "", false, fmt.Errorf("ref %q is a directory", ref)
+		}
+		return "", false, nil
 	}
 	if !linfo.Mode().IsRegular() {
 		return "", false, fmt.Errorf("ref %q is not a regular file", ref)
