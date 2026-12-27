@@ -120,41 +120,12 @@ func TestInterruptedStartRecoversAcrossEveryStepFolderAndMode(t *testing.T) {
 						testutil.FailErr(t, "MarkFullPassStarted", f.store.FullPasses.MarkFullPassStarted(t.Context(), pass1.ID, f.clock.Now()))
 					}
 
-					// Step 3: enqueue only the first of the two scanners.
+					// Step 3/4: enqueue scans according to the break step.
 					if step == stepFirstEnqueued {
-						firstRow := cohorts[0].rows[0]
-						execution := gen.executions[firstRow.ScannerID]
-						selection := gen.selections[firstRow.ScannerID].target
-						record, err := f.svc.Coordinator.Enqueue(t.Context(), scanbase.EnqueueRequest{
-							ProjectDir: targetPath, Categories: firstRow.Categories, ScannerID: firstRow.ScannerID,
-							Paths: selection.Paths, DeletedPaths: selection.DeletedPaths, TargetKind: selection.Kind,
-							HeadSHA: gen.headSHA, SourceSnapshotID: gen.snapshot.ID, Trigger: assessment.trigger,
-							AssessmentID: assessment.id, RequiredScanners: assessment.required,
-							ExecutionManifest: &execution.Manifest, ExecutionFingerprint: execution.Fingerprint,
-							BaseSnapshotID: selection.BaseSnapshotID, Assessment: assessment.draft,
-							MultiRootPass: assessment.multiRootSecondary,
-						})
-						testutil.FailErr(t, "enqueue first scanner", err)
-						testutil.FailErr(t, "finishDispatch first scanner", claims.finishDispatch(t.Context(), firstRow, record))
-						testutil.FailErr(t, "BindFullPassScan first scanner", f.store.FullPasses.BindFullPassScan(t.Context(), pass1.ID, record.ID))
-					}
-
-					// Step 4: store and bind both scanners' scans, never calling finishDispatch.
-					if step == stepBoundBeforeFinishDispatch {
+						enqueueInterruptedStartRow(t, f, claims, targetPath, pass1.ID, assessment, gen, cohorts[0].rows[0], true)
+					} else if step == stepBoundBeforeFinishDispatch {
 						for _, row := range cohorts[0].rows {
-							execution := gen.executions[row.ScannerID]
-							selection := gen.selections[row.ScannerID].target
-							record, err := f.svc.Coordinator.Enqueue(t.Context(), scanbase.EnqueueRequest{
-								ProjectDir: targetPath, Categories: row.Categories, ScannerID: row.ScannerID,
-								Paths: selection.Paths, DeletedPaths: selection.DeletedPaths, TargetKind: selection.Kind,
-								HeadSHA: gen.headSHA, SourceSnapshotID: gen.snapshot.ID, Trigger: assessment.trigger,
-								AssessmentID: assessment.id, RequiredScanners: assessment.required,
-								ExecutionManifest: &execution.Manifest, ExecutionFingerprint: execution.Fingerprint,
-								BaseSnapshotID: selection.BaseSnapshotID, Assessment: assessment.draft,
-								MultiRootPass: assessment.multiRootSecondary,
-							})
-							testutil.FailErr(t, "enqueue "+row.ScannerID, err)
-							testutil.FailErr(t, "BindFullPassScan "+row.ScannerID, f.store.FullPasses.BindFullPassScan(t.Context(), pass1.ID, record.ID))
+							enqueueInterruptedStartRow(t, f, claims, targetPath, pass1.ID, assessment, gen, row, false)
 						}
 					}
 
@@ -169,64 +140,102 @@ func TestInterruptedStartRecoversAcrossEveryStepFolderAndMode(t *testing.T) {
 						f.restart(t)
 					}
 
-					// Complete all work via normal cadence ticks.
-					for range 16 {
-						completeCadenceScans(t, f.svc, f.store)
-						f.svc.Tick(t.Context())
-					}
-
-					for _, id := range expectedPasses {
-						p, err := f.store.FullPasses.FullPass(t.Context(), id)
-						testutil.FailErr(t, "read pass "+id, err)
-						if !p.Finished() {
-							t.Fatalf("pass %s did not finish after %s: %+v", id, name, p.Members)
-						}
-						for _, m := range p.Members {
-							if m.Phase != api.FullPassMemberStarted || m.Scan == nil || m.Scan.Status != api.CodeScanStatusComplete {
-								t.Fatalf("pass %s member %s/%s = %s (%v), want started+complete", id, m.CanonicalPath, m.ScannerID, m.Phase, m.Scan)
-							}
-						}
-						rec, err := f.store.FullPasses.PassRecord(t.Context(), id)
-						testutil.FailErr(t, "PassRecord "+id, err)
-						if rec.State != scanbase.PassStateSettled || !rec.Complete {
-							t.Fatalf("pass %s record = state=%s complete=%v, want settled+complete", id, rec.State, rec.Complete)
-						}
-					}
-
-					for _, runID := range expectedRuns {
-						st := f.gateStatus(t, runID, "sess-a", "complete")
-						if st.Status != api.ObligationStatusComplete {
-							t.Fatalf("workflow %s gate = %s (%s), want complete", runID, st.Status, st.Error)
-						}
-					}
-
-					// No row may remain due without work after all passes settle.
-					for _, p := range []string{f.pathA, f.pathB} {
-						rows, err := f.store.Series.ListSeriesForPath(t.Context(), p)
-						testutil.FailErr(t, "ListSeriesForPath "+p, err)
-						for _, row := range rows {
-							if !row.DueAt.IsZero() || row.DesiredPassID != "" || row.DispatchToken != "" {
-								t.Fatalf("series %s/%s still due or holding pass after settle: due=%v desired_pass=%q token=%q",
-									p, row.ScannerID, row.DueAt, row.DesiredPassID, row.DispatchToken)
-							}
-						}
-					}
-
-					// A subsequent file edit must get its automatic delta scan.
-					scansBefore, err := f.store.Reads.ListByCanonicalPath(t.Context(), targetPath)
-					testutil.FailErr(t, "ListByCanonicalPath before edit", err)
-					testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(targetDir, "main.go"), []byte("package main\nfunc editedAfterRecovery() {}\n"), 0o600))
-					testutil.FailErr(t, "NoteWrites after recovery", f.svc.NoteWrites(t.Context(), targetDir, []string{"main.go"}))
-					f.clock.Advance(2 * time.Minute)
-					f.svc.Tick(t.Context())
-					scansAfter, err := f.store.Reads.ListByCanonicalPath(t.Context(), targetPath)
-					testutil.FailErr(t, "ListByCanonicalPath after edit", err)
-					if len(scansAfter) <= len(scansBefore) {
-						t.Fatalf("changed file did not trigger automatic scan on %s: before=%d after=%d", targetPath, len(scansBefore), len(scansAfter))
-					}
+					verifyInterruptedStartSettled(t, f, name, targetDir, targetPath, expectedPasses, expectedRuns)
 				})
 			}
 		}
+	}
+}
+
+func enqueueInterruptedStartRow(
+	t *testing.T,
+	f *twoFolderFixture,
+	claims claimBook,
+	targetPath, passID string,
+	assessment cohortAssessment,
+	gen dispatchGeneration,
+	row scanbase.SeriesRow,
+	finish bool,
+) {
+	t.Helper()
+	execution := gen.executions[row.ScannerID]
+	selection := gen.selections[row.ScannerID].target
+	record, err := f.svc.Coordinator.Enqueue(t.Context(), scanbase.EnqueueRequest{
+		ProjectDir: targetPath, Categories: row.Categories, ScannerID: row.ScannerID,
+		Paths: selection.Paths, DeletedPaths: selection.DeletedPaths, TargetKind: selection.Kind,
+		HeadSHA: gen.headSHA, SourceSnapshotID: gen.snapshot.ID, Trigger: assessment.trigger,
+		AssessmentID: assessment.id, RequiredScanners: assessment.required,
+		ExecutionManifest: &execution.Manifest, ExecutionFingerprint: execution.Fingerprint,
+		BaseSnapshotID: selection.BaseSnapshotID, Assessment: assessment.draft,
+		MultiRootPass: assessment.multiRootSecondary,
+	})
+	testutil.FailErr(t, "enqueue "+row.ScannerID, err)
+	if finish {
+		testutil.FailErr(t, "finishDispatch "+row.ScannerID, claims.finishDispatch(t.Context(), row, record))
+	}
+	testutil.FailErr(t, "BindFullPassScan "+row.ScannerID, f.store.FullPasses.BindFullPassScan(t.Context(), passID, record.ID))
+}
+
+func verifyInterruptedStartSettled(
+	t *testing.T,
+	f *twoFolderFixture,
+	caseName, targetDir, targetPath string,
+	expectedPasses, expectedRuns []string,
+) {
+	t.Helper()
+	for range 16 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(t.Context())
+	}
+
+	for _, id := range expectedPasses {
+		p, err := f.store.FullPasses.FullPass(t.Context(), id)
+		testutil.FailErr(t, "read pass "+id, err)
+		if !p.Finished() {
+			t.Fatalf("pass %s did not finish after %s: %+v", id, caseName, p.Members)
+		}
+		for _, m := range p.Members {
+			if m.Phase != api.FullPassMemberStarted || m.Scan == nil || m.Scan.Status != api.CodeScanStatusComplete {
+				t.Fatalf("pass %s member %s/%s = %s (%v), want started+complete", id, m.CanonicalPath, m.ScannerID, m.Phase, m.Scan)
+			}
+		}
+		rec, err := f.store.FullPasses.PassRecord(t.Context(), id)
+		testutil.FailErr(t, "PassRecord "+id, err)
+		if rec.State != scanbase.PassStateSettled || !rec.Complete {
+			t.Fatalf("pass %s record = state=%s complete=%v, want settled+complete", id, rec.State, rec.Complete)
+		}
+	}
+
+	for _, runID := range expectedRuns {
+		st := f.gateStatus(t, runID, "sess-a", "complete")
+		if st.Status != api.ObligationStatusComplete {
+			t.Fatalf("workflow %s gate = %s (%s), want complete", runID, st.Status, st.Error)
+		}
+	}
+
+	// No row may remain due without work after all passes settle.
+	for _, p := range []string{f.pathA, f.pathB} {
+		rows, err := f.store.Series.ListSeriesForPath(t.Context(), p)
+		testutil.FailErr(t, "ListSeriesForPath "+p, err)
+		for _, row := range rows {
+			if !row.DueAt.IsZero() || row.DesiredPassID != "" || row.DispatchToken != "" {
+				t.Fatalf("series %s/%s still due or holding pass after settle: due=%v desired_pass=%q token=%q",
+					p, row.ScannerID, row.DueAt, row.DesiredPassID, row.DispatchToken)
+			}
+		}
+	}
+
+	// A subsequent file edit must get its automatic delta scan.
+	scansBefore, err := f.store.Reads.ListByCanonicalPath(t.Context(), targetPath)
+	testutil.FailErr(t, "ListByCanonicalPath before edit", err)
+	testutil.FailErr(t, "edit main.go", os.WriteFile(filepath.Join(targetDir, "main.go"), []byte("package main\nfunc editedAfterRecovery() {}\n"), 0o600))
+	testutil.FailErr(t, "NoteWrites after recovery", f.svc.NoteWrites(t.Context(), targetDir, []string{"main.go"}))
+	f.clock.Advance(2 * time.Minute)
+	f.svc.Tick(t.Context())
+	scansAfter, err := f.store.Reads.ListByCanonicalPath(t.Context(), targetPath)
+	testutil.FailErr(t, "ListByCanonicalPath after edit", err)
+	if len(scansAfter) <= len(scansBefore) {
+		t.Fatalf("changed file did not trigger automatic scan on %s: before=%d after=%d", targetPath, len(scansBefore), len(scansAfter))
 	}
 }
 
