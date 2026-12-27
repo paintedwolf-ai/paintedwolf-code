@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -57,7 +59,16 @@ func capturedResultPaths(ctx context.Context, task *api.WorkerTask) ([]workspace
 	}
 	var out []workspacebaseline.Change
 	err = workspacebaseline.EachOverlayChange(ctx, task.WorkspaceBaselinePath, task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
-		out = append(out, resultChange(change.RootID, change.Rel, change.Final.Deleted, change.BaseExists))
+		file := change.Final
+		if file.Deleted {
+			if !change.BaseExists {
+				return fmt.Errorf("deleted overlay entry %q has no baseline", change.Rel)
+			}
+			file = change.Base
+		}
+		entry := resultChange(change.RootID, change.Rel, change.Final.Deleted, change.BaseExists)
+		entry.FileType = os.FileMode(file.Mode).Type()
+		out = append(out, entry)
 		return nil
 	})
 	if err != nil {

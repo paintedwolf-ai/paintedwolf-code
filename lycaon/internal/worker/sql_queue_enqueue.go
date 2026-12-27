@@ -176,7 +176,7 @@ func (q *SQLQueue) Cancel(ctx context.Context, jobID string, result *api.WorkerR
 	if err := q.StopExecution(ctx, jobID); err != nil {
 		return err
 	}
-	return q.FinishCanceled(ctx, jobID, result)
+	return q.FinishCanceled(ctx, jobID, "", result)
 }
 
 // StopExecution retains the workspace until runtime has released it.
@@ -264,7 +264,7 @@ func (q *SQLQueue) RequestClaimCancellation(ctx context.Context, claimed *api.Wo
 }
 
 // FinishCanceled records cancellation after execution exits and its runtime settled.
-func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
+func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
 	if result == nil {
 		q.mu.Lock()
 		deps := q.cancelReports
@@ -274,7 +274,7 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID string, result *api
 			return err
 		}
 	}
-	return q.finalizeCanceled(ctx, jobID, result)
+	return q.finalizeCanceled(ctx, jobID, reason, result)
 }
 
 // ReleaseAdmitted makes a job enqueued held claimable once its worker round
@@ -289,7 +289,7 @@ func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
 	return nil
 }
 
-func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *api.WorkerResult) error {
+func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
 	task, ok, err := q.store.readTask(ctx, jobID)
 	if err != nil {
@@ -299,17 +299,22 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		return fmt.Errorf("job not found: %s", jobID)
 	}
 	if task.Status.IsTerminal() {
+		copyCanceledResult(task, result)
 		return nil
 	}
 	var kept keptChanges
 	save := func() error {
 		inspected := false
 		err := q.Branches.settleCanceledRuntime(ctx, jobID, func() {
-			kept = q.Branches.keepChanges(ctx, task)
+			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			kept.held = q.Branches.keepWorkspace(ctx, task)
+			if needsRoundInspection(task) {
+				// Mandatory retention can run without surveying this round.
+				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			}
 		}
 		return err
 	}
@@ -320,29 +325,33 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	} else if err := save(); err != nil {
 		return err
 	}
-	stopped := result
-	kept.describe(q.failureCatalog, task.WorkspaceRoot)
-	if kept.unsaved != nil {
-		stop := api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
-		if result != nil {
-			stop = *result
-		}
-		stop = kept.report(stop)
-		stopped = &stop
+	stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
+	if result != nil {
+		stopped = *result
 	}
+	stopped.ChangeReport = kept.changes.report(stopped.ChangeReport, kept.checkpointID != "")
+	if stopped.Summary == "" && stopped.ChangeReport != nil {
+		stopped.Summary = cancellationSummary(*task, reason, *stopped.ChangeReport)
+	}
+	kept.describe(q.failureCatalog, task.WorkspaceRoot)
+	kept.addRecoveryNotice(&stopped)
 	var won bool
 	if err := q.Branches.retryOnFullDisk(func() (err error) {
-		won, err = q.store.CancelJob(ctx, jobID, stopped, kept)
+		won, err = q.store.CancelJob(ctx, jobID, &stopped, kept)
 		return err
 	}); err != nil {
 		return err
 	}
 	if !won {
-		return nil
+		current, found, err := q.store.readTask(ctx, jobID)
+		if err == nil && found {
+			copyCanceledResult(current, result)
+		}
+		return err
 	}
 	// Direct cancellation projects the result the caller holds. The poller reads the committed row.
-	if result != nil && stopped != result {
-		*result = *stopped
+	if result != nil {
+		*result = stopped
 	}
 	if !kept.any() {
 		q.Branches.destroyWorkerWorkspace(ctx, task)

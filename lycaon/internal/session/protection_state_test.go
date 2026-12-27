@@ -263,11 +263,12 @@ func TestOverlayChangedPathsFeedWorkerProof(t *testing.T) {
 		Scope:                 &scope,
 		WorkspaceBaselinePath: baseline,
 	}
-	changed, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
-	testutil.FailErr(t, "inspect changes", inspectErr)
-	proof := workercompletion.BuildWorkerCompletionProof(nil, changed, workercompletion.SourceRevision{
+	changed, err := session.InspectOverlayChangedEntries(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect worker entries", err)
+	proof, err := workercompletion.BuildWorkerCompletionProofWithEntries(nil, changed, scope.Paths, workercompletion.SourceRevision{
 		Revision: "revision-1", RootDigest: "root-1",
 	})
+	testutil.FailErr(t, "build worker proof", err)
 	if len(proof.ChangedPaths) != 1 || proof.ChangedPaths[0] != "space_pacifism/main.py" {
 		t.Fatalf("ChangedPaths = %v, want [space_pacifism/main.py]", proof.ChangedPaths)
 	}

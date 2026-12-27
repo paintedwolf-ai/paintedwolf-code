@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
@@ -192,12 +193,21 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	})
 	testutil.FailErr(t, "create worker", err)
 
+	public := wire.WorkerChangeReport{
+		ChangedPaths: []string{"retry.go"}, Changed: &wire.ChangedPathSummary{Files: 1, Sample: []string{"retry.go"}},
+		WorkspaceDirty: true, MutationTools: []string{"edit"}, SurveyTools: []string{"read"}, ReceiptCount: 2,
+		DiffStat: []wire.WorkerDiffStat{{Path: "retry.go", Insertions: 3, Deletions: 1}},
+	}
+	private := public
+	private.SourceRevision, private.SourceRootDigest = "revision", "root"
+	private.SettledCheckIds = []string{"check"}
 	enqueueTask := func(jobID string, status wire.WorkerStatus) {
 		t.Helper()
 		var res *wire.WorkerResult
 		if status == wire.WorkerStatusComplete {
 			res = &wire.WorkerResult{
 				Status:           "complete",
+				ChangeReport:     &private,
 				CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
 			}
 		}
@@ -278,6 +288,31 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	})
 	testutil.FailErr(t, "append worker message", err)
 
+	checkReport := func(result *wire.WorkerResult) {
+		t.Helper()
+		if result == nil || result.ChangeReport == nil {
+			t.Fatal("missing worker report")
+		}
+		if !reflect.DeepEqual(*result.ChangeReport, public) {
+			t.Fatalf("public worker report = %+v, want %+v", *result.ChangeReport, public)
+		}
+	}
+	req := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+env.projectID+"&session_id="+env.sessionID, nil)
+	list := httptest.NewRecorder()
+	env.srv.ServeHTTP(list, req)
+	var jobs wire.WorkerListResponse
+	testutil.FailErr(t, "decode worker list", json.Unmarshal(list.Body.Bytes(), &jobs))
+	found := false
+	for _, job := range jobs.Workers {
+		if job.ID == job1 {
+			checkReport(job.Result)
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("worker %s missing from response %d", job1, list.Code)
+	}
+
 	for _, target := range []string{job1, created.WorkerID, env.childID} {
 		rec, page := env.getHistory(t, url.Values{
 			"project_id": {env.projectID},
@@ -289,6 +324,11 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		}
 		if page.WorkerID != created.WorkerID || page.Name != "scout" || len(page.Rounds) != 3 || len(page.Messages) != 5 {
 			t.Fatalf("target %s history = %+v", target, page)
+		}
+		checkReport(page.Rounds[0].Result)
+		stored, ok := env.tasks.Get(job1)
+		if !ok || stored.Result == nil || !reflect.DeepEqual(stored.Result.ChangeReport, &private) {
+			t.Fatal("worker verification identity missing from storage")
 		}
 		// Each round carries the brief it was admitted with; the record carries the standing one.
 		if page.Brief != "Fix retry backoff and its zero-duration floor" ||

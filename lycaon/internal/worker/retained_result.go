@@ -30,26 +30,29 @@ func (k *keptChanges) describe(renderer ExecuteFailureRenderer, folder string) {
 	k.notice = &notice
 }
 
-// Keep the caller's report intact until the terminal transition commits.
-func (k keptChanges) report(result api.WorkerResult) api.WorkerResult {
-	if k.unsaved == nil {
-		return result
+// A caller may have surveyed the folder before the worker stopped. Replace
+// those observations without changing the caller's receipts before commit.
+func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.WorkerChangeReport {
+	if !c.observed && c.Err == nil {
+		return previous
 	}
 	var report api.WorkerChangeReport
-	if result.ChangeReport != nil {
-		report = *result.ChangeReport
+	if previous != nil {
+		report = *previous
 	}
-	report.WorkspaceDirty = true
-	if len(k.changes.Paths) > 0 {
-		paths := slices.Concat(report.ChangedPaths, k.changes.Paths)
-		slices.Sort(paths)
-		report.ChangedPaths = slices.Compact(paths)
-	}
-	result.ChangeReport = &report
+	report.WorkspaceDirty = c.Err != nil || (!saved && len(c.Paths) != 0)
+	report.ChangedPaths = slices.Clone(c.Paths)
+	report.Changed = c.changed
+	report.DiffStat = nil
+	report.SettledCheckIds = c.checkIDs
+	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest
+	return &report
+}
+
+func (k keptChanges) addRecoveryNotice(result *api.WorkerResult) {
 	if notice := k.recoveryNotice(); notice != "" {
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + notice)
 	}
-	return result
 }
 
 func (k keptChanges) recoveryNotice() string {

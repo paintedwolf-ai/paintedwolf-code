@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/sourceworkspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -147,11 +148,9 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 		AgentType:      work.task.AgentType,
 		Paths:          work.paths,
 		SpillHostDir:   s.hostDataDirFor(work.task),
-		SuggestedPaths: taskSuggestedPaths(work.task),
+		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
-	if entries, entriesErr := session.InspectOverlayChangedEntries(ctx, work.task, work.roots, work.checkpointID); entriesErr == nil {
-		attachOverlayChangedEntries(&out, entries, work.paths)
-	}
+	attachOverlayChangedEntries(&out, work.entries, work.paths)
 	if err := fillMergeResult(ctx, &out, assessment, promoteOutputOpts{Detail: detail}); err != nil {
 		return out, err
 	}
@@ -280,13 +279,9 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		Paths:          work.paths,
 		Rebased:        rebased,
 		SpillHostDir:   s.hostDataDirFor(work.task),
-		SuggestedPaths: taskSuggestedPaths(work.task),
+		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
-	entries, err := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID)
-	if err != nil {
-		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
-	}
-	attachOverlayChangedEntries(&out, entries, work.paths)
+	attachOverlayChangedEntries(&out, work.entries, work.paths)
 	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
@@ -307,6 +302,7 @@ type promoteWork struct {
 	checkpointID string
 	review       *checkpoint.PromotionPreview
 	roots        []projectroot.RootRef
+	entries      []workercompletion.ChangedEntry
 	paths        []string
 	targets      map[string]promoteTarget
 	// lease keeps the branch tree on disk until the promote is over.
@@ -357,14 +353,14 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
-	paths, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
+	entries, err := session.InspectOverlayChangedEntries(ctx, task, roots, checkpointID)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err
 	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: paths, lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
 	}, nil
 }
 
@@ -403,16 +399,6 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, wholeResult)
 	return out, nil
-}
-
-func enrichMergeChangedPaths(out *api.WorkerMergeResult, task api.WorkerTask, deps ChangeReportDeps, ctx context.Context) {
-	if out == nil {
-		return
-	}
-	report := BuildChangeReport(ctx, task, deps)
-	if len(report.ChangedPaths) > 0 {
-		out.ChangedPaths = append([]string(nil), report.ChangedPaths...)
-	}
 }
 
 // applyPromoteEffects lands a checkpoint with the choices made for it, or the plans of a task

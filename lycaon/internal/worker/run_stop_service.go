@@ -155,8 +155,8 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 	if task.Status.IsTerminal() {
 		return nil
 	}
-	result := hostCancellationResult(settleCtx, task, reason, s.reports())
-	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
+	result := hostCancellationResult(settleCtx, task, s.reports())
+	if err := s.Queue.FinishCanceled(settleCtx, jobID, reason, &result); err != nil {
 		return err
 	}
 	sessionID := strings.TrimSpace(task.ParentSessionID)

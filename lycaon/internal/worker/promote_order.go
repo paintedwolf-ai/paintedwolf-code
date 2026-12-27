@@ -49,7 +49,7 @@ func (s *MergeService) siblingChanges(ctx context.Context, sessionID, jobID stri
 			continue
 		}
 		changes, err := promote.Changes(ctx)
-		paths := changes.Paths
+		paths := changes.Paths()
 		if err == nil && task.WorkspaceBaselinePath != "" && promote.Live() {
 			var files []string
 			files, err = expandOverlayPromoteFiles(promote.PromoteRoots, paths)
