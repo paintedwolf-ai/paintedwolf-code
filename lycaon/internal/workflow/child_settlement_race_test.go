@@ -427,30 +427,34 @@ func TestInvokeOnPhaseEnterConcurrentStartChildRevisionConflictSettlesCleanly(t 
 	}
 }
 
+func plainChildParentManifest(id, name, childID string) workflowdef.Manifest {
+	return workflowdef.Manifest{
+		ID:       id,
+		Version:  "1.0.0",
+		Name:     name,
+		Phases:   []string{"execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "execute",
+				ActivityLabel: "Execute",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: childID, Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+}
+
 func TestChildLifecyclePlainCases(t *testing.T) {
 	t.Run("ends_normally", func(t *testing.T) {
 		ctx := t.Context()
-		parentManifest := workflowdef.Manifest{
-			ID:       "parent-plain-normal",
-			Version:  "1.0.0",
-			Name:     "Parent Plain Normal",
-			Phases:   []string{"execute", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-			PhaseDefs: []workflowdef.PhaseDef{
-				{
-					ID:            "execute",
-					ActivityLabel: "Execute",
-					InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
-						WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
-					},
-					InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
-					CompleteWhen:  "gates_satisfied",
-					Gates:         []string{"child_run_complete"},
-					Next:          "done",
-				},
-				{ID: "done", ActivityLabel: "Done", Terminal: true},
-			},
-		}
+		parentManifest := plainChildParentManifest("parent-plain-normal", "Parent Plain Normal", "child-x")
 		f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
 		var completed []string
 		f.mgr.Children.OnRunCompleted = func(_ context.Context, run *api.WorkflowRun) {
@@ -481,27 +485,7 @@ func TestChildLifecyclePlainCases(t *testing.T) {
 
 	t.Run("canceled", func(t *testing.T) {
 		ctx := t.Context()
-		parentManifest := workflowdef.Manifest{
-			ID:       "parent-plain-cancel",
-			Version:  "1.0.0",
-			Name:     "Parent Plain Cancel",
-			Phases:   []string{"execute", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-			PhaseDefs: []workflowdef.PhaseDef{
-				{
-					ID:            "execute",
-					ActivityLabel: "Execute",
-					InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
-						WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
-					},
-					InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
-					CompleteWhen:  "gates_satisfied",
-					Gates:         []string{"child_run_complete"},
-					Next:          "done",
-				},
-				{ID: "done", ActivityLabel: "Done", Terminal: true},
-			},
-		}
+		parentManifest := plainChildParentManifest("parent-plain-cancel", "Parent Plain Cancel", "child-x")
 		f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
 
 		parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
@@ -533,27 +517,7 @@ func TestChildLifecyclePlainCases(t *testing.T) {
 
 	t.Run("ends_immediately_in_first_phase", func(t *testing.T) {
 		ctx := t.Context()
-		parentManifest := workflowdef.Manifest{
-			ID:       "parent-plain-immediate",
-			Version:  "1.0.0",
-			Name:     "Parent Plain Immediate",
-			Phases:   []string{"execute", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
-			PhaseDefs: []workflowdef.PhaseDef{
-				{
-					ID:            "execute",
-					ActivityLabel: "Execute",
-					InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
-						WorkflowID: "child-immediate", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
-					},
-					InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
-					CompleteWhen:  "gates_satisfied",
-					Gates:         []string{"child_run_complete"},
-					Next:          "done",
-				},
-				{ID: "done", ActivityLabel: "Done", Terminal: true},
-			},
-		}
+		parentManifest := plainChildParentManifest("parent-plain-immediate", "Parent Plain Immediate", "child-immediate")
 		immediateChild := workflowdef.Manifest{
 			ID:      "child-immediate",
 			Version: "1.0.0",
