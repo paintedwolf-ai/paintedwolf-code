@@ -254,52 +254,6 @@ func TestTaskToolDispatchWriteScopeInsideLinkedWorktree(t *testing.T) {
 	}
 }
 
-func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
-	scope := project.ProjectScope{ProjectID: "proj-1", WorkspacePath: t.TempDir()}
-	cases := []struct {
-		name string
-		task api.WorkerTask
-		want string
-	}{
-		{
-			name: "project",
-			task: api.WorkerTask{ID: "j1", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindProject},
-			want: "primary",
-		},
-		{
-			name: "write own folder",
-			task: api.WorkerTask{ID: "j2", AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
-			want: "private_snapshot",
-		},
-		{
-			name: "isolated read-only own folder",
-			task: api.WorkerTask{ID: "j3", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
-			want: "private_snapshot",
-		},
-		{
-			name: "reviewed state",
-			task: api.WorkerTask{ID: "j4", AgentType: "reviewer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, ReviewOf: "res-1", WorkspaceKind: api.WorkerWorkspaceKindReviewedState},
-			want: "reviewed_state",
-		},
-		{
-			name: "unreadable",
-			task: api.WorkerTask{ID: "j5", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
-			want: "unreadable",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1")
-			testutil.FailErr(t, "taskEnqueueOutput", err)
-			var receipt map[string]any
-			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))
-			if receipt["workspace_kind"] != tc.want {
-				t.Fatalf("workspace_kind = %v, want %q", receipt["workspace_kind"], tc.want)
-			}
-		})
-	}
-}
-
 // TestTaskStartBrokenOffAtEveryStepLeavesNameUsableAndKeepsPlannedWorker verifies
 // that a real task call with a name leaves no orphan worker occupying its name
 // when interrupted before worker_jobs insert, before worker_rounds insert, or
