@@ -26,19 +26,19 @@ func verifyAdmissionError(err error) error {
 
 func verifyFileRefusalError(err error) error {
 	switch kind := Kind(err); kind {
-	case Admission, AttachRefused, Unsupported, UnknownObject, Missing:
+	case Admission, AttachRefused, Unsupported, UnknownObject, UnknownName:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want admission/attach_refused/unsupported/unknown_object/missing", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want admission/attach_refused/unsupported/unknown_object/unknown_name", kind, err)
 	}
 }
 
 func verifyMissingOrAdmissionError(err error) error {
 	switch kind := Kind(err); kind {
-	case UnknownObject, Missing, Admission, RecordsNotAvailable:
+	case UnknownObject, UnknownName, Admission, RecordsNotAvailable:
 		return nil
 	default:
-		return fmt.Errorf("got error kind %q (%w), want unknown_object/missing/admission/records_not_available", kind, err)
+		return fmt.Errorf("got error kind %q (%w), want unknown_object/unknown_name/admission/records_not_available", kind, err)
 	}
 }
 
@@ -75,7 +75,7 @@ type hardeningBroker struct{ recordsHost }
 func (b hardeningBroker) Open(ctx context.Context, op string, ro bool) (*Lease, error) {
 	l, err := b.recordsHost.Open(ctx, op, ro)
 	if err != nil {
-		return nil, fail(Missing, err.Error())
+		return nil, err
 	}
 	if l.Records && l.Reach == nil {
 		l.Reach = &recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}

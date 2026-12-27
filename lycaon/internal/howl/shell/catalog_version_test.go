@@ -14,8 +14,8 @@ func TestUnknownLayoutIsRefusedUntouched(t *testing.T) {
 	for name, change := range map[string]string{
 		"earlier version":  "PRAGMA main.user_version=0",
 		"later version":    "PRAGMA main.user_version=2",
-		"missing table":    "DROP TABLE main.howl_outbox",
-		"other table":      "DROP TABLE main.howl_outbox;CREATE TABLE main.howl_outbox(id TEXT)",
+		"missing table":    "DROP TABLE main.howl_commits",
+		"other table":      "DROP TABLE main.howl_commits;CREATE TABLE main.howl_commits(id TEXT)",
 		"unrecorded table": "CREATE TABLE main.stray(precious);INSERT INTO stray VALUES('kept')",
 	} {
 		t.Run(name, func(t *testing.T) {

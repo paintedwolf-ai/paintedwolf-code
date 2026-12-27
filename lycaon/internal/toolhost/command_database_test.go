@@ -542,7 +542,7 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 
 // noCommandStop lists the kinds only a copy between chats, a receipt check or a
 // restore meets.
-var noCommandStop = map[shell.ErrorKind]bool{shell.AlreadyPublished: true, shell.Missing: true}
+var noCommandStop = map[shell.ErrorKind]bool{shell.AlreadyPublished: true}
 
 // Every stop a command can meet names its reason to a policy that explains it,
 // or raises a code of its own. The operation facts come from this invocation's

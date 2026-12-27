@@ -30,7 +30,6 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -50,10 +49,8 @@ import (
 // cell.
 type unproducedStop string
 
-// everyDeliveryFresh: each delivery binds a new execution, held review keeps
-// the one it bound before the owner runs, and restart recovery republishes
-// receipts without invoking the owner. No route hands the owner an execution
-// that has already committed, so its replay guard has no real producer.
+// Each delivery binds a fresh execution. Restart recovery republishes
+// receipts without invoking the owner, so it cannot trigger the replay guard.
 const everyDeliveryFresh unproducedStop = "every_delivery_fresh"
 
 var unproducedStops = map[shell.ErrorKind]unproducedStop{shell.AlreadyPublished: everyDeliveryFresh}
@@ -167,27 +164,8 @@ var databaseStopProducers = map[shell.ErrorKind]struct {
 	shell.Syntax:         {script: `sqlite3 "$db/root.db" 'SELECT ('`},
 	shell.UnknownObject:  {script: `sqlite3 "$db/root.db" 'SELECT i FROM absent'`},
 	shell.AttachRefused:  {script: `sqlite3 "$db/root.db" "ATTACH './other.db' AS other"`},
-	shell.ReviewRequired: {script: `sqlite3 "$db/root.db" 'DELETE FROM kept'`},
-	// Two waiting changes have as many places as one database keeps for review.
-	shell.ReviewsFull: {script: `sqlite3 "$db/root.db" "` + strings.NewReplacer("OLD", "Caller", "NEW", "Next").Replace(renameRequest) + `"`, before: func(t *testing.T, w databaseWorld) {
-		for _, name := range []string{"First", "Second"} {
-			text := strings.NewReplacer("Caller", name+"Caller", "Callee", name).Replace(callingOften(2047))
-			testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(w.f.Dir, name+".go"), []byte(text), 0600))
-		}
-		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(w.f.Dir, "source.go"), []byte("package src\nfunc Caller(){}\n"), 0600))
-		repochangetest.Touch(t, w.f.Dir)
-		for _, name := range []string{"First", "Second"} {
-			request := strings.NewReplacer("OLD", name, "NEW", "Changed"+name).Replace(renameRequest)
-			if out := callComposedProgram(t, w.f, `sqlite3 "$db/root.db" "`+request+`"`); out.Status != 0 {
-				t.Fatalf("%s: %+v refusal=%+v", name, out, out.Refusal)
-			}
-		}
-	}},
-	// A review shows at most 64 tables. One deletion here reaches 65.
-	shell.ReviewDenied: {script: `sqlite3 "$db/root.db" 'BEGIN; CREATE TABLE owner(id INTEGER PRIMARY KEY); ` + ownedTables(64) + `COMMIT; INSERT INTO owner VALUES(1); DELETE FROM owner'`},
 	shell.Admission:    {script: `sqlite3 "$db/root.db" 'DELETE FROM calls'`},
-	// The source has a call that resolves to no definition.
-	shell.IncompleteSelection: {script: `sqlite3 "$db/root.db" "INSERT INTO retarget_requests(snapshot_id,site_id,expected_callee_id,replacement_id) SELECT s.snapshot_id,c.site_id,c.callee_id,c.callee_id FROM calls c CROSS JOIN snapshot s"`},
+	shell.UncommittedTransaction: {script: `sqlite3 "$db/root.db" 'BEGIN; INSERT INTO kept VALUES(2)'`},
 	shell.Execution:           {script: `sqlite3 "$db/root.db" 'INSERT INTO kept VALUES(1)'`},
 	shell.BudgetExceeded:      {script: `sqlite3 "$db/root.db" 'SELECT length(zeroblob(2000000000))'`},
 	// Each new scope check sees a different definition. A notice alone
@@ -383,17 +361,6 @@ func requireNoRecoveryStep(t *testing.T, code string, observations []oar.Resolve
 	}
 }
 
-// ownedTables declares tables whose rows go when their owner goes.
-func ownedTables(n int) string {
-	var b strings.Builder
-	for i := range n {
-		fmt.Fprintf(&b, "CREATE TABLE owned%d(o REFERENCES owner(id) ON DELETE CASCADE); ", i)
-	}
-	return b.String()
-}
-
-// Every relation that requires a value stops with its own code, the value it
-// lacked and the example its catalog entry builds.
 func TestRecordsFilterRequiredFacts(t *testing.T) {
 	seen := 0
 	catalog, err := recordrelations.Load()
