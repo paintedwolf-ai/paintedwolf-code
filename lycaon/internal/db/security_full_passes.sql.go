@@ -1000,9 +1000,9 @@ func (q *Queries) MarkFullPassStarted(ctx context.Context, arg MarkFullPassStart
 const nextFullPassStartOrder = `-- name: NextFullPassStartOrder :one
 SELECT CAST(
   MAX(
-    COALESCE((SELECT MAX(start_order) FROM security_full_passes), 0),
-    COALESCE((SELECT MAX(owes_from_order) FROM scan_series), 0)
-  ) + 1 AS INTEGER
+    COALESCE((SELECT MAX(start_order) FROM security_full_passes), 0) + 1,
+    COALESCE((SELECT MAX(owes_from_order) FROM scan_series), 1)
+  ) AS INTEGER
 ) AS next_order
 `
 

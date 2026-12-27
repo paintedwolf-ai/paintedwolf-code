@@ -23,9 +23,9 @@ SET desired_pass_id = '',
     dispatch_paths_json = '[]',
     dispatch_trigger = '',
     owes_from_order = MAX(
-        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0),
-        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 0)
-    ) + 1,
+        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
+        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
+    ),
     updated_at = ?1
 WHERE scan_series.canonical_path = ?2
   AND scan_series.scanner_id = ?3
@@ -58,7 +58,7 @@ func (q *Queries) DeleteScanSeries(ctx context.Context, arg DeleteScanSeriesPara
 
 const getScanSeries = `-- name: GetScanSeries :one
 
-SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, owes_from_order, updated_at FROM scan_series WHERE canonical_path = ? AND scanner_id = ?
+SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at, owes_from_order FROM scan_series WHERE canonical_path = ? AND scanner_id = ?
 `
 
 type GetScanSeriesParams struct {
@@ -92,14 +92,14 @@ func (q *Queries) GetScanSeries(ctx context.Context, arg GetScanSeriesParams) (S
 		&i.LastSuccessfulScanID,
 		&i.LastCoveredSnapshotID,
 		&i.LastCoveredExecutionFingerprint,
-		&i.OwesFromOrder,
 		&i.UpdatedAt,
+		&i.OwesFromOrder,
 	)
 	return i, err
 }
 
 const getScanSeriesByActiveScan = `-- name: GetScanSeriesByActiveScan :one
-SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, owes_from_order, updated_at FROM scan_series WHERE active_scan_id = ?
+SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at, owes_from_order FROM scan_series WHERE active_scan_id = ?
 `
 
 func (q *Queries) GetScanSeriesByActiveScan(ctx context.Context, activeScanID string) (ScanSeries, error) {
@@ -127,8 +127,8 @@ func (q *Queries) GetScanSeriesByActiveScan(ctx context.Context, activeScanID st
 		&i.LastSuccessfulScanID,
 		&i.LastCoveredSnapshotID,
 		&i.LastCoveredExecutionFingerprint,
-		&i.OwesFromOrder,
 		&i.UpdatedAt,
+		&i.OwesFromOrder,
 	)
 	return i, err
 }
@@ -162,7 +162,7 @@ func (q *Queries) HeartbeatScanSeriesClaim(ctx context.Context, arg HeartbeatSca
 }
 
 const listActiveScanSeries = `-- name: ListActiveScanSeries :many
-SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, owes_from_order, updated_at FROM scan_series
+SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at, owes_from_order FROM scan_series
 WHERE active_scan_id != ''
 ORDER BY canonical_path, scanner_id
 `
@@ -198,8 +198,8 @@ func (q *Queries) ListActiveScanSeries(ctx context.Context) ([]ScanSeries, error
 			&i.LastSuccessfulScanID,
 			&i.LastCoveredSnapshotID,
 			&i.LastCoveredExecutionFingerprint,
-			&i.OwesFromOrder,
 			&i.UpdatedAt,
+			&i.OwesFromOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -215,7 +215,7 @@ func (q *Queries) ListActiveScanSeries(ctx context.Context) ([]ScanSeries, error
 }
 
 const listDueScanSeries = `-- name: ListDueScanSeries :many
-SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, owes_from_order, updated_at FROM scan_series
+SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at, owes_from_order FROM scan_series
 WHERE (due_at != '' AND due_at <= ?1)
    OR (dispatch_token != '' AND claim_heartbeat_at <= ?2)
 ORDER BY due_at, canonical_path, scanner_id
@@ -258,8 +258,8 @@ func (q *Queries) ListDueScanSeries(ctx context.Context, arg ListDueScanSeriesPa
 			&i.LastSuccessfulScanID,
 			&i.LastCoveredSnapshotID,
 			&i.LastCoveredExecutionFingerprint,
-			&i.OwesFromOrder,
 			&i.UpdatedAt,
+			&i.OwesFromOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func (q *Queries) ListDueScanSeries(ctx context.Context, arg ListDueScanSeriesPa
 }
 
 const listScanSeriesForPath = `-- name: ListScanSeriesForPath :many
-SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, owes_from_order, updated_at FROM scan_series WHERE canonical_path = ? ORDER BY scanner_id
+SELECT canonical_path, scanner_id, categories_json, desired_pass_id, desired_paths_json, desired_trigger, dirty_since_at, due_at, max_due_at, dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger, active_scan_id, last_file_count, last_started_at, last_completed_at, last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint, updated_at, owes_from_order FROM scan_series WHERE canonical_path = ? ORDER BY scanner_id
 `
 
 func (q *Queries) ListScanSeriesForPath(ctx context.Context, canonicalPath string) ([]ScanSeries, error) {
@@ -309,8 +309,8 @@ func (q *Queries) ListScanSeriesForPath(ctx context.Context, canonicalPath strin
 			&i.LastSuccessfulScanID,
 			&i.LastCoveredSnapshotID,
 			&i.LastCoveredExecutionFingerprint,
-			&i.OwesFromOrder,
 			&i.UpdatedAt,
+			&i.OwesFromOrder,
 		); err != nil {
 			return nil, err
 		}
@@ -401,14 +401,14 @@ INSERT INTO scan_series (
     dispatch_token, claim_heartbeat_at, dispatch_pass_id, dispatch_paths_json, dispatch_trigger,
     active_scan_id, last_file_count, last_started_at, last_completed_at,
     last_successful_scan_id, last_covered_snapshot_id, last_covered_execution_fingerprint,
-    owes_from_order, updated_at
+    updated_at, owes_from_order
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+    ?,
     MAX(
-        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0),
-        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 0)
-    ) + 1,
-    ?
+        COALESCE((SELECT MAX(p.start_order) FROM security_full_passes AS p), 0) + 1,
+        COALESCE((SELECT MAX(existing.owes_from_order) FROM scan_series AS existing), 1)
+    )
 )
 ON CONFLICT(canonical_path, scanner_id) DO UPDATE SET
     categories_json = excluded.categories_json,
