@@ -26,6 +26,9 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 	}
 	manifest, err := orchestration.LoadWorkflowManifest(catalog, run.WorkflowID, run.WorkflowVersion)
 	if err != nil {
+		if errors.Is(err, orchestration.ErrWorkflowHasNoTopology) || errors.Is(err, orchestration.ErrWorkflowManifestNotFound) {
+			return nil
+		}
 		return fmt.Errorf("load workflow manifest %s@%s for topology: %w", run.WorkflowID, run.WorkflowVersion, err)
 	}
 	if strings.TrimSpace(manifest.TopologyID) == "" {
