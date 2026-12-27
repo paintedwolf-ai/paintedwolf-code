@@ -34,14 +34,13 @@ func commitIndexTree(t *testing.T, repoDir, parentSHA, msg string) string {
 }
 
 type renameCaseSpec struct {
-	name            string
-	wantStatus      map[string][2]string
-	wantCommitPath  string
-	wantCommitKind  string
-	wantCommitOld   string
-	wantLineCounts  bool
-	wantNoCommitRow bool
-	filterPath      string
+	name           string
+	wantStatus     map[string][2]string
+	wantCommitPath string
+	wantCommitKind string
+	wantCommitOld  string
+	wantLineCounts bool
+	filterPath     string
 }
 
 func TestRenameVisibilityAndCopyAcrossStatusAndCommitFiles(t *testing.T) {
@@ -73,10 +72,12 @@ func TestRenameVisibilityAndCopyAcrossStatusAndCommitFiles(t *testing.T) {
 			filterPath:     "renamed.txt",
 		},
 		{
-			name:            "copy_out",
-			wantStatus:      map[string][2]string{},
-			wantNoCommitRow: true,
-			filterPath:      "kept.txt",
+			name:           "copy_out",
+			wantStatus:     map[string][2]string{"kept.txt": {"M", ""}},
+			wantCommitPath: "kept.txt",
+			wantCommitKind: "M",
+			wantLineCounts: true,
+			filterPath:     "kept.txt",
 		},
 		{
 			name:           "edited_move_out",
@@ -142,7 +143,9 @@ func runRenameVisibilityCase(t *testing.T, layout, body string, tc renameCaseSpe
 		runGitFixture(t, repoDir, "mv", visPrefix+"before.txt", visPrefix+"renamed.txt")
 	case "copy_out":
 		writeFixtureFile(t, filepath.Join(repoDir, outPrefix+"copied.txt"), []byte(body))
-		runGitFixture(t, repoDir, "add", outPrefix+"copied.txt")
+		// Git considers a modified source for copy detection with -C.
+		writeFixtureFile(t, filepath.Join(repoDir, visPrefix+"kept.txt"), []byte(body+"new line\n"))
+		runGitFixture(t, repoDir, "add", visPrefix+"kept.txt", outPrefix+"copied.txt")
 	case "edited_move_out":
 		testutil.FailErr(t, "mkdir out", os.MkdirAll(filepath.Join(repoDir, outPrefix), 0o750))
 		runGitFixture(t, repoDir, "mv", visPrefix+"edited_out.txt", outPrefix+"edited_gone.txt")
@@ -180,17 +183,24 @@ func runRenameVisibilityCase(t *testing.T, layout, body string, tc renameCaseSpe
 	runGitFixture(t, repoDir, "commit", "-m", tc.name)
 	commitSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
 
+	if tc.name == "copy_out" {
+		// Confirm Git classified the pair as a copy before hiding its destination.
+		full := gitrelations.NewReader(gitrelations.Config{RootID: "repo", RootDir: repoDir})
+		rows, gaps, err := full.CommitFiles(t.Context(), recordrelations.Request{
+			Equal: map[string]any{"sha": commitSHA, "path": outPrefix + "copied.txt"},
+		})
+		testutil.FailErr(t, "read copied file", err)
+		if len(gaps) != 0 || len(rows) != 1 || rows[0].Path != outPrefix+"copied.txt" ||
+			rows[0].Status != "C" || rows[0].OldPath == nil || *rows[0].OldPath != visPrefix+"kept.txt" {
+			t.Fatalf("want copy from %skept.txt, got rows %+v gaps %+v", visPrefix, rows, gaps)
+		}
+	}
+
 	assertCommitMatches := func(req recordrelations.Request) {
 		rows, gaps, err := reader.CommitFiles(t.Context(), req)
 		testutil.FailErr(t, "CommitFiles", err)
 		if len(gaps) != 0 {
 			t.Fatalf("CommitFiles gaps = %+v, want none", gaps)
-		}
-		if tc.wantNoCommitRow {
-			if len(rows) != 0 {
-				t.Fatalf("CommitFiles rows = %+v, want empty", rows)
-			}
-			return
 		}
 		if len(rows) != 1 {
 			t.Fatalf("CommitFiles rows = %+v, want 1 row for %q", rows, tc.wantCommitPath)
@@ -208,6 +218,9 @@ func runRenameVisibilityCase(t *testing.T, layout, body string, tc renameCaseSpe
 		}
 		if tc.wantLineCounts && (got.Added == nil || got.Deleted == nil) {
 			t.Fatalf("CommitFiles row missing line counts: %+v", got)
+		}
+		if tc.name == "copy_out" && (*got.Added != 1 || *got.Deleted != 0) {
+			t.Fatalf("source edits: added %d, deleted %d", *got.Added, *got.Deleted)
 		}
 		if !tc.wantLineCounts && (got.Added != nil || got.Deleted != nil) {
 			t.Fatalf("CommitFiles row leaked line counts from invisible destination: %+v", got)
@@ -267,9 +280,8 @@ func runUnnameablePathCase(t *testing.T, layout, badName, body string) {
 	}
 	writeFixtureFile(t, filepath.Join(repoDir, prefix+"good.txt"), []byte(body))
 	runGitFixture(t, repoDir, "add", "-A")
-	baseSHA := runGitFixture(t, repoDir, "commit", "-m", "base")
-	_ = baseSHA
-	baseSHA = runGitFixture(t, repoDir, "rev-parse", "HEAD")
+	runGitFixture(t, repoDir, "commit", "-m", "base")
+	baseSHA := runGitFixture(t, repoDir, "rev-parse", "HEAD")
 
 	blob := hashFixtureBlob(t, repoDir, body)
 	// Rename visible good.txt -> unnameable badName in the index via update-index.
@@ -302,7 +314,7 @@ func runUnnameablePathCase(t *testing.T, layout, badName, body string) {
 		t.Fatalf("Status rows = %+v, want index deletion for good.txt", statusRows)
 	}
 
-	// Querying the unnameable path directly via toRepoPath reports a gap.
+	// Querying the unnameable path directly reports a gap.
 	_, filterStatusGaps, err := reader.Status(t.Context(), recordrelations.Request{Equal: map[string]any{"path": badName}})
 	testutil.FailErr(t, "Status filter unnameable", err)
 	if len(filterStatusGaps) == 0 || filterStatusGaps[0].Reason != recordrelations.ReasonLedgerUnavailable {
@@ -318,6 +330,21 @@ func runUnnameablePathCase(t *testing.T, layout, badName, body string) {
 	}
 	if len(cfOut) != 1 || cfOut[0].Path != "good.txt" || cfOut[0].Status != "D" || cfOut[0].Added != nil || cfOut[0].Deleted != nil {
 		t.Fatalf("CommitFiles rename-out rows = %+v, want D for good.txt without line counts", cfOut)
+	}
+
+	// A filter on the visible end keeps the missing destination in the
+	// count. An unrelated path must not reveal that the change happened.
+	for _, filter := range []any{"good.txt", "other.txt", 42} {
+		req := recordrelations.Request{Equal: map[string]any{"path": filter, "sha": renameOutSHA}}
+		files, gaps, err := reader.CommitFiles(t.Context(), req)
+		testutil.FailErr(t, "filter commit files", err)
+		if filter == "good.txt" {
+			if len(files) != 1 || len(gaps) != 1 || gaps[0].Count != 1 {
+				t.Fatalf("visible rename source: files %+v, gaps %+v", files, gaps)
+			}
+		} else if len(files) != 0 || len(gaps) != 0 {
+			t.Fatalf("unmatched path %v: files %+v, gaps %+v", filter, files, gaps)
+		}
 	}
 
 	// Querying unnameable path directly in CommitFiles also reports a gap.

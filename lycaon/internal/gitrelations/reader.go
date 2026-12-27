@@ -9,13 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -156,46 +154,6 @@ func (r *Reader) matchesRootFilter(req recordrelations.Request) bool {
 		}
 	}
 	return true
-}
-
-type repoPathKind uint8
-
-const (
-	repoPathVisible repoPathKind = iota
-	repoPathOutside
-	repoPathHidden
-	repoPathUnnameable
-)
-
-func (r *Reader) mapRepoPath(repoPath, subPrefix string) (string, repoPathKind) {
-	clean := strings.TrimPrefix(repoPath, "./")
-	if subPrefix != "" {
-		prefix := subPrefix + "/"
-		if !strings.HasPrefix(clean, prefix) {
-			return "", repoPathOutside
-		}
-		clean = strings.TrimPrefix(clean, prefix)
-	}
-	if clean == "" || clean == "." || !utf8.ValidString(clean) || !fs.ValidPath(clean) || strings.Contains(clean, "\\") {
-		return "", repoPathUnnameable
-	}
-	if r.cfg.PathVisible != nil && !r.cfg.PathVisible(clean) {
-		return "", repoPathHidden
-	}
-	return clean, repoPathVisible
-}
-
-func (r *Reader) toRepoPath(relPath, subPrefix string) (string, repoPathKind) {
-	if relPath == "" || relPath == "." || !utf8.ValidString(relPath) || !fs.ValidPath(relPath) || strings.Contains(relPath, "\\") {
-		return "", repoPathUnnameable
-	}
-	if r.cfg.PathVisible != nil && !r.cfg.PathVisible(relPath) {
-		return "", repoPathHidden
-	}
-	if subPrefix != "" {
-		return subPrefix + "/" + relPath, repoPathVisible
-	}
-	return relPath, repoPathVisible
 }
 
 // scoped gives a read made outside a statement a scope of its own.
