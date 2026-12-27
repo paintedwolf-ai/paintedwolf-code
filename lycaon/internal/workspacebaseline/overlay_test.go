@@ -349,3 +349,73 @@ func TestBranchBaselineSkipsGitlinkFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestOverlayRebuildsReplacementFolders(t *testing.T) {
+	for _, initial := range []string{"file", "link"} {
+		for _, shape := range []string{"empty", "child", "restricted"} {
+			t.Run(initial+"/"+shape, func(t *testing.T) {
+				ctx := t.Context()
+				branch := t.TempDir()
+				dst := filepath.Join(branch, "item")
+				if initial == "file" {
+					writeFile(t, dst, []byte("was a file"), 0644)
+				} else {
+					testutil.FailErr(t, "seed link", os.Symlink("target", dst))
+				}
+				root := t.TempDir()
+				store := workspacebaseline.New(nil, sourceblob.New(filepath.Join(root, "source-content")), filepath.Join(root, "manifests"))
+				baseline, err := store.Capture(ctx, "worker", workspacebaseline.Branch(singleRoots(), branch))
+				testutil.FailErr(t, "baseline", err)
+				testutil.FailErr(t, "remove old entry", os.Remove(dst))
+				testutil.FailErr(t, "create folder", os.Mkdir(dst, 0755))
+				count := 1
+				if shape != "empty" {
+					writeFile(t, filepath.Join(dst, "child"), []byte("child"), 0644)
+					count++
+				}
+				mode := os.FileMode(0755)
+				if shape == "restricted" {
+					mode = 0500
+				}
+				testutil.FailErr(t, "set mode", os.Chmod(dst, mode))
+				defer func() { _ = os.Chmod(dst, 0700) }()
+				reader, err := workspacebaseline.Open(ctx, baseline, workspacebaseline.ContentStore(baseline))
+				testutil.FailErr(t, "open baseline", err)
+				defer func() { _ = reader.Close() }()
+				review := func(path string) {
+					t.Helper()
+					list, err := reader.ChangeSet(ctx, singleRoots(), path)
+					testutil.FailErr(t, "inspect", err)
+					if len(list) != count || list[0].Path != "item" || list[0].Kind != workspacebaseline.ChangeModified || list[0].FileType != os.ModeDir {
+						t.Errorf("changes: %+v", list)
+					}
+					comparison, err := reader.ComparePath(ctx, singleRoots(), path, "item")
+					testutil.FailErr(t, "review", err)
+					if comparison.Kind != workspacebaseline.ChangeModified || comparison.Absent || comparison.HasAfter || comparison.HasBefore != (initial == "file") {
+						t.Errorf("review: %+v", comparison)
+					}
+				}
+				review(branch)
+				capture, err := store.CaptureOverlay(ctx, "worker", baseline, singleRoots(), branch)
+				testutil.FailErr(t, "capture", err)
+				if capture.Deleted != 0 || capture.Changed != count {
+					t.Errorf("capture: %+v", capture)
+				}
+				rebuilt := t.TempDir()
+				_, err = workspacebaseline.Materialize(ctx, baseline, capture.Path, workspacebaseline.ContentStore(baseline), singleRoots(), rebuilt, nil)
+				testutil.FailErr(t, "rebuild", err)
+				restored := filepath.Join(rebuilt, "item")
+				info, err := os.Lstat(restored)
+				testutil.FailErr(t, "restored folder", err)
+				if !info.IsDir() || info.Mode().Perm() != mode {
+					t.Fatalf("restored %v", info.Mode())
+				}
+				defer func() { _ = os.Chmod(restored, 0700) }()
+				if count > 1 {
+					assertBody(t, filepath.Join(restored, "child"), "child")
+				}
+				review(rebuilt)
+			})
+		}
+	}
+}
