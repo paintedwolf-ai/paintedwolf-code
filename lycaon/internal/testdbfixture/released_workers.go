@@ -27,7 +27,7 @@ func ReleasedWorkers(t *testing.T, check func(*testing.T, *db.Store, string)) {
 			data, err := os.ReadFile(filepath.Join(corpus, version.Name(), "store.db"))
 			testutil.FailErr(t, "read released store", err)
 			path := filepath.Join(t.TempDir(), "store.db")
-			testutil.FailErr(t, "copy released store", os.WriteFile(path, data, 0o600))
+			testutil.FailErr(t, "copy released store", writeImage(data, path))
 			project := seedReleasedWorkers(t, path)
 			testutil.FailErr(t, "upgrade workers", db.UpgradeStaged(t.Context(), path))
 			check(t, OpenPath(t, path), project)
