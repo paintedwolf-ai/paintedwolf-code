@@ -2,6 +2,8 @@ package mutation
 
 import (
 	"path/filepath"
+	"strings"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/tools/native"
 )
@@ -26,9 +28,8 @@ func runLn(inv *invocation) error {
 	}
 	if found && info.Mode.IsDir() {
 		to = filepath.Join(to, filepath.Base(target))
-	}
-	if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, to, false); err != nil {
-		return err
+	} else if strings.HasSuffix(link, "/") {
+		return selectionError(link, syscall.ENOENT)
 	}
 	if inv.flag("-r") {
 		source, err := inv.bind(target, false)
@@ -39,6 +40,9 @@ func runLn(inv *invocation) error {
 		if err != nil {
 			return inv.usage(operands[0], "a target on the same volume as the link")
 		}
+	}
+	if err := inv.owners.Revisions.SaveDrafts(inv.ctx, inv.tc, to, false); err != nil {
+		return err
 	}
 	pin, err := inv.owners.Revisions.CaptureDestination(inv.ctx, inv.tc, to)
 	if err != nil {

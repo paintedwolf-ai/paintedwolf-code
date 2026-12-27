@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -100,6 +101,25 @@ func TestLargeStreamRecordsDigestAndSizeWithoutRetainingBody(t *testing.T) {
 	testutil.FailErr(t, "capture large source", err)
 	if evidence.content != nil || evidence.size != size || evidence.sha256 != hash {
 		t.Fatalf("large source capture = %d retained bytes, size %d, hash %s", len(evidence.content), evidence.size, evidence.sha256)
+	}
+}
+
+func TestDirectoryRemovalRefusesAFileAtRecapture(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "selected")
+	testutil.FailErr(t, "seed directory", os.Mkdir(path, 0o700))
+	target := testMutationTarget(path)
+	target.requirement = directoryEntry
+	testutil.FailErr(t, "move directory", os.Rename(path, filepath.Join(dir, "moved")))
+	testutil.FailErr(t, "write replacement", os.WriteFile(path, []byte("keep"), 0o600))
+	err := removeAgentPath(t.Context(), nativefixture.Context(dir), target, programDoorMemory(t))
+	if !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("removal error = %v", err)
+	}
+	content, err := os.ReadFile(path)
+	testutil.FailErr(t, "read replacement", err)
+	if string(content) != "keep" {
+		t.Fatalf("replacement changed to %q", content)
 	}
 }
 

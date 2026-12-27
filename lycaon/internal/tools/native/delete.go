@@ -141,7 +141,11 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 			}
 		}
 		removed := removedText(ctx, tctx, resolved, info)
-		if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), in.Memory); err != nil {
+		target := resolvedMutationTarget(resolved)
+		if in.DirectoriesOnly {
+			target.requirement = directoryEntry
+		}
+		if err := removeAgentPath(ctx, tctx, target, in.Memory); err != nil {
 			return result, fmt.Errorf("delete %s: %w", relSlash, err)
 		}
 		if removed != nil {
