@@ -420,16 +420,16 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		return d.prepareChildFailure(streams, external, request, err)
 	}
 	defer child.release()
+	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	if d.run.externalHidden && request.Argv[0].Value == external {
-		writeHostRefusal(streams, external, "", policycode.CommandExternalHidden.String())
 		reject := toolrejection.RejectInvalidArguments(policycode.CommandExternalHidden, map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
-		refusal := d.shared.note(bound, reject)
 		result := refusedResult(policycode.CommandExternalHidden)
+		refusal := d.noteStatementStop(bound, result, tracker, reject)
 		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
-		refusal := d.shared.note(bound, reject)
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
+		refusal := d.noteStatementStop(bound, result, tracker, reject)
 		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
 	}
 	effect := toolexecution.NativeEffect{
@@ -443,7 +443,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				return toolexecution.PreparedNativeEffect{}, err
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return d.runProducer(ctx, request, streams, nil, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
@@ -459,9 +459,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	if toolrejection.AsToolReject(runErr) != nil {
-		runErr = d.shared.note(bound, runErr)
-	}
+	runErr = d.noteStatementStop(bound, launched.Producer, tracker, runErr)
 	return launched.Producer, joinSettle(runErr, d.settle(ctx, child, launched.Producer, launched.OwnerInvoked || marker.OwnerStartRecorded, launched.HostStopCode))
 }
 

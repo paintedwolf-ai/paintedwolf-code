@@ -184,14 +184,16 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStopCode))
 }
 
-// InvokeNative screens the error before we report it. A typed stop can
-// follow partial work, even when the producer was never refused.
+// Report a typed stop after admission or after InvokeNative screens the
+// producer error. Earlier work can stand even when the statement stops.
 func (d *ProgramDispatcher) noteStatementStop(bound toolcontract.BoundOperation, result toolcontract.ProducerResult, stderr *trackingWriter, cause error) error {
 	reject := toolrejection.AsToolReject(cause)
 	if reject == nil || result.Status == 0 || result.StopCode.IsZero() || reject.Code != result.StopCode {
 		return cause
 	}
-	if !stderr.wrote {
+	// An external process cannot report the host's decision. Its own
+	// stderr can include warnings before the host detects the stop.
+	if !stderr.wrote || toolcontract.IsExternalLaunchForm(bound.Command()) {
 		d.writeStatementRefusal(commandprogram.Streams{Error: stderr.w}, bound.Command(), cause)
 	}
 	return d.shared.note(bound, cause)
@@ -220,9 +222,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 			return ownerFailure(err), err
 		}
 		// Keep the redirected descriptor for diagnostics after child capture closes.
-		if stderr != nil {
-			stderr.w = nonNilWriter(streams.Error)
-		}
+		stderr.w = nonNilWriter(streams.Error)
 	}
 	outClass := classifyOutputStream(streams.Output)
 	errClass := classifyOutputStream(streams.Error)
@@ -239,9 +239,7 @@ func (d *ProgramDispatcher) runProducer(ctx context.Context, request commandprog
 	}()
 	streams, finishProvenance := d.run.wrapProducerStreams(ctx, tracker, outClass, errClass, streams)
 	defer finishProvenance()
-	if stderr != nil {
-		streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: stderr}
-	}
+	streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: stderr}
 	return body(ctx, streams)
 }
 

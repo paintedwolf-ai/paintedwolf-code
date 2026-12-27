@@ -33,8 +33,7 @@ type workerHistoryTestEnv struct {
 	projects *project.SQLRegistry
 	queue    *worker.SQLQueue
 	tasks    *worker.TaskReads
-
-	records        *workerrecords.Store
+	records  *workerrecords.Store
 	// databases holds every actor's private database files once bound.
 	databases string
 	projectID string

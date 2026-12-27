@@ -34,8 +34,7 @@ type Cards struct {
 	messages   MessageReader
 	transcript TranscriptWriter
 	tasks      TaskLookup
-
-	names          workercompletion.WorkerNames
+	names      workercompletion.WorkerNames
 }
 
 // SetWorkerNames names the worker a held job's round belongs to.
