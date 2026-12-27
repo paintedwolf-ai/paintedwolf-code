@@ -232,7 +232,8 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		{name: "coord/review_subjects", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM review_subjects", wantRows: 2, wantWithheld: 0},
 		{name: "coord/workflows", deps: withAllRoots(nil), reach: coordReach, sql: "SELECT * FROM workflows", wantRows: 1, wantWithheld: 0},
 
-		// Worker: unfiltered gets own rows + exact 1 withheld; filtered to self gets 0 withheld; hidden folder stays exact 1 withheld.
+		// Worker: unfiltered gets own rows + 1 withheld; filtered to self gets 0;
+		// hidden folder stays 1 withheld.
 		{name: "worker/workers/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers", wantRows: 1, wantWithheld: 1},
 		{name: "worker/workers/self", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workers WHERE worker_id = 'w-1'", wantRows: 1, wantWithheld: 0},
 		{name: "worker/worker_paths/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM worker_paths", wantRows: 1, wantWithheld: 1},
@@ -244,7 +245,8 @@ func TestWithheldThroughSQLWithBoundReadersAndReach(t *testing.T) {
 		{name: "worker/review_subjects/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM review_subjects", wantRows: 0, wantWithheld: 1},
 		{name: "worker/workflows/all", deps: asWorker, reach: workerReach, sql: "SELECT * FROM workflows", wantRows: 0, wantWithheld: 1},
 
-		// Reviewer: unfiltered review_subjects gets own assignment + exact 1 withheld; filtered to own assignment gets 0 withheld; hidden folder stays exact 1 withheld.
+		// Reviewer: unfiltered review_subjects gets own assignment + 1 withheld;
+		// filtered to own assignment gets 0; hidden folder stays 1 withheld.
 		{name: "reviewer/review_subjects/all", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
 		{name: "reviewer/review_subjects/self", deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects WHERE assignment_id = 'assign-1'", wantRows: 1, wantWithheld: 0},
 		{name: "reviewer/review_subjects/all_with_hidden_root", includeHid: true, deps: asReviewer, reach: reviewerReach, sql: "SELECT * FROM review_subjects", wantRows: 1, wantWithheld: 1},
