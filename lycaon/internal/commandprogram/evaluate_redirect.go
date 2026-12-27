@@ -33,7 +33,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 		if report := o.frame.e.ports.Refusals; report != nil {
 			report(o.errorStream, RefusalReport{Operation: o.operator, Operand: o.target, Code: result.StopCode, Span: o.run.inv.Span, Cause: err})
 		}
-		return o.frame.settle(ctx, o.run, result, err)
+		return o.frame.settle(ctx, o.run, CallOutcome{Producer: result}, err)
 	}
 	certainty := toolcontract.EffectCompleted
 	if published.PublishedRevision == "" {
@@ -144,7 +144,7 @@ func (g *frame) redirectFailure(ctx context.Context, child *childRun, operator, 
 	if report := g.e.ports.Refusals; report != nil {
 		report(g.io.streams.Error, RefusalReport{Operation: operator, Operand: target, Code: result.StopCode, Span: child.inv.Span, Cause: err})
 	}
-	if settleErr := g.settle(ctx, child, result, err); settleErr != nil {
+	if settleErr := g.settle(ctx, child, CallOutcome{Producer: result}, err); settleErr != nil {
 		return settleErr
 	}
 	return nil

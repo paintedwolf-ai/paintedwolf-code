@@ -34,10 +34,13 @@ type ProgramProgressFacts interface {
 // NativeInvocationResult preserves reached execution separately from mutations.
 // An invoked read can report EffectNone; it still forbids claiming zero execution.
 type NativeInvocationResult struct {
-	OwnerInvoked      bool
-	HostStop          *guidance.Refusal
-	OutputPublishable bool
-	Producer          toolcontract.ProducerResult
+	OwnerInvoked bool
+	HostStop     *guidance.Refusal
+	Producer     toolcontract.ProducerResult
+}
+
+func (r NativeInvocationResult) Outcome() commandprogram.CallOutcome {
+	return commandprogram.CallOutcome{Producer: r.Producer, HostStop: r.HostStop.Code()}
 }
 
 // NativeAdmissionObserver records a child's admission transitions.
@@ -374,7 +377,6 @@ func (e *Executor) InvokeNative(ctx context.Context, frame ProgramFrame, surface
 		result.HostStop = e.Approvals.approvalRefusal(policycode.ApprovalDenied)
 		err = errors.Join(result.HostStop, err)
 	}
-	result.OutputPublishable = err == nil && result.HostStop == nil && result.Producer.PublicationEligible
 	return result, err
 }
 

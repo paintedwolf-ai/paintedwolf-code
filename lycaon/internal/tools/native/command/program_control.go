@@ -89,10 +89,10 @@ func (r *programRun) controlDefinitions() (map[string]toolcontract.OperationDefi
 
 // InvokeEvaluator admits the evaluator's local owner under its real execution
 // identity. It does not create a model tool call or grant child effects.
-func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (result commandprogram.CallOutcome, err error) {
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), err
+		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
 	return d.invokeHost(ctx, request, streams, false, nil, func(ctx context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		return body(ctx, streams)
@@ -100,10 +100,10 @@ func (d *ProgramDispatcher) InvokeEvaluator(ctx context.Context, request command
 }
 
 // invokeHosted admits a catalog command without a registered structured owner.
-func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeHosted(ctx context.Context, spec toolcontract.CommandSpecification, prepared NativePrepared, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if prepared.CheckAdmission != nil {
 		if err := prepared.CheckAdmission(ctx); err != nil {
-			return d.refuseArgv(ctx, spec, request, err, streams)
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 		}
 	}
 	request.OperationID = spec.Name
@@ -140,19 +140,19 @@ func (d *ProgramDispatcher) bindHostStage(ctx context.Context, definition toolco
 	return toolcontract.BindOperation(definition, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 }
 
-func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, launches bool, exactReads []string, body func(context.Context, tools.ToolContext, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
 	spec, ok := d.run.commands[request.OperationID]
 	if !ok {
-		return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued")
+		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("evaluator operation is not catalogued"))
 	}
 	definitions, err := d.run.controlDefinitions()
 	if err != nil {
-		return ownerFailure(err), err
+		return commandprogram.Produced(ownerFailure(err), err)
 	}
 	definition := definitions[spec.Name]
 	bound, err := d.bindHostStage(ctx, definition, spec, request)
 	if err != nil {
-		return ownerFailure(err), err
+		return commandprogram.Produced(ownerFailure(err), err)
 	}
 	arguments := map[string]any{"argv": request.Argv.Values(), "source_unit_id": request.Invocation.SourceUnitID, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte}
 	if len(exactReads) > 0 {
@@ -163,7 +163,7 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	}
 	child, err := d.prepareInvocation(ctx, definition, request.Invocation, spec.Name, arguments, nil)
 	if err != nil {
-		return d.prepareChildFailure(streams, spec.Name, request, err)
+		return commandprogram.Produced(d.prepareChildFailure(streams, spec.Name, request, err))
 	}
 	defer child.release()
 	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
@@ -181,7 +181,9 @@ func (d *ProgramDispatcher) invokeHost(ctx context.Context, request commandprogr
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	result, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
 	runErr = d.noteStatementStop(bound, result, tracker, runErr)
-	return result.Producer, joinSettle(runErr, d.settle(ctx, child, result.Producer, result.OwnerInvoked || marker.OwnerStartRecorded, result.HostStop.Code().String()))
+	call := result.Outcome().Checked(runErr)
+	settlement := call.Settlement(result.OwnerInvoked || marker.OwnerStartRecorded)
+	return call, joinSettle(runErr, d.settleWith(ctx, child, settlement))
 }
 
 // A host decision can follow a successful command or a different producer

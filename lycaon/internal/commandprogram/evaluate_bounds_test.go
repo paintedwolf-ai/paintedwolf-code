@@ -412,7 +412,7 @@ func (d compoundCloseDispatch) Fork(ctx context.Context) (Dispatch, func(), erro
 	child, release, err := d.Dispatch.Fork(ctx)
 	return compoundCloseDispatch{Dispatch: child, joined: d.joined, failure: d.failure}, release, err
 }
-func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	if request.Argv[0].Value != "cat" {
 		return d.Dispatch.Invoke(ctx, request, streams)
 	}
@@ -428,7 +428,7 @@ func (d compoundCloseDispatch) Invoke(ctx context.Context, request OperationRequ
 			err = fmt.Errorf("synthetic utility diagnostic: %w", err)
 		}
 	}
-	return result, err
+	return Produced(result, err)
 }
 func TestPipelineWrappedCloseCannotPublish(t *testing.T) {
 	for _, joined := range []bool{false, true} {

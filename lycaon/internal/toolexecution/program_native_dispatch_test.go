@@ -151,7 +151,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 	callerCtx := people.WithCaller(t.Context(), people.Person{ID: "person-1", Role: api.PersonRoleOwner})
 	result, err := executor.InvokeNative(callerCtx, frame, surface, admission, nativeProgressFixture{owner}, observer, effect, tc)
 	testutil.FailErr(t, "invoke actual native read binding", err)
-	if !result.OwnerInvoked || !result.OutputPublishable || result.Producer.EffectCertainty != toolcontract.EffectNone || starts != 1 || admission.InUse().State != 0 || stdout.String() != "original bytes" {
+	if !result.OwnerInvoked || !result.Outcome().OutputPublishable() || result.Producer.EffectCertainty != toolcontract.EffectNone || starts != 1 || admission.InUse().State != 0 || stdout.String() != "original bytes" {
 		t.Fatalf("lost invoked/read distinction or reservation: %+v held%d", result, admission.InUse().State)
 	}
 	invoked = false
@@ -282,20 +282,20 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 				t.Fatalf("new requirement did not receive exactly one review: %d", asks)
 			}
 			if phase == "frame-close-during-review" {
-				if err == nil || entered || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
+				if err == nil || entered || result.OwnerInvoked || result.Outcome().OutputPublishable() || output.Len() != 0 {
 					t.Fatalf("closed frame resumed through approved card: err=%v entered=%t result=%+v output=%q", err, entered, result, output.String())
 				}
 				return
 			}
 			if phase == "late-deny" || phase == "deny-during-review" {
 				reject := toolrejection.AsToolReject(err)
-				if reject == nil || reject.Code != policycode.ApprovalRuleDenied || entered || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
+				if reject == nil || reject.Code != policycode.ApprovalRuleDenied || entered || result.OwnerInvoked || result.Outcome().OutputPublishable() || output.Len() != 0 {
 					t.Fatalf("late deny reached native owner: err=%v entered=%t result=%+v output=%q", err, entered, result, output.String())
 				}
 				return
 			}
 			testutil.FailErr(t, "invoke authorized native read", err)
-			if !entered || !result.OwnerInvoked || !result.OutputPublishable || output.String() != "authorized bytes" {
+			if !entered || !result.OwnerInvoked || !result.Outcome().OutputPublishable() || output.String() != "authorized bytes" {
 				t.Fatalf("authorized workflow failed: entered=%t result=%+v output=%q", entered, result, output.String())
 			}
 		})
@@ -460,7 +460,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 				if preparations != wantAsks {
 					t.Fatalf("preparation passes=%d want=%d", preparations, wantAsks)
 				}
-				if preparedBytes.String() != "source bytes" || output.String() != "source bytes" || records != 1 || !result.OwnerInvoked || !result.OutputPublishable {
+				if preparedBytes.String() != "source bytes" || output.String() != "source bytes" || records != 1 || !result.OwnerInvoked || !result.Outcome().OutputPublishable() {
 					t.Fatalf("authorized preparation failed: prepared=%q output=%q records=%d result=%+v", preparedBytes.String(), output.String(), records, result)
 				}
 			}
@@ -548,7 +548,7 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			})
 			got, cause := executor.InvokeNative(t.Context(), frame, surface, stageMemory(t, 64<<20), nativeProgressFixture{store}, observer, effect, tc)
 			reject := toolrejection.AsToolReject(cause)
-			if got.Producer != producer || !got.OwnerInvoked || got.OutputPublishable || got.HostStop.Code() != policycode.ApprovalDenied || reject == nil || reject.Code != policycode.ApprovalDenied {
+			if got.Producer != producer || !got.OwnerInvoked || got.Outcome().OutputPublishable() || got.HostStop.Code() != policycode.ApprovalDenied || reject == nil || reject.Code != policycode.ApprovalDenied {
 				t.Fatalf("lost host decision or changed producer: %+v, %v", got, cause)
 			}
 		})
