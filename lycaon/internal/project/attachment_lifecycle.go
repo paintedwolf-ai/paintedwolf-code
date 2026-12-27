@@ -47,7 +47,10 @@ func LockAttachmentPaths(ctx context.Context, paths ...string) (func(), error) {
 // attachmentKey names the folder at path for a lock, however a link spells it.
 // A path that cannot be resolved keeps its own spelling.
 func attachmentKey(path string) (string, error) {
-	abs, err := filepath.Abs(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return "", ErrInvalidPath
+	}
+	abs, err := filepath.Abs(path)
 	if err != nil {
 		return "", err
 	}
@@ -74,11 +77,13 @@ func RootAttached(ctx context.Context, projects ProjectLister, path string) (boo
 
 // HasPath reports whether one of projects stores path itself as a root.
 func HasPath(projects []Project, path string) bool {
-	path = filepath.Clean(strings.TrimSpace(path))
+	if strings.TrimSpace(path) == "" {
+		return false
+	}
+	path = filepath.Clean(path)
 	return slices.ContainsFunc(projects, func(p Project) bool {
 		return slices.ContainsFunc(p.Roots, func(root Root) bool {
-			stored := strings.TrimSpace(root.Path)
-			return stored != "" && filepath.Clean(stored) == path
+			return strings.TrimSpace(root.Path) != "" && filepath.Clean(root.Path) == path
 		})
 	})
 }
@@ -87,21 +92,23 @@ func HasPath(projects []Project, path string) bool {
 // however links spell either. A path that is denied may name any folder, so
 // without a match elsewhere the answer is an error.
 func HasFolder(projects []Project, path string) (bool, error) {
+	if strings.TrimSpace(path) == "" {
+		return false, nil
+	}
 	if HasPath(projects, path) {
 		return true, nil
 	}
-	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(strings.TrimSpace(path)))
+	want, resolved := fspath.CanonicalPathOrMissing(filepath.Clean(path))
 	var unknown string
 	for i := range projects {
 		for _, root := range projects[i].Roots {
-			stored := strings.TrimSpace(root.Path)
-			if stored == "" {
+			if strings.TrimSpace(root.Path) == "" {
 				continue
 			}
-			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(stored))
+			folder, ok := fspath.CanonicalPathOrMissing(filepath.Clean(root.Path))
 			switch {
 			case !ok:
-				unknown = stored
+				unknown = root.Path
 			case !resolved:
 				unknown = path
 			case folder == want:

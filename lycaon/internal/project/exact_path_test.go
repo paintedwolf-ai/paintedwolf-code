@@ -101,4 +101,40 @@ func TestAttachAndLookupPreserveTrailingSpaceFolder(t *testing.T) {
 	if change.Added == nil || change.Added.Path != wantPlain {
 		t.Fatalf("added root = %+v, want %q", change.Added, wantPlain)
 	}
+
+	// Detaching work must leave work attached without colliding in HasPath,
+	// HasFolder, attachmentKey, OverlayCacheKey, or PathKeyedHostDataDir.
+	onlySpaced := []Project{*p}
+	if !HasPath(onlySpaced, wantSpaced) || HasPath(onlySpaced, wantPlain) || HasPath(onlySpaced, "   ") {
+		t.Fatalf("HasPath did not distinguish %q from %q", wantSpaced, wantPlain)
+	}
+	if attached, err := HasFolder(onlySpaced, wantSpaced); err != nil || !attached {
+		t.Fatalf("HasFolder(%q) = %t, %v; want true, nil", wantSpaced, attached, err)
+	}
+	if attached, err := HasFolder(onlySpaced, wantPlain); err != nil || attached {
+		t.Fatalf("HasFolder(%q) = %t, %v; want false, nil", wantPlain, attached, err)
+	}
+	if attached, err := HasFolder(onlySpaced, "   "); err != nil || attached {
+		t.Fatalf("HasFolder(blank) = %t, %v; want false, nil", attached, err)
+	}
+	keyPlain, err := attachmentKey(plain)
+	testutil.FailErr(t, "attachmentKey plain", err)
+	keySpaced, err := attachmentKey(spaced)
+	testutil.FailErr(t, "attachmentKey spaced", err)
+	if keyPlain == keySpaced {
+		t.Fatalf("attachmentKey collapsed %q and %q to %q", plain, spaced, keyPlain)
+	}
+	if _, err := attachmentKey("   "); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("attachmentKey(blank) err = %v, want ErrInvalidPath", err)
+	}
+	if OverlayCacheKey([]string{plain}) == OverlayCacheKey([]string{spaced}) {
+		t.Fatalf("OverlayCacheKey collapsed %q and %q", plain, spaced)
+	}
+	dataDir := t.TempDir()
+	if PathKeyedHostDataDir(dataDir, plain) == PathKeyedHostDataDir(dataDir, spaced) {
+		t.Fatalf("PathKeyedHostDataDir collapsed %q and %q", plain, spaced)
+	}
+	if got := PathKeyedHostDataDir(dataDir, "   "); got != "" {
+		t.Fatalf("PathKeyedHostDataDir(blank) = %q, want empty", got)
+	}
 }
