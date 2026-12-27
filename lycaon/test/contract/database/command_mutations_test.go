@@ -9,6 +9,7 @@ import (
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/execution"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -21,7 +22,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func bindMutationWorker(t *testing.T, c savedChat, root, child *api.Session) func(*tools.ToolContext) {
+func bindMutationWorker(t *testing.T, c savedChat, root, child *api.Session) (func(*tools.ToolContext), *execution.Lifetime) {
 	t.Helper()
 	ctx := t.Context()
 	db := c.f.Database
@@ -32,6 +33,7 @@ func bindMutationWorker(t *testing.T, c savedChat, root, child *api.Session) fun
 	queue.Branches.SetProjectStore(project.NewSQLRegistry(db))
 	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
 	host := session.NewHost(sessionstore.NewSQL(db), session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+	host.SetScratchFolders(c.folders)
 	host.SetWorkerQueue(services.Tasks, queue, queue.Branches)
 	t.Cleanup(host.Workers.Workspaces.Close)
 	c.service.BindDatabaseWorkers(services.Tasks)
@@ -51,7 +53,7 @@ func bindMutationWorker(t *testing.T, c savedChat, root, child *api.Session) fun
 	return func(tc *tools.ToolContext) {
 		tc.Identity.WorkerJobID = job
 		tc.Source.WorkerCoord = host.Workers.Workspaces
-	}
+	}, host.Runner.Execution
 }
 
 // Each observation is a new invocation. Only the database can carry changes
@@ -67,10 +69,11 @@ func TestSavedRowsAcrossCommands(t *testing.T) {
 			testutil.FailErr(t, "enable writes", err)
 			sess := root
 			var bindWorker func(*tools.ToolContext)
+			var life *execution.Lifetime
 			if actor == "worker" {
 				sess, err = sessions.CreateChild(ctx, root, api.SpawnChildRequest{AgentType: "implementer"})
 				testutil.FailErr(t, "create worker", err)
-				bindWorker = bindMutationWorker(t, c, root, sess)
+				bindWorker, life = bindMutationWorker(t, c, root, sess)
 			}
 			c.f.Configure = func(tc *tools.ToolContext) {
 				if bindWorker != nil {
@@ -91,6 +94,14 @@ func TestSavedRowsAcrossCommands(t *testing.T) {
 			}
 			const read = "SELECT n FROM work ORDER BY n"
 			run("CREATE TABLE work(n UNIQUE); INSERT INTO work VALUES(1),(2)", true, "")
+			if life != nil {
+				turn := life.Prompt.Acquire(sess.ID)
+				turn.Lock()
+				err := life.ReclaimScratch(ctx)
+				turn.Unlock()
+				testutil.FailErr(t, "clear between worker commands", err)
+				run(read, true, "1\n2\n")
+			}
 			run("UPDATE work SET n=3 WHERE n=1", true, "")
 			run(read, true, "2\n3\n")
 			run("BEGIN; DELETE FROM work WHERE n=2; INSERT INTO work VALUES(3); COMMIT", false, "")
@@ -115,6 +126,10 @@ func TestSavedRowsAcrossCommands(t *testing.T) {
 			testutil.FailErr(t, "reload session", err)
 			run("DROP TABLE work", false, "")
 			run(read, true, "9\n")
+			if life != nil {
+				testutil.FailErr(t, "clear after the worker turn", life.ReclaimScratch(ctx))
+				run(read, false, "")
+			}
 		})
 	}
 }

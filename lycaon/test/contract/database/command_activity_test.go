@@ -88,7 +88,7 @@ func TestHandledExitKeepsIncompleteActivity(t *testing.T) {
 	}{
 		{"negated partial read", "! " + query, 3, api.CommandActivityStateFailed},
 		{"handled partial read", query + " || true", 3, api.CommandActivityStateFailed},
-		{"invalid predicate", "test 1+1 -eq 2 || true", 2, api.CommandActivityStateFailed},
+		{"invalid predicate", "test -f source.go -a 1+1 -eq 2 || true", 2, api.CommandActivityStateFailed},
 		{"no match", "grep absent source.go || true", 1, api.CommandActivityStateCompleted},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
