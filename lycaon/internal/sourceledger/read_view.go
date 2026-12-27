@@ -115,8 +115,5 @@ func (s *Git) withReadTx(tx *sql.Tx) *Git {
 	if s == nil || tx == nil {
 		return s
 	}
-	cp := *s
-	cp.queries = s.queries.WithTx(tx)
-	cp.sqlDB = nil
-	return &cp
+	return &Git{queries: s.queries.WithTx(tx)}
 }
