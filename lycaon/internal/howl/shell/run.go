@@ -383,6 +383,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 			return nil
 		}))
 	}()
+	s.result.Ran = true
 	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
 	if err != nil {
 		return err

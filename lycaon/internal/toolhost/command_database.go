@@ -234,6 +234,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
+					if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
+						outcome.Terminal = toolcontract.ProducerFailed
+					}
 					outcome.StopCode = cause.Code
 					return outcome, cause
 				}

@@ -202,6 +202,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	outer := s.store.autocommit()
 	defer func() { err = s.settle(ctx, outer, err) }()
 	if p.Control == "COMMIT" {
+		s.result.Ran = true
 		return s.finish(ctx, p.SQL)
 	}
 	if p.Control == "BEGIN" && !s.store.policy.ReadOnly && len(p.Tokens) > 1 && (strings.EqualFold(p.Tokens[1], "immediate") || strings.EqualFold(p.Tokens[1], "exclusive")) {
@@ -224,6 +225,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 			return s.finish(ctx, p.SQL)
 		}
 	}
+	s.result.Ran = true
 	if err := sqlconn.Change(ctx, s.store.c, p.SQL); err != nil {
 		return err
 	}

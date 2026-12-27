@@ -80,6 +80,9 @@ type Result struct {
 	LimitedUnscoped bool
 	Commits         []Commit
 	Evidence        []Source
+	// Ran distinguishes an admission refusal from a stop during execution,
+	// including read-only and rolled-back work.
+	Ran bool
 	// Statements records each completed statement's typed status and
 	// resource-limit attribution before stderr formatting.
 	Statements []StatementResult

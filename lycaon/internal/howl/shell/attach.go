@@ -85,6 +85,7 @@ func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 func (s *session) executeAttach(ctx context.Context, req attachRequest) (err error) {
 	alias := req.alias
 	if !req.add {
+		s.result.Ran = true
 		if err := sqlconn.Change(ctx, s.store.c, "DETACH DATABASE \""+alias+"\""); err != nil {
 			return err
 		}
@@ -165,6 +166,7 @@ func (s *session) executeAttach(ctx context.Context, req attachRequest) (err err
 		return err
 	}
 	s.records.BindReach(alias, l.Reach)
+	s.result.Ran = true
 	if err := sqlconn.Change(ctx, s.store.c, "ATTACH DATABASE ? AS \""+alias+"\"", uri); err != nil {
 		return err
 	}
