@@ -86,8 +86,8 @@ const RunClosed WorkflowRunStatus = "closed"
 		}, failclosed.Family, "internal/dispatch/bind.go:probe"},
 		{argumentCase{
 			"record-readers-can-report-gaps", "internal/coordinationrecords/workers.go",
-			"package coordinationrecords\nimport \"" + module + "internal/recordrelations\"\ntype Deps struct{}\nfunc (Deps) readWorkers() ($) { panic(\"\") }\n",
-			"[]int, error", "[]int, []recordrelations.Incomplete, error", 4, map[string]string{
+			"package coordinationrecords\nimport \"" + module + "internal/recordrelations\"\nvar _ recordrelations.Incomplete\ntype Deps struct{}\nfunc (Deps) readWorkers() ($) { panic(\"\") }\n",
+			"[]int, error", "[]int, []recordrelations.Incomplete, error", 5, map[string]string{
 				"lycaon/internal/recordrelations/readers.go": "package recordrelations\ntype Incomplete struct{}\ntype Readers struct { Workers func() ([]int, []Incomplete, error) }\n",
 			},
 		}, failclosed.Family, "internal/coordinationrecords:Deps.readWorkers"},
