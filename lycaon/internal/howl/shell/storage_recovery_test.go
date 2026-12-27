@@ -143,7 +143,7 @@ func TestProcessLossAtPublication(t *testing.T) {
 				t.Fatal(result.String(), r, err)
 			}
 			verifyPublication(t, h, "1|kept|\n2|pending|4194304\n", false)
-			t.Logf("child exit=%d prior receipts=%d replay status=%d generation=%d", tc.exit, len(first), r.Status, r.Commits[0].Generation)
+			t.Logf("child exit=%d replay status=%d generation=%d", tc.exit, r.Status, r.Commits[0].Generation)
 		})
 	}
 }
