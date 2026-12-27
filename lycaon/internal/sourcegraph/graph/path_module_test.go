@@ -97,16 +97,20 @@ func definitionsForPath(rows [][]any, target string) [][]any {
 	return out
 }
 
+type definitionFileSpec struct{ lang, src string }
+
+type definitionMatchCase struct {
+	name         string
+	target       string
+	folderPrefix string
+	wantQual     string
+	wantOpened   []string
+	files        map[string]definitionFileSpec
+}
+
 func TestDefinitionsMatchAcrossExactPathFolderAndWholeProject(t *testing.T) {
-	type fileSpec struct{ lang, src string }
-	cases := []struct {
-		name         string
-		target       string
-		folderPrefix string
-		wantQual     string
-		wantOpened   []string
-		files        map[string]fileSpec
-	}{
+	type fileSpec = definitionFileSpec
+	cases := []definitionMatchCase{
 		{
 			name:         "python_src_package_marker",
 			target:       "src/pkg/core.py",
@@ -218,97 +222,102 @@ func TestDefinitionsMatchAcrossExactPathFolderAndWholeProject(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			entries := make(map[string]struct{ lang, src string }, len(tc.files))
-			for p, spec := range tc.files {
-				entries[p] = struct{ lang, src string }{spec.lang, spec.src}
-			}
-
-			// 1. Cold exact path (full inventory not loaded; Files() forbidden).
-			coldView := newLangFixture(entries)
-			coldCache := NewCacheWithBudget(nil)
-			defer coldCache.Close()
-			coldSrc := NewSourceWithBudget(coldCache, coldView, declParser{}, coldCache.memory.external)
-			defer coldSrc.Close()
-
-			coldPathSnap, err := coldSrc.LoadPath(t.Context(), []string{"definitions"}, tc.target)
-			if err != nil {
-				t.Fatalf("cold LoadPath(%q): %v", tc.target, err)
-			}
-			coldPathDefs := definitionsForPath(coldPathSnap.Tables["definitions"], tc.target)
-
-			// 2. Whole project (cold cache).
-			wholeView := newLangFixture(entries)
-			wholeView.allowFiles = true
-			wholeCache := NewCacheWithBudget(nil)
-			defer wholeCache.Close()
-			wholeSrc := NewSourceWithBudget(wholeCache, wholeView, declParser{}, wholeCache.memory.external)
-			defer wholeSrc.Close()
-
-			wholeSnap, err := wholeSrc.Load(t.Context(), []string{"definitions"})
-			if err != nil {
-				t.Fatalf("whole Load: %v", err)
-			}
-			wholeDefs := definitionsForPath(wholeSnap.Tables["definitions"], tc.target)
-
-			// 3. Folder prefix (cold cache).
-			folderView := newLangFixture(entries)
-			folderView.allowFiles = true
-			folderCache := NewCacheWithBudget(nil)
-			defer folderCache.Close()
-			folderSrc := NewSourceWithBudget(folderCache, folderView, declParser{}, folderCache.memory.external)
-			defer folderSrc.Close()
-
-			folderSnap, err := folderSrc.LoadPrefix(t.Context(), []string{"definitions"}, tc.folderPrefix)
-			if err != nil {
-				t.Fatalf("folder LoadPrefix(%q): %v", tc.folderPrefix, err)
-			}
-			folderDefs := definitionsForPath(folderSnap.Tables["definitions"], tc.target)
-
-			// 4. Warm exact path after whole project is already loaded on the same source & cache.
-			wholeView.opened = nil
-			warmPathSnap, err := wholeSrc.LoadPath(t.Context(), []string{"definitions"}, tc.target)
-			if err != nil {
-				t.Fatalf("warm LoadPath(%q): %v", tc.target, err)
-			}
-			if len(wholeView.opened) != 0 {
-				t.Fatalf("warm LoadPath made unexpected FilesAt calls: %v", wholeView.opened)
-			}
-			warmPathDefs := definitionsForPath(warmPathSnap.Tables["definitions"], tc.target)
-
-			// 5. Warm exact path on a fresh source sharing the warm declaration cache.
-			sharedWarmView := newLangFixture(entries)
-			sharedWarmSrc := NewSourceWithBudget(wholeCache, sharedWarmView, declParser{}, wholeCache.memory.external)
-			defer sharedWarmSrc.Close()
-			sharedWarmSnap, err := sharedWarmSrc.LoadPath(t.Context(), []string{"definitions"}, tc.target)
-			if err != nil {
-				t.Fatalf("shared-cache warm LoadPath(%q): %v", tc.target, err)
-			}
-			sharedWarmDefs := definitionsForPath(sharedWarmSnap.Tables["definitions"], tc.target)
-
-			// Verify expected qualified function name and exact row + ID equality everywhere.
-			foundQual := false
-			for _, row := range wholeDefs {
-				if row[1] == "f" && row[2] == tc.wantQual && row[3] == "function" {
-					foundQual = true
-				}
-			}
-			if !foundQual {
-				t.Fatalf("whole-project definitions = %v, want function f with qualified %q", wholeDefs, tc.wantQual)
-			}
-			for label, got := range map[string][][]any{
-				"cold_exact_path":        coldPathDefs,
-				"folder_prefix":          folderDefs,
-				"warm_exact_path":        warmPathDefs,
-				"shared_cache_warm_path": sharedWarmDefs,
-			} {
-				if !reflect.DeepEqual(got, wholeDefs) {
-					t.Fatalf("%s definitions differ from whole project:\n got:  %v\n want: %v", label, got, wholeDefs)
-				}
-			}
-			if !slices.Equal(coldView.opened, tc.wantOpened) {
-				t.Fatalf("cold LoadPath FilesAt calls = %v, want %v", coldView.opened, tc.wantOpened)
-			}
+			assertDefinitionsMatchAcrossScopes(t, tc)
 		})
+	}
+}
+
+func assertDefinitionsMatchAcrossScopes(t *testing.T, tc definitionMatchCase) {
+	t.Helper()
+	entries := make(map[string]struct{ lang, src string }, len(tc.files))
+	for p, spec := range tc.files {
+		entries[p] = struct{ lang, src string }{spec.lang, spec.src}
+	}
+
+	// 1. Cold exact path (full inventory not loaded; Files() forbidden).
+	coldView := newLangFixture(entries)
+	coldCache := NewCacheWithBudget(nil)
+	defer coldCache.Close()
+	coldSrc := NewSourceWithBudget(coldCache, coldView, declParser{}, coldCache.memory.external)
+	defer coldSrc.Close()
+
+	coldPathSnap, err := coldSrc.LoadPath(t.Context(), []string{"definitions"}, tc.target)
+	if err != nil {
+		t.Fatalf("cold LoadPath(%q): %v", tc.target, err)
+	}
+	coldPathDefs := definitionsForPath(coldPathSnap.Tables["definitions"], tc.target)
+
+	// 2. Whole project (cold cache).
+	wholeView := newLangFixture(entries)
+	wholeView.allowFiles = true
+	wholeCache := NewCacheWithBudget(nil)
+	defer wholeCache.Close()
+	wholeSrc := NewSourceWithBudget(wholeCache, wholeView, declParser{}, wholeCache.memory.external)
+	defer wholeSrc.Close()
+
+	wholeSnap, err := wholeSrc.Load(t.Context(), []string{"definitions"})
+	if err != nil {
+		t.Fatalf("whole Load: %v", err)
+	}
+	wholeDefs := definitionsForPath(wholeSnap.Tables["definitions"], tc.target)
+
+	// 3. Folder prefix (cold cache).
+	folderView := newLangFixture(entries)
+	folderView.allowFiles = true
+	folderCache := NewCacheWithBudget(nil)
+	defer folderCache.Close()
+	folderSrc := NewSourceWithBudget(folderCache, folderView, declParser{}, folderCache.memory.external)
+	defer folderSrc.Close()
+
+	folderSnap, err := folderSrc.LoadPrefix(t.Context(), []string{"definitions"}, tc.folderPrefix)
+	if err != nil {
+		t.Fatalf("folder LoadPrefix(%q): %v", tc.folderPrefix, err)
+	}
+	folderDefs := definitionsForPath(folderSnap.Tables["definitions"], tc.target)
+
+	// 4. Warm exact path after whole project is already loaded on the same source & cache.
+	wholeView.opened = nil
+	warmPathSnap, err := wholeSrc.LoadPath(t.Context(), []string{"definitions"}, tc.target)
+	if err != nil {
+		t.Fatalf("warm LoadPath(%q): %v", tc.target, err)
+	}
+	if len(wholeView.opened) != 0 {
+		t.Fatalf("warm LoadPath made unexpected FilesAt calls: %v", wholeView.opened)
+	}
+	warmPathDefs := definitionsForPath(warmPathSnap.Tables["definitions"], tc.target)
+
+	// 5. Warm exact path on a fresh source sharing the warm declaration cache.
+	sharedWarmView := newLangFixture(entries)
+	sharedWarmSrc := NewSourceWithBudget(wholeCache, sharedWarmView, declParser{}, wholeCache.memory.external)
+	defer sharedWarmSrc.Close()
+	sharedWarmSnap, err := sharedWarmSrc.LoadPath(t.Context(), []string{"definitions"}, tc.target)
+	if err != nil {
+		t.Fatalf("shared-cache warm LoadPath(%q): %v", tc.target, err)
+	}
+	sharedWarmDefs := definitionsForPath(sharedWarmSnap.Tables["definitions"], tc.target)
+
+	// Verify expected qualified function name and exact row + ID equality everywhere.
+	foundQual := false
+	for _, row := range wholeDefs {
+		if row[1] == "f" && row[2] == tc.wantQual && row[3] == "function" {
+			foundQual = true
+		}
+	}
+	if !foundQual {
+		t.Fatalf("whole-project definitions = %v, want function f with qualified %q", wholeDefs, tc.wantQual)
+	}
+	for label, got := range map[string][][]any{
+		"cold_exact_path":        coldPathDefs,
+		"folder_prefix":          folderDefs,
+		"warm_exact_path":        warmPathDefs,
+		"shared_cache_warm_path": sharedWarmDefs,
+	} {
+		if !reflect.DeepEqual(got, wholeDefs) {
+			t.Fatalf("%s definitions differ from whole project:\n got:  %v\n want: %v", label, got, wholeDefs)
+		}
+	}
+	if !slices.Equal(coldView.opened, tc.wantOpened) {
+		t.Fatalf("cold LoadPath FilesAt calls = %v, want %v", coldView.opened, tc.wantOpened)
 	}
 }
 
