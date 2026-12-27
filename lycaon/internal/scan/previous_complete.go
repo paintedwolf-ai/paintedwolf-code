@@ -44,7 +44,6 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 		return nil, nil
 	}
 	var scans []api.CodeScan
-	var hydrated *api.CodeScan
 	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
 		rows, err := qtx.ListScansByCanonicalPath(ctx, latest.CanonicalPath)
 		if err != nil {
@@ -56,26 +55,10 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 				return err
 			}
 		}
-		if visible != nil {
-			return nil
-		}
-		seenLatest := false
-		for index := range scans {
-			candidate := &scans[index]
-			if !seenLatest {
-				seenLatest = candidate.ID == latest.ID
-				continue
-			}
-			if !CompatibleBaseline(*candidate, latest) {
-				continue
-			}
-			hydrated, err = hydrateStoredScan(ctx, qtx, candidate, true)
-			return err
-		}
 		return nil
 	})
-	if err != nil || visible == nil {
-		return hydrated, err
+	if err != nil {
+		return nil, err
 	}
 	seenLatest := false
 	for index := range scans {
@@ -87,12 +70,14 @@ func (s *ReadStore) PreviousComplete(ctx context.Context, latest api.CodeScan, v
 		if !CompatibleBaseline(*candidate, latest) {
 			continue
 		}
-		ok, err := visible(ctx, *candidate)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
+		if visible != nil {
+			ok, err := visible(ctx, *candidate)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
 		return s.Get(ctx, candidate.ID)
 	}
