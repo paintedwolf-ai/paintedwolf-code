@@ -370,7 +370,12 @@ func TestRecoverPromoteTransactionOnRegisteredLinkedWorktree(t *testing.T) {
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, tx, f.task, "", nil))
+	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, f.task, f.roots, "", nil)
+	testutil.FailErr(t, "buildBoundCheckpointPlan", err)
+	if !ok {
+		t.Fatal("expected checkpoint plan")
+	}
+	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, tx, f.task, f.roots, bound))
 
 	// Confirm the uncommitted apply landed files and imported refs before recovery.
 	gotApp, err := os.ReadFile(filepath.Join(f.worktreeDir, "app.txt"))
@@ -419,7 +424,12 @@ func TestRecoverPromoteTransactionRefusesChangedGitMetadataAcrossRestart(t *test
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(f.task, f.roots),
 	})
 	testutil.FailErr(t, "beginPromoteTransactionWith", err)
-	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, f.service, tx, f.task, "", nil))
+	bound, ok, err := f.service.buildBoundCheckpointPlan(ctx, f.task, f.roots, "", nil)
+	testutil.FailErr(t, "buildBoundCheckpointPlan", err)
+	if !ok {
+		t.Fatal("expected checkpoint plan")
+	}
+	testutil.FailErr(t, "applyTaskCheckpoint", applyTaskCheckpoint(ctx, tx, f.task, f.roots, bound))
 
 	// Before restart/recovery, swap worktreeDir/.git to a DIFFERENT structurally valid
 	// linked worktree admin dir pointing back to worktreeDir/.git.

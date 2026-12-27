@@ -351,7 +351,7 @@ func TestOnePreviewPerLandingRefusesMidLandingProjectEdits(t *testing.T) {
 				}
 				// Nothing written; project keeps its edit and task stays pending.
 				assertFileHolds(t, filepath.Join(f.source, "main.go"), laterProject)
-				gotTask, ok := f.queue.Get(task.ID)
+				gotTask, ok := f.queue.reads.Get(task.ID)
 				if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
 				}
