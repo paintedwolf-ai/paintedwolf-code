@@ -372,62 +372,24 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	}
 }
 
-func (r *Reader) shallowGaps(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) ([]recordrelations.Incomplete, error) {
+func (r *Reader) shallowGaps(state gitstate.RepoState, repo gitrepo.Repo) []recordrelations.Incomplete {
 	if state == gitstate.RepoUnreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
+		return r.unlisted(nil, 1)
 	}
-	shallow, unreadable, err := r.isShallowRepo(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	if unreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
-	}
-	if shallow {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonShallowHistory,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
-	}
-	return nil, nil
-}
-
-func (r *Reader) isShallowRepo(ctx context.Context, repo gitrepo.Repo) (shallow bool, unreadable bool, err error) {
 	for _, dir := range []string{repo.GitDir, repo.CommonDir} {
-		if dir == "" {
-			continue
+		_, err := os.Stat(filepath.Join(dir, "shallow"))
+		if err == nil {
+			return []recordrelations.Incomplete{{
+				Reason:  recordrelations.ReasonShallowHistory,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			}}
 		}
-		_, statErr := os.Stat(filepath.Join(dir, "shallow"))
-		if statErr == nil {
-			return true, false, nil
-		}
-		if !errors.Is(statErr, os.ErrNotExist) {
-			return false, true, nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return r.unlisted(nil, 1)
 		}
 	}
-	if repo.Root == "" || (repo.GitDir != "" && repo.CommonDir != "") {
-		return false, false, nil
-	}
-	out, code, runErr := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--is-shallow-repository"})
-	if runErr != nil {
-		if isFatalError(ctx, runErr) {
-			return false, false, runErr
-		}
-		return false, true, nil
-	}
-	if code != 0 {
-		return false, true, nil
-	}
-	return strings.TrimSpace(string(out)) == "true", false, nil
+	return nil
 }
 
 // boundedBuffer enforces a hard byte cap during command acquisition and cancels

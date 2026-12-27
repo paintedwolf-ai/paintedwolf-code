@@ -32,10 +32,7 @@ func (r *Reader) Commits(ctx context.Context, req recordrelations.Request) ([]re
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
+	gaps := r.shallowGaps(state, repo)
 	if state == gitstate.RepoUnreadable {
 		return nil, gaps, nil
 	}
