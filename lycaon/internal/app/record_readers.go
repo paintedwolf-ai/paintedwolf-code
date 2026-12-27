@@ -211,9 +211,6 @@ func (r recordReaders) bindCoordination(ctx context.Context, tctx tools.ToolCont
 	if r.workflows != nil {
 		resolver := r.workflows.Resolver
 		deps.WorkflowResolver = &resolver
-		if r.workflows.Drafts != nil {
-			deps.WorkflowDrafts = r.workflows.Drafts
-		}
 		if r.workflows.Composer != nil {
 			deps.WorkflowTemplates = r.workflows.Composer.Templates
 		}
