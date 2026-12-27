@@ -2,24 +2,56 @@ package database
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type mutationJob struct{ project, parent, child string }
-
-func (j mutationJob) DatabaseAssignment(_ context.Context, project, parent, child string) (string, int64, error) {
-	if j != (mutationJob{project, parent, child}) {
-		return "", 0, workspace.ErrStale
+func bindMutationWorker(t *testing.T, c savedChat, root, child *api.Session) func(*tools.ToolContext) {
+	t.Helper()
+	ctx := t.Context()
+	db := c.f.Database
+	dir := testbaseline.DataDir(t, db)
+	services := worker.NewSQLServices(db, 1)
+	queue := services.Queue
+	queue.Branches.SetBaselineStore(sourceledger.New(db, filepath.Join(dir, "source-content"), sourceledger.Timing{}).Baselines)
+	queue.Branches.SetProjectStore(project.NewSQLRegistry(db))
+	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(filepath.Join(dir, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{}))
+	host := session.NewHost(sessionstore.NewSQL(db), session.Models{Limits: settings.DefaultSessionLimits()}, nil)
+	host.SetWorkerQueue(services.Tasks, queue, queue.Branches)
+	t.Cleanup(host.Workers.Workspaces.Close)
+	c.service.BindDatabaseWorkers(services.Tasks)
+	job, err := queue.EnqueueWithProjectID(ctx, root.ProjectID, api.WorkerTask{
+		ParentSessionID: root.ID, AgentType: "implementer", Brief: "save rows", Prompt: "save rows",
+		ExecutionTarget: api.ExecutionTargetLocal, WorkspacePath: c.f.Dir, WorkspaceRootID: "root",
+		Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"work.txt"}},
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	claimed, err := queue.ClaimNext(ctx, worker.ClaimRequest{ClaimedBy: "runner", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	if claimed == nil || claimed.ID != job {
+		t.Fatal("worker did not claim its job")
 	}
-	return "active", 1, nil
+	testutil.FailErr(t, "bind child", queue.SetChildSessionID(ctx, job, child.ID))
+	c.f.Seed.Session = child.ID
+	return func(tc *tools.ToolContext) {
+		tc.Identity.WorkerJobID = job
+		tc.Source.WorkerCoord = host.Workers.Workspaces
+	}
 }
 
 // Each observation is a new invocation. Only the database can carry changes
@@ -34,15 +66,15 @@ func TestSavedRowsAcrossCommands(t *testing.T) {
 			root, err := sessions.SetMode(ctx, c.sess.ID, api.SessionModeAgent)
 			testutil.FailErr(t, "enable writes", err)
 			sess := root
+			var bindWorker func(*tools.ToolContext)
 			if actor == "worker" {
 				sess, err = sessions.CreateChild(ctx, root, api.SpawnChildRequest{AgentType: "implementer"})
 				testutil.FailErr(t, "create worker", err)
-				c.service.BindDatabaseWorkers(mutationJob{root.ProjectID, root.ID, sess.ID})
-				c.f.Seed.Session = sess.ID
+				bindWorker = bindMutationWorker(t, c, root, sess)
 			}
 			c.f.Configure = func(tc *tools.ToolContext) {
-				if actor == "worker" {
-					tc.Identity.WorkerJobID = "active"
+				if bindWorker != nil {
+					bindWorker(tc)
 				}
 				tc.Source.Roots[0].ID, tc.Source.ActiveRootID = "root", "root"
 				tc.Source.AskMode = sess.Mode == api.SessionModeAsk
