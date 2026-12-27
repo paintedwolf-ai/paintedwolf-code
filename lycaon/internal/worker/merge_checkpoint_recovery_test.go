@@ -445,6 +445,7 @@ func TestEmptyCheckpointPromoteReusesBoundPreview(t *testing.T) {
 			selector := fixtureMountedSelector()
 			f := layeredWorkerAt(t, selector, t.TempDir(), workspace.Filesystem{})
 			testutil.FailErr(t, "seed parent file", os.WriteFile(filepath.Join(f.source, "parent.go"), []byte("package main\nvar p = 1\n"), 0o644))
+			testutil.FailErr(t, "seed child file", os.WriteFile(filepath.Join(f.source, "child.go"), []byte("package main\nvar c = 1\n"), 0o644))
 			svc := newMergeServiceForFixture(t, f)
 
 			var task *api.WorkerTask
@@ -462,7 +463,12 @@ func TestEmptyCheckpointPromoteReusesBoundPreview(t *testing.T) {
 			} else {
 				task = f.claim(t)
 			}
-			task = f.completeWithChange(t, task, func() {})
+			const converged = "package main\nvar c = 2\n"
+			task = f.completeWithChange(t, task, func() {
+				writeThroughClaimedView(t, selector, task, "child.go", converged)
+			})
+			// Converge the project file to the exact worker bytes so PromoteOverlay takes finalizeEmptyPromote.
+			testutil.FailErr(t, "converge child file", os.WriteFile(filepath.Join(f.source, "child.go"), []byte(converged), 0o644))
 
 			res, err := svc.PromoteOverlay(ctx, "", task.ID, api.PromoteOverlayInput{})
 			testutil.FailErr(t, "promote empty checkpoint", err)
@@ -474,6 +480,7 @@ func TestEmptyCheckpointPromoteReusesBoundPreview(t *testing.T) {
 				wantParent = "package main\nvar p = 2\n"
 			}
 			assertFileHolds(t, filepath.Join(f.source, "parent.go"), wantParent)
+			assertFileHolds(t, filepath.Join(f.source, "child.go"), converged)
 		})
 	}
 }
