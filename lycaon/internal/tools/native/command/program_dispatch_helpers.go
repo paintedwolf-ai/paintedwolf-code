@@ -184,7 +184,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 				err = d.start(ctx, child)
 			}
 			if err != nil {
-				_ = d.settle(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(err)}, false)
+				err = joinSettle(err, d.settle(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(err)}, false))
 				child.release()
 				return err
 			}

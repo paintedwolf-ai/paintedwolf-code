@@ -40,7 +40,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 		certainty = toolcontract.EffectNone
 	}
 	o.run.settle(ctx, toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: certainty, Evidence: toolcontract.OperationEvidence{OwnerRef: published.PublishedRevision}}, nil)
-	return nil
+	return o.frame.state.latch.withRecordingError(nil)
 }
 
 // bind applies one redirect to g.io.streams. failed reports an ordinary failure
@@ -83,7 +83,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 				s.inputs = append(s.inputs, input)
 				g.io.streams.SetReader(redirectDescriptor(r), input)
 				child.settle(ctx, ordinaryResult(0), nil)
-				return nil, false, nil
+				return nil, false, g.state.latch.withRecordingError(nil)
 			}
 		}
 		input, err := s.input.OpenInput(ctx, InputDestination{Invocation: child.inv, Redirect: r, Target: field})
@@ -96,7 +96,7 @@ func (s *descriptorScope) bind(ctx context.Context, g *frame, r commandsurface.P
 		s.inputs = append(s.inputs, input)
 		g.io.streams.SetReader(redirectDescriptor(r), borrowedInput{Reader: input})
 		child.settle(ctx, ordinaryResult(0), nil)
-		return nil, false, nil
+		return nil, false, g.state.latch.withRecordingError(nil)
 	}
 	var staged StagedOutput
 	if subst := field.ProcessSubstitution(); subst != nil {
