@@ -17,14 +17,14 @@ import (
 )
 
 type Approvals struct {
-	Runs                    runstate.RunsRepository
-	State                   runstate.StateRepository
-	Records                 runstate.BlueprintsRepository
-	Vars                    *runstate.Variables
-	Resolver                *catalog.Resolver
-	Sessions                SessionReader
-	Getter                  workflowblueprintfiles.Getter
-	Registry                *conditions.ConditionRegistry
+	Runs              runstate.RunsRepository
+	State             runstate.StateRepository
+	Records           runstate.BlueprintsRepository
+	Vars              *runstate.Variables
+	Resolver          *catalog.Resolver
+	Sessions          SessionReader
+	Getter            workflowblueprintfiles.Getter
+	Registry          *conditions.ConditionRegistry
 	Phases            *workflowphases.Service
 	Settlement        *Children
 	CancelSessionTurn func(sessionID string)

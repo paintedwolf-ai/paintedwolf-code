@@ -390,8 +390,8 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				{
 					ID: "execute", ActivityLabel: "Execute",
 					AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
-					OnEnter:       workflowdef.PhaseOnEnter{PromptCoordinator: true},
-					Next:          "done",
+					OnEnter:            workflowdef.PhaseOnEnter{PromptCoordinator: true},
+					Next:               "done",
 				},
 				{ID: "done", ActivityLabel: "Done", Terminal: true},
 			},
