@@ -214,7 +214,6 @@ func (f *frame) condition(ctx context.Context, list []commandsurface.Statement) 
 
 func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c commandsurface.Conditional) (signal, error) {
 	for branch := &c; branch != nil; branch = branch.Else {
-		*f.rest = undecided(branch)
 		taken := true
 		if len(branch.Condition) > 0 {
 			ok, sig, err := f.condition(ctx, branch.Condition)
@@ -227,8 +226,8 @@ func (f *frame) conditional(ctx context.Context, s commandsurface.Statement, c c
 			*f.rest = branch.Then
 			return f.statements(ctx, branch.Then)
 		}
+		*f.rest = (*f.rest)[len(branch.Condition)+len(branch.Then):]
 	}
-	*f.rest = nil
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "if", 0)
 }
 
@@ -440,8 +439,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 		return signal{}, f.expansionRefusal(s.SyntaxLocation, opaqueSecretError(s.Span, "", "compare"))
 	}
 	patterns := f.predicates().Patterns
-	for i, item := range c.Items {
-		*f.rest = caseBodies(c.Items[i:])
+	for _, item := range c.Items {
 		for _, word := range item.Patterns {
 			var value PredicateValue
 			prevented, err := f.expanding(item.SyntaxLocation, func(g *frame) error {
@@ -464,7 +462,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 				return f.statements(ctx, item.Body)
 			}
 		}
+		*f.rest = (*f.rest)[len(item.Body):]
 	}
-	*f.rest = nil
 	return signal{}, f.state.compoundStatus(s.SyntaxLocation, "case", 0)
 }
