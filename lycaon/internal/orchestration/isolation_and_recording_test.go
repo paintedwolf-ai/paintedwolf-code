@@ -333,16 +333,16 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			_, _, sqlQueue := wireIsolatedWorkspaceFixture(t, f.sqlDB, f.records, f.queue, f.tasks)
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
-				ParentSessionID:   f.sess.ID,
-				ProjectID:         f.sess.ProjectID,
-				WorkspacePath:     f.dir,
-				WorkerFolders:     api.WorkerFolders{IsolatedWorkspace: true},
-				AgentType:         orchestration.ProfilePathExplorer,
-				Brief:             "isolated read inspect",
-				Prompt:            "inspect workspace",
-				Files:             []string{"**/*"},
-				Scope:             &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}},
-				ExecutionTarget:   api.ExecutionTargetLocal,
+				ParentSessionID: f.sess.ID,
+				ProjectID:       f.sess.ProjectID,
+				WorkspacePath:   f.dir,
+				WorkerFolders:   api.WorkerFolders{IsolatedWorkspace: true},
+				AgentType:       orchestration.ProfilePathExplorer,
+				Brief:           "isolated read inspect",
+				Prompt:          "inspect workspace",
+				Files:           []string{"**/*"},
+				Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}},
+				ExecutionTarget: api.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "enqueue isolated read job", err)
 
@@ -436,16 +436,16 @@ func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *te
 			_, _, sqlQueue := wireIsolatedWorkspaceFixture(t, f.sqlDB, f.records, f.queue, f.tasks)
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
-				ParentSessionID:   f.sess.ID,
-				ProjectID:         f.sess.ProjectID,
-				WorkspacePath:     f.dir,
-				WorkerFolders:     api.WorkerFolders{IsolatedWorkspace: true},
-				AgentType:         orchestration.ProfilePathExplorer,
-				Brief:             "isolated read terminal " + terminal,
-				Prompt:            "inspect workspace",
-				Files:             []string{"**/*"},
-				Scope:             &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}},
-				ExecutionTarget:   api.ExecutionTargetLocal,
+				ParentSessionID: f.sess.ID,
+				ProjectID:       f.sess.ProjectID,
+				WorkspacePath:   f.dir,
+				WorkerFolders:   api.WorkerFolders{IsolatedWorkspace: true},
+				AgentType:       orchestration.ProfilePathExplorer,
+				Brief:           "isolated read terminal " + terminal,
+				Prompt:          "inspect workspace",
+				Files:           []string{"**/*"},
+				Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead, Paths: []string{"**/*"}},
+				ExecutionTarget: api.ExecutionTargetLocal,
 			})
 			testutil.FailErr(t, "enqueue isolated read job", err)
 
