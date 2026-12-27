@@ -72,6 +72,14 @@ func TestRecoveryRefusesMovedReplacement(t *testing.T) {
 						t.Fatal("overwrote new arrival")
 					}
 				}
+				testutil.FailErr(t, "resume and reclaim after interrupted move", s.Recover(t.Context()))
+				if occupied {
+					occupant, err := os.ReadFile(path)
+					testutil.FailErr(t, "read source after reclamation", err)
+					if string(occupant) != "new" {
+						t.Fatalf("reclamation replaced source with %q", occupant)
+					}
+				}
 				actual, readErr := fspath.EntryIdentity(kept)
 				testutil.FailErr(t, "identify preserved replacement", readErr)
 				if actual != replacement {
