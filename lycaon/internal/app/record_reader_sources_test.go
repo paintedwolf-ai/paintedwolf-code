@@ -257,6 +257,10 @@ type stubReviewAssignmentsRepo struct {
 	byID     map[string]reviewcoverage.Binding
 }
 
+func (r stubReviewAssignmentsRepo) ReviewInputRevision(_ context.Context, _ string) (int64, error) {
+	return 1, nil
+}
+
 func (r stubReviewAssignmentsRepo) ReviewBinding(_ context.Context, id string) (*reviewcoverage.Binding, error) {
 	b, ok := r.byID[id]
 	if !ok {
@@ -865,8 +869,6 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 		WorkflowVersion: manifest.Version,
 		CurrentPhase:    "implement",
 	}
-	sqlDB := testdbfixture.Open(t, "review-summary.db")
-	repo := runstate.NewRepository(sqlDB)
 	runRepo := &mutableWorkflowRunRepo{run: implementRun}
 	workerTasks := func(context.Context, string) ([]api.WorkerTask, error) { return nil, nil }
 	cov := &workflowreview.Coverage{
@@ -876,7 +878,7 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 	}
 	assigns := &workflowreview.Assignments{
 		Runs:        runRepo,
-		Records:     repo.Assignments,
+		Records:     stubReviewAssignmentsRepo{},
 		Resolver:    resolver,
 		Coverage:    cov,
 		Verdicts:    &workflowreview.Verdicts{Runs: runRepo, Resolver: resolver},
