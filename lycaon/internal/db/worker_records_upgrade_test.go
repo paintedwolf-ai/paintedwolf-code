@@ -249,8 +249,8 @@ func TestWorkerRecordsUpgradeLongCollidingAgentNamesFromRevision4(t *testing.T) 
 		agentType := fmt.Sprintf("%s-suffix-%02d", prefix, i)
 		createdAt := fmt.Sprintf("2026-10-01T00:00:%02dZ", i)
 		_, err := conn.Exec(`INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, agent_type, scope_json, brief, status, execution_target, created_at
-		) VALUES (?, ?, ?, ?, '{"mode":"read"}', 'long name test', 'complete', 'local', ?)`,
+			id, project_id, parent_session_id, agent_type, scope_json, prompt, brief, status, execution_target, created_at
+		) VALUES (?, ?, ?, ?, '{"mode":"read"}', 'p', 'long name test', 'complete', 'local', ?)`,
 			jobID, projectID, sessionID, agentType, createdAt)
 		testutil.FailErr(t, "seed long agent job "+jobID, err)
 	}
@@ -259,8 +259,8 @@ func TestWorkerRecordsUpgradeLongCollidingAgentNamesFromRevision4(t *testing.T) 
 		jobID := fmt.Sprintf("short-agent-job-%02d", i)
 		createdAt := fmt.Sprintf("2026-10-01T00:01:%02dZ", i)
 		_, err := conn.Exec(`INSERT INTO worker_jobs (
-			id, project_id, parent_session_id, agent_type, scope_json, brief, status, execution_target, created_at
-		) VALUES (?, ?, ?, 'short-reviewer', '{"mode":"read"}', 'short name test', 'complete', 'local', ?)`,
+			id, project_id, parent_session_id, agent_type, scope_json, prompt, brief, status, execution_target, created_at
+		) VALUES (?, ?, ?, 'short-reviewer', '{"mode":"read"}', 'p', 'short name test', 'complete', 'local', ?)`,
 			jobID, projectID, sessionID, createdAt)
 		testutil.FailErr(t, "seed short agent job "+jobID, err)
 	}

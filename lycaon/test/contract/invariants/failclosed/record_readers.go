@@ -15,8 +15,8 @@ const coordinationRecordsDir = "internal/coordinationrecords"
 // row without a gap channel.
 func recordReadersCanReportGaps(r *invariants.Run) {
 	relPkg := r.TypedPackage("internal/recordrelations")
-	if relPkg.Types.Scope().Lookup("CompleteReader") != nil {
-		r.Report("internal/recordrelations:CompleteReader", "recordrelations.CompleteReader must not exist; every reader must return ([]Row, []Incomplete, error)")
+	if obj := relPkg.Types.Scope().Lookup("CompleteReader"); obj != nil {
+		r.ReportAt(obj.Pos(), "internal/recordrelations:CompleteReader", "%s", "recordrelations.CompleteReader must not exist; every reader must return ([]Row, []Incomplete, error)")
 	}
 	incObj, ok := relPkg.Types.Scope().Lookup("Incomplete").(*types.TypeName)
 	if !ok {
@@ -41,7 +41,7 @@ func recordReadersCanReportGaps(r *invariants.Run) {
 		}
 		checked++
 		if !returnsIncompleteSlice(sig, incSlice) {
-			r.Report("internal/recordrelations.Readers."+field.Name(), "recordrelations.Readers.%s must return ([]Row, []Incomplete, error)", field.Name())
+			r.ReportAt(field.Pos(), "internal/recordrelations.Readers."+field.Name(), "recordrelations.Readers.%s must return ([]Row, []Incomplete, error)", field.Name())
 		}
 	}
 
@@ -62,7 +62,7 @@ func recordReadersCanReportGaps(r *invariants.Run) {
 		}
 		checked++
 		if !returnsIncompleteSlice(sig, incSlice) {
-			r.Report(coordinationRecordsDir+":Deps."+fn.Name(), "%s.Deps.%s must return ([]Row, []recordrelations.Incomplete, error)", coordinationRecordsDir, fn.Name())
+			r.ReportAt(fn.Pos(), coordinationRecordsDir+":Deps."+fn.Name(), "%s.Deps.%s must return ([]Row, []recordrelations.Incomplete, error)", coordinationRecordsDir, fn.Name())
 		}
 	}
 	r.Expect(checked, "record reader signatures checked")
