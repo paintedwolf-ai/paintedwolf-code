@@ -13,7 +13,9 @@ import (
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
+	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/toolrejection"
@@ -312,5 +314,89 @@ func TestScanGroupsFeedScanAccounting(t *testing.T) {
 				t.Errorf("scan_accounting selected %q for %s", selected, id)
 			}
 		}
+	}
+}
+
+func TestScanTotalsForPassWithoutFrozenRootStaysIncomplete(t *testing.T) {
+	ctx := t.Context()
+	sqlDB := testdbfixture.Open(t, "unrooted-pass.db")
+	store := scanbase.NewSQLStore(sqlDB)
+	rootDir, err := scanbase.CanonicalPath(t.TempDir())
+	testutil.FailErr(t, "canonical rootDir", err)
+
+	t0 := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	testutil.FailErr(t, "insert pass without frozen roots", store.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID:            "pass-unrooted",
+		CanonicalPath: rootDir,
+		Scanners:      []string{"opengrep"},
+		Trigger:       api.ScanTriggerManual,
+		RequestedAt:   t0,
+		StartOrder:    1,
+	}))
+	testutil.FailErr(t, "mark pass started", store.FullPasses.MarkFullPassStarted(ctx, "pass-unrooted", t0.Add(time.Second)))
+
+	finding := findingstest.Finding("r.high", api.FindingLevelHigh, "high finding", "a.go", 1)
+	testutil.FailErr(t, "insert scan", store.Runs.Insert(ctx, api.CodeScan{
+		ID:                   "scan-unrooted",
+		CanonicalPath:        rootDir,
+		Categories:           []api.ScanCategory{api.ScanCategorySAST},
+		ScannerID:            "opengrep",
+		AssessmentID:         "pass-unrooted",
+		TargetKind:           api.ScanTargetFull,
+		SourceSnapshotID:     "snap-1",
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  "scope",
+		FingerprintScheme:    api.ScanFingerprintScheme,
+		ExecutionFingerprint: "exec-1",
+		Status:               api.CodeScanStatusPending,
+		CreatedAt:            t0.Add(2 * time.Second),
+		Trigger:              api.ScanTriggerManual,
+	}, nil, ""))
+	claimed, err := store.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim scan", err)
+	if claimed == nil {
+		t.Fatal("expected pending scan to be claimed")
+	}
+	_, err = store.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
+		FindingsCount: 1,
+		Findings:      []api.SecurityFinding{finding},
+	})
+	testutil.FailErr(t, "mark scan complete", err)
+	testutil.FailErr(t, "bind pass scan", store.FullPasses.BindFullPassScan(ctx, "pass-unrooted", "scan-unrooted"))
+
+	prov := &scanrecords.Provider{Passes: store.FullPasses}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scanrecords.RootScope{
+		Readable: allPaths, ProjectID: "proj-a", RootID: "root-a", RootIncarnation: "inc-1",
+		CanonicalPath: rootDir, Audience: "coord",
+	}, "sess-1")
+
+	rows, incomplete, err := readers.ScanTotalsForPass(ctx, recordrelations.Request{
+		Equal: map[string]any{"pass_id": "pass-unrooted"},
+	})
+	testutil.FailErr(t, "ScanTotalsForPass", err)
+	if len(rows) == 0 {
+		t.Fatal("expected scan rows and counts for upgraded pass without frozen roots")
+	}
+	highCount := int64(0)
+	for _, r := range rows {
+		if r.ScopeComplete != 0 {
+			t.Fatalf("row %+v has ScopeComplete=%d, want 0 for pass without frozen roots", r, r.ScopeComplete)
+		}
+		if r.IsSubtotal != 1 {
+			t.Fatalf("row %+v has IsSubtotal=%d, want 1 for pass without frozen roots", r, r.IsSubtotal)
+		}
+		if r.Severity != nil && *r.Severity == "high" {
+			highCount += r.FindingCount
+		}
+	}
+	if highCount != 1 {
+		t.Fatalf("high finding count = %d, want 1 (rows=%+v)", highCount, rows)
+	}
+	hasUnrecorded := slices.ContainsFunc(incomplete, func(n recordrelations.Incomplete) bool {
+		return n.Reason == recordrelations.ReasonUnrecordedHistory
+	})
+	if !hasUnrecorded {
+		t.Fatalf("incomplete = %+v, want %q note", incomplete, recordrelations.ReasonUnrecordedHistory)
 	}
 }
