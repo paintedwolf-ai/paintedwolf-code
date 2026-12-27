@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -20,7 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -203,6 +204,9 @@ func TestReleasedResultPromotion(t *testing.T) {
 				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
 					t.Fatalf("preview %+v", preview)
 				}
+				if job == "waiting" {
+					checkInterruptedComparison(t, svc, job, root, project)
+				}
 				out, err := svc.PromoteOverlay(ctx, "coord", job, api.PromoteOverlayInput{})
 				testutil.FailErr(t, "promote", err)
 				if out.Status != api.WorkerMergeStatusMerged {
@@ -212,6 +216,13 @@ func TestReleasedResultPromotion(t *testing.T) {
 				testutil.FailErr(t, "read saved answer", err)
 				if string(body) != job {
 					t.Fatalf("saved %q, want %q", body, job)
+				}
+				if job == "waiting" {
+					late, err := os.ReadFile(filepath.Join(project, "second.txt"))
+					testutil.FailErr(t, "read later addition", err)
+					if string(late) != "second" {
+						t.Fatalf("later addition = %q", late)
+					}
 				}
 				if job == "captured" {
 					remaining, err := os.ReadFile(name)
@@ -228,4 +239,33 @@ func TestReleasedResultPromotion(t *testing.T) {
 			})
 		}
 	})
+}
+
+type disconnectedResult struct{ withdrawRecord }
+
+func (r *disconnectedResult) RecordPromotedPrimaryPaths(ctx context.Context, id string, paths []tools.PrimaryMutation) {
+	r.err = os.WriteFile(filepath.Join(r.path, "second.txt"), []byte("second"), 0o600)
+	if r.err == nil {
+		r.withdrawRecord.RecordPromotedPrimaryPaths(ctx, id, paths)
+	}
+}
+
+func checkInterruptedComparison(t *testing.T, svc *MergeService, job, root, project string) {
+	t.Helper()
+	r := &disconnectedResult{withdrawRecord{path: root}}
+	svc.Captures = r
+	out, err := svc.PromoteOverlay(t.Context(), "coord", job, api.PromoteOverlayInput{})
+	svc.Captures = nil
+	testutil.FailErr(t, "disconnect after the first file was planned", r.err)
+	if !r.done || err == nil || out.Status == api.WorkerMergeStatusMerged {
+		t.Fatalf("lost result during promotion: disconnected=%v status=%s err=%v", r.done, out.Status, err)
+	}
+	if _, err := os.Lstat(filepath.Join(project, "answer.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("first change not rolled back: %v", err)
+	}
+	task, ok := svc.Queue.Get(job)
+	if !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+		t.Fatalf("lost pending work: %+v", task)
+	}
+	testutil.FailErr(t, "reconnect worker result", os.Rename(root+".held", root))
 }
