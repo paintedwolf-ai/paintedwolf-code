@@ -254,7 +254,7 @@ components:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkerContextUsage
         workspace_kind:
-          $ref: worker.yaml#/components/schemas/WorkerWorkspaceKind
+          $ref: ./worker-workspace-kind.generated.yaml#/components/schemas/WorkerWorkspaceKind
         workspace_preparation:
           x-go-pointer: true
           $ref: worker.yaml#/components/schemas/WorkspacePreparation

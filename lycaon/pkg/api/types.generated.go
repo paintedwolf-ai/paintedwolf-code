@@ -13453,6 +13453,7 @@ type WorkerEvent struct {
 	TurnToolCalls        int                   `json:"turn_tool_calls,omitempty"`
 	TurnToolsDone        int                   `json:"turn_tools_done,omitempty"`
 	ContextUsage         *WorkerContextUsage   `json:"context_usage,omitempty"`
+	WorkspaceKind        WorkerWorkspaceKind   `json:"workspace_kind,omitempty"`
 	WorkspacePreparation *WorkspacePreparation `json:"workspace_preparation,omitempty"`
 	Result               *WorkerResult         `json:"result,omitempty"`
 	Failure              *WorkerFailure        `json:"failure,omitempty"`
