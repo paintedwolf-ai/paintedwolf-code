@@ -114,7 +114,7 @@ func TestDatabaseInventoryScopeAcrossOrigins(t *testing.T) {
 				slices.Sort(paths)
 				slices.Sort(docs.opened)
 				wantDisk := []string{"current.py", "current.py"}
-				if state == "indexed" {
+				if state == "indexed" && repochange.PlatformBarrierOrdered {
 					wantDisk = []string{"current.py"}
 				}
 				if !slices.Equal(paths, []string{"pkg/current.py", "pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(docs.opened, []string{"pkg/dirty.py", "pkg/new.py"}) || !slices.Equal(disk, wantDisk) {
@@ -199,6 +199,50 @@ func TestDatabaseInventoryConfirmReadVerifiesDisk(t *testing.T) {
 		}
 		if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("Files() after modifying read file = %v, want ErrRevoked", err)
+		}
+	})
+
+	t.Run("watched folder edit with held-back report revokes", func(t *testing.T) {
+		for _, tcCase := range []struct {
+			name    string
+			status  repochange.SettleStatus
+			useReal bool
+		}{
+			{name: "real-watcher-unnotified-edit", useReal: true},
+			{name: "barrier-unsettled", status: repochange.SettleUnsettled},
+			{name: "barrier-unproven", status: repochange.SettleUnproven},
+		} {
+			t.Run(tcCase.name, func(t *testing.T) {
+				root := t.TempDir()
+				ctx := t.Context()
+				target := filepath.Join(root, "a.go")
+				testutil.FailErr(t, "write", os.WriteFile(target, []byte("package p\n"), 0o600))
+				repochangetest.Watch(t, root)
+				tc := testfixture.Context(root)
+				tc.Identity.ProjectID = "p"
+				v, _, _ := scopedSource(t, root, tc)
+				defer v.Close()
+				v.Catalog = sourcecatalog.New()
+				if !tcCase.useReal {
+					v.settleRoot = func(context.Context, string, time.Duration) repochange.SettleStatus {
+						return tcCase.status
+					}
+				}
+				baseCapture := v.Capture
+				changed := false
+				v.Capture = func(c context.Context, p string) (string, func(), error) {
+					text, release, err := baseCapture(c, p)
+					if err == nil && !changed {
+						changed = true
+						// Edit on disk without waiting for or delivering a watcher report.
+						testutil.FailErr(t, "modify", os.WriteFile(target, []byte("package p // held\n"), 0o600))
+					}
+					return text, release, err
+				}
+				if _, err := v.Files(ctx); !errors.Is(err, graph.ErrRevoked) {
+					t.Fatalf("Files() with held-back report = %v, want ErrRevoked", err)
+				}
+			})
 		}
 	})
 

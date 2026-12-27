@@ -15,7 +15,7 @@ type Contributor struct {
 	Turn                                                         int
 }
 
-func (s *Walk) hydrateEffectAuthors(ctx context.Context, projectID string, effects []Effect) error {
+func hydrateEffectAuthors(ctx context.Context, q *db.Queries, projectID string, effects []Effect) error {
 	if len(effects) == 0 {
 		return nil
 	}
@@ -29,7 +29,7 @@ func (s *Walk) hydrateEffectAuthors(ctx context.Context, projectID string, effec
 	if err != nil {
 		return err
 	}
-	rows, err := s.queries.ListSourceEffectAuthors(ctx, db.ListSourceEffectAuthorsParams{ProjectID: projectID, EffectIds: raw})
+	rows, err := q.ListSourceEffectAuthors(ctx, db.ListSourceEffectAuthorsParams{ProjectID: projectID, EffectIds: raw})
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (s *Walk) hydrateVersionAuthors(ctx context.Context, projectID string, vers
 	for i := range versions {
 		effects[i].ID = versions[i].EffectID
 	}
-	if err := s.hydrateEffectAuthors(ctx, projectID, effects); err != nil {
+	if err := hydrateEffectAuthors(ctx, s.queries, projectID, effects); err != nil {
 		return err
 	}
 	for i := range versions {
