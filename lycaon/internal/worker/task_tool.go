@@ -47,8 +47,8 @@ type TaskToolDeps struct {
 	HeadSHA workerplan.HeadSHAReader
 }
 
-// ReviewBinder names a review's subject and accounts for it once the
-// reviewer's round is admitted.
+// ReviewBinder resolves a review's subject and signals progress after
+// StartWorkerRound commits the accounting.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	NoteReviewAccounted(sessionID, jobID string)
