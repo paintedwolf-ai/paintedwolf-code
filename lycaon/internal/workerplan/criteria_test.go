@@ -133,3 +133,66 @@ func TestUnreadableEvidenceIsAnErrorNotAFailedCriterion(t *testing.T) {
 		t.Fatalf("reported edit = %v", outcomes)
 	}
 }
+
+func TestRoundTestPassRequiresSettledChecks(t *testing.T) {
+	const criterion = "test:pass:go test ./pkg/..."
+	env := newPlanEnv(t)
+	w := env.worker(t, workerrecords.WorkerSpec{Name: "impl", Criteria: []string{criterion}})
+	env.startRound(t, w.ID, "old")
+	env.settleRound(t, "old")
+	env.startRound(t, w.ID, "current")
+	check := workercompletion.WorkerInvocationReceipt{
+		ID: "pass", CheckID: "check", WorkerJobID: "current", Command: "go test ./pkg/...", Cwd: ".",
+		Tool: "verify", Status: api.InvocationStatusCompleted, Verdict: api.SourceVerdictPassed,
+		SourceRevision: "revision", SourceRootDigest: "root",
+	}
+	prior, delayed := check, check
+	prior.WorkerJobID = "old"
+	delayed.ID, delayed.CheckID = "late", "later"
+	report := api.WorkerChangeReport{
+		ChangedPaths: []string{"pkg/a.go"}, Changed: &api.ChangedPathSummary{Files: 1},
+		SourceRevision: "revision", SourceRootDigest: "root", SettledCheckIds: []string{"pass"},
+	}
+	assertDelivery := func(name string, delivered api.WorkerChangeReport, detail string, runs ...workercompletion.WorkerInvocationReceipt) {
+		t.Helper()
+		env.source.runs = map[string][]workercompletion.WorkerInvocationReceipt{"child": runs}
+		out, err := env.svc.EvaluateRoundDelivery(t.Context(), env.coord.SessionID, "current", workerplan.DeliveryInput{
+			JobComplete: true, ChildSessionID: "child", ChangeReport: &delivered,
+		})
+		testutil.FailErr(t, name, err)
+		if len(out) != 1 || out[0].Detail != detail || out[0].Passed != (detail == "") {
+			t.Errorf("%s: outcomes %+v, want detail %q", name, out, detail)
+		}
+	}
+	assertDelivery("settled pass", report, "", check)
+	assertDelivery("previous job on same child", report, "run_missing", prior)
+	assertDelivery("absent revision", api.WorkerChangeReport{}, "run_missing", check)
+	other := report
+	other.SourceRootDigest = "other"
+	assertDelivery("other root", other, "run_missing", check)
+	other = report
+	other.SourceRevision = "later"
+	assertDelivery("different revision", other, "run_missing", check)
+	assertDelivery("late matching pass", report, "run_missing", check, delayed)
+	unknown := check
+	unknown.Verdict = api.SourceVerdictUnverifiable
+	assertDelivery("unverifiable", report, "run_missing", unknown)
+
+	id := env.settleRound(t, "current")
+	env.jobs["current"] = &api.WorkerTask{
+		ID: "current", Status: api.WorkerStatusComplete, ChildSessionID: "child", Result: &api.WorkerResult{ChangeReport: &report},
+	}
+	env.source.runs["child"] = []workercompletion.WorkerInvocationReceipt{check}
+	if verdict := env.closeout(t); !verdict.OK {
+		t.Errorf("unrecorded matching result = %+v", verdict)
+	}
+	env.recordOutcomes(t, id, workerrecords.CriterionOutcome{Criterion: criterion, Passed: true})
+	env.source.runs["child"] = append(env.source.runs["child"], delayed)
+	if verdict := env.closeout(t); verdict.OK || len(verdict.Outcomes) != 1 || verdict.Outcomes[0].Detail != "run_missing" {
+		t.Errorf("recorded pass after a late run = %+v", verdict)
+	}
+	env.jobs["current"].Result.ChangeReport = nil
+	if verdict := env.closeout(t); verdict.OK || verdict.Gap != workerplan.GapCriteriaUnmet {
+		t.Errorf("unbound legacy pass = %+v", verdict)
+	}
+}
