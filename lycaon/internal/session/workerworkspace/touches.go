@@ -1,6 +1,8 @@
 package workerworkspace
 
 import (
+	"cmp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -10,7 +12,7 @@ import (
 	sessioncheckpoint "github.com/lycaon/lycaon/internal/session/checkpoint"
 )
 
-// TouchLedger follows committed paths until the job ends or is rewound.
+// TouchLedger follows committed paths until release or rewind.
 type TouchLedger struct {
 	mu    sync.RWMutex
 	byJob map[string]*roundTouches
@@ -100,7 +102,7 @@ func (m *Service) BeginWorkerEffect(jobID string) func(untracked bool) {
 }
 
 // Lookup returns known paths even when a restart or a program left a gap.
-func (l *TouchLedger) Lookup(jobID string) ([]string, bool) {
+func (l *TouchLedger) Lookup(jobID string) ([]layeredfs.QualifiedPath, bool) {
 	if l == nil {
 		return nil, false
 	}
@@ -110,17 +112,30 @@ func (l *TouchLedger) Lookup(jobID string) ([]string, bool) {
 	if round == nil {
 		return nil, false
 	}
-	var out []string
-	for _, p := range round.paths {
+	var out []layeredfs.QualifiedPath
+	for p := range round.paths {
 		out = append(out, p)
 	}
-	sort.Strings(out)
+	slices.SortFunc(out, func(a, b layeredfs.QualifiedPath) int {
+		return cmp.Or(cmp.Compare(a.RootID, b.RootID), cmp.Compare(a.Rel, b.Rel))
+	})
 	return out, round.complete && round.pending == 0
 }
 
-// Paths returns sorted touched paths for jobID.
+// Paths returns display spellings for the board, never for binding a root.
 func (l *TouchLedger) Paths(jobID string) []string {
-	paths, _ := l.Lookup(jobID)
+	if l == nil {
+		return nil
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	var paths []string
+	if round := l.byJob[strings.TrimSpace(jobID)]; round != nil {
+		for _, p := range round.paths {
+			paths = append(paths, p)
+		}
+	}
+	sort.Strings(paths)
 	return paths
 }
 

@@ -74,7 +74,7 @@ func TestWorkerMutationHooksTrackOnlyTheWorkerBranch(t *testing.T) {
 			testutil.FailErr(t, "worker write", beforeWorkerMutation(t.Context(), tc, "item.txt"))
 			observeCommittedWorkerWrite(t.Context(), tc, filepath.Join(t.TempDir(), "outside"), "outside", 17)
 			observeCommittedWorkerWrite(t.Context(), tc, path, "digest", 42)
-			if spy.before != 1 || spy.after != 1 || len(spy.writeFacts) != 1 {
+			if !spy.untracked || spy.before != 1 || spy.after != 1 || len(spy.writeFacts) != 1 {
 				t.Fatalf("worker hooks: %+v", spy)
 			}
 			got := spy.writeFacts[0]
@@ -196,4 +196,23 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
 	check("other", "other/sub")
+	syncErr := errors.New("directory sync failed")
+	late := target("late")
+	delivered := false
+	_, err = publishReplacement(t.Context(), tc, late.Abs, func() (fseffect.Result, error) {
+		testutil.FailErr(t, "publish before sync failure", os.WriteFile(late.Abs, []byte("changed"), 0o600))
+		if !spy.pending || len(spy.writeFacts) != 0 {
+			t.Fatal("missing pending interval after publication")
+		}
+		return fseffect.Result{Publication: fseffect.PublicationReplaced}, syncErr
+	}, func() {
+		delivered = true
+		if !spy.pending {
+			t.Fatal("coverage restored during delivery")
+		}
+	})
+	if !errors.Is(err, syncErr) || !delivered {
+		t.Fatalf("committed publication error=%v delivered=%v", err, delivered)
+	}
+	check("late")
 }

@@ -153,7 +153,7 @@ func linkWindowsHandle(srcHandle, dstParent windows.Handle, name string) error {
 }
 
 // MkdirAll ensures a directory exists through held handles.
-func MkdirAll(loc Location, _ os.FileMode) (createdCount int, err error) {
+func (observe DirectoryObserver) MkdirAll(loc Location, _ os.FileMode) (createdCount int, err error) {
 	clean, err := cleanReadLocation(loc)
 	if err != nil {
 		return createdCount, err
@@ -171,7 +171,11 @@ func MkdirAll(loc Location, _ os.FileMode) (createdCount int, err error) {
 		return 0, nil
 	}
 	anyCreated := false
+	current := clean.Root
 	for _, component := range splitWindowsRel(clean.Rel) {
+		if observe != nil {
+			current = filepath.Join(current, component)
+		}
 		next, err := ntOpenRelative(handle, component,
 			windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE,
 			windows.FILE_OPEN, windows.FILE_DIRECTORY_FILE)
@@ -183,6 +187,9 @@ func MkdirAll(loc Location, _ os.FileMode) (createdCount int, err error) {
 			created = err == nil
 			if created {
 				createdCount++
+				if observe != nil {
+					observe(current)
+				}
 			}
 		}
 		if err != nil {

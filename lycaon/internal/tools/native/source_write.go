@@ -74,8 +74,9 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 		BeforeSHA256: hashExistingBytes(before), AfterSHA256: textfile.SHA256(after)}
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
-	result, err := fseffect.Replace(fseffect.ReplaceRequest{
-		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
+	request := fseffect.ReplaceRequest{
+		DirectoryCreated: workerDirectories(ctx, tctx),
+		Location:         target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyTextWriteBase(current, target.Abs, baseSHA256); err != nil {
 				return err
@@ -115,11 +116,10 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 			}
 			return checkAgentMutationPolicies(ctx, tctx, mutation)
 		},
-	})
-	if result.Publication.Committed() {
-		delivery.Commit(ctx)
-		observeCommittedWorkerWrite(ctx, tctx, target.Abs, mutation.AfterSHA256, int64(len(after)))
 	}
+	_, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
+		return fseffect.Replace(request)
+	}, func() { delivery.Commit(ctx) })
 	return finishAgentMutation(ctx, tctx, mutation, journal, err)
 }
 
@@ -200,8 +200,10 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	if req.Mode != nil {
 		mode = *req.Mode
 	}
+	settle := beginWorkerEffect(tctx)
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		DirectoryCreated: workerDirectories(ctx, tctx),
+		Location:         req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -263,6 +265,7 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 			return checkAgentMutationPolicies(ctx, tctx, *mutation)
 		},
 	})
+	settle(false)
 	if err != nil {
 		return nil, result, err
 	}
@@ -405,7 +408,10 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode os.FileMode) (int, error) {
 	_, statErr := os.Lstat(target.Abs)
 	if statErr == nil {
-		return fseffect.MkdirAll(target.Location, mode)
+		settle := beginWorkerEffect(tctx)
+		count, err := workerDirectories(ctx, tctx).MkdirAll(target.Location, mode)
+		settle(false)
+		return count, err
 	}
 	if !os.IsNotExist(statErr) {
 		return 0, statErr
@@ -421,11 +427,12 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	var created int
 	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		var err error
-		created, err = fseffect.MkdirAll(target.Location, mode)
-		if created == 0 {
-			return writeUnchanged, err
+		created, err = workerDirectories(ctx, tctx).MkdirAll(target.Location, mode)
+		// Each created component was already reported at mkdir.
+		if err != nil && created != 0 {
+			return writeUnconfirmed, err
 		}
-		return entryOutcome(err)
+		return writeUnchanged, err
 	})
 	return created, effectErr
 }
@@ -508,9 +515,9 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	}
 	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		if replace {
-			return entryOutcome(fseffect.ReplaceByRelocateGuarded(from.Location, to.Location, identity))
+			return entryOutcome(workerDirectories(ctx, tctx).ReplaceByRelocateGuarded(from.Location, to.Location, identity))
 		}
-		return entryOutcome(fseffect.RelocateGuarded(from.Location, to.Location, identity))
+		return entryOutcome(workerDirectories(ctx, tctx).RelocateGuarded(from.Location, to.Location, identity))
 	})
 }
 

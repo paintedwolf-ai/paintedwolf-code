@@ -38,7 +38,7 @@ func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerr
 func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.messages[workerID], nil
 }
-func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]string, bool, error) {
+func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {
 	if s.touches == nil {
 		return nil, true, nil
 	}
@@ -371,25 +371,25 @@ func TestWorkerPathsTouchedByRoundDistinguishesUnchangedClearedAndRestarted(t *t
 	// and wrote 12 files (> board display cap).
 	touches.BeginJob("job-r1")
 	for i := 0; i < 12; i++ {
-		touches.RecordTouch("job-r1", layeredfs.QualifiedPath{Rel: fmt.Sprintf("src/r1_%02d.go", i)}, nil, "")
+		touches.RecordTouch("job-r1", layeredfs.QualifiedPath{RootID: "root-a", Rel: fmt.Sprintf("src/r1_%02d.go", i)}, nil, "")
 	}
 
 	// Round 2 (same worker): wrote two files including one with a trailing space.
 	touches.BeginJob("job-r2")
-	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{Rel: "src/r2_only.go"}, nil, "")
-	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{Rel: "src/trailing "}, nil, "")
+	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/r2_only.go"}, nil, "")
+	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/trailing "}, nil, "")
 
 	// Round 3: running round with zero writes -> empty, complete (no gap).
 	touches.BeginJob("job-r3-clean")
 
 	// Round 4: cleared round -> empty, incomplete (gap).
 	touches.BeginJob("job-r4-cleared")
-	touches.RecordTouch("job-r4-cleared", layeredfs.QualifiedPath{Rel: "src/gone.go"}, nil, "")
+	touches.RecordTouch("job-r4-cleared", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/gone.go"}, nil, "")
 	touches.ClearJob("job-r4-cleared")
 
 	// Round 5: resumed under same job ID after restart (no BeginJob in this ledger),
 	// then writes a file -> returns known write AND reports a gap.
-	touches.RecordTouch("job-r5-restarted", layeredfs.QualifiedPath{Rel: "src/after_restart.go"}, nil, "")
+	touches.RecordTouch("job-r5-restarted", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/after_restart.go"}, nil, "")
 
 	src := &stubWorkerSource{
 		workers: []api.BoardWorker{

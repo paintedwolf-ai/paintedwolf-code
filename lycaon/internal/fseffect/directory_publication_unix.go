@@ -38,7 +38,7 @@ func openGuardedDirectory(loc Location, expected string) (*os.File, error) {
 }
 
 // MkdirAll ensures a directory exists without traversing child symlinks.
-func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
+func (observe DirectoryObserver) MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 	clean, err := cleanReadLocation(loc)
 	if err != nil {
 		return createdCount, err
@@ -59,7 +59,11 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 		}
 	}()
 	anyCreated := false
+	current := clean.Root
 	for _, component := range strings.Split(filepath.ToSlash(clean.Rel), "/") {
+		if observe != nil {
+			current = filepath.Join(current, component)
+		}
 		created := false
 		next, openErr := unix.Openat(currentFD, component,
 			unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
@@ -68,6 +72,9 @@ func MkdirAll(loc Location, mode os.FileMode) (createdCount int, err error) {
 			if mkdirErr == nil {
 				created = true
 				createdCount++
+				if observe != nil {
+					observe(current)
+				}
 			} else if !errors.Is(mkdirErr, unix.EEXIST) {
 				return createdCount, mkdirErr
 			}

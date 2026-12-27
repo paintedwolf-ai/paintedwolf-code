@@ -29,7 +29,8 @@ func TestWorkerPathsFollowCommittedEffects(t *testing.T) {
 	}
 	assertPaths := func(complete bool, want ...string) {
 		t.Helper()
-		paths, known := service.Touches.Lookup("worker")
+		_, known := service.Touches.Lookup("worker")
+		paths := service.Touches.Paths("worker")
 		if known != complete || !slices.Equal(paths, want) {
 			t.Errorf("paths %q, complete %v, want %q, complete %v", paths, known, want, complete)
 		}
@@ -99,8 +100,8 @@ func TestWorkerProgramKeepsKnownWritesAndReportsGap(t *testing.T) {
 		tc.Source.WorkerCoord = service
 	}
 	w.run("printf before > before.txt")
-	if paths, known := service.Touches.Lookup(job); !known || !slices.Equal(paths, []string{"before.txt"}) {
-		t.Fatalf("before launch paths %q complete %v", paths, known)
+	if _, known := service.Touches.Lookup(job); !known || !slices.Equal(service.Touches.Paths(job), []string{"before.txt"}) {
+		t.Fatalf("before launch paths %q complete %v", service.Touches.Paths(job), known)
 	}
 	w.run("external -- /bin/sh -c 'echo started > external.txt'")
 	data, err := os.ReadFile(filepath.Join(w.root, "external.txt"))
@@ -109,7 +110,7 @@ func TestWorkerProgramKeepsKnownWritesAndReportsGap(t *testing.T) {
 		t.Fatalf("external output %q", data)
 	}
 	w.run("printf later > later.txt")
-	if paths, known := service.Touches.Lookup(job); known || !slices.Equal(paths, []string{"before.txt", "later.txt"}) {
-		t.Fatalf("after launch paths %q complete %v", paths, known)
+	if _, known := service.Touches.Lookup(job); known || !slices.Equal(service.Touches.Paths(job), []string{"before.txt", "later.txt"}) {
+		t.Fatalf("after launch paths %q complete %v", service.Touches.Paths(job), known)
 	}
 }

@@ -98,7 +98,7 @@ func (s appWorkerRosterSource) WorkerRounds(ctx context.Context, workerID string
 	return s.records.RoundHistory(ctx, actor, workerID)
 }
 
-func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]string, bool, error) {
+func (s appWorkerRosterSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {
 	if s.touches == nil || strings.TrimSpace(jobID) == "" {
 		return nil, false, nil
 	}

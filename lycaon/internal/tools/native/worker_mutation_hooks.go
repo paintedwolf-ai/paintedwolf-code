@@ -53,12 +53,38 @@ func entryOutcome(err error) (writeOutcome, error) {
 	}
 }
 
-func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) error {
-	if skipWorkerMutationHooks(tc) || tc.Source.WorkerCoord == nil {
-		_, err := apply()
-		return err
+func beginWorkerEffect(tc tools.ToolContext) func(bool) {
+	if !skipWorkerMutationHooks(tc) && tc.Source.WorkerCoord != nil {
+		if settle := tc.Source.WorkerCoord.BeginWorkerEffect(tc.Identity.WorkerJobID); settle != nil {
+			return settle
+		}
 	}
-	settle := tc.Source.WorkerCoord.BeginWorkerEffect(tc.Identity.WorkerJobID)
+	return func(bool) {}
+}
+
+// Publication is independent of final synchronization and verification.
+func publishReplacement(ctx context.Context, tc tools.ToolContext, path string, publish func() (fseffect.Result, error), deliver func()) (fseffect.Result, error) {
+	settle := beginWorkerEffect(tc)
+	result, err := publish()
+	if result.Publication.Committed() {
+		deliver()
+		observeCommittedWorkerWrite(ctx, tc, path, result.SHA256, result.Bytes)
+	}
+	settle(false)
+	return result, err
+}
+
+func workerDirectories(ctx context.Context, tc tools.ToolContext) fseffect.DirectoryObserver {
+	if skipWorkerMutationHooks(tc) || tc.Source.WorkerCoord == nil {
+		return nil
+	}
+	return func(path string) {
+		observeCommittedWorkerWrite(ctx, tc, path, "", 0)
+	}
+}
+
+func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) error {
+	settle := beginWorkerEffect(tc)
 	outcome, err := apply()
 	if outcome == writeCommitted {
 		observeCommittedWorkerWrite(ctx, tc, mutation.AbsPath, mutation.AfterSHA256, mutation.AfterSize)
@@ -66,9 +92,7 @@ func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agent
 			observeCommittedWorkerWrite(ctx, tc, mutation.FromAbsPath, "", 0)
 		}
 	}
-	if settle != nil {
-		settle(outcome == writeUnconfirmed)
-	}
+	settle(outcome == writeUnconfirmed)
 	return err
 }
 
@@ -77,7 +101,8 @@ func observeCommittedWorkerWrite(ctx context.Context, tctx tools.ToolContext, ab
 		return
 	}
 	root, rel, ok := tctx.SourceLocation(absPath)
-	if !ok {
+	if !ok || root.ID == "" || rel == "" || rel == "." {
+		beginWorkerEffect(tctx)(true)
 		return
 	}
 	var modNS int64

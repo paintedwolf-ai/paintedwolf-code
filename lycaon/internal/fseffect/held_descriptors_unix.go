@@ -169,6 +169,10 @@ func (r *openedRoot) close() {
 }
 
 func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, error) {
+	return DirectoryObserver(nil).openParent(loc, create, mode)
+}
+
+func (observe DirectoryObserver) openParent(loc Location, create bool, mode os.FileMode) (*openedParent, error) {
 	clean, err := cleanLocation(loc)
 	if err != nil {
 		return nil, err
@@ -222,6 +226,9 @@ func openParent(loc Location, create bool, mode os.FileMode) (*openedParent, err
 			mkdirErr := unix.Mkdirat(currentFD, component, uint32(mode.Perm()))
 			if mkdirErr == nil {
 				created = true
+				if observe != nil {
+					observe(filepath.Join(clean.Root, parentRel, component))
+				}
 			} else if !errors.Is(mkdirErr, unix.EEXIST) {
 				closeCurrent()
 				root.close()
