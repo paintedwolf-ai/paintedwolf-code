@@ -66,7 +66,6 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 	if err != nil {
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
-	maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
 	var proof workercompletion.WorkerCompletionProof
 	var changes workercompletion.WorkspaceChangeObservation
 	if status == string(api.WorkerSummaryStatusNeedsDecision) {
@@ -82,6 +81,7 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		if report.Brief == "" {
 			report.Brief = summary
 		}
+		maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
 		eval, err := workercompletion.EvaluateWorkerSummary(ctx, workercompletion.WorkerSummaryEvalInput{MaxChars: maxChars, AgentType: in.AgentType, Report: report, MissingReport: summary == "" && report.LegStatus == "", ChildSessionID: in.ChildSessionID, ChildMessages: childMessages, ProjectDir: in.ProjectDir, ProjectRoots: in.ProjectRoots, ActiveRootID: in.ActiveRootID, WorkspaceCheck: m.workspaceCheck, WorkspaceChanges: &changes, Hints: m.workflowHints, Ledger: workercloseout.LedgerForMessages(m.evidenceStore, childMessages), Pipeline: m.oarPipeline})
 		if err != nil {
 			return "", err
