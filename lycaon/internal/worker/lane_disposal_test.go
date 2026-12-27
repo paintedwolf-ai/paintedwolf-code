@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,7 +160,7 @@ type recoveryRenderer struct{}
 func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	missing, ok := errors.AsType[*workspace.MissingRepositoryError](err)
 	if !ok {
-		return api.WorkerFailure{}
+		return api.WorkerFailure{Message: ExecuteFailureCode(err)}
 	}
 	return api.WorkerFailure{Message: missing.Folder}
 }
@@ -178,6 +180,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				f.manager.WithRecovery(recovery)
 				task := f.claim(t)
 				q := f.queue
+				q.SetFailureRenderer(recoveryRenderer{})
 				saveFails := fault == "save" || fault == "both"
 				path := filepath.Join(task.WorkspaceRoot, "main.go")
 				want := "package main\n"
@@ -209,7 +212,6 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 						t.Fatalf("fail: won=%v err=%v", won, err)
 					}
 				case api.WorkerStatusCanceled:
-					q.SetFailureRenderer(recoveryRenderer{})
 					testutil.FailErr(t, "cancel worker", q.Cancel(ctx, task.ID, &stopped))
 				case api.WorkerStatusComplete:
 					if fault == "missing" {
@@ -255,9 +257,39 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 						t.Fatal("checkpoint omits the worker edit")
 					}
 				}
+				if saveFails || fault == "missing" {
+					verify := func(result *api.WorkerResult) {
+						t.Helper()
+						if result == nil || result.ChangeReport == nil || !result.ChangeReport.WorkspaceDirty {
+							t.Fatalf("unpublished change report = %+v", result)
+						}
+						if saveFails {
+							if !slices.Contains(result.ChangeReport.ChangedPaths, "main.go") || !strings.Contains(result.Summary, "worker_workspace_unavailable") {
+								t.Fatalf("unpublished file = %+v, summary = %q", result.ChangeReport, result.Summary)
+							}
+						} else if !strings.Contains(result.Summary, task.WorkspaceRoot) {
+							t.Fatalf("missing repository recovery folder = %q", result.Summary)
+						}
+					}
+					verify(got.Result)
+					if end == api.WorkerStatusCanceled {
+						verify(&stopped)
+					}
+					dbPath := filepath.Join(f.db.DataDir(), "store.db")
+					testutil.FailErr(t, "stop before reading retained work", f.db.Close())
+					f.db = testdbfixture.OpenPath(t, dbPath)
+					restarted := NewSQLServices(f.db, 4)
+					again, found, err := restarted.Queue.reads.ReadTask(ctx, task.ID)
+					if err != nil || !found || again.Status != status {
+						t.Fatalf("read retained work after restart = %+v, %v", again, err)
+					}
+					verify(again.Result)
+				}
 				if end == api.WorkerStatusCanceled {
 					wantSummary := task.ID
-					if fault == "missing" {
+					if saveFails {
+						wantSummary += "\n\nworker_workspace_unavailable"
+					} else if fault == "missing" {
 						wantSummary += "\n\n" + task.WorkspaceRoot
 					}
 					if got.Result == nil || got.Result.Summary != wantSummary || stopped.Summary != wantSummary {
