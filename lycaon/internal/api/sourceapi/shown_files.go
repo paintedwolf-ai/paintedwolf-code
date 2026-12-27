@@ -41,6 +41,7 @@ type shownFiles struct {
 	views      *viewstate.Service
 	background *taskgroup.Group
 	set        *pathnotice.Set
+	notify     func(ctx context.Context, root, rel string)
 
 	// following is held while files are followed, never while mu is.
 	following sync.Mutex
@@ -60,7 +61,16 @@ func newShownFiles(documents *editordoc.Service, projects project.Registry, view
 	if documents != nil {
 		docs = documents
 	}
-	s := &shownFiles{documents: docs, projects: projects, views: views, background: background, changed: make(map[string]struct{})}
+	s := &shownFiles{
+		documents:  docs,
+		projects:   projects,
+		views:      views,
+		background: background,
+		changed:    make(map[string]struct{}),
+		notify: func(ctx context.Context, root, rel string) {
+			repochange.NotifyWorktreeDebounced(ctx, root, []string{rel}, repochange.SourceWatcher)
+		},
+	}
 	s.set = pathnotice.New(s.heard)
 	context.AfterFunc(background.Context(), func() {
 		s.following.Lock()
@@ -142,7 +152,7 @@ func (s *shownFiles) follow(ctx context.Context, prev map[string]map[shownFile]s
 		prevTargets := prev[path]
 		for file := range targets {
 			if _, wasShown := prevTargets[file]; added || heard || !wasShown {
-				repochange.NotifyWorktreeDebounced(ctx, file.root, []string{file.rel}, repochange.SourceWatcher)
+				s.notify(ctx, file.root, file.rel)
 			}
 		}
 	}
