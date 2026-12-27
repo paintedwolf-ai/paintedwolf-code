@@ -75,6 +75,7 @@ type PromoteAssessment struct {
 	PathOrders        []PromotePathOrder `json:"-"`
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
+	bound             *boundCheckpointPlan
 	primary           map[string]promotePrimarySnapshot
 	live              map[string]*liveLanding
 }

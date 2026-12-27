@@ -96,7 +96,7 @@ func sha256HexBytes(data []byte) string {
 
 func promotionCheckpointID(ctx context.Context, task *api.WorkerTask, review *checkpoint.PromotionPreview) (string, error) {
 	if review != nil {
-		return review.CheckpointID, nil
+		return review.SourceCheckpointID(), nil
 	}
 	_, manifest, _, err := session.OpenTaskCheckpointStore(ctx, task, "")
 	return manifest.CheckpointID, err

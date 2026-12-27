@@ -25,6 +25,7 @@ type TargetObservation struct {
 	LinkTarget      string                  `json:"link_target,omitempty"`
 	DirectorySHA256 string                  `json:"directory_sha256,omitempty"`
 	DirEmpty        bool                    `json:"dir_empty,omitempty"`
+	ExactName       bool                    `json:"exact_name,omitempty"`
 
 	// target is the place Path named when it was observed.
 	target layeredfs.QualifiedPath
@@ -63,6 +64,7 @@ type PlannedChange struct {
 type PromotionPreview struct {
 	PreviewID           string                       `json:"preview_id"`
 	CheckpointID        string                       `json:"checkpoint_id"`
+	BranchCheckpointID  string                       `json:"branch_checkpoint_id,omitempty"`
 	WorkerID            string                       `json:"worker_id"`
 	TaskID              string                       `json:"task_id"`
 	ProjectID           string                       `json:"project_id"`
@@ -168,4 +170,16 @@ func validatePreviewOwnership(m Manifest, req PreviewRequest) error {
 
 func pathKey(qp layeredfs.QualifiedPath) string {
 	return qp.RootID + ":" + qp.Rel
+}
+
+// SourceCheckpointID names the branch's own checkpoint for freshness checks.
+// For a stacked preview this is the child checkpoint ID while CheckpointID is the composed manifest ID.
+func (p *PromotionPreview) SourceCheckpointID() string {
+	if p == nil {
+		return ""
+	}
+	if p.BranchCheckpointID != "" {
+		return p.BranchCheckpointID
+	}
+	return p.CheckpointID
 }

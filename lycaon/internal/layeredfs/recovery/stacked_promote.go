@@ -2,10 +2,9 @@ package recovery
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,11 +17,13 @@ import (
 
 // StackedPromotionRequest specifies parameters for resolving and promoting a stacked child checkpoint.
 // Transaction is the promotion it joins; the caller commits it at its own commit fact.
+// When Plan is provided, PromoteStackedCheckpoint applies that bound plan without recomposing.
 type StackedPromotionRequest struct {
 	ChildCheckpointID string
 	TargetRoots       map[string]string
 	Promoter          *checkpoint.Promoter
 	Transaction       *checkpoint.Transaction
+	Plan              *StackedPromotionPlan
 	Resolutions       map[layeredfs.QualifiedPath]checkpoint.ConflictResolution
 	ImportGitRefs     bool
 	TransactionID     string
@@ -58,13 +59,27 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	slices.Reverse(chain)
 
 	landedSet := make(map[string]bool)
+	ancestorObservations := make(map[string]checkpoint.TargetObservation)
 	var resolvedIDs, landedIDs, unlandedIDs []string
 	for i, m := range chain {
 		resolvedIDs = append(resolvedIDs, m.CheckpointID)
 		if i == len(chain)-1 {
 			continue
 		}
-		if isAncestorLandedOnTarget(c, m, req.TargetRoots) {
+		hasFact, err := c.CheckpointLanded(m.CheckpointID)
+		if err != nil {
+			return nil, err
+		}
+		if !hasFact {
+			unlandedIDs = append(unlandedIDs, m.CheckpointID)
+			continue
+		}
+		stillLanded, obs, err := req.Promoter.AncestorStillLanded(m)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(ancestorObservations, obs)
+		if stillLanded {
 			landedSet[m.CheckpointID] = true
 			landedIDs = append(landedIDs, m.CheckpointID)
 		} else {
@@ -88,6 +103,11 @@ func resolveStackedPromotionPlan(ctx context.Context, c *Coordinator, req Stacke
 	if err != nil {
 		return nil, err
 	}
+	preview.BranchCheckpointID = req.ChildCheckpointID
+	if preview.TargetObservations == nil && len(ancestorObservations) > 0 {
+		preview.TargetObservations = make(map[string]checkpoint.TargetObservation, len(ancestorObservations))
+	}
+	maps.Copy(preview.TargetObservations, ancestorObservations)
 	return &StackedPromotionPlan{
 		ChildCheckpointID:     req.ChildCheckpointID,
 		EffectiveCheckpointID: effective.CheckpointID,
@@ -109,9 +129,13 @@ func (c *Coordinator) PromoteStackedCheckpoint(ctx context.Context, req StackedP
 	if err := injectFault(c, PhaseFilePromotion, "promote_start"); err != nil {
 		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
 	}
-	plan, err := c.ResolveStackedPromotionPlan(ctx, req)
-	if err != nil {
-		return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
+	plan := req.Plan
+	if plan == nil {
+		var err error
+		plan, err = c.ResolveStackedPromotionPlan(ctx, req)
+		if err != nil {
+			return nil, errors.Join(err, req.Transaction.Rollback(context.WithoutCancel(ctx)))
+		}
 	}
 	workerID := plan.EffectiveManifest.WorkerID
 	if err := recordPromotionTransition(c, workerID, StateBegin, req.ChildCheckpointID, "promote_stacked"); err != nil {
@@ -210,63 +234,6 @@ func recordPromotionTransition(c *Coordinator, workerID string, state Transition
 		return nil
 	}
 	return err
-}
-
-func isAncestorLandedOnTarget(c *Coordinator, anc checkpoint.Manifest, targetRoots map[string]string) bool {
-	_, hasReceipt, rErr := c.LoadLandingReceipt(anc.CheckpointID)
-	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + anc.CheckpointID)
-	hasDurableLandingFact := (rErr == nil && hasReceipt) || (pErr == nil && hasProm && promRec.State == checkpoint.PromotionStateApplied)
-	if !hasDurableLandingFact {
-		return false
-	}
-	for _, e := range anc.Entries {
-		rootDir := targetRoots[e.Path.RootID]
-		if rootDir == "" {
-			continue
-		}
-		full := filepath.Join(rootDir, filepath.FromSlash(e.Path.Rel))
-		info, err := os.Lstat(full)
-		if e.Deleted || e.Kind == layeredfs.EntryAbsent {
-			if err != nil {
-				continue
-			}
-			if listed, listErr := listsExactly(rootDir, filepath.FromSlash(e.Path.Rel)); listErr != nil || listed {
-				return false
-			}
-			continue
-		}
-		if err != nil {
-			return false
-		}
-		if e.Kind == layeredfs.EntryRegular && e.Base.Kind == layeredfs.EntryRegular && e.Base.SHA256 != e.Final.SHA256 {
-			if raw, rErr := os.ReadFile(full); rErr == nil {
-				sum := sha256.Sum256(raw)
-				curSHA := hex.EncodeToString(sum[:])
-				if curSHA == e.Base.SHA256 {
-					return false
-				}
-			}
-		}
-		_ = info
-	}
-	return true
-}
-
-// listsExactly reports that rel is in root in this very spelling. A volume that ignores case also
-// finds a renamed entry by its old name.
-func listsExactly(root, rel string) (bool, error) {
-	folder := root
-	for _, name := range strings.Split(rel, string(filepath.Separator)) {
-		entries, err := os.ReadDir(folder)
-		if err != nil {
-			return false, err
-		}
-		if !slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == name }) {
-			return false, nil
-		}
-		folder = filepath.Join(folder, name)
-	}
-	return true, nil
 }
 
 func saveManifestToCheckpointStore(c *Coordinator, m checkpoint.Manifest) error {
