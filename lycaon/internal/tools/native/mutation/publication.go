@@ -87,13 +87,13 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 	}
 	target, err := p.Owners.captureDestination(ctx, tc, destination.Invocation.Identity.ExecutionID, bound.Resolved.Abs)
 	if err != nil {
-		_ = admission.Abandon(ctx, err)
+		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
 	target.append = strings.HasSuffix(destination.Redirect.Operator, ">>")
 	if p.Owners.Admission == nil {
 		err := errors.New("redirect staging admission required")
-		_ = admission.Abandon(ctx, err)
+		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, err
 	}
 	maximum := p.Owners.limit("stream_bytes")
@@ -103,14 +103,14 @@ func (p *Publication) Open(ctx context.Context, destination commandprogram.Outpu
 	if memory := p.Owners.Revisions.Memory; memory != nil {
 		releaseState, err = memory.ReserveProgramState(ctx, 512+128*slots)
 		if err != nil {
-			_ = admission.Abandon(ctx, err)
+			err = errors.Join(err, admission.Abandon(ctx, err))
 			return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 		}
 	}
 	spool, err := scratch.NewByteSpool()
 	if err != nil {
 		releaseState()
-		_ = admission.Abandon(ctx, err)
+		err = errors.Join(err, admission.Abandon(ctx, err))
 		return nil, redirectError(destination.Redirect.Operator, destination.Target, err)
 	}
 	return &fileStage{owners: p.Owners, target: target, admission: admission, operator: destination.Redirect.Operator, field: destination.Target,

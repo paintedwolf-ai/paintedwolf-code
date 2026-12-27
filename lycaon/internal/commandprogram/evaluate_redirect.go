@@ -25,7 +25,7 @@ func (o *stagedRedirect) finish(ctx context.Context, publish bool) error {
 	if !publish {
 		err := o.output.Abandon(ctx)
 		o.run.settle(ctx, toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
-		return nil
+		return err
 	}
 	published, err := o.output.Publish(ctx)
 	if err != nil {
