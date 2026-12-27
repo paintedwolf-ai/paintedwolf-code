@@ -16,7 +16,7 @@ import (
 func invoke(t *testing.T, h *testHost, id string, status int, want string, args ...string) Result {
 	t.Helper()
 	var out, stderr bytes.Buffer
-	r, e := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: id, AdmitWrite: func(context.Context, Write) error { return nil }, Stdout: &out, Stderr: &stderr})
+	r, e := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: id, Stdout: &out, Stderr: &stderr})
 	if r.Status != status || (e != nil) != (status == 1) || out.String() != want {
 		t.Fatalf("invocation %v got %+v %v stdout=%q stderr=%q, expected status %d and stdout %q", args, r, e, out.String(), stderr.String(), status, want)
 	}
@@ -160,7 +160,7 @@ func TestRetryReceipt(t *testing.T) {
 			}
 		}
 		for _, text := range []string{sql, "INSERT INTO q VALUES(1);"} {
-			got, err := Run(t.Context(), Invocation{Args: []string{mainPath, text}, OperationID: "retry", Broker: h, Budget: h, AdmitWrite: func(context.Context, Write) error { t.Fatal("retried admission"); return nil }})
+			got, err := Run(t.Context(), Invocation{Args: []string{mainPath, text}, OperationID: "retry", Broker: h, Budget: h})
 			var replay *AlreadyCommittedError
 			if !errors.As(err, &replay) || !slices.Equal(got.Commits, want.Commits) || got.Partial() != want.Partial() || got.Status != 1 {
 				t.Errorf("retry %+v err=%v vs original %+v", got, err, want)
@@ -193,7 +193,6 @@ func TestTransitiveMetadata(t *testing.T) {
 
 func TestFailureDisposition(t *testing.T) {
 	h := graphHost(t)
-	rejected := errors.New("rejected by owner")
 	for _, tc := range []struct {
 		sql      string
 		kind     ErrorKind
@@ -203,16 +202,15 @@ func TestFailureDisposition(t *testing.T) {
 		{"SELECT (", Syntax, false},
 		{"DELETE FROM calls", Admission, false},
 		{"CREATE TABLE blocked(n)", ReadOnly, true},
-		{"CREATE TABLE q(n)", ReviewDenied, false},
 		{".shell command", Unsupported, false},
 	} {
 		args := []string{mainPath, "SELECT 1;\n" + tc.sql}
 		if tc.readonly {
 			args = append([]string{"-readonly"}, args...)
 		}
-		r, err := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: "failure", AdmitWrite: func(context.Context, Write) error { return rejected }})
+		r, err := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: "failure"})
 		var stmt *StatementError
-		if Kind(err) != tc.kind || !errors.As(err, &stmt) || stmt.Index != 2 || len(r.Commits) != 0 || tc.kind == ReviewDenied && !errors.Is(err, rejected) {
+		if Kind(err) != tc.kind || !errors.As(err, &stmt) || stmt.Index != 2 || len(r.Commits) != 0 {
 			t.Errorf("failure %q kind=%v err=%v statement=%+v result=%+v", tc.sql, Kind(err), err, stmt, r)
 		}
 	}

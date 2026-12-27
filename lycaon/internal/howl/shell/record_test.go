@@ -2,7 +2,6 @@ package shell
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"reflect"
 	"strings"
@@ -35,7 +34,7 @@ func TestRootRecordMetadataCallsNoReader(t *testing.T) {
 	run := func(args ...string) string {
 		t.Helper()
 		var out bytes.Buffer
-		r, err := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: "records", AdmitWrite: func(context.Context, Write) error { return nil }, Stdout: &out, Stderr: io.Discard})
+		r, err := Run(t.Context(), Invocation{Args: args, Broker: h, Budget: h, OperationID: "records", Stdout: &out, Stderr: io.Discard})
 		if err != nil || r.Status != 0 {
 			t.Fatalf("%v: status %d err %v", args, r.Status, err)
 		}

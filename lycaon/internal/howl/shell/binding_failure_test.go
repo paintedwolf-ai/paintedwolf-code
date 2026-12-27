@@ -58,12 +58,6 @@ func (b *strikingBroker) Open(ctx context.Context, operand string, readonly bool
 		}
 		return inner.Validate(ctx)
 	}
-	l.Authorize = func(ctx context.Context, id string) error {
-		if err := b.strike("authorize"); err != nil {
-			return err
-		}
-		return inner.Authorize(ctx, id)
-	}
 	l.Acquire = func(ctx context.Context) (func(), error) {
 		if err := b.strike("acquire"); err != nil {
 			return nil, err
@@ -79,7 +73,6 @@ func (b *strikingBroker) Open(ctx context.Context, operand string, readonly bool
 	return l, nil
 }
 
-func admitAll(context.Context, Write) error { return nil }
 
 const peerPath = "/db/peer.db"
 
@@ -126,16 +119,12 @@ func databaseRoutes() map[string]func(context.Context, Invocation) error {
 			}
 			return nil
 		},
-		"tables": func(ctx context.Context, in Invocation) error {
+		"inspect": func(ctx context.Context, in Invocation) error {
 			in.Args = []string{mainPath}
-			_, _, err := Tables(ctx, in)
+			_, err := Inspect(ctx, in)
 			return err
 		},
-		"receipt": func(ctx context.Context, in Invocation) error {
-			in.Args, in.Binding = []string{mainPath}, "review"
-			_, err := Receipt(ctx, in)
-			return err
-		},
+
 	}
 }
 
@@ -144,7 +133,7 @@ func routeHost(t *testing.T) *testHost {
 	t.Helper()
 	h := graphHost(t)
 	for path, sql := range map[string]string{mainPath: "CREATE TABLE kept(i); INSERT INTO kept VALUES(1)", peerPath: "CREATE TABLE facts(i); INSERT INTO facts VALUES(1)"} {
-		_, err := Run(t.Context(), Invocation{Args: []string{path, sql}, Broker: h, Budget: h, OperationID: path, AdmitWrite: admitAll})
+		_, err := Run(t.Context(), Invocation{Args: []string{path, sql}, Broker: h, Budget: h, OperationID: path})
 		testutil.FailErr(t, "seed", err)
 	}
 	return h
@@ -163,7 +152,7 @@ func TestBrokerDecisionsSurviveEveryRoute(t *testing.T) {
 					cause = fmt.Errorf("read binding: %w", context.Canceled)
 				}
 				b := &strikingBroker{Broker: h, at: at, cause: cause}
-				err := route(t.Context(), Invocation{Broker: b, Budget: h, OperationID: "route", AdmitWrite: admitAll})
+				err := route(t.Context(), Invocation{Broker: b, Budget: h, OperationID: "route"})
 				if b.struck == "" {
 					if err != nil {
 						t.Errorf("%s: %v", name, err)
@@ -210,7 +199,7 @@ func TestCancellationKeepsItsMeaningOnEveryRoute(t *testing.T) {
 				inner, cancel := context.WithCancel(t.Context())
 				ctx := countdownContext{inner, new(atomic.Int64), cancel}
 				ctx.left.Store(at)
-				err := route(ctx, Invocation{Broker: h, Budget: h, OperationID: "route", AdmitWrite: admitAll})
+				err := route(ctx, Invocation{Broker: h, Budget: h, OperationID: "route"})
 				reached := inner.Err() != nil
 				cancel()
 				if !reached {
@@ -233,10 +222,10 @@ func TestResumeFollowsTheCommitThatFailed(t *testing.T) {
 	for unit, want := range units {
 		for _, after := range []bool{false, true} {
 			h := graphHost(t)
-			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, "CREATE TABLE kept(i)"}, Broker: h, Budget: h, OperationID: "seed", AdmitWrite: admitAll})
+			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, "CREATE TABLE kept(i)"}, Broker: h, Budget: h, OperationID: "seed"})
 			testutil.FailErr(t, "seed", err)
 			b := &publishFault{Broker: h, at: unit + 1, after: after}
-			res, err := Run(t.Context(), Invocation{Args: []string{mainPath}, Stdin: strings.NewReader(script), Broker: b, Budget: h, OperationID: "run", AdmitWrite: admitAll})
+			res, err := Run(t.Context(), Invocation{Args: []string{mainPath}, Stdin: strings.NewReader(script), Broker: b, Budget: h, OperationID: "run"})
 			var stop *StatementError
 			if !errors.As(err, &stop) {
 				t.Fatalf("unit %d after=%t: %v", unit, after, err)

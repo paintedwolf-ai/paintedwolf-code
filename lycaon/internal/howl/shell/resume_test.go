@@ -21,7 +21,6 @@ func TestBatchOperatorStartReportsEarlierCommitAndLine(t *testing.T) {
 				Broker:      h,
 				Budget:      h,
 				OperationID: "op-" + op,
-				AdmitWrite:  admitAll,
 			})
 			var stop *StatementError
 			if !errors.As(err, &stop) {
@@ -51,7 +50,6 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "seed",
-			AdmitWrite:  admitAll,
 		})
 		testutil.FailErr(t, "seed", err)
 		return h
@@ -108,7 +106,6 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 				Broker:      h,
 				Budget:      h,
 				OperationID: "run-" + tc.name,
-				AdmitWrite:  admitAll,
 			})
 			var stop *StatementError
 			if !errors.As(err, &stop) || stop.Resume == nil {
@@ -132,7 +129,6 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "failed-insert",
-			AdmitWrite:  admitAll,
 		}, opts.Operand, opts.ReadOnly)
 		testutil.FailErr(t, "open", err)
 		defer func() { _ = s.close(t.Context()) }()
@@ -173,7 +169,6 @@ func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "calls-temp-stop",
-			AdmitWrite:  admitAll,
 		})
 		var stop *StatementError
 		if !errors.As(err, &stop) || stop.Resume == nil {
@@ -200,7 +195,6 @@ func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "lit-temp-stop",
-			AdmitWrite:  admitAll,
 		})
 		var stop *StatementError
 		if !errors.As(err, &stop) || stop.Resume == nil {

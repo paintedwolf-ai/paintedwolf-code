@@ -505,8 +505,7 @@ func (w storedWriter) Open(context.Context, string, bool) (*shell.Lease, error) 
 }
 
 func (w storedWriter) run(ctx context.Context, operation, sql string) error {
-	_, err := shell.Run(ctx, shell.Invocation{Args: []string{"private-a", sql}, Broker: w, Budget: w, OperationID: operation,
-		AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+	_, err := shell.Run(ctx, shell.Invocation{Args: []string{"private-a", sql}, Broker: w, Budget: w, OperationID: operation})
 	return err
 }
 

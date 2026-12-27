@@ -92,7 +92,6 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 			h.records = testCompletenessReaders(shallow, testCompletenessCommitRows)
 			res, err := Run(ctx, Invocation{
 				Args: []string{mainPath, rt.sql}, Broker: h, Budget: h, OperationID: "sd05-inc",
-				AdmitWrite: func(context.Context, Write) error { return nil },
 				Stdout:     io.Discard, Stderr: io.Discard,
 			})
 			testutil.FailErr(t, rt.name, err)
@@ -104,7 +103,6 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 			h.records = testCompletenessReaders(nil, testCompletenessCommitRows)
 			res, err := Run(ctx, Invocation{
 				Args: []string{mainPath, rt.sql}, Broker: h, Budget: h, OperationID: "sd05-ok",
-				AdmitWrite: func(context.Context, Write) error { return nil },
 				Stdout:     io.Discard, Stderr: io.Discard,
 			})
 			testutil.FailErr(t, rt.name, err)
@@ -126,7 +124,6 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 			var stdout bytes.Buffer
 			res, err := Run(ctx, Invocation{
 				Args: []string{flag, mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-fmt-" + flag,
-				AdmitWrite: func(context.Context, Write) error { return nil },
 				Stdout:     &stdout, Stderr: io.Discard,
 			})
 			testutil.FailErr(t, flag, err)
@@ -142,7 +139,6 @@ func TestRecordCompletenessComposesAndBindsToStatement(t *testing.T) {
 		h.records = testCompletenessReaders(shallow, testCompletenessCommitRows)
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits; SELECT name FROM git_refs"}, Broker: h, Budget: h, OperationID: "sd05-bind",
-			AdmitWrite: func(context.Context, Write) error { return nil },
 			Stdout:     io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "statement-binding", err)
@@ -165,7 +161,6 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		h.records = testCompletenessReaders(nil, many)
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-cut",
-			AdmitWrite: func(context.Context, Write) error { return nil },
 			Stdout:     io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "cut delivery", err)
@@ -179,7 +174,6 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		h2.records = testCompletenessReaders(nil, testCompletenessCommitRows)
 		res2, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h2, Budget: h2, OperationID: "sd05-uncut",
-			AdmitWrite: func(context.Context, Write) error { return nil },
 			Stdout:     io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "uncut control", err)
@@ -194,7 +188,6 @@ func TestRecordCompletenessRealCutDeliveryAndPerRuleComposition(t *testing.T) {
 		res, err := Run(ctx, Invocation{
 			Args:   []string{mainPath, "CREATE VIEW v_commits_by_parents AS SELECT parent_count, count(*) AS n FROM git_commits GROUP BY parent_count; SELECT parent_count, n FROM v_commits_by_parents"},
 			Broker: h, Budget: h, OperationID: "sd05-saved-group",
-			AdmitWrite: func(context.Context, Write) error { return nil },
 			Stdout:     io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "saved-view-grouped-aggregate", err)
@@ -237,7 +230,6 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 	res, err := Run(ctx, Invocation{
 		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits"},
 		Broker: broker, Budget: h, OperationID: "sd05-attach-peer",
-		AdmitWrite: func(context.Context, Write) error { return nil },
 		Stdout:     io.Discard, Stderr: io.Discard,
 	})
 	testutil.FailErr(t, "attached peer read", err)
@@ -265,7 +257,6 @@ func TestRecordCompletenessAttachedRootProvenanceAndAuthorization(t *testing.T) 
 	_, revErr := Run(ctx, Invocation{
 		Args:   []string{mainPath, "ATTACH '/db/peer.db' AS peer; SELECT sha FROM peer.git_commits; SELECT name FROM peer.git_refs"},
 		Broker: brokerRev, Budget: hRev, OperationID: "sd05-attach-revoked",
-		AdmitWrite: func(context.Context, Write) error { return nil },
 		Stdout:     io.Discard, Stderr: io.Discard,
 	})
 	if revErr == nil {
@@ -295,7 +286,6 @@ func TestRecordCompletenessCrossAliasCoverageAndRevocation(t *testing.T) {
 	var stdout bytes.Buffer
 	s, err := openWorkspace(ctx, Invocation{
 		Broker: broker, Budget: h, OperationID: "sd05-cross-alias-coverage",
-		AdmitWrite: func(context.Context, Write) error { return nil },
 		Stdout:     &stdout, Stderr: io.Discard,
 	}, mainPath, false)
 	testutil.FailErr(t, "open session", err)
@@ -386,7 +376,6 @@ func TestRecordCompletenessUnqualifiedAttachedCoverageAndRevocation(t *testing.T
 	var stdout bytes.Buffer
 	s, err := openWorkspace(ctx, Invocation{
 		Broker: broker, Budget: h, OperationID: "sd05-unqualified-coverage",
-		AdmitWrite: func(context.Context, Write) error { return nil },
 		Stdout:     &stdout, Stderr: io.Discard,
 	}, mainPath, false)
 	testutil.FailErr(t, "open session", err)
@@ -496,7 +485,6 @@ func runRuleMatrixMode(t *testing.T, ctx context.Context, tc ruleMatrixCase, com
 			Broker:      h,
 			Budget:      h,
 			OperationID: "sd05-matrix-" + q.name,
-			AdmitWrite:  func(context.Context, Write) error { return nil },
 			Stdout:      io.Discard,
 			Stderr:      io.Discard,
 		}
@@ -684,7 +672,6 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 		h.records = testCompletenessReaders(nil, nil)
 		res, err := Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-hidden",
-			AdmitWrite: func(context.Context, Write) error { return nil },
 			Stdout:     io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "hidden", err)
@@ -695,7 +682,6 @@ func TestRecordCompletenessCursorAndHiddenRows(t *testing.T) {
 		h.records = testCompletenessReaders([]recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: "main", Count: 1}}, nil)
 		res, err = Run(ctx, Invocation{
 			Args: []string{mainPath, "SELECT sha FROM git_commits"}, Broker: h, Budget: h, OperationID: "sd05-missing",
-			AdmitWrite: func(context.Context, Write) error { return nil },
 			Stdout:     io.Discard, Stderr: io.Discard,
 		})
 		testutil.FailErr(t, "missing", err)

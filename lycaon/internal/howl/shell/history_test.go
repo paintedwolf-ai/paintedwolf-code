@@ -126,7 +126,7 @@ func TestCancelPublication(t *testing.T) {
 		host := &cancelPublication{testHost: h, cancel: cancel, after: after}
 		const script = "INSERT INTO q VALUES(1) RETURNING n; BEGIN; INSERT INTO q VALUES(2) RETURNING n; COMMIT; INSERT INTO q VALUES(3);"
 		var out bytes.Buffer
-		r, err := Run(ctx, Invocation{Args: []string{mainPath, script}, Broker: host, Budget: h, OperationID: "op", Stdout: &out, AdmitWrite: func(context.Context, Write) error { return nil }})
+		r, err := Run(ctx, Invocation{Args: []string{mainPath, script}, Broker: host, Budget: h, OperationID: "op", Stdout: &out})
 		cancel()
 		want := "1\n"
 		count := 1

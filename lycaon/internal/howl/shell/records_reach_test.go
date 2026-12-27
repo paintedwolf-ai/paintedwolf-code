@@ -44,7 +44,6 @@ func newRecordsLease(rootID string, readers *recordrelations.Readers, reach *rec
 		RecordReaders: readers,
 		Reach:         reach,
 		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
 		Close:         func() error { return nil },
 	}
 }
@@ -59,7 +58,6 @@ func newRootLease(rootID string, src relation.Source, readers *recordrelations.R
 		RecordReaders: readers,
 		Reach:         reach,
 		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
 		Close:         func() error { return nil },
 	}
 }
@@ -645,7 +643,7 @@ func TestRecordsReachCartesianSweep(t *testing.T) {
 				}
 			}
 			// Internal tables must never be reachable on any cell.
-			for _, internal := range []string{"howl_owner", "howl_checkpoint", "howl_outbox", "howl_commits", "howl_objects"} {
+			for _, internal := range []string{"howl_owner", "howl_commits", "howl_objects"} {
 				if visible[internal] {
 					t.Errorf("internal table %s leaked into metadata", internal)
 				}
