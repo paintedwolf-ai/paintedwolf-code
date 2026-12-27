@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
 // RecordCheckpointLanded persists explicit ancestry and target digest facts when a checkpoint promotes to trunk.
