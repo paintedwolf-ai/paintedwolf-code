@@ -38,11 +38,18 @@ type ScanPackPerScan struct {
 	Guidance []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
 }
 
+type ScanPackUncoveredRoot struct {
+	RootID            string             `json:"root_id"`
+	MissingCategories []api.ScanCategory `json:"missing_categories"`
+}
+
 type ScanPackToolResult struct {
 	PassID          string                    `json:"pass_id,omitempty"`
 	ScanIDs         []string                  `json:"scan_ids"`
 	PerScan         []ScanPackPerScan         `json:"per_scan"`
 	Status          api.CodeScanStatus        `json:"status"`
+	CoverageStatus  api.ScanCoverageStatus    `json:"coverage_status,omitempty"`
+	UncoveredRoots  []ScanPackUncoveredRoot   `json:"uncovered_roots,omitempty"`
 	FindingsCount   int                       `json:"findings_count,omitempty"`
 	Error           string                    `json:"error,omitempty"`
 	GuidancePreview []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
@@ -114,8 +121,51 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
 		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
 		out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
+	default:
+		out.CoverageStatus = pass.Coverage()
+		out.UncoveredRoots = uncoveredPassRoots(pass.RequiredRoots)
+		if out.Status == "" {
+			out.Status = api.CodeScanStatusComplete
+		}
+		if out.Status == api.CodeScanStatusComplete && out.CoverageStatus != api.ScanCoverageComplete {
+			if len(out.UncoveredRoots) > 0 {
+				out.Message = fmt.Sprintf("scan finished with incomplete coverage (%s): %s; review per_scan and uncovered_roots", out.CoverageStatus, formatUncoveredRoots(out.UncoveredRoots))
+			} else {
+				out.Message = "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and use scan_summary with view=full for diagnostic locations"
+			}
+		}
 	}
 	return encodeScanPackResult(out)
+}
+
+func uncoveredPassRoots(roots []scanbase.RequiredRoot) []ScanPackUncoveredRoot {
+	var out []ScanPackUncoveredRoot
+	for _, root := range roots {
+		if len(root.MissingCategories) == 0 {
+			continue
+		}
+		name := strings.TrimSpace(root.RootID)
+		if name == "" {
+			name = strings.TrimSpace(root.CanonicalPath)
+		}
+		cats := append([]api.ScanCategory(nil), root.MissingCategories...)
+		sort.Slice(cats, func(i, j int) bool { return cats[i] < cats[j] })
+		out = append(out, ScanPackUncoveredRoot{RootID: name, MissingCategories: cats})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
+	return out
+}
+
+func formatUncoveredRoots(roots []ScanPackUncoveredRoot) string {
+	parts := make([]string, 0, len(roots))
+	for _, root := range roots {
+		cats := make([]string, 0, len(root.MissingCategories))
+		for _, c := range root.MissingCategories {
+			cats = append(cats, string(c))
+		}
+		parts = append(parts, fmt.Sprintf("root %s had no scanner for %s", root.RootID, strings.Join(cats, ", ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // waitForFullPass blocks until the pass finishes or ctx ends and returns its latest state.
