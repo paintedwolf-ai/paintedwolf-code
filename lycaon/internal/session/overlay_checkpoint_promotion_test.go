@@ -653,12 +653,13 @@ func TestApplyTaskCheckpointHonorsCoordinatorLandingsLayout(t *testing.T) {
 	testutil.FailErr(t, "create checkpoint publisher", err)
 	_, err = core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "result.txt"}, []byte("from-worker\n"), 0o644)
 	testutil.FailErr(t, "write worker file", err)
-	manifest, err := pub.Publish(ctx, checkpoint.PublishReasonWorkerComplete, nil)
+	const checkpointID = "cp-landings-layout"
+	_, err = pub.Publish(ctx, checkpoint.PublishRequest{CheckpointID: checkpointID, Trigger: checkpoint.TriggerWorkerCompletion})
 	testutil.FailErr(t, "publish checkpoint", err)
 
 	meta := workspace.JobMeta{
 		SnapshotComplete:          true,
-		LastPublishedCheckpointID: manifest.CheckpointID,
+		LastPublishedCheckpointID: checkpointID,
 		CheckpointStoreDir:        store.RootDir(),
 		Roots:                     []workspace.JobMetaRoot{{ID: "primary", Label: "primary", Path: primary, IsPrimary: true}},
 	}
@@ -668,7 +669,7 @@ func TestApplyTaskCheckpointHonorsCoordinatorLandingsLayout(t *testing.T) {
 		WorkspaceRootID: "primary", WorkspacePath: primary, WorkerFolders: folders,
 	}
 
-	_, _, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, manifest.CheckpointID)
+	_, manifest, promoter, ok, err := session.NewTaskCheckpointPromoter(ctx, task, roots, checkpointID)
 	testutil.FailErr(t, "new promoter", err)
 	if !ok {
 		t.Fatal("expected checkpoint promoter")
