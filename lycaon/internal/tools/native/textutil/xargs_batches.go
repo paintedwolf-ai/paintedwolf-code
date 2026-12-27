@@ -101,7 +101,18 @@ func (b *batchOutcome) include(next batchOutcome) {
 func (x xargsRun) deliver(run *batchRun) error {
 	_, outErr := x.inv.out.Write(run.out.Bytes())
 	_, err := x.inv.streams.Error.Write(run.err.Bytes())
-	return errors.Join(outErr, err)
+	return batchFailure(outErr, err)
+}
+
+// Only a direct pipe error identifies the consumer that closed it.
+func batchFailure(first, second error) error {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	return errors.Join(first, second)
 }
 
 // trace writes the batch command line to stderr under -t.
