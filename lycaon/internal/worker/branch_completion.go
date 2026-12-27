@@ -191,11 +191,14 @@ func roundWorkspaceKind(task *api.WorkerTask) (api.WorkerWorkspaceKind, error) {
 }
 
 func needsRoundInspection(task *api.WorkerTask) (bool, error) {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return false, nil
+	}
 	kind, err := roundWorkspaceKind(task)
 	if err != nil {
 		return false, err
 	}
-	return kind == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(task.WorkspaceRoot) != "" && strings.TrimSpace(task.WorkspaceOverlayPath) == "", nil
+	return kind == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(task.WorkspaceOverlayPath) == "", nil
 }
 
 func holdUnreadableRound(err error) keptChanges {
@@ -203,12 +206,12 @@ func holdUnreadableRound(err error) keptChanges {
 }
 
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, verify bool) keptChanges {
+	if strings.TrimSpace(task.WorkspaceRoot) == "" {
+		return keptChanges{}
+	}
 	inspect, err := needsRoundInspection(task)
 	if err != nil {
 		return holdUnreadableRound(err)
-	}
-	if strings.TrimSpace(task.WorkspaceRoot) == "" {
-		return keptChanges{}
 	}
 	if inspect {
 		changes := b.inspectRound(ctx, task, verify)

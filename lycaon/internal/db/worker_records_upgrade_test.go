@@ -61,6 +61,8 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	job("j6", nil, nil, "implementer", "complete", t1, t1, nil)
 	job("j7", "parent", nil, "  ", "complete", t1, t1, nil)
 	job("j8", "parent", nil, strings.Repeat("é", 70), "complete", t1, t1, nil)
+	exec("seed released scopes", `UPDATE worker_jobs SET scope_json='{"mode":"edit","paths":["src/a.go"]}' WHERE id IN ('j4','j7')`)
+	exec("preserve damaged shape", `UPDATE worker_jobs SET scope_json='[]' WHERE id='j8'`)
 	exec("shared folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/shared' WHERE id IN ('j1', 'j2')")
 	exec("single folder", "UPDATE worker_jobs SET workspace_relpath = 'worker-branches/sole' WHERE id = 'j7'")
 	testutil.FailErr(t, "close released store", src.Close())
@@ -70,6 +72,18 @@ func TestReleasedJobsBecomeWorkers(t *testing.T) {
 	testutil.FailErr(t, "open upgraded store", err)
 	defer reader.Close()
 
+	for _, id := range []string{"j4", "j7"} {
+		var jobMode, scopePath, workerMode string
+		testutil.FailErr(t, "read migrated scope", reader.QueryRowContext(t.Context(), `SELECT json_extract(j.scope_json,'$.mode'),json_extract(j.scope_json,'$.paths[0]'),w.scope_mode FROM worker_jobs j JOIN worker_rounds r ON j.id=r.job_id JOIN workers w ON w.id=r.worker_id WHERE j.id=?`, id).Scan(&jobMode, &scopePath, &workerMode))
+		if jobMode != "read" || workerMode != jobMode || scopePath != "src/a.go" {
+			t.Errorf("%s migrated to job %q, worker %q, path %q", id, jobMode, workerMode, scopePath)
+		}
+	}
+	var damaged string
+	testutil.FailErr(t, "read damaged scope", reader.QueryRowContext(t.Context(), `SELECT scope_json FROM worker_jobs WHERE id='j8'`).Scan(&damaged))
+	if damaged != "[]" {
+		t.Fatalf("migration guessed scope %q", damaged)
+	}
 	for id, owners := range map[string]int64{"j1": 2, "j7": 1, "j8": 0} {
 		round, err := New(reader).GetWorkerRoundByJob(t.Context(), id)
 		testutil.FailErr(t, "read migrated checkpoint evidence", err)

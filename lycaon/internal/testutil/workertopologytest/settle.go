@@ -95,26 +95,18 @@ func DispatchAndSettle(ctx context.Context, topology orchestration.TopologyWorke
 			ExecutionTarget: api.ExecutionTargetLocal,
 		})
 		if err != nil {
-			if !entry.claimed {
-				delete(s.pending, unit.JobID)
-			}
+			delete(s.pending, unit.JobID)
 			s.mu.Unlock()
 			return nil, err
 		}
 		if claimed == nil {
-			if entry.claimed {
-				s.mu.Unlock()
-				continue
-			}
 			delete(s.pending, unit.JobID)
 			s.mu.Unlock()
 			return nil, fmt.Errorf("fixture queue did not claim dispatched job %q", unit.JobID)
 		}
 		target, ok := s.pending[claimed.ID]
 		if !ok {
-			if !entry.claimed {
-				delete(s.pending, unit.JobID)
-			}
+			delete(s.pending, unit.JobID)
 			s.mu.Unlock()
 			return nil, fmt.Errorf("fixture queue claimed unexpected job %q while settling %q", claimed.ID, unit.JobID)
 		}

@@ -2,6 +2,7 @@ package jobstate
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 
@@ -53,17 +54,12 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
-	unreadable := false
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
-	var scope api.TaskScope
-	if r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
-		if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil {
-			n := scope.Normalized()
-			task.Scope = &n
-		} else {
-			unreadable = true
-		}
+	scope, scopeErr := storedScope(r.ScopeJson)
+	if scopeErr != nil && claiming {
+		return nil, fmt.Errorf("worker %s: %w", r.ID, scopeErr)
 	}
+	task.Scope = scope
 	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
 	var failure api.WorkerFailure
 	if err := db.UnmarshalJSON(r.FailureJson, &failure); err == nil && r.FailureJson.Valid && r.FailureJson.String != "" && r.FailureJson.String != "null" {
@@ -86,7 +82,11 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 		task.ToolCallsUsed = int(r.ToolCallsUsed.Int64)
 	}
 	var err error
-	if err := loadWorkerPrerequisites(ctx, database, &task); err != nil {
+	if scopeErr != nil {
+		task.Failure = ReviewFailure(task.Failure, task.Error, scopeErr)
+		task.Error = task.Failure.Message
+	}
+	if err := loadWorkerPrerequisites(ctx, database, &task, claiming); err != nil {
 		return nil, err
 	}
 	round, roundUnreadable, err := loadWorkerRoundWire(ctx, database, &task, claiming)
@@ -96,7 +96,7 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{
 		Task:       &task,
 		Round:      round,
-		Unreadable: unreadable || roundUnreadable,
+		Unreadable: scopeErr != nil || roundUnreadable,
 	}).Kind
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
@@ -115,7 +115,22 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	return &task, err
 }
 
-func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
+func storedScope(raw sql.NullString) (*api.TaskScope, error) {
+	var scope *api.TaskScope
+	if err := db.UnmarshalJSON(raw, &scope); err != nil {
+		return nil, fmt.Errorf("%w: %w", workerrecords.ErrInvalidScope, err)
+	}
+	if scope == nil {
+		return nil, nil
+	}
+	normalized := scope.Normalized()
+	if !normalized.Mode.Valid() {
+		return nil, workerrecords.ErrInvalidScope
+	}
+	return &normalized, nil
+}
+
+func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {
 	rows, err := db.New(database).WorkerPrerequisiteStates(ctx, task.ID)
 	if err != nil {
 		return err
@@ -126,8 +141,14 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 			return fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
 		}
 		upstream := api.WorkerTask{Status: api.WorkerStatus(row.Status), MergeStatus: mergeStatus}
-		if err := db.UnmarshalJSON(row.ScopeJson, &upstream.Scope); err != nil {
-			return err
+		if upstream.Scope, err = storedScope(row.ScopeJson); err != nil {
+			reason := fmt.Errorf("worker prerequisite %s: %w", row.ID, err)
+			if claiming {
+				return reason
+			}
+			upstream.WorkspaceKind = api.WorkerWorkspaceKindUnreadable
+			task.Failure = ReviewFailure(task.Failure, task.Error, reason)
+			task.Error = task.Failure.Message
 		}
 		if err := db.UnmarshalJSON(row.ResultJson, &upstream.Result); err != nil {
 			return err

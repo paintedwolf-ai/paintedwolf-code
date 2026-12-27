@@ -72,6 +72,9 @@ func ResolveExecutionTarget(target ExecutionTarget) (ExecutionTarget, error) {
 	return "", fmt.Errorf("unknown execution target %q", target)
 }
 
+// Valid reports whether the mode belongs to the declared vocabulary.
+func (mode TaskScopeMode) Valid() bool { return slices.Contains(allTaskScopeModeValues, mode) }
+
 func readScope() TaskScope {
 	return TaskScope{Mode: TaskScopeModeRead}
 }
@@ -93,7 +96,7 @@ func TaskScopeFromArgs(args map[string]any) (TaskScope, error) {
 			return TaskScope{}, fmt.Errorf("scope mode must be a string")
 		}
 		scope.Mode = TaskScopeMode(strings.TrimSpace(mode))
-		if scope.Mode != "" && !slices.Contains(allTaskScopeModeValues, scope.Mode) {
+		if scope.Mode != "" && !scope.Mode.Valid() {
 			return TaskScope{}, fmt.Errorf("unknown task scope mode %q", scope.Mode)
 		}
 	}
@@ -531,7 +534,7 @@ type WorkerSourceEvidence struct {
 
 // WorkerOutputReady reports a successful result whose writes are available on primary.
 func WorkerOutputReady(task *WorkerTask) bool {
-	if task == nil || task.Status != WorkerStatusComplete || task.Result == nil {
+	if task == nil || task.WorkspaceKind == WorkerWorkspaceKindUnreadable || task.Status != WorkerStatusComplete || task.Result == nil {
 		return false
 	}
 	if !WorkerSummaryStatus(task.Result.Status).IsSucceeded() {
@@ -545,7 +548,7 @@ func WorkerOutputState(task *WorkerTask) WorkerDependencyState {
 	if WorkerOutputReady(task) {
 		return WorkerDependencyStateReady
 	}
-	if task == nil || !slices.Contains(AllWorkerStatusValues(), task.Status) {
+	if task == nil || task.WorkspaceKind == WorkerWorkspaceKindUnreadable || !slices.Contains(AllWorkerStatusValues(), task.Status) {
 		return WorkerDependencyStateBlocked
 	}
 	if task.Status.IsTerminal() && task.Status != WorkerStatusComplete {

@@ -309,13 +309,10 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 			kept = q.Branches.keepChanges(ctx, task, false)
 			inspected = true
 		})
-		if err == nil && !inspected {
+		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			inspect, kindErr := needsRoundInspection(task)
 			if kindErr != nil {
 				kept = holdUnreadableRound(kindErr)
-				return nil
-			}
-			if task.WorkspaceRoot == "" {
 				return nil
 			}
 			kept.held = q.Branches.keepWorkspace(ctx, task)
