@@ -175,54 +175,7 @@ func (f *Folders) Remove(names ...string) error {
 	if err != nil {
 		return err
 	}
-	var errs []error
-	for _, name := range names {
-		errs = append(errs, f.removeAreas(name, groups[name]))
-	}
-	return errors.Join(errs...)
-}
-
-// Hold claims a session so its work areas can be removed. It reports false while
-// the session is in use. Calling release ends the claim.
-type Hold func(sessionID string) (release func(), ok bool)
-
-func (f *Folders) Reclaim(ctx context.Context, hold Hold) ([]string, error) {
-	listed, err := f.listAreas(ctx, workAreaParents)
-	if err != nil {
-		return nil, err
-	}
-	if f.names == nil {
-		return nil, ErrNameUnavailable
-	}
-	names, err := f.names.ListSessionWorkAreaNames(ctx)
-	if err != nil {
-		return nil, err
-	}
-	groups, err := f.matchAreas(ctx, listed, names)
-	if err != nil {
-		return nil, err
-	}
-	var kept []string
-	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(groups)) {
-		if err := ctx.Err(); err != nil {
-			return kept, errors.Join(append(errs, err)...)
-		}
-		areas := groups[name]
-		// A renamed area and its chat's reservation stay together.
-		if slices.ContainsFunc(areas, func(a listedArea) bool { return filepath.Base(a.location.Rel) != name }) {
-			kept = append(kept, name)
-			continue
-		}
-		release, ok := hold(name)
-		if !ok {
-			kept = append(kept, name)
-			continue
-		}
-		errs = append(errs, f.removeAreas(name, areas))
-		release()
-	}
-	return kept, errors.Join(errs...)
+	return f.removeGroups(ctx, groups, names)
 }
 
 // ClearOffline clears scratch and saved databases while no engine is running.
@@ -231,5 +184,30 @@ func (f *Folders) ClearOffline(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return listed.remove()
+	groups, err := listed.group(ctx, nil)
+	if err != nil {
+		return err
+	}
+	return f.removeGroups(ctx, groups, slices.Sorted(maps.Keys(groups)))
+}
+
+// HoldDatabase serializes opening a chat's database with clearing it.
+func (f *Folders) HoldDatabase(ctx context.Context, name string) (func(), error) {
+	if _, err := f.sessionID(name); err != nil {
+		return nil, err
+	}
+	return f.databaseAccess.Acquire(ctx, name)
+}
+
+func (f *Folders) removeGroups(ctx context.Context, groups map[string]listedAreas, names []string) error {
+	var errs []error
+	for _, name := range names {
+		unlock, err := f.HoldDatabase(ctx, name)
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		errs = append(errs, f.removeAreas(name, groups[name]))
+		unlock()
+	}
+	return errors.Join(errs...)
 }

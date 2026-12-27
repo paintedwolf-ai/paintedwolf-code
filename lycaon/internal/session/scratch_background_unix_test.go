@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/secretmatch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestReclaimMigratedScratchWaitsForBackgroundJob(t *testing.T) {
@@ -29,8 +30,10 @@ func TestReclaimMigratedScratchWaitsForBackgroundJob(t *testing.T) {
 	moved := f.dir(f.root.ID)
 	orphan, err := f.folders.Ensure("orphan")
 	testutil.FailErr(t, "prepare orphan", err)
-	worker := f.toolContext(t, f.worker).Host.SessionScratchDir
-	turn := f.mgr.Runner.Execution.Prompt.Acquire(f.worker.ID)
+	child, err := f.store.Sessions.CreateChild(ctx, f.unrelatedChat(t), api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "start unrelated worker", err)
+	worker := f.toolContext(t, child).Host.SessionScratchDir
+	turn := f.mgr.Runner.Execution.Prompt.Acquire(child.ID)
 	turn.Lock()
 	defer turn.Unlock()
 

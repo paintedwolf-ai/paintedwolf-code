@@ -40,7 +40,7 @@ func TestSessionOutputHasIndependentStorageAndOneCleanupLifetime(t *testing.T) {
 	holds, releases := 0, 0
 	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
 		holds++
-		if id != "chat" {
+		if id != "id" {
 			t.Fatalf("wrong session %q", id)
 		}
 		return func() { releases++ }, true

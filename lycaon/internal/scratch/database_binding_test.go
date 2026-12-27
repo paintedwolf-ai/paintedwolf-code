@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // sessionNames maps work-area names to session ids.
@@ -19,12 +20,14 @@ type sessionNames struct {
 	err      error
 }
 
-func (n sessionNames) ListSessionWorkAreaNames(context.Context) ([]string, error) {
-	var names []string
+func (n sessionNames) WorkAreas(_ context.Context, rootID string) ([]scratch.WorkArea, error) {
+	var rows []scratch.WorkArea
 	for name, id := range n.sessions {
-		names = append(names, name, id)
+		if rootID == "" || rootID == id {
+			rows = append(rows, scratch.WorkArea{ID: id, ScratchName: name, RootSessionID: id, EffectiveMode: string(api.SessionModeAgent)})
+		}
 	}
-	return names, n.err
+	return rows, n.err
 }
 
 func (n sessionNames) NameFor(_ context.Context, id string) (string, bool, error) {
@@ -250,8 +253,8 @@ func TestReclaimChecksALoneDatabaseAgainstTheAssignedName(t *testing.T) {
 	if !shared {
 		testutil.FailErr(t, "create distinct assigned database", f.CreateDatabase("a"))
 	}
-	_, err = f.Reclaim(t.Context(), func(name string) (func(), bool) {
-		return func() {}, shared || name != "a"
+	_, err = f.Reclaim(t.Context(), func(id string) (func(), bool) {
+		return func() {}, shared || id != "session"
 	})
 	testutil.FailErr(t, "reclaim unassigned database", err)
 	if _, err := os.Stat(assigned); err != nil {

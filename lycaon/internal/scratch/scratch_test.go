@@ -1,15 +1,18 @@
 package scratch_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 func TestEnsureCreatesOnePrivateFolderPerSession(t *testing.T) {
@@ -111,7 +114,7 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 	folders.BindNames(sessionNames{sessions: map[string]string{"busy": "id", "idle": "idle-id"}})
 	var released []string
 	kept, err := folders.Reclaim(t.Context(), func(id string) (func(), bool) {
-		if id == "busy" {
+		if id == "id" {
 			return nil, false
 		}
 		return func() { released = append(released, id) }, true
@@ -120,8 +123,8 @@ func TestReclaimKeepsSessionsInUse(t *testing.T) {
 	if !slices.Equal(kept, []string{"busy"}) {
 		t.Fatalf("kept = %v, want [busy]", kept)
 	}
-	if !slices.Equal(released, []string{"idle"}) {
-		t.Fatalf("released = %v, want [idle]", released)
+	if !slices.Equal(released, []string{"idle-id"}) {
+		t.Fatalf("released = %v, want [idle-id]", released)
 	}
 	if _, err := os.Stat(idle.Scratch); !os.IsNotExist(err) {
 		t.Fatalf("idle scratch survived Reclaim: %v", err)
@@ -176,7 +179,7 @@ func TestReclaimKeepsTheExactFolderHeld(t *testing.T) {
 		testutil.FailErr(t, "write neighbor", os.WriteFile(filepath.Join(dir, "live"), []byte("neighbor"), 0o600))
 	}
 	hold := func(id string) (func(), bool) {
-		if id == name {
+		if id == "id" {
 			return nil, false
 		}
 		return func() {}, true
@@ -227,5 +230,99 @@ func TestReclaimKeepsWorkWhenAssignmentsAreUnreadable(t *testing.T) {
 	}
 	if _, err := os.Stat(dirs.Scratch); err != nil {
 		t.Fatalf("lost unverified folder: %v", err)
+	}
+}
+
+type chatNames struct {
+	sessionNames
+	list func(root string) ([]scratch.WorkArea, error)
+}
+
+func (n chatNames) WorkAreas(_ context.Context, root string) ([]scratch.WorkArea, error) {
+	return n.list(root)
+}
+
+func TestReclaimChecksTheWholeChatBeforeClearing(t *testing.T) {
+	for _, state := range []string{"joined", "unreadable", "missing mode", "late open"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := scratch.New(t.TempDir())
+				worker, err := f.Ensure("worker")
+				testutil.FailErr(t, "create worker scratch", err)
+				testutil.FailErr(t, "create shared database", f.CreateDatabase("chat"))
+				dir, err := f.DatabasePath("chat")
+				testutil.FailErr(t, "find shared database", err)
+				mode := string(api.SessionModeAgent)
+				rows := []scratch.WorkArea{
+					{ID: "root", ScratchName: "chat", RootSessionID: "root", EffectiveMode: mode},
+					{ID: "child", ScratchName: "worker", RootSessionID: "root", EffectiveMode: mode},
+				}
+				if state == "missing mode" {
+					rows[1].EffectiveMode = ""
+				}
+				held := map[string]bool{}
+				opened := make(chan error, 1)
+				first := true
+				unreadable := errors.New("membership unavailable")
+				f.BindNames(chatNames{list: func(root string) ([]scratch.WorkArea, error) {
+					if root == "" {
+						return rows, nil
+					}
+					if root != "root" || !held[root] {
+						t.Fatalf("listing %q while holding %v", root, held)
+					}
+					if first {
+						first = false
+						return rows, nil
+					}
+					if !held["child"] {
+						t.Fatal("final read without the worker")
+					}
+					switch state {
+					case "joined":
+						return append(rows, scratch.WorkArea{ID: "new", ScratchName: "late", RootSessionID: root, EffectiveMode: mode}), nil
+					case "unreadable":
+						return nil, unreadable
+					case "late open":
+						go func() {
+							release, err := f.HoldDatabase(t.Context(), "chat")
+							if err == nil {
+								defer release()
+								_, err = os.Stat(dir)
+							}
+							opened <- err
+						}()
+						synctest.Wait()
+						if len(opened) != 0 {
+							t.Fatal("new worker opened during cleanup")
+						}
+					}
+					return rows, nil
+				}})
+				kept, err := f.Reclaim(t.Context(), func(id string) (func(), bool) {
+					held[id] = true
+					return func() { delete(held, id) }, true
+				})
+				if len(held) != 0 {
+					t.Fatalf("claims not released: %v", held)
+				}
+				if state == "late open" {
+					testutil.FailErr(t, "clear idle chat", err)
+					if err := <-opened; !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("database visible after clear: %v", err)
+					}
+					return
+				}
+				want := map[string]error{"unreadable": unreadable, "missing mode": scratch.ErrNameUnavailable}
+				if !errors.Is(err, want[state]) || !slices.Equal(kept, []string{"chat", "worker"}) {
+					t.Fatalf("kept %v, error %v", kept, err)
+				}
+				for _, path := range []string{dir, worker.Scratch, worker.Output} {
+					if _, err := os.Stat(path); err != nil {
+						t.Errorf("lost %s: %v", path, err)
+					}
+				}
+			})
+		})
 	}
 }
