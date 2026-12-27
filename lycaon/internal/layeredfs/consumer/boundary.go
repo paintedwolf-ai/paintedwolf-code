@@ -2,7 +2,6 @@ package consumer
 
 import (
 	"fmt"
-	"io/fs"
 	"path"
 	"path/filepath"
 	"sort"
@@ -261,15 +260,4 @@ func sortInventoryEntries(entries []InventoryEntry) {
 		}
 		return entries[i].Path.Rel < entries[j].Path.Rel
 	})
-}
-
-func entryKindFromMode(m fs.FileMode) layeredfs.EntryKind {
-	switch {
-	case m.IsDir():
-		return layeredfs.EntryDirectory
-	case m&fs.ModeSymlink != 0:
-		return layeredfs.EntrySymlink
-	default:
-		return layeredfs.EntryRegular
-	}
 }

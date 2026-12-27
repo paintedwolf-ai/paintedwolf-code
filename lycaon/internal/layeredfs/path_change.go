@@ -20,12 +20,16 @@ func ObservedKind(kind, base EntryKind, deleted bool) EntryKind {
 }
 
 func KindFromMode(mode fs.FileMode) EntryKind {
-	switch {
-	case mode.IsRegular():
+	switch mode.Type() {
+	case 0:
 		return EntryRegular
-	case mode.IsDir():
+	case fs.ModeDir:
 		return EntryDirectory
-	case mode&fs.ModeSymlink != 0:
+	case fs.ModeNamedPipe:
+		return EntryFIFO
+	case fs.ModeSocket:
+		return EntrySocket
+	case fs.ModeSymlink:
 		return EntrySymlink
 	default:
 		return ""

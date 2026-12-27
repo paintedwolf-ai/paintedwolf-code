@@ -106,7 +106,10 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 	entry.Base = layeredfs.BaseCapture{Path: path, Layer: layeredfs.LayerTrunk, Kind: layeredfs.EntryAbsent}
 	if change.BaseExists {
 		mode := fs.FileMode(change.Base.Mode)
-		entry.Base.Kind, entry.Base.Mode, entry.Base.Size = sealedEntryKind(mode), mode, change.Base.Size
+		entry.Base.Kind, entry.Base.Mode, entry.Base.Size = layeredfs.KindFromMode(mode), mode, change.Base.Size
+		if entry.Base.Kind == "" || entry.Base.Kind.IsSpecial() {
+			return entry, fmt.Errorf("unsupported sealed base mode %v at %q", mode, change.Rel)
+		}
 		entry.Base.LinkTarget = change.Base.LinkTarget
 		if entry.Base.Kind == layeredfs.EntryRegular {
 			if change.Base.Opaque {
@@ -126,7 +129,10 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 		return entry, nil
 	}
 	mode := fs.FileMode(change.Final.Mode)
-	entry.Kind = sealedEntryKind(mode)
+	entry.Kind = layeredfs.KindFromMode(mode)
+	if entry.Kind == "" || entry.Kind.IsSpecial() {
+		return entry, fmt.Errorf("unsupported sealed mode %v at %q", mode, change.Rel)
+	}
 	entry.Final = layeredfs.ChangeFinalAttr{Mode: mode, Size: change.Final.Size, LinkTarget: change.Final.LinkTarget}
 	if entry.Kind == layeredfs.EntryRegular {
 		body, err := change.Body(change.Final.SHA256)
@@ -138,13 +144,6 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 		}
 	}
 	return entry, nil
-}
-
-func sealedEntryKind(mode fs.FileMode) layeredfs.EntryKind {
-	if mode&fs.ModeSymlink != 0 {
-		return layeredfs.EntrySymlink
-	}
-	return layeredfs.EntryRegular
 }
 
 func hasExplicitParentEntry(layers []layeredfs.ParentLayer, path layeredfs.QualifiedPath) (bool, error) {

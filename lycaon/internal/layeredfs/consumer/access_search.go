@@ -53,8 +53,12 @@ func (e *Engine) LookupPath(_ context.Context, qpath layeredfs.QualifiedPath) (I
 		}
 		return InventoryEntry{}, err
 	}
+	kind := layeredfs.KindFromMode(info.Mode())
+	if kind == "" {
+		return InventoryEntry{}, fmt.Errorf("unsupported entry mode %v at %q", info.Mode(), nq.Rel)
+	}
 	attr := layeredfs.EntryAttr{
-		Layer: layeredfs.LayerTrunk, Kind: entryKindFromMode(info.Mode()),
+		Layer: layeredfs.LayerTrunk, Kind: kind,
 		Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
 	}
 	if e.tracker != nil {

@@ -163,11 +163,18 @@ func (e *Engine) listLiveDirectory(nq layeredfs.QualifiedPath) ([]InventoryEntry
 			continue
 		}
 		info, iErr := de.Info()
-		if iErr != nil {
+		if os.IsNotExist(iErr) {
 			continue
 		}
+		if iErr != nil {
+			return nil, iErr
+		}
+		kind := layeredfs.KindFromMode(info.Mode())
+		if kind == "" {
+			return nil, fmt.Errorf("unsupported entry mode %v at %q", info.Mode(), childRel)
+		}
 		out = append(out, e.attrToInventoryEntry(layeredfs.QualifiedPath{RootID: nq.RootID, Rel: childRel}, layeredfs.EntryAttr{
-			Layer: layeredfs.LayerTrunk, Kind: entryKindFromMode(info.Mode()), Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
+			Layer: layeredfs.LayerTrunk, Kind: kind, Mode: info.Mode(), Size: info.Size(), ModTime: info.ModTime(),
 		}))
 	}
 	sortInventoryEntries(out)
