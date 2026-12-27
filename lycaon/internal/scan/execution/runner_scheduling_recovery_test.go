@@ -14,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/scantest"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,7 +47,7 @@ func TestSettingsDisableCancelsClaimBeforeEngineAdmission(t *testing.T) {
 	probe := &cancellationProbeScanner{started: make(chan struct{}), stopped: make(chan struct{})}
 	runner := NewRunner(store, &scanfixtures.MockRegistry{Scanner: probe}, scanfixtures.DiscardIngester{}, scancfg.DefaultRunnerConfig(), nil)
 	runner.Settings = configuration
-	runner.Snapshots = testSnapshots(t, store)
+	runner.Snapshots = snapshottest.Open(t, store.DB(), t.TempDir())
 	runner.Broker = backgroundwork.New(map[backgroundwork.Resource]backgroundwork.Limits{
 		backgroundwork.ResourceCPU: {Total: 1},
 	})

@@ -69,7 +69,9 @@ func appendRoundHistory(out []recordrelations.WorkerRoundsRow, w workerrecords.W
 		row := base
 		row.Round = int64Ptr(r.Ordinal)
 		row.Settled = int64Ptr(boolInt64(r.SettledAt != ""))
-		row.Changed = int64Ptr(boolInt64(r.CheckpointID != ""))
+		if changed := r.Changed(); changed != nil {
+			row.Changed = int64Ptr(boolInt64(*changed))
+		}
 		row.ResultHandle = strPtr(r.ResultID)
 		row.OverlayId = row.ResultHandle
 		row.CreatedAt = r.CreatedAt

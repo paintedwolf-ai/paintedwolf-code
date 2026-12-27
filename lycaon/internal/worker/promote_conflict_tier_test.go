@@ -79,18 +79,21 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 		"absent": {Kind: layeredfs.EntryAbsent},
 		"large":  {Kind: layeredfs.EntryRegular, SHA256: blob(large)},
 		"unread": {Kind: layeredfs.EntryRegular, SHA256: lost},
+		"opaque": {Kind: layeredfs.EntryRegular, SHA256: blob("a\x00b")},
 		"none":   {},
 		"link":   {Kind: layeredfs.EntrySymlink, LinkTarget: "elsewhere"},
 	}
 	for baseState, baseCapture := range bases {
-		for _, projectState := range []string{"read", "unread", "large", "absent", "link"} {
-			for _, workerState := range []string{"read", "unread", "large", "absent"} {
+		for _, projectState := range []string{"read", "unread", "large", "opaque", "absent", "link"} {
+			for _, workerState := range []string{"read", "unread", "large", "opaque", "encoded", "absent"} {
 				conf := checkpoint.PromotionConflict{Kind: checkpoint.ConflictContentOverlap, Message: "both changed", Base: baseCapture}
 				prim := promotePrimarySnapshot{content: []byte(project), exists: true}
 				conf.TargetObservation.Kind = layeredfs.EntryRegular
 				switch projectState {
 				case "unread":
 					prim = promotePrimarySnapshot{unread: true}
+				case "opaque":
+					prim.content = []byte("c\x00d")
 				case "large":
 					prim.content = []byte(large)
 				case "absent":
@@ -103,6 +106,10 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 					conf.WorkerFinal.SHA256 = blob(worker)
 				case "unread":
 					conf.WorkerFinal.SHA256 = lost
+				case "encoded":
+					conf.WorkerFinal.SHA256 = blob("\xef\xbb\xbf" + worker)
+				case "opaque":
+					conf.WorkerFinal.SHA256 = blob("e\x00f")
 				case "large":
 					conf.WorkerFinal.SHA256 = blob(large)
 				}
@@ -113,7 +120,14 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 				if (got.Reason == promoteReasonUnreadable) != unread {
 					t.Errorf("%s: reason %q", state, got.Reason)
 				}
-				hidden := unread || baseState == "large" || projectState == "large" || workerState == "large"
+				opaque := baseState == "opaque" || projectState == "opaque" || workerState == "opaque"
+				if (got.Reason == api.WorkerPromoteReasonArtifact) != (opaque && !unread) {
+					t.Errorf("%s: reason %q", state, got.Reason)
+				}
+				hidden := unread || opaque || baseState == "large" || projectState == "large" || workerState == "large"
+				if workerState == "encoded" && projectState == "read" && !hidden && (got.Reason != api.WorkerPromoteReasonEncodingChanged || got.Branch != worker) {
+					t.Errorf("%s: reason %q, branch %q", state, got.Reason, got.Branch)
+				}
 				if hidden && got.Base+got.Primary+got.Branch != "" {
 					t.Errorf("%s: shows text beside a version it cannot show", state)
 				}

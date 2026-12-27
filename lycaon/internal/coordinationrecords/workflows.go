@@ -5,7 +5,6 @@ import (
 	"sort"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -29,26 +28,15 @@ func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([
 	}
 
 	if d.WorkflowResolver != nil {
-		bundled, err := d.WorkflowResolver.ListResolved(ctx, d.ActiveRootPath, d.SessionID)
+		resolved, excluded, err := d.WorkflowResolver.ListResolvedWithExcluded(ctx, d.ActiveRootPath, d.SessionID)
 		if err != nil {
 			return nil, nil, err
 		}
-		for _, w := range bundled {
-			appendRow(workflowRowFromSummary("bundled", w))
+		if len(excluded) > 0 {
+			unreadable = true
 		}
-	}
-	if d.WorkflowDrafts != nil && d.SessionID != "" {
-		drafts, err := d.WorkflowDrafts.ListBySession(ctx, d.SessionID)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, rec := range drafts {
-			m, err := workflowdef.ParseManifestYAML([]byte(rec.ManifestYAML))
-			if err != nil {
-				unreadable = true
-				continue
-			}
-			appendRow(workflowRowFromSummary("composed", m.Summary()))
+		for _, w := range resolved {
+			appendRow(workflowRowFromSummary(workflowSourceFromScope(w.Scope), w))
 		}
 	}
 	if d.WorkflowTemplates != nil {
@@ -69,6 +57,17 @@ func (d Deps) readWorkflows(ctx context.Context, req recordrelations.Request) ([
 		return out[i].Id < out[j].Id
 	})
 	return out, d.gap(recordrelations.ReasonUnreadable, unreadable), nil
+}
+
+func workflowSourceFromScope(scope api.WorkflowScope) string {
+	switch scope {
+	case api.WorkflowScopeProject:
+		return "project"
+	case api.WorkflowScopeSession:
+		return "composed"
+	default:
+		return "bundled"
+	}
 }
 
 func workflowRowFromSummary(source string, w api.WorkflowSummary) recordrelations.WorkflowsRow {

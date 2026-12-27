@@ -1,0 +1,141 @@
+package session
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
+	"github.com/lycaon/lycaon/pkg/api"
+)
+
+// WorkerResult keeps path discovery and content reads on the same publication.
+type WorkerResult struct {
+	task     *api.WorkerTask
+	evidence workspace.BranchEvidence
+	store    *checkpoint.Store
+	capture  bool
+}
+
+func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*WorkerResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if task == nil || task.WorkspaceRoot == "" {
+		return nil, errors.New("worker overlay unavailable")
+	}
+	selected, err := selectTaskResult(ctx, task, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	r := &WorkerResult{task: task, evidence: workspace.BranchEvidence{
+		StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots,
+	}}
+	if selected.capture && checkpointID == "" {
+		r.capture = true
+		if len(roots) == 0 {
+			r.evidence.Roots, err = workspace.LoadBranchRoots(task.WorkspaceRoot)
+			if err != nil {
+				return nil, err
+			}
+		}
+		return r, nil
+	}
+	store, manifest, published, err := selected.open(task, checkpointID)
+	if err != nil {
+		return nil, err
+	}
+	if published {
+		return CheckpointResult(task, roots, store, manifest), nil
+	}
+	if !workspace.BranchTreePresent(task.WorkspaceRoot) {
+		return nil, errors.New("worker overlay unavailable")
+	}
+	r.evidence.StartCheckpointID = selected.start
+	return r, nil
+}
+
+// CheckpointResult uses the exact manifest already opened for promotion.
+func CheckpointResult(task *api.WorkerTask, roots []projectroot.RootRef, store *checkpoint.Store, manifest checkpoint.Manifest) *WorkerResult {
+	return &WorkerResult{task: task, store: store, evidence: workspace.BranchEvidence{
+		StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots, Checkpoint: &manifest,
+	}}
+}
+
+func (r *WorkerResult) Live() bool {
+	return r.store == nil && !r.capture
+}
+
+func (r *WorkerResult) Changes(ctx context.Context) (workspace.BranchChanges, error) {
+	if r.capture {
+		changes, err := capturedResultPaths(ctx, r.task)
+		if err != nil {
+			return workspace.BranchChanges{}, err
+		}
+		roots := r.evidence.Roots
+		var paths []string
+		for _, change := range changes {
+			paths = append(paths, projectroot.BaselineDisplayPath(roots, change.RootID, change.ScopeRel))
+		}
+		return workspace.BranchChanges{Roots: roots, Paths: FilterOverlayPromoteCandidatePathsForRoots(roots, paths)}, nil
+	}
+	changes, err := workspace.InspectBranch(ctx, r.task.WorkspaceRoot, workspace.ReviewBranch, r.evidence)
+	if err != nil {
+		return workspace.BranchChanges{}, err
+	}
+	changes.Paths = FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths)
+	return changes, nil
+}
+
+// PublishedBytes distinguishes explicit deletions from paths missing in a publication.
+func (r *WorkerResult) PublishedBytes(ctx context.Context, rootID, rel string) ([]byte, bool, error) {
+	if !r.capture {
+		if r.Live() {
+			return nil, false, errors.New("worker result is not published")
+		}
+		path := layeredfs.QualifiedPath{RootID: rootID, Rel: rel}
+		for _, entry := range r.evidence.Checkpoint.Entries {
+			if entry.Path != path {
+				continue
+			}
+			if entry.Deleted {
+				return nil, false, nil
+			}
+			if entry.Kind != layeredfs.EntryRegular {
+				return nil, false, fmt.Errorf("no regular file for %q in worker checkpoint", rel)
+			}
+			data, err := r.store.ReadBlob(entry.Final.SHA256)
+			return data, err == nil, err
+		}
+		return nil, false, fmt.Errorf("path %q absent from worker checkpoint", rel)
+	}
+	blobs := workspacebaseline.ContentStore(r.task.WorkspaceOverlayPath)
+	overlay, err := workspacebaseline.Open(ctx, r.task.WorkspaceOverlayPath, blobs)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = overlay.Close() }()
+	file, found, err := overlay.LookupIdentity(ctx, r.evidence.Roots, rootID, rel)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found {
+		return nil, false, fmt.Errorf("path %q absent from worker capture", rel)
+	}
+	if file.Deleted {
+		return nil, false, nil
+	}
+	if file.Opaque || file.SHA256 == "" {
+		return nil, false, fmt.Errorf("no captured regular file for %q", rel)
+	}
+	var body bytes.Buffer
+	if err := blobs.CopySHA(ctx, file.SHA256, &body); err != nil {
+		return nil, false, err
+	}
+	return body.Bytes(), true, nil
+}

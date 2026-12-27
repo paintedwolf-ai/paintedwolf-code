@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -28,6 +29,39 @@ type SourceHistory struct {
 	// Tree is optional; without it a worker's overview says it could not compare
 	// the branch with its baseline.
 	Tree SourceTreeReader
+}
+
+// ErrReadViewUnsupported reports that a SourceFileHistory cannot open a
+// consistent read view.
+var ErrReadViewUnsupported = errors.New("source history does not support read views")
+
+// SourceReadViewOpener opens one consistent read view over the ledger.
+type SourceReadViewOpener interface {
+	OpenReadView(ctx context.Context) (*sourceledger.ReadView, error)
+}
+
+// OpenReadView returns a copy of h pinned to one consistent read view of the
+// ledger, together with a close function. It fails if h.Files cannot open a
+// read view.
+func (h SourceHistory) OpenReadView(ctx context.Context) (SourceHistory, func() error, error) {
+	noop := func() error { return nil }
+	opener, ok := h.Files.(SourceReadViewOpener)
+	if !ok {
+		return SourceHistory{}, noop, ErrReadViewUnsupported
+	}
+	rv, err := opener.OpenReadView(ctx)
+	if err != nil {
+		return SourceHistory{}, noop, err
+	}
+	out := h
+	out.Files = rv.History
+	if _, isLedger := h.Comparison.(*sourceledger.Comparisons); isLedger {
+		out.Comparison = rv.Comparisons
+	}
+	if _, isLedger := h.Git.(*sourceledger.Git); isLedger {
+		out.Git = rv.Git
+	}
+	return out, rv.Close, nil
 }
 
 // SourceTree names a worker branch and the manifest sealed when its leg began.

@@ -40,7 +40,8 @@ type Registry struct {
 type WorkerBranches struct {
 	Present bool
 	Bytes   int64
-	// Unavailable counts recorded branches on a volume that is absent right now.
+	// Unavailable counts recorded branches on an absent volume or whose folder
+	// cannot be measured right now.
 	Unavailable int64
 }
 
@@ -126,8 +127,9 @@ type Status struct {
 	// Rebuildable reports whether the host makes the content again.
 	Rebuildable bool
 	Bytes       int64
-	// Unavailable counts entries the bucket records on an absent volume. They
-	// are not in Bytes, and clearing leaves them alone.
+	// Unavailable counts entries the bucket records on an absent volume or whose
+	// folder cannot be measured. They are not in Bytes, and clearing leaves them
+	// alone.
 	Unavailable int64
 }
 
