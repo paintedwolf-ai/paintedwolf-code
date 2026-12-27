@@ -3,8 +3,12 @@
 package backup_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -174,6 +178,7 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			slices.SortFunc(want, func(a, b workspacebaseline.Change) int { return strings.Compare(a.Path, b.Path) })
 
 			opts := backup.CreateOpts{ConfigDir: state, DBPath: filepath.Join(state, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
+			testutil.FailErr(t, "validate live references", backup.ValidateLiveReferences(ctx, database, state))
 			archive1 := filepath.Join(t.TempDir(), "first.zip")
 			_, err = backup.Create(ctx, opts, archive1)
 			testutil.FailErr(t, "first backup", err)
@@ -185,16 +190,7 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			testutil.FailErr(t, "apply first backup", backup.ApplyPending(ctx, restored))
 
 			tree := filepath.Join(restored, filepath.FromSlash(rel))
-			restoredRoots, err := workspace.BranchRootRefs(tree)
-			testutil.FailErr(t, "read restored roots", err)
-			got, supported, err := workspace.BranchTreeChanges(ctx, restored, tree, restoredRoots)
-			if err != nil || !supported {
-				t.Fatalf("restored changes = %v (supported=%t err=%v)", got, supported, err)
-			}
-			slices.SortFunc(got, func(a, b workspacebaseline.Change) int { return strings.Compare(a.Path, b.Path) })
-			if !slices.Equal(got, want) {
-				t.Fatalf("restored changes = %v, want %v", got, want)
-			}
+			assertWorkerChanges(t, restored, tree, want)
 			if verifyRestored != nil {
 				verifyRestored(t, tree)
 			}
@@ -207,6 +203,26 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			archive2 := filepath.Join(t.TempDir(), "second.zip")
 			_, err = backup.Create(ctx, opts2, archive2)
 			testutil.FailErr(t, "second backup after restore", err)
+
+			// Exercise pre-upgrade copy and recovery restore on the restored state.
+			plan, err := db.PlanUpgrade(ctx, restoredDB)
+			testutil.FailErr(t, "plan upgrade", err)
+			testutil.FailErr(t, "capture upgrade recovery", backup.CaptureUpgradeRecovery(ctx, opts2, plan, "1.0.1"))
+			_, err = backup.StageLatestUpgradeRecovery(ctx, backup.StageOpts{ConfigDir: restored, DBPath: restoredDBPath, SQLDB: restoredDB, SchemaVersion: db.SchemaVersion})
+			testutil.FailErr(t, "stage upgrade recovery", err)
+			testutil.FailErr(t, "close restored db", restoredDB.Close())
+			testutil.FailErr(t, "apply upgrade recovery", backup.ApplyPending(ctx, restored))
+			assertWorkerChanges(t, restored, tree, want)
+			if verifyRestored != nil {
+				verifyRestored(t, tree)
+			}
+
+			// Removing the unsealed worker tree from the retained list must be refused.
+			stripped := stripRetainedBranchTrees(t, archive1)
+			_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: t.TempDir(), ArchivePath: stripped, SchemaVersion: db.SchemaVersion})
+			if !errors.Is(err, backup.ErrInvalid) {
+				t.Fatalf("Stage without retained branch tree err = %v, want ErrInvalid", err)
+			}
 		})
 	}
 
@@ -249,4 +265,143 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 			}
 		},
 	)
+
+	runCase(t, "empty_project_unedited",
+		func(t *testing.T, _ string) {},
+		func(t *testing.T, _ string) {},
+		0,
+		func(t *testing.T, tree string) {
+			for label, dir := range map[string]string{
+				"working":  tree,
+				"pristine": enginepaths.PristineTreeForBranchRoot(tree),
+			} {
+				info, err := os.Lstat(dir)
+				testutil.FailErr(t, "stat restored "+label, err)
+				if !info.IsDir() {
+					t.Fatalf("restored %s is not a directory", label)
+				}
+			}
+		},
+	)
+
+	runCase(t, "all_files_deleted",
+		func(t *testing.T, project string) {
+			testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(project, "only.txt"), []byte("gone\n"), 0o644))
+		},
+		func(t *testing.T, root string) {
+			testutil.FailErr(t, "delete only file", os.Remove(filepath.Join(root, "only.txt")))
+		},
+		1,
+		func(t *testing.T, tree string) {
+			info, err := os.Lstat(tree)
+			testutil.FailErr(t, "stat restored working tree", err)
+			if !info.IsDir() {
+				t.Fatalf("restored working tree is not a directory")
+			}
+		},
+	)
+}
+
+func assertWorkerChanges(t *testing.T, state, tree string, want []workspacebaseline.Change) {
+	t.Helper()
+	roots, err := workspace.BranchRootRefs(tree)
+	testutil.FailErr(t, "read restored roots", err)
+	got, supported, err := workspace.BranchTreeChanges(t.Context(), state, tree, roots)
+	if err != nil || !supported {
+		t.Fatalf("restored changes = %v (supported=%t err=%v)", got, supported, err)
+	}
+	slices.SortFunc(got, func(a, b workspacebaseline.Change) int { return strings.Compare(a.Path, b.Path) })
+	if !slices.Equal(got, want) {
+		t.Fatalf("restored changes = %v, want %v", got, want)
+	}
+}
+
+func stripRetainedBranchTrees(t *testing.T, archivePath string) string {
+	t.Helper()
+	raw, err := os.ReadFile(archivePath)
+	testutil.FailErr(t, "read archive", err)
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	testutil.FailErr(t, "open archive", err)
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, entry := range zr.File {
+		rc, openErr := entry.Open()
+		testutil.FailErr(t, "open entry", openErr)
+		data, readErr := io.ReadAll(rc)
+		_ = rc.Close()
+		testutil.FailErr(t, "read entry", readErr)
+		if entry.Name == "manifest.json" {
+			var manifest backup.Manifest
+			testutil.FailErr(t, "decode manifest", json.Unmarshal(data, &manifest))
+			manifest.RetainedBranchTrees = nil
+			data, err = json.MarshalIndent(manifest, "", "  ")
+			testutil.FailErr(t, "encode manifest", err)
+		}
+		w, createErr := zw.Create(entry.Name)
+		testutil.FailErr(t, "create entry", createErr)
+		_, writeErr := w.Write(data)
+		testutil.FailErr(t, "write entry", writeErr)
+	}
+	testutil.FailErr(t, "close archive", zw.Close())
+	dst := filepath.Join(t.TempDir(), "stripped.zip")
+	testutil.FailErr(t, "write stripped archive", os.WriteFile(dst, out.Bytes(), 0o600))
+	return dst
+}
+
+func TestUpgradeRecoveryPreservesLeftoverFolderWithDamagedLayout(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "store.db")
+	state := testbaseline.DataDir(t, database)
+	dbPath := filepath.Join(state, "store.db")
+
+	rel := enginepaths.WorkerBranchesDirName + "/0123456789abcdef/orphan"
+	tree := filepath.Join(state, filepath.FromSlash(rel))
+	metaDir := enginepaths.MetaDirForBranchRoot(tree)
+	testutil.FailErr(t, "mkdir leftover tree", os.MkdirAll(tree, 0o755))
+	testutil.FailErr(t, "mkdir leftover meta", os.MkdirAll(metaDir, 0o755))
+	filePath := filepath.Join(tree, "keep.txt")
+	statePath := filepath.Join(metaDir, enginepaths.WorkerRecord.Name())
+	damagedBytes := []byte("{damaged-json")
+	fileBytes := []byte("untouched-bytes\n")
+	testutil.FailErr(t, "write leftover file", os.WriteFile(filePath, fileBytes, 0o644))
+	testutil.FailErr(t, "write damaged layout", os.WriteFile(statePath, damagedBytes, 0o600))
+
+	opts := backup.CreateOpts{ConfigDir: state, DBPath: dbPath, SQLDB: database, AppVersion: "1.0.0", SchemaUserVersion: db.SchemaVersion}
+	plan, err := db.PlanUpgrade(ctx, database)
+	testutil.FailErr(t, "plan upgrade", err)
+	testutil.FailErr(t, "capture recovery with leftover damaged layout", backup.CaptureUpgradeRecovery(ctx, opts, plan, "1.0.1"))
+
+	// Mutate live files, then restore from the pre-upgrade recovery copy and verify bytes are unchanged.
+	testutil.FailErr(t, "overwrite leftover file", os.WriteFile(filePath, []byte("mutated"), 0o644))
+	testutil.FailErr(t, "overwrite damaged layout", os.WriteFile(statePath, []byte("other"), 0o600))
+	_, err = backup.StageLatestUpgradeRecovery(ctx, backup.StageOpts{ConfigDir: state, DBPath: dbPath, SQLDB: database, SchemaVersion: db.SchemaVersion})
+	testutil.FailErr(t, "stage recovery with leftover damaged layout", err)
+	testutil.FailErr(t, "close db", database.Close())
+	testutil.FailErr(t, "apply recovery with leftover damaged layout", backup.ApplyPending(ctx, state))
+
+	gotFile, err := os.ReadFile(filePath)
+	testutil.FailErr(t, "read restored leftover file", err)
+	if !bytes.Equal(gotFile, fileBytes) {
+		t.Fatalf("restored leftover file = %q, want %q", gotFile, fileBytes)
+	}
+	gotState, err := os.ReadFile(statePath)
+	testutil.FailErr(t, "read restored damaged layout", err)
+	if !bytes.Equal(gotState, damagedBytes) {
+		t.Fatalf("restored damaged layout = %q, want %q", gotState, damagedBytes)
+	}
+
+	// Once a worker job references that folder, the same damaged record must be refused.
+	reopened := testdbfixture.OpenPath(t, dbPath)
+	_, err = reopened.ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,agent_type,prompt,brief,workspace_relpath,created_at)
+		VALUES('orphan',?,'implementer','work','work',?,'2026-01-01T00:00:00Z')`, testdbseed.DefaultProjectID, rel)
+	testutil.FailErr(t, "bind orphan job", err)
+	if err := backup.ValidateLiveReferences(ctx, reopened, state); !errors.Is(err, backup.ErrInvalid) {
+		t.Fatalf("ValidateLiveReferences with damaged job layout err = %v, want ErrInvalid", err)
+	}
+	opts2 := backup.CreateOpts{ConfigDir: state, DBPath: dbPath, SQLDB: reopened, AppVersion: "1.0.0", SchemaUserVersion: db.SchemaVersion}
+	plan2, err := db.PlanUpgrade(ctx, reopened)
+	testutil.FailErr(t, "plan second upgrade", err)
+	if err := backup.CaptureUpgradeRecovery(ctx, opts2, plan2, "1.0.2"); !errors.Is(err, backup.ErrInvalid) {
+		t.Fatalf("CaptureUpgradeRecovery with damaged job layout err = %v, want ErrInvalid", err)
+	}
 }
