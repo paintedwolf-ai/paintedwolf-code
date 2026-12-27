@@ -185,13 +185,14 @@ func (v ResultViews) runScanQuery(ctx context.Context, args map[string]any, tctx
 	} else if view != "" && view != "findings" {
 		return "", fmt.Errorf("view must be findings, groups, or coverage")
 	}
-	var resp *api.ScanQueryResponse
-	var err error
 	if len(scanIDs) > 1 {
-		resp, err = v.queryScanPack(ctx, scanIDs, req)
-	} else {
-		resp, err = coord.Query(ctx, req)
+		packResp, err := v.queryScanPack(ctx, scanIDs, req)
+		if err != nil {
+			return "", scanbase.MapDrilldownReject(err, rejectFmt)
+		}
+		return marshalDrilldownJSON(packResp)
 	}
+	resp, err := coord.Query(ctx, req)
 	if err != nil {
 		return "", scanbase.MapDrilldownReject(err, rejectFmt)
 	}
@@ -258,17 +259,70 @@ func queryFindingGroups(ctx context.Context, coord scanbase.ScanCoordinator, ids
 	})
 }
 
-func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*api.ScanQueryResponse, error) {
+// ScanPackQueryResponse mirrors api.ScanQueryResponse with root_id on each finding.
+type ScanPackQueryResponse struct {
+	ScanID        string                    `json:"scan_id"`
+	Findings      []ScanPackFinding         `json:"findings,omitempty"`
+	Guidance      []api.ScanGuidanceSummary `json:"guidance"`
+	TotalMatch    int                       `json:"total_match"`
+	Truncated     bool                      `json:"truncated,omitempty"`
+	NextCursor    string                    `json:"next_cursor,omitempty"`
+	FixedFindings []api.SecurityFinding     `json:"fixed_findings,omitempty"`
+}
+
+func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req scanbase.QueryRequest) (*ScanPackQueryResponse, error) {
 	records, err := loadScanPackRecords(ctx, v.Reads, scanIDs)
 	if err != nil {
 		return nil, err
 	}
-	findings, guidance, err := aggregateScanPack(ctx, v.Reads, records)
+	rootIDs := resolvePackRootIDs(ctx, v.FullPasses, records)
+	folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 	if err != nil {
 		return nil, err
 	}
-	req.ScanID = scanPackIdentity(scanIDs)
-	return scanbase.QuerySecurityFindings(req.ScanID, findings, guidance, req)
+	packID := scanPackIdentity(scanIDs)
+	req.ScanID = packID
+
+	var (
+		allTagged []ScanPackFinding
+		allPlain  []api.SecurityFinding
+	)
+	for _, folder := range folders {
+		for _, f := range scanbase.FilterAndDedupeFindings(folder.Findings, req) {
+			allTagged = append(allTagged, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
+			allPlain = append(allPlain, f)
+		}
+	}
+	if len(allTagged) > 0 {
+		start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
+		if err != nil {
+			return nil, err
+		}
+		return &ScanPackQueryResponse{
+			ScanID:     packID,
+			Findings:   allTagged[start:end],
+			Guidance:   scanbase.GuidanceForFindings(allPlain[start:end], guidance),
+			TotalMatch: len(allTagged),
+			Truncated:  truncated,
+			NextCursor: nextCursor,
+		}, nil
+	}
+	matchedGuidance := scanbase.GuidanceForFindings(nil, guidance)
+	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(matchedGuidance))
+	if err != nil {
+		return nil, err
+	}
+	pageGuidance := matchedGuidance[start:end]
+	if pageGuidance == nil {
+		pageGuidance = []api.ScanGuidanceSummary{}
+	}
+	return &ScanPackQueryResponse{
+		ScanID:     packID,
+		Guidance:   pageGuidance,
+		TotalMatch: len(matchedGuidance),
+		Truncated:  truncated,
+		NextCursor: nextCursor,
+	}, nil
 }
 
 func marshalDrilldownJSON(v any) (string, error) {
