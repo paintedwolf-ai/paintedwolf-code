@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +15,11 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/command"
+	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // TestRefusalStatesWhatItKeptFromStarting runs whole commands: the refusal
@@ -313,5 +317,55 @@ func TestWaitPassesOnTheJobsRefusal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStatementStopDeliversOneDiagnostic(t *testing.T) {
+	for route, tool := range map[string]string{"native": "head", "hosted": ""} {
+		for _, stage := range []string{"admission", "refused", "failed", "already printed"} {
+			t.Run(route+"/"+stage, func(t *testing.T) {
+				const printed = "partial input\n"
+				code := policycode.CommandOperandInvalid
+				reject := func() error {
+					return toolrejection.RejectInvalidArguments(code, map[string]any{"operand_reason": "arguments"})
+				}
+				invoked := false
+				f := programtest.New(t, programtest.Options{Natives: func(string) map[string]command.NativeOperation {
+					op := firstLineOperation()
+					op.Tool = tool
+					prepare := op.Prepare
+					op.Prepare = func(ctx context.Context, paths *projectpaths.ProgramPaths, d commandprogram.Dispatch, req commandprogram.OperationRequest) (command.NativePrepared, error) {
+						p, err := prepare(ctx, paths, d, req)
+						if stage == "admission" {
+							p.CheckAdmission = func(context.Context) error { return reject() }
+						}
+						p.Invoke = func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+							invoked = true
+							result := toolcontract.ProducerResult{Terminal: toolcontract.ProducerFailed, Status: 1, StopCode: code, EffectCertainty: toolcontract.EffectNone}
+							if stage == "refused" {
+								result.Terminal = toolcontract.ProducerRefused
+							}
+							if stage == "already printed" {
+								if _, err := io.WriteString(streams.Error, printed); err != nil {
+									return result, err
+								}
+							}
+							return result, reject()
+						}
+						return p, err
+					}
+					return map[string]command.NativeOperation{"head": op}
+				}})
+				raw, err := f.Call(t, t.Context(), "head -n 1; printf unreachable")
+				testutil.FailErr(t, "run stopped command", err)
+				out := decodeOutcome(t, raw)
+				if invoked != (stage != "admission") || out.Refusal == nil || out.Refusal.Code != code.String() || out.Stdout != "" || strings.Count(out.Stderr, "\n") != 1 {
+					t.Fatalf("invoked=%v, outcome=%s", invoked, raw)
+				}
+				if stage == "already printed" && out.Stderr != printed {
+					t.Fatalf("producer diagnostic changed: %q", out.Stderr)
+				}
+			})
+		}
 	}
 }

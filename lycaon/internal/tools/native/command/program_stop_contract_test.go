@@ -377,20 +377,28 @@ type bgStopTestDispatch struct {
 	forked   int
 	released int
 	ranSleep atomic.Int32
+	pub      commandprogram.OutputPublication
 }
 
-func (d *bgStopTestDispatch) Invoke(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *bgStopTestDispatch) Files() commandprogram.FrameFiles {
+	return commandprogram.FrameFiles{
+		FileIO: commandprogram.FileIO{Publication: d.pub},
+		Globs:  bgStopTestFiles{},
+	}
+}
+
+func (d *bgStopTestDispatch) Invoke(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if len(req.Argv) > 0 && req.Argv[0].Value == "sleep" {
 		d.ranSleep.Add(1)
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+	return commandprogram.Produced(toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil)
 }
 
-func (d *bgStopTestDispatch) Launch(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *bgStopTestDispatch) Launch(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if len(req.Argv) > 0 && req.Argv[0].Value == "sleep" {
 		d.ranSleep.Add(1)
 	}
-	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
+	return commandprogram.Produced(toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil)
 }
 
 func (d *bgStopTestDispatch) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
@@ -407,8 +415,8 @@ func (d *bgStopTestDispatch) Fork(context.Context) (commandprogram.Dispatch, fun
 	}, nil
 }
 
-func (*bgStopTestDispatch) InvokeEvaluator(ctx context.Context, _ commandprogram.OperationRequest, streams commandprogram.Streams, fn func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
-	return fn(ctx, streams)
+func (*bgStopTestDispatch) InvokeEvaluator(ctx context.Context, _ commandprogram.OperationRequest, streams commandprogram.Streams, fn func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
+	return commandprogram.Produced(fn(ctx, streams))
 }
 
 type bgStopTestStaged struct {
@@ -508,8 +516,8 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	testutil.FailErr(t, "snapshot program", err)
 	t.Cleanup(func() { _ = lease.Close() })
 
-	dispatch := &bgStopTestDispatch{}
 	pub := &bgStopTestPublication{dir: dir, stagedPath: stagedPath}
+	dispatch := &bgStopTestDispatch{pub: pub}
 	waits := &bgStopTestWaits{}
 	root := toolcontract.OperationInvocation{
 		Kind:          toolcontract.ProgramChildInvocation,
@@ -525,8 +533,6 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 		Invocation:  root,
 		Dispatch:    dispatch,
 		Binder:      commandprogram.CatalogBinder{},
-		Files:       bgStopTestFiles{},
-		Publication: pub,
 		Supervision: runSupervision{ProgramSupervisor: supervisor, run: &programRun{source: source}},
 		Waits:       waits,
 		Memory:      memory,

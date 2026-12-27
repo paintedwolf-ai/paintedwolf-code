@@ -120,7 +120,7 @@ Source history, the logical-file model behind Walk, lives in [Files live layer](
 The files are the authority. Two readers answer questions about them, and both report incomplete answers.
 
 - **What is declared where:** ask [`sourcecatalog`](../lycaon/internal/sourcecatalog/). Its `declindex` keeps the declaration inventory and decides whether it is current ([Search](search.md#symbol-leg)).
-- **What calls, uses or changed what:** ask a [chat database](chat-databases.md) in SQL. Under [`howl`](../lycaon/internal/howl/), `workspace` decides which database a name means and which changes need review, and `shell` runs SQL and decides what commits. [`sourcegraph`](../lycaon/internal/sourcegraph/) decides what a call or reference resolves to and which evidence is missing, from the syntax facts [`sourceparse`](../lycaon/internal/sourceparse/) extracts.
+- **What calls, uses or changed what:** ask a [chat database](chat-databases.md) in SQL. Under [`howl`](../lycaon/internal/howl/), `workspace` decides which database a name means and who can use it, and `shell` runs SQL and decides what commits. [`sourcegraph`](../lycaon/internal/sourcegraph/) decides what a call or reference resolves to and which evidence is missing, from the syntax facts [`sourceparse`](../lycaon/internal/sourceparse/) extracts.
 
 ### Host fact contract
 

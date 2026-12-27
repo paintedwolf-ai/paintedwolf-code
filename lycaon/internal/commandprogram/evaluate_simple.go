@@ -74,7 +74,7 @@ func ResolveCommand(argv Fields) (toolcontract.CommandSpecification, bool, error
 func (f *frame) expandWords(ctx context.Context, words []commandsurface.DeferredWord) (Fields, error) {
 	var out Fields
 	for _, word := range words {
-		fields, err := f.e.expander.ExpandFields(ctx, f.scope(), word)
+		fields, err := f.state.expander.ExpandFields(ctx, f.scope(), word)
 		if err != nil {
 			return nil, err
 		}
@@ -272,18 +272,10 @@ func checkUnsetExternalCredentialSlots(f *frame, s commandsurface.Statement, fie
 }
 
 func (f *frame) predicates() PredicateRuntime {
-	runtime := f.e.ports.Predicates
-	runtime.Expansion, runtime.Scope = f.e.expander, f.scope()
-	if frame, ok := f.state.dispatch.(FramePredicates); ok {
-		runtime.Files = frame.PredicateFiles()
+	return PredicateRuntime{
+		Expansion: f.state.expander, Scope: f.scope(), Files: f.state.dispatch.Files().Predicates,
+		Memory: f.e.ports.Memory, Patterns: NativePredicatePatterns{Memory: f.e.ports.Memory},
 	}
-	if runtime.Memory == nil && !runtime.LocalBoundsOnly {
-		runtime.Memory = f.e.ports.Memory
-	}
-	if runtime.Patterns == nil {
-		runtime.Patterns = NativePredicatePatterns{Memory: runtime.Memory, LocalBoundsOnly: runtime.LocalBoundsOnly}
-	}
-	return runtime
 }
 
 func (f *frame) testExpression(ctx context.Context, s commandsurface.Statement, c commandsurface.TestExpression) error {
@@ -327,7 +319,7 @@ func (f *frame) inProcess(ctx context.Context, s commandsurface.Statement, name 
 	if err != nil && result.Validate() != nil {
 		result = ownerResult(err)
 	}
-	return f.settle(ctx, child, result, err)
+	return f.settle(ctx, child, CallOutcome{Producer: result}, err)
 }
 
 // dispatch hands one bound native operation, or a confined external program,
@@ -398,11 +390,11 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 	defer releaseEnvironment()
 	request := OperationRequest{Wait: f.wait, Invocation: child.inv, OperationID: operation, Statement: s, Argv: fields, Environment: environment, UnresolvedEnvironment: unresolved, EffectMode: effectMode(spec, native), Gap: gap, StreamPreparation: f.streamsFor(s),
 		Process: ChildProcess{Limits: f.state.limits.pinned(), Times: f.times}}
-	var result toolcontract.ProducerResult
+	var call CallOutcome
 	if !launches && gap == nil {
-		result, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
-		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && result.Status == 0); syncErr != nil {
-			child.settle(ctx, result, errors.Join(err, syncErr))
+		call, err = f.state.dispatch.Invoke(ctx, request, f.io.streams)
+		if syncErr := f.syncDirectory(ctx, spec.Name == "cd" && err == nil && call.Producer.Status == 0); syncErr != nil {
+			child.settle(ctx, call.Producer, errors.Join(err, syncErr))
 			return f.expansionRefusal(ctx, s.SyntaxLocation, syncErr)
 		}
 	} else {
@@ -410,10 +402,10 @@ func (f *frame) dispatch(ctx context.Context, s commandsurface.Statement, fields
 			child.close(ctx)
 			return err
 		}
-		result, err = f.state.dispatch.Launch(ctx, request, f.io.streams)
+		call, err = f.state.dispatch.Launch(ctx, request, f.io.streams)
 		f.e.release("concurrent_processes", 1)
 	}
-	return f.settle(ctx, child, result, err)
+	return f.settle(ctx, child, call, err)
 }
 
 // effectMode names the catalog mode when the command has exactly one; otherwise
@@ -428,7 +420,8 @@ func effectMode(spec toolcontract.CommandSpecification, native bool) string {
 // settle records an owner's result. An ordinary failure with a diagnostic stays
 // handleable; refusal, interruption, owner stops and invalid results latch and
 // return the owner's own error so its rejection code reaches feedback.
-func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract.ProducerResult, err error) error {
+func (f *frame) settle(ctx context.Context, child *childRun, call CallOutcome, err error) error {
+	result := call.Producer
 	var streamLimit *StreamLimitError
 	if errors.As(err, &streamLimit) {
 		loc := commandsurface.SyntaxLocation{ID: commandsurface.NodeID(child.inv.Identity.NodeID), Span: child.inv.Span}
@@ -437,16 +430,19 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 		return refusal
 	}
 	if invalid := result.Validate(); invalid != nil {
-		child.settle(ctx, result, errors.Join(err, invalid))
 		_ = f.state.latch.Record(child.inv.Identity.ExecutionID, result, true)
+		child.settle(ctx, result, errors.Join(err, invalid))
 		return errors.Join(err, invalid)
 	}
-	child.settle(ctx, result, err)
-	f.publish.mark(result.PublicationEligible)
+	call = call.Checked(err)
+	f.publish.mark(call.OutputPublishable())
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
-	cause := interruptionCause(ctx, f.producerPipe, result, err)
-	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, result, true, false, cause)
+	control := call.Control()
+	cause := interruptionCause(ctx, f.producerPipe, control, err)
+	// Preserve an interruption or refusal before closing a child whose receipt failed.
+	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, control, true, false, cause)
+	child.settle(ctx, result, err)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
 			return err
@@ -561,12 +557,12 @@ func (f *frame) exportDeclaration(ctx context.Context, s commandsurface.Statemen
 			return err
 		}
 		for _, word := range c.Words {
-			field, err := f.e.expander.ExpandScalarField(ctx, g.scope(), word)
+			field, err := g.state.expander.ExpandScalarField(ctx, g.scope(), word)
 			if err != nil {
 				return err
 			}
 			if name, val, hasValue := strings.Cut(field.Value, "="); hasValue {
-				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.e.expander.missingFolder(field.SliceFrom(len(name) + 1))})
+				assigns = append(assigns, assignment{loc: word.SyntaxLocation, name: name, value: val, missingFolder: g.state.expander.missingFolder(field.SliceFrom(len(name) + 1))})
 			} else {
 				names = append(names, assignment{loc: word.SyntaxLocation, name: name})
 			}

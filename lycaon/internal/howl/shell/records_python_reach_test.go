@@ -199,7 +199,7 @@ func TestRecordsGitRelationsRemainReadOnlyInWritableDatabase(t *testing.T) {
 		lease.Initialized = func(context.Context) error { return nil }
 		_, err := shell.Run(t.Context(), shell.Invocation{
 			Args: []string{"root.db", sql}, Broker: &reachBrokerStub{leases: map[string]*shell.Lease{"root.db": lease}},
-			Budget: unlimitedBudget{}, OperationID: "write", AdmitWrite: func(context.Context, shell.Write) error { return nil },
+			Budget: unlimitedBudget{}, OperationID: "write",
 		})
 		if shell.Kind(err) != shell.RecordsReadOnly {
 			t.Errorf("%s: kind=%q err=%v, want RecordsReadOnly", sql, shell.Kind(err), err)

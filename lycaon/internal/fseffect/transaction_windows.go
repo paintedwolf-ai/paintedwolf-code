@@ -325,10 +325,10 @@ func stageReplace(req ReplaceRequest, inject func(stage) error) (*Replacement, R
 				return result, fmt.Errorf("reviewed staging changed: %w", err)
 			}
 		}
-		if req.noReplace {
+		if req.NoReplace {
 			if err := renameWindowsEntry(windows.Handle(tmp.Fd()), parent.handle, parent.name, false); err != nil {
 				if errors.Is(err, windows.ERROR_ALREADY_EXISTS) || errors.Is(err, windows.ERROR_FILE_EXISTS) || errors.Is(err, os.ErrExist) {
-					return result, fmt.Errorf("commit exclusive create: %w", os.ErrExist)
+					return result, ErrDestinationExists
 				}
 				return result, fmt.Errorf("commit exclusive create: %w", err)
 			}
@@ -454,11 +454,15 @@ func Remove(req RemoveRequest) error {
 		return err
 	}
 	defer parent.close()
-	if req.LinkSHA256 != "" {
-		if req.BeforeCommit != nil {
-			return fmt.Errorf("conditional link removal requires LinkSHA256")
-		}
+	if err := req.validate(); err != nil {
+		return err
+	}
+	if req.Kind == RemoveLink {
 		return removeWindowsLinkConditionally(parent, req.LinkSHA256)
+	}
+	options := uint32(windows.FILE_NON_DIRECTORY_FILE)
+	if req.Kind == RemoveFolder {
+		options = windows.FILE_DIRECTORY_FILE
 	}
 	share := uint32(windows.FILE_SHARE_READ)
 	access := uint32(windows.DELETE | windows.FILE_READ_ATTRIBUTES)
@@ -468,7 +472,7 @@ func Remove(req RemoveRequest) error {
 		access |= windows.FILE_GENERIC_READ
 	}
 	handle, err := ntOpenRelativeShared(parent.handle, parent.name,
-		access, windows.FILE_OPEN, 0, share)
+		access, windows.FILE_OPEN, options, share)
 	if err != nil {
 		return err
 	}
@@ -565,9 +569,9 @@ func relocateEntry(source, destination Location, replace, syncParents bool, expe
 		return nil
 	}
 	if err := windows.FlushFileBuffers(from.handle); err != nil {
-		return err
+		return afterRename(err)
 	}
-	return windows.FlushFileBuffers(to.handle)
+	return afterRename(windows.FlushFileBuffers(to.handle))
 }
 
 // UpdateMode applies a guarded permission transition without reparse traversal.

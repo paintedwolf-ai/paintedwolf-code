@@ -70,7 +70,6 @@ var approvalTargetRegistry = []approvalTargetSpec{
 	{Kind: api.ApprovalTargetKindCredentialStore, Axis: axisAction},
 	{Kind: api.ApprovalTargetKindProcess, Axis: axisAction},
 	{Kind: api.ApprovalTargetKindProcessInventory, Axis: axisAction},
-	{Kind: api.ApprovalTargetKindRecords, Axis: axisAction},
 }
 
 var approvalTargetIndex = buildApprovalTargetIndex()

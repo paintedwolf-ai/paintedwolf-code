@@ -21,11 +21,11 @@ describe("cache-settings-copy", () => {
   });
 
   it("reads what a clear loses from the host, never from the group", () => {
-    for (const id of ["fetch_cache", "investigations"] as const) {
+    for (const id of ["fetch_cache", "session_scratch"] as const) {
       expect(cacheClearBucketConfirm({ id, rebuildable: true })).not.toBe(cacheClearBucketConfirm({ id, rebuildable: false }));
     }
     const listed = (rebuildable: boolean) => cacheClearAllConfirm([
-      { id: "fetch_cache", rebuildable }, { id: "investigations", rebuildable: !rebuildable },
+      { id: "fetch_cache", rebuildable }, { id: "session_scratch", rebuildable: !rebuildable },
     ]);
     const label = cacheBucketCopy("fetch_cache").label;
     expect(listed(true).indexOf(label)).toBeLessThan(listed(false).indexOf(label));

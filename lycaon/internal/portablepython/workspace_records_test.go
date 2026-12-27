@@ -52,7 +52,6 @@ func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bo
 			RecordReaders: b.recordsReaders,
 			Reach:         b.reach,
 			Validate:      func(context.Context) error { return nil },
-			Authorize:     func(context.Context, string) error { return nil },
 			Close:         func() error { return nil },
 		}, nil
 	case "root.db":
@@ -68,12 +67,6 @@ func (b *recordsGuestBroker) Open(_ context.Context, operand string, readonly bo
 			RecordReaders: b.rootReaders,
 			Reach:         b.reach,
 			Validate: func(context.Context) error {
-				if b.rootRemoved.Load() {
-					return workspace.ErrUnavailable
-				}
-				return nil
-			},
-			Authorize: func(context.Context, string) error {
 				if b.rootRemoved.Load() {
 					return workspace.ErrUnavailable
 				}

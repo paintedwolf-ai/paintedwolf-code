@@ -202,7 +202,7 @@ func TestBrokerNeverAdoptsOrdinaryOrStalePaths(t *testing.T) {
 	if !lease.ReadOnly || pins != 1 {
 		t.Fatal("missing private read pin")
 	}
-	if err := lease.Authorize(t.Context(), f.Entries()[1].Key); err != nil {
+	if err := f.Authorize(t.Context(), f.Entries()[1].Key); err != nil {
 		testutil.FailErr(t, "authorize", err)
 	}
 	r.Roots = nil

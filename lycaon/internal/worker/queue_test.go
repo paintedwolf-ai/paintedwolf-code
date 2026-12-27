@@ -114,7 +114,7 @@ func TestDatabaseWorkerEligibility(t *testing.T) {
 	}
 	for _, status := range api.AllWorkerStatusValues() {
 		job.Status = string(status)
-		want := status == api.WorkerStatusRunning || status == api.WorkerStatusComplete
+		want := status == api.WorkerStatusRunning
 		if valid(job) != want {
 			t.Errorf("assignment status %s eligible, want %v", status, want)
 		}

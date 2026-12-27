@@ -33,8 +33,7 @@ func TestStageExternalVersionArgsPathBoundaries(t *testing.T) {
 	vPlain, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
 	testutil.FailErr(t, "resolve a.txt", err)
 
-	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
-	authCtx := allowAll.context(tctx)
+	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
 
 	spellings := []struct {
 		name   string
@@ -56,7 +55,7 @@ func TestStageExternalVersionArgsPathBoundaries(t *testing.T) {
 		for _, sp := range spellings {
 			for _, rel := range escapes {
 				arg := sp.prefix + rel
-				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", arg})
+				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", arg})
 				testutil.FailErr(t, "stage "+sp.name+" "+rel, err)
 				cleanup()
 				if argv[1] != arg {
@@ -79,7 +78,7 @@ func TestStageExternalVersionArgsPathBoundaries(t *testing.T) {
 			struct{ name, arg string }{"abs-double-slash", outputDir + "//" + rel},
 		)
 		for _, tc := range cases {
-			argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", tc.arg})
+			argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", tc.arg})
 			testutil.FailErr(t, "stage ordinary "+tc.name, err)
 			data, readErr := os.ReadFile(argv[1])
 			cleanup()
@@ -122,14 +121,13 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 	vSpaced, err := store.History.ResolveHead(ctx, "p1", sourcebranch.Trunk, "r1", "b.txt ")
 	testutil.FailErr(t, "resolve b.txt ", err)
 
-	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
-	authCtx := allowAll.context(tctx)
+	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
 
 	t.Run("reserved versions directories cannot be read even after prior materialization", func(t *testing.T) {
 		// Materialize a real file under outputDir/versions/<v>/app/a.txt first,
 		// as happens when an earlier read materializes a version into @output.
-		auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, authCtx)
-		matPath, _, err := sourcerelations.MaterializeVersionFile(ctx, authCtx, auth, outputDir, "versions/"+vPlain.VersionID+"/app/a.txt")
+		auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, tctx)
+		matPath, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/"+vPlain.VersionID+"/app/a.txt")
 		testutil.FailErr(t, "materialize prior version under outputDir", err)
 		if _, statErr := os.Stat(matPath); statErr != nil {
 			t.Fatalf("expected prior materialized file to exist at %q: %v", matPath, statErr)
@@ -147,7 +145,7 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 		} {
 			for _, rel := range reservedRels {
 				arg := sp.prefix + rel
-				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"ls", arg})
+				argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"ls", arg})
 				testutil.FailErr(t, "stage reserved "+sp.name+" "+rel, err)
 				if argv[1] == arg {
 					cleanup()
@@ -174,7 +172,7 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 
 		// Asking for "a.txt " when only "a.txt" exists must not resolve to "a.txt".
 		missingArg := "@output/versions/" + vPlain.VersionID + "/app/a.txt "
-		argvMissing, cleanupMissing, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", missingArg})
+		argvMissing, cleanupMissing, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", missingArg})
 		testutil.FailErr(t, "stage missing trailing-space name", err)
 		defer cleanupMissing()
 		if argvMissing[1] == missingArg {
@@ -189,7 +187,7 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 
 		// Asking for "b.txt " when "b.txt " exists must stage its exact bytes.
 		presentArg := "@output/versions/" + vSpaced.VersionID + "/app/b.txt "
-		argvPresent, cleanupPresent, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", presentArg})
+		argvPresent, cleanupPresent, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", presentArg})
 		testutil.FailErr(t, "stage present trailing-space name", err)
 		data, readErr := os.ReadFile(argvPresent[1])
 		cleanupPresent()
@@ -201,7 +199,7 @@ func TestStageExternalVersionArgsReservedAndExactNames(t *testing.T) {
 
 	t.Run("missing version inside versions still gives nonexistent staged path", func(t *testing.T) {
 		arg := "@output/versions/" + vPlain.VersionID + "/app/does-not-exist.txt"
-		argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, authCtx, []string{"cat", arg})
+		argv, cleanup, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, tctx, []string{"cat", arg})
 		testutil.FailErr(t, "stage missing version", err)
 		defer cleanup()
 		if argv[1] == arg {

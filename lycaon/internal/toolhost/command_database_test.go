@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -23,14 +24,13 @@ import (
 	"github.com/lycaon/lycaon/internal/repomap"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scan"
-	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/sourceparse"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 	"github.com/lycaon/lycaon/internal/tsparse/tsparsetest"
@@ -241,6 +241,59 @@ func TestDatabaseAnalysisCohortSurvivor(t *testing.T) {
 	})
 }
 
+func TestDatabaseWriteUsesCommandInput(t *testing.T) {
+	for _, form := range []string{"literal", "stdin", "substitution"} {
+		t.Run(form, func(t *testing.T) {
+			f, _, _, _ := recordsFixture(t, []string{"root"})
+			const command = `sqlite3 "$db/root.db"`
+			if got := callComposedProgram(t, f, command+` 'CREATE TABLE work(id INTEGER); INSERT INTO work VALUES (1),(2);'`); got.Status != 0 {
+				t.Fatalf("seed rows: %+v", got)
+			}
+			const statement = "DELETE FROM work WHERE id = 1"
+			source := command + " '" + statement + "'"
+			if form != "literal" {
+				testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(f.Dir, "delete.sql"), []byte(statement), 0600))
+				source = command + " < delete.sql"
+				if form == "substitution" {
+					source = command + ` "$(cat delete.sql)"`
+				}
+			}
+			if got := callComposedProgram(t, f, source); got.Status != 0 {
+				t.Fatalf("delete: %+v", got)
+			}
+			if got := callComposedProgram(t, f, command+` 'SELECT id FROM work'`); got.Status != 0 || got.Stdout != "2\n" {
+				t.Fatalf("only row 2 should remain: %+v", got)
+			}
+		})
+	}
+}
+
+func TestDatabaseRequiresUTF8Input(t *testing.T) {
+	f, _, _, _ := recordsFixture(t, []string{"root"})
+	const command = `sqlite3 "$db/root.db"`
+	if got := callComposedProgram(t, f, command+` "CREATE TABLE work(name TEXT); INSERT INTO work VALUES ('é東京�');"`); got.Status != 0 {
+		t.Fatalf("seed row: %+v", got)
+	}
+	run := func(input string, reason shell.ErrorKind) {
+		t.Helper()
+		testutil.FailErr(t, "write input", os.WriteFile(filepath.Join(f.Dir, "input.sql"), []byte("SELECT 1;\n"+input), 0600))
+		got := callComposedProgram(t, f, command+" < input.sql")
+		if got.Status == 0 || got.Refusal == nil || got.Refusal.Details["database_reason"] != string(reason) || got.Refusal.Details["database_line"] != float64(2) {
+			t.Errorf("input %q: want %s, got %+v", input, reason, got)
+		}
+	}
+	for _, bad := range []string{"\xff", "\xfe"} {
+		run("DELETE FROM work WHERE name = '"+bad+"'", shell.Syntax)
+		run(".parameter set :name '"+bad+"'\nDELETE FROM work WHERE name = :name", shell.Syntax)
+	}
+	if got := callComposedProgram(t, f, command+` 'SELECT name FROM work'`); got.Status != 0 || got.Stdout != "é東京�\n" {
+		t.Fatalf("unexpected change after rejected input: %+v", got)
+	}
+	if got := callComposedProgram(t, f, command+` "DELETE FROM work WHERE name = 'é東京�' RETURNING name"`); got.Status != 0 || got.Stdout != "é東京�\n" {
+		t.Fatalf("valid non-ASCII delete: %+v", got)
+	}
+}
+
 // A profile pinned for a scan cannot authorize later page delivery. Drive
 // the host and guest boundary through the same broker as command, including
 // saved rows that need no further source reads.
@@ -299,17 +352,15 @@ func TestDatabaseBrokerReadRevocation(t *testing.T) {
 		{ID: "root", Label: "root", Path: f.Dir, IsPrimary: true},
 		{ID: "peer", Label: "peer", Path: peer},
 	}
-	approvalGate := settings.NewRuleApprovalGate(nil, settingstest.EmptySources())
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{Agent: "fixture", ProjectID: "p", SessionID: f.Session},
 		Source:   tools.InvocationSource{Roots: roots, ActiveRootID: "root", SourceWorkspaceKind: api.SourceWorkspaceKindProject},
-		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: approvalGate, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: f.ScratchDir, SessionOutputDir: f.OutputDir},
 	}
 	f.Configure = func(c *tools.ToolContext) {
 		c.Source.Roots = roots
 		c.Source.ActiveRootID = "root"
 		c.Host.Databases = frame
-		c.Host.RecordsApprovalGate = approvalGate
 	}
 	seed := callComposedProgram(t, f, `sqlite3 "$db/root.db" "CREATE TABLE saved(i INTEGER); INSERT INTO saved VALUES (1),(2);"`)
 	if seed.Status != 0 {
@@ -375,6 +426,86 @@ func (s *closingSink) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func TestDatabaseTransactionEnd(t *testing.T) {
+	const command = `sqlite3 "$db/root.db" `
+	for _, earlier := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, body, output, saved string
+			stops                     bool
+		}{
+			{"end", "INSERT INTO work VALUES (2) RETURNING id;", "", "", true},
+			{"quit", "INSERT INTO work VALUES (2) RETURNING id;\n.quit\nCOMMIT;", "", "", true},
+			{"rollback", "INSERT INTO work VALUES (2) RETURNING id; ROLLBACK;", "", "", false},
+			{"savepoint", "INSERT INTO work VALUES (2) RETURNING id; SAVEPOINT s; INSERT INTO work VALUES (3) RETURNING id; ROLLBACK TO s; COMMIT;", "2\n", "2\n", false},
+			{"split", "INSERT INTO work VALUES (2) RETURNING id;' 'COMMIT;", "2\n", "2\n", false},
+			{"read", "SELECT 7;", "7\n", "", false},
+		} {
+			t.Run(fmt.Sprintf("%s/earlier=%t", tc.name, earlier), func(t *testing.T) {
+				f, _, _, _ := recordsFixture(t, []string{"root"})
+				if seed := callComposedProgram(t, f, command+"'CREATE TABLE work(id INTEGER);'"); seed.Status != 0 {
+					t.Fatalf("create table: %+v", seed)
+				}
+				prefix, saved, commits := "", "", 0
+				if earlier {
+					prefix, saved, commits = "INSERT INTO work VALUES (1);\n", "1\n", 1
+				}
+				got := callComposedProgram(t, f, command+"'"+prefix+"BEGIN;\n"+tc.body+"'")
+				if got.Stdout != tc.output || got.UncertainEffects != 0 {
+					t.Errorf("transaction output or certainty: %+v", got)
+				}
+				if tc.stops {
+					if got.Status == 0 || got.Refusal == nil || got.Refusal.Code != policycode.CommandDatabaseStopped.String() || got.CompletedEffects != commits {
+						t.Errorf("expected stop with %d saved effects: %+v", commits, got)
+					} else {
+						d := got.Refusal.Details
+						if d["database_reason"] != string(shell.UncommittedTransaction) ||
+							d["database_commits"] != float64(commits) || d["database_resume_line"] != float64(commits+1) ||
+							d["database_resume_text"] != "`BEGIN`" || d["database_resume_saved"] != nil ||
+							(earlier && d["database_generation"] != float64(2)) || (!earlier && d["database_generation"] != nil) {
+							t.Errorf("saved state and resume position: %+v", d)
+						}
+					}
+				} else if got.Status != 0 || got.Refusal != nil {
+					t.Errorf("unexpected transaction stop: %+v", got)
+				}
+				check := callComposedProgram(t, f, command+"'SELECT id FROM work ORDER BY id;'")
+				if check.Status != 0 || check.Stdout != saved+tc.saved {
+					t.Fatalf("saved rows: %+v, want %q", check, saved+tc.saved)
+				}
+			})
+		}
+	}
+}
+
+func TestDatabaseRollbackRowLimit(t *testing.T) {
+	const command = `sqlite3 "$db/root.db" `
+	for _, rollback := range []string{"ROLLBACK", "ROLLBACK TO s"} {
+		t.Run(rollback, func(t *testing.T) {
+			f, _, _, _ := recordsFixture(t, []string{"root"})
+			end := ""
+			if rollback == "ROLLBACK TO s" {
+				end = "COMMIT;"
+			}
+			got := callComposedProgram(t, f, command+`'CREATE TABLE work(id INTEGER);
+BEGIN;
+SAVEPOINT s;
+INSERT INTO work VALUES (1);
+WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<10000) SELECT x FROM n;
+`+rollback+`;
+INSERT INTO work VALUES (2) RETURNING id;
+SELECT sum(id) FROM work;
+`+end+"'")
+			if got.Status != 0 || got.Stdout != "2\n2\n" {
+				t.Errorf("after discarding pending rows: status=%d output bytes=%d refusal=%+v", got.Status, len(got.Stdout), got.Refusal)
+			}
+			check := callComposedProgram(t, f, command+"'SELECT id FROM work;'")
+			if check.Status != 0 || check.Stdout != "2\n" {
+				t.Fatalf("saved rows after rollback: %+v", check)
+			}
+		})
+	}
+}
+
 // Only the output's own stop marker, reached through single-cause wrapping,
 // recovers the consumer's witness; nothing written after the stop reaches the sink.
 func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
@@ -412,7 +543,7 @@ func TestDatabaseOutputRecoversOnlyItsOwnConsumerStop(t *testing.T) {
 
 // noCommandStop lists the kinds only a copy between chats, a receipt check or a
 // restore meets.
-var noCommandStop = map[shell.ErrorKind]bool{shell.AlreadyPublished: true, shell.Missing: true}
+var noCommandStop = map[shell.ErrorKind]bool{shell.AlreadyPublished: true}
 
 // Every stop a command can meet names its reason to a policy that explains it,
 // or raises a code of its own. The operation facts come from this invocation's
@@ -540,6 +671,56 @@ func TestProgramDatabaseLimitsAttributeEveryOmission(t *testing.T) {
 			}
 			if files, prefix := limited.Summary(); files != tc.wantFiles || prefix != tc.wantPrefix {
 				t.Fatalf("summary = (%d, %v), want (%d, %v)", files, prefix, tc.wantFiles, tc.wantPrefix)
+			}
+		})
+	}
+}
+
+func TestDatabaseAddressSpellings(t *testing.T) {
+	for _, state := range []string{"available", "unreadable"} {
+		t.Run(state, func(t *testing.T) {
+			f, _, frame, launches := recordsFixture(t, []string{"project"})
+			normal := policycode.CommandDatabaseOperandProtected
+			if state == "unreadable" {
+				configure := f.Configure
+				f.Configure = func(tc *tools.ToolContext) {
+					configure(tc)
+					tc.Host.Databases = nil
+					tc.Host.DatabaseFault = workspace.ErrUnreadable
+				}
+				normal = policycode.CommandDatabaseStateUnverified
+			}
+			var tc tools.ToolContext
+			f.Configure(&tc)
+			label := "@" + frame.Namespace()
+			for _, prefix := range []string{
+				label, "/" + label, strings.ToUpper(label), "file:" + label,
+				"file:///" + label, "file://localhost/" + label, "file:%40" + frame.Namespace(), "$" + frame.Namespace(),
+			} {
+				want := normal
+				if state == "available" && prefix == "file:///"+label {
+					// Repeated leading separators are a managed but noncanonical address.
+					want = policycode.CommandDatabaseNameUnknown
+				}
+				if state == "unreadable" {
+					_, err := projectpaths.NewProgramPaths(t.Context(), f.Boundary, tc, prefix)
+					reject := toolrejection.AsToolReject(err)
+					if reject == nil || reject.Code != want || reject.Data["database_reason"] != string(shell.Unreadable) {
+						t.Errorf("cwd %q: %v", prefix, err)
+					}
+				}
+				for _, name := range []string{"cat", "yq"} {
+					script := name + " \"" + prefix + "/project.db\""
+					out := callComposedProgram(t, f, script)
+					if out.Refusal == nil || out.Refusal.Code != want.String() || out.Status == 0 || out.CompletedEffects != 0 || out.Stdout != "" ||
+						state == "unreadable" && out.Refusal.Details["database_reason"] != string(shell.Unreadable) {
+						t.Errorf("%s: status=%d stop=%s refusal=%+v", script, out.Status, out.StopCode, out.Refusal)
+					}
+				}
+			}
+			testutil.FailErr(t, "write local input", os.WriteFile(filepath.Join(f.Dir, "input.yaml"), []byte("answer: 42\n"), 0o600))
+			if out := callComposedProgram(t, f, "yq '.answer' input.yaml"); out.Status != 0 || out.Stdout != "42\n" || launches.Load() != 0 {
+				t.Fatalf("ordinary expression: stdout=%q status=%d launches=%d", out.Stdout, out.Status, launches.Load())
 			}
 		})
 	}

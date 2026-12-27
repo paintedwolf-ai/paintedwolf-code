@@ -9,7 +9,8 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from smoke_journey import exercise, require, serve, terminate
+from smoke_journey import Script, exercise, require, serve, terminate
+from scripted_provider import configure, local_endpoint
 
 
 def digest(f):
@@ -71,19 +72,20 @@ def upgrade(root, source, exe, tags, flags):
         project = client.request("/v1/projects", {"draft": True})
         session = client.request("/v1/sessions", dict(project_id=project["id"], posture="build"))["id"]
         client.wait_session_ready(session)
-        databases = "/v1/sessions/" + session + "/databases"
-        require(client.request(databases, missing=True) is None, "prior already supports databases")
-    with serve(root, exe, home, installed=True) as client:
-        before, = client.request(databases)["entries"]
-        require(before["name"] == "Draft.db" and before["root_id"] == project["roots"][0]["id"],
-                "upgrade lost the draft")
+    script = Script()
+    with local_endpoint(script) as (base, _), serve(root, exe, home, installed=True) as client:
+        configure(client, base)
+        client.request("/v1/sessions/" + session, {"mode": "agent"}, method="PATCH")
+        url = "/v1/projects/" + project["id"]
+        root_id = project["roots"][0]["id"]
+        require(client.request(url)["roots"][0]["id"] == root_id, "upgrade lost the draft")
+        script.command(client, session, """sqlite3 "$db/Draft.db" "CREATE TABLE notes(n); INSERT INTO notes VALUES(1); SELECT 'saved='||n FROM notes;" """, "saved=1")
         dest = root / "Draft"
         dest.mkdir()
-        url = "/v1/projects/" + project["id"]
         client.request(url + "/promotion", {"root_path": str(dest)})
-        after, = client.request(databases)["entries"]
-        require(not client.request(url)["is_draft"] and after["name"] == before["name"]
-                and after["root_id"] == before["root_id"], "same-name promotion rebound root")
+        after = client.request(url)
+        require(not after["is_draft"] and after["roots"][0]["id"] == root_id, "same-name promotion rebound root")
+        script.command(client, session, """sqlite3 "$db/Draft.db" "SELECT 'retained='||n FROM notes;" """, "retained=1")
     print("verified previous draft upgrade and same-name promotion", flush=True)
     return previous
 

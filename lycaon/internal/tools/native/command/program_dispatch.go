@@ -77,27 +77,23 @@ type NativePrepared struct {
 	LaunchesConfined bool
 }
 
-// ProgramOwners is one program's host owner set. Publication and Input serve
-// redirections.
+// BindFileIO captures one directory for source and redirection operations.
+type BindFileIO func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO
+
+// ProgramOwners binds operations for one program.
 type ProgramOwners struct {
 	PublishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 	Natives         map[string]NativeOperation
-	Publication     func(tools.CommandOutputAdmission) commandprogram.OutputPublication
-	Input           commandprogram.InputRedirection
-	Sources         commandprogram.SourceCapture
-	// Redirections binds redirect owners to a directory frame after cd.
-	Redirections  func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
-	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
-	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	BindFileIO      BindFileIO
+	Builtins        func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
+	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.
 type BuiltinPorts struct {
+	Bindings    NativeBindings
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
-	ProgramID   string
-	Nested      commandprogram.NestedCommand
-	Publication commandprogram.OutputPublication
 	Admission   tooloutput.SpillAdmission
 }
 
@@ -113,8 +109,7 @@ type ProgramDispatcher struct {
 	effects  *childEffects
 	// publication is the program's document and redirected output writer.
 	publication *programPublication
-	// redirections binds redirect owners to this frame's directory.
-	redirections func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
+	bindFileIO  BindFileIO
 	// paths is this directory frame; cd moves it and Fork copies it.
 	paths         *projectpaths.ProgramPaths
 	shared        *dispatchShared
@@ -197,19 +192,19 @@ func (d *ProgramDispatcher) Fork(context.Context) (commandprogram.Dispatch, func
 }
 
 // Launch runs a confined external program from this frame's directory.
-func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result commandprogram.CallOutcome, err error) {
 	if err := request.Validate(); err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), err
+		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), err
+		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+		return commandprogram.Produced(toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err)
 	}
 	result, err = d.invokeExternal(ctx, request, streams)
-	if err == nil && result.Status == 0 {
+	if err == nil && result.Producer.Status == 0 && result.HostStop.IsZero() {
 		d.run.tc.RecordCheckoutUsed(context.WithoutCancel(ctx), d.paths.Cwd().Abs, request.Invocation.Identity.ExecutionID)
 	}
 	return result, err
@@ -255,16 +250,16 @@ var _ commandprogram.Dispatch = (*ProgramDispatcher)(nil)
 var _ commandprogram.NativeGaps = (*ProgramDispatcher)(nil)
 
 // Invoke admits, records, dispatches and settles one child.
-func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result toolcontract.ProducerResult, err error) {
+func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (result commandprogram.CallOutcome, err error) {
 	if err := request.Validate(); err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), err
+		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
 	request, err = d.bindReachedDirectory(request)
 	if err != nil {
-		return refusedResult(policycode.CommandOperandInvalid), err
+		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), err)
 	}
 	if err := d.run.supervisor.AdmitChild(ctx); err != nil {
-		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+		return commandprogram.Produced(toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, err)
 	}
 	if resolved, ok, err := commandprogram.ResolveCommand(request.Argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, request.Argv); err == nil && bound.Help {
@@ -278,10 +273,10 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 		// An in-process owner's processor time is the host's, not its own.
 		request.Process.Times.Unmeasured()
 	}
-	if reader, only := d.recordsOnly(ctx); only {
+	if reader, only := d.run.recordsOnly(ctx); only {
 		if !native || !recordsScopeCommand(spec.Name) || d.natives[spec.Name].Prepare == nil {
 			reject := recordsScopeReject(spec.Name, reader)
-			return d.refuseArgv(ctx, spec, request, reject, streams)
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, reject, streams))
 		}
 	}
 	switch {
@@ -298,7 +293,7 @@ func (d *ProgramDispatcher) Invoke(ctx context.Context, request commandprogram.O
 	default:
 		return d.refuseUnimplemented(ctx, spec, request, streams)
 	}
-	if err == nil && result.Status == 0 {
+	if err == nil && result.Producer.Status == 0 && result.HostStop.IsZero() {
 		d.run.tc.RecordCheckoutUsed(context.WithoutCancel(ctx), d.paths.Cwd().Abs, request.Invocation.Identity.ExecutionID)
 	}
 	return result, err
@@ -341,7 +336,7 @@ func (d *ProgramDispatcher) pathOperation(spec toolcontract.CommandSpecification
 	}}
 }
 
-func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract.CommandSpecification, builtin commandprogram.OperationDispatcher, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.EffectMode == "" {
 		if m, ok := builtin.(interface {
 			EffectMode(context.Context, commandprogram.OperationRequest) string
@@ -361,7 +356,7 @@ func (d *ProgramDispatcher) invokeBuiltin(ctx context.Context, spec toolcontract
 // invokeExternal admits one confined launch as its own child through the
 // executor's existing approval, detection-pack and policy evaluation, over
 // the literal argv and directory it will run with, then launches it once.
-func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	external := toolcontract.ExternalLaunchForm()
 	if d.run.tc.Source.AskMode {
 		command := external
@@ -385,29 +380,32 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 		}
 		enrichProgramReject(reject, command, request.Invocation.Span)
 		d.writeStatementRefusal(streams, command, reject)
-		return refusedResult(reject.Code), reject
+		return commandprogram.Produced(refusedResult(reject.Code), reject)
 	}
 	spec := d.run.commands[external]
+	if reader, only := d.run.recordsOnly(ctx); only {
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(external, reader), streams))
+	}
 	argv := externalArgv(request.Argv.Values())
 	if len(argv) == 0 {
-		return refusedResult(policycode.CommandOperandInvalid), projectpaths.RefuseArguments(external, spec.Argv)
+		return commandprogram.Produced(refusedResult(policycode.CommandOperandInvalid), projectpaths.RefuseArguments(external, spec.Argv))
 	}
 	if word, ok := externalDatabaseWord(d.paths, request.Argv, argv); ok {
-		return d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams)
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, projectpaths.DatabaseRejection(d.paths, word, projectpaths.DatabaseLaunch), streams))
 	}
 	if err := d.paths.CheckLaunchFolder(); err != nil {
-		return d.refuseArgv(ctx, spec, request, err, streams)
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 	}
 	if err := d.paths.CheckDeviceDatabase(ctx, argv); err != nil {
-		return d.refuseArgv(ctx, spec, request, err, streams)
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 	}
 	definition, err := d.run.externalDefinition()
 	if err != nil {
-		return refusedResult(policycode.ToolOwnerFailed), err
+		return commandprogram.Produced(refusedResult(policycode.ToolOwnerFailed), err)
 	}
 	bound, err := toolcontract.BindOperation(definition, request.Invocation, spec.Name, spec.Effects[0].Mode, d.effects.effectSet(ctx, spec, spec.Effects[0].Mode, request))
 	if err != nil {
-		return refusedResult(policycode.CommandNativeFormUnsupported), err
+		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), err)
 	}
 	cwd, display := d.paths.Cwd(), d.paths.Cwd().DisplayPath
 	line := (lycexec.Stage{Name: argv[0], Args: argv[1:]}).CommandLine()
@@ -417,20 +415,20 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	child, err := d.prepareDefinition(ctx, definition, request, arguments)
 	if err != nil {
-		return d.prepareChildFailure(streams, external, request, err)
+		return commandprogram.Produced(d.prepareChildFailure(streams, external, request, err))
 	}
 	defer child.release()
+	tracker := &trackingWriter{w: nonNilWriter(streams.Error)}
 	if d.run.externalHidden && request.Argv[0].Value == external {
-		writeHostRefusal(streams, external, "", policycode.CommandExternalHidden.String())
 		reject := toolrejection.RejectInvalidArguments(policycode.CommandExternalHidden, map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
-		refusal := d.shared.note(bound, reject)
 		result := refusedResult(policycode.CommandExternalHidden)
-		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
+		refusal := d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject)
+		return commandprogram.Produced(result, joinSettle(refusal, d.settle(ctx, child, commandprogram.CallOutcome{Producer: result}, false)))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
-		refusal := d.shared.note(bound, reject)
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
-		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
+		refusal := d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject)
+		return commandprogram.Produced(result, joinSettle(refusal, d.settle(ctx, child, commandprogram.CallOutcome{Producer: result}, false)))
 	}
 	effect := toolexecution.NativeEffect{
 		Operation: bound, Streams: streams, Inspection: d.run.capture, CheckOutputs: request.CheckOutputAdmission,
@@ -443,7 +441,7 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 				return toolexecution.PreparedNativeEffect{}, err
 			}
 			return toolexecution.PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					observe := func(stage tools.ToolContext, stamped confine.StampedRefusal, hosts []confine.EgressHost, directIPApplied bool) {
 						d.recordExternalStage(stage, stamped, hosts, directIPApplied)
 						opTrackerFromContext(ctx).addNetworkRead(reachedNetworkURLs(hosts))
@@ -459,15 +457,15 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	if toolrejection.AsToolReject(runErr) != nil {
-		runErr = d.shared.note(bound, runErr)
-	}
-	return launched.Producer, joinSettle(runErr, d.settle(ctx, child, launched.Producer, launched.OwnerInvoked || marker.OwnerStartRecorded, launched.HostStopCode))
+	runErr = d.noteStatementStop(bound, launched, tracker, runErr)
+	call := launched.Outcome().Checked(runErr)
+	settlement := call.Settlement(launched.OwnerInvoked || marker.OwnerStartRecorded)
+	return call, joinSettle(runErr, d.settleWith(ctx, child, settlement))
 }
 
 // refuseUnimplemented runs a catalogued name with no host owner here as its
 // installed program, recorded as a native gap; without one it refuses.
-func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if d.GapLaunchable(request) {
 		request.Gap = &toolcontract.NativeGap{Command: spec.Name, Code: policycode.CommandNativeFormUnsupported.String()}
 		return d.invokeExternal(ctx, request, streams)
@@ -476,16 +474,16 @@ func (d *ProgramDispatcher) refuseUnimplemented(ctx context.Context, spec toolco
 	cause := toolrejection.RejectInvalidArguments(policycode.CommandNativeFormUnsupported, map[string]any{"command": spec.Name, "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
 	child, err := d.prepare(ctx, spec, request, nil)
 	if err != nil {
-		return refusedResult(policycode.CommandNativeFormUnsupported), joinSettle(cause, err)
+		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), joinSettle(cause, err))
 	}
 	defer child.release()
 	result := refusedResult(policycode.CommandNativeFormUnsupported)
-	settleErr := d.settle(ctx, child, result, false, "")
-	return result, joinSettle(d.shared.note(child.bound, cause), settleErr)
+	settleErr := d.settle(ctx, child, commandprogram.CallOutcome{Producer: result}, false)
+	return commandprogram.Produced(result, joinSettle(d.shared.note(child.bound, cause), settleErr))
 }
 
 //nolint:funlen // Linear native operation preparation, review handoff, and execution dispatch.
-func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.CommandSpecification, operation NativeOperation, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.CommandSpecification, operation NativeOperation, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	prepareReq := request
 	if spec.ExplicitEnvironment && len(d.run.launch.environment) > 0 && len(request.Environment) > 0 {
 		var explicit []string
@@ -498,14 +496,14 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	prepared, err := operation.Prepare(ctx, d.paths, d, prepareReq)
 	if err != nil {
-		if reader, only := d.recordsOnly(ctx); only {
-			return d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams)
+		if reader, only := d.run.recordsOnly(ctx); only {
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, recordsScopeReject(spec.Name, reader), streams))
 		}
 		if gap := unsupportedForm(spec, err); gap != nil && (operation.Tool != "" || len(operation.Tools) > 0) && d.GapLaunchable(request) {
 			request.Gap = gap
 			return d.invokeExternal(ctx, request, streams)
 		}
-		return d.refuseArgv(ctx, spec, request, err, streams)
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 	}
 	if prepared.Release != nil {
 		defer prepared.Release()
@@ -513,7 +511,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	if prepared.Command != "" {
 		resolved, ok := d.run.catalogCommand(prepared.Command)
 		if !ok {
-			return refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("native command %s is not catalogued", prepared.Command)
+			return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), fmt.Errorf("native command %s is not catalogued", prepared.Command))
 		}
 		spec = resolved
 	}
@@ -522,17 +520,17 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		mode = request.EffectMode
 	}
 	mode = selectEffectMode(spec, mode)
-	if reader, only := d.recordsOnly(ctx); only {
+	if reader, only := d.run.recordsOnly(ctx); only {
 		if scopeErr := checkRecordsScopePrepared(ctx, d, spec, mode, request, prepared, reader); scopeErr != nil {
-			return d.refuseArgv(ctx, spec, request, scopeErr, streams)
+			return commandprogram.Produced(d.refuseArgv(ctx, spec, request, scopeErr, streams))
 		}
 	}
 	if err := checkPhysicalTargets(d.paths, prepared.Review.PathTargets); err != nil {
-		return d.refuseArgv(ctx, spec, request, err, streams)
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 	}
 	prepared.Review.PathTargets = nativeReviewPathTargets(ctx, d.run.tc, spec.Name, d.paths.Cwd().Abs, prepared.Review.PathTargets)
 	if err := d.checkPreparedPolicy(ctx, d.run.tc, spec, mode, request, d.paths.Cwd(), prepared.Review); err != nil {
-		return d.refuseArgv(ctx, spec, request, err, streams)
+		return commandprogram.Produced(d.refuseArgv(ctx, spec, request, err, streams))
 	}
 	// A tool the registry offers for the command runs as itself, and every
 	// other stage runs under its command's own identity, natively or hosted:
@@ -552,14 +550,14 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 		var err error
 		operationDef, err = toolcontract.CatalogCommandOperation(spec, d.run.catalog.Language.Limits)
 		if err != nil {
-			return refusedResult(policycode.CommandPlatformUnavailable), err
+			return commandprogram.Produced(refusedResult(policycode.CommandPlatformUnavailable), err)
 		}
 	} else {
 		return d.invokeHosted(ctx, spec, prepared, request, streams)
 	}
 	bound, err := toolcontract.BindOperation(operationDef, request.Invocation, spec.Name, mode, d.effects.effectSet(ctx, spec, mode, request))
 	if err != nil {
-		return refusedResult(policycode.CommandNativeFormUnsupported), err
+		return commandprogram.Produced(refusedResult(policycode.CommandNativeFormUnsupported), err)
 	}
 	review := prepared.Review
 	review.OperationID = operationDef.Facts().Identity
@@ -681,8 +679,7 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 				if err := d.checkPreparedPolicy(ctx, tc, spec, actualMode, request, frame.Cwd(), actual.Review); err != nil {
 					return ownerFailure(err), err
 				}
-				return d.runProducer(ctx, request, streams, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-					streams.Error = markingWriter{w: nonNilWriter(streams.Error), tracker: tracker}
+				return d.runProducer(ctx, request, streams, tracker, func(ctx context.Context, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					return d.run.invokeWithFileCustody(ctx, spec.Name, actual.Review.PathTargets, func() (toolcontract.ProducerResult, error) {
 						noteJobNative(ctx, request.Argv.Values())
 						return actual.Invoke(ctx, tc, streams)
@@ -693,18 +690,16 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	}
 	child, err := d.prepareDefinition(ctx, operationDef, request, inputs)
 	if err != nil {
-		return d.prepareChildFailure(streams, spec.Name, request, err)
+		return commandprogram.Produced(d.prepareChildFailure(streams, spec.Name, request, err))
 	}
 	defer child.release()
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	native, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	if reject := toolrejection.AsToolReject(runErr); reject != nil && (!native.OwnerInvoked || native.Producer.Terminal == toolcontract.ProducerRefused) {
-		if !tracker.wrote {
-			d.writeStatementRefusal(streams, spec.Name, runErr)
-		}
-		runErr = d.shared.note(bound, runErr)
-	}
-	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStopCode, Conflict: revisionConflict(runErr)}))
+	runErr = d.noteStatementStop(bound, native, tracker, runErr)
+	call := native.Outcome().Checked(runErr)
+	settlement := call.Settlement(native.OwnerInvoked || marker.OwnerStartRecorded)
+	settlement.Conflict = revisionConflict(runErr)
+	return call, joinSettle(runErr, d.settleWith(ctx, child, settlement))
 }
 
 func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, cause error, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
@@ -716,7 +711,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 			return result, joinSettle(cause, err)
 		}
 		defer child.release()
-		return result, joinSettle(cause, d.settle(ctx, child, result, false, ""))
+		return result, joinSettle(cause, d.settle(ctx, child, commandprogram.CallOutcome{Producer: result}, false))
 	}
 	rejection := argvRejection(spec, cause)
 	reject := toolrejection.AsToolReject(rejection)
@@ -728,7 +723,7 @@ func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.Co
 		return result, joinSettle(rejection, err)
 	}
 	defer child.release()
-	settleErr := d.settle(ctx, child, result, false, "")
+	settleErr := d.settle(ctx, child, commandprogram.CallOutcome{Producer: result}, false)
 	return result, joinSettle(d.shared.note(child.bound, rejection), settleErr)
 }
 
@@ -833,8 +828,8 @@ func (d *ProgramDispatcher) start(ctx context.Context, child programChild) error
 	return marker.BeforeNativeOwner(ctx, child.bound, d.run.tc.Identity.ToolCallID, child.review)
 }
 
-func (d *ProgramDispatcher) settle(ctx context.Context, child programChild, result toolcontract.ProducerResult, ownerInvoked bool, hostStop string) error {
-	return d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: result, HostStopCode: hostStop, OwnerInvoked: ownerInvoked})
+func (d *ProgramDispatcher) settle(ctx context.Context, child programChild, call commandprogram.CallOutcome, invoked bool) error {
+	return d.settleWith(ctx, child, call.Settlement(invoked))
 }
 
 // settleWith records a child's settlement with its typed receipt facts: the
@@ -843,9 +838,22 @@ func (d *ProgramDispatcher) settleWith(ctx context.Context, child programChild, 
 	if settlement.Result.Evidence.Kind == toolcontract.AcceptedUnpublishedWrite {
 		settlement.AcceptedRevision = settlement.Result.Evidence.EvidenceRef
 	}
-	settlement.OutputPublishable = settlement.Result.PublicationEligible && settlement.HostStopCode == ""
 	settlement.DetailReference = child.reference
-	return d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement)
+	if err := d.run.recorder.SettleChild(context.WithoutCancel(ctx), child.id, settlement); err != nil {
+		missing := &commandprogram.ResultNotRecorded{ExecutionID: child.id, Result: settlement.Result, Cause: err}
+		if child.bound.Publication() == toolcontract.RedirectPublication {
+			switch {
+			case settlement.PublishedRevision != "":
+				missing.Redirect = "written"
+			case !settlement.OwnerInvoked:
+				missing.Redirect = "withheld"
+			default:
+				missing.Redirect = "unknown"
+			}
+		}
+		return missing
+	}
+	return nil
 }
 
 func ownerFailure(err error) toolcontract.ProducerResult {

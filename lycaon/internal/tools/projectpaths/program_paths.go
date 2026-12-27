@@ -58,12 +58,6 @@ func (e *PathError) Facts() map[string]any {
 	return facts
 }
 
-// RefusedFor reports an operand refused for this reason.
-func RefusedFor(err error, reason OperandReason) bool {
-	var refused *PathError
-	return errors.As(err, &refused) && refused.Reason == reason
-}
-
 // BoundPath keeps root identity separate from native and display spellings.
 // Resolved contains addressed coordinates; Open and MutationTarget establish
 // reached identity at the effect boundary. Conversion grants no authority.
@@ -173,7 +167,7 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
 		cwd = DatabaseDir(tc)
 	}
-	if name, ok := strings.CutPrefix(cwd, "$"); tc.Host.DatabaseFault != nil && (faultedAddress(cwd) || ok && faultedAddress("@"+name)) {
+	if name, ok := strings.CutPrefix(cwd, "$"); tc.Host.DatabaseFault != nil && (DatabaseAddress(p, cwd) || ok && DatabaseAddress(p, "@"+name)) {
 		return nil, databaseFault(tc.Host.DatabaseFault, cwd)
 	}
 	if dir, managed, err := p.DatabaseDirectory(ctx, cwd); managed {
@@ -238,6 +232,22 @@ func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 // program frame and its forks.
 func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
 
+// LookupOperand reports the entry at a name before a command selects a write
+// target. Only absence during a confined walk permits a fallback name.
+func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseffect.EntryStat, bool, error) {
+	bound, err := p.Bind(ctx, operand, false)
+	if err != nil {
+		return fseffect.EntryStat{}, false, err
+	}
+	if bound.Null {
+		return fseffect.EntryStat{Mode: os.ModeDevice}, true, nil
+	}
+	if bound.Resolved.External {
+		return fseffect.EntryStat{}, false, surveyPathEscapeReject(operand)
+	}
+	return bound.Lookup(true)
+}
+
 // Bind resolves one exact native operand. A write binding checks mutation scope
 // but does not record a mutation before a complete operation actually runs.
 func (p *ProgramPaths) Bind(ctx context.Context, operand string, write bool) (BoundPath, error) {
@@ -251,7 +261,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	if int64(len(operand)) > p.argumentLimit {
 		return BoundPath{}, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(operand)))
 	}
-	if _, managed := DatabasePath(p, operand); managed {
+	if DatabaseAddress(p, operand) {
 		return BoundPath{}, DatabaseRefusal(p, operand, write)
 	}
 	if err := ValidateNativeOperand(operand); err != nil {

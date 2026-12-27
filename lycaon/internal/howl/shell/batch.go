@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/internal/sqlconn"
 )
@@ -21,15 +22,14 @@ type batch struct {
 	// line is the script line being read. The statement in text begins at
 	// byte start, on line first.
 	line, first, start int
-	onDot              func(line string) error
-	onStmt             func(text string, toks []string) error
 }
 
 func (s *session) script(ctx context.Context, r io.Reader) error {
 	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, line: s.progress.lines + 1}
 	err := b.run(ctx, s)
 	if err != nil && b.hasSQL {
-		// The statement could not even be read, so it is where the script stopped.
+		// This input stopped before statement or dot could count it.
+		s.statements++
 		s.begin(ctx, b.first, b.text.String()[b.start:])
 	}
 	// Each command argument starts a line of its own.
@@ -44,10 +44,6 @@ func (b *batch) sql() {
 	}
 }
 
-func (s *session) scanScript(ctx context.Context, r io.Reader, onDot func(line string) error, onStmt func(text string, toks []string) error) error {
-	b := batch{src: bufio.NewReaderSize(r, 4096), bol: true, onDot: onDot, onStmt: onStmt}
-	return b.run(ctx, s)
-}
 func (b *batch) push(ch byte) error {
 	b.read++
 	if b.read > sqlconn.MaxSQL*MaxStatements {
@@ -80,6 +76,17 @@ func (b *batch) take(ch byte) (bool, error) {
 	}
 	return true, b.push(ch)
 }
+
+// A review and its command must describe the same text. JSON replaces
+// malformed bytes, so reject them before interpreting SQL or dot commands.
+func (b *batch) scriptText() (string, error) {
+	text := b.text.String()
+	if !utf8.ValidString(text) {
+		return "", fail(Syntax, "invalid UTF-8 in script")
+	}
+	return text, nil
+}
+
 func (b *batch) run(ctx context.Context, s *session) error {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -110,15 +117,13 @@ func (b *batch) run(ctx context.Context, s *session) error {
 					return err
 				}
 			}
-			line := strings.TrimRight(b.text.String(), "\r\n")
+			text, err := b.scriptText()
+			if err != nil {
+				return err
+			}
+			line := strings.TrimRight(text, "\r\n")
 			b.text.Reset()
 			b.hasSQL = false
-			if b.onDot != nil {
-				if err := b.onDot(line); err != nil {
-					return err
-				}
-				continue
-			}
 			s.begin(ctx, b.first, line)
 			if err := s.dot(ctx, line); err != nil {
 				return err
@@ -188,7 +193,10 @@ func (b *batch) run(ctx context.Context, s *session) error {
 	return nil
 }
 func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
-	text := b.text.String()
+	text, err := b.scriptText()
+	if err != nil {
+		return err
+	}
 	toks, complete, err := sqlconn.Lex(s.store.c, text)
 	if err != nil {
 		return err
@@ -199,9 +207,6 @@ func (b *batch) flush(ctx context.Context, s *session, terminated bool) error {
 	b.text.Reset()
 	started := b.hasSQL
 	b.hasSQL = false
-	if b.onStmt != nil {
-		return b.onStmt(text, toks)
-	}
 	if started {
 		s.begin(ctx, b.first, text[b.start:])
 	}

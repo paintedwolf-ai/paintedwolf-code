@@ -44,6 +44,7 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 // so even an empty loop body is bounded by host counters. Inside a pipeline
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
 func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig signal, err error) {
+	defer func() { err = f.state.latch.withRecordingError(err) }()
 	if ctx.Err() != nil {
 		return signal{}, f.interrupt(ctx)
 	}
@@ -432,7 +433,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 	var subject string
 	prevented, err := f.expanding(ctx, s.SyntaxLocation, func(g *frame) error {
 		var err error
-		subject, err = g.e.expander.ExpandScalar(ctx, g.scope(), c.Word)
+		subject, err = g.state.expander.ExpandScalar(ctx, g.scope(), c.Word)
 		return err
 	})
 	if prevented || err != nil {
@@ -447,7 +448,7 @@ func (f *frame) caseStatement(ctx context.Context, s commandsurface.Statement, c
 			var value PredicateValue
 			prevented, err := f.expanding(ctx, item.SyntaxLocation, func(g *frame) error {
 				var err error
-				value, err = g.e.expander.ExpandPattern(ctx, g.scope(), word)
+				value, err = g.state.expander.ExpandPattern(ctx, g.scope(), word)
 				return err
 			})
 			if prevented || err != nil {

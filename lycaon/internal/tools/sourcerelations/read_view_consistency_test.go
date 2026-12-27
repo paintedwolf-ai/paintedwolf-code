@@ -383,12 +383,11 @@ func TestMaterializeVersionFileReturnsSourceBranchError(t *testing.T) {
 	_, _, outputDir, tctx := newLedgerFixture(t)
 	ctx := t.Context()
 
-	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
-	authCtx := allowAll.context(tctx)
-	auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, authCtx)
+	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, tctx)
 
 	// Worker workspace with empty WorkerJobID makes SourceBranch return a real error.
-	badBranchCtx := authCtx
+	badBranchCtx := tctx
 	badBranchCtx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	badBranchCtx.Identity.WorkerJobID = ""
 
@@ -443,11 +442,10 @@ func TestUnsupportedReadViewReturnsError(t *testing.T) {
 		t.Fatalf("SourceDiff error = %v, want ErrReadViewUnsupported", err)
 	}
 
-	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
-	authCtx := allowAll.context(tctx)
-	authCtx.Source.History = history
-	auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, authCtx)
-	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, authCtx, auth, outputDir, "versions/head/app/a.txt"); !errors.Is(err, tools.ErrReadViewUnsupported) {
+	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	tctx.Source.History = history
+	auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, tctx)
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, outputDir, "versions/head/app/a.txt"); !errors.Is(err, tools.ErrReadViewUnsupported) {
 		t.Fatalf("MaterializeVersionFile error = %v, want ErrReadViewUnsupported", err)
 	}
 }

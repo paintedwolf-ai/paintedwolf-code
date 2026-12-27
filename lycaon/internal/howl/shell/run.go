@@ -61,7 +61,6 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 		in.Stderr = io.Discard
 	}
 	defer func() {
-		result.DamagedRequests = s.store.damaged
 		result, err = finalizeRunResult(ctx, in.Stderr, result, err)
 	}()
 	defer func() {
@@ -70,9 +69,8 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	pending := s.store.deliverIntents(ctx)
 	if err := s.checkDelivery(ctx); err != nil {
-		return s.result, errors.Join(err, pending)
+		return s.result, err
 	}
 	if ctx.Err() != nil {
 		return s.result, ctx.Err()
@@ -81,22 +79,9 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	s.bindings = map[string]any{}
 	if len(opts.Statements) == 0 {
 		if in.Stdin != nil {
-			if s.records.HasAnyAsk() {
-				var buf []byte
-				buf, err = io.ReadAll(io.LimitReader(in.Stdin, int64(sqlconn.MaxSQL*MaxStatements)+1))
-				if err == nil && len(buf) > sqlconn.MaxSQL*MaxStatements {
-					err = fail(BudgetExceeded, "script exceeds input limit")
-				}
-				if err == nil {
-					s.scripts = []string{string(buf)}
-					err = s.script(ctx, bytes.NewReader(buf))
-				}
-			} else {
-				err = s.script(ctx, in.Stdin)
-			}
+			err = s.script(ctx, in.Stdin)
 		}
 	} else {
-		s.scripts = opts.Statements
 		for _, text := range opts.Statements {
 			if err = s.script(ctx, strings.NewReader(text)); err != nil {
 				break
@@ -105,50 +90,17 @@ func runOpenedSession(ctx context.Context, in Invocation, s *session, opts Optio
 	}
 	if errors.Is(err, errQuit) {
 		err = nil
-	} else if err != nil {
+	}
+	if err == nil && s.store.tx.dirty {
+		err = fail(UncommittedTransaction, "input ended before commit")
+	}
+	if err != nil {
 		err = s.stopped(ctx, err)
 	}
 	return s.result, err
 }
 
 var errQuit = errors.New("end of SQLite input")
-
-type stmtClass int
-
-const (
-	stmtEmpty stmtClass = iota
-	stmtAttach
-	stmtMetadata
-	stmtSQL
-)
-
-type stmtDispatch struct {
-	class   stmtClass
-	attach  attachRequest
-	metaDB  string
-	metaSQL string
-}
-
-// classifyStatement performs side-effect-free statement classification and
-// static admission shared by preflight and execution.
-func (s *session) classifyStatement(toks []string) (stmtDispatch, error) {
-	if len(toks) == 0 || (len(toks) == 1 && toks[0] == ";") {
-		return stmtDispatch{class: stmtEmpty}, nil
-	}
-	switch admit.Fold(toks[0]) {
-	case "attach", "detach":
-		req, err := s.admitAttach(toks)
-		return stmtDispatch{class: stmtAttach, attach: req}, err
-	}
-	db, query, err := metadataQuery(toks)
-	if err != nil {
-		return stmtDispatch{class: stmtMetadata}, err
-	}
-	if query != "" {
-		return stmtDispatch{class: stmtMetadata, metaDB: db, metaSQL: query}, nil
-	}
-	return stmtDispatch{class: stmtSQL}, nil
-}
 
 func (s *session) statement(ctx context.Context, text string, toks []string) error {
 	if len(toks) == 0 || len(toks) == 1 && toks[0] == ";" {
@@ -161,22 +113,22 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 	if err := s.store.leases["main"].Validate(ctx); err != nil {
 		return err
 	}
-	if err := s.askAhead(ctx, text, toks); err != nil {
-		return err
-	}
-	start := len(s.result.Evidence)
 	err := sqlconn.Meter(ctx, s.store.c, func(ctx context.Context) error {
-		d, err := s.classifyStatement(toks)
+		switch admit.Fold(toks[0]) {
+		case "attach", "detach":
+			req, err := s.admitAttach(toks)
+			if err != nil {
+				return err
+			}
+			clear(s.store.evaluated)
+			return s.executeAttach(ctx, req)
+		}
+		db, query, err := metadataQuery(toks)
 		if err != nil {
 			return err
 		}
-		switch d.class {
-		case stmtAttach:
-			clear(s.store.evaluated)
-			return s.executeAttach(ctx, d.attach)
-		case stmtMetadata:
-			return s.withTemp(ctx, func() error { return s.metadata(ctx, d.metaDB, d.metaSQL) })
-		case stmtEmpty, stmtSQL:
+		if query != "" {
+			return s.withTemp(ctx, func() error { return s.metadata(ctx, db, query) })
 		}
 		p, err := s.store.policy.Compile(ctx, s.store.c, text, toks)
 		if err != nil {
@@ -185,7 +137,7 @@ func (s *session) statement(ctx context.Context, text string, toks []string) err
 		return s.executePlan(ctx, p)
 	})
 	if err == nil {
-		return s.advancePrefix("sql", text, s.result.Evidence[start:])
+		return nil
 	}
 	if s.statements == 1 && len(s.opts.Statements) == 1 && strings.TrimSpace(text) == strings.TrimSpace(s.opts.Statements[0]) && Kind(err) == UnknownObject {
 		return s.lookupFailure(toks, err)
@@ -220,9 +172,6 @@ func (s *session) executePlan(ctx context.Context, p *admit.Plan) error {
 
 // evaluate runs one admitted statement and records what it wrote.
 func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
-	if err := s.requireApproval(p); err != nil {
-		return err
-	}
 	deps, left, err := sourceDiscovery{store: &s.store, module: s.module, records: s.records, bindings: s.bindings}.find(ctx, p)
 	if err != nil {
 		return err
@@ -248,23 +197,12 @@ func (s *session) evaluate(ctx context.Context, p *admit.Plan) error {
 		if err := s.admitWrite(ctx, p, deps, own); err != nil {
 			return err
 		}
-		if p.Intent != "" && deps.incomplete() {
-			return fail(IncompleteSelection, "incomplete edit selection")
-		}
 		if err := s.executeReporting(ctx, p, deps); err != nil {
 			return err
 		}
-		if p.Persistent() && p.Intent == "" {
+		if p.Persistent() {
 			// The gaps a read reported while it ran belong to the commit too.
 			s.store.tx.mark(deps)
-			if !p.DDL {
-				s.store.tx.affected += s.connected.changes
-			}
-		}
-		if p.Intent != "" {
-			if err := s.stageIntent(ctx, p.Intent, deps); err != nil {
-				return err
-			}
 		}
 		if p.Explain == 0 && len(p.Writes) != 0 {
 			if err := s.store.record(ctx, p, deps); err != nil {
@@ -393,6 +331,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 			return nil
 		}))
 	}()
+	s.result.Ran = true
 	rows, err := s.store.c.QueryContext(ctx, p.SQL, s.arguments...)
 	if err != nil {
 		return err
@@ -405,7 +344,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 	delivery := rowDelivery{emit: func(b []byte, mappings []toolcontract.StreamSourceMapping) error {
 		return s.emit(ctx, deps, b, mappings)
 	}}
-	out, err := s.opts.render(ctx, rows, s.output.room(), maxRows-s.delivered, &delivery, &credit)
+	out, err := s.opts.render(ctx, rows, s.output.room(), s.output.rowsLeft(), &delivery, &credit)
 	// Stream all completed rows, including a final partial batch or JSON
 	// terminator. A failed write is never retried by flush.
 	if streamErr := errors.Join(err, delivery.flush()); streamErr != nil {
@@ -417,7 +356,7 @@ func (s *session) execute(ctx context.Context, p *admit.Plan, deps proof) (err e
 		}
 		return streamErr
 	}
-	s.delivered += out.rows
+	s.countRows(out.rows)
 	if out.truncated {
 		s.store.tracing = nil
 		if len(p.Writes) > 0 {
@@ -457,9 +396,9 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	chunkBase := int64(s.output.delivered)
+	chunkBase := int64(s.output.delivered.bytes)
 	n, err := s.store.in.Stdout.Write(admitted)
-	s.output.delivered += n
+	s.output.delivered.bytes += n
 	if err == nil && n != len(b) {
 		return io.ErrShortWrite
 	}
@@ -470,7 +409,7 @@ func (s *session) emit(ctx context.Context, deps proof, b []byte, mappings []too
 		for _, m := range mappings {
 			m.OutputStartByte += chunkBase
 			m.OutputEndByte += chunkBase
-			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered) {
+			if m.OutputStartByte >= 0 && m.OutputEndByte > m.OutputStartByte && m.OutputEndByte <= int64(s.output.delivered.bytes) {
 				_ = recorder.RecordSourceMapping(m)
 			}
 		}

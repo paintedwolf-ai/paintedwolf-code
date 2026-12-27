@@ -151,7 +151,7 @@ func nativeReadAdmissionFixture(t *testing.T, inputPath, modelTool string) {
 	callerCtx := people.WithCaller(t.Context(), people.Person{ID: "person-1", Role: api.PersonRoleOwner})
 	result, err := executor.InvokeNative(callerCtx, frame, surface, admission, nativeProgressFixture{owner}, observer, effect, tc)
 	testutil.FailErr(t, "invoke actual native read binding", err)
-	if !result.OwnerInvoked || !result.OutputPublishable || result.Producer.EffectCertainty != toolcontract.EffectNone || starts != 1 || admission.InUse().State != 0 || stdout.String() != "original bytes" {
+	if !result.OwnerInvoked || !result.Outcome().OutputPublishable() || result.Producer.EffectCertainty != toolcontract.EffectNone || starts != 1 || admission.InUse().State != 0 || stdout.String() != "original bytes" {
 		t.Fatalf("lost invoked/read distinction or reservation: %+v held%d", result, admission.InUse().State)
 	}
 	invoked = false
@@ -282,20 +282,20 @@ func testNativeOwnerPolicyAfterRecorder(t *testing.T, phases []string) {
 				t.Fatalf("new requirement did not receive exactly one review: %d", asks)
 			}
 			if phase == "frame-close-during-review" {
-				if err == nil || entered || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
+				if err == nil || entered || result.OwnerInvoked || result.Outcome().OutputPublishable() || output.Len() != 0 {
 					t.Fatalf("closed frame resumed through approved card: err=%v entered=%t result=%+v output=%q", err, entered, result, output.String())
 				}
 				return
 			}
 			if phase == "late-deny" || phase == "deny-during-review" {
 				reject := toolrejection.AsToolReject(err)
-				if reject == nil || reject.Code != policycode.ApprovalRuleDenied || entered || result.OwnerInvoked || result.OutputPublishable || output.Len() != 0 {
+				if reject == nil || reject.Code != policycode.ApprovalRuleDenied || entered || result.OwnerInvoked || result.Outcome().OutputPublishable() || output.Len() != 0 {
 					t.Fatalf("late deny reached native owner: err=%v entered=%t result=%+v output=%q", err, entered, result, output.String())
 				}
 				return
 			}
 			testutil.FailErr(t, "invoke authorized native read", err)
-			if !entered || !result.OwnerInvoked || !result.OutputPublishable || output.String() != "authorized bytes" {
+			if !entered || !result.OwnerInvoked || !result.Outcome().OutputPublishable() || output.String() != "authorized bytes" {
 				t.Fatalf("authorized workflow failed: entered=%t result=%+v output=%q", entered, result, output.String())
 			}
 		})
@@ -460,7 +460,7 @@ func TestNativePreparationRechecksAuthorityAfterApproval(t *testing.T) {
 				if preparations != wantAsks {
 					t.Fatalf("preparation passes=%d want=%d", preparations, wantAsks)
 				}
-				if preparedBytes.String() != "source bytes" || output.String() != "source bytes" || records != 1 || !result.OwnerInvoked || !result.OutputPublishable {
+				if preparedBytes.String() != "source bytes" || output.String() != "source bytes" || records != 1 || !result.OwnerInvoked || !result.Outcome().OutputPublishable() {
 					t.Fatalf("authorized preparation failed: prepared=%q output=%q records=%d result=%+v", preparedBytes.String(), output.String(), records, result)
 				}
 			}
@@ -504,5 +504,71 @@ func TestSessionScopeRefusalFollowsDeclaredScope(t *testing.T) {
 				t.Fatalf("scope %q worker=%v: refusal %v", scope, workerChild, err)
 			}
 		}
+	}
+}
+
+func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
+	for _, scenario := range []struct {
+		terminal toolcontract.ProducerTerminal
+		code     policycode.Code
+	}{
+		{toolcontract.ProducerCompleted, policycode.Code{}},
+		{toolcontract.ProducerFailed, policycode.CommandOperandInvalid},
+		{toolcontract.ProducerRefused, policycode.CommandOperandInvalid},
+		{toolcontract.ProducerRefused, policycode.HttpRequestHostDenied},
+	} {
+		terminal := scenario.terminal
+		t.Run(string(terminal)+scenario.code.String(), func(t *testing.T) {
+			parent, tc := frameFixture(t)
+			classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
+			testutil.FailErr(t, "compile read profile", err)
+			boundary := sandbox.NewBoundary(sandbox.Config{ProjectRootRequired: true}, []sandbox.ToolProfile{{ID: "fixture", CommandEffects: classes}})
+			executor := NewExecutor(toolprofiles.NewProfilePolicyEngine(boundary), tools.NewDefaultRegistry(), "fixture")
+			definition := nativeDefinition(t, "read")
+			surface, err := executor.Metadata.FreezeProgramSurface(t.Context(), platform.ToolFilter{ProfileID: "fixture"}, []toolcontract.OperationDefinition{definition})
+			testutil.FailErr(t, "freeze surface", err)
+			frame, err := FreezeProgramFrame(t.Context(), parent, tc, ProgramModelInvocation{ToolName: "command", Arguments: map[string]any{"command": "cat input"}}, stageMemory(t, 64<<20))
+			testutil.FailErr(t, "freeze frame", err)
+			t.Cleanup(frame.Close)
+			child := parent
+			child.Identity.ExecutionID, child.Identity.ParentExecutionID = "child", parent.Identity.ExecutionID
+			bound, err := toolcontract.BindOperation(definition, child, "cat", definition.Facts().Commands[0].Effects[0].Mode, nil)
+			testutil.FailErr(t, "bind read", err)
+			store := progresstest.New(t, parent.SessionID)
+			progresstest.SeedRows(t, store, parent.SessionID, progress.RowSpec{Label: "Inspect"})
+			producer := toolcontract.ProducerResult{Terminal: terminal, EffectCertainty: toolcontract.EffectNone}
+			var failure error
+			if terminal == toolcontract.ProducerCompleted {
+				producer.Complete, producer.PublicationEligible = true, true
+			} else {
+				producer.Status, producer.StopCode = 2, scenario.code
+				if scenario.code == policycode.HttpRequestHostDenied {
+					producer.Status = 7
+				}
+				failure = &toolrejection.ToolReject{Code: producer.StopCode}
+			}
+			effect := NativeEffect{Operation: bound, Stage: toolcontract.ExecutionStage{ExecutionID: "child", OperationID: "read", Argv: []string{"cat", "input"}}, Arguments: map[string]any{"path": "input"}}
+			effect.PrepareReviewed = func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error) {
+				return PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, actual tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+					raise := egressRaise{cmd: tools.CommandEgressIdentity(actual, "command", "cat input")}
+					executor.Network.settleEgressDecision(ctx, raise, false, &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected})
+					return producer, failure
+				}}, nil
+			}
+			observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
+				return nil
+			})
+			got, cause := executor.InvokeNative(t.Context(), frame, surface, stageMemory(t, 64<<20), nativeProgressFixture{store}, observer, effect, tc)
+			reject := toolrejection.AsToolReject(cause)
+			if scenario.code == policycode.HttpRequestHostDenied {
+				if got.Outcome().Control() != producer || got.Outcome().OutputPublishable() || reject == nil || reject.Code != scenario.code {
+					t.Fatalf("lost destination refusal: %+v, %v", got, cause)
+				}
+				return
+			}
+			if got.Producer != producer || !got.OwnerInvoked || got.Outcome().OutputPublishable() || got.HostStop.Code() != policycode.ApprovalDenied || reject == nil || reject.Code != policycode.ApprovalDenied {
+				t.Fatalf("lost host decision or changed producer: %+v, %v", got, cause)
+			}
+		})
 	}
 }

@@ -71,9 +71,7 @@ func (a *guestAuthority) Open(ctx context.Context, operand string, ro bool) (*sh
 		path = a.stored
 	}
 	return &shell.Lease{RootID: operand, Path: path, New: !stored, Memory: !stored, ReadOnly: true, Source: a,
-		Validate: func(ctx context.Context) error { return ctx.Err() }, Authorize: func(ctx context.Context, id string) error {
-			return a.Guard(ctx, []string{id}, func() error { return nil })
-		},
+		Validate: func(ctx context.Context) error { return ctx.Err() },
 		Close: func() error {
 			a.leases--
 			if a.failClose {
@@ -498,15 +496,13 @@ func (w storedWriter) Open(context.Context, string, bool) (*shell.Lease, error) 
 	return &shell.Lease{RootID: "private-a", Path: w.path, New: w.create, Source: w,
 		Initialized: func(context.Context) error { return nil },
 		Validate:    func(ctx context.Context) error { return ctx.Err() },
-		Authorize:   func(ctx context.Context, _ string) error { return ctx.Err() },
 		Acquire:     func(ctx context.Context) (func(), error) { return func() {}, ctx.Err() },
 		Publish:     func(_ context.Context, _ int64, commit func() error) error { return commit() },
 		Close:       func() error { return nil }}, nil
 }
 
 func (w storedWriter) run(ctx context.Context, operation, sql string) error {
-	_, err := shell.Run(ctx, shell.Invocation{Args: []string{"private-a", sql}, Broker: w, Budget: w, OperationID: operation,
-		AdmitWrite: func(context.Context, shell.Write) error { return nil }})
+	_, err := shell.Run(ctx, shell.Invocation{Args: []string{"private-a", sql}, Broker: w, Budget: w, OperationID: operation})
 	return err
 }
 

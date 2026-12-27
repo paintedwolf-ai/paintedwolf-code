@@ -74,6 +74,4 @@ values:
   - id: scan_scratch
     comment: temporary scan files.
   - id: session_scratch
-    comment: scratch files and command output copies.
-  - id: investigations
-    comment: databases saved in chats.
+    comment: session scratch files.

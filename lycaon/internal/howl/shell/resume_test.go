@@ -21,7 +21,6 @@ func TestBatchOperatorStartReportsEarlierCommitAndLine(t *testing.T) {
 				Broker:      h,
 				Budget:      h,
 				OperationID: "op-" + op,
-				AdmitWrite:  admitAll,
 			})
 			var stop *StatementError
 			if !errors.As(err, &stop) {
@@ -51,7 +50,6 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "seed",
-			AdmitWrite:  admitAll,
 		})
 		testutil.FailErr(t, "seed", err)
 		return h
@@ -108,7 +106,6 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 				Broker:      h,
 				Budget:      h,
 				OperationID: "run-" + tc.name,
-				AdmitWrite:  admitAll,
 			})
 			var stop *StatementError
 			if !errors.As(err, &stop) || stop.Resume == nil {
@@ -132,7 +129,6 @@ func TestTempRowsFollowsTransactionAndDrops(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "failed-insert",
-			AdmitWrite:  admitAll,
 		}, opts.Operand, opts.ReadOnly)
 		testutil.FailErr(t, "open", err)
 		defer func() { _ = s.close(t.Context()) }()
@@ -173,7 +169,6 @@ func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "calls-temp-stop",
-			AdmitWrite:  admitAll,
 		})
 		var stop *StatementError
 		if !errors.As(err, &stop) || stop.Resume == nil {
@@ -200,7 +195,6 @@ func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
 			Broker:      h,
 			Budget:      h,
 			OperationID: "lit-temp-stop",
-			AdmitWrite:  admitAll,
 		})
 		var stop *StatementError
 		if !errors.As(err, &stop) || stop.Resume == nil {
@@ -210,4 +204,29 @@ func TestTempTableFilledFromGraphCountsAsLostRows(t *testing.T) {
 			t.Fatalf("Resume.Lost = %+v, want TempTables=true and TempRows=false", stop.Resume.Lost)
 		}
 	})
+}
+
+func TestUnfinishedSavepointKeepsOnlyEarlierReceipt(t *testing.T) {
+	h := fixtureHost(t)
+	invoke(t, h, "seed", 0, "", mainPath, "CREATE TABLE work(id INTEGER)")
+	run := func() (Result, error) {
+		return Run(t.Context(), Invocation{
+			Args:        []string{mainPath},
+			Stdin:       strings.NewReader("INSERT INTO work VALUES (1);\nSAVEPOINT batch;\nINSERT INTO work VALUES (2);"),
+			Broker:      h,
+			Budget:      h,
+			OperationID: "batch",
+		})
+	}
+	first, err := run()
+	var stop *StatementError
+	if Kind(err) != UncommittedTransaction || !errors.As(err, &stop) || stop.At.Line != 3 ||
+		stop.Resume == nil || stop.Resume.Line != 2 || stop.Resume.Saved || len(first.Commits) != 1 {
+		t.Fatalf("unfinished savepoint: result=%+v stop=%+v err=%v", first, stop, err)
+	}
+	again, err := run()
+	if Kind(err) != AlreadyPublished || len(again.Commits) != 1 || again.Commits[0] != first.Commits[0] {
+		t.Fatalf("repeated delivery: result=%+v err=%v, want receipt %+v", again, err, first.Commits)
+	}
+	invoke(t, h, "check", 0, "1\n", mainPath, "SELECT id FROM work")
 }

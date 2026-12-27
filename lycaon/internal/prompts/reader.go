@@ -45,8 +45,6 @@ type HostFacts struct {
 	// SpawnAllowlist is the declared dispatch roster; the reader applies the
 	// turn's lane, mode, root and web-search exclusions.
 	SpawnAllowlist []string
-	// DeniedRecordKinds holds record kinds denied by policy rules for this session.
-	DeniedRecordKinds map[recordrelations.Kind]bool
 }
 
 // TurnProjection is the tool projection one model request carries.
@@ -159,7 +157,7 @@ func NewReader(host HostFacts, turn TurnProjection) (Reader, error) {
 	}
 
 	recordReach := recordrelations.Reach{
-		Kinds:            readerRecordKinds(profile, host),
+		Kinds:            sandbox.ProfileRecordKinds(profile),
 		CommandScope:     profile.CommandScope,
 		RootRelations:    slices.Clone(profile.RootRelations),
 		CommandExecution: held["command"],
@@ -427,18 +425,6 @@ func (r Reader) Held() map[string]bool { return maps.Clone(r.held) }
 // Reachable returns the tool and command reach set covering both held and
 // requestable tools once loaded.
 func (r Reader) Reachable() map[string]bool { return maps.Clone(r.reachable) }
-
-// readerRecordKinds returns the record kinds the profile allows and the
-// session's rules do not deny.
-func readerRecordKinds(profile sandbox.ToolProfile, host HostFacts) map[recordrelations.Kind]bool {
-	kinds := maps.Clone(sandbox.ProfileRecordKinds(profile))
-	for kind, denied := range host.DeniedRecordKinds {
-		if denied {
-			delete(kinds, kind)
-		}
-	}
-	return kinds
-}
 
 // CanReadRecordRelation reports whether r can read the named typed record
 // relation via sqlite3 under its record-kind and command-scope reach.

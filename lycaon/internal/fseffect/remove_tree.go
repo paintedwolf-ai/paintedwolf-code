@@ -49,13 +49,30 @@ func RemoveTreeGuarded(loc Location, expected string) error {
 	return TreeRemoval{}.Remove(loc, expected)
 }
 
+// Once the root is open, a missing name can belong to a descendant or
+// another tree checked before unlinking. Only the initial root lookup can
+// report the whole tree absent. Preserve independent cleanup failures.
+func treeWalkError(err error) error {
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var failures []error
+		for _, cause := range joined.Unwrap() {
+			failures = append(failures, treeWalkError(cause))
+		}
+		return errors.Join(failures...)
+	}
+	return errors.New("missing entry during tree removal: " + err.Error())
+}
+
 // keep collects err when removal continues past it and returns it otherwise.
 // An entry that is already gone needs no later pass.
 func (r TreeRemoval) keep(kept *error, err error) error {
 	if err == nil || !r.ContinuePastFailures {
 		return err
 	}
-	if !errors.Is(err, os.ErrNotExist) {
+	if !os.IsNotExist(err) {
 		*kept = errors.Join(*kept, err)
 	}
 	return nil

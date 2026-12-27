@@ -48,21 +48,14 @@ func (d sourceDiscovery) find(ctx context.Context, p *admit.Plan) (proof, omissi
 			reads[o] = nil
 		}
 	}
-	catalog, capabilities, plans := false, false, false
+	catalog := false
 	metadataOnly := p.Explain != 0 || strings.EqualFold(p.Tokens[0], "pragma")
 	if !metadataOnly && !p.DDL && len(p.Writes) == 0 {
 		d.store.tracing = &viewTrace{views: map[string]map[string]bool{}, graph: map[string]Source{}}
 	}
 	for o := range reads {
 		if !metadataOnly && (o.DB == schema.CatalogSchema || o.DB == "") && d.store.policy.Objects[schema.CatalogSchema+"."+o.Name].Kind == schema.Catalog {
-			switch o.Name {
-			case "edit_plans", "edit_hunks":
-				plans = true
-			case "edit_capabilities":
-				capabilities = true
-			default:
-				catalog = true
-			}
+			catalog = true
 		}
 		if o.DB == schema.CatalogSchema {
 			continue
@@ -75,16 +68,8 @@ func (d sourceDiscovery) find(ctx context.Context, p *admit.Plan) (proof, omissi
 			demands[o.DB] = append(demands[o.DB], o.Name)
 		}
 	}
-	if p.Intent != "" && !slices.Contains(demands["main"], "snapshot") {
-		demands["main"] = append(demands["main"], "snapshot")
-	}
-	if catalog || capabilities || plans {
-		d.store.tracing = nil
-	}
-	if err := d.store.refreshEdits(ctx, capabilities, plans); err != nil {
-		return nil, omissions{}, err
-	}
 	if catalog {
+		d.store.tracing = nil
 		if err := d.store.refresh(ctx, deps); err != nil {
 			return nil, omissions{}, err
 		}
@@ -125,7 +110,7 @@ func (d sourceDiscovery) object(ctx context.Context, o admit.Object, metadataOnl
 			}
 		}
 		return false, nil
-	case schema.View, schema.Index, schema.Catalog, schema.Intent:
+	case schema.View, schema.Index, schema.Catalog:
 	}
 	for db := range d.store.policy.Schemas {
 		if db == schema.CatalogSchema || o.DB != "" && o.DB != db {

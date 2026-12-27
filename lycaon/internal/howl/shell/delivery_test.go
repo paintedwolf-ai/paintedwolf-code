@@ -61,7 +61,7 @@ func TestPublicationOwnsClaimOutput(t *testing.T) {
 	} {
 		host := &publicationBarrier{testHost: h, deny: tc.deny}
 		output := &claimOutput{host: host}
-		result, err := Run(t.Context(), Invocation{Broker: host, Budget: h, Args: []string{mainPath, tc.sql}, Stdout: output, OperationID: tc.id, AdmitWrite: func(context.Context, Write) error { return nil }})
+		result, err := Run(t.Context(), Invocation{Broker: host, Budget: h, Args: []string{mainPath, tc.sql}, Stdout: output, OperationID: tc.id})
 		if (err != nil) != tc.deny || output.String() != tc.want || host.committed != (tc.want != "") || h.bytes != 0 {
 			t.Fatalf("%s %v %+v %q held=%d", tc.id, err, result, output.String(), h.bytes)
 		}
@@ -77,7 +77,7 @@ func TestCompetingClaims(t *testing.T) {
 	invoke(t, h, "seed", 0, "", mainPath, "BEGIN;CREATE TABLE tasks(id INTEGER PRIMARY KEY,owner TEXT);INSERT INTO tasks VALUES(99,NULL);COMMIT")
 	open := func(id string, out *bytes.Buffer) *session {
 		t.Helper()
-		s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h, OperationID: id, Stdout: out, Stderr: io.Discard, AdmitWrite: func(context.Context, Write) error { return nil }}, mainPath, false)
+		s, err := openWorkspace(ctx, Invocation{Broker: h, Budget: h, OperationID: id, Stdout: out, Stderr: io.Discard}, mainPath, false)
 		testutil.FailErr(t, "open workspace", err)
 		t.Cleanup(func() {
 			if err := s.close(t.Context()); err != nil {
@@ -105,11 +105,11 @@ func TestCompetingClaims(t *testing.T) {
 	if err := winner.script(ctx, strings.NewReader("COMMIT")); err != nil || a.String() != "99|a\n" || len(winner.result.Commits) != 1 {
 		t.Fatalf("settlement %q %v", a.String(), err)
 	}
-	if receipt := winner.result.Commits[0]; receipt.Affected != 1 || receipt.Generation != 2 {
+	if receipt := winner.result.Commits[0]; receipt.Generation != 2 {
 		t.Fatal(receipt)
 	}
 	retry := invoke(t, h, "b-retry", 0, "0\na\n", mainPath, claim("b")+" SELECT changes(); SELECT owner FROM tasks;")
-	if len(retry.Commits) != 1 || retry.Commits[0].Affected != 0 || retry.Commits[0].Generation != 3 {
+	if len(retry.Commits) != 1 || retry.Commits[0].Generation != 3 {
 		t.Fatal(retry)
 	}
 }

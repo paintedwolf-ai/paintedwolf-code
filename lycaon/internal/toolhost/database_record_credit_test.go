@@ -50,7 +50,6 @@ type pipelineRecordsBroker struct {
 
 func (b pipelineRecordsBroker) Open(_ context.Context, operand string, _ bool) (*shell.Lease, error) {
 	ok := func(context.Context) error { return nil }
-	auth := func(context.Context, string) error { return nil }
 	if filepath.Base(operand) != "records.db" {
 		return &shell.Lease{
 			RootID:        "root-1",
@@ -59,7 +58,6 @@ func (b pipelineRecordsBroker) Open(_ context.Context, operand string, _ bool) (
 			ReadOnly:      true,
 			Source:        emptyGraph{},
 			RecordReaders: b.readers,
-			Authorize:     auth,
 			Validate:      ok,
 			Close:         func() error { return nil },
 		}, nil
@@ -71,7 +69,6 @@ func (b pipelineRecordsBroker) Open(_ context.Context, operand string, _ bool) (
 		ReadOnly:      true,
 		Records:       true,
 		RecordReaders: b.readers,
-		Authorize:     auth,
 		Validate:      ok,
 		Close:         func() error { return nil },
 	}, nil

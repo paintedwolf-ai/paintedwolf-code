@@ -65,7 +65,6 @@ func (h creditRecordsHost) Open(ctx context.Context, op string, ro bool) (*Lease
 		ReadOnly:      true,
 		Records:       true,
 		RecordReaders: h.readers,
-		Authorize:     valid,
 		Validate:      func(ctx context.Context) error { return valid(ctx, "records") },
 		Close:         func() error { h.holds--; return nil },
 	}, nil
@@ -180,7 +179,7 @@ func TestRecordCreditFollowsHeldOutput(t *testing.T) {
 			h.records = seededRecordReaders()
 			invoke(t, h.testHost, "seed", 0, "", mainPath, "CREATE TABLE kept(n)")
 			var out mappedBuffer
-			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, tc.sql}, Broker: h, Budget: h, OperationID: "credit", AdmitWrite: admitAll, Stdout: &out, Stderr: io.Discard})
+			_, err := Run(t.Context(), Invocation{Args: []string{mainPath, tc.sql}, Broker: h, Budget: h, OperationID: "credit", Stdout: &out, Stderr: io.Discard})
 			testutil.FailErr(t, "run", err)
 			out.verify(t, tc.want)
 		})

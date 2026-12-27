@@ -25,14 +25,14 @@ type positionalValue struct {
 	json bool
 }
 
-func readOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) queryOperands {
+func readOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) (queryOperands, error) {
 	switch {
 	case argv.Command == "jq-edit":
-		return queryOperands{}
+		return queryOperands{}, nil
 	case argv.Command == "yq" && !pythonYqForm(argv):
 		return yqOperands(ctx, argv, paths)
 	}
-	return jqOperands(argv)
+	return jqOperands(argv), nil
 }
 
 // jqOperands is jq's operand rule: the first operand is the filter unless -f
@@ -61,7 +61,7 @@ func jqOperands(argv commandprogram.BoundArgv) queryOperands {
 
 // yqOperands is yq's operand rule: an optional eval/eval-all word, then the
 // expression unless --expression gives it or the first word is "-" or a file.
-func yqOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) queryOperands {
+func yqOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *projectpaths.ProgramPaths) (queryOperands, error) {
 	var out queryOperands
 	operands := argv.Operands()
 	if len(operands) > 0 {
@@ -72,9 +72,15 @@ func yqOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *proje
 			out.evaluateAll, operands = true, operands[1:]
 		}
 	}
-	if _, explicit := argv.Last("--expression"); !explicit && len(operands) > 0 && operands[0].Value != "-" && operands[0].ProcessSubstitution() == nil && !yqImplicitFile(ctx, paths, argv, operands[0].Value) {
-		out.query, operands = &operands[0], operands[1:]
+	if _, explicit := argv.Last("--expression"); !explicit && len(operands) > 0 && operands[0].Value != "-" && operands[0].ProcessSubstitution() == nil {
+		file, err := yqImplicitFile(ctx, paths, argv, operands[0])
+		if err != nil {
+			return queryOperands{}, err
+		}
+		if !file {
+			out.query, operands = &operands[0], operands[1:]
+		}
 	}
 	out.files = operands
-	return out
+	return out, nil
 }

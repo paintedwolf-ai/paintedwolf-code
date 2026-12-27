@@ -34,6 +34,8 @@ type dispatchCall struct {
 }
 
 type dispatchLog struct {
+	bindings FileIO
+	globs    memoryFiles
 	mu       sync.Mutex
 	files    map[string]string
 	calls    []dispatchCall
@@ -86,6 +88,10 @@ type fakeDispatch struct {
 	cwd string
 }
 
+func (d *fakeDispatch) Files() FrameFiles {
+	return FrameFiles{FileIO: d.log.bindings, Globs: d.log.globs}
+}
+
 func (d *fakeDispatch) Fork(context.Context) (Dispatch, func(), error) {
 	d.log.mu.Lock()
 	d.log.forks++
@@ -97,20 +103,20 @@ func (d *fakeDispatch) Fork(context.Context) (Dispatch, func(), error) {
 	}, nil
 }
 
-func (d *fakeDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *fakeDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
 	if err := request.Validate(); err != nil {
-		return toolcontract.ProducerResult{}, err
+		return Produced(toolcontract.ProducerResult{}, err)
 	}
 	argv := request.Argv.Values()
 	// Like the host dispatcher, an in-process owner's time is not its own.
@@ -122,7 +128,7 @@ func (d *fakeDispatch) Invoke(ctx context.Context, request OperationRequest, str
 	result, err := d.run(ctx, request, argv, request.Environment, streams, &call)
 	call.err = err
 	d.log.add(call)
-	return result, err
+	return Produced(result, err)
 }
 
 func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env []string, streams Streams, call *dispatchCall) (toolcontract.ProducerResult, error) {
@@ -245,20 +251,20 @@ func (d *fakeDispatch) run(ctx context.Context, req OperationRequest, argv, env 
 }
 
 // Launch is the confined external fixture: fail N exits N, yes floods stdout.
-func (d *fakeDispatch) Launch(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *fakeDispatch) Launch(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
 	if err := request.Validate(); err != nil {
-		return toolcontract.ProducerResult{}, err
+		return Produced(toolcontract.ProducerResult{}, err)
 	}
 	argv := request.Argv.Values()
 	call := dispatchCall{operation: request.OperationID, argv: argv, environment: request.Environment, cwd: d.cwd, external: true, execution: request.Invocation.Identity, sourceUnit: request.Invocation.SourceUnitID, process: request.Process}
@@ -274,19 +280,19 @@ func (d *fakeDispatch) Launch(ctx context.Context, request OperationRequest, str
 			d.log.clock.advance(1500 * time.Millisecond)
 		}
 		request.Process.Times.Add(2500*time.Millisecond, 250*time.Millisecond)
-		return completed(0), nil
+		return Produced(completed(0), nil)
 	case "fail":
 		status, _ := strconv.Atoi(program[1])
-		return toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectCompleted}, nil
+		return Produced(toolcontract.ProducerResult{Status: status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: status == 0, EffectCertainty: toolcontract.EffectCompleted}, nil)
 	case "yes":
 		for {
 			if _, err := io.WriteString(streams.Output, "y\n"); err != nil {
 				call.err = err
-				return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, err
+				return Produced(toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectCompleted}, err)
 			}
 		}
 	}
-	return toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("not found")
+	return Produced(toolcontract.ProducerResult{Status: 127, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, fmt.Errorf("not found"))
 }
 
 type fakePublication struct {
@@ -410,8 +416,8 @@ func newEvalFixture(t testing.TB) *evalFixture {
 	f := &evalFixture{log: log, stdout: stdout, publication: &fakePublication{}, sources: &fakeSources{files: map[string]string{}, changes: map[string]string{}}, jobs: &fakeJobs{}}
 	root := fixtureInvocation()
 	root.SourceUnitID = "program"
-	f.ports = EvaluationPorts{Invocation: root, Dispatch: &fakeDispatch{log: log, cwd: "/project"}, Binder: CatalogBinder{}, Files: memoryFiles{},
-		Publication: f.publication, Input: fakeInput{"input.txt": "from file\n"}, Sources: f.sources, Supervision: f.jobs,
+	log.bindings = FileIO{Publication: f.publication, Input: fakeInput{"input.txt": "from file\n"}, Sources: f.sources}
+	f.ports = EvaluationPorts{Invocation: root, Dispatch: &fakeDispatch{log: log, cwd: "/project"}, Binder: CatalogBinder{}, Supervision: f.jobs,
 		Memory: fixtureScratch(t), Streams: Streams{Input: NullInput(), Output: stdout, Error: io.Discard}}
 	return f
 }
@@ -427,17 +433,17 @@ func (f *evalFixture) run(t testing.TB, ctx context.Context, program string) (Pr
 	return Evaluate(ctx, lease.Plan, f.ports)
 }
 
-func (d *fakeDispatch) InvokeEvaluator(ctx context.Context, request OperationRequest, streams Streams, body func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d *fakeDispatch) InvokeEvaluator(ctx context.Context, request OperationRequest, streams Streams, body func(context.Context, Streams) (toolcontract.ProducerResult, error)) (CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
-	return body(ctx, streams)
+	return Produced(body(ctx, streams))
 }

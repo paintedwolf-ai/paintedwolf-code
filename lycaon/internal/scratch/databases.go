@@ -12,10 +12,17 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 )
 
+// DatabaseClaims retires live chat database views while Folders clears their
+// directories and reports chats whose release is still unfinished.
+type DatabaseClaims interface {
+	Clear(ctx context.Context, name string) (finish func() error, err error)
+	Pending() []string
+}
+
 // BindDatabases restores namespace reservations before serving registry mutations.
 // Only directories assigned to an existing session may restore state.
-func (f *Folders) BindDatabases(ctx context.Context, restore func(session, name, dir string) error, release func(string) (func(bool) error, error)) error {
-	f.releaseDatabase = release
+func (f *Folders) BindDatabases(ctx context.Context, restore func(session, name, dir string) error, claims DatabaseClaims) error {
+	f.databases = claims
 	path := filepath.Join(f.stateRoot, enginepaths.SessionDatabaseDirName)
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {

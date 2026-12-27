@@ -2,7 +2,6 @@ package workspace_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"errors"
 	"os"
@@ -38,10 +37,10 @@ func TestHeldCursorIdentity(t *testing.T) {
 			f, err := d.Capture(ctx, r, r.Scope)
 			must(err)
 			entry := f.Entries()[0]
-			seed, err := f.ReviewOperand(entry, budget, true)
+			seed, err := operand(t, f, entry, budget, true)
 			must(err)
 			seed.OperationID = "seed"
-			seed.AdmitWrite = func(context.Context, shell.Write) error { return nil }
+
 			seed.Args = append(seed.Args, "CREATE TABLE task AS SELECT 'first' AS body UNION ALL SELECT 'second'")
 			var out bytes.Buffer
 			seed.Stdout = &out
@@ -53,7 +52,7 @@ func TestHeldCursorIdentity(t *testing.T) {
 			path := filepath.Join(dir, entry.Key+".sqlite")
 			read := func(path string) []byte { t.Helper(); b, err := os.ReadFile(path); must(err); return b }
 			original := read(path)
-			query, err := f.ReviewOperand(entry, budget, false)
+			query, err := operand(t, f, entry, budget, false)
 			must(err)
 			db, err := shell.OpenReader(ctx, query)
 			must(err)

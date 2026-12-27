@@ -289,7 +289,7 @@ func readCatalogFile(target string) ([]byte, bool, error) {
 
 func restoreCatalogFile(target string, before []byte, existed bool, mode, dirMode os.FileMode) error {
 	if !existed {
-		err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.PathLocation(target)})
+		err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.PathLocation(target)})
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

@@ -174,29 +174,10 @@ func (s *workspaceStore) viewEvidence(ctx context.Context, db, name string, deps
 // maxObjectName bounds the name of an object when it is made or renamed.
 const maxObjectName = 1024
 
-func checkNewName(name string) error {
-	if len(name) > maxObjectName {
-		return fail(BudgetExceeded, "object name too long")
-	}
-	return nil
-}
-
-// checkNewNames refuses a statement before it makes a name over the limit.
-// Objects that already have one can still be read, changed and dropped.
+// Existing objects with longer names can still be read, changed and dropped.
 func checkNewNames(p *admit.Plan) error {
-	if !p.DDL {
-		return nil
-	}
-	if _, to, ok := renamedTable(p.Tokens); ok {
-		return checkNewName(to)
-	}
-	for o := range p.Writes {
-		if !p.Effect(o, nil).IsNaming() {
-			continue
-		}
-		if err := checkNewName(o.Name); err != nil {
-			return err
-		}
+	if len(p.NewObjectName()) > maxObjectName {
+		return fail(BudgetExceeded, "object name too long")
 	}
 	return nil
 }

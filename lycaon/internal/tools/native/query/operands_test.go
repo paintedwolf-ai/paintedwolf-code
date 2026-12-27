@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Review names the files jq and yq open and nothing else: not the filter, an
@@ -37,7 +38,9 @@ func TestQueryOperandsAreDeclaredTargets(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: bind: %v", name, err)
 		}
-		if got := queryPathTargets(bound, readOperands(t.Context(), bound, h.program.Paths)); !slices.Equal(got, c.want) {
+		operands, err := readOperands(t.Context(), bound, h.program.Paths)
+		testutil.FailErr(t, "read operands", err)
+		if got := queryPathTargets(bound, operands); !slices.Equal(got, c.want) {
 			t.Errorf("%s: targets %+v, want %+v", name, got, c.want)
 		}
 	}

@@ -119,7 +119,7 @@ func TestResolvedProgramsExpandToTheSameFields(t *testing.T) {
 		t.Helper()
 		f := newEvalFixture(t)
 		f.ports.ShellVariables = variables
-		f.ports.Input = fakeInput{variables["folder"]: "from the folder\n"}
+		f.log.bindings.Input = fakeInput{variables["folder"]: "from the folder\n"}
 		out, err := f.run(t, t.Context(), program)
 		seen := observed{Output: f.stdout.String(), Published: f.publication.published, Status: out.Status, Failed: err != nil}
 		for _, call := range f.log.calls {

@@ -14,19 +14,6 @@ const (
 )
 
 var commandSettlement = []invariants.Invariant{{
-	Name:  "command-database-publication-through-review",
-	Claim: "In session administration only the review of a database publishes its changes, so no other route saves one without a person's decision.",
-	Anchors: []invariants.Anchor{
-		invariants.Decl("internal/tools/native", "ExecutionRevisions.PublishDatabaseChanges"),
-		invariants.Func("internal/api/sessionadmin", "Lifecycle.reviewSessionDatabase"),
-	},
-	Exempt: []invariants.Exemption{
-		{Key: "internal/api/sessionadmin/databases.go:Lifecycle.reviewSessionDatabase", Reason: "publishes after the person's decision on the reviewed digest"},
-	},
-	Check: func(r *invariants.Run) {
-		requireCommandMethodBoundary(r, "internal/tools/native", "ExecutionRevisions", "PublishDatabaseChanges", "internal/api/sessionadmin", "Lifecycle.reviewSessionDatabase")
-	},
-}, {
 	Name:  "command-redirects-publish-through-settlement",
 	Claim: "Redirects publish during settlement so unfinished commands cannot publish effects.",
 	Anchors: []invariants.Anchor{
@@ -40,6 +27,14 @@ var commandSettlement = []invariants.Invariant{{
 		requireCommandMethodBoundary(r, commandEvaluatorDir, "StagedOutput", "Publish", commandEvaluatorDir, "stagedRedirect.finish")
 	},
 }, {
+	Name:  "command-abandon-errors-are-retained",
+	Claim: "Withholding an output can fail to record its result, so callers must handle that error.",
+	Anchors: []invariants.Anchor{
+		invariants.Decl(commandEvaluatorDir, "StagedOutput.Abandon"),
+		invariants.Decl("internal/tools", "CommandOutputWrite.Abandon"),
+	},
+	Check: checkAbandonErrors,
+}, {
 	Name:  "command-child-receipts-settle-through-dispatcher",
 	Claim: "The dispatcher settles child receipts so every child result follows the same lifecycle.",
 	Anchors: []invariants.Anchor{
@@ -52,7 +47,51 @@ var commandSettlement = []invariants.Invariant{{
 	Check: func(r *invariants.Run) {
 		requireCommandMethodBoundary(r, invocationDir, "SQLRecorder", "SettleChild", commandDispatchDir, "ProgramDispatcher.settleWith")
 	},
+}, {
+	Name:  "command-publication-includes-host-decision",
+	Claim: "Child receipts and the evaluator decide publication from the same call outcome.",
+	Anchors: []invariants.Anchor{
+		invariants.Func(commandEvaluatorDir, "CallOutcome.Settlement"),
+		invariants.Func(commandEvaluatorDir, "frame.settle"),
+	},
+	Exempt: []invariants.Exemption{
+		{Key: "internal/commandprogram/call_outcome.go:CallOutcome.Settlement", Reason: "projects the host stop and publication decision into the receipt"},
+	},
+	Check: checkCommandPublication,
 }}
+
+func checkCommandPublication(r *invariants.Run) {
+	contract := r.TypedPackage("internal/toolcontract").Types.Scope()
+	field := func(record, name string) types.Object {
+		obj, _, _ := types.LookupFieldOrMethod(contract.Lookup(record).Type(), true, nil, name)
+		return obj
+	}
+	eligible := field("ProducerResult", "PublicationEligible")
+	publish := field("ProgramChildSettlement", "OutputPublishable")
+	stop := field("ProgramChildSettlement", "HostStopCode")
+	for _, pkg := range r.TypedPackages(commandEvaluatorDir, commandDispatchDir) {
+		for _, f := range pkg.Files {
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				switch pkg.Info.Uses[id] {
+				case eligible:
+					fn := f.EnclosingFunc(id.Pos())
+					if fn == nil || f.Dir != commandEvaluatorDir || invariants.FuncName(fn) != "frame.settle" {
+						return true
+					}
+				case publish, stop:
+				default:
+					return true
+				}
+				r.ReportAt(id.Pos(), commandSite(f, id.Pos()), "use the call outcome instead of %s during settlement", id.Name)
+				return true
+			})
+		}
+	}
+}
 
 func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, methodName, scopeDir, boundary string) {
 	declaring := r.TypedPackage(declaringDir)
@@ -71,6 +110,53 @@ func requireCommandMethodBoundary(r *invariants.Run, declaringDir, typeName, met
 					return true
 				}
 				r.ReportAt(sel.Pos(), commandSite(f, sel.Pos()), "%s.%s must be reached through %s", typeName, methodName, boundary)
+				return true
+			})
+		}
+	}
+}
+
+func checkAbandonErrors(r *invariants.Run) {
+	output := r.TypedPackage(commandEvaluatorDir).Types.Scope().Lookup("StagedOutput").Type().Underlying().(*types.Interface)
+	write := r.TypedPackage("internal/tools").Types.Scope().Lookup("CommandOutputWrite").Type()
+	abandon, _, _ := types.LookupFieldOrMethod(write, true, nil, "Abandon")
+	for _, pkg := range r.TypedPackages(commandEvaluatorDir, "internal/tools") {
+		for _, f := range pkg.Files {
+			check := func(expr ast.Expr) {
+				call, ok := ast.Unparen(expr).(*ast.CallExpr)
+				if !ok {
+					return
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Abandon" {
+					return
+				}
+				use := pkg.Info.Selections[sel]
+				if use != nil && (use.Obj() == abandon || types.Implements(use.Recv(), output)) {
+					r.ReportAt(call.Pos(), commandSite(f, call.Pos()), "retain the error from withholding command output")
+				}
+			}
+			ast.Inspect(f.Syntax(), func(n ast.Node) bool {
+				switch stmt := n.(type) {
+				case *ast.ExprStmt:
+					check(stmt.X)
+				case *ast.DeferStmt:
+					check(stmt.Call)
+				case *ast.GoStmt:
+					check(stmt.Call)
+				case *ast.AssignStmt:
+					for i, rhs := range stmt.Rhs {
+						if id, ok := stmt.Lhs[i].(*ast.Ident); ok && id.Name == "_" {
+							check(rhs)
+						}
+					}
+				case *ast.ValueSpec:
+					for i, value := range stmt.Values {
+						if stmt.Names[i].Name == "_" {
+							check(value)
+						}
+					}
+				}
 				return true
 			})
 		}

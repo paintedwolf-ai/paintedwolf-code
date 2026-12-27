@@ -89,11 +89,12 @@ func TestConditionalRemoveWithoutExclusiveRename(t *testing.T) {
 			t.Run(kind+"/"+value, func(t *testing.T) {
 				root := t.TempDir()
 				name := filepath.Join(root, "item")
-				req := RemoveRequest{Location: PathLocation(name)}
+				req := RemoveRequest{Kind: RemoveFile, Location: PathLocation(name)}
 				read := os.Readlink
 				checked := false
 				if kind == "link" {
 					testutil.FailErr(t, "create link", os.Symlink(value, name))
+					req.Kind = RemoveLink
 					req.LinkSHA256 = linkDigestHex("old")
 				} else {
 					testutil.FailErr(t, "create file", os.WriteFile(name, []byte(value), 0o600))

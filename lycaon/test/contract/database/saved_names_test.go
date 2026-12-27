@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/scratch"
 	sessionscope "github.com/lycaon/lycaon/internal/session/scope"
 	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -66,20 +68,32 @@ func (c savedChat) open(t *testing.T) (context.Context, *workspace.Frame, worksp
 	return ctx, frame, frame.Entries()[0]
 }
 
-// run gives a script to the folder's database. A reviewed run passes the
-// chat's review of destructive writes, which nobody answers here.
-func (c savedChat) run(t *testing.T, script string, reviewed bool) (string, error) {
+type savedOnly struct{}
+
+func (savedOnly) Load(context.Context, []string) (relation.Snapshot, error) {
+	return relation.Snapshot{}, errors.New("unexpected source read")
+}
+
+func (c savedChat) command(t *testing.T) (context.Context, shell.Invocation) {
 	t.Helper()
 	ctx, frame, entry := c.open(t)
-	in, err := frame.ReviewOperand(entry, databaseCacheBudget(t), true)
+	dir := t.TempDir()
+	broker, err := frame.StoredBroker(dir, true, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return savedOnly{}, io.NopCloser(&bytes.Buffer{}), nil
+	})
 	testutil.FailErr(t, "open database", err)
-	var out bytes.Buffer
-	in.Args, in.Stdout, in.OperationID = append(in.Args, script), &out, uuid.NewString()
-	in.AdmitWrite = func(context.Context, shell.Write) error { return nil }
-	if reviewed {
-		in.AdmitWrite = frame.WriteGate(entry, nil, nil).Admit
+	return ctx, shell.Invocation{
+		Args: []string{filepath.Join(dir, entry.Name)}, OperationID: uuid.NewString(),
+		Broker: broker, Budget: databaseCacheBudget(t),
 	}
-	_, err = shell.Run(ctx, in)
+}
+
+func (c savedChat) run(t *testing.T, script string) (string, error) {
+	t.Helper()
+	ctx, in := c.command(t)
+	var out bytes.Buffer
+	in.Args, in.Stdout = append(in.Args, script), &out
+	_, err := shell.Run(ctx, in)
 	return out.String(), err
 }
 
@@ -89,11 +103,11 @@ func TestClearedDatabasesReopenEmpty(t *testing.T) {
 	c := newSavedChat(t)
 	c.bind(t)
 	const read = "SELECT item,note FROM queue"
-	_, err := c.run(t, "CREATE TABLE queue(item,note); INSERT INTO queue VALUES('a','checked')", false)
+	_, err := c.run(t, "CREATE TABLE queue(item,note); INSERT INTO queue VALUES('a','checked')")
 	testutil.FailErr(t, "save", err)
 	stored := func() int64 {
 		t.Helper()
-		present, size, err := c.folders.Inventory(t.Context(), scratch.Investigations)
+		present, size, err := c.folders.Inventory(t.Context())
 		testutil.FailErr(t, "measure", err)
 		if present != (size > 0) {
 			t.Fatalf("present %v with %d bytes", present, size)
@@ -103,59 +117,45 @@ func TestClearedDatabasesReopenEmpty(t *testing.T) {
 	if stored() == 0 {
 		t.Fatal("the saved table holds no bytes")
 	}
-	ctx, frame, entry := c.open(t)
-	in, err := frame.ReviewOperand(entry, databaseCacheBudget(t), true)
-	testutil.FailErr(t, "open database", err)
-	attempted := false
-	in.Args, in.Stdout, in.OperationID = append(in.Args, "UPDATE queue SET note=note"), &bytes.Buffer{}, uuid.NewString()
-	in.AdmitWrite = func(context.Context, shell.Write) error {
-		attempted = true
-		if err := c.folders.Remove(savedChatName); !errors.Is(err, workspace.ErrBusy) {
-			t.Errorf("clear during use: %v", err)
-		}
-		return nil
+	ctx, in := c.command(t)
+	reader, err := shell.OpenReader(ctx, in)
+	testutil.FailErr(t, "open saved table", err)
+	if err := c.folders.Remove(t.Context(), savedChatName); !errors.Is(err, workspace.ErrBusy) {
+		t.Errorf("clear during use: %v", err)
 	}
-	if _, err := shell.Run(ctx, in); err != nil || !attempted {
-		t.Fatalf("use the database: attempted=%v %v", attempted, err)
-	}
-	if rows, err := c.run(t, read, false); err != nil || rows != "a|checked\n" {
+	testutil.FailErr(t, "release reader", reader.Close())
+	if rows, err := c.run(t, read); err != nil || rows != "a|checked\n" {
 		t.Fatalf("after a refused clear: %q %v", rows, err)
 	}
-	testutil.FailErr(t, "clear", c.folders.Remove(savedChatName))
+	testutil.FailErr(t, "clear", c.folders.Remove(t.Context(), savedChatName))
 	if left := stored(); left != 0 {
 		t.Fatalf("clearing left %d bytes", left)
 	}
-	if rows, err := c.run(t, read, false); err == nil || rows != "" {
+	if rows, err := c.run(t, read); err == nil || rows != "" {
 		t.Fatalf("a cleared table answered %q", rows)
 	}
-	if rows, err := c.run(t, "CREATE TABLE queue(item,note); "+read, false); err != nil || rows != "" {
+	if rows, err := c.run(t, "CREATE TABLE queue(item,note); "+read); err != nil || rows != "" {
 		t.Fatalf("after a clear: %q %v", rows, err)
 	}
 }
 
-// Running the script that fills a queue again keeps every row and note. What
-// would replace them waits for the person.
-func TestRerunningAQueueScriptKeepsRowsAndNotes(t *testing.T) {
+func TestQueueScriptChangesOnlyTheRequestedRows(t *testing.T) {
 	c := newSavedChat(t)
 	c.bind(t)
-	const fill = "CREATE TABLE queue(item TEXT PRIMARY KEY,note TEXT); INSERT INTO queue(item) VALUES('a'),('b')"
-	_, err := c.run(t, fill+"; UPDATE queue SET note='checked' WHERE item='a'", false)
+	const fill = "CREATE TABLE IF NOT EXISTS queue(item TEXT PRIMARY KEY,note TEXT); INSERT OR IGNORE INTO queue(item) VALUES('a'),('b')"
+	_, err := c.run(t, fill+"; UPDATE queue SET note='checked' WHERE item='a'")
 	testutil.FailErr(t, "fill", err)
-	for script, accepted := range map[string]bool{
-		fill:                                  false,
-		"DROP TABLE IF EXISTS queue; " + fill: false,
-		"DELETE FROM queue; INSERT INTO queue(item) VALUES('a'),('b')":                                                     false,
-		"INSERT OR REPLACE INTO queue(item) VALUES('a'),('b')":                                                             false,
-		"CREATE TABLE IF NOT EXISTS queue(item TEXT PRIMARY KEY,note TEXT); INSERT OR IGNORE INTO queue(item) VALUES('a')": true,
+	for _, tc := range []struct{ script, want string }{
+		{fill, "a|checked\nb|\n"},
+		{"DELETE FROM queue WHERE item='b'", "a|checked\n"},
+		{"INSERT OR REPLACE INTO queue(item) VALUES('a')", "a|\n"},
+		{"DROP TABLE queue; " + fill, "a|\nb|\n"},
 	} {
-		t.Run(script, func(t *testing.T) {
-			if _, err := c.run(t, script, true); (err == nil) != accepted {
-				t.Errorf("accepted %v: %v", accepted, err)
-			}
-			if rows, err := c.run(t, "SELECT item,note FROM queue ORDER BY item", false); err != nil || rows != "a|checked\nb|\n" {
-				t.Errorf("rows %q %v", rows, err)
-			}
-		})
+		_, err := c.run(t, tc.script)
+		testutil.FailErr(t, tc.script, err)
+		if rows, err := c.run(t, "SELECT item,note FROM queue ORDER BY item"); err != nil || rows != tc.want {
+			t.Errorf("after %q: rows %q %v", tc.script, rows, err)
+		}
 	}
 }
 
@@ -216,7 +216,7 @@ func TestUnreadableChatRecordStaysWithItsChat(t *testing.T) {
 	_, err = c.f.Database.ExecContext(ctx, "UPDATE project_roots SET variable='db' WHERE id='root'")
 	testutil.FailErr(t, "folder name", err)
 	c.bind(t)
-	_, err = c.run(t, "CREATE TABLE note(body); INSERT INTO note VALUES('kept')", false)
+	_, err = c.run(t, "CREATE TABLE note(body); INSERT INTO note VALUES('kept')")
 	testutil.FailErr(t, "save", err)
 	_, before, _ := c.open(t)
 	namespace := before.Namespace()
@@ -258,7 +258,7 @@ func TestUnreadableChatRecordStaysWithItsChat(t *testing.T) {
 	}
 
 	setCreated(created)
-	if rows, err := c.run(t, "SELECT body FROM note", false); err != nil || rows != "kept\n" {
+	if rows, err := c.run(t, "SELECT body FROM note"); err != nil || rows != "kept\n" {
 		t.Errorf("after the record is readable: %q %v", rows, err)
 	}
 }

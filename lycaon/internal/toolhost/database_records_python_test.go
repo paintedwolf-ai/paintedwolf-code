@@ -2,6 +2,7 @@ package toolhost
 
 import (
 	"context"
+	"io"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/lycaon/lycaon/internal/portablepython"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolfeedback"
@@ -40,7 +42,6 @@ func (parityRecordsBroker) Open(_ context.Context, _ string, _ bool) (*shell.Lea
 		RecordReaders: &recordrelations.Readers{},
 		Reach:         &recordrelations.Reach{Kinds: recordrelations.AllKinds()},
 		Validate:      func(context.Context) error { return nil },
-		Authorize:     func(context.Context, string) error { return nil },
 		Close:         func() error { return nil },
 	}, nil
 }
@@ -158,7 +159,6 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 					Kind:     recordrelations.SessionKind,
 					Scope:    "project",
 					Reader:   "coordinator",
-					Reason:   "scope_widening",
 				},
 			},
 			code: policycode.CommandRecordsNotAvailable,
@@ -281,16 +281,26 @@ func TestPythonObservedRefusalsWithholdCausalTerminalStop(t *testing.T) {
 	}
 }
 
-func TestDatabaseGuestRefusalUsesPolicyCauseSentence(t *testing.T) {
-	code, text := databaseGuestRefusal(context.Canceled)
-	if code != "COMMAND_DATABASE_STOPPED" {
-		t.Fatalf("code = %q, want COMMAND_DATABASE_STOPPED", code)
+func TestDatabaseGuestRefusalUsesTheWriteFailure(t *testing.T) {
+	f, _, frame, _ := recordsFixture(t, []string{"root"})
+	if got := callComposedProgram(t, f, `sqlite3 "$db/root.db" 'CREATE TABLE work(id INTEGER)'`); got.Status != 0 {
+		t.Fatalf("create table: %+v", got)
 	}
-	want := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.Interrupted)})
-	if want == "" || text != want {
-		t.Fatalf("text = %q, want policy cause %q", text, want)
+	dir := t.TempDir()
+	broker, err := frame.StoredBroker(dir, false, func(context.Context, string, string) (relation.Source, io.Closer, error) {
+		return emptyGraph{}, io.NopCloser(strings.NewReader("")), nil
+	})
+	testutil.FailErr(t, "open read-only database", err)
+	in := shell.Invocation{Broker: broker, Budget: parityBudget{}, Args: []string{filepath.Join(dir, "root.db"), "INSERT INTO work VALUES (1)"}}
+	_, err = shell.Run(t.Context(), in)
+	if shell.Kind(err) != shell.ReadOnly {
+		t.Fatalf("write through read-only broker: %v", err)
 	}
-	if readOnly := guidance.ReasonCause(code, map[string]any{"database_reason": string(shell.ReadOnly)}); readOnly == "" || strings.Contains(readOnly, "COMMAND_DATABASE_STOPPED") {
-		t.Fatalf("read_only policy cause = %q, want sentence", readOnly)
+	for reason, failure := range map[shell.ErrorKind]error{shell.ReadOnly: err, shell.Interrupted: context.Canceled} {
+		code, cause := databaseGuestRefusal(failure)
+		want := guidance.ReasonCause(policycode.CommandDatabaseStopped.String(), map[string]any{"database_reason": string(reason)})
+		if code != policycode.CommandDatabaseStopped.String() || want == "" || cause != want {
+			t.Fatalf("guest refusal for %s: code %q, cause %q, want %q", reason, code, cause, want)
+		}
 	}
 }

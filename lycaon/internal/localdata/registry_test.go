@@ -9,7 +9,6 @@ import (
 	"github.com/lycaon/lycaon/internal/debugpaths"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/localdatatest"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -384,7 +383,7 @@ func TestSessionScratchClearDefersToTheEngine(t *testing.T) {
 	testutil.FailErr(t, "write", os.WriteFile(kept, []byte("x"), 0o600))
 
 	reclaimed := false
-	reg.SetSessionReclaim(func(context.Context, scratch.Area) error {
+	reg.SetSessionReclaim(func(context.Context) error {
 		reclaimed = true
 		return nil
 	})

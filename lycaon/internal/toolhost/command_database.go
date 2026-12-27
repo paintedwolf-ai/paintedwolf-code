@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -156,8 +155,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 			return frame.Guard(ctx, []string{entry.Key}, func() error { return nil })
 		}
 		// Only a resolved, argv-supplied batch gets local detection reach.
-		// Stdin is still deferred at policy evaluation. Persistent statements
-		// on either path always go through the database write gate at step time.
+		// Stdin is deferred at policy evaluation.
 		var proof toolcontract.DatabaseBatch
 		if len(opts.Statements) > 0 {
 			if err := check(ctx); err != nil {
@@ -179,8 +177,6 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				budget := projectpaths.DatabaseBudget{Memory: memory}
 				parser := sourceparse.New()
 				execution := request.Invocation.Identity.ExecutionID
-				// A session mutation uses the profile effect ceiling and live
-				// root lease. Product-file scopes apply at source publication.
 				allow := mode == "session" && !recordsScoped && !tc.Source.ReadOnly && !tc.Source.AskMode
 				broker, err := databaseBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, execution, allow)
 				if err != nil {
@@ -198,42 +194,10 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						recordEmittedPin(tc.Effects.Out, pin, sink, pipe, databases, rootID)
 					},
 				}
-				identity := tc.Identity
-				origin := relation.Origin{SessionID: identity.SessionID, Agent: identity.Agent, Turn: identity.UserTurn, MessageID: identity.MessageID, ToolCallID: identity.ToolCallID}
-				if parent := root.ToolContext().Invocation; parent.SessionID == origin.SessionID && parent.ToolCallID == origin.ToolCallID && parent.MessageID != "" {
-					origin.MessageID = parent.MessageID
-				}
-				in := shell.Invocation{Origin: origin, Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
-				read := func(ctx context.Context, snapshot string) (shell.Broker, error) {
-					if snapshot == execution {
-						return broker, nil
-					}
-					return sourceBroker(ctx, tc, boundary, catalog, memory, frame, parser, budget, snapshot, false)
-				}
-				reviews, err := databaseReviews(tc, entry, read, native.ExecutionRevisions{Boundary: boundary, Memory: memory}, allow && !opts.ReadOnly)
-				if err != nil {
-					return fail(projectpaths.DatabaseStop(shell.Kind(err), err, shell.Result{}))
-				}
-				defer reviews.Close()
-				in.Previews = reviews
-				gate := frame.WriteGate(entry, args, budget).WithOrigin(origin, len(opts.Statements) > 0)
-				in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
-					if !allow || opts.ReadOnly || w.RootID != entry.Key || w.Digest == "" {
-						return workspace.ErrUnavailable
-					}
-					if err := check(ctx); err != nil {
-						return err
-					}
-					return gate.Admit(ctx, w)
-				}
+				in := shell.Invocation{Args: args, Stdin: streams.Input, Stdout: output, Stderr: io.Discard, Broker: broker, Budget: budget, OperationID: execution, CopyState: copyState}
 				result, err := shell.Run(ctx, in)
 				if result.Untrusted {
 					command.MarkUntrustedOutput(ctx)
-				}
-				gate.Finish(ctx, result, err)
-				// The stop keeps its own shape, which names the recovery.
-				if noteErr := noteDamagedRequests(ctx, streams.Error, result); noteErr != nil {
-					err = errors.Join(err, noteErr)
 				}
 				recordDatabaseUncreditedReads(tc.Effects.Out, result.UncreditedRecordReads, databases, rootID)
 				outcome := toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: !result.Partial() && err == nil, PublicationEligible: result.Status == 0 && err == nil && !result.Partial(), EffectCertainty: toolcontract.EffectNone}
@@ -269,6 +233,9 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 						cause.DatabaseRecovery = projectpaths.DatabaseRecovery(tc, boundary, &entry, relation)
 					}
 					outcome.Terminal = toolcontract.ProducerRefused
+					if result.Ran || outcome.EffectCertainty != toolcontract.EffectNone {
+						outcome.Terminal = toolcontract.ProducerFailed
+					}
 					outcome.StopCode = cause.Code
 					return outcome, cause
 				}
@@ -284,19 +251,6 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				return outcome, err
 			}}, nil
 	}}
-}
-
-// noteDamagedRequests tells the run that removed unreadable edit requests that
-// nothing comes of them, whatever became of its own statements.
-func noteDamagedRequests(ctx context.Context, w io.Writer, result shell.Result) error {
-	if result.DamagedRequests == 0 {
-		return nil
-	}
-	note, err := guidance.RenderGuidance(ctx, "enrich/sqlite3-damaged-requests", map[string]any{"damaged_requests": int64(result.DamagedRequests)})
-	if err == nil {
-		_, err = fmt.Fprintln(w, note)
-	}
-	return err
 }
 
 // incompleteMeaning renders the pack's explanation of the typed status 3
@@ -322,13 +276,9 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		}
 	}
 	reach, err := recordaccess.Reach(parent, tc, boundary)
-	if errors.Is(err, recordaccess.ErrUnavailable) {
+	if err != nil {
 		return nil, workspace.ErrUnavailable
 	}
-	if err != nil {
-		return nil, workspace.Unreadable(err)
-	}
-	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
 	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {

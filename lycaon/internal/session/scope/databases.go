@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -37,9 +39,7 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 		m.databaseViews.unread.Store(name, struct{}{})
 		_ = m.databaseViews.restore(ctx, r, projectID, name, dir)
 		return ctx.Err()
-	}, func(name string) (func(bool) error, error) {
-		return m.databaseViews.clear(context.WithoutCancel(ctx), name, r)
-	})
+	}, databaseClaims{views: &m.databaseViews, registry: r})
 	if err == nil {
 		m.databases = folders
 		m.databaseViews.boundary = boundary
@@ -47,33 +47,18 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 	return err
 }
 
-// DatabaseFrame shares the root session's spelling ledger. Workers have
-// separate saved investigations. A changed session or worktree cannot reuse a
-// lease. ErrUnavailable means this caller has no databases and ErrStale that
-// its assignment or permission changed. Any other error is a failed read.
-func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
-	return m.databaseFrame(ctx, sess, profile, nil)
-}
-
-// InvestigationFrame permits a reviewed transfer on exactly the selected
-// attempt. The ordinary execution and prompt paths exclude settled jobs.
-func (m *Service) InvestigationFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
-	return m.databaseFrame(ctx, sess, profile, task)
-}
-
 var errDatabasesClosed = errors.New("session databases are closed or need recovery")
 
-// databaseFrame opens the frame. A failure of the engine's own storage says
-// nothing about the chat's databases, so it is a failed read here, before a
-// reader of those databases could classify it as damage or lost access.
-func (m *Service) databaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
-	f, err := m.openDatabaseFrame(ctx, sess, profile, task)
+// DatabaseFrame captures the current chat or worker attempt. A failure to
+// read the host's own store cannot establish damage or lost access.
+func (m *Service) DatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
+	f, err := m.openDatabaseFrame(ctx, sess, profile)
 	return f, workspace.Unreadable(err)
 }
 
 // Project prompt capabilities through the same actor used to capture the
 // frame. The caller may be a parent session or an earlier queued kick.
-func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, profile string, task *api.WorkerTask) (*workspace.Frame, error) {
+func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, profile string) (*workspace.Frame, error) {
 	if m == nil || m.databases == nil || sess == nil || sess.ID == "" || sess.ProjectID == "" {
 		return nil, workspace.ErrUnavailable
 	}
@@ -81,20 +66,9 @@ func (m *Service) openDatabaseFrame(ctx context.Context, sess *api.Session, prof
 	if profile == "" {
 		profile = toolprofiles.DefaultToolProfileID
 	}
-	settled := ""
-	if task != nil && task.Status == api.WorkerStatusComplete {
-		settled = task.ID
-	}
-	assignment, err := m.databaseAssignment(ctx, sess, settled)
+	assignment, err := m.databaseAssignment(ctx, sess)
 	if err != nil {
 		return nil, err
-	}
-	if task != nil {
-		if task.ID == "" || task.ID != assignment.id || int64(task.Attempt) != assignment.attempt || task.Status != assignment.status || assignment.mode == api.SessionModeAsk {
-			return nil, workspace.ErrStale
-		}
-	} else if assignment.status == api.WorkerStatusComplete {
-		return nil, workspace.ErrUnavailable
 	}
 	ctx = assignment.bind(ctx, actor, profile)
 	return m.captureDatabaseFrame(ctx, sess, profile, assignment)
@@ -152,7 +126,7 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 		if current == nil || current.ProjectID != p.ID {
 			return nil, workspace.ErrUnavailable
 		}
-		active, err := m.databaseAssignment(ctx, current, assignment.settledJob())
+		active, err := m.databaseAssignment(ctx, current)
 		if err != nil {
 			return nil, err
 		}
@@ -194,10 +168,15 @@ func (m *Service) captureDatabaseFrame(ctx context.Context, sess *api.Session, p
 			if unread == nil {
 				roots[root.ID] = info
 			}
-			readonly := !writable || active.mode == api.SessionModeAsk || active.status == api.WorkerStatusComplete
+			readonly := !writable || active.mode == api.SessionModeAsk
 			return fmt.Sprintf("%q/%q", now.ID, path), info != nil, readonly, unread
 		}, nil
 	})
+	release, err := m.databases.HoldDatabase(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if err := m.databaseViews.restore(ctx, r, sess.ProjectID, name, dir); err != nil {
 		return nil, err
 	}
@@ -224,8 +203,21 @@ type databaseViews struct {
 	mu       sync.Mutex
 	views    map[string]databaseView
 	closed   bool
-	blocked  sync.Map // chats whose databases are being cleared
-	unread   sync.Map // chats whose saved database name has not been read since the engine started
+	blocked  map[string]struct{} // chats whose database folder removal or name release is still open
+	unread   sync.Map            // chats whose saved database name has not been read since the engine started
+}
+
+type databaseClaims struct {
+	views    *databaseViews
+	registry *project.SQLRegistry
+}
+
+func (c databaseClaims) Clear(ctx context.Context, name string) (func() error, error) {
+	return c.views.clear(context.WithoutCancel(ctx), name, c.registry)
+}
+
+func (c databaseClaims) Pending() []string {
+	return c.views.pending()
 }
 
 // restore reads the database name a chat saved before the engine started, until
@@ -305,7 +297,7 @@ func (m *Service) DisposeDatabases(_ context.Context, session string) error {
 func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *workspace.Directory {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if _, blocked := v.blocked.Load(name); v.closed || blocked {
+	if _, blocked := v.blocked[name]; v.closed || blocked {
 		return nil
 	}
 	if v.views == nil {
@@ -327,7 +319,7 @@ func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *
 	v.views[name] = databaseView{owner: owner, directory: d}
 	return d
 }
-func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func(bool) error, error) {
+func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func() error, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.closed {
@@ -339,17 +331,23 @@ func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRe
 		}
 		delete(v.views, name)
 	}
-	v.blocked.Store(name, true)
-	return func(success bool) error {
-		if success {
-			if err := r.ReleaseDatabaseNamespace(ctx, name); err != nil {
-				return err
-			}
-			v.blocked.Delete(name)
+	if v.blocked == nil {
+		v.blocked = map[string]struct{}{}
+	}
+	v.blocked[name] = struct{}{}
+	return func() error {
+		if err := r.ReleaseDatabaseNamespace(ctx, name); err != nil {
+			return err
 		}
+		v.mu.Lock()
+		delete(v.blocked, name)
+		v.mu.Unlock()
 		return nil
 	}, nil
 }
 
-// DatabaseReviewBoundary is the exact sandbox that issued the session view.
-func (m *Service) DatabaseReviewBoundary() *sandbox.Boundary { return m.databaseViews.boundary }
+func (v *databaseViews) pending() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Sorted(maps.Keys(v.blocked))
+}

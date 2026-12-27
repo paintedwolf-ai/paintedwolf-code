@@ -43,6 +43,31 @@ func (b *promotionProbe) Reserve(_ context.Context, _ string, n int64) (func(), 
 	return func() { b.held -= n }, nil
 }
 
+type promoteAtReservation struct {
+	shell.Broker
+	promote func(context.Context) error
+}
+
+func (b promoteAtReservation) Open(ctx context.Context, path string, ro bool) (*shell.Lease, error) {
+	lease, err := b.Broker.Open(ctx, path, ro)
+	if err != nil {
+		return nil, err
+	}
+	acquire := lease.Acquire
+	lease.Acquire = func(ctx context.Context) (func(), error) {
+		release, err := acquire(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if err := b.promote(ctx); err != nil {
+			release()
+			return nil, err
+		}
+		return release, nil
+	}
+	return lease, nil
+}
+
 // Start the registry freeze after the SQL connection has prepared a write but
 // before it can publish. Use the same post-commit restart as the project test.
 func promoteDuringWrite(t *testing.T, reg *SQLRegistry, p *Project, engine *PromotionEngine, dest string) (*Promotion, func(*SQLRegistry)) {
@@ -68,7 +93,7 @@ func promoteDuringWrite(t *testing.T, reg *SQLRegistry, p *Project, engine *Prom
 			return budget, io.NopCloser(bytes.NewReader(nil)), nil
 		})
 		testutil.FailErr(t, "broker", err)
-		in := shell.Invocation{Broker: broker, Args: []string{filepath.Join(mount, name), ""}, Budget: budget, AdmitWrite: func(context.Context, shell.Write) error { return nil }}
+		in := shell.Invocation{Broker: broker, Args: []string{filepath.Join(mount, name), ""}, Budget: budget}
 		return in, entry.Key, func() {
 			testutil.FailErr(t, "close directory", dir.Close())
 			if budget.held != 0 {
@@ -87,13 +112,6 @@ func promoteDuringWrite(t *testing.T, reg *SQLRegistry, p *Project, engine *Prom
 		testutil.FailErr(t, "read saved state", err)
 		return out.String(), result
 	}
-	generation := func(in shell.Invocation) int64 {
-		t.Helper()
-		in.Args = in.Args[:1]
-		meta, err := shell.Inspect(ctx, in)
-		testutil.FailErr(t, "inspect", err)
-		return meta.Generation
-	}
 	// The source reports no coverage, so what is saved from it stays partial.
 	budget.facts = map[string][][]any{"snapshot": {{int64(1), "pinned", "root", nil, int64(0)}}}
 	in.OperationID, in.Args[1] = "seed", `BEGIN;
@@ -108,24 +126,24 @@ func promoteDuringWrite(t *testing.T, reg *SQLRegistry, p *Project, engine *Prom
 		t.Fatalf("seed: %+v", result)
 	}
 	budget.facts = nil
-	in.OperationID, in.Args[1] = "checkpoint", "DELETE FROM notes WHERE note='withdrawn'"
+	in.OperationID, in.Args[1] = "deletion", "DELETE FROM notes WHERE note='withdrawn'"
 	result, err = shell.Run(ctx, in)
-	testutil.FailErr(t, "write a checkpoint", err)
+	testutil.FailErr(t, "write a deletion", err)
 	if len(result.Commits) != 1 {
-		t.Fatalf("checkpoint: %+v", result)
+		t.Fatalf("deletion: %+v", result)
 	}
 	wantText, wantResult := saved(in, "before")
-	wantGeneration := generation(in)
+	wantGeneration := result.Commits[0].Generation
 	if !strings.Contains(wantText, "partial") || !wantResult.IncompleteEvidence || wantGeneration != 2 {
 		t.Fatalf("saved state %q %+v at generation %d", wantText, wantResult, wantGeneration)
 	}
 	in.OperationID, in.Args[1] = "overlap", "INSERT INTO notes VALUES('late')"
 	var promotion *Promotion
-	in.AdmitWrite = func(ctx context.Context, _ shell.Write) error {
+	in.Broker = promoteAtReservation{in.Broker, func(ctx context.Context) error {
 		var e error
 		promotion, e = engine.Create(ctx, p.ID, dest, false)
 		return e
-	}
+	}}
 	result, err = shell.Run(ctx, in)
 	if promotion == nil || err == nil || len(result.Commits) != 0 {
 		t.Fatalf("promotion race: %+v err=%v", result, err)
@@ -138,21 +156,16 @@ func promoteDuringWrite(t *testing.T, reg *SQLRegistry, p *Project, engine *Prom
 			t.Fatal("rebound the database to a new investigation")
 		}
 		text, result := saved(in, "recover")
-		if text != wantText || !reflect.DeepEqual(result, wantResult) || generation(in) != wantGeneration {
+		if text != wantText || !reflect.DeepEqual(result, wantResult) {
 			t.Fatalf("restart changed the investigation:\n%q\n%+v\nwant:\n%q\n%+v", text, result, wantText, wantResult)
 		}
 		if _, err = in.Broker.Open(ctx, filepath.Join(mount, "Draft.db"), true); err == nil {
 			t.Fatal("retired operand reopened")
 		}
-		undo := in
-		undo.OperationID, undo.Args = "undo", in.Args[:1]
-		restored, err := shell.Restore(ctx, undo, wantGeneration)
-		testutil.FailErr(t, "restore the checkpoint", err)
-		if len(restored.Commits) != 1 {
-			t.Fatalf("restore: %+v", restored)
-		}
-		if text, _ := saved(in, "undone"); !strings.HasPrefix(text, "retained\nwithdrawn\n") {
-			t.Fatalf("restored state %q", text)
+		in.OperationID, in.Args[1] = "after", "INSERT INTO notes VALUES('after')"
+		next, err := shell.Run(ctx, in)
+		if err != nil || len(next.Commits) != 1 || next.Commits[0].Generation != wantGeneration+1 {
+			t.Fatalf("write after recovery: %+v %v", next, err)
 		}
 	}
 }

@@ -439,7 +439,7 @@ func TestMixedContentReceiptWaitsForPriorWorkerCycle(t *testing.T) {
 	mgr.SetWorkerQueue(&queueRoundWorkerQueue{jobs: []api.WorkerTask{{
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
-	}}}, nil, nil, nil)
+	}}}, nil, nil)
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "mixed", promptinput.Input{TurnKind: turnkind.User,
 		Text: "inspect image", ArtifactIDs: []string{"artifact-1"},
 	})
@@ -468,7 +468,7 @@ func TestQueueableReceiptJoinsDraftWhilePriorWorkerCycleRuns(t *testing.T) {
 	mgr.SetWorkerQueue(&queueRoundWorkerQueue{jobs: []api.WorkerTask{{
 		ID: "job-1", ParentSessionID: sess.ID, ProjectID: testdbseed.DefaultProjectID,
 		WorkspacePath: dir, Status: api.WorkerStatusRunning,
-	}}}, nil, nil, nil)
+	}}}, nil, nil)
 	row, _, err := mgr.Submissions.AdmitPrompt(ctx, sess.ID, uuid.NewString(), "next", promptinput.Input{TurnKind: turnkind.User, Text: "run next"})
 	testutil.FailErr(t, "admit prompt", err)
 
@@ -496,7 +496,7 @@ func TestQueueRoundCompleteRequiresIdleWorkerCycle(t *testing.T) {
 	testdbseed.BindSessionWorkspace(t, store.DB(), sess.ID, dir)
 
 	workers := &queueRoundWorkerQueue{}
-	mgr.SetWorkerQueue(workers, nil, nil, nil)
+	mgr.SetWorkerQueue(workers, nil, nil)
 
 	if !mgr.Admission.RoundComplete(ctx, sess.ID) {
 		t.Fatal("expected complete with no workers")

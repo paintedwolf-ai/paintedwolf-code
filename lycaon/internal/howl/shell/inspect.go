@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"time"
@@ -13,24 +12,11 @@ import (
 // Metadata is safe to display only after every aggregate input was authorized.
 // It never contains user object names, statements, values or private paths.
 type Metadata struct {
-	Generation, Size int64
-	UpdatedAt        time.Time
-	Partial          bool
+	Size      int64
+	UpdatedAt time.Time
 }
 
-func Inspect(ctx context.Context, in Invocation) (Metadata, error) { return inspect(ctx, in, nil) }
-
-// Tables returns only user table names, after validating the complete
-// dependency set of the same generation used for metadata.
-func Tables(ctx context.Context, in Invocation) (Metadata, []string, error) {
-	var names []string
-	m, err := inspect(ctx, in, &names)
-	if err != nil {
-		return Metadata{}, nil, err
-	}
-	return m, names, nil
-}
-func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata, err error) {
+func Inspect(ctx context.Context, in Invocation) (out Metadata, err error) {
 	if len(in.Args) != 1 || in.Broker == nil {
 		return out, fail(Admission, "missing metadata authority")
 	}
@@ -66,28 +52,28 @@ func inspect(ctx context.Context, in Invocation, names *[]string) (out Metadata,
 		return out, err
 	}
 	defer settle(func() error { return s.closeConnection(ctx) })
-	err = s.store.inspect(ctx, &out, names)
+	err = s.store.inspect(ctx, &out)
 	if err != nil {
 		return Metadata{}, err
 	}
 	return out, nil
 }
-func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]string) error {
+func (s *workspaceStore) inspect(ctx context.Context, out *Metadata) error {
 	if err := sqlconn.Change(ctx, s.c, "BEGIN"); err != nil {
 		return err
 	}
 	if err := s.pin(ctx); err != nil {
 		return err
 	}
-	rows, err := s.c.QueryContext(ctx, "SELECT name,kind FROM main.howl_objects ORDER BY name")
+	rows, err := s.c.QueryContext(ctx, "SELECT name FROM main.howl_objects ORDER BY name")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
 	deps := proof{}
 	for rows.Next() {
-		var name, kind string
-		if err := rows.Scan(&name, &kind); err != nil {
+		var name string
+		if err := rows.Scan(&name); err != nil {
 			return err
 		}
 		src, err := s.objects(ctx, "main", name)
@@ -95,32 +81,11 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]st
 			return err
 		}
 		deps.merge(src)
-		if names != nil && kind == "table" {
-			*names = append(*names, name)
-		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	saved, err := s.c.QueryContext(ctx, "SELECT descriptor FROM main.howl_checkpoint")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = saved.Close() }()
-	for saved.Next() {
-		var text string
-		var image preimage
-		if err := saved.Scan(&text); err != nil {
-			return err
-		}
-		if err := json.Unmarshal([]byte(text), &image); err != nil {
-			return err
-		}
-		for _, src := range image.Sources {
-			deps.add(src)
-		}
-	}
-	if err := errors.Join(saved.Err(), saved.Close()); err != nil {
+	if err := s.addHistory(ctx, deps); err != nil {
 		return err
 	}
 	st, err := os.Lstat(s.leases["main"].Path)
@@ -131,7 +96,7 @@ func (s *workspaceStore) inspect(ctx context.Context, out *Metadata, names *[]st
 		return fail(Recovery, "invalid metadata owner")
 	}
 	return s.in.Broker.Guard(ctx, deps.roots(s.leases["main"].RootID), func() error {
-		*out = Metadata{Generation: s.generations["main"], Size: st.Size(), UpdatedAt: st.ModTime(), Partial: deps.incomplete()}
+		*out = Metadata{Size: st.Size(), UpdatedAt: st.ModTime()}
 		return nil
 	})
 }

@@ -11,27 +11,15 @@ import (
 )
 
 type transaction struct {
-	affected int64
-	dirty    bool
-	deps     proof
-	marks    []mark
-	outer    bool
-	// saved is how tables were committed before this transaction added to
-	// them. covered are the tables it made or already copied for an undo.
-	// tempFilled are the temporary tables that hold rows from saved data or
-	// connection functions. All three are replaced, never changed, so a mark
-	// can keep them; appends keeps its own rollback log.
-	saved      map[string]*committed
-	covered    map[string]bool
+	dirty bool
+	deps  proof
+	marks []mark
+	outer bool
+	// Copy-on-write lets each savepoint retain the temporary table state.
 	tempFilled map[string]bool
-	appends    appended
 }
 type mark struct {
-	saved      map[string]*committed
-	covered    map[string]bool
 	tempFilled map[string]bool
-	appends    appendMark
-	affected   int64
 	output     int
 	name       string
 	dirty      bool
@@ -101,8 +89,10 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 	if s.store.in.OperationID == "" {
 		return fail(Admission, "persistent SQL requires operation identity")
 	}
-	w, err := s.admit(ctx, p, deps)
-	if err != nil {
+	all := proof{}
+	all.merge(s.store.tx.deps)
+	all.merge(deps)
+	if err := s.store.authorize(ctx, all); err != nil {
 		return err
 	}
 	if own {
@@ -126,18 +116,8 @@ func (s *session) admitWrite(ctx context.Context, p *admit.Plan, deps proof, own
 			return err
 		}
 	}
-	if w.Destructive {
-		if err := s.store.checkpoint(ctx, w); err != nil {
-			return err
-		}
-	} else if !own {
-		if err := s.store.remember(ctx, p, w); err != nil {
-			return err
-		}
-	}
-	if p.Intent == "" {
-		s.store.tx.mark(deps)
-	}
+	// Hold output from RETURNING until this transaction commits.
+	s.store.tx.mark(deps)
 	return nil
 }
 
@@ -159,9 +139,6 @@ func (s *session) finish(ctx context.Context, sql string) error {
 		s.store.releaseWriter()
 		return nil
 	}
-	if err := s.store.dropStaged(ctx); err != nil {
-		return err
-	}
 	if err := s.store.validateSchema(ctx, "main"); err != nil {
 		return err
 	}
@@ -170,7 +147,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if err != nil {
 		return err
 	}
-	commit := Commit{Affected: s.store.tx.affected, inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
+	commit := Commit{inputs: inputs, Ordinal: len(s.result.Commits) + 1, OperationID: s.store.in.OperationID, Generation: current + 1, Partial: s.store.tx.deps.incomplete()}
 	r, err := s.store.c.ExecContext(ctx, "UPDATE howl_owner SET generation=generation+1 WHERE generation=?", current)
 	if err != nil {
 		return err
@@ -182,7 +159,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if n != 1 {
 		return fail(Stale, "stale generation")
 	}
-	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, s.store.in.Binding, commit.inputs, commit.Affected); err != nil {
+	if _, err := s.store.c.ExecContext(ctx, "INSERT INTO howl_commits VALUES(?,?,?,?,?)", commit.OperationID, commit.Ordinal, commit.Generation, commit.Partial, commit.inputs); err != nil {
 		return err
 	}
 	ids := s.store.tx.deps.roots(s.store.leases["main"].RootID)
@@ -208,9 +185,7 @@ func (s *session) finish(ctx context.Context, sql string) error {
 	if commit.Partial {
 		fmt.Fprintf(s.store.in.Stderr, "sqlite3: partial=true committed_generation=%d\n", commit.Generation)
 	}
-	// A proposal analyzes the source twice. It gets the room that the saved
-	// statement no longer needs.
-	return errors.Join(s.flush(ctx), s.settleTemp(context.WithoutCancel(ctx)), s.store.deliverIntents(ctx))
+	return errors.Join(s.flush(ctx), s.settleTemp(context.WithoutCancel(ctx)))
 }
 
 // commitFailure separates a commit that did not happen from one whose result
@@ -227,6 +202,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	outer := s.store.autocommit()
 	defer func() { err = s.settle(ctx, outer, err) }()
 	if p.Control == "COMMIT" {
+		s.result.Ran = true
 		return s.finish(ctx, p.SQL)
 	}
 	if p.Control == "BEGIN" && !s.store.policy.ReadOnly && len(p.Tokens) > 1 && (strings.EqualFold(p.Tokens[1], "immediate") || strings.EqualFold(p.Tokens[1], "exclusive")) {
@@ -249,6 +225,7 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 			return s.finish(ctx, p.SQL)
 		}
 	}
+	s.result.Ran = true
 	if err := sqlconn.Change(ctx, s.store.c, p.SQL); err != nil {
 		return err
 	}
@@ -260,14 +237,12 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 		}
 		saved := proof{}
 		saved.merge(tx.deps)
-		tx.marks = append(tx.marks, mark{saved: tx.saved, covered: tx.covered, tempFilled: tx.tempFilled, appends: tx.appends.snapshot(), affected: tx.affected, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
+		tx.marks = append(tx.marks, mark{tempFilled: tx.tempFilled, name: p.Savepoint, dirty: tx.dirty, deps: saved, output: len(s.pending)})
 	case "SAVEPOINT ROLLBACK":
 		m := tx.marks[index]
-		tx.affected = m.affected
 		s.discard(m.output)
 		tx.dirty = m.dirty
-		tx.saved, tx.covered, tx.tempFilled = m.saved, m.covered, m.tempFilled
-		tx.appends.restore(m.appends)
+		tx.tempFilled = m.tempFilled
 		tx.deps = proof{}
 		tx.deps.merge(m.deps)
 		tx.marks = tx.marks[:index+1]
@@ -282,10 +257,6 @@ func (s *session) control(ctx context.Context, p *admit.Plan) (err error) {
 	}
 	return nil
 }
-
-// ErrOperationConflict reports that an operation_id was already committed with
-// a different request binding.
-var ErrOperationConflict = errors.New("operation identity conflict")
 
 // AlreadyCommittedError prevents a delivery retry from replaying even a
 // prefix. Result.Commits contains the complete durable receipt sequence.
@@ -311,7 +282,7 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	if s.in.OperationID == "" {
 		return nil, nil
 	}
-	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,binding,inputs,affected FROM main.howl_commits WHERE operation=? ORDER BY ordinal", s.in.OperationID)
+	rows, err := s.c.QueryContext(ctx, "SELECT ordinal,generation,partial,inputs FROM main.howl_commits WHERE operation=? ORDER BY ordinal", s.in.OperationID)
 	if err != nil {
 		return nil, err
 	}
@@ -320,22 +291,11 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 	deps := proof{}
 	for rows.Next() {
 		c := Commit{OperationID: s.in.OperationID}
-		var binding string
-		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &binding, &c.inputs, &c.Affected); err != nil {
+		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &c.inputs); err != nil {
 			return nil, err
 		}
-		if binding != s.in.Binding {
-			return nil, classify(Stale, ErrOperationConflict)
-		}
-		inputs := c.InputGenerations()
-		if gen, ok := inputs[s.leases["main"].RootID]; !ok || gen != c.Generation-1 {
-			return nil, fail(Recovery, "invalid receipt identity")
-		}
-		for id, g := range inputs {
-			if id == "" || g < -1 {
-				return nil, fail(Recovery, "invalid receipt generation")
-			}
-			deps.add(Source{Root: id, Relation: "workspace"})
+		if err := s.addReceiptInputs(deps, c); err != nil {
+			return nil, err
 		}
 		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.generations["main"] || len(prior) >= MaxStatements {
 			return nil, fail(Recovery, "invalid operation receipt")

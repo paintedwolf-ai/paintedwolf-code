@@ -27,7 +27,7 @@ func (r TreeRemoval) Remove(loc Location, expected string) error {
 		return ErrPostcondition
 	}
 	if err := r.removeAt(parent.fd, parent.name, ".", expected); err != nil {
-		return err
+		return treeWalkError(err)
 	}
 	return fsyncFD(parent.fd)
 }
@@ -38,10 +38,24 @@ func (r *TreeRemoval) removeAt(parent int, name, rel, expected string) (result e
 		return err
 	}
 	if stat.Mode&unix.S_IFMT != unix.S_IFDIR {
-		if r.Entries == nil {
+		if r.Entries != nil {
+			return r.removePlannedLeaf(parent, name, rel, uint32(stat.Mode&unix.S_IFMT))
+		}
+		if expected == "" {
 			return unix.Unlinkat(parent, name, 0)
 		}
-		return r.removePlannedLeaf(parent, name, rel, uint32(stat.Mode&unix.S_IFMT))
+		// A selected root may itself be a leaf. Check the entry moved
+		// aside, since the root name can change after Remove inspected it.
+		return removeAtQuarantine(&openedParent{fd: parent, name: name}, "", func(staged *openedParent) error {
+			actual, err := fspath.EntryIdentityAt(staged.fd, staged.name)
+			if err != nil {
+				return err
+			}
+			if !fspath.SameEntryAcrossRestart(expected, actual) {
+				return ErrPostcondition
+			}
+			return nil
+		})
 	}
 	if !r.permitsDirectory(rel) {
 		return ErrPostcondition

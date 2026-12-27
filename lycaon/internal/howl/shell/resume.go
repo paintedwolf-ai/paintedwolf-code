@@ -61,7 +61,6 @@ type progress struct {
 	at      Position
 	unit    Resume
 	commits int
-	begun   int
 	lines   int
 	line    int
 	seen    map[string]int
@@ -76,7 +75,6 @@ func (s *session) begin(ctx context.Context, line int, text string) {
 	p.at = Position{Line: line, Text: excerpt(text)}
 	p.at.Repeat = p.seen[p.at.Text]
 	p.seen[p.at.Text]++
-	p.begun++
 	p.commits = len(s.result.Commits)
 	if s.store.autocommit() {
 		p.unit = Resume{Position: p.at, Lost: s.connected.lost(ctx, &s.store, len(s.bindings) > 0)}
@@ -145,7 +143,7 @@ func (c *connected) noteTemp(ctx context.Context, store *workspaceStore, p *admi
 		}
 	}
 	if p.DDL && len(cur) > 0 {
-		if renamed := renamedTableTarget(p.Tokens); renamed != "" {
+		if renamed := p.RenamedTable(); renamed != "" {
 			for _, name := range tempWrites {
 				if cur[name] {
 					clone()[renamed] = true
@@ -181,33 +179,6 @@ func (c *connected) noteTemp(ctx context.Context, store *workspaceStore, p *admi
 	return nil
 }
 
-// renamedTableTarget returns the folded target table name for an
-// ALTER TABLE ... RENAME TO <name> statement, or "" otherwise.
-func renamedTableTarget(toks []string) string {
-	if len(toks) < 6 || !strings.EqualFold(toks[0], "alter") || !strings.EqualFold(toks[1], "table") {
-		return ""
-	}
-	for i := 2; i+2 < len(toks); i++ {
-		if strings.EqualFold(toks[i], "rename") && strings.EqualFold(toks[i+1], "to") {
-			raw := toks[i+2]
-			if len(raw) >= 2 {
-				switch raw[0] {
-				case '"', '\'', '`':
-					if raw[len(raw)-1] == raw[0] {
-						raw = strings.ReplaceAll(raw[1:len(raw)-1], string([]byte{raw[0], raw[0]}), string(raw[0]))
-					}
-				case '[':
-					if raw[len(raw)-1] == ']' {
-						raw = raw[1 : len(raw)-1]
-					}
-				}
-			}
-			return admit.Fold(raw)
-		}
-	}
-	return ""
-}
-
 // lost describes what a new connection would be without.
 func (c *connected) lost(ctx context.Context, store *workspaceStore, parameters bool) ConnectionState {
 	state := ConnectionState{Attachments: len(store.leases) > 1, Parameters: parameters}
@@ -230,7 +201,7 @@ func (c *connected) lost(ctx context.Context, store *workspaceStore, parameters 
 
 // resume reports the first statement whose effect is not saved.
 func (s *session) resume(ctx context.Context) Resume {
-	if s.progress.begun > 0 && len(s.result.Commits) > s.progress.commits {
+	if s.statements > 0 && len(s.result.Commits) > s.progress.commits {
 		return Resume{Position: s.progress.at, Saved: true, Lost: s.connected.lost(ctx, &s.store, len(s.bindings) > 0)}
 	}
 	return s.progress.unit
@@ -240,7 +211,7 @@ func (s *session) resume(ctx context.Context) Resume {
 // needs no place to continue from.
 func (s *session) stopped(ctx context.Context, err error) *StatementError {
 	stop := &StatementError{Index: max(1, s.statements), At: s.progress.at, Err: err}
-	if resume := s.resume(context.WithoutCancel(ctx)); s.progress.begun > 1 || resume.Saved {
+	if resume := s.resume(context.WithoutCancel(ctx)); s.statements > 1 || resume.Saved {
 		stop.Resume = &resume
 	}
 	return stop

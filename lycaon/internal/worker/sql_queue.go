@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/events"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -97,10 +96,9 @@ func (q *SQLQueue) SetRoundDeliveryHooks(
 // SQLServices binds queue transitions, task reads and promotion persistence
 // to one installation.
 type SQLServices struct {
-	Queue          *SQLQueue
-	Tasks          *TaskReads
-	Investigations workerresults.InvestigationAssignments
-	Promotions     *PromotionStore
+	Queue      *SQLQueue
+	Tasks      *TaskReads
+	Promotions *PromotionStore
 }
 
 // NewSQLServices constructs components sharing persistence and committed notifications.
@@ -118,8 +116,7 @@ func NewSQLServices(database db.Handle, maxRunning int) SQLServices {
 		maxRunning: maxRunning, defaultTarget: api.ExecutionTargetLocal, Branches: branches,
 	}
 
-	investigations := &investigationAssignments{store: store, admit: q.WithTaskAdmission}
-	return SQLServices{Queue: q, Tasks: reads, Investigations: investigations, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
+	return SQLServices{Queue: q, Tasks: reads, Promotions: &PromotionStore{store: store, changes: changes, runnable: runnable}}
 }
 
 func (q *SQLQueue) NotifyRunnable() {

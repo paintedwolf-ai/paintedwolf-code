@@ -81,7 +81,7 @@ func (h *testHost) Open(ctx context.Context, op string, ro bool) (*Lease, error)
 		h.at()
 		defer h.at()
 		return commit()
-	}, New: !h.ready[id], Initialized: func(context.Context) error { h.ready[id] = true; return nil }, RootID: id, Path: filepath.Join(h.dir, id+" space.db"), ReadOnly: ro, Source: h, RecordReaders: h.records, Authorize: valid, Validate: func(ctx context.Context) error { return valid(ctx, id) }, Close: func() error { h.holds--; return nil }}, nil
+	}, New: !h.ready[id], Initialized: func(context.Context) error { h.ready[id] = true; return nil }, RootID: id, Path: filepath.Join(h.dir, id+" space.db"), ReadOnly: ro, Source: h, RecordReaders: h.records, Validate: func(ctx context.Context) error { return valid(ctx, id) }, Close: func() error { h.holds--; return nil }}, nil
 }
 func TestEmptyWorkspace(t *testing.T) {
 	h := fixtureHost(t)
@@ -173,7 +173,7 @@ func TestReadOnlyAuthority(t *testing.T) {
 			before, err = os.ReadFile(path)
 			testutil.FailErr(t, "read file", err)
 		}
-		for _, op := range []string{"CREATE TABLE bad(n)", "INSERT INTO rename_requests VALUES('s','d','a')", "CREATE TABLE peer.bad(n)", "DROP TABLE saved", "UPDATE saved SET n=3"} {
+		for _, op := range []string{"CREATE TABLE bad(n)", "CREATE TABLE peer.bad(n)", "DROP TABLE saved", "UPDATE saved SET n=3"} {
 			var out bytes.Buffer
 			text := "ATTACH '/db/peer.db' AS peer; CREATE TEMP TABLE q AS SELECT a.caller FROM calls a JOIN peer.calls b ON b.caller=a.caller; SELECT caller FROM q;"
 			want := "x\n"
@@ -181,7 +181,7 @@ func TestReadOnlyAuthority(t *testing.T) {
 				text += " SELECT n FROM saved;"
 				want += "7\n"
 			}
-			r, err := Run(t.Context(), Invocation{Broker: forceReadOnly{h}, Budget: h, OperationID: "force", Args: []string{mainPath}, Stdin: strings.NewReader(text + op), Stdout: &out, AdmitWrite: func(context.Context, Write) error { t.Fatal("write reached admission"); return nil }})
+			r, err := Run(t.Context(), Invocation{Broker: forceReadOnly{h}, Budget: h, OperationID: "force", Args: []string{mainPath}, Stdin: strings.NewReader(text + op), Stdout: &out})
 			if r.Status != 1 || err == nil || len(r.Commits) != 0 || out.String() != want {
 				t.Fatalf("durable %v %s got %+v %q %v", durable, op, r, out.String(), err)
 			}
@@ -239,7 +239,7 @@ func TestPinnedGenerations(t *testing.T) {
 		h := graphHost(t)
 		invoke(t, h, "queue", 0, "", mainPath, "CREATE TABLE q AS SELECT 1 AS x")
 		var out bytes.Buffer
-		s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "stale", Stdout: &out, Stderr: &out, AdmitWrite: func(context.Context, Write) error { return nil }}, mainPath, false)
+		s, err := openWorkspace(t.Context(), Invocation{Broker: h, Budget: h, OperationID: "stale", Stdout: &out, Stderr: &out}, mainPath, false)
 		testutil.FailErr(t, "open workspace", err)
 		invoke(t, h, "advance", 0, "", mainPath, "UPDATE q SET x=2")
 		if err := s.script(t.Context(), strings.NewReader(q)); err == nil || out.Len() != 0 || len(s.result.Commits) != 0 {

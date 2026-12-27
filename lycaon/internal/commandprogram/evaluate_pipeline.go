@@ -160,31 +160,31 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 	if ctx.Err() != nil && stageErr == nil {
 		stageErr = f.interrupt(ctx)
 	}
-	allowPublication := out.PublicationEligible && stageErr == nil && settleErr == nil
+	// The pipeline receipt describes its producers. A destination has
+	// its own receipt and can still change the status seen by the caller.
+	aggregate := pipelineResult(out)
+	if stop, ok := f.state.latch.Stop(); ok {
+		aggregate = stop.Result
+	}
+	run.record.ConsumerClosedExecutions = out.ConsumerClosedExecutions
+	run.settle(ctx, aggregate, errors.Join(stageErr, settleErr))
+	allowPublication := out.PublicationEligible && stageErr == nil && settleErr == nil && f.state.latch.withRecordingError(nil) == nil
 	if allowPublication && f.pipelineRedirects != nil {
 		for _, stage := range results {
 			*f.pipelineRedirects = append(*f.pipelineRedirects, stage.redirects...)
 		}
 	} else if changed, publicationErr := finishPipelineRedirects(ctx, outcomes, results, allowPublication); changed {
 		out, settleErr = SettlePipeline(run.inv.Identity.ExecutionID, outcomes, f.state.latch)
+		aggregate = pipelineResult(out)
 		stageErr = errors.Join(stageErr, publicationErr)
 	}
 	f.publish.mark(out.PublicationEligible)
 	f.state.pipeStatus = out.PipeStatuses
 	f.state.vars.SetPipeStatus(out.PipeStatuses)
-	aggregate := toolcontract.ProducerResult{
-		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.EffectNone,
-		Complete: out.Complete, PublicationEligible: out.PublicationEligible, PublicationBasis: out.PublicationBasis,
-	}
 	cause := InterruptProgramStopped
-	if stop, ok := f.state.latch.Stop(); ok {
-		aggregate = stop.Result
-		if stop.Kind == StopInterrupted {
-			cause = stop.Cause
-		}
+	if stop, ok := f.state.latch.Stop(); ok && stop.Kind == StopInterrupted {
+		cause = stop.Cause
 	}
-	run.record.ConsumerClosedExecutions = out.ConsumerClosedExecutions
-	run.settle(ctx, aggregate, errors.Join(stageErr, settleErr))
 	if err := f.state.control.RecordWithCause(run.inv.Identity.ExecutionID, aggregate, true, false, cause); err != nil {
 		return err
 	}
@@ -200,6 +200,13 @@ func (f *frame) settlePipeline(ctx context.Context, run *childRun, pipes []*Byte
 		return &AdmissionStoppedError{Stop: stop}
 	}
 	return settleErr
+}
+
+func pipelineResult(out PipelineOutcome) toolcontract.ProducerResult {
+	return toolcontract.ProducerResult{
+		Status: out.Status, Terminal: toolcontract.ProducerCompleted, EffectCertainty: toolcontract.EffectNone,
+		Complete: out.Complete, PublicationEligible: out.PublicationEligible, PublicationBasis: out.PublicationBasis,
+	}
 }
 
 // finishPipelineRedirects applies the complete pipeline's eligibility to stage

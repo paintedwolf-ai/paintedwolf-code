@@ -51,7 +51,6 @@ var catalogEvaluationLimits = sync.OnceValues(func() (evaluationLimits, error) {
 type evaluation struct {
 	ports       EvaluationPorts
 	waits       *executionWaits
-	expander    *WordExpander
 	limits      evaluationLimits
 	programName string
 
@@ -164,14 +163,23 @@ func (c *childRun) settle(ctx context.Context, result toolcontract.ProducerResul
 	c.close(ctx)
 }
 
+// close returns recording errors through the latch so deferred and parallel
+// closes reach the same admission and publication fence as a command.
 func (c *childRun) close(ctx context.Context) {
 	if c == nil || c.settled {
 		return
 	}
 	c.settled = true
+	var missing *ResultNotRecorded
+	if errors.As(c.record.Diagnostic, &missing) {
+		c.frame.state.latch.recordingFailed(missing.ExecutionID, missing)
+	}
 	if c.recorded {
 		//nolint:contextcheck // Settling the child receipt detaches from caller cancellation while retaining child values.
-		_ = c.frame.e.ports.Executions.SettleExecution(context.WithoutCancel(c.ctx), c.inv, c.record)
+		err := c.frame.e.ports.Executions.SettleExecution(context.WithoutCancel(c.ctx), c.inv, c.record)
+		if err != nil {
+			c.frame.state.latch.recordingFailed(c.inv.Identity.ExecutionID, err)
+		}
 	}
 	e := c.frame.e
 	e.mu.Lock()

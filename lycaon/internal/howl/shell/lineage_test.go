@@ -1,25 +1,15 @@
 package shell
 
 import (
-	"bytes"
 	"strings"
 	"testing"
-
-	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-// A negative fact crosses SQL DETACH, TEMP, durable storage, an actor fork,
-// authenticated export and import. Repairing the live source cannot repair
-// historical evidence. SQL labels are independent of attachment identity.
+// Repairing the live source cannot repair historical evidence.
 func TestHistoricalNegativeLineage(t *testing.T) {
 	h := graphHost(t)
-	ctx := t.Context()
 	const quoted = "/db/other user's root.db"
-	const worker = "/db/worker.db"
-	const imported = "/db/import.db"
 	h.roots[quoted] = "peerSource"
-	h.roots[worker] = "workerRoot"
-	h.roots[imported] = "importRoot"
 	complete := h.facts["coverage"]
 	h.facts["coverage"] = nil
 	r := invoke(t, h, "capture", 3, "", mainPath, `ATTACH '/db/other user''s root.db' AS peer;
@@ -39,40 +29,15 @@ func TestHistoricalNegativeLineage(t *testing.T) {
 	h.roots["/db/new.db"] = h.roots[quoted]
 	delete(h.roots, quoted)
 	invoke(t, h, "live", 0, "0\n", "-readonly", mainPath, `ATTACH '/db/new.db' AS p;SELECT NOT EXISTS(SELECT 1 FROM p.calls WHERE caller='unseen')`)
-	from := transferOwner(h, "source", mainPath)
-	to := transferOwner(h, "fork", worker)
-	req := Handoff{Assignment: "worker claim", SourceRoot: "rootA", DestinationRoot: "workerRoot", Table: "queue", SourceGeneration: 1, Projection: map[string]string{"rootA": "workerRoot", "peerSource": "workerPeer"}}
-	partial(CopyInvestigation(ctx, from, to, req))
-	key := [32]byte{19}
-	var data bytes.Buffer
-	_, err := Export(ctx, transferOwner(h, "export", worker), "queue", &data, key)
-	testutil.FailErr(t, "export", err)
-	receive := transferOwner(h, "import", imported)
-	h.blocked["workerPeer"] = true
-	if result, err := Import(ctx, receive, bytes.NewReader(data.Bytes()), key, 0); err == nil || len(result.Commits) > 0 {
-		t.Fatal("accepted revoked lineage")
-	}
-	h.blocked["workerPeer"] = false
-	partial(Import(ctx, receive, bytes.NewReader(data.Bytes()), key, 0))
-	for _, path := range []string{mainPath, worker, imported} {
-		authority := "workerPeer"
-		if path == mainPath {
-			authority = "peerSource"
+	for _, revoked := range []bool{false, true, false} {
+		h.blocked["peerSource"] = revoked
+		if revoked {
+			invoke(t, h, "hidden", 1, "", "-readonly", mainPath, "SELECT count(*) FROM queue")
+			invoke(t, h, "catalog", 0, "0\n", "-readonly", mainPath, "SELECT count(*) FROM catalog.investigations WHERE object_name='queue'")
+			continue
 		}
-		for _, revoked := range []bool{false, true, false} {
-			h.blocked[authority] = revoked
-			if revoked {
-				invoke(t, h, "hidden", 1, "", "-readonly", path, "SELECT count(*) FROM queue")
-				invoke(t, h, "catalog", 0, "0\n", "-readonly", path, "SELECT count(*) FROM catalog.investigations WHERE object_name='queue'")
-				var blocked bytes.Buffer
-				if _, err := Export(ctx, transferOwner(h, "denied", path), "queue", &blocked, key); err == nil || blocked.Len() != 0 {
-					t.Fatal("export after revocation")
-				}
-				continue
-			}
-			invoke(t, h, "historical", 3, "1\n", "-readonly", path, "SELECT missing FROM queue")
-			invoke(t, h, "status", 0, "partial\n", "-readonly", path, "SELECT coverage FROM catalog.investigations WHERE object_name='queue'")
-		}
+		invoke(t, h, "historical", 3, "1\n", "-readonly", mainPath, "SELECT missing FROM queue")
+		invoke(t, h, "status", 0, "partial\n", "-readonly", mainPath, "SELECT coverage FROM catalog.investigations WHERE object_name='queue'")
 	}
 }
 

@@ -12,9 +12,9 @@ Relations are declared in one catalog, [`record-relations.yaml`](../lycaon/confi
 
 ## Who reads what
 
-One decision covers every program that reads records: `sqlite3`, Python and recorded versions of files. It is taken from the tool profile, the approval rules, and the reader's place in the session.
+One decision covers every program that reads records: `sqlite3`, Python and recorded versions of files. It is taken from the tool profile and the reader's place in the session.
 
-- **The kind decides whether a relation can be read.** A profile or a rule can withhold a kind or require approval for it. A profile or rule that cannot be read withholds everything.
+- **The kind decides whether a relation can be read.** A tool profile can withhold a kind. If the host cannot read the profile, it withholds every kind.
 - **The reader's place decides the rows.** A worker reads its own rounds, reports and paths, and what workers share. A coordinator reads its whole chat. Only a coordinator may ask for more, and only of `observations`: with `scope` it can read those of the whole project or of every project. Nobody else reads another chat's records.
 - **Files decide the rest.** A row about a path that the profile may not read is left out before SQL sees it, so a count, a join or a view reveals no more than a list.
 

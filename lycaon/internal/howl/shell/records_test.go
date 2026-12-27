@@ -20,7 +20,7 @@ func (h recordsHost) Open(ctx context.Context, op string, ro bool) (*Lease, erro
 	valid := func(ctx context.Context, id string) error {
 		return h.Guard(ctx, []string{id}, func() error { return nil })
 	}
-	return &Lease{RootID: "records", New: true, Memory: true, ReadOnly: true, Records: true, Authorize: valid,
+	return &Lease{RootID: "records", New: true, Memory: true, ReadOnly: true, Records: true,
 		Validate: func(ctx context.Context) error { return valid(ctx, "records") }, Close: func() error { h.holds--; return nil }}, nil
 }
 

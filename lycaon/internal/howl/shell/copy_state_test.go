@@ -23,9 +23,6 @@ func (copyStaticSource) Load(context.Context, []string) (relation.Snapshot, erro
 	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
 }
 func (copyStaticSource) EditCapabilities(context.Context) ([][]any, error) { return nil, nil }
-func (copyStaticSource) Preview(context.Context, relation.Intent) (relation.Preview, error) {
-	return relation.Preview{}, nil
-}
 
 type copyBudget struct{}
 
@@ -65,7 +62,6 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 			RecordReaders: b.readers,
 			Reach:         b.reach,
 			Validate:      func(context.Context) error { return nil },
-			Authorize:     func(context.Context, string) error { return nil },
 			Close:         func() error { return nil },
 		}, nil
 	}
@@ -102,13 +98,7 @@ func (b *copyFixtureBroker) Open(_ context.Context, operand string, readonly boo
 			return nil
 		},
 		Validate: func(context.Context) error { return nil },
-		Authorize: func(_ context.Context, id string) error {
-			if id != b.rootID && id != b.recID {
-				return errors.New("unauthorized root " + id)
-			}
-			return nil
-		},
-		Close: func() error { return nil },
+		Close:    func() error { return nil },
 	}, nil
 }
 
@@ -169,7 +159,6 @@ func runSQL(t *testing.T, broker Broker, cs *CopyState, opID, operand string, st
 		Budget:      copyBudget{},
 		OperationID: opID,
 		CopyState:   cs,
-		AdmitWrite:  func(context.Context, Write) error { return nil },
 	})
 	return res, out.String(), err
 }

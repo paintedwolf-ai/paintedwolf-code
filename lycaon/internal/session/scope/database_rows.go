@@ -18,9 +18,7 @@ import (
 // superseded child bindings must never fall back to a coordinator scope. They
 // are workspace.ErrStale; any other error is a failure to read the queue.
 type DatabaseWorkers interface {
-	// The last argument names a settled job to review; empty selects the
-	// child's current job.
-	DatabaseAssignment(ctx context.Context, project, parent, child, settled string) (string, int64, api.WorkerStatus, error)
+	DatabaseAssignment(ctx context.Context, project, parent, child string) (string, int64, error)
 }
 
 func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
@@ -32,20 +30,11 @@ func (m *Service) BindDatabaseWorkers(workers DatabaseWorkers) {
 type databaseAssignment struct {
 	id      string
 	attempt int64
-	status  api.WorkerStatus
 	owner   string
 	mode    api.SessionMode
 }
 
-// settledJob names the finished round this view reviews, if it is one.
-func (a databaseAssignment) settledJob() string {
-	if a.status == api.WorkerStatusComplete {
-		return a.id
-	}
-	return ""
-}
-
-func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, settled string) (databaseAssignment, error) {
+func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session) (databaseAssignment, error) {
 	resolver, ok := m.store.(interface {
 		ResolveEffectiveMode(context.Context, string) (store.RootAuthority, error)
 	})
@@ -73,7 +62,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, set
 	if m.databaseViews.workers == nil {
 		return databaseAssignment{}, workspace.ErrUnavailable
 	}
-	id, attempt, status, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID, settled)
+	id, attempt, err := m.databaseViews.workers.DatabaseAssignment(ctx, sess.ProjectID, sess.ParentSessionID, sess.ID)
 	if err != nil {
 		return databaseAssignment{}, err
 	}
@@ -87,7 +76,7 @@ func (m *Service) databaseAssignment(ctx context.Context, sess *api.Session, set
 	if parent == nil || parent.IsWorkerChild() || parent.Mode != mode || parent.ProjectID != sess.ProjectID || parent.OwnerPersonID != sess.OwnerPersonID {
 		return databaseAssignment{}, workspace.ErrStale
 	}
-	assignment.id, assignment.attempt, assignment.status = id, attempt, status
+	assignment.id, assignment.attempt = id, attempt
 	return assignment, nil
 }
 
@@ -114,7 +103,7 @@ func (m *Service) databaseRows(ctx context.Context, sess *api.Session, profile s
 	if m.databases == nil {
 		return
 	}
-	f, err := m.databaseFrame(ctx, sess, profile, nil)
+	f, err := m.DatabaseFrame(ctx, sess, profile)
 	if err != nil {
 		// Only these two answer that this reader has no databases now.
 		if !errors.Is(err, workspace.ErrUnavailable) && !errors.Is(err, workspace.ErrStale) {

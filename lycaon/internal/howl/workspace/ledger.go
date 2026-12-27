@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/howl/shell"
@@ -26,11 +27,6 @@ func OpenLedger(ctx context.Context, db *sql.DB) (*Ledger, error) {
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `
  CREATE TABLE IF NOT EXISTS activations (owner TEXT PRIMARY KEY,ready INTEGER NOT NULL CHECK(ready IN (0,1)));
- CREATE TABLE IF NOT EXISTS reviews (
-    owner TEXT NOT NULL, plan TEXT PRIMARY KEY, target TEXT NOT NULL,
-    state TEXT NOT NULL, payload BLOB NOT NULL, hunks INTEGER NOT NULL
- );
- CREATE INDEX IF NOT EXISTS reviews_owner ON reviews(owner,state);
  CREATE TABLE IF NOT EXISTS namespaces (scope TEXT PRIMARY KEY,name TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS generations (
    scope TEXT PRIMARY KEY, epoch INTEGER NOT NULL
@@ -209,13 +205,17 @@ func activeIDs(ctx context.Context, tx *sql.Tx, scope string) (map[string]bool, 
 }
 
 func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string, error) {
-	name, err := basename(label, key)
+	stem, err := rootStem(label, key)
 	if err != nil {
 		return "", err
 	}
-	stem, forcedSuffix := safeRootBase(name)
+	// Both records and records.db use the same stem and all 32 suffixes.
 	start := 0
-	if forcedSuffix {
+	switch {
+	case strings.EqualFold(stem, RecordsName):
+		stem = stem[:len(stem)-len(".db")]
+		start = 1
+	case strings.EqualFold(stem+".db", RecordsName):
 		start = 1
 	}
 	for i := start; i < start+32; i++ {
@@ -226,9 +226,6 @@ func reserve(ctx context.Context, tx *sql.Tx, scope, key, label string) (string,
 				prefix = prefix[:215]
 			}
 			candidate = fmt.Sprintf("%s~%s-%d.db", prefix, key[:16], i)
-		}
-		if ReservedOperand(candidate) {
-			continue
 		}
 		_, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO reservations VALUES(?,?,?)", scope, candidate, key)
 		if err != nil {

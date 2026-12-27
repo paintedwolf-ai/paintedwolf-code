@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -64,8 +63,6 @@ type ProgramRuntime struct {
 	Provenance ProgramProvenance
 	// SourceObserver confirms delivered source windows into the evidence ledger.
 	SourceObserver invocation.ProgramSourceObserver
-	// Builtins supplies host utilities for one invocation; nested runs their command operands.
-	Builtins func(tools.ToolContext, commandprogram.NestedCommand, NativeBindings) map[string]commandprogram.OperationDispatcher
 	// Owners composes one program's host owner set from its root directory frame.
 	Owners func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (ProgramOwners, error)
 	// Ports reads host listeners and their holders for lsof.
@@ -262,7 +259,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	call.ctx = ctx
-	dispatcher, publication, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths)
+	dispatcher, releaseSurface, err := r.bindProgramSurface(ctx, run, owners, paths)
 	if err != nil {
 		return "", err
 	}
@@ -293,8 +290,7 @@ func (r *ProgramRuntime) Run(ctx context.Context, tool string, args map[string]a
 		return "", err
 	}
 	secretBindings, secretBindingLoader := resolveSecretBindings(ctx, r.Executor, tc)
-	sources := owners.sourceCapture()
-	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, owners, paths, dispatcher, publication, sources, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
+	ports := buildProgramEvaluationPorts(r.Supervisor, r.clock(), run, paths, dispatcher, memory, secretBindings, secretBindingLoader, tc, stdout, stderr)
 	callTC := tc
 	run.isolateEvaluationEffects()
 	park := call.park
@@ -336,11 +332,8 @@ func buildProgramEvaluationPorts(
 	supervisor *ProgramSupervisor,
 	clock commandprogram.Clock,
 	run *programRun,
-	owners ProgramOwners,
 	paths *projectpaths.ProgramPaths,
 	dispatcher *ProgramDispatcher,
-	publication commandprogram.OutputPublication,
-	sources commandprogram.SourceCapture,
 	memory *toolcontract.ProgramMemory,
 	secretBindings map[string]string,
 	secretBindingLoader func() (map[string]string, error),
@@ -348,12 +341,11 @@ func buildProgramEvaluationPorts(
 	stdout, stderr io.Writer,
 ) commandprogram.EvaluationPorts {
 	return commandprogram.EvaluationPorts{
-		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{}, Files: projectpaths.GlobFiles{Paths: paths},
-		Publication: publication, Input: dispatcher.publication.wrapInput(owners.Input, paths), Sources: sources,
+		Invocation: run.root, Dispatch: dispatcher, Refusals: dispatcher.reportRefusal, Binder: commandprogram.CatalogBinder{},
 		DocumentUnresolvable: func(body string) bool {
 			return secretmatch.ContainsReferenceToken(body) || secretmatch.ContainsMalformedReferenceToken(body)
 		},
-		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run}, Predicates: commandprogram.PredicateRuntime{Patterns: commandprogram.NativePredicatePatterns{Memory: memory}},
+		Executions: dispatcher, Supervision: runSupervision{ProgramSupervisor: supervisor, run: run},
 		Memory:              memory,
 		Clock:               clock,
 		ResourceLimits:      confineLimits{},
@@ -402,14 +394,6 @@ func defaultCredentialEnvKey(key string) bool {
 
 func defaultCredentialArgFlag(name string) bool {
 	return bundledCredentialInspector().IsCredentialFlag(name)
-}
-
-func (o ProgramOwners) sourceCapture() commandprogram.SourceCapture {
-	if o.Sources != nil {
-		return o.Sources
-	}
-	source, _ := o.Input.(commandprogram.SourceCapture)
-	return source
 }
 
 // bindProgramFrame resolves addressed roots and the session owner before
@@ -516,11 +500,11 @@ func (r *ProgramRuntime) bindProgramCapture(ctx context.Context, run *programRun
 
 // bindProgramSurface composes the reached owners and freezes their operation
 // surface before the program receipt begins. Its utility lease follows the run.
-func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths) (*ProgramDispatcher, commandprogram.OutputPublication, func(), error) {
+func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun, owners ProgramOwners, paths *projectpaths.ProgramPaths) (*ProgramDispatcher, func(), error) {
 	tc, memory := run.tc, run.memory
 	external, err := run.externalDefinition()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	var releaseSurface func()
 	complete := false
@@ -530,42 +514,33 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 	}()
 	jobs := r.Supervisor.Jobs(tc.Identity.SessionID, tc.Identity.ProjectID)
-	builtins := jobBuiltins(jobs, run.commands)
 	listeners := listenerInspection{sessionID: tc.Identity.SessionID, jobs: jobs, ports: r.Ports, review: tc.Execution.ProcessReview}
-	natives := map[string]NativeOperation{
-		"kill":        killOperation(jobs, run.commands["kill"]),
-		"lsof":        listeners.operation(run.commands["lsof"]),
-		"pgrep":       pgrepOperation(jobs, run.commands["pgrep"]),
-		"pkill":       pkillOperation(jobs, run.commands["pkill"]),
-		"sleep":       sleepOperation(run.commands["sleep"]),
-		"pytest":      pytestNativeOperation(run.commands["pytest"], run.pythonRunner, run),
-		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
+	builtins := make(map[string]commandprogram.OperationDispatcher, len(sessionBuiltins))
+	for name, bind := range sessionBuiltins {
+		builtins[name] = bind(jobs, run.commands[name], r.clock())
+	}
+	natives := make(map[string]NativeOperation, len(sessionNatives)+len(owners.Natives))
+	for name, bind := range sessionNatives {
+		natives[name] = bind(run, listeners, run.commands[name])
+	}
+	for name, native := range owners.Natives {
+		if _, taken := natives[name]; taken || builtins[name] != nil {
+			return nil, nil, duplicateCommand(name)
+		}
+		natives[name] = native
 	}
 	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
-	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
-	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)
-	maps.Copy(natives, owners.Natives)
-	var publication commandprogram.OutputPublication
-	if owners.Publication != nil {
-		publication = dispatcher.publication.wrapOutput(owners.Publication(dispatcher.publication.admission()), paths)
-	}
-	if r.Builtins != nil {
-		for name, builtin := range r.Builtins(tc, dispatcher, dispatcher) {
-			if _, taken := builtins[name]; !taken {
-				builtins[name] = builtin
-			}
-		}
-	}
 	if owners.Builtins != nil {
-		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{ToolContext: tc, Memory: memory, ProgramID: run.root.Identity.ProgramID, Nested: dispatcher, Publication: publication, Admission: r.sessionResources(tc.Identity.SessionID)})
+		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{Bindings: dispatcher, ToolContext: tc, Memory: memory, Admission: r.sessionResources(tc.Identity.SessionID)})
 		releaseSurface = releaseUtilities
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		for name, builtin := range utilities {
-			if _, taken := builtins[name]; !taken {
-				builtins[name] = builtin
+			if _, taken := natives[name]; taken || builtins[name] != nil {
+				return nil, nil, duplicateCommand(name)
 			}
+			builtins[name] = builtin
 		}
 	}
 	active := []toolcontract.OperationDefinition{external}
@@ -584,7 +559,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 			} else if spec, ok := run.catalogCommand(tool); ok {
 				definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 				if err != nil {
-					return nil, nil, nil, err
+					return nil, nil, err
 				}
 				active = append(active, definition)
 			}
@@ -605,7 +580,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	run.control.taken = seen
 	definitions, err := run.controlDefinitions()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 	for _, spec := range run.catalog.Commands {
 		if spec.PathFrame != toolcontract.PathFrameReviewed {
@@ -613,7 +588,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		}
 		definition, err := toolcontract.CatalogCommandOperation(spec, run.catalog.Language.Limits)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 		definitions[spec.Name] = definition
 	}
@@ -627,7 +602,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 	}
 	surface, err := r.Executor.Metadata.FreezeProgramSurface(ctx, platform.ToolFilter{ProfileID: tc.ProfileID(), SurfaceID: tc.Turn.TurnSurfaceID}, active)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	run.surface = surface
@@ -635,7 +610,7 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		run.surface = surface.ReadOnly()
 	}
 	complete = true
-	return dispatcher, publication, releaseSurface, nil
+	return dispatcher, releaseSurface, nil
 }
 
 // parseProgram validates the entire unit; an excluded construct anywhere
