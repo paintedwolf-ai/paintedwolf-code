@@ -18,7 +18,6 @@ func TestWarmCoalescesWhileWorkerOwnsPublication(t *testing.T) {
 	root := t.TempDir()
 	store, err := m.StoreFor(t.Context(), "k", "p", "r", root)
 	testutil.FailErr(t, "open warm store", err)
-	t.Cleanup(func() { testutil.FailErr(t, "drain warm store", m.Drain(context.Background())) })
 	ext := &testVersionedExtractor{version: "v1"}
 	started := make(chan struct{})
 	release := make(chan struct{})
@@ -55,7 +54,6 @@ func TestBackgroundWarmSkipsResultRows(t *testing.T) {
 	m := newTestManager(t)
 	root := t.TempDir()
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.go"), []byte("DECL function WarmAlpha\nDECL function WarmBeta\n"), 0o600))
-	t.Cleanup(func() { testutil.FailErr(t, "drain manager", m.Drain(context.Background())) })
 
 	proof := WatchProof{BootID: "boot-1", Epoch: 1, Opened: 1, Valid: true}
 	const rootID = "r-bg-no-rows"
@@ -208,7 +206,6 @@ func TestWarmRefusedAdmissionEndsAndNextSearchRecovers(t *testing.T) {
 
 func TestWarmInterruptedByConcurrentChangeEndsAndNextSearchRecovers(t *testing.T) {
 	m := newTestManager(t)
-	t.Cleanup(func() { testutil.FailErr(t, "drain manager", m.Drain(context.Background())) })
 
 	root := t.TempDir()
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(root, "a.go"), []byte("DECL function BeforeEdit\n"), 0o600))
@@ -272,7 +269,6 @@ func TestWarmInterruptedByConcurrentChangeEndsAndNextSearchRecovers(t *testing.T
 
 func TestWarmOnlyUncoveredWithCleanCatalogRunsZeroDiscoveries(t *testing.T) {
 	m := newTestManager(t)
-	t.Cleanup(func() { testutil.FailErr(t, "drain manager", m.Drain(context.Background())) })
 
 	root := t.TempDir()
 	filePath := filepath.Join(root, "a.go")

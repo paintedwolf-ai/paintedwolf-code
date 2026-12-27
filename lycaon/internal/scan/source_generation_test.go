@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 )
 
 func writeScanSource(t *testing.T, root, rel, content string) {
@@ -19,7 +20,7 @@ func writeScanSource(t *testing.T, root, rel, content string) {
 
 func TestDiffSourceGenerationsDerivesExactUpsertsAndDeletions(t *testing.T) {
 	store := NewSQLStore(testdbfixture.Open(t, "store.DB()"))
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 	writeScanSource(t, root, "changed.go", "old")
 	writeScanSource(t, root, "deleted.go", "gone")
@@ -48,7 +49,7 @@ func TestDiffSourceGenerationsDerivesExactUpsertsAndDeletions(t *testing.T) {
 
 func TestValidateSnapshotTargetsUsesManifestNotFilesystem(t *testing.T) {
 	store := NewSQLStore(testdbfixture.Open(t, "store.DB()"))
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 	writeScanSource(t, root, "pkg/present.go", "present")
 	snapshot, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyStat)

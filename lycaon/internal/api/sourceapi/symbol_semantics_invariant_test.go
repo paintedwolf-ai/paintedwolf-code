@@ -3,12 +3,10 @@ package sourceapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/symbolsearch"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
@@ -33,13 +32,7 @@ func TestBoundedSymbolSemanticsMatchReferenceBeforeCapacity(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e, p, leg := symbolProgressFixture(t, 2)
-			var body strings.Builder
-			body.WriteString("package p\n")
-			for i := range 201 {
-				fmt.Fprintf(&body, "func TargetExcluded%03d() {}\n", i)
-			}
-			body.WriteString("func TargetAllowed() {}\n")
-			replaceSymbolInput(t, p.Roots[0].Path, "f000.go", body.String())
+			replaceSymbolInput(t, p.Roots[0].Path, "f000.go", declarationsPastRetentionLimit())
 			replaceSymbolInput(t, p.Roots[0].Path, "f001.go", "package p\nfunc TargetOther() {}\n")
 			leg.Query, leg.Flags.WholeWord, leg.Cap = tc.query, false, 3
 			for _, budget := range []search.SearchBudget{search.BudgetInteractive, search.BudgetComplete} {
@@ -56,12 +49,10 @@ func TestBoundedSymbolSemanticsMatchReferenceBeforeCapacity(t *testing.T) {
 }
 
 func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 60)
+	e, p, leg := symbolProgressFixture(t, twoSliceFiles)
 	first, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "start bounded query", err)
-	if len(first.Hits) >= 60 {
-		t.Fatal("fixture did not cross an outline bound")
-	}
+	requirePendingSymbols(t, len(first.Hits), symbolsearch.OutlineFileCap, first.Issues)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err = e.Run(ctx, search.PlanLeg{Symbol: leg})
@@ -70,7 +61,7 @@ func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *tes
 	}
 	complete, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 	testutil.FailErr(t, "resume canceled query", err)
-	if len(complete.Hits) != 60 || len(complete.Issues) != 0 {
+	if len(complete.Hits) != twoSliceFiles || len(complete.Issues) != 0 {
 		t.Fatalf("cancellation discarded progress: %+v", complete)
 	}
 	replaceSymbolInput(t, p.Roots[0].Path, "f000.go", "package p\nfunc Replacement() {}\n")
@@ -83,8 +74,8 @@ func TestSymbolCancellationPreservesProgressAndContentChangeInvalidatesIt(t *tes
 			}
 		}
 		if len(changed.Issues) == 0 {
-			if len(changed.Hits) != 59 {
-				t.Fatalf("changed reference count=%d want=59", len(changed.Hits))
+			if len(changed.Hits) != twoSliceFiles-1 {
+				t.Fatalf("changed reference count=%d want=%d", len(changed.Hits), twoSliceFiles-1)
 			}
 			return
 		}
@@ -122,7 +113,7 @@ func TestSymbolRootAndDependencyScopesRefineToReference(t *testing.T) {
 	if attached == nil {
 		t.Fatal("root fixture not attached")
 	}
-	testutil.FailErr(t, "settle attached root", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: attached.ID, Path: attached.Path}))
+	prepareSymbolRoot(t, p.ID, *attached)
 	leg.Flags.WholeWord = false
 	leg.ExcludeDirs = []string{"node_modules"}
 	for _, tc := range []struct {
