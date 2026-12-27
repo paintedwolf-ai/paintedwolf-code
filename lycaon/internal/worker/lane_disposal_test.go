@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -214,9 +215,12 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 				status := end
 				stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled), Summary: task.ID}
-				if end == api.WorkerStatusCanceled && (fault == "changed" || inspectFails) {
+				if end == api.WorkerStatusCanceled {
 					stopped.ChangeReport = &api.WorkerChangeReport{
-						ChangedPaths: []string{"earlier.go"}, WorkspaceDirty: true, ReceiptCount: 3,
+						ChangedPaths:   []string{"earlier.go"},
+						Changed:        &api.ChangedPathSummary{Files: 1, Sample: []string{"earlier.go"}},
+						ReceiptCount:   3,
+						WorkspaceDirty: true,
 					}
 				}
 				switch end {
@@ -265,22 +269,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					t.Fatalf("settled job = %+v, err=%v", got, err)
 				}
 				if fault == "changed" {
-					verifySavedRound(t, got.Result)
-					if end == api.WorkerStatusCanceled {
-						verifySavedRound(t, &stopped)
-						if stopped.ChangeReport.ReceiptCount != 3 || got.Result.ChangeReport.ReceiptCount != 3 {
-							t.Fatal("lost the canceled worker's receipts")
-						}
-					}
-					storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
-					if !ok || storeDir == "" || id == "" {
-						t.Fatalf("pending job has no checkpoint: %+v", got)
-					}
-					manifest, err := recovery.CheckpointStore().LoadManifest(id)
-					testutil.FailErr(t, "open committed checkpoint", err)
-					if len(manifest.Entries) == 0 {
-						t.Fatal("checkpoint omits the worker edit")
-					}
+					verifyPublishedChanges(t, recovery, got, &stopped)
 				}
 				if inspectFails || saveFails || fault == "missing" {
 					verify := func(result *api.WorkerResult) {
@@ -288,7 +277,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 						if result == nil || result.ChangeReport == nil || !result.ChangeReport.WorkspaceDirty {
 							t.Fatalf("unpublished change report = %+v", result)
 						}
-						if inspectFails && len(result.ChangeReport.ChangedPaths) != 0 {
+						if inspectFails && (len(result.ChangeReport.ChangedPaths) != 0 || result.ChangeReport.Changed != nil) {
 							t.Fatalf("unverified round reported paths: %+v", result.ChangeReport)
 						}
 						if saveFails {
@@ -306,6 +295,12 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					f.verifyRetainedAfterRestart(t, got, end, fault, verify)
 				}
 				if end == api.WorkerStatusCanceled {
+					if fault == "none" {
+						report := stopped.ChangeReport
+						if report == nil || report.WorkspaceDirty || len(report.ChangedPaths) != 0 || report.Changed != nil || report.ReceiptCount != 3 {
+							t.Fatalf("unchanged round = %+v", report)
+						}
+					}
 					wantSummary := task.ID
 					if saveFails || inspectFails {
 						wantSummary += "\n\nworker_workspace_unavailable"
@@ -341,13 +336,34 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	}
 }
 
+func verifyPublishedChanges(t *testing.T, recovery *recovery.Coordinator, got *api.WorkerTask, stopped *api.WorkerResult) {
+	t.Helper()
+	verifySavedRound(t, got.Result)
+	if got.Status == api.WorkerStatusCanceled {
+		verifySavedRound(t, stopped)
+		if stopped.ChangeReport.ReceiptCount != 3 || got.Result.ChangeReport.ReceiptCount != 3 {
+			t.Fatal("lost the canceled worker's receipts")
+		}
+	}
+	storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
+	if !ok || storeDir == "" || id == "" {
+		t.Fatalf("pending job has no checkpoint: %+v", got)
+	}
+	manifest, err := recovery.CheckpointStore().LoadManifest(id)
+	testutil.FailErr(t, "open committed checkpoint", err)
+	if len(manifest.Entries) == 0 {
+		t.Fatal("checkpoint omits the worker edit")
+	}
+}
+
 func verifySavedRound(t *testing.T, result *api.WorkerResult) {
 	t.Helper()
 	if result == nil || result.ChangeReport == nil {
 		t.Fatalf("saved round lost its change report: %+v", result)
 	}
 	report := result.ChangeReport
-	if report.WorkspaceDirty || !slices.Equal(report.ChangedPaths, []string{"main.go"}) {
+	if report.WorkspaceDirty || !slices.Equal(report.ChangedPaths, []string{"main.go"}) ||
+		report.Changed == nil || !slices.Equal(report.Changed.Sample, report.ChangedPaths) {
 		t.Fatalf("saved round change report = %+v", report)
 	}
 }

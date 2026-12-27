@@ -28,14 +28,19 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if _, declared := result.DeclaredStatus(); !declared {
 		result = undeclaredStatusResult(result)
 	}
-	prepared, err := q.Branches.prepareCompletion(ctx, claimed, &result)
+	jobComplete := result.Status != string(api.WorkerSummaryStatusNeedsDecision)
+	prepared, err := q.Branches.prepareCompletion(ctx, claimed, jobComplete)
 	if err != nil {
 		return false, err
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
+	if jobComplete {
+		saved := checkpointID != "" || overlayPath != "" || task.WorkspaceOverlayPath != ""
+		result.ChangeReport = prepared.changes.report(result.ChangeReport, saved)
+	}
 	jobID := claimed.ID
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)

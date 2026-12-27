@@ -21,16 +21,33 @@ type ChangeReportDeps struct {
 	SourceRuns func(ctx context.Context, childSessionID string) ([]workercompletion.WorkerInvocationReceipt, error)
 }
 
-func hostCancellationResult(ctx context.Context, task api.WorkerTask, reason string, deps ChangeReportDeps) api.WorkerResult {
-	// A concurrent stop may have already observed and released the workspace.
-	if task.Status == api.WorkerStatusCanceled && task.Result != nil && task.Result.ChangeReport != nil {
-		return *task.Result
+// A concurrent stop may have already observed and released the workspace.
+func copyCanceledResult(task *api.WorkerTask, result *api.WorkerResult) bool {
+	if result == nil || task.Status != api.WorkerStatusCanceled || task.Result == nil || task.Result.ChangeReport == nil {
+		return false
 	}
-	report := BuildChangeReport(ctx, task, deps)
-	return api.WorkerResult{
-		Status: "canceled", Response: "canceled",
-		Summary: cancellationSummary(task, reason, report), ChangeReport: &report,
+	*result = *task.Result
+	return true
+}
+
+func hostCancellationResult(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerResult {
+	var result api.WorkerResult
+	if copyCanceledResult(&task, &result) {
+		return result
 	}
+	// A mutable folder is inspected under the settlement lock. Until that
+	// happens only the receipts are known.
+	var report api.WorkerChangeReport
+	if needsRoundInspection(&task) {
+		proof := workercompletion.BuildWorkerCompletionProof(deps.messages(ctx, task.ChildSessionID), nil, workercompletion.SourceRevision{})
+		report = api.WorkerChangeReport{
+			MutationTools: proof.MutationTools, SurveyTools: proof.SurveyTools,
+			ReceiptCount: proof.ReceiptCount, WorkspaceDirty: true,
+		}
+	} else {
+		report = BuildChangeReport(ctx, task, deps)
+	}
+	return api.WorkerResult{Status: "canceled", Response: "canceled", ChangeReport: &report}
 }
 
 // Recovered and self-canceled jobs retain the same host observations as explicit stops.
@@ -39,18 +56,22 @@ func cancellationResultForJob(ctx context.Context, tasks WorkerTasks, jobID stri
 	if err != nil || !ok || task.Status.IsTerminal() {
 		return nil, err
 	}
-	result := hostCancellationResult(ctx, *task, "", deps)
+	result := hostCancellationResult(ctx, *task, deps)
 	return &result, nil
+}
+
+func (deps ChangeReportDeps) messages(ctx context.Context, sessionID string) []api.Message {
+	if deps.Messages != nil && strings.TrimSpace(sessionID) != "" {
+		if msgs, err := deps.Messages(ctx, sessionID); err == nil {
+			return msgs
+		}
+	}
+	return nil
 }
 
 // BuildChangeReport compiles a worker's host-observed changes.
 func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerChangeReport {
-	var childMessages []api.Message
-	if deps.Messages != nil && strings.TrimSpace(task.ChildSessionID) != "" {
-		if msgs, err := deps.Messages(ctx, task.ChildSessionID); err == nil {
-			childMessages = msgs
-		}
-	}
+	childMessages := deps.messages(ctx, task.ChildSessionID)
 	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
 	var suggested []string
