@@ -45,58 +45,6 @@ func scopeOfPaths(changed, selected []string) promoteScope {
 	return wholeResult
 }
 
-func mergeComplete(assessment PromoteAssessment) bool {
-	return len(assessment.CleanPaths) == 0 && len(assessment.Conflicts) == 0
-}
-
-func remainingPromoteWork(assessment PromoteAssessment, applied []string) PromoteAssessment {
-	done := map[string]struct{}{}
-	for _, p := range applied {
-		if p != "" {
-			done[p] = struct{}{}
-		}
-	}
-	mergeByPath := map[string]PromoteMergeResult{}
-	for _, mr := range assessment.MergeResults {
-		mergeByPath[mr.Path] = mr
-	}
-	deleted := map[string]struct{}{}
-	for _, p := range assessment.DeletedPaths {
-		deleted[p] = struct{}{}
-	}
-	out := PromoteAssessment{
-		unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread,
-	}
-	for _, order := range assessment.PathOrders {
-		if _, ok := done[order.Path]; !ok {
-			out.addPathOrder(order)
-		}
-	}
-	for _, p := range assessment.CleanPaths {
-		if _, ok := done[p]; !ok {
-			out.CleanPaths = append(out.CleanPaths, p)
-			if snapshot, ok := assessment.primary[p]; ok {
-				if out.primary == nil {
-					out.primary = make(map[string]promotePrimarySnapshot)
-				}
-				out.primary[p] = snapshot
-			}
-			if _, isDel := deleted[p]; isDel {
-				out.DeletedPaths = append(out.DeletedPaths, p)
-			}
-			if mr, ok := mergeByPath[p]; ok {
-				out.MergeResults = append(out.MergeResults, mr)
-			}
-		}
-	}
-	for _, c := range assessment.Conflicts {
-		if _, ok := done[c.Path]; !ok {
-			out.Conflicts = append(out.Conflicts, c)
-		}
-	}
-	return out
-}
-
 func unionPromotePaths(groups ...[]string) []string {
 	seen := map[string]struct{}{}
 	var out []string

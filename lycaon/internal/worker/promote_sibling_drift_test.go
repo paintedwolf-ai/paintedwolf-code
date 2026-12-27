@@ -2,6 +2,9 @@ package worker
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"github.com/lycaon/lycaon/internal/session"
 	"os"
 	"path/filepath"
 	"slices"
@@ -180,23 +183,52 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 	}
 }
 
-func TestRemainingResultOrdersOnlyUnfinishedPaths(t *testing.T) {
-	assessment := PromoteAssessment{CleanPaths: []string{"saved", "left"}}
-	for _, path := range assessment.CleanPaths {
-		ids := []string{"sibling-" + path}
-		assessment.addPathOrder(PromotePathOrder{Path: path, overlaps: ids, Order: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: ids})
-	}
-	out := api.WorkerMergeResult{Applied: []string{"saved"}, Status: api.WorkerMergeStatusPending}
-	remaining := remainingPromoteWork(assessment, out.Applied)
-	testutil.FailErr(t, "prepare remaining result", fillMergeResult(t.Context(), &out, remaining, promoteOutputOpts{}))
-	cache := promotionstate.New()
-	svc := MergeService{Reconcile: cache, Names: namer{"sibling-left": {Handle: "next"}}}
-	svc.recordPromoteOutput(t.Context(), "chat", "selected", &out, wholeResult)
-	order, _, blocked, clean, _, ok := cache.OverlayPreviewSnapshot("chat", "selected")
-	if !ok || order != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(blocked, []string{"sibling-left"}) || !slices.Equal(clean, []string{"left"}) {
-		t.Fatalf("remaining plan order %q, blocked by %v, clean %v", order, blocked, clean)
-	}
-	if !slices.Equal(out.BlockedBy, []string{"next"}) || !slices.Equal(out.OverlapOverlayIDs, out.BlockedBy) || out.SiblingsUnread != nil {
-		t.Fatalf("remaining overlaps %v, blocked by %v, gaps %+v", out.OverlapOverlayIDs, out.BlockedBy, out.SiblingsUnread)
+// A baseline can still change between assessment and settlement.
+func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		t.Run(fmt.Sprint(empty), func(t *testing.T) {
+			f, task, w := claimReportFolder(t, "baseline")
+			f.completeWithChange(t, task, func() { w.write("before/child") })
+			svc := newMergeServiceForFixture(t, f)
+			ctx := t.Context()
+			work, err := svc.resolvePromoteWork(ctx, "", task.ID)
+			testutil.FailErr(t, "open result", err)
+			defer work.lease.Release()
+			if work.checkpointID != "" {
+				t.Fatal("expected a mutable baseline")
+			}
+			if empty {
+				w.writeBytes("before/child", []byte("original\n"))
+				work.paths, err = session.InspectOverlayChanges(ctx, work.task, work.roots, "")
+				testutil.FailErr(t, "inspect empty result", err)
+				if len(work.paths) != 0 {
+					t.Fatalf("expected empty result: %v", work.paths)
+				}
+				w.write("late")
+				out, err := svc.finalizeEmptyPromote(ctx, work, "")
+				testutil.FailErr(t, "settle empty result", err)
+				if out.Status != api.WorkerMergeStatusPending || !slices.Contains(out.CleanPaths, "late") {
+					t.Fatalf("lost pending change: %+v", out)
+				}
+			} else {
+				in := api.PromoteOverlayInput{}
+				plans, applied, _, err := svc.preparePromoteOverlayPlans(ctx, work, in)
+				testutil.FailErr(t, "plan", err)
+				work.targets, err = svc.snapshotPromoteTargets(work.task, work.roots, work.paths)
+				testutil.FailErr(t, "capture", err)
+				w.write("late")
+				if _, err := svc.applyPromoteOverlayPlans(ctx, work, in, plans, applied); err == nil {
+					t.Fatal("accepted an incomplete plan")
+				}
+			}
+			pending, ok := f.queue.reads.Get(task.ID)
+			if !ok || pending.MergeStatus != api.WorkerMergeStatusPending {
+				t.Fatalf("lost pending worker: %+v", pending)
+			}
+			assertFileHolds(t, filepath.Join(f.source, "before", "child"), "original\n")
+			if _, err := os.Stat(filepath.Join(f.source, "late")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unplanned path: %v", err)
+			}
+		})
 	}
 }

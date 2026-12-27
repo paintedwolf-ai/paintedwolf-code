@@ -186,6 +186,7 @@ type promoteFinishInput struct {
 	claim         *mergeApplyClaim
 	facts         promotionSourceFacts
 	childStatuses []MergeStatusUpdate
+	siblings      PromoteAssessment
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
@@ -193,24 +194,41 @@ func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishI
 	if err != nil {
 		return err
 	}
-	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
-	if err != nil {
-		return err
+	settled := unionPromotePaths(in.resolved, in.dropped)
+	if len(settled) == 0 && len(fullPaths) > 0 {
+		// An empty result gained changes while it was being settled.
+		pending, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
+		if err != nil {
+			return err
+		}
+		if err := fillMergeResult(ctx, in.out, pending, promoteOutputOpts{Detail: in.detail}); err != nil {
+			return err
+		}
+		s.registerReconcilePaths(in.sessionID, pending)
+		if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
+			return fmt.Errorf("persist pending overlay: %w", err)
+		}
+		in.out.Status = api.WorkerMergeStatusPending
+		return nil
 	}
-	remaining := remainingPromoteWork(fullAssessment, unionPromotePaths(in.resolved, in.dropped))
+	done := map[string]bool{}
+	for _, path := range settled {
+		done[path] = true
+	}
+	var left []string
+	for _, path := range fullPaths {
+		if !done[path] {
+			left = append(left, path)
+		}
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("promote plan incomplete after apply: %q", left)
+	}
 	in.out.Applied = append([]string(nil), in.resolved...)
-	if err := fillMergeResult(ctx, in.out, remaining, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped}); err != nil {
+	if err := fillMergeResult(ctx, in.out, in.siblings, promoteOutputOpts{Detail: in.detail, Dropped: in.dropped}); err != nil {
 		return err
 	}
-	if mergeComplete(remaining) {
-		return s.commitCompletedPromotion(ctx, in)
-	}
-	s.registerReconcilePaths(in.sessionID, remaining)
-	if err := s.releaseMergeClaim(ctx, in.claim); err != nil {
-		return fmt.Errorf("persist pending overlay: %w", err)
-	}
-	in.out.Status = api.WorkerMergeStatusPending
-	return nil
+	return s.commitCompletedPromotion(ctx, in)
 }
 
 func (s *MergeService) commitCompletedPromotion(ctx context.Context, in promoteFinishInput) error {
