@@ -288,69 +288,41 @@ func (v ResultViews) queryScanPack(ctx context.Context, scanIDs []string, req sc
 		allPlain  []api.SecurityFinding
 	)
 	for _, folder := range folders {
-		folderReq := req
-		folderReq.Cursor = ""
-		folderReq.Offset = 0
-		folderReq.Limit = len(folder.Findings) + 1
-		if folderReq.Limit < 1 {
-			folderReq.Limit = 1
-		}
-		folderResp, err := scanbase.QuerySecurityFindings(packID, folder.Findings, nil, folderReq)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range folderResp.Findings {
+		for _, f := range scanbase.FilterAndDedupeFindings(folder.Findings, req) {
 			allTagged = append(allTagged, ScanPackFinding{SecurityFinding: f, RootID: folder.RootID})
 			allPlain = append(allPlain, f)
 		}
 	}
-	pageReq := scanbase.QueryRequest{
-		ScanID: packID,
-		Cursor: req.Cursor,
-		Offset: req.Offset,
-		Limit:  req.Limit,
+	if len(allTagged) > 0 {
+		start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(allTagged))
+		if err != nil {
+			return nil, err
+		}
+		return &ScanPackQueryResponse{
+			ScanID:     packID,
+			Findings:   allTagged[start:end],
+			Guidance:   scanbase.GuidanceForFindings(allPlain[start:end], guidance),
+			TotalMatch: len(allTagged),
+			Truncated:  truncated,
+			NextCursor: nextCursor,
+		}, nil
 	}
-	page, err := scanbase.QuerySecurityFindings(packID, allPlain, guidance, pageReq)
+	matchedGuidance := scanbase.GuidanceForFindings(nil, guidance)
+	start, end, truncated, nextCursor, err := scanbase.ResolveQueryPage(req, len(matchedGuidance))
 	if err != nil {
 		return nil, err
 	}
-	start := max(req.Offset, 0)
-	if req.Cursor != "" {
-		// Reconstruct page offset from TotalMatch and remaining items when cursor was used.
-		// QuerySecurityFindings paginates allPlain[offset:end] in order.
-		start = findPageStart(allPlain, page.Findings)
-	}
-	end := min(start+len(page.Findings), len(allTagged))
-	var pageFindings []ScanPackFinding
-	if start < end {
-		pageFindings = allTagged[start:end]
-	}
-	pageGuidance := page.Guidance
+	pageGuidance := matchedGuidance[start:end]
 	if pageGuidance == nil {
 		pageGuidance = []api.ScanGuidanceSummary{}
 	}
 	return &ScanPackQueryResponse{
-		ScanID:        page.ScanID,
-		Findings:      pageFindings,
-		Guidance:      pageGuidance,
-		TotalMatch:    page.TotalMatch,
-		Truncated:     page.Truncated,
-		NextCursor:    page.NextCursor,
-		FixedFindings: page.FixedFindings,
+		ScanID:     packID,
+		Guidance:   pageGuidance,
+		TotalMatch: len(matchedGuidance),
+		Truncated:  truncated,
+		NextCursor: nextCursor,
 	}, nil
-}
-
-func findPageStart(all, page []api.SecurityFinding) int {
-	if len(page) == 0 || len(all) == 0 {
-		return 0
-	}
-	target := page[0].Fingerprints.Primary
-	for i := range all {
-		if all[i].Fingerprints.Primary == target && all[i].RuleID == page[0].RuleID && all[i].Message == page[0].Message {
-			return i
-		}
-	}
-	return 0
 }
 
 func marshalDrilldownJSON(v any) (string, error) {
