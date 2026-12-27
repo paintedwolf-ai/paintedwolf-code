@@ -340,7 +340,7 @@ func (m *Manager) OpenFiles() map[string]struct{} {
 // forgets matching stores from the registry once done unless keepRegistered is
 // true (in which case a later RetireBinding with keepRegistered=false or
 // ForgetRetired removes them).
-func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered bool) error {
+func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, skipFenced bool) error {
 	if m == nil {
 		return nil
 	}
@@ -358,7 +358,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered bo
 	var pending []<-chan struct{}
 	var waitRetiring []waitingEntry
 	for key, s := range m.stores {
-		if !match(s) {
+		if !match(s) || (skipFenced && m.isRootFenced(s.projectID, s.rootPath)) {
 			continue
 		}
 		s.mu.Lock()
@@ -462,7 +462,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered bo
 
 // Clear retires all registered stores without deleting DB files.
 func (m *Manager) Clear(_ context.Context) {
-	_ = m.retire(func(*Store) bool { return true }, false, false)
+	_ = m.retire(func(*Store) bool { return true }, false, false, false)
 }
 
 func bindingMatcher(projectID, rootPath string) func(*Store) bool {
@@ -484,9 +484,10 @@ func bindingMatcher(projectID, rootPath string) func(*Store) bool {
 
 // RetireBinding stops warming, closes pooled DBs, optionally unlinks DB files,
 // and forgets registered stores matching projectID (when non-empty) and
-// rootPath (when non-empty) once done unless keepRegistered is true.
-func (m *Manager) RetireBinding(projectID, rootPath string, unlinkFiles, keepRegistered bool) error {
-	return m.retire(bindingMatcher(projectID, rootPath), unlinkFiles, keepRegistered)
+// rootPath (when non-empty) once done unless keepRegistered is true. When
+// skipFenced is true, stores whose binding is currently fenced are left alone.
+func (m *Manager) RetireBinding(projectID, rootPath string, unlinkFiles, keepRegistered, skipFenced bool) error {
+	return m.retire(bindingMatcher(projectID, rootPath), unlinkFiles, keepRegistered, skipFenced)
 }
 
 // ForgetRetired removes already-drained retired stores matching projectID

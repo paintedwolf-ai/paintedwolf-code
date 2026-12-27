@@ -865,9 +865,11 @@ func TestFenceLastReleaseResumeRemovesBothTreeAndDeclarationFiles(t *testing.T) 
 	testutil.FailErr(t, "decl store", err)
 	declFile := declStore.File()
 
-	// Real detach/delete sequence: FenceBindings -> ReleaseTreeRoot -> resume.
+	// Real detach/delete sequence with an intervening park/suspend:
+	// FenceBindings -> SuspendProjectStores -> ReleaseTreeRoot -> resume.
 	resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dir})
 	testutil.FailErr(t, "fence binding", err)
+	catalog.Trees.SuspendProjectStores(ctx, "project")
 	testutil.FailErr(t, "release last root", catalog.Trees.ReleaseTreeRoot(ctx, dir))
 	resume()
 
@@ -1323,4 +1325,182 @@ func TestRetiredStoreRefusesOnFenceAndBlocksEviction(t *testing.T) {
 			t.Fatalf("expected fenced retired file %s to be deleted by ReleaseTreeRoot, stat err=%v", file1, statErr)
 		}
 	})
+}
+
+func TestConcurrentRetirementsJoinWritersWithoutDeadlock(t *testing.T) {
+	setupTwoRoots := func(t *testing.T) (*Catalog, *indexStore, *indexStore) {
+		t.Helper()
+		ctx := t.Context()
+		catalog := treeTestCatalog(t)
+		dirA, dirB := t.TempDir(), t.TempDir()
+		testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(dirA, "a.go"), []byte("package a\n"), 0o600))
+		testutil.FailErr(t, "write b.go", os.WriteFile(filepath.Join(dirB, "b.go"), []byte("package b\n"), 0o600))
+		rootA, rootB := Root{ID: "rA", Path: dirA}, Root{ID: "rB", Path: dirB}
+		rA := readyIndex(t, catalog, rootA)
+		testutil.FailErr(t, "close rA", rA.Close())
+		rB := readyIndex(t, catalog, rootB)
+		testutil.FailErr(t, "close rB", rB.Close())
+		sA, err := catalog.Trees.indexStore(ctx, "project", rootA)
+		testutil.FailErr(t, "index store A", err)
+		sB, err := catalog.Trees.indexStore(ctx, "project", rootB)
+		testutil.FailErr(t, "index store B", err)
+		return catalog, sA, sB
+	}
+
+	waitRetired := func(t *testing.T, s *indexStore) {
+		t.Helper()
+		for {
+			s.core().mu.Lock()
+			retired := s.core().retired
+			s.core().mu.Unlock()
+			if retired {
+				return
+			}
+			if t.Context().Err() != nil {
+				t.Fatal("timed out waiting for store retirement")
+			}
+			runtime.Gosched()
+		}
+	}
+
+	t.Run("suspend_vs_clear", func(t *testing.T) {
+		ctx := t.Context()
+		catalog, sA, sB := setupTwoRoots(t)
+		relA, err := sA.writer.Lock(ctx)
+		testutil.FailErr(t, "lock writer A", err)
+		relB, err := sB.writer.Lock(ctx)
+		testutil.FailErr(t, "lock writer B", err)
+
+		suspendDone := make(chan struct{})
+		clearDone := make(chan error, 1)
+		go func() {
+			defer close(suspendDone)
+			catalog.Trees.SuspendProjectStores(ctx, "project")
+		}()
+		go func() {
+			clearDone <- catalog.Trees.ClearTreeStores(ctx, nil)
+		}()
+
+		waitRetired(t, sA)
+		waitRetired(t, sB)
+		relA()
+		relB()
+
+		<-suspendDone
+		testutil.FailErr(t, "ClearTreeStores alongside SuspendProjectStores", <-clearDone)
+	})
+
+	t.Run("suspend_vs_suspend", func(t *testing.T) {
+		ctx := t.Context()
+		catalog, sA, sB := setupTwoRoots(t)
+		relA, err := sA.writer.Lock(ctx)
+		testutil.FailErr(t, "lock writer A", err)
+		relB, err := sB.writer.Lock(ctx)
+		testutil.FailErr(t, "lock writer B", err)
+
+		done1, done2 := make(chan struct{}), make(chan struct{})
+		go func() { defer close(done1); catalog.Trees.SuspendProjectStores(ctx, "project") }()
+		go func() { defer close(done2); catalog.Trees.SuspendProjectStores(ctx, "project") }()
+
+		waitRetired(t, sA)
+		waitRetired(t, sB)
+		relA()
+		relB()
+
+		<-done1
+		<-done2
+	})
+
+	t.Run("release_removes_files_only_after_held_write_ends", func(t *testing.T) {
+		ctx := t.Context()
+		catalog := treeTestCatalog(t)
+		dir := t.TempDir()
+		testutil.FailErr(t, "write a.go", os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n"), 0o600))
+		root := Root{ID: "r-release", Path: dir}
+		r := readyIndex(t, catalog, root)
+		testutil.FailErr(t, "close r", r.Close())
+		s, err := catalog.Trees.indexStore(ctx, "project", root)
+		testutil.FailErr(t, "index store", err)
+		treeFile, structFile := s.core().file, s.structureFile
+
+		rel, err := s.writer.Lock(ctx)
+		testutil.FailErr(t, "lock writer", err)
+		releaseDone := make(chan error, 1)
+		go func() { releaseDone <- catalog.Trees.ReleaseTreeRoot(ctx, dir) }()
+
+		waitRetired(t, s)
+		if _, statErr := os.Stat(treeFile); statErr != nil {
+			rel()
+			t.Fatalf("tree file removed while write was held: %v", statErr)
+		}
+		if _, statErr := os.Stat(structFile); statErr != nil {
+			rel()
+			t.Fatalf("structure file removed while write was held: %v", statErr)
+		}
+		rel()
+		testutil.FailErr(t, "ReleaseTreeRoot after write ended", <-releaseDone)
+		for _, file := range []string{treeFile, structFile} {
+			if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("expected %s deleted after held write ended, stat err=%v", file, statErr)
+			}
+		}
+	})
+}
+
+func TestSuspendSkipsFencedFolderAndSuspendsUnfencedFolder(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	dirFenced, dirUnfenced := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "write fenced", os.WriteFile(filepath.Join(dirFenced, "f.go"), []byte("DECL function Fenced\n"), 0o600))
+	testutil.FailErr(t, "write unfenced", os.WriteFile(filepath.Join(dirUnfenced, "u.go"), []byte("DECL function Unfenced\n"), 0o600))
+	rootFenced := Root{ID: "r-fenced", Path: dirFenced}
+	rootUnfenced := Root{ID: "r-unfenced", Path: dirUnfenced}
+	ext := &countingDeclExtractor{}
+
+	for _, root := range []Root{rootFenced, rootUnfenced} {
+		r := readyIndex(t, catalog, root)
+		testutil.FailErr(t, "close tree reader", r.Close())
+		_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "project", Root: root,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+		})
+		testutil.FailErr(t, "seed declarations", err)
+	}
+	fencedTree, err := catalog.Trees.indexStore(ctx, "project", rootFenced)
+	testutil.FailErr(t, "fenced tree store", err)
+	fencedDecl, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", rootFenced), "project", rootFenced.ID, rootFenced.Path)
+	testutil.FailErr(t, "fenced decl store", err)
+
+	resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dirFenced})
+	testutil.FailErr(t, "fence folder", err)
+
+	// Suspending the project must forget the unfenced folder's stores while
+	// leaving the fenced folder's retired stores registered for the fence.
+	catalog.Trees.SuspendProjectStores(ctx, "project")
+
+	catalog.Trees.mu.Lock()
+	remainingTrees := len(catalog.Trees.trees)
+	_, fencedTreeKept := catalog.Trees.trees[indexStoreKey("project", rootFenced)]
+	catalog.Trees.mu.Unlock()
+	if remainingTrees != 1 || !fencedTreeKept {
+		resume()
+		t.Fatalf("trees after suspend = %d (fenced kept=%v), want 1 with only fenced store", remainingTrees, fencedTreeKept)
+	}
+	openDecls := catalog.Trees.declManager().OpenFiles()
+	if len(openDecls) != 1 {
+		resume()
+		t.Fatalf("declaration OpenFiles after suspend = %v, want only fenced store", openDecls)
+	}
+	if _, ok := openDecls[fencedDecl.File()]; !ok {
+		resume()
+		t.Fatalf("fenced declaration store %s was forgotten by suspend; open=%v", fencedDecl.File(), openDecls)
+	}
+
+	testutil.FailErr(t, "release fenced root", catalog.Trees.ReleaseTreeRoot(ctx, dirFenced))
+	resume()
+	for _, file := range []string{fencedTree.core().file, fencedTree.structureFile, fencedDecl.File()} {
+		if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected %s deleted after ReleaseTreeRoot, stat err=%v", file, statErr)
+		}
+	}
 }
