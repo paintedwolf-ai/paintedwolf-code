@@ -56,6 +56,19 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 	return out, nil
 }
 
+// AnswerRequiredRoot evaluates one frozen root of a pass. A root missing a
+// category that another folder covered is never complete.
+func AnswerRequiredRoot(passID string, root RequiredRoot, passScanners []string, scans []api.CodeScan) (PassRootAnswer, error) {
+	answer, err := AnswerPassRoot(passID, root.WantedScanners(passScanners), scans)
+	if err != nil {
+		return PassRootAnswer{}, err
+	}
+	if len(root.MissingCategories) > 0 {
+		answer.Complete = false
+	}
+	return answer, nil
+}
+
 // MissingPassResults lists the wanted scanners that owe the pass a result for a
 // root, given the pass's scans of it, newest first.
 func MissingPassResults(wanted []string, scans []api.CodeScan) []string {
@@ -168,7 +181,28 @@ func (r RequiredRoot) WantedScanners(passScanners []string) []string {
 	if len(r.Scanners) > 0 {
 		return r.Scanners
 	}
+	if len(r.MissingCategories) > 0 {
+		return nil
+	}
 	return passScanners
+}
+
+func normalizeScanCategories(in []api.ScanCategory) []api.ScanCategory {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]api.ScanCategory, 0, len(in))
+	seen := make(map[api.ScanCategory]bool, len(in))
+	for _, c := range in {
+		c = api.ScanCategory(strings.TrimSpace(string(c)))
+		if c == "" || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // WantedScanners are the scanners the pass owes rootID.

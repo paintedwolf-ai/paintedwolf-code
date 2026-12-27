@@ -25,8 +25,9 @@ type FullPass struct {
 	Trigger       api.ScanTrigger
 	RequestedAt   time.Time
 	// StartedAt is zero until the members are dispatched.
-	StartedAt time.Time
-	Members   []FullPassMember
+	StartedAt     time.Time
+	Members       []FullPassMember
+	RequiredRoots []RequiredRoot
 }
 
 type FullPassMember struct {
@@ -128,9 +129,24 @@ func (p FullPass) Wire() api.SecurityFullPass {
 	}
 	if p.Finished() {
 		out.CompletedAt = p.completedAt()
-		out.CoverageStatus = passCoverage(p.Members)
+		out.CoverageStatus = p.Coverage()
 	}
 	return out
+}
+
+// Coverage reports the pass's overall coverage, capping at partial when any
+// required root lacked a scanner for a requested category.
+func (p FullPass) Coverage() api.ScanCoverageStatus {
+	cov := passCoverage(p.Members)
+	for _, root := range p.RequiredRoots {
+		if len(root.MissingCategories) > 0 {
+			if cov == api.ScanCoverageComplete {
+				return api.ScanCoveragePartial
+			}
+			break
+		}
+	}
+	return cov
 }
 
 // Any incomplete member limits coverage, including scanners that never started.
@@ -499,7 +515,8 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
 		RequestedAt: parseCadenceTime(row.RequestedAt), StartedAt: parseCadenceTime(row.StartedAt),
-		Members: make([]FullPassMember, 0, len(targets)),
+		Members:       make([]FullPassMember, 0, len(targets)),
+		RequiredRoots: requiredRoots,
 	}
 	for _, target := range targets {
 		root, err := s.fullPassRoot(ctx, roots, target.CanonicalPath)
@@ -529,6 +546,7 @@ type FullScanContext struct {
 	SessionID           string
 	WorkflowRunID       string
 	ProjectID           string
+	Categories          []api.ScanCategory
 	RequiredRoots       []RequiredRoot
 	AdditionalRootPaths []string
 }

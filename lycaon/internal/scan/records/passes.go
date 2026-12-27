@@ -242,6 +242,7 @@ func wants(req recordrelations.Request, column string, value any) bool {
 // it still awaits, and those whose newest work ended without one.
 func missingResults(pass scanbase.PassRecord, scans []api.CodeScan) (awaited, ended int64) {
 	for _, root := range pass.RequiredRoots {
+		ended += int64(len(root.MissingCategories))
 		rootScans, _ := scanfindings.InventoryScope{RootPath: root.CanonicalPath}.Scans(scans)
 		wanted := pass.WantedScanners(root.RootID)
 		missing := scanbase.MissingPassResults(wanted, rootScans)
