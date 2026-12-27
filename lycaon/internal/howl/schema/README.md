@@ -1,6 +1,6 @@
 # Workspace SQLite schema v1
 
-DDL SHA-256 dcde6861a6d0b5dd22f689a80b1e82301c0b4c8d654ddff81a50df1ab7596c27
+DDL SHA-256 f6d8d9ef1684428aa61e995de161e77c22b4d2caa19f0f1e931c04561e7286b4
 
 Generated from [schema.sql](schema.sql). From the repository root run `UPDATE_WORKSPACE_SCHEMA=1 go -C lycaon test -count=1 -run ^TestGeneratedReference$ ./internal/howl/schema` to regenerate this reference.
 
@@ -504,7 +504,7 @@ CREATE TABLE worker_reports(task_id TEXT NOT NULL PRIMARY KEY, leg_status TEXT N
 ## records.worker_paths
 
 ```sql
-CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
+CREATE TABLE worker_paths(task_id TEXT NOT NULL, root_id TEXT, path TEXT NOT NULL /* Parent folders created along the way are not listed separately. */, kind TEXT NOT NULL, PRIMARY KEY(task_id,root_id,path,kind));
 ```
 
 ## records.path_reservations
