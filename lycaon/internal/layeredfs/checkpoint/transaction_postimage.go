@@ -19,6 +19,8 @@ func (image targetImage) workingMode() os.FileMode {
 		return image.Mode | 0700
 	case layeredfs.EntryRegular:
 		return image.Mode | 0600
+	case layeredfs.EntryAbsent, layeredfs.EntrySymlink, layeredfs.EntryFIFO, layeredfs.EntrySocket:
+		return image.Mode
 	}
 	return image.Mode
 }
