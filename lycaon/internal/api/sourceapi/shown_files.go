@@ -78,9 +78,7 @@ func (s *shownFiles) refresh(ctx context.Context) {
 		}
 		s.following.Lock()
 		defer s.following.Unlock()
-		prev := s.files
-		s.files = s.onScreen(ctx)
-		s.follow(ctx, prev)
+		s.syncFollowing(ctx)
 	})
 }
 
@@ -98,7 +96,7 @@ func (s *shownFiles) heard(path string) {
 func (s *shownFiles) settle(ctx context.Context) {
 	for {
 		s.following.Lock()
-		s.follow(ctx, s.files)
+		s.syncFollowing(ctx)
 		s.following.Unlock()
 		s.mu.Lock()
 		if len(s.changed) == 0 || ctx.Err() != nil {
@@ -108,6 +106,19 @@ func (s *shownFiles) settle(ctx context.Context) {
 		}
 		s.mu.Unlock()
 	}
+}
+
+// syncFollowing requires s.following. It re-reads what windows show now so
+// expired reports drop their watches while transient read failures retain
+// previously followed entries, then arms and reports any newly shown or
+// changed addresses.
+func (s *shownFiles) syncFollowing(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	prev := s.files
+	s.files = s.onScreen(ctx)
+	s.follow(ctx, prev)
 }
 
 // follow requires s.following. Each file is followed before it is reported, so

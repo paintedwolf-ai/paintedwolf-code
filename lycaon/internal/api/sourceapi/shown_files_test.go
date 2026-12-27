@@ -3,11 +3,16 @@ package sourceapi
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
+	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/project"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -192,4 +197,149 @@ func TestShownFilesOnScreenKeepsAllOverlappingProjectAddresses(t *testing.T) {
 	if len(got[sharedPath]) != 2 {
 		t.Fatalf("transient parent error lost overlapping address: %+v", got[sharedPath])
 	}
+}
+
+func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
+	rootDir := t.TempDir()
+	filePath := filepath.Join(rootDir, "one.txt")
+	testutil.FailErr(t, "write one.txt", os.WriteFile(filePath, []byte("initial"), 0o600))
+
+	const (
+		projID = "proj-exp"
+		rootID = "root-exp"
+		docID  = "doc-exp"
+	)
+	projects := &stubShownProjects{
+		projects: map[string]*project.Project{
+			projID: {ID: projID, Roots: []project.Root{{ID: rootID, Path: rootDir, IsPrimary: true}}},
+		},
+		errs: map[string]error{},
+	}
+	docs := &stubShownDocs{
+		docs: map[string]*editordoc.Document{
+			docID: {ID: docID, ProjectID: projID, RootID: rootID, Path: "one.txt"},
+		},
+		errs: map[string]error{},
+	}
+
+	var clockMu sync.Mutex
+	now := time.Date(2026, 12, 27, 3, 0, 0, 0, time.UTC)
+	views := viewstate.New(func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	})
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	var notifiedMu sync.Mutex
+	var notified int
+	unbind := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
+		if filepath.Clean(ev.ProjectDir) == filepath.Clean(rootDir) && ev.Kind == repochange.WorktreeChanged {
+			notifiedMu.Lock()
+			notified++
+			notifiedMu.Unlock()
+		}
+	})
+	t.Cleanup(unbind)
+
+	sf := &shownFiles{
+		documents: docs,
+		projects:  projects,
+		views:     views,
+		changed:   make(map[string]struct{}),
+	}
+	sf.set = pathnotice.New(func(string) {})
+	t.Cleanup(sf.set.Close)
+
+	// Part 1: sole window reports one.txt, then expires without a final report.
+	testutil.FailErr(t, "show win-1", views.Replace(projID, "u1", wire.ReplaceProjectViewRequest{
+		ClientID: "win-1", Editor: &wire.ViewReportEditor{DocumentID: docID},
+	}))
+	sf.following.Lock()
+	prev := sf.files
+	sf.files = sf.onScreen(t.Context())
+	sf.follow(t.Context(), prev)
+	sf.following.Unlock()
+
+	testutil.WaitFor(t, "initial notification delivered", func() bool {
+		notifiedMu.Lock()
+		defer notifiedMu.Unlock()
+		return notified > 0
+	})
+	notifiedMu.Lock()
+	notified = 0
+	notifiedMu.Unlock()
+
+	advance(viewstate.TTL + time.Second)
+	testutil.FailErr(t, "modify one.txt after expiry", os.WriteFile(filePath, []byte("after-expiry"), 0o600))
+	sf.mu.Lock()
+	sf.changed[filePath] = struct{}{}
+	sf.settling = true
+	sf.mu.Unlock()
+	sf.settle(t.Context())
+
+	if len(sf.files) != 0 {
+		t.Fatalf("expired window left files followed: %+v", sf.files)
+	}
+	added, err := sf.set.Arm(filePath)
+	testutil.FailErr(t, "probe watch after expiry", err)
+	if !added {
+		t.Fatal("kernel watch on expired window's file was not dropped")
+	}
+	sf.set.Keep()
+	notifiedMu.Lock()
+	gotNotified := notified
+	notifiedMu.Unlock()
+	if gotNotified != 0 {
+		t.Fatalf("expired window announced %d changes, want 0", gotNotified)
+	}
+
+	// Part 2: two windows show one.txt; win-1 expires while win-2 stays live.
+	testutil.FailErr(t, "show win-1 again", views.Replace(projID, "u1", wire.ReplaceProjectViewRequest{
+		ClientID: "win-1", Editor: &wire.ViewReportEditor{DocumentID: docID},
+	}))
+	testutil.FailErr(t, "show win-2", views.Replace(projID, "u2", wire.ReplaceProjectViewRequest{
+		ClientID: "win-2", Editor: &wire.ViewReportEditor{DocumentID: docID},
+	}))
+	sf.following.Lock()
+	prev = sf.files
+	sf.files = sf.onScreen(t.Context())
+	sf.follow(t.Context(), prev)
+	sf.following.Unlock()
+
+	advance(viewstate.TTL / 2)
+	testutil.FailErr(t, "renew win-2", views.Replace(projID, "u2", wire.ReplaceProjectViewRequest{
+		ClientID: "win-2", Editor: &wire.ViewReportEditor{DocumentID: docID},
+	}))
+	advance(viewstate.TTL/2 + time.Second)
+
+	notifiedMu.Lock()
+	notified = 0
+	notifiedMu.Unlock()
+
+	testutil.FailErr(t, "modify one.txt with live win-2", os.WriteFile(filePath, []byte("with-live-sibling"), 0o600))
+	sf.mu.Lock()
+	sf.changed[filePath] = struct{}{}
+	sf.settling = true
+	sf.mu.Unlock()
+	sf.settle(t.Context())
+
+	if _, ok := sf.files[filePath]; !ok {
+		t.Fatalf("live sibling lost file watch: %+v", sf.files)
+	}
+	added, err = sf.set.Arm(filePath)
+	testutil.FailErr(t, "probe watch with live sibling", err)
+	if added {
+		t.Fatal("kernel watch was dropped despite live sibling window")
+	}
+	sf.set.Keep()
+	testutil.WaitFor(t, "live sibling receives change notification", func() bool {
+		notifiedMu.Lock()
+		defer notifiedMu.Unlock()
+		return notified > 0
+	})
 }
