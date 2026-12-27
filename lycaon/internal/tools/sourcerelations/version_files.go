@@ -170,9 +170,14 @@ func MaterializeVersionFile(
 	}
 	branch, err := tctx.SourceBranch(root.ID)
 	if err != nil {
-		return "", VersionMeta{}, os.ErrNotExist
+		return "", VersionMeta{}, err
 	}
-	ver, err := resolveVersionForFile(ctx, tctx, ledger, root.ID, branch, ref)
+	viewLedger, closeView, err := ledger.OpenReadView(ctx)
+	if err != nil {
+		return "", VersionMeta{}, err
+	}
+	defer func() { _ = closeView() }()
+	ver, err := resolveVersionForFile(ctx, tctx, viewLedger, root.ID, branch, ref)
 	if err != nil {
 		if isHistoryMissing(err) {
 			return "", VersionMeta{}, &VersionNotRetainedError{
@@ -182,11 +187,15 @@ func MaterializeVersionFile(
 		return "", VersionMeta{}, err
 	}
 	visibleOnBranch, err := checkBranchLineage(
-		ctx, ledger.Files, tctx.Identity.ProjectID, branch, root.ID, ref.RelPath, ver,
+		ctx, viewLedger.Files, tctx.Identity.ProjectID, branch, root.ID, ref.RelPath, ver,
 		tctx.Source.WorkerBaselinePath, tctx.Source.WorkerBranchRoot, tctx.Source.Roots,
 	)
+	closeErr := closeView()
 	if err != nil {
 		return "", VersionMeta{}, err
+	}
+	if closeErr != nil {
+		return "", VersionMeta{}, closeErr
 	}
 	if !visibleOnBranch || ver.State != api.SourceVersionStateContent {
 		return "", VersionMeta{}, &VersionNotRetainedError{

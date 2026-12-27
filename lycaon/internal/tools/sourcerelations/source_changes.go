@@ -33,16 +33,32 @@ type SourceChangesSnapshot struct {
 }
 
 func (b *rootBinder) readSourceChanges(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
-		snap, err := b.readSourceChangesSnapshot(ctx, req)
+	var rowJobs []string
+	rows, gaps, err := readWithWindowGaps(ctx, b, func(view *rootBinder) ([]recordrelations.SourceChangesRow, []recordrelations.Incomplete, error) {
+		snap, err := view.readSourceChangesSnapshot(ctx, req, &rowJobs)
 		if err != nil {
 			return nil, nil, err
 		}
 		return snap.Rows, snap.Gaps, nil
 	}, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if req.Reads("worker_id") && len(rowJobs) > 0 {
+		workers, err := b.workerRecordsByJob(ctx, rowJobs)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i, jobID := range rowJobs {
+			if i < len(rows) && jobID != "" {
+				rows[i].WorkerId = optString(workers[jobID])
+			}
+		}
+	}
+	return rows, gaps, nil
 }
 
-func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordrelations.Request) (SourceChangesSnapshot, error) {
+func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordrelations.Request, rowJobs *[]string) (SourceChangesSnapshot, error) {
 	pathFilter, _ := req.Equal["path"].(string)
 	epochFilter, _ := req.Equal["epoch"].(string)
 
@@ -74,13 +90,6 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 	gitTransitions, err := b.loadGitTransitions(ctx, snap.Effects)
 	if err != nil {
 		return SourceChangesSnapshot{}, err
-	}
-
-	var workers map[string]string
-	if req.Reads("worker_id") {
-		if workers, err = b.workerRecords(ctx, snap.Effects); err != nil {
-			return SourceChangesSnapshot{}, err
-		}
 	}
 
 	var named []string
@@ -160,9 +169,11 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 			ParentVersionId:   optString(eff.BeforeVersionID),
 			VersionPath:       b.storedVersionPath(stored, eff.AfterVersionID, eff.AfterVersionID, eff.Path),
 			ParentVersionPath: b.storedVersionPath(stored, eff.BeforeVersionID, eff.BeforeVersionID, parentRel),
-			WorkerId:          optString(workers[eff.JobID]),
 			Timestamp:         eff.TS.UTC().Format(StampTimeLayout),
 		})
+		if rowJobs != nil {
+			*rowJobs = append(*rowJobs, eff.JobID)
+		}
 	}
 	if hidden {
 		gaps = append(gaps, b.withheld())
@@ -170,13 +181,13 @@ func (b *rootBinder) readSourceChangesSnapshot(ctx context.Context, req recordre
 	return SourceChangesSnapshot{Epoch: snap.Epoch, Ordinal: snap.Ordinal, Rows: rows, Gaps: gaps}, nil
 }
 
-// workerRecords maps each effect's round to its worker, the id every other
+// workerRecordsByJob maps each effect's round to its worker, the id every other
 // relation joins on.
-func (b *rootBinder) workerRecords(ctx context.Context, effects []sourceledger.Effect) (map[string]string, error) {
+func (b *rootBinder) workerRecordsByJob(ctx context.Context, rowJobs []string) (map[string]string, error) {
 	var jobs []string
-	for _, eff := range effects {
-		if eff.JobID != "" && !slices.Contains(jobs, eff.JobID) {
-			jobs = append(jobs, eff.JobID)
+	for _, jobID := range rowJobs {
+		if jobID != "" && !slices.Contains(jobs, jobID) {
+			jobs = append(jobs, jobID)
 		}
 	}
 	if len(jobs) == 0 || b.cfg.WorkerRecords == nil {
