@@ -65,6 +65,13 @@ func TestReplacementAcrossRecovery(t *testing.T) {
 						testutil.FailErr(t, "original link", os.Symlink(target, old))
 					} else {
 						write(old, "original")
+						nested := filepath.Join(old, "nested")
+						testutil.FailErr(t, "restrict", os.Chmod(nested, 0500))
+						defer func() {
+							if info, err := os.Lstat(old); err == nil && info.IsDir() {
+								_ = os.Chmod(nested, 0700)
+							}
+						}()
 						testutil.FailErr(t, "mode", os.Chmod(old, 0751))
 					}
 					before := projectState(t, root, true)
