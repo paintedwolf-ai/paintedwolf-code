@@ -623,11 +623,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 		if reach := t.m.reach[t.alias]; reach != nil {
 			var filterCov []recordrelations.CoverageEntry
 			rows, filterCov = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
-			if len(filterCov) > 0 && !slices.ContainsFunc(cov, func(e recordrelations.CoverageEntry) bool {
-				return e.Relation == t.rel.catalog.Name && e.Reason == recordrelations.ReasonWithheld
-			}) {
-				t.m.recordCoverage(t.alias, filterCov)
-			}
+			t.m.recordCoverage(t.alias, filterCov)
 		}
 		if err := t.m.hold(ctx, t.alias, rows); err != nil {
 			return err

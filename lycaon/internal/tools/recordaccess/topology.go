@@ -18,6 +18,8 @@ func Topology(tc tools.ToolContext) recordrelations.Topology {
 		RootSessionID:       tc.ChatSessionID(),
 		LegID:               strings.TrimSpace(tc.Identity.WorkerLegID),
 		WorkerID:            strings.TrimSpace(tc.Identity.WorkerRecordID),
+		WorkerJobID:         strings.TrimSpace(tc.Identity.WorkerJobID),
+		ActiveRunID:         strings.TrimSpace(tc.Host.ActiveRunID),
 		SandboxID:           strings.TrimSpace(tc.Host.SandboxID),
 		IsWorker:            strings.TrimSpace(tc.Identity.WorkerJobID) != "" || strings.TrimSpace(tc.Identity.ParentSessionID) != "",
 		VisibleRoots:        projectroot.AttachedRootIDs(tc.Source.Roots),

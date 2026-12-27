@@ -57,6 +57,8 @@ type Topology struct {
 	RootSessionID       string
 	LegID               string
 	WorkerID            string
+	WorkerJobID         string
+	ActiveRunID         string
 	SandboxID           string
 	IsWorker            bool
 	VisibleRoots        map[string]bool
@@ -335,11 +337,13 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) ([]Read
 	if !ok {
 		return rows, nil
 	}
-	withheld := r.withholdsRelation(meta)
-	if len(rows) == 0 {
-		if withheld && meta.Completeness.Allows(ReasonWithheld) {
-			return rows, []CoverageEntry{{Relation: meta.Name, Reason: ReasonWithheld, Subject: string(meta.Name), Count: 1}}
+	if r.withholdsRelation(meta) {
+		if meta.Completeness.Allows(ReasonWithheld) {
+			return nil, []CoverageEntry{{Relation: meta.Name, Reason: ReasonWithheld, Subject: string(meta.Name), Count: 1}}
 		}
+		return nil, nil
+	}
+	if len(rows) == 0 {
 		return rows, nil
 	}
 	cols := authorityColumns{
@@ -357,7 +361,7 @@ func (r Reach) FilterReadRows(rel Name, rows []ReadRow, scopeVal string) ([]Read
 			out = append(out, row)
 		}
 	}
-	if (withheld || len(out) < len(rows)) && meta.Completeness.Allows(ReasonWithheld) {
+	if len(out) < len(rows) && meta.Completeness.Allows(ReasonWithheld) {
 		return out, []CoverageEntry{{Relation: meta.Name, Reason: ReasonWithheld, Subject: string(meta.Name), Count: 1}}
 	}
 	return out, nil
@@ -375,7 +379,10 @@ func (r Reach) withholdsRelation(meta Relation) bool {
 	case Workers, WorkerPaths, OverlayPaths:
 		return strings.TrimSpace(r.Topology.WorkerID) == ""
 	case ReviewSubjects:
-		return strings.TrimSpace(r.Topology.WorkerID) == "" || len(r.Topology.ReviewAssignments) == 0
+		return strings.TrimSpace(r.Topology.WorkerID) == "" ||
+			strings.TrimSpace(r.Topology.WorkerJobID) == "" ||
+			strings.TrimSpace(r.Topology.ActiveRunID) == "" ||
+			len(r.Topology.ReviewAssignments) == 0
 	default:
 		return false
 	}

@@ -13,7 +13,7 @@ import (
 func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.OverlayPathsRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
 		// Fail closed: missing worker identity never broadens overlay reach.
-		return nil, d.gap(recordrelations.ReasonWithheld, true), nil
+		return nil, nil, nil
 	}
 	entries, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession())
 	if err != nil {
