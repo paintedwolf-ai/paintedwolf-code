@@ -131,7 +131,7 @@ func openInternalSourceRead(p ProjectSource, pathQuery, rootID string) (sourceRe
 	normalized := false
 	isDir := false
 	for _, base := range bases {
-		abs, path, ok := evidence.ResolveCitationAbs(base.Dir, pathQuery)
+		abs, path, ok := evidence.ResolveRecordedAbs(base.Dir, pathQuery)
 		if !ok {
 			continue
 		}
@@ -189,8 +189,7 @@ func ObserveProjectSourceBounded(p ProjectSource, req SourceReadRequest, maxByte
 	if p == nil {
 		return nil, ErrSourceNoRoot
 	}
-	pathQuery := strings.TrimSpace(req.Path)
-	if pathQuery == "" {
+	if req.Path == "" {
 		return nil, ErrSourcePathInvalid
 	}
 	if len(p.SourceRoots()) == 0 {
@@ -375,8 +374,7 @@ func ReadProjectSourceRaw(p ProjectSource, req SourceReadRequest) (*SourceRawRes
 	if p == nil {
 		return nil, ErrSourceNoRoot
 	}
-	pathQuery := strings.TrimSpace(req.Path)
-	if pathQuery == "" {
+	if req.Path == "" {
 		return nil, ErrSourcePathInvalid
 	}
 	if len(p.SourceRoots()) == 0 {

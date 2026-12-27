@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
@@ -20,6 +21,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workcount"
+	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 type branchClaimRecord struct {
@@ -93,30 +95,56 @@ func BranchWorkspaceState(branchRoot string) (claim.WorkspaceStateSnapshot, bool
 
 const provisionLockSuffix = ".provision.lock"
 
-func tryWorkspaceProvisionLock(branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
-	if err != nil {
-		return nil, err
-	}
-	held, err := filelock.TryExclusive(file)
-	if err != nil || !held {
-		_ = file.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrBranchInUse
-	}
-	return func() {
-		_ = filelock.Unlock(file)
-		_ = file.Close()
-	}, nil
+type provisionLock struct {
+	project *os.Root
+	unlock  func()
+	file    *os.File
+	created bool
 }
 
-func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func(), error) {
-	file, err := filelock.Open(branchRoot + provisionLockSuffix)
+func (lock *provisionLock) close() {
+	lock.unlock()
+	_ = lock.project.Close()
+}
+
+func (lock *provisionLock) removeCreated() error {
+	if !lock.created {
+		return nil
+	}
+	return removeBranchLock(lock.project, lock.file)
+}
+
+func acquireWorkspaceProvisionLock(ctx context.Context, stateRoot, branchRoot string) (*provisionLock, error) {
+	project, err := openBranchProject(stateRoot, branchRoot, true)
 	if err != nil {
 		return nil, err
 	}
+	if err := checkProject(project); err != nil {
+		_ = project.Close()
+		return nil, err
+	}
+	lock := &provisionLock{project: project}
+	name := filepath.Base(branchRoot) + provisionLockSuffix
+	file, err := project.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		file, err = openBranchLock(project, name)
+	} else if err == nil {
+		lock.created = true
+	}
+	if err != nil {
+		_ = project.Close()
+		return nil, err
+	}
+	lock.file = file
+	lock.unlock, err = waitForProvisionLock(ctx, project, file)
+	if err != nil {
+		_ = project.Close()
+		return nil, err
+	}
+	return lock, nil
+}
+
+func waitForProvisionLock(ctx context.Context, project *os.Root, file *os.File) (func(), error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	tick := workcount.StartPoll(ctx, "workspace.acquireWorkspaceProvisionLock", 10*time.Millisecond)
@@ -128,6 +156,10 @@ func acquireWorkspaceProvisionLock(ctx context.Context, branchRoot string) (func
 			return nil, lockErr
 		}
 		if held {
+			if err := checkHeldLock(project, file); err != nil {
+				_ = file.Close()
+				return nil, err
+			}
 			return func() {
 				_ = filelock.Unlock(file)
 				_ = file.Close()
@@ -172,9 +204,10 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 			SourceGeneration: 1,
 		},
 		Storage: claim.ClaimStorage{
-			RuntimeDir:     filepath.Join(m.branchRoot, adapterRuntimeDirName, projKey),
-			BackingDir:     filepath.Join(metaDir, "backing"),
-			MetadataPath:   filepath.Join(metaDir, "view-metadata.json"),
+			RuntimeDir:     workerRuntimeDir(m.branchRoot, binding.Root),
+			BackingDir:     filepath.Join(metaDir, enginepaths.WorkerBacking.Name()),
+			MetadataPath:   filepath.Join(metaDir, enginepaths.WorkerView.Name()),
+			BranchDir:      binding.Root,
 			TargetRootDirs: targetDirs,
 		},
 		Grants:              grants,
@@ -195,11 +228,6 @@ func prepareMountedWorkspaceView(ctx context.Context, m *Manager, binding *Bindi
 		recordBranchClaimState(binding.Root, nil, snap, nil)
 		return nil, nil, err
 	}
-	if len(sources) > 1 {
-		if err := services.privateGit.BindViewBranch(binding.ID, binding.Root); err != nil {
-			return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
-		}
-	}
 	layered, err := bindViewConsumer(binding.Root, cv, projectID, tracker, services)
 	if err != nil {
 		return nil, nil, errors.Join(err, rollBackClaim(ctx, services, binding.ID, binding.ID))
@@ -219,7 +247,7 @@ func rollBackClaim(ctx context.Context, services *layeredServices, workerID, vie
 
 // adoptRecoveredMountedView gives a view recovery rebuilt the records a claim gives a new one: an
 // Engine for its consumers, a publisher for completion, and settlement through the coordinator.
-func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, adp adapter.Adapter, view *adapter.PreparedView) error {
+func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, jobID, projectID string, parents []string, adp adapter.Adapter, view *adapter.PreparedView) error {
 	services, err := m.layered() //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 	if err != nil {
 		return err
@@ -231,7 +259,7 @@ func (m *Manager) adoptRecoveredMountedView(ctx context.Context, branchRoot, job
 	cv, err := services.coordinator.AdoptPreparedView(ctx, claim.ClaimRequest{
 		Identity:            claim.ClaimIdentity{WorkerID: jobID, ProjectID: projectID, ViewID: view.ViewID, SourceGeneration: 1},
 		Hooks:               claim.ClaimHooks{Retention: services.retention, PrivateGit: services.privateGit},
-		ParentCheckpointIDs: recoveredParentCheckpointIDs(services, branchRoot, jobID),
+		ParentCheckpointIDs: parents,
 	}, adp, view)
 	if err != nil {
 		return err
@@ -297,46 +325,89 @@ func forgetSettledBranchClaim(branchRoot string) {
 	releaseBranchClaimState(branchRoot)
 }
 
+type skeletonPurpose uint8
+
+const (
+	newWorker skeletonPurpose = iota
+	rebuildWorker
+)
+
 func (m *Manager) createBranchSkeleton(
 	ctx context.Context,
+	project *os.Root,
 	branchRoot string,
-	layout SandboxLayout,
-	jobID string,
+	meta JobMeta,
+	purpose skeletonPurpose,
 ) (*Binding, error) {
+	jobID := BranchName(branchRoot)
+	layout, err := layoutFromJobMeta(meta)
+	if err != nil {
+		return nil, err
+	}
+	if err := m.CheckFolder(ctx, branchRoot); err != nil {
+		return nil, err
+	}
 	if err := m.refuseLiveBranchView(branchRoot, jobID); err != nil { //nolint:contextcheck // The shared private Git store opens once for the engine, not for this call.
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(branchRoot), 0o700); err != nil {
-		return nil, classifyProvisionError(err)
-	}
-	metaDir := enginepaths.MetaDirForBranchRoot(branchRoot)
-	_ = os.RemoveAll(metaDir)
-	if err := os.RemoveAll(branchRoot); err != nil {
-		return nil, classifyProvisionError(err)
-	}
-	if err := os.MkdirAll(branchRoot, 0o750); err != nil {
-		return nil, classifyProvisionError(err)
-	}
-	if len(layout.Roots) > 1 {
-		for _, root := range layout.Roots {
-			dir, err := projectroot.BranchDirForID(root.ID)
-			if err != nil {
-				_ = os.RemoveAll(branchRoot)
-				return nil, err
-			}
-			if err := os.MkdirAll(filepath.Join(branchRoot, dir), 0o750); err != nil {
-				_ = os.RemoveAll(branchRoot)
-				return nil, classifyProvisionError(err)
-			}
-		}
-	}
-	if err := WriteJobMeta(metaDir, jobMetaFromLayout(layout)); err != nil {
-		_ = os.RemoveAll(branchRoot)
-		_ = os.RemoveAll(metaDir)
+	if err := checkProject(project); err != nil {
 		return nil, err
 	}
+	if purpose == rebuildWorker {
+		if err := removeReleasedTree(ctx, m.stateRoot, project, branchRoot, m, nil); err != nil {
+			return nil, err
+		}
+		if _, err := removeBranchMetadata(ctx, branchRoot, replaceMetadata, nil); err != nil {
+			return nil, err
+		}
+	} else if err := requireAbsentTree(project, jobID); err != nil {
+		return nil, err
+	}
+	if err := checkProject(project); err != nil {
+		return nil, err
+	}
+	name := filepath.Base(branchRoot)
+	metaName := name + enginepaths.JobMetaDirSuffix
+	if err := project.Mkdir(name, 0o750); err != nil {
+		return nil, classifyProvisionError(err)
+	}
+	identity, err := fspath.EntryIdentity(branchRoot)
+	if err != nil {
+		return nil, err
+	}
+	tree := verifiedTree{root: branchRoot, identity: identity}
+	if purpose == newWorker {
+		if err := project.Mkdir(metaName, 0o700); err != nil {
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
+		}
+	}
+	binding := &Binding{ID: jobID, StateRoot: m.stateRoot, Root: branchRoot, preparing: identity}
+	meta.Preparing = identity
+	dir, err := workerplacement.OpenDirectory(project, metaName)
+	if err != nil {
+		return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, nil))
+	}
+	defer func() { _ = dir.Close() }()
+	if purpose == newWorker {
+		if err := writeHeldMeta(dir, meta, firstRecord); err != nil {
+			return nil, errors.Join(classifyProvisionError(err), removeEmptySkeleton(m.stateRoot, project, tree, nil, dir))
+		}
+	} else if err := writeHeldMeta(dir, meta, replaceRecord); err != nil {
+		return nil, errors.Join(classifyProvisionError(err), binding.withdrawReplacement(context.WithoutCancel(ctx), project, dir))
+	}
+	// Create children only after the record identifies this preparation.
+	if err := tree.validate(); err != nil {
+		return nil, err
+	}
+	if err := createBranchDirectories(project, name, layout.Roots); err != nil {
+		if purpose == newWorker {
+			// The reservation owner rolls back the whole unpublished binding.
+			return binding, classifyProvisionError(err)
+		}
+		return nil, errors.Join(classifyProvisionError(err), binding.discardFailedCopy(context.WithoutCancel(ctx), m.stateRoot, project))
+	}
 	reportPreparation(ctx, PreparationProgress{Stage: "branch_created"})
-	return &Binding{ID: jobID, Root: branchRoot}, nil
+	return binding, nil
 }
 
 func validateBranchDirectories(branchRoot string, layout SandboxLayout) error {

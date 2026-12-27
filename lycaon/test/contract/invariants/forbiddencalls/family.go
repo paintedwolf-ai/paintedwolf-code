@@ -11,6 +11,8 @@ import (
 // Family is the forbidden-calls rule table.
 var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Concat(
 	testInfrastructure,
+	workerPlacement,
+	workerInventory,
 	descriptorAdmission,
 	descriptorOpeningOrder(),
 	memoryContracts,
@@ -70,6 +72,8 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	runtimeLock,
 	hostSubprocess,
 	workerViews,
+	workerBranchOwnership,
+	workerPaths,
 	watchCoverage,
 	persistence,
 	databaseConnections,
@@ -81,6 +85,7 @@ var Family = invariants.Family{Name: "forbidden-calls", Invariants: slices.Conca
 	promptInputs,
 	egressSeams,
 	downloadOwnership,
+	repositoryFiles,
 	security,
 	approvalMint,
 	programFloor,

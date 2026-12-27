@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/coordinator/reenter"
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workflow"
@@ -335,10 +336,10 @@ func (r *Runtime) SessionVerdictCatalog(ctx context.Context, sessionID string) m
 // typed criteria and returns the encoded outcomes the result records. When
 // the evidence cannot be read the result settles without outcomes, and
 // closeout evaluates the criteria again and reports what it cannot read.
-func (r *Runtime) roundCriteriaOutcomes(ctx context.Context, task *wire.WorkerTask, projectDir string, jobComplete bool, summary string, diverged []string, report *wire.WorkerChangeReport) string {
+func (r *Runtime) roundCriteriaOutcomes(ctx context.Context, task *wire.WorkerTask, projectDir string, jobComplete bool, summary string, changes worker.RoundChanges, report *wire.WorkerChangeReport) string {
 	outcomes, err := r.Plan.EvaluateRoundDelivery(ctx, task.ParentSessionID, task.ID, workerplan.DeliveryInput{
 		ChildSessionID: task.ChildSessionID, ProjectDir: projectDir, JobComplete: jobComplete,
-		Summary: summary, ModifiedPaths: diverged, ChangeReport: report,
+		Summary: summary, ModifiedPaths: changes.Paths, SurveyError: changes.Err, ChangeReport: report,
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "evaluate round criteria", "job_id", task.ID, "err", err)
@@ -358,13 +359,12 @@ func recordInactiveRun(ctx context.Context, sessionID string, err error) {
 // enteredTopologyOutput is the output of the topology stage bound by the phase
 // that leads into entered, as the manifest declares it.
 func enteredTopologyOutput(manifest workflowdef.Manifest, entered string, vars map[string]any) string {
-	outputs, _ := vars["topology_outputs"].(map[string]any)
 	for _, def := range manifest.PhaseDefs {
 		if def.Next != entered || def.BindTopologyStage == "" {
 			continue
 		}
-		if text, _ := outputs[def.BindTopologyStage].(string); strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
+		if text := runstate.TopologyStageOutput(vars, def.BindTopologyStage); text != "" {
+			return text
 		}
 	}
 	return ""

@@ -216,7 +216,7 @@ func databaseOperation(boundary *sandbox.Boundary, catalog *sourcecatalog.Catalo
 				}
 				defer reviews.Close()
 				in.Previews = reviews
-				gate := frame.WriteGate(entry, args, budget)
+				gate := frame.WriteGate(entry, args, budget).WithOrigin(origin, len(opts.Statements) > 0)
 				in.AdmitWrite = func(ctx context.Context, w shell.Write) error {
 					if !allow || opts.ReadOnly || w.RootID != entry.Key || w.Digest == "" {
 						return workspace.ErrUnavailable

@@ -87,7 +87,7 @@ func evaluateHasCode(t *testing.T, gc *oar.GuardContext, code string, anchors ..
 func TestWorkspaceRootEmptyWithoutBranch(t *testing.T) {
 	task := &api.WorkerTask{
 		WorkspacePath: "/primary",
-		WorkspaceRoot: "",
+		WorkerFolders: api.WorkerFolders{WorkspaceRoot: ""},
 	}
 	if got := strings.TrimSpace(task.WorkspaceRoot); got != "" {
 		t.Fatalf("WorkspaceRoot=%q want empty (not primary)", got)

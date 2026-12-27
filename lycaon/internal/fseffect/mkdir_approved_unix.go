@@ -9,8 +9,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// MkdirApproved creates one private directory under the reviewed parent.
-func MkdirApproved(loc Location, expectedParent string) (string, func(), error) {
+// MkdirApproved creates one directory under the reviewed parent, with mode as
+// the process umask narrows it. It never replaces or enters an existing entry.
+func MkdirApproved(loc Location, expectedParent string, mode os.FileMode) (string, func(), error) {
 	if expectedParent == "" {
 		return "", nil, ErrInvalidPath
 	}
@@ -23,10 +24,10 @@ func MkdirApproved(loc Location, expectedParent string) (string, func(), error) 
 	if err != nil || actualParent != expectedParent {
 		return "", nil, ErrPostcondition
 	}
-	if err := unix.Mkdirat(parent.fd, parent.name, 0o700); err != nil {
+	if err := unix.Mkdirat(parent.fd, parent.name, uint32(mode.Perm())); err != nil {
 		return "", nil, err
 	}
-	identity, err := approvedDirectoryIdentity(parent)
+	identity, err := approvedDirectoryIdentity(parent, mode)
 	if err != nil {
 		return "", nil, err
 	}
@@ -40,7 +41,7 @@ func MkdirApproved(loc Location, expectedParent string) (string, func(), error) 
 		if err != nil || parentID != expectedParent {
 			return
 		}
-		id, err := approvedDirectoryIdentity(live)
+		id, err := approvedDirectoryIdentity(live, mode)
 		if err == nil && id == identity {
 			_ = unix.Unlinkat(live.fd, live.name, unix.AT_REMOVEDIR)
 		}
@@ -147,7 +148,7 @@ func OpenApprovedFileRead(loc Location, expectedParent, expectedEntry string) (*
 	return nil, err
 }
 
-func approvedDirectoryIdentity(parent *openedParent) (string, error) {
+func approvedDirectoryIdentity(parent *openedParent, mode os.FileMode) (string, error) {
 	fd, err := unix.Openat(parent.fd, parent.name, unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return "", err
@@ -158,7 +159,7 @@ func approvedDirectoryIdentity(parent *openedParent) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if info.Mode().Perm() != 0o700 {
+	if info.Mode().Perm()&^mode != 0 {
 		return "", ErrPostcondition
 	}
 	return fspath.FileIdentity(file)

@@ -27,11 +27,13 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	writeFile(t, filepath.Join(trunkSecond, "sec.txt"), "sec-v0\n")
 	gittest.CommitAll(t, trunkSecond, "initial second")
 
-	multiPrepareReq := func(viewID string) adapter.PrepareRequest {
+	multiPrepareReq := func(viewID, workerID string, git layeredfs.GitInterceptor) adapter.PrepareRequest {
 		return adapter.PrepareRequest{
-			ViewID:     viewID,
-			BackingDir: filepath.Join(fx.baseDir, "backing-"+viewID),
-			RuntimeDir: filepath.Join(fx.baseDir, "runtime"),
+			ViewID:         viewID,
+			WorkerID:       workerID,
+			BackingDir:     filepath.Join(fx.baseDir, "backing-"+viewID),
+			RuntimeDir:     filepath.Join(fx.baseDir, "runtime"),
+			GitInterceptor: git,
 			Grants: []adapter.RootGrant{
 				{RootID: "primary", Label: "primary", SourcePath: fx.trunkDir, IsPrimary: true},
 				{RootID: "second", Label: "second", SourcePath: trunkSecond, IsPrimary: false},
@@ -40,12 +42,9 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	}
 
 	const workerID = "worker-multi-git-rec"
-	viewA, err := fx.mountedAdp.Prepare(ctx, multiPrepareReq("view-multi-a"))
+	viewA, err := fx.mountedAdp.Prepare(ctx, multiPrepareReq("view-multi-a", workerID, fx.gitMgr))
 	testutil.FailErr(t, "fx.mountedAdp.Prepare failed", err)
 	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), viewA.ViewID) }()
-	if err := fx.mountedAdp.BindPrivateGit(viewA.ViewID, workerID, fx.gitMgr); err != nil {
-		t.Fatalf("BindPrivateGit viewA: %v", err)
-	}
 
 	// Commit on primary root and secondary root, then capture and publish checkpoint.
 	_, _ = viewA.Core.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "app.go"}, []byte("package main // primary-v1\n"), 0o644)
@@ -95,12 +94,9 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	}
 
 	// Prepare a fresh view without any pre-initialized private git repos and restore the checkpoint into it.
-	viewRec, err := fx.mountedAdp.Prepare(ctx, multiPrepareReq("view-multi-rec"))
+	viewRec, err := fx.mountedAdp.Prepare(ctx, multiPrepareReq("view-multi-rec", workerID+"-rec", fx.gitMgr))
 	testutil.FailErr(t, "fx.mountedAdp.Prepare failed", err)
 	defer func() { _, _ = fx.mountedAdp.Release(context.Background(), viewRec.ViewID) }()
-	if err := fx.mountedAdp.BindPrivateGit(viewRec.ViewID, workerID+"-rec", fx.gitMgr); err != nil {
-		t.Fatalf("BindPrivateGit viewRec: %v", err)
-	}
 	if err := fx.coord.ApplyCheckpointToView(ctx, viewRec, manifest.Manifest); err != nil {
 		t.Fatalf("ApplyCheckpointToView: %v", err)
 	}
@@ -120,7 +116,7 @@ func TestApplyCheckpointToViewRestoresPrimaryAndSecondaryRootGitRefs(t *testing.
 	// Also verify materialized view reconstruction when AdoptMaterializedView registered the view
 	// without pre-initialized Repos (so restoreRootGitRefs initializes via InitRepo on demand).
 	eagerAdp := adapter.NewEagerCopyAdapter()
-	viewMat, err := eagerAdp.Prepare(ctx, multiPrepareReq("view-multi-mat"))
+	viewMat, err := eagerAdp.Prepare(ctx, multiPrepareReq("view-multi-mat", workerID+"-mat", nil))
 	if err != nil {
 		t.Fatalf("eagerAdp.Prepare: %v", err)
 	}

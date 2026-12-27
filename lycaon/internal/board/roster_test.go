@@ -27,7 +27,7 @@ func TestPackBoardEnvelopeOmitsHeavyWorkerFields(t *testing.T) {
 			Prompt:                strings.Repeat("investigate ", 200),
 			Brief:                 "fixture",
 			WorkspaceBaselinePath: rawBaseline,
-			WorkspaceRoot:         "/tmp/ws",
+			WorkerFolders:         api.WorkerFolders{WorkspaceRoot: "/tmp/ws"},
 			Result: &api.WorkerResult{
 				ChangeReport: &api.WorkerChangeReport{
 					ChangedPaths: []string{"src/main.go"},
@@ -121,7 +121,7 @@ func TestBuildBoardViewForensicIncludesNoticeAndTasks(t *testing.T) {
 			ID:                    "job-1",
 			Status:                api.WorkerStatusComplete,
 			WorkspaceBaselinePath: rawBaseline,
-			WorkspaceRoot:         "/Users/me/.config/paintedwolf/worker-branches/ab12cd34/job-1",
+			WorkerFolders:         api.WorkerFolders{WorkspaceRoot: "/Users/me/.config/paintedwolf/worker-branches/ab12cd34/job-1"},
 			Prompt:                "fix it",
 			Brief:                 "fixture",
 		}},

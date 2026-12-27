@@ -51,6 +51,7 @@ type LocalWorkerExecutor struct {
 	Workspace           WorkerProjectRoots
 	Injects             *prompts.InjectRenderer
 	TouchPaths          session.WorkerPhaseTouchPathsSource
+	Touches             interface{ BeginJob(string) }
 	Reports             ChangeReportDeps
 	Waits               *awaitstore.Store
 }
@@ -165,6 +166,9 @@ func (e *LocalWorkerExecutor) Execute(ctx context.Context, task api.WorkerTask, 
 			return e.Waits.MarkResumeDelivered(ctx, waitLeaseID)
 		})
 	} else {
+		if task.Attempt <= 1 && e.Touches != nil {
+			e.Touches.BeginJob(task.ID)
+		}
 		assignment, delivered := "", false
 		if reused {
 			assignment, delivered, err = e.resumeReusedChild(ctx, child.ID, task.ID, prompt)

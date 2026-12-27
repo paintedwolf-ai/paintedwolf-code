@@ -10,7 +10,7 @@ import (
 )
 
 func (b *serveBuilder) wireWorkers() error {
-	return b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
+	err := b.workerRuntime.BuildWorkers(b.startup.ctx, workerruntime.Dependencies{
 		Git:       b.git.mgr,
 		Workflows: b.workflows,
 		Sessions:  b.sessions,
@@ -35,4 +35,11 @@ func (b *serveBuilder) wireWorkers() error {
 			return nil
 		},
 	})
+	if manager := b.workerRuntime.Workspace; manager != nil {
+		b.startup.resources.Track("worker-folder-recovery", 79, func(context.Context) error {
+			manager.CloseRecovery()
+			return nil
+		})
+	}
+	return err
 }

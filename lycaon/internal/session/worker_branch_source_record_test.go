@@ -80,6 +80,25 @@ func (c *workerBranchFeedCapture) Deliver() {}
 
 // A write worker's edit lands in its branch tree and records against the
 // worker branch at the project root path the branch mirrors.
+type preparedWorker struct{ *workspace.Manager }
+
+func (preparedWorker) ClaimWorkerBranch(context.Context, string) (*api.WorkerTask, error) {
+	return nil, errors.New("unexpected second claim")
+}
+
+func (preparedWorker) ReviewsWorker(context.Context, *api.WorkerTask) (bool, error) {
+	return false, errors.New("unexpected review lookup")
+}
+
+func preparedWorkerService(t *testing.T, manager *workspace.Manager) *workerworkspace.Service {
+	t.Helper()
+	service := workerworkspace.New(nil, nil, newBranchWorkspace)
+	service.SetBranches(preparedWorker{manager})
+	t.Cleanup(manager.CloseRecovery)
+	t.Cleanup(service.Close)
+	return service
+}
+
 func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -122,7 +141,7 @@ func TestWorkerBranchEditRecordsAgainstWorkerBranch(t *testing.T) {
 			testutil.FailErr(t, "create worker branch", err)
 			branch, err := newBranchWorkspace(binding.Root)
 			testutil.FailErr(t, "new branch workspace", err)
-			tctx, err := workerworkspace.New(nil, nil, newBranchWorkspace).EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
+			tctx, err := preparedWorkerService(t, manager).EnsureBranch(ctx, tools.ToolContext{Source: tools.InvocationSource{WorkerBranchRoot: binding.Root, BranchWorkspace: branch}})
 			testutil.FailErr(t, "ensure worker branch", err)
 
 			ledger := &workerBranchLedgerCapture{}
@@ -307,7 +326,7 @@ func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
 	root := t.TempDir()
 	baseline := testbaseline.Capture(t, "root", root)
 	testbaseline.RecordBranch(t, "root", root, root)
-	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceRoot: root, WorkspaceBaselinePath: baseline}
+	task := &api.WorkerTask{ChildSessionID: sess.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkerFolders: testbaseline.Folders(t, root), WorkspaceBaselinePath: baseline}
 	testutil.FailErr(t, "edit workspace", os.WriteFile(filepath.Join(root, "material.txt"), []byte("worker change"), 0o600))
 	for _, missing := range []bool{false, true} {
 		if missing {

@@ -420,12 +420,14 @@ WHERE p.id IN (
     SELECT assessment_id FROM assessment_scan_bindings WHERE scan_id = CAST(?1 AS TEXT)
   )
   AND (?2 IS NULL
-    OR EXISTS (
-      SELECT 1 FROM json_each(p.required_roots_json) AS root
-      WHERE json_extract(root.value, '$.project_id') = ?2
-        AND (CAST(?3 AS TEXT) = '' OR json_extract(root.value, '$.root_id') = CAST(?3 AS TEXT))
-        AND (CAST(?4 AS TEXT) = '' OR json_extract(root.value, '$.incarnation') = CAST(?4 AS TEXT))
-    )
+    OR (json_valid(p.required_roots_json)
+      AND json_type(p.required_roots_json) = 'array'
+      AND EXISTS (
+        SELECT 1 FROM json_each(p.required_roots_json) AS root
+        WHERE CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.project_id') END = ?2
+          AND (CAST(?3 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END = CAST(?3 AS TEXT))
+          AND (CAST(?4 AS TEXT) = '' OR CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.incarnation') END = CAST(?4 AS TEXT))
+      ))
     OR p.canonical_path = ?5 AND p.required_roots_json = '[]')
 ORDER BY effective_at DESC, p.start_order DESC, p.id DESC
 `
@@ -471,6 +473,123 @@ func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesI
 			&i.StartOrder,
 			&i.EffectiveAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listOwedPassProofs = `-- name: ListOwedPassProofs :many
+WITH input AS (
+  SELECT CAST(?1 AS TEXT) AS pass_id,
+         CAST(?2 AS TEXT) AS host_audience,
+         CAST(?3 AS TEXT) AS session_audience_suffix
+),
+candidate_roots AS (
+  SELECT p.id AS pass_id,
+         p.start_order,
+         CAST(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END AS TEXT) AS root_id,
+         CAST(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END AS TEXT) AS canonical_path
+  FROM security_full_passes AS p
+  CROSS JOIN input
+  CROSS JOIN json_each(p.required_roots_json) AS root
+  WHERE p.start_order > 0
+    AND (input.pass_id = '' OR p.id = input.pass_id)
+    AND p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json)
+    AND json_type(p.required_roots_json) = 'array'
+    AND root.type = 'object'
+    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.root_id') END, '') AS TEXT) != ''
+    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END, '') AS TEXT) != ''
+),
+missing_proofs AS (
+  SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path, input.host_audience AS audience
+  FROM candidate_roots AS cr
+  CROSS JOIN input
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM scan_pass_root_proofs AS proof
+    WHERE proof.pass_id = cr.pass_id
+      AND proof.root_id = cr.root_id
+      AND proof.audience = input.host_audience
+  )
+  UNION ALL
+  SELECT cr.pass_id, cr.start_order, cr.root_id, cr.canonical_path,
+         trim(sess.session_id) || input.session_audience_suffix AS audience
+  FROM candidate_roots AS cr
+  CROSS JOIN input
+  JOIN full_pass_session_bindings AS sess ON sess.pass_id = cr.pass_id
+  WHERE trim(sess.session_id) != ''
+    AND NOT EXISTS (
+      SELECT 1
+      FROM scan_pass_root_proofs AS proof
+      WHERE proof.pass_id = cr.pass_id
+        AND proof.root_id = cr.root_id
+        AND proof.audience = trim(sess.session_id) || input.session_audience_suffix
+    )
+)
+SELECT mp.pass_id, mp.canonical_path, mp.audience
+FROM missing_proofs AS mp
+WHERE EXISTS (
+    SELECT 1
+    FROM assessment_scan_bindings AS binding
+    JOIN code_scans AS scan ON scan.id = binding.scan_id
+    WHERE binding.assessment_id = mp.pass_id
+      AND scan.canonical_path = mp.canonical_path
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM assessment_scan_bindings AS binding
+    JOIN code_scans AS scan ON scan.id = binding.scan_id
+    WHERE binding.assessment_id = mp.pass_id
+      AND scan.canonical_path = mp.canonical_path
+      AND scan.status IN (
+        -- codegen:CodeScanStatus.active:start
+        'pending', 'running'
+        -- codegen:CodeScanStatus.active:end
+      )
+  )
+  AND NOT EXISTS (
+    SELECT 1
+    FROM scan_series AS series
+    WHERE series.canonical_path = mp.canonical_path
+      AND (series.desired_pass_id = mp.pass_id OR series.dispatch_pass_id = mp.pass_id)
+  )
+ORDER BY mp.start_order, mp.pass_id, mp.canonical_path, mp.audience
+`
+
+type ListOwedPassProofsParams struct {
+	PassID                string `json:"pass_id"`
+	HostAudience          string `json:"host_audience"`
+	SessionAudienceSuffix string `json:"session_audience_suffix"`
+}
+
+type ListOwedPassProofsRow struct {
+	PassID        string `json:"pass_id"`
+	CanonicalPath string `json:"canonical_path"`
+	Audience      string `json:"audience"`
+}
+
+// Owed (pass_id, canonical_path, audience) triples: frozen roots whose scans
+// have ended without a proof for the host or for one of the pass's sessions.
+// Empty pass_id selects every pass; non-empty pass_id scopes to that pass.
+func (q *Queries) ListOwedPassProofs(ctx context.Context, arg ListOwedPassProofsParams) ([]ListOwedPassProofsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listOwedPassProofs, arg.PassID, arg.HostAudience, arg.SessionAudienceSuffix)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOwedPassProofsRow
+	for rows.Next() {
+		var i ListOwedPassProofsRow
+		if err := rows.Scan(&i.PassID, &i.CanonicalPath, &i.Audience); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

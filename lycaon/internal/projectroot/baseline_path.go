@@ -13,7 +13,6 @@ import (
 // scope-relative path. Labels compare case-insensitively. Parent traversal and
 // absolute paths are rejected.
 func ParseBaselinePath(roots []RootRef, raw string) (RootRef, string, bool) {
-	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return RootRef{}, "", false
 	}

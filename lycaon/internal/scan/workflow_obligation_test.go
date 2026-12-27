@@ -28,15 +28,16 @@ func (s stubWorkflowScanLedger) FullPassesForWorkflowRun(context.Context, string
 	return append([]FullPass(nil), s.passes...), s.err
 }
 
-func (s stubWorkflowScanLedger) ListAllPasses(context.Context) ([]PassRecord, error) {
+func (s stubWorkflowScanLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
 	if s.err != nil {
 		return nil, s.err
 	}
-	out := make([]PassRecord, 0, len(s.passes))
 	for _, p := range s.passes {
-		out = append(out, PassRecord{PassID: p.ID, HasFrozenRoots: false})
+		if p.ID == passID {
+			return &PassRecord{PassID: p.ID, HasFrozenRoots: false}, nil
+		}
 	}
-	return out, nil
+	return nil, nil
 }
 
 func (s stubWorkflowScanLedger) ListPassRootProofs(context.Context, string) ([]PassRootProof, error) {
@@ -285,8 +286,11 @@ type frozenPassLedger struct {
 	stubWorkflowScanLedger
 }
 
-func (l frozenPassLedger) ListAllPasses(context.Context) ([]PassRecord, error) {
-	return []PassRecord{{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}}}, nil
+func (l frozenPassLedger) PassRecord(_ context.Context, passID string) (*PassRecord, error) {
+	if passID != "pass-1" {
+		return nil, nil
+	}
+	return &PassRecord{PassID: "pass-1", HasFrozenRoots: true, RequiredRoots: []RequiredRoot{{RootID: "root-a"}}}, nil
 }
 
 // The gate decides from what it read. An unread run or proof is neither a

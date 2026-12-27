@@ -3,6 +3,7 @@ package wirespec
 import (
 	"fmt"
 	"go/ast"
+	"reflect"
 	"sort"
 	"strings"
 
@@ -95,13 +96,15 @@ func ScanAPIStructs(files []*ast.File) APIStructScan {
 			var fields []Field
 			embedded := false
 			for _, f := range st.Fields.List {
-				if len(f.Names) == 0 {
-					embedded = true
-					continue
-				}
 				tag := ""
 				if f.Tag != nil {
 					tag = strings.Trim(f.Tag.Value, "`")
+				}
+				if len(f.Names) == 0 {
+					if reflect.StructTag(tag).Get("json") != "-" {
+						embedded = true
+					}
+					continue
 				}
 				jsonName, optional, keep := parseJSONTag(tag)
 				if !keep {
@@ -293,6 +296,7 @@ func wireFieldNames(fields []Field) []string {
 
 // StructGoInternal records why exported structs have no wire projection.
 var StructGoInternal = map[string]string{
+	"WorkerFolders":         "host-only branch and state paths excluded from WorkerTask JSON",
 	"BoardSnapshot":         "board assembly shape; BoardView is what serializes",
 	"BoardHostSlice":        "BoardSnapshot member; not carried by BoardView",
 	"BoardOrientationRoot":  "BoardSnapshot member; not carried by BoardView",
@@ -304,6 +308,7 @@ var StructGoInternal = map[string]string{
 	"SpawnChildRequest":         "session store CreateChild argument; tools spawn child sessions, not an endpoint",
 	"TranscriptPageQuery":       "query-string carrier; parameters are declared in docs/openapi/components/parameters.yaml",
 	"ModelReasoning":            "Message carries it as json:\"-\"",
+	"WorkerSourceCall":          "WorkerTask carries it as json:\"-\"",
 	"WorkerResultRef":           "host settlement binding passed to AppendWorkerNotice",
 	"DetectionPackRejectedRule": "pack loader diagnostic; DetectionPack carries the counts",
 

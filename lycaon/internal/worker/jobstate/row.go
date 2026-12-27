@@ -2,8 +2,8 @@ package jobstate
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workeridentity"
@@ -13,32 +13,42 @@ import (
 
 // FromRow maps a generated worker_jobs row onto the wire type.
 func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
+	return reader.fromRow(ctx, database, r, false)
+}
+
+// ForClaim requires a readable assignment before the claim can commit.
+// Lists and cancellation still need the job that owns a damaged assignment.
+func (reader Reader) ForClaim(ctx context.Context, database db.DBTX, r db.WorkerJobs) (*api.WorkerTask, error) {
+	return reader.fromRow(ctx, database, r, true)
+}
+
+func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs, claiming bool) (*api.WorkerTask, error) {
 	task := api.WorkerTask{
-		ID:               r.ID,
-		ProjectID:        r.ProjectID,
-		WorkspacePath:    r.WorkspacePath,
-		ExecutionTarget:  api.ExecutionTarget(r.ExecutionTarget),
-		AgentType:        r.AgentType,
-		Status:           api.WorkerStatus(r.Status),
-		HoldReason:       r.HoldReason,
-		WorkspaceRootID:  db.StringFromNull(r.WorkspaceRootID),
-		OverlayID:        db.StringFromNull(r.OverlayID),
-		DelegationID:     db.StringFromNull(r.DelegationID),
-		LegID:            db.StringFromNull(r.LegID),
-		ParentSessionID:  db.StringFromNull(r.ParentSessionID),
-		SourceToolCallID: r.SourceToolCallID,
-		SourceArgsDigest: r.SourceArgsDigest,
-		ChildSessionID:   db.StringFromNull(r.ChildSessionID),
-		WorkflowRunID:    db.StringFromNull(r.WorkflowRunID),
-		WorkflowPhase:    r.WorkflowPhase,
-		WorkflowWorkID:   r.WorkflowWorkID,
-		RunnerID:         db.StringFromNull(r.RunnerID),
-		ClaimedBy:        db.StringFromNull(r.ClaimedBy),
-		ClaimToken:       db.StringFromNull(r.ClaimToken),
-		Attempt:          int(r.Attempt),
-		Prompt:           r.Prompt,
-		Brief:            r.Brief,
-		Error:            db.StringFromNull(r.Error),
+		ID:                r.ID,
+		ProjectID:         r.ProjectID,
+		WorkspacePath:     r.WorkspacePath,
+		ExecutionTarget:   api.ExecutionTarget(r.ExecutionTarget),
+		AgentType:         r.AgentType,
+		Status:            api.WorkerStatus(r.Status),
+		HoldReason:        r.HoldReason,
+		IsolatedWorkspace: r.IsolatedWorkspace != 0,
+		WorkspaceRootID:   db.StringFromNull(r.WorkspaceRootID),
+		OverlayID:         db.StringFromNull(r.OverlayID),
+		DelegationID:      db.StringFromNull(r.DelegationID),
+		LegID:             db.StringFromNull(r.LegID),
+		ParentSessionID:   db.StringFromNull(r.ParentSessionID),
+		SourceCall:        api.WorkerSourceCall{ID: r.SourceToolCallID, ArgsDigest: r.SourceArgsDigest},
+		ChildSessionID:    db.StringFromNull(r.ChildSessionID),
+		WorkflowRunID:     db.StringFromNull(r.WorkflowRunID),
+		WorkflowPhase:     r.WorkflowPhase,
+		WorkflowWorkID:    r.WorkflowWorkID,
+		RunnerID:          db.StringFromNull(r.RunnerID),
+		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
+		ClaimToken:        db.StringFromNull(r.ClaimToken),
+		Attempt:           int(r.Attempt),
+		Prompt:            r.Prompt,
+		Brief:             r.Brief,
+		Error:             db.StringFromNull(r.Error),
 	}
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
@@ -74,7 +84,7 @@ func (reader Reader) FromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := loadWorkerPrerequisites(ctx, database, &task); err != nil {
 		return nil, err
 	}
-	if err := loadWorkerRoundWire(ctx, database, &task); err != nil {
+	if err := loadWorkerRoundWire(ctx, database, &task, claiming); err != nil {
 		return nil, err
 	}
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
@@ -117,7 +127,7 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 	return nil
 }
 
-func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask) error {
+func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {
 	q := db.New(database)
 	round, err := q.GetWorkerRoundWireByJob(ctx, task.ID)
 	switch {
@@ -127,16 +137,18 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.Round = int(round.Ordinal)
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
-			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID, round.AccountedAt))
+			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID.String, round.AccountedAt))
 			task.ShelveReason = round.ShelveReason
 		}
-		if round.ReviewSubjectJson != "" {
-			var subject struct {
-				ResultID string `json:"result_id"`
+		subject, review, err := workerrecords.DecodeReviewSubject(task.ID, round.ReviewSubjectJson)
+		if err != nil {
+			if claiming {
+				return err
 			}
-			if json.Unmarshal([]byte(round.ReviewSubjectJson), &subject) == nil && subject.ResultID != "" {
-				task.ReviewOf = subject.ResultID
-			}
+			task.Failure = ReviewFailure(task.Failure, task.Error, err)
+			task.Error = task.Failure.Message
+		} else if review {
+			task.ReviewOf = subject.ResultID
 		}
 	case !db.IsNoRows(err):
 		return err
@@ -153,4 +165,21 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		return err
 	}
 	return nil
+}
+
+// ReviewFailure keeps any earlier execution failure alongside the unreadable assignment.
+func ReviewFailure(previous *api.WorkerFailure, raw string, err error) *api.WorkerFailure {
+	var failure api.WorkerFailure
+	if previous != nil {
+		failure = *previous
+	}
+	var messages []string
+	if failure.Message != "" {
+		messages = append(messages, failure.Message)
+	}
+	if raw != "" && raw != failure.Message {
+		messages = append(messages, raw)
+	}
+	failure.Message = strings.Join(append(messages, err.Error()), "\n")
+	return &failure
 }

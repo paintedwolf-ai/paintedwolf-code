@@ -12,7 +12,9 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -30,10 +32,13 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -432,14 +437,13 @@ func (h *overlayDispositionHarness) createWorkerAndRound(
 			t.Fatalf("SetWorkerWorkspace(%s) returned false", jobID)
 		}
 		overlayWriteFiles(t, branch, branchEdits)
-		claimed.WorkspaceRoot = branch
-		claimed.WorkspaceBaselinePath = baseline
+		claimed = readBoundWorker(t, h.svcs.Queue.reads, jobID)
 	}
 
 	if scopeMode == string(api.TaskScopeModeWrite) && len(branchEdits) > 0 {
 		comp, err := h.svcs.Queue.store.CompleteJob(
 			ctx, jobID, api.WorkerResult{Status: "complete", Summary: "done " + jobID},
-			claimed.ClaimToken, api.WorkerMergeStatusPending, false, "", "chk-"+jobID, "",
+			claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
 		)
 		testutil.FailErr(t, "CompleteJob "+jobID, err)
 		if !comp.Committed {
@@ -836,4 +840,191 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 			t.Fatalf("primary tree after resolved sequence = %s, want %s", got, want)
 		}
 	})
+}
+
+func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
+	ctx := t.Context()
+	const origMain = "package p\nconst Val = 1\n"
+	const editedMain = "package p\nconst Val = 2\n"
+
+	for _, tc := range []struct {
+		name             string
+		runningAtReentry bool
+		shelveBefore     bool
+		shelveAfter      bool
+	}{
+		{name: "settled", runningAtReentry: false},
+		{name: "settled_shelved_before", runningAtReentry: false, shelveBefore: true},
+		{name: "settled_shelved_after", runningAtReentry: false, shelveAfter: true},
+		{name: "running", runningAtReentry: true},
+		{name: "running_shelved_after", runningAtReentry: true, shelveAfter: true},
+	} {
+		for _, action := range []string{"promote", "reject"} {
+			t.Run(tc.name+"_"+action, func(t *testing.T) {
+				runningAtReentry := tc.runningAtReentry
+				mode := tc.name
+				h := overlayNewDispositionHarness(t, map[string][]byte{
+					"main.go": []byte(origMain),
+				})
+				h.svcs.Queue.SetWorkflowDomains(&WorkflowDomains{Runs: allowAllWorkflowRuns{}, Tasks: allowAllWorkflowRuns{}})
+				testdbseed.InsertWorkflowRun(t, h.sqlDB, "run-rework", h.parent, testdbseed.DefaultProjectID)
+
+				jobID := "job-" + mode + "-" + action
+				scope := &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}}
+				_, err := h.svcs.Queue.Enqueue(ctx, api.WorkerTask{
+					ID: jobID, ParentSessionID: h.parent, ProjectID: testdbseed.DefaultProjectID,
+					WorkspacePath: h.primary, AgentType: "implementer", Prompt: "edit main.go", Brief: "edit main.go",
+					Scope: scope, WorkflowRunID: "run-rework", WorkflowPhase: "build", WorkflowWorkID: "work-1",
+				})
+				testutil.FailErr(t, "Enqueue", err)
+
+				repos := sessionstore.NewSQL(h.sqlDB)
+				parent, err := repos.Sessions.Get(ctx, h.parent)
+				testutil.FailErr(t, "get parent", err)
+				child, err := repos.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{
+					AgentType: "implementer", Prompt: "work " + jobID, WorkerJobID: jobID,
+				})
+				testutil.FailErr(t, "CreateChild", err)
+				testutil.FailErr(t, "SetChildSessionID", h.svcs.Queue.store.SetChildSessionID(ctx, jobID, child.ID))
+
+				w, err := h.records.CreateWorker(ctx, h.coord, workerrecords.Op{ID: "create-w"}, workerrecords.WorkerSpec{
+					Name: "builder", AgentType: "implementer", ScopeMode: "write", ChildSessionID: child.ID,
+					WorkflowRunID: "run-rework", WorkflowPhase: "build", WorkflowWorkID: "work-1",
+				})
+				testutil.FailErr(t, "CreateWorker", err)
+				_, err = h.records.AdmitRound(ctx, h.coord, workerrecords.Op{ID: "admit-r1"}, w.WorkerID, workerrecords.RoundSpec{
+					JobID: jobID, ExecutionTarget: "local",
+				})
+				testutil.FailErr(t, "AdmitRound", err)
+
+				claimed, err := h.svcs.Queue.ClaimNext(ctx, ClaimRequest{
+					ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "poller", ExecutionTarget: api.ExecutionTargetLocal,
+				})
+				testutil.FailErr(t, "ClaimNext", err)
+
+				branch := filepath.Join(h.dataDir, "worker-branches", jobID)
+				overlayCopyDirFiles(t, h.primary, branch)
+				baseline := testbaseline.Durable(t, "root", h.sqlDB, jobID, h.primary)
+				testbaseline.RecordBranch(t, "root", h.primary, branch)
+				bound, err := h.svcs.Queue.store.SetWorkerWorkspace(ctx, jobID, branch, baseline)
+				testutil.FailErr(t, "SetWorkerWorkspace", err)
+				if !bound {
+					t.Fatal("SetWorkerWorkspace returned false")
+				}
+				overlayWriteFiles(t, branch, map[string][]byte{"main.go": []byte(editedMain)})
+				claimed.WorkspaceRoot = branch
+				claimed.WorkspaceBaselinePath = baseline
+
+				settleWithChanges := func() {
+					comp, err := h.svcs.Queue.store.CompleteJob(
+						ctx, jobID, api.WorkerResult{Status: "complete", Summary: "edited main.go"},
+						claimed.ClaimToken, api.WorkerMergeStatusPending, "", "chk-"+jobID, "",
+					)
+					testutil.FailErr(t, "CompleteJob", err)
+					if !comp.Committed {
+						t.Fatal("CompleteJob did not commit")
+					}
+				}
+
+				if !runningAtReentry {
+					settleWithChanges()
+					if tc.shelveBefore {
+						handleBefore := overlaySingleResultID(t, h.sqlDB, jobID)
+						_, err = h.runTool(t, "shelve_overlay", "call-shelve-before", map[string]any{"overlay_id": handleBefore, "reason": "set aside before rework"})
+						testutil.FailErr(t, "shelve_overlay before phase re-entry", err)
+					}
+				}
+
+				// Phase "build" is re-entered: supersede phase workers and request cancellation.
+				now := timelayout.Format(time.Now().UTC())
+				q := db.New(h.sqlDB)
+				testutil.FailErr(t, "SupersedePhaseWorkers", q.SupersedePhaseWorkers(ctx, db.SupersedePhaseWorkersParams{
+					ClosedAt:      db.NullString(now),
+					ClosedReason:  workerrecords.CloseSuperseded,
+					WorkflowRunID: db.NullString("run-rework"),
+					WorkflowPhase: "build",
+				}))
+				testutil.FailErr(t, "RequestPhaseWorkerCancellation", q.RequestPhaseWorkerCancellation(ctx, db.RequestPhaseWorkerCancellationParams{
+					RequestedAt:   db.NullString(now),
+					WorkflowRunID: db.NullString("run-rework"),
+					WorkflowPhase: "build",
+				}))
+
+				loaded, err := h.records.Worker(ctx, h.coord, w.WorkerID)
+				testutil.FailErr(t, "load superseded worker", err)
+				if loaded.ClosedReason != workerrecords.CloseSuperseded {
+					t.Fatalf("closed_reason = %q, want %q", loaded.ClosedReason, workerrecords.CloseSuperseded)
+				}
+
+				if runningAtReentry {
+					var cancelReq string
+					testutil.FailErr(t, "check cancel_requested_at", h.sqlDB.QueryRowContext(
+						ctx, `SELECT COALESCE(cancel_requested_at, '') FROM worker_jobs WHERE id = ?`, jobID,
+					).Scan(&cancelReq))
+					if cancelReq == "" {
+						t.Fatal("expected cancel_requested_at to be set on running job at phase re-entry")
+					}
+					// The stopped running round settles through cancellation with its kept checkpoint.
+					won, err := h.svcs.Queue.store.CancelJob(ctx, jobID, &api.WorkerResult{Status: "canceled"}, keptChanges{checkpointID: "chk-" + jobID})
+					testutil.FailErr(t, "CancelJob", err)
+					if !won {
+						t.Fatal("CancelJob did not commit")
+					}
+				}
+
+				handle := overlaySingleResultID(t, h.sqlDB, jobID)
+				if tc.shelveAfter {
+					_, err = h.runTool(t, "shelve_overlay", "call-shelve-after", map[string]any{"overlay_id": handle, "reason": "set aside after rework"})
+					testutil.FailErr(t, "shelve_overlay after phase re-entry", err)
+				}
+				verifySupersededRosterAndDecision(t, h, jobID, handle, action, origMain, editedMain)
+			})
+		}
+	}
+}
+
+func verifySupersededRosterAndDecision(t *testing.T, h *overlayDispositionHarness, jobID, handle, action, origMain, editedMain string) {
+	t.Helper()
+	ctx := t.Context()
+	// Coordinator roster surfaces the superseded worker's decidable changes (open or shelved).
+	rosterSrc := workerroster.Source{Reader: h.ops.Reader}
+	roster, err := rosterSrc.Build(ctx, h.parent)
+	testutil.FailErr(t, "build roster", err)
+	foundOnRoster := false
+	for _, row := range roster.Rows {
+		if row.Name == "builder" && row.State == workerstate.Closed && row.Result != nil && row.Result.Handle == handle {
+			foundOnRoster = true
+		}
+	}
+	if !foundOnRoster {
+		t.Fatalf("superseded worker with undecided changes missing from roster: %+v", roster.Rows)
+	}
+	latest, err := rosterSrc.LatestResults(ctx, h.parent)
+	testutil.FailErr(t, "LatestResults", err)
+	if latest[jobID].Handle != handle {
+		t.Fatalf("LatestResults[%s] = %+v, want handle %q", jobID, latest[jobID], handle)
+	}
+
+	// Coordinator previews, then lands or rejects through the real tools.
+	_, err = h.runTool(t, "preview_overlay", "call-preview", map[string]any{"overlay_id": handle})
+	testutil.FailErr(t, "preview_overlay on superseded worker", err)
+
+	switch action {
+	case "promote":
+		_, err = h.runTool(t, "promote_overlay", "call-promote", map[string]any{"overlay_id": handle})
+		testutil.FailErr(t, "promote_overlay on superseded worker", err)
+		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
+		testutil.FailErr(t, "read landed main.go", err)
+		if string(raw) != editedMain {
+			t.Fatalf("primary main.go = %q, want %q", string(raw), editedMain)
+		}
+	case "reject":
+		_, err = h.runTool(t, "reject_overlay", "call-reject", map[string]any{"overlay_id": handle, "reason": "superseded by rework"})
+		testutil.FailErr(t, "reject_overlay on superseded worker", err)
+		raw, err := os.ReadFile(filepath.Join(h.primary, "main.go"))
+		testutil.FailErr(t, "read untouched main.go", err)
+		if string(raw) != origMain {
+			t.Fatalf("primary main.go = %q, want %q", string(raw), origMain)
+		}
+	}
 }

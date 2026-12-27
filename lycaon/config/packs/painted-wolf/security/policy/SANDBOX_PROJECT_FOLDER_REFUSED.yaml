@@ -1,0 +1,52 @@
+spec_version: "1.0"
+id: SANDBOX_PROJECT_FOLDER_REFUSED
+kind: policy
+on: tool.post_invoke
+selector:
+  x-paintedwolf-tools:
+    - {class: program_execution}
+    - {family: command_job, class: polls_work}
+requires_facts: [paintedwolf.confine_applied, paintedwolf.failed_stages, paintedwolf.made_project_folders, paintedwolf.next_steps, paintedwolf.process_running, paintedwolf.refused_project_folders, paintedwolf.unfinished_clones]
+when: >-
+  paintedwolf.confine_applied && (size(paintedwolf.refused_project_folders) > 0 || size(paintedwolf.made_project_folders) > 0) && (size(paintedwolf.failed_stages) > 0 || paintedwolf.process_running)
+effect: warn
+x-paintedwolf-category: recoverable
+x-paintedwolf-emit: guard:sandbox
+x-paintedwolf-families: [isolation]
+message: the sandbox refused a folder that project skills and settings are read through
+what: 'The sandbox refused this command{% if paintedwolf.made_project_folders %} to create a folder at one of {{ paintedwolf.made_project_folders }}{% endif %}{% if paintedwolf.refused_project_folders %}{% if paintedwolf.made_project_folders %} and{% endif %} to put something at {{ paintedwolf.refused_project_folders }}{% endif %}.'
+cause: Project skills and settings are read through these names, so a command cannot put a link or a prepared folder there.
+why: ''
+fix: '{% if paintedwolf.made_project_folders %}The host has now created {{ paintedwolf.made_project_folders }}, empty. {% endif %}{% if paintedwolf.process_running %}{{ paintedwolf.next_steps }} Do not start replacement work while this job is running. {% endif %}{% if paintedwolf.made_project_folders %}{% if paintedwolf.unfinished_clones %}The clone in {{ paintedwolf.unfinished_clones }} is complete except for its files. Run `git restore --source=HEAD --staged --worktree .` there; do not clone again. {% else %}If the content is still needed, run the command again. {% endif %}{% endif %}{% if paintedwolf.refused_project_folders %}Create {{ paintedwolf.refused_project_folders }} as ordinary folders, unless they exist, and copy the files into them. {% endif %}A skill or settings file inside is reviewed on its own: set `capability_request.write_root` to that file.'
+instead: ''
+x-paintedwolf-scenarios:
+  - id: folder_made
+    vars:
+      tool: command
+      failed_stages: [git switch plugins]
+      made_project_folders: [/work/project/.agents]
+      refused_project_folders: []
+      process_running: false
+  - id: clone_interrupted
+    vars:
+      tool: command
+      failed_stages: [sh setup.sh]
+      made_project_folders: [/work/project/.agents, /work/project/.paintedwolf]
+      refused_project_folders: []
+      unfinished_clones: [/work/project]
+      process_running: false
+  - id: link_refused
+    vars:
+      tool: command
+      failed_stages: [ln -s ../shared .agents]
+      made_project_folders: []
+      refused_project_folders: [/work/project/.agents]
+      process_running: false
+  - id: both_while_running
+    vars:
+      tool: command
+      process_running: true
+      can_command_stop: true
+      can_command_output: true
+      made_project_folders: [/work/project/.agents]
+      refused_project_folders: [/work/project/.paintedwolf]

@@ -10,7 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testvolume"
-	"github.com/lycaon/lycaon/internal/workerplacement"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Linux has no mount option that does this; its filesystems without owners are
@@ -26,7 +26,7 @@ func TestVolumeIgnoringOwnershipIsNotClonable(t *testing.T) {
 	fixture := newPlacementFixture(t, Filesystem{})
 	binding, err := fixture.mgr.CreateWorkerWorkspace(t.Context(), project, "job")
 	testutil.FailErr(t, "create", err)
-	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != workerplacement.ReasonVolumeIgnoresOwnership {
+	if binding.Preparation.Clonable || binding.Preparation.NotClonableReason != api.WorkspaceVolumeIgnoresOwnership {
 		t.Fatalf("preparation = %+v", binding.Preparation)
 	}
 	if _, err := os.Lstat(filepath.Join(volume.Root, enginepaths.WorkerPlacementDirName(os.Getuid(), fixture.state))); !os.IsNotExist(err) {

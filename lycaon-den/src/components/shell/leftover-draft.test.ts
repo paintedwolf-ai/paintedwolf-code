@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { createRoot, createSignal, flush } from "solid-js";
+import { createRoot, flush } from "solid-js";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import type { Project } from "../../api/types.ts";
+import type { Project, ProjectEvent } from "../../api/types.ts";
 import { wireProject } from "../../api/mocks/project-fixture.ts";
+import { createProjectsStore, type SseBus } from "../../store/projects-store.ts";
+import { stubClient } from "../../test/client-fixture.ts";
 import { createLeftoverDraft } from "./leftover-draft.ts";
 
 const seams = vi.hoisted(() => ({ getProject: vi.fn(), reveal: vi.fn(), report: vi.fn(), tauri: true, local: true }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({
-  getLycaonClient: () => ({ getProject: seams.getProject }),
   noticeReporterFor: () => ({ reportError: seams.report }),
 }));
 vi.mock("../../platform/connection/host-identity.ts", () => ({ hostSharesDevice: () => seams.local }));
@@ -21,15 +22,27 @@ const kept: Project = { ...wireProject("/site", "p1"), leftover_draft_path: path
 const { leftover_draft_path: _, ...cleared } = kept;
 
 function mount(project: Project) {
-  const [active, setActive] = createSignal<Project>(project);
+  let onEvent: ((ev: ProjectEvent) => void) | undefined;
+  const bus: SseBus = {
+    onProjectEvent(cb) {
+      onEvent = cb;
+      return () => { onEvent = undefined; };
+    },
+  };
+  const client = stubClient({ getProject: seams.getProject });
+  const projects = createProjectsStore(() => client, bus);
+  projects.load([project]);
+  const active = () => projects.byId(project.id);
   const leftover = createRoot((dispose) => {
     onTestFinished(dispose);
-    return createLeftoverDraft({
-      activeProject: active,
-      projects: { upsert: (next: Project) => { setActive(next); flush(); } } as never,
-    });
+    return createLeftoverDraft({ activeProject: active, projects });
   });
-  return { active, leftover };
+  return {
+    active,
+    projects,
+    leftover,
+    emit: (ev: ProjectEvent) => { onEvent?.(ev); flush(); },
+  };
 }
 
 beforeEach(() => {
@@ -41,9 +54,33 @@ it("rereads a project with a leftover folder when the window regains focus, and 
   seams.getProject.mockResolvedValue(cleared);
   const { active } = mount(kept);
   window.dispatchEvent(new Event("focus"));
-  await vi.waitFor(() => expect(active().leftover_draft_path).toBeUndefined());
+  await vi.waitFor(() => expect(active()?.leftover_draft_path).toBeUndefined());
   window.dispatchEvent(new Event("focus"));
   expect(seams.getProject).toHaveBeenCalledOnce();
+});
+
+it("ignores a late getProject response after an event deletes the project or ends cleanup", async () => {
+  let answerDeleted!: (project: Project) => void;
+  seams.getProject.mockImplementationOnce(() => new Promise<Project>((resolve) => { answerDeleted = resolve; }));
+  const deletedCase = mount(kept);
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(seams.getProject).toHaveBeenCalledTimes(1));
+  deletedCase.emit({ id: kept.id, action: "deleted" });
+  answerDeleted(kept);
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(deletedCase.active()).toBeUndefined();
+
+  let answerCleaned!: (project: Project) => void;
+  seams.getProject
+    .mockImplementationOnce(() => new Promise<Project>((resolve) => { answerCleaned = resolve; }))
+    .mockResolvedValueOnce(cleared);
+  const cleanedCase = mount(kept);
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(seams.getProject).toHaveBeenCalledTimes(2));
+  cleanedCase.emit({ id: kept.id, action: "updated", project: cleared });
+  answerCleaned(kept);
+  await vi.waitFor(() => expect(seams.getProject).toHaveBeenCalledTimes(3));
+  expect(cleanedCase.active()?.leftover_draft_path).toBeUndefined();
 });
 
 it("reports a folder that cannot be shown only while it is still there", async () => {

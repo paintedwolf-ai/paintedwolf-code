@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -274,7 +275,8 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 		CreatedAt:           r.CreatedAt,
 		SettledAt:           r.SettledAt,
 	}
-	if subject, ok := r.Subject(); ok {
+	subject, review, subjectErr := r.Subject()
+	if review {
 		out.ReviewOf = subject.ResultID
 	}
 	if r.SettledAt != "" && r.ResultID != "" {
@@ -302,8 +304,11 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 			if strings.TrimSpace(task.ParentSessionID) != "" {
 				parentSessionID = task.ParentSessionID
 			}
-			sourceCallID = task.SourceToolCallID
+			sourceCallID = task.SourceCall.ID
 		}
+	}
+	if subjectErr != nil && out.Failure == nil {
+		out.Failure = jobstate.ReviewFailure(nil, "", subjectErr)
 	}
 	summary, err := s.loadRoundWorkerSummary(ctx, parentSessionID, r.JobID, sourceCallID)
 	if err != nil {

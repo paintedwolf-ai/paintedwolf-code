@@ -11,25 +11,14 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fspath"
-)
-
-// NotClonableReason is the typed fact behind a not-clonable decision.
-type NotClonableReason string
-
-const (
-	ReasonRootsSpanVolumes    NotClonableReason = "roots_span_volumes"
-	ReasonVolumeCannotClone   NotClonableReason = "volume_cannot_clone"
-	ReasonVolumeRootInRoot    NotClonableReason = "volume_root_inside_attached_root"
-	ReasonVolumeRootReadOnly  NotClonableReason = "volume_root_unwritable"
-	ReasonVolumeNotIdentified NotClonableReason = "volume_not_identified"
-	// ReasonFolderNotPrivate is a directory at the folder's predictable name that
-	// is a link, not this user's, or open to others.
-	ReasonFolderNotPrivate       NotClonableReason = "placement_folder_not_private"
-	ReasonVolumeIgnoresOwnership NotClonableReason = "volume_ignores_ownership"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // ErrFolderNotPrivate refuses a placement folder another user could read or replace.
 var ErrFolderNotPrivate = errors.New("worker placement folder is not private to this user")
+
+// ErrFolderUnrecognized leaves a folder without proof of ownership untouched.
+var ErrFolderUnrecognized = errors.New("unrecognized worker placement folder")
 
 // ErrVolumeIgnoresOwnership refuses a volume that cannot keep a folder private.
 var ErrVolumeIgnoresOwnership = errors.New("volume ignores file ownership")
@@ -43,7 +32,9 @@ var ErrInsideAttachedRoot = errors.New("worker branch placement is inside an att
 
 // Request carries the facts of one worker's placement.
 type Request struct {
-	StateRoot string
+	StateRoot  string
+	ProjectKey string
+	JobID      string
 	// StateBranches is the branch base in the state folder.
 	StateBranches string
 	// AttachedRoots are every project and source root of the worker.
@@ -57,10 +48,11 @@ type Request struct {
 // Decision says where a branch goes and whether it is expected to clone.
 type Decision struct {
 	// Base is the branch base: the state folder's or a placement folder's.
-	Base     string
-	Folder   *Folder
-	Clonable bool
-	Reason   NotClonableReason
+	Base           string
+	Folder         *Folder
+	Clonable       bool
+	Reason         api.WorkspaceNotClonableReason
+	reservedBranch string
 }
 
 // AssertOutsideRoots is the one rule every placement passes.
@@ -91,9 +83,31 @@ func atOrUnder(path, root string) bool {
 	return strings.HasPrefix(path, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
-// Decide places one worker: the state folder when it qualifies, otherwise a
-// folder at the root of the sources' volume, otherwise the not-clonable path.
+// Decide resumes a reservation before considering a new location. The caller
+// serializes preparations of the same job across this decision and its use.
 func Decide(ctx context.Context, req Request) (Decision, error) {
+	registry, err := Load(req.StateRoot)
+	if err != nil {
+		return Decision{}, err
+	}
+	if id, ok := registry.Branches[BranchKey(req.ProjectKey, req.JobID)]; ok {
+		folder, found := registry.folder(id)
+		if !found || !Reachable(folder) {
+			return Decision{}, fmt.Errorf("reserved placement folder unavailable: %s", id)
+		}
+		if err := AssertOutsideRoots(folder.Path, req.AttachedRoots); err != nil {
+			return Decision{}, err
+		}
+		decision, err := reserve(ctx, req, folder.Path, folder.Kind)
+		if err != nil {
+			return Decision{}, err
+		}
+		if _, reason := sourcesVolume(req.SourceRoots); reason != "" {
+			decision.Reason = reason
+			return decision, nil
+		}
+		return qualify(ctx, req, decision)
+	}
 	stateBase := req.StateBranches
 	volume, reason := sourcesVolume(req.SourceRoots)
 	if reason != "" {
@@ -111,7 +125,7 @@ func Decide(ctx context.Context, req Request) (Decision, error) {
 		if supported {
 			return Decision{Base: stateBase, Clonable: true}, nil
 		}
-		return notClonable(ctx, req, stateBase, ReasonVolumeCannotClone)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeCannotClone)
 	}
 	return atVolumeRoot(ctx, req, stateBase, volume)
 }
@@ -119,40 +133,43 @@ func Decide(ctx context.Context, req Request) (Decision, error) {
 func atVolumeRoot(ctx context.Context, req Request, stateBase string, volume Volume) (Decision, error) {
 	path := filepath.Join(volume.Root, enginepaths.WorkerPlacementDirName(os.Getuid(), req.StateRoot))
 	if insideAny(path, req.AttachedRoots) {
-		return notClonable(ctx, req, stateBase, ReasonVolumeRootInRoot)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeRootInsideAttached)
 	}
-	folder, created, err := reserve(ctx, req.StateRoot, path, volume.Root, KindVolumeRoot)
+	decision, err := reserve(ctx, req, path, KindVolumeRoot)
 	switch {
+	case errors.Is(err, errReservation):
+		return Decision{}, err
 	case errors.Is(err, ErrVolumeIgnoresOwnership):
-		return notClonable(ctx, req, stateBase, ReasonVolumeIgnoresOwnership)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeIgnoresOwnership)
+	case errors.Is(err, ErrFolderUnrecognized):
+		return notClonable(ctx, req, stateBase, api.WorkspacePlacementFolderUnrecognized)
 	case errors.Is(err, ErrFolderNotPrivate):
-		return notClonable(ctx, req, stateBase, ReasonFolderNotPrivate)
+		return notClonable(ctx, req, stateBase, api.WorkspacePlacementFolderNotPrivate)
 	case err != nil && unwritable(err):
-		return notClonable(ctx, req, stateBase, ReasonVolumeRootReadOnly)
+		return notClonable(ctx, req, stateBase, api.WorkspaceVolumeRootUnwritable)
 	case err != nil:
 		return Decision{}, err
 	}
-	if err := os.MkdirAll(folder.BranchesRoot(), 0o700); err != nil {
-		return Decision{}, err
-	}
-	supported, err := req.Probe(ctx, folder.BranchesRoot())
-	if err != nil {
-		return Decision{}, errors.Join(err, releaseIfCreated(ctx, req.StateRoot, folder, created))
-	}
-	if !supported {
-		if err := releaseIfCreated(ctx, req.StateRoot, folder, created); err != nil {
-			return Decision{}, err
-		}
-		return notClonable(ctx, req, stateBase, ReasonVolumeCannotClone)
-	}
-	return Decision{Base: folder.BranchesRoot(), Folder: &folder, Clonable: true}, nil
+	return qualify(ctx, req, decision)
 }
 
-func releaseIfCreated(ctx context.Context, stateRoot string, folder Folder, created bool) error {
-	if !created {
-		return nil
+func qualify(ctx context.Context, req Request, decision Decision) (Decision, error) {
+	supported, err := req.Probe(ctx, decision.Base)
+	if err != nil {
+		return Decision{}, errors.Join(err, decision.Rollback(ctx, req.StateRoot))
 	}
-	return release(context.WithoutCancel(ctx), stateRoot, folder)
+	if !supported {
+		if decision.reservedBranch == "" {
+			decision.Reason = api.WorkspaceVolumeCannotClone
+			return decision, nil
+		}
+		if err := decision.Rollback(ctx, req.StateRoot); err != nil {
+			return Decision{}, err
+		}
+		return notClonable(ctx, req, req.StateBranches, api.WorkspaceVolumeCannotClone)
+	}
+	decision.Clonable = true
+	return decision, nil
 }
 
 func unwritable(err error) bool {
@@ -163,29 +180,43 @@ func unwritable(err error) bool {
 // so the state folder is used unless a root holds it, then /var/tmp. A cleaner may
 // remove a long-paused unsealed tree there. Sibling folders of a project are never
 // candidates, because they can land in a synced tree.
-func notClonable(ctx context.Context, req Request, stateBase string, reason NotClonableReason) (Decision, error) {
+func notClonable(ctx context.Context, req Request, stateBase string, reason api.WorkspaceNotClonableReason) (Decision, error) {
 	if !insideAny(stateBase, req.AttachedRoots) {
 		return Decision{Base: stateBase, Reason: reason}, nil
 	}
 	name := enginepaths.WorkerPlacementDirName(os.Getuid(), req.StateRoot)
+	var candidates []string
 	for _, parent := range fallbackParents() {
 		path := filepath.Join(parent, name)
 		if insideAny(path, req.AttachedRoots) || isSiblingOfRoot(path, req.AttachedRoots) || filesystemIsVolatile(parent) {
 			continue
 		}
-		folder, _, err := reserve(ctx, req.StateRoot, path, parent, KindOutsideRoots)
+		candidates = append(candidates, path)
+	}
+	return reserveOutsideRoots(ctx, req, reason, candidates)
+}
+
+func reserveOutsideRoots(ctx context.Context, req Request, reason api.WorkspaceNotClonableReason, candidates []string) (Decision, error) {
+	var unrecognized error
+	for _, path := range candidates {
+		decision, err := reserve(ctx, req, path, KindOutsideRoots)
 		if err != nil {
+			if errors.Is(err, errReservation) {
+				return Decision{}, err
+			}
+			if errors.Is(err, ErrFolderUnrecognized) {
+				unrecognized = err
+				continue
+			}
 			if unwritable(err) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrFolderNotPrivate) || errors.Is(err, ErrVolumeIgnoresOwnership) {
 				continue
 			}
 			return Decision{}, err
 		}
-		if err := os.MkdirAll(folder.BranchesRoot(), 0o700); err != nil {
-			return Decision{}, err
-		}
-		return Decision{Base: folder.BranchesRoot(), Folder: &folder, Reason: reason}, nil
+		decision.Reason = reason
+		return decision, nil
 	}
-	return Decision{}, fmt.Errorf("%w: %v", ErrNoLocationOutsideRoots, req.AttachedRoots)
+	return Decision{}, errors.Join(fmt.Errorf("%w: %v", ErrNoLocationOutsideRoots, req.AttachedRoots), unrecognized)
 }
 
 func isSiblingOfRoot(path string, roots []string) bool {
@@ -198,23 +229,23 @@ func isSiblingOfRoot(path string, roots []string) bool {
 	return false
 }
 
-func sourcesVolume(sources []string) (Volume, NotClonableReason) {
+func sourcesVolume(sources []string) (Volume, api.WorkspaceNotClonableReason) {
 	var first Volume
 	for i, source := range sources {
 		volume, err := volumeOf(existingAncestor(source))
 		if err != nil {
-			return Volume{}, ReasonVolumeNotIdentified
+			return Volume{}, api.WorkspaceVolumeNotIdentified
 		}
 		if i == 0 {
 			first = volume
 			continue
 		}
 		if volume.ID != first.ID {
-			return Volume{}, ReasonRootsSpanVolumes
+			return Volume{}, api.WorkspaceRootsSpanVolumes
 		}
 	}
 	if len(sources) == 0 {
-		return Volume{}, ReasonVolumeNotIdentified
+		return Volume{}, api.WorkspaceVolumeNotIdentified
 	}
 	return first, ""
 }

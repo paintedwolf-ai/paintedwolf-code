@@ -1,0 +1,34 @@
+# Refusals of the sandbox that a program ignores when they happen. The sandbox
+# keeps refusing them; the host leaves them out of its reports and offers no
+# permission for them. An entry belongs here only when the program finishes its
+# work without the access.
+#
+# In a target, "*" stands for text within one path segment, "<number>" for
+# digits, and a leading "**/" for any folder or none.
+version: 1
+refusals:
+  - reason: Name lookups ask the system resolver first and then use the network.
+    operation: network-outbound
+    targets:
+      - /var/run/mDNSResponder
+      - /private/var/run/mDNSResponder
+      - /run/nscd/socket
+      - /var/run/nscd/socket
+  - reason: Git asks its file watcher for changes and reads the files itself without an answer.
+    operation: network-outbound
+    targets:
+      - "**/fsmonitor--daemon.ipc"
+  - reason: Programs adjust what a crash dump would hold and run the same without it.
+    operation: file-write-create
+    targets:
+      - /proc/<number>/coredump_filter
+  - reason: Java publishes performance counters for other tools and runs without them.
+    operation: file-write-create
+    targets:
+      - /tmp/hsperfdata_*
+      - /tmp/hsperfdata_*/<number>
+  - reason: Xcode's lookup of a developer tool makes a temporary folder and finds the tool without it.
+    operation: file-write-create
+    targets:
+      - /var/folders/*/*/T/TemporaryItems/NSIRD_xcodebuild_*
+      - /private/var/folders/*/*/T/TemporaryItems/NSIRD_xcodebuild_*

@@ -348,3 +348,63 @@ func reviewed(t *testing.T) (*workspace.Frame, workspace.Entry, shell.Write) {
 	e := f.Entries()[0]
 	return f, e, shell.Write{RootID: e.Key, SQL: "DELETE FROM work", Digest: "digest", Generation: 3, Destructive: true, Objects: []string{"work"}, Effects: map[string]schema.WriteEffect{"work": schema.EffectDeleteAll}}
 }
+
+func TestWriteChallengesKeepDistinctOriginsAndStatementVisibility(t *testing.T) {
+	ctx := t.Context()
+	f, e, base := reviewed(t)
+	first := base
+	first.SQL, first.Digest = "DELETE FROM work WHERE id = 1", "digest-1"
+	first.Effects = map[string]schema.WriteEffect{"work": schema.EffectDeleteFiltered}
+	second := base
+	second.SQL, second.Digest = "DELETE FROM work WHERE id = 2", "digest-2"
+	second.Effects = map[string]schema.WriteEffect{"work": schema.EffectDeleteFiltered}
+	hidden := base
+	hidden.SQL, hidden.Digest = "DELETE FROM work WHERE id = 3", "digest-3"
+	hidden.Effects = map[string]schema.WriteEffect{"work": schema.EffectDeleteFiltered}
+
+	origin1 := relation.Origin{SessionID: "chat-1", MessageID: "msg-1", ToolCallID: "call-1"}
+	origin1Retry := relation.Origin{SessionID: "chat-1", MessageID: "msg-3", ToolCallID: "call-3"}
+	origin2 := relation.Origin{SessionID: "worker-1", MessageID: "msg-2", ToolCallID: "call-2"}
+	originHidden := relation.Origin{SessionID: "chat-1", MessageID: "msg-4", ToolCallID: "call-4"}
+
+	if err := f.WriteGate(e, []string{"A.db", first.SQL}, nil).WithOrigin(origin1, true).Admit(ctx, first); shell.Kind(err) != shell.ReviewRequired {
+		t.Fatalf("first ask: %v", err)
+	}
+	if err := f.WriteGate(e, []string{"A.db", second.SQL}, nil).WithOrigin(origin2, true).Admit(ctx, second); shell.Kind(err) != shell.ReviewRequired {
+		t.Fatalf("second ask: %v", err)
+	}
+	// Repeating the same command updates the waiting challenge to the newest origin.
+	if err := f.WriteGate(e, []string{"A.db", first.SQL}, nil).WithOrigin(origin1Retry, true).Admit(ctx, first); shell.Kind(err) != shell.ReviewRequired {
+		t.Fatalf("first retry ask: %v", err)
+	}
+	// A statement read from stdin/file is not visible in the command, so the challenge keeps its SQL.
+	if err := f.WriteGate(e, []string{"A.db"}, nil).WithOrigin(originHidden, false).Admit(ctx, hidden); shell.Kind(err) != shell.ReviewRequired {
+		t.Fatalf("hidden ask: %v", err)
+	}
+
+	pending, err := f.PendingWrites(ctx, e, base.Generation, nil)
+	testutil.FailErr(t, "pending", err)
+	if len(pending) != 3 {
+		t.Fatalf("got %d pending challenges, want 3", len(pending))
+	}
+	if pending[0].Origin != origin1Retry || pending[0].Statement != "" {
+		t.Fatalf("first challenge = %+v, want origin %+v and empty statement", pending[0], origin1Retry)
+	}
+	if pending[1].Origin != origin2 || pending[1].Statement != "" {
+		t.Fatalf("second challenge = %+v, want origin %+v and empty statement", pending[1], origin2)
+	}
+	if pending[2].Origin != originHidden || pending[2].Statement != hidden.SQL {
+		t.Fatalf("hidden challenge = %+v, want origin %+v and statement %q", pending[2], originHidden, hidden.SQL)
+	}
+
+	// Allowing only the first challenge lets only the first command through.
+	if _, err := f.DecideWrite(ctx, e, base.Generation, pending[0].ID, pending[0].Digest, true, nil); err != nil {
+		t.Fatalf("authorize first: %v", err)
+	}
+	if err := f.WriteGate(e, []string{"A.db", second.SQL}, nil).WithOrigin(origin2, true).Admit(ctx, second); shell.Kind(err) != shell.ReviewRequired {
+		t.Fatalf("second command should still require review, got %v", err)
+	}
+	if err := f.WriteGate(e, []string{"A.db", first.SQL}, nil).WithOrigin(origin1Retry, true).Admit(ctx, first); err != nil {
+		t.Fatalf("first command should be admitted, got %v", err)
+	}
+}

@@ -14,9 +14,9 @@ import (
 	"github.com/lycaon/lycaon/internal/observability"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -32,6 +32,7 @@ var workerWorkspaceLog = observability.LazyComponent("worker_workspace")
 // WorkerWorkspaceManager provisions isolated sandbox copies for write workers.
 type WorkerWorkspaceManager interface {
 	workerlane.BranchCreator
+	CheckFolder(context.Context, string) error
 	DiscardUnboundBranch(ctx context.Context, roots []projectroot.RootRef, activeID, jobID string, confirm func(context.Context) error) error
 	PublishSealedOverlayCheckpoint(ctx context.Context, sealed workspace.SealedOverlay) (string, error)
 	CheckpointCoordinator() (*recovery.Coordinator, error)
@@ -69,51 +70,71 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
-	if !task.EffectiveScope().IsWrite() && !b.ReviewsWorker(ctx, task) {
+	b.mu.Lock()
+	lanes := b.lanes
+	b.mu.Unlock()
+	round, err := lanes.laneRound(ctx, task)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	if !needsOwnWorkspaceView(task, round) {
 		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
-		if task.EffectiveScope().IsWrite() {
-			if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-			}
-		}
 		return task, nil
 	}
 	claimCtx, stopPreparation := b.withWorkspacePreparation(ctx, task)
 	defer stopPreparation()
-	if err := b.provisionWorkerBranch(claimCtx, task); err != nil {
+	if err := b.provisionWorkerBranch(claimCtx, task, lanes, round); err != nil {
 		return nil, err
-	}
-	if task.EffectiveScope().IsWrite() {
-		if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-		}
 	}
 	stopPreparation()
 	b.changes.board(ctx, *task, task.ProjectID)
 	return task, nil
 }
 
+// CheckFolder validates the installation's current placement before handing
+// an already bound branch to a tool.
+func (b *BranchService) CheckFolder(ctx context.Context, root string) error {
+	b.mu.Lock()
+	ws := b.workerWorkspace
+	b.mu.Unlock()
+	if ws == nil {
+		return ErrWorkerBranchClaimFailed
+	}
+	return ws.CheckFolder(ctx, root)
+}
+
 // ReviewsWorker reports a read job that reviews a sealed result: it runs in
 // a view of that result, prepared like a lane.
-func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) bool {
+func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) (bool, error) {
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
-	return lanes != nil && lanes.Reviews(ctx, task)
+	round, err := lanes.laneRound(ctx, task)
+	return round != nil && !task.EffectiveScope().IsWrite(), err
 }
 
-func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask) error {
-	if task == nil || strings.TrimSpace(task.WorkspaceRoot) != "" {
-		return nil
-	}
-	reviewer := b.ReviewsWorker(ctx, task)
-	if !task.EffectiveScope().IsWrite() && !reviewer {
+// ownsMutableWorkspace reports whether task may leave files of its own behind
+// in a job-owned folder: write-scope jobs or read-only jobs admitted with
+// isolated_workspace.
+func ownsMutableWorkspace(task *api.WorkerTask) bool {
+	return task != nil && (task.EffectiveScope().IsWrite() || task.IsolatedWorkspace)
+}
+
+// needsOwnWorkspaceView reports whether task runs in its own workspace view:
+// jobs that may leave files of their own behind, or jobs with a lane round
+// (such as reviewers).
+func needsOwnWorkspaceView(task *api.WorkerTask, round *workerrecords.Round) bool {
+	return ownsMutableWorkspace(task) || (task != nil && round != nil)
+}
+
+func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask, lanes *WorkerLanes, round *workerrecords.Round) error {
+	if !needsOwnWorkspaceView(task, round) {
 		return nil
 	}
 	b.mu.Lock()
-	ws, projects, baselines, lanes := b.workerWorkspace, b.projects, b.baselines, b.lanes
+	ws, projects, baselines := b.workerWorkspace, b.projects, b.baselines
 	b.mu.Unlock()
 	if ws == nil || baselines == nil {
 		return ErrWorkerBranchClaimFailed
@@ -126,21 +147,12 @@ func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.Wor
 		ctx = workspace.WithWorkspaceSelection(ctx, adapter.WorkspaceSelection{}, task.Scope.Paths...)
 	}
 	ctx = workspace.WithWorkspaceProject(ctx, task.ProjectID)
-	if lanes != nil {
-		root, ok, err := lanes.Prepare(ctx, task, roots)
-		if ok {
-			if err != nil {
-				return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-			}
-			return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
-		}
+	if round != nil {
+		root, err := lanes.prepare(ctx, task, roots, *round)
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
 		}
-	}
-	if reviewer {
-		// A reviewer has no view but its subject's.
-		return fmt.Errorf("%w: review view unavailable", ErrWorkerBranchClaimFailed)
+		return b.bindWorkerBranch(ctx, task, &workspace.Binding{ID: task.ID, Root: root}, workspace.SandboxLayout{}, baselines, ws, false, nil)
 	}
 	parentCheckpoint, err := stackedParentCheckpoint(ctx, task, roots, b.store.getTask, ws)
 	if err != nil {
@@ -205,6 +217,10 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			_ = baselines.Discard(cleanupCtx, baselinePath)
 		}()
 	}
+	stateRoot, err := b.store.jobs.DataDir()
+	if err != nil {
+		return err
+	}
 	won, err := b.store.SetWorkerWorkspace(ctx, task.ID, binding.Root, baselinePath)
 	if err != nil {
 		return err
@@ -217,7 +233,8 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			return err
 		}
 	} else {
-		task.WorkspaceRoot, task.WorkspaceBaselinePath = binding.Root, baselinePath
+		task.WorkerFolders = api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: binding.Root}
+		task.WorkspaceBaselinePath = baselinePath
 	}
 	return nil
 }
@@ -231,12 +248,12 @@ func (b *BranchService) adoptExistingWorkerWorkspace(ctx context.Context, task *
 	if !ok || stored == nil || strings.TrimSpace(stored.WorkspaceRoot) == "" {
 		return ErrWorkerBranchClaimFailed
 	}
-	if filepath.Clean(stored.WorkspaceRoot) != filepath.Clean(binding.Root) {
+	if binding.Root != "" && filepath.Clean(stored.WorkspaceRoot) != filepath.Clean(binding.Root) {
 		if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), binding); err != nil {
 			workerWorkspaceLog.Warn("losing worker workspace left in custody", "job_id", task.ID, "error", err)
 		}
 	}
-	task.WorkspaceRoot, task.WorkspaceBaselinePath = stored.WorkspaceRoot, stored.WorkspaceBaselinePath
+	task.WorkerFolders, task.WorkspaceBaselinePath = stored.WorkerFolders, stored.WorkspaceBaselinePath
 	return nil
 }
 
@@ -274,7 +291,7 @@ func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.
 			TotalBytes:        progress.TotalBytes,
 			TotalEntries:      progress.TotalEntries,
 			UnreadableEntries: progress.UnreadableEntries,
-			NotClonableReason: api.WorkspaceNotClonableReason(progress.NotClonableReason),
+			NotClonableReason: progress.NotClonableReason,
 		}
 		now := time.Now()
 		emit := progress.Stage != lastStage || now.Sub(lastEmit) >= workspacePreparationEmitInterval
@@ -297,31 +314,19 @@ func (b *BranchService) decorateWorkspacePreparations(tasks []api.WorkerTask) {
 	}
 }
 
-// overlayDivergesFromProject checks the full branch against the project.
-func (b *BranchService) overlayDivergesFromProject(ctx context.Context, task *api.WorkerTask) bool {
-	if task == nil || !task.EffectiveScope().IsWrite() {
-		return false
-	}
-	b.mu.Lock()
-	projects := b.projects
-	b.mu.Unlock()
-	return len(session.OverlayWorkspaceDivergencePaths(task, TaskRootRefs(ctx, task, projects))) > 0 //nolint:contextcheck // The divergence summary reads the core, which takes no context.
-}
-
 func (b *BranchService) destroyWorkerWorkspace(ctx context.Context, task *api.WorkerTask) {
 	if task == nil || strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return
 	}
 	b.mu.Lock()
-	ws, lanes := b.workerWorkspace, b.lanes
+	ws := b.workerWorkspace
 	b.mu.Unlock()
-	if ws == nil || lanes.Holds(ctx, task) {
+	if ws == nil {
 		return
 	}
-	if err := session.ClearWorkspaceCheckpointMark(task); err != nil {
-		workerWorkspaceLog.Warn("failed to clear workspace checkpoint mark before destroy", "job_id", task.ID, "error", err)
-	}
-	if err := ws.DestroyWorkerWorkspace(context.WithoutCancel(ctx), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot}); err != nil {
+	cleanup := context.WithoutCancel(ctx)
+	_, err := b.store.releaseBranch(cleanup, task.ID, true, ws)
+	if err != nil {
 		workerWorkspaceLog.Warn("worker workspace left in custody", "job_id", task.ID, "error", err)
 	}
 }
@@ -361,14 +366,21 @@ func (b *BranchService) discardOverlay(ctx context.Context, overlayPath string) 
 // EnsureWorkerBranch hands back the job's branch tree, rebuilding it first
 // when retention reclaimed it.
 func (b *BranchService) EnsureWorkerBranch(ctx context.Context, jobID string) (*api.WorkerTask, *BranchLease, BranchEnsureReport, error) {
-	task, ok := b.store.getTask(ctx, strings.TrimSpace(jobID))
+	task, ok, err := b.store.readTask(ctx, strings.TrimSpace(jobID))
+	if err != nil {
+		return nil, nil, BranchEnsureReport{}, err
+	}
 	if !ok || task == nil {
 		return nil, nil, BranchEnsureReport{}, fmt.Errorf("%w: job %q not found: %w", ErrWorkerBranchUnavailable, jobID, ErrWorkerBranchGone)
 	}
 	b.mu.Lock()
 	ws := b.workerWorkspace
 	b.mu.Unlock()
-	lease, report, err := ensureWorkerBranch(ctx, task, ws)
+	stateRoot, err := b.store.jobs.DataDir()
+	if err != nil {
+		return nil, nil, BranchEnsureReport{}, err
+	}
+	lease, report, err := ensureWorkerBranch(ctx, stateRoot, task, ws)
 	if err != nil {
 		return nil, nil, BranchEnsureReport{}, err
 	}

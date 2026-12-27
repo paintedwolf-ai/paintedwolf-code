@@ -237,7 +237,7 @@ func TestUnboundJobStartsFromCurrentSource(t *testing.T) {
 			assertFileHolds(t, filepath.Join(orphan, "main.go"), "package main\n")
 			switch next {
 			case "held":
-				release, err := workspace.AcquireBranchUse(t.Context(), orphan)
+				release, err := workspace.AcquireBranchUse(t.Context(), filepath.Dir(f.branches), orphan)
 				testutil.FailErr(t, "hold prior view", err)
 				_, err = f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 				release()

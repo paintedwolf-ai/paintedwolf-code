@@ -17680,10 +17680,6 @@ components:
         unstaged_count:
           type: integer
           minimum: 0
-        recent_commits:
-          type: array
-          items:
-            type: string
         others:
           type: array
           items:
@@ -25785,6 +25781,24 @@ components:
           format: int64
         parameter_count:
           type: integer
+        session_id:
+          type: string
+          format: uuid
+          x-go-name: SessionID
+          description: Chat session of the command that asked.
+        message_id:
+          type: string
+          format: uuid
+          x-go-name: MessageID
+          description: Transcript message of the command that asked.
+        tool_call_id:
+          type: string
+          pattern: ^[A-Za-z0-9_.:-]+$
+          x-go-name: ToolCallID
+          description: Tool call of the command that asked.
+        statement:
+          type: string
+          description: SQL statement to review when it is not visible in the command itself.
         impacts:
           type: array
           items:
@@ -36038,6 +36052,7 @@ components:
         - volume_root_unwritable
         - volume_not_identified
         - placement_folder_not_private
+        - placement_folder_unrecognized
         - volume_ignores_ownership
     WorkspacePreparation:
       x-go-generate: true
@@ -44623,6 +44638,7 @@ components:
         - refreshed
         - reset
         - recovering
+        - unreadable
     OverlayMergeSharedPath:
       x-go-generate: true
       type: object

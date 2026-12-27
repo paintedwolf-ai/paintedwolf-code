@@ -11,7 +11,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
-	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 )
 
 func validateWorkerOwnership(j WorkerLifecycleJournal, expectedTaskID, expectedProjectID string) error {
@@ -62,14 +61,20 @@ func noteUnreleasedRuntime(c *Coordinator, j *WorkerLifecycleJournal) error {
 }
 
 func salvageIfInterruptedOrUnsealed(
+	ctx context.Context,
 	c *Coordinator,
 	j *WorkerLifecycleJournal,
 	prevViewID, prevBacking string,
 	manifest checkpoint.Manifest,
 ) (*InterruptedWorkingRecord, error) {
-	hasUnsealed := hasUnsealedMutationsBeyondCheckpoint(prevBacking, manifest)
+	inspection, inspectionErr := c.inspectWorkingStorage(ctx, *j, prevViewID, prevBacking, manifest)
+	hasUnsealed := inspection.proof == nil
 	if j.ActivePhase == "" && !hasUnsealed && !j.ActiveUnknownScope {
-		if existing, _ := c.ListInterruptedRecords(j.WorkerID); len(existing) > 0 {
+		existing, err := c.ListInterruptedRecords(j.WorkerID)
+		if err != nil {
+			return nil, err
+		}
+		if len(existing) > 0 {
 			last := existing[len(existing)-1]
 			if prevViewID == "" || last.ViewID == prevViewID {
 				return &last, nil
@@ -88,12 +93,18 @@ func salvageIfInterruptedOrUnsealed(
 		salvageFrom, diagnostic = "", "view was not released; namespace changes since its last barrier are unknown"
 	}
 	paths, unknownScope := j.ActivePaths, j.ActiveUnknownScope
-	if logged, complete := layeredfs.WorkingLogPaths(prevBacking); complete {
+	if inspection.deletionsOnly {
+		salvageFrom = ""
+	}
+	if inspection.paths != nil {
 		// The view's working log names every path it changed, so the scope is known.
-		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), logged...), false
+		paths, unknownScope = append(append([]layeredfs.QualifiedPath(nil), paths...), inspection.paths...), false
 		if salvageFrom == "" {
 			diagnostic = "view was not released; its working log names what changed since its last barrier"
 		}
+	}
+	if inspectionErr != nil {
+		diagnostic, unknownScope = inspectionErr.Error(), true
 	}
 	rec, err := c.PreserveInterruptedWorkingStorage(
 		j.WorkerID, prevViewID, manifest.CheckpointID, salvageFrom,
@@ -102,6 +113,12 @@ func salvageIfInterruptedOrUnsealed(
 	)
 	if err != nil {
 		return nil, err
+	}
+	if n := len(j.Transitions); n > 0 {
+		last := j.Transitions[n-1]
+		if last.State == StateInterrupted && last.ViewID == prevViewID && last.CheckpointID == manifest.CheckpointID {
+			return rec, nil
+		}
 	}
 	j.Transitions = append(j.Transitions, LifecycleTransitionRecord{
 		Seq:          uint64(len(j.Transitions) + 1),
@@ -126,13 +143,6 @@ func reconstructViewFromManifest(
 	prepReq adapter.PrepareRequest,
 	manifest checkpoint.Manifest,
 ) (*adapter.PreparedView, error) {
-	if len(manifest.ParentCheckpoints) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, manifest.ParentCheckpoints)
-		if err != nil {
-			return nil, err
-		}
-		prepReq.ParentLayers = layers
-	}
 	return prepareRecoveredView(ctx, c, workerID, newViewID, adp, prepReq, func(view *adapter.PreparedView) error {
 		return c.ApplyCheckpointToView(ctx, view, manifest)
 	})
@@ -157,7 +167,9 @@ func prepareRecoveredView(
 	if strings.TrimSpace(prepReq.ViewID) == "" {
 		prepReq.ViewID = fmt.Sprintf("view-%s-rec-%d", workerID, c.seq.Add(1))
 	}
-	if c.cfg.GitManager != nil && prepReq.GitInterceptor == nil {
+	prepReq.WorkerID = workerID
+	// A copied view answers .git lookups from what it built; a mount asks the manager lazily.
+	if adp.Facts().PreparationKind == adapter.PreparationMounted && c.cfg.GitManager != nil && prepReq.GitInterceptor == nil {
 		prepReq.GitInterceptor = c.cfg.GitManager
 	}
 	if c.cfg.GitStore != nil && prepReq.GitObjectStore == nil {
@@ -168,62 +180,37 @@ func prepareRecoveredView(
 	if err != nil {
 		return nil, err
 	}
-	if binder, ok := adp.(PrivateGitBinder); ok && c.cfg.GitManager != nil {
-		if bErr := binder.BindPrivateGit(view.ViewID, workerID, c.cfg.GitManager); bErr != nil {
-			_, _ = adp.Release(ctx, view.ViewID)
-			return nil, bErr
+	if err := finishRecoveredView(ctx, c, adp, prepReq, view, fill); err != nil {
+		settleCtx := context.WithoutCancel(ctx)
+		_, releaseErr := adp.Release(settleCtx, view.ViewID)
+		if c.cfg.GitManager != nil {
+			releaseErr = errors.Join(releaseErr, c.cfg.GitManager.ReleaseView(view.ViewID))
 		}
-	} else if c.cfg.GitManager != nil && view.Facts.PreparationKind == adapter.PreparationMaterialized {
-		if bErr := bindMaterializedViewToGitManager(ctx, c.cfg.GitManager, workerID, view); bErr != nil {
-			_, _ = adp.Release(ctx, view.ViewID)
-			return nil, bErr
-		}
-	}
-	if fill != nil {
-		if err := fill(view); err != nil {
-			_, _ = adp.Release(ctx, view.ViewID)
-			return nil, err
-		}
-	}
-
-	if err := recordPreparedViewIdentity(c, workerID, adp, view); err != nil {
-		_, _ = adp.Release(ctx, view.ViewID)
-		return nil, err
+		return nil, errors.Join(err, releaseErr)
 	}
 	return view, nil
 }
 
-func bindMaterializedViewToGitManager(ctx context.Context, mgr *privategit.Manager, workerID string, view *adapter.PreparedView) error {
-	for _, r := range view.Roots {
-		vid, wid, coreVID := view.ViewID, workerID, ""
-		if r.RootID != view.PrimaryRootID {
-			vid = privategit.SecondaryViewID(view.ViewID, r.RootID)
-			wid = vid
-			coreVID = view.ViewID
-		}
-		var repos []privategit.SeededRepo
-		for key, seeded := range view.SeededGitRepos {
-			rootID, repoRel, _ := strings.Cut(key, ":")
-			if rootID == r.RootID && seeded.PrivateMetaDir != "" {
-				repos = append(repos, privategit.SeededRepo{
-					RepoRel:       repoRel,
-					PrivateGitDir: seeded.PrivateMetaDir,
-					Metrics: privategit.InitMetrics{
-						ObjectsReused: seeded.ObjectsReused,
-						BytesImported: seeded.BytesImported,
-						BytesReused:   seeded.BytesReused,
-					},
-				})
+func finishRecoveredView(ctx context.Context, c *Coordinator, adp adapter.Adapter, req adapter.PrepareRequest, view *adapter.PreparedView, fill func(*adapter.PreparedView) error) error {
+	if mgr := c.cfg.GitManager; mgr != nil {
+		if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
+			if err := adapter.BindCopiedGit(ctx, mgr, view, req.WorkerID, req.BranchDir); err != nil {
+				return err
 			}
 		}
-		if err := mgr.AdoptMaterializedView(ctx, privategit.MaterializedViewBinding{
-			ViewID: vid, WorkerID: wid, RootID: r.RootID, CoreViewID: coreVID,
-			TrunkDir: r.SourcePath, WorktreeDir: r.WorkspacePath, Core: view.Core, Repos: repos,
-		}); err != nil {
+		if err := adapter.RequireWorkerGit(mgr, view, req.WorkerID, req.BranchDir); err != nil {
 			return err
 		}
 	}
-	return nil
+	if fill != nil {
+		if err := fill(view); err != nil {
+			return err
+		}
+	}
+	if adp.Facts().PreparationKind == adapter.PreparationMaterialized {
+		return nil
+	}
+	return recordPreparedViewIdentity(c, req.WorkerID, adp, view)
 }
 
 // recordPreparedViewIdentity fails rather than expose a view recovery could not later settle.
@@ -259,15 +246,6 @@ func recordPreparedViewIdentity(c *Coordinator, workerID string, adp adapter.Ada
 	})
 }
 
-func containsString(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
-}
-
 // resumeWorkingView reopens a mounted worker's working storage after its engine exited in this
 // boot, keeping every name and byte the view held. The view keeps its ID, which names its private
 // Git as well. It reports false when the storage cannot be resumed: after a reboot, during another
@@ -289,13 +267,6 @@ func resumeWorkingView(ctx context.Context, c *Coordinator, req RecoverRequest, 
 	}
 	prepReq := req.PrepareReq
 	prepReq.BackingDir, prepReq.ResumeWorkingState = prevBacking, true
-	if len(j.ParentCheckpointIDs) > 0 && len(prepReq.ParentLayers) == 0 {
-		layers, _, err := c.OpenCheckpointChainLayers(ctx, j.ParentCheckpointIDs)
-		if err != nil {
-			return nil, false, err
-		}
-		prepReq.ParentLayers = layers
-	}
 	view, err := prepareRecoveredView(ctx, c, req.WorkerID, prevViewID, req.Adapter, prepReq, nil)
 	if errors.Is(err, layeredfs.ErrWorkingStateUnusable) {
 		return notResumed("working_state_unusable", "error", err)

@@ -72,7 +72,7 @@ func (e *ErrScanCoordinator) Compare(ctx context.Context, _, _ string) (*scan.Co
 	return nil, e.GetErr
 }
 
-func (e *ErrScanCoordinator) PreviousComplete(ctx context.Context, _ wire.CodeScan) (*wire.CodeScan, error) {
+func (e *ErrScanCoordinator) PreviousComplete(ctx context.Context, _ wire.CodeScan, _ scan.ScanVisible) (*wire.CodeScan, error) {
 	return nil, e.GetErr
 }
 

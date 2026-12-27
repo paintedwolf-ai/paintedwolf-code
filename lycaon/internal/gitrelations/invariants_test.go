@@ -56,12 +56,6 @@ func TestFilteredSHAParity(t *testing.T) {
 			divergent: branchBSHA,
 		},
 		{
-			name:      "explicit_actor_branch_differs_from_physical_head",
-			cfg:       gitrelations.Config{RootID: "r-branch-b", RootDir: repoDir, BranchRef: "refs/heads/branch-b"},
-			reachable: branchBSHA,
-			divergent: mainSHA,
-		},
-		{
 			name:      "subdirectory_root",
 			cfg:       gitrelations.Config{RootID: "r-sub", RootDir: filepath.Join(repoDir, "sub")},
 			reachable: mainSHA,

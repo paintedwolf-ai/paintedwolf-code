@@ -56,10 +56,6 @@ func (r *TaskReads) ListCancellationRequestsByRunID(ctx context.Context, runID s
 	return r.store.ListCancellationRequestsByRunID(ctx, runID)
 }
 
-func (r *TaskReads) ListByWorkspacePath(ctx context.Context, workspacePath string, status ...api.WorkerStatus) ([]api.WorkerTask, error) {
-	return r.store.ListByWorkspacePath(ctx, workspacePath, status...)
-}
-
 // ListPendingOverlayPromote returns completed write workers awaiting overlay
 // promote. Shelved changes stay unlanded on purpose and are not listed.
 func (r *TaskReads) ListPendingOverlayPromote(ctx context.Context, sessionID string) ([]api.WorkerTask, error) {

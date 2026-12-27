@@ -50,7 +50,7 @@ func reservedHandoff(t *testing.T) handoffReservation {
 	taskA := wire.WorkerTask{
 		ID: "job-a", ParentSessionID: parent.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir,
 		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg", Status: wire.WorkerStatusRunning,
-		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: overlayA}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
 		CreatedAt: spawnAt, LegID: "timer-leg",
 	}
 	taskB := wire.WorkerTask{
@@ -202,7 +202,7 @@ func TestPeerWorkerRequestCarriesReservationAndCatchesMissingDeliveryFault(t *te
 	taskA := wire.WorkerTask{
 		ID: "job-peer-a", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, WorkspacePath: dir,
 		AgentType: "implementer", Prompt: "Timer leg", Brief: "Timer leg", Status: wire.WorkerStatusRunning,
-		WorkspaceRoot: overlayA, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
+		WorkerFolders: wire.WorkerFolders{WorkspaceRoot: overlayA}, Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"shellsim/**"}},
 		CreatedAt: spawnAt, LegID: "timer-leg",
 	}
 	taskB := wire.WorkerTask{

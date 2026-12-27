@@ -297,21 +297,9 @@ type OverlayRejectOutcome struct {
 	// carried these changes.
 	Later []string `json:"later_overlay_ids,omitempty"`
 	// Orphaned names the stacked results the rejection orphaned.
-	Orphaned []string `json:"orphaned_overlay_ids,omitempty"`
+	Orphaned       []string `json:"orphaned_overlay_ids,omitempty"`
+	CleanupPending bool     `json:"cleanup_pending,omitempty"`
 }
-
-// WorkspaceNotClonableReason says why a worker branch cannot clone its source.
-type WorkspaceNotClonableReason string
-
-const (
-	WorkspaceRootsSpanVolumes          WorkspaceNotClonableReason = "roots_span_volumes"
-	WorkspaceVolumeCannotClone         WorkspaceNotClonableReason = "volume_cannot_clone"
-	WorkspaceVolumeRootInsideAttached  WorkspaceNotClonableReason = "volume_root_inside_attached_root"
-	WorkspaceVolumeRootUnwritable      WorkspaceNotClonableReason = "volume_root_unwritable"
-	WorkspaceVolumeNotIdentified       WorkspaceNotClonableReason = "volume_not_identified"
-	WorkspacePlacementFolderNotPrivate WorkspaceNotClonableReason = "placement_folder_not_private"
-	WorkspaceVolumeIgnoresOwnership    WorkspaceNotClonableReason = "volume_ignores_ownership"
-)
 
 // WorkspaceProvisionStrategy is selected from successful clone operations.
 type WorkspaceProvisionStrategy string
@@ -320,6 +308,19 @@ const (
 	WorkspaceProvisionDirectCoW  WorkspaceProvisionStrategy = "direct_cow"
 	WorkspaceProvisionDirectCopy WorkspaceProvisionStrategy = "direct_copy"
 )
+
+// WorkerSourceCall identifies the originating tool call for idempotent enqueue.
+type WorkerSourceCall struct {
+	ID         string `json:"-"`
+	ArgsDigest string `json:"-"`
+}
+
+// WorkerFolders pairs the physical branch with the installation that owns
+// its records. A branch on a second disk cannot identify that installation.
+type WorkerFolders struct {
+	WorkspaceStateRoot string `json:"-"`
+	WorkspaceRoot      string `json:"-"`
+}
 
 type WorkerTask struct {
 	Label             string                  `json:"label"`
@@ -343,18 +344,18 @@ type WorkerTask struct {
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
-	SourceToolCallID  string                  `json:"-"`
-	SourceArgsDigest  string                  `json:"-"`
+	SourceCall        WorkerSourceCall        `json:"-"`
 	WorkflowRunID     string                  `json:"workflow_run_id,omitempty"`
 	WorkflowPhase     string                  `json:"workflow_phase,omitempty"`
 	WorkflowWorkID    string                  `json:"workflow_work_id,omitempty"`
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
 	// HoldReason is a workerstate.HoldReason.
-	HoldReason      string          `json:"-"`
-	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
-	RunnerID        string          `json:"runner_id,omitempty"`
-	ClaimedBy       string          `json:"claimed_by,omitempty"`
+	HoldReason        string          `json:"-"`
+	IsolatedWorkspace bool            `json:"-"`
+	ExecutionTarget   ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID          string          `json:"runner_id,omitempty"`
+	ClaimedBy         string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`
@@ -362,10 +363,12 @@ type WorkerTask struct {
 	SpawnReason    SpawnReason `json:"spawn_reason,omitempty"`
 	Prompt         string      `json:"-"`
 	// Brief is the worker card title.
-	Brief                 string            `json:"brief,omitempty"`
-	Scope                 *TaskScope        `json:"scope,omitempty"`
-	Files                 []string          `json:"files,omitempty"`
-	WorkspaceRoot         string            `json:"-"`
+	Brief string     `json:"brief,omitempty"`
+	Scope *TaskScope `json:"scope,omitempty"`
+	Files []string   `json:"files,omitempty"`
+
+	WorkerFolders `json:"-"`
+
 	MergeStatus           WorkerMergeStatus `json:"merge_status,omitempty"`
 	Result                *WorkerResult     `json:"result,omitempty"`
 	Failure               *WorkerFailure    `json:"failure,omitempty"`

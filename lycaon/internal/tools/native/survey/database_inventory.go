@@ -107,11 +107,16 @@ type manifestState struct {
 
 // confirmRead refuses to mix states of the project: what earlier statements and
 // this one read must still be on disk. An unmoved change counter spares the
-// comparison where it may be trusted. A moved one says nothing about the files
+// comparison only when the folder stayed fully watched from before the first
+// read through after the last. A moved counter says nothing about the files
 // read, because a report can arrive long after its write.
-func (v *DatabaseView) confirmRead(ctx context.Context, initial bool, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
+func (v *DatabaseView) confirmRead(ctx context.Context, selected string, added map[string]databaseCapture, moduleItem databaseCapture, manifests manifestState, completeListing bool) error {
 	epoch := repochange.CurrentEpoch(v.Root.Path)
-	if epoch == v.epoch && (initial || (v.watched && repochange.Coverage(v.Root.Path).Complete)) {
+	complete := repochange.Coverage(v.Root.Path).Complete
+	if !complete {
+		v.watched = false
+	}
+	if epoch == v.epoch && v.watched && complete {
 		return nil
 	}
 	if err := v.verifyRead(ctx, selected, added, moduleItem, manifests, completeListing); err != nil {

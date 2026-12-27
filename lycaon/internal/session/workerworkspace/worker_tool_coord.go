@@ -57,7 +57,14 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
 	// A write worker claims its branch; a reviewer its view of the subject.
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && (task.EffectiveScope().IsWrite() || (m.branches != nil && m.branches.ReviewsWorker(ctx, task))) {
+	needsFolder := task.EffectiveScope().IsWrite()
+	if !needsFolder && m.branches != nil {
+		needsFolder, err = m.branches.ReviewsWorker(ctx, task)
+		if err != nil {
+			return tctx, fmt.Errorf("read worker round: %w", err)
+		}
+	}
+	if strings.TrimSpace(task.WorkspaceRoot) == "" && (needsFolder || task.ReviewOf != "") {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -65,8 +72,8 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 		if err != nil {
 			return tctx, fmt.Errorf("claim worker branch: %w", err)
 		}
-		if claimed == nil {
-			return tctx, fmt.Errorf("claim worker branch returned no task")
+		if claimed == nil || strings.TrimSpace(claimed.WorkspaceRoot) == "" {
+			return tctx, fmt.Errorf("claim worker branch returned no folder")
 		}
 		task = claimed
 	}
@@ -87,8 +94,7 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 			}
 		}
 	}
-	// A worker addresses its own workspace only once it has a private branch;
-	// a read-scoped worker reads the project tree and its open documents.
+	// Ordinary read rounds use the project. A reviewer reads the sealed subject.
 	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 	tctx.Identity.ParentSessionID = parentID
 	if tctx.Identity.RootSessionID == "" && m.store != nil {
@@ -102,25 +108,9 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	tctx.Source.WorkerCoord = m
 	// A write worker's branch is its own; a reviewer's view is read-only.
 	if root := strings.TrimSpace(task.WorkspaceRoot); root != "" {
-		layout, err := workspace.LoadBranchLayout(root)
-		if err != nil {
-			tctx.Source.BranchWorkspace = nil
-			return tctx, err
-		}
-		tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-		tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
-		tctx.Source.Roots = layout.Roots
-		tctx.Source.WorkerBranchRoot = root
-		tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
-		tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
-		tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
-		branchState, err := m.branchState(root)
+		tctx, err = m.bindTaskFolder(ctx, tctx, task, root, sess.ID)
 		if err != nil {
 			return tctx, err
-		}
-		tctx.Source.BranchWorkspace = branchState
-		if !tctx.Source.ReadOnly {
-			_, _ = m.BindPreparedBranch(root, task.ID, sess.ID)
 		}
 	}
 	m.EnsureTracker(task.ID, sess.ID, firstNonEmpty(task.WorkspacePath, sess.WorkspacePath), strings.TrimSpace(task.WorkspaceRoot), tctx.Source.Roots)
@@ -233,7 +223,7 @@ func (m *Service) BeforeWorkerWrite(ctx context.Context, tctx tools.ToolContext,
 
 // AfterWorkerWrite refreshes the board so pulse lines show live touches.
 func (m *Service) AfterWorkerWrite(ctx context.Context, tctx tools.ToolContext, relPath string) {
-	if m != nil && strings.TrimSpace(relPath) != "" {
+	if m != nil && relPath != "" {
 		m.RecordUpperWrite(tctx.Identity.WorkerJobID, "", "", tctx.Source.WorkerBranchRoot, tctx.Source.Roots, relPath)
 	}
 	if m == nil || m.events == nil || strings.TrimSpace(tctx.Identity.ProjectID) == "" {
@@ -248,6 +238,9 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 		return tctx, nil
 	}
 	if strings.TrimSpace(tctx.Source.WorkerBranchRoot) != "" {
+		if err := m.checkBranch(ctx, tctx.Source.WorkerBranchRoot); err != nil {
+			return tctx, err
+		}
 		if len(tctx.Source.WorkerSourceRoots) == 0 {
 			layout, err := workspace.LoadBranchLayout(tctx.Source.WorkerBranchRoot)
 			if err != nil {
@@ -277,33 +270,57 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 	if task == nil {
 		return tctx, fmt.Errorf("worker branch claim returned no task")
 	}
-	if !task.EffectiveScope().IsWrite() {
-		// A read-scoped worker stays on the project tree and its documents.
+	root := strings.TrimSpace(task.WorkspaceRoot)
+	if root == "" {
+		if task.EffectiveScope().IsWrite() || task.ReviewOf != "" {
+			return tctx, fmt.Errorf("worker branch claim returned empty root")
+		}
 		tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject
 		return tctx, nil
 	}
-	root := strings.TrimSpace(task.WorkspaceRoot)
-	if root == "" {
-		return tctx, fmt.Errorf("worker branch claim returned empty root")
-	}
-	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
-	tctx.Source.WorkerBranchRoot = root
-	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
-	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
-	tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
-	layout, err := workspace.LoadBranchLayout(root)
+	tctx.Source.ReadOnly = tctx.Source.ReadOnly || !task.EffectiveScope().IsWrite()
+	tctx, err = m.bindTaskFolder(ctx, tctx, task, root, "")
 	if err != nil {
 		return tctx, err
 	}
+	m.EnsureTracker(jobID, "", task.WorkspacePath, root, tctx.Source.Roots)
+	return tctx, nil
+}
+
+func (m *Service) checkBranch(ctx context.Context, root string) error {
+	if m.branches == nil {
+		return fmt.Errorf("worker branch service unavailable")
+	}
+	return m.branches.CheckFolder(ctx, root)
+}
+
+func (m *Service) bindTaskFolder(ctx context.Context, tctx tools.ToolContext, task *api.WorkerTask, root, sessionID string) (tools.ToolContext, error) {
+	if err := m.checkBranch(ctx, root); err != nil {
+		tctx.Source.BranchWorkspace = nil
+		return tctx, err
+	}
+	layout, err := workspace.LoadBranchLayout(root)
+	if err != nil {
+		tctx.Source.BranchWorkspace = nil
+		return tctx, err
+	}
+	tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindWorker
 	tctx.Source.WorkerSourceRoots = workerSourceRootPaths(layout.Roots)
 	tctx.Source.Roots = layout.Roots
+	tctx.Source.WorkerBranchRoot, tctx.Source.WorkerBranchName = root, workspace.BranchName(root)
+	tctx.Source.RecordViewProcess = workspace.BranchProcessRecorder(root)
+	tctx.Source.WorkerViewBoundary = workspace.BranchViewBoundary(root)
+	tctx.Source.WorkerBaselinePath = task.WorkspaceBaselinePath
 	branchState, err := m.branchState(root)
 	if err != nil {
 		return tctx, err
 	}
 	tctx.Source.BranchWorkspace = branchState
-	_, _ = m.BindPreparedBranch(root, jobID)
-	m.EnsureTracker(jobID, "", task.WorkspacePath, root, tctx.Source.Roots)
+	if !tctx.Source.ReadOnly {
+		if _, err := m.BindPreparedBranch(root, task.ID, sessionID); err != nil {
+			return tctx, err
+		}
+	}
 	return tctx, nil
 }
 

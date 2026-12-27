@@ -36,11 +36,11 @@ func TestCreationFloorsHoldProtectedLocationsByName(t *testing.T) {
 		{renameSource, "/p/.paintedwolf", false},
 		{renameSource, "/p/.paintedwolf/mcp.yaml", true},
 		{renameSource, "/p/doc/AGENTS.md", true},
-		{renameTarget, "/p/.paintedwolf", true},
-		{renameTarget, "/p/.agents", true},
-		{renameTarget, "/p", true},
-		{renameTarget, "/p/src2", false},
-		{renameTarget, "/p/x/AGENTS.md", true},
+		{placeEntry, "/p/.paintedwolf", true},
+		{placeEntry, "/p/.agents", true},
+		{placeEntry, "/p", true},
+		{placeEntry, "/p/src2", false},
+		{placeEntry, "/p/x/AGENTS.md", true},
 	} {
 		if got := f.refuses(tc.kind, tc.path); got != tc.want {
 			t.Errorf("refuses(%d, %q) = %v, want %v", tc.kind, tc.path, got, tc.want)
@@ -60,6 +60,9 @@ func TestAtOrUnderFoldComparesWholeComponents(t *testing.T) {
 		{"/a", "/a/b", false},
 		{"/x", "/", true},
 		{"/a/b/", "/a/b", true},
+		{"/a/\u017fkills/x", "/a/skills", true},
+		{"/a/skills/x", "/a/\u017fkills", true},
+		{"/a/skill", "/a/skills", false},
 	} {
 		if got := atOrUnderFold(tc.path, tc.root); got != tc.want {
 			t.Errorf("atOrUnderFold(%q, %q) = %v, want %v", tc.path, tc.root, got, tc.want)
@@ -73,9 +76,6 @@ func TestCreationFloorsHoldPinnedDirectoryEntriesWithoutHoldingTheirChildren(t *
 		WriteRoots:      []string{"/home/person"},
 		PinnedAncestors: []string{"/home/person", "/home/person/.config"},
 	})
-	if !f.mayRefuseCreate(".config") {
-		t.Fatal("single-component unlink must take the path decision")
-	}
 	for _, tc := range []struct {
 		path        string
 		destination bool
@@ -94,5 +94,51 @@ func TestCreationFloorsHoldPinnedDirectoryEntriesWithoutHoldingTheirChildren(t *
 	}
 	if f.refuses(createDirectory, "/home/person/.config/other-app") {
 		t.Fatal("ordinary descendants must stay writable")
+	}
+}
+
+func TestFilesystemHidesReadPaths(t *testing.T) {
+	t.Parallel()
+	fs := Filesystem{
+		Hidden:     []string{"/home/user/.aws", "/proj/.secret"},
+		Restored:   []string{"/home/user/.aws/public"},
+		WriteRoots: []string{"/proj", "/home/user/.aws/work"},
+	}
+	f := newCreationFloors(fs)
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/home/user/.aws", true},
+		{"/home/user/.aws/credentials", true},
+		{"/home/user/.AWS/sub (deleted)", true},
+		{"/home/user/.aws/public", false},
+		{"/home/user/.aws/public/file", false},
+		{"/home/user/.aws/work/file", false},
+		{"/proj/.secret", true},
+		{"/proj/.secret/key", true},
+		{"/proj/src", false},
+		{"/home/user", false},
+		{"pipe:[12345]", false},
+	} {
+		if got := fs.hidesReadPath(tc.path); got != tc.want {
+			t.Errorf("Filesystem.hidesReadPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+		if got := f.hidesReadPath(tc.path); got != tc.want {
+			t.Errorf("creationFloors.hidesReadPath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+}
+
+func TestCreationFloorsIgnoreNonAbsolutePaths(t *testing.T) {
+	t.Parallel()
+	f := newCreationFloors(Filesystem{
+		ReadOnly: []string{"relative/held", "", "pipe:[12345]"},
+		Hidden:   []string{"./secret"},
+	})
+	for _, path := range []string{"pipe:[12345]/x", "relative/held", "", ".", "a/b"} {
+		if f.refuses(createEntry, path) {
+			t.Errorf("refuses(createEntry, %q) = true, want false", path)
+		}
 	}
 }

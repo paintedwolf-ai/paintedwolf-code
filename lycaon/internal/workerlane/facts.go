@@ -46,7 +46,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 		}
 		f.BaseCheckpoint = h.CheckpointID
 	}
-	prep, hasLane, err := s.records.LatestPreparation(ctx, actor, workerID)
+	prep, hasLane, err := s.current(ctx, actor, workerID, nil)
 	if err != nil {
 		return Facts{}, err
 	}

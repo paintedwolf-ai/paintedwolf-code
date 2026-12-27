@@ -19,8 +19,10 @@ import (
 	"github.com/lycaon/lycaon/internal/anchorcatalog"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -36,6 +38,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -154,35 +157,24 @@ func overlayNewSQLFixture(t *testing.T, initialFiles map[string][]byte) *overlay
 	parent := "overlay-parent"
 	testdbseed.InsertSessionWithRoot(t, sqlDB, parent, testdbseed.DefaultProjectID, primary)
 
-	svcs := NewSQLServices(sqlDB, 8)
-	svcs.Queue.Branches.SetBaselineStore(
-		workspacebaseline.New(sqlDB, sourceblob.New(filepath.Join(dataDir, "source-content")), filepath.Join(dataDir, "worker-baselines")),
-	)
-	merge := &MergeService{
-		Queue:    svcs.Queue.reads,
-		Branches: svcs.Queue.Branches,
-		Store:    svcs.Promotions,
-		Reject:   overlayRejectFormatter(t),
-		DataDir:  dataDir,
-	}
-	return &overlaySQLFixture{
-		dbPath:  dbPath,
-		sqlDB:   sqlDB,
-		dataDir: dataDir,
-		primary: primary,
-		parent:  parent,
-		svcs:    svcs,
-		merge:   merge,
-	}
+	f := &overlaySQLFixture{dbPath: dbPath, sqlDB: sqlDB, dataDir: dataDir, primary: primary, parent: parent}
+	f.connect(t)
+	return f
 }
 
-// overlayReopen closes the current SQLite handle and opens a fresh one on the same DB file
-// to simulate a full process restart with fresh SQLServices and MergeService.
 func (f *overlaySQLFixture) reopen(t *testing.T) {
 	t.Helper()
 	testutil.FailErr(t, "close db before restart", f.sqlDB.Close())
 	f.sqlDB = testdbfixture.OpenPath(t, f.dbPath)
+	f.connect(t)
+}
+
+func (f *overlaySQLFixture) connect(t *testing.T) {
+	t.Helper()
 	f.svcs = NewSQLServices(f.sqlDB, 8)
+	manager := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(f.dataDir), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	t.Cleanup(manager.CloseRecovery)
+	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(manager)
 	f.svcs.Queue.Branches.SetBaselineStore(
 		workspacebaseline.New(f.sqlDB, sourceblob.New(filepath.Join(f.dataDir, "source-content")), filepath.Join(f.dataDir, "worker-baselines")),
 	)
@@ -193,6 +185,15 @@ func (f *overlaySQLFixture) reopen(t *testing.T) {
 		Reject:   overlayRejectFormatter(t),
 		DataDir:  f.dataDir,
 	}
+}
+
+func readBoundWorker(t *testing.T, reads *TaskReads, jobID string) *api.WorkerTask {
+	t.Helper()
+	task, found, err := reads.ReadTask(t.Context(), jobID)
+	if err != nil || !found || task.WorkspaceRoot == "" || task.WorkspaceStateRoot == "" {
+		t.Fatalf("read bound worker %s: %+v, %v", jobID, task, err)
+	}
+	return task
 }
 
 // overlaySeedPendingWorker enqueues a write worker, captures a durable baseline of primary,
@@ -252,8 +253,7 @@ func (f *overlaySQLFixture) seedPendingWorker(
 		testutil.FailErr(t, "delete "+rel, os.Remove(filepath.Join(branch, filepath.FromSlash(rel))))
 	}
 
-	claimed.WorkspaceRoot = branch
-	claimed.WorkspaceBaselinePath = baselinePath
+	claimed = readBoundWorker(t, f.svcs.Queue.reads, jobID)
 	won, err := f.svcs.Queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "done " + jobID})
 	testutil.FailErr(t, "complete "+jobID, err)
 	if !won {
@@ -1450,8 +1450,6 @@ func TestBaselineManifestRetentionAndDeletionRefCount(t *testing.T) {
 	})
 	testutil.FailErr(t, "claim 2 after restart", err)
 	overlayWriteFiles(t, branch, map[string][]byte{"alpha.go": []byte("package alpha\nconst A = 2\n")})
-	claimed2.WorkspaceRoot = branch
-	claimed2.WorkspaceBaselinePath = baselinePath
 	won, err := f.svcs.Queue.Complete(ctx, claimed2, api.WorkerResult{Status: "complete", Summary: "done after retry+restart"})
 	testutil.FailErr(t, "Complete", err)
 	if !won {

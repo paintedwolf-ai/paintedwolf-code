@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 )
 
 // ClaimKind classifies the holder of a durable retention claim.
@@ -222,20 +224,19 @@ func listClaimsLocked(c *Coordinator) ([]RetentionClaim, error) {
 	return out, nil
 }
 
-// EvictDisposableWorkingMaterial removes disposable working upper/runtime storage ONLY when a
-// complete retained checkpoint can rebuild the worker's result and no unsealed mutations exist.
-func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, workerID, viewID, backingDir string) (*EvictionReport, error) {
-	return evictDisposableWorkingMaterial(ctx, c, workerID, viewID, backingDir)
-}
-
-func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerID, viewID, backingDir string) (*EvictionReport, error) {
+// EvictDisposableWorkingMaterial leaves the checkpoint and its claims in
+// place. A stopped eviction can finish after either folder has moved.
+func (c *Coordinator) EvictDisposableWorkingMaterial(ctx context.Context, proof *WorkingProof, evict func(checkpoint.Manifest) error) (*EvictionReport, error) {
+	if evict == nil || proof == nil || proof.owner != c || proof.checkpoint == "" {
+		return nil, ErrEvictUnsealedWorkRefused
+	}
+	workerID, viewID := proof.worker, proof.view
 	j, err := c.LoadWorkerJournal(workerID)
 	if err != nil {
 		return nil, err
 	}
-	if j.LastPublishedCheckpointID == "" || j.ActivePhase != "" {
-		return nil, fmt.Errorf("%w: worker=%s checkpoint=%q active_phase=%q",
-			ErrEvictUnsealedWorkRefused, workerID, j.LastPublishedCheckpointID, j.ActivePhase)
+	if err := proof.validate(j); err != nil {
+		return nil, err
 	}
 	claims, err := c.ListClaims()
 	if err != nil {
@@ -250,22 +251,34 @@ func evictDisposableWorkingMaterial(ctx context.Context, c *Coordinator, workerI
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
 	}
-	if hasUnsealedMutationsBeyondCheckpoint(backingDir, manifest) {
-		return nil, fmt.Errorf("%w: backing dir has unsealed mutations beyond %s", ErrEvictUnsealedWorkRefused, manifest.CheckpointID)
-	}
-
 	var reclaimed int64
+	if proof.backing != "" {
+		target := proof.backing
+		if proof.removing {
+			target = removalPath(target)
+		}
+		reclaimed = dirSizeBytes(target)
+	}
+	if err := evict(manifest); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrEvictUnsealedWorkRefused, err)
+	}
+	if err := injectFault(c, PhaseRelease, "after_tree_clear"); err != nil {
+		return nil, err
+	}
 	var removed []string
-	for _, sub := range []string{"working", "bases"} {
-		target := filepath.Join(backingDir, sub)
-		reclaimed += dirSizeBytes(target)
-		if err := clearDirEntries(target); err != nil {
+	if proof.backing != "" {
+		if err := proof.retireBacking(); err != nil {
 			return nil, err
 		}
-		removed = append(removed, target)
+		if err := c.withdrawBacking(proof); err != nil {
+			return nil, err
+		}
+		removed = append(removed, proof.backing)
 	}
 	if viewID != "" {
-		_ = c.RemoveInventoryEntry("inv-runtime-" + viewID)
+		if err := c.RemoveInventoryEntry("inv-runtime-" + viewID); err != nil {
+			return nil, err
+		}
 	}
 	return &EvictionReport{
 		WorkerID:       workerID,

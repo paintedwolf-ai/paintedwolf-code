@@ -23,7 +23,7 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 	return out, err
 }
 
-func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -45,7 +45,12 @@ func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	defer work.lease.Release()
+	defer func() {
+		work.lease.Release()
+		if result.Status == api.WorkerMergeStatusMerged {
+			_ = s.teardownBranch(context.WithoutCancel(ctx), overlayID)
+		}
+	}()
 
 	plans, applied, conflictOut, err := s.preparePromoteOverlayPlans(ctx, work, in)
 	if err != nil {
@@ -97,7 +102,10 @@ func (s *MergeService) preparePromoteOverlayPlans(
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
 	expanded = append(expanded, kept...)
-	callerResolutions := closeDroppedDirectories(work, in.Resolutions, expanded, allowed)
+	callerResolutions, err := closeDroppedDirectories(ctx, work, in.Resolutions, expanded, allowed)
+	if err != nil {
+		return promotePlans{}, nil, api.WorkerMergeResult{}, err
+	}
 	assessment, err := s.assessPromoteOverlay(ctx, work, callerResolutions, choices)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
@@ -106,7 +114,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
 	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
 	for _, resolution := range resolutions {
-		if path := strings.TrimSpace(resolution.Path); path != "" {
+		if path := resolution.Path; path != "" {
 			resolutionByPath[path] = resolution
 		}
 	}
@@ -170,7 +178,7 @@ func (s *MergeService) assessPromoteOverlay(
 ) (PromoteAssessment, error) {
 	callerPaths := map[string]struct{}{}
 	for _, r := range callerResolutions {
-		if p := strings.TrimSpace(r.Path); p != "" {
+		if p := r.Path; p != "" {
 			callerPaths[p] = struct{}{}
 		}
 	}
@@ -197,7 +205,7 @@ func (s *MergeService) buildValidatedPromotePlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	resolutionPlans, err := preparePromoteResolutions(work.task, work.roots, validated, resolutionByPath)
+	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,
@@ -231,15 +239,15 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		return api.WorkerMergeResult{}, err
 	}
 	defer documents.release(ctx, false)
-	if err := session.RevalidateTaskCheckpointPreview(ctx, work.task, work.roots, work.review); err != nil {
-		return api.WorkerMergeResult{}, err
-	}
 	claim, claimCtx, err := s.beginMergeClaim(ctx, work.overlayID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
 	defer claim.stopOnPanic()
 	revertPending := func() error { return s.releaseMergeClaim(ctx, claim) }
+	if err := session.RevalidateTaskCheckpointPreview(claimCtx, work.task, work.roots, work.review); err != nil {
+		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
+	}
 	if s.Captures != nil {
 		s.Captures.RecordPromotedPrimaryPaths(ctx, work.sessionID, promoteMutationIdentities(plans.all))
 	}
@@ -306,7 +314,8 @@ type promoteWork struct {
 	lease *BranchLease
 }
 
-func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string) (promoteWork, error) {
+func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string) (work promoteWork, err error) {
+	defer func() { err = s.refuseUnreadableResult(ctx, overlayID, err) }()
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
 		return promoteWork{}, s.reject(ctx, policycode.OverlayPromoteNotFound, map[string]any{"job_id": overlayID})
@@ -334,7 +343,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 			})
 		}
 	}
-	lease, err := s.holdBranch(ctx, overlayID)
+	lease, err := s.holdBranch(ctx, task)
 	if err != nil {
 		return promoteWork{}, err
 	}
@@ -344,7 +353,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
-	checkpointID, err := promotionCheckpointID(task, review)
+	checkpointID, err := promotionCheckpointID(ctx, task, review)
 	if err != nil {
 		lease.Release()
 		return promoteWork{}, err

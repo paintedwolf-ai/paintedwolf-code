@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/go-git/go-billy/v5"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/gitrepo"
 )
 
@@ -38,15 +39,11 @@ func openStore(path string) (localStore, error) {
 }
 
 func (s localStore) Open(name string) (billy.File, error) {
-	info, err := s.root.Lstat(name)
+	f, err := gitrepo.OpenFileIn(s.root, name)
 	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fs.ErrPermission
-	}
-	f, err := s.root.Open(name)
-	if err != nil {
+		if errors.Is(err, gitrepo.ErrNotAFile) {
+			return nil, fs.ErrPermission
+		}
 		return nil, err
 	}
 	return localFile{f}, nil
@@ -59,7 +56,7 @@ func (s localStore) OpenFile(name string, flag int, _ os.FileMode) (billy.File, 
 }
 
 func (s localStore) ReadDir(name string) ([]os.FileInfo, error) {
-	f, err := s.root.Open(name)
+	f, err := s.root.OpenFile(name, fspath.DirectoryOpenFlags, 0)
 	if err != nil {
 		return nil, err
 	}

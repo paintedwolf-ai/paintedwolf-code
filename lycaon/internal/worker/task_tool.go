@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 
@@ -24,7 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workeridentity"
 	"github.com/lycaon/lycaon/internal/workerplan"
 	"github.com/lycaon/lycaon/internal/workerrecords"
-	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -53,7 +51,7 @@ type TaskToolDeps struct {
 // reviewer's round is admitted.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
-	ReviewStarted(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, subject workerrecords.ReviewSubject) error
+	NoteReviewAccounted(sessionID, jobID string)
 }
 
 // IdentityResolver supplies the same plan source to task admission and execution.
@@ -165,7 +163,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
 			return "", err
 		}
-		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
+		task.SourceCall.ID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
 				return "", err
@@ -181,29 +179,12 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			task.Prompt += "\n\nOrientation: this scope is a git checkout (linked worktree or submodule) without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator."
 		}
 
-		task.SourceArgsDigest = sourceDigest
-		created, discardOnFail, err := ensureTaskWorker(ctx, deps, tctx, task, name, brief, plannedWorker)
+		task.SourceCall.ArgsDigest = sourceDigest
+		startedTask, created, err := startAtomicTask(ctx, deps, tctx, task, name, brief, plannedWorker, subject)
 		if err != nil {
-			return "", runstate.RefuseToolCall("task", err)
+			return "", err
 		}
-		enqueuedID, err := deps.Queue.Enqueue(ctx, task)
-		if err != nil {
-			if discardOnFail {
-				if discardErr := deps.WorkerRecords.Discard(ctx, coordinatorActor(tctx), taskWorkerOp(tctx, "worker"), created.WorkerID); discardErr != nil {
-					return "", errors.Join(err, discardErr)
-				}
-			}
-			var active *ReviewAssignmentActiveError
-			if errors.As(err, &active) {
-				return "", &toolrejection.ToolReject{Code: policycode.ToolArgsInvalid, Data: map[string]any{"tool": "task", "field": "workflow_work_id", "reason": "review_assignment_already_active", "action": "wait_for_work", "job_ids": []string{active.JobID}, "workflow_work_id": task.WorkflowWorkID}}
-			}
-			return "", runstate.RefuseToolCall("task", err)
-		}
-		task.ID = enqueuedID
-		if err := startTaskJob(ctx, deps, tctx, task, &created, subject, discardOnFail); err != nil {
-			return "", runstate.RefuseToolCall("task", err)
-		}
-		return taskEnqueueOutput(tctx, projScope, task, created.Name)
+		return taskEnqueueOutput(tctx, projScope, startedTask, created.Name)
 	})
 }
 

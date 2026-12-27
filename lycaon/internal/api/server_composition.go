@@ -26,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/api/workflowadmin"
 	"github.com/lycaon/lycaon/internal/blobstore"
 	"github.com/lycaon/lycaon/internal/editordoc"
-	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/extensionstate"
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/homestart"
@@ -35,7 +34,6 @@ import (
 	"github.com/lycaon/lycaon/internal/pythonevidence"
 	"github.com/lycaon/lycaon/internal/session/viewcontext"
 	"github.com/lycaon/lycaon/internal/workerworkspace"
-	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
 func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
@@ -73,6 +71,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		RepoSetCache: deps.Workflow.RepoSetCache, SessionStore: deps.Core.Store, Sessions: deps.Core.Sessions, Worktrees: deps.Source.Worktrees, DataDir: s.dataDir,
 	})
 	workerWorkspaces := workerworkspace.New(workerworkspace.Dependencies{
+		DataDir:      s.dataDir,
 		Database:     deps.Core.Database,
 		Sessions:     deps.Core.Store.Sessions,
 		Tasks:        deps.Workflow.Tasks,
@@ -144,7 +143,7 @@ func NewServer(deps Dependencies, logger *slog.Logger, token string) *Server {
 		SecretIgnores: deps.Approvals.SecretIgnores, ManagedSecrets: deps.Approvals.ManagedSecrets, MutationGate: deps.Core.MutationGate, Registry: deps.Core.Projects,
 		ProjectRules: deps.Source.ProjectRules, ScanCadence: deps.Scans.ScanCadence, Store: deps.Core.Store, Sessions: deps.Core.Sessions,
 		Settings: deps.Core.Settings, WorkerBranchRoot: s.workerBranchRoot,
-		Tasks: deps.Workflow.Tasks, Sources: &s.Sources, Git: &s.Admin.Git,
+		Sources: &s.Sources, Git: &s.Admin.Git,
 	})
 	s.Admin.HomeStart = homestartadmin.New(&s.responses, &s.background, homestartadmin.Deps{
 		Prepare: deps.Core.Sessions.FocusHomePreparation,
@@ -217,10 +216,7 @@ func (s *Server) observeDependencies(deps Dependencies) {
 	}
 	deps.Source.EditorDocuments.SetOnChange(func(ctx context.Context, change editordoc.Change) {
 		s.Routes.Activity.EditorDocumentChanged(ctx, change)
-		d := change.Document
-		_ = deps.Host.Events.Publish(ctx, wire.EventTopicEditorDocument,
-			events.PublishKey{Project: d.ProjectID, Facet: d.ID},
-			s.Sources.Editor.EditorDocumentEventDTO(ctx, d, change.ContentChanged))
+		s.Sources.Editor.PublishEditorDocumentChange(ctx, change)
 	})
 }
 

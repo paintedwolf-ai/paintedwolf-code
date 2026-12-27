@@ -329,7 +329,7 @@ func (e *PromotionEngine) stage(ctx context.Context, promotion *Promotion) error
 	if err != nil {
 		return fmt.Errorf("verify staged workspace: %w", err)
 	}
-	if err := prepared.matches(manifest, state, true); err != nil {
+	if err := prepared.matches(manifest, state, true, promotion.InitGit); err != nil {
 		return err
 	}
 	digest := prepared.digest
@@ -663,12 +663,24 @@ func (e *PromotionEngine) rollbackInstall(ctx context.Context, promotion *Promot
 	// still lie in the chosen folder. In every other state the cancel finishes
 	// even if the user deleted or replaced the empty chosen folder.
 	if !reservationExists && !stageExists {
+		if preparedCopyRemovedForCancel(promotion) {
+			return nil
+		}
 		return requireChosenFolderRestored(promotion)
 	}
 	if !stageExists {
 		return nil
 	}
 	return e.removePreparedCopy(ctx, promotion)
+}
+
+func preparedCopyRemovedForCancel(p *Promotion) bool {
+	if !p.CancelRequested {
+		return false
+	}
+	state, err := loadStageState(p)
+	return err == nil && state != nil && state.Removal != nil &&
+		filepath.Clean(state.StagePath) == filepath.Clean(p.StagePath)
 }
 
 // requireChosenFolderRestored confirms that the chosen empty folder from before

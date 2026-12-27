@@ -239,7 +239,7 @@ func copyIndex(src, dst string) error {
 	if err != nil || cloned {
 		return err
 	}
-	in, err := os.Open(src)
+	in, err := gitrepo.File(src).Open()
 	if err != nil {
 		return err
 	}

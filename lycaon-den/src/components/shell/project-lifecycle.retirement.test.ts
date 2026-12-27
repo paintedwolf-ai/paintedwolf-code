@@ -2,13 +2,17 @@
 import { createRoot } from "solid-js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createProjectLifecycle, createWorkspaceProjectRemoval, formatForcedLifecycleMessage } from "./project-lifecycle.ts";
+import { createLycaonClient } from "../../api/client-impl.ts";
+import { wireProject } from "../../api/mocks/project-fixture.ts";
 import { LycaonApiError } from "../../api/http.ts";
 import { createNoticeStore, registerNoticePublisher } from "../../notices/notice-store.ts";
 import { selectAppNotices } from "../../notices/notice-select.ts";
 import { APP_SCOPE } from "../../notices/notice-scope.ts";
-import type { ProjectRemovalProgress } from "../../api/types.ts";
+import type { ProjectEvent, ProjectRemovalProgress } from "../../api/types.ts";
+import { createProjectsStore } from "../../store/projects-store.ts";
 import { createShellStore } from "../../store/shell-store.ts";
 const seams = vi.hoisted(() => ({
+  client: null as ReturnType<typeof createLycaonClient> | null,
   prepare: vi.fn(async () => undefined), retire: vi.fn(), thumbnail: vi.fn(), invalidate: vi.fn(async () => undefined),
   report: vi.fn(), notify: vi.fn((_notice: import("../../notices/notice-model.ts").NoticeInput) => {}), assess: vi.fn(), remove: vi.fn(), lookup: vi.fn(),
   detachRoot: vi.fn(), listBg: vi.fn(), confirm: vi.fn(),
@@ -18,7 +22,7 @@ vi.mock("../../home/thumbnail-store.ts", () => ({ forgetProjectThumbnail: seams.
 vi.mock("../../contributions/contribution-store.ts", () => ({ invalidateContributionFrame: seams.invalidate }));
 vi.mock("../../platform/interaction/confirm-dialog.ts", () => ({ confirmDestructive: (...args: unknown[]) => seams.confirm(...args) }));
 vi.mock("../../platform/connection/app-connection.ts", () => ({ getEntityRetire: () => ({ project: seams.retire }),
-  getLycaonClient: () => ({ assessProjectRemoval: seams.assess, createProjectRemoval: seams.remove, getProjectRemoval: seams.lookup, detachProjectRoot: seams.detachRoot, listProjectBackgroundProcesses: seams.listBg }),
+  getLycaonClient: () => seams.client ?? ({ assessProjectRemoval: seams.assess, createProjectRemoval: seams.remove, getProjectRemoval: seams.lookup, detachProjectRoot: seams.detachRoot, listProjectBackgroundProcesses: seams.listBg }),
   noticeReporterFor: () => ({ reportError: seams.report, publish: seams.notify }) }));
 
 describe("workspace project retirement", () => {
@@ -118,22 +122,24 @@ describe("workspace root detach running commands", () => {
           details: { background_processes: [bg1] },
         }),
       )
-      .mockResolvedValueOnce({ id: "project", roots: [] });
+      .mockResolvedValueOnce(undefined);
     seams.listBg
       .mockResolvedValueOnce({ processes: [bg1, bg2] })
       .mockResolvedValueOnce({ processes: [bg1, bg2] });
     seams.confirm.mockResolvedValue(true);
 
+    const refreshProject = vi.fn(async () => undefined);
     const lifecycle = createRoot((dispose) => {
       onTestFinished(dispose);
       return createProjectLifecycle({
-        projects: { byId: () => undefined, upsert: vi.fn(), applyPatch: vi.fn() },
+        projects: { byId: () => undefined, upsert: vi.fn(), applyPatch: vi.fn(), refreshProject },
         activeProjectId: () => "project",
         activeProject: () => null,
         report: seams.report,
       });
     });
     await lifecycle.detachProjectRoot("project", "root-2");
+    expect(refreshProject).toHaveBeenCalledWith("project");
     expect(seams.confirm).toHaveBeenCalledTimes(2);
     expect(seams.confirm.mock.calls[0]?.[0]?.message).toContain(
       "1 background command bound to this folder will stop:",
@@ -152,5 +158,137 @@ describe("workspace root detach running commands", () => {
     seams.confirm.mockReset().mockResolvedValueOnce(false);
     await lifecycle.detachProjectRoot("project", "root-2");
     expect(seams.detachRoot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["before", "after", "none"] as const)(
+    "cancels a waiting project promotion through a real 204 response with SSE event %s",
+    async (eventTiming) => {
+      vi.clearAllMocks();
+      const base = wireProject("/site", "p1");
+      const waiting = {
+        ...base,
+        promotion: {
+          destination_path: "/target",
+          init_git: false,
+          phase: "queued" as const,
+          waiting_for: "chat" as const,
+          updated_at: "2026-12-26T00:00:00Z",
+        },
+      };
+      const canceled = { ...base, promotion: null };
+      let onEvent: ((ev: ProjectEvent) => void) | undefined;
+      let finishGet!: (res: Response) => void;
+      let getCalls = 0;
+      const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.endsWith("/v1/projects/p1/promotion") && init?.method === "DELETE") {
+          return new Response(null, { status: 204 });
+        }
+        if (url.endsWith("/v1/projects/p1")) {
+          getCalls++;
+          if (eventTiming === "before" && getCalls === 1) {
+            return new Promise<Response>((resolve) => { finishGet = resolve; });
+          }
+          return new Response(JSON.stringify(canceled), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      onTestFinished(() => {
+        seams.client = null;
+        vi.unstubAllGlobals();
+      });
+
+      const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+      seams.client = client;
+      const projects = createProjectsStore(() => client, {
+        onProjectEvent(cb) {
+          onEvent = cb;
+          return () => { onEvent = undefined; };
+        },
+      });
+      projects.load([waiting]);
+
+      const lifecycle = createRoot((dispose) => {
+        onTestFinished(dispose);
+        return createProjectLifecycle({
+          projects,
+          activeProjectId: () => "p1",
+          activeProject: () => projects.byId("p1"),
+          report: seams.report,
+        });
+      });
+
+      const canceling = lifecycle.cancelActiveProjectPromotion();
+      if (eventTiming === "before") {
+        await vi.waitFor(() => expect(finishGet).toBeTypeOf("function"));
+        onEvent?.({ id: "p1", action: "updated", project: canceled });
+        finishGet(new Response(JSON.stringify(waiting), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }));
+      }
+      await canceling;
+      if (eventTiming === "after") {
+        onEvent?.({ id: "p1", action: "updated", project: canceled });
+      }
+
+      expect(seams.report).not.toHaveBeenCalled();
+      expect(projects.byId("p1")?.promotion).toBeNull();
+    },
+  );
+
+  it("does not report cancel or detach as failed when the follow-up refreshProject fails", async () => {
+    vi.clearAllMocks();
+    const base = wireProject("/site", "p1");
+    const waiting = {
+      ...base,
+      promotion: {
+        destination_path: "/target",
+        init_git: false,
+        phase: "queued" as const,
+        waiting_for: "chat" as const,
+        updated_at: "2026-12-26T00:00:00Z",
+      },
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if ((url.endsWith("/v1/projects/p1/promotion") || url.endsWith("/v1/projects/p1/roots/r1")) && init?.method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith("/v1/projects/p1")) {
+        return new Response("unavailable", { status: 503 });
+      }
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    onTestFinished(() => {
+      seams.client = null;
+      vi.unstubAllGlobals();
+    });
+
+    const client = createLycaonClient({ baseUrl: "http://127.0.0.1:8787", apiToken: "token" });
+    seams.client = client;
+    const projects = createProjectsStore(() => client, {
+      onProjectEvent: () => () => undefined,
+    });
+    projects.load([waiting]);
+
+    const lifecycle = createRoot((dispose) => {
+      onTestFinished(dispose);
+      return createProjectLifecycle({
+        projects,
+        activeProjectId: () => "p1",
+        activeProject: () => projects.byId("p1"),
+        report: seams.report,
+      });
+    });
+
+    await lifecycle.cancelActiveProjectPromotion();
+    await expect(lifecycle.detachProjectRoot("p1", "r1")).resolves.toBeUndefined();
+    expect(seams.report).not.toHaveBeenCalled();
   });
 });

@@ -113,11 +113,22 @@ const statBound = 5 * time.Second
 // ErrStatUnanswered reports a path whose filesystem did not answer within the bound.
 var ErrStatUnanswered = errors.New("adapter: filesystem did not answer")
 
+// MountUnanswered treats only a missing entry as absent. A disconnected
+// mount can fail its own stat before the adapter's bound expires.
+func MountUnanswered(err error) bool {
+	return err != nil && !errors.Is(err, fs.ErrNotExist)
+}
+
 // BoundedLstat stats a path that might be a mount root. A connection whose server is stuck never
 // answers, so an unbounded stat would hang the startup path that exists to settle it. The waiting
 // goroutine ends when the connection does.
 func BoundedLstat(path string) (fs.FileInfo, error) {
 	return boundedStat(path, statBound, os.Lstat)
+}
+
+// BoundedLstatIn applies the same dead-mount bound to a held directory.
+func BoundedLstatIn(root *os.Root, name string) (fs.FileInfo, error) {
+	return boundedStat(name, statBound, root.Lstat)
 }
 
 func boundedStat(path string, bound time.Duration, stat func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
@@ -166,7 +177,8 @@ func WriteRecordedConnection(runtimeViewDir string, rec RecordedConnection) erro
 }
 
 // LoadRecordedConnections reads a view's connection identities. A view with none reads
-// as empty; an unreadable file is refused rather than treated as absent.
+// as empty. On failure it returns all readable identities alongside the
+// errors so that startup can still protect their targets.
 func LoadRecordedConnections(runtimeViewDir string) ([]RecordedConnection, error) {
 	dir := filepath.Join(runtimeViewDir, recordedConnectionsDir)
 	entries, err := os.ReadDir(dir)
@@ -177,21 +189,48 @@ func LoadRecordedConnections(runtimeViewDir string) ([]RecordedConnection, error
 		return nil, err
 	}
 	var out []RecordedConnection
+	var failures []error
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+		if !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		rec, err := loadRecordedConnection(filepath.Join(dir, entry.Name()))
+		path := filepath.Join(dir, entry.Name())
+		rec, err := loadRecordedConnection(path)
 		if err != nil {
-			return nil, err
+			failures = append(failures, err)
+			continue
 		}
 		out = append(out, rec)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
-	return out, nil
+	return out, errors.Join(failures...)
+}
+
+// RecheckConnection verifies a known identity without admitting another
+// file that has appeared since startup. Absence cannot prove settlement.
+func RecheckConnection(runtimeViewDir string, rec RecordedConnection) error {
+	path := filepath.Join(runtimeViewDir, recordedConnectionsDir, recordFileName(rec.RootID))
+	now, err := loadRecordedConnection(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if now != rec {
+		return fmt.Errorf("%w: connection identity changed in %s", ErrInvalidConnectionRecord, path)
+	}
+	return nil
 }
 
 func loadRecordedConnection(path string) (RecordedConnection, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return RecordedConnection{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return RecordedConnection{}, fmt.Errorf("%w: %s", ErrInvalidConnectionRecord, path)
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return RecordedConnection{}, err

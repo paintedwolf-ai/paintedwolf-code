@@ -23,7 +23,7 @@ type CriteriaEvaluator func(
 	projectDir string,
 	jobComplete bool,
 	summary string,
-	divergedPaths []string,
+	changes RoundChanges,
 	report *api.WorkerChangeReport,
 ) string
 

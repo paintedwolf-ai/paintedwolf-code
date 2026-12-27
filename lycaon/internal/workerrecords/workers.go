@@ -99,50 +99,53 @@ func (s *Store) CreateWorker(ctx context.Context, actor Actor, op Op, spec Worke
 		return WorkerReceipt{}, err
 	}
 	return run(ctx, s, actor, op, "create_worker", spec, func(q *db.Queries, _ *sql.Tx) (WorkerReceipt, error) {
-		session, err := q.GetWorkerSessionBinding(ctx, actor.SessionID)
-		if db.IsNoRows(err) {
-			return WorkerReceipt{}, ErrInvalidActor
-		}
-		if err != nil {
-			return WorkerReceipt{}, err
-		}
-		if err := checkCreateBindings(ctx, q, actor.SessionID, spec); err != nil {
-			return WorkerReceipt{}, err
-		}
-		name := spec.Name
-		if name == "" {
-			if name, err = derivedName(ctx, q, actor.SessionID, spec.AgentType); err != nil {
-				return WorkerReceipt{}, err
-			}
-		} else if _, err := q.GetWorkerByName(ctx, db.GetWorkerByNameParams{SessionID: actor.SessionID, Name: name}); err == nil {
-			return WorkerReceipt{}, ErrNameTaken
-		} else if !db.IsNoRows(err) {
-			return WorkerReceipt{}, err
-		}
-		id := uuid.Must(uuid.NewV7()).String()
-		now := s.stamp()
-		var runID sql.NullString
-		if spec.WorkflowRunID != "" {
-			runID = nullString(spec.WorkflowRunID)
-		}
-		charter, err := encodeCharter(spec.Charter)
-		if err != nil {
-			return WorkerReceipt{}, err
-		}
-		if err := q.InsertWorker(ctx, db.InsertWorkerParams{
-			ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
-			AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
-			ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
-			LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
-			WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
-			BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
-			FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
-			OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
-		}); err != nil {
-			return WorkerReceipt{}, err
-		}
-		return WorkerReceipt{WorkerID: id, Name: name}, nil
+		return createWorkerRow(ctx, q, s.stamp(), actor, op, spec)
 	})
+}
+
+func createWorkerRow(ctx context.Context, q *db.Queries, now string, actor Actor, op Op, spec WorkerSpec) (WorkerReceipt, error) {
+	session, err := q.GetWorkerSessionBinding(ctx, actor.SessionID)
+	if db.IsNoRows(err) {
+		return WorkerReceipt{}, ErrInvalidActor
+	}
+	if err != nil {
+		return WorkerReceipt{}, err
+	}
+	if err := checkCreateBindings(ctx, q, actor.SessionID, spec); err != nil {
+		return WorkerReceipt{}, err
+	}
+	name := spec.Name
+	if name == "" {
+		if name, err = derivedName(ctx, q, actor.SessionID, spec.AgentType); err != nil {
+			return WorkerReceipt{}, err
+		}
+	} else if _, err := q.GetWorkerByName(ctx, db.GetWorkerByNameParams{SessionID: actor.SessionID, Name: name}); err == nil {
+		return WorkerReceipt{}, ErrNameTaken
+	} else if !db.IsNoRows(err) {
+		return WorkerReceipt{}, err
+	}
+	id := uuid.Must(uuid.NewV7()).String()
+	var runID sql.NullString
+	if spec.WorkflowRunID != "" {
+		runID = nullString(spec.WorkflowRunID)
+	}
+	charter, err := encodeCharter(spec.Charter)
+	if err != nil {
+		return WorkerReceipt{}, err
+	}
+	if err := q.InsertWorker(ctx, db.InsertWorkerParams{
+		ID: id, ProjectID: session.ProjectID, SessionID: actor.SessionID, Name: name,
+		AgentType: spec.AgentType, ScopeMode: spec.ScopeMode, CharterJson: charter,
+		ChildSessionID: nullString(spec.ChildSessionID), DelegationID: nullString(spec.DelegationID),
+		LegID: nullString(spec.LegID), WorkflowRunID: runID, WorkflowPhase: spec.WorkflowPhase,
+		WorkflowWorkID: spec.WorkflowWorkID, BlueprintPath: spec.BlueprintPath,
+		BlueprintRevision: spec.BlueprintRevision, BaseSha: spec.BaseSHA,
+		FilesJson: encodeStringSlice(spec.Files), CriteriaJson: encodeStringSlice(spec.Criteria),
+		OperationID: op.ID, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		return WorkerReceipt{}, err
+	}
+	return WorkerReceipt{WorkerID: id, Name: name}, nil
 }
 
 func normalizeSpec(spec WorkerSpec) WorkerSpec {
@@ -392,36 +395,6 @@ func (s *Store) WithdrawPlannedOfRun(ctx context.Context, runID string) error {
 	return tx.Commit()
 }
 
-// Discard removes a worker that never ran a round, with the receipt of the
-// operation that created it, so a start that failed leaves no worker and no
-// taken name. A worker with a round is refused.
-func (s *Store) Discard(ctx context.Context, actor Actor, created Op, workerID string) error {
-	if err := actor.check(); err != nil {
-		return err
-	}
-	tx, err := s.handle.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	q := s.q.WithTx(tx)
-	w, err := coordinatorWorker(ctx, q, actor, workerID)
-	if err != nil {
-		return err
-	}
-	n, err := q.DeleteRoundlessWorker(ctx, w.ID)
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return ErrRoundUnsettled
-	}
-	if err := q.DeleteWorkerOperation(ctx, strings.TrimSpace(created.ID)); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
 // Self returns the worker whose child session the actor runs in.
 func (s *Store) Self(ctx context.Context, actor Actor) (Worker, error) {
 	if err := actor.check(); err != nil {
@@ -457,12 +430,6 @@ func (s *Store) SetCharter(ctx context.Context, actor Actor, op Op, workerID str
 		}
 		return workerFromRow(w), nil
 	})
-}
-
-// OpenLaneRoots lists the current lane of every open worker, for the host
-// paths that keep branch trees on disk.
-func (s *Store) OpenLaneRoots(ctx context.Context) ([]string, error) {
-	return s.q.ListOpenWorkerLaneRefs(ctx)
 }
 
 // ByWorkflowRun lists all workers bound to runID in creation order.

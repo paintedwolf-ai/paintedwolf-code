@@ -6409,7 +6409,6 @@ export interface components {
             dirty: boolean;
             staged_count: number;
             unstaged_count: number;
-            recent_commits?: string[];
             others: components["schemas"]["BoardGitRepoLine"][];
             others_truncated: number;
             worktree?: components["schemas"]["BoardGitWorktree"];
@@ -9733,6 +9732,20 @@ export interface components {
             /** Format: int64 */
             generation: number;
             parameter_count: number;
+            /**
+             * Format: uuid
+             * @description Chat session of the command that asked.
+             */
+            session_id?: string;
+            /**
+             * Format: uuid
+             * @description Transcript message of the command that asked.
+             */
+            message_id?: string;
+            /** @description Tool call of the command that asked. */
+            tool_call_id?: string;
+            /** @description SQL statement to review when it is not visible in the command itself. */
+            statement?: string;
             impacts: components["schemas"]["DatabaseImpact"][];
         };
         /**
@@ -13909,7 +13922,7 @@ export interface components {
         /** @enum {string} */
         WorkspaceProvisionStrategy: "direct_cow" | "direct_copy";
         /** @enum {string} */
-        WorkspaceNotClonableReason: "roots_span_volumes" | "volume_cannot_clone" | "volume_root_inside_attached_root" | "volume_root_unwritable" | "volume_not_identified" | "placement_folder_not_private" | "volume_ignores_ownership";
+        WorkspaceNotClonableReason: "roots_span_volumes" | "volume_cannot_clone" | "volume_root_inside_attached_root" | "volume_root_unwritable" | "volume_not_identified" | "placement_folder_not_private" | "placement_folder_unrecognized" | "volume_ignores_ownership";
         WorkspacePreparation: {
             strategy?: components["schemas"]["WorkspaceProvisionStrategy"];
             /** @enum {string} */
@@ -17793,7 +17806,7 @@ export interface components {
          * @description Derived workspace state for this worker.
          * @enum {string}
          */
-        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering";
+        WorkerRosterWorkspaceState: "shared" | "retained" | "preparing" | "refreshed" | "reset" | "recovering" | "unreadable";
         OverlayMergeSharedPath: {
             path: string;
             /** @description Handles of the pending results that change this path. */

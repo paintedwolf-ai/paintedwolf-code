@@ -222,11 +222,11 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 			},
 			"subject-with-cp": {
-				ID: "subject-with-cp", ProjectID: proj.ID, WorkspaceRoot: subjectBranch,
+				ID: "subject-with-cp", ProjectID: proj.ID, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: subjectBranch},
 				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 			},
 			"subject-no-cp": {
-				ID: "subject-no-cp", ProjectID: proj.ID, WorkspaceRoot: noCPBranch,
+				ID: "subject-no-cp", ProjectID: proj.ID, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: noCPBranch},
 				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 			},
 			"reviewer-ok": {

@@ -124,12 +124,15 @@ type idAllocator struct {
 }
 
 type viewState struct {
-	released     bool
-	nsGen        uint64
-	dirtySeq     uint64
-	seq          idAllocator
-	nodesByID    map[NodeID]*privateNode
-	originIndex  map[NodeID]NodeID
+	released    bool
+	nsGen       uint64
+	dirtySeq    uint64
+	seq         idAllocator
+	nodesByID   map[NodeID]*privateNode
+	originIndex map[NodeID]NodeID
+	// keptIDs gives an object the host took over into a private repository the identity it had in the
+	// view, by the one its place on the host has: a client may still hold a handle to it.
+	keptIDs      map[NodeID]NodeID
 	pathIndex    map[QualifiedPath]NodeID
 	transient    map[QualifiedPath]struct{}
 	lowerDirMod  map[QualifiedPath]time.Time
@@ -147,6 +150,15 @@ type viewState struct {
 	pendingPaths map[QualifiedPath]struct{}
 	pendingNodes map[NodeID]struct{}
 	pendingOps   []JournalOperation
+	// orphans are backing files no name reaches any more. They go once the record that says so is
+	// written, so the log never names bytes that are gone.
+	orphans []backingOrphan
+}
+
+// backingOrphan is a node's working file or, without a node, the copy of a base.
+type backingOrphan struct {
+	node *privateNode
+	name string
 }
 
 type nodeFlags struct {
@@ -159,7 +171,9 @@ type nodeFlags struct {
 	backingName     string
 	backingPath     string
 	gitHostPath     string
-	linkTarget      string
+	// gitHostFile is what the log says lay at gitHostPath, until resuming has compared it.
+	gitHostFile *hostFile
+	linkTarget  string
 }
 
 func markDirtyBackingFileLocked(c *Core, path string) {
@@ -280,25 +294,30 @@ func newCore(cfg Config) (*Core, error) {
 		backing:  backing,
 		roots:    roots,
 		counters: counters,
-		state: &viewState{
-			nodesByID:         make(map[NodeID]*privateNode),
-			originIndex:       make(map[NodeID]NodeID),
-			pathIndex:         make(map[QualifiedPath]NodeID),
-			transient:         make(map[QualifiedPath]struct{}),
-			lowerDirMod:       make(map[QualifiedPath]time.Time),
-			deletedPaths:      make(map[QualifiedPath]deletedState),
-			spellings:         spellingIndex{},
-			basesByPath:       make(map[QualifiedPath]BaseCapture),
-			handles:           make(map[HandleID]*openHandle),
-			dirCookies:        make(map[uint64]dirCookieState),
-			dirtyBackingFiles: make(map[string]uint64),
-			foldings:          roots.foldings(),
-			pendingPaths:      map[QualifiedPath]struct{}{},
-			pendingNodes:      map[NodeID]struct{}{},
-		},
-		barrier: barrier,
-		wal:     &workingLog{backing: backing, records: &counters.workingLogRecords},
+		state:    newViewState(roots.foldings()),
+		barrier:  barrier,
+		wal:      &workingLog{backing: backing, records: &counters.workingLogRecords},
 	}, nil
+}
+
+func newViewState(foldings map[string]NameFolding) *viewState {
+	return &viewState{
+		nodesByID:         make(map[NodeID]*privateNode),
+		originIndex:       make(map[NodeID]NodeID),
+		keptIDs:           make(map[NodeID]NodeID),
+		pathIndex:         make(map[QualifiedPath]NodeID),
+		transient:         make(map[QualifiedPath]struct{}),
+		lowerDirMod:       make(map[QualifiedPath]time.Time),
+		deletedPaths:      make(map[QualifiedPath]deletedState),
+		spellings:         spellingIndex{},
+		basesByPath:       make(map[QualifiedPath]BaseCapture),
+		handles:           make(map[HandleID]*openHandle),
+		dirCookies:        make(map[uint64]dirCookieState),
+		dirtyBackingFiles: make(map[string]uint64),
+		foldings:          foldings,
+		pendingPaths:      map[QualifiedPath]struct{}{},
+		pendingNodes:      map[NodeID]struct{}{},
+	}
 }
 
 func openBackingWorkspace(rootDir string) (*backingWorkspace, error) {
@@ -310,6 +329,10 @@ func openBackingWorkspace(rootDir string) (*backingWorkspace, error) {
 			return nil, fmt.Errorf("layeredfs: create backing dir %s: %w", d, err)
 		}
 	}
+	return openBackingDirectories(workDir, baseDir, journalDir)
+}
+
+func openBackingDirectories(workDir, baseDir, journalDir string) (*backingWorkspace, error) {
 	workFile, err := openDirNoFollow(workDir)
 	if err != nil {
 		return nil, err

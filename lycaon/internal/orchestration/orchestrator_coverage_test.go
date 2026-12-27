@@ -176,10 +176,10 @@ func TestSetupPipelineBatchBranches(t *testing.T) {
 	testutil.FailErr(t, "seed batch", err)
 
 	state := &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string), workflowRunID: "wf-seed"}
-	batchID, err := orch.setupPipelineBatch(ctx, RunRequest{
+	batchID, err := orch.ensurePipelineBatch(ctx, RunRequest{
 		Input: map[string]any{"batch_id": seeded.ID},
-	}, "sess-dep", projectDir, stages, state)
-	testutil.FailErr(t, "orch.setupPipelineBatch failed", err)
+	}, "", "sess-dep", projectDir, stages, state)
+	testutil.FailErr(t, "orch.ensurePipelineBatch failed", err)
 	if batchID != seeded.ID {
 		t.Fatalf("batch_id = %q want %q", batchID, seeded.ID)
 	}
@@ -188,16 +188,16 @@ func TestSetupPipelineBatchBranches(t *testing.T) {
 	}
 
 	state = &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string)}
-	_, err = orch.setupPipelineBatch(ctx, RunRequest{}, "sess-dep", projectDir, allStages, state)
+	_, err = orch.ensurePipelineBatch(ctx, RunRequest{}, "", "sess-dep", projectDir, allStages, state)
 	if err == nil {
 		t.Fatal("expected unit count mismatch error for existing batch")
 	}
 
 	state = &runState{stageUnits: make(map[string]string), completed: make(map[string]bool), outputs: make(map[string]string)}
-	batchID, err = orch.setupPipelineBatch(ctx, RunRequest{
+	batchID, err = orch.ensurePipelineBatch(ctx, RunRequest{
 		Topology: TopologySpec{Task: "new"},
 		Input:    map[string]any{"project_id": testdbseed.DefaultProjectID, "project_dir": projectDir},
-	}, "sess-new", projectDir, stages, state)
+	}, "", "sess-new", projectDir, stages, state)
 	testutil.FailErr(t, "orch.setupPipelineBatch failed", err)
 	if batchID == "" || len(state.stageUnits) != 1 {
 		t.Fatalf("created batch = %q units = %v", batchID, state.stageUnits)

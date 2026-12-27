@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -210,8 +209,8 @@ func (e *SymbolExecutor) searchProject(ctx context.Context, leg *search.SymbolPl
 				return false
 			}
 			defer func() { _ = r.Close() }()
-			info, err := r.Lstat(filepath.FromSlash(relPath))
-			if err != nil {
+			info, err := declindex.LstatInRoot(r, filepath.FromSlash(relPath))
+			if err != nil || !info.Mode().IsRegular() {
 				return false
 			}
 			return sourcecatalog.FileRevisionKey(info) == revisionKey
@@ -392,8 +391,7 @@ func indexedDeclarationsForProject(projectID string, scope sourcecatalog.FileSco
 				return nil, false, err
 			}
 			if res.Incomplete {
-				// Scanning again helps neither a running scan nor an unproven folder.
-				if onColdRoot != nil && !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming) && !slices.Contains(res.IncompleteReasons, declindex.ReasonUnproven) {
+				if onColdRoot != nil && res.ScanCouldHelp() {
 					onColdRoot(catRoot)
 				}
 				return nil, false, nil
