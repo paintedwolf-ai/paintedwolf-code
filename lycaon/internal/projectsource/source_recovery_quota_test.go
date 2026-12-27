@@ -176,3 +176,22 @@ func TestRecoveryFrom102Discard(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryRechecksUnconfirmedQuotaDecision(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprint(memory), func(t *testing.T) {
+			s, p, reclaim := movedQuotaFixture(t, memory)
+			id, _ := moveQuotaFile(t, s, p, "saved")
+			// Interrupt after marking history but before marking the journal.
+			if memory {
+				s.History.history[id].UndoPlan.NativeTrash.Reclaiming = true
+			} else {
+				_, err := s.Journal.db.ExecContext(t.Context(), "UPDATE source_history_entries SET undo_plan_json=json_set(undo_plan_json,'$.native_trash.reclaiming',json('true')) WHERE id=?", id)
+				testutil.FailErr(t, "mark history only", err)
+			}
+			testutil.FailErr(t, "reconsider current quota", reclaim())
+			undoHistoryHead(t, s, p, id)
+			assertSourceHistoryFile(t, p.Roots[0].Path, "saved", "saved")
+		})
+	}
+}
