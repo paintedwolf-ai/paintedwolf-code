@@ -236,19 +236,23 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 			}
 		}
 		if history {
-			if s.comparison == nil {
-				comparison := make(map[string][][]any)
-				if err := s.compare(ctx, comparison); err != nil {
+			comparison := s.comparison
+			if comparison == nil {
+				comparison = make(map[string][][]any)
+				cache, err := s.compare(ctx, comparison)
+				if err != nil {
 					return relation.Snapshot{}, err
 				}
-				s.comparison = comparison
+				if cache {
+					s.comparison = comparison
+				}
 			}
 			if s.base != nil {
 				if err := s.base.Validate(ctx); err != nil {
 					return relation.Snapshot{}, err
 				}
 			}
-			for name, values := range s.comparison {
+			for name, values := range comparison {
 				if name == "coverage" || name == "diagnostics" {
 					rows[name] = append(slices.Clone(rows[name]), values...)
 				} else if want[name] {

@@ -5,8 +5,10 @@ import (
 	"errors"
 
 	"github.com/lycaon/lycaon/internal/git"
+	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/sourcegraph/graph"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 type historyView struct {
@@ -23,16 +25,32 @@ func (v *DatabaseView) Base(ctx context.Context) (graph.View, error) {
 	if v.history != nil {
 		return v.history, v.history.Validate(ctx)
 	}
-	if v.Memory == nil || v.Boundary.AssertReadScope(ctx, v.Root.Path, ".git", v.Tools.ProfileID()) != nil {
-		return nil, errors.New("repository history unavailable")
+	if v.Boundary == nil {
+		return nil, graph.ErrHistoryWithheld
+	}
+	if err := v.Boundary.AssertReadScope(ctx, v.Root.Path, ".git", v.Tools.ProfileID()); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		return nil, errors.Join(graph.ErrHistoryWithheld, err)
+	}
+	if v.Memory == nil {
+		return nil, workspace.ErrUnavailable
 	}
 	release, err := v.Memory.Reserve(ctx, 5*graph.MaxFileBytes)
 	if err != nil {
+		var limit *toolcontract.ProgramMemoryLimitError
+		if errors.As(err, &limit) {
+			return nil, errors.Join(graph.ErrLimit, err)
+		}
 		return nil, err
 	}
 	tree, err := git.OpenLocalTree(v.Root.Path, graph.MaxFileBytes)
 	if err != nil {
 		release()
+		if errors.Is(err, git.ErrNoLocalHistory) {
+			return nil, errors.Join(graph.ErrNoHistory, err)
+		}
 		return nil, err
 	}
 	v.ensureScope()
