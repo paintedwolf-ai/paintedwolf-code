@@ -578,7 +578,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
-			reschedule = false
+			reschedule = !l.HasPendingLoopWakes(sessionID)
 			return
 		}
 	}
