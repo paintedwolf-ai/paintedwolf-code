@@ -157,3 +157,24 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 		})
 	}
 }
+
+func TestRemainingResultOrdersOnlyUnfinishedPaths(t *testing.T) {
+	assessment := PromoteAssessment{CleanPaths: []string{"saved", "left"}}
+	for _, path := range assessment.CleanPaths {
+		ids := []string{"sibling-" + path}
+		assessment.addPathOrder(PromotePathOrder{Path: path, overlaps: ids, Order: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: ids})
+	}
+	out := api.WorkerMergeResult{Applied: []string{"saved"}, Status: api.WorkerMergeStatusPending}
+	remaining := remainingPromoteWork(assessment, out.Applied)
+	testutil.FailErr(t, "prepare remaining result", fillMergeResult(t.Context(), &out, remaining, promoteOutputOpts{}))
+	cache := promotionstate.New()
+	svc := MergeService{Reconcile: cache, Names: namer{"sibling-left": {Handle: "next"}}}
+	svc.recordPromoteOutput(t.Context(), "chat", "selected", &out, wholeResult)
+	order, _, blocked, clean, _, ok := cache.OverlayPreviewSnapshot("chat", "selected")
+	if !ok || order != api.WorkerPromoteOrderCleanIfFirst || !slices.Equal(blocked, []string{"sibling-left"}) || !slices.Equal(clean, []string{"left"}) {
+		t.Fatalf("remaining plan order %q, blocked by %v, clean %v", order, blocked, clean)
+	}
+	if !slices.Equal(out.BlockedBy, []string{"next"}) || !slices.Equal(out.OverlapOverlayIDs, out.BlockedBy) || out.SiblingsUnread != nil {
+		t.Fatalf("remaining overlaps %v, blocked by %v, gaps %+v", out.OverlapOverlayIDs, out.BlockedBy, out.SiblingsUnread)
+	}
+}

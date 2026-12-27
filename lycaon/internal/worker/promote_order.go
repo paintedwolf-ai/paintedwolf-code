@@ -11,6 +11,7 @@ import (
 
 // PromotePathOrder is per-path merge ordering relative to pending sibling overlays.
 type PromotePathOrder struct {
+	overlaps         []string
 	Path             string
 	Order            api.WorkerPromoteOrderKind
 	PromoteAfter     []string
@@ -182,7 +183,6 @@ func enrichAssessmentPromoteOrders(
 		if len(ids) == 0 {
 			return
 		}
-		assessment.OverlapJobIDs = idset.UnionSorted(assessment.OverlapJobIDs, ids)
 		if conflict != nil {
 			conflict.OverlapJobIDs = ids
 		}
@@ -197,7 +197,8 @@ func enrichAssessmentPromoteOrders(
 			}
 			order = computePathPromoteOrder(ctx, siblings, promote, rel, baseline, verdict, ids)
 		}
-		assessment.PathOrders = append(assessment.PathOrders, order)
+		order.overlaps = ids
+		assessment.addPathOrder(order)
 	}
 	for _, path := range assessment.CleanPaths {
 		add(path, nil)
@@ -207,6 +208,11 @@ func enrichAssessmentPromoteOrders(
 	}
 	assessment.unreadSiblings = idset.UnionSorted(nil, siblings.unread)
 	return ctx.Err()
+}
+
+func (assessment *PromoteAssessment) addPathOrder(order PromotePathOrder) {
+	assessment.OverlapJobIDs = idset.UnionSorted(assessment.OverlapJobIDs, order.overlaps)
+	assessment.PathOrders = append(assessment.PathOrders, order)
 }
 
 func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
@@ -223,10 +229,12 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 // Settle advice while dependencies still name jobs, before the plan and tool
 // take their separate projections. A path can have stronger evidence than the
 // result as a whole, but unread siblings limit both.
-func settlePromoteOrder(out *api.WorkerMergeResult) {
+func settlePromoteOrder(out *api.WorkerMergeResult, scope promoteScope) {
 	out.PromoteAfter, out.BlockedBy = nil, nil
 	if out.SiblingsUnread != nil {
-		out.PromoteOrder = api.WorkerPromoteOrderSequential
+		if scope == wholeResult {
+			out.PromoteOrder = api.WorkerPromoteOrderSequential
+		}
 		for i := range out.PathStatus {
 			row := &out.PathStatus[i]
 			if row.PromoteOrder != "" {
@@ -236,7 +244,7 @@ func settlePromoteOrder(out *api.WorkerMergeResult) {
 		}
 		return
 	}
-	if len(out.OverlapJobIDs) == 0 {
+	if scope == fileSelection || len(out.OverlapJobIDs) == 0 {
 		return
 	}
 	out.PromoteOrder = api.WorkerPromoteOrderSequential

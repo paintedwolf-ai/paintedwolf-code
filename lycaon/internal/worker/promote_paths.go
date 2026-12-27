@@ -23,6 +23,28 @@ import (
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
+type promoteScope uint8
+
+const (
+	wholeResult promoteScope = iota
+	fileSelection
+)
+
+// Compare the expanded paths, so an explicit list or a folder covering every
+// change is assessed as a whole result.
+func scopeOfPaths(changed, selected []string) promoteScope {
+	chosen := make(map[string]bool, len(selected))
+	for _, path := range selected {
+		chosen[path] = true
+	}
+	for _, path := range changed {
+		if !chosen[path] {
+			return fileSelection
+		}
+	}
+	return wholeResult
+}
+
 func mergeComplete(assessment PromoteAssessment) bool {
 	return len(assessment.CleanPaths) == 0 && len(assessment.Conflicts) == 0
 }
@@ -43,8 +65,12 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 		deleted[p] = struct{}{}
 	}
 	out := PromoteAssessment{
-		OverlapJobIDs:  assessment.OverlapJobIDs,
 		unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread,
+	}
+	for _, order := range assessment.PathOrders {
+		if _, ok := done[order.Path]; !ok {
+			out.addPathOrder(order)
+		}
 	}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := done[p]; !ok {
