@@ -39,20 +39,7 @@ type Change struct {
 	FileType os.FileMode // Mode type bits, from the baseline for a deletion.
 }
 
-// Changes compares metadata without loading the complete manifest into memory.
-func (r *Reader) Changes(ctx context.Context, roots []projectroot.RootRef, branch string) ([]string, error) {
-	changes, err := r.ChangeSet(ctx, roots, branch)
-	if err != nil {
-		return nil, err
-	}
-	paths := make([]string, 0, len(changes))
-	for _, change := range changes {
-		paths = append(paths, change.Path)
-	}
-	return paths, nil
-}
-
-// ChangeSet is Changes with each path's kind, sorted by display path.
+// ChangeSet compares each entry with its baseline and sorts changes by display path.
 func (r *Reader) ChangeSet(ctx context.Context, roots []projectroot.RootRef, branch string) ([]Change, error) {
 	var changes []Change
 	err := r.eachChange(ctx, roots, branch, func(change Change) error {

@@ -6,7 +6,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 	"time"
 
@@ -206,10 +205,13 @@ func changedPaths(t *testing.T, baselinePath, branch string) []string {
 	reader, err := workspacebaseline.Open(t.Context(), baselinePath, workspacebaseline.ContentStore(baselinePath))
 	testutil.FailErr(t, "open baseline", err)
 	defer func() { _ = reader.Close() }()
-	changed, err := reader.Changes(t.Context(), singleRoots(), branch)
+	changed, err := reader.ChangeSet(t.Context(), singleRoots(), branch)
 	testutil.FailErr(t, "changes", err)
-	sort.Strings(changed)
-	return changed
+	paths := make([]string, len(changed))
+	for i, change := range changed {
+		paths[i] = change.Path
+	}
+	return paths
 }
 
 func assertBody(t *testing.T, path, want string) {
