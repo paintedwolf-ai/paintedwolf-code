@@ -138,14 +138,58 @@ func (c *CoordinatorImpl) Query(ctx context.Context, req QueryRequest) (*api.Sca
 	return c.findings.attachFixedSince(ctx, scan, req, out)
 }
 
-func QuerySecurityFindings(scanID string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req QueryRequest) (*api.ScanQueryResponse, error) {
-	if req.ScanID == "" {
-		req.ScanID = scanID
-	}
+// FilterAndDedupeFindings applies req's filters and optional per-scope dedupe
+// without pagination clamping.
+func FilterAndDedupeFindings(findings []api.SecurityFinding, req QueryRequest) []api.SecurityFinding {
 	filtered := FilterFindings(findings, req)
 	if req.Dedupe {
 		filtered = dedupeQueryFindings(filtered)
 	}
+	return filtered
+}
+
+// GuidanceForFindings returns guidance rows whose location/rule match any
+// finding in findings.
+func GuidanceForFindings(findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
+	return nonNilGuidance(guidanceForFindings(findings, guidance))
+}
+
+// ResolveQueryPage validates req's cursor against the full query scope and
+// returns the [start, end) window, truncation flag, and next cursor for a
+// collection of length total.
+func ResolveQueryPage(req QueryRequest, total int) (start, end int, truncated bool, nextCursor string, err error) {
+	scope := queryScope(req)
+	offset := max(req.Offset, 0)
+	if req.Cursor != "" {
+		dec, err := scanQueryPages.Decode(req.Cursor, scope)
+		if err != nil {
+			return 0, 0, false, "", err
+		}
+		offset = max(dec, 0)
+	}
+	limit := req.Limit
+	if limit <= 0 {
+		limit = scancfg.DefaultAgentBudget().MaxQueryResults
+	}
+	limit = min(limit, maxQueryPageSize)
+	start = min(offset, total)
+	end = min(start+limit, total)
+	truncated = end < total
+	if truncated {
+		token, err := scanQueryPages.Encode(scope, end)
+		if err != nil {
+			return 0, 0, false, "", err
+		}
+		nextCursor = token
+	}
+	return start, end, truncated, nextCursor, nil
+}
+
+func QuerySecurityFindings(scanID string, findings []api.SecurityFinding, guidance []api.ScanGuidanceSummary, req QueryRequest) (*api.ScanQueryResponse, error) {
+	if req.ScanID == "" {
+		req.ScanID = scanID
+	}
+	filtered := FilterAndDedupeFindings(findings, req)
 	matchedGuidance := guidanceForFindings(filtered, guidance)
 	return paginateQueryResponse(scanID, filtered, matchedGuidance, req)
 }

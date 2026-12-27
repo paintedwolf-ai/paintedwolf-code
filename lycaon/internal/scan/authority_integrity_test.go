@@ -68,7 +68,7 @@ func TestIncrementalBaseBreaksTimestampTiesByAdmission(t *testing.T) {
 		testutil.FailErr(t, "store base rollup", store.tx.queries.PutFindingRollup(t.Context(), db.PutFindingRollupParams{
 			FindingSetID: id, RollupJson: string(rollup),
 		}))
-		testutil.FailErr(t, "refresh base assessment", refreshAssessmentRollup(t.Context(), store.tx.queries, record.AssessmentID))
+		testutil.FailErr(t, "refresh base assessment", refreshAssessmentRollup(t.Context(), store.tx.db, store.tx.queries, store.Series, record.AssessmentID))
 	}
 	increment := authorityScan("increment", "assessment-increment", root, "snapshot-next", "sast", api.ScanTargetPaths, nil)
 	testutil.FailErr(t, "insert incremental scan", store.Runs.Insert(t.Context(), increment, []string{"changed.go"}, "snapshot-base"))

@@ -246,13 +246,17 @@ func compareAssessmentMembers(ctx context.Context, comparer ScanComparer, previo
 	if comparer == nil || len(previous) == 0 || len(current) == 0 {
 		return nil, false
 	}
-	byScanner := make(map[string]api.CodeScan, len(previous))
+	type memberKey struct {
+		canonicalPath string
+		scannerID     string
+	}
+	byMember := make(map[memberKey]api.CodeScan, len(previous))
 	for _, baseline := range previous {
-		byScanner[baseline.ScannerID] = baseline
+		byMember[memberKey{canonicalPath: baseline.CanonicalPath, scannerID: baseline.ScannerID}] = baseline
 	}
 	responses := make([]*scan.Comparison, 0, len(current))
 	for _, candidate := range current {
-		baseline, found := byScanner[candidate.ScannerID]
+		baseline, found := byMember[memberKey{canonicalPath: candidate.CanonicalPath, scannerID: candidate.ScannerID}]
 		if !found {
 			return nil, false
 		}

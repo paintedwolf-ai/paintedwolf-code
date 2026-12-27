@@ -65,6 +65,13 @@ ON CONFLICT (old_set_id, new_set_id) DO NOTHING;
 SELECT board_json FROM scan_comparisons
 WHERE old_set_id = sqlc.arg(old_set_id) AND new_set_id = sqlc.arg(new_set_id);
 
+-- name: SetAssessmentComplete :exec
+UPDATE security_assessments
+SET is_complete = sqlc.arg(is_complete)
+WHERE id = sqlc.arg(assessment_id);
+
+-- RefreshAssessmentComplete updates is_complete for non-full-pass (delta)
+-- assessments only; full-pass assessments take completeness from FullPass.
 -- name: RefreshAssessmentComplete :exec
 UPDATE security_assessments SET is_complete =
   json_array_length(required_scanners_json) > 0 AND NOT EXISTS (
@@ -85,7 +92,64 @@ UPDATE security_assessments SET is_complete =
   )
 WHERE id = sqlc.arg(assessment_id);
 
+-- name: ScanAssessmentCanonicalPaths :many
+SELECT DISTINCT a.canonical_path
+FROM assessment_scan_bindings b
+JOIN security_assessments a ON a.id = b.assessment_id
+WHERE b.scan_id = sqlc.arg(scan_id)
+ORDER BY a.canonical_path;
+
+-- BoardAssessmentCandidates shortlists the newest attempt and two newest
+-- complete assessments for one canonical_path using the canonical_path indexes,
+-- excluding full passes that cover any folder outside allowed_paths_json before LIMIT.
 -- name: BoardAssessmentCandidates :many
+WITH input AS (
+ SELECT CAST(sqlc.arg(allowed_paths_json) AS TEXT) AS allowed_json
+), allowed AS (
+ SELECT CAST(entry.value AS TEXT) AS canonical_path
+ FROM input, json_each(input.allowed_json) AS entry
+ WHERE entry.type = 'text' AND CAST(entry.value AS TEXT) != ''
+), latest AS (
+ SELECT a.id FROM security_assessments a
+ WHERE a.canonical_path = sqlc.arg(canonical_path)
+   AND NOT EXISTS (
+     SELECT 1 FROM security_full_passes p
+     WHERE p.id = a.id
+       AND json_valid(p.required_roots_json)
+       AND json_type(p.required_roots_json) = 'array'
+       AND EXISTS (
+         SELECT 1 FROM json_each(p.required_roots_json) rr
+         WHERE rr.type = 'object'
+           AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
+           AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
+       )
+   )
+ ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1
+), complete AS (
+ SELECT b.id FROM security_assessments b
+ WHERE b.canonical_path = sqlc.arg(canonical_path) AND b.is_complete = 1
+   AND NOT EXISTS (
+     SELECT 1 FROM security_full_passes p
+     WHERE p.id = b.id
+       AND json_valid(p.required_roots_json)
+       AND json_type(p.required_roots_json) = 'array'
+       AND EXISTS (
+         SELECT 1 FROM json_each(p.required_roots_json) rr
+         WHERE rr.type = 'object'
+           AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != ''
+           AND CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) NOT IN (SELECT canonical_path FROM allowed)
+       )
+   )
+ ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
+)
+SELECT c.id, c.required_scanners_json, c.created_at, CAST(c.rowid AS INTEGER) AS admission_order
+FROM security_assessments c
+WHERE c.id IN (SELECT latest.id FROM latest UNION SELECT complete.id FROM complete)
+ORDER BY c.created_at DESC, c.rowid DESC;
+
+-- ComparisonAssessmentCandidates shortlists assessments for pair precomputation
+-- by assessment canonical_path using the canonical_path indexes.
+-- name: ComparisonAssessmentCandidates :many
 WITH latest AS (
  SELECT a.id FROM security_assessments a WHERE a.canonical_path = sqlc.arg(canonical_path)
  ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1

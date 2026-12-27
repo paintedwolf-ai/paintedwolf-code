@@ -3,6 +3,7 @@ package board
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -443,5 +444,41 @@ func TestSnapshotBuilderBuildEnrichesActiveReservations(t *testing.T) {
 	testutil.FailErr(t, "Build", err)
 	if got := packboard.ReservationsFromSnapshot(*snap); len(got) != 1 || got[0].Path != "pkg/foo.go" || got[0].JobID != "job-a" {
 		t.Fatalf("reservations = %#v", got)
+	}
+}
+
+type recordingBoardComparer struct {
+	pairs [][2]string
+}
+
+func (r *recordingBoardComparer) BoardComparison(_ context.Context, oldScan, newScan api.CodeScan) (*scan.Comparison, error) {
+	if oldScan.CanonicalPath != newScan.CanonicalPath || oldScan.ScannerID != newScan.ScannerID {
+		return nil, fmt.Errorf("mismatched pair: %s/%s vs %s/%s", oldScan.CanonicalPath, oldScan.ScannerID, newScan.CanonicalPath, newScan.ScannerID)
+	}
+	r.pairs = append(r.pairs, [2]string{oldScan.ID, newScan.ID})
+	return &scan.Comparison{OldScanID: oldScan.ID, NewScanID: newScan.ID}, nil
+}
+
+func TestCompareAssessmentMembersPairsByFolderAndScanner(t *testing.T) {
+	previous := []api.CodeScan{
+		{ID: "p1-a", CanonicalPath: "/repo/a", ScannerID: "sast"},
+		{ID: "p1-b", CanonicalPath: "/repo/b", ScannerID: "sast"},
+	}
+	current := []api.CodeScan{
+		{ID: "p2-b", CanonicalPath: "/repo/b", ScannerID: "sast"},
+		{ID: "p2-a", CanonicalPath: "/repo/a", ScannerID: "sast"},
+	}
+	comparer := &recordingBoardComparer{}
+	responses, ok := compareAssessmentMembers(t.Context(), comparer, previous, current)
+	if !ok || len(responses) != 2 {
+		t.Fatalf("compareAssessmentMembers = ok:%t len:%d, want true and 2", ok, len(responses))
+	}
+	want := [][2]string{{"p1-b", "p2-b"}, {"p1-a", "p2-a"}}
+	if len(comparer.pairs) != len(want) || comparer.pairs[0] != want[0] || comparer.pairs[1] != want[1] {
+		t.Fatalf("paired comparisons = %v, want %v", comparer.pairs, want)
+	}
+	// Missing folder in previous must not pair by scanner alone.
+	if _, ok := compareAssessmentMembers(t.Context(), comparer, previous[:1], current); ok {
+		t.Fatal("compareAssessmentMembers paired unmatched folder by scanner alone")
 	}
 }

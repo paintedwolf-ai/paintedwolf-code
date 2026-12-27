@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/policycode"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/internal/workcount"
 	"github.com/lycaon/lycaon/pkg/api"
 	"github.com/lycaon/lycaon/pkg/literaljson"
@@ -19,6 +18,7 @@ import (
 // Unstarted full-pass members have no scan; PassPhase explains their state.
 type ScanPackPerScan struct {
 	ScanID                string                   `json:"scan_id,omitempty"`
+	RootID                string                   `json:"root_id,omitempty"`
 	ScannerID             string                   `json:"scanner_id,omitempty"`
 	PassPhase             api.FullPassMemberPhase  `json:"pass_phase,omitempty"`
 	Categories            []api.ScanCategory       `json:"categories,omitempty"`
@@ -38,16 +38,23 @@ type ScanPackPerScan struct {
 	Guidance []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
 }
 
+type ScanPackUncoveredRoot struct {
+	RootID            string             `json:"root_id"`
+	MissingCategories []api.ScanCategory `json:"missing_categories"`
+}
+
 type ScanPackToolResult struct {
 	PassID          string                    `json:"pass_id,omitempty"`
 	ScanIDs         []string                  `json:"scan_ids"`
 	PerScan         []ScanPackPerScan         `json:"per_scan"`
 	Status          api.CodeScanStatus        `json:"status"`
+	CoverageStatus  api.ScanCoverageStatus    `json:"coverage_status,omitempty"`
+	UncoveredRoots  []ScanPackUncoveredRoot   `json:"uncovered_roots,omitempty"`
 	FindingsCount   int                       `json:"findings_count,omitempty"`
 	Error           string                    `json:"error,omitempty"`
 	GuidancePreview []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
 	FindingsStored  int                       `json:"findings_stored,omitempty"`
-	Findings        []api.SecurityFinding     `json:"findings,omitempty"`
+	Findings        []ScanPackFinding         `json:"findings,omitempty"`
 	Message         string                    `json:"message,omitempty"`
 	WaitTimedOut    bool                      `json:"wait_timed_out,omitempty"`
 }
@@ -73,49 +80,174 @@ func (v ResultViews) scanPackReceipt(ctx context.Context, scanIDs []string, opti
 
 // Include unstarted members; aggregate results only after every member finishes.
 func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass, options ReceiptOptions) (string, error) {
-	out := ScanPackToolResult{ScanIDs: pass.ScanIDs(), PerScan: []ScanPackPerScan{}}
-	if len(out.ScanIDs) > 0 {
-		started, err := v.scanPackResult(ctx, out.ScanIDs, options)
-		if err != nil {
-			return "", err
-		}
-		out = started
+	rootIDs := passRootIDMap(pass.RequiredRoots)
+	out := ScanPackToolResult{
+		PassID:  pass.ID,
+		ScanIDs: pass.ScanIDs(),
+		PerScan: make([]ScanPackPerScan, 0, len(pass.Members)),
 	}
-	out.PassID = pass.ID
-	waiting := false
-	var missing []string
+	var (
+		missing       []string
+		records       []*api.CodeScan
+		anyFailed     bool
+		errMsg        string
+		totalFindings int
+	)
 	for _, member := range pass.Members {
+		rootID := rootIDForPath(rootIDs, member.CanonicalPath)
 		switch member.Phase {
 		case api.FullPassMemberWaitingForScanner, api.FullPassMemberWaitingForPass:
-			waiting = true
 			out.PerScan = append(out.PerScan, ScanPackPerScan{
-				ScannerID: member.ScannerID, Status: api.CodeScanStatusPending, PassPhase: member.Phase,
+				RootID: rootID, ScannerID: member.ScannerID, Status: api.CodeScanStatusPending, PassPhase: member.Phase,
 			})
 		case api.FullPassMemberNotStarted:
 			missing = append(missing, member.ScannerID)
 			out.PerScan = append(out.PerScan, ScanPackPerScan{
-				ScannerID: member.ScannerID, Status: api.CodeScanStatusCanceled, PassPhase: member.Phase,
+				RootID: rootID, ScannerID: member.ScannerID, Status: api.CodeScanStatusCanceled, PassPhase: member.Phase,
 			})
 		case api.FullPassMemberStarted:
+			if member.Scan == nil {
+				out.PerScan = append(out.PerScan, ScanPackPerScan{
+					RootID: rootID, ScannerID: member.ScannerID, Status: api.CodeScanStatusPending,
+				})
+				continue
+			}
+			rec := member.Scan
+			records = append(records, rec)
+			row, failed, recErr, err := perScanRowFromScan(rec, rootID, options.full)
+			if err != nil {
+				return "", err
+			}
+			totalFindings += rec.FindingsCount
+			if failed {
+				anyFailed = true
+				if recErr != "" {
+					errMsg = recErr
+				}
+			}
+			out.PerScan = append(out.PerScan, row)
 		}
 	}
-	switch {
-	case waiting:
+	out.FindingsCount = totalFindings
+	if !pass.Finished() {
 		out.Status = api.CodeScanStatusPending
-		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
 		if options.waitTimedOut {
 			out.WaitTimedOut = true
 			out.Message = "scan wait timed out; the full pass continues in the background. Wait with a scan_done condition, then call scan_summary with this pass_id. Do not re-run scan_pack for the same scope."
 		} else {
 			out.Message = "full pass requested; its scanners start together once each has finished earlier work. Wait with a scan_done condition, then call scan_summary with this pass_id for its scan_ids and cross-engine aggregate. Do not re-run scan_pack for the same scope."
 		}
+		return encodeScanPackResult(out)
+	}
+	out.UncoveredRoots = uncoveredPassRoots(pass.RequiredRoots)
+	switch {
 	case len(missing) > 0:
 		out.Status = api.CodeScanStatusFailed
-		out.FindingsStored, out.Findings, out.GuidancePreview = 0, nil, nil
 		out.Error = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missing, ", "))
-		out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
+		if len(out.UncoveredRoots) > 0 {
+			out.Message = fmt.Sprintf("one or more scanners did not start, so this pass covers less than was requested (%s); read per_scan and uncovered_roots", formatUncoveredRoots(out.UncoveredRoots))
+		} else {
+			out.Message = "one or more scanners did not start, so this pass covers less than was requested; read per_scan"
+		}
+	case anyFailed:
+		out.Status = api.CodeScanStatusFailed
+		out.CoverageStatus = pass.Coverage()
+		out.Error = errMsg
+		if len(out.UncoveredRoots) > 0 {
+			out.Message = fmt.Sprintf("one or more scanners failed (%s); read per_scan error fields and uncovered_roots", formatUncoveredRoots(out.UncoveredRoots))
+		} else {
+			out.Message = "one or more scanners failed; read per_scan error fields or GET /v1/projects/{id}/scans/{scan_id}?view=full"
+		}
+	default:
+		out.Status = api.CodeScanStatusComplete
+		out.CoverageStatus = pass.Coverage()
+		if len(records) > 0 {
+			hydrated, err := v.hydrateTerminalScanFindings(ctx, records)
+			if err != nil {
+				return "", err
+			}
+			folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, hydrated, rootIDs)
+			if err != nil {
+				return "", err
+			}
+			merged := flattenFolderFindings(folders)
+			out.FindingsStored = len(merged)
+			out.GuidancePreview = previewPackGuidance(guidance, 12)
+			if options.full {
+				out.Findings = merged
+				out.GuidancePreview = guidance
+			}
+		}
+		out.Message = finishedPassCompleteMessage(out, len(out.ScanIDs))
 	}
 	return encodeScanPackResult(out)
+}
+
+func finishedPassCompleteMessage(out ScanPackToolResult, engineCount int) string {
+	if out.CoverageStatus != api.ScanCoverageComplete {
+		if len(out.UncoveredRoots) > 0 {
+			return fmt.Sprintf("scan finished with incomplete coverage (%s): %s; review per_scan and uncovered_roots", out.CoverageStatus, formatUncoveredRoots(out.UncoveredRoots))
+		}
+		return "scan finished with incomplete coverage; review per_scan coverage_status and warning_summary, and use scan_summary with view=full for diagnostic locations"
+	}
+	if out.FindingsCount == 0 {
+		return "scan complete with zero findings"
+	}
+	return fmt.Sprintf("scan complete with %d raw finding(s) and %d package-aware merged finding(s) across %d engine(s); pass scan_ids to scan_query", out.FindingsCount, out.FindingsStored, engineCount)
+}
+
+func (v ResultViews) hydrateTerminalScanFindings(ctx context.Context, records []*api.CodeScan) ([]*api.CodeScan, error) {
+	if v.Reads == nil {
+		return records, nil
+	}
+	out := make([]*api.CodeScan, len(records))
+	for i, rec := range records {
+		if rec == nil || rec.FindingSetID == "" || len(rec.Findings) > 0 {
+			out[i] = rec
+			continue
+		}
+		full, err := v.Reads.Get(ctx, rec.ID)
+		if err != nil {
+			return nil, err
+		}
+		if full == nil {
+			out[i] = rec
+			continue
+		}
+		copied := *rec
+		copied.Findings = full.Findings
+		copied.FindingsStored = full.FindingsStored
+		copied.FindingsByLevel = full.FindingsByLevel
+		copied.Guidance = full.Guidance
+		out[i] = &copied
+	}
+	return out, nil
+}
+
+func uncoveredPassRoots(roots []scanbase.RequiredRoot) []ScanPackUncoveredRoot {
+	var out []ScanPackUncoveredRoot
+	for _, root := range roots {
+		if len(root.MissingCategories) == 0 {
+			continue
+		}
+		cats := append([]api.ScanCategory(nil), root.MissingCategories...)
+		sort.Slice(cats, func(i, j int) bool { return cats[i] < cats[j] })
+		out = append(out, ScanPackUncoveredRoot{RootID: rootNameForRequiredRoot(root), MissingCategories: cats})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].RootID < out[j].RootID })
+	return out
+}
+
+func formatUncoveredRoots(roots []ScanPackUncoveredRoot) string {
+	parts := make([]string, 0, len(roots))
+	for _, root := range roots {
+		cats := make([]string, 0, len(root.MissingCategories))
+		for _, c := range root.MissingCategories {
+			cats = append(cats, string(c))
+		}
+		parts = append(parts, fmt.Sprintf("root %s had no scanner for %s", root.RootID, strings.Join(cats, ", ")))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // waitForFullPass blocks until the pass finishes or ctx ends and returns its latest state.
@@ -147,6 +279,42 @@ func (v ResultViews) waitForFullPass(ctx context.Context, passID string) (scanba
 	}
 }
 
+func perScanRowFromScan(rec *api.CodeScan, rootID string, full bool) (ScanPackPerScan, bool, string, error) {
+	row := ScanPackPerScan{
+		ScanID:                rec.ID,
+		RootID:                rootID,
+		ScannerID:             rec.ScannerID,
+		Categories:            rec.Categories,
+		Status:                rec.Status,
+		FindingsCount:         rec.FindingsCount,
+		FindingsByLevel:       rec.FindingsByLevel,
+		ScanScope:             rec.ScanScope,
+		SupportedQueryFilters: rec.SupportedQueryFilters,
+		CoverageStatus:        rec.CoverageStatus,
+		Error:                 rec.Error,
+	}
+	warnings := rec.Warnings
+	if warnings == nil {
+		warnings = scanbase.WarningsFromResult(rec.Result)
+	}
+	row.WarningSummary = scanbase.SummarizeWarnings(warnings)
+	if warnings == nil {
+		row.WarningSummary = rec.WarningSummary
+	}
+	if full {
+		row.Warnings = warnings
+	}
+	switch rec.Status {
+	case api.CodeScanStatusFailed, api.CodeScanStatusTimedOut,
+		api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded:
+		return row, true, rec.Error, nil
+	case api.CodeScanStatusComplete, api.CodeScanStatusPending, api.CodeScanStatusRunning:
+		return row, false, "", nil
+	default:
+		return ScanPackPerScan{}, false, "", fmt.Errorf("scan_pack: unknown code scan status %q for %s", rec.Status, rec.ID)
+	}
+}
+
 func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, options ReceiptOptions) (ScanPackToolResult, error) {
 	if v.Reads == nil {
 		return ScanPackToolResult{}, fmt.Errorf("scan coordinator not configured")
@@ -155,61 +323,49 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 	if len(scanIDs) == 0 {
 		return ScanPackToolResult{}, fmt.Errorf("no scan ids")
 	}
+	loaded := make([]*api.CodeScan, len(scanIDs))
+	var records []*api.CodeScan
+	for i, id := range scanIDs {
+		rec, err := v.Reads.Get(ctx, id)
+		if err != nil {
+			return ScanPackToolResult{}, err
+		}
+		loaded[i] = rec
+		if rec != nil {
+			records = append(records, rec)
+		}
+	}
+	rootIDs, err := resolvePackRootIDs(ctx, v.FullPasses, records)
+	if err != nil {
+		return ScanPackToolResult{}, err
+	}
 	var (
 		totalFindings int
 		anyFailed     bool
 		anyRunning    bool
 		errMsg        string
 		perScan       []ScanPackPerScan
-		records       []*api.CodeScan
 	)
-	for _, id := range scanIDs {
-		rec, err := v.Reads.Get(ctx, id)
-		if err != nil {
-			return ScanPackToolResult{}, err
-		}
+	for i, id := range scanIDs {
+		rec := loaded[i]
 		if rec == nil {
 			anyRunning = true
 			perScan = append(perScan, ScanPackPerScan{ScanID: id, Status: api.CodeScanStatusPending})
 			continue
 		}
-		records = append(records, rec)
-		row := ScanPackPerScan{
-			ScanID:                rec.ID,
-			ScannerID:             rec.ScannerID,
-			Categories:            rec.Categories,
-			Status:                rec.Status,
-			FindingsCount:         rec.FindingsCount,
-			FindingsByLevel:       rec.FindingsByLevel,
-			ScanScope:             rec.ScanScope,
-			SupportedQueryFilters: rec.SupportedQueryFilters,
-			CoverageStatus:        rec.CoverageStatus,
-			Error:                 rec.Error,
-		}
-		warnings := rec.Warnings
-		if warnings == nil {
-			warnings = scanbase.WarningsFromResult(rec.Result)
-		}
-		row.WarningSummary = scanbase.SummarizeWarnings(warnings)
-		if warnings == nil {
-			row.WarningSummary = rec.WarningSummary
-		}
-		if options.full {
-			row.Warnings = warnings
+		row, failed, recErr, err := perScanRowFromScan(rec, rootIDForPath(rootIDs, rec.CanonicalPath), options.full)
+		if err != nil {
+			return ScanPackToolResult{}, err
 		}
 		totalFindings += rec.FindingsCount
-		switch rec.Status {
-		case api.CodeScanStatusFailed, api.CodeScanStatusTimedOut,
-			api.CodeScanStatusCanceled, api.CodeScanStatusSuperseded:
+		if failed {
 			anyFailed = true
-			if rec.Error != "" {
-				errMsg = rec.Error
+			if recErr != "" {
+				errMsg = recErr
 			}
-		case api.CodeScanStatusComplete:
-		case api.CodeScanStatusPending, api.CodeScanStatusRunning:
+		}
+		if rec.Status.IsActive() {
 			anyRunning = true
-		default:
-			return ScanPackToolResult{}, fmt.Errorf("scan_pack: unknown code scan status %q for %s", rec.Status, rec.ID)
 		}
 		perScan = append(perScan, row)
 	}
@@ -220,10 +376,11 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		Error:         errMsg,
 	}
 	if !anyRunning && !anyFailed && len(records) == len(scanIDs) {
-		merged, guidance, err := aggregateScanPack(ctx, v.Reads, records)
+		folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}
+		merged := flattenFolderFindings(folders)
 		out.FindingsStored = len(merged)
 		out.GuidancePreview = previewPackGuidance(guidance, 12)
 		if options.full {
@@ -300,66 +457,6 @@ func (v ResultViews) waitForScanPack(ctx context.Context, scanIDs []string) ([]s
 		}
 	}
 	return normalizeScanIDs(ids), firstErr
-}
-
-func aggregateScanPack(ctx context.Context, store *scanbase.ReadStore, records []*api.CodeScan) ([]api.SecurityFinding, []api.ScanGuidanceSummary, error) {
-	if store == nil || len(records) == 0 {
-		return nil, nil, nil
-	}
-	canonicalPath := records[0].CanonicalPath
-	snapshotID := records[0].SourceSnapshotID
-	basePaths, err := store.LoadPaths(ctx, records[0].ID)
-	if err != nil {
-		return nil, nil, err
-	}
-	baseScope := scanPathsIdentity(basePaths)
-	var findings []api.SecurityFinding
-	var guidance []api.ScanGuidanceSummary
-	for _, record := range records {
-		if record == nil || record.Status != api.CodeScanStatusComplete {
-			return nil, nil, fmt.Errorf("scan pack contains an incomplete scan")
-		}
-		paths, err := store.LoadPaths(ctx, record.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if record.CanonicalPath != canonicalPath || record.SourceSnapshotID != snapshotID || scanPathsIdentity(paths) != baseScope {
-			return nil, nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
-		}
-		findings = append(findings, record.Findings...)
-		guidance = append(guidance, record.Guidance...)
-	}
-	return scanfindings.MergeByAdvisory(findings), dedupePackGuidance(guidance), nil
-}
-
-func scanPathsIdentity(paths []string) string {
-	normalized := scanbase.NormalizeScanPaths(paths)
-	raw, _ := literaljson.Marshal(normalized)
-	return string(raw)
-}
-
-func dedupePackGuidance(rows []api.ScanGuidanceSummary) []api.ScanGuidanceSummary {
-	sort.SliceStable(rows, func(i, j int) bool {
-		return api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[i].Severity))) < api.FindingLevelRank(scanfindings.NormalizeVendorSeverity(string(rows[j].Severity)))
-	})
-	seen := make(map[string]struct{}, len(rows))
-	out := make([]api.ScanGuidanceSummary, 0, len(rows))
-	for _, row := range rows {
-		key := strings.Join([]string{row.Code, row.RuleID, row.File, fmt.Sprint(row.Line)}, "\x00")
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		out = append(out, row)
-	}
-	return out
-}
-
-func previewPackGuidance(rows []api.ScanGuidanceSummary, limit int) []api.ScanGuidanceSummary {
-	if len(rows) <= limit {
-		return rows
-	}
-	return rows[:limit]
 }
 
 func loadScanPackRecords(ctx context.Context, store *scanbase.ReadStore, scanIDs []string) ([]*api.CodeScan, error) {

@@ -367,6 +367,14 @@ func (s *FullPassStore) OwedPassProofs(ctx context.Context, passID string) ([]Ow
 	return out, nil
 }
 
+func passRootProofFromRow(r db.ScanPassRootProofs) PassRootProof {
+	return PassRootProof{
+		PassID: r.PassID, RootID: r.RootID, Incarnation: r.Incarnation, Operation: r.Operation,
+		ResultDigest: r.ResultDigest, InventoryRevision: r.InventoryRevision, Audience: r.Audience,
+		Complete: r.Complete != 0, Withheld: r.Withheld != 0, ProofDigest: r.ProofDigest, RecordedAt: r.RecordedAt,
+	}
+}
+
 // ListPassRootProofs returns all durably recorded per-root proofs for passID.
 func (s *FullPassStore) ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error) {
 	if s == nil || s.tx.db == nil {
@@ -378,11 +386,7 @@ func (s *FullPassStore) ListPassRootProofs(ctx context.Context, passID string) (
 	}
 	out := make([]PassRootProof, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, PassRootProof{
-			PassID: r.PassID, RootID: r.RootID, Incarnation: r.Incarnation, Operation: r.Operation,
-			ResultDigest: r.ResultDigest, InventoryRevision: r.InventoryRevision, Audience: r.Audience,
-			Complete: r.Complete == 1, Withheld: r.Withheld == 1, ProofDigest: r.ProofDigest, RecordedAt: r.RecordedAt,
-		})
+		out = append(out, passRootProofFromRow(r))
 	}
 	return out, nil
 }
@@ -636,8 +640,35 @@ func (s *FullPassStore) passRecordFromRow(ctx context.Context, id, scannersJSON,
 // when every required root is then proven and no proof is still owed; passes
 // without frozen roots never are.
 func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
-	obligations, err := s.MemberObligations(ctx, passID, "", "")
-	if err != nil {
+	var (
+		obligations []FullPassMemberObligation
+		scans       []db.CodeScans
+		proofRows   []db.ScanPassRootProofs
+		owedRows    []db.ListOwedPassProofsRow
+	)
+	// Read obligations, scans, and proofs from one snapshot (obligations first)
+	// so a concurrent scan bind cannot split running state across reads.
+	if err := s.readSnapshot(ctx, func(qtx *db.Queries) error {
+		var err error
+		obligations, err = s.memberObligationsWith(ctx, qtx, passID, "", "")
+		if err != nil {
+			return err
+		}
+		scans, err = qtx.ListFullPassScans(ctx, passID)
+		if err != nil {
+			return err
+		}
+		proofRows, err = qtx.ListPassRootProofs(ctx, passID)
+		if err != nil {
+			return err
+		}
+		owedRows, err = qtx.ListOwedPassProofs(ctx, db.ListOwedPassProofsParams{
+			PassID:                strings.TrimSpace(passID),
+			HostAudience:          PassCompletionAudience,
+			SessionAudienceSuffix: sessionProofAudienceSuffix,
+		})
+		return err
+	}); err != nil {
 		return "", false, 0, err
 	}
 	for _, ob := range obligations {
@@ -645,24 +676,13 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, re
 			return PassStateRunning, false, 0, nil
 		}
 	}
-	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
-	if err != nil {
-		return "", false, 0, err
-	}
 	if slices.ContainsFunc(scans, func(sc db.CodeScans) bool { return api.CodeScanStatus(sc.Status).IsActive() }) {
 		return PassStateRunning, false, 0, nil
 	}
-	proofs, err := s.ListPassRootProofs(ctx, passID)
-	if err != nil {
-		return "", false, 0, err
-	}
-	owed, err := s.OwedPassProofs(ctx, passID)
-	if err != nil {
-		return "", false, 0, err
-	}
-	proofsOwed := int64(len(owed))
-	proofByRoot := make(map[string]PassRootProof, len(proofs))
-	for _, pr := range proofs {
+	proofsOwed := int64(len(owedRows))
+	proofByRoot := make(map[string]PassRootProof, len(proofRows))
+	for _, row := range proofRows {
+		pr := passRootProofFromRow(row)
 		prev, exists := proofByRoot[pr.RootID]
 		if !exists || pr.Audience == PassCompletionAudience ||
 			(prev.Audience != PassCompletionAudience && (!prev.Complete || prev.Withheld) && (pr.Complete && !pr.Withheld)) {

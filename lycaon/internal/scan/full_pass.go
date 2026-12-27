@@ -142,13 +142,37 @@ func (p FullPass) Coverage() api.ScanCoverageStatus {
 	cov := passCoverage(p.Members)
 	for _, root := range p.RequiredRoots {
 		if len(root.MissingCategories) > 0 {
-			if cov == api.ScanCoverageComplete {
+			if coverageRank(cov) > coverageRank(api.ScanCoveragePartial) {
 				return api.ScanCoveragePartial
 			}
 			break
 		}
 	}
 	return cov
+}
+
+// EstablishesAuthority reports whether the pass finished with authoritative
+// coverage across every required root and scanner.
+func (p FullPass) EstablishesAuthority() bool {
+	return p.Finished() && p.Coverage().IsEstablishesAbsence()
+}
+
+// Member returns the pass member for (canonicalPath, scannerID), if present.
+func (p FullPass) Member(canonicalPath, scannerID string) (FullPassMember, bool) {
+	for _, member := range p.Members {
+		if member.ScannerID != scannerID {
+			continue
+		}
+		path := member.CanonicalPath
+		if path == "" {
+			path = p.CanonicalPath
+		}
+		if canonicalPath != "" && path != canonicalPath {
+			continue
+		}
+		return member, true
+	}
+	return FullPassMember{}, false
 }
 
 // Any incomplete member limits coverage, including scanners that never started.
@@ -223,7 +247,15 @@ func (s *FullPassStore) MemberObligations(ctx context.Context, passID, canonical
 	if s == nil || s.tx.db == nil {
 		return nil, nil
 	}
-	rows, err := s.tx.queries.ListFullPassMemberObligations(ctx, db.ListFullPassMemberObligationsParams{
+	return s.memberObligationsWith(ctx, s.tx.queries, passID, canonicalPath, sessionID)
+}
+
+func (s *FullPassStore) memberObligationsWith(ctx context.Context, queries *db.Queries, passID, canonicalPath, sessionID string) ([]FullPassMemberObligation, error) {
+	return listFullPassMemberObligations(ctx, queries, s.series, passID, canonicalPath, sessionID)
+}
+
+func listFullPassMemberObligations(ctx context.Context, queries *db.Queries, seriesStore *SeriesStore, passID, canonicalPath, sessionID string) ([]FullPassMemberObligation, error) {
+	rows, err := queries.ListFullPassMemberObligations(ctx, db.ListFullPassMemberObligationsParams{
 		PassID:        strings.TrimSpace(passID),
 		CanonicalPath: strings.TrimSpace(canonicalPath),
 		SessionID:     strings.TrimSpace(sessionID),
@@ -258,7 +290,7 @@ func (s *FullPassStore) MemberObligations(ctx context.Context, passID, canonical
 			})
 			continue
 		}
-		if row.ObligationState == string(FullPassObligationNotStarted) && s.series.isUnavailable(row.CanonicalPath, row.ScannerID) {
+		if row.ObligationState == string(FullPassObligationNotStarted) && seriesStore.isUnavailable(row.CanonicalPath, row.ScannerID) {
 			continue
 		}
 		out = append(out, FullPassMemberObligation{
@@ -609,18 +641,19 @@ type fullPassRoot struct {
 	busy   map[string]bool
 }
 
-func (s *FullPassStore) loadFullPassRoot(ctx context.Context, canonicalPath string) (fullPassRoot, error) {
-	series, err := s.series.ListSeriesForPath(ctx, canonicalPath)
+func loadFullPassRootWith(ctx context.Context, q *db.Queries, seriesStore *SeriesStore, canonicalPath string) (fullPassRoot, error) {
+	seriesRows, err := q.ListScanSeriesForPath(ctx, canonicalPath)
 	if err != nil {
 		return fullPassRoot{}, err
 	}
-	open, err := s.tx.queries.OpenScansForPath(ctx, canonicalPath)
+	open, err := q.OpenScansForPath(ctx, canonicalPath)
 	if err != nil {
 		return fullPassRoot{}, err
 	}
-	root := fullPassRoot{series: make(map[string]SeriesRow, len(series)), busy: make(map[string]bool, len(open))}
-	for _, row := range series {
-		root.series[row.ScannerID] = row
+	root := fullPassRoot{series: make(map[string]SeriesRow, len(seriesRows)), busy: make(map[string]bool, len(open))}
+	for _, row := range seriesRows {
+		series := seriesFromDB(seriesStore, row)
+		root.series[series.ScannerID] = series
 	}
 	for _, scan := range open {
 		root.busy[db.StringFromNull(scan.ScannerID)] = true
@@ -628,14 +661,14 @@ func (s *FullPassStore) loadFullPassRoot(ctx context.Context, canonicalPath stri
 	return root, nil
 }
 
-func (s *FullPassStore) fullPassRoot(ctx context.Context, cache map[string]fullPassRoot, canonicalPath string) (fullPassRoot, error) {
+func fullPassRootWith(ctx context.Context, q *db.Queries, seriesStore *SeriesStore, cache map[string]fullPassRoot, canonicalPath string) (fullPassRoot, error) {
 	if canonicalPath == "" {
 		return fullPassRoot{}, nil
 	}
 	if root, loaded := cache[canonicalPath]; loaded {
 		return root, nil
 	}
-	root, err := s.loadFullPassRoot(ctx, canonicalPath)
+	root, err := loadFullPassRootWith(ctx, q, seriesStore, canonicalPath)
 	if err != nil {
 		return fullPassRoot{}, err
 	}
@@ -643,20 +676,7 @@ func (s *FullPassStore) fullPassRoot(ctx context.Context, cache map[string]fullP
 	return root, nil
 }
 
-func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPasses) ([]FullPass, error) {
-	roots := make(map[string]fullPassRoot)
-	out := make([]FullPass, 0, len(rows))
-	for _, row := range rows {
-		pass, err := s.readFullPass(ctx, row, roots)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, pass)
-	}
-	return out, nil
-}
-
-func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
+func readFullPassWith(ctx context.Context, runner db.DBTX, q *db.Queries, seriesStore *SeriesStore, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
 	var scanners []string
 	if err := json.Unmarshal([]byte(row.ScannersJson), &scanners); err != nil {
 		return FullPass{}, fmt.Errorf("full pass %s scanners: %w", row.ID, err)
@@ -666,7 +686,13 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		return FullPass{}, err
 	}
 	targets := PassTargets(row.CanonicalPath, scanners, requiredRoots)
-	scanRows, err := s.tx.queries.ListFullPassScans(ctx, row.ID)
+	// Read obligations before scans inside the same transaction/snapshot so a
+	// concurrent scan bind cannot leave scans empty while obligations report done.
+	obligations, err := listFullPassMemberObligations(ctx, q, seriesStore, row.ID, "", "")
+	if err != nil {
+		return FullPass{}, err
+	}
+	scanRows, err := q.ListFullPassScans(ctx, row.ID)
 	if err != nil {
 		return FullPass{}, err
 	}
@@ -678,16 +704,12 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		if _, seen := newest[key]; seen {
 			continue
 		}
-		if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+		if err := hydrateScanFacts(ctx, runner, scan); err != nil {
 			return FullPass{}, err
 		}
 		// A reused execution is projected in the pass that requested this read.
 		scan.AssessmentID = row.ID
 		newest[key] = scan
-	}
-	obligations, err := s.MemberObligations(ctx, row.ID, "", "")
-	if err != nil {
-		return FullPass{}, err
 	}
 	obligationByTarget := make(map[FullPassTarget]FullPassObligationState, len(obligations))
 	for _, ob := range obligations {
@@ -702,8 +724,11 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		Members:       make([]FullPassMember, 0, len(targets)),
 		RequiredRoots: requiredRoots,
 	}
+	if roots == nil {
+		roots = make(map[string]fullPassRoot)
+	}
 	for _, target := range targets {
-		root, err := s.fullPassRoot(ctx, roots, target.CanonicalPath)
+		root, err := fullPassRootWith(ctx, q, seriesStore, roots, target.CanonicalPath)
 		if err != nil {
 			return FullPass{}, err
 		}
@@ -721,6 +746,43 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 		})
 	}
 	return pass, nil
+}
+
+func readFullPassByIDWith(ctx context.Context, runner db.DBTX, q *db.Queries, seriesStore *SeriesStore, passID string) (*FullPass, error) {
+	row, err := q.GetFullPass(ctx, passID)
+	if db.IsNoRows(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	pass, err := readFullPassWith(ctx, runner, q, seriesStore, row, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &pass, nil
+}
+
+func (s *FullPassStore) fullPasses(ctx context.Context, rows []db.SecurityFullPasses) ([]FullPass, error) {
+	roots := make(map[string]fullPassRoot)
+	out := make([]FullPass, 0, len(rows))
+	for _, row := range rows {
+		pass, err := s.readFullPass(ctx, row, roots)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pass)
+	}
+	return out, nil
+}
+
+func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPasses, roots map[string]fullPassRoot) (FullPass, error) {
+	tx, err := db.BeginReadSnapshot(ctx, s.tx.db)
+	if err != nil {
+		return FullPass{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return readFullPassWith(ctx, tx, s.tx.queries.WithTx(tx), s.series, row, roots)
 }
 
 // ErrSecurityScannersOff means the device has security scanning turned off.
