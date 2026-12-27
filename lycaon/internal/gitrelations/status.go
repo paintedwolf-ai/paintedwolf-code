@@ -38,8 +38,8 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		if !isStr {
 			return nil, gaps, nil
 		}
-		if _, ok := r.toRepoPath(s, subPrefix); !ok {
-			if unnameable(s, "") {
+		if _, kind := r.toRepoPath(s, subPrefix); kind != repoPathVisible {
+			if kind == repoPathUnnameable {
 				gaps = r.unlisted(gaps, 1)
 			}
 			return nil, gaps, nil
@@ -93,9 +93,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	byPath := make(map[string]recordrelations.GitStatusRow)
 	var skipped int64
 	for _, entry := range entries {
-		mapped, ok := r.mapRepoPath(entry.path, subPrefix)
-		if !ok {
-			if !hasPathFilter && unnameable(entry.path, subPrefix) {
+		mapped, kind := r.mapRepoPath(entry.path, subPrefix)
+		if kind != repoPathVisible {
+			if !hasPathFilter && kind == repoPathUnnameable {
 				skipped++
 			}
 			continue
