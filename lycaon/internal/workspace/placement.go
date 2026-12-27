@@ -10,9 +10,11 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fileclone"
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
@@ -88,13 +90,26 @@ func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string
 	return workerplacement.Decision{Clonable: true}, nil
 }
 
+func workerSourcePaths(sources []projectroot.RootRef) ([]string, error) {
+	plane := confine.CurrentControlPlane()
+	paths := make([]string, 0, len(sources))
+	for _, source := range sources {
+		location, ok := fspath.CanonicalExistingPath(source.Path)
+		if !ok || plane.Contains(location) {
+			return nil, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, source.ID)
+		}
+		paths = append(paths, source.Path)
+	}
+	return paths, nil
+}
+
 func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots, sources []projectroot.RootRef) (workerplacement.Decision, error) {
 	if strings.TrimSpace(m.branchRoot) == "" {
 		return workerplacement.Decision{}, fmt.Errorf("worker branch root is unavailable")
 	}
-	sourcePaths := make([]string, 0, len(sources))
-	for _, source := range sources {
-		sourcePaths = append(sourcePaths, source.Path)
+	sourcePaths, err := workerSourcePaths(sources)
+	if err != nil {
+		return workerplacement.Decision{}, err
 	}
 	projectKey, jobID := branchIdentity(logicalRoot)
 	return workerplacement.Decide(ctx, workerplacement.Request{
