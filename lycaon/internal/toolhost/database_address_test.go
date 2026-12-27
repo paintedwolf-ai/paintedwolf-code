@@ -19,7 +19,7 @@ func TestDatabaseAddressSpellings(t *testing.T) {
 	for _, state := range []string{"available", "unreadable"} {
 		t.Run(state, func(t *testing.T) {
 			f, _, frame, launches := recordsFixture(t, []string{"project"})
-			want := policycode.CommandDatabaseOperandProtected
+			normal := policycode.CommandDatabaseOperandProtected
 			if state == "unreadable" {
 				configure := f.Configure
 				f.Configure = func(tc *tools.ToolContext) {
@@ -27,7 +27,7 @@ func TestDatabaseAddressSpellings(t *testing.T) {
 					tc.Host.Databases = nil
 					tc.Host.DatabaseFault = workspace.ErrUnreadable
 				}
-				want = policycode.CommandDatabaseStateUnverified
+				normal = policycode.CommandDatabaseStateUnverified
 			}
 			var tc tools.ToolContext
 			f.Configure(&tc)
@@ -36,6 +36,11 @@ func TestDatabaseAddressSpellings(t *testing.T) {
 				label, "/" + label, strings.ToUpper(label), "file:" + label,
 				"file:///" + label, "file://localhost/" + label, "file:%40" + frame.Namespace(), "$" + frame.Namespace(),
 			} {
+				want := normal
+				if state == "available" && prefix == "file:///"+label {
+					// Repeated leading separators are a managed but noncanonical address.
+					want = policycode.CommandDatabaseNameUnknown
+				}
 				if state == "unreadable" {
 					_, err := projectpaths.NewProgramPaths(t.Context(), f.Boundary, tc, prefix)
 					reject := toolrejection.AsToolReject(err)

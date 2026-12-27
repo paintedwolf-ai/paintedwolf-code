@@ -167,7 +167,7 @@ func NewProgramPaths(ctx context.Context, boundary *sandbox.Boundary, tc tools.T
 	if f := tc.Host.Databases; f != nil && cwd == "$"+f.Namespace() {
 		cwd = DatabaseDir(tc)
 	}
-	if name, ok := strings.CutPrefix(cwd, "$"); tc.Host.DatabaseFault != nil && (faultedAddress(cwd) || ok && faultedAddress("@"+name)) {
+	if name, ok := strings.CutPrefix(cwd, "$"); tc.Host.DatabaseFault != nil && (DatabaseAddress(p, cwd) || ok && DatabaseAddress(p, "@"+name)) {
 		return nil, databaseFault(tc.Host.DatabaseFault, cwd)
 	}
 	if dir, managed, err := p.DatabaseDirectory(ctx, cwd); managed {
@@ -245,7 +245,7 @@ func (p *ProgramPaths) bind(ctx context.Context, operand string, write bool, obs
 	if int64(len(operand)) > p.argumentLimit {
 		return BoundPath{}, pathLimit("argument_bytes", "bytes", p.argumentLimit, int64(len(operand)))
 	}
-	if _, managed := DatabasePath(p, operand); managed {
+	if DatabaseAddress(p, operand) {
 		return BoundPath{}, DatabaseRefusal(p, operand, write)
 	}
 	if err := ValidateNativeOperand(operand); err != nil {
