@@ -91,6 +91,7 @@ type ProgramOwners struct {
 
 // BuiltinPorts are one program's resources for in-process utility owners.
 type BuiltinPorts struct {
+	Bindings    NativeBindings
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
 	Admission   tooloutput.SpillAdmission

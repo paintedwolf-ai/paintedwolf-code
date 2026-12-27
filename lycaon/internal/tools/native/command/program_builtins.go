@@ -120,12 +120,11 @@ func preparedHostBuiltin(spec toolcontract.CommandSpecification, prepare func(co
 	}}
 }
 
-// jobBuiltins list and wait on session jobs and processes.
-func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpecification) map[string]commandprogram.OperationDispatcher {
-	listJobs := jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
-		bound, err := (commandprogram.CatalogBinder{}).Bind(commands["jobs"], request.Argv)
+func listJobsBuiltin(jobs *SessionJobs, spec toolcontract.CommandSpecification) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		bound, err := (commandprogram.CatalogBinder{}).Bind(spec, request.Argv)
 		if err != nil {
-			return refusedResult(policycode.CommandOperandInvalid), argvRejection(commands["jobs"], err)
+			return refusedResult(policycode.CommandOperandInvalid), argvRejection(spec, err)
 		}
 		statuses, err := jobs.List(ctx)
 		if err != nil {
@@ -167,50 +166,49 @@ func jobBuiltins(jobs *SessionJobs, commands map[string]toolcontract.CommandSpec
 		}
 		return readResult(0), nil
 	})
-	return map[string]commandprogram.OperationDispatcher{
-		"jobs": listJobs,
-		"ps":   psBuiltin(jobs, commands["ps"]),
-		"wait": jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-			handles := request.Argv.Values()[1:]
-			named := len(handles) > 0
-			if !named {
-				var err error
-				handles, err = jobs.Unwaited(ctx)
-				if err != nil {
-					return ownerFailure(err), err
-				}
+}
+
+func waitBuiltin(jobs *SessionJobs) commandprogram.OperationDispatcher {
+	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+		handles := request.Argv.Values()[1:]
+		named := len(handles) > 0
+		if !named {
+			var err error
+			handles, err = jobs.Unwaited(ctx)
+			if err != nil {
+				return ownerFailure(err), err
 			}
-			exact := make([]string, len(handles))
-			for i, reference := range handles {
-				handle, err := jobs.Resolve(reference)
-				if err != nil {
-					return ownerFailure(err), err
-				}
-				exact[i] = handle
+		}
+		exact := make([]string, len(handles))
+		for i, reference := range handles {
+			handle, err := jobs.Resolve(reference)
+			if err != nil {
+				return ownerFailure(err), err
 			}
-			last := readResult(0)
-			for _, handle := range exact {
-				result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
-				if err != nil {
-					if !jobs.startedHere(ctx, handle) {
-						err = placeRefusal(err, request.Invocation)
-					}
-					// A refused job's own outcome also covers a refusal of the
-					// evaluator, which no command raised.
-					if result.Terminal == toolcontract.ProducerRefused {
-						return result, err
-					}
-					return ownerFailure(err), err
+			exact[i] = handle
+		}
+		last := readResult(0)
+		for _, handle := range exact {
+			result, err := jobs.Wait(ctx, handle, request.Wait, strings.Join(request.Argv.Values(), " "))
+			if err != nil {
+				if !jobs.startedHere(ctx, handle) {
+					err = placeRefusal(err, request.Invocation)
 				}
-				// Only a named job's status is reported; a bare wait is status 0
-				// unless a job's refusal or host failure returned above.
-				if named {
-					last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
+				// A refused job's own outcome also covers a refusal of the
+				// evaluator, which no command raised.
+				if result.Terminal == toolcontract.ProducerRefused {
+					return result, err
 				}
+				return ownerFailure(err), err
 			}
-			return last, nil
-		}),
-	}
+			// Only a named job's status is reported; a bare wait is status 0
+			// unless a job's refusal or host failure returned above.
+			if named {
+				last = toolcontract.ProducerResult{Status: result.Status, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: result.Status == 0, EffectCertainty: toolcontract.EffectNone}
+			}
+		}
+		return last, nil
+	})
 }
 
 func killOperation(jobs *SessionJobs, spec toolcontract.CommandSpecification) NativeOperation {
