@@ -502,8 +502,8 @@ pack:
 		vars, getErr := wfMgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
 		return getErr == nil && runstate.TopologyStageComplete(vars, orchestration.TopologyBindStagePack)
 	})
-	// Give any spurious restart loop a brief window to manifest, then verify it stopped.
-	time.Sleep(200 * time.Millisecond)
+	// Wait for the background topology runner to exit, then verify it did not loop.
+	testutil.FailErr(t, "wait for runner loop exit", f.server.WaitForBackground(ctx))
 	if got := runCalls.Load(); got > 2 {
 		t.Fatalf("orchestrator Run called %d times for undelivered bound stage, want <= 2", got)
 	}

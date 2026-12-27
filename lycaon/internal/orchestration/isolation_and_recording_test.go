@@ -66,22 +66,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			ctx := t.Context()
 			f := newReworkFixture(t)
 			testutil.FailErr(t, "seed state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
-
-			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
-			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			recovery, err := wsMgr.CheckpointCoordinator()
-			testutil.FailErr(t, "CheckpointCoordinator", err)
-			wsMgr.WithRecovery(recovery)
-			sqlQueue := f.queue.(*worker.SQLQueue)
-			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
-			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
-			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-				Lanes:       workerlane.New(wsMgr, f.records),
-				Records:     f.records,
-				Checkpoints: recovery,
-				State:       workerlane.NewM14State(f.tasks),
-			})
+			branchDir, wsMgr, sqlQueue := wireIsolatedWorkspaceFixture(t, f)
 
 			var run *api.WorkflowRun
 			if tc.withWorkflow {
@@ -183,7 +168,7 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			if _, err := makeOrch("stop_before_dispatch").Run(ctx, req); err == nil {
 				t.Fatal("expected canceled error when stopping before dispatch")
 			}
-			_, err = workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
+			_, err := workspace.ReconcileStaleSandboxes(ctx, branchDir, f.dir, nil, func(context.Context) (map[string]struct{}, error) {
 				return map[string]struct{}{}, nil
 			})
 			testutil.FailErr(t, "reconcile in pre-job gap", err)
@@ -220,6 +205,26 @@ func TestIsolatedTopologyClaimPreparesViewAcrossRestartsAndCleanup(t *testing.T)
 			}
 		})
 	}
+}
+
+func wireIsolatedWorkspaceFixture(t *testing.T, f *reworkFixture) (string, *workspace.Manager, *worker.SQLQueue) {
+	t.Helper()
+	branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
+	wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	recovery, err := wsMgr.CheckpointCoordinator()
+	testutil.FailErr(t, "CheckpointCoordinator", err)
+	wsMgr.WithRecovery(recovery)
+	sqlQueue := f.queue.(*worker.SQLQueue)
+	sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
+	sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+	sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
+	sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
+		Lanes:       workerlane.New(wsMgr, f.records),
+		Records:     f.records,
+		Checkpoints: recovery,
+		State:       workerlane.NewM14State(f.tasks),
+	})
+	return branchDir, wsMgr, sqlQueue
 }
 
 func claimAndCompleteIsolatedUnit(
@@ -325,22 +330,7 @@ func TestIsolatedReadOnlyJobCompletionInspectsFolderForChanges(t *testing.T) {
 			ctx := t.Context()
 			f := newReworkFixture(t)
 			testutil.FailErr(t, "seed state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
-
-			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
-			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			recovery, err := wsMgr.CheckpointCoordinator()
-			testutil.FailErr(t, "CheckpointCoordinator", err)
-			wsMgr.WithRecovery(recovery)
-			sqlQueue := f.queue.(*worker.SQLQueue)
-			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
-			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
-			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-				Lanes:       workerlane.New(wsMgr, f.records),
-				Records:     f.records,
-				Checkpoints: recovery,
-				State:       workerlane.NewM14State(f.tasks),
-			})
+			_, _, sqlQueue := wireIsolatedWorkspaceFixture(t, f)
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
 				ParentSessionID:   f.sess.ID,
@@ -443,22 +433,7 @@ func TestIsolatedReadOnlyJobWithChangesHasNoOpenResultAcrossTerminalStates(t *te
 			ctx := t.Context()
 			f := newReworkFixture(t)
 			testutil.FailErr(t, "seed state.txt", os.WriteFile(filepath.Join(f.dir, "state.txt"), []byte("v1\n"), 0o644))
-
-			branchDir := filepath.Join(testbaseline.DataDir(t, f.sqlDB), "worker-branches")
-			wsMgr := workspace.NewManager(branchDir, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-			recovery, err := wsMgr.CheckpointCoordinator()
-			testutil.FailErr(t, "CheckpointCoordinator", err)
-			wsMgr.WithRecovery(recovery)
-			sqlQueue := f.queue.(*worker.SQLQueue)
-			sqlQueue.Branches.SetWorkerWorkspaceManager(wsMgr)
-			sqlQueue.Branches.SetBaselineStore(sourceledger.New(f.sqlDB, filepath.Join(testbaseline.DataDir(t, f.sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
-			sqlQueue.Branches.SetProjectStore(project.NewSQLRegistry(f.sqlDB))
-			sqlQueue.Branches.SetWorkerLanes(&worker.WorkerLanes{
-				Lanes:       workerlane.New(wsMgr, f.records),
-				Records:     f.records,
-				Checkpoints: recovery,
-				State:       workerlane.NewM14State(f.tasks),
-			})
+			_, _, sqlQueue := wireIsolatedWorkspaceFixture(t, f)
 
 			jobID, err := f.queue.Enqueue(ctx, api.WorkerTask{
 				ParentSessionID:   f.sess.ID,

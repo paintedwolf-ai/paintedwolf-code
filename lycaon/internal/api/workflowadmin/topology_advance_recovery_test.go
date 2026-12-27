@@ -3,6 +3,7 @@ package workflowadmin_test
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -580,7 +581,7 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	testutil.FailErr(t, "reload triage run", err)
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
 	// While the second pipeline still holds its mark, no third goroutine may start concurrently.
-	time.Sleep(50 * time.Millisecond)
+	runtime.Gosched()
 	mu.Lock()
 	gotWhileHeld := triageCalls
 	mu.Unlock()
