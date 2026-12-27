@@ -40,6 +40,7 @@ type DatabaseView struct {
 	blockedAtPin  bool
 	epoch         repochange.Epoch
 	watched       bool
+	settleRoot    func(context.Context, string, time.Duration) repochange.SettleStatus
 	rootIdentity  fs.FileInfo
 	history       *historyView
 	index         []graph.File

@@ -57,3 +57,13 @@ type Retention struct {
 	snapshots *sourcesnapshot.Store
 	sqlDB     db.Handle
 }
+
+func (s *Retention) withTx(tx *sql.Tx) comparisonsRetentionPort {
+	if s == nil || tx == nil {
+		return s
+	}
+	cp := *s
+	cp.queries = s.queries.WithTx(tx)
+	cp.sqlDB = nil
+	return &cp
+}

@@ -314,35 +314,51 @@ func StageExternalVersionArgs(
 		}, stageIdentity)
 	}
 
+	ensureStageDir := func() error {
+		if stageDir != "" {
+			return nil
+		}
+		dir, err := os.MkdirTemp(cleanOutput, ".launch-versions-*")
+		if err != nil {
+			return fmt.Errorf("create launch version staging dir: %w", err)
+		}
+		id, err := fspath.EntryIdentity(dir)
+		if err != nil {
+			_ = os.Remove(dir)
+			return fmt.Errorf("capture launch version staging dir identity: %w", err)
+		}
+		stageDir = dir
+		stageIdentity = id
+		return nil
+	}
+
 	for i := 1; i < len(argv); i++ {
-		rel, ok := extractOutputVersionRel(cleanOutput, argv[i])
-		if !ok {
+		ref, cleanRel, kind := extractOutputVersion(cleanOutput, argv[i])
+		if kind == VersionPathOutside {
 			continue
 		}
+		if err := ensureStageDir(); err != nil {
+			return nil, noop, err
+		}
+		if kind == VersionPathReserved {
+			if rewritten == nil {
+				rewritten = append([]string(nil), argv...)
+			}
+			rewritten[i] = filepath.Join(stageDir, ".reserved", filepath.FromSlash(cleanRel))
+			continue
+		}
+		canonicalRel := ref.OutputRel()
 		if !authResolved {
 			auth = ResolveVersionAuthority(ctx, boundary, tctx)
 			authResolved = true
 		}
-		if stageDir == "" {
-			dir, err := os.MkdirTemp(cleanOutput, ".launch-versions-*")
-			if err != nil {
-				return nil, noop, fmt.Errorf("create launch version staging dir: %w", err)
-			}
-			id, err := fspath.EntryIdentity(dir)
-			if err != nil {
-				_ = os.Remove(dir)
-				return nil, noop, fmt.Errorf("capture launch version staging dir identity: %w", err)
-			}
-			stageDir = dir
-			stageIdentity = id
-		}
-		absStaged, _, err := MaterializeVersionFile(ctx, tctx, auth, stageDir, rel)
+		absStaged, _, err := MaterializeVersionFile(ctx, tctx, auth, stageDir, canonicalRel)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				if rewritten == nil {
 					rewritten = append([]string(nil), argv...)
 				}
-				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(rel))
+				rewritten[i] = filepath.Join(stageDir, filepath.FromSlash(canonicalRel))
 				continue
 			}
 			cleanupStage()
@@ -359,25 +375,18 @@ func StageExternalVersionArgs(
 	return rewritten, cleanupStage, nil
 }
 
-func extractOutputVersionRel(cleanOutputDir, arg string) (string, bool) {
+func extractOutputVersion(cleanOutputDir, arg string) (VersionRef, string, VersionPathKind) {
 	if area, rel, ok := projectroot.SessionAddress(arg); ok && area == projectroot.VirtualOutputLabel {
-		if strings.HasPrefix(rel, "versions/") {
-			return rel, true
-		}
-		return "", false
+		return ClassifyVersionPath(rel)
 	}
 	if !filepath.IsAbs(arg) {
-		return "", false
+		return VersionRef{}, "", VersionPathOutside
 	}
 	rel, err := filepath.Rel(cleanOutputDir, filepath.Clean(arg))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
+		return VersionRef{}, "", VersionPathOutside
 	}
-	slash := filepath.ToSlash(rel)
-	if strings.HasPrefix(slash, "versions/") {
-		return slash, true
-	}
-	return "", false
+	return ClassifyVersionPath(filepath.ToSlash(rel))
 }
 
 // findVisibleRootByLabel finds the root a version path names, spelled as
