@@ -50,13 +50,13 @@ func (m *Summaries) committedProof(ctx context.Context, task *api.WorkerTask, me
 
 func (m *Summaries) validationProof(ctx context.Context, task *api.WorkerTask, messages []api.Message, projectDir string, proof workercompletion.WorkerCompletionProof, changeErr error) (workercompletion.WorkerCompletionProof, workercompletion.WorkspaceChangeObservation) {
 	observation := workercompletion.WorkspaceChangeObservation{Paths: proof.ChangedPaths, Err: changeErr}
-	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
-	proof.DeclaredCommand = &command
 	if changeErr != nil {
 		slog.WarnContext(ctx, "worker baseline unavailable", "error", changeErr)
 		proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "Workspace changes could not be determined from the worker baseline."}
 		return proof, observation
 	}
+	command := strings.TrimSpace(m.verification.SourceVerifyCommand(ctx, projectDir))
+	proof.DeclaredCommand = &command
 	if task == nil {
 		return proof, observation
 	}
