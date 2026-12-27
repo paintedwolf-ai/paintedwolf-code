@@ -110,15 +110,33 @@ func TestSharedInputWithActivityAndNonMappedSource(t *testing.T) {
 	if streams.Reader(0) == nil {
 		t.Fatal("WithActivity cleared reader")
 	}
-	if mappings, err := in.SettledSourceMappings(t.Context()); err != nil || len(mappings) != 0 {
+	act, ok := streams.Input.(activitySharedInput)
+	if !ok {
+		t.Fatalf("WithActivity reader type = %T, want activitySharedInput", streams.Input)
+	}
+	if !act.InputReady() {
+		t.Fatal("strings.Reader should report InputReady() = true")
+	}
+	if mappings, err := act.SettledSourceMappings(t.Context()); err != nil || len(mappings) != 0 {
 		t.Fatalf("non-mapped source mappings = %+v, %v", mappings, err)
 	}
-	if in.PipeIdentity() != nil {
-		t.Fatalf("non-pipe identity = %v, want nil", in.PipeIdentity())
+	if act.PipeIdentity() != nil {
+		t.Fatalf("non-pipe identity = %v, want nil", act.PipeIdentity())
 	}
-	data, err := io.ReadAll(streams.Input)
+	var first [1]byte
+	n, err := act.ReadContext(t.Context(), first[:])
+	testutil.FailErr(t, "ReadContext via activitySharedInput", err)
+	if n != 1 || first[0] != 'a' {
+		t.Fatalf("first = %q, want 'a'", first[:n])
+	}
+	f, err := act.MaterializeOSFile()
+	testutil.FailErr(t, "MaterializeOSFile via activitySharedInput", err)
+	if f == nil {
+		t.Fatal("MaterializeOSFile returned nil")
+	}
+	data, err := io.ReadAll(act)
 	testutil.FailErr(t, "read via activitySharedInput", err)
-	if string(data) != "abc" {
-		t.Fatalf("data = %q, want %q", string(data), "abc")
+	if string(data) != "bc" {
+		t.Fatalf("data = %q, want %q", string(data), "bc")
 	}
 }

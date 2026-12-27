@@ -39,7 +39,7 @@ func (streams Streams) WithActivity(activity *ExecutionWait) Streams {
 			in.wait = activity
 			streams.SetReader(fd, in)
 		case *sharedInput:
-			streams.SetReader(fd, activitySharedInput{sharedInput: in, wait: activity})
+			streams.SetReader(fd, activitySharedInput{shared: in, wait: activity})
 		case activitySharedInput:
 			in.wait = activity
 			streams.SetReader(fd, in)
