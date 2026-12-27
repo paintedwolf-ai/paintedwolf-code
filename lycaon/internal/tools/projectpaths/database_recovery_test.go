@@ -94,7 +94,10 @@ func TestDatabaseRecoveryRootsProjection(t *testing.T) {
 }
 
 func TestDeviceDatabaseChecksOnlyKnownOperands(t *testing.T) {
-	d := workspace.NewDirectory(t.TempDir(), nil)
+	private := t.TempDir()
+	chat := filepath.Join(private, "s1")
+	testutil.FailErr(t, "create session folder", os.Mkdir(chat, 0o700))
+	d := workspace.NewDirectory(chat, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close directory", d.Close()) })
 	scope := workspace.Scope{Project: "p", Session: "s1", Actor: "agent"}
 	frame, err := d.Capture(t.Context(), recoveryTestRegistry{workspace.Inventory{Scope: scope}}, scope)
@@ -114,6 +117,7 @@ func TestDeviceDatabaseChecksOnlyKnownOperands(t *testing.T) {
 		{[]string{"-newline", "line", managed}, "", false},
 		{[]string{"-unknown=" + managed, "file.db"}, "", false},
 		{[]string{"-readonly", managed}, "", false},
+		{[]string{"-separator", "value", filepath.Join(private, "s2", "file.db")}, "", false},
 	} {
 		if file, device := DeviceDatabaseOperand(paths, tc.args); file != tc.file || device != tc.device {
 			t.Errorf("%q: file %q, device %t", tc.args, file, device)
