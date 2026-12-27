@@ -35,6 +35,7 @@ type SeriesRow struct {
 	LastSuccessfulScanID            string
 	LastCoveredSnapshotID           string
 	LastCoveredExecutionFingerprint string
+	OwesFromOrder                   int64
 	ConsecutiveFailures             int
 	UnavailableReason               scancatalog.ConfigFaultReason
 	UnavailableDetail               string
@@ -64,6 +65,7 @@ func seriesFromRow(row db.ScanSeries) SeriesRow {
 		LastSuccessfulScanID:            row.LastSuccessfulScanID,
 		LastCoveredSnapshotID:           row.LastCoveredSnapshotID,
 		LastCoveredExecutionFingerprint: row.LastCoveredExecutionFingerprint,
+		OwesFromOrder:                   row.OwesFromOrder,
 		UpdatedAt:                       parseCadenceTime(row.UpdatedAt),
 	}
 }
@@ -191,6 +193,16 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 		CanonicalPath: canonicalPath, ScannerID: scannerID,
 	})
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
+}
+
+// ClearSeriesDemand clears pending demand and advances owes_from_order in one write.
+func (s *SeriesStore) ClearSeriesDemand(ctx context.Context, row SeriesRow) error {
+	err := s.tx.queries.ClearScanSeriesDemand(ctx, db.ClearScanSeriesDemandParams{
+		UpdatedAt:     formatCadenceTime(row.UpdatedAt),
+		CanonicalPath: row.CanonicalPath,
+		ScannerID:     row.ScannerID,
+	})
+	return finishUpsertSeries(s, row, err)
 }
 
 func (s *SeriesStore) UpsertSeries(ctx context.Context, row SeriesRow) error {

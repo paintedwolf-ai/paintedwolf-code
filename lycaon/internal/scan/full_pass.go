@@ -27,6 +27,7 @@ type FullPass struct {
 	RequestedAt   time.Time
 	// StartedAt is zero until the members are dispatched.
 	StartedAt     time.Time
+	StartOrder    int64
 	Members       []FullPassMember
 	RequiredRoots []RequiredRoot
 }
@@ -701,6 +702,7 @@ func (s *FullPassStore) readFullPass(ctx context.Context, row db.SecurityFullPas
 	pass := FullPass{
 		ID: row.ID, CanonicalPath: row.CanonicalPath, Trigger: api.ScanTrigger(row.Trigger),
 		RequestedAt: parseCadenceTime(row.RequestedAt), StartedAt: parseCadenceTime(row.StartedAt),
+		StartOrder:    row.StartOrder,
 		Members:       make([]FullPassMember, 0, len(targets)),
 		RequiredRoots: requiredRoots,
 	}

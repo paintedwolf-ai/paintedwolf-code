@@ -89,7 +89,7 @@ func (p seriesPlanner) retireLocked(ctx context.Context, row *scanbase.SeriesRow
 	}
 	clearSeriesDemand(row)
 	row.UpdatedAt = now
-	return p.c.series.UpsertSeries(ctx, *row)
+	return p.c.series.ClearSeriesDemand(ctx, *row)
 }
 
 func clearSeriesDemand(row *scanbase.SeriesRow) {
