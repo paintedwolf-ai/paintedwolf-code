@@ -243,7 +243,7 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 		}
 		origin := imp.origins[0]
 		if name == "default" {
-			return origin.doc.defaultExports(), "import_binding"
+			return defaultExports(origin.doc.unit, origin.doc.definitions), "import_binding"
 		}
 		key := symbol{origin.index, name}
 		direct := origin.doc.symbols[key]
@@ -269,24 +269,24 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 }
 
 // defaultExports returns the named function or class declarations directly
-// exported by top-level `export default` statements in d. Any non-declaration
+// exported by top-level `export default` statements in u. Any non-declaration
 // default export (such as an anonymous function or expression) yields nil so
 // callers stay unresolved with a gap.
-func (d *document) defaultExports() []binding {
+func defaultExports(u *unit, defs map[int]binding) []binding {
 	var out []binding
-	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
-		if d.unit.nodes[i].Kind != "export_statement" || !strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export default") {
+	for i := u.first[0]; i != 0; i = u.next[i] {
+		if u.nodes[i].Kind != "export_statement" || !strings.HasPrefix(strings.TrimSpace(u.raw(i)), "export default") {
 			continue
 		}
-		decl := d.unit.first[i]
-		if decl <= 0 || d.unit.next[decl] != 0 {
+		decl := u.first[i]
+		if decl <= 0 || u.next[decl] != 0 {
 			return nil
 		}
-		declKind := d.unit.nodes[decl].Kind
-		if (declKind != "function_declaration" && declKind != "class_declaration") || d.unit.field(decl, "name") <= 0 {
+		declKind := u.nodes[decl].Kind
+		if (declKind != "function_declaration" && declKind != "class_declaration") || u.field(decl, "name") <= 0 {
 			return nil
 		}
-		b, ok := d.definitions[decl]
+		b, ok := defs[decl]
 		if !ok || b.name == "" || (b.kind != "function" && b.kind != "class") {
 			return nil
 		}
