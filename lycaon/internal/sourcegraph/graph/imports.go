@@ -111,8 +111,10 @@ func (d *document) loadImport(i int) {
 
 // resolveWebImportPaths resolves a JavaScript/TypeScript import specifier.
 // Relative specifiers resolve strictly by path from filePath's directory using
-// the web file extensions; bare specifiers return an empty non-nil candidate
-// list so they stay unresolved with a gap instead of matching local files.
+// the web file extensions; folder specifiers (., ./, .., trailing /, /., /..)
+// check only that folder's index.* files so they never match a sibling file;
+// bare specifiers return an empty non-nil candidate list so they stay
+// unresolved with a gap instead of matching local files.
 func resolveWebImportPaths(filePath, specifier string) (candidates []string, displayModule string) {
 	if specifier == "" {
 		return []string{}, ""
@@ -121,8 +123,20 @@ func resolveWebImportPaths(filePath, specifier string) (candidates []string, dis
 	if !isRelative {
 		return []string{}, strings.ReplaceAll(specifier, "/", ".")
 	}
+	isFolder := specifier == "." || specifier == ".." || strings.HasSuffix(specifier, "/") || strings.HasSuffix(specifier, "/.") || strings.HasSuffix(specifier, "/..")
 	cleaned := path.Clean(path.Join(path.Dir(filePath), specifier))
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return []string{}, ""
+	}
+	if isFolder {
+		base := path.Join(cleaned, "index")
+		displayModule = "index"
+		if cleaned != "." {
+			displayModule = strings.ReplaceAll(cleaned, "/", ".")
+		}
+		return []string{base + ".js", base + ".jsx", base + ".ts", base + ".tsx"}, displayModule
+	}
+	if cleaned == "." {
 		return []string{}, ""
 	}
 	base := cleaned
