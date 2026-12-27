@@ -278,20 +278,18 @@ func TestStartWorkerRoundRejectsUnreadableReviewSubject(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			called := false
-			_, _, err := f.store.StartWorkerRound(
-				t.Context(),
-				f.coord,
-				op("w-"+name),
-				op("r-"+name),
-				op("rev-"+name),
-				"",
-				workerrecords.WorkerSpec{Name: "rev-bad", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead},
-				workerrecords.RoundSpec{JobID: "job-bad", ExecutionTarget: "local", ReviewSubject: raw},
-				func(context.Context, *sql.Tx) error {
+			_, _, err := f.store.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+				Actor:      f.coord,
+				WorkerOp:   op("w-" + name),
+				RoundOp:    op("r-" + name),
+				ReviewOp:   op("rev-" + name),
+				WorkerSpec: workerrecords.WorkerSpec{Name: "rev-bad", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead},
+				RoundSpec:  workerrecords.RoundSpec{JobID: "job-bad", ExecutionTarget: "local", ReviewSubject: raw},
+				InsertJob: func(context.Context, *sql.Tx) error {
 					called = true
 					return nil
 				},
-			)
+			})
 			wantErr(t, name, err, workerrecords.ErrInvalidRound)
 			if called {
 				t.Fatalf("%s: insertJob ran despite invalid review subject", name)
