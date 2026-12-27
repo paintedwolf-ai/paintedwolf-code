@@ -4,37 +4,52 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestResolveExistingDirAndSamePathPreserveTrailingSpaces(t *testing.T) {
+func TestResolveExistingDirRefusesEdgeWhitespaceAndSamePathIsExact(t *testing.T) {
 	parent := t.TempDir()
 	plain := filepath.Join(parent, "work")
 	spaced := filepath.Join(parent, "work ")
+	leading := filepath.Join(parent, " work")
+	symlinkToSpaced := filepath.Join(parent, "link-work")
 	testutil.FailErr(t, "mkdir plain", os.MkdirAll(plain, 0o700))
 	testutil.FailErr(t, "mkdir spaced", os.MkdirAll(spaced, 0o700))
-
-	gotPlain, err := ResolveExistingDir(plain)
-	testutil.FailErr(t, "ResolveExistingDir plain", err)
-	gotSpaced, err := ResolveExistingDir(spaced)
-	testutil.FailErr(t, "ResolveExistingDir spaced", err)
+	testutil.FailErr(t, "mkdir leading", os.MkdirAll(leading, 0o700))
+	testutil.FailErr(t, "symlink spaced", os.Symlink(spaced, symlinkToSpaced))
 
 	wantPlain, err := filepath.EvalSymlinks(plain)
 	testutil.FailErr(t, "eval plain", err)
 	wantSpaced, err := filepath.EvalSymlinks(spaced)
 	testutil.FailErr(t, "eval spaced", err)
 
+	gotPlain, err := ResolveExistingDir(plain)
+	testutil.FailErr(t, "ResolveExistingDir plain", err)
 	if gotPlain != wantPlain {
 		t.Fatalf("ResolveExistingDir(%q) = %q, want %q", plain, gotPlain, wantPlain)
 	}
-	if gotSpaced != wantSpaced {
-		t.Fatalf("ResolveExistingDir(%q) = %q, want %q", spaced, gotSpaced, wantSpaced)
+
+	for _, tc := range []struct {
+		name string
+		path string
+		want string
+	}{
+		{name: "trailing space", path: spaced, want: spaced},
+		{name: "leading space", path: leading, want: leading},
+		{name: "symlink to trailing space", path: symlinkToSpaced, want: wantSpaced},
+	} {
+		got, err := ResolveExistingDir(tc.path)
+		if !errors.Is(err, ErrInvalidPath) {
+			t.Fatalf("ResolveExistingDir(%s: %q) = (%q, %v), want ErrInvalidPath", tc.name, tc.path, got, err)
+		}
+		if !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "whitespace") {
+			t.Fatalf("ResolveExistingDir(%s) error = %q, want folder %q and whitespace explanation", tc.name, err.Error(), tc.want)
+		}
 	}
-	if gotPlain == gotSpaced {
-		t.Fatalf("ResolveExistingDir collapsed %q and %q to %q", plain, spaced, gotPlain)
-	}
+
 	if SamePath(plain, spaced) {
 		t.Fatalf("SamePath(%q, %q) = true, want false", plain, spaced)
 	}
@@ -51,60 +66,69 @@ func TestResolveExistingDirAndSamePathPreserveTrailingSpaces(t *testing.T) {
 	}
 }
 
-func TestAttachAndLookupPreserveTrailingSpaceFolder(t *testing.T) {
+func TestAttachAndLookupRefuseWhitespaceFolderAndCompareExact(t *testing.T) {
 	reg := newProjectRegistry(t)
 	ctx := t.Context()
 	parent := t.TempDir()
 	plain := filepath.Join(parent, "work")
 	spaced := filepath.Join(parent, "work ")
+	symlinkToSpaced := filepath.Join(parent, "link-work")
 	testutil.FailErr(t, "mkdir plain", os.MkdirAll(plain, 0o700))
 	testutil.FailErr(t, "mkdir spaced", os.MkdirAll(spaced, 0o700))
+	testutil.FailErr(t, "symlink spaced", os.Symlink(spaced, symlinkToSpaced))
 
 	wantPlain, err := filepath.EvalSymlinks(plain)
 	testutil.FailErr(t, "eval plain", err)
 	wantSpaced, err := filepath.EvalSymlinks(spaced)
 	testutil.FailErr(t, "eval spaced", err)
 
-	p, err := reg.Create(ctx, CreateParams{Roots: []AttachRootParams{{Path: spaced}}})
-	testutil.FailErr(t, "Create with trailing-space folder", err)
-	if len(p.Roots) != 1 || p.Roots[0].Path != wantSpaced {
-		t.Fatalf("created root = %+v, want %q", p.Roots, wantSpaced)
+	// Creating a project with a trailing-space folder or a symlink resolving to it must be refused
+	// and never fall back to the sibling folder.
+	if _, err := reg.Create(ctx, CreateParams{Roots: []AttachRootParams{{Path: spaced}}}); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("Create(%q) err = %v, want ErrInvalidPath", spaced, err)
 	}
-	if paths := RootPaths(p); len(paths) != 1 || paths[0] != wantSpaced {
-		t.Fatalf("RootPaths = %q, want [%q]", paths, wantSpaced)
-	}
-	if !IsSingleRootForPath(p, wantSpaced) || IsSingleRootForPath(p, wantPlain) {
-		t.Fatalf("IsSingleRootForPath did not distinguish %q from %q", wantSpaced, wantPlain)
+	if _, err := reg.Create(ctx, CreateParams{Roots: []AttachRootParams{{Path: symlinkToSpaced}}}); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("Create(%q) err = %v, want ErrInvalidPath", symlinkToSpaced, err)
 	}
 	all, err := reg.List(ctx)
-	testutil.FailErr(t, "List", err)
-	if got := FindAllByRootPath(all, wantSpaced); len(got) != 1 || got[0].ID != p.ID {
-		t.Fatalf("FindAllByRootPath(%q) = %+v, want [%s]", wantSpaced, got, p.ID)
+	testutil.FailErr(t, "List after refused creates", err)
+	if len(all) != 0 {
+		t.Fatalf("List after refused creates = %d, want 0", len(all))
 	}
-	if got := FindAllByRootPath(all, wantPlain); len(got) != 0 {
+
+	// Creating and attaching the sibling folder succeeds; attaching work  or symlink is refused.
+	p, err := reg.Create(ctx, CreateParams{Roots: []AttachRootParams{{Path: plain}}})
+	testutil.FailErr(t, "Create plain", err)
+	if _, err := reg.AttachRoot(ctx, p.ID, AttachRootParams{Path: spaced}); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("AttachRoot(%q) err = %v, want ErrInvalidPath", spaced, err)
+	}
+	if _, err := reg.AttachRoot(ctx, p.ID, AttachRootParams{Path: symlinkToSpaced}); !errors.Is(err, ErrInvalidPath) {
+		t.Fatalf("AttachRoot(%q) err = %v, want ErrInvalidPath", symlinkToSpaced, err)
+	}
+	gotProject, err := reg.Get(ctx, p.ID)
+	testutil.FailErr(t, "Get plain project", err)
+	if len(gotProject.Roots) != 1 || gotProject.Roots[0].Path != wantPlain {
+		t.Fatalf("plain project roots = %+v, want [%q]", gotProject.Roots, wantPlain)
+	}
+
+	// Exact comparison helpers still distinguish work from work  without trimming.
+	spacedProject := Project{
+		ID:    "proj-spaced",
+		Roots: []Root{{ID: "r1", Path: wantSpaced, Kind: RootKindProject, IsPrimary: true}},
+	}
+	if paths := RootPaths(&spacedProject); len(paths) != 1 || paths[0] != wantSpaced {
+		t.Fatalf("RootPaths = %q, want [%q]", paths, wantSpaced)
+	}
+	if !IsSingleRootForPath(&spacedProject, wantSpaced) || IsSingleRootForPath(&spacedProject, wantPlain) {
+		t.Fatalf("IsSingleRootForPath did not distinguish %q from %q", wantSpaced, wantPlain)
+	}
+	onlySpaced := []Project{spacedProject}
+	if got := FindAllByRootPath(onlySpaced, wantSpaced); len(got) != 1 || got[0].ID != spacedProject.ID {
+		t.Fatalf("FindAllByRootPath(%q) = %+v, want [%s]", wantSpaced, got, spacedProject.ID)
+	}
+	if got := FindAllByRootPath(onlySpaced, wantPlain); len(got) != 0 {
 		t.Fatalf("FindAllByRootPath(%q) = %+v, want empty", wantPlain, got)
 	}
-	lookup := ScopeLookup{Registry: reg}
-	if id, resolved, known, err := lookup.ResolveProject(ctx, spaced); err != nil || !known || id != p.ID || resolved != wantSpaced {
-		t.Fatalf("ScopeLookup(%q) = (%q, %q, %t, %v), want (%q, %q, true, nil)", spaced, id, resolved, known, err, p.ID, wantSpaced)
-	}
-	if _, _, known, err := lookup.ResolveProject(ctx, plain); err != nil || known {
-		t.Fatalf("ScopeLookup(%q) = known=%t err=%v, want false, nil", plain, known, err)
-	}
-
-	// Attaching the sibling folder without a trailing space must succeed as a distinct root.
-	change, err := reg.AttachRoot(ctx, p.ID, AttachRootParams{Path: plain})
-	testutil.FailErr(t, "AttachRoot plain sibling", err)
-	if len(change.After.Roots) != 2 {
-		t.Fatalf("roots after attaching sibling = %d, want 2", len(change.After.Roots))
-	}
-	if change.Added == nil || change.Added.Path != wantPlain {
-		t.Fatalf("added root = %+v, want %q", change.Added, wantPlain)
-	}
-
-	// Detaching work must leave work attached without colliding in HasPath,
-	// HasFolder, attachmentKey, OverlayCacheKey, or PathKeyedHostDataDir.
-	onlySpaced := []Project{*p}
 	if !HasPath(onlySpaced, wantSpaced) || HasPath(onlySpaced, wantPlain) || HasPath(onlySpaced, "   ") {
 		t.Fatalf("HasPath did not distinguish %q from %q", wantSpaced, wantPlain)
 	}

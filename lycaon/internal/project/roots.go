@@ -153,10 +153,17 @@ func rootRefFrom(r Root) projectroot.RootRef {
 	}
 }
 
+func hasEdgeWhitespace(p string) bool {
+	return strings.TrimSpace(p) != p || strings.TrimSpace(filepath.Base(filepath.Clean(p))) != filepath.Base(filepath.Clean(p))
+}
+
 // ResolveExistingDir returns the absolute path when path exists and is a directory.
 func ResolveExistingDir(path string) (string, error) {
 	if strings.TrimSpace(path) == "" {
 		return "", ErrInvalidPath
+	}
+	if hasEdgeWhitespace(path) {
+		return "", fmt.Errorf("%w: %q: a folder whose name begins or ends with whitespace cannot be used as a project folder", ErrInvalidPath, path)
 	}
 
 	abs, err := filepath.Abs(path)
@@ -171,6 +178,9 @@ func ResolveExistingDir(path string) (string, error) {
 			return "", fmt.Errorf("%w: %s", ErrPathNotFound, abs)
 		}
 		return "", err
+	}
+	if hasEdgeWhitespace(resolved) {
+		return "", fmt.Errorf("%w: %q: a folder whose name begins or ends with whitespace cannot be used as a project folder", ErrInvalidPath, resolved)
 	}
 
 	info, err := os.Stat(resolved)
