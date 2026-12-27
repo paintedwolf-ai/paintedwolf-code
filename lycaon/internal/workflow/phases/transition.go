@@ -116,18 +116,13 @@ func (m *Service) FireTransition(ctx context.Context, runID, transitionID, actor
 		if m.PhaseEnterHook != nil {
 			enterErr = m.PhaseEnterHook(ctx, rc, def)
 		}
-		if invokeErr := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); invokeErr != nil && enterErr == nil {
-			enterErr = invokeErr
-		}
 	}
 	m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
 	if enterErr != nil {
 		return nil, enterErr
 	}
-	if terminalSink {
-		if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
-			return nil, err
-		}
+	if !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+		return m.Settlement.ReconcileRun(ctx, run.ID)
 	}
 	return m.convergeEnteredPhases(ctx, run, manifest)
 }

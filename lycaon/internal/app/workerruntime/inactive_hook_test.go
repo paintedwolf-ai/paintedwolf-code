@@ -23,7 +23,7 @@ func TestStaleResumeAndApprovalReportInactiveRun(t *testing.T) {
 	for _, kind := range []api.ContinuationAction{api.ContinuationActionWorkflowResume, api.ContinuationActionPlanApproval} {
 		ctx, a := actionoutcome.Capture(t.Context(), kind)
 		if kind == api.ContinuationActionWorkflowResume {
-			r.OnWorkflowRunResumed(ctx, run)
+			_ = r.EnsureWorkflowPhaseActive(ctx, run, true)
 		} else {
 			r.OnWorkflowHumanApprovalAdvanced(ctx, run)
 		}

@@ -93,8 +93,7 @@ type AskCancellation interface {
 }
 
 type Settlement interface {
-	ResumeParentAfterChildExit(context.Context, *api.WorkflowRun, string) (*api.WorkflowRun, error)
-	ReconcileTerminalRun(context.Context, *api.WorkflowRun) error
+	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
 }
 
 type Ambient interface {

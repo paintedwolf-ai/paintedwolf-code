@@ -98,7 +98,9 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 		if err != nil {
 			return active, stopGoesOn, err
 		}
-		_, err = m.Settlement.ResumeParentAfterChildExit(ctx, canceled, string(api.WorkflowRunStatusCanceled))
+		if canceled.ParentRunID != nil && strings.TrimSpace(*canceled.ParentRunID) != "" && m.Settlement != nil {
+			_, err = m.Settlement.ReconcileRun(ctx, strings.TrimSpace(*canceled.ParentRunID))
+		}
 		return active, stopGoesOn, err
 	}
 

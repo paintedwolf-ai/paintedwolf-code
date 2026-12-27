@@ -263,7 +263,7 @@ func advancePlanRunToExecuteHTTP(t *testing.T, h *wiring.Harness, srv *api.Serve
 		run = completePlanDepthAtNoneHTTP(t, h, run.ID, "review")
 	}
 	if run.CurrentPhase == "approve" {
-		synced, err := h.Workflows.Manager.Approvals.SyncHumanApproval(h.OwnerCtx(t, context.Background()), run.ID, sess.WorkspacePath)
+		synced, err := h.Workflows.Manager.Approvals.SyncHumanApproval(h.OwnerCtx(t, context.Background()), run.ID, sess.WorkspacePath, workflowdef.HashBlueprintContent(conditionstest.PlanStub))
 		if err != nil {
 			testutil.FailErr(t, "sync human approval", err)
 		}

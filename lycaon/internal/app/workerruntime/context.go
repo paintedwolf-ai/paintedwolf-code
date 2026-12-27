@@ -65,7 +65,7 @@ func (r *Runtime) configureWorkflow(deps Dependencies) error {
 	deps.Workflows.Manager.Phases.PhaseEnterHook = r.OnWorkflowPhaseEnter
 	deps.Workflows.Manager.Phases.PhaseReenterHook = r.OnWorkflowPhaseReenter
 	deps.Workflows.Manager.Publication.OnPhaseAutoAdvanced = r.OnWorkflowPhaseAutoAdvanced
-	deps.Workflows.Manager.Controls.OnRunResumed = r.OnWorkflowRunResumed
+	deps.Workflows.Manager.Children.EnsurePhaseWork = r.EnsureWorkflowPhaseActive
 	deps.Workflows.Manager.Children.OnRunCompleted = r.OnWorkflowRunCompleted
 	deps.Workflows.Manager.Approvals.OnHumanApprovalAdvanced = r.OnWorkflowHumanApprovalAdvanced
 	deps.Workflows.Manager.Feedback.OnFeedbackPending = r.OnWorkflowFeedbackPending

@@ -112,7 +112,7 @@ func TestRecoverTerminalChildrenReleasesPausedParent(t *testing.T) {
 				}
 			}
 			testutil.FailErr(t, "commit terminal child", mgr.Store.State.Update(t.Context(), child))
-			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverTerminalChildren(t.Context()))
+			testutil.FailErr(t, "recover terminal child", mgr.Children.RecoverOpenRuns(t.Context()))
 
 			resumed, err := mgr.Store.Runs.Get(t.Context(), parent.ID)
 			testutil.FailErr(t, "load recovered parent", err)
