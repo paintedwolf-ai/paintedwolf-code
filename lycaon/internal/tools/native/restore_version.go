@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
@@ -246,7 +247,7 @@ func restoreAbsentVersion(
 	if err != nil {
 		return "", err
 	}
-	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), memory); err != nil {
+	if err := removeAgentPath(ctx, tctx, resolvedMutationTarget(resolved), fseffect.RemoveFile, st.SHA256(), memory, nil); err != nil {
 		return "", fmt.Errorf("restore absent state for %s: %w", path, err)
 	}
 	captureFileEdit(tctx, resolved, textEdit{before: before, deleted: true})

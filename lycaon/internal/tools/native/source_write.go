@@ -34,7 +34,6 @@ import (
 type mutationTarget struct {
 	Abs       string
 	Location  fseffect.Location
-	selected  os.FileInfo
 	noReplace bool
 }
 
@@ -303,11 +302,7 @@ func setAsideUnversionedFile(ctx context.Context, tctx tools.ToolContext, target
 	return nil
 }
 
-func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory) error {
-	return removeAgentPathObserved(ctx, tctx, target, memory, nil)
-}
-
-func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target mutationTarget, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
+func removeAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, kind fseffect.RemovalKind, base string, memory *toolcontract.ProgramMemory, onRemoved func(agentFileEvidence)) error {
 	before, err := captureRemovedEntry(ctx, target.Location, memory, true)
 	if err != nil {
 		return err
@@ -318,8 +313,8 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
-	if target.selected != nil && (!before.exists || !mutation.removalKind().Matches(target.selected.Mode())) {
-		if target.selected.IsDir() {
+	if !before.exists || mutation.removalKind() != kind || (base != "" && base != before.sha256) {
+		if kind == fseffect.RemoveFolder {
 			return syscall.ENOTDIR
 		}
 		return errMutationSnapshotMoved

@@ -130,8 +130,13 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 		}
 		removed := removedText(ctx, tctx, resolved, info)
 		target := resolvedMutationTarget(resolved)
-		target.selected = info
-		if err := removeAgentPath(ctx, tctx, target, in.Memory); err != nil {
+		kind := fseffect.RemoveFile
+		if info.IsDir() {
+			kind = fseffect.RemoveFolder
+		} else if info.Mode()&os.ModeSymlink != 0 {
+			kind = fseffect.RemoveLink
+		}
+		if err := removeAgentPath(ctx, tctx, target, kind, "", in.Memory, nil); err != nil {
 			return result, fmt.Errorf("delete %s: %w", relSlash, err)
 		}
 		if removed != nil {

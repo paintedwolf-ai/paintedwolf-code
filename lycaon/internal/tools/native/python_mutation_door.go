@@ -118,7 +118,7 @@ func (d *PythonMutationDoor) ApplyFile(ctx context.Context, req pythondocuments.
 }
 
 // RemovePath verifies the source base-revision precondition and removes the
-// entry through removeAgentPathObserved, recording a deletion edit only after
+// entry through removeAgentPath, recording a deletion edit only after
 // a regular text file is removed.
 func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments.PublishDeleteRequest) (pythondocuments.PublishResult, error) {
 	root, err := d.rootFor(req.Target)
@@ -129,7 +129,11 @@ func (d *PythonMutationDoor) RemovePath(ctx context.Context, req pythondocuments
 		return pythondocuments.PublishResult{Conflict: c}, &pythondocuments.RevisionConflictError{Conflict: *c}
 	}
 	target := d.mutationTargetFor(root, req.Target.RelPath)
-	if err := removeAgentPathObserved(ctx, d.tctx, target, nil, func(before agentFileEvidence) {
+	kind := fseffect.RemoveFile
+	if req.IsDir {
+		kind = fseffect.RemoveFolder
+	}
+	if err := removeAgentPath(ctx, d.tctx, target, kind, req.BaseRevision.DiskSHA256, nil, func(before agentFileEvidence) {
 		d.recordDeleteEdit(req.Target, target, before)
 	}); err != nil {
 		return pythondocuments.PublishResult{}, err

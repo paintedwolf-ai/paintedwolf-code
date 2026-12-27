@@ -109,7 +109,7 @@ func TestRecoveryRemovalRechecksPolicyAfterEveryReview(t *testing.T) {
 				}
 				return nil
 			}
-			err := removeAgentPath(ctx, tc, testMutationTarget(path), nil)
+			err := removeAgentPath(ctx, tc, testMutationTarget(path), fseffect.RemoveFile, "", nil, nil)
 			if !errors.Is(err, stale) {
 				t.Fatalf("removal = %v, want stale policy", err)
 			}
