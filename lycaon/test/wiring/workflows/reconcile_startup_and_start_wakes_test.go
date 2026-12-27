@@ -37,7 +37,7 @@ func TestRecoverOpenRunsDoesNotWakeUnchangedRunningRun(t *testing.T) {
 	// Start a shipped catalog workflow while the loop is off so it sits running
 	// with no turn, matching a persisted running run on app restart.
 	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "plan", WorkflowVersion: "2.1.0", Request: "no turn yet",
+		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "no turn yet",
 	})
 	testutil.FailErr(t, "start run", err)
 	if run.Status != api.WorkflowRunStatusRunning {
@@ -74,7 +74,7 @@ func TestWorkflowStartWakeCountsHumanVsCoordinator(t *testing.T) {
 		testutil.FailErr(t, "create session", err)
 
 		_, err = h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "plan", WorkflowVersion: "2.1.0", Request: "start from human",
+			WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "start from human",
 		})
 		testutil.FailErr(t, "StartHuman", err)
 
@@ -106,7 +106,7 @@ func TestWorkflowStartWakeCountsHumanVsCoordinator(t *testing.T) {
 		// Ambient/coordinator start sets wake=false on ActivateInitial.
 		ambientCtx := hostctx.WithAmbientAttach(ctx)
 		run, err := h.Workflows.Manager.Starts.Start(ambientCtx, sess.ID, api.StartWorkflowRunRequest{
-			WorkflowID: "plan", WorkflowVersion: "2.1.0", Request: "start without wake",
+			WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "start without wake",
 		})
 		testutil.FailErr(t, "Start without wake", err)
 		manifest, err := h.Workflows.Manager.Resolver.ForRun(ctx, run)

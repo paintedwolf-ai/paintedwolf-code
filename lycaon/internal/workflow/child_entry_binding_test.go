@@ -23,7 +23,7 @@ import (
 )
 
 type childBindingFixture struct {
-	db        *sql.DB
+	db        *db.Store
 	mgr       *RunManager
 	wfStore   *runstate.Repository
 	sessStore *store.Repositories
