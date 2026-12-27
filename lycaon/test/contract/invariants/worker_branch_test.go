@@ -280,8 +280,10 @@ func parents(m JobMeta) []string { return m.ParentCheckpointIDs }
 
 func TestWorkerSettledChangeProof(t *testing.T) {
 	t.Parallel()
-	const summary = "lycaon/internal/session/workeroutcomes/proof.go"
-	const settlement = "lycaon/internal/worker/settle.go"
+	const summaryFile = "internal/session/workeroutcomes/proof.go"
+	const summary = "lycaon/" + summaryFile
+	const workerFile = "internal/worker/settle.go"
+	const settlement = "lycaon/" + workerFile
 	files := map[string]string{
 		"lycaon/pkg/api/status.go":             "package api\nconst WorkerSummaryStatusNeedsDecision = \"decision\"",
 		"lycaon/internal/workspace/inspect.go": "package workspace\nfunc InspectBranch() {}",
@@ -325,4 +327,9 @@ func (u unrelated) inspectRound() { u.inspectEntries() }
 	files[summary] = strings.Replace(files[summary], "else { m.committedProof()", "else { m.LiveProof()", 1)
 	result = invariants.Evaluate(invariantstest.Fixture(t, files), rule)
 	invariantstest.Expect(t, result, invariantstest.Violates, 5)
+	invariantstest.ExpectSite(t, result.Violations, workerFile, 11, workerFile+":replay:InspectBranch")
+	invariantstest.ExpectSite(t, result.Violations, workerFile, 12, workerFile+":replay:inspectRound")
+	invariantstest.ExpectSite(t, result.Violations, summaryFile, 8, summaryFile+":Append:LiveProof")
+	invariantstest.ExpectSite(t, result.Violations, summaryFile, 13, summaryFile+":repeat:inspectEntries")
+	invariantstest.ExpectSite(t, result.Violations, summaryFile, 14, summaryFile+":repeat:Revision")
 }
