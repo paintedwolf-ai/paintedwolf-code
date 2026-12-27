@@ -24,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -438,6 +439,9 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 		{api.WorkerStatusComplete, "", "none"},
 		{api.WorkerStatusComplete, "", "invocation"},
 		{api.WorkerStatusComplete, "", "ledger"},
+		{api.WorkerStatusComplete, "", "ledger without transcript"},
+		{api.WorkerStatusComplete, "", "conflicting job"},
+		{api.WorkerStatusComplete, "", "delayed terminal"},
 		{api.WorkerStatusComplete, "", "other job"},
 		{api.WorkerStatusComplete, "", "late"},
 		{api.WorkerStatusComplete, "", "duplicate"},
@@ -476,11 +480,11 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			task := f.claimForDelivery(t, repos)
 			child, err := repos.Sessions.Get(ctx, task.ChildSessionID)
 			testutil.FailErr(t, "load child", err)
-			record := func() {
-				host.Verification.RecordSourceRunTerminal(ctx, child, task.ParentSessionID, verification.ProducerVerify, tools.SourceRunCapture{
+			record := func(job string) {
+				host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, job), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
 					CheckID: "check", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictPassed,
 					SourceRevision: "settled", SourceRootDigest: "root",
-				}, time.Now())
+				})
 			}
 			invoke := func(id string) {
 				testutil.FailErr(t, "record invocation", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
@@ -496,13 +500,20 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			case "none", "other job":
 				wantIDs = nil
 				if tc.checks == "other job" {
-					record()
+					record("previous")
 				}
+			case "ledger without transcript":
+				record(task.ID)
+				wantIDs = []string{"source-run:check"}
+			case "conflicting job":
+				invoke("check")
+				record("previous")
+				wantIDs = nil
 			case "ledger", "duplicate":
 				testutil.FailErr(t, "record launch", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
 					ID: "launch", WorkerID: task.ID, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "verify"}},
 				}))
-				record()
+				record("")
 				wantIDs = []string{"source-run:check"}
 			case "unreadable":
 				invoke("first")
@@ -557,8 +568,8 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			switch tc.checks {
 			case "late":
 				invoke("delayed")
-			case "duplicate":
-				record()
+			case "duplicate", "delayed terminal":
+				record(task.ID)
 			}
 			if report.SourceRevision != revision || report.SourceRootDigest != digest {
 				t.Errorf("settled identity: %+v", report)
@@ -601,7 +612,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 				}
 				if tc.end == api.WorkerStatusComplete {
 					want := workercompletion.EvidenceStatusUnmet
-					if tc.checks == "invocation" || tc.checks == "ledger" {
+					if tc.checks == "invocation" || tc.checks == "ledger" || tc.checks == "ledger without transcript" {
 						want = workercompletion.EvidenceStatusSatisfied
 					}
 					// The assistant-report parser discards host-only obligations.
