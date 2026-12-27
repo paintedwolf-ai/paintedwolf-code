@@ -29,20 +29,6 @@ type Location struct {
 	Rel  string
 }
 
-// DirectoryObserver receives each absolute directory path immediately after
-// creation, even if a later component, publication or sync fails.
-type DirectoryObserver func(path string)
-
-// MkdirAll ensures a directory exists without traversing child symlinks.
-func MkdirAll(loc Location, mode os.FileMode) (int, error) {
-	return DirectoryObserver(nil).MkdirAll(loc, mode)
-}
-
-// RelocateGuarded moves an identified entry without replacing another.
-func RelocateGuarded(from, to Location, expected string) error {
-	return DirectoryObserver(nil).RelocateGuarded(from, to, expected)
-}
-
 // Result identifies staged bytes and the publication state actually reached.
 // An error does not imply that the destination remained unchanged.
 type Result struct {
@@ -70,8 +56,7 @@ type ReplaceRequest struct {
 	// PreserveMode resolves the destination mode under the target lock.
 	PreserveMode bool
 	// DirMode applies to created parents; zero uses defaultDirMode.
-	DirMode          os.FileMode
-	DirectoryCreated DirectoryObserver
+	DirMode os.FileMode
 	// ReviewStaged may await user input without holding the destination lock.
 	ReviewStaged func(Target, Result) error
 	// BeforeCommit revalidates the destination under the lock.

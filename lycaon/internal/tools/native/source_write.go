@@ -75,8 +75,7 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 	var journal sourceeffect.Pending
 	var delivery *secretcap.PreparedDelivery
 	request := fseffect.ReplaceRequest{
-		DirectoryCreated: workerDirectories(ctx, tctx),
-		Location:         target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
+		Location: target.Location, Source: bytes.NewReader(after), Mode: 0o644, PreserveMode: true,
 		ReviewStaged: func(current fseffect.Target, _ fseffect.Result) error {
 			if err := verifyTextWriteBase(current, target.Abs, baseSHA256); err != nil {
 				return err
@@ -200,10 +199,8 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 	if req.Mode != nil {
 		mode = *req.Mode
 	}
-	settle := beginWorkerEffect(tctx)
 	replacement, result, err := fseffect.StageReplace(fseffect.ReplaceRequest{
-		DirectoryCreated: workerDirectories(ctx, tctx),
-		Location:         req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
+		Location: req.Target.Location, Source: io.TeeReader(req.Source, captured), Mode: mode, PreserveMode: !req.KnownAbsent, CopyBuffer: stage.copyBuffer,
 		ReviewStaged: func(target fseffect.Target, staged fseffect.Result) error {
 			if req.BeforeCommit != nil {
 				if err := req.BeforeCommit(target, staged); err != nil {
@@ -265,7 +262,6 @@ func stageAgentStream(ctx context.Context, tctx tools.ToolContext, req agentStre
 			return checkAgentMutationPolicies(ctx, tctx, *mutation)
 		},
 	})
-	settle(false)
 	if err != nil {
 		return nil, result, err
 	}
@@ -408,10 +404,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mode os.FileMode) (int, error) {
 	_, statErr := os.Lstat(target.Abs)
 	if statErr == nil {
-		settle := beginWorkerEffect(tctx)
-		count, err := workerDirectories(ctx, tctx).MkdirAll(target.Location, mode)
-		settle(false)
-		return count, err
+		return fseffect.MkdirAll(target.Location, mode)
 	}
 	if !os.IsNotExist(statErr) {
 		return 0, statErr
@@ -427,12 +420,11 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	var created int
 	effectErr := applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		var err error
-		created, err = workerDirectories(ctx, tctx).MkdirAll(target.Location, mode)
-		// Each created component was already reported at mkdir.
-		if err != nil && created != 0 {
-			return writeUnconfirmed, err
+		created, err = fseffect.MkdirAll(target.Location, mode)
+		if created == 0 {
+			return writeUnchanged, err
 		}
-		return writeUnchanged, err
+		return entryOutcome(err)
 	})
 	return created, effectErr
 }
@@ -515,9 +507,9 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	}
 	return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
 		if replace {
-			return entryOutcome(workerDirectories(ctx, tctx).ReplaceByRelocateGuarded(from.Location, to.Location, identity))
+			return entryOutcome(fseffect.ReplaceByRelocateGuarded(from.Location, to.Location, identity))
 		}
-		return entryOutcome(workerDirectories(ctx, tctx).RelocateGuarded(from.Location, to.Location, identity))
+		return entryOutcome(fseffect.RelocateGuarded(from.Location, to.Location, identity))
 	})
 }
 

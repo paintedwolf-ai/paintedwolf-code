@@ -16,9 +16,7 @@ func stageReplace(ReplaceRequest, func(stage) error) (*Replacement, Result, erro
 func Remove(RemoveRequest) error                   { return ErrUnsupported }
 func Rename(string, string, string) error          { return ErrUnsupported }
 func RenameNoReplace(string, string, string) error { return ErrUnsupported }
-
-func (DirectoryObserver) MkdirAll(Location, os.FileMode) (int, error) { return 0, ErrUnsupported }
-
+func MkdirAll(Location, os.FileMode) (int, error)  { return 0, ErrUnsupported }
 func UpdateMode(ModeUpdateRequest) (ModeUpdateResult, error) {
 	return ModeUpdateResult{}, ErrUnsupported
 }
@@ -42,14 +40,10 @@ func (*ReadRoot) Path() string                  { return "" }
 func (*ReadRoot) Open(string) (*os.File, error) { return nil, ErrUnsupported }
 func (*ReadRoot) Close() error                  { return nil }
 
-func (DirectoryObserver) RelocateGuarded(Location, Location, string) error {
-	return ErrUnsupported
-}
+func RelocateGuarded(Location, Location, string) error { return ErrUnsupported }
 
 func platformHardLink(HardLinkRequest) error { return ErrUnsupported }
 
 func platformAccessTime(os.FileInfo) (time.Time, bool) { return time.Time{}, false }
 
-func (DirectoryObserver) ReplaceByRelocateGuarded(Location, Location, string) error {
-	return ErrUnsupported
-}
+func ReplaceByRelocateGuarded(Location, Location, string) error { return ErrUnsupported }

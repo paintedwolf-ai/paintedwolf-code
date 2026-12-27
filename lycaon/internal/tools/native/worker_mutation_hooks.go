@@ -74,15 +74,6 @@ func publishReplacement(ctx context.Context, tc tools.ToolContext, path string, 
 	return result, err
 }
 
-func workerDirectories(ctx context.Context, tc tools.ToolContext) fseffect.DirectoryObserver {
-	if skipWorkerMutationHooks(tc) || tc.Source.WorkerCoord == nil {
-		return nil
-	}
-	return func(path string) {
-		observeCommittedWorkerWrite(ctx, tc, path, "", 0)
-	}
-}
-
 func applyWorkerEffect(ctx context.Context, tc tools.ToolContext, mutation agentMutation, apply func() (writeOutcome, error)) error {
 	settle := beginWorkerEffect(tc)
 	outcome, err := apply()
