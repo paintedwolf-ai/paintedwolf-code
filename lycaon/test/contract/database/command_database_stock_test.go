@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell/testdata"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // Check both program output and the persisted terminal stage. A working
@@ -71,6 +73,43 @@ func registrySQLStreams(t *testing.T, f *databaseFixture) {
 				if incomplete != 1 || drained != 1 || result.CompletedEffects != 0 {
 					t.Fatalf("incomplete=%d drained=%d effects=%d", incomplete, drained, result.CompletedEffects)
 				}
+			}
+		})
+	}
+}
+
+func TestDatabaseFailureKeepsPriorOutputAndCommit(t *testing.T) {
+	for _, redirect := range []string{"", " 2>&1"} {
+		t.Run("sqlite3"+redirect, func(t *testing.T) {
+			n := newNamespaceFixture(t)
+			const source = `sqlite3 "$db/django.db" 'CREATE TABLE saved AS SELECT 42 AS n; SELECT n FROM saved; SELECT abs(-9223372036854775808)'`
+			out := n.refused(t, source+redirect)
+			if out.Status != 1 || out.StopCode != policycode.CommandDatabaseStopped.String() || out.CompletedEffects != 1 || len(out.NonzeroExecutions) != 1 {
+				t.Fatalf("lost the SQL failure or commit: %+v", out)
+			}
+			child := out.NonzeroExecutions[0]
+			if child.State != api.CommandExecutionStateFailed || child.ExecutionID == "" || out.Refusal.Details["execution_id"] != child.ExecutionID || out.Refusal.Details["database_commits"] != float64(1) {
+				t.Fatalf("stop does not describe the failed execution: %+v, details=%v", child, out.Refusal.Details)
+			}
+			const printed = "42\n"
+			diagnostic := out.Stderr
+			if redirect == "" {
+				if out.Stdout != printed {
+					t.Fatalf("output before failure = %q", out.Stdout)
+				}
+			} else {
+				var ok bool
+				diagnostic, ok = strings.CutPrefix(out.Stdout, printed)
+				if !ok || out.Stderr != "" {
+					t.Fatalf("redirected output = %q, stderr = %q", out.Stdout, out.Stderr)
+				}
+			}
+			if strings.TrimSpace(diagnostic) == "" || strings.Count(diagnostic, "\n") != 1 {
+				t.Fatalf("expected one diagnostic after the row, got %q", diagnostic)
+			}
+			read := callComposedProgram(t, n.f, `sqlite3 "$db/django.db" 'SELECT n FROM saved'`)
+			if read.Status != 0 || read.Stdout != printed {
+				t.Fatalf("saved rows after failure: %+v", read)
 			}
 		})
 	}
