@@ -277,18 +277,6 @@ func (q *SQLQueue) FinishCanceled(ctx context.Context, jobID, reason string, res
 	return q.finalizeCanceled(ctx, jobID, reason, result)
 }
 
-// ReleaseAdmitted makes a job enqueued held claimable once its worker round
-// is recorded. A job already released or canceled is left as it is.
-func (q *SQLQueue) ReleaseAdmitted(ctx context.Context, jobID string) error {
-	released, err := q.store.ReleaseAdmittedJob(ctx, jobID)
-	if err != nil || !released {
-		return err
-	}
-	q.NotifyRunnable()
-	q.changes.byID(ctx, jobID)
-	return nil
-}
-
 func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, result *api.WorkerResult) error {
 	// Read the workspace before the cancel clears it.
 	task, ok, err := q.store.readTask(ctx, jobID)

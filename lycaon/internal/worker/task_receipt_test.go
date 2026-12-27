@@ -54,7 +54,9 @@ func TestTaskToolReplaysReceiptAfterWorkflowMovedOn(t *testing.T) {
 		},
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
 			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
-				return &enqueued, nil
+				stored := enqueued
+				stored.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &stored}).Kind
+				return &stored, nil
 			}
 			return nil, nil
 		},
@@ -179,7 +181,9 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Plan: planSvc,
 		TaskReceipt: func(_ context.Context, parent, call string) (*api.WorkerTask, error) {
 			if enqueued.SourceCall.ID == call && enqueued.ParentSessionID == parent {
-				return &enqueued, nil
+				stored := enqueued
+				stored.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &stored}).Kind
+				return &stored, nil
 			}
 			return nil, nil
 		},
@@ -232,7 +236,6 @@ func TestTaskToolPlannedWorkerDispatchNameValidationAndReplay(t *testing.T) {
 		Reader:     workerops.Reader{Records: records, Jobs: services.Tasks},
 		Agents:     prompts.AgentMutationCapable,
 		WakeParked: func(context.Context, string) error { return nil },
-		Held:       q,
 	}
 	now := timelayout.Format(time.Now().UTC())
 	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)

@@ -66,8 +66,8 @@ func TestAskInstructionRefusalLeavesWorkerHistoryUntouched(t *testing.T) {
 
 	history, err := f.records.History(t.Context(), f.coord, f.workerID, 0, 10)
 	testutil.FailErr(t, "read worker history after refusal", err)
-	if len(history) != 0 || len(f.enqueued) != 0 || len(f.released) != 0 {
-		t.Fatalf("refusal changed history or queued work: history = %v, jobs = %v, released = %v", history, f.enqueued, f.released)
+	if len(history) != 0 || len(f.enqueued) != 0 {
+		t.Fatalf("refusal changed history or queued work: history = %v, jobs = %v", history, f.enqueued)
 	}
 	if view := f.state(t); view.State != workerstate.Delivered || view.Reason != workerstate.ReasonUnaccounted {
 		t.Fatalf("refusal changed the previous result: %+v", view)

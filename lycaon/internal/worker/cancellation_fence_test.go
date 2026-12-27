@@ -32,7 +32,7 @@ func enqueueCancellationWorker(t *testing.T, q WorkerQueue) string {
 
 func enqueueCancellationWorkerIn(t *testing.T, q WorkerQueue, status api.WorkerStatus) string {
 	t.Helper()
-	id, err := q.Enqueue(t.Context(), api.WorkerTask{Status: status, ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
+	id, err := q.Enqueue(t.Context(), api.WorkerTask{Status: status, HoldReason: pauseHold(status), ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID, AgentType: "implementer", Prompt: "fixture", Brief: "fixture", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue cancellation worker", err)
 	return id
 }

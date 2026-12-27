@@ -1160,36 +1160,27 @@ func (q *Queries) ListLandedPathDeltasForSession(ctx context.Context, arg ListLa
 }
 
 const listLeftHeldWorkerJobs = `-- name: ListLeftHeldWorkerJobs :many
-SELECT j.id, j.hold_reason,
-    CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.job_id = j.id) AS INTEGER) AS has_round
+SELECT j.id
 FROM worker_jobs j
-WHERE j.hold_reason = 'round'
-   OR (j.hold_reason = 'pause' AND NOT EXISTS (
-        SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1))
+WHERE j.hold_reason = 'pause' AND NOT EXISTS (
+    SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1)
 ORDER BY j.created_at, j.id
 `
 
-type ListLeftHeldWorkerJobsRow struct {
-	ID         string `json:"id"`
-	HoldReason string `json:"hold_reason"`
-	HasRound   int64  `json:"has_round"`
-}
-
-// ListLeftHeldWorkerJobs names the held jobs that nothing will start: a start
-// that broke off before its release, and a hold for a pause that is over.
-func (q *Queries) ListLeftHeldWorkerJobs(ctx context.Context) ([]ListLeftHeldWorkerJobsRow, error) {
+// ListLeftHeldWorkerJobs names held jobs whose workflow pause is over.
+func (q *Queries) ListLeftHeldWorkerJobs(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, listLeftHeldWorkerJobs)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListLeftHeldWorkerJobsRow
+	var items []string
 	for rows.Next() {
-		var i ListLeftHeldWorkerJobsRow
-		if err := rows.Scan(&i.ID, &i.HoldReason, &i.HasRound); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -2275,20 +2266,6 @@ func (q *Queries) ReclaimExpiredWorkerJobMergeApply(ctx context.Context, arg Rec
 		arg.ID,
 		arg.ExpiredBefore,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
-}
-
-const releaseAdmittedWorkerJob = `-- name: ReleaseAdmittedWorkerJob :execrows
-UPDATE worker_jobs SET status = 'pending', hold_reason = '' WHERE id = ? AND hold_reason = 'round' AND cancel_requested_at IS NULL
-`
-
-// ReleaseAdmittedWorkerJob makes a job claimable once its worker round is
-// recorded; until then it is held so no executor runs it without one.
-func (q *Queries) ReleaseAdmittedWorkerJob(ctx context.Context, id string) (int64, error) {
-	result, err := q.db.ExecContext(ctx, releaseAdmittedWorkerJob, id)
 	if err != nil {
 		return 0, err
 	}

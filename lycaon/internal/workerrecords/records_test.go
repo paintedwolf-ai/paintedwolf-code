@@ -278,7 +278,7 @@ func TestStartWorkerRoundRejectsUnreadableReviewSubject(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			called := false
-			_, _, err := f.store.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
+			_, err := f.store.StartWorkerRound(t.Context(), workerrecords.StartWorkerRequest{
 				Actor:      f.coord,
 				WorkerOp:   op("w-" + name),
 				RoundOp:    op("r-" + name),
