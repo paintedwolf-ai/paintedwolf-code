@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 type closeCheckingInput struct {
@@ -45,7 +44,7 @@ type stdinClosingDispatch struct {
 	Dispatch
 }
 
-func (d stdinClosingDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d stdinClosingDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
 	res, err := d.Dispatch.Invoke(ctx, request, streams)
 	if streams.Input != nil {
 		_ = streams.Input.Close()

@@ -20,22 +20,22 @@ func (d deniedLaunch) Fork(ctx context.Context) (Dispatch, func(), error) {
 	return deniedLaunch{child, d.status}, release, err
 }
 
-func (d deniedLaunch) Launch(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d deniedLaunch) Launch(ctx context.Context, req OperationRequest, streams Streams) (CallOutcome, error) {
 	if req.StreamPreparation != nil {
 		prepared, err := req.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
-			return ownerResult(err), err
+			return Produced(ownerResult(err), err)
 		}
 		streams = prepared
 	}
 	if _, err := io.WriteString(streams.Output, "replacement\n"); err != nil {
-		return ownerResult(err), err
+		return Produced(ownerResult(err), err)
 	}
-	return toolcontract.ProducerResult{
+	return CallOutcome{Producer: toolcontract.ProducerResult{
 		Status: d.status, Terminal: toolcontract.ProducerCompleted, Complete: true,
 		PublicationEligible: d.status == 0, EffectCertainty: toolcontract.EffectAttempted,
 		Evidence: toolcontract.OperationEvidence{EvidenceRef: "attempt"},
-	}, &codedError{policycode.ApprovalDenied}
+	}}, &codedError{policycode.ApprovalDenied}
 }
 
 func TestHostDenialStopsPublicationAndAdmission(t *testing.T) {

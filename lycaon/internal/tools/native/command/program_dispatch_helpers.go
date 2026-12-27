@@ -35,28 +35,31 @@ func (d *ProgramDispatcher) RunNested(ctx context.Context, parent commandprogram
 	streams.Output = d.syncWriter(streams.Output)
 	streams.Error = d.syncWriter(streams.Error)
 	request := nestedRequest(parent, argv, environment)
+	nested := func(call commandprogram.CallOutcome, err error) (toolcontract.ProducerResult, error) {
+		return call.Checked(err).Control(), err
+	}
 	if resolved, ok, err := commandprogram.ResolveCommand(argv); err == nil && ok && !resolved.ProgramSelector {
 		if bound, err := d.binder.Bind(resolved, argv); err == nil && bound.Help {
 			request.OperationID = resolved.Name
-			return d.Invoke(ctx, request, streams)
+			return nested(d.Invoke(ctx, request, streams))
 		}
 	}
 	spec, native := d.run.commands[argv[0].Value]
 	if !native || spec.ProgramSelector {
 		request.OperationID = toolcontract.ExternalLaunchForm()
-		return d.Launch(ctx, request, streams)
+		return nested(d.Launch(ctx, request, streams))
 	}
 	request.OperationID = spec.Name
 	if !leadingOptionCommand(spec.Name) {
 		if _, err := d.binder.Bind(spec, argv); err != nil {
 			if gap := unsupportedForm(spec, err); gap != nil && d.GapLaunchable(request) {
 				request.Gap = gap
-				return d.Launch(ctx, request, streams)
+				return nested(d.Launch(ctx, request, streams))
 			}
 			return d.refuseArgv(ctx, spec, request, err, streams)
 		}
 	}
-	return d.Invoke(ctx, request, streams)
+	return nested(d.Invoke(ctx, request, streams))
 }
 
 // nestedRequest derives a utility's child request. The child's effect mode
@@ -181,7 +184,7 @@ func (d *ProgramDispatcher) BeginExecution(ctx context.Context, invocation toolc
 				err = d.start(ctx, child)
 			}
 			if err != nil {
-				_ = d.settle(ctx, child, ownerFailure(err), false, "")
+				_ = d.settle(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(err)}, false)
 				child.release()
 				return err
 			}
@@ -220,10 +223,11 @@ func (d *ProgramDispatcher) SettleExecution(ctx context.Context, invocation tool
 		// Descendants own their effects; a structural node only aggregates them.
 		result.EffectCertainty = toolcontract.EffectUnknown
 	}
-	return d.settleWith(ctx, entry.child, toolcontract.ProgramChildSettlement{
-		Result: result, OwnerInvoked: entry.ownerInvoked, JobHandle: record.JobHandle,
-		Conflict: revisionConflict(record.Diagnostic), ConsumerClosedExecutions: record.ConsumerClosedExecutions,
-	})
+	settlement := commandprogram.CallOutcome{Producer: result}.Checked(record.Diagnostic).Settlement(entry.ownerInvoked)
+	settlement.JobHandle = record.JobHandle
+	settlement.Conflict = revisionConflict(record.Diagnostic)
+	settlement.ConsumerClosedExecutions = record.ConsumerClosedExecutions
+	return d.settleWith(ctx, entry.child, settlement)
 }
 
 var compiledStructuralDefinitions sync.Map

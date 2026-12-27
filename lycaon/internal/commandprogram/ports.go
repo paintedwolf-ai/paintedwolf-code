@@ -422,10 +422,10 @@ type StartedJob struct {
 // (parentheses, substitutions, pipeline stages, background jobs); cd inside the
 // fork never reaches the parent. Release returns the fork's capture.
 type Dispatch interface {
-	OperationDispatcher
-	ExternalLauncher
+	Invoke(context.Context, OperationRequest, Streams) (CallOutcome, error)
+	Launch(context.Context, OperationRequest, Streams) (CallOutcome, error)
 	Fork(context.Context) (Dispatch, func(), error)
-	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
+	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (CallOutcome, error)
 }
 
 // OperandRouting resolves commands whose implementation depends on an

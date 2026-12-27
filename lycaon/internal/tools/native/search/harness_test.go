@@ -109,39 +109,39 @@ func (d *childDispatch) record(request commandprogram.OperationRequest) {
 	d.requests = append(d.requests, request)
 }
 
-func (d *childDispatch) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *childDispatch) Invoke(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return commandprogram.Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return commandprogram.Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
 	d.record(request)
 	if _, owned := d.h.owners.Operation(request.OperationID); owned {
-		return invokeSearch(d.h.owners, ctx, d.h.tc, mustPaths(d.h.t, d.h), d, request, streams)
+		return commandprogram.Produced(invokeSearch(d.h.owners, ctx, d.h.tc, mustPaths(d.h.t, d.h), d, request, streams))
 	}
-	return d.echo(request, streams)
+	return commandprogram.Produced(d.echo(request, streams))
 }
 
-func (d *childDispatch) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+func (d *childDispatch) Launch(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (commandprogram.CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return commandprogram.Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return commandprogram.Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
 	d.record(request)
-	return d.echo(request, streams)
+	return commandprogram.Produced(d.echo(request, streams))
 }
 
 func (d *childDispatch) echo(request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
@@ -301,19 +301,19 @@ func symlink(t *testing.T, target, path string) {
 	testutil.FailErr(t, "symlink "+path, os.Symlink(target, path))
 }
 
-func (d *childDispatch) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error) {
+func (d *childDispatch) InvokeEvaluator(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams, body func(context.Context, commandprogram.Streams) (toolcontract.ProducerResult, error)) (commandprogram.CallOutcome, error) {
 	if request.StreamPreparation != nil {
 		var err error
 		streams, err = request.StreamPreparation.PrepareStreams(ctx)
 		if err != nil {
 			var failure toolcontract.ProducerFailure
 			if errors.As(err, &failure) {
-				return failure.ProducerResult(), err
+				return commandprogram.Produced(failure.ProducerResult(), err)
 			}
-			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err
+			return commandprogram.Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
 		}
 	}
-	return body(ctx, streams)
+	return commandprogram.Produced(body(ctx, streams))
 }
 
 func invokeSearch(o *Owners, ctx context.Context, tc tools.ToolContext, paths *projectpaths.ProgramPaths, dispatch commandprogram.Dispatch, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {

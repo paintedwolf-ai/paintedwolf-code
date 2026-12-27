@@ -150,7 +150,7 @@ func (f *frame) sourceRefusal(ctx context.Context, run *childRun, s commandsurfa
 		run.settle(ctx, toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.EffectNone}, err)
 		return f.refuse(s.SyntaxLocation, policycode.CommandOperandInvalid, "an exact captured source unit", err)
 	default:
-		return f.settle(ctx, run, ownerResult(err), err)
+		return f.settle(ctx, run, CallOutcome{Producer: ownerResult(err)}, err)
 	}
 }
 
@@ -202,14 +202,14 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		_ = releaseDescriptors(ctx, false)
 		job.wait.finish()
 		release()
-		return f.settle(ctx, run, ownerResult(err), err)
+		return f.settle(ctx, run, CallOutcome{Producer: ownerResult(err)}, err)
 	}
 	run.record.JobHandle = started.Handle
 	f.state.lastJob, f.state.hasJob = started.ID, true
 	f.e.mu.Lock()
 	f.e.jobs = append(f.e.jobs, started.Handle)
 	f.e.mu.Unlock()
-	return f.settle(ctx, run, ordinaryResult(0), nil)
+	return f.settle(ctx, run, CallOutcome{Producer: ordinaryResult(0)}, nil)
 }
 
 func (s Streams) withDefaults() Streams {
