@@ -15,13 +15,13 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func deliverAutoCompletedWorkerOutcomes(t *testing.T, h *Harness, ctx context.Context, sessionID string) {
+func deliverAutoCompletedWorkerOutcomes(t *testing.T, h *Harness, ctx context.Context, sessionID, runID string) {
 	t.Helper()
-	tasks := h.Workers.Tasks.ListByParent(ctx, sessionID)
-	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
+	tasks, err := h.Workers.Tasks.ListByWorkflowRunID(ctx, runID)
+	testutil.FailErr(t, "list workflow worker tasks", err)
 	for i := range tasks {
 		testutil.FailErr(t, "mark auto-completed worker outcome delivered", h.Workers.Queue.MarkOutcomeDelivered(ctx, tasks[i].ID))
-		loop.Workers.Terminal(ctx, sessionID, tasks[i].ID)
+		h.Sessions.Manager.Coordinator.Workers.Terminal(ctx, sessionID, tasks[i].ID)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 	testutil.FailErr(t, "start bugbash", err)
 
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "expand")
-	deliverAutoCompletedWorkerOutcomes(t, h, ctx, sess.ID)
+	deliverAutoCompletedWorkerOutcomes(t, h, ctx, sess.ID, run.ID)
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -100,7 +100,7 @@ func TestOptionsHumanStartWakesCoordinatorAtJudge(t *testing.T) {
 	testutil.FailErr(t, "start options", err)
 
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "judge")
-	deliverAutoCompletedWorkerOutcomes(t, h, ctx, sess.ID)
+	deliverAutoCompletedWorkerOutcomes(t, h, ctx, sess.ID, run.ID)
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
