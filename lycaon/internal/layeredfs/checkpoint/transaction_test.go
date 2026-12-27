@@ -504,7 +504,7 @@ func TestTransactionRejectsConcurrentMutationAfterCaptureOnProductionPath(t *tes
 	err = txn.ApplyChanges(t.Context(), map[string]string{"primary": primary}, []PlannedChange{
 		{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "a.txt"}, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte("after-a\n")},
 		{Path: layeredfs.QualifiedPath{RootID: "primary", Rel: "b.txt"}, Action: ActionWriteRegular, Mode: 0o640, MergedBytes: []byte("after-b\n")},
-	})
+	}, nil)
 	if !errors.Is(err, ErrStalePreviewTargetChanged) {
 		t.Fatalf("expected ErrStalePreviewTargetChanged when target changed between capture and apply on production path, got %v", err)
 	}

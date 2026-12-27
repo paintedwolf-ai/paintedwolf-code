@@ -451,3 +451,174 @@ func TestLiveReviewReopensWhenWorkerFileChangesBetweenReviewAndChoice(t *testing
 		assertFileHolds(t, fx.file, workerText)
 	})
 }
+
+func TestLiveDeletionAgainstEncodingChangeConflictsThroughService(t *testing.T) {
+	const utf8BOM = "\xef\xbb\xbf"
+	base := "hello\n"
+	bomBody := utf8BOM + base
+
+	newLiveFixture := func(t *testing.T, rel string, workerOp func(workerFile string), projectOp func(projectFile string)) mergeLandingFixture {
+		t.Helper()
+		source := t.TempDir()
+		file := filepath.Join(source, rel)
+		testutil.FailErr(t, "write base", os.WriteFile(file, []byte(base), 0o644))
+		testutil.FailErr(t, "chmod base", os.Chmod(file, 0o644))
+		f := layeredWorkerAt(t, nil, source, workspace.Filesystem{})
+		f.queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{f.manager})
+		task := f.claim(t)
+		workerFile := filepath.Join(task.WorkspaceRoot, rel)
+		workerOp(workerFile)
+		f.completeUnsealed(t, task)
+		projectOp(file)
+		return mergeLandingFixture{
+			svc:        newMergeServiceForFixture(t, f),
+			taskID:     task.ID,
+			file:       file,
+			workerFile: workerFile,
+		}
+	}
+
+	t.Run("worker_deletes_project_adds_bom", func(t *testing.T) {
+		fx := newLiveFixture(t, "a.txt",
+			func(wf string) { testutil.FailErr(t, "delete worker file", os.Remove(wf)) },
+			func(pf string) {
+				testutil.FailErr(t, "write project bom", os.WriteFile(pf, []byte(bomBody), 0o644))
+				testutil.FailErr(t, "chmod project", os.Chmod(pf, 0o644))
+			},
+		)
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected 1 conflict, got %+v", out.Conflicts)
+		}
+		assertFileHolds(t, fx.file, bomBody)
+	})
+
+	t.Run("project_deletes_worker_adds_bom", func(t *testing.T) {
+		fx := newLiveFixture(t, "a.txt",
+			func(wf string) {
+				testutil.FailErr(t, "write worker bom", os.WriteFile(wf, []byte(bomBody), 0o644))
+				testutil.FailErr(t, "chmod worker", os.Chmod(wf, 0o644))
+			},
+			func(pf string) { testutil.FailErr(t, "delete project file", os.Remove(pf)) },
+		)
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected 1 conflict, got %+v", out.Conflicts)
+		}
+		if _, statErr := os.Stat(fx.file); !os.IsNotExist(statErr) {
+			t.Fatalf("project file should remain absent, stat err = %v", statErr)
+		}
+	})
+
+	t.Run("unchanged_control_worker_deletes", func(t *testing.T) {
+		fx := newLiveFixture(t, "a.txt",
+			func(wf string) { testutil.FailErr(t, "delete worker file", os.Remove(wf)) },
+			func(string) {},
+		)
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{})
+		testutil.FailErr(t, "promote unchanged deletion", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("status = %q, want merged", out.Status)
+		}
+		if _, statErr := os.Stat(fx.file); !os.IsNotExist(statErr) {
+			t.Fatalf("expected project file deleted, stat err = %v", statErr)
+		}
+	})
+}
+
+func TestLiveReviewReopensOnPermissionOnlyDriftThroughService(t *testing.T) {
+	base := "1\n2\n3\n"
+	project := "1\nP2\n3\n"
+	workerText := "1\nW2\n3\n"
+
+	t.Run("worker_chmod_before_keep_theirs", func(t *testing.T) {
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+		_, err := fx.svc.PreviewForSession(t.Context(), "", fx.taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		testutil.FailErr(t, "chmod worker", os.Chmod(fx.workerFile, 0o755))
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected conflict to reopen, got %+v", out.Conflicts)
+		}
+		assertFileHolds(t, fx.file, project)
+		info, err := os.Stat(fx.file)
+		testutil.FailErr(t, "stat project", err)
+		if info.Mode().Perm() != 0o644 {
+			t.Fatalf("project mode = %o, want 0644", info.Mode().Perm())
+		}
+	})
+
+	t.Run("worker_chmod_before_hunk", func(t *testing.T) {
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+		_, err := fx.svc.PreviewForSession(t.Context(), "", fx.taskID, PromoteDetailHunks, nil)
+		testutil.FailErr(t, "preview", err)
+
+		testutil.FailErr(t, "chmod worker", os.Chmod(fx.workerFile, 0o755))
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepBoth,
+				Hunks:  []api.WorkerPromoteHunkResolution{{StartLine: 2, EndLine: 2, Content: "R2"}},
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected conflict to reopen, got %+v", out.Conflicts)
+		}
+		assertFileHolds(t, fx.file, project)
+	})
+
+	t.Run("project_chmod_before_keep_theirs", func(t *testing.T) {
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+		_, err := fx.svc.PreviewForSession(t.Context(), "", fx.taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		testutil.FailErr(t, "chmod project", os.Chmod(fx.file, 0o755))
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if len(out.Conflicts) != 1 {
+			t.Fatalf("expected conflict to reopen, got %+v", out.Conflicts)
+		}
+		assertFileHolds(t, fx.file, project)
+		info, err := os.Stat(fx.file)
+		testutil.FailErr(t, "stat project", err)
+		if info.Mode().Perm() != 0o755 {
+			t.Fatalf("project mode = %o, want 0755", info.Mode().Perm())
+		}
+	})
+
+	t.Run("unchanged_control_keep_theirs_lands", func(t *testing.T) {
+		fx := newMergeLandingFixture(t, "live", "a.txt", base, project, workerText)
+		_, err := fx.svc.PreviewForSession(t.Context(), "", fx.taskID, PromoteDetailFull, nil)
+		testutil.FailErr(t, "preview", err)
+
+		out, err := fx.svc.PromoteOverlay(t.Context(), "", fx.taskID, api.PromoteOverlayInput{
+			Resolutions: []api.WorkerPromoteResolution{{
+				Path:   "a.txt",
+				Action: api.WorkerPromoteResolutionActionKeepTheirs,
+			}},
+		})
+		testutil.FailErr(t, "promote unchanged keep_theirs", err)
+		if out.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("status = %q, want merged", out.Status)
+		}
+		assertFileHolds(t, fx.file, workerText)
+	})
+}

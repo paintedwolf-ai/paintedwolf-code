@@ -237,6 +237,7 @@ func TestPromoteTransactionCrashPointContract(t *testing.T) {
 	}
 	wantPoints := []point{
 		{checkpoint.StepPrepared, ""},
+		{checkpoint.StepRecordingTargets, ""},
 		{checkpoint.StepOriginalRetained, "edited.sh"}, {checkpoint.StepOriginalRetained, "removed.txt"},
 		{checkpoint.StepApplying, ""},
 		{checkpoint.StepTargetMutated, "edited.sh"}, {checkpoint.StepTargetMutated, "removed.txt"}, {checkpoint.StepTargetMutated, "created.txt"},

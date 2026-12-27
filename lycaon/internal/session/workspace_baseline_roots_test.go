@@ -415,7 +415,6 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 	testutil.FailErr(t, "capture overlay", err)
 	testbaseline.RecordBranch(t, "root", branch, branch)
 
-	passes := 0
 	result := &WorkerResult{
 		task: &api.WorkerTask{
 			WorkerFolders: api.WorkerFolders{
@@ -426,10 +425,6 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,
-		scanOverlay: func(ctx context.Context, baselinePath, overlayPath string, roots []projectroot.RootRef, visit func(workspacebaseline.OverlayChange) error) error {
-			passes++
-			return workspacebaseline.EachOverlayChange(ctx, baselinePath, overlayPath, roots, visit)
-		},
 	}
 
 	canceled, cancel := context.WithCancel(ctx)
@@ -441,11 +436,22 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 		t.Fatal("expected canceled PublishedBytes to fail")
 	}
 
-	passes = 0
 	changes, err := result.Changes(ctx)
 	testutil.FailErr(t, "changes after canceled attempt", err)
 	if len(changes.Entries) != 3 {
 		t.Fatalf("changes count = %d, want 3", len(changes.Entries))
+	}
+
+	// Remove both manifest databases after the first pass so any second pass fails immediately.
+	testutil.FailErr(t, "chmod baseline", os.Chmod(baselinePath, 0o600))
+	testutil.FailErr(t, "remove baseline", os.Remove(baselinePath))
+	testutil.FailErr(t, "chmod overlay", os.Chmod(capture.Path, 0o600))
+	testutil.FailErr(t, "remove overlay", os.Remove(capture.Path))
+
+	changesAgain, err := result.Changes(ctx)
+	testutil.FailErr(t, "second changes call from cached end state", err)
+	if len(changesAgain.Entries) != 3 {
+		t.Fatalf("second changes count = %d, want 3", len(changesAgain.Entries))
 	}
 	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
 		got, present, err := result.PublishedBytes(ctx, "root", name)
@@ -454,8 +460,5 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 		if !present || string(got) != want {
 			t.Fatalf("PublishedBytes(%q) = (%q, %v), want (%q, true)", name, got, present, want)
 		}
-	}
-	if passes != 1 {
-		t.Fatalf("baseline passes = %d, want 1", passes)
 	}
 }
