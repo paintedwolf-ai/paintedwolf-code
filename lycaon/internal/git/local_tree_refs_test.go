@@ -213,3 +213,98 @@ func TestReadAheadBehindReturnsErrorOnCorruptUpstreamRef(t *testing.T) {
 		t.Fatalf("ReadAheadBehind returned (%+v, nil) for corrupt empty upstream ref, want error", ab)
 	}
 }
+
+func TestPackedRefsDamagedLinesReturnReadError(t *testing.T) {
+	setupRepo := func(t *testing.T) (string, string, string) {
+		t.Helper()
+		root := t.TempDir()
+		gittest.Init(t, root)
+		testutil.FailErr(t, "write v1", os.WriteFile(filepath.Join(root, "a.py"), []byte("def f(): return 1\n"), 0600))
+		gittest.CommitAll(t, root, "v1")
+		branch := strings.TrimSpace(gittest.Run(t, root, "symbolic-ref", "HEAD"))
+		sha := strings.TrimSpace(gittest.Run(t, root, "rev-parse", "HEAD"))
+		loose := filepath.Join(root, ".git", filepath.FromSlash(branch))
+		testutil.FailErr(t, "remove loose branch ref", os.Remove(loose))
+		return root, branch, sha
+	}
+
+	cases := []struct {
+		name  string
+		build func(sha, branch string) string
+	}{
+		{
+			name:  "malformed_oid_before_match",
+			build: func(sha, branch string) string { return "notanoid refs/heads/other\n" + sha + " " + branch + "\n" },
+		},
+		{
+			name:  "malformed_oid_on_target",
+			build: func(_, branch string) string { return "notanoid " + branch + "\n" },
+		},
+		{
+			name:  "short_oid_on_target",
+			build: func(sha, branch string) string { return sha[:12] + " " + branch + "\n" },
+		},
+		{
+			name:  "extra_field_on_target",
+			build: func(sha, branch string) string { return sha + " " + branch + " extra\n" },
+		},
+		{
+			name:  "extra_field_before_match",
+			build: func(sha, branch string) string { return sha + " refs/heads/other extra\n" + sha + " " + branch + "\n" },
+		},
+		{
+			name:  "garbage_line_before_match",
+			build: func(sha, branch string) string { return "garbage\n" + sha + " " + branch + "\n" },
+		},
+		{
+			name:  "blank_line_before_match",
+			build: func(sha, branch string) string { return "\n" + sha + " " + branch + "\n" },
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root, branch, sha := setupRepo(t)
+			testutil.FailErr(t, "write damaged packed-refs", os.WriteFile(
+				filepath.Join(root, ".git", "packed-refs"),
+				[]byte(tc.build(sha, branch)),
+				0600,
+			))
+
+			if oid, ok, err := git.ResolveFullRef(root, branch); err == nil {
+				t.Fatalf("ResolveFullRef(%s) = (%q, %v, nil), want read error", branch, oid, ok)
+			}
+			if oid, err := git.ReadHeadSHA(root); err == nil || errors.Is(err, git.ErrRefNotFound) {
+				t.Fatalf("ReadHeadSHA = (%q, %v), want read error (not ErrRefNotFound)", oid, err)
+			}
+			if tree, err := git.OpenLocalTree(root, 1<<20); err == nil {
+				_ = tree.Close()
+				t.Fatalf("OpenLocalTree succeeded on damaged packed-refs")
+			} else if errors.Is(err, git.ErrNoLocalHistory) {
+				t.Fatalf("OpenLocalTree = %v, want read error (not ErrNoLocalHistory)", err)
+			}
+		})
+	}
+
+	t.Run("valid_absent_branch_stays_not_found", func(t *testing.T) {
+		root, branch, sha := setupRepo(t)
+		testutil.FailErr(t, "write valid packed-refs", os.WriteFile(
+			filepath.Join(root, ".git", "packed-refs"),
+			[]byte("# pack-refs with: peeled\n"+sha+" refs/heads/other\n"),
+			0600,
+		))
+
+		if oid, ok, err := git.ResolveFullRef(root, branch); err != nil || ok || oid != "" {
+			t.Fatalf("ResolveFullRef(%s) = (%q, %v, %v), want (\"\", false, nil)", branch, oid, ok, err)
+		}
+		if _, err := git.ReadHeadSHA(root); !errors.Is(err, git.ErrRefNotFound) {
+			t.Fatalf("ReadHeadSHA = %v, want ErrRefNotFound", err)
+		}
+		if tree, err := git.OpenLocalTree(root, 1<<20); err == nil {
+			_ = tree.Close()
+			t.Fatal("OpenLocalTree succeeded for absent packed branch")
+		} else if !errors.Is(err, git.ErrNoLocalHistory) {
+			t.Fatalf("OpenLocalTree = %v, want ErrNoLocalHistory", err)
+		}
+	})
+}

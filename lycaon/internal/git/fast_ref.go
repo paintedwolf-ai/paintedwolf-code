@@ -336,8 +336,8 @@ func refPathUnder(dir, rel string) (string, error) {
 }
 
 // scanPackedRefs streams packed-refs under commonDir through an os.Root handle,
-// rejecting symlinks and files exceeding maxPackedRefsBytes.
-func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error) {
+// rejecting symlinks, damaged lines, and files exceeding maxPackedRefsBytes.
+func scanPackedRefs(commonDir string, visit func(oid, ref string) bool) (bool, error) {
 	root, err := os.OpenRoot(commonDir)
 	if err != nil {
 		return false, err
@@ -346,7 +346,26 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 	return scanPackedRefsIn(root, visit)
 }
 
-func scanPackedRefsIn(root *os.Root, visit func(line string) bool) (bool, error) {
+func parsePackedRefLine(line string) (oid, ref string, isEntry bool, err error) {
+	if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
+		return "", "", false, nil
+	}
+	if line == "" {
+		return "", "", false, fmt.Errorf("invalid packed-refs line: empty")
+	}
+	sep := strings.IndexAny(line, " \t")
+	if sep < 0 {
+		return "", "", false, fmt.Errorf("invalid packed-refs line: %q", line)
+	}
+	oid = line[:sep]
+	ref = line[sep+1:]
+	if !isFullObjectName(oid) || ref == "" || strings.ContainsAny(ref, " \t") {
+		return "", "", false, fmt.Errorf("invalid packed-refs line: %q", line)
+	}
+	return oid, ref, true, nil
+}
+
+func scanPackedRefsIn(root *os.Root, visit func(oid, ref string) bool) (bool, error) {
 	linfo, err := root.Lstat("packed-refs")
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -385,7 +404,14 @@ func scanPackedRefsIn(root *os.Root, visit func(line string) bool) (bool, error)
 		if limited != nil && limited.N == 0 {
 			return true, fmt.Errorf("packed-refs exceeds %d bytes", limit)
 		}
-		if visit(sc.Text()) {
+		oid, ref, ok, err := parsePackedRefLine(sc.Text())
+		if err != nil {
+			return true, err
+		}
+		if !ok {
+			continue
+		}
+		if visit(oid, ref) {
 			return true, nil
 		}
 	}
@@ -401,8 +427,8 @@ func scanPackedRefsIn(root *os.Root, visit func(line string) bool) (bool, error)
 // packedRefsHave reports a packed ref whose name has the prefix.
 func packedRefsHave(commonDir, prefix string) (bool, error) {
 	found := false
-	_, err := scanPackedRefs(commonDir, func(line string) bool {
-		if strings.Contains(line, " "+prefix) {
+	_, err := scanPackedRefs(commonDir, func(_, ref string) bool {
+		if strings.HasPrefix(ref, prefix) {
 			found = true
 			return true
 		}
@@ -423,17 +449,9 @@ func resolvePackedRef(commonDir, ref string) (string, error) {
 
 func resolvePackedRefIn(root *os.Root, ref string) (string, error) {
 	var found string
-	exists, err := scanPackedRefsIn(root, func(line string) bool {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "^") {
-			return false
-		}
-		parts := strings.Fields(trimmed)
-		if len(parts) < 2 {
-			return false
-		}
-		if parts[1] == ref && isObjectName(parts[0]) {
-			found = parts[0]
+	exists, err := scanPackedRefsIn(root, func(oid, name string) bool {
+		if name == ref {
+			found = oid
 			return true
 		}
 		return false
@@ -499,6 +517,13 @@ func readBranchUpstream(repo gitrepo.Repo, branch string) (branchUpstream, error
 		return branchUpstream{}, err
 	}
 	return branchUpstream{remote: remote, merge: merge, configured: remote != "" && merge != ""}, nil
+}
+
+func isFullObjectName(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	return isObjectName(s)
 }
 
 func isObjectName(s string) bool {
