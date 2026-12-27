@@ -737,6 +737,7 @@ func TestWarmDeclarationsHeldDuringDetachDoesNotReRegister(t *testing.T) {
 
 	// Start an in-flight warm-up on the binding and hold it open until canceled.
 	started, stopped := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { _ = catalog.Trees.Drain(context.Background()) })
 	catalog.Trees.declManager().Warm(ctx, rootKey("project-a", root), "project-a", root.ID, root.Path, ext, func(runCtx context.Context) {
 		close(started)
 		<-runCtx.Done()
@@ -746,7 +747,12 @@ func TestWarmDeclarationsHeldDuringDetachDoesNotReRegister(t *testing.T) {
 
 	resume, err := catalog.Trees.FenceBindings(ctx, "project-a", []string{dir})
 	testutil.FailErr(t, "fence binding", err)
-	testutil.AwaitClosed(t, "in-flight warm-up canceled", stopped)
+	select {
+	case <-stopped:
+	default:
+		resume()
+		t.Fatal("in-flight declaration warm-up survived FenceBindings")
+	}
 
 	// A late warm-up or enumerate arriving while the fence is held must not
 	// re-register the departing binding.
