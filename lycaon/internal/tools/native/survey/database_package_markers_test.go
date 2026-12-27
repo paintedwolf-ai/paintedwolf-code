@@ -187,3 +187,42 @@ func TestPythonPackageMarkersConsistentAcrossWideAndExactScans(t *testing.T) {
 		}
 	})
 }
+
+func TestExactLookupBeforeAndAfterPartialWideScanOversizedInit(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, "src", "pkg"), 0700))
+	oversized := strings.Repeat("#", int(graph.MaxFileBytes)+64) + "\n"
+	testutil.FailErr(t, "write oversized init", os.WriteFile(filepath.Join(root, "src", "pkg", "__init__.py"), []byte(oversized), 0600))
+	testutil.FailErr(t, "write core", os.WriteFile(filepath.Join(root, "src", "pkg", "core.py"), []byte("def f(): return 1\n"), 0600))
+
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	_, src := scopedSourceWithOptions(t, root, tc, testfixture.Boundary(t), defaultLimits)
+
+	before, err := src.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
+	testutil.FailErr(t, "exact LoadPath before wide", err)
+	wide, err := src.Load(t.Context(), []string{"definitions", "files", "coverage"})
+	testutil.FailErr(t, "partial wide Load", err)
+	after, err := src.LoadPath(t.Context(), []string{"definitions"}, "src/pkg/core.py")
+	testutil.FailErr(t, "exact LoadPath after wide", err)
+
+	widePartial := false
+	for _, row := range wide.Tables["coverage"] {
+		if row[0] == "" && row[1] == "files" && row[2] == int64(0) {
+			widePartial = true
+		}
+	}
+	if !widePartial {
+		t.Fatalf("wide scan coverage = %v, want partial files coverage (0)", wide.Tables["coverage"])
+	}
+	for label, rows := range map[string][][]any{
+		"before": before.Tables["definitions"],
+		"wide":   wide.Tables["definitions"],
+		"after":  after.Tables["definitions"],
+	} {
+		if got := qualifiedFunctionNames(rows, "src/pkg/core.py"); !slices.Equal(got, []string{"pkg.core.f"}) {
+			t.Fatalf("%s definitions = %v, want [pkg.core.f]", label, got)
+		}
+	}
+}
