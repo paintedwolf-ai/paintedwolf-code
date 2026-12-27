@@ -138,27 +138,26 @@ WITH filter AS (
 ),
 scoped_passes AS (
   SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-  FROM security_full_passes AS p
-  CROSS JOIN filter
-  WHERE filter.pass_id != '' AND p.id = filter.pass_id
+  FROM filter
+  CROSS JOIN security_full_passes AS p ON p.id = filter.pass_id
+  WHERE filter.pass_id != ''
   UNION
   SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-  FROM full_pass_session_bindings AS fb
-  CROSS JOIN filter
-  JOIN security_full_passes AS p ON p.id = fb.pass_id
-  WHERE filter.pass_id = '' AND filter.session_id != '' AND fb.session_id = filter.session_id
+  FROM filter
+  CROSS JOIN full_pass_session_bindings AS fb ON fb.session_id = filter.session_id
+  CROSS JOIN security_full_passes AS p ON p.id = fb.pass_id
+  WHERE filter.pass_id = '' AND filter.session_id != ''
   UNION
   SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-  FROM scan_series AS s
-  CROSS JOIN filter
-  JOIN security_full_passes AS p ON p.id = s.desired_pass_id OR p.id = s.dispatch_pass_id
+  FROM filter
+  CROSS JOIN scan_series AS s ON s.canonical_path = filter.canonical_path
+  CROSS JOIN security_full_passes AS p ON p.id = s.desired_pass_id OR p.id = s.dispatch_pass_id
   WHERE filter.pass_id = '' AND filter.session_id = '' AND filter.canonical_path != ''
-    AND s.canonical_path = filter.canonical_path
     AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
   UNION
   SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-  FROM security_full_passes AS p
-  CROSS JOIN filter
+  FROM filter
+  CROSS JOIN security_full_passes AS p
   WHERE filter.pass_id = '' AND filter.session_id = '' AND filter.canonical_path != ''
     AND EXISTS (
       SELECT 1 FROM scan_series AS s
