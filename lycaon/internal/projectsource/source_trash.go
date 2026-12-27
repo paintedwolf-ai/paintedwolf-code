@@ -311,6 +311,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 	if plan.Disposal == sourceDisposalDiscard {
 		receipt, moveErr = desktoptrash.MoveTo(ctx, plan.AbsPath, desktoptrash.RecoveryArea(
 			fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)},
+			identity,
 			recoveryDir,
 			recoverySlot,
 			s.relocate,
