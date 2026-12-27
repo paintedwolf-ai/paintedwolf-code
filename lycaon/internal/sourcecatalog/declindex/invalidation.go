@@ -58,7 +58,6 @@ func (s *Store) currentInvalidationSeq() uint64 {
 // snapshotDirty reads the current invalidation state WITHOUT consuming it.
 // Consumption happens only after a successful commit for the verified paths/scope.
 func (s *Store) snapshotDirty() dirtySnapshot {
-	s.dirtySnapshots.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var copyMap map[string]uint64

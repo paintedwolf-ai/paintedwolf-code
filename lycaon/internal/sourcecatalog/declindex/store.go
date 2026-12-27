@@ -461,8 +461,7 @@ type Store struct {
 
 	// genSeq issues strictly monotonic write generations so an older scan
 	// finishing last can never overwrite rows published by a newer scan.
-	genSeq         atomic.Uint64
-	dirtySnapshots atomic.Int64
+	genSeq atomic.Uint64
 
 	mu              sync.Mutex
 	retired         bool

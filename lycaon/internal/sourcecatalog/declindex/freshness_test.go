@@ -748,15 +748,52 @@ func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
 	}
 	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
 	testutil.FailErr(t, "store", err)
-	before := store.dirtySnapshots.Load()
-	for range 5 {
-		res, err = mgr.Enumerate(ctx, "k", q)
-		testutil.FailErr(t, "covered enumerate", err)
-		if res.Incomplete || len(res.Rows) != 1 || res.TreeWalks != 0 {
-			t.Fatalf("covered enumerate = incomplete:%v rows:%d walks:%d", res.Incomplete, len(res.Rows), res.TreeWalks)
-		}
+
+	// Populate both maps with 5,000 entries at seq <= verifiedSeq so coverage
+	// remains valid while a map copy would allocate hundreds of KiB per lookup.
+	store.mu.Lock()
+	verifiedSeq := store.coverage.verifiedSeq
+	store.dirtyPathSeq = make(map[string]uint64, 5000)
+	store.verifiedPathSeq = make(map[string]uint64, 5000)
+	for i := range 5000 {
+		name := fmt.Sprintf("entry_%05d.go", i)
+		store.dirtyPathSeq[name] = verifiedSeq
+		store.verifiedPathSeq[name] = verifiedSeq
 	}
-	if got := store.dirtySnapshots.Load(); got != before {
-		t.Fatalf("covered lookups copied dirty maps %d times, want 0", got-before)
+	store.mu.Unlock()
+
+	measureAlloc := func(fn func()) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		fn()
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	// Baseline: one map snapshot allocates hundreds of KiB.
+	var snapSink dirtySnapshot
+	snapshotBytes := measureAlloc(func() { snapSink = store.snapshotDirty() })
+	if len(snapSink.pathSeq) != 5000 || snapshotBytes < 64<<10 {
+		t.Fatalf("unexpected snapshot baseline: entries=%d bytes=%d", len(snapSink.pathSeq), snapshotBytes)
+	}
+
+	// Warm one covered lookup before measuring so one-time caches are settled.
+	res, err = mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "warmup covered enumerate", err)
+	if res.Incomplete || len(res.Rows) != 1 || res.TreeWalks != 0 {
+		t.Fatalf("warmup covered enumerate = incomplete:%v rows:%d walks:%d", res.Incomplete, len(res.Rows), res.TreeWalks)
+	}
+
+	const runs = 10
+	coveredBytes := measureAlloc(func() {
+		for range runs {
+			res, err = mgr.Enumerate(ctx, "k", q)
+			testutil.FailErr(t, "covered enumerate", err)
+			if res.Incomplete || len(res.Rows) != 1 || res.TreeWalks != 0 {
+				t.Fatalf("covered enumerate = incomplete:%v rows:%d walks:%d", res.Incomplete, len(res.Rows), res.TreeWalks)
+			}
+		}
+	})
+	if perLookup := coveredBytes / runs; perLookup >= snapshotBytes/2 {
+		t.Fatalf("covered lookup allocated %d B/op (snapshot baseline %d B), indicating dirty/verified maps were copied", perLookup, snapshotBytes)
 	}
 }
