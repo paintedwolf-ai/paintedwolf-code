@@ -248,8 +248,14 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if work.checkpointID != "" {
 		direct = nil
 	}
+	facts := promotionSourceFacts{documents: documents}
 	tx, err := beginPromoteTransactionWith(s.hostDataDirFor(work.task), work.overlayID, direct, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
+		ReadLanded: func() error {
+			var readErr error
+			facts, readErr = s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents)
+			return readErr
+		},
 	})
 	if err != nil {
 		return api.WorkerMergeResult{}, errors.Join(err, revertPending())
@@ -259,10 +265,6 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	if len(plans.all) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
-	}
-	facts, err := s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents)
-	if err != nil {
-		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
 	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
 	if err != nil {

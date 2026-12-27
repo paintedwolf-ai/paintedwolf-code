@@ -88,10 +88,12 @@ func (txn *Transaction) finishPermissions() error {
 	if err := txn.saveJournal(txn.journal); err != nil {
 		return err
 	}
+	closed := map[string]bool{}
 	for _, t := range slices.Backward(targets) {
-		if t.AfterID == "" {
+		if t.AfterID == "" || closed[t.AfterID] {
 			continue
 		}
+		closed[t.AfterID] = true
 		image := t.After
 		image.Mode = image.workingMode()
 		if err := txn.changeMode(t.Path, image, t.AfterID, t.After.Mode); err != nil {
@@ -142,6 +144,7 @@ func (txn *Transaction) changeMode(path layeredfs.QualifiedPath, image targetIma
 // identities and both modes are durable before either transition.
 func (txn *Transaction) openForRollback() (err error) {
 	var opened []targetUndo
+	seen := map[string]bool{}
 	defer func() {
 		if err == nil {
 			return
@@ -165,7 +168,8 @@ func (txn *Transaction) openForRollback() (err error) {
 		if openErr != nil {
 			return fmt.Errorf("checkpoint: cannot inspect %s: %w", pathKey(target.Path), openErr)
 		}
-		if was != nil {
+		if was != nil && !seen[was.AfterID] {
+			seen[was.AfterID] = true
 			opened = append(opened, *was)
 			if err := txn.reach(StepPermissionsChanged, pathKey(target.Path)); err != nil {
 				return err

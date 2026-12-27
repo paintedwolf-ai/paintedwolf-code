@@ -42,13 +42,16 @@ func openRecordedTarget(root *targetRoot, t targetUndo) (*targetUndo, error) {
 	}
 	match := func(image targetImage, record string) bool {
 		return fspath.SameEntryAcrossRestart(record, id) &&
-			((image.Kind == layeredfs.EntryRegular && st.Mode&unix.S_IFMT == unix.S_IFREG) || (image.Kind == layeredfs.EntryDirectory && st.Mode&unix.S_IFMT == unix.S_IFDIR)) && os.FileMode(st.Mode).Perm() == image.Mode
+			((image.Kind == layeredfs.EntryRegular && st.Mode&unix.S_IFMT == unix.S_IFREG) || (image.Kind == layeredfs.EntryDirectory && st.Mode&unix.S_IFMT == unix.S_IFDIR)) && (os.FileMode(st.Mode).Perm() == image.Mode || os.FileMode(st.Mode).Perm() == image.workingMode())
 	}
 	if !match(t.After, t.AfterID) {
 		if !match(t.Before, t.BeforeID) {
 			return nil, nil
 		}
 		t.After, t.AfterID = t.Before, t.BeforeID
+	}
+	if os.FileMode(st.Mode).Perm() == t.After.workingMode() {
+		return &t, nil
 	}
 	if err := openPermissions(fd, name, id, t.After); err != nil {
 		return nil, err
