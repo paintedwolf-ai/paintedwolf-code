@@ -76,7 +76,7 @@ func OpenWrite(loc Location, appendMode bool, mode os.FileMode) (*os.File, error
 }
 
 func openReplacementParent(req ReplaceRequest) (*openedParent, error) {
-	parent, err := req.DirectoryCreated.openParent(req.Location, req.ExpectedParentIdentity == "", req.dirMode())
+	parent, err := openParent(req.Location, req.ExpectedParentIdentity == "", req.dirMode())
 	if err != nil {
 		return nil, err
 	}
@@ -441,26 +441,26 @@ func RenameGuarded(root, fromRel, toRel, expected string) error {
 }
 
 // RelocateGuarded moves an identified entry between held roots without replacing a destination.
-func (observe DirectoryObserver) RelocateGuarded(from, to Location, expected string) error {
+func RelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return observe.relocateEntry(from, to, false, true, expected)
+	return relocateEntry(from, to, false, true, expected)
 }
 
 // ReplaceByRelocateGuarded moves an identified entry over a destination.
-func (observe DirectoryObserver) ReplaceByRelocateGuarded(from, to Location, expected string) error {
+func ReplaceByRelocateGuarded(from, to Location, expected string) error {
 	if expected == "" {
 		return ErrPostcondition
 	}
-	return observe.relocateEntry(from, to, true, true, expected)
+	return relocateEntry(from, to, true, true, expected)
 }
 
 func renameEntry(root, fromRel, toRel string, replace, syncParents bool, expected string) error {
-	return DirectoryObserver(nil).relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, syncParents, expected)
+	return relocateEntry(Location{Root: root, Rel: fromRel}, Location{Root: root, Rel: toRel}, replace, syncParents, expected)
 }
 
-func (observe DirectoryObserver) relocateEntry(source, destination Location, replace, syncParents bool, expected string) error {
+func relocateEntry(source, destination Location, replace, syncParents bool, expected string) error {
 	from, err := openParent(source, false, 0)
 	if err != nil {
 		return err
@@ -474,7 +474,7 @@ func (observe DirectoryObserver) relocateEntry(source, destination Location, rep
 		cp.name = filepath.Base(cleanDst.Rel)
 		to = &cp
 	} else {
-		to, err = observe.openParent(destination, true, 0o755)
+		to, err = openParent(destination, true, 0o755)
 		if err != nil {
 			return err
 		}

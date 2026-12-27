@@ -181,7 +181,7 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	}
 	_, err := mkdirAgentPath(t.Context(), tc, target("a/b"), 0o755)
 	testutil.FailErr(t, "nested directories", err)
-	check("a", "a/b")
+	check("a/b")
 	_, err = mkdirAgentPath(t.Context(), tc, target("a/c"), 0o755)
 	testutil.FailErr(t, "existing parent", err)
 	check("a/c")
@@ -189,13 +189,16 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	check("a/file")
 	_, err = applyAgentStream(t.Context(), tc, agentStreamRequest{Target: target("nested/file"), Source: strings.NewReader("data"), KnownAbsent: true})
 	testutil.FailErr(t, "stream", err)
-	check("nested", "nested/file")
+	check("nested/file")
 	refusal := errors.New("refused")
 	err = applyAgentFileAdmitted(t.Context(), tc, target("other/sub/no"), []byte("blocked"), nil, "", func() error { return refusal })
 	if !errors.Is(err, refusal) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
-	check("other", "other/sub")
+		if _, err := os.Stat(filepath.Join(branch, "other", "sub")); err != nil {
+		t.Fatalf("expected implicit parent before refusal: %v", err)
+	}
+	check()
 	syncErr := errors.New("directory sync failed")
 	late := target("late")
 	delivered := false
