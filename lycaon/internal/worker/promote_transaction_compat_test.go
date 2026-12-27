@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -23,6 +24,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -204,6 +206,14 @@ func TestReleasedResultPromotion(t *testing.T) {
 				_, err = store.ExecContext(ctx, `UPDATE worker_jobs SET workspace_path = ?, workspace_baseline_id = ?, workspace_overlay_id = ? WHERE id = ?`, project, baseID, capture, job)
 				testutil.FailErr(t, "attach result fixtures", err)
 				svc.Scans = overlayStaticScanHook{planID: "land-" + job}
+				reviews := workerops.Service{Reader: workerops.Reader{Records: records, Jobs: services.Tasks}}
+				review := func() error {
+					actor := workerrecords.Actor{Role: workerrecords.RoleCoordinator, SessionID: "coord", PrincipalID: "coord"}
+					handle := "result-" + job
+					_, err := reviews.Review(ctx, actor, handle)
+					return reviewReject(handle, err)
+				}
+				wantReject(t, review(), policycode.ReviewSourceUnavailable.String())
 				preview, err := svc.PreviewForSession(ctx, "coord", job, "", nil)
 				testutil.FailErr(t, "open pending changes", err)
 				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
@@ -250,6 +260,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 						t.Fatalf("later work replaced by %q", remaining)
 					}
 				}
+				wantReject(t, review(), policycode.ReviewOfNotAdmitted.String())
 				round, ok, err := records.RoundByJob(ctx, job)
 				testutil.FailErr(t, "read saved evidence", err)
 				if changed := round.Changed(); !ok || changed == nil || !*changed {
