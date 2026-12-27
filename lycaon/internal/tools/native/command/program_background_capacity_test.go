@@ -2,15 +2,14 @@ package command_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
-	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/bgprocess"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 )
 
 func TestRefusedBackgroundJobStopsProgramWithRealRegistry(t *testing.T) {
@@ -45,16 +44,31 @@ func TestRefusedBackgroundJobStopsProgramWithRealRegistry(t *testing.T) {
 	out, callErr := f.CallArgs(t, t.Context(), map[string]any{
 		"command": `sleep 60 & sleep 30 & echo "$!"`,
 	})
-	reject := toolrejection.AsToolReject(callErr)
-	if reject == nil || reject.Code != policycode.BackgroundCapReached {
-		t.Fatalf("callErr = %v (reject=%+v), out = %q, want %s", callErr, reject, out, policycode.BackgroundCapReached)
+	testutil.FailErr(t, "call command", callErr)
+
+	var receipt struct {
+		Status   int    `json:"status"`
+		StopCode string `json:"stop_code"`
+		Stdout   string `json:"stdout"`
+		Refusal  *struct {
+			Code    string         `json:"code"`
+			Details map[string]any `json:"details"`
+		} `json:"refusal"`
 	}
-	if strings.Contains(out, `"status":0`) {
-		t.Fatalf("refused background job returned status 0: %s", out)
+	testutil.FailErr(t, "decode program receipt", json.Unmarshal([]byte(out), &receipt))
+	if receipt.Status != 2 || receipt.StopCode != policycode.BackgroundCapReached.String() {
+		t.Fatalf("status=%d stop_code=%q, want 2 and %s (out=%s)", receipt.Status, receipt.StopCode, policycode.BackgroundCapReached, out)
 	}
-	notStarted, _ := reject.Data["not_started_count"].(int)
-	firstUnstarted, _ := reject.Data["first_not_started"].(string)
-	if notStarted < 2 || !strings.Contains(firstUnstarted, "sleep 30") {
-		t.Fatalf("reject.Data = %#v, want sleep 30 and echo named as not started", reject.Data)
+	if receipt.Stdout != "" {
+		t.Fatalf("stdout = %q, want empty (echo must not run after refused job)", receipt.Stdout)
+	}
+	if receipt.Refusal == nil || receipt.Refusal.Code != policycode.BackgroundCapReached.String() {
+		t.Fatalf("refusal = %+v, want %s", receipt.Refusal, policycode.BackgroundCapReached)
+	}
+	if unstarted, _ := receipt.Refusal.Details["program_unstarted"].(float64); unstarted != 2 {
+		t.Fatalf("program_unstarted = %v, want 2 (sleep 30 and echo)", receipt.Refusal.Details["program_unstarted"])
+	}
+	if first, _ := receipt.Refusal.Details["program_unstarted_first"].(string); first != "sleep 30" {
+		t.Fatalf("program_unstarted_first = %q, want %q", first, "sleep 30")
 	}
 }
