@@ -42,6 +42,11 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 		sc.SessionID = sessionID
 		testutil.FailErr(t, "insert scan "+root.RootID, store.Runs.Insert(ctx, sc, nil, ""))
 		completed := completeNextScan(t, store)
+		_, err := store.DB().ExecContext(ctx,
+			`INSERT OR IGNORE INTO assessment_scan_bindings (assessment_id, scan_id, created_at) VALUES (?, ?, ?)`,
+			passID, completed.ID, timelayout.Format(startedAt.UTC()),
+		)
+		testutil.FailErr(t, "bind assessment scan "+root.RootID, err)
 		testutil.FailErr(t, "bind pass scan "+root.RootID, store.FullPasses.BindFullPassScan(ctx, passID, completed.ID))
 		ans, err := AnswerRequiredRoot(passID, root, []string{"sast"}, []api.CodeScan{completed})
 		testutil.FailErr(t, "answer root "+root.RootID, err)
