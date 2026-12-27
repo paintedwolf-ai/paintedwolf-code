@@ -597,11 +597,15 @@ func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesI
 }
 
 const listOwedFullPassesForPath = `-- name: ListOwedFullPassesForPath :many
+WITH input AS (
+  SELECT CAST(?1 AS TEXT) AS canonical_path
+)
 SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
 FROM security_full_passes AS p
+CROSS JOIN input
 WHERE (
     (p.required_roots_json = '[]'
-      AND p.canonical_path = ?1
+      AND p.canonical_path = input.canonical_path
       AND p.started_at = '')
     OR
     (p.required_roots_json != '[]'
@@ -610,12 +614,12 @@ WHERE (
       AND EXISTS (
         SELECT 1 FROM json_each(p.required_roots_json) AS root
         WHERE root.type = 'object'
-          AND CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = ?1
+          AND CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = input.canonical_path
           AND (
-            (?1 != p.canonical_path
+            (input.canonical_path != p.canonical_path
               AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
             OR
-            (?1 = p.canonical_path
+            (input.canonical_path = p.canonical_path
               AND (p.started_at = '' OR EXISTS (
                 SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
               )))
@@ -625,7 +629,7 @@ WHERE (
   AND NOT EXISTS (
     SELECT 1 FROM assessment_scan_bindings AS b
     JOIN code_scans AS cs ON cs.id = b.scan_id
-    WHERE b.assessment_id = p.id AND cs.canonical_path = sqlc.arg(canonical_path)
+    WHERE b.assessment_id = p.id AND cs.canonical_path = input.canonical_path
   )
 ORDER BY p.start_order ASC, p.requested_at ASC, p.id ASC
 `

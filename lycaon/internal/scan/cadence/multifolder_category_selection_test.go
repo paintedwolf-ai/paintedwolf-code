@@ -128,27 +128,29 @@ func TestWorkflowPhaseEnterMissingCategoryOnOneFolderStaysIncomplete(t *testing.
 		t.Fatalf("status = %s (%s), want failed naming root-b", st.Status, st.Error)
 	}
 
-	provider := &scanrecords.Provider{
-		Reads:  f.store.Reads,
-		Passes: f.store.FullPasses,
-		ScopeSessionSummary: func(context.Context, string) (scanrecords.SessionSummaryScope, error) {
-			return scanrecords.SessionSummaryScope{
-				Authorized: true,
-				ProjectID:  "proj-two",
-				Folders: []scanfindings.InventoryScope{
-					{RootPath: f.pathA},
-					{RootPath: f.pathB},
-				},
-			}, nil
-		},
-	}
-	rows, gaps, err := provider.Read(t.Context(), "sess-a", recordrelations.Request{
-		Relation: recordrelations.RelationScanStatus,
-		Columns:  []string{"pass_id", "complete", "open_count"},
+	readers := &recordrelations.Readers{}
+	prov := &scanrecords.Provider{Coordinator: f.svc.Coordinator, Passes: f.store.FullPasses}
+	prov.BindSession(readers, func(context.Context) (scanrecords.SessionSummaryScope, error) {
+		return scanrecords.SessionSummaryScope{
+			Authorized: true,
+			ProjectID:  "proj-two",
+			Folders: []scanfindings.InventoryScope{
+				{RootPath: f.pathA},
+				{RootPath: f.pathB},
+			},
+		}, nil
+	})
+	rows, gaps, err := readers.ScanStatus(t.Context(), recordrelations.Request{
+		Columns: map[string]bool{"pass_id": true, "complete": true, "open_count": true},
 	})
 	testutil.FailErr(t, "read scan_status", err)
 	if len(rows) == 0 || len(gaps) == 0 {
 		t.Fatalf("scan_status rows=%d gaps=%+v, want rows with a gap for missing category", len(rows), gaps)
+	}
+	for _, row := range rows {
+		if row.OpenCount != nil {
+			t.Fatalf("scan_status open_count = %d, want nil when root-b lacks a secret scanner", *row.OpenCount)
+		}
 	}
 }
 
