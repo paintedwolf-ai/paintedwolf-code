@@ -190,18 +190,23 @@ type captureItem struct {
 	err      error
 }
 
-func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, branch string, change Change) captureItem {
+func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, tree *branchTree, change Change) captureItem {
 	rootID, scopeRel, display := change.RootID, change.ScopeRel, change.Path
-	abs, err := BranchPathAt(roots, branch, rootID, scopeRel)
+	abs, err := BranchPathAt(roots, tree.branch, rootID, scopeRel)
 	if err != nil {
 		return captureItem{err: err}
 	}
-	info, err := os.Lstat(abs)
-	present, err := overlayContent(info, err)
+	current, err := tree.lookup(abs)
 	if err != nil {
 		return captureItem{err: err}
 	}
-	if present == (change.Kind == ChangeDeleted) || (present && info.Mode().Type() != change.FileType) {
+	info := current.info
+	present, err := overlayContent(info)
+	if err != nil {
+		return captureItem{err: err}
+	}
+	exists := present || info != nil && info.IsDir()
+	if exists == (change.Kind == ChangeDeleted) || exists && info.Mode().Type() != change.FileType {
 		return captureItem{err: fmt.Errorf("file type changed during capture: %s", display)}
 	}
 	if change.Kind == ChangeDeleted {
@@ -221,14 +226,18 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 		Mode:      uint32(mode),
 	}
 	if mode&os.ModeSymlink != 0 {
-		target, err := os.Readlink(abs)
+		target, err := current.parent.Readlink(current.name)
 		if err != nil {
 			return captureItem{err: fmt.Errorf("capture symlink %s: %w", display, err)}
 		}
 		f.LinkTarget = target
 		return captureItem{rootID: rootID, scopeRel: scopeRel, display: display, file: f}
 	}
-	captured, err := s.blobs.PutFile(ctx, abs)
+	if mode.IsDir() {
+		f.Size = 0
+		return captureItem{rootID: rootID, scopeRel: scopeRel, display: display, file: f}
+	}
+	captured, err := s.blobs.PutChild(ctx, current.parent, current.name)
 	if err != nil {
 		return captureItem{err: fmt.Errorf("capture baseline %s: %w", display, err)}
 	}
@@ -282,11 +291,13 @@ func (s *Store) captureOverlayFiles(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			tree := branchTree{branch: branch}
+			defer tree.close()
 			for change := range workChan {
 				if workCtx.Err() != nil {
 					return
 				}
-				item := s.captureOneFile(workCtx, roots, branch, change)
+				item := s.captureOneFile(workCtx, roots, &tree, change)
 				select {
 				case resChan <- item:
 				case <-workCtx.Done():
