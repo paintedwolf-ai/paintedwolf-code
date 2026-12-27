@@ -199,3 +199,32 @@ func TestRecoveryQuotaRechecksUnreadableSlot(t *testing.T) {
 		})
 	}
 }
+
+func TestRecoveryChecksConsumedSlotBeforeRetiring(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		t.Run(fmt.Sprint(memory), func(t *testing.T) {
+			s, p, reclaim := movedQuotaFixture(t, memory)
+			id, slot := moveQuotaFile(t, s, p, "item")
+			undoHistoryHead(t, s, p, id)
+			parent := filepath.Dir(slot)
+			testutil.FailErr(t, "hold recovery area", os.Rename(parent, parent+".held"))
+			testutil.FailErr(t, "block lookup", os.Symlink(parent, parent))
+			if err := reclaim(); !errors.Is(err, unix.ELOOP) {
+				t.Fatalf("unreadable consumed slot: %v", err)
+			}
+			if trash := recoveryMoveRecord(t, s, id).Plan.NativeTrash; trash.Reclaiming || trash.Reclaimed {
+				t.Errorf("failed read authorized retirement: %+v", trash)
+			}
+			testutil.FailErr(t, "remove loop", os.Remove(parent))
+			testutil.FailErr(t, "restore recovery area", os.Rename(parent+".held", parent))
+			// The original was restored. A new link is not the consumed copy,
+			// even if both now share a filesystem identity.
+			testutil.FailErr(t, "create new link", os.Link(filepath.Join(p.Roots[0].Path, "item"), slot))
+			if err := reclaim(); err == nil {
+				t.Error("unexplained occupied slot was accepted")
+			}
+			assertSourceHistoryFile(t, parent, filepath.Base(slot), "item")
+			assertSourceHistoryFile(t, p.Roots[0].Path, "item", "item")
+		})
+	}
+}

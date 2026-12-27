@@ -1,0 +1,130 @@
+package projectsource
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func independentRecoveryProject(t *testing.T, s *SourceMutationService) *Project {
+	t.Helper()
+	root := t.TempDir()
+	projectID := "00000000-0000-4000-8000-000000000002"
+	rootID := "other"
+	if s.Journal.db != nil {
+		rootID = testdbseed.InsertProjectRoot(t, s.Journal.db, projectID, root)
+	}
+	return &Project{ID: projectID, Roots: []Root{{ID: rootID, ProjectID: projectID, Path: root, IsPrimary: true}}}
+}
+
+func recoveryMoveRecord(t *testing.T, s *SourceMutationService, id string) *sourceMutationRow {
+	t.Helper()
+	row, ok, err := s.Journal.load(t.Context(), id)
+	testutil.FailErr(t, "read moving record", err)
+	if !ok || row.Plan.NativeTrash == nil {
+		t.Fatalf("missing move %q", id)
+	}
+	return row
+}
+
+func TestRecoveryRequiresLiveMoveProof(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, damage := range []string{"path", "missing", "key", "identity", "foreign", "journal", "previous"} {
+			t.Run(fmt.Sprintf("memory=%t/%s", memory, damage), func(t *testing.T) {
+				s, p, reclaim := movedQuotaFixture(t, memory)
+				held := seedRecoverySlot(t, s, p, "held", SourceMutationCommitted, true)
+				independent := seedRecoverySlot(t, s, independentRecoveryProject(t, s), "good", SourceMutationCommitted, true)
+				id, slot := moveQuotaFile(t, s, p, "item")
+				if damage == "previous" || damage == "key" || damage == "missing" {
+					undoHistoryHead(t, s, p, id)
+					_, err := s.Redo(t.Context(), "repeat", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+					testutil.FailErr(t, "repeat deletion", err)
+					slot = filepath.Join(settingsoverlay.RecoveryDir(p.Roots[0].Path), recoverySlotName("repeat"))
+				}
+				entry, err := s.History.historyEntry(t.Context(), p.ID, "applied", "DESC")
+				testutil.FailErr(t, "load live undo", err)
+				if entry == nil || entry.ID != id || entry.UndoPlan.NativeTrash == nil {
+					t.Fatal("missing live undo")
+				}
+				trash := *entry.UndoPlan.NativeTrash
+				entry.UndoPlan.NativeTrash = &trash
+				switch damage {
+				case "path":
+					trash.Receipt.Path = ""
+				case "missing":
+					entry.UndoPlan.NativeTrash = nil
+				case "key":
+					trash.RecoveryKey = id
+				case "identity":
+					trash.Receipt.Identity = "unrelated"
+				case "foreign":
+					trash = *recoveryMoveRecord(t, s, "held").Plan.NativeTrash
+				case "previous":
+					trash = *recoveryMoveRecord(t, s, id).Plan.NativeTrash
+				case "journal":
+					row := recoveryMoveRecord(t, s, id)
+					row.Plan.NativeTrash.RecoveryKey = "another"
+					testutil.FailErr(t, "damage journal key", s.Journal.update(t.Context(), row))
+				}
+				if memory {
+					s.History.history[id].UndoPlan = entry.UndoPlan
+				} else {
+					raw, err := json.Marshal(entry.UndoPlan)
+					testutil.FailErr(t, "encode damaged undo", err)
+					_, err = s.Journal.db.ExecContext(t.Context(), "UPDATE source_history_entries SET undo_plan_json=? WHERE id=?", string(raw), id)
+					testutil.FailErr(t, "store damaged undo", err)
+				}
+				if err := reclaim(); err == nil {
+					t.Error("reclamation accepted conflicting evidence")
+				}
+				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+				assertSourceHistoryFile(t, filepath.Dir(held), filepath.Base(held), "held")
+				if _, err := os.Lstat(independent); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("independent retirement blocked: %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRecoveryFollowsRedoMove(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, between := range []bool{false, true} {
+			t.Run(fmt.Sprintf("memory=%t/reclaimBetween=%t", memory, between), func(t *testing.T) {
+				s, p, reclaim := movedQuotaFixture(t, memory)
+				id, _ := moveQuotaFile(t, s, p, "item")
+				undoHistoryHead(t, s, p, id)
+				if between {
+					testutil.FailErr(t, "retire consumed copy", reclaim())
+				}
+				_, err := s.Redo(t.Context(), "repeat", p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+				testutil.FailErr(t, "repeat deletion", err)
+				entry, err := s.History.historyEntry(t.Context(), p.ID, "applied", "DESC")
+				testutil.FailErr(t, "read both directions", err)
+				if entry == nil || entry.UndoPlan.NativeTrash.RecoveryKey != "repeat" || entry.RedoPlan.NativeTrash.RecoveryKey != id {
+					t.Fatalf("directions lost separate move records: %+v", entry)
+				}
+				testutil.FailErr(t, "protect current undo", reclaim())
+				undoHistoryHead(t, s, p, id)
+				testutil.FailErr(t, "retire latest consumed copy", reclaim())
+				assertSourceHistoryFile(t, p.Roots[0].Path, "item", "item")
+				for _, key := range []string{id, "repeat"} {
+					row := recoveryMoveRecord(t, s, key)
+					if !row.Plan.NativeTrash.Reclaimed {
+						t.Fatalf("consumed copy still outstanding: %+v", row)
+					}
+					if _, err := os.Lstat(row.Plan.NativeTrash.Receipt.Path); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("consumed copy still present: %v", err)
+					}
+				}
+			})
+		}
+	}
+}
