@@ -308,19 +308,27 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	if err := c.lockGate(ctx, gate); err != nil {
 		return err
 	}
-	retirement := c.beginRootRetirement("", rootPath, true)
+	retirement := c.beginRootRetirement("", rootPath, true, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
 	return retirement.finish(ctx)
 }
 
-// beginRootRetirement runs with the tree lifecycle locked and retires every
-// store kept per project and folder (trees and declarations). Physical
-// checkpoint and declaration files are removed only when deleteFiles is true.
-func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles bool) rootRetirement {
+type retiredTreeEntry struct {
+	key   string
+	store projectionStore
+}
+
+// beginRootRetirement runs with the tree lifecycle locked and marks every store
+// kept per project and folder (trees and declarations) as retired without
+// forgetting it yet. Registered stores remain visible as open until finish
+// completes draining writers, readers, and warm-ups; when keepRegistered is
+// true (under a fence), forgetting is deferred until the fence ends.
+func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles, keepRegistered bool) rootRetirement {
 	var pending []<-chan struct{}
 	var files []string
 	var retiredStores []projectionStore
+	var entries []retiredTreeEntry
 	var closes deferredCloses
 	c.mu.Lock()
 	for key, store := range c.trees {
@@ -365,17 +373,30 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 			files = append(files, core.file)
 		}
 		retiredStores = append(retiredStores, store)
+		entries = append(entries, retiredTreeEntry{key: key, store: store})
 		core.mu.Unlock()
-		delete(c.trees, key)
 	}
 	c.mu.Unlock()
+	var forgetTrees func()
+	if !keepRegistered && len(entries) > 0 {
+		forgetTrees = func() {
+			c.mu.Lock()
+			for _, entry := range entries {
+				if c.trees[entry.key] == entry.store {
+					delete(c.trees, entry.key)
+				}
+			}
+			c.mu.Unlock()
+		}
+	}
 	return rootRetirement{
-		pending: pending,
-		files:   files,
-		stores:  retiredStores,
-		closes:  closes,
+		pending:     pending,
+		files:       files,
+		stores:      retiredStores,
+		closes:      closes,
+		forgetTrees: forgetTrees,
 		retireDecls: func() error {
-			return c.declManager().RetireBinding(projectID, rootPath, deleteFiles)
+			return c.declManager().RetireBinding(projectID, rootPath, deleteFiles, keepRegistered)
 		},
 	}
 }
@@ -386,8 +407,11 @@ type rootRetirement struct {
 	stores  []projectionStore
 	// closes release structures taken under the tree locks.
 	closes deferredCloses
-	// retireDecls runs after tree walks are joined so warmAttached cannot
-	// start a new declaration warm after declaration retirement.
+	// forgetTrees removes drained retired tree entries after writers end.
+	forgetTrees func()
+	// retireDecls runs after tree walks are joined and tree write locks are
+	// released so warmAttached cannot start a new declaration warm after
+	// declaration retirement.
 	retireDecls func() error
 }
 
@@ -419,6 +443,9 @@ func (r rootRetirement) finish(ctx context.Context) error {
 		}
 	}
 	releaseWriters()
+	if r.forgetTrees != nil {
+		r.forgetTrees()
+	}
 	if r.retireDecls != nil {
 		if declErr := r.retireDecls(); declErr != nil {
 			errs = append(errs, declErr)
@@ -492,7 +519,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 		return
 	}
 	c.treeLifecycle.Lock()
-	retirement := c.beginRootRetirement(projectID, "", false)
+	retirement := c.beginRootRetirement(projectID, "", false, false)
 	c.treeLifecycle.Unlock()
 	_ = retirement.finish(context.Background())
 }
