@@ -334,26 +334,43 @@ func hydrateScanFacts(ctx context.Context, handle db.DBTX, scan *api.CodeScan) e
 	return nil
 }
 
-func (s *ReadStore) hydrateScan(ctx context.Context, scan *api.CodeScan) (*api.CodeScan, error) {
-	if scan != nil {
-		pruned, err := db.New(s.tx.db).GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: scan.ID})
-		if err != nil && !db.IsNoRows(err) {
-			return nil, err
-		}
-		if pruned != "" {
-			scan.DetailPrunedAt = pruned
-			return scan, nil
-		}
+// hydrateStoredScan is the single place that populates a stored scan's current
+// state, facts, prune status, and finding counts (plus full findings when
+// includeFindings is true and findings are still retained).
+func hydrateStoredScan(ctx context.Context, handle db.DBTX, reads *ReadStore, scan *api.CodeScan, includeFindings bool) (*api.CodeScan, error) {
+	if scan == nil {
+		return nil, nil
 	}
-	if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+	q := db.New(handle)
+	pruned, err := q.GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: scan.ID})
+	if err != nil && !db.IsNoRows(err) {
 		return nil, err
 	}
-	if scan != nil && scan.FindingSetID != "" {
-		findings, coverage, err := s.findingSetForScan(ctx, scan.ID)
+	scan.DetailPrunedAt = pruned
+	if err := hydrateScanFacts(ctx, handle, scan); err != nil {
+		return nil, err
+	}
+	if pruned != "" {
+		raw, sErr := q.GetScanSummary(ctx, scan.ID)
+		if sErr != nil && !db.IsNoRows(sErr) {
+			return nil, sErr
+		}
+		if sErr == nil && raw != "" {
+			var summary api.CodeScan
+			if uErr := json.Unmarshal([]byte(raw), &summary); uErr != nil {
+				return nil, uErr
+			}
+			scan.FindingsCount = summary.FindingsCount
+			scan.FindingsByLevel = summary.FindingsByLevel
+		}
+		return scan, nil
+	}
+	if includeFindings && reads != nil && scan.FindingSetID != "" {
+		findings, coverage, err := reads.findingSetForScan(ctx, scan.ID)
 		if err != nil {
 			return nil, err
 		}
-		if err := s.findings.attachFindingHistory(ctx, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
+		if err := reads.findings.attachFindingHistory(ctx, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
 			return nil, err
 		}
 		scan.Findings = findings
@@ -362,6 +379,10 @@ func (s *ReadStore) hydrateScan(ctx context.Context, scan *api.CodeScan) (*api.C
 		scan.CoverageStatus = coverage
 	}
 	return scan, nil
+}
+
+func (s *ReadStore) hydrateScan(ctx context.Context, scan *api.CodeScan) (*api.CodeScan, error) {
+	return hydrateStoredScan(ctx, s.tx.db, s, scan, true)
 }
 
 func (s *ReadStore) hydrateScans(ctx context.Context, scans []api.CodeScan) ([]api.CodeScan, error) {

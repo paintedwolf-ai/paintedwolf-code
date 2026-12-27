@@ -561,11 +561,7 @@ func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.Cod
 	out := make([]api.CodeScan, 0, len(rows))
 	for _, row := range rows {
 		scan := codeScanFromRow(row)
-		if s.reads != nil {
-			if _, err := s.reads.hydrateScan(ctx, scan); err != nil {
-				return nil, err
-			}
-		} else if err := hydrateScanFacts(ctx, s.tx.db, scan); err != nil {
+		if _, err := hydrateStoredScan(ctx, s.tx.db, s.reads, scan, s.reads != nil); err != nil {
 			return nil, err
 		}
 		scan.AssessmentID = passID

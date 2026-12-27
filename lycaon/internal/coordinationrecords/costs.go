@@ -8,10 +8,10 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func (d Deps) readCosts(ctx context.Context, req recordrelations.Request) ([]recordrelations.CostsRow, error) {
+func (d Deps) readCosts(ctx context.Context, req recordrelations.Request) ([]recordrelations.CostsRow, []recordrelations.Incomplete, error) {
 	summary, err := d.Costs.Summary(ctx, api.CostScopeSession, d.effectiveRootSession(), d.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterPart, _ := req.Equal["part"].(string)
 	rows := []recordrelations.CostsRow{
@@ -21,7 +21,7 @@ func (d Deps) readCosts(ctx context.Context, req recordrelations.Request) ([]rec
 		breakdownCostRow("summarizer", summary.Summarizer, true),
 	}
 	if filterPart == "" {
-		return rows, nil
+		return rows, nil, nil
 	}
 	var out []recordrelations.CostsRow
 	for _, r := range rows {
@@ -29,7 +29,7 @@ func (d Deps) readCosts(ctx context.Context, req recordrelations.Request) ([]rec
 			out = append(out, r)
 		}
 	}
-	return out, nil
+	return out, nil, nil
 }
 
 func totalCostRow(s api.CostSummary) recordrelations.CostsRow {
@@ -72,10 +72,10 @@ func breakdownCostRow(part string, b api.CostBreakdown, includeTaskCount bool) r
 	return row
 }
 
-func (d Deps) readCostPricing(ctx context.Context, req recordrelations.Request) ([]recordrelations.CostPricingRow, error) {
+func (d Deps) readCostPricing(ctx context.Context, req recordrelations.Request) ([]recordrelations.CostPricingRow, []recordrelations.Incomplete, error) {
 	summary, err := d.Costs.Summary(ctx, api.CostScopeSession, d.effectiveRootSession(), d.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterSource, _ := req.Equal["source"].(string)
 	out := make([]recordrelations.CostPricingRow, 0, len(summary.PricingProvenance))
@@ -89,5 +89,5 @@ func (d Deps) readCostPricing(ctx context.Context, req recordrelations.Request) 
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Source < out[j].Source })
-	return out, nil
+	return out, nil, nil
 }

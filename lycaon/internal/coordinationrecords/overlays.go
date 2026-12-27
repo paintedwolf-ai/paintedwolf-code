@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,13 +27,16 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
 	hidden := false
+	unreadable := false
 
+	top := d.topology()
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
 		rootID := strings.TrimSpace(e.RootID)
 		p := cleanOverlayPath(e.Path)
 		if overlayID == "" || workerID == "" || p == "" {
+			unreadable = true
 			continue
 		}
 		if filterOverlay != "" && overlayID != filterOverlay {
@@ -44,7 +48,8 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if filterRoot != "" && rootID != filterRoot {
 			continue
 		}
-		if d.IsWorker && workerID != d.WorkerID {
+		if !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, workerID, "") {
+			hidden = true
 			continue
 		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
@@ -79,7 +84,11 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
-	return out, append(gaps, d.gap(recordrelations.ReasonWithheld, hidden)...), nil
+	if hidden && !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == recordrelations.ReasonWithheld }) {
+		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
+	}
+	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)
+	return out, gaps, nil
 }
 
 func cleanOverlayPath(raw string) string {

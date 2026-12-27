@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
@@ -612,5 +613,315 @@ func TestResolveScanPassForScopeBoundedWorkStructuredMetrics(t *testing.T) {
 	})
 	if controlPages < 50 || controlTicks < 10 {
 		t.Fatalf("instrumentation control did not observe full-table scan: pages=%d ticks=%d", controlPages, controlTicks)
+	}
+}
+
+// TestPrunedScanPreservesDetailPrunedAtInListSingleAndTotals verifies against
+// the real SQLite scan store that pruning scan_detail makes detail_pruned_at
+// visible in both list and single scan_runs reads, and keeps scan_totals
+// incomplete with not_retained while preserving finding counts.
+func TestPrunedScanPreservesDetailPrunedAtInListSingleAndTotals(t *testing.T) {
+	ctx := t.Context()
+	store, sqlStore, coord := openRealScanRecordsStore(t)
+	t0 := time.Date(2026, 12, 22, 2, 0, 0, 0, time.UTC)
+
+	scanID := seedCompletedScan(t, ctx, sqlStore, "/repo/prune", "opengrep", "fp-prune", "rule.prune")
+	reqRoots := []scanbase.RequiredRoot{{
+		RootID: "root-prune", Incarnation: "inc-1", ProjectID: "proj-prune", CanonicalPath: "/repo/prune",
+	}}
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-prune", CanonicalPath: "/repo/prune", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+	}))
+	bindScanToPass(t, ctx, store, "pass-prune", "/repo/prune", scanID, t0)
+
+	prov := &scanrecords.Provider{
+		Coordinator: coord,
+		Passes:      sqlStore.FullPasses,
+	}
+	scope := scanrecords.RootScope{
+		ProjectID:       "proj-prune",
+		RootID:          "root-prune",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   "/repo/prune",
+		Audience:        "coordinator",
+		Readable:        allPaths,
+	}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scope, "sess-prune")
+
+	// Before pruning: detail_pruned_at is NULL in list and single, and scan_totals is complete.
+	listBefore, _, err := readers.ScanRuns(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "list scan_runs before prune", err)
+	if len(listBefore) != 1 || listBefore[0].DetailPrunedAt != nil {
+		t.Fatalf("list scan_runs before prune = %+v, want 1 row with nil DetailPrunedAt", listBefore)
+	}
+	singleBefore, _, err := readers.ScanRuns(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
+	testutil.FailErr(t, "single scan_runs before prune", err)
+	if len(singleBefore) != 1 || singleBefore[0].DetailPrunedAt != nil {
+		t.Fatalf("single scan_runs before prune = %+v, want 1 row with nil DetailPrunedAt", singleBefore)
+	}
+	totalsBefore, gapsBefore, err := readers.ScanTotals(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
+	testutil.FailErr(t, "scan_totals before prune", err)
+	var beforeSum int64
+	for _, row := range totalsBefore {
+		beforeSum += row.FindingCount
+		if row.ScopeComplete != 1 {
+			t.Fatalf("scan_totals before prune row = %+v, want ScopeComplete=1", row)
+		}
+	}
+	if beforeSum != 1 || len(gapsBefore) != 0 {
+		t.Fatalf("scan_totals before prune sum=%d gaps=%+v, want sum=1 with no gaps", beforeSum, gapsBefore)
+	}
+
+	// Perform the real scan_detail prune in SQLite.
+	prunedAt := t0.Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	_, err = store.ExecContext(ctx, `UPDATE code_scans SET result_json=NULL,ingest_json=NULL,guidance_json=NULL,source_snapshot_id='' WHERE id=?`, scanID)
+	testutil.FailErr(t, "clear scan detail columns", err)
+	_, err = store.ExecContext(ctx, `DELETE FROM scan_finding_sets WHERE scan_id=?`, scanID)
+	testutil.FailErr(t, "delete finding set", err)
+	_, err = store.ExecContext(ctx, `INSERT INTO history_pruned_bodies(class,owner_id,project_id,pruned_at,reason) VALUES('scan_detail',?,'proj-prune',?,'retention_policy')`, scanID, prunedAt)
+	testutil.FailErr(t, "insert pruned marker", err)
+
+	// After pruning: BOTH list and single scan_runs show detail_pruned_at.
+	listAfter, _, err := readers.ScanRuns(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "list scan_runs after prune", err)
+	if len(listAfter) != 1 || listAfter[0].DetailPrunedAt == nil || *listAfter[0].DetailPrunedAt != prunedAt {
+		t.Fatalf("list scan_runs after prune = %+v, want DetailPrunedAt=%q", listAfter, prunedAt)
+	}
+	singleAfter, _, err := readers.ScanRuns(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
+	testutil.FailErr(t, "single scan_runs after prune", err)
+	if len(singleAfter) != 1 || singleAfter[0].DetailPrunedAt == nil || *singleAfter[0].DetailPrunedAt != prunedAt {
+		t.Fatalf("single scan_runs after prune = %+v, want DetailPrunedAt=%q", singleAfter, prunedAt)
+	}
+	// After pruning: scan_totals keeps the count, marks scope_complete=0, and reports not_retained.
+	totalsAfter, gapsAfter, err := readers.ScanTotals(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
+	testutil.FailErr(t, "scan_totals after prune", err)
+	var afterSum int64
+	for _, row := range totalsAfter {
+		afterSum += row.FindingCount
+		if row.ScopeComplete != 0 {
+			t.Fatalf("scan_totals after prune row = %+v, want ScopeComplete=0", row)
+		}
+	}
+	if afterSum != 1 {
+		t.Fatalf("scan_totals after prune sum=%d, want 1 (rows=%+v)", afterSum, totalsAfter)
+	}
+	hasNotRetained := false
+	for _, g := range gapsAfter {
+		if g.Reason == recordrelations.ReasonNotRetained {
+			hasNotRetained = true
+		}
+	}
+	if !hasNotRetained {
+		t.Fatalf("scan_totals after prune gaps = %+v, want not_retained", gapsAfter)
+	}
+}
+
+// TestScanRunsStartedAtIsNullUntilStarted verifies that scan_runs.started_at
+// is NULL for a queued scan that has not started, rather than copied from created_at.
+func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
+	ctx := t.Context()
+	store, sqlStore, coord := openRealScanRecordsStore(t)
+	t0 := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
+
+	startedID := seedCompletedScan(t, ctx, sqlStore, "/repo/started", "opengrep", "fp-started", "rule.started")
+	startedTS := t0.Add(time.Minute).UTC().Format(time.RFC3339)
+	_, err := store.ExecContext(ctx, `UPDATE code_scans SET started_at = ? WHERE id = ?`, startedTS, startedID)
+	testutil.FailErr(t, "set started_at", err)
+	pendingID := "scan-pending-unstarted"
+	testutil.FailErr(t, "insert pending scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
+		ID:               pendingID,
+		AssessmentID:     "assess-pending",
+		CanonicalPath:    "/repo/started",
+		SourceSnapshotID: "snap-pending",
+		ScannerID:        "opengrep",
+		Categories:       []api.ScanCategory{api.ScanCategorySAST},
+		Status:           api.CodeScanStatusPending,
+		Trigger:          api.ScanTriggerManual,
+		TargetKind:       api.ScanTargetFull,
+		ExecutionManifest: &api.ScanExecutionManifest{
+			SchemaVersion:         "v1",
+			ScannerID:             "opengrep",
+			Engine:                "test",
+			Driver:                "test",
+			ScopeKind:             string(scancatalog.ScopeSourceDriver),
+			DefinitionFingerprint: strings.Repeat("a", 64),
+			FingerprintScheme:     api.ScanFingerprintScheme,
+		},
+		ExecutionFingerprint: strings.Repeat("c", 64),
+		FingerprintScheme:    api.ScanFingerprintScheme,
+		SourceCaptureQuality: "exact",
+		SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+		CreatedAt:            t0,
+	}, nil, ""))
+
+	reqRoots := []scanbase.RequiredRoot{{
+		RootID: "root-started", Incarnation: "inc-1", ProjectID: "proj-started", CanonicalPath: "/repo/started",
+	}}
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: "pass-started", CanonicalPath: "/repo/started", Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+	}))
+	bindScanToPass(t, ctx, store, "pass-started", "/repo/started", startedID, t0)
+	bindScanToPass(t, ctx, store, "pass-started", "/repo/started", pendingID, t0)
+
+	prov := &scanrecords.Provider{
+		Coordinator: coord,
+		Passes:      sqlStore.FullPasses,
+	}
+	scope := scanrecords.RootScope{
+		ProjectID:       "proj-started",
+		RootID:          "root-started",
+		RootIncarnation: "inc-1",
+		CanonicalPath:   "/repo/started",
+		Audience:        "coordinator",
+		Readable:        allPaths,
+	}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scope, "sess-started")
+
+	rows, _, err := readers.ScanRuns(ctx, recordrelations.Request{})
+	testutil.FailErr(t, "list scan_runs", err)
+	byID := map[string]recordrelations.ScanRunsRow{}
+	for _, r := range rows {
+		byID[r.ScanId] = r
+	}
+	if byID[pendingID].StartedAt != nil {
+		t.Fatalf("pending scan StartedAt = %v, want nil", *byID[pendingID].StartedAt)
+	}
+	if byID[pendingID].CreatedAt == nil || *byID[pendingID].CreatedAt == "" {
+		t.Fatalf("pending scan CreatedAt = %v, want non-empty timestamp", byID[pendingID].CreatedAt)
+	}
+	if byID[startedID].StartedAt == nil || *byID[startedID].StartedAt != startedTS {
+		t.Fatalf("started scan StartedAt = %v, want %q", byID[startedID].StartedAt, startedTS)
+	}
+}
+
+// TestScanGroupsMixedDismissedDispositionsReportsMixed verifies that a group
+// whose dismissed findings carry different dispositions reports "mixed" (in
+// either finding order) rather than picking one disposition by string max,
+// while a group with uniform dispositions reports that shared disposition.
+func TestScanGroupsMixedDismissedDispositionsReportsMixed(t *testing.T) {
+	makeFinding := func(ruleID, fp string, disp api.FindingDisposition) api.SecurityFinding {
+		return api.SecurityFinding{
+			RuleID:       ruleID,
+			Level:        api.FindingLevelHigh,
+			Message:      "finding " + fp,
+			Fingerprints: api.SecurityFindingFingerprints{Primary: fp},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "a.go", StartLine: 1}},
+			Properties: &api.SecurityFindingProperties{
+				Lycaon: &api.SecurityFindingLycaonProperties{
+					Disposition: disp,
+				},
+			},
+		}
+	}
+
+	// Mixed dispositions in both orders produce "mixed".
+	for _, tc := range []struct {
+		name     string
+		findings []api.SecurityFinding
+		want     string
+	}{
+		{
+			name: "accepted_risk then fp",
+			findings: []api.SecurityFinding{
+				makeFinding("rule.mixed", "fp-1", api.FindingDispositionAcceptedRisk),
+				makeFinding("rule.mixed", "fp-2", api.FindingDispositionFP),
+			},
+			want: scanfindings.GroupStateMixed,
+		},
+		{
+			name: "fp then accepted_risk",
+			findings: []api.SecurityFinding{
+				makeFinding("rule.mixed", "fp-1", api.FindingDispositionFP),
+				makeFinding("rule.mixed", "fp-2", api.FindingDispositionAcceptedRisk),
+			},
+			want: scanfindings.GroupStateMixed,
+		},
+		{
+			name: "uniform accepted_risk",
+			findings: []api.SecurityFinding{
+				makeFinding("rule.uniform", "fp-3", api.FindingDispositionAcceptedRisk),
+				makeFinding("rule.uniform", "fp-4", api.FindingDispositionAcceptedRisk),
+			},
+			want: string(api.FindingDispositionAcceptedRisk),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			store, sqlStore, coord := openRealScanRecordsStore(t)
+			t0 := time.Date(2026, 12, 22, 4, 0, 0, 0, time.UTC)
+			scanID := "scan-disp-" + tc.findings[0].Fingerprints.Primary
+			testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
+				ID:               scanID,
+				AssessmentID:     "assess-disp",
+				CanonicalPath:    "/repo/disp",
+				SourceSnapshotID: "snap-disp",
+				ScannerID:        "opengrep",
+				Categories:       []api.ScanCategory{api.ScanCategorySAST},
+				Status:           api.CodeScanStatusPending,
+				Trigger:          api.ScanTriggerManual,
+				TargetKind:       api.ScanTargetFull,
+				ExecutionManifest: &api.ScanExecutionManifest{
+					SchemaVersion:         "v1",
+					ScannerID:             "opengrep",
+					Engine:                "test",
+					Driver:                "test",
+					ScopeKind:             string(scancatalog.ScopeSourceDriver),
+					DefinitionFingerprint: strings.Repeat("a", 64),
+					FingerprintScheme:     api.ScanFingerprintScheme,
+				},
+				ExecutionFingerprint: strings.Repeat("d", 64),
+				FingerprintScheme:    api.ScanFingerprintScheme,
+				SourceCaptureQuality: "exact",
+				SourceAdmissionMode:  string(sourcesnapshot.AdmissionScope),
+				CreatedAt:            t0,
+			}, nil, ""))
+			claimed, err := sqlStore.Runs.ClaimNext(ctx)
+			testutil.FailErr(t, "claim scan", err)
+			won, err := sqlStore.Runs.MarkComplete(ctx, claimed, &scanoutput.Result{
+				FindingsCount: len(tc.findings),
+				Findings:      tc.findings,
+			})
+			testutil.FailErr(t, "complete scan", err)
+			if !won {
+				t.Fatal("MarkComplete lost")
+			}
+			reqRoots := []scanbase.RequiredRoot{{
+				RootID: "root-disp", Incarnation: "inc-1", ProjectID: "proj-disp", CanonicalPath: "/repo/disp",
+			}}
+			testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+				ID: "pass-disp", CanonicalPath: "/repo/disp", Scanners: []string{"opengrep"},
+				Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+			}))
+			bindScanToPass(t, ctx, store, "pass-disp", "/repo/disp", scanID, t0)
+
+			prov := &scanrecords.Provider{
+				Coordinator: coord,
+				Passes:      sqlStore.FullPasses,
+			}
+			scope := scanrecords.RootScope{
+				ProjectID:       "proj-disp",
+				RootID:          "root-disp",
+				RootIncarnation: "inc-1",
+				CanonicalPath:   "/repo/disp",
+				Audience:        "coordinator",
+				Readable:        allPaths,
+			}
+			readers := &recordrelations.Readers{}
+			prov.BindRoot(readers, scope, "sess-disp")
+
+			rows, _, err := readers.ScanGroups(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
+			testutil.FailErr(t, "read scan_groups", err)
+			if len(rows) != 1 {
+				t.Fatalf("scan_groups rows = %+v, want 1 group", rows)
+			}
+			if rows[0].State != tc.want {
+				t.Fatalf("scan_groups state = %q, want %q", rows[0].State, tc.want)
+			}
+		})
 	}
 }

@@ -71,16 +71,32 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	if !ok {
 		t.Fatalf("unparsed version path %q", *rows[0].HeadPath)
 	}
+	// Record a file on the worker branch too so we verify already-read rows
+	// remain alongside a tree-comparison gap.
+	workerBranch, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job")
+	testutil.FailErr(t, "worker branch", err)
+	testutil.FailErr(t, "worker create", store.Record(t.Context(), sourceledger.RecordInput{
+		RecordLocation: sourceledger.RecordLocation{RootID: "r1", Path: "w.go", EntryKind: sourceledger.EntryKindFile},
+		ProjectID:      "p1", BranchID: workerBranch, Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent, SessionID: "s1", Turn: 1,
+		After: []byte("package w\n"), TS: time.Date(2026, 12, 22, 1, 5, 0, 0, time.UTC),
+	}))
+
 	for name, tc := range map[string]struct {
-		change func(*sourcerelations.RootConfig)
-		want   recordrelations.IncompleteReason
+		change   func(*sourcerelations.RootConfig)
+		want     recordrelations.IncompleteReason
+		wantRows int
 	}{
-		"session never recorded": {func(cfg *sourcerelations.RootConfig) { cfg.SessionID = "unseen" }, recordrelations.ReasonUnrecordedHistory},
-		"folder not comparable":  {worker(errors.New("baseline missing")), recordrelations.ReasonUnrecordedHistory},
-		"folder too slow":        {worker(context.DeadlineExceeded), recordrelations.ReasonBudget},
+		"session never recorded": {func(cfg *sourcerelations.RootConfig) { cfg.SessionID = "unseen" }, recordrelations.ReasonUnrecordedHistory, 0},
+		"unreadable view":        {worker(errors.New("view unreadable: permission denied")), recordrelations.ReasonLedgerUnavailable, 1},
+		"damaged starting state": {worker(errors.New("baseline manifest corrupt")), recordrelations.ReasonLedgerUnavailable, 1},
+		"folder too slow":        {worker(context.DeadlineExceeded), recordrelations.ReasonBudget, 1},
 	} {
-		if _, gaps := read(tc.change); !slices.Equal(gaps, []string{string(tc.want)}) {
-			t.Errorf("%s: gaps %v, want %s", name, gaps, tc.want)
+		gotRows, gotGaps := read(tc.change)
+		if !slices.Equal(gotGaps, []string{string(tc.want)}) {
+			t.Errorf("%s: gaps %v, want %s", name, gotGaps, tc.want)
+		}
+		if len(gotRows) != tc.wantRows {
+			t.Errorf("%s: rows %d, want %d (already-read rows must stay next to gap)", name, len(gotRows), tc.wantRows)
 		}
 	}
 

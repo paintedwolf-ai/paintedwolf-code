@@ -209,16 +209,27 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 	return rows, nil
 }
 
+var attentionOrder = []workerstate.State{
+	workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered, workerstate.Closed,
+	workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
+}
+
+// AttentionRank returns the roster's attention rank for a listed worker state,
+// or (0, false) when state is not in the roster order.
+func AttentionRank(s workerstate.State) (int, bool) {
+	i := slices.Index(attentionOrder, s)
+	if i < 0 {
+		return 0, false
+	}
+	return i, true
+}
+
 // priority orders states by how much they need the coordinator.
 func priority(s workerstate.State) int {
-	order := []workerstate.State{
-		workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered, workerstate.Closed,
-		workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
+	if rank, ok := AttentionRank(s); ok {
+		return rank
 	}
-	if i := slices.Index(order, s); i >= 0 {
-		return i
-	}
-	return len(order)
+	return len(attentionOrder)
 }
 
 func (s Source) row(ctx context.Context, actor workerrecords.Actor, snap workerops.Snapshot) (Row, error) {

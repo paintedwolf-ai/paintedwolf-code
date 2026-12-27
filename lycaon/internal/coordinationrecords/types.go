@@ -214,9 +214,9 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		return
 	}
 	if deps.Workers != nil {
-		target.Workers = recordrelations.CompleteReader(deps.readWorkers)
-		target.WorkerRounds = recordrelations.CompleteReader(deps.readWorkerRounds)
-		target.WorkerReports = recordrelations.CompleteReader(deps.readWorkerReports)
+		target.Workers = deps.readWorkers
+		target.WorkerRounds = deps.readWorkerRounds
+		target.WorkerReports = deps.readWorkerReports
 		target.WorkerPaths = deps.readWorkerPaths
 		target.PathReservations = deps.readPathReservations
 	}
@@ -224,29 +224,29 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.OverlayPaths = deps.readOverlayPaths
 	}
 	if deps.Findings != nil {
-		target.SharedFindings = recordrelations.CompleteReader(deps.readSharedFindings)
+		target.SharedFindings = deps.readSharedFindings
 	}
 	if deps.Reviews != nil {
-		target.ReviewRuns = recordrelations.CompleteReader(deps.readReviewRuns)
-		target.ReviewAssignments = recordrelations.CompleteReader(deps.readReviewAssignments)
+		target.ReviewRuns = deps.readReviewRuns
+		target.ReviewAssignments = deps.readReviewAssignments
 		target.ReviewSubjects = deps.readReviewSubjects
 	}
 	if deps.Costs != nil {
-		target.Costs = recordrelations.CompleteReader(deps.readCosts)
-		target.CostPricing = recordrelations.CompleteReader(deps.readCostPricing)
+		target.Costs = deps.readCosts
+		target.CostPricing = deps.readCostPricing
 	}
 	if deps.WorkflowResolver != nil || deps.WorkflowTemplates != nil {
 		target.Workflows = deps.readWorkflows
 	}
 	if deps.WorkflowRuns != nil {
-		target.WorkflowRunDetails = recordrelations.CompleteReader(deps.readWorkflowRunDetails)
-		target.WorkflowPhases = recordrelations.CompleteReader(deps.readWorkflowPhases)
+		target.WorkflowRunDetails = deps.readWorkflowRunDetails
+		target.WorkflowPhases = deps.readWorkflowPhases
 	}
 	if deps.Secrets != nil {
-		target.Secrets = recordrelations.CompleteReader(deps.readSecrets)
+		target.Secrets = deps.readSecrets
 	}
 	if deps.GitWorktree != nil {
-		target.GitWorktree = recordrelations.CompleteReader(deps.readGitWorktree)
+		target.GitWorktree = deps.readGitWorktree
 	}
 }
 
@@ -255,6 +255,14 @@ func (d Deps) effectiveRootSession() string {
 		return s
 	}
 	return strings.TrimSpace(d.SessionID)
+}
+
+func (d Deps) topology() recordrelations.Topology {
+	return recordrelations.Topology{
+		IsWorker:          d.IsWorker,
+		WorkerID:          strings.TrimSpace(d.WorkerID),
+		ReviewAssignments: d.ReviewAssignments,
+	}
 }
 
 func strPtr(s string) *string {

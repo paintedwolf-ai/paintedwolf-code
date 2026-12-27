@@ -35,6 +35,8 @@ import (
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
+	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
@@ -244,6 +246,10 @@ type stubReviewAssignmentsRepo struct {
 	runstate.AssignmentsRepository
 	bindings []reviewcoverage.Binding
 	byID     map[string]reviewcoverage.Binding
+}
+
+func (r stubReviewAssignmentsRepo) ReviewInputRevision(_ context.Context, _ string) (int64, error) {
+	return 1, nil
 }
 
 func (r stubReviewAssignmentsRepo) ReviewBinding(_ context.Context, id string) (*reviewcoverage.Binding, error) {
@@ -779,4 +785,161 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 			})
 		}
 	})
+}
+
+func TestProjectManifestPhasesMatchesResolveAdvanceTargetForRun(t *testing.T) {
+	manifest := workflowdef.Manifest{
+		ID:     "wf-test",
+		Phases: []string{"plan", "work", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "plan", Next: "work"},
+			{ID: "work", LoopExit: workflowdef.LoopExitSelf, ChildNext: "done"},
+			{ID: "done", Terminal: true},
+		},
+	}
+
+	parentID := "run-root"
+	runs := []struct {
+		name         string
+		run          *api.WorkflowRun
+		wantWorkNext string
+	}{
+		{
+			name:         "root_run",
+			run:          &api.WorkflowRun{ID: "run-root", CurrentPhase: "work"},
+			wantWorkNext: "work",
+		},
+		{
+			name:         "child_run",
+			run:          &api.WorkflowRun{ID: "run-child", ParentRunID: &parentID, CurrentPhase: "work"},
+			wantWorkNext: "done",
+		},
+	}
+
+	for _, tc := range runs {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := projectManifestPhases(tc.run, manifest)
+			if len(rows) != len(manifest.PhaseDefs) {
+				t.Fatalf("projected %d phases, want %d", len(rows), len(manifest.PhaseDefs))
+			}
+			for i, row := range rows {
+				wantNext, _ := manifest.ResolveAdvanceTargetForRun(tc.run, row.PhaseID)
+				if row.NextPhase != wantNext {
+					t.Fatalf("phase %q (idx %d): NextPhase = %q, want %q", row.PhaseID, i, row.NextPhase, wantNext)
+				}
+				if row.PhaseID == "work" && row.NextPhase != tc.wantWorkNext {
+					t.Fatalf("work phase NextPhase = %q, want %q", row.NextPhase, tc.wantWorkNext)
+				}
+			}
+		})
+	}
+}
+
+func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
+	ctx := t.Context()
+	// Before the review phase: Assignments.Summary returns nil, so review_runs
+	// returns zero rows (never a placeholder row).
+	manifest := workflowdef.Manifest{
+		ID:      "wf-review",
+		Version: "1.0.0",
+		Phases:  []string{"implement", "review"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "implement", Next: "review"},
+			{ID: "review", Terminal: true, ReviewLoop: &workflowdef.ReviewLoopDef{RequiredAgents: []string{"reviewer"}}},
+		},
+	}
+	resolver := &workflowcatalog.Resolver{
+		Overlay: workflowdef.NewRegistry(map[string]workflowdef.Manifest{
+			workflowdef.ManifestKey(manifest.ID, manifest.Version): manifest,
+		}),
+	}
+	implementRun := &api.WorkflowRun{
+		ID:              "run-rev-1",
+		SessionID:       "sess-coord",
+		WorkflowID:      manifest.ID,
+		WorkflowVersion: manifest.Version,
+		CurrentPhase:    "implement",
+	}
+	runRepo := &mutableWorkflowRunRepo{run: implementRun}
+	workerTasks := func(context.Context, string) ([]api.WorkerTask, error) { return nil, nil }
+	cov := &workflowreview.Coverage{
+		Runs:        runRepo,
+		Resolver:    resolver,
+		Inventory:   emptyScanInventory{},
+		WorkerTasks: workerTasks,
+	}
+	assigns := &workflowreview.Assignments{
+		Runs:        runRepo,
+		Records:     stubReviewAssignmentsRepo{},
+		Resolver:    resolver,
+		Coverage:    cov,
+		Verdicts:    &workflowreview.Verdicts{Runs: runRepo, Resolver: resolver},
+		WorkerTasks: workerTasks,
+	}
+	cov.Assignments = assigns
+
+	readers := &recordrelations.Readers{}
+	coordinationrecords.Bind(readers, coordinationrecords.Deps{
+		SessionID:   "sess-coord",
+		ActiveRunID: implementRun.ID,
+		Reviews:     appReviewSource{assignments: assigns},
+	})
+
+	beforeRows, _, err := readers.ReviewRuns(ctx, recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("ReviewRuns before review phase err = %v", err)
+	}
+	if len(beforeRows) != 0 {
+		t.Fatalf("ReviewRuns before review phase = %+v, want 0 rows", beforeRows)
+	}
+
+	// Same run in the review phase: Summary returns a review summary, so
+	// review_runs returns one row built from the summary.
+	reviewRun := *implementRun
+	reviewRun.CurrentPhase = "review"
+	runRepo.run = &reviewRun
+
+	inRows, _, err := readers.ReviewRuns(ctx, recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("ReviewRuns in review phase err = %v", err)
+	}
+	if len(inRows) != 1 || inRows[0].RunId != reviewRun.ID || inRows[0].Phase != "review" {
+		t.Fatalf("ReviewRuns in review phase = %+v, want 1 row for run-rev-1/review", inRows)
+	}
+
+	// Failed Summary read stays an error.
+	assigns.WorkerTasks = func(context.Context, string) ([]api.WorkerTask, error) {
+		return nil, errors.New("worker task store down")
+	}
+	cov.WorkerTasks = assigns.WorkerTasks
+	if _, _, err := readers.ReviewRuns(ctx, recordrelations.Request{}); err == nil {
+		t.Fatal("ReviewRuns with failing Summary = nil error, want error")
+	}
+}
+
+type mutableWorkflowRunRepo struct {
+	runstate.RunsRepository
+	run *api.WorkflowRun
+}
+
+func (m *mutableWorkflowRunRepo) ActiveBySession(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	return m.run, nil
+}
+
+func (m *mutableWorkflowRunRepo) Get(_ context.Context, _ string) (*api.WorkflowRun, error) {
+	return m.run, nil
+}
+
+func (m *mutableWorkflowRunRepo) GetScaffoldVars(_ context.Context, _ string) (map[string]any, error) {
+	return map[string]any{}, nil
+}
+
+type emptyScanInventory struct{}
+
+func (emptyScanInventory) RunScans(_ context.Context, _ string) ([]api.CodeScan, error) {
+	return nil, nil
+}
+
+func (emptyScanInventory) Scan(_ context.Context, _ string) (*api.CodeScan, error) {
+	return nil, nil
 }
