@@ -287,6 +287,11 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, err
 	}
 	switch headState {
+	case revParseFound:
+		if !isCanonicalHex(tip) {
+			view.unreadable = true
+			return view, nil
+		}
 	case revParseUnreadable:
 		view.unreadable = true
 		return view, nil
@@ -314,11 +319,6 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 				return view, nil
 			}
 		}
-		view.unreadable = true
-		return view, nil
-	}
-
-	if !isCanonicalHex(tip) {
 		view.unreadable = true
 		return view, nil
 	}
