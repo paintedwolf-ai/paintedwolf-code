@@ -340,11 +340,19 @@ func dedupeQueryGuidance(in []api.ScanGuidanceSummary) []api.ScanGuidanceSummary
 // queryIntroducedSince loads the set, stamps history, and keeps the findings
 // the series first observed at or after the requested time.
 func (s *FindingStore) queryIntroducedSince(ctx context.Context, scan *api.CodeScan, req QueryRequest) (*api.ScanQueryResponse, error) {
-	findings, err := loadFindingEntries(ctx, s.tx.queries, scan.FindingSetID)
+	var findings []api.SecurityFinding
+	err := s.tx.readSnapshot(ctx, func(qtx *db.Queries) error {
+		loaded, err := loadFindingEntries(ctx, qtx, scan.FindingSetID)
+		if err != nil {
+			return err
+		}
+		if err := attachFindingHistory(ctx, qtx, scan.CanonicalPath, scan.ScannerID, loaded); err != nil {
+			return err
+		}
+		findings = loaded
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.attachFindingHistory(ctx, scan.CanonicalPath, scan.ScannerID, findings); err != nil {
 		return nil, err
 	}
 	since := req.IntroducedSince.UTC()

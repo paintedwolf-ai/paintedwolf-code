@@ -145,8 +145,11 @@ func scanRootReadable(host *toolhost.Runtime, tctx tools.ToolContext, root proje
 		if err != nil {
 			return nil, err
 		}
-		if scope.Filter == nil {
+		if !scope.Restricted {
 			return nil, nil
+		}
+		if scope.Filter == nil {
+			return func(string) bool { return false }, nil
 		}
 		return func(rel string) bool { return scope.Filter(rel, false) }, nil
 	}
