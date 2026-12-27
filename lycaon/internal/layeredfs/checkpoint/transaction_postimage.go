@@ -72,7 +72,7 @@ func (txn *Transaction) openOriginalFolders() error {
 		if err := txn.changeMode(t.Path, t.Before, t.BeforeID, t.Before.workingMode()); err != nil {
 			return err
 		}
-		if t.ParentOnly {
+		if !t.replacesFolder() && t.After.Mode != t.After.workingMode() {
 			t.AfterID = t.BeforeID
 		}
 	}

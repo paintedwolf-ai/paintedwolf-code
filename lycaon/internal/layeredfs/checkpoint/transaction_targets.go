@@ -133,16 +133,19 @@ func (txn *Transaction) inOtherSpelling(root *targetRoot, path layeredfs.Qualifi
 	return differs(path)
 }
 
-func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage) error {
-	if _, found := images[path]; found {
-		return nil
+// A metadata edit needs only the named entry. A replacement also needs
+// every descendant, even if the folder was recorded by an earlier edit.
+func (txn *Transaction) captureScope(path layeredfs.QualifiedPath, images map[layeredfs.QualifiedPath]targetImage, tree bool) error {
+	image, found := images[path]
+	if !found {
+		var err error
+		image, err = txn.captureTarget(path)
+		if err != nil {
+			return err
+		}
+		images[path] = image
 	}
-	image, err := txn.captureTarget(path)
-	if err != nil {
-		return err
-	}
-	images[path] = image
-	if image.Kind != layeredfs.EntryDirectory {
+	if !tree || image.Kind != layeredfs.EntryDirectory {
 		return nil
 	}
 	root, err := txn.targets.openTargetRoot(path.RootID)
@@ -162,7 +165,7 @@ func (txn *Transaction) captureTree(path layeredfs.QualifiedPath, images map[lay
 	}
 	for _, child := range children {
 		next := layeredfs.QualifiedPath{RootID: path.RootID, Rel: filepath.Join(path.Rel, child.Name())}
-		if err := txn.captureTree(next, images); err != nil {
+		if err := txn.captureScope(next, images, true); err != nil {
 			return err
 		}
 	}
@@ -176,7 +179,7 @@ func (txn *Transaction) addTargets(changes []PlannedChange, names *targetNames) 
 	before := make(map[layeredfs.QualifiedPath]targetImage, len(changes))
 	parents := map[layeredfs.QualifiedPath]targetImage{}
 	for _, change := range changes {
-		if err := txn.captureTree(change.Path, before); err != nil {
+		if err := txn.captureScope(change.Path, before, removesTree(change.Action)); err != nil {
 			return err
 		}
 		if before[change.Path].Kind != layeredfs.EntryAbsent {
@@ -307,7 +310,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 	if ch.Action == ActionNoop {
 		return nil
 	}
-	if ch.Action == ActionDelete || ch.Action == ActionReplaceWithDirectory || ch.Action == ActionReplaceDirWithRegular || ch.Action == ActionSymlink || ch.Action == ActionHardLink {
+	if removesTree(ch.Action) {
 		for path := range images {
 			if path.RootID == ch.Path.RootID && (path.Rel == ch.Path.Rel || strings.HasPrefix(path.Rel, ch.Path.Rel+string(filepath.Separator))) {
 				images[path] = targetImage{Kind: layeredfs.EntryAbsent}

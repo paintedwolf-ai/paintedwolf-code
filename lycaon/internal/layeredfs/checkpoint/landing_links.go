@@ -40,11 +40,14 @@ func (l *landingPreview) joinHardLinks() {
 		}
 		first := &l.planned[names[0]]
 		result.Path, result.Action, result.HardLinkGroup = first.Path, first.Action, group
+		result.DirectoryReplaced = first.DirectoryReplaced
 		*first = result
 		for _, index := range names[1:] {
 			link := &l.planned[index]
 			src := result.Path
-			*link = PlannedChange{Path: link.Path, Action: ActionHardLink, HardLinkGroup: group, HardLinkSource: &src, Mode: result.Mode, Xattrs: result.Xattrs}
+			link.Action, link.HardLinkGroup, link.HardLinkSource = ActionHardLink, group, &src
+			link.Mode, link.Xattrs = result.Mode, result.Xattrs
+			link.MergedBytes, link.MergedSHA256 = nil, ""
 		}
 	}
 	l.refuse(conflicts...)

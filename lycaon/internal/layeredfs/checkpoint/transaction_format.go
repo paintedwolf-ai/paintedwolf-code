@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/fspath"
@@ -254,13 +255,7 @@ func (txn *Transaction) validateTargets(tx transactionJournal) error {
 		if !filepath.IsLocal(target.Path.Rel) || target.Path.Rel == "." {
 			return ErrInvalidManifest
 		}
-		if target.ParentOnly {
-			current, err := txn.captureTarget(target.Path)
-			if err != nil {
-				return err
-			}
-			known[target.Path] = current
-		} else if err := txn.captureTree(target.Path, known); err != nil {
+		if err := txn.captureScope(target.Path, known, target.replacesFolder()); err != nil {
 			return err
 		}
 		if err := txn.validateRetainedSlot(target.Path, target.Before); err != nil {
@@ -307,4 +302,10 @@ func validateRetainedDirEntries(dir string, expected map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// A folder taken away and recreated is absent between its two images.
+func (target targetUndo) replacesFolder() bool {
+	before, after := target.Before.Kind == layeredfs.EntryDirectory, target.After.Kind == layeredfs.EntryDirectory
+	return before != after || before && slices.ContainsFunc(target.Prior, func(image targetImage) bool { return image.Kind == layeredfs.EntryAbsent })
 }
