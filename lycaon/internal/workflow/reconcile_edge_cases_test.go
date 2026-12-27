@@ -192,10 +192,12 @@ func TestReconcileForgetsWokenAndCompletedOnTerminalRun(t *testing.T) {
 	if wokenPresent {
 		t.Fatalf("woken still holds entry for completed run %q", run.ID)
 	}
-	f.mgr.Children.completed.mu.Lock()
-	_, completedPresent := f.mgr.Children.completed.rev[run.ID]
-	f.mgr.Children.completed.mu.Unlock()
-	if completedPresent {
-		t.Fatalf("completed still holds entry for completed run %q", run.ID)
+	// Bounded completed gate evicts old entries instead of growing unboundedly.
+	gate := &runRevisionGate{}
+	for i := range 5 {
+		gate.claimBounded(string(rune('a'+i)), 1, 3)
+	}
+	if len(gate.rev) != 3 {
+		t.Fatalf("bounded completed gate size = %d, want 3", len(gate.rev))
 	}
 }

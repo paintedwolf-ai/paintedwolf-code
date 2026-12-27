@@ -52,11 +52,16 @@ type Children struct {
 	completed         runRevisionGate
 }
 
-const maxReconcileSteps = 16
+const (
+	maxReconcileSteps        = 16
+	maxCompletedGateEntries  = 1024
+)
 
 type runRevisionGate struct {
-	mu  sync.Mutex
-	rev map[string]int64
+	mu    sync.Mutex
+	rev   map[string]int64
+	order []string
+	limit int
 }
 
 func (g *runRevisionGate) claim(runID string, rev int64) bool {
@@ -68,8 +73,25 @@ func (g *runRevisionGate) claim(runID string, rev int64) bool {
 	if prev, ok := g.rev[runID]; ok && prev == rev {
 		return false
 	}
+	if _, exists := g.rev[runID]; !exists && g.limit > 0 {
+		for len(g.order) >= g.limit {
+			oldest := g.order[0]
+			g.order = g.order[1:]
+			delete(g.rev, oldest)
+		}
+		g.order = append(g.order, runID)
+	}
 	g.rev[runID] = rev
 	return true
+}
+
+func (g *runRevisionGate) claimBounded(runID string, rev int64, limit int) bool {
+	g.mu.Lock()
+	if g.limit == 0 {
+		g.limit = limit
+	}
+	g.mu.Unlock()
+	return g.claim(runID, rev)
 }
 
 func (g *runRevisionGate) unclaim(runID string, rev int64) {
@@ -364,7 +386,7 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 			return run, nil
 		case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 			m.woken.forget(run.ID)
-			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(run.ID, run.Revision) {
+			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claimBounded(run.ID, run.Revision, maxCompletedGateEntries) {
 				m.OnRunCompleted(hostCtx, run)
 			}
 			if run.ParentRunID != nil && strings.TrimSpace(*run.ParentRunID) != "" {
@@ -372,7 +394,6 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 					return run, err
 				}
 			}
-			m.completed.forget(run.ID)
 			return run, nil
 		case api.WorkflowRunStatusPausedOnChild:
 			progressed, err := m.reconcilePausedOnChild(hostCtx, run, vars)
@@ -447,14 +468,10 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 		return false, nil
 	}
 	m.woken.forget(child.ID)
-	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(child.ID, child.Revision) {
+	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claimBounded(child.ID, child.Revision, maxCompletedGateEntries) {
 		m.OnRunCompleted(hostCtx, child)
 	}
-	settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
-	if err == nil {
-		m.completed.forget(child.ID)
-	}
-	return settled, err
+	return m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
 }
 
 func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake bool) (bool, *api.WorkflowRun, error) {
@@ -466,13 +483,10 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			}
 			if child != nil && child.Status.IsTerminal() {
 				m.woken.forget(child.ID)
-				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(child.ID, child.Revision) {
+				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claimBounded(child.ID, child.Revision, maxCompletedGateEntries) {
 					m.OnRunCompleted(hostCtx, child)
 				}
 				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
-				if err == nil {
-					m.completed.forget(child.ID)
-				}
 				return settled, nil, err
 			}
 		}
