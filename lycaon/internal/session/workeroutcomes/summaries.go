@@ -67,7 +67,13 @@ func (m *Summaries) Append(ctx context.Context, parentID string, in SummaryInput
 		return "", fmt.Errorf("load worker summary parent: %w", err)
 	}
 	maxChars := m.limits.WorkerSummaryMaxChars(ctx, parent)
-	proof, changes := m.Proof(ctx, task, childMessages, in.ProjectDir)
+	var proof workercompletion.WorkerCompletionProof
+	var changes workercompletion.WorkspaceChangeObservation
+	if status == string(api.WorkerSummaryStatusNeedsDecision) {
+		proof, changes = m.LiveProof(ctx, task, childMessages, in.ProjectDir)
+	} else {
+		proof, changes = m.committedProof(ctx, task, childMessages, in.ProjectDir, in.ChangeReport)
+	}
 	feedback := in.PolicyFeedback
 	if feedback != nil && feedback.Code != hintCode {
 		return "", fmt.Errorf("worker policy feedback code does not match hint_code")

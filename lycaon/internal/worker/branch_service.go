@@ -21,6 +21,7 @@ type BranchService struct {
 	projects        ProjectStore
 	baselines       *workspacebaseline.Store
 	lanes           *WorkerLanes
+	settledRevision func(context.Context, string) (string, string)
 }
 
 func (b *BranchService) decorateTask(task *api.WorkerTask) {
@@ -34,6 +35,13 @@ func (b *BranchService) rootRefs(ctx context.Context, task *api.WorkerTask) []pr
 	projects := b.projects
 	b.mu.Unlock()
 	return TaskRootRefs(ctx, task, projects)
+}
+
+// SetSettledRevision supplies the same content identity used to compare checks.
+func (b *BranchService) SetSettledRevision(read func(context.Context, string) (string, string)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.settledRevision = read
 }
 
 // SetWorkerWorkspaceManager provisions write-worker branches on first use.

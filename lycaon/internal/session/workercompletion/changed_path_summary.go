@@ -88,16 +88,6 @@ func SummarizeChangedEntriesUnder(entries []ChangedEntry, suggested []string, fo
 	return summarizeEntries(cleaned, suggested, folderPrefix), nil
 }
 
-// summarizeChangedPaths summarizes path-only observations, which are files.
-func summarizeChangedPaths(paths []string) api.ChangedPathSummary {
-	entries := make([]ChangedEntry, 0, len(paths))
-	for _, p := range paths {
-		entries = append(entries, ChangedEntry{Path: p, Kind: ChangedEntryKindFile})
-	}
-	cleaned, _ := cleanChangedEntries(entries)
-	return summarizeEntries(cleaned, nil, "")
-}
-
 func summarizeEntries(cleaned []ChangedEntry, suggested []string, folderPrefix string) api.ChangedPathSummary {
 	if len(cleaned) == 0 {
 		return api.ChangedPathSummary{}
@@ -335,7 +325,7 @@ func BuildWorkerCompletionProofWithEntries(
 			}
 		}
 	}
-	proof := BuildWorkerCompletionProof(childMessages, nil, currentRevision)
+	proof := BuildWorkerCompletionProof(childMessages, currentRevision)
 	proof.ChangedPaths = paths
 	if len(entries) > 0 {
 		summary, err := SummarizeChangedEntries(entries, suggested)

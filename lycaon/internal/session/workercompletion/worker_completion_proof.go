@@ -63,7 +63,6 @@ const maxSuggestedNextBytes = 240
 // BuildWorkerCompletionProof compiles host proof from child history.
 func BuildWorkerCompletionProof(
 	childMessages []api.Message,
-	changedPaths []string,
 	currentRevision SourceRevision,
 ) WorkerCompletionProof {
 	proof := WorkerCompletionProof{
@@ -77,14 +76,6 @@ func BuildWorkerCompletionProof(
 	proof.SourceRootDigest = strings.TrimSpace(currentRevision.RootDigest)
 	if report, _, ok := LastCompleteLegReport(childMessages); ok {
 		proof.Verification = report.Verification
-	}
-	if len(changedPaths) > 0 {
-		proof.ChangedPaths = changedPaths
-		summary := summarizeChangedPaths(changedPaths)
-		if !summary.Empty() {
-			proof.Changed = &summary
-		}
-		proof.WorkspaceDirty = true
 	}
 	return proof
 }

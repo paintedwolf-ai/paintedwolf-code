@@ -22,7 +22,7 @@ func RoundStart(ctx context.Context, stateRoot, root string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(changes.Paths) == 0 {
+	if len(changes.Entries) == 0 {
 		return id, nil
 	}
 	id, err = PublishBranchCheckpoint(ctx, stateRoot, root)
@@ -32,7 +32,7 @@ func RoundStart(ctx context.Context, stateRoot, root string) (string, error) {
 	return id, err
 }
 
-func changesSincePublication(ctx context.Context, stateRoot, root, id string) (paths []layeredfs.QualifiedPath, err error) {
+func changesSincePublication(ctx context.Context, stateRoot, root, id string) (paths []layeredfs.PathChange, err error) {
 	meta, err := ReadBranchMeta(stateRoot, root)
 	if err != nil {
 		return nil, err

@@ -205,7 +205,11 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		},
 	}
 
-	gotEntries := checkpointManifestChangedEntries(manifest, nil)
+	roots := []projectroot.RootRef{{ID: "primary", Label: "main", Path: t.TempDir(), IsPrimary: true}}
+	changes, err := workspace.InspectBranch(t.Context(), "", workspace.ReviewBranch, workspace.BranchEvidence{Checkpoint: &manifest, Roots: roots})
+	testutil.FailErr(t, "inspect checkpoint", err)
+	gotEntries, err := WorkerChangedEntries(admittedBranchEntries(changes))
+	testutil.FailErr(t, "describe checkpoint", err)
 	wantEntries := []workercompletion.ChangedEntry{
 		{Path: "a", Kind: workercompletion.ChangedEntryKindDirectory},
 		{Path: "a/b", Kind: workercompletion.ChangedEntryKindDirectory},
@@ -216,13 +220,10 @@ func TestCheckpointManifestChangedEntriesPreservesKindsAndFilter(t *testing.T) {
 		{Path: "removed_dir", Kind: workercompletion.ChangedEntryKindDirectory, Deleted: true},
 	}
 	if !reflect.DeepEqual(gotEntries, wantEntries) {
-		t.Fatalf("checkpointManifestChangedEntries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
+		t.Fatalf("checkpoint entries =\n%+v\nwant:\n%+v", gotEntries, wantEntries)
 	}
 
-	roots := []projectroot.RootRef{{ID: "primary", Label: "main", Path: t.TempDir(), IsPrimary: true}}
-	changes, err := workspace.InspectBranch(t.Context(), "", workspace.ReviewBranch, workspace.BranchEvidence{Checkpoint: &manifest, Roots: roots})
-	testutil.FailErr(t, "inspect checkpoint", err)
-	gotPaths := FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths)
+	gotPaths := FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths())
 	if len(gotPaths) != len(gotEntries) {
 		t.Fatalf("path count %d != entry count %d", len(gotPaths), len(gotEntries))
 	}

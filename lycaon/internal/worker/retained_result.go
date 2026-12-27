@@ -5,7 +5,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -42,17 +41,10 @@ func (c RoundChanges) report(previous *api.WorkerChangeReport, saved bool) *api.
 		report = *previous
 	}
 	report.WorkspaceDirty = c.Err != nil || (!saved && len(c.Paths) != 0)
-	if c.Err != nil || len(c.Paths) == 0 {
-		report.ChangedPaths, report.Changed, report.DiffStat = nil, nil, nil
-	} else {
-		if !slices.Equal(report.ChangedPaths, c.Paths) {
-			report.Changed, report.DiffStat = nil, nil
-		}
-		report.ChangedPaths = slices.Clone(c.Paths)
-		if report.Changed == nil {
-			report.Changed = workercompletion.BuildWorkerCompletionProof(nil, c.Paths, workercompletion.SourceRevision{}).Changed
-		}
-	}
+	report.ChangedPaths = slices.Clone(c.Paths)
+	report.Changed = c.changed
+	report.DiffStat = nil
+	report.SourceRevision, report.SourceRootDigest = c.source.Revision, c.source.RootDigest
 	return &report
 }
 

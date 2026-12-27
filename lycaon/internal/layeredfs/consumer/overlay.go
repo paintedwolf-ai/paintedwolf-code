@@ -271,9 +271,11 @@ func classifyDivergence(ch layeredfs.ChangeEntry, renameOrigins map[layeredfs.Qu
 	if orig, ok := renameOrigins[ch.Path]; ok {
 		cp := orig
 		prev = &cp
-		kind = DivergenceRenamed
-	} else if ch.Deleted || ch.Kind == layeredfs.EntryAbsent {
+	}
+	if ch.Deleted || ch.Kind == layeredfs.EntryAbsent {
 		kind = DivergenceDeleted
+	} else if prev != nil {
+		kind = DivergenceRenamed
 	} else if ch.DirectoryReplaced || (ch.Base.Kind == layeredfs.EntryDirectory && ch.Kind != layeredfs.EntryDirectory) {
 		kind = DivergenceReplacedDir
 	} else if ch.Base.Kind == layeredfs.EntryAbsent {
@@ -283,7 +285,7 @@ func classifyDivergence(ch layeredfs.ChangeEntry, renameOrigins map[layeredfs.Qu
 		Path:              ch.Path,
 		PreviousPath:      prev,
 		Kind:              kind,
-		EntryKind:         ch.Kind,
+		EntryKind:         layeredfs.ObservedKind(ch.Kind, ch.Base.Kind, ch.Deleted),
 		DirectoryReplaced: ch.DirectoryReplaced,
 		ContentChanged:    ch.ContentChanged,
 		MetadataChanged:   ch.MetadataChanged,
