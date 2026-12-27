@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
-	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,11 +12,13 @@ import (
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
-
+	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
+	"github.com/lycaon/lycaon/internal/scan/scantest"
 	"github.com/lycaon/lycaon/internal/sourcesnapshot"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/snapshottest"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -27,7 +27,7 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := t.Context()
 			store := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
-			snapshots := testSnapshots(t, store)
+			snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 			root := t.TempDir()
 			for _, path := range []string{"a.go", "b.go"} {
 				writeScanSource(t, root, path, "package before\n")
@@ -108,7 +108,7 @@ func TestBaseComparisonAvailabilityPreservesCurrentFindings(t *testing.T) {
 
 func TestBaseStagingCancellationDoesNotBecomeUnavailableHistory(t *testing.T) {
 	store := scanbase.NewSQLStore(testdbfixture.Open(t, "scan.db"))
-	snapshots := testSnapshots(t, store)
+	snapshots := snapshottest.Open(t, store.DB(), t.TempDir())
 	root := t.TempDir()
 	writeScanSource(t, root, "a.go", "package a\n")
 	base, err := snapshots.EnsurePath(t.Context(), root, sourcesnapshot.VerifyContent)
