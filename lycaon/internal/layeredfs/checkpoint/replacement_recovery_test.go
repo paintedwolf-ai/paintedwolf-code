@@ -9,13 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 // Compare every entry before recovery as well: undo can hide a removal
 // which went through the newly installed link.
 func TestReplacementAcrossRecovery(t *testing.T) {
-	for _, shape := range []string{"same", "different", "outside", "missing", "changed", "second", "file", "folder", "empty", "restricted"} {
+	for _, shape := range []string{"same", "case", "different", "outside", "missing", "changed", "second", "file", "folder", "empty", "restricted"} {
 		for _, order := range []string{"parent first", "child first"} {
 			if order == "child first" && (shape == "folder" || shape == "restricted" || shape == "empty") {
 				continue
@@ -85,6 +86,10 @@ func TestReplacementAcrossRecovery(t *testing.T) {
 					default:
 						expected = append(expected, old+" "+(os.ModeSymlink|0777).String()+" -> "+target)
 					}
+					if shape == "case" {
+						changes[1].Path = inPrimary("OLD/nested")
+						changes[2].Path = inPrimary("Old/nested/a")
+					}
 					if order == "child first" {
 						slices.Reverse(changes)
 					}
@@ -108,6 +113,11 @@ func TestReplacementAcrossRecovery(t *testing.T) {
 							return nil
 						}})
 						testutil.FailErr(t, "begin", err)
+						if shape == "case" && !layeredfs.ProbeNameFolding(root).Case {
+							txn.targets.folding = func(string) (layeredfs.NameFolding, bool) {
+								return layeredfs.NameFolding{Case: true, Unicode: true}, true
+							}
+						}
 						testutil.FailErr(t, "apply", txn.ApplyChanges(t.Context(), roots, changes))
 					}
 					if stop == 0 {
@@ -176,5 +186,53 @@ func TestLandingCannotWriteThroughItsOwnLink(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestKeepOneSideOfFolderReplacement(t *testing.T) {
+	for _, keepFolder := range []bool{true, false} {
+		t.Run(fmt.Sprintf("keep folder %v", keepFolder), func(t *testing.T) {
+			root := seedProject(t, map[string]string{"old/a": "original", "real/a": "unrelated"})
+			before := projectState(t, root, true)
+			core, err := layeredfs.New(layeredfs.Config{ViewID: "choose", BackingDir: t.TempDir(), Roots: []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: root, IsPrimary: true}}})
+			testutil.FailErr(t, "view", err)
+			t.Cleanup(func() { _ = core.ReleaseView() })
+			testutil.FailErr(t, "remove child", core.Unlink(inPrimary("old/a"), false))
+			testutil.FailErr(t, "remove parent", core.Unlink(inPrimary("old"), true))
+			_, err = core.Symlink("real", inPrimary("old"))
+			testutil.FailErr(t, "link", err)
+			promoter, _ := previewView(t, core, root, func() {})
+			kept, applied := inPrimary("old"), inPrimary("old/a")
+			if !keepFolder {
+				kept, applied = applied, kept
+			}
+			preview, err := promoter.Preview(t.Context(), PreviewRequest{CheckpointID: "cp-linked", Resolutions: map[layeredfs.QualifiedPath]ConflictResolution{kept: {Choice: ResolutionKeepTarget}, applied: {Choice: ResolutionApplyWorker}}})
+			testutil.FailErr(t, "preview", err)
+			if !keepFolder {
+				if len(preview.Conflicts) == 0 {
+					t.Fatal("a link would remove the kept child")
+				}
+				if got := projectState(t, root, true); !slices.Equal(got, before) {
+					t.Fatalf("refused project: %v", got)
+				}
+				return
+			}
+			if len(preview.Conflicts) != 0 {
+				t.Fatalf("cannot remove child alone: %+v", preview.Conflicts)
+			}
+			dir := filepath.Join(t.TempDir(), "tx")
+			txn, err := BeginTransaction(TransactionConfig{Dir: dir, ID: "choice"})
+			testutil.FailErr(t, "begin", err)
+			_, err = txn.ApplyCheckpoint(t.Context(), promoter, ApplyRequest{Preview: preview})
+			testutil.FailErr(t, "apply", err)
+			expected := slices.DeleteFunc(slices.Clone(before), func(line string) bool { return strings.HasPrefix(line, filepath.Join(root, "old", "a")+" ") })
+			if got := projectState(t, root, true); !slices.Equal(got, expected) {
+				t.Fatalf("landed %v, want %v", got, expected)
+			}
+			testutil.FailErr(t, "undo", recoverDir(t, dir))
+			if got := projectState(t, root, true); !slices.Equal(got, before) {
+				t.Fatalf("undo: %v", got)
+			}
+		})
 	}
 }
