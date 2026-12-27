@@ -25,11 +25,19 @@ func (r *failingBeginRecorder) BeginExecution(ctx context.Context, inv toolcontr
 
 type failingJobs struct {
 	*fakeJobs
-	startErr   error
-	runAtStart bool
+	startErr        error
+	acceptedWithErr bool
+	runAtStart      bool
 }
 
 func (j *failingJobs) StartJob(ctx context.Context, inv toolcontract.OperationInvocation, starts *StatementStarts, run func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error) {
+	if j.acceptedWithErr {
+		started, err := j.fakeJobs.StartJob(ctx, inv, starts, run)
+		if err != nil {
+			return started, err
+		}
+		return started, j.startErr
+	}
 	if j.startErr != nil {
 		return StartedJob{}, j.startErr
 	}
@@ -162,5 +170,34 @@ func TestBackgroundAcceptedJobNotReportedUnstarted(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestBackgroundAcceptedJobRecordsHandleEvenIfStoppedRightAfter(t *testing.T) {
+	t.Parallel()
+	f := newEvalFixture(t)
+	f.ports.Supervision = &failingJobs{
+		fakeJobs:        f.jobs,
+		acceptedWithErr: true,
+		startErr:        context.Canceled,
+	}
+	source := "echo one & echo after"
+	out, _ := f.run(t, t.Context(), source)
+	if len(out.Jobs) != 1 || out.Jobs[0] != "job-1" {
+		t.Fatalf("recorded jobs = %q, want [job-1]", out.Jobs)
+	}
+	var bgHandle string
+	for _, child := range out.Children {
+		if child.JobHandle != "" {
+			bgHandle = child.JobHandle
+			break
+		}
+	}
+	if bgHandle != "job-1" {
+		t.Fatalf("background child JobHandle = %q, want job-1", bgHandle)
+	}
+	got := unstartedTexts(t, source, out.Starts.Unstarted(JobStarts{Starts: f.jobs.starts[0], Joined: false, Ended: false}))
+	if !slices.Equal(got, []string{"echo after"}) {
+		t.Fatalf("unstarted = %q, want [echo after]", got)
 	}
 }
