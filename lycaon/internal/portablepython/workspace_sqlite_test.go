@@ -161,6 +161,7 @@ func TestWorkspaceSQLiteHelpRevocation(t *testing.T) {
 func TestWorkspaceGuestRowIdentity(t *testing.T) {
 	resp := runWorkspaceGuest(t, t.TempDir(), `
 import sqlite3
+from collections.abc import Sequence
 def identity(db):
     db.row_factory = sqlite3.Row
     cursor = db.cursor()
@@ -172,7 +173,9 @@ def identity(db):
         "SELECT 8 AS x, NULL AS y",
     )]
     first = rows[0]
+    assert isinstance(first, Sequence)
     values = tuple(first)
+    assert tuple(cursor.execute("SELECT ?, ?", first).fetchone()) == values
     index = {row: i for i, row in enumerate(rows)}
     return (first.keys(), first["X"], first[::-1],
             [first == row for row in rows], [first != row for row in rows],
@@ -184,7 +187,7 @@ with sqlite3.connect(":memory:") as plain, sqlite3.connect("$db/src.db") as mana
     got = identity(managed)
     assert got == want, (got, want)
 `)
-	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 5 {
+	if !resp.CleanCompletion || resp.ExitCode != 0 || resp.Workspace.Rows != 6 {
 		t.Fatalf("exit=%d stop=%+v stderr=%q usage=%+v", resp.ExitCode, resp.Stop, resp.Stderr, resp.Workspace)
 	}
 }
