@@ -126,6 +126,32 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 	}
 }
 
+func assertSnapshotLines(t *testing.T, rows []recordrelations.SourceLinesRow, gaps []recordrelations.Incomplete, updated bool) {
+	t.Helper()
+	type line struct {
+		path   string
+		number int64
+	}
+	want := map[line]string{}
+	for _, path := range []string{"a.txt", "b.txt"} {
+		want[line{path, 1}] = string(sourceledger.ActorUser)
+		if updated {
+			want[line{path, 2}] = string(sourceledger.ActorYou)
+		}
+	}
+	if len(gaps) != 0 || len(rows) != len(want) {
+		t.Fatalf("SourceLines rows = %+v, gaps = %+v, want %+v without gaps", rows, gaps, want)
+	}
+	for _, row := range rows {
+		key := line{row.Path, row.StartLine}
+		actor, ok := want[key]
+		if !ok || row.EndLine != row.StartLine || row.Actor != actor {
+			t.Fatalf("unexpected SourceLines row %+v, remaining lines %+v", row, want)
+		}
+		delete(want, key)
+	}
+}
+
 func assertRelationConsistentState(
 	t *testing.T,
 	ctx context.Context,
@@ -138,25 +164,13 @@ func assertRelationConsistentState(
 	case "source_lines":
 		rows, gaps, err := readers.SourceLines(ctx, recordrelations.Request{})
 		testutil.FailErr(t, "SourceLines", err)
-		if len(gaps) != 0 {
-			t.Fatalf("SourceLines gaps = %+v, want none", gaps)
-		}
 		if !fired.Load() {
 			t.Fatal("two-file update did not run")
 		}
-		if len(rows) != 2 {
-			t.Fatalf("SourceLines rows = %+v, want 2 v1 rows (one per file)", rows)
-		}
-		for _, r := range rows {
-			if r.Actor != string(sourceledger.ActorUser) || r.StartLine != 1 || r.EndLine != 1 {
-				t.Fatalf("SourceLines mixed state row = %+v, want consistent v1 user line 1..1", r)
-			}
-		}
-		afterRows, _, err := readers.SourceLines(ctx, recordrelations.Request{})
+		assertSnapshotLines(t, rows, gaps, false)
+		afterRows, afterGaps, err := readers.SourceLines(ctx, recordrelations.Request{})
 		testutil.FailErr(t, "SourceLines after update", err)
-		if len(afterRows) != 4 {
-			t.Fatalf("SourceLines after update = %d rows, want 4", len(afterRows))
-		}
+		assertSnapshotLines(t, afterRows, afterGaps, true)
 
 	case "source_files":
 		rows, gaps, err := readers.SourceFiles(ctx, recordrelations.Request{})
@@ -172,6 +186,9 @@ func assertRelationConsistentState(
 		}
 		v1Heads := make(map[string]string, len(rows))
 		for _, r := range rows {
+			if _, seen := v1Heads[r.Path]; seen || (r.Path != "a.txt" && r.Path != "b.txt") {
+				t.Fatalf("unexpected or duplicate SourceFiles path %q", r.Path)
+			}
 			if r.ChangeCount != 1 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorUser) {
 				t.Fatalf("SourceFiles mixed state row = %+v, want consistent v1 count=1 actor=user", r)
 			}
@@ -180,14 +197,22 @@ func assertRelationConsistentState(
 			}
 			v1Heads[r.Path] = *r.HeadVersionId
 		}
-		afterRows, _, err := readers.SourceFiles(ctx, recordrelations.Request{})
+		afterRows, afterGaps, err := readers.SourceFiles(ctx, recordrelations.Request{})
 		testutil.FailErr(t, "SourceFiles after update", err)
+		if len(afterGaps) != 0 || len(afterRows) != len(v1Heads) {
+			t.Fatalf("SourceFiles after update = %+v, gaps = %+v, want both files without gaps", afterRows, afterGaps)
+		}
 		for _, r := range afterRows {
+			previous, ok := v1Heads[r.Path]
+			if !ok {
+				t.Fatalf("unexpected or duplicate SourceFiles path after update %q", r.Path)
+			}
+			delete(v1Heads, r.Path)
 			if r.ChangeCount != 2 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorYou) {
 				t.Fatalf("SourceFiles after update row = %+v, want count=2 actor=you", r)
 			}
-			if r.HeadVersionId == nil || r.CurrentVersionId == nil || *r.HeadVersionId != *r.CurrentVersionId || *r.HeadVersionId == v1Heads[r.Path] {
-				t.Fatalf("SourceFiles after update head/current on %s: head=%v current=%v v1=%s", r.Path, r.HeadVersionId, r.CurrentVersionId, v1Heads[r.Path])
+			if r.HeadVersionId == nil || r.CurrentVersionId == nil || *r.HeadVersionId != *r.CurrentVersionId || *r.HeadVersionId == previous {
+				t.Fatalf("SourceFiles after update head/current on %s: head=%v current=%v v1=%s", r.Path, r.HeadVersionId, r.CurrentVersionId, previous)
 			}
 		}
 
@@ -208,10 +233,10 @@ func assertRelationConsistentState(
 				t.Fatalf("SourceChanges mixed state row = %+v, want user", r)
 			}
 		}
-		afterRows, _, err := readers.SourceChanges(ctx, recordrelations.Request{})
+		afterRows, afterGaps, err := readers.SourceChanges(ctx, recordrelations.Request{})
 		testutil.FailErr(t, "SourceChanges after update", err)
-		if len(afterRows) != 4 {
-			t.Fatalf("SourceChanges after update = %d, want 4", len(afterRows))
+		if len(afterGaps) != 0 || len(afterRows) != 4 {
+			t.Fatalf("SourceChanges after update = %d, gaps = %+v, want 4 without gaps", len(afterRows), afterGaps)
 		}
 
 	case "source_diff":
@@ -232,7 +257,7 @@ func assertRelationConsistentState(
 		if len(rows) != 1 || rows[0].Text != "a-v1" || rows[0].Actor == nil || *rows[0].Actor != string(sourceledger.ActorUser) {
 			t.Fatalf("SourceDiff rows = %+v, want single v1 user line", rows)
 		}
-		afterRows, _, err := readers.SourceDiff(ctx, recordrelations.Request{
+		afterRows, afterGaps, err := readers.SourceDiff(ctx, recordrelations.Request{
 			Equal: map[string]any{
 				"path":            "a.txt",
 				"base_version_id": sourcerelations.VersionSelectorBaseline,
@@ -240,8 +265,8 @@ func assertRelationConsistentState(
 			},
 		})
 		testutil.FailErr(t, "SourceDiff after update", err)
-		if len(afterRows) != 2 || afterRows[1].Text != "a-v2" {
-			t.Fatalf("SourceDiff after update = %+v, want 2 lines ending with a-v2", afterRows)
+		if len(afterGaps) != 0 || len(afterRows) != 2 || afterRows[1].Text != "a-v2" {
+			t.Fatalf("SourceDiff after update = %+v, gaps = %+v, want 2 lines ending with a-v2 without gaps", afterRows, afterGaps)
 		}
 	}
 }

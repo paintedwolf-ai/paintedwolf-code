@@ -47,20 +47,17 @@ type Store struct {
 	recordMu       sync.Mutex
 	outsideRoots   sync.Map
 	mutationScopes MutationScopeProvider
-	// afterCommitHook is an optional test hook invoked after tx.Commit() and
-	// before any post-commit wake or reclaim work.
-	afterCommitHook func()
-	Content         *sourceblob.Store
-	Baselines       *workspacebaseline.Store
-	Snapshots       *sourcesnapshot.Store
-	Inventory       *Inventory
-	Commands        *Commands
-	Git             *Git
-	History         *History
-	Walk            *Walk
-	Comparisons     *Comparisons
-	Checkpoints     *Checkpoints
-	Retention       *Retention
+	Content        *sourceblob.Store
+	Baselines      *workspacebaseline.Store
+	Snapshots      *sourcesnapshot.Store
+	Inventory      *Inventory
+	Commands       *Commands
+	Git            *Git
+	History        *History
+	Walk           *Walk
+	Comparisons    *Comparisons
+	Checkpoints    *Checkpoints
+	Retention      *Retention
 }
 
 // Timing supplies command-window settlement timers.

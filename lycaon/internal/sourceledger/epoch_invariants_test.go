@@ -113,44 +113,35 @@ func TestSourceChangesOrderAndReplayAcrossRoots(t *testing.T) {
 	}
 }
 
-func TestSourceChangesOneSnapshotDuringPostCommitPause(t *testing.T) {
+func TestSourceChangesVisibleBeforeRecordingCleanup(t *testing.T) {
 	store := openEpochTestStore(t, "p1")
 	ctx := t.Context()
 	now := time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC)
 
-	committed := make(chan struct{})
-	releaseWake := make(chan struct{})
-	store.afterCommitHook = func() {
-		close(committed)
-		<-releaseWake
+	prepared, err := store.Prepare(ctx, []RecordInput{{
+		RecordLocation: RecordLocation{RootID: "r1", Path: "snap.go", EntryKind: EntryKindFile},
+		ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
+		SessionID: "s1", After: []byte("hello\n"), TS: now,
+	}})
+	testutil.FailErr(t, "prepare recording", err)
+	defer prepared.Close()
+	query := RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"}
+	before, err := store.History.QueryRootEffects(ctx, query)
+	testutil.FailErr(t, "query before commit", err)
+	if len(before.Effects) != 0 {
+		t.Fatalf("uncommitted effects: %+v", before.Effects)
 	}
 
-	writeDone := make(chan error, 1)
-	go func() {
-		writeDone <- store.Record(ctx, RecordInput{
-			RecordLocation: RecordLocation{RootID: "r1", Path: "snap.go", EntryKind: EntryKindFile},
-			ProjectID:      "p1", Op: api.SourceChangeOpCreate, Origin: api.SourceChangeOriginAgent,
-			SessionID: "s1", After: []byte("hello\n"), TS: now,
-		})
-	}()
-
-	select {
-	case <-committed:
-	case err := <-writeDone:
-		t.Fatalf("record failed before commit hook: %v", err)
+	// Read from a separate connection before the preparation is closed or
+	// any blob reclamation can run.
+	testutil.FailErr(t, "commit recording", store.commitRecording(ctx, prepared))
+	snap, err := store.History.QueryRootEffects(ctx, query)
+	testutil.FailErr(t, "query after commit", err)
+	if len(snap.Effects) != 1 || snap.Effects[0].Path != "snap.go" {
+		t.Fatalf("expected the committed effect, got %+v", snap.Effects)
 	}
-	snap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
-		ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1",
-	})
-	close(releaseWake)
-	testutil.FailErr(t, "record", <-writeDone)
-	testutil.FailErr(t, "query during pause", err)
-
-	if len(snap.Effects) != 1 {
-		t.Fatalf("expected 1 effect in snapshot, got %d", len(snap.Effects))
-	}
-	if snap.Ordinal < snap.Effects[0].Ordinal {
-		t.Fatalf("torn snapshot: row ordinal %d exceeded snapshot ordinal %d", snap.Effects[0].Ordinal, snap.Ordinal)
+	if snap.Epoch == "" || snap.Epoch != snap.Effects[0].Epoch || snap.Ordinal != snap.Effects[0].Ordinal || snap.Ordinal <= before.Ordinal {
+		t.Fatalf("revision %q/%d after %d does not match effect %q/%d", snap.Epoch, snap.Ordinal, before.Ordinal, snap.Effects[0].Epoch, snap.Effects[0].Ordinal)
 	}
 }
 
