@@ -166,7 +166,8 @@ func testClaimedRevisionOrder2(t *testing.T) {
 
 	h.Workflows.Manager.Children.EnsurePhaseWork = func(eCtx context.Context, r *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
 		if r != nil && r.CurrentPhase == "mid" {
-			// R has already claimed its revision in runRevisionGate and pauses before EnsureWorkflowPhaseActive reads ActiveBySession.
+			// R has already claimed its revision in runRevisionGate and pauses
+			// before EnsureWorkflowPhaseActive reads ActiveBySession.
 			close(midClaimed)
 			<-releaseMidEnsure
 		}
@@ -175,7 +176,8 @@ func testClaimedRevisionOrder2(t *testing.T) {
 	origEnter := h.Workflows.Manager.Phases.PhaseEnterHook
 	h.Workflows.Manager.Phases.PhaseEnterHook = func(hCtx context.Context, rc *workflowphases.RunContext, def workflowdef.PhaseDef) error {
 		if rc != nil && rc.Phase == "final" {
-			// R+1 has committed in the DB; pause it before WakePhase so R's EnsureWorkflowPhaseActive runs first against DB revision R+1.
+			// R+1 has committed in the DB; pause it before WakePhase so R runs
+			// EnsureWorkflowPhaseActive first against DB revision R+1.
 			close(finalReadyToWake)
 			<-releaseFinalWake
 		}
