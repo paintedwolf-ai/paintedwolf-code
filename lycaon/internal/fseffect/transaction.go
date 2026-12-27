@@ -67,9 +67,50 @@ type ReplaceRequest struct {
 	NoReplace bool
 }
 
+// RemovalKind is the entry selected before a removal is authorized.
+type RemovalKind uint8
+
+const (
+	RemoveFile RemovalKind = iota + 1
+	RemoveFolder
+	RemoveLink
+)
+
+// Matches checks an observed entry without following links.
+func (kind RemovalKind) Matches(mode os.FileMode) bool {
+	switch kind {
+	case RemoveFile:
+		return mode.IsRegular()
+	case RemoveFolder:
+		return mode.IsDir()
+	case RemoveLink:
+		return mode&os.ModeSymlink != 0
+	}
+	return false
+}
+
+func (r RemoveRequest) validate() error {
+	switch r.Kind {
+	case RemoveFile:
+		if r.LinkSHA256 == "" {
+			return nil
+		}
+	case RemoveFolder:
+		if r.BeforeCommit == nil && r.LinkSHA256 == "" {
+			return nil
+		}
+	case RemoveLink:
+		if r.BeforeCommit == nil && r.LinkSHA256 != "" {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid removal kind or verification")
+}
+
 // RemoveRequest describes a descriptor-relative deletion.
 // BeforeCommit verifies the selected regular file.
 type RemoveRequest struct {
+	Kind RemovalKind
 	Location
 	BeforeCommit func(Target) error
 	// LinkSHA256 pins the text of a symbolic link removed as an entry.

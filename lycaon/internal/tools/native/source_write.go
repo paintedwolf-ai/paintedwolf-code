@@ -348,6 +348,9 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 // discardAgentEntry uses the attached root's reviewed recovery plan;
 // outside attached roots it removes the entry through the scoped effect door.
 func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutationTarget, mutation agentMutation) error {
+	if (mutation.IsDir && mutation.RemovalIdentity == "") || (!mutation.IsDir && mutation.BeforeSHA256 == "") {
+		return errMutationSnapshotMoved
+	}
 	if removal, ok := recoverableRemoval(tctx, mutation); ok {
 		if err := checkAgentMutationPolicies(ctx, tctx, mutation); err != nil {
 			return err
@@ -380,16 +383,11 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 		return err
 	}
 	if mutation.Recursive {
-		identity, idErr := fspath.EntryIdentity(target.Abs)
-		if idErr != nil {
-			_ = finishAgentMutation(ctx, tctx, mutation, journal, nil, idErr)
-			return idErr
-		}
 		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
-			return entryOutcome(fseffect.RemoveTreeGuarded(target.Location, identity))
+			return entryOutcome(fseffect.RemoveTreeGuarded(target.Location, mutation.RemovalIdentity))
 		})
 	}
-	remove := fseffect.RemoveRequest{Location: target.Location}
+	remove := fseffect.RemoveRequest{Kind: mutation.removalKind(), Location: target.Location}
 	if mutation.IsLink {
 		remove.LinkSHA256 = mutation.BeforeSHA256
 	} else if mutation.BeforeSHA256 != "" {
@@ -465,6 +463,13 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 		return fseffect.ErrDestinationExists
 	}
 	beforeSize := before.size
+	var displacedFolder string
+	if before.isDir && after.isDir {
+		displacedFolder, err = selectedFolder(to.Abs)
+		if err != nil {
+			return err
+		}
+	}
 	if before.isDir && displacedBytes > 0 {
 		beforeSize = displacedBytes
 	}
@@ -479,7 +484,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.exists && before.isDir == after.isDir {
 		// Preserve the replaced entry when native recovery is available.
 		displaced := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
-			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, Recursive: before.isDir}
+			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, IsLink: before.isLink, RemovalIdentity: displacedFolder, Recursive: before.isDir}
 		if reviewDisplacedPolicy != nil {
 			reviewed, err := reviewDisplacedPolicy()
 			if err != nil {
@@ -503,15 +508,11 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 		} else if !before.isDir {
 			replace = true
 		} else {
-			identity, idErr := fspath.EntryIdentity(to.Abs)
-			if idErr != nil {
-				return idErr
-			}
 			if err := checkAgentMutationPolicies(ctx, tctx, displaced); err != nil {
 				return err
 			}
 			if err := applyWorkerEffect(ctx, tctx, displaced, func() (writeOutcome, error) {
-				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, identity))
+				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, displacedFolder))
 			}); err != nil {
 				return err
 			}
@@ -573,6 +574,8 @@ func recoverableRemoval(tctx tools.ToolContext, m agentMutation) (sourceeffect.R
 		Record:           in,
 		Change:           change,
 		RootPath:         root.Path,
+		ReviewedKind:     m.removalKind(),
+		ReviewedIdentity: m.RemovalIdentity,
 		ReviewedSHA256:   m.BeforeSHA256,
 		ReviewedFiles:    m.ReviewedFiles,
 		Recursive:        m.Recursive,

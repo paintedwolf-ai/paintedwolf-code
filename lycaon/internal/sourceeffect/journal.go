@@ -67,8 +67,9 @@ type Removal struct {
 	Change sourcefeed.Change        `json:"change"`
 	// RootPath is the attached root the path is relative to.
 	RootPath string `json:"root_path"`
-	// ReviewedSHA256 is the file content the review showed; a file that no
-	// longer matches is refused. Empty for directories and links.
+	// A file or link is bound by its reviewed bytes. A directory is bound by identity.
+	ReviewedKind     fseffect.RemovalKind
+	ReviewedIdentity string
 	ReviewedSHA256   string           `json:"reviewed_sha256,omitempty"`
 	ReviewedFiles    []ReviewedFile   `json:"reviewed_files,omitempty"`
 	ReviewedSnapshot *RemovalSnapshot `json:"reviewed_snapshot,omitempty"`

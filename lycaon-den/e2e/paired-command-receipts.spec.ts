@@ -35,11 +35,12 @@ async function capture(page: Page, dir: string, name: string, id: string) {
     rows.push({
       status: await card.getAttribute("data-status"),
       command: await command.innerText(),
+      records: await card.locator('[data-testid^="action-link-"]').evaluateAll(nodes => nodes.map(node => node.getAttribute("data-testid"))),
       displayed: await card.innerText(),
     });
   }
   writeFileSync(path.join(dir, name + ".json"), JSON.stringify(rows, null, 2));
-  return rows.map(({ status, command }) => ({ status, command }));
+  return rows.map(({ status, command, records }) => ({ status, command, records }));
 }
 
 const prompts = {
