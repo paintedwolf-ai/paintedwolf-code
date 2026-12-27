@@ -65,7 +65,7 @@ def main(argv: list[str]) -> int:
     manifest = Path(
         os.environ.get(MANIFEST_ENV)
         or (ROOT / "lycaon" / "config" / "runtime" / "portable-python" / "bundled-manifest.yaml")
-    )
+    ).resolve()
     if not manifest.is_file():
         print(f"with-portable-python: missing bundled manifest: {manifest}", file=sys.stderr)
         return 1
@@ -79,7 +79,7 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 1
-        img_path, eng_path = Path(supplied_image), Path(supplied_engine)
+        img_path, eng_path = Path(supplied_image).resolve(), Path(supplied_engine).resolve()
         if not verify_pair(manifest, img_path, eng_path):
             print(
                 f"with-portable-python: supplied Portable Python runtime failed verification "
@@ -87,13 +87,16 @@ def main(argv: list[str]) -> int:
                 file=sys.stderr,
             )
             return 1
-        return run_consumer(argv, os.environ.copy())
+        env = os.environ.copy()
+        env[IMAGE_ENV] = str(img_path)
+        env[ENGINE_ENV] = str(eng_path)
+        return run_consumer(argv, env)
 
     manifest_hash = hashlib.sha256(manifest.read_bytes()).hexdigest()[:16]
     stage_root = Path(
         os.environ.get(STAGE_ROOT_ENV)
         or (build_dir(ROOT) / "portable-python-bundle" / manifest_hash)
-    )
+    ).resolve()
     stage_root.parent.mkdir(parents=True, exist_ok=True)
     lock_path = stage_root.with_name(stage_root.name + ".lock")
     image_dir = stage_root / "portable-python" / "image"

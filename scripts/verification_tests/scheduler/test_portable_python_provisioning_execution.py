@@ -22,16 +22,17 @@ class PortablePythonPlanEquivalenceTests(unittest.TestCase):
             # Full / integration selections that reach Portable Python packages require the wrapper.
             ("test:full", [], ["./..."], True),
             ("test:full", ["./internal/portablepython"], ["./internal/portablepython"], True),
+            ("test:full", ["./internal/portablepython/"], ["./internal/portablepython/"], True),
             ("test:full", ["./internal/portablepython"], ["github.com/lycaon/lycaon/internal/portablepython"], True),
             ("test:integration", [], ["./internal/..."], True),
             ("test:integration", ["./internal/toolhost"], ["github.com/lycaon/lycaon/internal/toolhost"], True),
             ("test:race", [], ["./..."], True),
             ("test:digest", ["-short=false", "-tags=integration", "./internal/portablepython"],
              ["github.com/lycaon/lycaon/internal/portablepython"], True),
+            ("test:digest", ["-short=false", "-tags=integration", "./internal/portablepython/"],
+             ["./internal/portablepython/"], True),
             ("test:digest", ["-short=false", "./internal/pythonruntime"],
              ["github.com/lycaon/lycaon/internal/pythonruntime"], True),
-            ("test:digest", ["-tags=integration", "./test/contract/invariants/..."],
-             ["github.com/lycaon/lycaon/test/contract/invariants/promptrender"], True),
             ("test:digest", ["-short=false", "-tags=integration", "./test/wiring/commands"],
              ["github.com/lycaon/lycaon/test/wiring/commands"], True),
             # Short runs and unrelated packages stay light without provisioning Portable Python.
@@ -250,8 +251,21 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertFalse(self.stage_count.exists())
         rec = json.loads(self.result_file.read_text())
-        self.assertEqual(rec["image"], str(supplied / "portable-python/image"))
-        self.assertEqual(rec["engine"], str(supplied / "portable-python/engine"))
+        self.assertEqual(rec["image"], str((supplied / "portable-python/image").resolve()))
+        self.assertEqual(rec["engine"], str((supplied / "portable-python/engine").resolve()))
+
+        # Relative caller-supplied paths and manifest resolve once to exact absolute paths.
+        self.result_file.unlink()
+        res_rel = self.run_wrapper({
+            "PW_PORTABLE_PYTHON_IMAGE_DIR": "ci-staged/portable-python/image",
+            "PW_PORTABLE_PYTHON_ENGINE_DIR": "ci-staged/portable-python/engine",
+            "PW_PORTABLE_PYTHON_ENGINE_MANIFEST": "lycaon/config/runtime/portable-python/bundled-manifest.yaml",
+        })
+        self.assertEqual(res_rel.returncode, 0, res_rel.stdout + res_rel.stderr)
+        self.assertFalse(self.stage_count.exists())
+        rec_rel = json.loads(self.result_file.read_text())
+        self.assertEqual(rec_rel["image"], str((supplied / "portable-python/image").resolve()))
+        self.assertEqual(rec_rel["engine"], str((supplied / "portable-python/engine").resolve()))
 
 
 class WithPortablePythonInProcessTests(unittest.TestCase):

@@ -691,19 +691,20 @@ def selects_package(pattern, package):
     return pattern == package
 
 
-GO_MODULE_PREFIX = "github.com/lycaon/lycaon"
-
-
 def normalize_package_pattern(pattern):
     """Normalize a Go import path, ./relative package pattern, or .go file path to ./relative form."""
-    if pattern == GO_MODULE_PREFIX:
+    module = module_path()
+    if pattern == module:
         return "./"
-    if pattern.startswith(GO_MODULE_PREFIX + "/"):
-        return "./" + pattern[len(GO_MODULE_PREFIX) + 1:]
+    if pattern.startswith(module + "/"):
+        pattern = "./" + pattern[len(module) + 1:]
     if pattern.endswith(".go"):
         parent = Path(pattern).parent.as_posix().lstrip("./")
         return "./" + parent if parent and parent != "." else "./"
-    return pattern
+    stripped = pattern.rstrip("/")
+    if not stripped or stripped == ".":
+        return "./"
+    return stripped
 
 
 def go_stage_modes(stage):
