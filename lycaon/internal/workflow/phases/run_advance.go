@@ -174,9 +174,6 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			} else if m.PhaseEnterHook != nil {
 				enterErr = m.PhaseEnterHook(ctx, rc, def)
 			}
-			if invokeErr := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); invokeErr != nil && enterErr == nil {
-				enterErr = invokeErr
-			}
 		}
 		if prevPhase != run.CurrentPhase {
 			// Publish every committed phase transition.
@@ -190,9 +187,13 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if enterErr != nil {
 			return &before, enterErr
 		}
-		if terminalSink {
-			if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
+		if !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+			reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
+			if err != nil {
 				return &before, err
+			}
+			if reconciled != nil {
+				return reconciled, nil
 			}
 		}
 		return run, nil

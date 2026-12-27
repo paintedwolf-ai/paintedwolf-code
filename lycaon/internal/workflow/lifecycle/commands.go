@@ -16,20 +16,20 @@ import (
 
 // Commands owns pause, resume, cancellation, failure, and lineage exit.
 type Commands struct {
-	Runs         RunReader
-	Trees        TreeCancellation
-	Vars         *runstate.Variables
-	Journal      *runstate.Journal
-	Resolver     *workflowcatalog.Resolver
-	Cleanup      *Cleanup
-	Admission    *Admission
-	Publication  Publication
-	Plans        Plans
-	Settlement   Settlement
-	Scaffold     StartScaffold
-	Asks         AskCancellation
-	Phases       Phases
-	Ambient      Ambient
+	Runs        RunReader
+	Trees       TreeCancellation
+	Vars        *runstate.Variables
+	Journal     *runstate.Journal
+	Resolver    *workflowcatalog.Resolver
+	Cleanup     *Cleanup
+	Admission   *Admission
+	Publication Publication
+	Plans       Plans
+	Settlement  Settlement
+	Scaffold    StartScaffold
+	Asks        AskCancellation
+	Phases      Phases
+	Ambient     Ambient
 	SessionExit ExitBarrier
 }
 
