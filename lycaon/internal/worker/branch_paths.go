@@ -79,8 +79,8 @@ func (p *PromoteResult) ReadPairBytesAt(ctx context.Context, rootID, scopeRel st
 		body, present, err := p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
 		return project.content, body, present, err
 	}
-	branch, err := observePromoteFile(p.BranchRoot, id.Branch)
-	return project.content, branch.content, branch.exists, err
+	snapshot, err := observePromoteFile(p.BranchRoot, id.Branch)
+	return project.content, snapshot.content, snapshot.exists, err
 }
 
 // promoteIdentity is the structured location of one promote path: the root it
