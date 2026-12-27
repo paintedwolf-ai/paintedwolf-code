@@ -632,6 +632,12 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
 	testutil.FailErr(t, "store", err)
 
+	// Dirty keep0.go once so a live file holds a verifiedPathSeq entry alongside
+	// the ephemeral churn.
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep0.go"}, true })
+	_, err = mgr.Enumerate(ctx, "k", fullQ)
+	testutil.FailErr(t, "enumerate keep0", err)
+
 	// 1. Many rounds of short-lived files (both never-indexed and indexed-then-deleted).
 	for round := range 40 {
 		unindexed := fmt.Sprintf("ephemeral_unindexed_%02d.go", round)
@@ -654,12 +660,13 @@ func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
 	}
 	store.mu.Lock()
 	dirtyCount, verifiedCount := len(store.dirtyPathSeq), len(store.verifiedPathSeq)
+	_, keep0Verified := store.verifiedPathSeq["keep0.go"]
 	store.mu.Unlock()
 	if dirtyCount != 0 {
 		t.Fatalf("dirtyPathSeq kept %d stale entries after whole-folder scan, want 0", dirtyCount)
 	}
-	if verifiedCount != 4 {
-		t.Fatalf("verifiedPathSeq kept %d entries after ephemeral deletions, want 4 (only live files)", verifiedCount)
+	if verifiedCount != 1 || !keep0Verified {
+		t.Fatalf("verifiedPathSeq kept %d entries (keep0=%v) after ephemeral deletions, want 1 (only live keep0.go)", verifiedCount, keep0Verified)
 	}
 
 	// 2. Partial-folder look settles nothing for absent paths.
