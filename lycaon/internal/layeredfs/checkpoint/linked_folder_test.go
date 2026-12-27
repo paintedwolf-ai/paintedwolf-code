@@ -518,6 +518,9 @@ func TestLandingReplacesAFolderWithALink(t *testing.T) {
 	if target, err := os.Readlink(filepath.Join(primary, "old")); err != nil || target != "real" {
 		t.Fatalf("landed link = %q, %v", target, err)
 	}
+	if body, err := os.ReadFile(filepath.Join(primary, "real", "a")); err != nil || string(body) != "a" {
+		t.Errorf("file behind replacement link: %q, %v", body, err)
+	}
 	testutil.FailErr(t, "recover", recoverDir(t, dir))
 	if after := projectState(t, primary, true); !slices.Equal(before, after) {
 		t.Fatalf("recovered project\n%v\nwas\n%v", after, before)
