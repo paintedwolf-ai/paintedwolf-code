@@ -360,7 +360,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 			PhaseDefs: []workflowdef.PhaseDef{
 				{
 					ID: "approve", ActivityLabel: "Approve",
-					HumanApproval: &workflowdef.HumanApprovalConfig{Readiness: "plan_has_tasks"},
+					HumanApproval: &workflowdef.HumanApprovalConfig{Readiness: "plan_stub_valid"},
 					CompleteWhen:  "gates_satisfied",
 					Gates:         []string{"human_approval"},
 					Next:          "execute",
@@ -461,13 +461,16 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				})
 				startAdvancePolicy := api.AdvanceWhenGateMetCoordinator
 				var startGates []string
+				var wakeFlowBlueprint *workflowdef.BlueprintDef
 				if trigger == "auto_advance" {
 					startAdvancePolicy = api.AdvanceWhenGateMetAuto
 					startGates = []string{"plan_stub_valid"}
+					wakeFlowBlueprint = &workflowdef.BlueprintDef{Path: ".paintedwolf/blueprints/auto-wake.md"}
 				}
 				h.RegisterManifest(workflowdef.Manifest{
 					ID: "wake-flow", Version: "1.0.0", Name: "Wake Flow",
-					Phases:   []string{"start", "next_phase", "wait_child", "after_child", "done"},
+					Blueprint: wakeFlowBlueprint,
+					Phases:    []string{"start", "next_phase", "wait_child", "after_child", "done"},
 					Controls: workflowdef.ManifestControls{},
 					PhaseDefs: []workflowdef.PhaseDef{
 						{
@@ -524,10 +527,9 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						WorkflowID: "wake-flow", WorkflowVersion: "1.0.0", Request: "go",
 					})
 					testutil.FailErr(t, "StartHuman", err)
-					vars, vErr := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
-					testutil.FailErr(t, "read vars", vErr)
-					vars = runstate.SatisfyGateInVars(vars, "plan_stub_valid")
-					testutil.FailErr(t, "satisfy gate", h.Workflows.Manager.Store.State.CommitState(ctx, run, dir, vars))
+					planContent := conditionstest.PlanWithTasks
+					_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &planContent, nil)
+					testutil.FailErr(t, "write plan for plan_stub_valid", err)
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
