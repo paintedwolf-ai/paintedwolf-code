@@ -651,7 +651,11 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 			_, cErr := svcs.Queue.Branches.ClaimWorkerBranch(t.Context(), jobID)
 			claimErrCh <- cErr
 		}()
-		<-entered
+		select {
+		case <-entered:
+		case cErr := <-claimErrCh:
+			t.Fatalf("ClaimWorkerBranch returned before CloneFile: %v", cErr)
+		}
 		board, bErr := f.source.Board(t.Context(), "coord-prep")
 		close(release)
 		testutil.FailErr(t, "ClaimWorkerBranch", <-claimErrCh)
