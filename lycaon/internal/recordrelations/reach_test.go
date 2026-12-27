@@ -276,28 +276,30 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	}
 }
 
-// TestFilterReadRowsWithheldEveryRelationByRole checks every catalog relation
-// for coordinator, worker, incomplete-identity worker, and reviewer roles,
-// asserting exact single withheld coverage (count 1) wherever Reach limits the
-// relation or drops rows on a relation whose completeness allows withheld, and
-// zero coverage on delivery_only relations or unlimited reads.
-func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
-	makeRow := func(meta recordrelations.Relation, sid, wid, leg, root, assign, sb string) recordrelations.ReadRow {
-		vals := make([]any, len(meta.Columns))
-		set := func(col, v string) {
-			if idx := slices.Index(meta.Columns, col); idx >= 0 {
-				vals[idx] = v
-			}
-		}
-		set("session_id", sid)
-		set("worker_id", wid)
-		set("leg_id", leg)
-		set("root_id", root)
-		set("assignment_id", assign)
-		set("sandbox_id", sb)
-		return recordrelations.ReadRow{Values: vals}
-	}
+type withheldRoleFixture struct {
+	name          string
+	reach         recordrelations.Reach
+	ownRow        func(recordrelations.Relation) recordrelations.ReadRow
+	wholeWithheld map[recordrelations.Name]bool
+}
 
+func makeReachRow(meta recordrelations.Relation, sid, wid, leg, root, assign, sb string) recordrelations.ReadRow {
+	vals := make([]any, len(meta.Columns))
+	set := func(col, v string) {
+		if idx := slices.Index(meta.Columns, col); idx >= 0 {
+			vals[idx] = v
+		}
+	}
+	set("session_id", sid)
+	set("worker_id", wid)
+	set("leg_id", leg)
+	set("root_id", root)
+	set("assignment_id", assign)
+	set("sandbox_id", sb)
+	return recordrelations.ReadRow{Values: vals}
+}
+
+func withheldRoleFixtures() []withheldRoleFixture {
 	coordinator := recordrelations.Reach{
 		Kinds: recordrelations.AllKinds(),
 		Topology: recordrelations.Topology{
@@ -351,37 +353,23 @@ func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 	reviewerMissingJob := reviewer
 	reviewerMissingJob.Topology.WorkerJobID = ""
 
-	roles := []struct {
-		name          string
-		reach         recordrelations.Reach
-		ownRow        func(recordrelations.Relation) recordrelations.ReadRow
-		wholeWithheld map[recordrelations.Name]bool
-	}{
+	return []withheldRoleFixture{
 		{
-			name:  "coordinator",
-			reach: coordinator,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeRow(m, "sess-coord", "", "", "root-vis", "assign-1", "sb-coord")
-			},
+			name:          "coordinator",
+			reach:         coordinator,
+			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-coord", "", "", "root-vis", "assign-1", "sb-coord") },
 			wholeWithheld: map[recordrelations.Name]bool{},
 		},
 		{
-			name:  "worker",
-			reach: worker,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{
-				recordrelations.Workflows:      true,
-				recordrelations.ReviewSubjects: true,
-			},
+			name:          "worker",
+			reach:         worker,
+			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1") },
+			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 		{
-			name:  "worker_missing_id",
-			reach: workerMissingID,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1")
-			},
+			name:   "worker_missing_id",
+			reach:  workerMissingID,
+			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-w1", "w-1", "leg-1", "root-vis", "assign-1", "sb-w1") },
 			wholeWithheld: map[recordrelations.Name]bool{
 				recordrelations.Workflows:      true,
 				recordrelations.Workers:        true,
@@ -391,39 +379,32 @@ func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 			},
 		},
 		{
-			name:  "reviewer",
-			reach: reviewer,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{
-				recordrelations.Workflows: true,
-			},
+			name:          "reviewer",
+			reach:         reviewer,
+			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev") },
+			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true},
 		},
 		{
-			name:  "reviewer_missing_active_run",
-			reach: reviewerMissingRun,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{
-				recordrelations.Workflows:      true,
-				recordrelations.ReviewSubjects: true,
-			},
+			name:          "reviewer_missing_active_run",
+			reach:         reviewerMissingRun,
+			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev") },
+			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 		{
-			name:  "reviewer_missing_job_id",
-			reach: reviewerMissingJob,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{
-				recordrelations.Workflows:      true,
-				recordrelations.ReviewSubjects: true,
-			},
+			name:          "reviewer_missing_job_id",
+			reach:         reviewerMissingJob,
+			ownRow:        func(m recordrelations.Relation) recordrelations.ReadRow { return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev") },
+			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 	}
+}
 
+// TestFilterReadRowsWithheldEveryRelationByRole checks every catalog relation
+// for coordinator, worker, incomplete-identity worker, and reviewer roles,
+// asserting exact single withheld coverage (count 1) wherever Reach limits the
+// relation or drops rows on a relation whose completeness allows withheld, and
+// zero coverage on delivery_only relations or unlimited reads.
+func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 	checkSingleWithheld := func(t *testing.T, label string, rel recordrelations.Name, cov []recordrelations.CoverageEntry, want bool) {
 		t.Helper()
 		if !want {
@@ -437,7 +418,7 @@ func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 		}
 	}
 
-	for _, role := range roles {
+	for _, role := range withheldRoleFixtures() {
 		for _, meta := range recordrelations.All() {
 			allowsWithheld := meta.Completeness.Allows(recordrelations.ReasonWithheld)
 			whole := role.wholeWithheld[meta.Name]
@@ -450,7 +431,7 @@ func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 			checkSingleWithheld(t, role.name+"/"+string(meta.Name)+"/empty", meta.Name, covEmpty, whole && allowsWithheld)
 
 			// Own + foreign row: withheld iff whole-relation withheld OR a row was dropped, and allowed by completeness.
-			foreign := makeRow(meta, "sess-foreign", "w-foreign", "leg-foreign", "root-hidden", "assign-foreign", "sb-foreign")
+			foreign := makeReachRow(meta, "sess-foreign", "w-foreign", "leg-foreign", "root-hidden", "assign-foreign", "sb-foreign")
 			input := []recordrelations.ReadRow{role.ownRow(meta), foreign}
 			got, cov := role.reach.FilterReadRows(meta.Name, input, "")
 			if whole && len(got) != 0 {
