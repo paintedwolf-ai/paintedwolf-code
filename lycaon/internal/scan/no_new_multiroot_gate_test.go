@@ -33,7 +33,7 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 	}))
 	testutil.FailErr(t, "mark started", store.FullPasses.MarkFullPassStarted(ctx, passID, startedAt))
 
-	audience := SessionProofAudience(sessionID)
+	audiences := []string{PassCompletionAudience, SessionProofAudience(sessionID)}
 	for i, root := range roots {
 		scanID := "scan-" + root.RootID
 		snapID := "snap-" + root.RootID
@@ -54,29 +54,31 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 		testutil.FailErr(t, "bind pass scan "+root.RootID, store.FullPasses.BindFullPassScan(ctx, passID, completed.ID))
 		ans, err := AnswerRequiredRoot(passID, root, []string{"sast"}, []api.CodeScan{completed})
 		testutil.FailErr(t, "answer root "+root.RootID, err)
-		proof := PassProof{
-			Operation:         "scan_totals_for_pass",
-			ResultDigest:      ans.ResultDigest,
-			Audience:          audience,
-			PassID:            passID,
-			RootID:            root.RootID,
-			RootIncarnation:   root.Incarnation,
-			InventoryRevision: ans.InventoryRevision,
-			ScopeComplete:     true,
+		for _, audience := range audiences {
+			proof := PassProof{
+				Operation:         "scan_totals_for_pass",
+				ResultDigest:      ans.ResultDigest,
+				Audience:          audience,
+				PassID:            passID,
+				RootID:            root.RootID,
+				RootIncarnation:   root.Incarnation,
+				InventoryRevision: ans.InventoryRevision,
+				ScopeComplete:     true,
+			}
+			proof.Digest = ComputeProofDigest(proof)
+			testutil.FailErr(t, "record proof "+root.RootID, store.FullPasses.RecordPassRootProof(ctx, PassRootProof{
+				PassID:            passID,
+				RootID:            root.RootID,
+				Incarnation:       root.Incarnation,
+				Operation:         proof.Operation,
+				Audience:          audience,
+				ResultDigest:      proof.ResultDigest,
+				InventoryRevision: proof.InventoryRevision,
+				ProofDigest:       proof.Digest,
+				Complete:          true,
+				RecordedAt:        timelayout.Format(startedAt.Add(time.Duration(i+1) * time.Second).UTC()),
+			}))
 		}
-		proof.Digest = ComputeProofDigest(proof)
-		testutil.FailErr(t, "record proof "+root.RootID, store.FullPasses.RecordPassRootProof(ctx, PassRootProof{
-			PassID:            passID,
-			RootID:            root.RootID,
-			Incarnation:       root.Incarnation,
-			Operation:         proof.Operation,
-			Audience:          audience,
-			ResultDigest:      proof.ResultDigest,
-			InventoryRevision: proof.InventoryRevision,
-			ProofDigest:       proof.Digest,
-			Complete:          true,
-			RecordedAt:        timelayout.Format(startedAt.Add(time.Duration(i+1) * time.Second).UTC()),
-		}))
 	}
 	return passID
 }
