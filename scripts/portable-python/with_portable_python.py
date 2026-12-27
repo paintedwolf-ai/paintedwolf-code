@@ -9,9 +9,11 @@ import signal
 import subprocess
 import sys
 
-from artifact_paths import build_dir
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
 
-ROOT = Path(__file__).resolve().parent.parent
+from artifact_paths import build_dir
 IMAGE_ENV = "PW_PORTABLE_PYTHON_IMAGE_DIR"
 ENGINE_ENV = "PW_PORTABLE_PYTHON_ENGINE_DIR"
 MANIFEST_ENV = "PW_PORTABLE_PYTHON_ENGINE_MANIFEST"

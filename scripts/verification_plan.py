@@ -839,7 +839,7 @@ def digest_command(stage, packages):
     command = ["bash", "scripts/go-test-digest.sh", *stage["options"], "--name", stage["name"],
                "--", *packages, *stage["flags"]]
     if stage_needs_portable_python(stage, packages):
-        command = ["bash", "scripts/with-portable-python.sh", "--", *command]
+        command = ["bash", "scripts/portable-python/with-portable-python.sh", "--", *command]
     if stage["bundled"]:
         command = ["bash", "scripts/with-bundled-scanners.sh", "--", *command]
     return command

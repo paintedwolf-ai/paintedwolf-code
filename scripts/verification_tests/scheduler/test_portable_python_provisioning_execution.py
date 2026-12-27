@@ -53,7 +53,7 @@ class PortablePythonPlanEquivalenceTests(unittest.TestCase):
                 stage = planning.expand([target], cli)[0]
                 self.assertEqual(planning.stage_needs_portable_python(stage, packages), expected)
                 command = planning.digest_command(stage, packages)
-                self.assertEqual("scripts/with-portable-python.sh" in command, expected)
+                self.assertEqual("scripts/portable-python/with-portable-python.sh" in command, expected)
 
     def test_ci_provisioned_matches_managed_task_decisions(self):
         lanes = hosted_plan.lanes()
@@ -98,10 +98,10 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
         self.py_scripts.mkdir(parents=True)
         (self.root / "lycaon/config/runtime/portable-python").mkdir(parents=True)
         (self.root / "lycaon/config/runtime/portable-python/bundled-manifest.yaml").write_text("version: fixture\n")
-        shutil.copy2(SCRIPTS / "with-portable-python.sh", self.scripts / "with-portable-python.sh")
-        shutil.copy2(SCRIPTS / "with_portable_python.py", self.scripts / "with_portable_python.py")
+        shutil.copy2(SCRIPTS / "portable-python/with-portable-python.sh", self.py_scripts / "with-portable-python.sh")
+        shutil.copy2(SCRIPTS / "portable-python/with_portable_python.py", self.py_scripts / "with_portable_python.py")
         shutil.copy2(SCRIPTS / "artifact_paths.py", self.scripts / "artifact_paths.py")
-        (self.scripts / "with-portable-python.sh").chmod(0o755)
+        (self.py_scripts / "with-portable-python.sh").chmod(0o755)
         self.fake_bin = self.root / "bin"
         self.fake_bin.mkdir()
         self.stage_count = self.root / "stage-count.txt"
@@ -170,7 +170,7 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
     def run_wrapper(self, extra_env=None):
         env = {**self.env, **(extra_env or {})}
         return subprocess.run(
-            ["bash", str(self.scripts / "with-portable-python.sh"), "--",
+            ["bash", str(self.py_scripts / "with-portable-python.sh"), "--",
              "python3", str(self.root / "record.py"), "ok"],
             cwd=self.root,
             env=env,
@@ -270,8 +270,14 @@ class WithPortablePythonWrapperTests(unittest.TestCase):
 
 class WithPortablePythonInProcessTests(unittest.TestCase):
     def test_in_process_main_covers_usage_missing_manifest_supplied_and_staging_paths(self):
-        import with_portable_python as wpp
+        import importlib.util
         from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location(
+            "with_portable_python", SCRIPTS / "portable-python" / "with_portable_python.py"
+        )
+        wpp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wpp)
 
         self.assertEqual(wpp.main([]), 2)
         with tempfile.TemporaryDirectory(prefix="pw-wpp-inproc-") as tmp:
