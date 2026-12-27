@@ -14,7 +14,6 @@ func TestWorkerFolderOwnership(t *testing.T) {
 	const caller = "internal/worker/sweep.go"
 	const allowed = `package worker
 import (
-	"strings"
 	"github.com/lycaon/lycaon/internal/db"
 	w "github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -99,7 +98,6 @@ func (SQLStore) SetWorkerWorkspace(q *db.Queries) { q.BindWorkerRoundStart(); q.
 `,
 		"lycaon/internal/worker/branch_disposal.go": `package worker
 import (
-	"strings"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 )
