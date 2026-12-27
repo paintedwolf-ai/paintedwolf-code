@@ -10,11 +10,12 @@ import (
 
 // WatchLifetime releases its current routing and drains admitted callbacks.
 type WatchLifetime struct {
-	stopped    atomic.Bool
-	batchEpoch atomic.Uint64
-	work       workscope.Group
-	mu         sync.Mutex
-	callbacks  map[watchKey]*registeredObserver
+	stopped      atomic.Bool
+	batchEpoch   atomic.Uint64
+	work         workscope.Group
+	mu           sync.Mutex
+	callbacks    map[watchKey]*registeredObserver
+	stoppedRoots []string
 }
 type registeredObserver struct {
 	mu       sync.Mutex
@@ -73,6 +74,11 @@ func (o *WatchLifetime) Stop(ctx context.Context) {
 		repochange.CloseRoot(root)
 	}
 	watchRegMu.Unlock()
+	if len(unused) > 0 {
+		o.mu.Lock()
+		o.stoppedRoots = append(o.stoppedRoots, unused...)
+		o.mu.Unlock()
+	}
 	for _, watch := range removed {
 		watch.changes.close(context.WithoutCancel(ctx))
 	}
@@ -100,13 +106,30 @@ func (o *WatchLifetime) Wait(ctx context.Context) error {
 		return nil
 	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
+	stoppedRoots := o.stoppedRoots
+	o.stoppedRoots = nil
 	for _, callback := range o.callbacks {
 		callback.mu.Lock()
 		callback.fn = nil
 		callback.mu.Unlock()
 	}
 	o.callbacks = nil
+	o.mu.Unlock()
+	if len(stoppedRoots) > 0 {
+		watchRegMu.Lock()
+		inUse := make(map[string]struct{})
+		for _, watch := range watchers {
+			for _, root := range watch.roots {
+				inUse[root.Path] = struct{}{}
+			}
+		}
+		for _, root := range stoppedRoots {
+			if _, ok := inUse[root]; !ok {
+				repochange.CloseRoot(root)
+			}
+		}
+		watchRegMu.Unlock()
+	}
 	return nil
 }
 

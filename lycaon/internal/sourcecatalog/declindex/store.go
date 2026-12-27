@@ -86,75 +86,109 @@ func (m *Manager) pathAllowed(rel string, scope Scope) bool {
 
 // StoreFor returns or creates the declaration Store for a canonical root key.
 func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath string) (*Store, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	m.mu.Lock()
-	if m.stores == nil {
-		m.stores = make(map[string]*Store)
-	}
-	if existing, ok := m.stores[key]; ok && existing != nil {
-		if existing.isRetiring() {
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		m.mu.Lock()
+		if m.isRootFenced(projectID, rootPath) {
 			m.mu.Unlock()
 			return nil, pagedview.ErrExpired
 		}
-		if !existing.IsRetired() {
-			existing.lastUsedNano.Store(time.Now().UnixNano())
-			m.mu.Unlock()
-			return existing, nil
-		}
-	}
-	m.mu.Unlock()
-
-	dir, err := m.host.DirPath()
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256([]byte(schema + "\x00" + key))
-	file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
-
-	var admitted *Store
-	insert := func() error {
-		m.mu.Lock()
-		defer m.mu.Unlock()
 		if m.stores == nil {
 			m.stores = make(map[string]*Store)
 		}
+		var waitDone <-chan struct{}
 		if existing, ok := m.stores[key]; ok && existing != nil {
-			if existing.isRetiring() {
+			existing.mu.Lock()
+			retiring := existing.retiring
+			retired := existing.retired
+			retireDone := existing.retireDone
+			existing.mu.Unlock()
+			if retiring {
+				waitDone = retireDone
+			} else if !retired {
+				existing.lastUsedNano.Store(time.Now().UnixNano())
+				m.mu.Unlock()
+				return existing, nil
+			}
+		}
+		m.mu.Unlock()
+		if waitDone != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-waitDone:
+				continue
+			}
+		}
+
+		dir, err := m.host.DirPath()
+		if err != nil {
+			return nil, err
+		}
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256([]byte(schema + "\x00" + key))
+		file := filepath.Join(dir, hex.EncodeToString(sum[:])+declarationFileSuffix)
+
+		var admitted *Store
+		var retryWait <-chan struct{}
+		insert := func() error {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if m.isRootFenced(projectID, rootPath) {
 				return pagedview.ErrExpired
 			}
-			if !existing.IsRetired() {
-				existing.lastUsedNano.Store(time.Now().UnixNano())
-				admitted = existing
-				return nil
+			if m.stores == nil {
+				m.stores = make(map[string]*Store)
 			}
+			if existing, ok := m.stores[key]; ok && existing != nil {
+				existing.mu.Lock()
+				retiring := existing.retiring
+				retired := existing.retired
+				retireDone := existing.retireDone
+				existing.mu.Unlock()
+				if retiring {
+					retryWait = retireDone
+					return nil
+				}
+				if !retired {
+					existing.lastUsedNano.Store(time.Now().UnixNano())
+					admitted = existing
+					return nil
+				}
+			}
+			s := &Store{
+				manager:   m,
+				projectID: projectID,
+				rootID:    rootID,
+				rootPath:  rootPath,
+				file:      file,
+			}
+			s.lastUsedNano.Store(time.Now().UnixNano())
+			m.stores[key] = s
+			admitted = s
+			return nil
 		}
-		s := &Store{
-			manager:   m,
-			projectID: projectID,
-			rootID:    rootID,
-			rootPath:  rootPath,
-			file:      file,
-		}
-		s.lastUsedNano.Store(time.Now().UnixNano())
-		m.stores[key] = s
-		admitted = s
-		return nil
-	}
-	if m.host.AdmitStore != nil {
-		if err := m.host.AdmitStore(ctx, rootPath, file, insert); err != nil {
+		if m.host.AdmitStore != nil {
+			if err := m.host.AdmitStore(ctx, rootPath, file, insert); err != nil {
+				return nil, err
+			}
+		} else if err := insert(); err != nil {
 			return nil, err
+		}
+		if retryWait != nil {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-retryWait:
+				continue
+			}
 		}
 		return admitted, nil
 	}
-	if err := insert(); err != nil {
-		return nil, err
-	}
-	return admitted, nil
 }
 
 func (m *Manager) maxOpenStores() int {
@@ -303,8 +337,10 @@ func (m *Manager) OpenFiles() map[string]struct{} {
 }
 
 // retire stops warming, closes pooled DBs, optionally unlinks DB files, and
-// removes matching stores from the registry.
-func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
+// forgets matching stores from the registry once done unless keepRegistered is
+// true (in which case a later RetireBinding with keepRegistered=false or
+// ForgetRetired removes them).
+func (m *Manager) retire(match func(*Store) bool, unlinkFiles, keepRegistered, skipFenced bool) error {
 	if m == nil {
 		return nil
 	}
@@ -313,6 +349,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 		store *Store
 	}
 	type waitingEntry struct {
+		key   string
 		done  <-chan struct{}
 		store *Store
 	}
@@ -321,16 +358,16 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 	var pending []<-chan struct{}
 	var waitRetiring []waitingEntry
 	for key, s := range m.stores {
-		if !match(s) {
+		if !match(s) || (skipFenced && m.isRootFenced(s.projectID, s.rootPath)) {
 			continue
 		}
 		s.mu.Lock()
 		if s.retiring {
-			if unlinkFiles {
+			if unlinkFiles && !s.retireUnlinked {
 				s.retireUnlink = true
 			}
 			if s.retireDone != nil {
-				waitRetiring = append(waitRetiring, waitingEntry{done: s.retireDone, store: s})
+				waitRetiring = append(waitRetiring, waitingEntry{key: key, done: s.retireDone, store: s})
 			}
 			s.mu.Unlock()
 			continue
@@ -338,7 +375,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 		s.retired = true
 		s.retiring = true
 		s.coverage = nil
-		s.retireUnlink = unlinkFiles
+		s.retireUnlink = unlinkFiles && !s.retireUnlinked
 		s.retireErr = nil
 		s.retireDone = make(chan struct{})
 		if s.warming && s.warmCancel != nil {
@@ -356,11 +393,10 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 	var errs []error
 	for _, e := range entries {
 		e.store.drainAndCloseDB()
-		unlinked := false
 		var storeErr error
 		for {
 			e.store.mu.Lock()
-			doUnlink := e.store.retireUnlink && !unlinked
+			doUnlink := e.store.retireUnlink && !e.store.retireUnlinked
 			e.store.mu.Unlock()
 			if doUnlink {
 				var unlinkErrs []error
@@ -370,12 +406,14 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 					}
 				}
 				storeErr = errors.Join(unlinkErrs...)
-				unlinked = true
+				e.store.mu.Lock()
+				e.store.retireUnlinked = true
+				e.store.mu.Unlock()
 			}
 
 			m.mu.Lock()
 			e.store.mu.Lock()
-			if e.store.retireUnlink && !unlinked {
+			if e.store.retireUnlink && !e.store.retireUnlinked {
 				e.store.mu.Unlock()
 				m.mu.Unlock()
 				continue
@@ -386,7 +424,7 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 			done := e.store.retireDone
 			e.store.retireDone = nil
 			e.store.mu.Unlock()
-			if m.stores[e.key] == e.store {
+			if !keepRegistered && m.stores[e.key] == e.store {
 				delete(m.stores, e.key)
 			}
 			if done != nil {
@@ -409,28 +447,70 @@ func (m *Manager) retire(match func(*Store) bool, unlinkFiles bool) error {
 				errs = append(errs, err)
 			}
 		}
+		if !keepRegistered {
+			m.mu.Lock()
+			w.store.mu.Lock()
+			if w.store.retired && !w.store.retiring && m.stores[w.key] == w.store {
+				delete(m.stores, w.key)
+			}
+			w.store.mu.Unlock()
+			m.mu.Unlock()
+		}
 	}
 	return errors.Join(errs...)
 }
 
 // Clear retires all registered stores without deleting DB files.
 func (m *Manager) Clear(_ context.Context) {
-	_ = m.retire(func(*Store) bool { return true }, false)
+	_ = m.retire(func(*Store) bool { return true }, false, false, false)
 }
 
-// ReleaseRoot retires and unlinks all stores for rootPath.
-func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) error {
-	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
-	return m.retire(func(s *Store) bool {
-		return filepath.Clean(s.rootPath) == rootPath
-	}, true)
+func bindingMatcher(projectID, rootPath string) func(*Store) bool {
+	projectID = strings.TrimSpace(projectID)
+	rootPath = strings.TrimSpace(rootPath)
+	if rootPath != "" {
+		rootPath = filepath.Clean(rootPath)
+	}
+	return func(s *Store) bool {
+		if projectID != "" && s.projectID != projectID {
+			return false
+		}
+		if rootPath != "" && filepath.Clean(s.rootPath) != rootPath {
+			return false
+		}
+		return true
+	}
 }
 
-// SuspendProject retires all stores belonging to projectID without unlinking DB files.
-func (m *Manager) SuspendProject(projectID string) {
-	_ = m.retire(func(s *Store) bool {
-		return s.projectID == projectID
-	}, false)
+// RetireBinding stops warming, closes pooled DBs, optionally unlinks DB files,
+// and forgets registered stores matching projectID (when non-empty) and
+// rootPath (when non-empty) once done unless keepRegistered is true. When
+// skipFenced is true, stores whose binding is currently fenced are left alone.
+func (m *Manager) RetireBinding(projectID, rootPath string, unlinkFiles, keepRegistered, skipFenced bool) error {
+	return m.retire(bindingMatcher(projectID, rootPath), unlinkFiles, keepRegistered, skipFenced)
+}
+
+// ForgetRetired removes already-drained retired stores matching projectID
+// (when non-empty) and rootPath (when non-empty) from the registry without
+// deleting their files on disk.
+func (m *Manager) ForgetRetired(projectID, rootPath string) {
+	if m == nil {
+		return
+	}
+	match := bindingMatcher(projectID, rootPath)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, s := range m.stores {
+		if !match(s) {
+			continue
+		}
+		s.mu.Lock()
+		forget := s.retired && !s.retiring
+		s.mu.Unlock()
+		if forget {
+			delete(m.stores, key)
+		}
+	}
 }
 
 // Store owns one root's derived SQLite declaration inventory and coalesces
@@ -467,6 +547,7 @@ type Store struct {
 	retired         bool
 	retiring        bool
 	retireUnlink    bool
+	retireUnlinked  bool
 	retireErr       error
 	retireDone      chan struct{}
 	touched         time.Time
@@ -490,13 +571,6 @@ func (s *Store) IsRetired() bool {
 	retired := s.retired
 	s.mu.Unlock()
 	return retired
-}
-
-func (s *Store) isRetiring() bool {
-	s.mu.Lock()
-	retiring := s.retiring
-	s.mu.Unlock()
-	return retiring
 }
 
 func (s *Store) isWarming() bool {
