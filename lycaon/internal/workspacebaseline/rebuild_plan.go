@@ -147,6 +147,7 @@ func validateResult(row restoreEntry, overlay bool) error {
 		if f.Deleted && overlay || !f.Deleted && f.LinkTarget == "" && (f.SHA256 != "" && !f.Opaque || !overlay && f.Opaque) {
 			return nil
 		}
+	default:
 	}
 	return fmt.Errorf("inconsistent branch entry %q", row.rel)
 }

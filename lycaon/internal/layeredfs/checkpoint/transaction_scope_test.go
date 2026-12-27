@@ -62,9 +62,13 @@ func exerciseScope(t *testing.T, kind string, stop int, outcome string) int {
 			if info, err := os.Stat(p(rel)); err == nil && info.Mode().Perm() == 0 {
 				modes = append(modes, rel)
 				testutil.FailErr(t, "inspect", os.Chmod(p(rel), 0600))
-				defer func() { testutil.FailErr(t, "close", os.Chmod(p(rel), 0)) }()
 			}
 		}
+		defer func() {
+			for _, rel := range modes {
+				testutil.FailErr(t, "close", os.Chmod(p(rel), 0))
+			}
+		}()
 		return append(projectState(t, root, false), modes...)
 	}
 	before := snapshot()
