@@ -541,7 +541,8 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		display += "/" + scopeRel
 	}
 	rootID, compressed, toolOutput := area, false, area == projectroot.VirtualOutputLabel
-	isVersionRead := toolOutput && op == sandbox.PathOpRead && strings.HasPrefix(scopeRel, "versions/")
+	_, cleanVersionRel, versionKind := sourcerelations.ClassifyVersionPath(scopeRel)
+	isVersionRead := toolOutput && op == sandbox.PathOpRead && versionKind != sourcerelations.VersionPathOutside
 	if b != nil && !isVersionRead {
 		if op == sandbox.PathOpRead {
 			err = b.AssertReadScope(ctx, dir, scopeRel, tctx.ProfileID())
@@ -553,10 +554,16 @@ func resolveSessionArea(ctx context.Context, b *sandbox.Boundary, tctx tools.Too
 		}
 	}
 	if isVersionRead {
+		if versionKind == sourcerelations.VersionPathReserved {
+			return Resolved{}, true, &toolrejection.ToolReject{
+				Code: policycode.ReadPathNotFound,
+				Data: map[string]any{"path": display, "tool": "read"},
+			}
+		}
 		// A version is authorized as the source file it holds, not as a file
 		// under @output/versions/, so project read rules apply to its real path.
 		auth := sourcerelations.ResolveVersionAuthority(ctx, b, tctx)
-		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, scopeRel); mErr != nil {
+		if _, _, mErr := sourcerelations.MaterializeVersionFile(ctx, tctx, auth, dir, cleanVersionRel); mErr != nil {
 			if vnr, ok := sourcerelations.IsVersionNotRetained(mErr); ok {
 				return Resolved{}, true, vnr.ToolReject("read")
 			}
