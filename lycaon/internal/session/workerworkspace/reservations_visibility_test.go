@@ -50,7 +50,7 @@ func (reservationSessions) Get(context.Context, string) (*api.Session, error) {
 
 func TestPeerReservationsHideOwnHoldsAndRetainSiblingLabels(t *testing.T) {
 	rows := &reservationRows{rows: []call.ActiveReservation{{Path: " own.txt ", Agent: " own "}, {Path: "peer.txt", Agent: "peer"}, {Path: "other.txt", Agent: "elsewhere"}, {Path: "brief.txt", Agent: "brief"}, {Path: "invalid.txt"}, {Agent: "peer"}, {Path: "orphan.txt", Agent: "gone"}, {Path: "rootless.txt", Agent: "rootless"}}}
-	jobs := reservationJobs{jobs: map[string]*api.WorkerTask{"own": {ID: "own", LegID: "local", WorkspaceRootID: "app"}, "peer": {ID: "peer", LegID: "review", WorkspaceRootID: "app"}, "elsewhere": {ID: "elsewhere", WorkspaceRootID: "docs"}, "rootless": {ID: "rootless"}, "brief": {ID: "brief", WorkspaceRootID: "app", Brief: "inspect changed bytes\nmore details"}}}
+	jobs := reservationJobs{jobs: map[string]*api.WorkerTask{"own": {ID: "own", LegID: "local", WorkspaceRootID: "app", WorkspaceKind: api.WorkerWorkspaceKindProject}, "peer": {ID: "peer", LegID: "review", WorkspaceRootID: "app", WorkspaceKind: api.WorkerWorkspaceKindProject}, "elsewhere": {ID: "elsewhere", WorkspaceRootID: "docs", WorkspaceKind: api.WorkerWorkspaceKindProject}, "rootless": {ID: "rootless", WorkspaceKind: api.WorkerWorkspaceKindProject}, "brief": {ID: "brief", WorkspaceRootID: "app", Brief: "inspect changed bytes\nmore details", WorkspaceKind: api.WorkerWorkspaceKindProject}}}
 	service := New(reservationSessions{}, reservationRoots{{ID: "app", Label: "app", Path: t.TempDir()}}, nil)
 	service.calls = rows
 	service.SetTasks(jobs)
