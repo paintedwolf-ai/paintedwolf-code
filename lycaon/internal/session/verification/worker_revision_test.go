@@ -3,11 +3,15 @@ package verification
 import (
 	"context"
 	"errors"
+	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/session/transcript"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -97,4 +101,92 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	}))
 	surveys = 0
 	unavailable("invalid job must not fall back to a matching launch", true)
+}
+
+func TestWorkerChecksFollowTheJobAcrossSessionReuse(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	reads := &workerCheckReads{}
+	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDataDir(t.TempDir())
+	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	child, err := reads.Get(ctx, "child")
+	testutil.FailErr(t, "load worker", err)
+	task := &api.WorkerTask{ID: "current", ChildSessionID: child.ID}
+	record := func(job, id string) {
+		m.RecordSourceRunEvidence(workercontext.WithJob(ctx, job), child.ID, child, ProducerCommand, tools.SourceRunCapture{
+			CheckID: id, Command: "make check", Cwd: ".", IsCheck: true, Verdict: api.SourceVerdictPassed,
+			SourceRevision: "revision", SourceRootDigest: "digest",
+		})
+	}
+	record("earlier", "first")
+	record(task.ID, "second")
+	proof, err := m.WorkerJobChecks(ctx, task)
+	testutil.FailErr(t, "read checks for current job", err)
+	if len(proof.InvocationReceipts) != 1 {
+		t.Fatalf("current job receipts = %+v", proof.InvocationReceipts)
+	}
+	got := proof.InvocationReceipts[0]
+	if got.WorkerJobID != task.ID || got.CheckID != "second" || got.Verdict != api.SourceVerdictPassed ||
+		got.Command != "make check" || got.Cwd != "." || got.SourceRevision != "revision" || got.SourceRootDigest != "digest" {
+		t.Fatalf("current check = %+v", got)
+	}
+	// A matching launch cannot transfer a different job's result.
+	reads.history = []api.Message{{Role: api.MessageRoleTool, ToolResult: &api.ToolResult{ToolCallID: "first"}}}
+	proof, err = m.WorkerJobChecks(ctx, task)
+	testutil.FailErr(t, "read conflicting launch", err)
+	if ids, comparable := proof.CheckIDs(); comparable || len(ids) != 0 {
+		t.Fatalf("conflicting launch supplied checks %v", ids)
+	}
+}
+
+type phaseVerification struct {
+	required bool
+	err      error
+}
+
+func (p phaseVerification) ActivePhaseRequiresEvidence(context.Context, string, string) (bool, error) {
+	return p.required, p.err
+}
+
+func TestUnreadableVerificationCannotOpenTheGateOrStartRepair(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	reads := &workerCheckReads{}
+	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
+	m.SetDataDir(t.TempDir())
+	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	child, err := reads.Get(ctx, "child")
+	testutil.FailErr(t, "load worker", err)
+	m.SetRevisionSource(func(context.Context, string) (string, string) { return "revision", "digest" })
+	m.RecordSourceRunEvidence(workercontext.WithJob(ctx, "job"), child.ID, child, ProducerVerify, tools.SourceRunCapture{
+		CheckID: "check", Command: "make check", Cwd: ".", IsCheck: true, Verdict: api.SourceVerdictPassed,
+		SourceRevision: "revision", SourceRootDigest: "digest",
+	})
+	check := func(step string, wantRequired, wantPassed bool) {
+		t.Helper()
+		required, passed, repair, unverified := m.WorkflowGateState(ctx, child, nil)
+		if required != wantRequired || passed != wantPassed || repair || unverified {
+			t.Fatalf("%s: required=%t passed=%t repair=%t unverified=%t", step, required, passed, repair, unverified)
+		}
+	}
+	m.SetWorkflow(phaseVerification{})
+	check("no verification required", false, false)
+	m.SetWorkflow(phaseVerification{err: errors.New("phase unavailable")})
+	check("unreadable phase", true, false)
+	m.SetWorkflow(phaseVerification{required: true})
+	check("readable evidence", true, true)
+
+	path := filepath.Join(m.EvidenceRootFor(child), inspector.EvidencePath(inspector.DefaultEvidenceDir, child.ParentSessionID, VerifySlot, evidence.GateTypeVerify))
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	testutil.FailErr(t, "open evidence", err)
+	_, err = f.WriteString("{")
+	testutil.FailErr(t, "interrupt next record", errors.Join(err, f.Close()))
+	check("incomplete evidence after a passing check", true, false)
+	if _, _, _, err := m.GateState(ctx, child, nil); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("gate read lost incomplete record: %v", err)
+	}
+	if runs, err := m.WorkerSourceRuns(ctx, child.ID); !errors.Is(err, io.ErrUnexpectedEOF) || len(runs) != 0 {
+		t.Fatalf("worker returned partial evidence: %+v, %v", runs, err)
+	}
 }
