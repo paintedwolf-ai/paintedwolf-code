@@ -263,22 +263,7 @@ func (m *Children) invokeChild(
 		vars = runstate.ApplyPhaseContentReviewVars(vars, workflowdef.PhaseDef{ContentReview: childManifest.Controls.ContentReview})
 	}
 	if childManifest.Request != nil {
-		var inherited, source string
-		if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
-			inherited = strings.TrimSpace(parentRequest.Text)
-			source = "inherited"
-		} else if fallback := strings.TrimSpace(childManifest.Request.Default); fallback != "" {
-			inherited = fallback
-			source = "default"
-		}
-		if inherited != "" {
-			if m.ScreenRequest != nil {
-				inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
-			}
-			vars = runstate.SetRequestState(vars, childManifest.Request, runstate.RequestStatusResolved, inherited, source, 1, true)
-		} else {
-			vars = runstate.InitializeRequestVars(vars, childManifest.Request, "", false)
-		}
+		vars = m.initChildRequestVars(ctx, parent, parentVars, childManifest.Request, vars)
 	}
 	vars = runstate.SaveBaselinePosture(vars, sess.Posture)
 	terminalSink := false
@@ -585,8 +570,33 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 	return m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
 }
 
+func (m *Children) initChildRequestVars(
+	ctx context.Context,
+	parent *api.WorkflowRun,
+	parentVars map[string]any,
+	req *workflowdef.RequestDef,
+	vars map[string]any,
+) map[string]any {
+	var inherited, source string
+	if parentRequest, ok := runstate.RequestStateFromVars(parentVars); ok && strings.TrimSpace(parentRequest.Text) != "" {
+		inherited = strings.TrimSpace(parentRequest.Text)
+		source = "inherited"
+	} else if fallback := strings.TrimSpace(req.Default); fallback != "" {
+		inherited = fallback
+		source = "default"
+	}
+	if inherited == "" {
+		return runstate.InitializeRequestVars(vars, req, "", false)
+	}
+	if m.ScreenRequest != nil {
+		inherited = m.ScreenRequest(ctx, parent.SessionID, inherited)
+	}
+	return runstate.SetRequestState(vars, req, runstate.RequestStatusResolved, inherited, source, 1, true)
+}
+
 func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake bool, opts reconcileOptions) (bool, *api.WorkflowRun, error) {
 	switch runstate.PhaseEntryStatus(vars) {
+	case runstate.PhaseEntryAllowed:
 	case runstate.PhaseEntryAwaitingRequest:
 		return false, run, nil
 	case runstate.PhaseEntryNeedsInitialActivation:

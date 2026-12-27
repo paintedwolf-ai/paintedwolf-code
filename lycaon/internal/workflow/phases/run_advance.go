@@ -417,6 +417,7 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts Adva
 	}
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
 	switch runstate.PhaseEntryStatus(evaluation.vars) {
+	case runstate.PhaseEntryAllowed:
 	case runstate.PhaseEntryAwaitingRequest:
 		return run, nil
 	case runstate.PhaseEntryNeedsInitialActivation:

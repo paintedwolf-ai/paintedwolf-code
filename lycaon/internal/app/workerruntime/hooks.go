@@ -209,6 +209,7 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 		return workflow.WakeOutcomeError, err
 	}
 	switch runstate.PhaseEntryStatus(vars) {
+	case runstate.PhaseEntryAllowed:
 	case runstate.PhaseEntryAwaitingRequest:
 		return workflow.WakeOutcomeHeld, nil
 	case runstate.PhaseEntryNeedsInitialActivation:

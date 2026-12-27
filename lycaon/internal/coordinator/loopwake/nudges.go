@@ -516,6 +516,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.drainPending(ctx, sessionID, postTurn)
 	})
 }
+
 // HasReadyWorkflowRelease reports whether a post-approval wake sits ready at
 // the head of sessionID's pending queue.
 func (l *Nudges) HasReadyWorkflowRelease(sessionID string) bool {
