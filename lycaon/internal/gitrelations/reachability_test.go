@@ -60,7 +60,7 @@ func TestReachabilityLookupDistinguishesUnknownCommitFromMissingTipObject(t *tes
 		r := gitrelations.NewReader(gitrelations.Config{RootID: "r-missing-tip", RootDir: dir})
 
 		// Pin the statement view to tipSHA, then remove tipSHA's commit object
-		// so merge-base --is-ancestor fails with exit 128 while firstSHA still exists.
+		// so merge-base fails with exit 128 while firstSHA still exists.
 		ctx := recordrelations.WithStatementScope(t.Context())
 		initial, gaps, err := r.Commits(ctx, recordrelations.Request{
 			Equal: map[string]any{"sha": tipSHA},
@@ -162,6 +162,7 @@ func TestReadViewAndReachabilityPropagateCommandErrors(t *testing.T) {
 		failErr   error
 		wantFatal bool
 	}{
+		{name: "reachability_malformed_base"},
 		{name: "reachability_check_io", failErr: ioErr},
 		{name: "reachability_check_fatal", failErr: gitrelations.ErrWorkBudget, wantFatal: true},
 	} {
@@ -181,6 +182,10 @@ func TestReadViewAndReachabilityPropagateCommandErrors(t *testing.T) {
 						_, _ = io.WriteString(dst, "refs/heads/main\n")
 						return 0, nil
 					case "merge-base":
+						if tc.failErr == nil {
+							_, _ = io.WriteString(dst, querySHA[:12]+"\n")
+							return 0, nil
+						}
 						return 128, nil
 					default:
 						return 0, nil

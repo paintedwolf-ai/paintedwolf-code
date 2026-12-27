@@ -164,13 +164,14 @@ type writeReservations struct {
 	Calls
 	paths          []string
 	session, agent string
+	err            error
 }
 
 func (c *writeReservations) Reserve(_ context.Context, session string, paths []string, agent string) (*call.ReservationResult, error) {
 	c.session = session
 	c.agent = agent
 	c.paths = append(c.paths, paths...)
-	return &call.ReservationResult{}, nil
+	return &call.ReservationResult{}, c.err
 }
 func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testing.T) {
 	service := New(nil, nil, nil)
@@ -181,17 +182,22 @@ func TestWorkerWriteReservesNormalizedTouchAndRefusesReadScopedMutation(t *testi
 	service.SetBranches(jobs)
 	ctx := tools.ToolContext{Identity: tools.InvocationIdentity{WorkerJobID: "job", HandoffSessionID: "parent", HandoffAgentID: "job"}}
 	testutil.FailErr(t, "reserve write", service.BeforeWorkerWrite(t.Context(), ctx, "folder/../item.txt"))
-	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || !reflect.DeepEqual(service.Touches.Paths("job"), []string{"item.txt"}) {
+	if calls.session != "parent" || calls.agent != "job" || !reflect.DeepEqual(calls.paths, []string{"item.txt"}) || len(service.Touches.Paths("job")) != 0 {
 		t.Fatalf("reservation=%+v touches=%v", calls, service.Touches.Paths("job"))
+	}
+	service.AfterWorkerWrite(t.Context(), ctx, tools.WorkerFileObservationFacts{RelPath: "item.txt"})
+	calls.err = errors.New("reservation failed")
+	if err := service.BeforeWorkerWrite(t.Context(), ctx, "failed.txt"); !errors.Is(err, calls.err) || !reflect.DeepEqual(service.Touches.Paths("job"), []string{"item.txt"}) {
+		t.Fatalf("failed reservation changed touches: err=%v paths=%v", err, service.Touches.Paths("job"))
 	}
 	jobs.task.Scope = &api.TaskScope{Mode: api.TaskScopeModeRead}
 	err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt")
 	var reject *toolrejection.ToolReject
-	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
+	if !errors.As(err, &reject) || reject.Code != policycode.TaskScopeReadMutationDenied || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("read worker changed touch/reservation err=%v calls=%+v", err, calls)
 	}
 	jobs.readErr = errors.New("job unreadable")
-	if err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 1 || len(service.Touches.Paths("job")) != 1 {
+	if err := service.BeforeWorkerWrite(t.Context(), ctx, "other.txt"); !errors.Is(err, jobs.readErr) || len(calls.paths) != 2 || len(service.Touches.Paths("job")) != 1 {
 		t.Fatalf("a worker of unknown scope wrote: err=%v calls=%+v", err, calls)
 	}
 }

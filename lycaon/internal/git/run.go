@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
+	"github.com/lycaon/lycaon/internal/gitstate"
 )
 
 // Used only when no author is configured; scoped to one invocation.
@@ -23,7 +24,11 @@ func commitIdentity(ctx context.Context, dir string) gitexec.Identity {
 }
 
 func hermeticOpts(timeout time.Duration) gitexec.Opts {
-	return gitexec.Opts{Profile: gitexec.ProfileHermetic, Timeout: timeout}
+	return gitexec.Opts{
+		Profile:     gitexec.ProfileHermetic,
+		Timeout:     timeout,
+		ExtraConfig: []string{gitstate.StatusRenameLimit},
+	}
 }
 
 func networkOpts(remoteURL string, timeout time.Duration) gitexec.Opts {

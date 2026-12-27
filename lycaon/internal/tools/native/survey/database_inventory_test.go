@@ -245,7 +245,9 @@ func TestDatabaseInventoryConfirmReadVerifiesDisk(t *testing.T) {
 			})
 		}
 	})
+}
 
+func TestDatabaseInventoryConfirmReadVerifiesFolderMembership(t *testing.T) {
 	t.Run("new file in listed folder revokes", func(t *testing.T) {
 		root := t.TempDir()
 		ctx := t.Context()

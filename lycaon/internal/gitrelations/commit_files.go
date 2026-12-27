@@ -23,10 +23,7 @@ func (r *Reader) CommitFiles(ctx context.Context, req recordrelations.Request) (
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
+	gaps := r.shallowGaps(state, repo)
 	if state == gitstate.RepoUnreadable {
 		return nil, gaps, nil
 	}
@@ -197,15 +194,18 @@ type numstatEntry struct {
 	deleted int64
 }
 
+// Both outputs compare the whole commit with its first parent (or the
+// empty tree). Filtering before rename detection would hide source paths.
+func commitDiffArgs(format, sha string) []string {
+	return []string{
+		"log", "-1", "--root", "--diff-merges=first-parent", "--ignore-submodules=none",
+		"--format=", "-r", "-M", "-C", "-l" + gitstate.RenameLimit, "--diff-algorithm=myers",
+		"-z", format, sha, "--",
+	}
+}
+
 func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool) (commitDiff, bool, error) {
-	// Never pass a destination pathspec before -M -C rename/copy detection:
-	// excluding the source path turns renames into additions and alters
-	// old_path and line counts. Use `git log -1 --first-parent -m --format=`
-	// (not `diff-tree`, which ignores `--first-parent` with `-m`) so merges
-	// diff strictly against their first parent and root commits emit additions.
-	baseArgs := []string{"log", "-1", "--first-parent", "-m", "--format=", "-r", "-M", "-C", "-z"}
-	statusArgs := append(append([]string(nil), baseArgs...), "--name-status", sha)
-	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, statusArgs)
+	statusOut, statusCode, err := r.runBounded(ctx, repoRoot, commitDiffArgs("--name-status", sha))
 	if err != nil {
 		if isFatalError(ctx, err) {
 			return commitDiff{}, false, err
@@ -224,8 +224,7 @@ func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, 
 		return commitDiff{}, false, nil
 	}
 
-	numArgs := append(append([]string(nil), baseArgs...), "--numstat", sha)
-	numOut, numCode, err := r.runBounded(ctx, repoRoot, numArgs)
+	numOut, numCode, err := r.runBounded(ctx, repoRoot, commitDiffArgs("--numstat", sha))
 	if err != nil {
 		if isFatalError(ctx, err) {
 			return commitDiff{}, false, err
@@ -283,7 +282,7 @@ func parseNameStatusZ(raw []byte) ([]nameStatusEntry, bool) {
 	if len(raw) == 0 {
 		return nil, false
 	}
-	// diff-tree -z terminates every entry with NUL, so the last split token is empty.
+	// Each entry ends in NUL.
 	if raw[len(raw)-1] != 0 {
 		return nil, true
 	}
