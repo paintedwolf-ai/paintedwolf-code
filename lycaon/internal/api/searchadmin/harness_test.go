@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -29,7 +30,10 @@ import (
 // TestMain installs process-global test dependencies.
 func TestMain(m *testing.M) {
 	gittestsetup.Enable()
-	os.Exit(m.Run())
+	closeWatchers := repochangetest.Suite()
+	code := m.Run()
+	closeWatchers()
+	os.Exit(code)
 }
 
 // searchFixture serves the package's handlers over a real database, project
@@ -75,6 +79,13 @@ func (f *searchFixture) mount(h Handler) http.Handler {
 // addProject attaches a settled folder root holding files.
 func (f *searchFixture) addProject(t *testing.T, name, label string, files map[string]string) *project.Project {
 	t.Helper()
+	p := f.attachProject(t, name, label, files)
+	settleProject(t, p)
+	return p
+}
+
+func (f *searchFixture) attachProject(t *testing.T, name, label string, files map[string]string) *project.Project {
+	t.Helper()
 	dir := t.TempDir()
 	for rel, body := range files {
 		testutil.FailErr(t, "write "+rel, os.WriteFile(filepath.Join(dir, rel), []byte(body), 0o600))
@@ -84,10 +95,14 @@ func (f *searchFixture) addProject(t *testing.T, name, label string, files map[s
 		Roots: []project.AttachRootParams{{Path: dir, Label: label}},
 	})
 	testutil.FailErr(t, "create project "+name, err)
-	root := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
-	testutil.FailErr(t, "settle source inventory for "+name,
-		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, root))
 	return p
+}
+
+func settleProject(t *testing.T, p *project.Project) {
+	t.Helper()
+	root := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	testutil.FailErr(t, "settle source inventory for "+root.Path,
+		catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, root))
 }
 
 func (f *searchFixture) seedRow(t *testing.T, row search.IndexRow) {

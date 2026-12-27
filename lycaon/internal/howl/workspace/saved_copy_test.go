@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 
@@ -392,5 +393,106 @@ func TestCopySavedPreservesOutboxReviewAcrossHandoverAtEveryStep(t *testing.T) {
 				t.Fatalf("after restore at step %s: plan-1 offered %d times, want 1", triggerStep, offered)
 			}
 		})
+	}
+}
+
+func TestCopyChatIgnoresUnsafeLedgerOwnersAndCopiesLateDatabase(t *testing.T) {
+	sourceRoot := t.TempDir()
+	chat := filepath.Join(sourceRoot, "chat")
+	otherChat := filepath.Join(sourceRoot, "other")
+	saveChat(t, chat, "a")
+	saveChat(t, otherChat, "secret")
+
+	// Place files outside chat that unsafe ledger owners would target, and make
+	// them unreadable so any attempt to read outside chat fails immediately.
+	escapeFile := filepath.Join(sourceRoot, "escape.sqlite")
+	savedRows(t, escapeFile, "CREATE TABLE saved(value); INSERT INTO saved VALUES('escape')")
+	otherSecret := filepath.Join(otherChat, "secret.sqlite")
+	testutil.FailErr(t, "chmod escape", os.Chmod(escapeFile, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(escapeFile, 0o600) })
+	testutil.FailErr(t, "chmod other secret", os.Chmod(otherSecret, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(otherSecret, 0o600) })
+
+	// Also place a file named ".sqlite" inside chat to verify an empty owner
+	// cannot match it.
+	savedRows(t, filepath.Join(chat, ".sqlite"), "CREATE TABLE saved(value); INSERT INTO saved VALUES('empty')")
+
+	ledgerBase := strings.TrimSuffix(ledgerName, ".sqlite")
+	ledger, err := openLedger(t.Context(), chat, "rw")
+	testutil.FailErr(t, "open ledger", err)
+	for _, badOwner := range []string{"../escape", "../other/secret", ledgerBase, ""} {
+		_, err := ledger.ExecContext(t.Context(), "INSERT INTO activations VALUES(?, 1)", badOwner)
+		testutil.FailErr(t, "insert bad owner "+badOwner, err)
+	}
+	testutil.FailErr(t, "close ledger", ledger.Close())
+
+	destRoot := t.TempDir()
+	destChat := filepath.Join(destRoot, "saved", "chat")
+
+	// Activate and create database "b" between the first listing and copying
+	// the ledger to verify late databases are still copied via the second listing.
+	dir := NewDirectory(chat, nil)
+	lateAdded := false
+	files, err := copyChat(t.Context(), chat, destChat, func(step string) {
+		if step == "before_claim_dbs" && !lateAdded {
+			lateAdded = true
+			releaseB, err := dir.acquire(t.Context(), "b")
+			testutil.FailErr(t, "acquire b", err)
+			err = dir.useLedger(t.Context(), "rw", func(l *sql.DB) error {
+				_, err := l.ExecContext(t.Context(), "INSERT INTO activations VALUES('b', 1)")
+				return err
+			})
+			testutil.FailErr(t, "activate b", err)
+			savedRows(t, filepath.Join(chat, "b.sqlite"), "CREATE TABLE saved(value); INSERT INTO saved VALUES('b')")
+			releaseB()
+		}
+	})
+	testutil.FailErr(t, "copyChat", err)
+	if !lateAdded {
+		t.Fatal("late database hook never ran")
+	}
+
+	wantReported := map[string]int{
+		filepath.Join(destChat, ledgerName): 1,
+		filepath.Join(destChat, "a.sqlite"): 1,
+		filepath.Join(destChat, "b.sqlite"): 1,
+	}
+	gotReported := map[string]int{}
+	for _, f := range files {
+		gotReported[f]++
+	}
+	if !maps.Equal(gotReported, wantReported) {
+		t.Fatalf("reported files = %v, want %v", gotReported, wantReported)
+	}
+
+	// Walk the entire destination tree to verify nothing was written outside destChat.
+	gotOnDisk := map[string]bool{}
+	testutil.FailErr(t, "walk destRoot", filepath.WalkDir(destRoot, func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(destRoot, path)
+		if err != nil {
+			return err
+		}
+		gotOnDisk[filepath.ToSlash(rel)] = true
+		return nil
+	}))
+	wantOnDisk := map[string]bool{
+		"saved/chat/" + ledgerName: true,
+		"saved/chat/a.sqlite":      true,
+		"saved/chat/b.sqlite":      true,
+	}
+	if !maps.Equal(gotOnDisk, wantOnDisk) {
+		t.Fatalf("files on disk under destRoot = %v, want %v", gotOnDisk, wantOnDisk)
+	}
+
+	for _, name := range []string{"a", "b"} {
+		if got := savedRows(t, filepath.Join(destChat, name+".sqlite"), ""); !slices.Equal(got, []string{name}) {
+			t.Errorf("copied %s holds %v, want [%s]", name, got, name)
+		}
 	}
 }
