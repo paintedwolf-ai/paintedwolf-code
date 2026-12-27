@@ -19,6 +19,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer/consumertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/testutil"
 )
 
 func seedSourceTree(t *testing.T, rootDir string, files map[string]string) []consumer.SourceIndexEntry {
@@ -58,9 +59,7 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 	})
 
 	baseLink := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/old-link"}
-	if err := os.Symlink("keep.go", filepath.Join(srcCode, baseLink.Rel)); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "seed link", os.Symlink("keep.go", filepath.Join(srcCode, baseLink.Rel)))
 	roots := []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: srcCode, IsPrimary: true}}
 	core, err := layeredfs.New(layeredfs.Config{
 		ViewID: "view-mutations", BackingDir: filepath.Join(tmp, "backing"), Roots: roots,
@@ -106,9 +105,7 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 		t.Fatalf("NewEngine: %v", err)
 	}
 
-	if err := core.Unlink(baseLink, false); err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "remove original link", core.Unlink(baseLink, false))
 	temp := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/temp-link"}
 	if _, err := core.Symlink("new.go", temp); err != nil {
 		t.Fatalf("create temporary link: %v", err)
@@ -381,4 +378,25 @@ func TestMountedAndMaterializedAdaptersProduceIdenticalLogicalConsumerResults(t 
 	if cOrient.VisibilityFacts.UntouchedVisibility != observation.VisibilityFixed {
 		t.Fatalf("expected eager-copy UntouchedVisibility=fixed, got %s", cOrient.VisibilityFacts.UntouchedVisibility)
 	}
+}
+
+func TestWorkerLookupDoesNotRequireExtendedAttributes(t *testing.T) {
+	src := t.TempDir()
+	seedSourceTree(t, src, map[string]string{"file": "readable"})
+	roots := []layeredfs.RootSpec{{ID: "code", Label: "code", TrunkPath: src, IsPrimary: true}}
+	backing := t.TempDir()
+	fault := errors.New("attributes unreadable")
+	core, err := layeredfs.New(layeredfs.Config{ViewID: "lookup", BackingDir: backing, Roots: roots, FaultHooks: &layeredfs.FaultHooks{LowerXattrHook: func(layeredfs.QualifiedPath) error { return fault }}})
+	testutil.FailErr(t, "core", err)
+	t.Cleanup(func() { _ = core.ReleaseView() })
+	eng, err := consumer.NewEngine(consumer.EngineConfig{ViewID: "lookup", Roots: roots, Core: core, BackingDir: backing, MountedRootPaths: map[string]string{"code": t.TempDir()}})
+	testutil.FailErr(t, "engine", err)
+	q := layeredfs.QualifiedPath{RootID: "code", Rel: "file"}
+	if _, err := core.ListXattr(q, true); !errors.Is(err, fault) {
+		t.Fatalf("attribute read returned %v", err)
+	}
+	_, err = eng.LookupPath(t.Context(), q)
+	testutil.FailErr(t, "lookup", err)
+	_, err = eng.ReadEvidence(t.Context(), q)
+	testutil.FailErr(t, "read", err)
 }
