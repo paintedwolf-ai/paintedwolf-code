@@ -1,9 +1,10 @@
 CREATE VIEW worker_round_changes AS
-SELECT facts.job_id, facts.history,
+SELECT facts.*,
        (facts.history IN ('changed', 'unverified')) AS file_result
 FROM (
-    SELECT r.job_id,
+    SELECT r.*, res.id AS result_id, d.change_state, d.accounted_at, d.shelve_reason,
            CASE
+               WHEN r.settled_at IS NULL OR j.id IS NULL OR res.id IS NULL THEN 'unknown'
                WHEN r.checkpoint_id IS NOT NULL THEN
                    CASE WHEN r.checkpoint_id = '' THEN 'unchanged' ELSE 'changed' END
                WHEN l.id IS NOT NULL AND (
@@ -18,9 +19,8 @@ FROM (
                ELSE 'unknown'
            END AS history
     FROM worker_rounds r
-    JOIN worker_jobs j ON j.id = r.job_id
-    JOIN worker_results res ON res.worker_job_id = r.job_id
+    LEFT JOIN worker_jobs j ON j.id = r.job_id
+    LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
     LEFT JOIN worker_result_dispositions d ON d.result_id = res.id
     LEFT JOIN landed_changes l ON l.id = d.landed_change_id AND l.worker_job_id = j.id
-    WHERE r.settled_at IS NOT NULL
 ) facts;
