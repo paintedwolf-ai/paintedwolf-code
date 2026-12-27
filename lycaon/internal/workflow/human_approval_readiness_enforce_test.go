@@ -155,7 +155,7 @@ func TestOptionsTerminalApprovalDoesNotWakeAmbientImplementation(t *testing.T) {
 	mgr, sessStore, blueprintMgr, projectDir := testManagerWithRegistry(t)
 	ctx := workflowCaller(t, sessStore)
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
-		WorkflowID: "options", WorkflowVersion: "1.0.1",
+		WorkflowID: "options", WorkflowVersion: "1.0.1", Request: "compare options",
 	})
 	testutil.FailErr(t, "StartHuman options", err)
 	content := "---\nstatus: draft\ncriterion: minimal surface\nwinner: package function\n---\nKeep the package API.\n"

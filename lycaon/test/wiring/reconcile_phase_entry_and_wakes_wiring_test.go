@@ -226,6 +226,7 @@ func TestChildFirstPhaseStartsWorkersWithoutRestart(t *testing.T) {
 		optionsVer := activeWorkflowVersion(t, h, "options")
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "parent-calls-options", Version: "1.0.0", Name: "Parent Calls Options",
+			Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What should options compare?"},
 			Phases:   []string{"explore", "done"},
 			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 			PhaseDefs: []workflowdef.PhaseDef{
@@ -277,6 +278,7 @@ func TestChildFirstPhaseStartsWorkersWithoutRestart(t *testing.T) {
 		optionsVer := activeWorkflowVersion(t, h, "options")
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "parent-calls-options-retry", Version: "1.0.0", Name: "Parent Calls Options Retry",
+			Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What should options compare?"},
 			Phases:   []string{"explore", "done"},
 			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 			PhaseDefs: []workflowdef.PhaseDef{
