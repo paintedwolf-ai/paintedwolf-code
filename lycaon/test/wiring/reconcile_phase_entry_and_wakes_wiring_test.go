@@ -727,6 +727,7 @@ type failOnceObligationRuns struct {
 	runstate.RunsRepository
 	fail  *atomic.Bool
 	phase string
+	latch bool
 	err   error
 }
 
@@ -736,8 +737,14 @@ func (r *failOnceObligationRuns) ActiveBySession(ctx context.Context, sessionID 
 		if err != nil {
 			return nil, err
 		}
-		if run != nil && run.CurrentPhase == r.phase && r.fail.Swap(false) {
-			return nil, r.err
+		if run != nil && run.CurrentPhase == r.phase {
+			if r.latch {
+				if r.fail.Load() {
+					return nil, r.err
+				}
+			} else if r.fail.Swap(false) {
+				return nil, r.err
+			}
 		}
 		return run, nil
 	}
@@ -1095,9 +1102,9 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	testutil.FailErr(t, "reload approve run", err)
 
 	readErr := errors.New("obligation read failed")
-	var failOnce atomic.Bool
-	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, phase: "execute", err: readErr}
+	var failObligation atomic.Bool
+	failObligation.Store(true)
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failObligation, phase: "execute", latch: true, err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	if _, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest); !errors.Is(err, readErr) {
@@ -1112,6 +1119,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 		t.Fatal("pre-approval turn was not canceled")
 	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	failObligation.Store(false)
 
 	// Repeat ApprovePlan recovers with the committed PhaseEntryPrompt AND AfterApprovalCancel.
 	approved, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest)
@@ -1161,12 +1169,15 @@ func testReplayWakeSelfReenter(t *testing.T) {
 
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "replay-reenter-flow", Version: "1.0.0", Name: "Replay Reenter Flow",
-		Phases:   []string{"work", "done"},
-		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/blueprints/replay-reenter.md"},
+		Phases:    []string{"work", "done"},
+		Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "work", ActivityLabel: "Work", Next: "work",
 				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+				CompleteWhen:       "gates_satisfied",
+				Gates:              []string{"plan_stub_valid"},
 				OnEnter:            workflowdef.PhaseOnEnter{PromptCoordinator: true},
 				OnReenter:          workflowdef.PhaseOnReenter{InjectKick: "worker.task.finished", ReenterLeg: "reenter-leg:{session_id}"},
 			},
@@ -1178,6 +1189,9 @@ func testReplayWakeSelfReenter(t *testing.T) {
 	})
 	testutil.FailErr(t, "StartHuman", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	content := conditionstest.PlanWithTasks
+	_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &content, nil)
+	testutil.FailErr(t, "write blueprint", err)
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
@@ -1188,7 +1202,10 @@ func testReplayWakeSelfReenter(t *testing.T) {
 	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil || wakes[0].Anchor != string(anchor.WorkerTaskFinished) {
 		t.Fatalf("self-reenter wakes = %+v, want 1 worker.task.finished reentry wake without PhaseEntryPrompt", wakes)
 	}
-	// Recovery/reconcile at the same revision must emit 0 additional wakes.
+	// Clear gate so ReconcileRun checks the same revision without re-advancing.
+	empty := ""
+	_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &empty, nil)
+	testutil.FailErr(t, "clear blueprint", err)
 	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, reentered.ID)
 	testutil.FailErr(t, "reconcile after self-reenter", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
