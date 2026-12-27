@@ -566,6 +566,28 @@ func (s *FullPassStore) FullPassesForPath(ctx context.Context, canonicalPath str
 	return s.fullPasses(ctx, rows)
 }
 
+// FullPassesForProjectFolder returns recent full passes for folderPath whose
+// fixed folders are all within projectPaths, newest first.
+func (s *FullPassStore) FullPassesForProjectFolder(ctx context.Context, folderPath string, projectPaths []string) ([]FullPass, error) {
+	allowed := uniqueNonEmpty(append([]string{folderPath}, projectPaths...))
+	if len(allowed) == 0 {
+		return nil, nil
+	}
+	allowedJSON, err := literaljson.Marshal(allowed)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.tx.queries.ProjectFolderFullPasses(ctx, db.ProjectFolderFullPassesParams{
+		AllowedPathsJson: string(allowedJSON),
+		FolderPath:       folderPath,
+		MaxPasses:        recentFullPasses,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.fullPasses(ctx, rows)
+}
+
 // FullPassesForWorkflowRun returns the passes a workflow run asked for, newest first.
 func (s *FullPassStore) FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error) {
 	workflowRunID = strings.TrimSpace(workflowRunID)

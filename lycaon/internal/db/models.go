@@ -1686,6 +1686,11 @@ type SecurityAssessments struct {
 	CreatedAt            string `json:"created_at"`
 }
 
+type SecurityFullPassFolders struct {
+	PassID        string `json:"pass_id"`
+	CanonicalPath string `json:"canonical_path"`
+}
+
 type SecurityFullPasses struct {
 	ID                string `json:"id"`
 	CanonicalPath     string `json:"canonical_path"`

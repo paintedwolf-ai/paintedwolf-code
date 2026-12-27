@@ -169,6 +169,7 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 	if err != nil {
 		return nil, nil, err
 	}
+	incomplete = append(incomplete, notCompletedGap(scope.RootID, covered.MissingCategoryCount)...)
 	answer := answerScope{complete: covered.Complete && !withheld && !slices.ContainsFunc(scans, countsUnchecked), withheld: withheld}
 	digest := scope.proofDigest(answer, scanbase.PassProof{
 		Operation:         "scan_totals_for_pass",
