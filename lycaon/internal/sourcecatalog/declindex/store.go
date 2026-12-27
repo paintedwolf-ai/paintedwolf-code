@@ -90,6 +90,10 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 		return nil, err
 	}
 	m.mu.Lock()
+	if m.isRootFenced(projectID, rootPath) {
+		m.mu.Unlock()
+		return nil, pagedview.ErrExpired
+	}
 	if m.stores == nil {
 		m.stores = make(map[string]*Store)
 	}
@@ -120,6 +124,9 @@ func (m *Manager) StoreFor(ctx context.Context, key, projectID, rootID, rootPath
 	insert := func() error {
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if m.isRootFenced(projectID, rootPath) {
+			return pagedview.ErrExpired
+		}
 		if m.stores == nil {
 			m.stores = make(map[string]*Store)
 		}
@@ -418,19 +425,34 @@ func (m *Manager) Clear(_ context.Context) {
 	_ = m.retire(func(*Store) bool { return true }, false)
 }
 
+// RetireBinding stops warming, closes pooled DBs, optionally unlinks DB files,
+// and removes registered stores matching projectID (when non-empty) and
+// rootPath (when non-empty).
+func (m *Manager) RetireBinding(projectID, rootPath string, unlinkFiles bool) error {
+	projectID = strings.TrimSpace(projectID)
+	rootPath = strings.TrimSpace(rootPath)
+	if rootPath != "" {
+		rootPath = filepath.Clean(rootPath)
+	}
+	return m.retire(func(s *Store) bool {
+		if projectID != "" && s.projectID != projectID {
+			return false
+		}
+		if rootPath != "" && filepath.Clean(s.rootPath) != rootPath {
+			return false
+		}
+		return true
+	}, unlinkFiles)
+}
+
 // ReleaseRoot retires and unlinks all stores for rootPath.
 func (m *Manager) ReleaseRoot(_ context.Context, rootPath string) error {
-	rootPath = filepath.Clean(strings.TrimSpace(rootPath))
-	return m.retire(func(s *Store) bool {
-		return filepath.Clean(s.rootPath) == rootPath
-	}, true)
+	return m.RetireBinding("", rootPath, true)
 }
 
 // SuspendProject retires all stores belonging to projectID without unlinking DB files.
 func (m *Manager) SuspendProject(projectID string) {
-	_ = m.retire(func(s *Store) bool {
-		return s.projectID == projectID
-	}, false)
+	_ = m.RetireBinding(projectID, "", false)
 }
 
 // Store owns one root's derived SQLite declaration inventory and coalesces
