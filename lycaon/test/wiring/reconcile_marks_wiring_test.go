@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -13,6 +14,25 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func deliverAutoCompletedWorkerOutcomes(t *testing.T, h *Harness, ctx context.Context, sessionID string) {
+	t.Helper()
+	tasks := h.Workers.Tasks.ListByParent(ctx, sessionID)
+	loop := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop()
+	for i := range tasks {
+		testutil.FailErr(t, "mark auto-completed worker outcome delivered", h.Workers.Queue.MarkOutcomeDelivered(ctx, tasks[i].ID))
+		loop.Workers.Terminal(ctx, sessionID, tasks[i].ID)
+	}
+}
+
+func requestContainsText(messages []api.Message, needle string) bool {
+	for i := range messages {
+		if strings.Contains(messages[i].Content, needle) {
+			return true
+		}
+	}
+	return false
+}
 
 type enabledLoopLimits struct{ enabled atomic.Bool }
 
@@ -42,16 +62,23 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 	testutil.FailErr(t, "start bugbash", err)
 
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "expand")
+	deliverAutoCompletedWorkerOutcomes(t, h, ctx, sess.ID)
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = h.Recording.AwaitRequest(waitCtx, 0)
-	testutil.FailErr(t, "await coordinator model request at expand", err)
+	req, err := h.Recording.AwaitRequest(waitCtx, 0)
+	if err != nil {
+		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+		t.Fatalf("await coordinator model request at expand: %v (wakes=%+v)", err, wakes)
+	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 	if len(wakes) != 1 {
 		t.Fatalf("bugbash expand wakes = %d (%+v), want 1", len(wakes), wakes)
+	}
+	if !requestContainsText(req.Messages, "expand") {
+		t.Fatalf("bugbash expand model request missing expand phase prompt")
 	}
 }
 
@@ -73,16 +100,23 @@ func TestOptionsHumanStartWakesCoordinatorAtJudge(t *testing.T) {
 	testutil.FailErr(t, "start options", err)
 
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "judge")
+	deliverAutoCompletedWorkerOutcomes(t, h, ctx, sess.ID)
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = h.Recording.AwaitRequest(waitCtx, 0)
-	testutil.FailErr(t, "await coordinator model request at judge", err)
+	req, err := h.Recording.AwaitRequest(waitCtx, 0)
+	if err != nil {
+		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+		t.Fatalf("await coordinator model request at judge: %v (wakes=%+v)", err, wakes)
+	}
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 	wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 	if len(wakes) != 1 {
 		t.Fatalf("options judge wakes = %d (%+v), want 1", len(wakes), wakes)
+	}
+	if !requestContainsText(req.Messages, "judge") {
+		t.Fatalf("options judge model request missing judge phase prompt")
 	}
 }
 
