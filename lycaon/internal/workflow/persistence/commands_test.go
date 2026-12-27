@@ -93,3 +93,27 @@ func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *tes
 		t.Fatalf("worker outbox events = %d want 1", workerEvents)
 	}
 }
+
+func TestCancelActiveTreeWritesReplayableCancelReceiptForTerminalTarget(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "tree-receipt.db")
+	testdbseed.InsertSession(t, sqlDB, "session-tree-receipt", testdbseed.DefaultProjectID)
+	store := workflowpersistence.New(sqlDB)
+	store.Transactions.SetSessionPersistence(nil, noopTranscript{})
+	now := time.Now().UTC()
+	run := &api.WorkflowRun{
+		SessionID: "session-tree-receipt", WorkflowID: "plan", WorkflowVersion: "1",
+		Status: api.WorkflowRunStatusCanceled, CurrentPhase: "work", CompletedAt: &now,
+	}
+	testutil.FailErr(t, "create canceled workflow run", store.State.CreateState(t.Context(), run, "", nil))
+
+	_, err := store.Commands.CancelActiveTree(t.Context(), run, "already stopped", "", nil)
+	testutil.FailErr(t, "cancel active tree on already terminal target", err)
+
+	digest, err := runstate.CommandDigest("cancel", runstate.CancelCommandPayload{Reason: "already stopped", Boundary: true})
+	testutil.FailErr(t, "digest", err)
+	replayed, ok, err := store.Commands.ReplayCommand(t.Context(), run.ID, run.Revision, "cancel", digest)
+	testutil.FailErr(t, "ReplayCommand", err)
+	if !ok || replayed == nil || replayed.Status != api.WorkflowRunStatusCanceled {
+		t.Fatalf("replayed = (%+v, ok=%v), want canceled receipt", replayed, ok)
+	}
+}

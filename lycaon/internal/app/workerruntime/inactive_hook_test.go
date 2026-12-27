@@ -97,3 +97,57 @@ func TestUnreadableObligationStopsTheWakeAndReportsLookupFailure(t *testing.T) {
 		t.Fatalf("obligation lookup outcome = %+v", out)
 	}
 }
+
+type failingActiveRunsRepo struct {
+	runstate.RunsRepository
+	err error
+}
+
+func (f failingActiveRunsRepo) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
+	return nil, f.err
+}
+
+func TestEnsureWorkflowPhaseActiveHoldsUnreadyRequestAndReturnsReadError(t *testing.T) {
+	db := testdbfixture.Open(t, "phase-active-gate.db")
+	st := persistence.New(db)
+	r := &Runtime{}
+	r.SetDependencies(Dependencies{Workflows: &workflows.Runtime{Manager: &workflow.RunManager{Store: st}}})
+
+	outcome, err := r.EnsureWorkflowPhaseActive(t.Context(), nil, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+	testutil.FailErr(t, "nil run", err)
+	if outcome != workflow.WakeOutcomeHeld {
+		t.Fatalf("nil run outcome = %v, want WakeOutcomeHeld", outcome)
+	}
+
+	readErr := errors.New("active run read failed")
+	failStore := persistence.New(db)
+	failStore.Runs = failingActiveRunsRepo{RunsRepository: failStore.Runs, err: readErr}
+	rFail := &Runtime{}
+	rFail.SetDependencies(Dependencies{Workflows: &workflows.Runtime{Manager: &workflow.RunManager{Store: failStore}}})
+	outcome, err = rFail.EnsureWorkflowPhaseActive(t.Context(), &api.WorkflowRun{ID: "r1", SessionID: "s1"}, workflow.PhaseWorkRequest{})
+	if outcome != workflow.WakeOutcomeError || !errors.Is(err, readErr) {
+		t.Fatalf("active read error = (%v, %v), want (WakeOutcomeError, %v)", outcome, err, readErr)
+	}
+
+	reqDef := &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Question: "What?"}
+	for _, tc := range []struct {
+		name string
+		vars map[string]any
+	}{
+		{name: "awaiting_request", vars: runstate.InitializeRequestVars(nil, reqDef, "", false)},
+		{name: "needs_initial_activation", vars: runstate.SetRequestState(nil, reqDef, runstate.RequestStatusResolved, "go", "explicit", 1, false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run := &api.WorkflowRun{
+				SessionID: "sess-" + tc.name, WorkflowID: "plan", WorkflowVersion: "1.0.0",
+				Status: api.WorkflowRunStatusRunning, CurrentPhase: "work",
+			}
+			testutil.FailErr(t, "create run", st.State.CreateState(t.Context(), run, "", tc.vars))
+			outcome, err := r.EnsureWorkflowPhaseActive(t.Context(), run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
+			testutil.FailErr(t, "EnsureWorkflowPhaseActive", err)
+			if outcome != workflow.WakeOutcomeHeld {
+				t.Fatalf("%s outcome = %v, want WakeOutcomeHeld", tc.name, outcome)
+			}
+		})
+	}
+}
