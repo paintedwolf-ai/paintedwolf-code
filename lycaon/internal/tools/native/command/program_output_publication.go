@@ -64,7 +64,7 @@ func (p *programPublication) prepareOutput(ctx context.Context, destination comm
 	if refusal != nil {
 		defer child.release()
 		refusal = p.shared.note(bound, refusal)
-		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, ownerFailure(refusal), false, ""))
+		return tools.CommandOutputWrite{}, joinSettle(refusal, p.children.settle(ctx, child, commandprogram.CallOutcome{Producer: ownerFailure(refusal)}, false))
 	}
 	var once sync.Once
 	var published commandprogram.OutputPublished

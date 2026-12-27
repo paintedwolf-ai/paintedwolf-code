@@ -29,7 +29,7 @@ type programPublication struct {
 // childReceipts prepares and settles the receipt of one reached child.
 type childReceipts interface {
 	prepareInvocation(ctx context.Context, definition toolcontract.OperationDefinition, invocation toolcontract.OperationInvocation, display string, inputs map[string]any, gap *toolcontract.NativeGap) (programChild, error)
-	settle(ctx context.Context, child programChild, result toolcontract.ProducerResult, ownerInvoked bool, hostStop string) error
+	settle(ctx context.Context, child programChild, call commandprogram.CallOutcome, invoked bool) error
 	settleWith(ctx context.Context, child programChild, settlement toolcontract.ProgramChildSettlement) error
 }
 

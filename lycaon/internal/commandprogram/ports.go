@@ -387,11 +387,6 @@ type SourceUnitRegistrar interface {
 	RegisterSourceUnit(context.Context, toolcontract.OperationInvocation, CapturedSource, commandsurface.ProgramSnapshot) error
 }
 
-// ExternalLauncher must enter the host launch-plan and confinement boundary.
-type ExternalLauncher interface {
-	Launch(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error)
-}
-
 // ProgressAdmission invokes the existing progress owner. Its outcome is recorded
 // independently; successful progress never authorizes a program child effect.
 type ProgressAdmission interface {
