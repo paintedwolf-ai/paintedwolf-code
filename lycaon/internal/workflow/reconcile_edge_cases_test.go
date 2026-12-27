@@ -23,8 +23,8 @@ func TestFireTransitionStartsChildBeforePublishAndDespiteEnterHookError(t *testi
 			{
 				ID:            "draft",
 				ActivityLabel: "Draft",
-				Transitions: []workflowdef.PhaseTransition{
-					{ID: "go_execute", To: "execute", Actor: workflowdef.TransitionActorCoordinator},
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "go_execute", To: "execute", Actors: []string{workflowdef.TransitionActorCoordinator}},
 				},
 			},
 			{

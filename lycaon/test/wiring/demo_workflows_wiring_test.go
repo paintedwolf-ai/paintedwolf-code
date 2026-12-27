@@ -10,7 +10,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/surface"
 	"github.com/lycaon/lycaon/internal/evidence"
-	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -34,13 +33,10 @@ func TestSecuritySurveyFanOutWorkflowEndToEnd(t *testing.T) {
 		{AgentType: "security-reviewer", Subject: "Dependencies", Prompt: "Survey dependency risk", DoneWhen: []string{"Account for dependency risk and unexamined scope"}},
 		{AgentType: "security-reviewer", Subject: "Sign-in", Prompt: "Survey auth patterns", DoneWhen: []string{"Trace authentication boundaries and unexamined scope"}},
 	}, "execute")
-	waitTopologyStageComplete(t, h.Workflows.Manager, run.ID, orchestration.TopologyBindStageFanOut)
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "claims")
 
 	assertManifestBoundSurface(t, h, ctx, sess, surface.HostLoopWakeSentinel, "review_adjudicate")
-
-	scaffoldTopologyOutput(t, h.Workflows.Manager, run.ID, orchestration.TopologyBindStageFanOut)
 
 	h.Sessions.Manager.Runner.Coordinator.Kicks().ClearPending(sess.ID)
 
@@ -122,14 +118,11 @@ func TestReconPackFanOutWorkflowEndToEnd(t *testing.T) {
 		{AgentType: "path-explorer", Subject: "Packages", Prompt: "List top-level packages"},
 		{AgentType: "path-explorer", Subject: "Test entrypoints", Prompt: "Find test entrypoints"},
 	}, "execute")
-	waitTopologyStageComplete(t, h.Workflows.Manager, run.ID, orchestration.TopologyBindStageFanOut)
 	satisfyWorkerCycleAndAdvance(t, h, ctx, sess, run.ID, dir)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "reconcile")
 	_, err = h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "report", workflowdef.TransitionActorCoordinator)
 	testutil.FailErr(t, "FireTransition report", err)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "report")
-
-	scaffoldTopologyOutput(t, h.Workflows.Manager, run.ID, orchestration.TopologyBindStageFanOut)
 
 	deliverTopologyReport(t, h, ctx, sess, run.ID)
 }
