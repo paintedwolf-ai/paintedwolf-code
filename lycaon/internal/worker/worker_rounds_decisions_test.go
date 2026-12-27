@@ -1496,8 +1496,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	testutil.FailErr(t, "settle after plan_crash_before_round", f.queue.SettleLeftHeldJobs(ctx))
 	w, err := f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after failed start", err)
-	if w.Charter.Goal != "original planned goal" {
-		t.Fatalf("planned worker charter mutated on failed start: got %q, want %q", w.Charter.Goal, "original planned goal")
+	if w.Charter.SharedContext != "" {
+		t.Fatalf("planned worker charter mutated on failed start: shared_context=%q, want empty", w.Charter.SharedContext)
 	}
 	rounds, err := f.records.Rounds(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker rounds", err)
@@ -1515,8 +1515,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	testutil.FailErr(t, "settle after plan_crash_before_release", f.queue.SettleLeftHeldJobs(ctx))
 	w, err = f.records.Worker(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker after committed start", err)
-	if w.Charter.Goal != "committed updated goal" {
-		t.Fatalf("planned worker charter after committed start = %q, want %q", w.Charter.Goal, "committed updated goal")
+	if !strings.Contains(w.Charter.SharedContext, "committed updated goal") {
+		t.Fatalf("planned worker charter after committed start = %q, want substring %q", w.Charter.SharedContext, "committed updated goal")
 	}
 	rounds, err = f.records.Rounds(ctx, f.coord, planned.WorkerID)
 	testutil.FailErr(t, "read planned worker rounds after commit", err)
