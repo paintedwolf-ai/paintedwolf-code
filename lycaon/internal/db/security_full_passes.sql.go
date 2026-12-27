@@ -231,8 +231,8 @@ pass_targets AS (
     AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
     AND root.type = 'object'
     AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
-    AND json_type(root.value, '$.scanners') = 'array'
-    AND json_array_length(root.value, '$.scanners') > 0
+    AND COALESCE(json_type(root.value, '$.scanners'), '') = 'array'
+    AND COALESCE(json_array_length(root.value, '$.scanners'), 0) > 0
     AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
   UNION ALL
   SELECT
@@ -256,8 +256,8 @@ pass_targets AS (
     AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
     AND root.type = 'object'
     AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
-    AND NOT (json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0)
-    AND NOT (json_type(root.value, '$.missing_categories') = 'array' AND json_array_length(root.value, '$.missing_categories') > 0)
+    AND NOT (COALESCE(json_type(root.value, '$.scanners'), '') = 'array' AND COALESCE(json_array_length(root.value, '$.scanners'), 0) > 0)
+    AND NOT (COALESCE(json_type(root.value, '$.missing_categories'), '') = 'array' AND COALESCE(json_array_length(root.value, '$.missing_categories'), 0) > 0)
     AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
 ),
 target_state AS (
