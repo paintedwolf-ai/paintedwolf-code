@@ -2,6 +2,7 @@ package wiring
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/orchestration"
@@ -28,4 +29,17 @@ func (a *autoCompleteTopologyWorkers) DispatchUnit(ctx context.Context, batchID,
 		Status:  "complete",
 		Summary: unit.WorkID + " done",
 	})
+}
+
+type failingTopologyWorkers struct {
+	orchestration.TopologyWorkers
+}
+
+func (f *failingTopologyWorkers) DispatchUnit(context.Context, string, string) (*orchestration.TopologyUnit, error) {
+	return nil, errors.New("synthetic worker step failure")
+}
+
+func failingLegsOrchestrator(deps orchestration.OrchestratorDeps) orchestration.Orchestrator {
+	deps.Workers = &failingTopologyWorkers{TopologyWorkers: deps.Workers}
+	return orchestration.NewOrchestratorImpl(deps)
 }

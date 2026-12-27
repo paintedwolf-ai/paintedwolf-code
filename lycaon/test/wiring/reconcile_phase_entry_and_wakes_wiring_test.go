@@ -42,7 +42,11 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 	for _, shape := range shapes {
 		for _, state := range states {
 			t.Run(shape.name+"/"+state.name, func(t *testing.T) {
-				h := BuildForTest(t, WithAutoCompleteLegs(), WithRecordingLLM())
+				legOpt := WithAutoCompleteLegs()
+				if outcome.fail {
+					legOpt = WithFailingLegs()
+				}
+				h := BuildForTest(t, legOpt, WithRecordingLLM())
 				limits := &enabledLoopLimits{}
 				limits.enabled.Store(false)
 				h.Sessions.Manager.Limits.SetProvider(limits)
@@ -694,15 +698,6 @@ func (r *failOnceObligationRuns) ActiveBySession(ctx context.Context, sessionID 
 	return r.RunsRepository.ActiveBySession(ctx, sessionID)
 }
 
-type failingOrchestrator struct {
-	orchestration.Orchestrator
-	err error
-}
-
-func (f failingOrchestrator) Run(context.Context, orchestration.RunRequest) (*orchestration.RunResult, error) {
-	return nil, f.err
-}
-
 // TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence
 // verifies that moving into a worker phase via workflow_advance,
 // workflow_transition, or a person's transition strips per-commit command
@@ -728,7 +723,11 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 	for _, mode := range modes {
 		for _, outcome := range outcomes {
 			t.Run(mode.name+"/"+outcome.name, func(t *testing.T) {
-				h := BuildForTest(t, WithAutoCompleteLegs(), WithRecordingLLM())
+				legOpt := WithAutoCompleteLegs()
+				if outcome.fail {
+					legOpt = WithFailingLegs()
+				}
+				h := BuildForTest(t, legOpt, WithRecordingLLM())
 				limits := &enabledLoopLimits{}
 				limits.enabled.Store(false)
 				h.Sessions.Manager.Limits.SetProvider(limits)
@@ -763,13 +762,6 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 					},
 				})
 
-				if outcome.fail {
-					h.Server.Admin.Workflow.Topology.Orchestrator = failingOrchestrator{
-						Orchestrator: h.Server.Admin.Workflow.Topology.Orchestrator,
-						err:          errors.New("synthetic worker step failure"),
-					}
-				}
-
 				run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
 					WorkflowID: "options", WorkflowVersion: optionsVer, Request: "compare choices",
 				})
@@ -779,6 +771,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 				}
 
 				tctx := WiringToolContext(sess.ID, dir)
+				tctx.Identity.AgentRole = "coordinator"
 				tctx.Identity.ToolCallID = "call-" + mode.name + "-" + outcome.name
 				switch mode.name {
 				case "tool_advance":
@@ -846,6 +839,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		testutil.FailErr(t, "StartHuman", err)
 
 		tctx := WiringToolContext(sess.ID, dir)
+		tctx.Identity.AgentRole = "coordinator"
 		tctx.Identity.ToolCallID = "call-two-met-phases"
 		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 		testutil.FailErr(t, "workflow_advance through two met phases", err)
