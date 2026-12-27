@@ -93,7 +93,7 @@ func TestClearedDatabasesReopenEmpty(t *testing.T) {
 	testutil.FailErr(t, "save", err)
 	stored := func() int64 {
 		t.Helper()
-		present, size, err := c.folders.Inventory(t.Context(), scratch.Investigations)
+		present, size, err := c.folders.Inventory(t.Context())
 		testutil.FailErr(t, "measure", err)
 		if present != (size > 0) {
 			t.Fatalf("present %v with %d bytes", present, size)

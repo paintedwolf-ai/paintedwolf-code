@@ -18,7 +18,6 @@ const (
 	BucketScanScratch        = string(api.LocalDataBucketScanScratch)
 	BucketWorkerBranches     = string(api.LocalDataBucketWorkerBranches)
 	BucketSessionScratch     = string(api.LocalDataBucketSessionScratch)
-	BucketInvestigations     = string(api.LocalDataBucketInvestigations)
 )
 
 // catalogOrder is the stable status and clear order.
