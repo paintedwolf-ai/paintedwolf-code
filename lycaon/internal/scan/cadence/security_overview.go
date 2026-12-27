@@ -80,11 +80,11 @@ func buildSecurityOverview(ctx context.Context, c *Service, projectDir string, l
 				execution = ""
 			}
 		}
-		state.LastFullAt = lastFullAt(passes, meta.ID)
+		state.LastFullAt = lastFullAt(passes, canonical, meta.ID)
 		out.Scanners = append(out.Scanners, state)
 		executions[meta.ID] = execution
 	}
-	out.Coverage = overviewCoverage(canonical, out.LastFull, out.Scanners, executions)
+	out.Coverage = overviewCoverage(canonical, last, out.Scanners, executions)
 	sort.Slice(out.Scanners, func(i, j int) bool { return out.Scanners[i].ID < out.Scanners[j].ID })
 	if store := c.Coordinator.SnapshotStore(); store != nil && baselineID != "" {
 		if snapshot, err := store.Get(ctx, baselineID); err == nil {
@@ -142,7 +142,7 @@ func currentFullPasses(passes []scanbase.FullPass) (running, last *scanbase.Full
 }
 
 // Coverage follows the current scanner selection and execution identities.
-func overviewCoverage(canonical string, last *api.SecurityFullPass, scanners []api.SecurityScannerState, executions map[string]string) api.ScanCoverageStatus {
+func overviewCoverage(canonical string, last *scanbase.FullPass, scanners []api.SecurityScannerState, executions map[string]string) api.ScanCoverageStatus {
 	if last == nil {
 		return api.ScanCoveragePartial
 	}
@@ -153,42 +153,36 @@ func overviewCoverage(canonical string, last *api.SecurityFullPass, scanners []a
 			continue
 		}
 		available++
-		for _, member := range last.Members {
-			if member.ScannerID != scanner.ID || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete {
-				continue
-			}
-			if canonical != "" && member.Scan.CanonicalPath != "" && member.Scan.CanonicalPath != canonical {
-				continue
-			}
-			current := executions[scanner.ID]
-			if current != "" && member.Scan.ExecutionFingerprint == current {
-				covered++
-			}
-			break
+		member, ok := last.Member(canonical, scanner.ID)
+		if !ok || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete {
+			continue
+		}
+		current := executions[scanner.ID]
+		if current != "" && member.Scan.ExecutionFingerprint == current {
+			covered++
 		}
 	}
-	if available == 0 || last.CoverageStatus == api.ScanCoverageUnavailable {
+	lastCoverage := last.Coverage()
+	if available == 0 || lastCoverage == api.ScanCoverageUnavailable {
 		return api.ScanCoverageUnavailable
 	}
 	if covered != len(scanners) {
 		return api.ScanCoveragePartial
 	}
-	return last.CoverageStatus
+	return lastCoverage
 }
 
-// lastFullAt is when the scanner last completed a full pass.
-func lastFullAt(passes []scanbase.FullPass, scannerID string) *time.Time {
+// lastFullAt is when the scanner last completed a full pass for canonical.
+func lastFullAt(passes []scanbase.FullPass, canonical, scannerID string) *time.Time {
 	var latest *time.Time
 	for _, pass := range passes {
-		for _, member := range pass.Members {
-			scan := member.Scan
-			if member.ScannerID != scannerID || scan == nil || scan.Status != api.CodeScanStatusComplete || scan.CompletedAt == nil {
-				continue
-			}
-			if latest == nil || scan.CompletedAt.After(*latest) {
-				at := *scan.CompletedAt
-				latest = &at
-			}
+		member, ok := pass.Member(canonical, scannerID)
+		if !ok || member.Scan == nil || member.Scan.Status != api.CodeScanStatusComplete || member.Scan.CompletedAt == nil {
+			continue
+		}
+		if latest == nil || member.Scan.CompletedAt.After(*latest) {
+			at := *member.Scan.CompletedAt
+			latest = &at
 		}
 	}
 	return latest

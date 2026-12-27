@@ -648,7 +648,7 @@ func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, re
 	)
 	// Read obligations, scans, and proofs from one snapshot (obligations first)
 	// so a concurrent scan bind cannot split running state across reads.
-	if err := s.inReadTx(ctx, func(qtx *db.Queries) error {
+	if err := s.inReadTx(ctx, func(_ *sql.Tx, qtx *db.Queries) error {
 		var err error
 		obligations, err = s.memberObligationsWith(ctx, qtx, passID, "", "")
 		if err != nil {

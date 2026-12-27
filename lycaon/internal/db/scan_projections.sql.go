@@ -79,12 +79,27 @@ func (q *Queries) AssessmentWarnings(ctx context.Context, assessmentID string) (
 }
 
 const boardAssessmentCandidates = `-- name: BoardAssessmentCandidates :many
-WITH latest AS (
- SELECT a.id FROM security_assessments a WHERE a.canonical_path = ?1
- ORDER BY a.created_at DESC, a.rowid DESC LIMIT 1
+WITH matched AS (
+ SELECT a.id, a.is_complete, a.created_at, CAST(a.rowid AS INTEGER) AS admission_order
+ FROM security_assessments a
+ WHERE a.canonical_path = ?1
+    OR EXISTS (
+      SELECT 1 FROM security_full_passes p
+      WHERE p.id = a.id
+        AND json_valid(p.required_roots_json)
+        AND json_type(p.required_roots_json) = 'array'
+        AND EXISTS (
+          SELECT 1 FROM json_each(p.required_roots_json) rr
+          WHERE rr.type = 'object'
+            AND json_extract(rr.value, '$.canonical_path') = ?1
+        )
+    )
+), latest AS (
+ SELECT m.id FROM matched m
+ ORDER BY m.created_at DESC, m.admission_order DESC LIMIT 1
 ), complete AS (
- SELECT b.id FROM security_assessments b WHERE b.canonical_path = ?1 AND b.is_complete = 1
- ORDER BY b.created_at DESC, b.rowid DESC LIMIT 2
+ SELECT m.id FROM matched m WHERE m.is_complete = 1
+ ORDER BY m.created_at DESC, m.admission_order DESC LIMIT 2
 )
 SELECT c.id, c.required_scanners_json, c.created_at, CAST(c.rowid AS INTEGER) AS admission_order
 FROM security_assessments c
@@ -337,6 +352,8 @@ UPDATE security_assessments SET is_complete =
 WHERE id = ?1
 `
 
+// RefreshAssessmentComplete updates is_complete for non-full-pass (delta)
+// assessments only; full-pass assessments take completeness from FullPass.
 func (q *Queries) RefreshAssessmentComplete(ctx context.Context, assessmentID string) error {
 	_, err := q.db.ExecContext(ctx, refreshAssessmentComplete, assessmentID)
 	return err
@@ -459,4 +476,20 @@ func (q *Queries) ScanMetadata(ctx context.Context, scanIds []string) ([]ScanMet
 		return nil, err
 	}
 	return items, nil
+}
+
+const setAssessmentComplete = `-- name: SetAssessmentComplete :exec
+UPDATE security_assessments
+SET is_complete = ?1
+WHERE id = ?2
+`
+
+type SetAssessmentCompleteParams struct {
+	IsComplete   int64  `json:"is_complete"`
+	AssessmentID string `json:"assessment_id"`
+}
+
+func (q *Queries) SetAssessmentComplete(ctx context.Context, arg SetAssessmentCompleteParams) error {
+	_, err := q.db.ExecContext(ctx, setAssessmentComplete, arg.IsComplete, arg.AssessmentID)
+	return err
 }

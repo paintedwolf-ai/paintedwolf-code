@@ -136,9 +136,9 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 	for _, historical := range []api.ScanCoverageStatus{api.ScanCoverageComplete, api.ScanCoverageBounded, api.ScanCoveragePartial, api.ScanCoverageUnavailable} {
 		for _, drift := range []string{"none", "missing", "changed", "unknown", "unavailable"} {
 			t.Run(string(historical)+"/"+drift, func(t *testing.T) {
-				last := &api.SecurityFullPass{CoverageStatus: historical, Members: []api.SecurityFullPassMember{
-					{ScannerID: "a", Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, ExecutionFingerprint: "a-v1"}},
-					{ScannerID: "b", Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, ExecutionFingerprint: "b-v1"}},
+				last := &scanbase.FullPass{Members: []scanbase.FullPassMember{
+					{ScannerID: "a", Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "a-v1"}},
+					{ScannerID: "b", Phase: api.FullPassMemberStarted, Scan: &api.CodeScan{Status: api.CodeScanStatusComplete, CoverageStatus: historical, ExecutionFingerprint: "b-v1"}},
 				}}
 				scanners := []api.SecurityScannerState{{ID: "b", Available: true}, {ID: "a", Available: true}}
 				executions := map[string]string{"a": "a-v1", "b": "b-v1"}
@@ -159,7 +159,7 @@ func TestOverviewCoverageRequiresEverySelectedExecution(t *testing.T) {
 				if got := overviewCoverage("", last, scanners, executions); got != want {
 					t.Fatalf("current coverage = %s, want %s", got, want)
 				}
-				if last.CoverageStatus != historical {
+				if last.Coverage() != historical {
 					t.Fatal("current selection rewrote historical coverage")
 				}
 			})
