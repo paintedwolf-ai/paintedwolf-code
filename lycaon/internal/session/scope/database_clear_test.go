@@ -3,7 +3,6 @@ package scope
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -11,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
@@ -79,7 +79,7 @@ func (clearTestSource) Load(context.Context, []string) (relation.Snapshot, error
 
 type clearTestEnv struct {
 	t       *testing.T
-	db      *sql.DB
+	db      *db.Store
 	reg     *project.SQLRegistry
 	proj    *project.Project
 	folders *scratch.Folders
@@ -246,7 +246,7 @@ func TestReclaimRetriesFailedNamespaceReleaseWithoutFolder(t *testing.T) {
 
 	_, err = e.db.ExecContext(t.Context(), `CREATE TRIGGER fail_release BEFORE DELETE ON store_meta BEGIN SELECT RAISE(ABORT, 'release blocked'); END;`)
 	testutil.FailErr(t, "install failing trigger", err)
-	t.Cleanup(func() { _, _ = e.db.Exec(`DROP TRIGGER IF EXISTS fail_release;`) })
+	t.Cleanup(func() { _, _ = e.db.ExecContext(context.Background(), `DROP TRIGGER IF EXISTS fail_release;`) })
 
 	kept, err := e.folders.Reclaim(t.Context(), func(string) (func(), bool) { return func() {}, true })
 	if err == nil || len(kept) != 1 || kept[0] != e.name {
