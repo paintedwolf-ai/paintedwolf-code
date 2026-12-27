@@ -131,6 +131,7 @@ func (l *Nudges) nudgeNow(ctx context.Context, sessionID string, pending pending
 		ticket.SetPhaseEntryPrompt(p.RunID, p.PhaseID, p.Revision)
 	}
 	pending.queue, pending.ticket = q, ticket
+	pending.workflowRelease = workflowRelease
 	pending.seq, pending.raisedAt = seq, l.Waits.nowUTC()
 	if wake == anchor.PhaseAdvanced {
 		if run, _, ok := l.Facts.activeRunAndVars(ctx, sessionID); ok && run != nil {
@@ -227,7 +228,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
 		return
 	}
-	blocked := l.Turns.hostTurnBlocked(ctx, sessionID)
+	blocked := !pending.workflowRelease && l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
@@ -478,7 +479,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 	if l.Turns.Active(sessionID) {
 		return
 	}
-	if l.Turns.hostTurnBlocked(ctx, sessionID) {
+	if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.hasReadyWorkflowRelease(sessionID) {
 		l.notifyLoopQuiescent(ctx, sessionID)
 		return
 	}
@@ -507,6 +508,15 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.drainPending(ctx, sessionID, postTurn)
 	})
 }
+func (l *Nudges) hasReadyWorkflowRelease(sessionID string) bool {
+	value, ok := l.pendingQueues.Load(sessionID)
+	if !ok {
+		return false
+	}
+	next, ready := value.(*sessionNudgeQueue).peek()
+	return ready && next.workflowRelease
+}
+
 func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {
 	if l == nil || strings.TrimSpace(sessionID) == "" {
 		return false
@@ -534,7 +544,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
 	}()
 	for {
-		if l.Turns.hostTurnBlocked(ctx, sessionID) {
+		if l.Turns.hostTurnBlocked(ctx, sessionID) && !l.hasReadyWorkflowRelease(sessionID) {
 			return
 		}
 		if _, ready := l.Deliveries.waitWinner(sessionID); ready {
