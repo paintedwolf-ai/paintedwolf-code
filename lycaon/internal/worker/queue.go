@@ -54,7 +54,7 @@ type WorkerQueue interface {
 	// StopExecution fences the job and joins runtime without discarding its workspace.
 	StopExecution(ctx context.Context, id string) error
 	Cancel(ctx context.Context, id string, result *api.WorkerResult) error
-	FinishCanceled(ctx context.Context, id string, result *api.WorkerResult) error
+	FinishCanceled(ctx context.Context, id, reason string, result *api.WorkerResult) error
 	// ReleaseAdmitted makes a job enqueued held claimable once its worker
 	// round is recorded.
 	ReleaseAdmitted(ctx context.Context, id string) error
