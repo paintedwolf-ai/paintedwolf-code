@@ -17,8 +17,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-var eachOverlayChange = workspacebaseline.EachOverlayChange
-
 type capturedEndState struct {
 	roots   []projectroot.RootRef
 	changes []workspacebaseline.Change
@@ -27,12 +25,13 @@ type capturedEndState struct {
 
 // WorkerResult keeps path discovery and content reads on the same publication.
 type WorkerResult struct {
-	task     *api.WorkerTask
-	evidence workspace.BranchEvidence
-	store    *checkpoint.Store
-	capture  bool
-	mu       sync.Mutex
-	captured *capturedEndState
+	task        *api.WorkerTask
+	evidence    workspace.BranchEvidence
+	store       *checkpoint.Store
+	capture     bool
+	scanOverlay func(context.Context, string, string, []projectroot.RootRef, func(workspacebaseline.OverlayChange) error) error
+	mu          sync.Mutex
+	captured    *capturedEndState
 }
 
 func OpenWorkerResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (*WorkerResult, error) {
@@ -100,7 +99,11 @@ func (r *WorkerResult) capturedState(ctx context.Context) (*capturedEndState, er
 	}
 	var changes []workspacebaseline.Change
 	byPath := make(map[layeredfs.QualifiedPath]workspacebaseline.OverlayChange)
-	err := eachOverlayChange(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
+	scan := r.scanOverlay
+	if scan == nil {
+		scan = workspacebaseline.EachOverlayChange
+	}
+	err := scan(ctx, r.task.WorkspaceBaselinePath, r.task.WorkspaceOverlayPath, roots, func(change workspacebaseline.OverlayChange) error {
 		file := change.Final
 		if file.Deleted {
 			if !change.BaseExists {

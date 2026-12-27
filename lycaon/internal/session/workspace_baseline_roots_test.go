@@ -415,6 +415,7 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 	testutil.FailErr(t, "capture overlay", err)
 	testbaseline.RecordBranch(t, "root", branch, branch)
 
+	passes := 0
 	result := &WorkerResult{
 		task: &api.WorkerTask{
 			WorkerFolders: api.WorkerFolders{
@@ -425,14 +426,10 @@ func TestWorkerResultCapturedComputesEndStateOnce(t *testing.T) {
 		},
 		evidence: workspace.BranchEvidence{Roots: roots},
 		capture:  true,
-	}
-
-	orig := eachOverlayChange
-	t.Cleanup(func() { eachOverlayChange = orig })
-	passes := 0
-	eachOverlayChange = func(ctx context.Context, baselinePath, overlayPath string, roots []projectroot.RootRef, visit func(workspacebaseline.OverlayChange) error) error {
-		passes++
-		return orig(ctx, baselinePath, overlayPath, roots, visit)
+		scanOverlay: func(ctx context.Context, baselinePath, overlayPath string, roots []projectroot.RootRef, visit func(workspacebaseline.OverlayChange) error) error {
+			passes++
+			return workspacebaseline.EachOverlayChange(ctx, baselinePath, overlayPath, roots, visit)
+		},
 	}
 
 	canceled, cancel := context.WithCancel(ctx)
