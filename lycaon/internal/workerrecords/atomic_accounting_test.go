@@ -47,6 +47,7 @@ func TestStartRoundAndSetChangeAtomicAccounting(t *testing.T) {
 	t.Run("start_round_and_set_change_succeed_when_already_accounted", func(t *testing.T) {
 		f := newFixture(t)
 		w, _ := f.workerWithRound(t, "fixer", "child-1", "job-1")
+		f.insertResult(t, "result-1", "job-1")
 		f.settle(t, "job-1", "cp-1")
 		_, err := f.store.AccountResult(t.Context(), f.coord, op("pre-acct"), "result-1")
 		testutil.FailErr(t, "pre-account", err)

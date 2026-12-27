@@ -80,7 +80,7 @@ func TestInstructAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 				},
 			}
 			_, err := f.svc.Instruct(t.Context(), f.coord, op, workerops.Instruction{
-				Worker: "surveyor", Instructions: "check edge cases",
+				Worker: "surveyor", Instructions: "check edge cases", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}, enqueueNext(t, f, "job-2"))
 			if !errors.Is(err, errBreak) {
 				t.Fatalf("Instruct err = %v, want %v", err, errBreak)
@@ -101,7 +101,7 @@ func TestInstructAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 				return
 			}
 			rec, err := f.svc.Instruct(t.Context(), f.coord, workerrecords.Op{ID: "inst-before"}, workerops.Instruction{
-				Worker: "surveyor", Instructions: "check edge cases",
+				Worker: "surveyor", Instructions: "check edge cases", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}, enqueueNext(t, f, "job-3"))
 			testutil.FailErr(t, "repeated Instruct", err)
 			if rec.Round != 2 || rec.Accounted != "result-job-1" {
@@ -126,7 +126,7 @@ func TestInstructAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			held.releaseErr = errRelease
 
 			_, err := f.svc.Instruct(t.Context(), f.coord, workerrecords.Op{ID: "inst-after"}, workerops.Instruction{
-				Worker: "surveyor", Instructions: "follow up",
+				Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}, enqueueNext(t, f, "job-2"))
 			if !errors.Is(err, errRelease) {
 				t.Fatalf("Instruct err = %v, want %v", err, errRelease)
@@ -146,7 +146,7 @@ func TestInstructAccountsAtomicallyAcrossInterruptions(t *testing.T) {
 			}
 			held.releaseErr = nil
 			rec, err := f.svc.Instruct(t.Context(), f.coord, workerrecords.Op{ID: "inst-after"}, workerops.Instruction{
-				Worker: "surveyor", Instructions: "follow up",
+				Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 			}, enqueueNext(t, f, "job-never"))
 			testutil.FailErr(t, "replayed Instruct", err)
 			if rec.Round != 2 || rec.JobID != "job-2" || rec.Accounted != "result-job-1" {
