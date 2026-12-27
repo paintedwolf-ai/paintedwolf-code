@@ -141,12 +141,14 @@ func (f *fixture) settle(t *testing.T, jobID, legStatus, checkpoint string) {
 }
 
 func (f *fixture) enqueue(next string) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) (api.WorkerTask, error) {
+	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 		f.enqueued = append(f.enqueued, job)
-		err := write(ctx, next, "local", func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-				VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, next, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
-			return err
+		err := write(ctx, next, "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, next, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
+				return err
+			},
 		})
 		if err != nil {
 			return api.WorkerTask{}, err
@@ -491,12 +493,14 @@ func TestConcurrentInstructionsStartOneRound(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	var next atomic.Int32
-	enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) (api.WorkerTask, error) {
+	enqueue := func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 		id := []string{"job-a", "job-b"}[next.Add(1)-1]
-		err := write(ctx, id, "local", func(ctx context.Context, tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-				VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, id, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
-			return err
+		err := write(ctx, id, "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+					VALUES (?, ?, 'coord', 'child', ?, 'pending', 'p', 'b', ?)`, id, testdbseed.DefaultProjectID, job.Worker.AgentType, now())
+				return err
+			},
 		})
 		return api.WorkerTask{ID: id, Status: api.WorkerStatusPending}, err
 	}
@@ -641,14 +645,16 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
 	testdbseed.InsertWorkflowRun(t, f.db, "run-1", "coord", testdbseed.DefaultProjectID)
-	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) (api.WorkerTask, error) {
-		err := write(ctx, "job-2", "local", func(ctx context.Context, tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, workflow_run_id, agent_type, status, prompt, brief, created_at)
-				VALUES ('job-2', ?, 'coord', 'child', 'run-1', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, job.Worker.AgentType, now()); err != nil {
+	_, err := f.instruct(t, "instruct-1", workerops.Instruction{Worker: "surveyor", Instructions: "go on"}, func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		err := write(ctx, "job-2", "local", workerops.JobTxHooks{
+			Insert: func(ctx context.Context, tx *sql.Tx) error {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, workflow_run_id, agent_type, status, prompt, brief, created_at)
+					VALUES ('job-2', ?, 'coord', 'child', 'run-1', ?, 'pending', 'p', 'b', ?)`, testdbseed.DefaultProjectID, job.Worker.AgentType, now()); err != nil {
+					return err
+				}
+				_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
 				return err
-			}
-			_, err := tx.ExecContext(ctx, `UPDATE workflow_runs SET status = 'canceled', completed_at = updated_at WHERE id = 'run-1'`)
-			return err
+			},
 		})
 		return api.WorkerTask{ID: "job-2"}, err
 	})
@@ -662,25 +668,18 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 	}
 }
 
-// If enqueue observes an existing committed receipt and skips write, Instruct
-// still answers with the stored job even when no subsequent reads are available.
-func TestInstructUsesStoredJobWhenEnqueueSkipsWrite(t *testing.T) {
+// If enqueue skips write without a committed start_round operation, Instruct
+// refuses the call rather than inventing a synthetic receipt.
+func TestInstructRefusesSkippedWriteWithoutCommittedOperation(t *testing.T) {
 	f := newFixture(t)
 	f.round(t, "job-1", "complete", "")
-	receipt, err := f.instruct(t, "skipped-write", workerops.Instruction{
+	_, err := f.instruct(t, "skipped-write", workerops.Instruction{
 		Worker: "surveyor", Instructions: "continue work",
-	}, func(context.Context, workerops.RoundJob, func(context.Context, string, string, workerops.JobInsert) error) (api.WorkerTask, error) {
-		return api.WorkerTask{
-			ID:             "job-2",
-			Round:          2,
-			WorkerName:     "",
-			AgentType:      "",
-			ChildSessionID: "",
-		}, nil
+	}, func(context.Context, workerops.RoundJob, func(context.Context, string, string, workerops.JobTxHooks) error) (api.WorkerTask, error) {
+		return api.WorkerTask{ID: "job-2"}, nil
 	})
-	testutil.FailErr(t, "instruct with skipped write", err)
-	if receipt.Outcome != api.WorkerInstructOutcomeStarted || receipt.JobID != "job-2" || receipt.Round != 2 || receipt.Worker != "surveyor" || receipt.AgentType != "repo-researcher" || receipt.ChildSessionID != "child" {
-		t.Fatalf("receipt = %+v, want started job-2 round 2 for surveyor", receipt)
+	if !errors.Is(err, workerrecords.ErrOperationConflict) {
+		t.Fatalf("instruct with skipped write and no operation = %v, want ErrOperationConflict", err)
 	}
 }
 

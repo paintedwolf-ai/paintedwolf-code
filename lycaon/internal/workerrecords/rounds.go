@@ -254,6 +254,7 @@ type StartWorkerRequest struct {
 	RoundStart       *RoundStart
 	BeforeCreate     func(ctx context.Context, tx *StartWorkerTx) error
 	InsertJob        func(ctx context.Context, tx *sql.Tx) error
+	AnnounceJob      func(ctx context.Context, tx *sql.Tx) error
 }
 
 // StartWorkerResult names the worker and round started by StartWorkerRound.
@@ -333,7 +334,16 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (S
 		if err := req.InsertJob(ctx, tx); err != nil {
 			return RoundReceipt{}, err
 		}
-		return admitRoundRow(ctx, q, now, req.Actor, req.RoundOp, workerReceipt.WorkerID, req.RoundSpec)
+		rec, err := admitRoundRow(ctx, q, now, req.Actor, req.RoundOp, workerReceipt.WorkerID, req.RoundSpec)
+		if err != nil {
+			return RoundReceipt{}, err
+		}
+		if req.AnnounceJob != nil {
+			if err := req.AnnounceJob(ctx, tx); err != nil {
+				return RoundReceipt{}, err
+			}
+		}
+		return rec, nil
 	})
 	if err != nil {
 		return StartWorkerResult{}, err
@@ -377,7 +387,16 @@ func (s *Store) startWorkerRoundWithInstruction(ctx context.Context, req StartWo
 		if err := req.InsertJob(ctx, tx); err != nil {
 			return RoundStartReceipt{}, err
 		}
-		return startRoundRow(ctx, q, tx, now, req.Actor, req.RoundOp, w, start)
+		rec, err := startRoundRow(ctx, q, tx, now, req.Actor, req.RoundOp, w, start)
+		if err != nil {
+			return RoundStartReceipt{}, err
+		}
+		if req.AnnounceJob != nil {
+			if err := req.AnnounceJob(ctx, tx); err != nil {
+				return RoundStartReceipt{}, err
+			}
+		}
+		return rec, nil
 	})
 	if err != nil {
 		return StartWorkerResult{}, err

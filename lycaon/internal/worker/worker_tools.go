@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,7 +127,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 // The new round reuses the worker's child session. Its prompt includes the
 // instruction and any new brief. The conversation carries the rest.
 func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any) workerops.Enqueuer {
-	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert workerops.JobInsert) error) (api.WorkerTask, error) {
+	return func(ctx context.Context, job workerops.RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks workerops.JobTxHooks) error) (api.WorkerTask, error) {
 		w := job.Worker
 		agent, mode := w.AgentType, w.ScopeMode
 		if job.AgentType != "" {
@@ -205,8 +204,11 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			}
 			task.Prompt = composed
 		}
-		return deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
-			if err := write(ctx, prepared.ID, string(prepared.ExecutionTarget), insertJob); err != nil {
+		return deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error) {
+			if err := write(ctx, prepared.ID, string(prepared.ExecutionTarget), workerops.JobTxHooks{
+				Insert:   hooks.Insert,
+				Announce: hooks.Announce,
+			}); err != nil {
 				return "", err
 			}
 			return prepared.ID, nil

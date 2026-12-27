@@ -652,9 +652,13 @@ LIMIT sqlc.arg(page_limit);
 INSERT INTO worker_prerequisites (worker_job_id, prerequisite_id) VALUES (?, ?);
 
 -- name: ListWorkerDependents :many
-SELECT dependency.worker_job_id FROM worker_prerequisites dependency
+SELECT DISTINCT dependency.worker_job_id
+FROM worker_prerequisites dependency
 JOIN worker_jobs consumer ON consumer.id = dependency.worker_job_id
-WHERE dependency.prerequisite_id = ? AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
+WHERE COALESCE((SELECT latest.job_id FROM worker_rounds origin
+    JOIN worker_rounds latest ON latest.worker_id = origin.worker_id
+    WHERE origin.job_id = dependency.prerequisite_id ORDER BY latest.ordinal DESC LIMIT 1), dependency.prerequisite_id) = ?
+  AND (consumer.status = 'pending' OR consumer.hold_reason = 'pause')
 ORDER BY dependency.worker_job_id;
 
 -- name: ListBlockedWorkerPrerequisites :many

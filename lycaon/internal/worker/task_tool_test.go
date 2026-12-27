@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -117,7 +116,7 @@ func (c *captureQueue) EnqueueWithTx(
 	ctx context.Context,
 	projectID string,
 	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
 ) (api.WorkerTask, error) {
 	*c.out = task
 	return c.WorkerQueue.EnqueueWithTx(ctx, projectID, task, write)
@@ -397,7 +396,7 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 			AgentType: "repo-researcher",
 			Brief:     "work",
 			Prompt:    "work",
-		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
+		}, func(context.Context, api.WorkerTask, worker.TxJobHooks) (string, error) {
 			writeCalled = true
 			return "job-never", nil
 		})
@@ -426,7 +425,7 @@ func TestEnqueueWithTxPropagatesReceiptLookupErrors(t *testing.T) {
 			WorkspacePath: dir,
 			Brief:         "work",
 			Prompt:        "work",
-		}, func(context.Context, api.WorkerTask, func(context.Context, *sql.Tx) error) (string, error) {
+		}, func(context.Context, api.WorkerTask, worker.TxJobHooks) (string, error) {
 			cancel()
 			return "", insertErr
 		})

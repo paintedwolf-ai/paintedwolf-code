@@ -2,7 +2,6 @@ package worker_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -94,11 +93,11 @@ func (q endingQueue) EnqueueWithTx(
 	ctx context.Context,
 	projectID string,
 	task api.WorkerTask,
-	write func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error),
+	write func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error),
 ) (api.WorkerTask, error) {
-	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, insert func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	return q.WorkerQueue.EnqueueWithTx(ctx, projectID, task, func(ctx context.Context, prepared api.WorkerTask, hooks worker.TxJobHooks) (string, error) {
 		q.end()
-		return write(ctx, prepared, insert)
+		return write(ctx, prepared, hooks)
 	})
 }
 

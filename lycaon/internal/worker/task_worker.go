@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -193,14 +192,15 @@ func startAtomicTask(
 		created workerrecords.WorkerReceipt
 		wrote   bool
 	)
-	stored, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, insertJob func(ctx context.Context, tx *sql.Tx) error) (string, error) {
+	stored, err := deps.Queue.EnqueueWithTx(ctx, "", task, func(ctx context.Context, prepared api.WorkerTask, hooks TxJobHooks) (string, error) {
 		roundSpec, err := buildTaskRoundSpec(prepared, subject)
 		if err != nil {
 			return "", err
 		}
 		txReq := req
 		txReq.RoundSpec = roundSpec
-		txReq.InsertJob = insertJob
+		txReq.InsertJob = hooks.Insert
+		txReq.AnnounceJob = hooks.Announce
 		res, err := deps.WorkerRecords.StartWorkerRound(ctx, txReq)
 		if err != nil {
 			return "", err
