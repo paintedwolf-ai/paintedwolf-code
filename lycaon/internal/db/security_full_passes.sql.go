@@ -43,21 +43,6 @@ func (q *Queries) BindFullPassWorkflowRun(ctx context.Context, arg BindFullPassW
 	return err
 }
 
-const fullPassOwedForPath = `-- name: FullPassOwedForPath :one
-SELECT CAST(EXISTS (
-  SELECT 1 FROM scan_series
-  WHERE canonical_path = ?1
-    AND (desired_pass_id != '' OR dispatch_pass_id != '')
-) AS INTEGER) AS owed
-`
-
-func (q *Queries) FullPassOwedForPath(ctx context.Context, canonicalPath string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, fullPassOwedForPath, canonicalPath)
-	var owed int64
-	err := row.Scan(&owed)
-	return owed, err
-}
-
 const getFullPass = `-- name: GetFullPass :one
 SELECT id, canonical_path, scanners_json, trigger, requested_at, started_at, required_roots_json, start_order
 FROM security_full_passes
@@ -155,11 +140,48 @@ scoped_passes AS (
   SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
   FROM security_full_passes AS p
   CROSS JOIN filter
-  WHERE (filter.pass_id = '' OR p.id = filter.pass_id)
-    AND (filter.session_id = '' OR EXISTS (
-      SELECT 1 FROM full_pass_session_bindings AS fb
-      WHERE fb.pass_id = p.id AND fb.session_id = filter.session_id
-    ))
+  WHERE filter.pass_id != '' AND p.id = filter.pass_id
+  UNION
+  SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+  FROM full_pass_session_bindings AS fb
+  CROSS JOIN filter
+  JOIN security_full_passes AS p ON p.id = fb.pass_id
+  WHERE filter.pass_id = '' AND filter.session_id != '' AND fb.session_id = filter.session_id
+  UNION
+  SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+  FROM scan_series AS s
+  CROSS JOIN filter
+  JOIN security_full_passes AS p ON p.id = s.desired_pass_id OR p.id = s.dispatch_pass_id
+  WHERE filter.pass_id = '' AND filter.session_id = '' AND filter.canonical_path != ''
+    AND s.canonical_path = filter.canonical_path
+    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
+  UNION
+  SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+  FROM security_full_passes AS p
+  CROSS JOIN filter
+  WHERE filter.pass_id = '' AND filter.session_id = '' AND filter.canonical_path != ''
+    AND EXISTS (
+      SELECT 1 FROM scan_series AS s
+      WHERE s.canonical_path = filter.canonical_path
+        AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
+    )
+    AND (
+      (p.started_at = '' AND (
+        p.canonical_path = filter.canonical_path
+        OR (p.required_roots_json != '[]' AND instr(p.required_roots_json, filter.canonical_path) > 0)
+      ))
+      OR (
+        p.started_at != ''
+        AND p.required_roots_json != '[]'
+        AND instr(p.required_roots_json, filter.canonical_path) > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM assessment_scan_bindings AS b
+          CROSS JOIN code_scans AS cs ON cs.id = b.scan_id
+          WHERE b.assessment_id = p.id
+            AND cs.canonical_path = filter.canonical_path
+        )
+      )
+    )
 ),
 corrupt_passes AS (
   SELECT
@@ -275,14 +297,14 @@ target_state AS (
     CASE WHEN COALESCE(s.desired_pass_id, '') != '' OR COALESCE(s.dispatch_pass_id, '') != '' THEN 1 ELSE 0 END AS series_owes_any,
     CASE WHEN EXISTS (
       SELECT 1 FROM assessment_scan_bindings AS b
-      JOIN code_scans AS cs ON cs.id = b.scan_id
+      CROSS JOIN code_scans AS cs ON cs.id = b.scan_id
       WHERE b.assessment_id = t.pass_id
         AND cs.canonical_path = t.canonical_path
         AND cs.scanner_id = t.scanner_id
     ) THEN 1 ELSE 0 END AS has_scan_for_scanner,
     CASE WHEN EXISTS (
       SELECT 1 FROM assessment_scan_bindings AS b
-      JOIN code_scans AS cs ON cs.id = b.scan_id
+      CROSS JOIN code_scans AS cs ON cs.id = b.scan_id
       WHERE b.assessment_id = t.pass_id
         AND cs.canonical_path = t.canonical_path
     )

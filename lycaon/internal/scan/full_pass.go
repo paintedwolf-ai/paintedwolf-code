@@ -534,12 +534,6 @@ func (s *FullPassStore) FullPassesForWorkflowRun(ctx context.Context, workflowRu
 	return s.fullPasses(ctx, rows)
 }
 
-// FullPassOwed reports whether any scanner of the root still owes a pass its scan.
-func (s *FullPassStore) FullPassOwed(ctx context.Context, canonicalPath string) (bool, error) {
-	owed, err := s.tx.queries.FullPassOwedForPath(ctx, canonicalPath)
-	return owed != 0, err
-}
-
 // PassScans returns all durable code_scans rows linked to passID across all
 // roots, newest first.
 func (s *FullPassStore) PassScans(ctx context.Context, passID string) ([]api.CodeScan, error) {
