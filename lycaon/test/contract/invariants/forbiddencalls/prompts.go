@@ -206,7 +206,7 @@ var workflowVersion = []invariants.Invariant{{
 		{Key: "internal/releasecontract/release_check.go:checkReleasedWorkflow", Reason: "validates changes to released workflow manifests"},
 		{Key: "internal/timelinearchive/timelinearchivetest/archive.go:Unpack", Reason: "validates a timeline archive format version"},
 		{Key: "internal/workflow/definition/manifest_tier.go:ValidateAmbientAttachBijection", Reason: "verifies the ambient workflow binding against the manifest"},
-		{Key: "internal/workflow/invoke_child.go:InvokeChild", Reason: "matches an existing child run to the requested workflow identity"},
+		{Key: "internal/workflow/invoke_child.go:invokeChild", Reason: "matches an existing child run to the requested workflow identity"},
 	},
 	Check: func(r *invariants.Run) {
 		for _, f := range r.GoFiles(invariants.Production, "internal") {

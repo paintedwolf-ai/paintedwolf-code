@@ -322,13 +322,13 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 		if run == nil {
 			return nil, nil
 		}
-		if run.Status == api.WorkflowRunStatusPaused {
+		switch run.Status {
+		case api.WorkflowRunStatusPaused:
 			if err := m.reconcilePausedRun(hostCtx, run.ID); err != nil {
 				return run, err
 			}
 			return run, nil
-		}
-		if run.Status.IsTerminal() {
+		case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(run.ID, run.Revision) {
 				m.OnRunCompleted(hostCtx, run)
 			}
@@ -338,8 +338,6 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 				}
 			}
 			return run, nil
-		}
-		switch run.Status {
 		case api.WorkflowRunStatusPausedOnChild:
 			progressed, err := m.reconcilePausedOnChild(hostCtx, run, vars)
 			if err != nil {
@@ -365,7 +363,7 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 			}
 			return run, nil
 		default:
-			return run, nil
+			return nil, fmt.Errorf("unexpected workflow run status %q", run.Status)
 		}
 	}
 	return last, nil
@@ -523,8 +521,10 @@ func (m *Children) settleParentForChildLocked(
 			return parent, true, true, nil
 		}
 		return parent, false, false, nil
-	default:
+	case api.WorkflowRunStatusPaused, api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 		return parent, false, false, nil
+	default:
+		return nil, false, false, fmt.Errorf("unexpected workflow run status %q", parent.Status)
 	}
 }
 
