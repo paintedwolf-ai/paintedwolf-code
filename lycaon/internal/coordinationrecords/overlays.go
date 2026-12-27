@@ -3,6 +3,7 @@ package coordinationrecords
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -28,6 +29,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 	hidden := false
 	unreadable := false
 
+	top := d.topology()
 	for _, e := range entries {
 		overlayID := strings.TrimSpace(e.OverlayID)
 		workerID := strings.TrimSpace(e.WorkerID)
@@ -46,7 +48,8 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		if filterRoot != "" && rootID != filterRoot {
 			continue
 		}
-		if d.IsWorker && workerID != d.WorkerID {
+		if !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, workerID, "") {
+			hidden = true
 			continue
 		}
 		if d.VisibleRoots != nil && rootID != "" && !d.VisibleRoots[rootID] {
@@ -81,7 +84,9 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
-	gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, hidden)...)
+	if hidden && !slices.ContainsFunc(gaps, func(g recordrelations.Incomplete) bool { return g.Reason == recordrelations.ReasonWithheld }) {
+		gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, true)...)
+	}
 	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
 }

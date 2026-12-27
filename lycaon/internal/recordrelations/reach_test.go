@@ -316,7 +316,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			SessionID:     "sess-w1",
 			RootSessionID: "sess-coord",
 			WorkerID:      "w-1",
-			WorkerJobID:   "job-1",
 			LegID:         "leg-1",
 			SandboxID:     "sb-w1",
 			IsWorker:      true,
@@ -328,7 +327,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 		Topology: recordrelations.Topology{
 			SessionID:     "sess-w1",
 			RootSessionID: "sess-coord",
-			WorkerJobID:   "job-1",
 			IsWorker:      true,
 			VisibleRoots:  map[string]bool{"root-vis": true},
 		},
@@ -339,8 +337,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			SessionID:         "sess-rev",
 			RootSessionID:     "sess-coord",
 			WorkerID:          "w-rev",
-			WorkerJobID:       "job-rev",
-			ActiveRunID:       "run-1",
 			LegID:             "leg-rev",
 			SandboxID:         "sb-rev",
 			IsWorker:          true,
@@ -348,10 +344,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 			ReviewAssignments: map[string]bool{"assign-1": true},
 		},
 	}
-	reviewerMissingRun := reviewer
-	reviewerMissingRun.Topology.ActiveRunID = ""
-	reviewerMissingJob := reviewer
-	reviewerMissingJob.Topology.WorkerJobID = ""
 
 	return []withheldRoleFixture{
 		{
@@ -391,22 +383,6 @@ func withheldRoleFixtures() []withheldRoleFixture {
 				return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
 			},
 			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true},
-		},
-		{
-			name:  "reviewer_missing_active_run",
-			reach: reviewerMissingRun,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
-		},
-		{
-			name:  "reviewer_missing_job_id",
-			reach: reviewerMissingJob,
-			ownRow: func(m recordrelations.Relation) recordrelations.ReadRow {
-				return makeReachRow(m, "sess-rev", "w-rev", "leg-rev", "root-vis", "assign-1", "sb-rev")
-			},
-			wholeWithheld: map[recordrelations.Name]bool{recordrelations.Workflows: true, recordrelations.ReviewSubjects: true},
 		},
 	}
 }

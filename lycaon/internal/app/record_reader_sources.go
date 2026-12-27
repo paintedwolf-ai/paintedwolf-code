@@ -236,13 +236,25 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 	}
 	var out []coordinationrecords.OverlayPathEntry
 	var gaps []recordrelations.Incomplete
+	top := recordrelations.Topology{IsWorker: s.isWorker, WorkerID: s.workerID}
+	hidden := false
 	for _, entry := range plan.Entries {
 		id := entry.OverlayID
-		if id == "" || (filterOverlay != "" && id != filterOverlay) || (s.isWorker && !authorizedHandles[id]) {
+		if id == "" || (filterOverlay != "" && id != filterOverlay) {
+			continue
+		}
+		if s.isWorker && !authorizedHandles[id] {
+			if filterWorker == "" || filterWorker != s.workerID {
+				hidden = true
+			}
 			continue
 		}
 		ref, err := s.records.Result(ctx, actor, id)
-		if err == nil && ((s.isWorker && ref.WorkerID != s.workerID) || (filterWorker != "" && ref.WorkerID != filterWorker)) {
+		if err == nil && filterWorker != "" && ref.WorkerID != filterWorker {
+			continue
+		}
+		if err == nil && !top.CanSeeCoordinationRow(recordrelations.OverlayPaths, ref.WorkerID, "") {
+			hidden = true
 			continue
 		}
 		var changes []workspacebaseline.Change
@@ -266,6 +278,9 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID, filterOve
 				Path: change.ScopeRel, ChangeKind: kind, Complete: !entry.PreviewStale,
 			})
 		}
+	}
+	if hidden {
+		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonWithheld, Subject: sessionID, Count: 1})
 	}
 	return out, gaps, nil
 }

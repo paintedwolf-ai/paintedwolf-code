@@ -257,6 +257,14 @@ func (d Deps) effectiveRootSession() string {
 	return strings.TrimSpace(d.SessionID)
 }
 
+func (d Deps) topology() recordrelations.Topology {
+	return recordrelations.Topology{
+		IsWorker:          d.IsWorker,
+		WorkerID:          strings.TrimSpace(d.WorkerID),
+		ReviewAssignments: d.ReviewAssignments,
+	}
+}
+
 func strPtr(s string) *string {
 	if s == "" {
 		return nil

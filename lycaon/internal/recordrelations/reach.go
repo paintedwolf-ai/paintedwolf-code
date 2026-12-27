@@ -57,13 +57,29 @@ type Topology struct {
 	RootSessionID       string
 	LegID               string
 	WorkerID            string
-	WorkerJobID         string
-	ActiveRunID         string
 	SandboxID           string
 	IsWorker            bool
 	VisibleRoots        map[string]bool
 	ReviewAssignments   map[string]bool
 	ChildWorkerSessions map[string]string
+}
+
+// CanSeeCoordinationRow reports whether this caller may see a coordination or
+// review row belonging to workerID (for workers, worker_paths, overlay_paths)
+// or assignmentID (for review_subjects). Non-workers see all rows within their
+// session; workers see only their own workerID or their assigned assignmentID.
+func (top Topology) CanSeeCoordinationRow(rel Name, workerID, assignmentID string) bool {
+	if !top.IsWorker {
+		return true
+	}
+	switch rel {
+	case ReviewSubjects:
+		aid := strings.TrimSpace(assignmentID)
+		return strings.TrimSpace(top.WorkerID) != "" && aid != "" && top.ReviewAssignments[aid]
+	default:
+		wid := strings.TrimSpace(workerID)
+		return strings.TrimSpace(top.WorkerID) != "" && wid != "" && wid == strings.TrimSpace(top.WorkerID)
+	}
 }
 
 // Reach pins an actor's effective record-kind, execution-capability, command-scope
@@ -379,10 +395,7 @@ func (r Reach) withholdsRelation(meta Relation) bool {
 	case Workers, WorkerPaths, OverlayPaths:
 		return strings.TrimSpace(r.Topology.WorkerID) == ""
 	case ReviewSubjects:
-		return strings.TrimSpace(r.Topology.WorkerID) == "" ||
-			strings.TrimSpace(r.Topology.WorkerJobID) == "" ||
-			strings.TrimSpace(r.Topology.ActiveRunID) == "" ||
-			len(r.Topology.ReviewAssignments) == 0
+		return strings.TrimSpace(r.Topology.WorkerID) == "" || len(r.Topology.ReviewAssignments) == 0
 	default:
 		return false
 	}
@@ -428,7 +441,7 @@ func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, wid
 		if meta.Name == SharedFindings {
 			return true
 		}
-		if top.IsWorker && cols.worker >= 0 && !top.ownsWorker(wid) {
+		if top.IsWorker && cols.worker >= 0 && !top.CanSeeCoordinationRow(meta.Name, wid, "") {
 			return false
 		}
 		if !top.ownsSessionAndWorker(false, sid, wid) {
@@ -441,10 +454,7 @@ func (r Reach) rowPermitted(meta Relation, row []any, cols authorityColumns, wid
 		}
 	case ReviewKind:
 		if top.IsWorker {
-			if cols.assignment < 0 || top.ReviewAssignments == nil {
-				return false
-			}
-			if aid := textAt(row, cols.assignment); aid == "" || !top.ReviewAssignments[aid] {
+			if cols.assignment < 0 || !top.CanSeeCoordinationRow(ReviewSubjects, "", textAt(row, cols.assignment)) {
 				return false
 			}
 		}
