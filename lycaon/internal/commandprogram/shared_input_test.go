@@ -88,8 +88,9 @@ func TestSharedInputMappingsVisibleBeforeMaterialize(t *testing.T) {
 	defer func() { _ = in.closeScope() }()
 
 	written := make(chan error, 1)
+	payload := strings.Repeat("x", 30)
 	go func() {
-		_, werr := pipe.Write([]byte("line1\n"))
+		_, werr := pipe.Write([]byte(payload))
 		if werr == nil {
 			werr = pipe.RecordSourceMapping(candidateMappingFixture())
 		}
@@ -101,8 +102,8 @@ func TestSharedInputMappingsVisibleBeforeMaterialize(t *testing.T) {
 
 	data, err := io.ReadAll(in)
 	testutil.FailErr(t, "read all before materialize", err)
-	if string(data) != "line1\n" {
-		t.Fatalf("data = %q, want %q", string(data), "line1\n")
+	if string(data) != payload {
+		t.Fatalf("data = %q, want %q", string(data), payload)
 	}
 	testutil.FailErr(t, "producer write", <-written)
 	mappings, err := in.SettledSourceMappings(t.Context())
