@@ -94,22 +94,41 @@ func TestCancelActiveTreePausedRunWithNilTeardownEnqueuesReleasedJobEvent(t *tes
 	}
 }
 
-func TestCancelActiveTreeWritesReplayableCancelReceiptForTerminalTarget(t *testing.T) {
+func TestCancelActiveTreeReceiptAndPausedWorkerHoldQueries(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "tree-receipt.db")
 	testdbseed.InsertSession(t, sqlDB, "session-tree-receipt", testdbseed.DefaultProjectID)
 	store := workflowpersistence.New(sqlDB)
 	store.Transactions.SetSessionPersistence(nil, noopTranscript{})
-	now := time.Now().UTC()
+
+	holdsMissing, err := store.Runs.HoldsWorkers(t.Context(), "missing-run")
+	testutil.FailErr(t, "HoldsWorkers missing", err)
+	if holdsMissing {
+		t.Fatal("missing run must not hold workers")
+	}
+
 	run := &api.WorkflowRun{
 		SessionID: "session-tree-receipt", WorkflowID: "plan", WorkflowVersion: "1",
-		Status: api.WorkflowRunStatusCanceled, CurrentPhase: "work", CompletedAt: &now,
+		Status: api.WorkflowRunStatusPaused, CurrentPhase: "work",
 	}
-	testutil.FailErr(t, "create canceled workflow run", store.State.CreateState(t.Context(), run, "", nil))
+	testutil.FailErr(t, "create paused workflow run", store.State.CreateState(t.Context(), run, "", nil))
+	_, err = sqlDB.ExecContext(t.Context(), `UPDATE workflow_runs SET holds_workers = 1 WHERE id = ?`, run.ID)
+	testutil.FailErr(t, "mark holds_workers", err)
 
-	_, err := store.Commands.CancelActiveTree(t.Context(), run, "already stopped", "", nil)
-	testutil.FailErr(t, "cancel active tree on already terminal target", err)
+	held, err := store.Runs.HoldsWorkers(t.Context(), run.ID)
+	testutil.FailErr(t, "HoldsWorkers paused", err)
+	if !held {
+		t.Fatal("expected paused run to hold workers")
+	}
+	pausedRuns, err := store.Runs.ListPausedHoldingWorkers(t.Context())
+	testutil.FailErr(t, "ListPausedHoldingWorkers", err)
+	if len(pausedRuns) != 1 || pausedRuns[0].ID != run.ID {
+		t.Fatalf("ListPausedHoldingWorkers = %+v, want [%s]", pausedRuns, run.ID)
+	}
 
-	digest, err := runstate.CommandDigest("cancel", runstate.CancelCommandPayload{Reason: "already stopped", Boundary: true})
+	_, err = store.Commands.CancelActiveTree(t.Context(), run, "stop tree", "", nil)
+	testutil.FailErr(t, "cancel active tree", err)
+
+	digest, err := runstate.CommandDigest("cancel", runstate.CancelCommandPayload{Reason: "stop tree", Boundary: true})
 	testutil.FailErr(t, "digest", err)
 	replayed, ok, err := store.Commands.ReplayCommand(t.Context(), run.ID, run.Revision, "cancel", digest)
 	testutil.FailErr(t, "ReplayCommand", err)
