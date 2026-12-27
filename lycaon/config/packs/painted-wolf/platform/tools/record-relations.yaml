@@ -349,7 +349,7 @@ relations:
     evidence: { kind: none }
     untrusted: [about, parked_reason]
     persistable: false
-    completeness: delivery_only
+    completeness: retained_body
     fields:
       - { field: worker.workerHistoryResult.worker, column: name }
       - { field: worker.workerHistoryResult.scope_mode, drop: related }

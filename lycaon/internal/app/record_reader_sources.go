@@ -288,7 +288,11 @@ func (s appOverlaySource) OverlayPaths(ctx context.Context, sessionID string) ([
 			rootID := strings.TrimSpace(me.Path.RootID)
 			relPath := me.Path.Rel
 			if rootID == "" || relPath == "" {
-				continue
+				return nil, &coordinationrecords.OverlayDataUnavailableError{
+					OverlayID: overlayID,
+					Stage:     "manifest",
+					Cause:     errors.New("manifest entry missing root or path"),
+				}
 			}
 			out = append(out, coordinationrecords.OverlayPathEntry{
 				OverlayID:  overlayID,
@@ -345,38 +349,46 @@ func (s appReviewSource) listAllBindings(ctx context.Context, runID, phase strin
 	return all, nil
 }
 
-func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewRunRecord, error) {
+func (s appReviewSource) activeRun(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 	if s.assignments == nil || s.assignments.Runs == nil || strings.TrimSpace(sessionID) == "" {
 		return nil, nil
 	}
-	run, err := s.assignments.Runs.ActiveBySession(ctx, sessionID)
+	return s.assignments.Runs.ActiveBySession(ctx, sessionID)
+}
+
+func (s appReviewSource) activeBindings(ctx context.Context, sessionID string) ([]reviewcoverage.Binding, error) {
+	if s.assignments == nil || s.assignments.Records == nil {
+		return nil, nil
+	}
+	run, err := s.activeRun(ctx, sessionID)
 	if err != nil || run == nil {
 		return nil, err
 	}
-	rec := coordinationrecords.ReviewRunRecord{
-		RunID: run.ID,
-		Phase: run.CurrentPhase,
-	}
-	summary, err := s.assignments.Summary(ctx, run)
-	if err != nil {
+	return s.listAllBindings(ctx, run.ID, run.CurrentPhase)
+}
+
+func (s appReviewSource) Runs(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewRunRecord, error) {
+	run, err := s.activeRun(ctx, sessionID)
+	if err != nil || run == nil {
 		return nil, err
 	}
-	if summary != nil {
-		rec.Revision, rec.WorkIDs, rec.Questions, rec.ReviewPrerequisite = summary.Revision, summary.WorkIDs, summary.Questions, summary.ReviewPrerequisite
+	summary, err := s.assignments.Summary(ctx, run)
+	if err != nil || summary == nil {
+		return nil, err
 	}
-	return []coordinationrecords.ReviewRunRecord{rec}, nil
+	return []coordinationrecords.ReviewRunRecord{{
+		RunID:              summary.RunID,
+		Phase:              summary.Phase,
+		Revision:           summary.Revision,
+		WorkIDs:            summary.WorkIDs,
+		Questions:          summary.Questions,
+		ReviewPrerequisite: summary.ReviewPrerequisite,
+	}}, nil
 }
 
 func (s appReviewSource) Assignments(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewAssignmentRecord, error) {
-	if s.assignments == nil || s.assignments.Runs == nil || s.assignments.Records == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, nil
-	}
-	run, err := s.assignments.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
-		return nil, err
-	}
-	bindings, err := s.listAllBindings(ctx, run.ID, run.CurrentPhase)
-	if err != nil {
+	bindings, err := s.activeBindings(ctx, sessionID)
+	if err != nil || len(bindings) == 0 {
 		return nil, err
 	}
 	out := make([]coordinationrecords.ReviewAssignmentRecord, 0, len(bindings))
@@ -396,15 +408,12 @@ func (s appReviewSource) Assignments(ctx context.Context, sessionID string) ([]c
 }
 
 func (s appReviewSource) Subjects(ctx context.Context, sessionID string) ([]coordinationrecords.ReviewSubjectRecord, error) {
-	if s.assignments == nil || s.assignments.Runs == nil || s.assignments.Records == nil || strings.TrimSpace(sessionID) == "" {
-		return nil, nil
-	}
-	run, err := s.assignments.Runs.ActiveBySession(ctx, sessionID)
-	if err != nil || run == nil {
+	run, err := s.activeRun(ctx, sessionID)
+	if err != nil || run == nil || s.assignments.Records == nil {
 		return nil, err
 	}
 	bindings, err := s.listAllBindings(ctx, run.ID, run.CurrentPhase)
-	if err != nil {
+	if err != nil || len(bindings) == 0 {
 		return nil, err
 	}
 	places := &reviewPathPlaces{source: s, taskRoots: map[string]string{}, scanRoots: map[string]string{}, filters: map[string]func(string) bool{}}

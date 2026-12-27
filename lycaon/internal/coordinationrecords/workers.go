@@ -13,7 +13,7 @@ import (
 
 // AttentionRank maps a worker state onto the board's attention rank:
 // 0 asking, 1 recovering, 2 failed, 3 delivered, 4 working, 5 waiting,
-// 6 planned, 7 idle; nil when closed.
+// 6 planned, 7 idle; nil when closed or unknown.
 func AttentionRank(state string) *int64 {
 	switch strings.TrimSpace(state) {
 	case "asking":
@@ -35,22 +35,22 @@ func AttentionRank(state string) *int64 {
 	case "closed":
 		return nil
 	default:
-		return int64Ptr(7)
+		return nil
 	}
 }
 
-func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, error) {
+func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	sessionID := d.effectiveRootSession()
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recs, err := d.Workers.WorkerRecords(ctx, sessionID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	recByID := make(map[string]workerrecords.Worker, len(recs))
 	recByChild := make(map[string]workerrecords.Worker, len(recs))
@@ -62,13 +62,15 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
+	unreadable := false
 	for _, bw := range boardWorkers {
 		wid := strings.TrimSpace(bw.WorkerID)
 		if wid == "" && bw.ChildSessionID != "" {
 			wid = strings.TrimSpace(recByChild[bw.ChildSessionID].ID)
 		}
 		if wid == "" {
-			// Stable worker_id is required; never substitute display Name.
+			// Stable worker_id is required; never substitute display Name, and report the gap.
+			unreadable = true
 			continue
 		}
 		if filterID != "" && wid != filterID {
@@ -82,21 +84,9 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if strings.TrimSpace(bw.AgentType) != "" {
 			role = strings.TrimSpace(bw.AgentType)
 		}
-		startedAt := rec.CreatedAt
-		if startedAt == "" {
-			startedAt = bw.UpdatedAt
-		}
-		updatedAt := bw.UpdatedAt
-		if updatedAt == "" {
-			updatedAt = startedAt
-		}
 		var endedAt *string
 		if bw.State == api.WorkerStateClosed {
-			if rec.ClosedAt != "" {
-				endedAt = strPtr(rec.ClosedAt)
-			} else if updatedAt != "" {
-				endedAt = strPtr(updatedAt)
-			}
+			endedAt = strPtr(rec.ClosedAt)
 		}
 		about := strings.TrimSpace(bw.About)
 		if about == "" {
@@ -118,25 +108,25 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
 			UnreadMessages: int64(bw.UnreadMessageCount),
 			AttentionRank:  AttentionRank(string(bw.State)),
-			StartedAt:      startedAt,
-			UpdatedAt:      updatedAt,
+			StartedAt:      strPtr(rec.CreatedAt),
+			UpdatedAt:      strPtr(bw.UpdatedAt),
 			EndedAt:        endedAt,
 			RowUntrusted:   about != "" || bw.ParkedReason != "",
 		}
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
-	return out, nil
+	return out, d.gap(recordrelations.ReasonUnreadable, unreadable), nil
 }
 
-func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, error) {
+func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	var out []recordrelations.WorkerReportsRow
@@ -157,14 +147,11 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 			Error:     strPtr(task.Error),
 		}
 		if task.Result != nil {
+			row.ReportEvaluated = boolInt64(task.Result.ReportEvaluated)
 			row.HintCode = strPtr(task.Result.HintCode)
 			row.Grounding = jsonPtr(task.Result.Grounding)
 			row.PolicyFeedback = jsonPtr(task.Result.PolicyFeedback)
 			if cr := task.Result.CompletionReport; cr != nil {
-				row.ReportEvaluated = 1
-				if cr.LegStatus != "" {
-					row.LegStatus = string(cr.LegStatus)
-				}
 				row.DeclaredLegStatus = strPtr(string(cr.DeclaredLegStatus))
 				row.Brief = strPtr(cr.Brief)
 				row.SuggestedNextTask = strPtr(cr.SuggestedNextTask)
@@ -186,11 +173,28 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 				row.ReceiptCount = int64Ptr(int64(ch.ReceiptCount))
 			}
 		}
-		row.RowUntrusted = row.ReportEvaluated != 0 || row.Failure != nil || row.Error != nil
+		row.RowUntrusted = workerReportHasUntrustedText(row)
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TaskId < out[j].TaskId })
-	return out, nil
+	return out, nil, nil
+}
+
+func workerReportHasUntrustedText(row recordrelations.WorkerReportsRow) bool {
+	return row.Brief != nil ||
+		row.SuggestedNextTask != nil ||
+		row.ObjectivesMet != nil ||
+		row.RemainingRisk != nil ||
+		row.Findings != nil ||
+		row.FindingDispositions != nil ||
+		row.CoverageGaps != nil ||
+		row.CoverageReview != nil ||
+		row.CitedUrls != nil ||
+		row.CitedResults != nil ||
+		row.EvidenceObligations != nil ||
+		row.Verification != nil ||
+		row.Failure != nil ||
+		row.Error != nil
 }
 
 func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, []recordrelations.Incomplete, error) {
