@@ -896,7 +896,7 @@ type blockingDeclExtractor struct {
 	once    sync.Once
 }
 
-func (e *blockingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.ExtractionResult {
+func (e *blockingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.DeclarationExtraction {
 	e.once.Do(func() {
 		close(e.entered)
 		<-e.proceed
