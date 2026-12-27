@@ -291,10 +291,6 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
 	testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, "pass-two", "scan-og"))
-	testutil.FailErr(t, "set gitleaks owed", sqlStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
-		CanonicalPath: rootPath, ScannerID: "gitleaks",
-		PendingPassID: "pass-two", PendingPassAt: t0,
-	}))
 
 	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
 	readers := &recordrelations.Readers{}
@@ -304,7 +300,7 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 	}, "sess-missing")
 
 	var once sync.Once
-	var finErr, clearErr error
+	var finErr, bindErr error
 	hook.onBeginRead = func(call int) {
 		if call != 1 {
 			return
@@ -314,9 +310,11 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 			go func() {
 				defer close(done)
 				_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
-				clearErr = sqlStore.Series.UpsertSeries(context.Background(), scanbase.SeriesRow{
-					CanonicalPath: rootPath, ScannerID: "gitleaks",
-				})
+				if err := sqlStore.Runs.Insert(context.Background(), snapshotTestScan("scan-gl", "pass-two", rootPath, "gitleaks", t0.Add(time.Second)), nil, ""); err != nil {
+					bindErr = err
+					return
+				}
+				bindErr = sqlStore.FullPasses.BindFullPassScan(context.Background(), "pass-two", "scan-gl")
 			}()
 			<-done
 		})
@@ -326,7 +324,7 @@ func TestMissingMemberPhaseUsesSameSnapshot(t *testing.T) {
 		"SELECT scanner, state, COALESCE(pass_phase, '') FROM scan_totals_for_pass('pass-two') ORDER BY scanner")
 	testutil.FailErr(t, "totals with missing member", err)
 	testutil.FailErr(t, "finalize", finErr)
-	testutil.FailErr(t, "clear obligation", clearErr)
+	testutil.FailErr(t, "concurrent bind", bindErr)
 
 	want := "gitleaks|pending|waiting_for_pass\nopengrep|running|"
 	if out != want {
