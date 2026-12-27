@@ -211,23 +211,44 @@ func (d *BoundDir) StatChildFollowed(child BoundPath) (fseffect.EntryStat, error
 // Without follow it reports the final entry itself, including a dangling or
 // outward-pointing link; follow resolves contained links only.
 func (p BoundPath) Stat(follow bool) (fseffect.EntryStat, error) {
+	st, _, err := p.stat(follow, false)
+	return st, err
+}
+
+func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
-		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
+		if lookup {
+			return fseffect.EntryStat{}, false, surveyPathEscapeReject(p.Resolved.DisplayPath)
+		}
+		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, &fs.PathError{Op: "stat", Path: p.Resolved.DisplayPath, Err: fs.ErrNotExist})
 	}
 	root, err := p.openEntryRoot()
 	if err != nil {
-		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, err)
+		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, err)
 	}
 	defer func() { _ = root.Close() }()
 	admit := p.admitRead
 	if !follow {
 		admit = p.admitEntry
 	}
+	// Admission runs after the walk has found the entry. Its errors never
+	// mean that a different path may be selected.
+	reached := false
+	if lookup && admit != nil {
+		check := admit
+		admit = func(actual string) error {
+			reached = true
+			return check(actual)
+		}
+	}
 	st, err := root.Stat(p.exactRelative, follow, admit)
 	if err != nil {
-		return fseffect.EntryStat{}, PathOperationError(p.Resolved.DisplayPath, err)
+		if lookup && !reached && missingComponent(err) {
+			return fseffect.EntryStat{}, false, nil
+		}
+		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, err)
 	}
-	return st, nil
+	return st, true, nil
 }
 
 // ReadDir lists a directory's entry names in unsigned byte order. The

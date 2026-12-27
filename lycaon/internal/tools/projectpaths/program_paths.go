@@ -232,6 +232,22 @@ func (p *ProgramPaths) ToolContext() tools.ToolContext { return p.context }
 // program frame and its forks.
 func (p *ProgramPaths) FolderVariables() map[string]string { return FolderVariables(p.context) }
 
+// LookupOperand reports the entry at a name before a command selects a write
+// target. Only absence during a confined walk permits a fallback name.
+func (p *ProgramPaths) LookupOperand(ctx context.Context, operand string) (fseffect.EntryStat, bool, error) {
+	bound, err := p.Bind(ctx, operand, false)
+	if err != nil {
+		return fseffect.EntryStat{}, false, err
+	}
+	if bound.Null {
+		return fseffect.EntryStat{Mode: os.ModeDevice}, true, nil
+	}
+	if bound.Resolved.External {
+		return fseffect.EntryStat{}, false, surveyPathEscapeReject(operand)
+	}
+	return bound.stat(true, true)
+}
+
 // Bind resolves one exact native operand. A write binding checks mutation scope
 // but does not record a mutation before a complete operation actually runs.
 func (p *ProgramPaths) Bind(ctx context.Context, operand string, write bool) (BoundPath, error) {
