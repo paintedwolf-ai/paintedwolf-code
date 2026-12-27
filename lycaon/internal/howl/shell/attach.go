@@ -19,9 +19,7 @@ type attachRequest struct {
 	operand string
 }
 
-// admitAttach performs side-effect-free static admission for ATTACH and DETACH
-// statements without opening any peer lease, shared between preflight and
-// execution.
+// admitAttach validates the request without opening a peer lease.
 func (s *session) admitAttach(tokens []string) (attachRequest, error) {
 	if !s.store.autocommit() {
 		return attachRequest{}, fail(Admission, "attachment requires autocommit")

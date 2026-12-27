@@ -2,7 +2,6 @@ package toolhost
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -277,13 +276,9 @@ func databaseBroker(parent context.Context, tc tools.ToolContext, boundary *sand
 		}
 	}
 	reach, err := recordaccess.Reach(parent, tc, boundary)
-	if errors.Is(err, recordaccess.ErrUnavailable) {
+	if err != nil {
 		return nil, workspace.ErrUnavailable
 	}
-	if err != nil {
-		return nil, workspace.Unreadable(err)
-	}
-	reach.AdmitAsk = tc.Host.RecordsAdmitAsk
 	incarnation := strconv.FormatInt(frame.Epoch(), 10)
 	return workspace.BindRecords(base, &reach, func(entry workspace.Entry) *recordrelations.Readers {
 		if entry.Records() {

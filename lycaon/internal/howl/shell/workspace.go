@@ -56,10 +56,6 @@ type session struct {
 	module     *graphsql.Module
 	records    *recordsql.Module
 	copyState  *CopyState
-	// scripts holds the invocation's whole input, when it is known.
-	scripts []string
-	// askPlanned is the last statement whose approvals were requested.
-	askPlanned int
 	release    func()
 }
 

@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -16,9 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/session/profiles"
 	"github.com/lycaon/lycaon/internal/session/readerfacts"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -119,13 +116,12 @@ func recordsWorkerProfile() sandbox.ToolProfile {
 }
 
 // promptFacts are the facts a session's prompt states about its reader.
-func promptFacts(t *testing.T, sess *api.Session, profile sandbox.ToolProfile, denied map[recordrelations.Kind]bool) map[string]any {
+func promptFacts(t *testing.T, sess *api.Session, profile sandbox.ToolProfile) map[string]any {
 	t.Helper()
 	host, err := readerfacts.Derive(readerfacts.Observation{
-		Session:           sess,
-		Profiles:          []sandbox.ToolProfile{profile},
-		DeniedRecordKinds: denied,
-		IsRepo:            func(string) bool { return false },
+		Session:  sess,
+		Profiles: []sandbox.ToolProfile{profile},
+		IsRepo:   func(string) bool { return false },
 	})
 	testutil.FailErr(t, "derive reader facts", err)
 	reader, err := prompts.NewReader(host, prompts.TurnProjection{ProfileID: profile.ID, Declared: true})
@@ -163,36 +159,29 @@ func TestWorkflowPhasesListTheActiveRunsManifest(t *testing.T) {
 	}
 }
 
-// One stored rule decides both what the prompt says a session can read and what
-// its SQL returns.
-func TestDeniedCoordinationRecordsLeaveThePromptAndSQL(t *testing.T) {
+func TestProfileWithholdsCoordinationRecordsFromPromptAndSQL(t *testing.T) {
 	readers := &recordrelations.Readers{}
 	bindCoordinatorReaders(t, readers)
-	approvals, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.json"))
-	testutil.FailErr(t, "NewApprovalStoreAt", err)
-	profileService := profiles.New(nil, nil, nil)
-	profileService.SetApprovals(approvals)
 	sess := &api.Session{ID: "sess-coord", ProjectID: "proj-1", WorkspacePath: t.TempDir()}
 	profile := recordsWorkerProfile()
 	profile.ID = prompts.CoordinatorProfileID
 	profile.Records = append(profile.Records, recordrelations.SessionKind)
-	boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
-	reachWith := func(denied map[recordrelations.Kind]bool) recordrelations.Reach {
+	reachWith := func(profile sandbox.ToolProfile) recordrelations.Reach {
 		t.Helper()
-		reach, ok := boundary.RecordsReach(t.Context(), sess.ID, profile.ID, denied, nil, recordrelations.Topology{
+		boundary := sandbox.NewBoundary(sandbox.Config{}, []sandbox.ToolProfile{profile})
+		reach, ok := boundary.ProfileRecordsReach(t.Context(), sess.ID, profile.ID, recordrelations.Topology{
 			SessionID: sess.ID, ChildWorkerSessions: map[string]string{"w-stable-1": "sess-child"},
 		})
 		if !ok {
-			t.Fatal("RecordsReach found no profile")
+			t.Fatal("no profile for record access")
 		}
 		return reach
 	}
 
-	allowed := profileService.DeniedRecordKinds(t.Context(), sess)
-	if canOrient, _ := promptFacts(t, sess, profile, allowed)["can_orient"].(bool); !canOrient {
+	if canOrient, _ := promptFacts(t, sess, profile)["can_orient"].(bool); !canOrient {
 		t.Fatal("authorized recipient can_orient = false, want true")
 	}
-	reach := reachWith(allowed)
+	reach := reachWith(profile)
 	if !reach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("authorized reach misses the coordination kind: %+v", reach)
 	}
@@ -200,21 +189,11 @@ func TestDeniedCoordinationRecordsLeaveThePromptAndSQL(t *testing.T) {
 		t.Fatalf("authorized SQL workers = %v, want [w-stable-1]", got)
 	}
 
-	testutil.FailErr(t, "deny coordination records", approvals.PutGlobal(settings.ApprovalConfig{
-		Rules: []settings.ApprovalRule{{
-			Category: settings.ApprovalCategoryRecords,
-			Pattern:  string(recordrelations.CoordinationKind),
-			Effect:   settings.ApprovalEffectDeny,
-		}},
-	}))
-	denied := profileService.DeniedRecordKinds(t.Context(), sess)
-	if !denied[recordrelations.CoordinationKind] {
-		t.Fatalf("DeniedRecordKinds = %v, want coordination denied", denied)
-	}
-	if canOrient, _ := promptFacts(t, sess, profile, denied)["can_orient"].(bool); canOrient {
+	profile.Records = []recordrelations.Kind{recordrelations.SessionKind}
+	if canOrient, _ := promptFacts(t, sess, profile)["can_orient"].(bool); canOrient {
 		t.Fatal("recipient with denied coordination has can_orient = true, want false")
 	}
-	reach = reachWith(denied)
+	reach = reachWith(profile)
 	if reach.Kinds[recordrelations.CoordinationKind] {
 		t.Fatalf("denied reach still admits coordination: %+v", reach)
 	}
@@ -229,7 +208,7 @@ func TestDeniedCoordinationRecordsLeaveThePromptAndSQL(t *testing.T) {
 
 func TestWorkerReadsCoordinationRecordsWithoutSpawning(t *testing.T) {
 	sess := &api.Session{ID: "sess-worker-1", ParentSessionID: "sess-coord", ProjectID: "proj-1", WorkspacePath: t.TempDir()}
-	facts := promptFacts(t, sess, recordsWorkerProfile(), nil)
+	facts := promptFacts(t, sess, recordsWorkerProfile())
 	canOrient, _ := facts["can_orient"].(bool)
 	canSpawn, _ := facts["can_spawn_workers"].(bool)
 	if !canOrient || canSpawn {

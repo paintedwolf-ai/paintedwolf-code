@@ -159,7 +159,6 @@ func TestRecordsRefusalParityBetweenCommandAndPython(t *testing.T) {
 					Kind:     recordrelations.SessionKind,
 					Scope:    "project",
 					Reader:   "coordinator",
-					Reason:   "scope_widening",
 				},
 			},
 			code: policycode.CommandRecordsNotAvailable,

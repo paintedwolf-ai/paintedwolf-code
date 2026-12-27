@@ -1,7 +1,6 @@
 package recordrelations_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -32,10 +31,6 @@ func TestReachRulesAndWidening(t *testing.T) {
 	if !recordrelations.ValidCommandScope(recordrelations.CommandScopeUnscoped) || !recordrelations.ValidCommandScope(recordrelations.CommandScopeRecords) || recordrelations.ValidCommandScope("bogus") {
 		t.Fatal("ValidCommandScope mismatch")
 	}
-	if _, ok := recordrelations.ParseKind("sixth_kind"); ok {
-		t.Fatal("ParseKind accepted unknown kind")
-	}
-
 	worker := recordrelations.Reach{
 		Kinds: map[recordrelations.Kind]bool{
 			recordrelations.SessionKind:      true,
@@ -110,7 +105,7 @@ func TestReachRulesAndWidening(t *testing.T) {
 	}
 }
 
-func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
+func TestStrictTopologyFailClosed(t *testing.T) {
 	obsMeta, ok := recordrelations.Lookup(string(recordrelations.Observations))
 	if !ok {
 		t.Fatal("observations missing")
@@ -171,70 +166,5 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 	sfRow[slices.Index(sfMeta.Columns, "agent")] = "w-other"
 	if gotSF := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, ""); len(gotSF) != 1 {
 		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
-	}
-
-	// Ask rule enforces strict one-decision-per-call semantics:
-	// 1. Nil AdmitAsk fails closed.
-	nilAsk := recordrelations.Reach{
-		Kinds:    recordrelations.AllKinds(),
-		AskKinds: map[recordrelations.Kind]bool{recordrelations.ReviewKind: true},
-	}
-	if err := nilAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err == nil {
-		t.Fatal("CheckAsk with nil AdmitAsk must fail closed")
-	}
-	// 2. Denied first decision locks the call: subsequent unreviewed ask kind refuses without re-prompting.
-	var deniedCalls int
-	deniedAsk := recordrelations.Reach{
-		Kinds: recordrelations.AllKinds(),
-		AskKinds: map[recordrelations.Kind]bool{
-			recordrelations.ReviewKind:       true,
-			recordrelations.CoordinationKind: true,
-		},
-		AdmitAsk: func(context.Context, []recordrelations.Kind, []recordrelations.Name) error {
-			deniedCalls++
-			return recordrelations.ErrAskDenied
-		},
-	}
-	if err := deniedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err == nil {
-		t.Fatal("CheckAsk with denying AdmitAsk must fail closed")
-	}
-	if err := deniedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.CoordinationKind}, []recordrelations.Name{recordrelations.Workers}); err == nil {
-		t.Fatal("second CheckAsk after denial must refuse without re-prompting")
-	}
-	if deniedCalls != 1 {
-		t.Fatalf("denied ask calls = %d, want 1 (no re-prompt after denial)", deniedCalls)
-	}
-	// 3. Approved first decision covers only the reviewed kinds for this call;
-	// ordinary non-ask kinds never prompt, repeating an approved kind never re-prompts,
-	// and a subsequent unreviewed ask kind refuses without re-prompting.
-	var seenKinds [][]recordrelations.Kind
-	approvedAsk := recordrelations.Reach{
-		Kinds: recordrelations.AllKinds(),
-		AskKinds: map[recordrelations.Kind]bool{
-			recordrelations.ReviewKind:  true,
-			recordrelations.SandboxKind: true,
-		},
-		AdmitAsk: func(_ context.Context, kinds []recordrelations.Kind, _ []recordrelations.Name) error {
-			seenKinds = append(seenKinds, slices.Clone(kinds))
-			return nil
-		},
-	}
-	if err := approvedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.SessionKind}, []recordrelations.Name{recordrelations.Observations}); err != nil || len(seenKinds) != 0 {
-		t.Fatalf("ordinary non-ask read prompted: err=%v calls=%v", err, seenKinds)
-	}
-	if err := approvedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err != nil {
-		t.Fatalf("first approved CheckAsk failed: %v", err)
-	}
-	if err := approvedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind}, []recordrelations.Name{recordrelations.ReviewRuns}); err != nil {
-		t.Fatalf("repeat approved CheckAsk failed: %v", err)
-	}
-	if len(seenKinds) != 1 || !slices.Equal(seenKinds[0], []recordrelations.Kind{recordrelations.ReviewKind}) {
-		t.Fatalf("review ask calls = %v, want single [review]", seenKinds)
-	}
-	if err := approvedAsk.CheckAskScope(context.Background(), []recordrelations.Kind{recordrelations.ReviewKind, recordrelations.SandboxKind}, []recordrelations.Name{recordrelations.ReviewRuns, recordrelations.Processes}); err == nil {
-		t.Fatal("subsequent unreviewed ask kind after first decision must be refused without re-prompting")
-	}
-	if len(seenKinds) != 1 {
-		t.Fatalf("ask calls after unreviewed follow-up = %v, want still 1", seenKinds)
 	}
 }

@@ -21,8 +21,6 @@ type dotAction struct {
 	paramValue any
 }
 
-// parseDot reads one dot command line. Preflight and execution share it, so a
-// line is admitted or stopped the same way in both.
 func parseDot(c *sql.Conn, line string) (dotAction, bool, error) {
 	if len(line) > sqlconn.MaxSQL {
 		return dotAction{}, false, fail(Unsupported, "oversized dot command")

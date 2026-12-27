@@ -35,22 +35,10 @@ const (
 	ReviewKind       Kind = "review"
 )
 
-// ApprovalCategory is the approval rule category whose subjects are record kinds.
-const ApprovalCategory = "records"
-
 var allKinds = []Kind{SessionKind, SandboxKind, RootKind, CoordinationKind, ReviewKind}
-
-// Kinds lists every record kind.
-func Kinds() []Kind { return slices.Clone(allKinds) }
 
 // ValidKind reports whether k is one of the five closed record kinds.
 func ValidKind(k Kind) bool { return slices.Contains(allKinds, k) }
-
-// ParseKind parses one of the five closed record kinds.
-func ParseKind(s string) (Kind, bool) {
-	k := Kind(s)
-	return k, ValidKind(k)
-}
 
 // ExecutionCapability marks a relation whose admitted statement starts a
 // host producer (command runner or readiness prober). Empty means passive.

@@ -15,7 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/extpackstest"
@@ -249,11 +248,8 @@ print("after~" + str(con.execute("SELECT count(*) FROM main.git_commits").fetcho
 
 // A root of another project has no name here, and withdrawing one kind of
 // record refuses that kind alone, on both surfaces, until it is given back.
-func TestApplicationRecordsWithheldAndRevoked(t *testing.T) {
+func TestApplicationRecordsRejectUnknownAttachment(t *testing.T) {
 	r := newRecordsRoots(t)
-	approvals := r.run.h.Server.Admin.Settings.Service.Approvals
-	root := []string{"SELECT 'main', sha || '|' || subject FROM git_commits ORDER BY sha"}
-	session := []string{"SELECT 'team', summary FROM db1.shared_findings"}
 	foreign := []string{"SELECT 'main', sha FROM db1.git_commits"}
 
 	refused := func(out *wire.ToolResult, code policycode.Code) {
@@ -273,38 +269,6 @@ func TestApplicationRecordsWithheldAndRevoked(t *testing.T) {
 	out := recordsTurn(t, r.run, recordsShellStep("alpha", []string{"gamma.db"}, foreign), recordsPythonStep("alpha", []string{"gamma.db"}, foreign))
 	refused(out[0], policycode.CommandDatabaseNameUnknown)
 	pythonRefused(out[1], policycode.CommandDatabaseNameUnknown)
-
-	before := settings.ApprovalConfig{Posture: approvals.Posture(), Rules: approvals.GlobalRules()}
-	revoked := before
-	revoked.Rules = append(slices.Clone(before.Rules), settings.ApprovalRule{
-		Category: settings.ApprovalCategoryRecords, Pattern: string(recordrelations.CoordinationKind), Effect: settings.ApprovalEffectDeny,
-	})
-	for _, state := range []struct {
-		name  string
-		cfg   settings.ApprovalConfig
-		reads bool
-	}{{"revoked", revoked, false}, {"given back", before, true}} {
-		testutil.FailErr(t, state.name, approvals.PutGlobal(state.cfg))
-		out := recordsTurn(t, r.run,
-			recordsShellStep("alpha", nil, root), recordsPythonStep("alpha", nil, root),
-			recordsShellStep("alpha", []string{"records.db"}, session), recordsPythonStep("alpha", []string{"records.db"}, session),
-		)
-		for i, tool := range []string{"command", "python"} {
-			if got := recordsRows(completedProbeStdout(t, out[i], tool))["main"]; !slices.Equal(got, sorted(r.alpha)) {
-				t.Errorf("%s: %s lost the root's rows: %q", state.name, tool, got)
-			}
-			if !state.reads {
-				continue
-			}
-			if got := recordsRows(completedProbeStdout(t, out[i+2], tool))["team"]; !slices.Equal(got, []string{recordsNote}) {
-				t.Errorf("%s: %s findings = %q", state.name, tool, got)
-			}
-		}
-		if !state.reads {
-			refused(out[2], policycode.CommandRecordsNotAvailable)
-			pythonRefused(out[3], policycode.CommandRecordsNotAvailable)
-		}
-	}
 }
 
 // Another agent's text saved to a file is still that agent's text when a later
