@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -81,9 +82,14 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 	for _, tc := range []struct {
 		name, siblingY string
 		order          api.WorkerPromoteOrderKind
+		newSibling     bool
+		refusal        bool
 	}{
-		{"unresolved", "other", api.WorkerPromoteOrderSequential},
-		{"both resolved", "base", api.WorkerPromoteOrderCleanAfter},
+		{"unresolved", "other", api.WorkerPromoteOrderSequential, false, false},
+		{"both resolved", "base", api.WorkerPromoteOrderCleanAfter, false, false},
+		{"refused", "base", api.WorkerPromoteOrderCleanAfter, false, true},
+		{"new sibling before preview", "base", api.WorkerPromoteOrderCleanAfter, true, false},
+		{"new sibling before refusal", "base", api.WorkerPromoteOrderCleanAfter, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -96,16 +102,18 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 			overlayWriteFiles(t, f.primary, files("current", "current"))
 			f.seedPendingWorker(t, "sibling", paths, files("base", tc.siblingY), nil)
 			f.merge.Sessions = f.svcs.Tasks
-			f.merge.Names = namer{"sibling": {Handle: "first"}, "chosen": {Handle: "second"}}
+			names := namer{"sibling": {Handle: "first"}, "chosen": {Handle: "second"}}
+			f.merge.Names = names
 			cache := promotionstate.New()
 			f.merge.Reconcile = cache
+			latest := map[string]overlayplan.LatestResult{"chosen": {Handle: "second"}, "sibling": {Handle: "first"}}
 			cache.SetLatestResults(func(context.Context, string) (map[string]overlayplan.LatestResult, error) {
-				return map[string]overlayplan.LatestResult{"chosen": {Handle: "second"}, "sibling": {Handle: "first"}}, nil
+				return latest, nil
 			})
-			tasks, err := f.svcs.Tasks.ListPendingOverlayPromote(ctx, f.parent)
-			testutil.FailErr(t, "list pending results", err)
 			checkPlan := func(want api.WorkerPromoteOrderKind) {
 				t.Helper()
+				tasks, err := f.svcs.Tasks.ListPendingOverlayPromote(ctx, f.parent)
+				testutil.FailErr(t, "list pending results", err)
 				plan, err := cache.MergePlan()(ctx, f.parent, tasks)
 				testutil.FailErr(t, "build merge plan", err)
 				for _, entry := range plan.Entries {
@@ -118,12 +126,12 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 				}
 				t.Fatal("selected result missing from plan")
 			}
-			checkPart := func(out api.WorkerMergeResult) {
+			checkPart := func(out api.WorkerMergeResult, order api.WorkerPromoteOrderKind, after ...string) {
 				t.Helper()
 				if out.PromoteOrder != "" || len(out.PromoteAfter)+len(out.BlockedBy) != 0 {
 					t.Errorf("partial order %q, after %v, before %v", out.PromoteOrder, out.PromoteAfter, out.BlockedBy)
 				}
-				if len(out.PathStatus) != 1 || out.PathStatus[0].Path != "x" || !slices.Equal(out.PathStatus[0].PromoteAfter, []string{"first"}) {
+				if len(out.PathStatus) != 1 || out.PathStatus[0].Path != "x" || out.PathStatus[0].PromoteOrder != order || !slices.Equal(out.PathStatus[0].PromoteAfter, after) {
 					t.Fatalf("lost path advice %+v", out.PathStatus)
 				}
 			}
@@ -133,7 +141,7 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 				testutil.FailErr(t, "preview result", err)
 				return out
 			}
-			checkPart(preview("x"))
+			checkPart(preview("x"), api.WorkerPromoteOrderCleanAfter, "first")
 			checkPlan("")
 			for _, out := range []api.WorkerMergeResult{preview(), preview("y", "x", "x")} {
 				if out.PromoteOrder != tc.order {
@@ -141,18 +149,32 @@ func TestFilteredPreviewKeepsPathAdviceOutOfWholeResultPlan(t *testing.T) {
 				}
 			}
 			checkPlan(tc.order)
-			checkPart(preview("x"))
-			checkPlan(tc.order)
-			out, err := f.merge.PromoteOverlay(ctx, f.parent, "chosen", api.PromoteOverlayInput{
-				Resolutions: []api.WorkerPromoteResolution{{Path: "y", Content: "resolved\n"}},
-			})
-			if err == nil {
-				t.Fatal("saved with x unresolved")
+			if tc.newSibling {
+				f.seedPendingWorker(t, "late", []string{"x"}, map[string][]byte{"x": []byte("late\n")}, nil)
+				names["late"] = workerrecords.JobNames{Handle: "third"}
+				latest["late"] = overlayplan.LatestResult{Handle: names["late"].Handle}
 			}
-			checkPart(out)
-			checkPlan(tc.order)
+			var out api.WorkerMergeResult
+			if tc.refusal {
+				var err error
+				out, err = f.merge.PromoteOverlay(ctx, f.parent, "chosen", api.PromoteOverlayInput{
+					Resolutions: []api.WorkerPromoteResolution{{Path: "y", Content: "resolved\n"}},
+				})
+				if err == nil {
+					t.Fatal("saved with x unresolved")
+				}
+			} else {
+				out = preview("x")
+			}
+			if tc.newSibling {
+				checkPart(out, api.WorkerPromoteOrderSequential)
+			} else {
+				checkPart(out, api.WorkerPromoteOrderCleanAfter, "first")
+			}
+			checkPlan("")
+			preview()
 			overlayWriteFiles(t, f.primary, map[string][]byte{"y": []byte("different\n")})
-			checkPart(preview("x"))
+			preview("x")
 			checkPlan("")
 		})
 	}
