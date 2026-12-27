@@ -224,17 +224,20 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err != nil {
 		return Receipt{}, err
 	}
-	var start workerrecords.RoundStartReceipt
-	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
-		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
+	var receipt Receipt
+	if err := StartHeldJob(ctx, s.Held, jobID, func() error {
+		start, err := s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 			ReviewSubject: subject, AccountResultID: accountResultID,
 		})
+		if err == nil {
+			receipt = s.startedReceipt(actor.SessionID, snap, start)
+		}
 		return err
 	}); err != nil {
 		return Receipt{}, err
 	}
-	return s.startedReceipt(actor.SessionID, snap, start), nil
+	return receipt, nil
 }
 
 // Checklist delivery follows the commit. Replay must finish it too.
@@ -281,10 +284,11 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 		if start.WorkerID != snap.Worker.ID {
 			return Receipt{}, false, workerrecords.ErrOperationConflict
 		}
+		receipt := s.startedReceipt(actor.SessionID, snap, start)
 		if err := s.Held.ReleaseAdmitted(ctx, start.JobID); err != nil {
 			return Receipt{}, false, err
 		}
-		return s.startedReceipt(actor.SessionID, snap, start), true, nil
+		return receipt, true, nil
 	case "append_message":
 		var m workerrecords.MessageReceipt
 		if err := json.Unmarshal(raw, &m); err != nil {
