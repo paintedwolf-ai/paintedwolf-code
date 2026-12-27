@@ -218,6 +218,9 @@ func TestChangedPathProofMatchesOutsideDiffAcrossMutations(t *testing.T) {
 	}
 
 	report := BuildChangeReport(ctx, *task, lyingDeps)
+	if report.Changed == nil || report.Changed.Deleted != 2 || report.Changed.Files != len(wantPaths) {
+		t.Errorf("baseline change accounting: %+v", report.Changed)
+	}
 	gotReport := append([]string(nil), report.ChangedPaths...)
 	sort.Strings(gotReport)
 	if !report.WorkspaceDirty || !reflect.DeepEqual(gotReport, wantPaths) {
