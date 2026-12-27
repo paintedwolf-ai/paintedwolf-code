@@ -34,22 +34,24 @@ func TestCreateApprovalGrantDistinguishesUnknownProjectFromReadFailure(t *testin
 	t.Cleanup(func() { _ = ln.Close() })
 
 	cases := []struct {
-		name       string
-		err        error
-		wantStatus int
-		wantCode   wire.ApiErrorCode
+		name        string
+		err         error
+		wantStatus  int
+		wantCode    wire.ApiErrorCode
+		wantPersist bool
 	}{
 		{
-			name:       "unknown project",
-			err:        project.ErrNotFound,
-			wantStatus: http.StatusNotFound,
-			wantCode:   wire.ApiErrorCodeProjectNotFound,
+			name:        "unknown project",
+			err:         project.ErrNotFound,
+			wantStatus:  http.StatusCreated,
+			wantPersist: true,
 		},
 		{
-			name:       "read failure",
-			err:        errors.New("database is locked"),
-			wantStatus: http.StatusInternalServerError,
-			wantCode:   wire.ApiErrorCodeInternalError,
+			name:        "read failure",
+			err:         errors.New("database is locked"),
+			wantStatus:  http.StatusInternalServerError,
+			wantCode:    wire.ApiErrorCodeInternalError,
+			wantPersist: false,
 		},
 	}
 
@@ -88,14 +90,24 @@ func TestCreateApprovalGrantDistinguishesUnknownProjectFromReadFailure(t *testin
 					}
 				})
 				rec := createGrantHTTP(t, s, cat.req)
-				var out wire.ErrorResponse
-				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-					t.Fatalf("decode error response: %v (body=%s)", err, rec.Body.String())
+				if rec.Code != tc.wantStatus {
+					t.Fatalf("status=%d body=%s, want status=%d", rec.Code, rec.Body.String(), tc.wantStatus)
 				}
-				if rec.Code != tc.wantStatus || out.Code != tc.wantCode {
-					t.Fatalf("status=%d code=%s, want status=%d code=%s", rec.Code, out.Code, tc.wantStatus, tc.wantCode)
+				if tc.wantCode != "" {
+					var out wire.ErrorResponse
+					if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+						t.Fatalf("decode error response: %v (body=%s)", err, rec.Body.String())
+					}
+					if out.Code != tc.wantCode {
+						t.Fatalf("code=%s, want code=%s", out.Code, tc.wantCode)
+					}
 				}
-				if grants := s.Grants.Settings.Approvals.GlobalGrants(); len(grants) != 0 {
+				grants := s.Grants.Settings.Approvals.GlobalGrants()
+				if tc.wantPersist {
+					if len(grants) != 1 || grants[0].ProjectDir != "" {
+						t.Fatalf("unknown project grants=%+v, want one grant with empty ProjectDir", grants)
+					}
+				} else if len(grants) != 0 {
 					t.Fatalf("failed project lookup persisted grants: %+v", grants)
 				}
 			})

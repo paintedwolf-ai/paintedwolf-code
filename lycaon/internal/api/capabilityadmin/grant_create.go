@@ -230,8 +230,12 @@ func (s *Grants) grantProjectDir(w http.ResponseWriter, r *http.Request, project
 	if projectID == "" || s.Projects == nil {
 		return "", true
 	}
-	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID)
-	if !ok {
+	p, err := s.Projects.Get(r.Context(), projectID)
+	if err != nil {
+		if errors.Is(err, project.ErrNotFound) {
+			return "", true
+		}
+		s.responses.InternalError(w, r, err)
 		return "", false
 	}
 	return strings.TrimSpace(project.PrimaryRootPath(p)), true
