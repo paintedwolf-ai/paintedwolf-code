@@ -328,10 +328,14 @@ func (s *History) gitTransitionsForVersions(
 type History struct {
 	queries          *db.Queries
 	sqlDB            db.Handle
+	readTx           *sql.Tx
 	commands         historyCommandsPort
 	comparisons      historyComparisonsPort
+	viewComparisons  *Comparisons
 	git              historyGitPort
+	viewGit          *Git
 	retention        historyRetentionPort
+	viewRetention    *Retention
 	walk             historyWalkPort
 	readSnapshotHook func(stage string)
 }
