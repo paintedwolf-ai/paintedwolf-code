@@ -331,3 +331,93 @@ func TestImportOriginsAndRelativeResolutionTable(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactMalformedRelativeCandidate(t *testing.T) {
+	for _, n := range []int{8, 32} {
+		t.Run(fmt.Sprintf("files_%d", n), func(t *testing.T) {
+			makeWorkspace := func() workspace {
+				w := workspace{
+					"pkg/__init__.py":      "",
+					"pkg/core.py":          "def f(): return 1\n",
+					"pkg/core/__init__.py": "def broken(:\n",
+					"pkg/mod.py":           "from .core import f\ndef g(): return f()\n",
+				}
+				pad(w, n)
+				return w
+			}
+
+			t.Run("calls_alone", func(t *testing.T) {
+				c := managed(t, makeWorkspace())
+				if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='pkg/mod.py'"); got != "0\n" {
+					t.Errorf("calls alone = %q, want 0", got)
+				}
+			})
+
+			t.Run("calls_with_imports", func(t *testing.T) {
+				c := managed(t, makeWorkspace())
+				if got := anyStatus(t, c, "SELECT count(*) FROM calls c JOIN imports i ON c.path = i.path WHERE c.path='pkg/mod.py'"); got != "0\n" {
+					t.Errorf("calls with imports = %q, want 0", got)
+				}
+				if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='pkg/mod.py'"); got != "pkg.core|f||ambiguous\n" {
+					t.Errorf("imports = %q, want pkg.core|f||ambiguous", got)
+				}
+			})
+
+			t.Run("calls_by_function_name", func(t *testing.T) {
+				c := managed(t, makeWorkspace())
+				if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE callee='pkg.core.f'"); got != "0\n" {
+					t.Errorf("calls by callee = %q, want 0", got)
+				}
+			})
+		})
+	}
+}
+
+func TestWebImportSpecifiersResolveByPathOnly(t *testing.T) {
+	t.Run("bare_react_does_not_match_root_react_js", func(t *testing.T) {
+		w := workspace{
+			"react.js": "export default function R() { return 1; }\nexport function f() { return 2; }\n",
+			"bare.js":  "import R, { f } from 'react';\nimport * as ns from 'react';\nexport { f as ref } from 'react';\nexport function run() { return R() + f() + ns.f(); }\n",
+			"rel.js":   "import R, { f } from './react';\nexport function run() { return R() + f(); }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT count(*) FROM imports WHERE path='bare.js' AND resolution='resolved'"); got != "0\n" {
+			t.Errorf("bare react resolved imports = %q, want 0", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM edges e JOIN imports i ON e.evidence_id = i.id WHERE i.path='bare.js' AND e.kind='imports'"); got != "0\n" {
+			t.Errorf("bare react import edges = %q, want 0", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='bare.js'"); got != "0\n" {
+			t.Errorf("bare react calls = %q, want 0", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='bare.js' AND relation='imports' AND reason='unresolved_import'"); got == "0\n" {
+			t.Errorf("bare react expected unresolved_import gap, got 0")
+		}
+		if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='rel.js' ORDER BY alias"); got != "react|R|react.js|resolved\nreact|f|react.js|resolved\n" {
+			t.Errorf("relative ./react imports = %q", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='rel.js'"); got != "2\n" {
+			t.Errorf("relative ./react calls = %q, want 2", got)
+		}
+	})
+
+	t.Run("dotted_filename_does_not_match_slash_path", func(t *testing.T) {
+		w := workspace{
+			"ui/button.js": "export default function Button() { return 1; }\nexport function render() { return 2; }\n",
+			"app.js":       "import Button, { render } from './ui.button.js';\nexport function run() { return Button() + render(); }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT count(*) FROM imports WHERE path='app.js' AND resolution='resolved'"); got != "0\n" {
+			t.Errorf("./ui.button.js resolved imports = %q, want 0", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM edges e JOIN imports i ON e.evidence_id = i.id WHERE i.path='app.js' AND e.kind='imports'"); got != "0\n" {
+			t.Errorf("./ui.button.js import edges = %q, want 0", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='app.js'"); got != "0\n" {
+			t.Errorf("./ui.button.js calls = %q, want 0", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='app.js' AND relation='imports' AND reason='unresolved_import'"); got == "0\n" {
+			t.Errorf("./ui.button.js expected unresolved_import gap, got 0")
+		}
+	})
+}

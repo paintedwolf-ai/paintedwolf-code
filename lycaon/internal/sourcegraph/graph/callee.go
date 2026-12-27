@@ -239,26 +239,30 @@ func (s *Source) filter(ctx context.Context, ready rows, name string) (relation.
 	return s.snapshot(ready, true, false), nil
 }
 
+func (v *moduleView) lookupPath(p string) (*moduleSummary, pathState) {
+	if v.missingPaths[p] {
+		return nil, pathUnusable
+	}
+	m, ok := v.byPath[p]
+	if !ok {
+		return nil, pathAbsent
+	}
+	if m == nil || m.recovered {
+		return nil, pathUnusable
+	}
+	return m, pathUsable
+}
+
 func (v *moduleView) resolveExternal(caller *moduleSummary, ext pythonExternal, partial bool) (*moduleSummary, *namedPoint) {
-	if partial || !ext.eligible(caller.module, v.pythonModule, v.pythonModuleByPath) {
+	if partial || !ext.eligible(caller.module, v.pythonModule, v.lookupPythonModuleByPath) {
 		return nil, nil
 	}
 	if ext.relativeBase != "" {
-		var other *moduleSummary
-		for _, p := range pythonModulePaths(ext.relativeBase, ext.packageOnly) {
-			if v.missingPaths[p] {
-				return nil, nil
-			}
-			if candidate := v.byPath[p]; candidate != nil && !candidate.recovered {
-				if other != nil {
-					return nil, nil
-				}
-				other = candidate
-			}
-		}
-		if other == nil {
+		matched, complete := resolvePathOrigins(pythonModulePaths(ext.relativeBase, ext.packageOnly), partial, v.lookupPath)
+		if !complete || len(matched) != 1 {
 			return nil, nil
 		}
+		other := matched[0]
 		var target *namedPoint
 		for i := range other.defs {
 			d := &other.defs[i]

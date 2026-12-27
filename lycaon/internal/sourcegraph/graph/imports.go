@@ -30,12 +30,16 @@ func (d *document) loadImport(i int) {
 		}
 		rawModule := d.unit.name(module)
 		relativeBase, packageOnly, resolvedModule := resolveRelativePythonImport(d.unit.file.Path, d.module, rawModule)
+		var paths []string
+		if relativeBase != "" {
+			paths = pythonModulePaths(relativeBase, packageOnly)
+		}
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			if j == module {
 				continue
 			}
 			name, alias := d.importName(j)
-			d.bindRelative(j, resolvedModule, relativeBase, packageOnly, name, alias)
+			d.bindWithPaths(j, resolvedModule, paths, relativeBase, packageOnly, name, alias)
 		}
 	case "export_statement":
 		if has("javascript typescript", d.unit.file.Lang) {
@@ -101,19 +105,36 @@ func (d *document) loadImport(i int) {
 	}
 }
 
+// resolveWebImportPaths resolves a JavaScript/TypeScript import specifier.
+// Relative specifiers resolve strictly by path from filePath's directory using
+// the web file extensions; bare specifiers return an empty non-nil candidate
+// list so they stay unresolved with a gap instead of matching local files.
+func resolveWebImportPaths(filePath, specifier string) (candidates []string, displayModule string) {
+	if specifier == "" {
+		return []string{}, ""
+	}
+	isRelative := specifier == "." || specifier == ".." || strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../")
+	if !isRelative {
+		return []string{}, strings.ReplaceAll(specifier, "/", ".")
+	}
+	cleaned := path.Clean(path.Join(path.Dir(filePath), specifier))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return []string{}, ""
+	}
+	base := cleaned
+	if ext := path.Ext(base); has(".js .ts .tsx .jsx", ext) {
+		base = strings.TrimSuffix(base, ext)
+	}
+	candidates = []string{base + ".js", base + ".jsx", base + ".ts", base + ".tsx"}
+	return candidates, strings.ReplaceAll(base, "/", ".")
+}
+
 func (d *document) webImport(i int) {
 	source := d.unit.field(i, "source")
 	if source < 0 {
 		return
 	}
-	name := d.unit.name(source)
-	if strings.HasPrefix(name, ".") {
-		name = path.Clean(path.Join(path.Dir(d.unit.file.Path), name))
-		if ext := path.Ext(name); has(".js .ts .tsx .jsx", ext) {
-			name = strings.TrimSuffix(name, ext)
-		}
-	}
-	name = strings.ReplaceAll(name, "/", ".")
+	candidates, name := resolveWebImportPaths(d.unit.file.Path, d.unit.name(source))
 	typeOnly := strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ")
 	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
 		var symbol, alias string
@@ -137,7 +158,7 @@ func (d *document) webImport(i int) {
 			d.mask(j, alias)
 			continue
 		}
-		d.bind(j, name, symbol, alias)
+		d.bindWithPaths(j, name, candidates, "", false, symbol, alias)
 	}
 }
 
@@ -163,11 +184,11 @@ func (d *document) importName(j int) (string, string) {
 }
 
 func (d *document) bind(i int, module, name, alias string) {
-	d.bindRelative(i, module, "", false, name, alias)
+	d.bindWithPaths(i, module, nil, "", false, name, alias)
 }
 
-func (d *document) bindRelative(i int, module, relativeBase string, packageOnly bool, name, alias string) {
-	matched, complete := d.importOrigins(module, relativeBase, packageOnly)
+func (d *document) bindWithPaths(i int, module string, paths []string, relativeBase string, packageOnly bool, name, alias string) {
+	matched, complete := d.importOrigins(module, paths)
 	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
 	if invalid {
 		matched = nil
