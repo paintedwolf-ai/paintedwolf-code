@@ -246,11 +246,10 @@ func TestWithheldMarkerMatchesBetweenLiveAndComparisonBase(t *testing.T) {
 	}})
 	tc := testfixture.Context(root)
 	tc.Identity.ProjectID = "p"
-	v, src := scopedSourceWithOptions(t, root, tc, testfixture.Boundary(t), defaultLimits)
-	v.Boundary = withholdBoundary
-	scope, err := withholdBoundary.CompileReadScope(t.Context(), root, tc.ProfileID())
-	testutil.FailErr(t, "compile withhold scope", err)
-	v.Scope.Key = scope.Key
+	v, src := scopedSourceWithOptions(t, root, tc, withholdBoundary, defaultLimits)
+	// Keep directory listing broad while Boundary.AssertReadScope withholds
+	// reading src/pkg/__init__.py's content on both live and history sides.
+	v.Scope.Filter = nil
 
 	liveSnap, err := src.Load(t.Context(), []string{"definitions"})
 	testutil.FailErr(t, "live Load(definitions)", err)
