@@ -60,9 +60,13 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 					mgr = fresh
 				}
 				wakes, resumedWakes := 0, 0
-				mgr.Children.EnsurePhaseWork = func(_ context.Context, active *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
+				mgr.Children.EnsurePhaseWork = func(wakeCtx context.Context, active *api.WorkflowRun, req workflow.PhaseWorkRequest) (workflow.WakeOutcome, error) {
 					if req.NudgeCoordinator {
-						if req.PreviousPhase != active.CurrentPhase {
+						vars, err := mgr.Store.Runs.GetScaffoldVars(wakeCtx, active.ID)
+						if err != nil {
+							return workflow.WakeOutcomeError, err
+						}
+						if runstate.PhaseWakeFromVars(vars, active).Kind == runstate.PhaseWakeEntry {
 							wakes++
 						} else {
 							resumedWakes++
