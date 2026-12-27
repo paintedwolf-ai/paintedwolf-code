@@ -174,7 +174,62 @@ func TestReconcilePausedOnChildMissingBindingOrChildHoldsRun(t *testing.T) {
 	})
 }
 
-func TestReconcileForgetsWokenAndCompletedOnTerminalRun(t *testing.T) {
+func TestFireTransitionSamePhaseAnnouncesAndRunsEnterHook(t *testing.T) {
+	ctx := t.Context()
+	manifest := workflowdef.Manifest{
+		ID:      "chosen-same-phase",
+		Version: "1.0.0",
+		Name:    "Chosen Same Phase",
+		Phases:  []string{"loop", "done"},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "loop",
+				ActivityLabel: "Loop",
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "retry", To: "loop", Actors: []string{workflowdef.TransitionActorCoordinator}},
+				},
+				Next: "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	f := newChildBindingFixture(t, manifest)
+
+	run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "chosen-same-phase", WorkflowVersion: "1.0.0", Request: "same phase",
+	})
+	testutil.FailErr(t, "start run", err)
+
+	var enterCalls, reenterCalls, announced int
+	f.mgr.Phases.PhaseEnterHook = func(_ context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
+		if rc.Phase == "loop" {
+			enterCalls++
+		}
+		return nil
+	}
+	f.mgr.Phases.PhaseReenterHook = func(_ context.Context, _ *workflowphases.RunContext, _ workflowdef.PhaseDef) {
+		reenterCalls++
+	}
+	f.mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, prev, next string) {
+		if prev == "loop" && next == "loop" {
+			announced++
+		}
+	}
+
+	_, err = f.mgr.Phases.FireTransition(ctx, run.ID, "retry", workflowdef.TransitionActorCoordinator)
+	testutil.FailErr(t, "FireTransition same phase", err)
+	if enterCalls != 1 {
+		t.Fatalf("PhaseEnterHook calls = %d, want 1", enterCalls)
+	}
+	if reenterCalls != 0 {
+		t.Fatalf("PhaseReenterHook calls = %d, want 0", reenterCalls)
+	}
+	if announced != 1 {
+		t.Fatalf("OnPhaseAutoAdvanced calls = %d, want 1", announced)
+	}
+}
+
+func TestReconcileForgetsWokenOnTerminalRun(t *testing.T) {
 	ctx := t.Context()
 	f := newChildBindingFixture(t, simpleChildManifest("child-x"))
 	run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
@@ -191,13 +246,5 @@ func TestReconcileForgetsWokenAndCompletedOnTerminalRun(t *testing.T) {
 	f.mgr.Children.woken.mu.Unlock()
 	if wokenPresent {
 		t.Fatalf("woken still holds entry for completed run %q", run.ID)
-	}
-	// Bounded completed gate evicts old entries instead of growing unboundedly.
-	gate := &runRevisionGate{}
-	for i := range 5 {
-		gate.claimBounded(string(rune('a'+i)), 1, 3)
-	}
-	if len(gate.rev) != 3 {
-		t.Fatalf("bounded completed gate size = %d, want 3", len(gate.rev))
 	}
 }

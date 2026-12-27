@@ -49,19 +49,13 @@ type Children struct {
 	EnsurePhaseWork   func(ctx context.Context, run *api.WorkflowRun, nudgeCoordinator bool) error
 	ScreenRequest     func(context.Context, string, string) string
 	woken             runRevisionGate
-	completed         runRevisionGate
 }
 
-const (
-	maxReconcileSteps       = 16
-	maxCompletedGateEntries = 1024
-)
+const maxReconcileSteps = 16
 
 type runRevisionGate struct {
-	mu    sync.Mutex
-	rev   map[string]int64
-	order []string
-	limit int
+	mu  sync.Mutex
+	rev map[string]int64
 }
 
 func (g *runRevisionGate) claim(runID string, rev int64) bool {
@@ -73,25 +67,8 @@ func (g *runRevisionGate) claim(runID string, rev int64) bool {
 	if prev, ok := g.rev[runID]; ok && prev == rev {
 		return false
 	}
-	if _, exists := g.rev[runID]; !exists && g.limit > 0 {
-		for len(g.order) >= g.limit {
-			oldest := g.order[0]
-			g.order = g.order[1:]
-			delete(g.rev, oldest)
-		}
-		g.order = append(g.order, runID)
-	}
 	g.rev[runID] = rev
 	return true
-}
-
-func (g *runRevisionGate) claimBounded(runID string, rev int64, limit int) bool {
-	g.mu.Lock()
-	if g.limit == 0 {
-		g.limit = limit
-	}
-	g.mu.Unlock()
-	return g.claim(runID, rev)
 }
 
 func (g *runRevisionGate) unclaim(runID string, rev int64) {
@@ -110,6 +87,7 @@ func (g *runRevisionGate) forget(runID string) {
 
 type reconcileOptions struct {
 	wakeUnchanged bool
+	suppressWake  bool
 }
 
 type reconcileRunError struct {
@@ -361,6 +339,12 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true})
 }
 
+// ReconcileInitial converges a newly started run without emitting coordinator
+// wakes; ActivateInitial emits the single initial wake when requested.
+func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: false, suppressWake: true})
+}
+
 func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcileOptions) (*api.WorkflowRun, error) {
 	if m == nil || m.Runs == nil || strings.TrimSpace(runID) == "" {
 		return nil, nil
@@ -386,7 +370,7 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 			return run, nil
 		case api.WorkflowRunStatusComplete, api.WorkflowRunStatusFailed, api.WorkflowRunStatusCanceled, api.WorkflowRunStatusInterrupted:
 			m.woken.forget(run.ID)
-			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claimBounded(run.ID, run.Revision, maxCompletedGateEntries) {
+			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
 				m.OnRunCompleted(hostCtx, run)
 			}
 			if run.ParentRunID != nil && strings.TrimSpace(*run.ParentRunID) != "" {
@@ -406,7 +390,7 @@ func (m *Children) reconcileRun(ctx context.Context, runID string, opts reconcil
 			}
 			return run, nil
 		case api.WorkflowRunStatusRunning:
-			progressed, next, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed)
+			progressed, next, err := m.reconcileRunning(hostCtx, run, vars, opts.wakeUnchanged || changed, opts.suppressWake)
 			if err != nil {
 				return nil, wrapReconcileRunError(run.ID, err)
 			}
@@ -468,13 +452,13 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 		return false, nil
 	}
 	m.woken.forget(child.ID)
-	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claimBounded(child.ID, child.Revision, maxCompletedGateEntries) {
+	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
 		m.OnRunCompleted(hostCtx, child)
 	}
 	return m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
 }
 
-func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake bool) (bool, *api.WorkflowRun, error) {
+func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any, mayWake, suppressWake bool) (bool, *api.WorkflowRun, error) {
 	if childID := ChildRunIDFromVars(vars); childID != "" {
 		if existing, _ := runstate.DotPathString(vars, "child_run.status"); strings.TrimSpace(existing) == "" {
 			child, err := m.Runs.Get(hostCtx, childID)
@@ -483,7 +467,7 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			}
 			if child != nil && child.Status.IsTerminal() {
 				m.woken.forget(child.ID)
-				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claimBounded(child.ID, child.Revision, maxCompletedGateEntries) {
+				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
 					m.OnRunCompleted(hostCtx, child)
 				}
 				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
@@ -504,12 +488,15 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.Phases != nil {
-		advanced, err := m.Phases.TryAutoAdvance(runstate.WithReconcileStep(hostCtx), run.ID)
+		advanced, err := m.Phases.TryAutoAdvanceWithOptions(hostCtx, run.ID, workflowphases.AdvanceOptions{
+			InReconcile:  true,
+			SuppressWake: suppressWake,
+		})
 		if err != nil {
 			return false, nil, err
 		}
 		if advanced != nil && (advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
-			if advanced.Status == api.WorkflowRunStatusRunning && advanced.CurrentPhase != run.CurrentPhase && !runstate.SuppressReconcileWake(hostCtx) {
+			if advanced.Status == api.WorkflowRunStatusRunning && advanced.CurrentPhase != run.CurrentPhase && !suppressWake {
 				m.woken.claim(advanced.ID, advanced.Revision)
 			}
 			return true, advanced, nil
@@ -519,7 +506,7 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
-		allowNudge := !runstate.SuppressReconcileWake(hostCtx) && mayWake && m.woken.claim(run.ID, run.Revision)
+		allowNudge := !suppressWake && mayWake && m.woken.claim(run.ID, run.Revision)
 		if err := m.EnsurePhaseWork(hostCtx, run, allowNudge); err != nil {
 			if allowNudge {
 				m.woken.unclaim(run.ID, run.Revision)
