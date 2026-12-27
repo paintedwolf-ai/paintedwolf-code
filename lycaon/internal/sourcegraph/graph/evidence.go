@@ -60,15 +60,10 @@ func (a *analysis) files(files []File, partial bool, mi moduleIndex) {
 // exclude leaves a file out of a scoped analysis. It publishes no rows, but
 // no call may resolve as if the file could not define the module it names.
 func (a *analysis) exclude(f File) {
-	names, ok := a.moduleIndex.moduleNames(f)
-	if !ok {
-		a.incomplete = true
-		return
-	}
 	if a.missingModules == nil {
 		a.missingModules = map[namespace]bool{}
 	}
-	for _, name := range names {
+	for _, name := range a.moduleIndex.omittedModuleNames(f) {
 		a.missingModules[namespace{f.Lang, name}] = true
 	}
 }

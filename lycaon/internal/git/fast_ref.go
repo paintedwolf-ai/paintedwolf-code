@@ -337,7 +337,7 @@ func refPathUnder(dir, rel string) (string, error) {
 
 // scanPackedRefs streams packed-refs under commonDir through an os.Root handle,
 // rejecting symlinks, damaged lines, and files exceeding maxPackedRefsBytes.
-func scanPackedRefs(commonDir string, visit func(oid, ref string) bool) (bool, error) {
+func scanPackedRefs(commonDir string, visit func(oid, ref string, extra bool) (bool, error)) (bool, error) {
 	root, err := os.OpenRoot(commonDir)
 	if err != nil {
 		return false, err
@@ -346,26 +346,32 @@ func scanPackedRefs(commonDir string, visit func(oid, ref string) bool) (bool, e
 	return scanPackedRefsIn(root, visit)
 }
 
-func parsePackedRefLine(line string) (oid, ref string, isEntry bool, err error) {
+func parsePackedRefLine(line string) (oid, ref string, extra, isEntry bool, err error) {
 	if strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
-		return "", "", false, nil
+		return "", "", false, false, nil
 	}
 	if line == "" {
-		return "", "", false, fmt.Errorf("invalid packed-refs line: empty")
+		return "", "", false, false, fmt.Errorf("invalid packed-refs line: empty")
 	}
 	sep := strings.IndexAny(line, " \t")
 	if sep < 0 {
-		return "", "", false, fmt.Errorf("invalid packed-refs line: %q", line)
+		return "", "", false, false, fmt.Errorf("invalid packed-refs line: %q", line)
 	}
 	oid = line[:sep]
-	ref = line[sep+1:]
-	if !isFullObjectName(oid) || ref == "" || strings.ContainsAny(ref, " \t") {
-		return "", "", false, fmt.Errorf("invalid packed-refs line: %q", line)
+	rest := line[sep+1:]
+	if !isFullObjectName(oid) || rest == "" {
+		return "", "", false, false, fmt.Errorf("invalid packed-refs line: %q", line)
 	}
-	return oid, ref, true, nil
+	if ws := strings.IndexAny(rest, " \t"); ws >= 0 {
+		if ws == 0 {
+			return "", "", false, false, fmt.Errorf("invalid packed-refs line: %q", line)
+		}
+		return oid, rest[:ws], true, true, nil
+	}
+	return oid, rest, false, true, nil
 }
 
-func scanPackedRefsIn(root *os.Root, visit func(oid, ref string) bool) (bool, error) {
+func scanPackedRefsIn(root *os.Root, visit func(oid, ref string, extra bool) (bool, error)) (bool, error) {
 	linfo, err := root.Lstat("packed-refs")
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -404,14 +410,18 @@ func scanPackedRefsIn(root *os.Root, visit func(oid, ref string) bool) (bool, er
 		if limited != nil && limited.N == 0 {
 			return true, fmt.Errorf("packed-refs exceeds %d bytes", limit)
 		}
-		oid, ref, ok, err := parsePackedRefLine(sc.Text())
+		oid, ref, extra, ok, err := parsePackedRefLine(sc.Text())
 		if err != nil {
 			return true, err
 		}
 		if !ok {
 			continue
 		}
-		if visit(oid, ref) {
+		stop, err := visit(oid, ref, extra)
+		if err != nil {
+			return true, err
+		}
+		if stop {
 			return true, nil
 		}
 	}
@@ -427,12 +437,15 @@ func scanPackedRefsIn(root *os.Root, visit func(oid, ref string) bool) (bool, er
 // packedRefsHave reports a packed ref whose name has the prefix.
 func packedRefsHave(commonDir, prefix string) (bool, error) {
 	found := false
-	_, err := scanPackedRefs(commonDir, func(_, ref string) bool {
+	_, err := scanPackedRefs(commonDir, func(_, ref string, extra bool) (bool, error) {
 		if strings.HasPrefix(ref, prefix) {
+			if extra {
+				return false, fmt.Errorf("invalid packed-refs line for %q", ref)
+			}
 			found = true
-			return true
+			return true, nil
 		}
-		return false
+		return false, nil
 	})
 	return found, err
 }
@@ -449,12 +462,15 @@ func resolvePackedRef(commonDir, ref string) (string, error) {
 
 func resolvePackedRefIn(root *os.Root, ref string) (string, error) {
 	var found string
-	exists, err := scanPackedRefsIn(root, func(oid, name string) bool {
+	exists, err := scanPackedRefsIn(root, func(oid, name string, extra bool) (bool, error) {
 		if name == ref {
+			if extra {
+				return false, fmt.Errorf("invalid packed-refs line for %q", ref)
+			}
 			found = oid
-			return true
+			return true, nil
 		}
-		return false
+		return false, nil
 	})
 	if err != nil {
 		return "", fmt.Errorf("resolve %s: %w", ref, err)

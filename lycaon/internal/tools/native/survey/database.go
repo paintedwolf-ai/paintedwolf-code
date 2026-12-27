@@ -280,7 +280,9 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 			return sourcecatalog.WalkSkip
 		}
 		if path.Base(e.Path) == "__init__.py" {
-			res.markers[path.Dir(e.Path)] = graph.PackageMarkerPresent
+			if dir := path.Dir(e.Path); dir != "." {
+				res.markers[dir] = graph.PackageMarkerPresent
+			}
 		}
 		if selected == "" && e.Path == "go.mod" {
 			res.manifests.goMod = true
@@ -322,7 +324,9 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
 		state := drafts[name]
 		if path.Base(name) == "__init__.py" && state.ID != "" {
-			res.markers[path.Dir(name)] = graph.PackageMarkerPresent
+			if dir := path.Dir(name); dir != "." {
+				res.markers[dir] = graph.PackageMarkerPresent
+			}
 		}
 		if !state.Absent || len(res.files) >= graph.MaxFiles {
 			res.partial = true

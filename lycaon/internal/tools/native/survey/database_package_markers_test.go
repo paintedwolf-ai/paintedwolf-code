@@ -3,6 +3,7 @@ package survey
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolprofiles"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native/internal/testfixture"
 )
 
@@ -339,6 +341,242 @@ func TestPythonPackageMarkerChangeBetweenExactAndWideRevokes(t *testing.T) {
 		testutil.FailErr(t, "remove __init__.py", os.Remove(filepath.Join(dir, "src", "pkg", "__init__.py")))
 		if _, err := src.Load(t.Context(), []string{"definitions"}); !errors.Is(err, graph.ErrRevoked) {
 			t.Fatalf("wide Load after marker removed: err = %v, want graph.ErrRevoked", err)
+		}
+	})
+}
+
+func TestTopLevelInitMarkerDoesNotRevokeReads(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+
+	for _, asDraft := range []bool{false, true} {
+		name := "on_disk"
+		if asDraft {
+			name = "as_draft"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			testutil.FailErr(t, "mkdir pkg", os.MkdirAll(filepath.Join(dir, "pkg"), 0o755))
+			testutil.FailErr(t, "write core.py", os.WriteFile(filepath.Join(dir, "core.py"), []byte("def f(): return 1\n"), 0o600))
+			testutil.FailErr(t, "write pkg/__init__.py", os.WriteFile(filepath.Join(dir, "pkg", "__init__.py"), nil, 0o600))
+			testutil.FailErr(t, "write pkg/sub.py", os.WriteFile(filepath.Join(dir, "pkg", "sub.py"), []byte("def g(): return 2\n"), 0o600))
+			if !asDraft {
+				testutil.FailErr(t, "write top-level __init__.py", os.WriteFile(filepath.Join(dir, "__init__.py"), nil, 0o600))
+			}
+
+			newSource := func(t *testing.T) *graph.Source {
+				t.Helper()
+				tc := testfixture.Context(dir)
+				tc.Identity.ProjectID = "p"
+				if asDraft {
+					tc.Source.EditorDocuments = &databaseDrafts{
+						drafts: map[string]tools.EditorDocumentText{
+							"__init__.py": {
+								ID:       "draft-top-init",
+								Path:     "__init__.py",
+								RootID:   tc.Source.Roots[0].ID,
+								Revision: 1,
+								Text:     "",
+								Dirty:    true,
+								Absent:   true,
+							},
+						},
+					}
+				}
+				_, src := scopedSourceWithOptions(t, dir, tc, testfixture.Boundary(t), defaultLimits)
+				return src
+			}
+
+			// 1. Exact
+			exactSnap, err := newSource(t).LoadPath(t.Context(), []string{"definitions"}, "core.py")
+			testutil.FailErr(t, "exact LoadPath", err)
+			if got := qualifiedFunctionNames(exactSnap.Tables["definitions"], "core.py"); !slices.Equal(got, []string{"core.f"}) {
+				t.Fatalf("exact definitions = %v, want [core.f]", got)
+			}
+
+			// 2. Prefix
+			prefixSnap, err := newSource(t).LoadPrefix(t.Context(), []string{"definitions"}, "pkg/")
+			testutil.FailErr(t, "prefix LoadPrefix", err)
+			if got := qualifiedFunctionNames(prefixSnap.Tables["definitions"], "pkg/sub.py"); !slices.Equal(got, []string{"pkg.sub.g"}) {
+				t.Fatalf("prefix definitions = %v, want [pkg.sub.g]", got)
+			}
+
+			// 3. Wide and wide twice
+			wideSrc := newSource(t)
+			firstWide, err := wideSrc.Load(t.Context(), []string{"definitions"})
+			testutil.FailErr(t, "first wide Load", err)
+			if got := qualifiedFunctionNames(firstWide.Tables["definitions"], "core.py"); !slices.Equal(got, []string{"core.f"}) {
+				t.Fatalf("first wide definitions = %v, want [core.f]", got)
+			}
+			secondWide, err := wideSrc.Load(t.Context(), []string{"definitions", "calls"})
+			testutil.FailErr(t, "second wide Load", err)
+			if got := qualifiedFunctionNames(secondWide.Tables["definitions"], "pkg/sub.py"); !slices.Equal(got, []string{"pkg.sub.g"}) {
+				t.Fatalf("second wide definitions = %v, want [pkg.sub.g]", got)
+			}
+		})
+	}
+}
+
+func TestUncertainPythonFileDoesNotTaintOtherLanguagesOrUnrelatedPythonCalls(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+
+	callPairs := func(rows [][]any) []string {
+		var out []string
+		for _, row := range rows {
+			out = append(out, fmt.Sprintf("%s->%s", row[0], row[1]))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	var got31, got32 []string
+	for _, fillerCount := range []int{28, 29} {
+		pyTotal := fillerCount + 3 // src/pkg/core.py + pylib.py + pyuse.py + fillers
+		t.Run(fmt.Sprintf("python_files=%d", pyTotal), func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(rel, body string) {
+				p := filepath.Join(dir, filepath.FromSlash(rel))
+				testutil.FailErr(t, "mkdir "+rel, os.MkdirAll(filepath.Dir(p), 0o755))
+				testutil.FailErr(t, "write "+rel, os.WriteFile(p, []byte(body), 0o600))
+			}
+			write("src/pkg/__init__.py", "")
+			write("src/pkg/core.py", "def hidden_f(): return 1\n")
+			write("pylib.py", "def py_callee(): return 1\n")
+			write("pyuse.py", "from pylib import py_callee\ndef py_caller(): return py_callee()\n")
+			write("gpkg/a.go", "package gpkg\nfunc GoCallee() {}\n")
+			write("gpkg/b.go", "package gpkg\nfunc GoCaller() { GoCallee() }\n")
+			write("ts/a.ts", "export function tsCallee() { return 1; }\n")
+			write("ts/b.ts", "import { tsCallee } from './a';\nexport function tsCaller() { return tsCallee(); }\n")
+			for i := range fillerCount {
+				write(fmt.Sprintf("filler/m%02d.py", i), "def noop(): return 0\n")
+			}
+
+			tc := testfixture.Context(dir)
+			tc.Identity.ProjectID = "p"
+			v, src := scopedSourceWithOptions(t, dir, tc, testfixture.Boundary(t), defaultLimits)
+			baseFilter := v.Scope.Filter
+			v.Scope.Filter = func(rel string, isDir bool) bool {
+				if rel == "src/pkg/__init__.py" {
+					return false
+				}
+				return baseFilter == nil || baseFilter(rel, isDir)
+			}
+
+			snap, err := src.Load(t.Context(), []string{"definitions", "calls"})
+			testutil.FailErr(t, "wide Load(definitions, calls)", err)
+
+			if defs := qualifiedFunctionNames(snap.Tables["definitions"], "src/pkg/core.py"); len(defs) != 0 {
+				t.Fatalf("src/pkg/core.py definitions = %v, want 0", defs)
+			}
+			pairs := callPairs(snap.Tables["calls"])
+			for _, want := range []string{
+				"gpkg.GoCaller->gpkg.GoCallee",
+				"ts.b.tsCaller->ts.a.tsCallee",
+				"pyuse.py_caller->pylib.py_callee",
+			} {
+				if !slices.Contains(pairs, want) {
+					t.Fatalf("calls = %v, missing %q", pairs, want)
+				}
+			}
+			if pyTotal == 31 {
+				got31 = pairs
+			} else {
+				got32 = pairs
+			}
+		})
+	}
+	if !slices.Equal(got31, got32) {
+		t.Fatalf("calls differ across 32-file threshold:\n 31: %v\n 32: %v", got31, got32)
+	}
+}
+
+func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
+	const packageCount = 2000
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 128 << 20, State: 128 << 20}
+
+	dir := t.TempDir()
+	pkgsDir := filepath.Join(dir, "pkgs")
+	testutil.FailErr(t, "mkdir pkgs", os.MkdirAll(pkgsDir, 0o755))
+	for i := range packageCount {
+		pkgDir := filepath.Join(pkgsDir, fmt.Sprintf("p%04d", i))
+		testutil.FailErr(t, "mkdir pkg", os.Mkdir(pkgDir, 0o755))
+		testutil.FailErr(t, "write init", os.WriteFile(filepath.Join(pkgDir, "__init__.py"), nil, 0o600))
+		if i < 2 {
+			testutil.FailErr(t, "write mod", os.WriteFile(filepath.Join(pkgDir, "a.py"), []byte("def f(): return 1\n"), 0o600))
+		}
+	}
+
+	t.Run("wide_complete_listing_reuses_single_verify_walk", func(t *testing.T) {
+		tc := testfixture.Context(dir)
+		tc.Identity.ProjectID = "p"
+		v, src := scopedSourceWithOptions(t, dir, tc, testfixture.Boundary(t), defaultLimits)
+		baseFilter := v.Scope.Filter
+		markerChecks := 0
+		dirVisits := 0
+		v.Scope.Filter = func(rel string, isDir bool) bool {
+			if isDir {
+				dirVisits++
+			} else if filepath.Base(rel) == "__init__.py" {
+				markerChecks++
+			}
+			return baseFilter == nil || baseFilter(rel, isDir)
+		}
+
+		snap, err := src.Load(t.Context(), []string{"definitions"})
+		testutil.FailErr(t, "wide Load on 2000 packages", err)
+		if got := qualifiedFunctionNames(snap.Tables["definitions"], "pkgs/p0000/a.py"); !slices.Equal(got, []string{"p0000.a.f"}) {
+			t.Fatalf("p0000 definitions = %v, want [p0000.a.f]", got)
+		}
+		// One walk for collectScan, one walk for verifyListings, plus 3 ancestor
+		// marker lookups in resolvePythonPackages (pkgs, pkgs/p0000, pkgs/p0001);
+		// zero verifyMarkers checks across the 2,000 packages.
+		if want := 2*packageCount + 3; markerChecks != want {
+			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + 3 resolvePythonPackages)", markerChecks, want)
+		}
+		if want := 2 * (packageCount + 1); dirVisits != want {
+			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings only)", dirVisits, want)
+		}
+	})
+
+	t.Run("narrow_read_deduplicates_folder_listings", func(t *testing.T) {
+		tc := testfixture.Context(dir)
+		tc.Identity.ProjectID = "p"
+		v, src := scopedSourceWithOptions(t, dir, tc, testfixture.Boundary(t), defaultLimits)
+		baseFilter := v.Scope.Filter
+		markerChecks := 0
+		v.Scope.Filter = func(rel string, isDir bool) bool {
+			if !isDir && filepath.Base(rel) == "__init__.py" {
+				markerChecks++
+			}
+			return baseFilter == nil || baseFilter(rel, isDir)
+		}
+
+		snap0, err := src.LoadPath(t.Context(), []string{"definitions"}, "pkgs/p0000/a.py")
+		testutil.FailErr(t, "first narrow LoadPath", err)
+		if got := qualifiedFunctionNames(snap0.Tables["definitions"], "pkgs/p0000/a.py"); !slices.Equal(got, []string{"p0000.a.f"}) {
+			t.Fatalf("narrow p0000 definitions = %v, want [p0000.a.f]", got)
+		}
+		snap1, err := src.LoadPath(t.Context(), []string{"definitions"}, "pkgs/p0001/a.py")
+		testutil.FailErr(t, "second narrow LoadPath", err)
+		if got := qualifiedFunctionNames(snap1.Tables["definitions"], "pkgs/p0001/a.py"); !slices.Equal(got, []string{"p0001.a.f"}) {
+			t.Fatalf("narrow p0001 definitions = %v, want [p0001.a.f]", got)
+		}
+		// Narrow reads probe only the ancestor dirs of the two files, never the 2,000 packages.
+		if markerChecks > 16 {
+			t.Fatalf("narrow markerChecks = %d, want <= 16 (bounded by path depth)", markerChecks)
+		}
+
+		// Verify dirListingCache lists each ancestor folder at most once across pinned markers.
+		root, err := os.OpenRoot(dir)
+		testutil.FailErr(t, "open root", err)
+		defer func() { _ = root.Close() }()
+		cache := &dirListingCache{}
+		for _, target := range []string{"pkgs/__init__.py", "pkgs/p0000/__init__.py", "pkgs/p0001/__init__.py"} {
+			_, err := lookupRegularFileCached(t.Context(), root, target, cache)
+			testutil.FailErr(t, "lookup "+target, err)
+		}
+		// Only ".", "pkgs", "pkgs/p0000", "pkgs/p0001" — 4 unique folders total.
+		if got := len(cache.entries); got != 4 {
+			t.Fatalf("dirListingCache listed %d folders (%v), want 4", got, cache.entries)
 		}
 	})
 }
