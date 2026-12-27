@@ -405,7 +405,7 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 			parent, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create parent", err)
 			jobID, err := queue.Enqueue(ctx, api.WorkerTask{
-				ParentSessionID: parent.ID, SourceToolCallID: "call-dispatch", SourceArgsDigest: "digest",
+				ParentSessionID: parent.ID, SourceCall: api.WorkerSourceCall{ID: "call-dispatch", ArgsDigest: "digest"},
 				ProjectID: testdbseed.DefaultProjectID, WorkspacePath: t.TempDir(), AgentType: "implementer",
 				Prompt: "Update the report", Brief: "Update the report", Status: api.WorkerStatusPending,
 			})

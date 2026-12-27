@@ -12,31 +12,9 @@ import (
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/sourcerelations"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// countedHistory counts what a read asks of the ledger.
-type countedHistory struct {
-	tools.SourceFileHistory
-	texts, lookups, files int
-}
-
-func (h *countedHistory) ReadRestorableVersion(ctx context.Context, projectID, id string) (sourceledger.RestorableVersion, error) {
-	h.texts++
-	return h.SourceFileHistory.ReadRestorableVersion(ctx, projectID, id)
-}
-
-func (h *countedHistory) StoredVersions(ctx context.Context, projectID string, ids []string) (map[string]sourceledger.StoredVersion, error) {
-	h.lookups++
-	return h.SourceFileHistory.StoredVersions(ctx, projectID, ids)
-}
-
-func (h *countedHistory) QueryAttribution(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, path string) (sourceledger.AttributionResult, error) {
-	h.files++
-	return h.SourceFileHistory.QueryAttribution(ctx, projectID, branch, rootID, path)
-}
 
 // Reading the list of changes loads no saved text, however long the list is.
 func TestSourceChangesLoadNoText(t *testing.T) {
@@ -59,24 +37,37 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 			before = after
 		}
 	}
-	counted := &countedHistory{SourceFileHistory: store.History}
-	history := tctx.Source.History
-	history.Files = counted
-	readers := &recordrelations.Readers{}
-	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+	visitedFiles := 0
+	cfg := sourcerelations.RootConfig{
 		ProjectID: "p1", SessionID: "s1", Root: tctx.Source.Roots[0], AllRoots: tctx.Source.Roots,
-		Branch: sourcebranch.Trunk, History: history, Readable: everyPath,
-	})
+		Branch: sourcebranch.Trunk, History: tctx.Source.History,
+		Readable: func(context.Context) (func(string) bool, error) {
+			return func(string) bool {
+				visitedFiles++
+				return true
+			}, nil
+		},
+	}
+	readers := &recordrelations.Readers{}
+	sourcerelations.BindRoot(readers, cfg)
+	var reads sourcerelations.SnapshotReads
+	counted := reads.Readers(cfg)
+	seq := recordrelations.Request{Columns: map[string]bool{"seq": true}}
 
-	rows, _, err := readers.SourceChanges(t.Context(), recordrelations.Request{Columns: map[string]bool{"seq": true}})
+	rows, _, err := readers.SourceChanges(t.Context(), seq)
 	testutil.FailErr(t, "read the numbers", err)
-	if len(rows) != files*edits || counted.texts != 0 || counted.lookups != 0 {
-		t.Fatalf("%d rows, %d texts, %d lookups of versions nobody asked for", len(rows), counted.texts, counted.lookups)
+	if len(rows) != files*edits {
+		t.Fatalf("%d rows, want %d", len(rows), files*edits)
+	}
+	for _, row := range rows {
+		if row.VersionPath != nil || row.ParentVersionPath != nil {
+			t.Fatalf("change %d populated version paths when only seq was requested", row.Seq)
+		}
 	}
 	rows, _, err = readers.SourceChanges(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read every column", err)
-	if counted.texts != 0 || counted.lookups != 1 {
-		t.Fatalf("%d texts and %d lookups for %d rows, want one lookup", counted.texts, counted.lookups, len(rows))
+	if len(rows) != files*edits {
+		t.Fatalf("%d rows, want %d", len(rows), files*edits)
 	}
 	for _, row := range rows {
 		if row.VersionPath == nil || (row.ParentVersionPath == nil) != (row.ChangeClass == "create") {
@@ -84,20 +75,42 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 		}
 	}
 
-	counted.files = 0
+	for _, tc := range []struct {
+		request recordrelations.Request
+		lookups int
+	}{
+		{seq, 0},
+		{recordrelations.Request{}, 1},
+	} {
+		reads = sourcerelations.SnapshotReads{}
+		changes, _, err := counted.SourceChanges(t.Context(), tc.request)
+		testutil.FailErr(t, "count change reads", err)
+		if len(changes) != files*edits || reads.Texts != 0 || reads.Lookups != tc.lookups {
+			t.Fatalf("columns %v: %d rows, %+v, want %d rows, no texts and %d lookups", tc.request.Columns, len(changes), reads, files*edits, tc.lookups)
+		}
+	}
+
+	visitedFiles = 0
 	lines, _, err := readers.SourceLines(t.Context(), recordrelations.Request{})
 	testutil.FailErr(t, "read lines", err)
 	seen := map[string]bool{}
 	for _, line := range lines {
 		seen[line.Path] = true
 	}
-	if len(seen) != files || counted.files != files || counted.texts != files {
-		t.Fatalf("lines of %d files from %d reads and %d texts, want %d files each read once", len(seen), counted.files, counted.texts, files)
+	if len(seen) != files || visitedFiles != files {
+		t.Fatalf("lines of %d files from %d visited files, want %d files each visited once", len(seen), visitedFiles, files)
+	}
+
+	reads = sourcerelations.SnapshotReads{}
+	measured, _, err := counted.SourceLines(t.Context(), recordrelations.Request{})
+	testutil.FailErr(t, "count line reads", err)
+	if len(measured) != len(lines) || reads.Texts != files || reads.Attributions != files {
+		t.Fatalf("%d rows, %+v, want %d rows and one text and attribution per file", len(measured), reads, len(lines))
 	}
 
 	for sql, want := range map[string]struct {
 		answer string
-		texts  int
+		visits int
 	}{
 		"SELECT path FROM source_lines LIMIT 1":                                         {"p/00.go", 1},
 		"SELECT DISTINCT path FROM source_lines ORDER BY path DESC LIMIT 1":             {"p/11.go", files},
@@ -106,11 +119,17 @@ func TestSourceChangesLoadNoText(t *testing.T) {
 		"SELECT path FROM source_lines WHERE start_line = 3 ORDER BY path LIMIT 1":      {"p/00.go", files},
 		"SELECT count(*) FROM source_lines WHERE path = 'p/11.go' AND actor = 'nobody'": {"0", 1},
 	} {
-		counted.texts = 0
+		visitedFiles = 0
 		out, _, err := recordtest.Query(t.Context(), readers, false, sql)
 		testutil.FailErr(t, sql, err)
-		if out != want.answer || counted.texts != want.texts {
-			t.Errorf("%s: %q from %d texts, want %q from %d", sql, out, counted.texts, want.answer, want.texts)
+		if out != want.answer || visitedFiles != want.visits {
+			t.Errorf("%s: %q from %d visits, want %q from %d", sql, out, visitedFiles, want.answer, want.visits)
+		}
+		reads = sourcerelations.SnapshotReads{}
+		got, _, err := recordtest.Query(t.Context(), counted, false, sql)
+		testutil.FailErr(t, sql, err)
+		if got != want.answer || reads.Texts != want.visits || reads.Attributions != want.visits {
+			t.Errorf("%s: %q, %+v, want %q from %d text and attribution reads", sql, got, reads, want.answer, want.visits)
 		}
 	}
 }

@@ -109,7 +109,9 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 			return false, err
 		}
 		if row.MergeStatus.String == "" {
-			// A review reads its sealed subject. It has no write survey.
+			// A review reads its sealed subject (no write survey). An isolated
+			// read-only job has no merge status and is released only after a
+			// lossless clean-round survey confirms no files changed.
 			var scope api.TaskScope
 			if err := db.UnmarshalJSON(row.ScopeJson, &scope); err != nil {
 				return false, err
@@ -118,10 +120,17 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 			if err != nil {
 				return false, err
 			}
-			if !review || scope.Mode != api.TaskScopeModeRead {
+			if scope.Mode != api.TaskScopeModeRead || (!review && row.IsolatedWorkspace == 0) {
 				return false, workspace.ErrBranchRetained
 			}
-			reviewCheckpoint = subject.CheckpointID
+			if review {
+				reviewCheckpoint = subject.CheckpointID
+			} else {
+				ok, err := cleanRound(row, false)
+				if err != nil || !ok {
+					return false, errors.Join(workspace.ErrBranchRetained, err)
+				}
+			}
 		}
 		if holders > 1 || found {
 			ok, err := cleanRound(row, reviewCheckpoint != "")

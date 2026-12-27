@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,6 +87,20 @@ func FormatFindingID(rootSession string, seq int64) string {
 	return fmt.Sprintf("%s:%d", strings.TrimSpace(rootSession), seq)
 }
 
+// ParseFindingID parses a finding_id produced by FormatFindingID for rootSession.
+func ParseFindingID(rootSession, findingID string) (int64, bool) {
+	prefix := strings.TrimSpace(rootSession) + ":"
+	raw, ok := strings.CutPrefix(findingID, prefix)
+	if !ok || raw == "" {
+		return 0, false
+	}
+	seq, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || seq <= 0 {
+		return 0, false
+	}
+	return seq, true
+}
+
 // announceTx enqueues one finding's update in the transaction that inserts it.
 func (s *SQLStore) announceTx(ctx context.Context, tx *sql.Tx, projectID, rootSession string, seq int64) error {
 	if seq < 1 {
@@ -104,56 +119,78 @@ func (s *SQLStore) announceTx(ctx context.Context, tx *sql.Tx, projectID, rootSe
 	return nil
 }
 
+func (s *SQLStore) recentPage(ctx context.Context, key, excludeAgent string, afterID int64, pageLimit int, since time.Time) ([]Finding, error) {
+	if since.IsZero() {
+		rows, err := s.queries.ListFindingsAfterID(ctx, db.ListFindingsAfterIDParams{
+			SessionID: key, ID: afterID, ExcludeAgent: excludeAgent, PageLimit: int64(pageLimit),
+		})
+		if err != nil {
+			return nil, err
+		}
+		scanned := make([]Finding, 0, len(rows))
+		for _, row := range rows {
+			scanned = append(scanned, findingFromRow(row.ID, row.Agent, row.Summary, row.Ref, row.Body, row.CreatedAt))
+		}
+		return scanned, nil
+	}
+	rows, err := s.queries.ListFindingsSinceAfterID(ctx, db.ListFindingsSinceAfterIDParams{
+		SessionID:    key,
+		CreatedAt:    timelayout.Format(since.UTC()),
+		ExcludeAgent: excludeAgent,
+		ID:           afterID,
+		PageLimit:    int64(pageLimit),
+	})
+	if err != nil {
+		return nil, err
+	}
+	scanned := make([]Finding, 0, len(rows))
+	for _, row := range rows {
+		scanned = append(scanned, findingFromRow(row.ID, row.Agent, row.Summary, row.Ref, row.Body, row.CreatedAt))
+	}
+	return scanned, nil
+}
+
 func (s *SQLStore) Recent(ctx context.Context, sessionID, excludeAgent string, afterID int64, limit int, since time.Time) ([]Finding, int64, error) {
 	if s == nil || s.queries == nil {
 		return nil, afterID, fmt.Errorf("findings store not configured")
 	}
 	key := strings.TrimSpace(sessionID)
-	pageLimit := limit
-	if pageLimit <= 0 {
-		pageLimit = defaultHistoryLimit
-	}
-
-	var scanned []Finding
-	if since.IsZero() {
-		rows, err := s.queries.ListFindingsAfterID(ctx, db.ListFindingsAfterIDParams{
-			SessionID: key, ID: afterID, ExcludeAgent: strings.TrimSpace(excludeAgent), PageLimit: int64(pageLimit),
-		})
-		if err != nil {
-			return nil, afterID, err
-		}
-		scanned = make([]Finding, 0, len(rows))
-		for _, row := range rows {
-			scanned = append(scanned, findingFromRow(row.ID, row.Agent, row.Summary, row.Ref, row.Body, row.CreatedAt))
-		}
-	} else {
-		rows, err := s.queries.ListFindingsSinceAfterID(ctx, db.ListFindingsSinceAfterIDParams{
-			SessionID:    key,
-			CreatedAt:    timelayout.Format(since.UTC()),
-			ExcludeAgent: strings.TrimSpace(excludeAgent),
-			ID:           afterID,
-			PageLimit:    int64(pageLimit),
-		})
-		if err != nil {
-			return nil, afterID, err
-		}
-		scanned = make([]Finding, 0, len(rows))
-		for _, row := range rows {
-			scanned = append(scanned, findingFromRow(row.ID, row.Agent, row.Summary, row.Ref, row.Body, row.CreatedAt))
-		}
-	}
-
 	excludeAgent = strings.TrimSpace(excludeAgent)
+	if limit > 0 {
+		scanned, err := s.recentPage(ctx, key, excludeAgent, afterID, limit, since)
+		if err != nil {
+			return nil, afterID, err
+		}
+		var out []Finding
+		for _, f := range scanned {
+			if len(out) >= limit {
+				break
+			}
+			afterID = max(afterID, f.ID)
+			if excludeAgent != "" && f.Agent == excludeAgent {
+				continue
+			}
+			out = append(out, f)
+		}
+		return out, afterID, nil
+	}
+
 	var out []Finding
-	for _, f := range scanned {
-		if limit > 0 && len(out) >= limit {
+	for {
+		scanned, err := s.recentPage(ctx, key, excludeAgent, afterID, findingsPageSize, since)
+		if err != nil {
+			return nil, afterID, err
+		}
+		for _, f := range scanned {
+			afterID = max(afterID, f.ID)
+			if excludeAgent != "" && f.Agent == excludeAgent {
+				continue
+			}
+			out = append(out, f)
+		}
+		if len(scanned) < findingsPageSize {
 			break
 		}
-		afterID = max(afterID, f.ID)
-		if excludeAgent != "" && f.Agent == excludeAgent {
-			continue
-		}
-		out = append(out, f)
 	}
 	return out, afterID, nil
 }
@@ -162,13 +199,13 @@ func (s *SQLStore) List(ctx context.Context, sessionID string, max int) ([]Findi
 	if s == nil || s.queries == nil {
 		return nil, fmt.Errorf("findings store not configured")
 	}
-	limit := max
-	if limit <= 0 {
-		limit = defaultHistoryLimit
+	if max <= 0 {
+		out, _, err := s.Recent(ctx, sessionID, "", 0, 0, time.Time{})
+		return out, err
 	}
 	rows, err := s.queries.ListRecentFindings(ctx, db.ListRecentFindingsParams{
 		SessionID: strings.TrimSpace(sessionID),
-		Limit:     int64(limit),
+		Limit:     int64(max),
 	})
 	if err != nil {
 		return nil, err

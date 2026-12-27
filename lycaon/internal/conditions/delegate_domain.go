@@ -11,8 +11,8 @@ import (
 // WorkerCycleIdle reports whether no pending/running jobs remain (excluding completingJobID).
 type WorkerCycleIdle func(projectID, sessionID, completingJobID string) (bool, error)
 
-// ChildRunStatusReader returns the latest child run's status, empty without one.
-type ChildRunStatusReader func(ctx context.Context, parentRunID string) (string, error)
+// ChildRunStatusReader returns the status of childRunID, empty if not found.
+type ChildRunStatusReader func(ctx context.Context, childRunID string) (string, error)
 
 // RegisterDelegateDomain registers delegate + subroutine vocabulary evaluators.
 func RegisterDelegateDomain(reg *ConditionRegistry, deps RegistryDeps) error {
@@ -125,9 +125,10 @@ func childRunStatusFromContext(ec EvalContext, deps RegistryDeps) (api.WorkflowR
 	if stamped := strings.TrimSpace(stringVar(nestedMap(ec.Vars, "child_run"), "status")); stamped != "" {
 		return api.WorkflowRunStatus(stamped), nil
 	}
-	if deps.ChildRunStatus == nil || ec.WorkflowRunID == "" {
+	childID := strings.TrimSpace(stringVar(nestedMap(ec.Vars, "child_run"), "id"))
+	if deps.ChildRunStatus == nil || childID == "" {
 		return "", nil
 	}
-	status, err := deps.ChildRunStatus(ec.Ctx, ec.WorkflowRunID)
+	status, err := deps.ChildRunStatus(ec.Ctx, childID)
 	return api.WorkflowRunStatus(strings.TrimSpace(status)), err
 }

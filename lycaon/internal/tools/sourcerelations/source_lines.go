@@ -12,8 +12,8 @@ import (
 )
 
 func (b *rootBinder) readSourceLines(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
-	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
-		return b.lineRows(ctx, req)
+	return readWithWindowGaps(ctx, b, func(view *rootBinder) ([]recordrelations.SourceLinesRow, []recordrelations.Incomplete, error) {
+		return view.lineRows(ctx, req)
 	}, nil)
 }
 

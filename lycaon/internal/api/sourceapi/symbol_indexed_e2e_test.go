@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/search"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	catalogtest "github.com/lycaon/lycaon/internal/testsetup/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workcount"
@@ -55,6 +57,9 @@ func TestSourceAPIColdToWarmDeclarationTransitionWithoutPrewarming(t *testing.T)
 	reg := projecttest.NewRegistry(t)
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 	testutil.FailErr(t, "create project", err)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release root", sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), p.Roots[0].Path))
+	})
 	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
 
 	exec := NewSymbolExecutor(reg)
@@ -166,6 +171,9 @@ func indexedSymbolLeg(t *testing.T, content, query string, caseSensitive bool) (
 	reg := projecttest.NewRegistry(t)
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 	testutil.FailErr(t, "create project", err)
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release root", sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), p.Roots[0].Path))
+	})
 	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}))
 	return NewSymbolExecutor(reg), &search.SymbolPlanLeg{
 		Name:   query,
@@ -337,6 +345,9 @@ func TestSymbolSearchBrokenFileWarmsOnceAndRescansAfterChange(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), reg, root)
 	testutil.FailErr(t, "create project", err)
 	catRoot := sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path}
+	t.Cleanup(func() {
+		testutil.FailErr(t, "release root", sourcecatalog.Process().Trees.ReleaseTreeRoot(context.Background(), catRoot.Path))
+	})
 	testutil.FailErr(t, "await index", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catRoot))
 
 	walks := workcount.For("catalog_declaration_tree_walks")
@@ -359,12 +370,6 @@ func TestSymbolSearchBrokenFileWarmsOnceAndRescansAfterChange(t *testing.T) {
 		},
 	}
 
-	// Search 1 triggers a single background scan; no rows are read for that background scan.
-	rep1, err := exec.Run(t.Context(), leg)
-	testutil.FailErr(t, "first search", err)
-	if len(rep1.Hits) != 1 {
-		t.Fatalf("first search hits = %d, want 1", len(rep1.Hits))
-	}
 	warmCheck := sourcecatalog.DeclarationQuery{
 		ProjectID: p.ID,
 		Root:      catRoot,
@@ -373,10 +378,32 @@ func TestSymbolSearchBrokenFileWarmsOnceAndRescansAfterChange(t *testing.T) {
 		Extractor: projectsource.DefaultDeclarationExtractor(),
 		WarmOnly:  true,
 	}
-	testutil.WaitFor(t, "first background scan settles on parse error", func() bool {
-		res, qErr := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), warmCheck)
-		return qErr == nil && res.Incomplete && !res.ScanCouldHelp() && scanCount()-baseScans == 1
-	})
+	awaitWarmEnd := func(step string) declindex.DeclarationResult {
+		t.Helper()
+		var last declindex.DeclarationResult
+		testutil.WaitFor(t, step, func() bool {
+			res, qErr := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), warmCheck)
+			testutil.FailErr(t, step, qErr)
+			last = res
+			return !slices.Contains(res.IncompleteReasons, declindex.ReasonWarming)
+		})
+		return last
+	}
+
+	// Search 1 triggers a single background scan; no rows are read for that background scan.
+	rep1, err := exec.Run(t.Context(), leg)
+	testutil.FailErr(t, "first search", err)
+	if len(rep1.Hits) != 1 {
+		t.Fatalf("first search hits = %d, want 1", len(rep1.Hits))
+	}
+	res := awaitWarmEnd("first background scan finishes")
+	if gotScans := scanCount() - baseScans; gotScans != 1 {
+		t.Fatalf("first background scan count = %d, want 1", gotScans)
+	}
+	if !res.Incomplete || res.ScanCouldHelp() {
+		t.Fatalf("after parse error: incomplete=%v scanCouldHelp=%v reasons=%v, want incomplete=true scanCouldHelp=false",
+			res.Incomplete, res.ScanCouldHelp(), res.IncompleteReasons)
+	}
 	if gotExamined := examined.Count(catRoot.ID) - baseExamined; gotExamined != 0 {
 		t.Fatalf("background scan examined %d rows before warm queries, want 0", gotExamined)
 	}
@@ -387,6 +414,7 @@ func TestSymbolSearchBrokenFileWarmsOnceAndRescansAfterChange(t *testing.T) {
 	if len(rep2.Hits) != 1 {
 		t.Fatalf("second search hits = %d, want 1", len(rep2.Hits))
 	}
+	awaitWarmEnd("no background scan after second search")
 	if gotScans := scanCount() - baseScans; gotScans != 1 {
 		t.Fatalf("second search on unchanged broken file ran %d scans, want 1", gotScans)
 	}
@@ -395,14 +423,18 @@ func TestSymbolSearchBrokenFileWarmsOnceAndRescansAfterChange(t *testing.T) {
 	testutil.FailErr(t, "fix broken.go", os.WriteFile(brokenPath,
 		[]byte("package p\n\nfunc BrokenFolderTargetFixed() {}\n"), 0o600))
 	sourcecatalog.Process().InvalidateRoot(catRoot.Path, "broken.go")
+	testutil.FailErr(t, "await index after fix", catalogtest.AwaitIndex(t.Context(), sourcecatalog.Process(), p.ID, catRoot))
 
 	_, err = exec.Run(t.Context(), leg)
 	testutil.FailErr(t, "third search after file change", err)
-	testutil.WaitFor(t, "third search triggers one more scan and warms", func() bool {
-		if scanCount()-baseScans != 2 {
-			return false
-		}
-		rep, rErr := exec.Run(t.Context(), leg)
-		return rErr == nil && len(rep.Hits) == 2 && rep.Symbol.FilesOutlined == 0
-	})
+	awaitWarmEnd("second background scan finishes")
+	if gotScans := scanCount() - baseScans; gotScans != 2 {
+		t.Fatalf("third search scan count = %d, want 2", gotScans)
+	}
+	rep4, err := exec.Run(t.Context(), leg)
+	testutil.FailErr(t, "warm search after fix", err)
+	if len(rep4.Hits) != 2 || rep4.Symbol.FilesOutlined != 0 {
+		t.Fatalf("warm search after fix: hits=%d filesOutlined=%d, want 2 hits with 0 outlined",
+			len(rep4.Hits), rep4.Symbol.FilesOutlined)
+	}
 }

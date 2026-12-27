@@ -225,7 +225,7 @@ func (m *Cards) ProjectOccurrence(ctx context.Context, parentID, jobID, occurren
 			in.Brief = task.Brief
 			in.ChildSessionID = task.ChildSessionID
 			// Terminal delivery retries until the original tool response is persisted.
-			in.ToolCallID = task.SourceToolCallID
+			in.ToolCallID = task.SourceCall.ID
 		}
 		if err := m.Ensure(ctx, parentID, in); err != nil {
 			return err
