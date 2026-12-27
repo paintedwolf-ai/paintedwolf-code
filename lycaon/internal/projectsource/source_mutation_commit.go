@@ -82,7 +82,7 @@ func commitSourceMutationTxWithCache(ctx context.Context, tx *sql.Tx, row *sourc
 		}
 	}
 	if usesRecoveryMove(&row.Plan) {
-		if err := putBackMoveTx(ctx, tx, &row.Plan); err != nil {
+		if _, err := changeRecoveryMoveTx(ctx, tx, row, completeRestore); err != nil {
 			return nil, err
 		}
 	}
@@ -177,45 +177,6 @@ func sourceMutationPaths(plan sourceMutationPlan) []string {
 	return out
 }
 
-// Only an Undo of an agent discard consumes a recovery slot. Retained
-// manifests and the operating system Trash have no such moving record.
-func usesRecoveryMove(plan *sourceMutationPlan) bool {
-	return plan.Kind == sourcePlanRestore && (plan.EntryRecoveryKey != "" ||
-		(plan.Disposal == sourceDisposalDiscard && plan.NativeTrash != nil))
-}
-
-func matchingRecoveryMove(restore *sourceMutationPlan, row *sourceMutationRow) bool {
-	return row != nil && restore.NativeTrash != nil && restore.HistoryTransition == "undo" &&
-		validRecoveryMove(row) && moveHistoryID(row) == restore.HistoryEntryID &&
-		(row.ID == restore.HistoryEntryID || row.Plan.HistoryTransition == "redo") &&
-		row.ProjectID == restore.ProjectID && row.Plan.RootID == restore.RootID &&
-		row.Plan.Path == restore.Path && row.ID == restore.NativeTrash.RecoveryKey &&
-		row.Plan.NativeTrash.Receipt == restore.NativeTrash.Receipt
-}
-
-func putBackMoveTx(ctx context.Context, tx *sql.Tx, plan *sourceMutationPlan) error {
-	if plan.NativeTrash == nil {
-		return ErrSourceHistoryChanged
-	}
-	move, _, err := loadSourceMutation(ctx, tx, plan.NativeTrash.RecoveryKey)
-	if err != nil {
-		return err
-	}
-	if !matchingRecoveryMove(plan, move) || move.Plan.NativeTrash.PutBack || move.Plan.NativeTrash.Reclaimed {
-		return ErrSourceHistoryChanged
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE source_mutations SET plan_json=json_set(plan_json,'$.native_trash.put_back',json('true')) WHERE id=?`, move.ID)
-	if err != nil {
-		return err
-	}
-	if count, err := result.RowsAffected(); err != nil {
-		return err
-	} else if count != 1 {
-		return ErrSourceHistoryChanged
-	}
-	return nil
-}
-
 // Publish history and both journal outcomes under the same locks. No
 // recorder or filesystem callback runs inside this critical section.
 func (s *sourceSettlement) commitMemory(row *sourceMutationRow, history *sourceHistoryEntry) error {
@@ -226,21 +187,17 @@ func (s *sourceSettlement) commitMemory(row *sourceMutationRow, history *sourceH
 
 	var move *sourceMutationRow
 	if usesRecoveryMove(&row.Plan) {
-		if row.Plan.NativeTrash == nil {
-			return ErrSourceHistoryChanged
-		}
-		move = s.Journal.memory[row.Plan.NativeTrash.RecoveryKey]
-		if !matchingRecoveryMove(&row.Plan, move) || move.Plan.NativeTrash.PutBack || move.Plan.NativeTrash.Reclaimed {
-			return ErrSourceHistoryChanged
+		var err error
+		move, _, err = nextRecoveryMove(row, completeRestore, s.Journal.loadMoveLocked)
+		if err != nil {
+			return err
 		}
 	}
 	if err := s.History.commitSourceHistoryMemoryLocked(row.Plan, history); err != nil {
 		return err
 	}
 	if move != nil {
-		trash := *move.Plan.NativeTrash
-		trash.PutBack = true
-		move.Plan.NativeTrash = &trash
+		s.Journal.memory[move.ID] = move
 	}
 	row.Status, row.Response, row.Error = SourceMutationCommitted, append(json.RawMessage(nil), row.Plan.Response...), ""
 	row.UpdatedAt = time.Now().UTC()

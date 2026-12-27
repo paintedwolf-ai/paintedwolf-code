@@ -234,6 +234,7 @@ type sourceTrashRecovery struct {
 	SizeMeasured   bool                 `json:"size_measured,omitempty"`
 	Reclaiming     bool                 `json:"reclaiming,omitempty"`
 	Reclaimed      bool                 `json:"reclaimed,omitempty"`
+	PuttingBack    string               `json:"putting_back,omitempty"`
 	PutBack        bool                 `json:"put_back,omitempty"`
 }
 
@@ -363,14 +364,30 @@ func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutat
 	if plan.NativeTrash == nil || plan.NativeTrash.Reclaiming || plan.NativeTrash.Reclaimed {
 		return ErrSourceTrashUnavailable
 	}
-	if sourceMutationPathExists(plan.AbsPath) {
+	if usesRecoveryMove(plan) && plan.EffectStarted {
+		// Replay verifies publication. Never relocate a reused slot.
+		return requireSourceIdentity(plan.AbsPath, plan.DestinationIdentity)
+	}
+	if _, err := os.Lstat(plan.AbsPath); err == nil {
 		if !plan.EffectStarted {
 			return ErrSourceExists
 		}
 		return requireSourceIdentity(plan.AbsPath, plan.DestinationIdentity)
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	plan.DestinationIdentity = plan.NativeTrash.Receipt.Identity
-	if err := s.startSourceEffect(ctx, row); err != nil {
+	var kept bool
+	if usesRecoveryMove(plan) {
+		if err := beginSourceEffect(ctx); err != nil {
+			return err
+		}
+		var err error
+		kept, err = s.Journal.recordRestoreStep(ctx, row, startRestore)
+		if err != nil {
+			return err
+		}
+	} else if err := s.startSourceEffect(ctx, row); err != nil {
 		return err
 	}
 	destination := fseffect.Location{Root: plan.RootPath, Rel: filepath.FromSlash(plan.Path)}
@@ -390,6 +407,13 @@ func (s *SourceEffects) restoreNativeTrash(ctx context.Context, row *sourceMutat
 		}
 		if errors.Is(err, fseffect.ErrPostcondition) || os.IsExist(err) {
 			return errors.Join(ErrSourceMutationDiverged, err)
+		}
+		// A previous attempt or a post-rename failure can leave a new
+		// hard link at the same name. Matching identity alone is insufficient.
+		var afterRename *fseffect.PublicationError
+		if kept && !isSourceDivergence(err) && !errors.As(err, &afterRename) &&
+			currentErr == nil && fspath.SameEntryAcrossRestart(plan.DestinationIdentity, current) && os.IsNotExist(publishedErr) {
+			return &restoreRefused{err}
 		}
 	}
 	if err != nil {

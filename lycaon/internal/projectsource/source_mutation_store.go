@@ -104,9 +104,17 @@ func updateSourceMutation(ctx context.Context, executor db.DBTX, row *sourceMuta
 	if err != nil {
 		return err
 	}
-	_, err = executor.ExecContext(ctx, `UPDATE source_mutations SET status=?, response_json=?, error=?, updated_at=?, plan_json=? WHERE id=?`,
+	result, err := executor.ExecContext(ctx, `UPDATE source_mutations SET status=?, response_json=?, error=?, updated_at=?, plan_json=? WHERE id=?`,
 		row.Status, nullableSourceResponse(row.Response), row.Error, row.UpdatedAt.Format(time.RFC3339Nano), string(planJSON), row.ID)
-	return err
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil {
+		return err
+	} else if count != 1 {
+		return ErrSourceHistoryChanged
+	}
+	return nil
 }
 
 func nullableSourceResponse(response json.RawMessage) any {
