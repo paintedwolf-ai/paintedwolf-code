@@ -389,7 +389,7 @@ func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
 		tctx := scanToolContext("sess-1", dirA)
 
 		seedTwoFolderPass(t, store, "pass-corrupt", dirA, dirB, "scan-corrupt-a", "scan-corrupt-b", nil, nil, false)
-		_, err = store.DB().ExecContext(ctx, `UPDATE security_full_passes SET required_roots_json = 'not-json' WHERE id = ?`, "pass-corrupt")
+		_, err = store.DB().ExecContext(ctx, `UPDATE security_full_passes SET required_roots_json = '[{"root_id":"root-a"}]' WHERE id = ?`, "pass-corrupt")
 		testutil.FailErr(t, "corrupt required_roots_json", err)
 
 		if _, err := reg.Run(ctx, "scan_summary", map[string]any{"scan_ids": []any{"scan-corrupt-a"}}, tctx); err == nil {
@@ -408,10 +408,11 @@ func TestScanPackPropagatesRootIDResolutionErrors(t *testing.T) {
 		tctx := scanToolContext("sess-1", dirA)
 
 		seedTwoFolderPass(t, store, "pass-closed", dirA, dirB, "scan-closed-a", "scan-closed-b", nil, nil, false)
-		// Clear assessment_id on the scan so resolvePackRootIDs calls PassIDsForScan,
-		// then drop assessment_scan_bindings so PassIDsForScan returns a SQL error.
-		_, err = store.DB().ExecContext(ctx, `UPDATE scan_run_facts SET assessment_id = '' WHERE scan_id = ?`, "scan-closed-a")
-		testutil.FailErr(t, "clear assessment_id", err)
+		// Remove the pass row so RequiredRootsForPass returns ok=false, forcing
+		// resolvePackRootIDs to call PassIDsForScan, then drop assessment_scan_bindings
+		// so PassIDsForScan returns a SQL error.
+		_, err = store.DB().ExecContext(ctx, `DELETE FROM security_full_passes WHERE id = ?`, "pass-closed")
+		testutil.FailErr(t, "delete full pass", err)
 		_, err = store.DB().ExecContext(ctx, `DROP TABLE assessment_scan_bindings`)
 		testutil.FailErr(t, "drop assessment_scan_bindings", err)
 
