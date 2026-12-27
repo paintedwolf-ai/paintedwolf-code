@@ -267,12 +267,15 @@ func (e earlierFormatBranches) CreateWorkerBranch(_ context.Context, roots []pro
 		return nil, workspace.SandboxLayout{}, err
 	}
 	if err := filepath.WalkDir(roots[0].Path, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || d.IsDir() {
+		if walkErr != nil {
 			return walkErr
 		}
 		rel, err := filepath.Rel(roots[0].Path, path)
 		if err != nil {
 			return err
+		}
+		if d.IsDir() {
+			return os.MkdirAll(filepath.Join(root, rel), 0o750)
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
