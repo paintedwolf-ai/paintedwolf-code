@@ -54,7 +54,12 @@ func TestRecoverySlotsNeedCommittedProof(t *testing.T) {
 						continue
 					}
 					id := fmt.Sprintf("%s-%t", status, receipt)
-					kept[id] = seedRecoverySlot(t, s, p, id, status, receipt)
+					project := p
+					if status == SourceMutationCommitted {
+						project = independentRecoveryProject(t, s)
+						kept["same-project"] = seedRecoverySlot(t, s, project, "same-project", SourceMutationCommitted, true)
+					}
+					kept[id] = seedRecoverySlot(t, s, project, id, status, receipt)
 				}
 			}
 			slot := seedRecoverySlot(t, s, p, "different", SourceMutationCommitted, true)
@@ -63,10 +68,14 @@ func TestRecoverySlotsNeedCommittedProof(t *testing.T) {
 			kept["different"] = slot
 			cleared := seedRecoverySlot(t, s, p, "retired", SourceMutationCommitted, true)
 			for range 2 {
+				var err error
 				if memory {
-					testutil.FailErr(t, "clear memory", reclaimMemoryRecovery(t.Context(), s))
+					err = reclaimMemoryRecovery(t.Context(), s)
 				} else {
-					testutil.FailErr(t, "clear store", reclaimMovedAsideRecovery(t.Context(), s))
+					err = reclaimMovedAsideRecovery(t.Context(), s)
+				}
+				if err == nil {
+					t.Error("missing committed receipt was not reported")
 				}
 			}
 			if _, err := os.Lstat(cleared); !errors.Is(err, os.ErrNotExist) {
