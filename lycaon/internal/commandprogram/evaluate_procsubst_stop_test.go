@@ -16,31 +16,52 @@ type procSubstTestDispatch struct {
 	handlers map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error)
 }
 
-func (d *procSubstTestDispatch) Fork() Dispatch {
-	return &procSubstTestDispatch{Dispatch: d.Dispatch.Fork(), handlers: d.handlers}
+func (d *procSubstTestDispatch) Fork(ctx context.Context) (Dispatch, func(), error) {
+	forked, release, err := d.Dispatch.Fork(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return &procSubstTestDispatch{Dispatch: forked, handlers: d.handlers}, release, nil
 }
 
 func (d *procSubstTestDispatch) Invoke(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
-	if len(req.Fields) > 0 {
-		if h, ok := d.handlers[req.Fields[0].Value]; ok {
-			if req.StreamPreparation != nil {
-				var err error
-				streams, err = req.StreamPreparation.PrepareStreams(ctx)
-				if err != nil {
-					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-				}
-			}
-			return h(ctx, req, streams)
-		}
+	if res, err, ok := d.handle(ctx, req, streams); ok {
+		return res, err
 	}
 	return d.Dispatch.Invoke(ctx, req, streams)
 }
 
+func (d *procSubstTestDispatch) LaunchExternal(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+	if res, err, ok := d.handle(ctx, req, streams); ok {
+		return res, err
+	}
+	return d.Dispatch.LaunchExternal(ctx, req, streams)
+}
+
+func (d *procSubstTestDispatch) handle(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error, bool) {
+	if len(req.Argv) == 0 {
+		return toolcontract.ProducerResult{}, nil, false
+	}
+	h, ok := d.handlers[req.Argv[0].Value]
+	if !ok {
+		return toolcontract.ProducerResult{}, nil, false
+	}
+	if req.StreamPreparation != nil {
+		var err error
+		streams, err = req.StreamPreparation.PrepareStreams(ctx)
+		if err != nil {
+			return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err, true
+		}
+	}
+	res, err := h(ctx, req, streams)
+	return res, err, true
+}
+
 func openFirstProcSubst(req OperationRequest) (io.ReadCloser, error) {
-	if len(req.Fields) < 2 {
+	if len(req.Argv) < 2 {
 		return nil, fmt.Errorf("missing process substitution argument")
 	}
-	sub := req.Fields[1].ProcessSubstitution()
+	sub := req.Argv[1].ProcessSubstitution()
 	if sub == nil {
 		return nil, fmt.Errorf("argument is not a process substitution")
 	}
