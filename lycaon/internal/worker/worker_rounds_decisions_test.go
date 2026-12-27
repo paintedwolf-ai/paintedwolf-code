@@ -1290,6 +1290,11 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 	}
 }
 
+type openWorkflowChecker struct{}
+
+func (openWorkflowChecker) AssertRunnable(context.Context, string) error        { return nil }
+func (openWorkflowChecker) AssertWorkerTask(context.Context, *api.WorkerTask) error { return nil }
+
 // TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter proves
 // that superseding an earlier workflow worker happens inside StartWorkerRound's
 // transaction: a refused start (name taken) or crash before commit leaves the
@@ -1297,6 +1302,7 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *testing.T) {
 	ctx := t.Context()
 	f := roundsNewRoundsFixture(t, 4)
+	f.queue.SetWorkflowDomains(&WorkflowDomains{Runs: openWorkflowChecker{}, Tasks: openWorkflowChecker{}})
 	testdbseed.InsertWorkflowRun(t, f.db, "run-replace", "rounds-coord", testdbseed.DefaultProjectID)
 	f.insertChildSession(t, "replace-old-child", "repo-researcher")
 	oldW, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-old-wf"}, workerrecords.WorkerSpec{
@@ -1390,7 +1396,8 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 		t.Fatalf("attempt-2 after crash before job = %v, want ErrWorkerNotFound", err)
 	}
 
-	// 3. Broken off after tx commits, before ReleaseAdmitted: restart settles attempt-2 to pending and attempt-1 is superseded.
+	// 3. Broken off after tx commits, before ReleaseAdmitted: restart settles
+	// attempt-2 to pending and attempt-1 is superseded.
 	execSQL(`CREATE TEMP TRIGGER wf_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
 	if err := callWF("wf-crash-release", "attempt-2"); err == nil {
 		t.Fatal("workflow replacement succeeded despite wf_crash_before_release")
@@ -1422,6 +1429,7 @@ func TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter(t *tes
 func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.T) {
 	ctx := t.Context()
 	f := roundsNewRoundsFixture(t, 4)
+	f.queue.SetWorkflowDomains(&WorkflowDomains{Runs: openWorkflowChecker{}, Tasks: openWorkflowChecker{}})
 	testdbseed.InsertWorkflowRun(t, f.db, "run-planned", "rounds-coord", testdbseed.DefaultProjectID)
 	planned, err := f.records.CreateWorker(ctx, f.coord, workerrecords.Op{ID: "create-planned-leg"}, workerrecords.WorkerSpec{
 		Name: "planned-leg", AgentType: "repo-researcher", ScopeMode: workerrecords.ScopeRead,
@@ -1489,7 +1497,8 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 		t.Fatalf("planned worker rounds after failed start = %d, want 0", len(rounds))
 	}
 
-	// 2. Broken off after tx commits, before ReleaseAdmitted: restart releases job with updated charter.
+	// 2. Broken off after tx commits, before ReleaseAdmitted: restart releases
+	// the job with the updated charter.
 	execSQL(`CREATE TEMP TRIGGER plan_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
 	if err := callPlanned("plan-call-2", "committed updated goal"); err == nil {
 		t.Fatal("planned worker start succeeded despite plan_crash_before_release")
@@ -1568,7 +1577,8 @@ func TestInstructWorkerStartBrokenOffLeavesExactBeforeOrAfter(t *testing.T) {
 		t.Fatal("previous result was accounted despite failed instruct")
 	}
 
-	// 2. Broken off after StartRound commits, before ReleaseAdmitted: restart releases round 2 and preserves accounting.
+	// 2. Broken off after StartRound commits, before ReleaseAdmitted: restart
+	// releases round 2 and preserves accounting.
 	execSQL(`CREATE TEMP TRIGGER inst_crash_before_release BEFORE UPDATE ON worker_jobs BEGIN SELECT RAISE(ABORT, 'process died before release'); END;`)
 	if _, _, err := f.runTool(t, InstructWorkerTool, "inst-crash-2", map[string]any{
 		"worker": "steady", "instructions": "continue work committed",
