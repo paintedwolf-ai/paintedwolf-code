@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -57,15 +58,12 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 	if !found || task == nil {
 		return tctx, fmt.Errorf("%w: job not found", ErrTaskUnavailable)
 	}
-	// A write worker claims its branch; a reviewer its view of the subject.
-	needsFolder := task.EffectiveScope().IsWrite()
-	if !needsFolder && m.branches != nil {
-		needsFolder, err = m.branches.ReviewsWorker(ctx, task)
-		if err != nil {
-			return tctx, fmt.Errorf("read worker round: %w", err)
-		}
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return tctx, fmt.Errorf("%w: workspace kind unreadable", ErrTaskUnavailable)
 	}
-	if strings.TrimSpace(task.WorkspaceRoot) == "" && (needsFolder || task.ReviewOf != "") {
+	needsFolder := kind == api.WorkerWorkspaceKindOwnFolder || kind == api.WorkerWorkspaceKindReviewedState
+	if strings.TrimSpace(task.WorkspaceRoot) == "" && needsFolder {
 		if m.branches == nil {
 			return tctx, fmt.Errorf("worker branch claim not available")
 		}
@@ -272,7 +270,7 @@ func (m *Service) EnsureBranch(ctx context.Context, tctx tools.ToolContext) (too
 	}
 	root := strings.TrimSpace(task.WorkspaceRoot)
 	if root == "" {
-		if task.EffectiveScope().IsWrite() || task.ReviewOf != "" {
+		if workerrecords.WorkspaceKindOf(task) != api.WorkerWorkspaceKindProject {
 			return tctx, fmt.Errorf("worker branch claim returned empty root")
 		}
 		tctx.Source.SourceWorkspaceKind = api.SourceWorkspaceKindProject

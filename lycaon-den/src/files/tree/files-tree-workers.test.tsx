@@ -746,6 +746,7 @@ describe("FilesTree Workers section UI", () => {
       agent_type: "implementer",
       status: "running",
       scope: { mode: "write" },
+      workspace_kind: "own_folder",
       created_at: "2026-12-01T00:00:00Z",
     };
     const { unmount } = render(() => (
@@ -782,6 +783,7 @@ describe("FilesTree Workers section UI", () => {
       agent_type: "explorer",
       status: "running",
       scope: { mode: "read" },
+      workspace_kind: "project",
       created_at: "2026-12-01T00:00:00Z",
     };
     const { unmount } = render(() => (
@@ -819,6 +821,7 @@ describe("FilesTree Workers section UI", () => {
       label: "Audit imports",
       id: "job-show",
       scope: { mode: "write" },
+      workspace_kind: "own_folder",
       worker_record_id: "rec-show",
       worker_name: "Audit imports",
       round: 1,
@@ -978,6 +981,7 @@ describe("FilesTree Workers section UI", () => {
       label: "Cleared worker",
       id: "job-show-cleared",
       scope: { mode: "write" },
+      workspace_kind: "own_folder",
       worker_record_id: "rec-show-cleared",
       worker_name: "Cleared worker",
       round: 1,

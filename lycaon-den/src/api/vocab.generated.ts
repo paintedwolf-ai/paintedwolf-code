@@ -321,6 +321,7 @@ import type {
   WorkerStatus,
   WorkerSummaryStatus,
   WorkerWorkspaceChangeKind,
+  WorkerWorkspaceKind,
   WorkerWorkspaceState,
   WorkflowBoundaryKind,
   WorkflowEventKind,
@@ -3337,6 +3338,13 @@ export const WORKER_WORKSPACE_CHANGE_KIND = {
   CHANGED: "changed",
   RENAMED: "renamed",
 } as const satisfies Record<string, WorkerWorkspaceChangeKind>;
+
+export const WORKER_WORKSPACE_KIND = {
+  PROJECT: "project",
+  OWN_FOLDER: "own_folder",
+  REVIEWED_STATE: "reviewed_state",
+  UNREADABLE: "unreadable",
+} as const satisfies Record<string, WorkerWorkspaceKind>;
 
 export const WORKER_WORKSPACE_STATE = {
   PREPARING: "preparing",

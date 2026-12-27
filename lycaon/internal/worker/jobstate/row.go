@@ -24,40 +24,45 @@ func (reader Reader) ForClaim(ctx context.Context, database db.DBTX, r db.Worker
 
 func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJobs, claiming bool) (*api.WorkerTask, error) {
 	task := api.WorkerTask{
-		ID:                r.ID,
-		ProjectID:         r.ProjectID,
-		WorkspacePath:     r.WorkspacePath,
-		ExecutionTarget:   api.ExecutionTarget(r.ExecutionTarget),
-		AgentType:         r.AgentType,
-		Status:            api.WorkerStatus(r.Status),
-		HoldReason:        r.HoldReason,
-		IsolatedWorkspace: r.IsolatedWorkspace != 0,
-		WorkspaceRootID:   db.StringFromNull(r.WorkspaceRootID),
-		OverlayID:         db.StringFromNull(r.OverlayID),
-		DelegationID:      db.StringFromNull(r.DelegationID),
-		LegID:             db.StringFromNull(r.LegID),
-		ParentSessionID:   db.StringFromNull(r.ParentSessionID),
-		SourceCall:        api.WorkerSourceCall{ID: r.SourceToolCallID, ArgsDigest: r.SourceArgsDigest},
-		ChildSessionID:    db.StringFromNull(r.ChildSessionID),
-		WorkflowRunID:     db.StringFromNull(r.WorkflowRunID),
-		WorkflowPhase:     r.WorkflowPhase,
-		WorkflowWorkID:    r.WorkflowWorkID,
-		RunnerID:          db.StringFromNull(r.RunnerID),
-		ClaimedBy:         db.StringFromNull(r.ClaimedBy),
-		ClaimToken:        db.StringFromNull(r.ClaimToken),
-		Attempt:           int(r.Attempt),
-		Prompt:            r.Prompt,
-		Brief:             r.Brief,
-		Error:             db.StringFromNull(r.Error),
+		ID:              r.ID,
+		ProjectID:       r.ProjectID,
+		WorkspacePath:   r.WorkspacePath,
+		ExecutionTarget: api.ExecutionTarget(r.ExecutionTarget),
+		AgentType:       r.AgentType,
+		Status:          api.WorkerStatus(r.Status),
+		HoldReason:      r.HoldReason,
+		WorkerFolders:   api.WorkerFolders{IsolatedWorkspace: r.IsolatedWorkspace != 0},
+		WorkspaceRootID: db.StringFromNull(r.WorkspaceRootID),
+		OverlayID:       db.StringFromNull(r.OverlayID),
+		DelegationID:    db.StringFromNull(r.DelegationID),
+		LegID:           db.StringFromNull(r.LegID),
+		ParentSessionID: db.StringFromNull(r.ParentSessionID),
+		SourceCall:      api.WorkerSourceCall{ID: r.SourceToolCallID, ArgsDigest: r.SourceArgsDigest},
+		ChildSessionID:  db.StringFromNull(r.ChildSessionID),
+		WorkflowRunID:   db.StringFromNull(r.WorkflowRunID),
+		WorkflowPhase:   r.WorkflowPhase,
+		WorkflowWorkID:  r.WorkflowWorkID,
+		RunnerID:        db.StringFromNull(r.RunnerID),
+		ClaimedBy:       db.StringFromNull(r.ClaimedBy),
+		ClaimToken:      db.StringFromNull(r.ClaimToken),
+		Attempt:         int(r.Attempt),
+		Prompt:          r.Prompt,
+		Brief:           r.Brief,
+		Error:           db.StringFromNull(r.Error),
 	}
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
+	unreadable := false
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	var scope api.TaskScope
-	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
-		n := scope.Normalized()
-		task.Scope = &n
+	if r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
+		if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil {
+			n := scope.Normalized()
+			task.Scope = &n
+		} else {
+			unreadable = true
+		}
 	}
 	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
 	var failure api.WorkerFailure
@@ -84,9 +89,15 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := loadWorkerPrerequisites(ctx, database, &task); err != nil {
 		return nil, err
 	}
-	if err := loadWorkerRoundWire(ctx, database, &task, claiming); err != nil {
+	round, roundUnreadable, err := loadWorkerRoundWire(ctx, database, &task, claiming)
+	if err != nil {
 		return nil, err
 	}
+	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{
+		Task:       &task,
+		Round:      round,
+		Unreadable: unreadable || roundUnreadable,
+	}).Kind
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
 	if err != nil {
@@ -127,14 +138,22 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 	return nil
 }
 
-func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {
+func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) (*workerrecords.Round, bool, error) {
 	q := db.New(database)
+	var loadedRound *workerrecords.Round
+	unreadable := false
 	round, err := q.GetWorkerRoundWireByJob(ctx, task.ID)
 	switch {
 	case err == nil:
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		loadedRound = &workerrecords.Round{
+			WorkerID:      round.WorkerRecordID,
+			Ordinal:       round.Ordinal,
+			JobID:         task.ID,
+			ReviewSubject: round.ReviewSubjectJson,
+		}
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
 			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.FileResult, round.AccountedAt))
@@ -143,18 +162,19 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		subject, review, err := workerrecords.DecodeReviewSubject(task.ID, round.ReviewSubjectJson)
 		if err != nil {
 			if claiming {
-				return err
+				return nil, true, err
 			}
+			unreadable = true
 			task.Failure = ReviewFailure(task.Failure, task.Error, err)
 			task.Error = task.Failure.Message
 		} else if review {
 			task.ReviewOf = subject.ResultID
 		}
 	case !db.IsNoRows(err):
-		return err
+		return nil, true, err
 	}
 	if task.Status != api.WorkerStatusWaiting {
-		return nil
+		return loadedRound, unreadable, nil
 	}
 	lease, err := q.GetArmedWorkerWaitLease(ctx, db.NullString(task.ID))
 	switch {
@@ -162,9 +182,9 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.ParkedReason = lease.Reason
 		task.ParkedUntilAt = lease.DeadlineAt
 	case !db.IsNoRows(err):
-		return err
+		return nil, true, err
 	}
-	return nil
+	return loadedRound, unreadable, nil
 }
 
 // ReviewFailure keeps any earlier execution failure alongside the unreadable assignment.

@@ -113,7 +113,6 @@ type WorkerReading struct {
 	ChildSessionID      string
 	AgentType           string
 	ScopeMode           api.TaskScopeMode
-	Isolated            bool
 	Role                workerstate.Role
 	State               workerstate.State
 	Reason              workerstate.Reason
