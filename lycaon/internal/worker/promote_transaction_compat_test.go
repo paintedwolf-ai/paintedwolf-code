@@ -21,8 +21,8 @@ import (
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -172,7 +172,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 		t.Cleanup(func() { testutil.FailErr(t, "close baseline store", baselines.Close()) })
 		branches.SetBaselineStore(baselines)
 		branches.SetWorkerWorkspaceManager(earlierFormatBranches{mgr})
-		svc := &MergeService{Queue: services.Tasks, Branches: branches, Store: services.Promotions, Workspace: mgr, DataDir: state}
+		svc := &MergeService{Queue: services.Tasks, Sessions: services.Tasks, Branches: branches, Store: services.Promotions, Workspace: mgr, DataDir: state}
 		for _, job := range []string{"waiting", "captured"} {
 			t.Run(job, func(t *testing.T) {
 				project := t.TempDir()
