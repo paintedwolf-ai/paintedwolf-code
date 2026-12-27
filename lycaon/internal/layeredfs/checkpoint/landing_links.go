@@ -1,0 +1,76 @@
+package checkpoint
+
+import "github.com/lycaon/lycaon/internal/layeredfs"
+
+// Each name has been checked against its own base and the project. Only
+// existing files and explicit edits contribute a result to the shared inode.
+// A new name for that inode must not decide its contents or permissions.
+func (l *landingPreview) joinHardLinks() {
+	groups := map[string][]int{}
+	var order []string
+	for i, ch := range l.planned {
+		if ch.Action != ActionWriteRegular && ch.Action != ActionReplaceDirWithRegular {
+			continue
+		}
+		group := l.evaluated[ch.Path].entry.Final.HardLinkGroup
+		if group == "" {
+			continue
+		}
+		if len(groups[group]) == 0 {
+			order = append(order, group)
+		}
+		groups[group] = append(groups[group], i)
+	}
+	var conflicts []PromotionConflict
+	for _, group := range order {
+		names := groups[group]
+		result, ok := l.linkResult(names)
+		if !ok {
+			for _, index := range names {
+				at := l.evaluated[l.planned[index].Path]
+				conflict := newConflict(at.entry, at.current, ConflictContentOverlap, overlapMessage)
+				conflict.MetadataConflict = true
+				conflicts = append(conflicts, *conflict)
+			}
+			continue
+		}
+		first := &l.planned[names[0]]
+		result.Path, result.Action, result.HardLinkGroup = first.Path, first.Action, group
+		*first = result
+		for _, index := range names[1:] {
+			link := &l.planned[index]
+			src := result.Path
+			*link = PlannedChange{Path: link.Path, Action: ActionHardLink, HardLinkGroup: group, HardLinkSource: &src, Mode: result.Mode, Xattrs: result.Xattrs}
+		}
+	}
+	l.refuse(conflicts...)
+}
+
+func (l *landingPreview) linkResult(names []int) (PlannedChange, bool) {
+	result := l.planned[names[0]]
+	found, differ, worker := false, false, true
+	for _, index := range names {
+		ch := l.planned[index]
+		at := l.evaluated[ch.Path]
+		origin, ok := l.origins[ch.Path]
+		if !ok {
+			origin = at.entry
+		}
+		resolution, _, _ := entryChoice(l.choices, origin, at.entry)
+		if at.current.Kind != layeredfs.EntryRegular && resolution.Choice != ResolutionManualBytes {
+			continue
+		}
+		worker = worker && resolution.Choice == ResolutionApplyWorker
+		if origin.Base.Kind == layeredfs.EntryAbsent && at.current.Kind == layeredfs.EntryRegular && resolution.Choice != ResolutionApplyWorker {
+			ch.Mode, ch.Xattrs = at.current.Mode, at.current.Xattrs
+		}
+		if found && !sameOutcome(result, ch) {
+			differ = true
+		}
+		result, found = ch, true
+	}
+	if differ && worker {
+		return keptChange(l.evaluated[result.Path].entry), true
+	}
+	return result, !differ
+}
