@@ -139,10 +139,10 @@ WHERE binding.assessment_id = sqlc.arg(pass_id)
 ORDER BY scan.created_at DESC, scan.rowid DESC;
 
 -- One answer per (pass, folder, scanner):
---   'put_back'    - folder already started, and this scanner's claim is still held on scan_series
---   'not_started' - folder has not started yet and an available series still owes a pass
---   'corrupt'     - stored scanners_json or required_roots_json cannot be read
---   'done'        - scan already bound for this scanner, scanner unavailable/missing, or folder started without this scanner
+--   'put_back'    - folder started; claim still held on scan_series
+--   'not_started' - folder not started yet; an available series owes a pass
+--   'corrupt'     - stored scanners_json or required_roots_json unreadable
+--   'done'        - scan bound, scanner missing, or folder started without it
 -- Rows with 'put_back' sort before younger 'not_started' passes.
 -- name: ListFullPassMemberObligations :many
 WITH filter AS (
