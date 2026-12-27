@@ -55,9 +55,8 @@ func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig 
 		return signal{}, err
 	}
 	if s.Background {
-		f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
 		err := f.background(ctx, s)
-		if f.halted(err) {
+		if f.halted(err) && !f.starts.wasHandedOver(statementPlace{f.parent.SourceUnitID, s.Span}) {
 			f.leave(within(s.Command)...)
 		}
 		return signal{}, err
