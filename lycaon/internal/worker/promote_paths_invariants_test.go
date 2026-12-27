@@ -942,6 +942,19 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 		}
 		after := snapshotTree(t, source)
 		if !reflect.DeepEqual(before, after) {
+			dir := promoteTransactionDir(h.service.hostDataDirFor(h.task), h.jobID)
+			evidence, mkErr := os.MkdirTemp("/tmp", "refused-landing-")
+			testutil.FailErr(t, "save evidence", mkErr)
+			t.Logf("failure evidence %s: %v", evidence, err)
+			testutil.FailErr(t, "record failure", os.WriteFile(filepath.Join(evidence, "failure.txt"), []byte(err.Error()), 0600))
+			for name, snap := range map[string]map[string]pathSnapshot{"before": before, "after": after, "worker": worker} {
+				raw, marshalErr := json.Marshal(snap)
+				testutil.FailErr(t, "encode "+name, marshalErr)
+				testutil.FailErr(t, "record "+name, os.WriteFile(filepath.Join(evidence, name+".json"), raw, 0600))
+			}
+			if copyErr := os.CopyFS(filepath.Join(evidence, "transaction"), os.DirFS(dir)); copyErr != nil {
+				t.Logf("copy journal %s: %v", dir, copyErr)
+			}
 			for path := range before {
 				assertPathSnapshotEqual(t, path, before[path], after[path])
 			}
