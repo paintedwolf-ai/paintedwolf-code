@@ -62,7 +62,7 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 						ID: "gate-child-target", Version: "1.0.0", Name: "Gate Child Target",
 						Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "wrong default text"},
 						Phases:   []string{"work", "done"},
-						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 						PhaseDefs: []workflowdef.PhaseDef{
 							{ID: "work", ActivityLabel: "Work", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
 							{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -93,7 +93,7 @@ func TestPhaseEntryGateAcrossRequestStatesAndRestarts(t *testing.T) {
 						ID: wfID, Version: "1.0.0", Name: "Gate Plain",
 						Request:  reqSpec,
 						Phases:   []string{"first", "done"},
-						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+						Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 						PhaseDefs: []workflowdef.PhaseDef{
 							{ID: "first", ActivityLabel: "First", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
 							{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -365,8 +365,9 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				},
 				{
 					ID: "execute", ActivityLabel: "Execute",
-					OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
-					Next:    "done",
+					AdvancePolicy: api.AdvanceWhenGateMetCoordinator,
+					OnEnter:       workflowdef.PhaseOnEnter{PromptCoordinator: true},
+					Next:          "done",
 				},
 				{ID: "done", ActivityLabel: "Done", Terminal: true},
 			},
@@ -387,7 +388,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		defer release()
 		limits.enabled.Store(true)
 		go func() {
-			_, _ = h.Sessions.Manager.Prompt(ctx, sess.ID, "pre-approval question")
+			_, _ = h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "pre-approval question")
 		}()
 		waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancelWait()
@@ -450,20 +451,29 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				h.RegisterManifest(workflowdef.Manifest{
 					ID: "wake-child", Version: "1.0.0", Name: "Wake Child",
 					Phases:   []string{"child_work", "done"},
-					Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+					Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 					PhaseDefs: []workflowdef.PhaseDef{
 						{ID: "child_work", ActivityLabel: "Child Work", Next: "done"},
 						{ID: "done", ActivityLabel: "Done", Terminal: true},
 					},
 				})
+				startAdvancePolicy := api.AdvanceWhenGateMetCoordinator
+				var startGates []string
+				if trigger == "auto_advance" {
+					startAdvancePolicy = api.AdvanceWhenGateMetHost
+					startGates = []string{"hitl_consulted"}
+				}
 				h.RegisterManifest(workflowdef.Manifest{
 					ID: "wake-flow", Version: "1.0.0", Name: "Wake Flow",
 					Phases:   []string{"start", "next_phase", "wait_child", "after_child", "done"},
-					Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+					Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 					PhaseDefs: []workflowdef.PhaseDef{
 						{
 							ID: "start", ActivityLabel: "Start",
-							OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true},
+							AdvancePolicy: startAdvancePolicy,
+							CompleteWhen:  "gates_satisfied",
+							Gates:         startGates,
+							OnEnter:       workflowdef.PhaseOnEnter{PromptCoordinator: true},
 							Transitions: []workflowdef.PhaseTransitionDef{
 								{ID: "to_next", To: "next_phase", Actors: []string{workflowdef.TransitionActorHuman}},
 								{ID: "to_child", To: "wait_child", Actors: []string{workflowdef.TransitionActorHuman}},
@@ -477,6 +487,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						},
 						{
 							ID: "wait_child", ActivityLabel: "Wait Child",
+							AdvancePolicy:  api.AdvanceWhenGateMetHost,
 							InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "wake-child", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
 							InvokeTrigger:  workflowdef.InvokeTriggerPhaseEnter,
 							CompleteWhen:   "gates_satisfied",
@@ -511,6 +522,10 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						WorkflowID: "wake-flow", WorkflowVersion: "1.0.0", Request: "go",
 					})
 					testutil.FailErr(t, "StartHuman", err)
+					vars, vErr := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
+					testutil.FailErr(t, "read vars", vErr)
+					vars = runstate.StampHitlConsulted(vars, "start")
+					testutil.FailErr(t, "satisfy gate", h.Workflows.Manager.Store.State.CommitState(ctx, run, dir, vars))
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 					limits.enabled.Store(true)
@@ -611,7 +626,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "obligation-err-flow", Version: "1.0.0", Name: "Obligation Error Flow",
 			Phases:   []string{"work", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{ID: "work", ActivityLabel: "Work", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
 				{ID: "done", ActivityLabel: "Done", Terminal: true},
