@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -131,15 +132,15 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
 	views := make([]string, len(legs))
 	for i, leg := range legs {
-		layout, err := workspace.LoadBranchLayout(leg.WorkspaceRoot)
+		roots, err := workspace.BranchRootRefs(leg.WorkspaceRoot)
 		if err != nil {
 			return err
 		}
-		for _, root := range layout.Roots {
-			if root.ID == rootID {
-				views[i] = root.Path
-			}
+		root, err := projectroot.ActiveRoot(roots, rootID)
+		if err != nil {
+			return err
 		}
+		views[i] = root.Path
 		if views[i] == "" || views[i] == project {
 			return fmt.Errorf("leg %s lacks a private view of %s", leg.ID, rootID)
 		}
