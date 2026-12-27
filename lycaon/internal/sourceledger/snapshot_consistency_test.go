@@ -53,6 +53,7 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 		Op:             api.SourceChangeOpCreate,
 		Origin:         api.SourceChangeOriginUser,
 		OperationID:    "op-1",
+		ActorLabel:     "original-author",
 		After:          []byte("line1\n"),
 	})
 
@@ -82,10 +83,9 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 	if len(snap.Effects) != 1 || snap.Effects[0].Op != api.SourceChangeOpCreate || snap.Effects[0].Origin != api.SourceChangeOriginUser {
 		t.Fatalf("snapshot saw effects %+v, want only the initial user create", snap.Effects)
 	}
-	for _, c := range snap.Effects[0].Contributors {
-		if c.ActorLabel == "mutated-after-snapshot" {
-			t.Fatalf("snapshot saw post-snapshot author mutation: %+v", snap.Effects[0].Contributors)
-		}
+	contributors := snap.Effects[0].Contributors
+	if len(contributors) != 1 || contributors[0].Origin != api.SourceChangeOriginUser || contributors[0].ActorLabel != "original-author" {
+		t.Fatalf("snapshot contributors = %+v, want the original user", contributors)
 	}
 
 	after, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
@@ -100,7 +100,7 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 	if snap.Ordinal < snap.Effects[0].Ordinal || snap.Ordinal >= after.Effects[1].Ordinal {
 		t.Fatalf("snapshot revision %d does not separate effects %d and %d", snap.Ordinal, snap.Effects[0].Ordinal, after.Effects[1].Ordinal)
 	}
-	if len(after.Effects[0].Contributors) == 0 || after.Effects[0].Contributors[0].ActorLabel != "mutated-after-snapshot" {
+	if len(after.Effects[0].Contributors) != 1 || after.Effects[0].Contributors[0].ActorLabel != "mutated-after-snapshot" {
 		t.Fatalf("post-write snapshot contributors = %+v, want mutated-after-snapshot", after.Effects[0].Contributors)
 	}
 }
@@ -214,17 +214,37 @@ func assertSavedAgentLine(t *testing.T, res AttributionResult) {
 	t.Fatalf("missing agent attribution on line 2: %+v", res.Intervals)
 }
 
+func readerPoolSize(t *testing.T, store *Store) int {
+	t.Helper()
+	database, ok := store.sqlDB.(*db.Store)
+	if !ok {
+		t.Fatalf("expected a pooled ledger fixture, got %T", store.sqlDB)
+	}
+	size := database.Stats().Reader.MaxOpenConnections
+	if size <= 0 {
+		t.Fatalf("expected a bounded reader pool, got %d", size)
+	}
+	return size
+}
+
+func holdAllButOneReader(t *testing.T, ctx context.Context, store *Store) {
+	t.Helper()
+	for range readerPoolSize(t, store) - 1 {
+		tx, err := db.BeginReadSnapshot(ctx, store.sqlDB)
+		testutil.FailErr(t, "hold reader snapshot", err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+	}
+}
+
 func TestQueryAttributionSavedTextNeverDeadlocksReaderPool(t *testing.T) {
 	store, _ := seedSavedTextAttribution(t)
-	const (
-		poolSize = 8
-		callers  = 12
-	)
+	poolSize := readerPoolSize(t, store)
+	callers := poolSize + max(1, poolSize/2)
 
-	var arrived atomic.Int32
+	var arrived atomic.Int64
 	release := make(chan struct{})
 	reader := historyAfterHead(store, func(ctx context.Context) error {
-		if arrived.Add(1) == poolSize {
+		if arrived.Add(1) == int64(poolSize) {
 			close(release)
 		}
 		select {
@@ -256,7 +276,7 @@ func TestQueryAttributionSavedTextNeverDeadlocksReaderPool(t *testing.T) {
 		testutil.FailErr(t, "concurrent QueryAttribution with saved text", res.err)
 		assertSavedAgentLine(t, res.attribution)
 	}
-	if got := arrived.Load(); got != callers {
+	if got := arrived.Load(); got != int64(callers) {
 		t.Fatalf("opened %d read transactions, want %d", got, callers)
 	}
 }
@@ -266,19 +286,7 @@ func TestQueryAttributionSavedTextWithSingleFreeConnection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	const holdCount = 7 // readerOpenConns (8) - 1
-	held := make([]*sql.Tx, 0, holdCount)
-	defer func() {
-		for _, tx := range held {
-			_ = tx.Rollback()
-		}
-	}()
-	for range holdCount {
-		tx, err := db.BeginReadSnapshot(ctx, store.sqlDB)
-		testutil.FailErr(t, "hold reader snapshot", err)
-		held = append(held, tx)
-	}
-
+	holdAllButOneReader(t, ctx, store)
 	res, err := store.History.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
 	testutil.FailErr(t, "QueryAttribution with single free reader connection", err)
 	assertSavedAgentLine(t, res)
@@ -305,24 +313,10 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 		},
 	}))
 
-	// Hold 7 of the 8 reader pool connections so the ReadView has only one
-	// connection available and any nested second-connection attempt would block.
-	const holdCount = 7
-	held := make([]*sql.Tx, 0, holdCount)
-	defer func() {
-		for _, tx := range held {
-			_ = tx.Rollback()
-		}
-	}()
-	for range holdCount {
-		tx, err := db.BeginReadSnapshot(ctx, store.sqlDB)
-		testutil.FailErr(t, "hold reader snapshot", err)
-		held = append(held, tx)
-	}
-
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	holdAllButOneReader(t, callCtx, store)
 	rv, err := store.History.OpenReadView(callCtx)
 	testutil.FailErr(t, "OpenReadView", err)
 	defer func() { _ = rv.Close() }()
