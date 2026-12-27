@@ -157,3 +157,31 @@ func TestUnrecordedSubstitutionEndsTheProgram(t *testing.T) {
 		})
 	}
 }
+
+type interruptedDispatch struct {
+	Dispatch
+	cancel context.CancelFunc
+	cause  error
+	calls  int
+}
+
+func (d *interruptedDispatch) Invoke(ctx context.Context, req OperationRequest, _ Streams) (CallOutcome, error) {
+	d.calls++
+	d.cancel()
+	result := toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}
+	return Produced(result, errors.Join(ctx.Err(), &ResultNotRecorded{
+		ExecutionID: req.Invocation.Identity.ExecutionID, Result: result, Cause: d.cause,
+	}))
+}
+
+func TestCancellationPreservesFailedReceipt(t *testing.T) {
+	f := newEvalFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := &interruptedDispatch{Dispatch: f.ports.Dispatch, cancel: cancel, cause: errors.New("receipt unavailable")}
+	f.ports.Dispatch = d
+	out, err := f.run(t, ctx, "cat input.txt || true; echo unexpected")
+	if out.Stop == nil || out.Stop.Kind != StopInterrupted || d.calls != 1 || !errors.Is(err, context.Canceled) || !errors.Is(err, d.cause) {
+		t.Fatalf("interruption with missing receipt: stop=%+v calls=%d err=%v", out.Stop, d.calls, err)
+	}
+}
