@@ -58,7 +58,7 @@ func TestHTTPCoordinatorBatchThreeTasksAndFollowUpE2E(t *testing.T) {
 		t.Fatalf("coordinator requests = %d want 2 (batch and follow-up)", len(recording.AllRequests()))
 	}
 
-	inFlight, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
+	inFlight, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)
 	if len(inFlight) != 3 {
 		t.Fatalf("in-flight jobs = %d want 3", len(inFlight))
@@ -125,7 +125,7 @@ func TestHTTPCoordinatorBatchWorkersOnPackBoardE2E(t *testing.T) {
 	acceptPromptHTTP(t, h.Server, sess.ID, "HTTP_ROSTER")
 	waitTaskEnqueueCountHTTP(t, h.Server, sess.ID, 2)
 
-	jobs, err := h.Workers.Queue.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
+	jobs, err := h.Workers.Tasks.ListBySession(ctx, sess.ProjectID, sess.ID, api.WorkerStatusPending, api.WorkerStatusRunning)
 	testutil.FailErr(t, "ListBySession", err)
 	wantJobs := map[string]string{}
 	for _, job := range jobs {

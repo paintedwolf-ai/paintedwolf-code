@@ -114,8 +114,10 @@ func checkRecordedRead(
 	if !announced {
 		return
 	}
-	hints := fx.tracker.BuildPromotionPreviewHintsForBinding(VerificationBinding{ObservedSources: []SourceObservation{recorded}})
-	if superseded := current != file.object; superseded != (len(hints) == 1) {
-		t.Errorf("%s: a read of %q reported outdated = %v, want %v", name, *file.object, len(hints) == 1, superseded)
+	freshness := fx.tracker.EvaluateReceiptFreshness(VerificationBinding{
+		ObservedSources: []SourceObservation{recorded}, ReadAttributionCompleteness: CompletenessComplete,
+	}, "")
+	if superseded := current != file.object; superseded != freshness.Stale {
+		t.Errorf("%s: a read of %q reported outdated = %v, want %v", name, *file.object, freshness.Stale, superseded)
 	}
 }

@@ -1,7 +1,10 @@
 package sandbox
 
 import (
+	"context"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // ScopeTokens carries ToolContext-sourced values for scope glob template substitution.
@@ -18,14 +21,13 @@ const (
 
 // ValidScopeTokenValue reports whether v is safe to substitute into a scope glob.
 func ValidScopeTokenValue(v string) bool {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return false
-	}
-	if v == ".." {
+	if !utf8.ValidString(v) || strings.TrimSpace(v) != v || v == "" || v == "." || v == ".." {
 		return false
 	}
 	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
 		switch r {
 		case '/', '\\', '*', '?', '[', ']':
 			return false
@@ -50,20 +52,37 @@ func SubstituteScopeGlobs(patterns []string, tokens ScopeTokens) []string {
 }
 
 func substituteScopeGlob(pattern string, tokens ScopeTokens) (string, bool) {
-	if !strings.Contains(pattern, scopeTokenSelf) && !strings.Contains(pattern, scopeTokenJob) {
+	self, job := strings.Contains(pattern, scopeTokenSelf), strings.Contains(pattern, scopeTokenJob)
+	if self && !ValidScopeTokenValue(tokens.Self) || job && !ValidScopeTokenValue(tokens.Job) {
+		return "", false
+	}
+	// A replacement is one literal segment. Never scan it for a second token.
+	switch {
+	case self && job:
+		return strings.NewReplacer(scopeTokenSelf, tokens.Self, scopeTokenJob, tokens.Job).Replace(pattern), true
+	case self:
+		return strings.ReplaceAll(pattern, scopeTokenSelf, tokens.Self), true
+	case job:
+		return strings.ReplaceAll(pattern, scopeTokenJob, tokens.Job), true
+	default:
 		return pattern, true
 	}
-	if strings.Contains(pattern, scopeTokenSelf) {
-		if !ValidScopeTokenValue(tokens.Self) {
-			return "", false
-		}
+}
+
+// resolvedScope distinguishes an unrestricted declaration from a configured
+// rule set with no usable patterns after invocation token substitution.
+type resolvedScope struct {
+	configured bool
+	patterns   []string
+}
+
+func resolveScope(ctx context.Context, declared []string) resolvedScope {
+	return resolvedScope{
+		configured: len(declared) != 0,
+		patterns:   SubstituteScopeGlobs(declared, ScopeTokensFromContext(ctx)),
 	}
-	if strings.Contains(pattern, scopeTokenJob) {
-		if !ValidScopeTokenValue(tokens.Job) {
-			return "", false
-		}
-	}
-	out := strings.ReplaceAll(pattern, scopeTokenSelf, tokens.Self)
-	out = strings.ReplaceAll(out, scopeTokenJob, tokens.Job)
-	return out, true
+}
+
+func (s resolvedScope) allows(rel string) bool {
+	return !s.configured || matchesScopeGlob(s.patterns, rel)
 }

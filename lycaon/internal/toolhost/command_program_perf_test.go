@@ -271,7 +271,7 @@ func BenchmarkCommandSearch(b *testing.B) {
 // warmCatalog primes captured content before command execution.
 func warmCatalog(tb testing.TB, catalog *sourcecatalog.Catalog, dir string) bool {
 	tb.Helper()
-	snapshot, err := catalog.Observe(tb.Context(), "project", []sourcecatalog.Root{{ID: "r1", Path: dir}})
+	snapshot, _, err := catalog.ObserveWithin(tb.Context(), "project", []sourcecatalog.Root{{ID: "r1", Path: dir}}, time.Minute)
 	testutil.FailErr(tb, "observe fixture", err)
 	observable := true
 	for _, entry := range snapshot.Entries {

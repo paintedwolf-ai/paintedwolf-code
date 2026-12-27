@@ -307,6 +307,9 @@ UPDATE code_scans
 SET guidance_json = ?, ingest_json = ?
 WHERE id = ?;
 
+-- name: GetScanCanonicalPath :one
+SELECT canonical_path FROM code_scans WHERE id = ?;
+
 -- name: GetScanPathsJSON :one
 SELECT paths_json FROM code_scans WHERE id = ?;
 
@@ -420,7 +423,9 @@ INSERT INTO security_assessments (
     sqlc.arg(target_paths_json), sqlc.arg(deleted_paths_json),
     sqlc.arg(trigger), sqlc.arg(created_at)
 )
-ON CONFLICT(id) DO NOTHING;
+ON CONFLICT(id) DO UPDATE SET source_snapshot_id = excluded.source_snapshot_id
+WHERE security_assessments.source_snapshot_id = ''
+  AND security_assessments.canonical_path = excluded.canonical_path;
 
 -- name: GetSecurityAssessmentIdentity :one
 SELECT canonical_path, source_snapshot_id, required_scanners_json, target_kind,

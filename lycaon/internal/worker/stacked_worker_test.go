@@ -45,7 +45,7 @@ func (f *layeredWorkerFixture) completeWithChange(t *testing.T, task *api.Worker
 	if won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"}); err != nil || !won {
 		t.Fatalf("Complete: won=%v err=%v", won, err)
 	}
-	completed, ok := f.queue.Get(task.ID)
+	completed, ok := f.queue.reads.Get(task.ID)
 	if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("completed worker is not pending: %+v", completed)
 	}
@@ -58,7 +58,7 @@ func (f *layeredWorkerFixture) claimChild(t *testing.T, baseID string) *api.Work
 	testutil.FailErr(t, "claim next stacked", err)
 	child, err := f.queue.Branches.ClaimWorkerBranch(t.Context(), id)
 	testutil.FailErr(t, "claim stacked branch", err)
-	next, ok := f.queue.Get(id)
+	next, ok := f.queue.reads.Get(id)
 	if !ok {
 		t.Fatal("stacked job not found")
 	}
@@ -79,7 +79,7 @@ func assertFileHolds(t *testing.T, path, want string) {
 func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T) {
 	fixture := newLayeredWorkerFixture(t, nil)
 	parent := fixture.claim(t)
-	snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot)
+	snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot)
 	if !ok || snap.Adapter.PreparationKind != adapter.PreparationMaterialized {
 		t.Fatalf("expected a materialized parent: %+v", snap)
 	}
@@ -87,7 +87,7 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 		testutil.FailErr(t, "edit parent", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "main.go"), []byte("package parent\n"), 0o644))
 		testutil.FailErr(t, "remove in parent", os.Remove(filepath.Join(parent.WorkspaceRoot, "gone.go")))
 	})
-	_, parentManifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	_, parentManifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "open parent checkpoint", err)
 	if !published || parentManifest.WorkerID != parent.ID {
 		t.Fatal("parent published no checkpoint")
@@ -96,6 +96,12 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	testutil.FailErr(t, "edit parent after seal", os.WriteFile(filepath.Join(parent.WorkspaceRoot, "main.go"), []byte("package later\n"), 0o644))
 
 	child := fixture.claimChild(t, parent.ID)
+	start, err := workspace.RoundStart(t.Context(), child.WorkspaceStateRoot, child.WorkspaceRoot)
+	testutil.FailErr(t, "bind child", err)
+	changes, err := workspace.InspectBranch(t.Context(), child.WorkspaceRoot, workspace.SettleBranch, workspace.BranchEvidence{StateRoot: child.WorkspaceStateRoot, StartCheckpointID: start})
+	if err != nil || len(changes.Paths) != 0 {
+		t.Fatalf("counted the parent as child work: %v, %v", changes.Paths, err)
+	}
 	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package parent\n")
 	if _, err := os.Lstat(filepath.Join(child.WorkspaceRoot, "gone.go")); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("parent's deletion did not reach the child: %v", err)
@@ -112,10 +118,29 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	if !pinned {
 		t.Fatalf("child holds no retention on its parent: %+v", claims)
 	}
+	unchanged := child
+	poller := NewLocalWorkerPoller(fixture.queue, fixture.queue.reads, completeExecutor{}, DefaultWorkersConfig(), discardOutcomeRecorder{})
+	poller.execute(t.Context(), unchanged)
+	got, ok, err := fixture.queue.reads.ReadTask(t.Context(), unchanged.ID)
+	if err != nil || !ok || got.Status != api.WorkerStatusComplete || got.WorkspaceRoot != "" {
+		t.Fatalf("unchanged child: found=%v err=%v job=%+v", ok, err, got)
+	}
+	if _, err := os.Lstat(unchanged.WorkspaceRoot); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("unchanged child folder remained: %v", err)
+	}
+	claims, err = coordinator.ListClaims()
+	testutil.FailErr(t, "released claims", err)
+	for _, claim := range claims {
+		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == unchanged.ID {
+			t.Fatalf("unchanged child kept its parent claim: %+v", claim)
+		}
+	}
+
+	child = fixture.claimChild(t, parent.ID)
 	childCompleted := fixture.completeWithChange(t, child, func() {
 		testutil.FailErr(t, "edit child", os.WriteFile(filepath.Join(child.WorkspaceRoot, "main.go"), []byte("package child\n"), 0o644))
 	})
-	store, manifest, published, err := session.OpenTaskCheckpointStore(childCompleted, "")
+	store, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), childCompleted, "")
 	testutil.FailErr(t, "open child checkpoint", err)
 	if !published {
 		t.Fatal("child published no checkpoint")
@@ -135,14 +160,18 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	if !foundBase {
 		t.Fatal("child checkpoint lost changed main.go")
 	}
-	testutil.FailErr(t, "destroy child", fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot}))
+	if err := fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot}); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("destroy published child: %v", err)
+	}
+	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package child\n")
 	claims, err = coordinator.ListClaims()
-	testutil.FailErr(t, "claims after destroy", err)
+	testutil.FailErr(t, "claims after refused release", err)
 	for _, claim := range claims {
 		if claim.Kind == recovery.ClaimStackedChild && claim.WorkerID == child.ID {
-			t.Fatal("destroying the child kept its retention on the parent")
+			return
 		}
 	}
+	t.Fatal("retained child lost its parent")
 }
 
 // Each sealed result is a delta over its own parent, so a grandchild sees the whole chain.
@@ -156,6 +185,12 @@ func TestMaterializedStackedChainReachesAGrandchild(t *testing.T) {
 	fixture.completeWithChange(t, child, func() {
 		testutil.FailErr(t, "add in child", os.WriteFile(filepath.Join(child.WorkspaceRoot, "child.go"), []byte("package child\n"), 0o644))
 	})
+	root, ctx := child.WorkspaceRoot, t.Context()
+	if err := fixture.manager.EvictWorkerBranch(ctx, root, nil); !errors.Is(err, workspace.ErrBranchRetained) {
+		t.Fatalf("evict published child: %v", err)
+	}
+	assertFileHolds(t, filepath.Join(root, "main.go"), "package parent\n")
+	assertFileHolds(t, filepath.Join(root, "child.go"), "package child\n")
 	grandchild := fixture.claimChild(t, child.ID)
 	assertFileHolds(t, filepath.Join(grandchild.WorkspaceRoot, "main.go"), "package parent\n")
 	assertFileHolds(t, filepath.Join(grandchild.WorkspaceRoot, "child.go"), "package child\n")
@@ -169,7 +204,7 @@ func TestStackedWorkerRefusesAParentWithNoImmutableResult(t *testing.T) {
 	if _, err := fixture.queue.Branches.ClaimWorkerBranch(t.Context(), id); !errors.Is(err, ErrWorkerBranchClaimFailed) {
 		t.Fatalf("claim over a running parent = %v", err)
 	}
-	if task, ok := fixture.queue.Get(id); !ok || task.WorkspaceRoot != "" {
+	if task, ok := fixture.queue.reads.Get(id); !ok || task.WorkspaceRoot != "" {
 		t.Fatalf("refused claim left a branch: %+v", task)
 	}
 }
@@ -191,14 +226,14 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	// Worker storage sits under the engine's state root, as it does in production.
 	t.Setenv("LYCAON_CONFIG_DIR", filepath.Dir(fixture.branches))
 	parent := fixture.claim(t)
-	if snap, _, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
+	if snap, ok := workspace.BranchWorkspaceState(parent.WorkspaceRoot); !ok || snap.Adapter.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("the parent worker did not get a mounted view: %+v", snap.Adapter)
 	}
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: parent.ID, Root: parent.WorkspaceRoot})
+		testutil.FailErr(t, "settle parent", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), parent.WorkspaceRoot, nil))
 	})
 	completed := fixture.completeWithChange(t, parent, func() { write(t, parent, "main.go", "package parent\n") })
-	_, parentManifest, published, err := session.OpenTaskCheckpointStore(completed, "")
+	_, parentManifest, published, err := session.OpenTaskCheckpointStore(t.Context(), completed, "")
 	testutil.FailErr(t, "open parent checkpoint", err)
 	if !published {
 		t.Fatal("parent published no checkpoint")
@@ -208,9 +243,9 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	child := fixture.claimChild(t, parent.ID)
 	t.Cleanup(func() {
-		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: child.ID, Root: child.WorkspaceRoot})
+		testutil.FailErr(t, "settle child", fixture.manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), child.WorkspaceRoot, nil))
 	})
-	view := requireMountedView(t, fixture.views, child.WorkspaceRoot)
+	view := requireMountedView(t, fixture.selector, child.WorkspaceRoot)
 	seen, err := view.Core.ReadFile(layeredfs.QualifiedPath{RootID: view.PrimaryRootID, Rel: "main.go"})
 	testutil.FailErr(t, "read through child view", err)
 	if string(seen) != "package parent\n" {
@@ -219,7 +254,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	assertFileHolds(t, filepath.Join(fixture.source, "main.go"), "package main\n")
 
 	childDone := fixture.completeWithChange(t, child, func() { write(t, child, "child.go", "package child\n") })
-	_, childManifest, published, err := session.OpenTaskCheckpointStore(childDone, "")
+	_, childManifest, published, err := session.OpenTaskCheckpointStore(t.Context(), childDone, "")
 	testutil.FailErr(t, "open child checkpoint", err)
 	if !published || len(childManifest.ParentCheckpoints) == 0 || childManifest.ParentCheckpoints[0] != parentManifest.CheckpointID {
 		t.Fatalf("child checkpoint parents = %v, want %s", childManifest.ParentCheckpoints, parentManifest.CheckpointID)
@@ -227,7 +262,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 
 	hook := &stackedPromotionHook{}
 	dataDir := t.TempDir()
-	svc := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	svc := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	coordinator, err := fixture.manager.CheckpointCoordinator()
 	testutil.FailErr(t, "coordinator", err)
 	assertOriginalTarget := func(t *testing.T) {
@@ -250,7 +285,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 		t.Fatal("promotion ignored its commit failure")
 	}
 	assertOriginalTarget(t)
-	if task, ok := fixture.queue.Get(child.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
+	if task, ok := fixture.queue.reads.Get(child.ID); !ok || task.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("failed promotion left status %+v", task)
 	}
 	_, err = fixture.db.ExecContext(t.Context(), `DROP TRIGGER reject_stacked_completion`)
@@ -263,7 +298,7 @@ func testStackedWorkerPromotion(t *testing.T, selector *adapter.Selector, write 
 	hook.crash = false
 	_, err = fixture.db.ExecContext(t.Context(), `UPDATE worker_jobs SET merge_lease_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?`, child.ID)
 	testutil.FailErr(t, "expire crashed lease", err)
-	restarted := &MergeService{Queue: fixture.queue, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
+	restarted := &MergeService{Queue: fixture.queue.reads, Branches: fixture.queue.Branches, Store: fixture.promotions, DataDir: dataDir, Workspace: fixture.manager, Scans: hook}
 	testutil.FailErr(t, "startup recovery", restarted.RecoverOrphanedMergeApplies(t.Context()))
 	assertOriginalTarget(t)
 
@@ -292,7 +327,7 @@ func TestStackedWorkerClaimsAndPromotesThroughTheOneTransaction(t *testing.T) {
 	t.Run("fixture view", func(t *testing.T) {
 		selector := fixtureMountedSelector()
 		testStackedWorkerPromotion(t, selector, func(t *testing.T, task *api.WorkerTask, rel, content string) {
-			writeThroughClaimedView(t, selector.Registry, task, rel, content)
+			writeThroughClaimedView(t, selector, task, rel, content)
 		})
 	})
 	t.Run("real mount", func(t *testing.T) {
@@ -327,9 +362,13 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	selector.BudgetFor = adaptertest.ZeroBudget
 	adaptertest.RequireMount(t, selector)
 	manager := workspace.NewManager(branches, selector, workspace.Filesystem{}).WithPrivateGit(privateGit)
+	_, err = manager.RecoverWorkerViews(t.Context())
+	testutil.FailErr(t, "discover worker views before claiming", err)
 	binding, _, err := manager.CreateWorkerBranch(workspace.WithWorkspaceProject(t.Context(), testdbseed.DefaultProjectID), roots, "p", "job-roots")
 	testutil.FailErr(t, "create branch", err)
-	t.Cleanup(func() { _ = manager.DestroyWorkerWorkspace(t.Context(), binding) })
+	t.Cleanup(func() {
+		testutil.FailErr(t, "settle worker", manager.SettleBranchRuntime(context.WithoutCancel(t.Context()), binding.Root, nil))
+	})
 	if binding.Selection.Facts.PreparationKind != adapter.PreparationMounted {
 		t.Fatalf("a host that mounts did not mount this worker: %+v", binding.Selection.Facts)
 	}
@@ -356,13 +395,13 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("private commit reached the source repository early: %v", statErr)
 	}
 
-	handled, err := workspace.PublishBranchCheckpoint(t.Context(), binding.Root)
+	publishedID, err := workspace.PublishBranchCheckpoint(t.Context(), base, binding.Root)
 	testutil.FailErr(t, "publish", err)
-	if !handled {
+	if publishedID == "" {
 		t.Fatal("mounted branch was not published")
 	}
-	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkspaceRoot: binding.Root}
-	_, manifest, published, err := session.OpenTaskCheckpointStore(task, "")
+	task := &api.WorkerTask{ID: binding.ID, ProjectID: testdbseed.DefaultProjectID, WorkspacePath: roots[0].Path, WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: binding.StateRoot, WorkspaceRoot: binding.Root}}
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), task, "")
 	testutil.FailErr(t, "open checkpoint", err)
 	if !published {
 		t.Fatal("no checkpoint published")

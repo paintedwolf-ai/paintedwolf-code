@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/hostos"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/httpaction"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -25,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/hostenv"
 	"github.com/lycaon/lycaon/internal/tools/native/literal"
 	"github.com/lycaon/lycaon/internal/tools/native/mutation"
+	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
 	"github.com/lycaon/lycaon/internal/tools/native/query"
 	"github.com/lycaon/lycaon/internal/tools/native/search"
 	"github.com/lycaon/lycaon/internal/tools/native/survey"
@@ -157,6 +159,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				return publication, publication
 			},
 		}
+		// Every sqlite3 of one command shares it: what one read, none may save.
+		owners.Natives["sqlite3"] = databaseOperation(t.boundary, t.catalog, memory, paths, shell.NewCopyState())
 		for _, name := range textOwners.Commands() {
 			if !textutil.PathUtility(name) {
 				continue
@@ -178,7 +182,7 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 					Invoke: func(ctx context.Context, admitted tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 						admittedPaths, err := frame.Rebind(ctx, admitted)
 						if err != nil {
-							return toolcontract.ProducerResult{}, err
+							return nativeutility.Settle(err, 0, false), err
 						}
 						currentTC = admitted
 						publication.Program.Paths = admittedPaths

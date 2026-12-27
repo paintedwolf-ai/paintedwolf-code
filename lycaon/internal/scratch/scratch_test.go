@@ -69,7 +69,7 @@ func TestEnsureRefusesALinkedScratchRoot(t *testing.T) {
 
 func TestSessionIDsNameOneFolder(t *testing.T) {
 	folders := scratch.New(t.TempDir())
-	for _, id := range []string{"", " ", ".", "..", "a/b", `a\b`, "../chat"} {
+	for _, id := range []string{"", ".", "..", "a/b", `a\b`, "../chat"} {
 		if _, err := folders.Ensure(id); !errors.Is(err, scratch.ErrInvalidSessionID) {
 			t.Fatalf("Ensure(%q) err = %v, want ErrInvalidSessionID", id, err)
 		}
@@ -151,5 +151,42 @@ func TestInventoryCountsFilesNotFolders(t *testing.T) {
 	testutil.FailErr(t, "inventory", err)
 	if !present || bytes != 5 {
 		t.Fatalf("inventory = present %v, %d bytes; want present, 5 bytes", present, bytes)
+	}
+}
+
+func TestReclaimKeepsTheExactFolderHeld(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	const name = "abcdefghij"
+	dirs, err := f.Ensure(name)
+	testutil.FailErr(t, "create live folders", err)
+	testutil.FailErr(t, "create live database", f.CreateDatabase(name))
+	paths := []string{dirs.Scratch, dirs.Output, dirs.Database}
+	for _, dir := range paths {
+		testutil.FailErr(t, "write live file", os.WriteFile(filepath.Join(dir, "live"), []byte(name), 0o600))
+	}
+	neighbor, err := f.Ensure(" " + name)
+	testutil.FailErr(t, "prepare neighbor", err)
+	testutil.FailErr(t, "prepare neighbor database", f.CreateDatabase(" "+name))
+	for _, dir := range []string{neighbor.Scratch, neighbor.Output, neighbor.Database} {
+		if filepath.Base(dir) != " "+name {
+			t.Fatalf("wrong neighbor: %s", dir)
+		}
+		testutil.FailErr(t, "write neighbor", os.WriteFile(filepath.Join(dir, "live"), []byte("neighbor"), 0o600))
+	}
+	hold := func(id string) (func(), bool) {
+		if id == name {
+			return nil, false
+		}
+		return func() {}, true
+	}
+	_, err = f.Reclaim(t.Context(), hold)
+	testutil.FailErr(t, "reclaim neighbor", err)
+	for _, dir := range paths {
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dir), " "+name)); !os.IsNotExist(err) {
+			t.Errorf("unclaimed neighbor still present beside %s: %v", dir, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(dir, "live")); err != nil || string(b) != name {
+			t.Errorf("lost held file under %s: %q %v", dir, b, err)
+		}
 	}
 }

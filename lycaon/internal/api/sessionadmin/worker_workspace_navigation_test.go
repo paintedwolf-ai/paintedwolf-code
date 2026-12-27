@@ -38,7 +38,7 @@ func (s stubRestoreSessions) Get(context.Context, string) (*wire.Session, error)
 }
 
 type stubNavWorkers struct {
-	worker.WorkerQueue
+	worker.WorkerTasks
 	tasks map[string]*wire.WorkerTask
 }
 
@@ -222,11 +222,11 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 			},
 			"subject-with-cp": {
-				ID: "subject-with-cp", ProjectID: proj.ID, WorkspaceRoot: subjectBranch,
+				ID: "subject-with-cp", ProjectID: proj.ID, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: subjectBranch},
 				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 			},
 			"subject-no-cp": {
-				ID: "subject-no-cp", ProjectID: proj.ID, WorkspaceRoot: noCPBranch,
+				ID: "subject-no-cp", ProjectID: proj.ID, WorkerFolders: wire.WorkerFolders{WorkspaceRoot: noCPBranch},
 				Scope: &wire.TaskScope{Mode: wire.TaskScopeModeWrite, Paths: []string{"."}},
 			},
 			"reviewer-ok": {
@@ -244,7 +244,7 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 		},
 	}
 
-	nav := &Navigation{Workers: workers}
+	nav := &Navigation{Tasks: workers}
 	baseRef := []wire.NavigationReference{{ID: "ref-0", ProjectID: proj.ID, Path: "a.go", Status: wire.NavigationPending}}
 
 	t.Run("missing job or wrong project returns unavailable", func(t *testing.T) {

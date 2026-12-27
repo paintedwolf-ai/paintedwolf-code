@@ -65,13 +65,22 @@ func TestPlacementRefusesToReplaceAnOccupiedBranch(t *testing.T) {
 		}
 	}
 	testutil.FailErr(t, "restore layout", os.Rename(meta+".good", meta))
-	reused, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, binding.ID)
-	testutil.FailErr(t, "find original worker", err)
-	data, err := os.ReadFile(filepath.Join(reused.Root, "file"))
-	if err != nil || reused.Root != binding.Root || string(data) != "worker edit" {
-		t.Fatalf("wrong worker after retry: %s data=%q err=%v", reused.Root, data, err)
+	if _, err := f.mgr.CreateWorkerWorkspace(t.Context(), project, binding.ID); !errors.Is(err, ErrBranchInUse) {
+		t.Fatalf("a complete layout alone authorized another claim: %v", err)
 	}
-	testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), reused))
+	data, err := os.ReadFile(filepath.Join(binding.Root, "file"))
+	if err != nil || string(data) != "worker edit" {
+		t.Fatalf("original worker after refused claim: data=%q err=%v", data, err)
+	}
+	if err := f.mgr.DestroyWorkerWorkspace(t.Context(), binding); !errors.Is(err, ErrBranchRetained) || errors.Is(err, errPublishedCopy) {
+		t.Fatalf("release with unpublished edit: %v", err)
+	}
+	edit := filepath.Join(binding.Root, "file")
+	if kept, err := os.ReadFile(edit); err != nil || string(kept) != "worker edit" {
+		t.Fatalf("unpublished edit after release: %q err=%v", kept, err)
+	}
+	testutil.FailErr(t, "undo worker edit", os.WriteFile(edit, []byte("source"), 0o644))
+	testutil.FailErr(t, "finish worker", f.mgr.DestroyWorkerWorkspace(t.Context(), binding))
 }
 
 func TestPlacementRollbackAfterSkeletonCreation(t *testing.T) {
@@ -246,9 +255,9 @@ func TestPlacementRollbackDoesNotUnlinkAReplacementLock(t *testing.T) {
 		}
 		t.Fatalf("waiter admitted on retired lock: %v", err)
 	}
-	if release, err := tryWorkspaceProvisionLock(current.project, "worker"); !errors.Is(err, ErrBranchInUse) {
-		if release != nil {
-			release()
+	if file, err := tryBranchFile(current.project, "worker"+provisionLockSuffix); !errors.Is(err, ErrBranchInUse) {
+		if file != nil {
+			_ = file.Close()
 		}
 		t.Fatalf("replacement lock lost its exclusion: %v", err)
 	}
@@ -298,9 +307,9 @@ func TestPlacementPreservesNoncanonicalSiblings(t *testing.T) {
 	keep := func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{binding.ID: {}}, nil
 	}
-	settle := func(_ context.Context, id, root string) error {
-		t.Errorf("attempted settlement for %q at %q", id, root)
-		return nil
+	settle := func(_ context.Context, b *Binding) (FolderRelease, error) {
+		t.Errorf("attempted settlement for %q at %q", b.ID, b.Root)
+		return FolderRelease{}, nil
 	}
 	var siblings []string
 	for _, path := range []string{binding.Root, logical} {

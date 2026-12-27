@@ -214,7 +214,10 @@ type OperationRequest struct {
 	Statement   commandsurface.Statement
 	Argv        Fields
 	Environment []string
-	EffectMode  string
+	// UnresolvedEnvironment names exported scalars whose expansion lost a
+	// reserved folder. Only consumers of a path-valued slot consult it.
+	UnresolvedEnvironment []string
+	EffectMode            string
 	// Gap is set when a native name's form has no native owner and the
 	// launch would run the installed program; dispatch decides whether it may.
 	Gap *toolcontract.NativeGap
@@ -253,6 +256,10 @@ type OperationDispatcher interface {
 // Variables is the invocation-local implementation.
 type ExpansionScope interface {
 	Variable(name string) (value string, set bool)
+	// MissingFolder returns a lost reserved folder name for the indexed
+	// value. ElementFolders is its ordered projection for array expansion.
+	MissingFolder(name string, index int64) string
+	ElementFolders(name string) []string
 	// ProgramName is $0, the program or sourced unit identity.
 	ProgramName() string
 	// Positional borrows immutable values from the invocation frame.
@@ -303,7 +310,11 @@ type NestedCommand interface {
 
 // ExecutionRecorder records an execution the evaluator runs itself before any
 // descendant is dispatched, and settles it with its record once.
+// ReachNode records that a run came to a statement or a part of one. An
+// execution does not show it: a branch or a loop has none, and one is prepared
+// before the files around its statement are open.
 type ExecutionRecorder interface {
+	ReachNode(context.Context, commandsurface.NodeID) error
 	BeginExecution(context.Context, toolcontract.OperationInvocation, string) error
 	SettleExecution(context.Context, toolcontract.OperationInvocation, ChildRecord) error
 }
@@ -360,7 +371,7 @@ type CapturedSource struct {
 // SourceCaptureRequest binds source representation and a pre-materialization ceiling.
 // The source implementation must enforce MaximumBytes before reading the full unit.
 type SourceCaptureRequest struct {
-	Path           string
+	Path           Field
 	MaximumBytes   int64
 	Representation toolcontract.SourceRepresentation
 }
@@ -391,10 +402,11 @@ type ProgressAdmission interface {
 // It settles one aggregate and preserves already-settled child owner facts.
 // StartJob supervises a statement-trailing & job: run receives the job's own
 // lifetime context, its registry handle and the bounded output streams the
-// supervisor owns for it; cwd and environment are already captured.
+// supervisor owns for it; cwd and environment are already captured. The job's
+// record of statement starts stays readable while it runs and after its end.
 type ProgramSupervision interface {
 	RunProgram(context.Context, toolcontract.OperationInvocation, func(context.Context) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
-	StartJob(context.Context, toolcontract.OperationInvocation, func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error)
+	StartJob(context.Context, toolcontract.OperationInvocation, *StatementStarts, func(context.Context, string, Streams) (toolcontract.ProducerResult, error)) (StartedJob, error)
 }
 
 // StartedJob names one & job in the shell's and the host's address spaces.
@@ -414,6 +426,12 @@ type Dispatch interface {
 	ExternalLauncher
 	Fork(context.Context) (Dispatch, func(), error)
 	InvokeEvaluator(context.Context, OperationRequest, Streams, func(context.Context, Streams) (toolcontract.ProducerResult, error)) (toolcontract.ProducerResult, error)
+}
+
+// OperandRouting resolves commands whose implementation depends on an
+// expanded operand before native binding and launch resource admission.
+type OperandRouting interface {
+	DeviceOperand(toolcontract.CommandSpecification, Fields) bool
 }
 
 // NativeGaps is implemented by a Dispatch that can run a native name's

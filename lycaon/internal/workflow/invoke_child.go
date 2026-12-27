@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/conditions"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
 	"github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
@@ -24,8 +23,7 @@ var ErrSubworkflowDepthExceeded = errors.New("subworkflow depth exceeded (max 1)
 // ErrChildRunActive is returned when a parent already has a non-terminal child run.
 var ErrChildRunActive = errors.New("child workflow run already active")
 
-// InvokeChild starts a child workflow run for parentRunID and pauses the parent on the current phase.
-
+// Children starts child runs and settles their parents.
 type Children struct {
 	Runs              runstate.RunsRepository
 	Starts            runstate.StartsRepository
@@ -38,12 +36,13 @@ type Children struct {
 	Phases            *workflowphases.Service
 	Entries           *workflowphases.Entries
 	Publication       *publication.Runs
-	Registry          *conditions.ConditionRegistry
 	ReviewSpawnFilter func(context.Context, string, string, []string) []string
 	OnRunCompleted    func(context.Context, *api.WorkflowRun)
 	ScreenRequest     func(context.Context, string, string) string
 }
 
+// InvokeChild starts a child workflow run for parentRunID and pauses the parent
+// on its current phase.
 func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec workflowdef.InvokeWorkflowSpec) (*api.WorkflowRun, error) {
 	if m == nil || m.Runs == nil {
 		return nil, fmt.Errorf("workflow manager required")
@@ -103,8 +102,8 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		BlueprintPath:   blueprintPath,
 	}
 	vars, err := workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: m.Sessions, SessionID: parent.SessionID, Manifest: childManifest,
-		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath, Registry: m.Registry,
+		SessionID: parent.SessionID, Manifest: childManifest,
+		PhaseID: childRun.CurrentPhase, BlueprintPath: childRun.BlueprintPath,
 		ReviewSpawnFilter: m.ReviewSpawnFilter,
 	})
 	if err != nil {
@@ -152,18 +151,17 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 	if err := m.Starts.StartChild(ctx, parent, childRun, mutation); err != nil {
 		return nil, err
 	}
+	var enterErr error
 	if def, ok := childManifest.PhaseByID(childRun.CurrentPhase); ok && !terminalSink {
 		m.Entries.Trigger(ctx, childRun, projectDir, def)
 		if m.Phases.PhaseEnterHook != nil {
-			if err := m.Phases.PhaseEnterHook(ctx, &workflowphases.RunContext{
+			enterErr = m.Phases.PhaseEnterHook(ctx, &workflowphases.RunContext{
 				SessionID:       childRun.SessionID,
 				RunID:           childRun.ID,
 				WorkflowID:      childRun.WorkflowID,
 				WorkflowVersion: childRun.WorkflowVersion,
 				Phase:           childRun.CurrentPhase,
-			}, def); err != nil {
-				return nil, err
-			}
+			}, def)
 		}
 	}
 	m.Publication.Publish(ctx, sess, childRun)
@@ -174,6 +172,9 @@ func (m *Children) InvokeChild(ctx context.Context, parentRunID string, spec wor
 		return childRun, nil
 	}
 	m.Publication.PublishSession(ctx, parent)
+	if enterErr != nil {
+		return nil, enterErr
+	}
 	return childRun, nil
 }
 
@@ -225,15 +226,18 @@ func (m *Children) InvokeOnPhaseEnter(ctx context.Context, parent *api.WorkflowR
 	if trigger != workflowdef.InvokeTriggerPhaseEnter {
 		return nil
 	}
-	if _, err := m.InvokeChild(ctx, parent.ID, *def.InvokeWorkflow); err != nil {
-		return err
+	_, invokeErr := m.InvokeChild(ctx, parent.ID, *def.InvokeWorkflow)
+	reloaded, reloadErr := m.Runs.Get(ctx, parent.ID)
+	if reloadErr == nil && reloaded != nil {
+		parent.Status = reloaded.Status
+		parent.UpdatedAt = reloaded.UpdatedAt
 	}
-	reloaded, err := m.Runs.Get(ctx, parent.ID)
-	if err != nil {
-		return err
+	if invokeErr != nil {
+		return invokeErr
 	}
-	parent.Status = reloaded.Status
-	parent.UpdatedAt = reloaded.UpdatedAt
+	if reloadErr != nil {
+		return reloadErr
+	}
 	return nil
 }
 
@@ -299,7 +303,8 @@ func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.Workflow
 }
 
 // RecoverTerminalChildren closes the commit window between a child becoming
-// terminal and the corresponding paused parent being resumed.
+// terminal and the corresponding paused parent being resumed, and retries any
+// phase-entry child workflow invocation whose initial start failed.
 func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 	parents, err := m.Runs.ListPausedOnChild(ctx)
 	if err != nil {
@@ -315,6 +320,40 @@ func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
 		}
 		if handleErr := m.ReconcileTerminalRun(ctx, child); handleErr != nil {
 			return handleErr
+		}
+	}
+	return m.recoverPendingPhaseChildInvocations(ctx)
+}
+
+func (m *Children) recoverPendingPhaseChildInvocations(ctx context.Context) error {
+	if m.Resolver == nil {
+		return nil
+	}
+	running, err := m.Runs.ListRunning(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range running {
+		if running[i].ParentRunID != nil && strings.TrimSpace(*running[i].ParentRunID) != "" {
+			continue
+		}
+		manifest, manifestErr := m.Resolver.ForRun(ctx, &running[i])
+		if manifestErr != nil {
+			continue
+		}
+		def, ok := manifest.PhaseForRun(&running[i], running[i].CurrentPhase)
+		if !ok {
+			continue
+		}
+		vars, varsErr := m.Runs.GetScaffoldVars(ctx, running[i].ID)
+		if varsErr != nil {
+			return varsErr
+		}
+		if !workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
+			continue
+		}
+		if invokeErr := m.InvokeOnPhaseEnter(ctx, &running[i], def); invokeErr != nil {
+			return invokeErr
 		}
 	}
 	return nil

@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -96,6 +97,10 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	if err != nil {
 		t.Fatalf("CaptureCheckpointGitState: %v", err)
 	}
+	parentCallbacks := adaptertest.BarrierCallbacks(adp, parentViewID)
+	parentCallbacks.CommitRetention = func(ctx context.Context, cpID string, blobs, gitObjs []string) error {
+		return coord.CommitCheckpointRetention(ctx, parentWorkerID, cpID, blobs, gitObjs, nil)
+	}
 	parentPub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		Core:             prepParent.Core,
 		Store:            cpStore,
@@ -104,12 +109,7 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 		ProjectID:        "proj-nfs",
 		SourceGeneration: "gen-nfs-1",
 		SelectedRoots:    []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
-		Callbacks: checkpoint.BarrierCallbacks{
-			FlushClientDirtyData: func(ctx context.Context) error { return adp.FlushClientData(ctx, parentViewID) },
-			CommitRetention: func(ctx context.Context, cpID string, blobs, gitObjs []string) error {
-				return coord.CommitCheckpointRetention(ctx, parentWorkerID, cpID, blobs, gitObjs, nil)
-			},
-		},
+		Callbacks:        parentCallbacks,
 	})
 	testutil.FailErr(t, "checkpoint.NewPublisher failed", err)
 	if _, err := parentPub.Publish(t.Context(), checkpoint.PublishRequest{
@@ -136,7 +136,9 @@ func TestMountedWorkerWorkflowCheckpointCrashRecoveryAndStackedPromotion(t *test
 	// seals, so the next engine starts in another boot and does not trust working storage.
 	writeFile(t, filepath.Join(mountPath, "README.md"), "corrupted unsealed edit after A\n")
 	testutil.FailErr(t, "remove parent feature", os.Remove(filepath.Join(mountPath, "parent_feature.txt")))
-	testutil.FailErr(t, "flush parent", adp.FlushClientData(t.Context(), parentViewID))
+	_, releaseBarrier, err := adp.CheckpointBarrier(t.Context(), parentViewID)
+	testutil.FailErr(t, "flush parent", err)
+	testutil.FailErr(t, "release parent barrier", releaseBarrier())
 	if receipt, err := adp.Release(t.Context(), parentViewID); err != nil || !receipt.Settled {
 		t.Fatalf("release parent: %+v err=%v", receipt, err)
 	}
@@ -218,7 +220,6 @@ func verifyRecoveredMountAndStackedChild(
 	}
 	writeFile(t, filepath.Join(childMount, "child_nfs.txt"), "child-over-nfs\n")
 	writeFile(t, filepath.Join(childMount, "README.md"), "updated by stacked child over nfs\n")
-	testutil.FailErr(t, "flush child", adp.FlushClientData(t.Context(), stacked.ChildViewID))
 
 	childPub, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 		Core:              stacked.PreparedView.Core,
@@ -229,9 +230,7 @@ func verifyRecoveredMountAndStackedChild(
 		SourceGeneration:  "gen-nfs-1",
 		SelectedRoots:     []layeredfs.RootSpec{{ID: "primary", Label: "primary", TrunkPath: trunkDir, IsPrimary: true}},
 		ParentCheckpoints: stacked.Parents.CheckpointIDs,
-		Callbacks: checkpoint.BarrierCallbacks{
-			FlushClientDirtyData: func(ctx context.Context) error { return adp.FlushClientData(ctx, stacked.ChildViewID) },
-		},
+		Callbacks:         adaptertest.BarrierCallbacks(adp, stacked.ChildViewID),
 	})
 	testutil.FailErr(t, "checkpoint.NewPublisher failed", err)
 	if _, err := childPub.Publish(t.Context(), checkpoint.PublishRequest{CheckpointID: "cp-nfs-child-C"}); err != nil {
@@ -290,7 +289,6 @@ type mountedWorkflowAdapter interface {
 	adapter.Adapter
 	adapter.ConnectionRecovery
 	adapter.MountSupervisor
-	FlushClientData(ctx context.Context, viewID string) error
 }
 
 type mountedWorkflowHost struct {

@@ -19,7 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
-	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // CopyTool copies regular files, and bounded directory trees, within write scope.
@@ -30,13 +29,9 @@ type CopyTool struct {
 }
 
 type copyResult struct {
-	From  string `json:"from"`
-	To    string `json:"to"`
-	Bytes int64  `json:"bytes"`
-}
-
-type copyResponse struct {
-	Copied []copyResult `json:"copied"`
+	From  string
+	To    string
+	Bytes int64
 }
 
 // CopyInput is one complete copy operation. Recursive copies a directory tree
@@ -58,32 +53,6 @@ type CopyResult struct {
 	Effects int
 	Copied  []copyResult
 	Skipped []FilePair
-}
-
-func (t *CopyTool) Run(ctx context.Context, args map[string]any, tctx tools.ToolContext) (output string, runErr error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	pairs, maxBytes, err := parseCopyPairs(args)
-	if err != nil {
-		return "", err
-	}
-	result, err := t.Copy(ctx, CopyInput{Pairs: pairs, MaxFileBytes: maxBytes}, tctx)
-	resp := copyResponse{Copied: result.Copied}
-	if resp.Copied == nil {
-		resp.Copied = []copyResult{}
-	}
-	if err != nil {
-		if len(resp.Copied) > 0 {
-			return interruptedMutationBatch(resp, err)
-		}
-		return "", err
-	}
-	raw, err := literaljson.Marshal(resp)
-	if err != nil {
-		return "", err
-	}
-	return string(raw), nil
 }
 
 // CopyOperation keeps recursive admission across every source in one utility

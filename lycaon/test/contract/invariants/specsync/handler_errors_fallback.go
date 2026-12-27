@@ -210,7 +210,7 @@ func sentinelGlobalVar(v ssa.Value) (*types.Var, bool) {
 func (p *handlerErrorProgram) fallbackEdgeAttainable(
 	edge guardedFallbackEdge,
 	reached map[*ssa.Function]bool,
-) (attainable bool, unresolved []string) {
+) (attainable bool, unresolved []handlerIssue) {
 	prod := p.sentinels.producers[edge.emitter.sentinel]
 	seen := map[ssa.Value]bool{}
 
@@ -323,7 +323,7 @@ func (p *handlerErrorProgram) checkErrorCall(
 	reached map[*ssa.Function]bool,
 	prod map[*types.Func]bool,
 	attainable *bool,
-	unresolved *[]string,
+	unresolved *[]handlerIssue,
 	checkValue func(ssa.Value, *ssa.Function),
 ) {
 	if common.IsInvoke() {
@@ -468,8 +468,19 @@ func (p *handlerErrorProgram) resolveFuncValues(v ssa.Value, fn *ssa.Function, r
 					}
 				}
 			}
+		case *ssa.UnOp:
+			if global, ok := x.X.(*ssa.Global); ok && x.Op == token.MUL {
+				for _, stored := range p.globalStores[global] {
+					walk(stored.value, stored.fn)
+				}
+			}
 		case *ssa.Call:
-			if callee := x.Call.StaticCallee(); callee != nil && p.inLayer(fnPackage(callee)) {
+			callee := x.Call.StaticCallee()
+			if returnsItsArgument(callee) {
+				walk(x.Call.Args[0], curFn)
+				return
+			}
+			if callee != nil && p.inLayer(fnPackage(callee)) {
 				for _, block := range callee.Blocks {
 					if len(block.Instrs) == 0 {
 						continue
@@ -483,6 +494,18 @@ func (p *handlerErrorProgram) resolveFuncValues(v ssa.Value, fn *ssa.Function, r
 	}
 	walk(v, fn)
 	return out
+}
+
+// returnsItsArgument reports a call whose result answers what its argument does.
+func returnsItsArgument(callee *ssa.Function) bool {
+	if callee == nil || callee.Object() == nil {
+		return false
+	}
+	switch callee.Object().(*types.Func).FullName() {
+	case "sync.OnceValue", "sync.OnceValues":
+		return true
+	}
+	return false
 }
 
 func traceFmtErrorfCall(common *ssa.CallCommon, fn *ssa.Function, checkValue func(ssa.Value, *ssa.Function)) {

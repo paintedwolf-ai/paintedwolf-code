@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
 	"github.com/lycaon/lycaon/internal/pythoncatalog"
@@ -282,4 +284,19 @@ func catalogModeToRuntimeMode(m pythoncatalog.ExecutionMode) pythonruntime.Execu
 	default:
 		return pythonruntime.ExecutionMode(m)
 	}
+}
+
+// limitRunTime ends ctx once the program has run for limit. Time waiting for a
+// person to answer an approval does not count.
+func limitRunTime(ctx context.Context, limit time.Duration, end context.CancelCauseFunc) context.Context {
+	budget := hitl.NewWorkBudget(nil, limit)
+	go func() {
+		defer budget.Close()
+		select {
+		case <-budget.Expired():
+			end(context.DeadlineExceeded)
+		case <-ctx.Done():
+		}
+	}()
+	return hitl.WithHumanWaitObserver(ctx, budget)
 }

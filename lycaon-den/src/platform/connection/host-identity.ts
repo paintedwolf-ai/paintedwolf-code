@@ -7,6 +7,7 @@ import type { HostCapability, HostInfo } from "../../api/types.ts";
 
 const [observedHostInfo, publishHostInfo] = createSignal<HostInfo | null>(null);
 let currentHostInfo: HostInfo | null = null;
+const clientHosts = new WeakMap<object, HostInfo>();
 
 function setHostInfo(info: HostInfo | null): void {
   currentHostInfo = info;
@@ -27,6 +28,12 @@ export function hostIdentity(): HostInfo | null {
   // A handshake updates decisions immediately and publishes the change to views.
   void observedHostInfo();
   return currentHostInfo;
+}
+
+/** The host and person that answered this client's own handshake. */
+export function clientHost(client: object): HostInfo | undefined {
+  void observedHostInfo();
+  return clientHosts.get(client);
 }
 
 /** True only when `personId` names the authenticated caller. */
@@ -64,7 +71,8 @@ export function incompatibleHost(): HostInfo | null {
   return info && !contractCompatible(info.contract_version) ? info : null;
 }
 
-export function noteHostInfo(info: HostInfo): HostInfoNote {
+export function noteHostInfo(info: HostInfo, client: object): HostInfoNote {
+  clientHosts.set(client, info);
   const hostChanged = lastHostId !== null && lastHostId !== info.host_id;
   lastHostId = info.host_id;
   setHostInfo(info);

@@ -290,7 +290,7 @@ func readRepositoryStateAndStatus(ctx context.Context, dir string) (RepositorySt
 	if err != nil {
 		return state, "", err
 	}
-	raw, err := restoreGit(ctx, dir, hermeticOpts(0), "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	raw, err := restoreGit(ctx, dir, hermeticOpts(0), gitstate.StatusArgs()...)
 	if err != nil {
 		return state, "", err
 	}

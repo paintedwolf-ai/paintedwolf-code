@@ -7,13 +7,12 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
-// eval parses its expanded arguments as a new syntax unit. The same admission
+// eval parses its expanded arguments as a syntax unit its content identifies. The same admission
 // and per-operation dispatch used for top-level programs applies to its body.
 func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fields) (signal, error) {
 	if int64(f.sources+1) > f.e.limits["source_depth"] {
@@ -25,7 +24,8 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 	}
 	defer run.close(ctx)
 	source := strings.Join(fields.Values()[1:], " ")
-	unitID := "eval:" + uuid.NewString()
+	sum := sha256.Sum256([]byte(source))
+	unitID := "eval:" + hex.EncodeToString(sum[:])
 	parsed, err := commandsurface.ParseAdmitted(ctx, f.e.ports.Memory, []byte(source), commandsurface.ParseOptions{
 		SourceName: unitID, Sourced: true, Version: toolcontract.LanguageVersion, CatalogDigest: run.inv.CatalogDigest,
 	})
@@ -50,7 +50,6 @@ func (f *frame) eval(ctx context.Context, s commandsurface.Statement, fields Fie
 		return signal{}, err
 	}
 	if registrar, ok := f.e.ports.Executions.(SourceUnitRegistrar); ok {
-		sum := sha256.Sum256([]byte(source))
 		pin := toolcontract.SourcePin{SourceID: unitID, Revision: hex.EncodeToString(sum[:]), Representation: toolcontract.UTF8SourceBytes, SHA256: hex.EncodeToString(sum[:]), EndByte: int64(len(source))}
 		if err := registrar.RegisterSourceUnit(ctx, run.inv, CapturedSource{Pin: pin, Bytes: []byte(source)}, lease.Plan); err != nil {
 			run.settle(ctx, ownerResult(err), err)

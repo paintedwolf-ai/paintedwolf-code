@@ -27,9 +27,9 @@ func TestTreeCustodyCoversItsFilesUntilALaterWholeFileRecord(t *testing.T) {
 		"other/file.go":        false,
 		"repository/inside.go": false,
 	} {
-		urls := ExternalCustodyURLs(ledger, []string{path})
-		if got := slices.Equal(urls, []string{origin}); got != held {
-			t.Errorf("%s: custody %v, want held=%v", path, urls, held)
+		urls := ExternalCustody(ledger, []string{path})
+		if got := slices.Equal(urls.URLs, []string{origin}); got != held {
+			t.Errorf("%s: custody %v, want held=%v", path, urls.URLs, held)
 		}
 	}
 

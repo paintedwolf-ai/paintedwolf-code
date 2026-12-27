@@ -30,9 +30,8 @@ const (
 type HoldReason string
 
 const (
-	HoldRecovery          HoldReason = "recovery_required"
-	HoldPromotion         HoldReason = "promotion_unsettled"
-	HoldUnresolvedHolders HoldReason = "resources_unresolved"
+	HoldRecovery  HoldReason = "recovery_required"
+	HoldPromotion HoldReason = "promotion_unsettled"
 )
 
 // Facts describe a worker at admission.
@@ -63,9 +62,6 @@ type Facts struct {
 	// RecoveryRequired reports a lane a failed or interrupted round left
 	// that has not recovered.
 	RecoveryRequired bool
-	// HoldersUnresolved reports processes, mounts or other mutation
-	// holders the last settlement could not release.
-	HoldersUnresolved bool
 }
 
 // Selection is the chosen workspace for the next round.
@@ -76,14 +72,11 @@ type Selection struct {
 }
 
 // Select chooses the workspace action from admission facts. A hold is checked
-// first: a lane that is recovering, landing or holding live resources admits
-// nothing.
+// first: a lane that is recovering or landing admits nothing.
 func Select(f Facts) Selection {
 	switch {
 	case f.RecoveryRequired:
 		return Selection{Action: ActionHold, Hold: HoldRecovery}
-	case f.HoldersUnresolved:
-		return Selection{Action: ActionHold, Hold: HoldUnresolvedHolders}
 	case f.PromotionUnsettled:
 		return Selection{Action: ActionHold, Hold: HoldPromotion}
 	}

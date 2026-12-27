@@ -52,7 +52,7 @@ func TestPendingWorkflowStartClearsWhenRunStarts(t *testing.T) {
 }
 
 func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
-	mgr, sessStore, _, _ := testManagerWithRegistry(t)
+	mgr, _, _, _ := testManagerWithRegistry(t)
 	ctx := context.Background()
 	run, err := mgr.Starts.StartHuman(ctx, "sess-1", api.StartWorkflowRunRequest{
 		WorkflowID: "plan", WorkflowVersion: "1.0.1", Request: "test request",
@@ -68,21 +68,18 @@ func TestComputeRunUIHumanApprovalNotAwaitingEmptyPlan(t *testing.T) {
 	testutil.FailErr(t, "GetScaffoldVars", err)
 	vars = runstate.SetHostVar(vars, "phase_skipped.review", true)
 	vars, err = workflowphases.ApplyPhaseOnEnter(ctx, workflowphases.PhaseEnterRequest{
-		Sessions: sessStore.Sessions, SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
-		Vars: vars, BlueprintPath: run.BlueprintPath, Registry: mgr.Policy.Registry,
+		SessionID: run.SessionID, Manifest: manifest, PhaseID: "approve",
+		Vars: vars, BlueprintPath: run.BlueprintPath,
 	})
 	testutil.FailErr(t, "workflowphases.ApplyPhaseOnEnter approve", err)
 	run.CurrentPhase = "approve"
 	if err := mgr.Store.State.CommitState(ctx, run, "", vars); err != nil {
 		testutil.FailErr(t, "CommitState approve", err)
 	}
-	if conditions.DotPathTruthy(vars, "human_approval.ready") {
-		t.Fatalf("empty @plan must keep human_approval.ready=false; vars=%v", vars)
-	}
 	ui, err := mgr.Presentation.ComputeRunUI(ctx, run)
 	testutil.FailErr(t, "ComputeRunUI", err)
 	if ui != nil && ui.HumanApprovalAwaiting {
-		t.Fatal("Den chrome must not await approval when host ready=false")
+		t.Fatal("an empty plan must not await approval")
 	}
 }
 
@@ -109,11 +106,6 @@ func TestComputeRunUIHumanApprovalAwaiting(t *testing.T) {
 	}
 	if ui == nil || !ui.HumanApprovalAwaiting {
 		t.Fatalf("expected human_approval_awaiting at approve; phase=%q ui=%+v", run.CurrentPhase, ui)
-	}
-	vars, err := mgr.Store.Runs.GetScaffoldVars(ctx, run.ID)
-	testutil.FailErr(t, "GetScaffoldVars", err)
-	if !conditions.DotPathTruthy(vars, "human_approval.ready") {
-		t.Fatalf("valid @plan + review_depth=none must set human_approval.ready; vars=%v", vars)
 	}
 }
 

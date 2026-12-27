@@ -31,7 +31,7 @@ func TestAssessPromotePaths3WayMissingBranchDoesNotZeroPrimary(t *testing.T) {
 		ParentSessionID:       "sess-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         branchRoot,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branchRoot},
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		WorkspaceBaselinePath: raw,
@@ -72,7 +72,7 @@ func TestAssessPromotePaths3WayMissingBranchConflictsWhenPrimaryMoved(t *testing
 	task := &api.WorkerTask{
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         branchRoot,
+		WorkerFolders:         api.WorkerFolders{WorkspaceRoot: branchRoot},
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"a.go"}},
 		WorkspaceBaselinePath: raw,
 	}

@@ -1,0 +1,15 @@
+# TransitionCheckState: what one check of a workflow transition found.
+name: TransitionCheckState
+go_package: lycaon/internal/workflow/phases
+go_type: CheckState
+go_const_prefix: Check
+description: What one check of a workflow transition found.
+values:
+  - id: met
+    comment: The check passes.
+  - id: open
+    comment: The check does not pass yet; work or an answer inside the run can settle it.
+  - id: blocked
+    comment: The run cannot take the transition as it stands; nothing inside the phase settles it.
+  - id: unknown
+    comment: The check could not be answered, so it never lets a transition through.

@@ -3,7 +3,9 @@ package project
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -51,6 +53,13 @@ type Root struct {
 	Kind          RootKind
 }
 
+// Incarnation names this root's current life. It stays the same while other
+// roots come and go, and changes when the root is attached again or repointed.
+func (r Root) Incarnation() string {
+	sum := sha256.Sum256([]byte(r.ID + "\x00" + r.Path))
+	return hex.EncodeToString(sum[:8])
+}
+
 // RootChange is the atomic result of one root-membership transition.
 type RootChange struct {
 	Before             *Project
@@ -71,6 +80,38 @@ const (
 	PromotionCommitted PromotionPhase = "committed"
 )
 
+// PromotionRecoveryCode is the typed recovery state recorded when a promotion
+// step stops and keeps its durable phase.
+type PromotionRecoveryCode string
+
+const (
+	PromotionRecoveryNone                PromotionRecoveryCode = ""
+	PromotionRecoveryDraftChanged        PromotionRecoveryCode = "draft_changed"
+	PromotionRecoveryDestinationNotEmpty PromotionRecoveryCode = "destination_not_empty"
+	PromotionRecoveryCleanupFailed       PromotionRecoveryCode = "cleanup_failed"
+	PromotionRecoveryStepFailed          PromotionRecoveryCode = "step_failed"
+)
+
+// PromotionWait is what a promotion waits for while its project is in use.
+type PromotionWait string
+
+const (
+	PromotionWaitNone    PromotionWait = ""
+	PromotionWaitChat    PromotionWait = "chat"
+	PromotionWaitWorker  PromotionWait = "worker"
+	PromotionWaitChanges PromotionWait = "changes"
+	PromotionWaitCommand PromotionWait = "command"
+	// PromotionWaitInUse is a use that the refusal does not name.
+	PromotionWaitInUse PromotionWait = "in_use"
+)
+
+// PromotionOutcome is how the last run of a promotion ended without a stored
+// step. It lasts as long as the engine, whose next start runs every promotion.
+type PromotionOutcome struct {
+	StoreFailed bool
+	WaitingFor  PromotionWait
+}
+
 // Promotion is a restart-safe draft-to-folder transition intent.
 type Promotion struct {
 	ProjectID       string
@@ -83,9 +124,24 @@ type Promotion struct {
 	Phase           PromotionPhase
 	SourceSHA256    string
 	ManifestSHA256  string
-	LastError       string
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
+	// DestinationIdentity names the chosen empty folder before commit so cancel
+	// can confirm it is back in place, and names the installed folder from
+	// commit on so cleanup never removes the only copy.
+	DestinationIdentity string
+	CancelRequested     bool
+	RecoveryCode        PromotionRecoveryCode
+	Outcome             PromotionOutcome
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
+// WaitingFor returns what the promotion waits for, derived from the row first:
+// once cancel is requested, no wait to save exists.
+func (p *Promotion) WaitingFor() PromotionWait {
+	if p == nil || p.CancelRequested {
+		return PromotionWaitNone
+	}
+	return p.Outcome.WaitingFor
 }
 
 // Project is a materialized chat workspace.
@@ -102,11 +158,13 @@ type Project struct {
 	// TrustEnabled is surface id → enabled. Missing key means on.
 	TrustEnabled map[string]bool
 	// TrustSeen holds read summaries; file bytes live in the trust baseline store.
-	TrustSeen          map[string]SeenRecord
-	SessionCount       int
-	Starred            bool
-	IsDraft            bool
-	Promotion          *Promotion
+	TrustSeen    map[string]SeenRecord
+	SessionCount int
+	Starred      bool
+	IsDraft      bool
+	Promotion    *Promotion
+	// LeftoverDraft is a folder where a save to a folder may have left files.
+	LeftoverDraft      string
 	CoverArtifactID    string
 	CoverRootSessionID string
 	CoverSource        string
@@ -155,8 +213,11 @@ type Registry interface {
 	CreatePromotion(ctx context.Context, projectID, destPath string, initGit bool) (*Promotion, error)
 	GetPromotion(ctx context.Context, projectID string) (*Promotion, error)
 	ListPromotions(ctx context.Context) ([]Promotion, error)
-	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256, lastError string) (*Promotion, error)
-	CommitPromotion(ctx context.Context, projectID string) (*Project, error)
+	AdvancePromotion(ctx context.Context, projectID string, from, to PromotionPhase, sourceSHA256, manifestSHA256 string, recoveryCode PromotionRecoveryCode) (*Promotion, error)
+	RequestPromotionCancel(ctx context.Context, projectID string) (*Promotion, error)
+	RecordPromotionStop(ctx context.Context, projectID string, phase PromotionPhase, recoveryCode PromotionRecoveryCode) (*Promotion, error)
+	SetPromotionOutcome(projectID string, outcome PromotionOutcome)
+	CommitPromotion(ctx context.Context, projectID, destinationIdentity string) (*Project, error)
 	DeletePromotion(ctx context.Context, projectID string) error
 	CancelPromotion(ctx context.Context, projectID string) (*Project, error)
 	TouchLastOpened(ctx context.Context, id string) (movedToFront bool, err error)

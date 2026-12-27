@@ -20,7 +20,7 @@ func RestorableRelPath(rel string) bool {
 		return durableWorkerRecoveryPath(rel, false)
 	}
 	if strings.HasPrefix(rel, enginepaths.WorkerBranchesDirName+"/") {
-		return durableWorkerAdapterPath(rel, false) || workerMetadataPath(rel, false) || materializedBaseJobID(rel) != ""
+		return durableWorkerAdapterPath(rel, false) || workerMetadataPath(rel, false) || materializedBaseJobID(rel, false) != ""
 	}
 	for _, allowed := range localdata.BackupRelPaths() {
 		if cleaned == filepath.ToSlash(filepath.Clean(allowed)) {
@@ -144,7 +144,11 @@ func workerMetadataPath(rel string, directory bool) bool {
 	if len(parts) == 3 {
 		return directory
 	}
-	return len(parts) == 4 && !directory && (parts[3] == "state.json" || parts[3] == "materialized-git.json")
+	if len(parts) != 4 {
+		return false
+	}
+	part, ok := enginepaths.WorkerMetadataAt(parts[3], directory)
+	return ok && part.Capture() == enginepaths.WorkerPinned
 }
 
 // RestorableRelDir accepts only the durable directories archived per file.

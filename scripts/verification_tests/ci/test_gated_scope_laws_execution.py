@@ -12,7 +12,7 @@ import unittest
 from ci_policy.tier_reach.runs import stage_runs
 from verification_plan import expand, module_path
 from verification_tests.ci import gotests
-from verification_tests.ci.workflows import ROOT, evaluate, plan, render, taskfile, workflow
+from verification_tests.ci.workflows import ROOT, evaluate, plan, render, scalar, taskfile, workflow
 
 CONFINE_PACKAGE = "./internal/confine"
 SCANNER_RESOURCE = "testutil.MissingScannerResource"
@@ -59,7 +59,7 @@ def macos_selection(step, context):
         task = root / "task"
         task.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         task.chmod(0o700)
-        env = {**os.environ, **{key: render(value, context) for key, value in step.env.items()}}
+        env = {**os.environ, **{key: scalar(render(value, context)) for key, value in step.env.items()}}
         result = subprocess.run(["bash", "-e", "-c", step.run], cwd=root, env=env,
                                 capture_output=True, text=True, check=True)
         target, separator, *selection = result.stdout.splitlines()

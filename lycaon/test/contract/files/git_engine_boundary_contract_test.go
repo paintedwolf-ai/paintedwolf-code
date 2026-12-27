@@ -54,7 +54,7 @@ func TestGitBoundaryWriteSinksRefuseGitInternals(t *testing.T) {
 	contractcheck.FailErr(t, "zip close", zipped.Close())
 	contractcheck.FailErr(t, "write archive", os.WriteFile(filepath.Join(project, "a.zip"), archive.Bytes(), 0o644))
 	tool := &native.ExtractArchiveTool{Boundary: contractcheck.ProdToolBoundary(t)}
-	_, err = tool.Run(t.Context(), map[string]any{"path": "a.zip", "dest": "out"}, tctx)
+	_, err = tool.Extract(t.Context(), native.ExtractInput{Archive: "a.zip", Dest: "out", Overwrite: true}, tctx)
 	assertGitInternalsDenied(t, "extract_archive", err, "hooks")
 	if _, err := os.Lstat(filepath.Join(project, "out", ".git", "hooks", "pre-commit")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a refused archive entry reached the project: %v", err)

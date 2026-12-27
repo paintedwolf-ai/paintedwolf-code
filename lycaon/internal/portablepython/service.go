@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/configlayout"
+	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/outboundhttp"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/pythonadmission"
@@ -353,12 +354,6 @@ func (s *Service) RuntimeInfo() pythonruntime.RuntimeInfo {
 // holding overflow stdout/stderr artifacts.
 func (s *Service) RetainedStore() *pythonevidence.RetainedArtifactStore { return s.retainedStore }
 
-// StreamPort returns the durable RetainedStreamPort, if configured.
-func (s *Service) StreamPort() pythonevidence.RetainedStreamPort { return s.streamPort }
-
-// ReceiptSink returns the durable ReceiptSink configured on this Service.
-func (s *Service) ReceiptSink() pythonevidence.ReceiptSink { return s.receiptSink }
-
 // ReceiptStore returns the durable SQLite Python receipt store configured on this Service.
 func (s *Service) ReceiptStore() pythonevidence.ReceiptStore {
 	s.receiptStoreMu.RLock()
@@ -435,6 +430,7 @@ type AdmissionOptions struct {
 
 // ToolRequest configures one invocation of Service.ExecuteTool.
 type ToolRequest struct {
+	Databases DatabaseAccess
 	// RawArgs, when non-nil, is validated via pythoncatalog.ValidateDirectToolArgs
 	// and populates Mode, Code, Script, Module, CWD, and Args.
 	RawArgs map[string]any
@@ -493,6 +489,9 @@ type TempLayoutConfig struct {
 
 // ToolResponse carries the complete trusted host outcome of ExecuteTool.
 type ToolResponse struct {
+	Workspace                WorkspaceUsage                           `json:"workspace"`
+	Untrusted                bool                                     `json:"untrusted,omitempty"`
+	CopyRefused              *shell.CopyRefusedError                  `json:"-"`
 	UnresolvedPlaces         []pythonruntime.ReferencePlace           `json:"-"`
 	OutsidePaths             *pythonruntime.OutsidePathSummary        `json:"-"`
 	ExecutionID              string                                   `json:"execution_id"`
@@ -519,6 +518,33 @@ type ToolResponse struct {
 	Preview                  *pythonadmission.PreviewListener         `json:"-"`
 	AdmissionEvidence        *pythonadmission.MemoryEvidenceStore     `json:"-"`
 	DocumentEvidence         *pythondocuments.EvidenceLog             `json:"-"`
+}
+
+func (s *Service) packageHelp(ctx context.Context, req ToolRequest, execID string) (string, error) {
+	ordinary := pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp)
+	if len(req.Args) != 1 || !strings.EqualFold(req.Args[0], pythonruntime.DatabaseModule) || req.Databases.Open == nil || req.Databases.Help == nil || !s.WorkspaceAvailable() {
+		return ordinary, ctx.Err()
+	}
+	// A refused or revoked optional frame must not suppress ordinary
+	// sqlite3 help or expose host diagnostics. Preserve caller cancellation.
+	d := req.Databases.Open(ctx, execID)
+	if d.Fault != nil || len(d.Order) == 0 || d.Validate == nil || d.Validate(ctx) != nil {
+		return ordinary, ctx.Err()
+	}
+	for _, basename := range d.Order {
+		text, err := req.Databases.Help(ctx, d.Namespace, basename)
+		if err != nil {
+			return "", err
+		}
+		if text == "" {
+			continue
+		}
+		if d.Validate(ctx) != nil {
+			break
+		}
+		return ordinary + "\n" + text, ctx.Err()
+	}
+	return ordinary, ctx.Err()
 }
 
 // ExecuteTool validates direct tool arguments (when RawArgs is supplied),
@@ -561,11 +587,15 @@ func (s *Service) ExecuteTool(ctx context.Context, req ToolRequest) (*ToolRespon
 		return s.executePipModule(execID, req.Args, req.ManagedRequestHelp)
 	}
 	if req.Mode == pythonruntime.ModeModule && strings.TrimSpace(req.Module) == pythoncatalog.ModulePackageHelp {
+		help, err := s.packageHelp(ctx, req, execID)
+		if err != nil {
+			return nil, err
+		}
 		return &ToolResponse{
 			ExecutionID:     execID,
 			ExitCode:        0,
 			CleanCompletion: true,
-			Stdout:          pythoncatalog.RenderTargetedHelp(s.catalogManifest, strings.Join(req.Args, " "), req.ManagedRequestHelp),
+			Stdout:          help,
 		}, nil
 	}
 
@@ -616,7 +646,8 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		Now:            s.clock.Now,
 	})
 
-	execCtx, cancel := context.WithCancel(ctx)
+	execCtx, end := context.WithCancelCause(ctx)
+	cancel := func() { end(context.Canceled) }
 	defer cancel()
 	stopLatch := pythonruntime.NewStopLatch(cancel)
 
@@ -649,6 +680,10 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 			return resp, err
 		}
 	}
+
+	// limitRunTime enforces the time limit, so the runtime gets none.
+	execCtx = limitRunTime(execCtx, limits.Timeout, end)
+	limits.Timeout = 0
 
 	if req.HTTP.TLS == nil {
 		req.HTTP.TLS = s.defaultTLS.Load()
@@ -710,10 +745,11 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 	if tempHostFS != nil {
 		inv.TempHostFS = tempHostFS
 	}
+	workspace := s.attachWorkspace(execCtx, req, &inv, stopLatch, observer)
 	startedAt := s.clock.Now().UTC()
 	res, err := func() (*pythonruntime.ExecutionResult, error) {
 		defer guestHTTPAdapter.CloseAll()
-		return s.runtime.Execute(execCtx, inv)
+		return s.runWithWorkspace(execCtx, inv, workspace)
 	}()
 	if err != nil {
 		return nil, err
@@ -740,8 +776,29 @@ func (s *Service) executeToolInvocation(ctx context.Context, req ToolRequest, ex
 		AdmissionEvidence:  memAdm,
 		DocumentEvidence:   memDoc,
 	}
+	applyWorkspaceOutcome(resp, workspace)
 	s.finalizeResponse(ctx, req, resp, startedAt, memAdm, memDoc)
 	return resp, nil
+}
+
+// applyWorkspaceOutcome projects the invocation's workspace session usage,
+// untrusted-output mark, and any latched copy refusal onto ToolResponse.
+func applyWorkspaceOutcome(resp *ToolResponse, workspace *workspaceDevice) {
+	if resp == nil || workspace == nil {
+		return
+	}
+	resp.Workspace = workspace.session.usage
+	resp.Untrusted = workspace.session.copyState.Untrusted()
+	if ref, refused := workspace.session.copyState.Refused(); refused {
+		resp.CopyRefused = ref
+		resp.CleanCompletion = false
+		if resp.Stop == nil {
+			resp.Stop = &pythonruntime.TerminalStop{
+				Code:   policycode.CommandRecordsCopyRefused,
+				Reason: ref.Error(),
+			}
+		}
+	}
 }
 
 func (s *Service) newDurableExecutionID() string {
@@ -785,12 +842,13 @@ func buildWorkspaceMounts(overlay *pythondocuments.OverlayAdapter, rootSpecs []p
 	for _, rs := range rootSpecs {
 		if strings.HasPrefix(rs.GuestPath, "/") {
 			mounts = append(mounts, pythonruntime.MountSpec{
-				GuestPath: rs.GuestPath,
-				Namespace: pythonruntime.NamespaceWorkspace,
-				RootID:    rs.ID,
-				Branch:    rs.Branch,
-				Adapter:   overlay.ForRoot(rs.ID, rs.Branch),
-				ReadOnly:  rs.ReadOnly,
+				GuestPath:   rs.GuestPath,
+				Namespace:   pythonruntime.NamespaceWorkspace,
+				RootID:      rs.ID,
+				Branch:      rs.Branch,
+				Adapter:     overlay.ForRoot(rs.ID, rs.Branch),
+				ReadOnly:    rs.ReadOnly,
+				Materialize: rs.Materialize,
 			})
 		}
 	}

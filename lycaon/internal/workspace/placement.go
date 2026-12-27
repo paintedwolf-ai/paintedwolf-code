@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -35,7 +36,6 @@ func BranchVolumeAvailable(stateRoot, branchRoot string) error {
 	return nil
 }
 
-// With no regular file to try, the volume itself answers.
 // existingBranchAncestor is the nearest existing directory above a branch, up to its branch base. A
 // missing base means the volume holding it is gone, and nothing is created in its place.
 func existingBranchAncestor(branchRoot string) (string, error) {
@@ -142,25 +142,109 @@ func forgetPlacedBranch(ctx context.Context, stateRoot, branchRoot string) error
 	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {
 		return nil
 	}
+	// A failed preparation and a sweep can both arrive here without
+	// having disposed of the physical worker.
+	for _, path := range []string{branchRoot, enginepaths.MetaDirForBranchRoot(branchRoot)} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			return err
+		}
+	}
 	projectKey, jobID := branchIdentity(branchRoot)
 	logical := filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID)
+	project, err := openBranchProject(stateRoot, logical, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = project.Close() }()
+	locks, err := tryBranchRemoval(project, logical)
+	if err != nil {
+		return err
+	}
+	defer locks.close()
+	// A reservation precedes its tree. Reopen the registered disk through
+	// its marker under the logical leases before treating absence as final.
+	physical, err := openBranchProject(stateRoot, branchRoot, false)
+	if err == nil {
+		defer func() { _ = physical.Close() }()
+		if err := requireAbsentTree(physical, jobID); err != nil {
+			return err
+		}
+		for _, suffix := range []string{branchUseLockSuffix, provisionLockSuffix} {
+			if _, err := physical.Lstat(jobID + suffix); err == nil {
+				return ErrBranchInUse
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	clearLocks := false
 	// A tree here came from restore, and this layout record is its own.
 	if _, err := os.Lstat(logical); os.IsNotExist(err) {
-		_ = os.RemoveAll(enginepaths.MetaDirForBranchRoot(logical))
-		removeBranchLocks(logical)
+		if result, err := removeLayoutMirror(ctx, stateRoot, branchRoot, logical); err != nil {
+			reportMetadataOnce(ctx, enginepaths.MetaDirForBranchRoot(logical), err)
+		} else if result == metadataGone {
+			clearLocks = true
+		}
+	} else if err != nil {
+		return err
 	}
-	return workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID)
+	if err := workerplacement.ForgetBranch(ctx, stateRoot, projectKey, jobID); err != nil {
+		return err
+	}
+	if clearLocks {
+		return locks.removeHeldLocks()
+	}
+	return nil
 }
 
-// placedTreeSuperseded reports a placed tree that restore replaced with one in
-// the state folder, which is the copy every read now resolves to.
-func placedTreeSuperseded(stateRoot, branchRoot string) bool {
-	if enginepaths.WorkerPlacementFolderOf(branchRoot) == "" {
-		return false
+// Placement writes only a layout here. It has no authority over a
+// restored checkpoint, another worker's record or additional files.
+func removeLayoutMirror(ctx context.Context, stateRoot, physical, logical string) (metadataResult, error) {
+	dir := enginepaths.MetaDirForBranchRoot(logical)
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return metadataGone, nil
 	}
-	projectKey, jobID := branchIdentity(branchRoot)
-	_, err := os.Lstat(filepath.Join(enginepaths.WorkerBranchesRootUnder(stateRoot), projectKey, jobID))
-	return err == nil
+	if err != nil {
+		return metadataKept, err
+	}
+	if !info.IsDir() {
+		return metadataKept, ErrBranchRetained
+	}
+	path := jobMetaPath(dir)
+	info, err = os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+	}
+	if err != nil {
+		return metadataKept, err
+	}
+	if !info.Mode().IsRegular() {
+		return metadataKept, ErrBranchRetained
+	}
+	key, job := branchIdentity(logical)
+	root, placed, err := workerplacement.PhysicalBranchRoot(stateRoot, key, job)
+	if err != nil {
+		return metadataKept, err
+	}
+	if !placed || root != physical {
+		return metadataKept, ErrBranchRetained
+	}
+	meta, err := readJobRecord(dir)
+	if err != nil {
+		return metadataKept, err
+	}
+	if !reflect.DeepEqual(meta, JobMeta{FormatVersion: JobMetaFormatV1, Roots: meta.Roots}) {
+		return metadataKept, ErrBranchRetained
+	}
+	for _, source := range meta.Roots {
+		if enginepaths.ProjectKey(source.Path) == key {
+			return removeBranchMetadata(ctx, logical, mirrorMetadata, nil)
+		}
+	}
+	return metadataKept, ErrBranchRetained
 }
 
 func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxListing, error) {
@@ -180,24 +264,16 @@ func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxLis
 			return err
 		}
 		out.projects = append(out.projects, project)
-		listing, err := listSandboxEntries(project)
+		candidates, err := base.sweepCandidates(project, key, base.registeredJobs()[key])
 		if err != nil {
 			return err
 		}
-		for _, job := range listing.jobs {
-			if base.owns(key, job.jobID) {
-				out.jobs = append(out.jobs, job)
-			}
-		}
-		for _, meta := range listing.metas {
-			if !base.owns(key, meta.jobID) {
+		for job, present := range candidates {
+			root := filepath.Join(project.Name(), job)
+			if !present && base.id == "" && branchIsPlaced(stateRoot, root) {
 				continue
 			}
-			// A placed branch's layout record goes with the branch, not on its own.
-			if base.id == "" && branchIsPlaced(stateRoot, strings.TrimSuffix(meta.root, enginepaths.JobMetaDirSuffix)) {
-				continue
-			}
-			out.metas = append(out.metas, meta)
+			out.jobs = append(out.jobs, sandboxDir{project: project, jobID: job, root: root, metadataOnly: !present})
 		}
 		return nil
 	})

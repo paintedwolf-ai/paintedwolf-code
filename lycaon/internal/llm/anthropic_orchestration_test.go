@@ -37,7 +37,7 @@ func TestAnthropicAdaptiveOrchestrationEffort(t *testing.T) {
 			if entry.LocalAdaptiveOrchestrationEffort != tc.local {
 				t.Fatalf("stored effort = %q, want %q", entry.LocalAdaptiveOrchestrationEffort, tc.local)
 			}
-			driver, err := newProviderForEntry(t.Context(), entry, "fixture", providerretry.ProviderHTTPRetry{}, nil, nil, nil)
+			driver, err := newProviderForEntry(t.Context(), entry, "fixture", providerretry.ProviderHTTPRetry{}, nil)
 			testutil.FailErr(t, "build driver", err)
 			req := tc.req
 			req.Model = "claude-opus-5-5"

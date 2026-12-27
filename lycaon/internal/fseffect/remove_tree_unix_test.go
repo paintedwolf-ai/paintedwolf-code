@@ -1,0 +1,80 @@
+//go:build darwin || linux
+
+package fseffect
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/testutil"
+)
+
+func removalFixture(t *testing.T) (TreeRemoval, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	testutil.FailErr(t, "set root mode", os.Chmod(dir, 0o700))
+	body := []byte("mine")
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "item"), body, 0o600))
+	id, err := fspath.EntryIdentity(dir)
+	testutil.FailErr(t, "identify folder", err)
+	return TreeRemoval{Nonce: "test", Entries: map[string]TreeEntry{
+		".":    {Rel: ".", Kind: "dir", Mode: 0o700},
+		"item": {Rel: "item", Kind: "file", Mode: 0o600, Size: int64(len(body)), SHA256: fmt.Sprintf("%x", sha256.Sum256(body))},
+	}}, dir, id
+}
+
+func TestRemovalAtFirstUnlink(t *testing.T) {
+	for _, change := range []string{"refused", "replaced", "edited", "unchanged"} {
+		t.Run(change, func(t *testing.T) {
+			r, dir, id := removalFixture(t)
+			held := filepath.Join(dir, r.Entries["item"].RemovalPath(r.Nonce))
+			calls := 0
+			refused := errors.New("other folder gone")
+			r.BeforeFirstUnlink = func() error {
+				calls++
+				data, err := os.ReadFile(held)
+				if err != nil || string(data) != "mine" {
+					t.Fatalf("expected staged bytes before unlink, got %q, %v", data, err)
+				}
+				switch change {
+				case "refused":
+					return refused
+				case "replaced":
+					testutil.FailErr(t, "move verified entry", os.Rename(held, held+".aside"))
+					testutil.FailErr(t, "replace entry", os.WriteFile(held, []byte("late"), 0o600))
+				case "edited":
+					testutil.FailErr(t, "edit entry", os.WriteFile(held, []byte("changed"), 0o600))
+				}
+				return nil
+			}
+			err := r.Remove(PathLocation(dir), id)
+			if calls != 1 {
+				t.Fatalf("proof called %d times, removal returned %v", calls, err)
+			}
+			if change == "unchanged" {
+				testutil.FailErr(t, "remove verified tree", err)
+				if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("removed tree stat = %v", err)
+				}
+				return
+			}
+			want := ErrPostcondition
+			if change == "refused" {
+				want = refused
+			}
+			if !errors.Is(err, want) {
+				t.Fatalf("removal returned %v, want %v", err, want)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "item"))
+			testutil.FailErr(t, "read restored entry", err)
+			if string(data) != map[string]string{"refused": "mine", "replaced": "late", "edited": "changed"}[change] {
+				t.Fatalf("restored unexpected bytes %q", data)
+			}
+		})
+	}
+}

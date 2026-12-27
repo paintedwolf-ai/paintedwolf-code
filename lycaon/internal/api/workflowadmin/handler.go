@@ -2,6 +2,7 @@ package workflowadmin
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
@@ -42,7 +43,7 @@ type Deps struct {
 	Store          *sessionstore.Repositories
 	Sessions       *session.Host
 	VisualStore    visual.Store
-	Workers        worker.WorkerQueue
+	Tasks          worker.WorkerTasks
 	SessionAdmin   *sessionadmin.Handler
 	SessionView    *sessionview.Projector
 }
@@ -84,7 +85,7 @@ type Reports struct {
 	SessionStore    requestscope.Sessions
 	TranscriptStore sessionstore.TranscriptRepository
 	VisualStore     visual.Store
-	Workers         worker.WorkerQueue
+	Tasks           worker.WorkerTasks
 	Workflows       *workflow.RunManager
 	responses       *httpio.Responder
 }
@@ -107,8 +108,10 @@ type Topology struct {
 	Requests           *workflowinputs.Requests
 	Orchestrator       orchestration.Orchestrator
 	Runs               *runstate.Repository
+	Sessions           *session.Host
 	SessionStore       requestscope.Sessions
-	activeTopologyRuns sync.Map // workflow run id → struct{} while topology settlement is executing
+	activeTopologyRuns sync.Map // workflow run id → uint64 token while topology settlement is executing
+	activeTopologySeq  atomic.Uint64
 	background         *taskgroup.Group
 }
 
@@ -127,9 +130,9 @@ func New(responses *httpio.Responder, background *taskgroup.Group, deps Deps) Ha
 	h := Handler{}
 	h.BlueprintRoutes = &BlueprintRoutes{Runs: deps.Runs, Blueprints: deps.Blueprints, Catalog: deps.Catalog, Projects: deps.Projects, SessionAdmin: deps.SessionAdmin.Lifecycle, Workflows: deps.Workflows, responses: responses}
 	h.Composition = &Composition{Composer: deps.Composer, EventPublisher: deps.EventPublisher, Persister: deps.Persister, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, responses: responses}
-	h.Reports = &Reports{Runs: deps.Runs, Projects: deps.Projects, Scans: deps.Scans, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, VisualStore: deps.VisualStore, Workers: deps.Workers, Workflows: deps.Workflows, responses: responses}
+	h.Reports = &Reports{Runs: deps.Runs, Projects: deps.Projects, Scans: deps.Scans, SessionStore: deps.Store.Sessions, TranscriptStore: deps.Store.Transcript, VisualStore: deps.VisualStore, Tasks: deps.Tasks, Workflows: deps.Workflows, responses: responses}
 	h.RunControl = &RunControl{eventPublisher: deps.EventPublisher, Runs: deps.Runs, Catalog: deps.Catalog, ManagedSecrets: deps.ManagedSecrets, Projects: deps.Projects, SessionView: deps.SessionView, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, Workflows: deps.Workflows, responses: responses}
-	h.Topology = &Topology{Requests: deps.Workflows.Requests, Runs: deps.Runs, Orchestrator: deps.Orchestrator, SessionStore: deps.Store.Sessions, background: background}
+	h.Topology = &Topology{Requests: deps.Workflows.Requests, Runs: deps.Runs, Orchestrator: deps.Orchestrator, Sessions: deps.Sessions, SessionStore: deps.Store.Sessions, background: background}
 
 	h.BlueprintRoutes.Topology = h.Topology
 

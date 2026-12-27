@@ -74,7 +74,7 @@ func TestScenarioSuiteAllOperations(t *testing.T) {
 	}
 
 	// 2. Truncate
-	truncAttr, err := core.Truncate(qp("trunc.txt"), 4)
+	truncAttr, err := core.SetAttr(qp("trunc.txt"), SetAttrRequest{Size: new(int64(4))})
 	testutil.FailErr(t, "truncate trunc.txt", err)
 	if truncAttr.Size != 4 {
 		t.Fatalf("expected truncated size 4, got %d", truncAttr.Size)
@@ -105,7 +105,8 @@ func TestScenarioSuiteAllOperations(t *testing.T) {
 	testutil.FailErr(t, "mkdir replace_me", err)
 	_, err = core.WriteFile(qp("replace_me/inside.txt"), []byte("inside-dir"), 0o644)
 	testutil.FailErr(t, "write replace_me/inside.txt", err)
-	testutil.FailErr(t, "removeAll replace_me dir", core.RemoveAll(qp("replace_me")))
+	testutil.FailErr(t, "unlink replace_me/inside.txt", core.Unlink(qp("replace_me/inside.txt"), false))
+	testutil.FailErr(t, "unlink replace_me dir", core.Unlink(qp("replace_me"), true))
 	_, err = core.WriteFile(qp("replace_me"), []byte("back-to-file"), 0o644)
 	testutil.FailErr(t, "write replace_me back to file", err)
 	gotReplace, err := core.ReadFile(qp("replace_me"))
@@ -209,7 +210,7 @@ func TestMultiRootAndParentLayerResolution(t *testing.T) {
 	testutil.FailErr(t, "write parent blob", os.WriteFile(parentFileAbs, parentBytes, 0o400))
 	sum := sha256.Sum256(parentBytes)
 
-	parentLayer := NewMemoryParentLayer("checkpoint-parent-1")
+	parentLayer := NewMemoryParentLayer()
 	parentLayer.SetEntry(QualifiedPath{RootID: "root-a", Rel: "overridden.txt"}, ParentEntry{
 		Kind:       EntryRegular,
 		Mode:       0o644,
@@ -303,14 +304,14 @@ func TestHandleLifecycleAndGitInterception(t *testing.T) {
 	// Create a new file at the old pathname (`handle_file.txt`) and replace `renamed_file.txt`: old
 	// handle still points to `attr1.NodeID` + `attr1.Generation`, while new replacement gets a distinct
 	// NodeID/Generation.
-	_, attr2, err := core.CreateFile(qp("handle_file.txt"), 0o644, true)
+	_, attr2, err := core.Open(qp("handle_file.txt"), OpenReadWrite|OpenCreate|OpenExclusive, 0o644)
 	testutil.FailErr(t, "recreate handle_file.txt", err)
 	if attr2.NodeID == attr1.NodeID || attr2.Generation == attr1.Generation {
 		t.Fatalf("expected distinct NodeID and Generation on recreated file, got attr1=%+v attr2=%+v", attr1, attr2)
 	}
 
 	// A descriptor opened to create a read-only file keeps its write access.
-	roHID, _, err := core.CreateFile(qp("loose_obj"), 0o444, true)
+	roHID, _, err := core.Open(qp("loose_obj"), OpenReadWrite|OpenCreate|OpenExclusive, 0o444)
 	testutil.FailErr(t, "create 0444 loose_obj", err)
 	_, err = core.WriteHandle(roHID, []byte("git-blob-bytes"), 0)
 	testutil.FailErr(t, "write to the creating descriptor of a 0444 file", err)
@@ -396,8 +397,7 @@ func scenarioJournalSnapshotReloads(t *testing.T, core *Core) {
 	if snap.FormatVersion != FormatVersion || len(snap.Operations) == 0 {
 		t.Fatalf("unexpected journal snapshot: %+v", snap)
 	}
-	loaded, err := core.LoadPersistedJournal()
-	testutil.FailErr(t, "LoadPersistedJournal", err)
+	loaded := persistedJournal(t, core.cfg.BackingDir)
 	if loaded.FormatVersion != FormatVersion || len(loaded.Operations) != len(snap.Operations) {
 		t.Fatalf("persisted journal mismatch: got %d ops, want %d", len(loaded.Operations), len(snap.Operations))
 	}

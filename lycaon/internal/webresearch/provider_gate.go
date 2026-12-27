@@ -13,7 +13,6 @@ var ErrProviderPaced = errors.New("provider paced")
 
 // ProviderQuotaStore persists daily provider call counters.
 type ProviderQuotaStore interface {
-	ProviderQuotaCount(ctx context.Context, providerID, utcDay string) (int, error)
 	ReserveProviderQuota(ctx context.Context, providerID, utcDay string, cap int) (bool, error)
 }
 
@@ -148,8 +147,6 @@ type gatedSearchProvider struct {
 }
 
 func (p *gatedSearchProvider) ID() string { return p.inner.ID() }
-
-func (p *gatedSearchProvider) Kind() ProviderKind { return p.inner.Kind() }
 
 func (p *gatedSearchProvider) Configured(s Settings) bool { return p.inner.Configured(s) }
 

@@ -9,11 +9,11 @@ import (
 
 func TestStagedExportActivationDoesNotGrantSiblingAuthority(t *testing.T) {
 	env := newTestEnv(t, nil)
-	primary, err := env.Server.RegisterStagedExport("default", nfsserver.ProjectRoot, "")
+	primary, err := env.Server.RegisterStagedExportWithUID("default", nfsserver.ProjectRoot, "", env.UID, env.GID)
 	if err != nil {
 		t.Fatalf("stage primary: %v", err)
 	}
-	sibling, err := env.Server.RegisterStagedExport("default", nfsserver.WorktreeRoot, "")
+	sibling, err := env.Server.RegisterStagedExportWithUID("default", nfsserver.WorktreeRoot, "", env.UID, env.GID)
 	if err != nil {
 		t.Fatalf("stage sibling: %v", err)
 	}

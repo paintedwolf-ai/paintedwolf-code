@@ -17,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -27,15 +28,10 @@ import (
 
 const realEngineHelperEnv = "LYCAON_DELEGATIONS_REAL_ENGINE"
 
-// realEngineAdapter is what the dying engine needs from the host's real mounted adapter.
-type realEngineAdapter interface {
-	adapter.Adapter
-	NewBarrierProvider(viewID string) checkpoint.BarrierCallbacks
-}
-
+// adapter.Adapter is what the dying engine needs from the host's real mounted adapter.
 // realEngineHost is the part of the killed-engine test that differs by host.
 type realEngineHost struct {
-	adapter           realEngineAdapter
+	adapter           adapter.Adapter
 	quiesce           func(context.Context, string) error
 	flushClients      func(context.Context, string) error
 	requireAvailable  func(*testing.T)
@@ -156,7 +152,7 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 		if _, err := os.ReadDir(w.Root); err != nil {
 			t.Fatalf("branch does not answer after recovery: %v", err)
 		}
-		if resumed, ok := next.Queue.Get(w.Task); !ok || resumed.Status.IsTerminal() {
+		if resumed, ok := next.Tasks.Get(w.Task); !ok || resumed.Status.IsTerminal() {
 			t.Fatalf("worker did not resume: %+v", resumed)
 		}
 		records, err := next.Recovery.ListInterruptedRecords(w.Task)
@@ -204,28 +200,30 @@ func TestRealMountKilledEngineRecoversThroughStartup(t *testing.T) {
 
 func checkSweepBesideDeadMount(t *testing.T, engine *Runtime, project string, workers []helperWorker, healthy, foreign string) {
 	t.Helper()
-	trees, err := workspace.ListJobTrees(t.Context(), engine.BranchRoot)
+	listed, err := workspace.ListJobTrees(t.Context(), engine.BranchRoot)
 	testutil.FailErr(t, "inventory after restart", err)
 	var found, retained bool
-	for _, tree := range trees {
+	for _, item := range listed {
+		tree, err := workspace.MeasureJobTree(t.Context(), engine.BranchRoot, item)
+		testutil.FailErr(t, "measure after restart", err)
 		if tree.Root == healthy {
-			found = tree.Present && !tree.Unavailable
+			found = tree.Presence == workspace.TreePresent
 		}
 		if tree.Root == foreign {
 			// The kernel may answer a later stat from its cache. Neither
 			// that mount nor a failed stat gives an age or a usable size.
-			retained = tree.Present != tree.Unavailable && tree.LastUsed.IsZero() && tree.AllocatedBytes == 0
+			retained = (tree.Presence == workspace.TreePresent || tree.Presence == workspace.TreeUnanswered) && tree.LastUsed.IsZero() && tree.AllocatedBytes == 0
 		}
 	}
 	if !found || !retained {
-		t.Fatalf("worker inventory beside the dead mount: %+v", trees)
+		t.Fatalf("worker inventory beside the dead mount: %+v", listed)
 	}
 	checked := false
-	settle := func(ctx context.Context, id, root string) error {
-		if root == foreign {
+	settle := func(ctx context.Context, binding *workspace.Binding) (workspace.FolderRelease, error) {
+		if binding.Root == foreign {
 			checked = true
 		}
-		return engine.Workspace.SettleBranchRuntime(ctx, id, root)
+		return engine.Workspace.PrepareFolderRelease(ctx, binding)
 	}
 	n, err := workspace.ReconcileStaleSandboxes(t.Context(), engine.BranchRoot, project, settle, func(context.Context) (map[string]struct{}, error) {
 		return map[string]struct{}{workers[0].Task: {}, workers[1].Task: {}}, nil
@@ -290,7 +288,7 @@ func runRealEngine(t *testing.T) {
 		publisher, err := checkpoint.NewPublisher(checkpoint.PublisherConfig{
 			Core: view.Core, Store: store, WorkerID: w.Task, TaskID: w.Task, ProjectID: w.Key, SourceGeneration: "1",
 			SelectedRoots: []layeredfs.RootSpec{{ID: fixtureRootID, Label: fixtureRootID, TrunkPath: os.Getenv("HELPER_PROJECT"), IsPrimary: true}},
-			Callbacks:     adp.NewBarrierProvider(w.Task),
+			Callbacks:     adaptertest.BarrierCallbacks(adp, w.Task),
 		})
 		testutil.FailErr(t, "helper publisher", err)
 		checkpointID := fmt.Sprintf("cp-A-%d", i)

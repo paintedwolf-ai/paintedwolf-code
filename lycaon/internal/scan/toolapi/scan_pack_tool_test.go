@@ -264,3 +264,36 @@ func scanToolContext(sessionID, dir string, agents ...string) tools.ToolContext 
 	}
 	return tctx
 }
+
+// Projects can share a folder, so a pass belongs to the project of the session
+// that started it.
+func TestScanPackPassBelongsToTheSessionsProject(t *testing.T) {
+	sqlDB := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, sqlDB, "sess-1", testdbseed.DefaultProjectID)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o600))
+	store := scanbase.NewSQLStore(sqlDB)
+	coord := newTestCoordinator(t, store, staticHead{sha: "abc"})
+	scanners := &fanOutMockRegistry{scanners: []scanbase.CodeScanner{&scantest.MockScanner{IDVal: "lycaon-sast"}}}
+	cadence := scancadence.New(store, coord, scanners, nil, scancfg.DefaultGatesConfig(), nil)
+	roots := map[string]string{"proj-a": "root-a", "proj-b": "root-b"}
+	cadence.RootVisible = func(context.Context, string, string) (bool, error) { return true, nil }
+	cadence.RootIdentity = func(_ context.Context, projectID, _ string) (scanbase.RequiredRoot, bool, error) {
+		rootID, ok := roots[projectID]
+		return scanbase.RequiredRoot{RootID: rootID, Incarnation: "1", ProjectID: projectID}, ok, nil
+	}
+	reg := tools.NewDefaultRegistry()
+	testutil.FailErr(t, "register", scantoolapi.RegisterScanTools(reg, coord,
+		scantoolapi.ResultViews{Reads: store.Reads, FullPasses: store.FullPasses}, scanners, cadence, nil, nil, nil))
+	tctx := scanToolContext("sess-1", dir)
+	tctx.Identity.ProjectID = "proj-a"
+	_, err := reg.Run(t.Context(), "scan_pack", map[string]any{"categories": []any{"all"}}, tctx)
+	testutil.FailErr(t, "scan_pack", err)
+	for projectID, want := range map[string]int{"proj-a": 1, "proj-b": 0} {
+		passes, err := store.FullPasses.ListPassesForProject(t.Context(), projectID)
+		testutil.FailErr(t, "passes of "+projectID, err)
+		if len(passes) != want {
+			t.Errorf("%s has %d passes, want %d", projectID, len(passes), want)
+		}
+	}
+}

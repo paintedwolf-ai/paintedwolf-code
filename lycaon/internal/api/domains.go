@@ -127,6 +127,7 @@ type HarnessPreparation struct {
 	transcriptStore sessionstore.TranscriptRepository
 	sessions        *session.Host
 	workers         worker.WorkerQueue
+	tasks           worker.WorkerTasks
 }
 
 type HarnessProviders struct {
@@ -173,7 +174,7 @@ type Workers struct {
 	sessionStore    sessionstore.SessionRepository
 	workerCancel    *worker.CancelService
 	workerOps       *workerops.Service
-	workers         worker.WorkerQueue
+	tasks           worker.WorkerTasks
 }
 
 func composeDomains(s *Server, deps Dependencies) {
@@ -186,12 +187,12 @@ func composeDomains(s *Server, deps Dependencies) {
 	}
 	s.Routes.Findings = &Findings{Scan: &s.Admin.Scan, projectRegistry: deps.Core.Projects, responses: &s.responses, findingIgnores: findingIgnores}
 	s.Routes.HarnessControl = &HarnessControl{Workflow: deps.Workflow.Workflows, checkpoints: deps.Approvals.Checkpoints, eventPublisher: s.eventPublisher, harness: &s.harness, manualLLM: deps.Harness.ManualLLM, requireClientAuth: s.requireClientAuth, responses: &s.responses, router: s.router, sessionStore: deps.Core.Store.Sessions, transcriptStore: deps.Core.Store.Transcript, sessions: s.sessions, visualStore: deps.Source.VisualStore}
-	s.Routes.HarnessPreparation = &HarnessPreparation{branches: deps.Workflow.Branches, Workflow: deps.Workflow.Workflows, dataDir: s.dataDir, database: deps.Core.Database, harness: &s.harness, harnessWorkers: deps.Harness.HarnessWorkers, llmSvc: deps.Providers.LLM, projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, turnsStore: deps.Core.Store.Turns, evidenceStore: deps.Core.Store.Evidence, transcriptStore: deps.Core.Store.Transcript, sessions: s.sessions, workers: deps.Workflow.Workers}
+	s.Routes.HarnessPreparation = &HarnessPreparation{branches: deps.Workflow.Branches, Workflow: deps.Workflow.Workflows, dataDir: s.dataDir, database: deps.Core.Database, harness: &s.harness, harnessWorkers: deps.Harness.HarnessWorkers, llmSvc: deps.Providers.LLM, projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, turnsStore: deps.Core.Store.Turns, evidenceStore: deps.Core.Store.Evidence, transcriptStore: deps.Core.Store.Transcript, sessions: s.sessions, workers: deps.Workflow.Workers, tasks: deps.Workflow.Tasks}
 	s.Routes.HarnessProviders = &HarnessProviders{costTracker: deps.Providers.CostTracker, llmSvc: deps.Providers.LLM, responses: &s.responses}
 	s.Routes.LocalData = &LocalData{branches: deps.Workflow.Branches, extensionOwner: s.Admin.Extensions.Mutations.Owner, dataDir: s.dataDir, responses: &s.responses, sessions: s.sessions, sourceLedger: s.Sources.Workspace.SourceLedger, webIndex: deps.External.WebIndex, workerBranchRoot: s.workerBranchRoot, workers: deps.Workflow.Workers}
 	s.Routes.Storage = &Storage{dataDir: s.dataDir, database: deps.Core.Database, markRestorePending: s.markRestorePending, recovery: s.recovery, responses: &s.responses, storePath: s.storePath}
 	s.Routes.Watches = &Watches{projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, watches: s.watches}
-	s.Routes.Workers = &Workers{Git: &s.Admin.Git, board: deps.Workflow.Board, database: deps.Core.Database, projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, workerCancel: deps.Workflow.WorkerCancel, workerOps: buildWorkerOps(deps), workers: deps.Workflow.Workers}
+	s.Routes.Workers = &Workers{Git: &s.Admin.Git, board: deps.Workflow.Board, database: deps.Core.Database, projectRegistry: deps.Core.Projects, responses: &s.responses, sessionStore: deps.Core.Store.Sessions, workerCancel: deps.Workflow.WorkerCancel, workerOps: buildWorkerOps(deps), tasks: deps.Workflow.Tasks}
 	s.Routes.HarnessControl.HarnessPreparation = s.Routes.HarnessPreparation
 	s.Routes.HarnessControl.HarnessProviders = s.Routes.HarnessProviders
 }
@@ -201,7 +202,7 @@ func buildWorkerOps(deps Dependencies) *workerops.Service {
 		return nil
 	}
 	return &workerops.Service{Reader: workerops.NewReader(
-		workerrecords.New(deps.Core.Database), deps.Workflow.Workers,
+		workerrecords.New(deps.Core.Database), deps.Workflow.Tasks,
 		decisions.NewSQL(deps.Core.Database), deps.Approvals.Checkpoints,
 	)}
 }

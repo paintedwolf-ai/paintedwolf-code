@@ -8,9 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
-	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -95,7 +93,7 @@ func TestViewMetadataRoundTripsAndRefusesUnknownShapesWithoutWrites(t *testing.T
 	}
 }
 
-func TestHostAndDenWorkspaceStateAndReceiptsDistinguishGitCommandAndCheckpoint(t *testing.T) {
+func TestAFailedCheckpointLeavesAMaterializedWorkspaceReady(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()
 	trunk := filepath.Join(tmp, "trunk")
@@ -112,128 +110,36 @@ func TestHostAndDenWorkspaceStateAndReceiptsDistinguishGitCommandAndCheckpoint(t
 			return adapter.ReasonFUSEDeviceUnavailable, "/dev/fuse missing", errors.New("no fuse")
 		},
 	})
-	coord := NewCoordinator(adapter.NewSelector("linux", unavailableMount, unavailableMount, adapter.NewEagerCopyAdapter()))
+	coord := newSelectingClaims(adapter.NewSelector("linux", unavailableMount, unavailableMount, adapter.NewEagerCopyAdapter()))
 
-	cv, snap, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+	cv, snap, err := coord.claim(t.Context(), ClaimRequest{
 		Identity:       ClaimIdentity{WorkerID: "w-mat", ProjectID: "proj-mat", ViewID: "v-mat", SourceGeneration: 3},
 		Storage:        ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 		Grants:         []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: trunk, IsPrimary: true}},
 		FocusPathHints: []string{"hello.txt"},
 	})
-	testutil.FailErr(t, "ClaimWorkerView materialized", err)
+	testutil.FailErr(t, "claim materialized", err)
 	defer func() { _ = coord.ReleaseWorkerView(t.Context(), "v-mat", nil) }()
 
-	// 1. A materialized workspace is ready with its private Git initialized and its copy counted.
-	receipt := BuildReceipt(snap)
-	if receipt.AdapterID != adapter.AdapterEagerCopy ||
-		receipt.Readiness != StateReady ||
-		receipt.GitInit != GitInitInitialized ||
+	if snap.Adapter.AdapterID != adapter.AdapterEagerCopy || snap.Readiness != StateReady ||
 		snap.Adapter.SelectionReason != adapter.SelectionUnderBudget ||
-		receipt.CopiedEntries == 0 || receipt.CopiedBytes == 0 {
-		t.Fatalf("expected a ready materialized receipt with initialized git, got %+v", receipt)
+		snap.Adapter.CopiedEntries == 0 || snap.Adapter.CopiedBytes == 0 {
+		t.Fatalf("expected a ready materialized workspace with its copy counted, got %+v", snap)
 	}
 	if len(cv.Metadata.Adapter.SeededGitRepos) == 0 {
 		t.Fatalf("expected materialized claim to discover and initialize git repo during seed, got %+v", cv.Metadata.Adapter)
 	}
 
-	// 2. Live background command (CommandRunning) never makes a ready workspace appear unready.
-	snapCmd, err := coord.SetCommandState("v-mat", CommandRunning)
-	testutil.FailErr(t, "SetCommandState running", err)
-	if snapCmd.Command != CommandRunning || snapCmd.Readiness != StateReady || snapCmd.Checkpoint.State != CheckpointNone {
-		t.Fatalf("command running must keep readiness=ready and checkpoint distinct, got %+v", snapCmd)
-	}
-
-	// 3. Failed checkpoint persistence surfaces CheckpointFailedPersistence + ActionRetryCheckpoint while
-	// Readiness stays StateReady.
-	snapCPFail, err := coord.RecordCheckpointFailure("v-mat", "cp-attempt-1", adapter.ReasonBarrierFailed, "disk full writing checkpoint")
+	failed, err := coord.RecordCheckpointFailure("v-mat", "cp-attempt-1", adapter.ReasonBarrierFailed, "disk full writing checkpoint")
 	testutil.FailErr(t, "RecordCheckpointFailure", err)
-	recCPFail := BuildReceipt(snapCPFail)
-	if recCPFail.Readiness != StateReady ||
-		recCPFail.Command != CommandRunning ||
-		recCPFail.Checkpoint.State != CheckpointFailedPersistence ||
-		recCPFail.Notice.Severity != SeverityWarning ||
-		!slices.Contains(recCPFail.SupportedActions, ActionRetryCheckpoint) {
-		t.Fatalf("failed checkpoint must remain distinct from readiness/command and offer retry_checkpoint, got %+v", recCPFail)
+	if failed.Readiness != StateReady || failed.Checkpoint.State != CheckpointFailedPersistence || failed.Notice.Severity != SeverityWarning {
+		t.Fatalf("a failed checkpoint must not make the workspace unready, got %+v", failed)
 	}
 
-	// 4. Subsequent checkpoint publication succeeds and updates LatestCheckpointID.
-	snapCPPub, err := coord.RecordCheckpointPublished("v-mat", "cp-attempt-1")
+	published, err := coord.RecordCheckpointPublished("v-mat", "cp-attempt-1")
 	testutil.FailErr(t, "RecordCheckpointPublished", err)
-	if snapCPPub.Checkpoint.State != CheckpointPublished || snapCPPub.Checkpoint.LatestCheckpointID != "cp-attempt-1" {
-		t.Fatalf("expected published checkpoint state, got %+v", snapCPPub.Checkpoint)
-	}
-}
-
-func TestSmallerWorkspaceSelectionRetryAfterLimitAndFocusHintsDoNotChangeWorkspaceContent(t *testing.T) {
-	t.Parallel()
-	tmp := t.TempDir()
-	rootSmall := filepath.Join(tmp, "root-small")
-	rootDocs := filepath.Join(tmp, "root-docs")
-	rootHuge := filepath.Join(tmp, "root-huge")
-	for _, d := range []string{rootSmall, rootDocs, rootHuge} {
-		testutil.FailErr(t, "mkdir", os.MkdirAll(d, 0o755))
-	}
-	testutil.FailErr(t, "write small", os.WriteFile(filepath.Join(rootSmall, "app.go"), []byte("package app\n"), 0o644))
-	testutil.FailErr(t, "write docs", os.WriteFile(filepath.Join(rootDocs, "README.md"), []byte("# docs\n"), 0o644))
-	for i := 0; i < 25; i++ {
-		testutil.FailErr(t, "write huge", os.WriteFile(filepath.Join(rootHuge, fmt.Sprintf("blob_%02d.bin", i)), []byte("0123456789"), 0o644))
-	}
-
-	// A disk with room for the small selection only.
-	disk := func() (adapter.DiskSpace, error) {
-		return adapter.DiskSpace{Path: tmp, Available: 64 * 1024, Known: true}, nil
-	}
-	sel := adapter.NewSelector("unknown-os", nil, nil, adapter.NewEagerCopyAdapter())
-	coord := NewCoordinator(sel)
-	grants := []adapter.RootGrant{
-		{RootID: "primary", Label: "primary", SourcePath: rootSmall, IsPrimary: true},
-		{RootID: "docs", Label: "docs", SourcePath: rootDocs},
-		{RootID: "huge", Label: "huge", SourcePath: rootHuge},
-	}
-
-	// 1. All 3 roots do not fit, which refuses with the number and offers a smaller selection.
-	_, failSnap, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
-		Identity:        ClaimIdentity{WorkerID: "w-limit", ProjectID: "p", ViewID: "v-limit"},
-		Storage:         ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
-		Grants:          grants,
-		Materialization: ClaimMaterialization{Disk: disk},
-	})
-	var capErr *adapter.WorkspaceCapacityError
-	if !errors.As(err, &capErr) || capErr.Available != 64*1024 || capErr.Required <= capErr.Available {
-		t.Fatalf("expected a refusal with the numbers, got %v", err)
-	}
-	if failSnap.Readiness != StateFailedPreparation || failSnap.Notice.ReasonCode != adapter.ReasonWorkspaceDoesNotFit {
-		t.Fatalf("expected StateFailedPreparation with ReasonWorkspaceDoesNotFit, got snap=%+v err=%v", failSnap, err)
-	}
-	if !slices.Contains(failSnap.SupportedActions, ActionSelectSmallerWorkspace) || !slices.Contains(failSnap.SupportedActions, ActionRetryClaim) {
-		t.Fatalf("expected ActionSelectSmallerWorkspace and ActionRetryClaim, got %+v", failSnap.SupportedActions)
-	}
-
-	// 2. Caller selects a smaller permitted WorkspaceSelection (primary + docs only) and retries successfully.
-	cv, okSnap, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
-		Identity:        ClaimIdentity{WorkerID: "w-limit", ProjectID: "p", ViewID: "v-limit"},
-		Storage:         ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
-		Grants:          grants,
-		Selection:       adapter.WorkspaceSelection{RootIDs: []string{"primary", "docs"}},
-		FocusPathHints:  []string{"app.go"},
-		Materialization: ClaimMaterialization{Disk: disk},
-	})
-	testutil.FailErr(t, "retry ClaimWorkerView with smaller selection", err)
-	defer func() { _ = coord.ReleaseWorkerView(t.Context(), "v-limit", nil) }()
-
-	if okSnap.Readiness != StateReady || len(okSnap.SelectedRoots) != 2 {
-		t.Fatalf("expected ready 2-root workspace after retry, got %+v", okSnap)
-	}
-	rootsBefore := append([]RootMappingRecord(nil), okSnap.SelectedRoots...)
-
-	// 3. Changing FocusPathHints alone never changes visible workspace roots or workspace content.
-	updatedSnap, err := coord.UpdateFocusPathHints("v-limit", []string{"huge/blob_00.bin", "docs/README.md"})
-	testutil.FailErr(t, "UpdateFocusPathHints", err)
-	if !reflect.DeepEqual(updatedSnap.SelectedRoots, rootsBefore) {
-		t.Fatalf("UpdateFocusPathHints must not alter SelectedRoots: before=%+v after=%+v", rootsBefore, updatedSnap.SelectedRoots)
-	}
-	if _, stErr := os.Stat(filepath.Join(cv.Prepared.RuntimeViewDir, "seeds", "huge")); !errors.Is(stErr, os.ErrNotExist) {
-		t.Fatalf("changing focus hints must not materialize unselected root 'huge', got err=%v", stErr)
+	if published.Checkpoint.State != CheckpointPublished || published.Checkpoint.LatestCheckpointID != "cp-attempt-1" {
+		t.Fatalf("expected published checkpoint state, got %+v", published.Checkpoint)
 	}
 }
 
@@ -244,11 +150,11 @@ func TestClaimInterruptedAtEachBoundaryLeavesNoReadyPartialWorkerOrLeakedRetenti
 	testutil.FailErr(t, "mkdir src", os.MkdirAll(src, 0o755))
 	testutil.FailErr(t, "write file", os.WriteFile(filepath.Join(src, "f.txt"), []byte("v1\n"), 0o644))
 
-	coord := NewCoordinator(newMockMountedSelector(runtime.GOOS))
+	coord := newSelectingClaims(newMockMountedSelector(runtime.GOOS))
 	ret := newTestRetentionRegistrar()
 	grants := []adapter.RootGrant{{RootID: "primary", Label: "primary", SourcePath: src, IsPrimary: true}}
 
-	_, _, err := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+	_, _, err := coord.claim(t.Context(), ClaimRequest{
 		Identity: ClaimIdentity{WorkerID: "survivor", ProjectID: "p", ViewID: "view-survivor"},
 		Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 		Grants:   grants,
@@ -258,7 +164,6 @@ func TestClaimInterruptedAtEachBoundaryLeavesNoReadyPartialWorkerOrLeakedRetenti
 	defer func() { _ = coord.ReleaseWorkerView(context.Background(), "view-survivor", ret) }()
 
 	stages := []ClaimStage{
-		StageValidateSelection,
 		StagePrepareAdapter,
 		StageRegisterRetention,
 		StageVerifyConfinement,
@@ -268,7 +173,7 @@ func TestClaimInterruptedAtEachBoundaryLeavesNoReadyPartialWorkerOrLeakedRetenti
 		viewID := "view-fault-" + string(stage)
 		metaPath := filepath.Join(tmp, "meta-"+string(stage)+".json")
 		injected := errors.New("injected fault at " + string(stage))
-		cv, snap, cErr := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+		cv, snap, cErr := coord.claim(t.Context(), ClaimRequest{
 			Identity: ClaimIdentity{WorkerID: "w-" + string(stage), ProjectID: "p", ViewID: viewID},
 			Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt"), MetadataPath: metaPath},
 			Grants:   grants,
@@ -297,7 +202,7 @@ func TestClaimInterruptedAtEachBoundaryLeavesNoReadyPartialWorkerOrLeakedRetenti
 		}
 	}
 
-	if _, _, cErr := coord.ClaimWorkerView(t.Context(), ClaimRequest{
+	if _, _, cErr := coord.claim(t.Context(), ClaimRequest{
 		Identity: ClaimIdentity{WorkerID: "w-bad-conf", ProjectID: "p", ViewID: "view-bad-conf"},
 		Storage:  ClaimStorage{RuntimeDir: filepath.Join(tmp, "rt")},
 		Grants:   grants,

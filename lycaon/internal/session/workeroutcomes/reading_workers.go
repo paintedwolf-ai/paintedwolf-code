@@ -203,7 +203,7 @@ func deriveRoundFacts(
 func applyRoundJobStatus(ctx context.Context, req ReadParentRequest, task *api.WorkerTask, round *workerstate.Round) error {
 	switch task.Status {
 	case api.WorkerStatusHeld:
-		round.Held = !round.DecisionPending
+		round.Hold(workerstate.HoldReason(task.HoldReason))
 	case api.WorkerStatusPending:
 		waiting, err := jobPrerequisitePending(ctx, req, *task)
 		if err != nil {

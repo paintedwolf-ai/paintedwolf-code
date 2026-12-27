@@ -30,8 +30,22 @@ func (e *CompareReject) Error() string {
 	return e.Code.String()
 }
 
+func (e *CompareReject) RejectCode() policycode.Code {
+	if e == nil {
+		return policycode.Code{}
+	}
+	return e.Code
+}
+
+func (e *CompareReject) RejectData() map[string]any {
+	if e == nil {
+		return nil
+	}
+	return e.Data
+}
+
 // An omitted baseline selects the preceding compatible complete scan.
-func ResolveCompareBaseline(ctx context.Context, coord ScanCoordinator, oldScanID, newScanID string) (string, error) {
+func ResolveCompareBaseline(ctx context.Context, coord ScanCoordinator, oldScanID, newScanID string, visible ScanVisible) (string, error) {
 	if coord == nil {
 		return "", fmt.Errorf("scan coordinator not configured")
 	}
@@ -50,7 +64,7 @@ func ResolveCompareBaseline(ctx context.Context, coord ScanCoordinator, oldScanI
 	if latest == nil {
 		return "", &CompareReject{Code: policycode.ScanCompareNewNotFound}
 	}
-	baseline, err := coord.PreviousComplete(ctx, *latest)
+	baseline, err := coord.PreviousComplete(ctx, *latest, visible)
 	if err != nil {
 		return "", err
 	}
@@ -226,11 +240,11 @@ func buildComparison(oldScanID, newScanID string, oldFindings, newFindings []api
 
 // PreviousComplete returns the prior comparable complete scan, within latest's
 // delegation when it has one, or nil when none.
-func (c *CoordinatorImpl) PreviousComplete(ctx context.Context, latest api.CodeScan) (*api.CodeScan, error) {
+func (c *CoordinatorImpl) PreviousComplete(ctx context.Context, latest api.CodeScan, visible ScanVisible) (*api.CodeScan, error) {
 	if c == nil || c.reads == nil {
 		return nil, fmt.Errorf("scan coordinator not configured")
 	}
-	return c.reads.PreviousComplete(ctx, latest)
+	return c.reads.PreviousComplete(ctx, latest, visible)
 }
 
 type compareMatchIndex struct {

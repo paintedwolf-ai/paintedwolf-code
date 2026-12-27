@@ -83,6 +83,7 @@ func TestProgramPartialEffectsSurviveSupervisorLossWithoutReplay(t *testing.T) {
 		expanded, releaseExpanded, err := toolcontract.NewReviewedOperationInputs(t.Context(), memory, args)
 		testutil.FailErr(t, "freeze expanded arguments", err)
 		defer releaseExpanded()
+		testutil.FailErr(t, "reach statement", recorder.ReachNode(t.Context(), programID, node))
 		testutil.FailErr(t, "prepare dynamic child", recorder.PrepareChild(t.Context(), toolcontract.ProgramChildStart{ParentReceiptID: parentReceiptID, Invocation: child, Definition: definition, ArgumentsReference: "output:expanded-" + node, ExpandedInputs: expanded, Canonical: canonical}))
 		var mode string
 		for _, c := range definition.Facts().Commands {

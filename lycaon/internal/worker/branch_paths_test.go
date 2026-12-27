@@ -41,7 +41,7 @@ func TestPromoteRootsMapsNonPrimaryRoot(t *testing.T) {
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkspaceRoot:   branchRoot,
+		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: branchRoot},
 		WorkspaceRootID: "p",
 	}
 	promote := worker.PromoteRootsForTask(task, roots)
@@ -63,7 +63,7 @@ func TestBranchRelForMultiRootSandbox(t *testing.T) {
 		{ID: "p", Label: "a", Path: "/a", IsPrimary: true},
 		{ID: "s", Label: "b", Path: "/b", IsPrimary: false},
 	}
-	promote := worker.PromoteRootsForTask(&api.WorkerTask{WorkspaceRoot: "/branch"}, roots)
+	promote := worker.PromoteRootsForTask(&api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceRoot: "/branch"}}, roots)
 	secondaryDir, err := projectroot.BranchDirForID("s")
 	testutil.FailErr(t, "secondary branch dir", err)
 	branchRel, display, err := projectroot.WorkerBranchRelative(roots, "p", "@b/pkg/x.go")

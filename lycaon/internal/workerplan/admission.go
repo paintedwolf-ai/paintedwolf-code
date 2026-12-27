@@ -98,13 +98,7 @@ func (s *Service) checkRunnable(ctx context.Context, runID, tool string) error {
 	if reject := toolrejection.AsToolReject(err); reject != nil {
 		return reject
 	}
-	var stopped *runstate.NotRunnableError
-	if errors.As(err, &stopped) {
-		return planReject(tool, "workflow_run_not_runnable", map[string]any{
-			"workflow_run_id": runID, "workflow_run_status": string(stopped.Status),
-		})
-	}
-	return err
+	return runstate.RefuseToolCall(tool, err)
 }
 
 // activeRun returns the session's active workflow run and phase after
@@ -313,7 +307,7 @@ func (s *Service) SupersedeSettledWorkflowWorker(
 		if len(rounds) == 0 || rounds[len(rounds)-1].SettledAt == "" {
 			continue
 		}
-		if _, err := s.records.Close(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
+		if _, err := s.records.CloseIfOpen(ctx, actor, op, w.ID, workerrecords.CloseSuperseded); err != nil {
 			return err
 		}
 	}

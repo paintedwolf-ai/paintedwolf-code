@@ -82,6 +82,8 @@ type Effect struct {
 	Turn            int
 	CaptureQuality  string
 	Ordinal         int64
+	Epoch           string
+	ChangeClass     string
 	TS              time.Time
 }
 
@@ -153,7 +155,7 @@ func (s *Walk) QueryWalk(
 	if err != nil {
 		return WalkResult{}, err
 	}
-	if err := s.hydrateEffectAuthors(ctx, projectID, effects); err != nil {
+	if err := hydrateEffectAuthors(ctx, s.queries, projectID, effects); err != nil {
 		return WalkResult{}, err
 	}
 	out := WalkResult{Baseline: baseline, CommitAvailable: lens.Available, GitChanges: movements, NextBeforeOrdinal: next}

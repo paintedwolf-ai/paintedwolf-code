@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/native"
 	"github.com/lycaon/lycaon/internal/tools/projectpaths"
@@ -141,6 +140,7 @@ type Prepared struct {
 	request   commandprogram.OperationRequest
 	spec      toolcontract.CommandSpecification
 	run       utility
+	listings  databaseListings
 }
 
 // Prepare binds a reached command through the catalog option grammar. It
@@ -156,24 +156,34 @@ func (o *Owners) Prepare(paths *projectpaths.ProgramPaths, request commandprogra
 	}
 	bound, err := commandprogram.CatalogBinder{}.Bind(spec, request.Argv)
 	if err != nil {
-		return Prepared{}, argvRejection(err, spec)
+		return Prepared{}, projectpaths.RefuseArgv(err, spec)
 	}
 	review := bound.Review(o.ops[command])
 	review.PathTargets = []commandprogram.PathTarget{}
-	for _, operand := range bound.Operands() {
-		if operand.Value != "-" {
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: operand.Value})
+	operands := bound.Operands()
+	var listings databaseListings
+	if command == "ls" && len(operands) == 0 && paths.Cwd().Abs != "" && paths.Cwd().Abs == projectpaths.DatabaseDir(paths.ToolContext()) {
+		listings = databaseListings{".": paths.Cwd().Abs}
+	}
+	for _, operand := range operands {
+		if command == "ls" || command == "stat" {
+			if managed, err := listings.bind(paths, operand.Value); err != nil {
+				return Prepared{}, err
+			} else if managed {
+				continue
+			}
 		}
+		projectpaths.AddFileTarget(&review.PathTargets, operand, false)
 	}
 	for _, item := range bound.Items {
 		if item.Option == nil || item.Option.ValueRole != "path" {
 			continue
 		}
 		for _, value := range item.Option.Values {
-			review.PathTargets = append(review.PathTargets, commandprogram.PathTarget{Path: value.Value})
+			projectpaths.AddFileTarget(&review.PathTargets, value, false)
 		}
 	}
-	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command]}, nil
+	return Prepared{Operation: o.ops[command], Argv: bound, Review: review, owners: o, paths: paths, request: request, spec: spec, run: utilities[command], listings: listings}, nil
 }
 
 // CheckAdmission validates repo-map paths using the invocation's admitted roots.
@@ -241,16 +251,4 @@ func (o *Owners) limit(id string) int64 {
 		}
 	}
 	return 0
-}
-
-// argvRejection maps a binder error to its catalog rejection.
-func argvRejection(err error, spec toolcontract.CommandSpecification) error {
-	var argvErr *commandprogram.ArgvError
-	if !errors.As(err, &argvErr) {
-		return err
-	}
-	return errors.Join(err, &toolrejection.ToolReject{Code: argvErr.Code, Data: map[string]any{
-		"command": spec.Name, "word": argvErr.Word, "expected": argvErr.Expected, "expected_form": spec.Argv,
-		"source_start_byte": argvErr.Span.StartByte, "source_end_byte": argvErr.Span.EndByte, "source_line": argvErr.Span.Line, "source_column": argvErr.Span.Column,
-	}})
 }

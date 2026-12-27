@@ -79,11 +79,16 @@ func (s *State) Update(ctx context.Context, run *api.WorkflowRun) error {
 	if err := s.transactions.enqueueRunTx(ctx, tx, &next, event, previousPhase); err != nil {
 		return err
 	}
+	if endsPause(previous.Status, next.Status) {
+		if err := s.transactions.jobs.EnqueueRunJobEventsTx(ctx, tx, s.transactions.outbox, next.ID); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	*run = next
-	s.transactions.outbox.Notify()
+	s.transactions.announce()
 	return nil
 }
 
@@ -141,11 +146,16 @@ func (s *State) CommitState(ctx context.Context, run *api.WorkflowRun, projectDi
 	if err := s.transactions.enqueueRunTx(ctx, tx, &next, event, previousPhase); err != nil {
 		return err
 	}
+	if endsPause(previous.Status, next.Status) {
+		if err := s.transactions.jobs.EnqueueRunJobEventsTx(ctx, tx, s.transactions.outbox, next.ID); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
 	*run = next
-	s.transactions.outbox.Notify()
+	s.transactions.announce()
 	return nil
 }
 

@@ -46,7 +46,7 @@ func TestMaterializedReleaseCancellationRetainsRetryAcrossAdapters(t *testing.T)
 		t.Fatalf("canceled release removed recovery tree: %v", err)
 	}
 	replacement := NewEagerCopyAdapter()
-	if got, ok := replacement.LoadedView(view.ViewID); !ok || got != view {
+	if got, ok := lookupEagerViewState(view.ViewID); !ok || got.view != view {
 		t.Fatal("replacement adapter cannot retry retained view")
 	}
 	if _, err := adp.CommandAccess(view.ViewID); err == nil {
@@ -66,7 +66,7 @@ func TestMaterializedReleaseCancellationRetainsRetryAcrossAdapters(t *testing.T)
 	if !receipt.Settled {
 		t.Fatalf("retry did not settle: %+v", receipt)
 	}
-	if _, ok := adp.LoadedView(view.ViewID); ok {
+	if _, ok := lookupEagerViewState(view.ViewID); ok {
 		t.Fatal("original adapter retained a stale released view")
 	}
 	if _, err := os.Stat(view.RuntimeViewDir); !os.IsNotExist(err) {
@@ -101,7 +101,7 @@ func TestMaterializedReleasePreservesRecoveryOnJournalPublicationFailure(t *test
 	if got := state.gitStore.ActiveLeases(); got != leases {
 		t.Fatalf("failed durability dropped Git leases: got %d want %d", got, leases)
 	}
-	if _, ok := adp.LoadedView(view.ViewID); !ok {
+	if _, ok := lookupEagerViewState(view.ViewID); !ok {
 		t.Fatal("failed durability discarded retry state")
 	}
 	restore()
@@ -123,7 +123,7 @@ func TestMaterializedReleaseRetainsFailedGitLeaseCleanupForRetry(t *testing.T) {
 	if len(state.gitLeases) != 1 || state.gitStore.ActiveLeases() != 1 {
 		t.Fatalf("successful lease removals were not consumed: pending=%d active=%d", len(state.gitLeases), state.gitStore.ActiveLeases())
 	}
-	if _, ok := NewEagerCopyAdapter().LoadedView(view.ViewID); !ok {
+	if _, ok := lookupEagerViewState(view.ViewID); !ok {
 		t.Fatal("failed lease cleanup discarded retry state")
 	}
 	restore()
@@ -150,7 +150,7 @@ func TestMaterializedReleaseKeepsInFlightStateAcrossAdapters(t *testing.T) {
 	t.Cleanup(func() { end(); _ = awaitFirst() })
 	testutil.WaitFor(t, "release closes command admission", func() bool { _, err := adp.CommandAccess(view.ViewID); return err != nil })
 	replacement := NewEagerCopyAdapter()
-	if retained, ok := replacement.LoadedView(view.ViewID); !ok || retained != view {
+	if retained, ok := lookupEagerViewState(view.ViewID); !ok || retained.view != view {
 		t.Fatal("in-flight release discarded shared retry state")
 	}
 	go func() { r, e := replacement.Release(t.Context(), view.ViewID); second <- result{r, e} }()
@@ -167,7 +167,7 @@ func TestMaterializedReleaseKeepsInFlightStateAcrossAdapters(t *testing.T) {
 	if secondResult.err == nil && !secondResult.receipt.Settled {
 		t.Fatalf("second release did not settle: %+v", secondResult.receipt)
 	}
-	if _, ok := replacement.LoadedView(view.ViewID); ok {
+	if _, ok := lookupEagerViewState(view.ViewID); ok {
 		t.Fatal("settled view remains in the process registry")
 	}
 }

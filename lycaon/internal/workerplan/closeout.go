@@ -66,8 +66,11 @@ func unsettled(w workerrecords.Worker, gap Gap) CloseoutVerdict {
 func (s *Service) CheckSessionCloseout(ctx context.Context, sessionID, workspacePath string) (CloseoutVerdict, error) {
 	actor := coordinator(sessionID)
 	planned, err := s.plannedWorkers(ctx, actor)
-	if err != nil || len(planned) == 0 {
-		return settled(), err
+	if err != nil {
+		return CloseoutVerdict{}, err
+	}
+	if len(planned) == 0 {
+		return settled(), nil
 	}
 	for _, w := range planned {
 		verdict, err := s.checkWorkerCloseout(ctx, actor, w, workspacePath)

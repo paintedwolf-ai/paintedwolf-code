@@ -69,7 +69,7 @@ func TestReadPairBytesAtResolvesStructuredIdentity(t *testing.T) {
 		{ID: "primary-id", Label: "app", Path: primary, IsPrimary: true},
 		{ID: "secondary-id", Label: "docs", Path: secondary},
 	}
-	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branchRoot, WorkspaceRootID: "secondary-id"}
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branchRoot}, WorkspaceRootID: "secondary-id"}
 	promote := PromoteRoots{Roots: roots, BranchRoot: branchRoot, ActiveRootID: "secondary-id"}
 
 	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(task, "secondary-id", "notes.md")
@@ -102,7 +102,7 @@ func TestLocateIdentityMapsBaselineSpellings(t *testing.T) {
 	// Active root is secondary: a bare baseline spelling must still address
 	// the primary root, not the active one.
 	promote := PromoteRoots{Roots: roots, BranchRoot: branchRoot, ActiveRootID: "secondary-id"}
-	task := &api.WorkerTask{WorkspacePath: primary, WorkspaceRoot: branchRoot, WorkspaceRootID: "secondary-id"}
+	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branchRoot}, WorkspaceRootID: "secondary-id"}
 
 	id, err := promote.locateIdentity(task, "notes.md")
 	testutil.FailErr(t, "locateIdentity", err)

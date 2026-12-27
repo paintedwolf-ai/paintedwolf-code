@@ -18,9 +18,6 @@ type Memory interface {
 
 // Journal records intent, observed completion and source attribution for file effects.
 type Journal interface {
-	// RecoveryQuotaBytes bounds recovery representation charges per project.
-	// Manifest content and retained tree allocation keep their own byte facts.
-	RecoveryQuotaBytes() int64
 	CanMoveAside(context.Context, fseffect.Location) (bool, error)
 	InspectRemoval(context.Context, fseffect.Location, Memory) (RemovalSnapshot, error)
 	PrepareEffect(context.Context, Plan) (Pending, error)

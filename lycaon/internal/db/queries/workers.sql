@@ -76,6 +76,11 @@ SELECT COUNT(*) FROM workers WHERE session_id = ? AND agent_type = ?;
 UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL;
 
+-- name: ClosePlannedRunWorkers :exec
+UPDATE workers SET closed_at = sqlc.arg(closed_at), closed_reason = sqlc.arg(closed_reason), updated_at = sqlc.arg(closed_at)
+WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
+
 -- name: AllocateWorkerRoundOrdinal :one
 UPDATE workers SET next_round_ordinal = next_round_ordinal + 1, updated_at = sqlc.arg(updated_at)
 WHERE id = sqlc.arg(id)
@@ -92,30 +97,37 @@ INSERT INTO worker_rounds (
     execution_target, review_subject_json, operation_id, created_at, brief
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
+-- name: BindWorkerRoundStart :exec
+UPDATE worker_rounds
+SET start_checkpoint_id = sqlc.narg(start_checkpoint_id)
+WHERE job_id = sqlc.arg(job_id) AND EXISTS (
+    SELECT 1 FROM worker_jobs j WHERE j.id = worker_rounds.job_id AND COALESCE(j.workspace_relpath, '') = ''
+);
+
 -- name: GetUnsettledWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE worker_id = ? AND settled_at IS NULL;
 
 -- name: GetWorkerRound :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE worker_id = ? AND ordinal = ?;
 
 -- name: GetWorkerRoundByJob :one
 SELECT worker_id, ordinal, job_id, instruction_first_seq, instruction_last_seq,
-       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, brief
+       execution_target, review_subject_json, operation_id, created_at, settled_at, checkpoint_id, start_checkpoint_id, legacy_folder_owners, brief
 FROM worker_rounds WHERE job_id = ?;
 
 -- name: ListWorkerRounds :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = ? ORDER BY r.ordinal;
 
 -- name: SettleWorkerRoundByJob :execrows
-UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = sqlc.arg(checkpoint_id)
+UPDATE worker_rounds SET settled_at = sqlc.arg(settled_at), checkpoint_id = CAST(sqlc.arg(checkpoint_id) AS TEXT)
 WHERE job_id = sqlc.arg(job_id) AND settled_at IS NULL;
 
 -- name: InsertWorkerMessage :exec
@@ -182,13 +194,6 @@ SELECT worker_id, recipient_session_id, generation, delivered_through_seq,
        page_id, page_first_seq, page_last_seq, updated_at
 FROM worker_message_deliveries
 WHERE worker_id = ? AND recipient_session_id = ? AND generation = ?;
-
--- name: DeleteRoundlessWorker :execrows
-DELETE FROM workers WHERE id = ?
-  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = workers.id);
-
--- name: DeleteWorkerOperation :exec
-DELETE FROM worker_operations WHERE operation_id = ?;
 
 -- name: GetWorkerMessageDeliveredThrough :one
 -- How far any earlier generation delivered a worker's messages to a session.
@@ -295,6 +300,12 @@ WHERE worker_id = sqlc.arg(worker_id)
   AND producer_worker_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
 
+-- name: DeletePlannedRunWorkerProducerDependencies :exec
+DELETE FROM worker_dependencies
+WHERE producer_worker_id IS NOT NULL
+  AND worker_id IN (SELECT id FROM workers WHERE workflow_run_id = sqlc.arg(workflow_run_id) AND closed_at IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM worker_rounds WHERE worker_rounds.worker_id = worker_dependencies.worker_id);
+
 -- name: GetWorkerOperation :one
 SELECT operation_id, session_id, kind, request_digest, receipt_json, created_at
 FROM worker_operations WHERE operation_id = ?;
@@ -310,7 +321,8 @@ SELECT project_id, COALESCE(parent_session_id, '') AS parent_session_id FROM ses
 SELECT session_id FROM workflow_runs WHERE id = ?;
 
 -- name: GetWorkerJobBinding :one
-SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id
+SELECT COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(child_session_id, '') AS child_session_id,
+       COALESCE(workflow_run_id, '') AS workflow_run_id
 FROM worker_jobs WHERE id = ?;
 
 -- name: GetLandedChangeJobID :one
@@ -427,14 +439,25 @@ WHERE id = (SELECT worker_id FROM worker_rounds WHERE job_id = sqlc.arg(job_id))
 -- name: GetWorkerNameByJob :one
 SELECT w.name FROM worker_rounds r JOIN workers w ON w.id = r.worker_id WHERE r.job_id = ?;
 
--- name: ListOpenWorkerLaneRefs :many
--- The current lane of every open worker.
-SELECT p.preparation_ref
+-- name: ListReferencedWorkerBranches :many
+-- Read job bindings and lanes in one snapshot. Before publication the job's own ID names its tree.
+WITH terminal AS (SELECT CAST(sqlc.arg(terminal_statuses) AS TEXT) AS statuses)
+SELECT p.preparation_ref AS folder, p.worker_id AS lane_worker, p.generation,
+       CAST(w.closed_at IS NOT NULL OR p.generation < (
+           SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id
+       ) AS INTEGER) AS retired
 FROM worker_workspace_preparations p
 JOIN workers w ON w.id = p.worker_id
-WHERE w.closed_at IS NULL
-  AND p.preparation_ref != ''
-  AND p.generation = (SELECT MAX(q.generation) FROM worker_workspace_preparations q WHERE q.worker_id = p.worker_id);
+WHERE p.preparation_ref != ''
+UNION ALL
+SELECT COALESCE(NULLIF(workspace_relpath, ''), id), '', 0, 0
+FROM worker_jobs, terminal
+WHERE COALESCE(workspace_relpath, '') != ''
+   OR status NOT IN (SELECT value FROM json_each(terminal.statuses));
+
+-- name: ReleaseWorkerPreparationFolder :execrows
+UPDATE worker_workspace_preparations SET preparation_ref = ''
+WHERE worker_id = ? AND generation = ? AND preparation_ref = ?;
 
 -- name: GetWorkerJobNames :one
 -- A job's worker name and, once its round settles, the result handle and what
@@ -458,7 +481,7 @@ SELECT CAST(COALESCE((SELECT latest.job_id FROM worker_rounds origin
 
 -- name: ListWorkerRoundsBefore :many
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        COALESCE(res.id, '') AS result_id
 FROM worker_rounds r LEFT JOIN worker_results res ON res.worker_job_id = r.job_id
 WHERE r.worker_id = sqlc.arg(worker_id) AND r.ordinal < sqlc.arg(before_ordinal)
@@ -466,7 +489,7 @@ ORDER BY r.ordinal DESC LIMIT sqlc.arg(page_limit);
 
 -- name: GetLatestSettledWorkerResultRound :one
 SELECT r.worker_id, r.ordinal, r.job_id, r.instruction_first_seq, r.instruction_last_seq,
-       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.brief,
+       r.execution_target, r.review_subject_json, r.operation_id, r.created_at, r.settled_at, r.checkpoint_id, r.start_checkpoint_id, r.legacy_folder_owners, r.brief,
        res.id AS result_id,
        CAST(COALESCE(d.change_state, '') AS TEXT) AS change_state,
        CAST(COALESCE(d.accounted_at, '') AS TEXT) AS accounted_at

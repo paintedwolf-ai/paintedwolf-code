@@ -5,23 +5,22 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/sourceblob"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/fileedit"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,7 +66,7 @@ func (s *MergeService) snapshotPromoteTargets(
 			}
 			t.before = before
 			t.beforeSHA = beforeSHA
-		case statErr != nil && !os.IsNotExist(statErr) && !errors.Is(statErr, syscall.ENOTDIR):
+		case statErr != nil && !workspacebaseline.PathGone(statErr):
 			return nil, fmt.Errorf("stat promotion target %s: %w", t.relPath, statErr)
 		}
 		out[p] = t
@@ -330,7 +329,7 @@ func orderAppliedByFirstWrite(
 func readForLedger(abs string) (content []byte, sha string, err error) {
 	info, err := os.Stat(abs)
 	if err != nil {
-		if errors.Is(err, syscall.ENOTDIR) {
+		if workspacebaseline.PathGone(err) {
 			return nil, "", os.ErrNotExist
 		}
 		return nil, "", err

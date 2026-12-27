@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -46,7 +47,7 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 				result = &want
 			}
 			testutil.FailErr(t, "cancel worker", queue.Cancel(t.Context(), id, result))
-			task, ok := queue.Get(id)
+			task, ok := queue.reads.Get(id)
 			if !ok || task.Result == nil {
 				t.Fatal("canceled worker missing")
 			}
@@ -59,7 +60,7 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 				want.ChangeReport = report
 			}
 			recorder := &cancellationOutcomeRecorder{}
-			poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
 				t.Fatalf("delivery error=%v", err)
 			}
@@ -91,14 +92,14 @@ func (q *acknowledgementQueue) MarkOutcomeDelivered(ctx context.Context, id stri
 
 type acknowledgementRecorder struct {
 	discardOutcomeRecorder
-	queue     WorkerQueue
+	tasks     WorkerTasks
 	released  int
 	pending   int
 	readError error
 }
 
 func (r *acknowledgementRecorder) OnOutcomeDelivered(ctx context.Context, _ api.WorkerTask) {
-	items, err := r.queue.ListPendingOutcomes(ctx)
+	items, err := r.tasks.ListPendingOutcomes(ctx)
 	r.pending, r.readError = len(items), err
 	r.released++
 }
@@ -119,12 +120,12 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	if !completed {
 		t.Fatal("worker completion lost its claim")
 	}
-	task, ok := queue.Get(id)
+	task, ok := queue.reads.Get(id)
 	if !ok {
 		t.Fatal("completed worker missing")
 	}
-	recorder := &acknowledgementRecorder{queue: queue}
-	poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	recorder := &acknowledgementRecorder{tasks: queue.reads}
+	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 	if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
 		t.Fatalf("delivery error = %v, want acknowledgement failure", err)
 	}
@@ -136,6 +137,25 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	testutil.FailErr(t, "read outcomes at release", recorder.readError)
 	if recorder.released != 1 || recorder.pending != 0 {
 		t.Fatalf("parent release: calls=%d pending outcomes=%d", recorder.released, recorder.pending)
+	}
+}
+
+// A job can be answered between the list of outcomes and its delivery. It then
+// has work left, so only a job that still waits for its answer is reported.
+func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
+	for reason, want := range map[workerstate.HoldReason]int{workerstate.HeldForDecision: 1, workerstate.HeldForRound: 0, workerstate.HeldByPause: 0} {
+		queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
+		recorder := &cancellationOutcomeRecorder{}
+		poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
+		task := api.WorkerTask{
+			ID: "job", ProjectID: testdbseed.DefaultProjectID, ParentSessionID: "parent", AgentType: "implementer", Prompt: "work", Brief: "work",
+			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
+		}
+		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
+		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
+		if len(recorder.results) != want {
+			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
+		}
 	}
 }
 
@@ -187,11 +207,11 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 	for name, stored := range storedCompletionShapes() {
 		t.Run(name, func(t *testing.T) {
 			queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent")
-			_, err := queue.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
+			_, err := queue.store.db.ExecContext(t.Context(), `INSERT INTO worker_jobs(id, project_id, parent_session_id, agent_type, status, prompt, brief, result_json, created_at, completed_at) VALUES ('job', ?, 'parent', 'implementer', 'complete', 'work', 'work', ?, ?, ?)`,
 				testdbseed.DefaultProjectID, stored, time.Now().UTC().Format(time.RFC3339Nano), time.Now().UTC().Format(time.RFC3339Nano))
 			testutil.FailErr(t, "insert settled job", err)
 			recorder := &cancellationOutcomeRecorder{}
-			poller := NewLocalWorkerPoller(queue, panicExecutor{}, DefaultWorkersConfig(), recorder)
+			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
 			for range 2 {
 				testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(t.Context()))
 			}

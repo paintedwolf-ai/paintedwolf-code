@@ -298,6 +298,10 @@ func (m *Admission) reviewedReplacementTarget(ctx context.Context, sessionID str
 		return active, nil
 	}
 	runID := strings.TrimSpace(req.ReplaceRunID)
+	if replacesAny, _ := ctx.Value(automaticHumanReplacementKey{}).(bool); replacesAny && runID == "" && req.ExpectedRevision == 0 {
+		// The person named no run, so none was reviewed at a revision.
+		return active, nil
+	}
 	if runID == "" || req.ExpectedRevision < 1 {
 		if runstate.IsAmbientRun(m.Controls.RootRun(ctx, active)) {
 			return active, nil

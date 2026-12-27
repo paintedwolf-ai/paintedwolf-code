@@ -58,31 +58,6 @@ func TestExecuteFailureCodeWorkspaceSetup(t *testing.T) {
 	}
 }
 
-func TestActiveSandboxBranches(t *testing.T) {
-	tasks := []api.WorkerTask{
-		{ID: "live-run", Status: api.WorkerStatusRunning, WorkspaceRoot: "/tmp/w1", Scope: writeScope()},
-		{ID: "await-promote", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/w2", Scope: writeScope(), MergeStatus: api.WorkerMergeStatusPending},
-		{ID: "merged", Status: api.WorkerStatusComplete, WorkspaceRoot: "/tmp/w3", Scope: writeScope(), MergeStatus: api.WorkerMergeStatusMerged},
-		{ID: "failed", Status: api.WorkerStatusFailed, WorkspaceRoot: "/tmp/w4", Scope: writeScope()},
-		{ID: "read-only", Status: api.WorkerStatusRunning, WorkspaceRoot: "/tmp/w5", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}},
-	}
-	got := worker.ActiveSandboxBranches(tasks)
-	for _, id := range []string{"live-run", "await-promote", "w1", "w2"} {
-		if _, ok := got[id]; !ok {
-			t.Fatalf("ActiveSandboxBranches missing %q: %v", id, got)
-		}
-	}
-	for _, id := range []string{"merged", "failed", "read-only", "w3", "w4", "w5"} {
-		if _, ok := got[id]; ok {
-			t.Fatalf("ActiveSandboxBranches should not retain %q: %v", id, got)
-		}
-	}
-}
-
-func writeScope() *api.TaskScope {
-	return &api.TaskScope{Mode: api.TaskScopeModeWrite}
-}
-
 func TestTaskRootRefsUsesBranchSnapshotAfterProjectRename(t *testing.T) {
 	ctx := t.Context()
 	reg := projecttest.NewRegistry(t)
@@ -92,13 +67,13 @@ func TestTaskRootRefsUsesBranchSnapshotAfterProjectRename(t *testing.T) {
 	testutil.FailErr(t, "create project", err)
 	roots := project.RootRefsFrom(p)
 	mgr := workspace.NewManager(filepath.Join(t.TempDir(), "branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
-	binding, _, err := mgr.CreateWorkerWorkspaceFromSources(ctx, roots, roots, roots[0].ID, "job-1")
+	binding, _, err := mgr.CreateWorkerBranch(ctx, roots, roots[0].ID, "job-1")
 	testutil.FailErr(t, "create workspace", err)
 	renamed := "manuals"
 	_, err = reg.PatchRoot(ctx, p.ID, roots[1].ID, project.PatchRootParams{Label: &renamed})
 	testutil.FailErr(t, "rename root", err)
 
-	refs := worker.TaskRootRefs(ctx, &api.WorkerTask{ProjectID: p.ID, WorkspaceRoot: binding.Root}, reg)
+	refs := worker.TaskRootRefs(ctx, &api.WorkerTask{ProjectID: p.ID, WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: binding.StateRoot, WorkspaceRoot: binding.Root}}, reg)
 	if len(refs) != 2 || refs[1].Label != "docs" || refs[1].ID != roots[1].ID {
 		t.Fatalf("refs = %+v", refs)
 	}
@@ -147,7 +122,7 @@ func TestPromoteOverlayDoesNotInferSatisfiedEditsFromLinePresence(t *testing.T) 
 			testutil.FailErr(t, "change worker", os.WriteFile(filepath.Join(branch, path), []byte(tc.branch), 0o644))
 			task := &api.WorkerTask{
 				ID: "content-identity", ParentSessionID: "parent", ProjectID: testdbseed.DefaultProjectID,
-				WorkspacePath: primary, WorkspaceRoot: branch, WorkspaceBaselinePath: baseline,
+				WorkspacePath: primary, WorkerFolders: testbaseline.Folders(t, branch), WorkspaceBaselinePath: baseline,
 				MergeStatus: api.WorkerMergeStatusPending, Status: api.WorkerStatusComplete,
 				Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{path}},
 			}
@@ -181,7 +156,7 @@ func TestAssessPromoteSafeWithPrimaryContentBaselineDespiteOverlayMtime(t *testi
 	task := &api.WorkerTask{
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         dir,
-		WorkspaceRoot:         branchRoot,
+		WorkerFolders:         testbaseline.Folders(t, branchRoot),
 		WorkspaceBaselinePath: raw,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
@@ -212,7 +187,7 @@ func TestAssessPromotePaths3WayDetectsDeletedBranchFile(t *testing.T) {
 		ParentSessionID:       "sess-1",
 		ProjectID:             testdbseed.DefaultProjectID,
 		WorkspacePath:         primary,
-		WorkspaceRoot:         branchRoot,
+		WorkerFolders:         testbaseline.Folders(t, branchRoot),
 		MergeStatus:           api.WorkerMergeStatusPending,
 		Scope:                 &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
 		WorkspaceBaselinePath: raw,

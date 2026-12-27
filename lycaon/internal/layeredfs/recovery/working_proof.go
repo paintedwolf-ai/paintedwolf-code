@@ -1,0 +1,189 @@
+package recovery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
+)
+
+// Only the disconnected view can prove that no later mutation is being discarded.
+type WorkingProof struct {
+	dir        os.FileInfo
+	checkpoint string
+	worker     string
+	view       string
+	backing    string
+	owner      *Coordinator
+	removing   bool
+	parents    []string
+}
+
+func (p *WorkingProof) HasPublication() bool {
+	return p != nil && p.checkpoint != ""
+}
+
+type storageInspection struct {
+	proof         *WorkingProof
+	paths         []layeredfs.QualifiedPath
+	deletionsOnly bool
+}
+
+func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecycleJournal, viewID, backing string, manifest checkpoint.Manifest) (storageInspection, error) {
+	if backing == "" {
+		// Materialized views have no separate working storage.
+		return storageInspection{proof: &WorkingProof{checkpoint: manifest.CheckpointID}}, nil
+	}
+	info, err := os.Lstat(backing)
+	if err != nil {
+		return storageInspection{}, err
+	}
+	if !info.IsDir() {
+		return storageInspection{}, fmt.Errorf("%w: invalid backing folder %s", ErrCorruptRecoveryMetadata, backing)
+	}
+	changes, paths, err := layeredfs.ReadWorkingChanges(backing)
+	if err != nil {
+		return storageInspection{}, err
+	}
+	result := storageInspection{paths: paths}
+	if j.LastPublishedCheckpointID == "" && len(j.ParentCheckpointIDs) > 0 {
+		parents, err := c.WorkerParents(ctx, j.WorkerID, j.ParentCheckpointIDs)
+		if err != nil {
+			return result, err
+		}
+		// Only Git is installed in the child. The files remain in lower layers.
+		roots := manifest.SelectedRoots
+		if len(roots) == 0 {
+			roots = parents.Manifests[0].SelectedRoots
+		}
+		manifest = checkpoint.Manifest{SelectedRoots: roots, PrivateGit: parents.Manifests[0].PrivateGit}
+	}
+	changes, err = c.accountMountedGit(ctx, viewID, manifest, changes)
+	if errors.Is(err, ErrEvictUnsealedWorkRefused) {
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	delta, err := manifest.Differences(changes)
+	if err != nil {
+		return result, err
+	}
+	if len(delta) == 0 {
+		result.proof = &WorkingProof{dir: info, checkpoint: manifest.CheckpointID}
+	} else {
+		// A deletion needs a recovery record, but no new bytes. Missing
+		// entries (reversions) are not proof of deletion.
+		deleted := make(map[layeredfs.QualifiedPath]bool)
+		for _, change := range changes {
+			if change.Deleted {
+				deleted[change.Path] = true
+			}
+		}
+		for _, path := range delta {
+			if !deleted[path] {
+				return result, nil
+			}
+		}
+		result.deletionsOnly = true
+	}
+	return result, nil
+}
+
+// ProveWorkerRelease is called under exclusive use, after disconnect and
+// before dropping ownership. Only a materialized child can lack a journal.
+func (c *Coordinator) ProveWorkerRelease(ctx context.Context, workerID string, roots []layeredfs.RootSpec) (*WorkingProof, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	idents, err := c.ListMountIdentities(workerID)
+	if err != nil {
+		return nil, err
+	}
+	if len(idents) != 0 {
+		return nil, ErrUnresolvedSettlement
+	}
+	j, err := c.LoadWorkerJournal(workerID)
+	if errors.Is(err, os.ErrNotExist) {
+		return &WorkingProof{worker: workerID, owner: c}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if j.ActivePhase != "" || j.ActiveUnknownScope {
+		return nil, ErrUnresolvedSettlement
+	}
+	if staged, err := removingBacking(j.BackingDir); err != nil {
+		return nil, err
+	} else if staged != nil {
+		return &WorkingProof{
+			owner: c, worker: workerID, view: j.ViewID, checkpoint: j.LastPublishedCheckpointID,
+			backing: j.BackingDir, dir: staged, removing: true, parents: j.ParentCheckpointIDs,
+		}, nil
+	}
+	m, err := c.validatedLastCheckpoint(ctx, j)
+	if err != nil {
+		return nil, err
+	}
+	if len(roots) != 0 {
+		m.SelectedRoots = roots
+	}
+	inspection, err := c.inspectWorkingStorage(ctx, j, j.ViewID, j.BackingDir, m)
+	if err != nil {
+		return nil, err
+	}
+	proof := inspection.proof
+	if proof == nil {
+		return nil, ErrEvictUnsealedWorkRefused
+	}
+	proof.parents = j.ParentCheckpointIDs
+	proof.owner, proof.worker, proof.view, proof.backing = c, workerID, j.ViewID, j.BackingDir
+	return proof, nil
+}
+
+// WorkerParents returns only the layers the worker still owns.
+func (p *WorkingProof) WorkerParents(ctx context.Context, worker string, ids []string) (StackedParents, error) {
+	if p == nil || p.owner == nil {
+		if len(ids) == 0 {
+			return StackedParents{}, nil
+		}
+		return StackedParents{}, ErrUnresolvedSettlement
+	}
+	if worker != p.worker || p.view != "" && !slices.Equal(p.parents, ids) {
+		return StackedParents{}, ErrUnresolvedSettlement
+	}
+	return p.owner.WorkerParents(ctx, p.worker, ids)
+}
+
+// CoversMount ties the observation to the branch being surrendered.
+func (p *WorkingProof) CoversMount(view, checkpointID string) bool {
+	return p != nil && p.dir != nil && p.view == view && p.checkpoint == checkpointID
+}
+
+// BackingDir names the exact storage inspected, including after a rebuild.
+func (p *WorkingProof) BackingDir() string { return p.backing }
+
+func (p *WorkingProof) validate(j WorkerLifecycleJournal) error {
+	if j.WorkerID != p.worker || j.ViewID != p.view || j.LastPublishedCheckpointID != p.checkpoint ||
+		!slices.Equal(j.ParentCheckpointIDs, p.parents) || j.BackingDir != p.backing || j.ActivePhase != "" || j.ActiveUnknownScope {
+		return ErrUnresolvedSettlement
+	}
+	if p.backing != "" {
+		path := p.backing
+		if p.removing {
+			path = removalPath(path)
+		}
+		info, err := os.Lstat(path)
+		if err != nil {
+			return err
+		}
+		if p.dir == nil || !os.SameFile(info, p.dir) {
+			return ErrEvictUnsealedWorkRefused
+		}
+	}
+	return nil
+}

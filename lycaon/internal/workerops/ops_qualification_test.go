@@ -42,7 +42,7 @@ func stateMatrixCells() []stateCell {
 			name: "waiting_prerequisite", wantState: workerstate.Waiting, wantWhy: workerstate.ReasonPrerequisite,
 			setup: func(t *testing.T) (*fixture, string) {
 				f := newFixture(t)
-				f.job(t, "job-1", api.WorkerStatusHeld, "")
+				f.waitingJob(t, "job-1")
 				_, err := f.records.AdmitRound(t.Context(), f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{JobID: "job-1", ExecutionTarget: "local"})
 				testutil.FailErr(t, "admit", err)
 				return f, ""
