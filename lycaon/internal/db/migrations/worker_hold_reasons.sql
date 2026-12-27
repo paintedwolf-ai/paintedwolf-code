@@ -14,7 +14,7 @@ CREATE TABLE worker_jobs_held_before AS
 UPDATE worker_jobs SET status = 'waiting' WHERE id IN (SELECT id FROM worker_jobs_held_before);
 ALTER TABLE worker_jobs ADD COLUMN hold_reason TEXT NOT NULL DEFAULT '' CHECK (hold_reason IN ('',
         -- values:internal/workerstate.HoldReason
-        'round', 'pause', 'decision'
+        'pause', 'decision'
     )) CHECK ((hold_reason != '') = (status = 'held'));
 UPDATE worker_jobs SET status = 'held',
     hold_reason = (SELECT reason FROM worker_jobs_held_before WHERE id = worker_jobs.id)

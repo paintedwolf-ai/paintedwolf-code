@@ -275,20 +275,12 @@ WHERE id = sqlc.arg(id) AND status NOT IN (
     -- codegen:WorkerStatus.terminal:end
 );
 
--- ReleaseAdmittedWorkerJob makes a job claimable once its worker round is
--- recorded; until then it is held so no executor runs it without one.
--- name: ReleaseAdmittedWorkerJob :execrows
-UPDATE worker_jobs SET status = 'pending', hold_reason = '' WHERE id = ? AND hold_reason = 'round' AND cancel_requested_at IS NULL;
-
--- ListLeftHeldWorkerJobs names the held jobs that nothing will start: a start
--- that broke off before its release, and a hold for a pause that is over.
+-- ListLeftHeldWorkerJobs names held jobs whose workflow pause is over.
 -- name: ListLeftHeldWorkerJobs :many
-SELECT j.id, j.hold_reason,
-    CAST(EXISTS (SELECT 1 FROM worker_rounds r WHERE r.job_id = j.id) AS INTEGER) AS has_round
+SELECT j.id
 FROM worker_jobs j
-WHERE j.hold_reason = 'round'
-   OR (j.hold_reason = 'pause' AND NOT EXISTS (
-        SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1))
+WHERE j.hold_reason = 'pause' AND NOT EXISTS (
+    SELECT 1 FROM workflow_runs w WHERE w.id = j.workflow_run_id AND w.holds_workers = 1)
 ORDER BY j.created_at, j.id;
 
 -- ResumeWorkerJobDecision requeues a worker with its lifetime state intact.

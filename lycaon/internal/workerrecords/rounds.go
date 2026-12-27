@@ -238,6 +238,9 @@ func admitRoundRow(ctx context.Context, q *db.Queries, now string, actor Actor, 
 }
 
 // StartWorkerRequest describes one atomic worker+job+round start.
+// RoundStart is set for instruct_worker (which records an instruction message,
+// optional profile update, and optional result accounting); otherwise RoundSpec
+// admits the round.
 type StartWorkerRequest struct {
 	Actor            Actor
 	WorkerOp         Op
@@ -248,40 +251,52 @@ type StartWorkerRequest struct {
 	Charter          *api.WorkerTaskCharter
 	WorkerSpec       WorkerSpec
 	RoundSpec        RoundSpec
+	RoundStart       *RoundStart
 	BeforeCreate     func(ctx context.Context, tx *StartWorkerTx) error
 	InsertJob        func(ctx context.Context, tx *sql.Tx) error
 }
 
+// StartWorkerResult names the worker and round started by StartWorkerRound.
+type StartWorkerResult struct {
+	Worker     WorkerReceipt
+	Round      RoundReceipt
+	RoundStart *RoundStartReceipt
+}
+
 // StartWorkerRound atomically supersedes any earlier worker (via BeforeCreate)
 // or updates a planned worker's charter (via Charter), creates a new worker
-// when ExistingWorkerID is empty, inserts its held job row via InsertJob,
-// admits the worker's round, and—for a review—accounts for the reviewed result
-// in a single SQLite transaction so a refused or broken-off start leaves
-// either the exact state before or the exact state after.
-func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (WorkerReceipt, RoundReceipt, error) {
+// when ExistingWorkerID is empty, inserts its job row via InsertJob, admits or
+// starts the worker's round, and—for a review or follow-up instruction—accounts
+// for the prior result in a single SQLite transaction so a refused or
+// broken-off start leaves either the exact state before or the exact state
+// after.
+func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (StartWorkerResult, error) {
+	if req.InsertJob == nil {
+		return StartWorkerResult{}, ErrJobBinding
+	}
+	if req.RoundStart != nil {
+		return s.startWorkerRoundWithInstruction(ctx, req)
+	}
 	if req.ExistingWorkerID == "" {
 		req.WorkerSpec = normalizeSpec(req.WorkerSpec)
 		if err := validateSpec(req.WorkerSpec); err != nil {
-			return WorkerReceipt{}, RoundReceipt{}, err
+			return StartWorkerResult{}, err
 		}
 	} else if req.Charter != nil {
 		norm := normalizeCharter(*req.Charter)
 		if norm.Goal == "" {
-			return WorkerReceipt{}, RoundReceipt{}, ErrInvalidProfile
+			return StartWorkerResult{}, ErrInvalidProfile
 		}
 		req.Charter = &norm
 	}
 	req.RoundSpec.JobID = strings.TrimSpace(req.RoundSpec.JobID)
 	reviewSubject, review, err := validateRoundSpec(req.RoundSpec)
 	if err != nil {
-		return WorkerReceipt{}, RoundReceipt{}, err
-	}
-	if req.InsertJob == nil {
-		return WorkerReceipt{}, RoundReceipt{}, ErrJobBinding
+		return StartWorkerResult{}, err
 	}
 	tx, err := s.handle.BeginTx(ctx, nil)
 	if err != nil {
-		return WorkerReceipt{}, RoundReceipt{}, err
+		return StartWorkerResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := s.q.WithTx(tx)
@@ -291,47 +306,90 @@ func (s *Store) StartWorkerRound(ctx context.Context, req StartWorkerRequest) (W
 	if req.ExistingWorkerID != "" {
 		w, err := coordinatorWorker(ctx, q, req.Actor, req.ExistingWorkerID)
 		if err != nil {
-			return WorkerReceipt{}, RoundReceipt{}, err
+			return StartWorkerResult{}, err
 		}
 		if req.Charter != nil && !reflect.DeepEqual(*req.Charter, decodeCharter(w.CharterJson)) {
 			if _, err := runInTx(ctx, q, now, req.Actor, req.BriefOp, "set_charter", []any{w.ID, *req.Charter}, tx, func(q *db.Queries, _ *sql.Tx) (Worker, error) {
 				return setCharterRow(ctx, q, now, req.Actor, w.ID, *req.Charter)
 			}); err != nil {
-				return WorkerReceipt{}, RoundReceipt{}, err
+				return StartWorkerResult{}, err
 			}
 		}
 		workerReceipt = WorkerReceipt{WorkerID: w.ID, Name: w.Name}
 	} else {
 		if req.BeforeCreate != nil {
 			if err := req.BeforeCreate(ctx, &StartWorkerTx{q: q, tx: tx, now: now}); err != nil {
-				return WorkerReceipt{}, RoundReceipt{}, err
+				return StartWorkerResult{}, err
 			}
 		}
 		workerReceipt, err = runInTx(ctx, q, now, req.Actor, req.WorkerOp, "create_worker", req.WorkerSpec, tx, func(q *db.Queries, _ *sql.Tx) (WorkerReceipt, error) {
 			return createWorkerRow(ctx, q, now, req.Actor, req.WorkerOp, req.WorkerSpec)
 		})
 		if err != nil {
-			return WorkerReceipt{}, RoundReceipt{}, err
+			return StartWorkerResult{}, err
 		}
 	}
-	if err := req.InsertJob(ctx, tx); err != nil {
-		return WorkerReceipt{}, RoundReceipt{}, err
-	}
-	roundReceipt, err := runInTx(ctx, q, now, req.Actor, req.RoundOp, "admit_round", []any{workerReceipt.WorkerID, req.RoundSpec}, tx, func(q *db.Queries, _ *sql.Tx) (RoundReceipt, error) {
+	roundReceipt, err := runInTx(ctx, q, now, req.Actor, req.RoundOp, "admit_round", []any{workerReceipt.WorkerID, req.RoundSpec}, tx, func(q *db.Queries, tx *sql.Tx) (RoundReceipt, error) {
+		if err := req.InsertJob(ctx, tx); err != nil {
+			return RoundReceipt{}, err
+		}
 		return admitRoundRow(ctx, q, now, req.Actor, req.RoundOp, workerReceipt.WorkerID, req.RoundSpec)
 	})
 	if err != nil {
-		return WorkerReceipt{}, RoundReceipt{}, err
+		return StartWorkerResult{}, err
 	}
 	if review {
 		if _, err := accountResultInTx(ctx, q, tx, now, req.Actor, req.ReviewOp, reviewSubject.ResultID); err != nil {
-			return WorkerReceipt{}, RoundReceipt{}, err
+			return StartWorkerResult{}, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return WorkerReceipt{}, RoundReceipt{}, err
+		return StartWorkerResult{}, err
 	}
-	return workerReceipt, roundReceipt, nil
+	return StartWorkerResult{Worker: workerReceipt, Round: roundReceipt}, nil
+}
+
+func (s *Store) startWorkerRoundWithInstruction(ctx context.Context, req StartWorkerRequest) (StartWorkerResult, error) {
+	if req.ExistingWorkerID == "" {
+		return StartWorkerResult{}, ErrWorkerNotFound
+	}
+	start, err := normalizeAndValidateRoundStart(*req.RoundStart)
+	if err != nil {
+		return StartWorkerResult{}, err
+	}
+	tx, err := s.handle.BeginTx(ctx, nil)
+	if err != nil {
+		return StartWorkerResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.q.WithTx(tx)
+	now := s.stamp()
+	receipt, err := runInTx(ctx, q, now, req.Actor, req.RoundOp, "start_round", []any{req.ExistingWorkerID, start}, tx, func(q *db.Queries, tx *sql.Tx) (RoundStartReceipt, error) {
+		w, err := coordinatorWorker(ctx, q, req.Actor, req.ExistingWorkerID)
+		if err != nil {
+			return RoundStartReceipt{}, err
+		}
+		if _, err := q.GetUnsettledWorkerRound(ctx, w.ID); err == nil {
+			return RoundStartReceipt{}, ErrRoundUnsettled
+		} else if !db.IsNoRows(err) {
+			return RoundStartReceipt{}, err
+		}
+		if err := req.InsertJob(ctx, tx); err != nil {
+			return RoundStartReceipt{}, err
+		}
+		return startRoundRow(ctx, q, tx, now, req.Actor, req.RoundOp, w, start)
+	})
+	if err != nil {
+		return StartWorkerResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return StartWorkerResult{}, err
+	}
+	return StartWorkerResult{
+		Worker:     WorkerReceipt{WorkerID: receipt.WorkerID, Name: receipt.WorkerName},
+		Round:      receipt.RoundReceipt,
+		RoundStart: &receipt,
+	}, nil
 }
 
 // Rounds lists a worker's rounds in order.
@@ -390,22 +448,30 @@ type RoundStartReceipt struct {
 	AccountedResultID string `json:"accounted_result_id,omitempty"`
 }
 
-// StartRound admits the round, records its starting instruction as the
-// round's instruction range, and applies any goal or agent change, in one
-// transaction.
-func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID string, start RoundStart) (RoundStartReceipt, error) {
+func normalizeAndValidateRoundStart(start RoundStart) (RoundStart, error) {
 	start.JobID = strings.TrimSpace(start.JobID)
 	if _, _, err := DecodeReviewSubject(start.JobID, string(start.ReviewSubject)); err != nil {
-		return RoundStartReceipt{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
+		return RoundStart{}, fmt.Errorf("%w: %w", ErrInvalidRound, err)
 	}
 	start.Instruction = strings.TrimSpace(start.Instruction)
 	start.Goal = strings.TrimSpace(start.Goal)
 	start.AgentType = strings.TrimSpace(start.AgentType)
 	if start.JobID == "" || start.Instruction == "" || !knownExecutionTarget(start.ExecutionTarget) {
-		return RoundStartReceipt{}, ErrInvalidRound
+		return RoundStart{}, ErrInvalidRound
 	}
 	if (start.AgentType == "") != (start.ScopeMode == "") || (start.ScopeMode != "" && !api.TaskScopeMode(start.ScopeMode).Valid()) {
-		return RoundStartReceipt{}, ErrInvalidProfile
+		return RoundStart{}, ErrInvalidProfile
+	}
+	return start, nil
+}
+
+// StartRound admits the round, records its starting instruction as the
+// round's instruction range, and applies any goal or agent change, in one
+// transaction.
+func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID string, start RoundStart) (RoundStartReceipt, error) {
+	start, err := normalizeAndValidateRoundStart(start)
+	if err != nil {
+		return RoundStartReceipt{}, err
 	}
 	return run(ctx, s, actor, op, "start_round", []any{workerID, start}, func(q *db.Queries, tx *sql.Tx) (RoundStartReceipt, error) {
 		w, err := coordinatorWorker(ctx, q, actor, workerID)
@@ -417,94 +483,106 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 		} else if !db.IsNoRows(err) {
 			return RoundStartReceipt{}, err
 		}
-		job, err := q.GetWorkerJobBinding(ctx, start.JobID)
-		if db.IsNoRows(err) {
-			return RoundStartReceipt{}, ErrJobBinding
+		return startRoundRow(ctx, q, tx, s.stamp(), actor, op, w, start)
+	})
+}
+
+func startRoundRow(
+	ctx context.Context,
+	q *db.Queries,
+	tx *sql.Tx,
+	now string,
+	actor Actor,
+	op Op,
+	w db.Workers,
+	start RoundStart,
+) (RoundStartReceipt, error) {
+	job, err := q.GetWorkerJobBinding(ctx, start.JobID)
+	if db.IsNoRows(err) {
+		return RoundStartReceipt{}, ErrJobBinding
+	}
+	if err != nil {
+		return RoundStartReceipt{}, err
+	}
+	if job.ParentSessionID != w.SessionID || !w.ChildSessionID.Valid || (job.ChildSessionID != "" && job.ChildSessionID != w.ChildSessionID.String) {
+		return RoundStartReceipt{}, ErrJobBinding
+	}
+	if err := runstate.RequireOpenRun(ctx, q, job.WorkflowRunID); err != nil {
+		return RoundStartReceipt{}, err
+	}
+	if _, err := q.GetWorkerRoundByJob(ctx, start.JobID); err == nil {
+		return RoundStartReceipt{}, ErrJobBinding
+	} else if !db.IsNoRows(err) {
+		return RoundStartReceipt{}, err
+	}
+	charterJSON := w.CharterJson
+	agent, mode := w.AgentType, w.ScopeMode
+	if start.Goal != "" || start.AgentType != "" {
+		if start.AgentType != "" {
+			agent, mode = start.AgentType, start.ScopeMode
 		}
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if job.ParentSessionID != w.SessionID || !w.ChildSessionID.Valid || (job.ChildSessionID != "" && job.ChildSessionID != w.ChildSessionID.String) {
-			return RoundStartReceipt{}, ErrJobBinding
-		}
-		if err := runstate.RequireOpenRun(ctx, q, job.WorkflowRunID); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if _, err := q.GetWorkerRoundByJob(ctx, start.JobID); err == nil {
-			return RoundStartReceipt{}, ErrJobBinding
-		} else if !db.IsNoRows(err) {
-			return RoundStartReceipt{}, err
-		}
-		now := s.stamp()
-		charterJSON := w.CharterJson
-		agent, mode := w.AgentType, w.ScopeMode
-		if start.Goal != "" || start.AgentType != "" {
-			if start.AgentType != "" {
-				agent, mode = start.AgentType, start.ScopeMode
-			}
-			if start.Goal != "" {
-				charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
-				if err != nil {
-					return RoundStartReceipt{}, err
-				}
-			}
-			if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
-				return RoundStartReceipt{}, err
-			}
-			if start.AgentType != "" && start.AgentType != w.AgentType {
-				n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
-					AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
-				})
-				if err != nil {
-					return RoundStartReceipt{}, err
-				}
-				if n != 1 {
-					return RoundStartReceipt{}, ErrJobBinding
-				}
-			}
-		}
-		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
-		if err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if err := q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
-			WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID,
-			InstructionFirstSeq: nullInt(seq), InstructionLastSeq: nullInt(seq),
-			ExecutionTarget: start.ExecutionTarget, ReviewSubjectJson: string(start.ReviewSubject),
-			OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
-		}); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
-			ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
-			RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: start.Instruction,
-			OperationID: op.ID, CreatedAt: now,
-		}); err != nil {
-			return RoundStartReceipt{}, err
-		}
-		var accountedResultID string
-		if resultID := strings.TrimSpace(start.AccountResultID); resultID != "" {
-			written, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: op.ID + ":account"}, resultID)
+		if start.Goal != "" {
+			charterJSON, err = encodeCharter(api.WorkerTaskCharter{Goal: start.Goal})
 			if err != nil {
 				return RoundStartReceipt{}, err
 			}
-			if written {
-				accountedResultID = resultID
+		}
+		if _, err := q.UpdateWorkerProfile(ctx, db.UpdateWorkerProfileParams{AgentType: agent, ScopeMode: mode, CharterJson: charterJSON, UpdatedAt: now, ID: w.ID}); err != nil {
+			return RoundStartReceipt{}, err
+		}
+		if start.AgentType != "" && start.AgentType != w.AgentType {
+			n, err := q.UpdateWorkerChildSessionAgent(ctx, db.UpdateWorkerChildSessionAgentParams{
+				AgentType: nullString(agent), UpdatedAt: now, ID: w.ChildSessionID.String, ParentSessionID: nullString(w.SessionID),
+			})
+			if err != nil {
+				return RoundStartReceipt{}, err
+			}
+			if n != 1 {
+				return RoundStartReceipt{}, ErrJobBinding
 			}
 		}
-		return RoundStartReceipt{
-			RoundReceipt:      RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID},
-			WorkerName:        w.Name,
-			AgentType:         agent,
-			ChildSessionID:    job.ChildSessionID,
-			InstructionSeq:    seq,
-			AccountedResultID: accountedResultID,
-		}, nil
-	})
+	}
+	seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
+	if err != nil {
+		return RoundStartReceipt{}, err
+	}
+	ordinal, err := q.AllocateWorkerRoundOrdinal(ctx, db.AllocateWorkerRoundOrdinalParams{UpdatedAt: now, ID: w.ID})
+	if err != nil {
+		return RoundStartReceipt{}, err
+	}
+	if err := q.InsertWorkerRound(ctx, db.InsertWorkerRoundParams{
+		WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID,
+		InstructionFirstSeq: nullInt(seq), InstructionLastSeq: nullInt(seq),
+		ExecutionTarget: start.ExecutionTarget, ReviewSubjectJson: string(start.ReviewSubject),
+		OperationID: op.ID, CreatedAt: now, Brief: decodeCharter(charterJSON).Goal,
+	}); err != nil {
+		return RoundStartReceipt{}, err
+	}
+	if err := q.InsertWorkerMessage(ctx, db.InsertWorkerMessageParams{
+		ID: uuid.Must(uuid.NewV7()).String(), WorkerID: w.ID, Seq: seq, SenderRole: string(actor.Role), SenderID: actor.PrincipalID,
+		RecipientRole: string(RoleWorker), RoundOrdinal: sql.NullInt64{Int64: ordinal, Valid: true}, Body: start.Instruction,
+		OperationID: op.ID, CreatedAt: now,
+	}); err != nil {
+		return RoundStartReceipt{}, err
+	}
+	var accountedResultID string
+	if resultID := strings.TrimSpace(start.AccountResultID); resultID != "" {
+		written, err := accountResultInTx(ctx, q, tx, now, actor, Op{ID: op.ID + ":account"}, resultID)
+		if err != nil {
+			return RoundStartReceipt{}, err
+		}
+		if written {
+			accountedResultID = resultID
+		}
+	}
+	return RoundStartReceipt{
+		RoundReceipt:      RoundReceipt{WorkerID: w.ID, Ordinal: ordinal, JobID: start.JobID},
+		WorkerName:        w.Name,
+		AgentType:         agent,
+		ChildSessionID:    job.ChildSessionID,
+		InstructionSeq:    seq,
+		AccountedResultID: accountedResultID,
+	}, nil
 }
 
 // RoundByJob finds the round a job runs, for the host paths that run and

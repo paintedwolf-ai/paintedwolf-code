@@ -62,9 +62,6 @@ var queueStatusTransitions = map[string]queueStatusTransition{
 	"FinishCanceled": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
 		return false, q.FinishCanceled(ctx, jobID, "", &api.WorkerResult{Status: "canceled"})
 	},
-	"ReleaseAdmitted": func(ctx context.Context, q worker.WorkerQueue, jobID string, _ *api.WorkerTask) (bool, error) {
-		return false, q.ReleaseAdmitted(ctx, jobID)
-	},
 	"RecoverExpiredClaims": func(ctx context.Context, q worker.WorkerQueue, _ string, _ *api.WorkerTask) (bool, error) {
 		recovered, err := q.RecoverExpiredClaims(ctx)
 		return len(recovered) > 0, err
@@ -109,11 +106,14 @@ func seedTaskWithStatus(t *testing.T, status api.WorkerStatus) (worker.WorkerQue
 	ctx := t.Context()
 	queue, tasks := newMatrixQueue(t)
 	admitted := api.WorkerStatusPending
+	holdReason := ""
 	if status == api.WorkerStatusHeld {
 		admitted = status
+		holdReason = "pause"
 	}
 	jobID, err := queue.Enqueue(ctx, api.WorkerTask{
 		Status:          admitted,
+		HoldReason:      holdReason,
 		ParentSessionID: "parent-1",
 		ProjectID:       testdbseed.DefaultProjectID,
 		AgentType:       "implementer",

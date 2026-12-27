@@ -125,7 +125,7 @@ var readyBesideAPause = []struct {
 		return jobID
 	}},
 	{"dispatch under way", func(f *canceledRun) string {
-		f.queue.set(func(q *interceptQueue) { q.onBeforeRel = func() error { f.pause(); return nil } })
+		f.handle.beforeNextTx(func() { f.pause() })
 		return f.dispatch()
 	}},
 	{"question answered", func(f *canceledRun) string {
@@ -268,16 +268,5 @@ func TestResumedRunLeavesWhatThePauseDidNotHold(t *testing.T) {
 		f.requireHeld(jobID, "resumed run")
 		f.answer()
 		f.requireStarts(jobID, "answered worker")
-	})
-	t.Run("a job whose round is not recorded", func(t *testing.T) {
-		f := newCanceledRun(t, 1)
-		f.queue.set(func(q *interceptQueue) {
-			q.onAfterEnqueue = func(api.WorkerTask) {
-				f.pause()
-				f.resume()
-				f.requireHeld(f.queue.jobs()[0], "resumed run")
-			}
-		})
-		f.requireStarts(f.dispatch(), "dispatched worker")
 	})
 }
