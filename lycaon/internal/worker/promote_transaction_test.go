@@ -32,7 +32,7 @@ func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 			{StartLine: 2, EndLine: 2, Content: "overlap"},
 		},
 	} {
-		if _, err := applyHunkResolutionsToBytes(original, "a.txt", hunks); err == nil {
+		if _, err := applyHunkResolutionsToBytes(original, original, original, "a.txt", hunks); err == nil {
 			t.Fatalf("hunks %+v unexpectedly accepted", hunks)
 		}
 	}
@@ -42,7 +42,8 @@ func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 }
 
 func TestApplyHunkResolutionsUsesOriginalCoordinates(t *testing.T) {
-	got, err := applyHunkResolutionsToBytes([]byte("one\ntwo\nthree\nfour\n"), "a.txt", []api.WorkerPromoteHunkResolution{
+	original := []byte("one\ntwo\nthree\nfour\n")
+	got, err := applyHunkResolutionsToBytes(original, original, original, "a.txt", []api.WorkerPromoteHunkResolution{
 		{StartLine: 4, EndLine: 4, Content: "FOUR\nFIVE"},
 		{StartLine: 1, EndLine: 2, Content: "ONE"},
 	})

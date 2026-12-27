@@ -30,11 +30,6 @@ type PromoteConflict struct {
 	Hunks         []api.WorkerMergeHunk
 	OverlapJobIDs []string `json:"overlap_job_ids,omitempty"`
 	Summary       []string `json:"summary,omitempty"`
-	// comparable means Primary and Branch are the content of files that were
-	// read, and Base is that of the file they started from, or there was none.
-	// Only such a conflict may be merged by itself: an empty string also stands
-	// for a deleted file, a link and a version that was too large or not readable.
-	comparable bool
 	// baseUnknown means Base is empty because no base is known.
 	baseUnknown bool
 }

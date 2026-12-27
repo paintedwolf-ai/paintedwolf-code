@@ -316,9 +316,11 @@ func (pr *Promoter) evaluateRegular(
 	if err != nil {
 		return PlannedChange{}, nil, false, err
 	}
-	mergedBytes, ok := ThreeWayMergeLines(baseBytes, targetBytes, workerBytes)
+	mergedBytes, sections, ok := MergeLines(baseBytes, targetBytes, workerBytes)
 	if !ok {
-		return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, overlapMessage), false, nil
+		conflict := newConflict(entry, cur, ConflictContentOverlap, overlapMessage)
+		conflict.Sections = sections
+		return PlannedChange{}, conflict, false, nil
 	}
 	return PlannedChange{
 		Path:          entry.Path,

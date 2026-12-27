@@ -41,9 +41,19 @@ type ConflictResolution struct {
 	ManualBytes []byte                  `json:"manual_bytes,omitempty"`
 }
 
+// ConflictSection describes one colliding region from a 3-way line merge,
+// in 1-based line coordinates of the target (project) text.
+// Collisions with no target lines are not emitted as sections.
+type ConflictSection struct {
+	StartLine int
+	EndLine   int
+	Base      string
+	Target    string
+	Worker    string
+}
+
 // PromotionConflict records recoverable conflict evidence and supported resolutions.
 type PromotionConflict struct {
-	MetadataConflict     bool                      `json:"-"`
 	Path                 layeredfs.QualifiedPath   `json:"path"`
 	Kind                 ConflictKind              `json:"kind"`
 	Message              string                    `json:"message"`
@@ -53,6 +63,7 @@ type PromotionConflict struct {
 	WorkerFinal          layeredfs.ChangeFinalAttr `json:"worker_final"`
 	AmbiguousOutputs     [][]byte                  `json:"ambiguous_outputs,omitempty"`
 	SupportedResolutions []ResolutionChoice        `json:"supported_resolutions"`
+	Sections             []ConflictSection         `json:"-"`
 }
 
 func defaultResolutions() []ResolutionChoice {
@@ -68,11 +79,19 @@ func defaultResolutions() []ResolutionChoice {
 // Where equal lines leave the place of a change open, and the other side changes
 // something in or next to one of its places, that is a conflict too.
 func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
+	merged, _, clean := MergeLines(base, target, worker)
+	return merged, clean
+}
+
+// MergeLines performs the 3-way line merge of base, target, and worker and, on conflict,
+// also returns the colliding sections in 1-based target line coordinates.
+// Collisions with no target lines emit no section while still returning clean=false.
+func MergeLines(base, target, worker []byte) ([]byte, []ConflictSection, bool) {
 	if bytes.Equal(base, target) {
-		return append([]byte(nil), worker...), true
+		return append([]byte(nil), worker...), nil, true
 	}
 	if bytes.Equal(base, worker) || bytes.Equal(target, worker) {
-		return append([]byte(nil), target...), true
+		return append([]byte(nil), target...), nil, true
 	}
 	bLines := splitLinesKeepTerm(string(base))
 	tLines := splitLinesKeepTerm(string(target))
@@ -81,12 +100,15 @@ func ThreeWayMergeLines(base, target, worker []byte) ([]byte, bool) {
 	tEdits := diffLines(bLines, tLines)
 	wEdits := diffLines(bLines, wLines)
 	settleSharedEdits(tEdits, wEdits)
-	return combineLineEdits(bLines, tEdits, wEdits)
+	return combineLineEdits(bLines, tLines, wLines, tEdits, wEdits)
 }
 
-func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
+func combineLineEdits(base, target, worker []string, tEdits, wEdits []lineEdit) ([]byte, []ConflictSection, bool) {
 	var out []string
+	var sections []ConflictSection
+	conflict := false
 	bPos, ti, wi := 0, 0, 0
+	tShift, wShift := 0, 0
 	for ti < len(tEdits) || wi < len(wEdits) {
 		var nextT, nextW *lineEdit
 		if ti < len(tEdits) {
@@ -97,29 +119,82 @@ func combineLineEdits(base []string, tEdits, wEdits []lineEdit) ([]byte, bool) {
 		}
 		if nextT != nil && nextW != nil && editsOverlap(*nextT, *nextW) {
 			if nextT.sameAs(*nextW) {
-				out = append(out, base[bPos:nextT.startIdx]...)
-				out = append(out, nextT.repl...)
+				if !conflict {
+					out = append(out, base[bPos:nextT.startIdx]...)
+					out = append(out, nextT.repl...)
+				}
 				bPos = nextT.endIdx
+				tShift += len(nextT.repl) - (nextT.endIdx - nextT.startIdx)
+				wShift += len(nextW.repl) - (nextW.endIdx - nextW.startIdx)
 				ti++
 				wi++
 				continue
 			}
-			return nil, false
+			conflict = true
+			t0, w0 := ti, wi
+			t1, w1 := ti+1, wi+1
+			for {
+				grew := false
+				for t1 < len(tEdits) && editsOverlap(tEdits[t1], wEdits[w1-1]) {
+					t1++
+					grew = true
+				}
+				for w1 < len(wEdits) && editsOverlap(tEdits[t1-1], wEdits[w1]) {
+					w1++
+					grew = true
+				}
+				if !grew {
+					break
+				}
+			}
+			bStart := min(tEdits[t0].startIdx, wEdits[w0].startIdx)
+			bEnd := max(tEdits[t1-1].endIdx, wEdits[w1-1].endIdx)
+			tStart := bStart + tShift
+			wStart := bStart + wShift
+			for k := t0; k < t1; k++ {
+				tShift += len(tEdits[k].repl) - (tEdits[k].endIdx - tEdits[k].startIdx)
+			}
+			for k := w0; k < w1; k++ {
+				wShift += len(wEdits[k].repl) - (wEdits[k].endIdx - wEdits[k].startIdx)
+			}
+			tEnd := bEnd + tShift
+			wEnd := bEnd + wShift
+			if tStart < tEnd {
+				sections = append(sections, ConflictSection{
+					StartLine: tStart + 1,
+					EndLine:   tEnd,
+					Base:      strings.Join(base[bStart:bEnd], ""),
+					Target:    strings.Join(target[tStart:tEnd], ""),
+					Worker:    strings.Join(worker[wStart:wEnd], ""),
+				})
+			}
+			bPos = bEnd
+			ti, wi = t1, w1
+			continue
 		}
 		if nextW == nil || (nextT != nil && nextT.startIdx < nextW.startIdx) {
-			out = append(out, base[bPos:nextT.startIdx]...)
-			out = append(out, nextT.repl...)
+			if !conflict {
+				out = append(out, base[bPos:nextT.startIdx]...)
+				out = append(out, nextT.repl...)
+			}
 			bPos = nextT.endIdx
+			tShift += len(nextT.repl) - (nextT.endIdx - nextT.startIdx)
 			ti++
 		} else {
-			out = append(out, base[bPos:nextW.startIdx]...)
-			out = append(out, nextW.repl...)
+			if !conflict {
+				out = append(out, base[bPos:nextW.startIdx]...)
+				out = append(out, nextW.repl...)
+			}
 			bPos = nextW.endIdx
+			wShift += len(nextW.repl) - (nextW.endIdx - nextW.startIdx)
 			wi++
 		}
 	}
+	if conflict {
+		return nil, sections, false
+	}
 	out = append(out, base[bPos:]...)
-	return []byte(strings.Join(out, "")), true
+	return []byte(strings.Join(out, "")), nil, true
 }
 
 // settleSharedEdits takes the place of an edit that both sides make as certain:

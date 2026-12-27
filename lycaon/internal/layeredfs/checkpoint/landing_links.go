@@ -33,7 +33,6 @@ func (l *landingPreview) joinHardLinks() {
 			for _, index := range names {
 				at := l.evaluated[l.planned[index].Path]
 				conflict := newConflict(at.entry, at.current, ConflictContentOverlap, overlapMessage)
-				conflict.MetadataConflict = true
 				conflicts = append(conflicts, *conflict)
 			}
 			continue
