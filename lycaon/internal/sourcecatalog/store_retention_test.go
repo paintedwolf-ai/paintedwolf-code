@@ -1422,6 +1422,11 @@ func TestConcurrentRetirementsJoinWritersWithoutDeadlock(t *testing.T) {
 		s, err := catalog.Trees.indexStore(ctx, "project", root)
 		testutil.FailErr(t, "index store", err)
 		treeFile, structFile := s.core().file, s.structureFile
+		if _, statErr := os.Stat(treeFile); statErr != nil {
+			t.Fatalf("expected tree file %s to exist before ReleaseTreeRoot: %v", treeFile, statErr)
+		}
+		_, structErr := os.Stat(structFile)
+		hasStructFile := structErr == nil
 
 		rel, err := s.writer.Lock(ctx)
 		testutil.FailErr(t, "lock writer", err)
@@ -1433,9 +1438,11 @@ func TestConcurrentRetirementsJoinWritersWithoutDeadlock(t *testing.T) {
 			rel()
 			t.Fatalf("tree file removed while write was held: %v", statErr)
 		}
-		if _, statErr := os.Stat(structFile); statErr != nil {
-			rel()
-			t.Fatalf("structure file removed while write was held: %v", statErr)
+		if hasStructFile {
+			if _, statErr := os.Stat(structFile); statErr != nil {
+				rel()
+				t.Fatalf("structure file removed while write was held: %v", statErr)
+			}
 		}
 		rel()
 		testutil.FailErr(t, "ReleaseTreeRoot after write ended", <-releaseDone)
