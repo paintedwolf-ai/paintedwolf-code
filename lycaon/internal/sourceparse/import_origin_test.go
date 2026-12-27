@@ -514,3 +514,83 @@ func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
 		}
 	})
 }
+
+func TestWebFolderSpecifiersResolveOnlyIndexFiles(t *testing.T) {
+	cases := []struct {
+		name       string
+		importer   string
+		spec       string
+		sibling    string
+		indexFile  string
+		wantModule string
+	}{
+		{
+			name:       "trailing_slash",
+			importer:   "app.js",
+			spec:       "./widgets/",
+			sibling:    "widgets.js",
+			indexFile:  "widgets/index.js",
+			wantModule: "widgets",
+		},
+		{
+			name:       "dot",
+			importer:   "src/app.js",
+			spec:       ".",
+			sibling:    "src.js",
+			indexFile:  "src/index.js",
+			wantModule: "src",
+		},
+		{
+			name:       "dot_slash",
+			importer:   "src/app.js",
+			spec:       "./",
+			sibling:    "src.js",
+			indexFile:  "src/index.js",
+			wantModule: "src",
+		},
+		{
+			name:       "parent_dir",
+			importer:   "src/sub/app.js",
+			spec:       "..",
+			sibling:    "src.js",
+			indexFile:  "src/index.js",
+			wantModule: "src",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/sibling_only", func(t *testing.T) {
+			w := workspace{
+				tc.sibling:  "export function f() { return 1; }\n",
+				tc.importer: "import { f } from '" + tc.spec + "';\nexport function run() { return f(); }\n",
+			}
+			c := managed(t, w)
+			wantImp := tc.wantModule + "|f||unresolved\n"
+			if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='"+tc.importer+"'"); got != wantImp {
+				t.Errorf("imports = %q, want %q", got, wantImp)
+			}
+			if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='"+tc.importer+"'"); got != "0\n" {
+				t.Errorf("calls = %q, want 0", got)
+			}
+			if got := anyStatus(t, c, "SELECT count(*) FROM diagnostics WHERE path='"+tc.importer+"' AND relation='imports' AND reason='unresolved_import'"); got != "1\n" {
+				t.Errorf("unresolved_import gap = %q, want 1", got)
+			}
+		})
+
+		t.Run(tc.name+"/index_beside_sibling", func(t *testing.T) {
+			w := workspace{
+				tc.sibling:   "export function f() { return 1; }\n",
+				tc.indexFile: "export function f() { return 2; }\n",
+				tc.importer:  "import { f } from '" + tc.spec + "';\nexport function run() { return f(); }\n",
+			}
+			c := managed(t, w)
+			wantImp := tc.wantModule + "|f|" + tc.indexFile + "|resolved\n"
+			if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='"+tc.importer+"'"); got != wantImp {
+				t.Errorf("imports = %q, want %q", got, wantImp)
+			}
+			if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='"+tc.importer+"'"); got != "1\n" {
+				t.Errorf("calls = %q, want 1", got)
+			}
+		})
+	}
+}
