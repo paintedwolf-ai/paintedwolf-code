@@ -241,11 +241,20 @@ func TestLandWorkerMetadata(t *testing.T) {
 			t.Run(kind+"/"+scenario, func(t *testing.T) { landWorkerMetadata(t, kind, scenario) })
 		}
 	}
-	t.Run("hard links", func(t *testing.T) { landWorkerMetadata(t, "file", "hard links") })
+	for _, scenario := range []string{"hard links", "link before", "matching link", "zero mode"} {
+		t.Run(scenario, func(t *testing.T) { landWorkerMetadata(t, "file", scenario) })
+	}
 }
 
 func landWorkerMetadata(t *testing.T, kind, scenario string) {
 	const name = "item"
+	sibling := ""
+	switch scenario {
+	case "hard links":
+		sibling = "sibling"
+	case "link before", "matching link":
+		sibling = "first"
+	}
 	const key = "user.seed"
 	const second = "user.second"
 	directory := kind == "directory"
@@ -275,6 +284,11 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 	var extra string
 	done := f.completeWithChange(t, task, func() {
 		switch scenario {
+		case "zero mode":
+			want = "base"
+			mode = 0
+			_, err := core.SetAttr(qp, layeredfs.SetAttrRequest{Mode: &mode})
+			testutil.FailErr(t, "clear permissions", err)
 		case "remove only", "remove one":
 			testutil.FailErr(t, "remove attribute", core.RemoveXattr(qp, key, false))
 			want = ""
@@ -308,8 +322,8 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 			testutil.FailErr(t, "attribute on new entry", core.SetXattr(qp, key, []byte(want), false))
 		default:
 			testutil.FailErr(t, "worker attribute", core.SetXattr(qp, key, []byte(want), false))
-			if scenario == "hard links" {
-				_, err := core.Link(qp, w.path("sibling"))
+			if sibling != "" {
+				_, err := core.Link(qp, w.path(sibling))
 				testutil.FailErr(t, "worker link", err)
 			}
 		}
@@ -333,7 +347,15 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 		t.Fatalf("missing publication of %s", name)
 	}
 	switch scenario {
-	case "other attribute", "hard links":
+	case "matching link":
+		other := filepath.Join(source, sibling)
+		testutil.FailErr(t, "write matching file", os.WriteFile(other, []byte("base"), 0644))
+		testutil.FailErr(t, "set matching attribute", unix.Lsetxattr(other, key, []byte(want), 0))
+	case "other attribute", "hard links", "link before":
+		if sibling != "" {
+			mode = 0600
+			testutil.FailErr(t, "change link mode", os.Chmod(target, mode))
+		}
 		extra = "person"
 		set(second, extra)
 	case "attribute conflict":
@@ -365,6 +387,9 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 	if info.IsDir() != directory || info.Mode().Perm() != mode {
 		t.Fatalf("landed mode=%v want directory=%v permissions=%v", info.Mode(), directory, mode)
 	}
+	if mode == 0 {
+		testutil.FailErr(t, "open for attribute inspection", os.Chmod(target, 0600))
+	}
 	for k, value := range map[string]string{key: want, second: extra} {
 		if value == "" {
 			size, err := unix.Llistxattr(target, nil)
@@ -385,11 +410,32 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 			t.Fatalf("attribute %q: bytes=%q err=%v want=%q", k, buf, err, value)
 		}
 	}
-	if scenario == "hard links" {
-		other, err := os.Stat(filepath.Join(source, "sibling"))
+	if sibling != "" {
+		other, err := os.Stat(filepath.Join(source, sibling))
 		testutil.FailErr(t, "read sibling", err)
 		if !os.SameFile(info, other) {
 			t.Fatal("landing split a worker link")
 		}
+	}
+}
+
+func TestBaselineLandingPreservesProjectMetadata(t *testing.T) {
+	f, task, w := claimReportFolder(t, "baseline")
+	done := f.completeWithChange(t, task, func() { w.write("main.go") })
+	if done.Result == nil {
+		t.Fatal("missing result")
+	}
+	path := filepath.Join(f.source, "main.go")
+	testutil.FailErr(t, "set project attribute", unix.Lsetxattr(path, "user.person", []byte("person"), 0))
+	result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	testutil.FailErr(t, "land", err)
+	if result.Status != api.WorkerMergeStatusMerged {
+		t.Fatalf("result: %+v", result)
+	}
+	assertFileHolds(t, path, "package changed\n")
+	buf := make([]byte, 16)
+	n, err := unix.Lgetxattr(path, "user.person", buf)
+	if err != nil || string(buf[:n]) != "person" {
+		t.Fatalf("attribute: %d, %v", n, err)
 	}
 }

@@ -18,10 +18,7 @@ func statCtime(st unix.Stat_t) (int64, int64) {
 }
 
 func readSymlinkXattrAt(parentFD int, name string, stBefore unix.Stat_t) (map[string][]byte, error) {
-	procPath := fmt.Sprintf("/proc/self/fd/%d/%s", parentFD, name)
-	// Linux cannot read link attributes through an O_PATH descriptor. Hold
-	// the parent and check the link identity around the no-follow reads.
-	out, err := readAttributes(func(buf []byte) (int, error) { return unix.Llistxattr(procPath, buf) }, func(key string, buf []byte) (int, error) { return unix.Lgetxattr(procPath, key, buf) })
+	out, err := listXattrSymlinkProcPath(fmt.Sprintf("/proc/self/fd/%d/%s", parentFD, name))
 	if err != nil {
 		return nil, err
 	}
@@ -45,3 +42,12 @@ func statNlink(st unix.Stat_t) uint32 {
 }
 
 const missingAttribute = unix.ENODATA
+
+// Linux has no attribute reads on O_PATH link descriptors. The caller
+// holds the parent and checks the link identity around the no-follow reads.
+func listXattrSymlinkProcPath(procPath string) (map[string][]byte, error) {
+	return readAttributes(
+		func(buf []byte) (int, error) { return unix.Llistxattr(procPath, buf) },
+		func(key string, buf []byte) (int, error) { return unix.Lgetxattr(procPath, key, buf) },
+	)
+}
