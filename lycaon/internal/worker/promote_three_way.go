@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"path/filepath"
 
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/runeclamp"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -48,7 +48,6 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 	}
 	var live *liveLanding
 	defer func() { out.primary = project; out.live = live }()
-	primaryBytes := project.content
 	var branchBytes []byte
 	var branchPresent bool
 	if promote.Live() {
@@ -66,6 +65,11 @@ func assessPromotePath3Way(ctx context.Context, promote *PromoteResult, rel stri
 			return unreadableMerge(rel)
 		}
 	}
+	return assessFileContent(ctx, rel, baseline, project, live, branchBytes, branchPresent)
+}
+
+func assessFileContent(ctx context.Context, rel string, baseline *workspacebaseline.Reader, project promotePrimarySnapshot, live *liveLanding, branchBytes []byte, branchPresent bool) promotePathVerdict {
+	primaryBytes := project.content
 	primaryText, primaryTextOK := openPromoteText(primaryBytes)
 	if !primaryTextOK {
 		return promotePathVerdict{

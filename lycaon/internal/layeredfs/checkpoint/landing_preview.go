@@ -107,22 +107,30 @@ func (l *landingPreview) evaluate(entry ManifestEntry) error {
 	entry.Final = final
 	var change PlannedChange
 	var conflict *PromotionConflict
-	if resolved {
-		l.verify = true
-		if change, err = resolvedChange(entry, cur, resolution); err != nil {
-			return err
-		}
-	} else {
+	mergeRegular := resolution.Choice == ResolutionApplyWorker && !entry.Deleted && !entry.DirectoryReplaced &&
+		entry.Kind == layeredfs.EntryRegular && cur.Kind == entry.Kind && origin.Base.Kind == entry.Kind && len(origin.CandidateBases) == 0 && origin.Base.SHA256 != ""
+	if !resolved || mergeRegular {
 		var merged bool
-		if change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur); err != nil {
+		change, conflict, merged, err = l.pr.evaluateLanding(entry, origin, cur)
+		if err != nil {
 			return err
 		}
 		l.verify = l.verify || merged
-		if conflict != nil {
-			conflict.WorkerFinal = raw.Final
-		} else if overlap {
-			conflict = newConflict(raw, cur, ConflictContentOverlap, overlapMessage)
+	}
+	if resolved {
+		l.verify = true
+		if !mergeRegular || conflict != nil && conflict.Kind == ConflictContentOverlap {
+			change, err = resolvedChange(entry, cur, resolution)
+			if err != nil {
+				return err
+			}
+			conflict = nil
 		}
+	} else if conflict == nil && overlap {
+		conflict = newConflict(raw, cur, ConflictContentOverlap, overlapMessage)
+	}
+	if conflict != nil {
+		conflict.WorkerFinal = raw.Final
 	}
 	if conflict != nil && overlap {
 		conflict.MetadataConflict = true

@@ -103,8 +103,8 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	plan := promoteMutation{
 		path: path, rootID: identity.RootID, notFile: special, original: original, originalExists: originalExists, originalMode: originalMode, targetExists: true,
 	}
+	var baseline *workspacebaseline.Reader
 	if store == nil {
-		var baseline *workspacebaseline.Reader
 		if task.WorkspaceBaselinePath != "" {
 			baseline, err = workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 			if err != nil {
@@ -125,6 +125,15 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	case api.WorkerPromoteResolutionActionKeepTheirs:
 		if store == nil {
 			plan.target, plan.targetExists = plan.live.worker.content, plan.live.worker.exists
+			if baseline != nil && plan.targetExists && project.exists {
+				v := assessFileContent(ctx, path, baseline, project, plan.live, plan.target, true)
+				if v.unread {
+					return promoteMutation{}, false, fmt.Errorf("cannot read merge inputs for %q", path)
+				}
+				if !v.isConflict && !v.noop {
+					plan.target, err = textfile.EncodeBounded(v.merged, v.encoding, textfile.LimitsForRaw(promoteConflictMaxFileBytes))
+				}
+			}
 		} else if entry.Deleted || entry.Kind == layeredfs.EntryAbsent {
 			plan.targetExists = false
 		} else {
