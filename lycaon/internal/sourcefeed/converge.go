@@ -97,20 +97,23 @@ func (c *changeConverger) queue(ctx context.Context, root RootSpec, rel string) 
 	if c.closed {
 		return
 	}
+	c.addPendingLocked(root, rel)
+	c.armLocked(ctx)
+}
+
+func (c *changeConverger) addPendingLocked(root RootSpec, rel string) {
 	// Past the per-window cap the flush is one invalidation, so individual
 	// paths stop being worth holding.
 	if c.overflow {
-		c.armLocked(ctx)
 		return
 	}
 	key := root.ID + "\x00" + rel
 	if _, exists := c.pending[key]; exists || len(c.pending) < maxChangesPerEvent {
 		c.pending[key] = pendingExternalChange{root: root, rel: rel}
-	} else {
-		c.overflow = true
-		clear(c.pending)
+		return
 	}
-	c.armLocked(ctx)
+	c.overflow = true
+	clear(c.pending)
 }
 
 // queueHeadMoved schedules a flush for a git ref movement with no file paths,

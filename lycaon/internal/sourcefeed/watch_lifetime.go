@@ -15,6 +15,9 @@ type WatchLifetime struct {
 	work       workscope.Group
 	mu         sync.Mutex
 	callbacks  map[watchKey]*registeredObserver
+	// retiring holds replaced watches' convergers until their last taken batch
+	// has registered with work and finished publishing.
+	retiring map[*changeConverger]struct{}
 }
 type registeredObserver struct {
 	mu       sync.Mutex
@@ -78,6 +81,35 @@ func (o *WatchLifetime) Stop(ctx context.Context) {
 	}
 }
 
+func (o *WatchLifetime) trackRetiring(c *changeConverger) {
+	if o == nil || c == nil || !c.busy() {
+		return
+	}
+	o.mu.Lock()
+	if o.retiring == nil {
+		o.retiring = make(map[*changeConverger]struct{})
+	}
+	o.retiring[c] = struct{}{}
+	o.mu.Unlock()
+}
+
+func (o *WatchLifetime) retiringConvergers() []*changeConverger {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.retiring) == 0 {
+		return nil
+	}
+	out := make([]*changeConverger, 0, len(o.retiring))
+	for c := range o.retiring {
+		if c.busy() {
+			out = append(out, c)
+		} else {
+			delete(o.retiring, c)
+		}
+	}
+	return out
+}
+
 // Wait drains admitted work before dropping every captured host callback.
 func (o *WatchLifetime) Wait(ctx context.Context) error {
 	watchRegMu.Lock()
@@ -88,11 +120,13 @@ func (o *WatchLifetime) Wait(ctx context.Context) error {
 		}
 	}
 	watchRegMu.Unlock()
+	pending = append(pending, o.retiringConvergers()...)
 	for _, changes := range pending {
 		if err := changes.wait(ctx); err != nil {
 			return err
 		}
 	}
+	_ = o.retiringConvergers()
 	if err := o.work.Wait(ctx); err != nil {
 		return err
 	}
@@ -139,5 +173,5 @@ func (o *WatchLifetime) Busy() bool {
 			return true
 		}
 	}
-	return false
+	return len(o.retiringConvergers()) > 0
 }

@@ -53,6 +53,9 @@ func EnsureProjectWatch(ctx context.Context, lifetime *WatchLifetime, projectID,
 	}
 	if previous != nil {
 		previous.unbind()
+		if previous.lifetime != nil {
+			previous.lifetime.trackRetiring(previous.changes)
+		}
 	}
 	callbacks := &workscope.Group{}
 	if previous != nil {
