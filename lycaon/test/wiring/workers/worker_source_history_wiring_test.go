@@ -385,7 +385,11 @@ func TestSourceHistoryACDF17SpecialFileAnswersWithANote(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			t.Fatal("source_history blocked on FIFO open past 30s deadline")
 		}
-		info, err := os.Lstat(filepath.Join(claimed.WorkspaceRoot, pipeRel))
+		job, ok := h.Workers.Tasks.Get(claimed.ID)
+		if !ok || job.WorkspaceRoot == "" {
+			t.Fatalf("job %s missing workspace root after Execute: %+v", claimed.ID, job)
+		}
+		info, err := os.Lstat(filepath.Join(job.WorkspaceRoot, pipeRel))
 		testutil.FailErr(t, "lstat FIFO pipe "+pipeRel, err)
 		if info.Mode()&os.ModeNamedPipe == 0 {
 			t.Fatalf("%s mode = %v, want named pipe (FIFO)", pipeRel, info.Mode())
