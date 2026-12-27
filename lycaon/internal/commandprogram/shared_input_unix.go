@@ -6,12 +6,20 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"os"
 	"sync"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
+
+func pollFD(fd uintptr) (int32, error) {
+	if fd > math.MaxInt32 {
+		return 0, syscall.EBADF
+	}
+	return int32(fd), nil
+}
 
 // readOSFileContext reads from f without blocking uninterruptibly on a pipe
 // whose open file description was switched to blocking mode by os/exec.
@@ -31,7 +39,12 @@ func readOSFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int
 	var n int
 	var readErr error
 	ctrlErr := raw.Control(func(fd uintptr) {
-		n, readErr = pollAndReadFD(ctx, scopeCtx, int(fd), b)
+		pfd, perr := pollFD(fd)
+		if perr != nil {
+			readErr = perr
+			return
+		}
+		n, readErr = pollAndReadFD(ctx, scopeCtx, pfd, b)
 	})
 	if ctrlErr != nil {
 		return 0, ctrlErr
@@ -39,7 +52,7 @@ func readOSFileContext(ctx, scopeCtx context.Context, f *os.File, b []byte) (int
 	return n, readErr
 }
 
-func pollAndReadFD(ctx, scopeCtx context.Context, fd int, b []byte) (int, error) {
+func pollAndReadFD(ctx, scopeCtx context.Context, fd int32, b []byte) (int, error) {
 	for {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -49,7 +62,7 @@ func pollAndReadFD(ctx, scopeCtx context.Context, fd int, b []byte) (int, error)
 		}
 		// Fast path: if bytes or EOF are already buffered, read immediately
 		// without allocating a wakeup pipe.
-		ready := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+		ready := []unix.PollFd{{Fd: fd, Events: unix.POLLIN}}
 		count, err := unix.Poll(ready, 0)
 		if err != nil {
 			if errors.Is(err, syscall.EINTR) {
@@ -62,7 +75,7 @@ func pollAndReadFD(ctx, scopeCtx context.Context, fd int, b []byte) (int, error)
 				return 0, err
 			}
 		}
-		n, rerr := syscall.Read(fd, b)
+		n, rerr := syscall.Read(int(fd), b)
 		if rerr != nil {
 			if errors.Is(rerr, syscall.EINTR) || errors.Is(rerr, syscall.EAGAIN) {
 				continue
@@ -76,7 +89,7 @@ func pollAndReadFD(ctx, scopeCtx context.Context, fd int, b []byte) (int, error)
 	}
 }
 
-func waitFDReadable(ctx, scopeCtx context.Context, fd int) error {
+func waitFDReadable(ctx, scopeCtx context.Context, fd int32) error {
 	wakeR, wakeW, err := os.Pipe()
 	if err != nil {
 		return err
@@ -105,9 +118,14 @@ func waitFDReadable(ctx, scopeCtx context.Context, fd int) error {
 	}
 	var waitErr error
 	ctrlErr := wakeRaw.Control(func(wakeFD uintptr) {
+		wfd, werr := pollFD(wakeFD)
+		if werr != nil {
+			waitErr = werr
+			return
+		}
 		fds := []unix.PollFd{
-			{Fd: int32(fd), Events: unix.POLLIN},
-			{Fd: int32(wakeFD), Events: unix.POLLIN},
+			{Fd: fd, Events: unix.POLLIN},
+			{Fd: wfd, Events: unix.POLLIN},
 		}
 		for {
 			if err := ctx.Err(); err != nil {

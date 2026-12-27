@@ -19,10 +19,10 @@ import (
 )
 
 type heldXargsInput struct {
-	first                  *strings.Reader
-	blocked, canceled      chan struct{}
-	closed                 bool
-	blockOnce, cancelOnce  sync.Once
+	first                 *strings.Reader
+	blocked, canceled     chan struct{}
+	closed                bool
+	blockOnce, cancelOnce sync.Once
 }
 
 func (r *heldXargsInput) Read(p []byte) (int, error) {
