@@ -132,26 +132,42 @@ func branchTreeRoot(rel string) string {
 	return strings.Join(parts[:3], "/")
 }
 
+// splitWorkerMetadataPath splits a cleaned path beneath a worker's .meta
+// directory into its branch root ("worker-branches/<hex>/<job>"), top-level
+// metadata entry name, and remaining path inside that entry.
+func splitWorkerMetadataPath(rel string) (branch, record, rest string, ok bool) {
+	if rel != filepath.ToSlash(filepath.Clean(rel)) {
+		return "", "", "", false
+	}
+	parts := strings.Split(rel, "/")
+	if len(parts) < 4 || parts[0] != enginepaths.WorkerBranchesDirName || !enginepaths.IsJobMetaDirName(parts[2]) ||
+		parts[2] == enginepaths.JobMetaDirSuffix || !workerMetadataPath(strings.Join(parts[:2], "/"), true) {
+		return "", "", "", false
+	}
+	jobID := strings.TrimSuffix(parts[2], enginepaths.JobMetaDirSuffix)
+	if jobID == "" || jobID == "." || jobID == ".." || !utf8.ValidString(jobID) || strings.Contains(jobID, "\\") {
+		return "", "", "", false
+	}
+	branch = strings.Join([]string{parts[0], parts[1], jobID}, "/")
+	record = parts[3]
+	if len(parts) > 4 {
+		rest = strings.Join(parts[4:], "/")
+	}
+	return branch, record, rest, true
+}
+
 // retainedTreeRoot returns the tree root and branch root that rel belongs to
-// when rel is at or below a worker's working tree or its comparison copy
+// when rel is beneath a worker's working tree or its comparison copy
 // (pristine). Other metadata directories are excluded.
 func retainedTreeRoot(rel string) (treeRoot, branchRoot string) {
 	if root := branchTreeRoot(rel); root != "" {
 		return root, root
 	}
-	parts := strings.Split(rel, "/")
-	if len(parts) < 4 || parts[0] != enginepaths.WorkerBranchesDirName || !enginepaths.IsJobMetaDirName(parts[2]) ||
-		parts[2] == enginepaths.JobMetaDirSuffix || !workerMetadataPath(strings.Join(parts[:2], "/"), true) {
+	branch, record, rest, ok := splitWorkerMetadataPath(rel)
+	if !ok || record != enginepaths.WorkerPristine.Name() || rest == "" {
 		return "", ""
 	}
-	if parts[3] != enginepaths.WorkerPristine.Name() {
-		return "", ""
-	}
-	jobID := strings.TrimSuffix(parts[2], enginepaths.JobMetaDirSuffix)
-	if jobID == "" || jobID == "." || jobID == ".." || !utf8.ValidString(jobID) || strings.Contains(jobID, "\\") {
-		return "", ""
-	}
-	return strings.Join(parts[:4], "/"), strings.Join([]string{parts[0], parts[1], jobID}, "/")
+	return branch + enginepaths.JobMetaDirSuffix + "/" + record, branch
 }
 
 // requiredCopyDirs returns the directories a copied worker branch must have on
@@ -170,6 +186,9 @@ func requiredCopyDirs(branchRoot string) []string {
 // requiredRetainedDirs returns every directory that must exist for the
 // retained worker trees: each working tree root, plus required copy directories
 // for any retained tree whose recorded layout requires a copy base.
+// Undecodable layout files are ignored here so leftover folders do not block
+// recovery; job-referenced layouts are validated strictly in
+// validateWorkerCheckpoints.
 func requiredRetainedDirs(trees []string, layoutPath func(rel string) (string, bool)) ([]string, error) {
 	dirs := make([]string, 0, len(trees))
 	for _, root := range trees {
@@ -185,7 +204,7 @@ func requiredRetainedDirs(trees []string, layoutPath func(rel string) (string, b
 		}
 		var meta workspace.JobMeta
 		if err := json.Unmarshal(raw, &meta); err != nil {
-			return nil, fmt.Errorf("parse worker layout %s: %w", layoutRel, err)
+			continue
 		}
 		if meta.RequiresCopyBase() {
 			dirs = append(dirs, requiredCopyDirs(root)...)
@@ -197,19 +216,12 @@ func requiredRetainedDirs(trees []string, layoutPath func(rel string) (string, b
 // materializedBaseJobID names the branch whose exact base rel belongs to: an unsealed materialized worker's
 // changes can only be derived again from its pristine tree and stat manifest, so they go with its tree.
 func materializedBaseJobID(rel string, directory bool) string {
-	if _, branchRoot := retainedTreeRoot(rel); branchRoot != "" && branchTreeRoot(rel) == "" {
-		return branchRoot
-	}
-	if rel != filepath.ToSlash(filepath.Clean(rel)) {
+	branch, record, rest, ok := splitWorkerMetadataPath(rel)
+	if !ok {
 		return ""
 	}
-	parts := strings.Split(rel, "/")
-	if len(parts) < 4 || parts[0] != enginepaths.WorkerBranchesDirName || !enginepaths.IsJobMetaDirName(parts[2]) ||
-		parts[2] == enginepaths.JobMetaDirSuffix || !workerMetadataPath(strings.Join(parts[:2], "/"), true) {
-		return ""
-	}
-	if part, ok := enginepaths.WorkerMetadataAt(parts[3], directory || len(parts) > 4); ok && part.Capture() == enginepaths.WorkerWithTree {
-		return strings.Join(append(parts[:2:2], strings.TrimSuffix(parts[2], enginepaths.JobMetaDirSuffix)), "/")
+	if part, ok := enginepaths.WorkerMetadataAt(record, directory || rest != ""); ok && part.Capture() == enginepaths.WorkerWithTree {
+		return branch
 	}
 	return ""
 }

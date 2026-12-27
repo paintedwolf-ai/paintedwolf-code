@@ -137,7 +137,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	if err := branches.verifyCopyRecords(opts.ConfigDir, files); err != nil {
 		return Manifest{}, err
 	}
-	if err := validateArchiveReferences(ctx, snapshot, files, captureEveryTree); err != nil {
+	if err := validateArchiveReferences(ctx, snapshot, files, branches.names(), captureEveryTree); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
 
