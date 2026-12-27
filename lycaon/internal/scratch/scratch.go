@@ -23,11 +23,11 @@ var ErrInvalidSessionID = errors.New("invalid session id")
 // Folders locates, creates, measures, and removes session work areas
 // under one engine state root.
 type Folders struct {
-	stateRoot       string
-	databaseAccess  keylock.Group
-	releaseDatabase func(string) (func(bool) error, error)
-	names           Names
-	pending         map[string]error
+	stateRoot      string
+	databaseAccess keylock.Group
+	databases      DatabaseClaims
+	names          Names
+	pending        map[string]error
 }
 
 // New locates session work areas under stateRoot.

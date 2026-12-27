@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -37,9 +39,7 @@ func (m *Service) BindDatabases(ctx context.Context, folders *scratch.Folders, b
 		m.databaseViews.unread.Store(name, struct{}{})
 		_ = m.databaseViews.restore(ctx, r, projectID, name, dir)
 		return ctx.Err()
-	}, func(name string) (func(bool) error, error) {
-		return m.databaseViews.clear(context.WithoutCancel(ctx), name, r)
-	})
+	}, databaseClaims{views: &m.databaseViews, registry: r})
 	if err == nil {
 		m.databases = folders
 		m.databaseViews.boundary = boundary
@@ -203,8 +203,21 @@ type databaseViews struct {
 	mu       sync.Mutex
 	views    map[string]databaseView
 	closed   bool
-	blocked  sync.Map // chats whose databases are being cleared
-	unread   sync.Map // chats whose saved database name has not been read since the engine started
+	blocked  map[string]struct{} // chats whose database folder removal or name release is still open
+	unread   sync.Map            // chats whose saved database name has not been read since the engine started
+}
+
+type databaseClaims struct {
+	views    *databaseViews
+	registry *project.SQLRegistry
+}
+
+func (c databaseClaims) Clear(ctx context.Context, name string) (func() error, error) {
+	return c.views.clear(context.WithoutCancel(ctx), name, c.registry)
+}
+
+func (c databaseClaims) Pending() []string {
+	return c.views.pending()
 }
 
 // restore reads the database name a chat saved before the engine started, until
@@ -284,7 +297,7 @@ func (m *Service) DisposeDatabases(_ context.Context, session string) error {
 func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *workspace.Directory {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if _, blocked := v.blocked.Load(name); v.closed || blocked {
+	if _, blocked := v.blocked[name]; v.closed || blocked {
 		return nil
 	}
 	if v.views == nil {
@@ -306,7 +319,7 @@ func (v *databaseViews) get(owner, name, dir string, folders *scratch.Folders) *
 	v.views[name] = databaseView{owner: owner, directory: d}
 	return d
 }
-func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func(bool) error, error) {
+func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRegistry) (func() error, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.closed {
@@ -318,14 +331,23 @@ func (v *databaseViews) clear(ctx context.Context, name string, r *project.SQLRe
 		}
 		delete(v.views, name)
 	}
-	v.blocked.Store(name, true)
-	return func(success bool) error {
-		if success {
-			if err := r.ReleaseDatabaseNamespace(ctx, name); err != nil {
-				return err
-			}
-			v.blocked.Delete(name)
+	if v.blocked == nil {
+		v.blocked = map[string]struct{}{}
+	}
+	v.blocked[name] = struct{}{}
+	return func() error {
+		if err := r.ReleaseDatabaseNamespace(ctx, name); err != nil {
+			return err
 		}
+		v.mu.Lock()
+		delete(v.blocked, name)
+		v.mu.Unlock()
 		return nil
 	}, nil
+}
+
+func (v *databaseViews) pending() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Sorted(maps.Keys(v.blocked))
 }

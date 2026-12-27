@@ -151,8 +151,13 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 				if run.out != nil {
 					streams.Output, streams.Error = run.out, run.err
 				}
-				x.trace(streams.Error, run.argv)
-				result, err := x.inv.request.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams.WithActivity(childActivity))
+				streams = streams.WithActivity(childActivity)
+				if err := x.trace(streams.Error, run.argv); err != nil {
+					run.traceErr = err
+					handoff.childDone(run.done, true)
+					return
+				}
+				result, err := x.inv.request.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams)
 				run.outcome = completedBatch(childCtx, result, err)
 				handoff.childDone(run.done, run.outcome.stopsAdmission())
 			}()
@@ -162,10 +167,16 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 			if deliveryErr == nil || run.outcome.hostStop() {
 				outcome.include(run.outcome)
 			}
-			if run.out != nil {
+			if run.traceErr != nil {
+				if deliveryErr == nil {
+					deliveryErr = run.traceErr
+				}
+			} else if run.out != nil {
 				if err := x.deliver(run); err != nil && deliveryErr == nil {
 					deliveryErr = err
 				}
+			}
+			if run.out != nil {
 				run.out.release()
 				run.err.release()
 			}
