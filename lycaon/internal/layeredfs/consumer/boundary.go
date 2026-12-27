@@ -2,7 +2,6 @@ package consumer
 
 import (
 	"fmt"
-	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
 // EngineConfig configures a consumer Engine for a worker view.
@@ -210,21 +208,6 @@ func (e *Engine) ResolveMountedPath(qpath layeredfs.QualifiedPath) (string, erro
 		return "", err
 	}
 	return target, nil
-}
-
-// IsInternalStoragePath reports whether rel is an internal storage or VCS metadata path.
-func IsInternalStoragePath(rel string) bool {
-	cleaned := path.Clean(strings.TrimPrefix(filepath.ToSlash(rel), "/"))
-	if cleaned == "." || cleaned == "" {
-		return false
-	}
-	for _, seg := range strings.Split(cleaned, "/") {
-		switch seg {
-		case ".git", ".lycaon-work", settingsoverlay.DirName(), ".provision.lock":
-			return true
-		}
-	}
-	return false
 }
 
 func normalizeQualifiedPath(qpath layeredfs.QualifiedPath) (layeredfs.QualifiedPath, error) {

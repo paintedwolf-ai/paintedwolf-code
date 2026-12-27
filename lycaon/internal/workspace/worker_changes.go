@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // ErrWorkerTreeChangesUnsupported reports a worker branch whose tree kind has
@@ -84,7 +84,7 @@ func ComputeWorkerTreeChanges(ctx context.Context, stateRoot, branchRoot string,
 		}
 	}
 	for _, entry := range changes {
-		if entry.Kind == layeredfs.EntryDirectory || consumer.IsInternalStoragePath(entry.Path.Rel) {
+		if entry.Kind == layeredfs.EntryDirectory || sandbox.OmitWorkerPath(entry.Path.Rel) {
 			continue
 		}
 		rel := cleanWorkerRel(entry.Path.Rel)

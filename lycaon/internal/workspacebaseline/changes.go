@@ -76,11 +76,14 @@ func (r *Reader) EachChange(ctx context.Context, roots []projectroot.RootRef, br
 
 func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, branch string, visit func(Change) error) error {
 	err := r.EachIdentity(ctx, roots, func(entry Entry) error {
-		abs, err := BranchPathAt(roots, branch, entry.RootID, entry.ScopeRel)
+		if sandbox.OmitWorkerPath(entry.ScopeRel) {
+			return nil
+		}
+		base, rel, err := branchLocationAt(roots, branch, entry.RootID, entry.ScopeRel)
 		if err != nil {
 			return err
 		}
-		kind, mode, err := statChange(abs, entry.File)
+		kind, mode, err := statChange(base, rel, entry.File)
 		if err != nil {
 			return err
 		}
@@ -99,27 +102,62 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 		if err != nil {
 			return err
 		}
-		if !exists && !layeredfs.KindFromMode(file.Info.Mode()).IsSpecial() {
+		present, err := overlayContent(file.Info, nil)
+		if err != nil {
+			return err
+		}
+		if !exists && present {
 			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
 		}
 		return nil
 	})
 }
 
-// statChange compares one baseline entry with the tree by metadata alone.
-func statChange(abs string, before File) (ChangeKind, os.FileMode, error) {
-	after, err := os.Lstat(abs)
+func overlayContent(info os.FileInfo, err error) (bool, error) {
 	if PathGone(err) {
-		return ChangeDeleted, os.FileMode(before.Mode), nil
+		return false, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	kind := layeredfs.KindFromMode(info.Mode())
+	if kind == "" {
+		return false, fmt.Errorf("unsupported file type for %s: %v", info.Name(), info.Mode())
+	}
+	return !info.IsDir() && !kind.IsSpecial(), nil
+}
+
+// Time selects which bodies need comparison. An unpinned body cannot prove equality.
+func statChange(base, rel string, before File) (ChangeKind, os.FileMode, error) {
+	abs := filepath.Join(base, rel)
+	after, err := os.Lstat(abs)
+	present, err := overlayContent(after, err)
 	if err != nil {
 		return "", 0, err
 	}
-	if after.IsDir() || layeredfs.KindFromMode(after.Mode()).IsSpecial() {
+	if !present {
 		return ChangeDeleted, os.FileMode(before.Mode), nil
 	}
-	if after.Size() != before.Size || after.ModTime().UnixNano() != before.MtimeNano {
-		return ChangeModified, after.Mode(), nil
+	mode := after.Mode()
+	if mode != os.FileMode(before.Mode) || after.Size() != before.Size {
+		return ChangeModified, mode, nil
+	}
+	if mode&os.ModeSymlink != 0 {
+		target, err := os.Readlink(abs)
+		if err != nil {
+			return "", 0, err
+		}
+		if target != before.LinkTarget {
+			return ChangeModified, mode, nil
+		}
+	} else if after.ModTime().UnixNano() != before.MtimeNano {
+		equal, err := matchesBody(base, rel, before)
+		if err != nil {
+			return "", 0, err
+		}
+		if !equal {
+			return ChangeModified, mode, nil
+		}
 	}
 	return "", 0, nil
 }
@@ -155,17 +193,18 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 		return PathComparison{}, err
 	}
 	if inBaseline {
-		out.Kind, _, err = statChange(abs, before)
+		out.Kind, _, err = statChange(base, rel, before)
 		if err != nil {
 			return PathComparison{}, err
 		}
 	} else {
 		info, err := os.Lstat(abs)
-		if err != nil && !PathGone(err) {
+		out.Absent = PathGone(err)
+		present, err := overlayContent(info, err)
+		if err != nil {
 			return PathComparison{}, err
 		}
-		out.Absent = err != nil
-		if err == nil && !info.IsDir() && !layeredfs.KindFromMode(info.Mode()).IsSpecial() {
+		if present {
 			out.Kind = ChangeCreated
 		}
 	}
@@ -223,31 +262,45 @@ func liveText(base, rel string, kind ChangeKind) (string, bool) {
 type PathMove struct{ From, To string }
 
 // MoveUnchanged reports whether the file now at To has the bytes the baseline holds
-// at From. A body the baseline did not pin, or a file it cannot read, is no match.
+// at From. A body the baseline did not pin is no match.
 func (r *Reader) MoveUnchanged(ctx context.Context, roots []projectroot.RootRef, branch string, move PathMove) (bool, error) {
 	before, inBaseline, err := r.lookupPath(ctx, roots, move.From)
 	if err != nil {
 		return false, err
 	}
-	if !inBaseline || before.Deleted || before.Opaque || before.SHA256 == "" {
+	if !inBaseline || before.Deleted {
 		return false, nil
 	}
 	base, rel, err := branchLocation(roots, branch, move.To)
 	if err != nil {
 		return false, err
 	}
+	same, err := matchesBody(base, rel, before)
+	if PathGone(err) {
+		return false, nil
+	}
+	return same, err
+}
+
+func matchesBody(base, rel string, before File) (bool, error) {
+	if before.Opaque || before.SHA256 == "" {
+		return false, nil
+	}
 	file, err := fseffect.OpenRead(fseffect.Location{Root: base, Rel: rel})
 	if err != nil {
-		return false, nil
+		return false, err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() != before.Size {
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() != before.Size {
 		return false, nil
 	}
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return false, nil
+		return false, err
 	}
 	return hex.EncodeToString(hash.Sum(nil)) == before.SHA256, nil
 }

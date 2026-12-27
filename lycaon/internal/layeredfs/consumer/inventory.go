@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // BuildOrientationInventory builds the model-request orientation inventory for selectedRootIDs
@@ -129,7 +130,7 @@ func (e *Engine) listLiveDirectory(nq layeredfs.QualifiedPath) ([]InventoryEntry
 			if nq.Rel != "." {
 				childRel = nq.Rel + "/" + de.Name
 			}
-			if IsInternalStoragePath(childRel) {
+			if sandbox.OmitWorkerPath(childRel) {
 				continue
 			}
 			childQP := layeredfs.QualifiedPath{RootID: nq.RootID, Rel: childRel}
@@ -159,7 +160,7 @@ func (e *Engine) listLiveDirectory(nq layeredfs.QualifiedPath) ([]InventoryEntry
 		if nq.Rel != "." {
 			childRel = nq.Rel + "/" + de.Name()
 		}
-		if IsInternalStoragePath(childRel) {
+		if sandbox.OmitWorkerPath(childRel) {
 			continue
 		}
 		info, iErr := de.Info()

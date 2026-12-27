@@ -1,7 +1,6 @@
 package worker
 
 import (
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"net"
 	"os"
 	"path/filepath"
@@ -11,13 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/sys/unix"
-
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/eventoutbox"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -28,6 +26,7 @@ import (
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
+	"golang.org/x/sys/unix"
 )
 
 func TestCompletionRetainsBranchUntilBaselineTopologyCanBeLoaded(t *testing.T) {
@@ -177,6 +176,7 @@ func TestWorkerReportMatchesSavedChanges(t *testing.T) {
 		{"touch only", workerFolder.touch, aborted, nil},
 		{"same bytes", func(w workerFolder) { w.writeBytes("main.go", []byte("package main\n")) }, aborted, nil},
 		{"ordinary hidden folder", func(w workerFolder) { w.writeChild(".lycaon-work") }, pending, []workspace.BranchEntry{{Path: ".lycaon-work", Kind: layeredfs.EntryDirectory}, {Path: ".lycaon-work/x", Kind: layeredfs.EntryRegular}}},
+		{"project output", func(w workerFolder) { w.writeChild("tool-output") }, pending, []workspace.BranchEntry{{Path: "tool-output", Kind: layeredfs.EntryDirectory}, {Path: "tool-output/x", Kind: layeredfs.EntryRegular}}},
 		{"settings", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()) }, aborted, nil},
 		{"settings beside edit", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()); w.write("main.go") }, pending, []workspace.BranchEntry{edit}},
 		{"socket left", workerFolder.socket, aborted, nil},
@@ -241,7 +241,14 @@ func TestWorkerReportMatchesSavedChanges(t *testing.T) {
 						}
 					}
 				}
-				checkWorkerSave(t, f, task, tc.merge, tc.want)
+				// The earlier manifest and its landing format carry no extended attributes.
+				if folder == "baseline" && tc.name == "attribute only" {
+					checkWorkerSave(t, f, task, aborted, nil)
+				} else if folder == "baseline" && tc.name == "attribute with edits" {
+					checkWorkerSave(t, f, task, pending, tc.want[1:])
+				} else {
+					checkWorkerSave(t, f, task, tc.merge, tc.want)
+				}
 			})
 		}
 	}

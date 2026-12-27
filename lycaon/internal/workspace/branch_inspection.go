@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
 
@@ -176,7 +177,7 @@ func branchChanges(roots []projectroot.RootRef, changes []layeredfs.PathChange) 
 		if _, err := projectroot.ActiveRoot(roots, q.RootID); err != nil {
 			return "", err
 		}
-		if q.Rel == "" || q.Rel == "." || consumer.IsInternalStoragePath(q.Rel) {
+		if q.Rel == "" || q.Rel == "." || sandbox.OmitWorkerPath(q.Rel) {
 			return "", nil
 		}
 		return projectroot.BaselineDisplayPath(roots, q.RootID, q.Rel), nil

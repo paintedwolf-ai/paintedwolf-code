@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/lycaon/lycaon/internal/fspath"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -29,8 +30,14 @@ func targetFileIdentityAndLinks(file *os.File, info os.FileInfo) (string, uint64
 }
 
 func applyFileXattrs(file *os.File, attrs map[string][]byte) error {
-	current, _ := readFileXattrs(file)
+	current, err := readFileXattrs(file)
+	if err != nil {
+		return err
+	}
 	for key, value := range attrs {
+		if layeredfs.SystemXattr(key) {
+			continue
+		}
 		if existing, ok := current[key]; ok && bytes.Equal(existing, value) {
 			continue
 		}
@@ -63,6 +70,9 @@ func readFileXattrs(file *os.File) (map[string][]byte, error) {
 			continue
 		}
 		key := string(name)
+		if layeredfs.SystemXattr(key) {
+			continue
+		}
 		size, err := unix.Fgetxattr(int(file.Fd()), key, nil)
 		if err != nil {
 			return nil, err

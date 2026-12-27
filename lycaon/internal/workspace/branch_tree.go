@@ -15,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/textfile"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 )
@@ -75,7 +76,7 @@ func BranchTreeChanges(ctx context.Context, stateRoot, branchRoot string, roots 
 	}
 	var changes []workspacebaseline.Change
 	add := func(qp layeredfs.QualifiedPath, kind workspacebaseline.ChangeKind) {
-		if consumer.IsInternalStoragePath(qp.Rel) {
+		if sandbox.OmitWorkerPath(qp.Rel) {
 			return
 		}
 		path := projectroot.BaselineDisplayPath(roots, qp.RootID, qp.Rel)
