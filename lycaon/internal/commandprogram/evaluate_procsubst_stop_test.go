@@ -31,11 +31,11 @@ func (d *procSubstTestDispatch) Invoke(ctx context.Context, req OperationRequest
 	return d.Dispatch.Invoke(ctx, req, streams)
 }
 
-func (d *procSubstTestDispatch) LaunchExternal(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+func (d *procSubstTestDispatch) Launch(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
 	if res, err, ok := d.handle(ctx, req, streams); ok {
 		return res, err
 	}
-	return d.Dispatch.LaunchExternal(ctx, req, streams)
+	return d.Dispatch.Launch(ctx, req, streams)
 }
 
 func (d *procSubstTestDispatch) handle(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error, bool) {
