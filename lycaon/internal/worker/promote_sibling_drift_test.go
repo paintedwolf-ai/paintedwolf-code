@@ -206,7 +206,7 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 					t.Fatalf("expected empty result: %v", work.paths)
 				}
 				w.write("late")
-				out, err := svc.finalizeEmptyPromote(ctx, work, "")
+				out, err := svc.finalizeEmptyPromote(ctx, work, nil, "")
 				testutil.FailErr(t, "settle empty result", err)
 				if out.Status != api.WorkerMergeStatusPending || !slices.Contains(out.CleanPaths, "late") {
 					t.Fatalf("lost pending change: %+v", out)
