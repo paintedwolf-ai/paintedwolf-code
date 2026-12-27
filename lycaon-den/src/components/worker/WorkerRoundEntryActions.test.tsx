@@ -228,7 +228,7 @@ describe("History round entry actions", () => {
         label: "Worker",
         project_id: "proj-1",
         parent_session_id: "sess-parent",
-        child_session_id: job.child_session_id,
+        child_session_id: listWorker.child_session_id,
         agent_type: listWorker.agent_type,
         status: "running",
         workspace_kind: tc.kind,
@@ -239,7 +239,7 @@ describe("History round entry actions", () => {
         label: "Worker",
         project_id: "proj-1",
         parent_session_id: "sess-parent",
-        child_session_id: job.child_session_id,
+        child_session_id: listWorker.child_session_id,
         agent_type: listWorker.agent_type,
         status: "running",
       });
