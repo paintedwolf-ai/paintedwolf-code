@@ -1,9 +1,11 @@
 package session_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/llm"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
 	"github.com/lycaon/lycaon/internal/settings"
@@ -18,14 +20,38 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type currentWorkerSettings struct{ reads []string }
+type currentWorkerSettings struct {
+	reads       []string
+	budgetReads int
+}
 
 func (s *currentWorkerSettings) VerifyTestCommand(dir string) string {
 	s.reads = append(s.reads, dir)
 	return "go test ./..."
 }
 
+func (s *currentWorkerSettings) GetForProjectRoots([]string) (llm.ModelPolicy, error) {
+	s.budgetReads++
+	return llm.ModelPolicy{}, errors.New("receiver policy is unavailable")
+}
+
 func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
+	code := policycode.WorkerSummaryTooLong.String()
+	for _, tc := range []struct {
+		name        string
+		result      api.WorkerResult
+		budgetReads int
+	}{
+		{"unevaluated", api.WorkerResult{Status: "complete"}, 1},
+		{"evaluated", api.WorkerResult{Status: "complete", ReportEvaluated: true}, 0},
+		{"feedback", api.WorkerResult{Status: "partial", HintCode: code, PolicyFeedback: &api.WorkerPolicyFeedback{Code: code, Effect: "block", Copy: map[string]string{"what": "Summary exceeds the limit."}}}, 0},
+		{"failed", api.WorkerResult{Status: "failed"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) { recoverStoredWorkerSummary(t, tc.result, tc.budgetReads) })
+	}
+}
+
+func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudgetReads int) {
 	ctx := t.Context()
 	db := testdbfixture.Open(t, "recovered-worker.db")
 	dir := t.TempDir()
@@ -44,7 +70,8 @@ func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	if !ok {
 		t.Fatal("missing claim")
 	}
-	won, err := queue.Complete(ctx, claimed, api.WorkerResult{Status: "complete", Summary: "Wrote the file."})
+	result.Summary = "Wrote the file."
+	won, err := queue.Complete(ctx, claimed, result)
 	testutil.FailErr(t, "commit outcome", err)
 	if !won {
 		t.Fatal("lost claim")
@@ -65,6 +92,7 @@ func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	mgr.SetWorkerQueue(reads, q, nil, q.Branches)
 	current := &currentWorkerSettings{}
 	mgr.Verification.SetVerifyConfig(current)
+	mgr.Limits.SetModelSources(current, nil)
 	bridge := worker.SessionOutcomeBridge{Results: mgr.Workers.Results}
 	testutil.FailErr(t, "deliver stored outcome", bridge.OnWorkerComplete(ctx, id, *pending[0].Result))
 	messages, err := st.Transcript.GetMessages(ctx, parent.ID)
@@ -76,6 +104,9 @@ func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 			continue
 		}
 		summaries++
+		if wantBudgetReads == 0 {
+			continue
+		}
 		if summary.Grounding == nil {
 			t.Fatal("missing worker audit")
 		}
@@ -97,6 +128,9 @@ func TestRecoverWorkerWithoutSettledObservation(t *testing.T) {
 	testutil.FailErr(t, "check acknowledgement", err)
 	if len(pending) != 0 {
 		t.Fatalf("still pending: %+v", pending)
+	}
+	if current.budgetReads != wantBudgetReads {
+		t.Fatalf("receiver policy read %d times, want %d", current.budgetReads, wantBudgetReads)
 	}
 	if len(current.reads) != 0 {
 		t.Fatalf("read current settings for a historical gap: %v", current.reads)
