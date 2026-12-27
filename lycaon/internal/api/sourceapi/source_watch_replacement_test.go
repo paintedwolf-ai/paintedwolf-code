@@ -98,9 +98,10 @@ func TestWatchReplacementTransfersPendingBatchWithoutDeadlock(t *testing.T) {
 				testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
 				inv.resetRequests()
 
-				change, err := server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootB})
+				_, err = server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootB})
 				testutil.FailErr(t, "attach second root", err)
-				pUpdated := change.Project
+				pUpdated, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
+				testutil.FailErr(t, "get updated project", err)
 
 				// Queue a pending resync or head move on rootA so it is waiting
 				// in the converger when the watch is replaced.
@@ -169,9 +170,10 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootKeep)
 	testutil.FailErr(t, "create project", err)
 	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
-	attached, err := server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootDetach})
+	_, err = server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootDetach})
 	testutil.FailErr(t, "attach second root", err)
-	pBoth := attached.Project
+	pBoth, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
+	testutil.FailErr(t, "get project with both roots", err)
 	keepRootID := pBoth.Roots[0].ID
 	detachRootID := pBoth.Roots[1].ID
 
@@ -192,9 +194,11 @@ func TestWatchReplacementFiltersPendingPathsToKeptFolders(t *testing.T) {
 		Changes:    []repochange.WorktreeChange{{Path: "detach.txt", Kind: repochange.WorktreeChangeContent, Source: repochange.SourceWatcher}},
 	})
 
-	detached, err := server.Watch.ProjectRegistry.DetachRoot(t.Context(), p.ID, detachRootID)
+	_, err = server.Watch.ProjectRegistry.DetachRoot(t.Context(), p.ID, detachRootID)
 	testutil.FailErr(t, "detach root", err)
-	testutil.FailErr(t, "rebind project watch", server.Watch.RebindProjectWatch(t.Context(), detached.Project))
+	pKept, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
+	testutil.FailErr(t, "get project after detach", err)
+	testutil.FailErr(t, "rebind project watch", server.Watch.RebindProjectWatch(t.Context(), pKept))
 	testutil.FailErr(t, "wait for moved batch", server.Watch.Wait(t.Context()))
 	testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(t.Context(), p.ID))
 
@@ -232,9 +236,10 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, rootA)
 	testutil.FailErr(t, "create project", err)
 	t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
-	attached, err := server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootB})
+	_, err = server.Watch.ProjectRegistry.AttachRoot(t.Context(), p.ID, project.AttachRootParams{Path: rootB})
 	testutil.FailErr(t, "attach second root", err)
-	pBoth := attached.Project
+	pBoth, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
+	testutil.FailErr(t, "get project with both roots", err)
 	detachRootID := pBoth.Roots[1].ID
 
 	if !server.Watch.ensureWorkspaceWatch(t.Context(), pBoth) {
@@ -247,9 +252,11 @@ func TestWatchReplacementReturnsWhileDeliveryHeldAndStopWaits(t *testing.T) {
 	testutil.AwaitClosed(t, "delivery held in ObservePaths", entered)
 
 	// Replacement must return immediately while the old delivery is still held.
-	detached, err := server.Watch.ProjectRegistry.DetachRoot(t.Context(), p.ID, detachRootID)
+	_, err = server.Watch.ProjectRegistry.DetachRoot(t.Context(), p.ID, detachRootID)
 	testutil.FailErr(t, "detach root", err)
-	testutil.FailErr(t, "rebind during held delivery", server.Watch.RebindProjectWatch(t.Context(), detached.Project))
+	pRemaining, err := server.Watch.ProjectRegistry.Get(t.Context(), p.ID)
+	testutil.FailErr(t, "get project after detach", err)
+	testutil.FailErr(t, "rebind during held delivery", server.Watch.RebindProjectWatch(t.Context(), pRemaining))
 
 	// A subsequent stop must wait for the held delivery to finish.
 	stopErrCh := make(chan error, 1)
