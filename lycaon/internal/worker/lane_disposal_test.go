@@ -465,142 +465,147 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 		{api.WorkerStatusFailed, "inspection", "invocation"},
 	} {
 		t.Run(string(tc.end)+"/"+tc.checks+"/"+tc.fault, func(t *testing.T) {
-			ctx := t.Context()
-			f := newSettlementFixture(t)
-			repos := store.NewSQL(f.db)
-			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
-			host.Workers.Summaries.SetTasks(f.queue.reads)
-			host.Workers.Results.SetWorkers(f.queue.reads)
-			host.Verification.SetDataDir(t.TempDir())
-			host.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
-			surveys := 0
-			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
-				surveys++
-				if tc.fault != "" {
-					return "incomplete", ""
-				}
-				return "settled", "root"
-			})
-			f.queue.Branches.SetSettledChecks(host.Verification.SettledWorkerChecks)
-			task := f.claimForDelivery(t, repos)
-			child, err := repos.Sessions.Get(ctx, task.ChildSessionID)
-			testutil.FailErr(t, "load child", err)
-			record := func(job string) {
-				host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, job), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
-					CheckID: "check", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictPassed,
-					SourceRevision: "settled", SourceRootDigest: "root",
-				})
-			}
-			inexact := func() {
-				host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, task.ID), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
-					CheckID: "mixed", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictUnverifiable,
-				})
-			}
-			invoke := func(id string) {
-				testutil.FailErr(t, "record invocation", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
-					ID: id, WorkerID: task.ID, Role: api.MessageRoleTool,
-					ToolResult: &api.ToolResult{ToolCallID: id, Invocation: &api.InvocationReceipt{
-						ID: id, ToolCallID: id, Tool: "verify", Status: api.InvocationStatusCompleted,
-						SourceRevision: "settled", SourceRootDigest: "root", SourceVerdict: api.SourceVerdictPassed,
-					}},
-				}))
-			}
-			wantIDs := []string{"first"}
-			switch tc.checks {
-			case "unchanged with check", "unchanged without check":
-				checked := tc.checks == "unchanged with check"
-				wantSurveys := 0
-				if checked {
-					record(task.ID)
-					wantSurveys = 1
-				}
-				f.settleForDelivery(t, task, tc.end)
-				f.checkUnchangedRound(t, host, task.ID, checked, wantSurveys)
-				if surveys != wantSurveys {
-					t.Fatalf("surveys after delivery = %d, want %d", surveys, wantSurveys)
-				}
-				return
-			case "none", "other job":
-				wantIDs = nil
-				if tc.checks == "other job" {
-					record("previous")
-				}
-			case "inexact before settlement":
-				record(task.ID)
-				inexact()
-				wantIDs = []string{"source-run:check", "source-run:mixed"}
-			case "retry after inexact":
-				inexact()
-				record(task.ID)
-				wantIDs = []string{"source-run:mixed", "source-run:check"}
-			case "ledger without transcript", "inexact after settlement":
-				record(task.ID)
-				wantIDs = []string{"source-run:check"}
-			case "conflicting job":
-				invoke("check")
-				record("previous")
-				wantIDs = nil
-			case "ledger", "duplicate":
-				testutil.FailErr(t, "record launch", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
-					ID: "launch", WorkerID: task.ID, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "verify"}},
-				}))
-				record("")
-				wantIDs = []string{"source-run:check"}
-			case "unreadable":
-				invoke("first")
-				testutil.FailErr(t, "block evidence", os.WriteFile(filepath.Join(host.Verification.EvidenceRootFor(child), inspector.DefaultEvidenceDir), nil, 0o600))
-				wantIDs = nil
-			default:
-				invoke("first")
-			}
-			var checkErr error
-			f.queue.SetRoundDeliveryHooks(func(_ context.Context, _ *api.WorkerTask, _ string, _ bool, _ string, changes RoundChanges, _ *api.WorkerChangeReport) string {
-				checkErr = changes.CheckErr
-				return ""
-			}, nil)
-			got := f.settleEditedRound(t, task, tc.end, tc.fault)
-			if (checkErr != nil) != (tc.checks == "unreadable") {
-				t.Fatalf("check history error at delivery = %v", checkErr)
-			}
-			report := got.Result.ChangeReport
-			revision, digest := "", ""
-			wantSurveys := 0
-			if len(wantIDs) != 0 && tc.end != api.WorkerStatusCanceled && tc.fault != "inspection" {
-				wantSurveys = 1
-			}
-			if tc.fault == "" && wantSurveys == 1 {
-				revision, digest = "settled", "root"
-			} else {
-				wantIDs = nil
-			}
-			if surveys != wantSurveys || !slices.Equal(report.SettledCheckIds, wantIDs) {
-				t.Errorf("surveys=%d receipts=%v, want %d and %v", surveys, report.SettledCheckIds, wantSurveys, wantIDs)
-			}
-			switch tc.checks {
-			case "late":
-				invoke("delayed")
-			case "inexact after settlement":
-				inexact()
-			case "duplicate", "delayed terminal":
-				record(task.ID)
-			}
-			if report.SourceRevision != revision || report.SourceRootDigest != digest {
-				t.Errorf("settled identity: %+v", report)
-			}
-			if report.WorkspaceDirty != (tc.fault != "") || len(report.DiffStat) != 0 {
-				t.Errorf("saved state or stale diff: %+v", report)
-			}
-			if tc.fault == "inspection" {
-				if report.Changed != nil || len(report.ChangedPaths) != 0 {
-					t.Errorf("unreadable inspection supplied evidence: %+v", report)
-				}
-			} else {
-				checkObservedTotals(t, report.Changed)
-			}
-			testutil.FailErr(t, "later edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "later.go"), []byte("package later\n"), 0o600))
-			checkParentDelivery(t, host, repos, got, tc.end, tc.checks)
+			runSettledChangesAfterFolderChangesCase(t, tc.end, tc.fault, tc.checks)
 		})
 	}
+}
+
+func runSettledChangesAfterFolderChangesCase(t *testing.T, end api.WorkerStatus, fault, checks string) {
+	t.Helper()
+	ctx := t.Context()
+	f := newSettlementFixture(t)
+	repos := store.NewSQL(f.db)
+	host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+	host.Workers.Summaries.SetTasks(f.queue.reads)
+	host.Workers.Results.SetWorkers(f.queue.reads)
+	host.Verification.SetDataDir(t.TempDir())
+	host.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	surveys := 0
+	host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+		surveys++
+		if fault != "" {
+			return "incomplete", ""
+		}
+		return "settled", "root"
+	})
+	f.queue.Branches.SetSettledChecks(host.Verification.SettledWorkerChecks)
+	task := f.claimForDelivery(t, repos)
+	child, err := repos.Sessions.Get(ctx, task.ChildSessionID)
+	testutil.FailErr(t, "load child", err)
+	record := func(job string) {
+		host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, job), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+			CheckID: "check", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictPassed,
+			SourceRevision: "settled", SourceRootDigest: "root",
+		})
+	}
+	inexact := func() {
+		host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, task.ID), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+			CheckID: "mixed", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictUnverifiable,
+		})
+	}
+	invoke := func(id string) {
+		testutil.FailErr(t, "record invocation", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
+			ID: id, WorkerID: task.ID, Role: api.MessageRoleTool,
+			ToolResult: &api.ToolResult{ToolCallID: id, Invocation: &api.InvocationReceipt{
+				ID: id, ToolCallID: id, Tool: "verify", Status: api.InvocationStatusCompleted,
+				SourceRevision: "settled", SourceRootDigest: "root", SourceVerdict: api.SourceVerdictPassed,
+			}},
+		}))
+	}
+	wantIDs := []string{"first"}
+	switch checks {
+	case "unchanged with check", "unchanged without check":
+		checked := checks == "unchanged with check"
+		wantSurveys := 0
+		if checked {
+			record(task.ID)
+			wantSurveys = 1
+		}
+		f.settleForDelivery(t, task, end)
+		f.checkUnchangedRound(t, host, task.ID, checked, wantSurveys)
+		if surveys != wantSurveys {
+			t.Fatalf("surveys after delivery = %d, want %d", surveys, wantSurveys)
+		}
+		return
+	case "none", "other job":
+		wantIDs = nil
+		if checks == "other job" {
+			record("previous")
+		}
+	case "inexact before settlement":
+		record(task.ID)
+		inexact()
+		wantIDs = []string{"source-run:check", "source-run:mixed"}
+	case "retry after inexact":
+		inexact()
+		record(task.ID)
+		wantIDs = []string{"source-run:mixed", "source-run:check"}
+	case "ledger without transcript", "inexact after settlement":
+		record(task.ID)
+		wantIDs = []string{"source-run:check"}
+	case "conflicting job":
+		invoke("check")
+		record("previous")
+		wantIDs = nil
+	case "ledger", "duplicate":
+		testutil.FailErr(t, "record launch", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
+			ID: "launch", WorkerID: task.ID, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "verify"}},
+		}))
+		record("")
+		wantIDs = []string{"source-run:check"}
+	case "unreadable":
+		invoke("first")
+		testutil.FailErr(t, "block evidence", os.WriteFile(filepath.Join(host.Verification.EvidenceRootFor(child), inspector.DefaultEvidenceDir), nil, 0o600))
+		wantIDs = nil
+	default:
+		invoke("first")
+	}
+	var checkErr error
+	f.queue.SetRoundDeliveryHooks(func(_ context.Context, _ *api.WorkerTask, _ string, _ bool, _ string, changes RoundChanges, _ *api.WorkerChangeReport) string {
+		checkErr = changes.CheckErr
+		return ""
+	}, nil)
+	got := f.settleEditedRound(t, task, end, fault)
+	if (checkErr != nil) != (checks == "unreadable") {
+		t.Fatalf("check history error at delivery = %v", checkErr)
+	}
+	report := got.Result.ChangeReport
+	revision, digest := "", ""
+	wantSurveys := 0
+	if len(wantIDs) != 0 && end != api.WorkerStatusCanceled && fault != "inspection" {
+		wantSurveys = 1
+	}
+	if fault == "" && wantSurveys == 1 {
+		revision, digest = "settled", "root"
+	} else {
+		wantIDs = nil
+	}
+	if surveys != wantSurveys || !slices.Equal(report.SettledCheckIds, wantIDs) {
+		t.Errorf("surveys=%d receipts=%v, want %d and %v", surveys, report.SettledCheckIds, wantSurveys, wantIDs)
+	}
+	switch checks {
+	case "late":
+		invoke("delayed")
+	case "inexact after settlement":
+		inexact()
+	case "duplicate", "delayed terminal":
+		record(task.ID)
+	}
+	if report.SourceRevision != revision || report.SourceRootDigest != digest {
+		t.Errorf("settled identity: %+v", report)
+	}
+	if report.WorkspaceDirty != (fault != "") || len(report.DiffStat) != 0 {
+		t.Errorf("saved state or stale diff: %+v", report)
+	}
+	if fault == "inspection" {
+		if report.Changed != nil || len(report.ChangedPaths) != 0 {
+			t.Errorf("unreadable inspection supplied evidence: %+v", report)
+		}
+	} else {
+		checkObservedTotals(t, report.Changed)
+	}
+	testutil.FailErr(t, "later edit", os.WriteFile(filepath.Join(task.WorkspaceRoot, "later.go"), []byte("package later\n"), 0o600))
+	checkParentDelivery(t, host, repos, got, end, checks)
 }
 
 func (f *layeredWorkerFixture) checkUnchangedRound(t *testing.T, host *session.Host, id string, checked bool, wantSurveys int) {

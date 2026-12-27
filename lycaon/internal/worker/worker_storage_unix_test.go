@@ -380,7 +380,8 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 		testutil.FailErr(t, "change project mode", os.Chmod(target, mode))
 	}
 	result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
-	if scenario == "different link" {
+	switch scenario {
+	case "different link":
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		want = "base"
 		info, err := os.Stat(filepath.Join(source, sibling))
@@ -389,17 +390,22 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 			t.Fatalf("changed second permissions: %v", info.Mode())
 		}
 		sibling = ""
-	} else if scenario == "attribute conflict" || scenario == "mode conflict" {
+	case "attribute conflict", "mode conflict":
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if scenario == "attribute conflict" {
 			want = "person"
 		}
-	} else {
+	default:
 		testutil.FailErr(t, "land", err)
 		if result.Status != api.WorkerMergeStatusMerged {
 			t.Fatalf("expected landing, got %+v", result)
 		}
 	}
+	verifyLandedWorkerMetadata(t, target, source, sibling, directory, mode, map[string]string{key: want, second: extra})
+}
+
+func verifyLandedWorkerMetadata(t *testing.T, target, source, sibling string, directory bool, mode os.FileMode, wantXattrs map[string]string) {
+	t.Helper()
 	info, err := os.Stat(target)
 	testutil.FailErr(t, "landed entry", err)
 	if info.IsDir() != directory || info.Mode().Perm() != mode {
@@ -408,7 +414,7 @@ func landWorkerMetadata(t *testing.T, kind, scenario string) {
 	if mode == 0 {
 		testutil.FailErr(t, "open for attribute inspection", os.Chmod(target, 0600))
 	}
-	for k, value := range map[string]string{key: want, second: extra} {
+	for k, value := range wantXattrs {
 		if value == "" {
 			size, err := unix.Llistxattr(target, nil)
 			testutil.FailErr(t, "attribute names size", err)
@@ -577,73 +583,78 @@ func TestLandingHistory(t *testing.T) {
 				if !ok {
 					t.Fatal("lost worker")
 				}
-				if folder == "live" && (link || scenario == "from link" || scenario == "link to folder" || scenario == "large") {
-					overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
-					if row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 || result.OverlayPromotion != nil {
-						t.Fatal("refusal changed history or claim")
-					}
-					switch scenario {
-					case "folder to link":
-						if info, statErr := os.Lstat(path); statErr != nil || !info.IsDir() {
-							t.Fatalf("folder lost: %v", statErr)
-						}
-					case "from link", "link to folder":
-						got, err := os.Readlink(path)
-						if err != nil || got != target {
-							t.Fatalf("link changed: %q %v", got, err)
-						}
-					case "to link":
-						assertFileHolds(t, path, "original")
-					default:
-						if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-							t.Fatalf("refused landing left entry: %v", err)
-						}
-					}
-					return
-				}
-				if history.orderErr != nil || history.versionErr != nil {
-					if err == nil || row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 {
-						t.Fatalf("history failure: err=%v claim=%v records=%d", err, row.MergeStatus, len(history.records))
-					}
-					if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-						t.Fatalf("left project change: %v", err)
-					}
-					return
-				}
-				testutil.FailErr(t, "land", err)
-				if row.MergeStatus != api.WorkerMergeStatusMerged || len(history.records) != 1 {
-					t.Fatalf("claim=%v records=%d", row.MergeStatus, len(history.records))
-				}
-				r := history.records[0]
-				if scenario == "link to folder" {
-					info, statErr := os.Lstat(path)
-					if statErr != nil || !info.IsDir() || string(r.Before) != target || r.AfterSize != 0 || result.OverlayPromotion != nil {
-						t.Fatalf("folder after link: %v, before %q, after %d", statErr, r.Before, r.AfterSize)
-					}
-					return
-				}
-				if link {
-					if r.EntryKind != sourceledger.EntryKindLink || string(r.After) != target || r.AfterSize != int64(len(target)) || result.OverlayPromotion != nil {
-						t.Fatalf("link: kind=%q size=%d snapshot=%v", r.EntryKind, r.AfterSize, result.OverlayPromotion != nil)
-					}
-					got, err := os.Readlink(path)
-					if err != nil || got != target {
-						t.Fatalf("link target %q, %v", got, err)
-					}
-				} else {
-					if r.EntryKind != sourceledger.EntryKindFile || r.AfterSHA256 != sourceblob.ContentSHA(body) || r.AfterSize != int64(len(body)) {
-						t.Fatalf("file: kind=%q size=%d", r.EntryKind, r.AfterSize)
-					}
-					if scenario == "from link" && (string(r.Before) != target || result.OverlayPromotion != nil) {
-						t.Fatalf("before link: size=%d snapshot=%v", r.BeforeSize, result.OverlayPromotion != nil)
-					}
-					data, err := os.ReadFile(path)
-					if err != nil || !bytes.Equal(data, body) {
-						t.Fatalf("landed %d bytes, %v", len(data), err)
-					}
-				}
+				assertLandingHistoryOutcome(t, folder, scenario, path, target, link, body, history, row, result, err)
 			})
 		}
+	}
+}
+
+func assertLandingHistoryOutcome(t *testing.T, folder, scenario, path, target string, link bool, body []byte, history *landingHistory, row *api.WorkerTask, result *api.WorkerMergeResult, err error) {
+	t.Helper()
+	if folder == "live" && (link || scenario == "from link" || scenario == "link to folder" || scenario == "large") {
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 || result.OverlayPromotion != nil {
+			t.Fatal("refusal changed history or claim")
+		}
+		switch scenario {
+		case "folder to link":
+			if info, statErr := os.Lstat(path); statErr != nil || !info.IsDir() {
+				t.Fatalf("folder lost: %v", statErr)
+			}
+		case "from link", "link to folder":
+			got, err := os.Readlink(path)
+			if err != nil || got != target {
+				t.Fatalf("link changed: %q %v", got, err)
+			}
+		case "to link":
+			assertFileHolds(t, path, "original")
+		default:
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("refused landing left entry: %v", err)
+			}
+		}
+		return
+	}
+	if history.orderErr != nil || history.versionErr != nil {
+		if err == nil || row.MergeStatus != api.WorkerMergeStatusPending || len(history.records) != 0 {
+			t.Fatalf("history failure: err=%v claim=%v records=%d", err, row.MergeStatus, len(history.records))
+		}
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("left project change: %v", err)
+		}
+		return
+	}
+	testutil.FailErr(t, "land", err)
+	if row.MergeStatus != api.WorkerMergeStatusMerged || len(history.records) != 1 {
+		t.Fatalf("claim=%v records=%d", row.MergeStatus, len(history.records))
+	}
+	r := history.records[0]
+	if scenario == "link to folder" {
+		info, statErr := os.Lstat(path)
+		if statErr != nil || !info.IsDir() || string(r.Before) != target || r.AfterSize != 0 || result.OverlayPromotion != nil {
+			t.Fatalf("folder after link: %v, before %q, after %d", statErr, r.Before, r.AfterSize)
+		}
+		return
+	}
+	if link {
+		if r.EntryKind != sourceledger.EntryKindLink || string(r.After) != target || r.AfterSize != int64(len(target)) || result.OverlayPromotion != nil {
+			t.Fatalf("link: kind=%q size=%d snapshot=%v", r.EntryKind, r.AfterSize, result.OverlayPromotion != nil)
+		}
+		got, err := os.Readlink(path)
+		if err != nil || got != target {
+			t.Fatalf("link target %q, %v", got, err)
+		}
+		return
+	}
+	if r.EntryKind != sourceledger.EntryKindFile || r.AfterSHA256 != sourceblob.ContentSHA(body) || r.AfterSize != int64(len(body)) {
+		t.Fatalf("file: kind=%q size=%d", r.EntryKind, r.AfterSize)
+	}
+	if scenario == "from link" && (string(r.Before) != target || result.OverlayPromotion != nil) {
+		t.Fatalf("before link: size=%d snapshot=%v", r.BeforeSize, result.OverlayPromotion != nil)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(data, body) {
+		t.Fatalf("landed %d bytes, %v", len(data), err)
 	}
 }
 
