@@ -643,3 +643,165 @@ func TestCheckpointTreeStoreHandlesStatErrorsAndFailedCheckpointDoesNotExemptSiz
 		t.Fatalf("expected corrupt store to be evicted under size budget, stat err=%v", statErr)
 	}
 }
+
+func TestDetachSharedFolderRetiresDeclarationStoreForRetention(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	sharedDir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(sharedDir, "alpha.go"), []byte("DECL function Alpha\n"), 0o600))
+	ext := &countingDeclExtractor{}
+
+	// Project B keeps the shared folder attached throughout.
+	rootB := Root{ID: "root-b", Path: sharedDir}
+	resB, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project-b", Root: rootB,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate project B", err)
+	if len(resB.Rows) != 1 || resB.Rows[0].Name != "Alpha" {
+		t.Fatalf("project B rows = %+v, want [Alpha]", resB.Rows)
+	}
+	storeB, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-b", rootB), "project-b", rootB.ID, rootB.Path)
+	testutil.FailErr(t, "store B", err)
+
+	// Project A attaches and detaches the same folder three times while Project B
+	// still holds it (so ReleaseTreeRoot does not run).
+	var detachedFiles []string
+	for i := range 3 {
+		rootA := Root{ID: fmt.Sprintf("root-a-%d", i), Path: sharedDir}
+		resA, enumErr := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+			ProjectID: "project-a", Root: rootA,
+			Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+		})
+		testutil.FailErr(t, "enumerate project A", enumErr)
+		if len(resA.Rows) != 1 {
+			t.Fatalf("project A attach %d rows = %+v, want 1", i, resA.Rows)
+		}
+		storeA, storeErr := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-a", rootA), "project-a", rootA.ID, rootA.Path)
+		testutil.FailErr(t, "store A", storeErr)
+		detachedFiles = append(detachedFiles, storeA.File())
+
+		resume, fenceErr := catalog.Trees.FenceBindings(ctx, "project-a", []string{sharedDir})
+		testutil.FailErr(t, "fence project A detach", fenceErr)
+		resume()
+	}
+
+	// Only Project B's declaration store remains registered in OpenFiles.
+	open := catalog.Trees.declManager().OpenFiles()
+	if len(open) != 1 {
+		t.Fatalf("OpenFiles after repeated detach = %d (%v), want 1 (only project B)", len(open), open)
+	}
+	if _, ok := open[storeB.File()]; !ok {
+		t.Fatalf("OpenFiles missing project B store %s: %v", storeB.File(), open)
+	}
+
+	// Detached files stay on disk until ordinary retention expires them.
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	for _, f := range detachedFiles {
+		if _, statErr := os.Stat(f); statErr != nil {
+			t.Fatalf("detached declaration file %s missing before retention: %v", f, statErr)
+		}
+		testutil.FailErr(t, "age detached file", os.Chtimes(f, old, old))
+	}
+	testutil.FailErr(t, "age project B file", os.Chtimes(storeB.File(), old, old))
+
+	removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+	testutil.FailErr(t, "reconcile aged stores", err)
+	if removed != len(detachedFiles) {
+		t.Fatalf("reconcile removed = %d, want %d detached leftovers", removed, len(detachedFiles))
+	}
+	for _, f := range detachedFiles {
+		if _, statErr := os.Stat(f); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("detached leftover %s survived retention, stat err=%v", f, statErr)
+		}
+	}
+
+	// Project B's declaration index still answers cleanly.
+	afterB, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project-b", Root: rootB,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate project B after cleanup", err)
+	if len(afterB.Rows) != 1 || afterB.Rows[0].Name != "Alpha" {
+		t.Fatalf("project B after cleanup = %+v, want [Alpha]", afterB.Rows)
+	}
+}
+
+func TestWarmDeclarationsHeldDuringDetachDoesNotReRegister(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "beta.go"), []byte("DECL function Beta\n"), 0o600))
+	ext := &countingDeclExtractor{}
+	root := Root{ID: "root-warm", Path: dir}
+
+	// Start an in-flight warm-up on the binding and hold it open until canceled.
+	started, stopped := make(chan struct{}), make(chan struct{})
+	catalog.Trees.declManager().Warm(ctx, rootKey("project-a", root), "project-a", root.ID, root.Path, ext, func(runCtx context.Context) {
+		close(started)
+		<-runCtx.Done()
+		close(stopped)
+	})
+	testutil.AwaitClosed(t, "warm-up started", started)
+
+	resume, err := catalog.Trees.FenceBindings(ctx, "project-a", []string{dir})
+	testutil.FailErr(t, "fence binding", err)
+	testutil.AwaitClosed(t, "in-flight warm-up canceled", stopped)
+
+	// A late warm-up or enumerate arriving while the fence is held must not
+	// re-register the departing binding.
+	catalog.Trees.WarmDeclarations(ctx, "project-a", root, FileScope{Audience: HumanAudience, IncludeHidden: true}, ext)
+	if _, enumErr := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project-a", Root: root,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+	}); !errors.Is(enumErr, pagedview.ErrExpired) {
+		t.Fatalf("EnumerateDeclarations while fenced = %v, want pagedview.ErrExpired", enumErr)
+	}
+	if open := catalog.Trees.declManager().OpenFiles(); len(open) != 0 {
+		t.Fatalf("late warm-up registered stores behind fence: %v", open)
+	}
+
+	resume()
+	if open := catalog.Trees.declManager().OpenFiles(); len(open) != 0 {
+		t.Fatalf("OpenFiles non-empty after fence release: %v", open)
+	}
+}
+
+func TestFailedDetachLeavesDeclarationStoreUsable(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "gamma.go"), []byte("DECL function Gamma\n"), 0o600))
+	ext := &countingDeclExtractor{}
+	root := Root{ID: "root-fail-detach", Path: dir}
+
+	first, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project-a", Root: root,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+	})
+	testutil.FailErr(t, "initial enumerate", err)
+	if len(first.Rows) != 1 || first.Rows[0].Name != "Gamma" {
+		t.Fatalf("initial rows = %+v, want [Gamma]", first.Rows)
+	}
+	store, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-a", root), "project-a", root.ID, root.Path)
+	testutil.FailErr(t, "store before failed detach", err)
+	dbFile := store.File()
+
+	// Simulate a detach that fences the binding, fails before committing, and
+	// releases the fence without removing the root.
+	resume, err := catalog.Trees.FenceBindings(ctx, "project-a", []string{dir})
+	testutil.FailErr(t, "fence binding", err)
+	resume()
+
+	if _, statErr := os.Stat(dbFile); statErr != nil {
+		t.Fatalf("declaration file deleted on failed detach: %v", statErr)
+	}
+	after, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project-a", Root: root,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate after failed detach", err)
+	if len(after.Rows) != 1 || after.Rows[0].Name != "Gamma" {
+		t.Fatalf("rows after failed detach = %+v, want [Gamma]", after.Rows)
+	}
+}
