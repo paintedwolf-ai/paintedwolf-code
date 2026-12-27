@@ -42,7 +42,8 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	rt := workertopology.New(records, queue, tasks)
 
 	var claimMu sync.Mutex
-	seenRoots := map[string]string{}
+	const legs = 2
+	var live []*api.WorkerTask
 	workers := &isolatedDispatchWorkers{
 		TopologyWorkers: rt,
 		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
@@ -69,12 +70,24 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 				return nil, err
 			}
 			branched.ClaimToken = claimed.ClaimToken
-			if branched.WorkspaceRoot == "" || branched.WorkspaceRoot == projectDir {
-				t.Errorf("isolated read-only leg %s got WorkspaceRoot=%q, want isolated copy", unitID, branched.WorkspaceRoot)
+			if !branched.IsolatedWorkspace || branched.WorkspaceRoot == "" || branched.WorkspaceRoot == projectDir {
+				return nil, fmt.Errorf("isolated leg %s got root %q", unitID, branched.WorkspaceRoot)
 			}
-			seenRoots[unitID] = branched.WorkspaceRoot
-			if _, err := queue.Complete(dCtx, branched, api.WorkerResult{Status: "complete", Summary: "ok"}); err != nil {
+			live = append(live, branched)
+			if len(live) < legs {
+				return unit, nil
+			}
+			if err := checkPackViews(projectDir, live); err != nil {
 				return nil, err
+			}
+			for _, leg := range live {
+				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{Status: "complete", Summary: "ok"})
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					return nil, fmt.Errorf("lost claim for leg %s", leg.ID)
+				}
 			}
 			return rt.GetUnit(dCtx, batchID, unitID)
 		},
@@ -94,7 +107,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 			Task:          "probe",
 			Pack: &orchestration.PackSpec{
 				ProfileID:     orchestration.ProfilePathExplorer,
-				Count:         2,
+				Count:         legs,
 				MergeStrategy: orchestration.MergeFirstValid,
 			},
 		},
@@ -102,12 +115,41 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
 
-	if len(seenRoots) != 2 {
-		t.Fatalf("isolated legs = %d, want 2", len(seenRoots))
+	if len(live) != legs {
+		t.Fatalf("isolated legs = %d, want %d", len(live), legs)
 	}
-	for unitID, root := range seenRoots {
-		if _, err := os.Stat(root); !os.IsNotExist(err) {
-			t.Fatalf("isolated read-only leg %s left folder %q behind after completion", unitID, root)
+	for _, leg := range live {
+		if _, err := os.Stat(leg.WorkspaceRoot); !os.IsNotExist(err) {
+			t.Fatalf("isolated leg %s left folder %q after completion: %v", leg.ID, leg.WorkspaceRoot, err)
 		}
 	}
+}
+
+func checkPackViews(project string, legs []*api.WorkerTask) error {
+	for _, leg := range legs {
+		root := leg.WorkspaceRoot
+		seed, err := os.ReadFile(filepath.Join(root, "seed.txt"))
+		if err != nil || string(seed) != "v1" {
+			return fmt.Errorf("leg %s read seed %q: %v", leg.ID, seed, err)
+		}
+		marker := filepath.Join(root, "private.txt")
+		if err := os.WriteFile(marker, []byte(leg.ID), 0o600); err != nil {
+			return err
+		}
+		others := []string{project}
+		for _, sibling := range legs {
+			if sibling != leg {
+				others = append(others, sibling.WorkspaceRoot)
+			}
+		}
+		for _, other := range others {
+			if _, err := os.Lstat(filepath.Join(other, "private.txt")); !os.IsNotExist(err) {
+				return fmt.Errorf("leg %s marker not isolated from %q: %v", leg.ID, other, err)
+			}
+		}
+		if err := os.Remove(marker); err != nil {
+			return err
+		}
+	}
+	return nil
 }
