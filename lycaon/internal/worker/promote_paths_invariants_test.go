@@ -889,7 +889,9 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 	}
 	before := snapshotTree(t, source)
 	named := map[string]bool{}
-	for _, path := range session.OverlayWorkspaceChangedPaths(t.Context(), h.task, nil, "") {
+	changedPaths, inspectErr := session.InspectOverlayChanges(t.Context(), h.task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
+	for _, path := range changedPaths {
 		named[path] = true
 	}
 

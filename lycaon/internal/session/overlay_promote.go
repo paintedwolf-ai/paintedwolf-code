@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -126,17 +125,6 @@ func openTaskPublication(ctx context.Context, task *api.WorkerTask, checkpointID
 		return nil, checkpoint.Manifest{}, "", true, err
 	}
 	return store, manifest, "", true, nil
-}
-
-// OverlayWorkspaceChangedPaths returns overlay changes since the leg started.
-func OverlayWorkspaceChangedPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	paths, err := InspectOverlayChanges(ctx, task, roots, checkpointID)
-	if err != nil {
-		slog.WarnContext(ctx, "workspace baseline changes unavailable", "error", err)
-	}
-	return paths
 }
 
 // InspectOverlayChanges returns overlay changes and any baseline or checkpoint read error.
