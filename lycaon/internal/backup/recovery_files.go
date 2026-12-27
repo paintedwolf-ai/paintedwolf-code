@@ -110,6 +110,9 @@ func copySnapshotSource(ctx context.Context, source archiveSource, dest string) 
 	if len(target) == 0 || int64(len(target)) > maxSymlinkTargetBytes {
 		return false, fmt.Errorf("invalid recovery symlink target")
 	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return false, err
+	}
 	_, err = fseffect.Replace(fseffect.ReplaceRequest{Location: fseffect.PathLocation(dest), Source: strings.NewReader(target), Mode: fileMode, DirMode: 0o700})
 	return false, err
 }

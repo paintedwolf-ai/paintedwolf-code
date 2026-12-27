@@ -103,7 +103,7 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 	if err != nil {
 		return Manifest{}, usage, err
 	}
-	referenceErr := validateArchiveReferences(ctx, captured, files, placedOnDevice(opts.ConfigDir))
+	referenceErr := validateArchiveReferences(ctx, captured, files, branches.names(), placedOnDevice(opts.ConfigDir))
 	if err := errors.Join(referenceErr, captured.Close()); err != nil {
 		return Manifest{}, usage, err
 	}
