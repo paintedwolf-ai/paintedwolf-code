@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
-	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
 func TestSharedInputPreservesMappingsBeforeAndDropsAfterMaterialize(t *testing.T) {
@@ -31,9 +30,7 @@ func TestSharedInputPreservesMappingsBeforeAndDropsAfterMaterialize(t *testing.T
 
 	_, err = pipe.Write([]byte("line1\nline2\n"))
 	testutil.FailErr(t, "write pipe", err)
-	testutil.FailErr(t, "record mapping", pipe.RecordSourceMapping(toolcontract.StreamSourceMapping{
-		OutputStartByte: 0, OutputEndByte: 6, Path: "notes.txt", StartLine: 1, EndLine: 1,
-	}))
+	testutil.FailErr(t, "record mapping", pipe.RecordSourceMapping(candidateMappingFixture()))
 	testutil.FailErr(t, "close producer", pipe.CloseProducer(nil))
 
 	if !in.InputReady() {
@@ -47,7 +44,7 @@ func TestSharedInputPreservesMappingsBeforeAndDropsAfterMaterialize(t *testing.T
 	}
 	mappings, err := in.SettledSourceMappings(t.Context())
 	testutil.FailErr(t, "settled mappings before materialize", err)
-	if len(mappings) != 1 || mappings[0].Path != "notes.txt" {
+	if len(mappings) != 1 || mappings[0].SourcePath != candidateMappingFixture().SourcePath {
 		t.Fatalf("mappings before materialize = %+v", mappings)
 	}
 
