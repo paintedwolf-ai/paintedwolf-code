@@ -319,13 +319,17 @@ evaluated AS (
       ELSE 'done'
     END AS obligation_state
   FROM target_state
+),
+combined AS (
+  SELECT pass_id, canonical_path, scanner_id, trigger, requested_at, start_order, scanners_json, required_roots_json, obligation_state
+  FROM evaluated
+  WHERE obligation_state != 'done'
+  UNION ALL
+  SELECT pass_id, canonical_path, scanner_id, trigger, requested_at, start_order, scanners_json, required_roots_json, obligation_state
+  FROM corrupt_passes
 )
 SELECT pass_id, canonical_path, scanner_id, trigger, requested_at, start_order, scanners_json, required_roots_json, obligation_state
-FROM evaluated
-WHERE obligation_state != 'done'
-UNION ALL
-SELECT pass_id, canonical_path, scanner_id, trigger, requested_at, start_order, scanners_json, required_roots_json, obligation_state
-FROM corrupt_passes
+FROM combined
 ORDER BY
   CASE WHEN obligation_state = 'put_back' THEN 0 WHEN obligation_state = 'corrupt' THEN 1 ELSE 2 END ASC,
   start_order ASC,
