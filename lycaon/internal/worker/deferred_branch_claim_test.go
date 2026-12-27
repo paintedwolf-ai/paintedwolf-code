@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -349,7 +350,7 @@ func requireUnknownRound(t *testing.T, report *api.WorkerChangeReport) {
 	}
 }
 
-func TestDamagedScopeDoesNotAdmitWorkOrBlockIndependentJobs(t *testing.T) {
+func TestDamagedScopeRefusesWorkAndAllowsCancellation(t *testing.T) {
 	for _, raw := range []string{`[]`, `{"mode":"typo"}`} {
 		t.Run(raw, func(t *testing.T) {
 			f := newLayeredWorkerFixture(t, nil)
@@ -398,11 +399,41 @@ func TestDamagedScopeDoesNotAdmitWorkOrBlockIndependentJobs(t *testing.T) {
 			if result.ChangeReport != nil && result.ChangeReport.WorkspaceDirty {
 				t.Fatalf("unbound cancellation: %+v", result)
 			}
-			_, err = q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',result_json='{"status":"complete"}' WHERE id=?`, id)
-			testutil.FailErr(t, "seed earlier completed job", err)
+		})
+	}
+}
+
+func TestDamagedPrerequisiteBlocksOnlyItsConsumer(t *testing.T) {
+	for _, damage := range []struct{ name, scope, result, merge string }{
+		{"scope shape", `[]`, `{"status":"complete"}`, ""},
+		{"scope mode", `{"mode":"typo"}`, `{"status":"complete"}`, ""},
+		{"merge", `{"mode":"read"}`, `{"status":"complete"}`, "typo"},
+		{"result", `{"mode":"read"}`, `{"status":"complete","summary":[]}`, ""},
+	} {
+		t.Run(damage.name, func(t *testing.T) {
+			f := newLayeredWorkerFixture(t, nil)
+			q := f.queue
+			ctx := t.Context()
+			enqueue := func(mode api.TaskScopeMode) (string, error) {
+				return q.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: mode}, AgentType: "implementer", Prompt: "work", Brief: "work"})
+			}
+			claim := func() (*api.WorkerTask, error) {
+				return q.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+			}
+
+			id, err := enqueue(api.TaskScopeModeRead)
+			testutil.FailErr(t, "enqueue producer", err)
+			_, err = q.store.db.ExecContext(ctx, `UPDATE worker_jobs SET status='complete',scope_json=?,result_json=?,merge_status=? WHERE id=?`, damage.scope, damage.result, damage.merge, id)
+			testutil.FailErr(t, "seed completed producer", err)
 			upstream, ok, err := q.store.readTask(ctx, id)
-			if err != nil || !ok || api.WorkerOutputReady(upstream) {
-				t.Fatalf("damaged prerequisite ready: %+v %v", upstream, err)
+			if damage.merge != "" {
+				if err == nil || upstream != nil {
+					t.Fatalf("invalid merge published: %+v %v", upstream, err)
+				}
+			} else {
+				if err != nil || !ok || api.WorkerOutputReady(upstream) || upstream.WorkspaceKind != api.WorkerWorkspaceKindUnreadable {
+					t.Fatalf("damaged prerequisite ready: %+v %v", upstream, err)
+				}
 			}
 			consumer, err := enqueue(api.TaskScopeModeRead)
 			testutil.FailErr(t, "enqueue dependent", err)
@@ -411,7 +442,7 @@ func TestDamagedScopeDoesNotAdmitWorkOrBlockIndependentJobs(t *testing.T) {
 			if waiting, ok, err := q.store.readTask(ctx, consumer); err != nil || !ok || waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
 				t.Fatalf("missing dependency refusal: %+v %v", waiting, err)
 			}
-			if _, err := claim(); !errors.Is(err, workerrecords.ErrInvalidScope) {
+			if _, err := claim(); !errors.Is(err, jobstate.ErrUnreadableAssignment) {
 				t.Fatalf("claim bypassed dependency: %v", err)
 			}
 			other, err := enqueue("")

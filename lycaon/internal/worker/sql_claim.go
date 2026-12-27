@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/timelayout"
-	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -66,7 +66,7 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		if errors.Is(err, ErrNoPendingJobs) {
 			continue
 		}
-		if errors.Is(err, workerrecords.ErrReviewSubjectUnreadable) || errors.Is(err, workerrecords.ErrInvalidScope) {
+		if errors.Is(err, jobstate.ErrUnreadableAssignment) {
 			workerWorkspaceLog.Warn("worker assignment cannot start", "job_id", next.ID, "error", err)
 			refused = errors.Join(refused, err)
 			unreadable = append(unreadable, next.ID)
