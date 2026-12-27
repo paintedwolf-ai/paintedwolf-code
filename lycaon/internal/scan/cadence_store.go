@@ -195,6 +195,19 @@ func (s *SeriesStore) DeleteSeries(ctx context.Context, canonicalPath, scannerID
 	return finishDeleteSeries(s, canonicalPath, scannerID, err)
 }
 
+// MarkSeriesUnavailable clears pass demand and dispatch claims, advances
+// owes_from_order in one write, and records the in-memory config-fault state.
+func (s *SeriesStore) MarkSeriesUnavailable(ctx context.Context, row SeriesRow) error {
+	err := s.tx.queries.MarkScanSeriesUnavailable(ctx, db.MarkScanSeriesUnavailableParams{
+		DesiredPathsJson: seriesPathsJSON(row.DesiredPaths),
+		DesiredTrigger:   string(row.DesiredTrigger),
+		UpdatedAt:        formatCadenceTime(row.UpdatedAt),
+		CanonicalPath:    row.CanonicalPath,
+		ScannerID:        row.ScannerID,
+	})
+	return finishUpsertSeries(s, row, err)
+}
+
 // ClearSeriesDemand clears pending demand and advances owes_from_order in one write.
 func (s *SeriesStore) ClearSeriesDemand(ctx context.Context, row SeriesRow) error {
 	err := s.tx.queries.ClearScanSeriesDemand(ctx, db.ClearScanSeriesDemandParams{
