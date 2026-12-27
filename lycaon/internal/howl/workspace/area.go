@@ -57,19 +57,6 @@ type Registry interface {
 // root: it has no backing storage and every frame includes it.
 const RecordsName = "records.db"
 
-// PreviewPrefix is the reserved filename prefix for preview databases.
-const PreviewPrefix = "preview-"
-
-// ReservedOperand reports whether a normalized database filename collides with
-// the reserved records entry or preview-* namespace.
-func ReservedOperand(name string) bool {
-	lower := strings.ToLower(name)
-	if lower == RecordsName {
-		return true
-	}
-	return strings.HasPrefix(lower, PreviewPrefix) && strings.HasSuffix(lower, ".db")
-}
-
 // Entry is an authorized name at one map generation. Key alone confers no access.
 type Entry struct {
 	Key, Name, Label string
@@ -276,7 +263,7 @@ func opaque(parts ...string) string {
 }
 
 // Encode portable ASCII names without depending on platform case or normalization.
-func basename(label, key string) (string, error) {
+func rootStem(label, key string) (string, error) {
 	if !utf8.ValidString(label) || label == "" {
 		return "", unreadable("invalid root label")
 	}
@@ -294,29 +281,8 @@ func basename(label, key string) (string, error) {
 			fmt.Fprintf(&b, "%%%02X", c)
 		}
 		if b.Len() > 210 {
-			return b.String() + "~" + key[:24] + ".db", nil
+			return b.String() + "~" + key[:24], nil
 		}
 	}
-	return b.String() + ".db", nil
-}
-
-// safeRootBase strips a trailing .db for reserved-namespace comparison and
-// moves colliding preview-* stems outside the preview-* namespace so collision
-// suffixes never remain inside preview-*.db.
-func safeRootBase(encoded string) (stem string, forcedSuffix bool) {
-	raw := strings.TrimSuffix(encoded, ".db")
-	if strings.HasSuffix(strings.ToLower(raw), ".db") {
-		trimmed := raw[:len(raw)-len(".db")]
-		if ReservedOperand(trimmed + ".db") {
-			raw = trimmed
-		}
-	}
-	lower := strings.ToLower(raw)
-	if lower == strings.TrimSuffix(RecordsName, ".db") {
-		return raw, true
-	}
-	if strings.HasPrefix(lower, PreviewPrefix) {
-		return "root-" + raw, true
-	}
-	return raw, false
+	return b.String(), nil
 }

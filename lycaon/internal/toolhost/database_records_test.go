@@ -58,13 +58,13 @@ func TestRecordsEntryInEveryFrame(t *testing.T) {
 		{"root labeled like the entry", []string{strings.TrimSuffix(workspace.RecordsName, ".db")}},
 		{"root labeled like the entry in another case", []string{strings.ToUpper(strings.TrimSuffix(workspace.RecordsName, ".db"))}},
 		{"root labeled with .db suffix", []string{workspace.RecordsName}},
-		{"root labeled in preview namespace", []string{"preview-1"}},
+		{"root labeled preview-1", []string{"preview-1"}},
 	} {
 		t.Run(session.name, func(t *testing.T) {
 			f, private, frame, launches := recordsFixture(t, session.labels)
 			names := []string{workspace.RecordsName}
 			for _, e := range frame.Entries() {
-				if workspace.ReservedOperand(e.Name) {
+				if strings.EqualFold(e.Name, workspace.RecordsName) {
 					t.Fatalf("root %q took reserved operand %q", e.Label, e.Name)
 				}
 				names = append(names, e.Name)
