@@ -108,7 +108,14 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 		return Manifest{}, usage, err
 	}
 	manifest.RetainedBranchTrees = branches.names()
-	for _, root := range manifest.RetainedBranchTrees {
+	requiredDirs, err := requiredRetainedDirs(manifest.RetainedBranchTrees, func(rel string) (string, bool) {
+		src, ok := files[rel]
+		return src.path, ok && src.kind == fileKindRegular
+	})
+	if err != nil {
+		return Manifest{}, usage, err
+	}
+	for _, root := range requiredDirs {
 		if err := os.MkdirAll(filepath.Join(destination, filepath.FromSlash(root)), 0o700); err != nil {
 			return Manifest{}, usage, err
 		}

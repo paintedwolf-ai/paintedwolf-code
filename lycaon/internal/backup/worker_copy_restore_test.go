@@ -226,7 +226,7 @@ func TestCopiedWorkerSurvivesBackupRestoreAndSecondBackup(t *testing.T) {
 		func(t *testing.T, tree string) {
 			for label, path := range map[string]string{
 				"working":  filepath.Join(tree, "sub", "link"),
-				"pristine": filepath.Join(enginepaths.PristineTreeForBranchRoot(tree), "sub", "link"),
+				"pristine": filepath.Join(enginepaths.PristineTreeForBranchRoot(tree), "primary", "sub", "link"),
 			} {
 				target, err := os.Readlink(path)
 				testutil.FailErr(t, "readlink "+label, err)

@@ -132,9 +132,74 @@ func branchTreeRoot(rel string) string {
 	return strings.Join(parts[:3], "/")
 }
 
+// retainedTreeRoot returns the tree root and branch root that rel belongs to
+// when rel is at or below a worker's working tree or its comparison copy
+// (pristine). Other metadata directories are excluded.
+func retainedTreeRoot(rel string) (treeRoot, branchRoot string) {
+	if root := branchTreeRoot(rel); root != "" {
+		return root, root
+	}
+	parts := strings.Split(rel, "/")
+	if len(parts) < 4 || parts[0] != enginepaths.WorkerBranchesDirName || !enginepaths.IsJobMetaDirName(parts[2]) ||
+		parts[2] == enginepaths.JobMetaDirSuffix || !workerMetadataPath(strings.Join(parts[:2], "/"), true) {
+		return "", ""
+	}
+	if parts[3] != enginepaths.WorkerPristine.Name() {
+		return "", ""
+	}
+	jobID := strings.TrimSuffix(parts[2], enginepaths.JobMetaDirSuffix)
+	if jobID == "" || jobID == "." || jobID == ".." || !utf8.ValidString(jobID) || strings.Contains(jobID, "\\") {
+		return "", ""
+	}
+	return strings.Join(parts[:4], "/"), strings.Join([]string{parts[0], parts[1], jobID}, "/")
+}
+
+// requiredCopyDirs returns the directories a copied worker branch must have on
+// disk even when empty (such as pristine for an empty project).
+func requiredCopyDirs(branchRoot string) []string {
+	var dirs []string
+	for part, directory := range enginepaths.CopyRecords {
+		if directory {
+			dirs = append(dirs, branchRoot+enginepaths.JobMetaDirSuffix+"/"+part.Name())
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
+}
+
+// requiredRetainedDirs returns every directory that must exist for the
+// retained worker trees: each working tree root, plus required copy directories
+// for any retained tree whose recorded layout requires a copy base.
+func requiredRetainedDirs(trees []string, layoutPath func(rel string) (string, bool)) ([]string, error) {
+	dirs := make([]string, 0, len(trees))
+	for _, root := range trees {
+		dirs = append(dirs, root)
+		layoutRel := root + enginepaths.JobMetaDirSuffix + "/" + enginepaths.WorkerRecord.Name()
+		path, ok := layoutPath(layoutRel)
+		if !ok {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read worker layout %s: %w", layoutRel, err)
+		}
+		var meta workspace.JobMeta
+		if err := json.Unmarshal(raw, &meta); err != nil {
+			return nil, fmt.Errorf("parse worker layout %s: %w", layoutRel, err)
+		}
+		if meta.RequiresCopyBase() {
+			dirs = append(dirs, requiredCopyDirs(root)...)
+		}
+	}
+	return dirs, nil
+}
+
 // materializedBaseJobID names the branch whose exact base rel belongs to: an unsealed materialized worker's
 // changes can only be derived again from its pristine tree and stat manifest, so they go with its tree.
 func materializedBaseJobID(rel string, directory bool) string {
+	if _, branchRoot := retainedTreeRoot(rel); branchRoot != "" && branchTreeRoot(rel) == "" {
+		return branchRoot
+	}
 	if rel != filepath.ToSlash(filepath.Clean(rel)) {
 		return ""
 	}
@@ -250,17 +315,22 @@ func (s branchCapture) verifyCopyRecords(dataDir string, files map[string]archiv
 		if physical == "" {
 			physical = filepath.Join(dataDir, filepath.FromSlash(root))
 		}
+		for _, dirRel := range requiredCopyDirs(root) {
+			name := strings.TrimPrefix(dirRel, root+enginepaths.JobMetaDirSuffix+"/")
+			info, err := os.Lstat(filepath.Join(enginepaths.MetaDirForBranchRoot(physical), name))
+			if err != nil {
+				return fmt.Errorf("%w: %s: %w", ErrCaptureIncomplete, dirRel, err)
+			}
+			if !info.IsDir() {
+				return fmt.Errorf("%w: expected directory %s", ErrCaptureIncomplete, dirRel)
+			}
+		}
 		for part, directory := range enginepaths.CopyRecords {
-			rel := root + enginepaths.JobMetaDirSuffix + "/" + part.Name()
 			if directory {
-				info, err := os.Lstat(filepath.Join(enginepaths.MetaDirForBranchRoot(physical), part.Name()))
-				if err != nil {
-					return fmt.Errorf("%w: %s: %w", ErrCaptureIncomplete, rel, err)
-				}
-				if !info.IsDir() {
-					return fmt.Errorf("%w: expected directory %s", ErrCaptureIncomplete, rel)
-				}
-			} else if src, ok := files[rel]; !ok || src.kind != fileKindRegular {
+				continue
+			}
+			rel := root + enginepaths.JobMetaDirSuffix + "/" + part.Name()
+			if src, ok := files[rel]; !ok || src.kind != fileKindRegular {
 				return fmt.Errorf("%w: missing worker record %s", ErrCaptureIncomplete, rel)
 			}
 		}
