@@ -83,6 +83,7 @@ func TestReconcileOrphanedRunsInterruptsChildImplement(t *testing.T) {
 		CurrentPhase:    "boot",
 	}
 	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(ctx, child, sess.WorkspacePath, nil))
+	testutil.FailErr(t, "bind child_run.id on ambient parent", mgr.Store.State.UpdateVars(ctx, ambient, sess.WorkspacePath, workflow.SetChildRunIDVar(nil, child.ID)))
 	testutil.FailErr(t, "reconcile", mgr.Recovery.ReconcileOrphanedRuns(ctx, sess.ID))
 
 	gotChild, err := mgr.Store.Runs.Get(ctx, child.ID)
