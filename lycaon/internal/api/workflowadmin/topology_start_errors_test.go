@@ -12,12 +12,12 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-type failingSessionStore struct {
+type failingTopologySessionStore struct {
 	requestscope.Sessions
 	err error
 }
 
-func (s failingSessionStore) Get(context.Context, string) (*wire.Session, error) {
+func (s failingTopologySessionStore) Get(context.Context, string) (*wire.Session, error) {
 	return nil, s.err
 }
 
@@ -101,7 +101,7 @@ func TestStartOrchestratedTopologyErrorsAndHoldBehavior(t *testing.T) {
 		testutil.FailErr(t, "StartHuman bugbash", err)
 
 		sessErr := errors.New("session store unavailable")
-		f.handler.Topology.SessionStore = failingSessionStore{
+		f.handler.Topology.SessionStore = failingTopologySessionStore{
 			Sessions: f.handler.Topology.SessionStore,
 			err:      sessErr,
 		}
