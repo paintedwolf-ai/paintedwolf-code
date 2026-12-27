@@ -282,46 +282,38 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 
-	shaBytes, code, err := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", "HEAD^{commit}"})
+	tip, headState, err := r.revParseVerify(ctx, repo.Root, "HEAD^{commit}")
 	if err != nil {
-		if isFatalError(ctx, err) {
-			return view, err
+		return view, err
+	}
+	switch headState {
+	case revParseFound:
+		if !isCanonicalHex(tip) {
+			view.unreadable = true
+			return view, nil
 		}
+	case revParseUnreadable:
 		view.unreadable = true
 		return view, nil
-	}
-	if code != 0 {
+	case revParseMissing:
 		// Unborn branch requires positive proof: HEAD is a symbolic ref whose
 		// target ref does not exist (show-ref --verify exits 1, not 128) and
 		// rev-parse --verify HEAD also exits 1. Any missing commit object or
 		// damaged ref file is reported as unreadable.
-		symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
+		headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
 		if symErr != nil {
-			if isFatalError(ctx, symErr) {
-				return view, symErr
-			}
-			view.unreadable = true
-			return view, nil
+			return view, symErr
 		}
-		headRef := strings.TrimSpace(string(symBytes))
-		if symCode == 0 && headRef != "" {
-			_, showCode, showErr := r.runBounded(ctx, repo.Root, []string{"show-ref", "--verify", "--quiet", headRef})
+		if symState == symbolicRefAttached {
+			showState, showErr := r.showRefVerify(ctx, repo.Root, headRef)
 			if showErr != nil {
-				if isFatalError(ctx, showErr) {
-					return view, showErr
-				}
-				view.unreadable = true
-				return view, nil
+				return view, showErr
 			}
-			_, headCode, headErr := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--verify", "--quiet", "HEAD"})
+			_, rawHeadState, headErr := r.revParseVerify(ctx, repo.Root, "HEAD")
 			if headErr != nil {
-				if isFatalError(ctx, headErr) {
-					return view, headErr
-				}
-				view.unreadable = true
-				return view, nil
+				return view, headErr
 			}
-			if showCode == 1 && headCode == 1 {
+			if showState == showRefMissing && rawHeadState == revParseMissing {
 				view.unborn = true
 				view.headRef = headRef
 				return view, nil
@@ -331,59 +323,47 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 
-	tip := strings.TrimSpace(string(shaBytes))
-	if !isCanonicalHex(tip) {
-		view.unreadable = true
-		return view, nil
-	}
-	view.tipSHA = tip
-
-	symBytes, symCode, symErr := r.runBounded(ctx, repo.Root, []string{"symbolic-ref", "--quiet", "HEAD"})
+	headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
 	if symErr != nil {
-		if isFatalError(ctx, symErr) {
-			return view, symErr
-		}
-		view.unreadable = true
-		return view, nil
+		return view, symErr
 	}
-	if symCode == 0 {
-		view.headRef = strings.TrimSpace(string(symBytes))
-	} else {
+	switch symState {
+	case symbolicRefAttached:
+		view.tipSHA = tip
+		view.headRef = headRef
+	case symbolicRefDetached:
+		view.tipSHA = tip
 		view.detached = true
+	default:
+		view.unreadable = true
 	}
 	return view, nil
 }
 
-// isReachableFrom checks whether canonical SHA is reachable from tipSHA in the
-// actor's view so filtered SHA lookups preserve exact parity with a full scan.
+// An ancestor is its own merge base with the tip. Comparing the returned
+// commit ID also excludes tags that Git would silently peel to an ancestor.
 func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA string) (reachable bool, unreadable bool, err error) {
 	if sha == tipSHA {
 		return true, false, nil
 	}
-	_, code, runErr := r.runBounded(ctx, repoRoot, []string{"merge-base", "--is-ancestor", sha, tipSHA})
+	base, mbState, runErr := r.mergeBase(ctx, repoRoot, sha, tipSHA)
 	if runErr != nil {
-		if isFatalError(ctx, runErr) {
-			return false, false, runErr
-		}
-		return false, true, nil
+		return false, false, runErr
 	}
-	switch code {
-	case 0:
-		return true, false, nil
-	case 1:
+	switch mbState {
+	case mergeBaseFound:
+		return base == sha, false, nil
+	case mergeBaseMissing:
 		return false, false, nil
-	case 128:
+	case mergeBaseUnknownObject:
 		// Exit 128 can mean either that sha is absent or that Git could not
 		// read the tip or history objects. Ask Git whether it has sha as a
 		// commit; only a confirmed absence (exit 1) answers "not reachable".
-		_, existsCode, existsErr := r.runBounded(ctx, repoRoot, []string{"rev-parse", "--verify", "--quiet", sha + "^{commit}"})
+		_, existsState, existsErr := r.revParseVerify(ctx, repoRoot, sha+"^{commit}")
 		if existsErr != nil {
-			if isFatalError(ctx, existsErr) {
-				return false, false, existsErr
-			}
-			return false, true, nil
+			return false, false, existsErr
 		}
-		if existsCode == 1 {
+		if existsState == revParseMissing {
 			return false, false, nil
 		}
 		return false, true, nil
@@ -392,62 +372,24 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	}
 }
 
-func (r *Reader) shallowGaps(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) ([]recordrelations.Incomplete, error) {
+func (r *Reader) shallowGaps(state gitstate.RepoState, repo gitrepo.Repo) []recordrelations.Incomplete {
 	if state == gitstate.RepoUnreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
+		return r.unlisted(nil, 1)
 	}
-	shallow, unreadable, err := r.isShallowRepo(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	if unreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
-	}
-	if shallow {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonShallowHistory,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
-	}
-	return nil, nil
-}
-
-func (r *Reader) isShallowRepo(ctx context.Context, repo gitrepo.Repo) (shallow bool, unreadable bool, err error) {
 	for _, dir := range []string{repo.GitDir, repo.CommonDir} {
-		if dir == "" {
-			continue
+		_, err := os.Stat(filepath.Join(dir, "shallow"))
+		if err == nil {
+			return []recordrelations.Incomplete{{
+				Reason:  recordrelations.ReasonShallowHistory,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			}}
 		}
-		_, statErr := os.Stat(filepath.Join(dir, "shallow"))
-		if statErr == nil {
-			return true, false, nil
-		}
-		if !errors.Is(statErr, os.ErrNotExist) {
-			return false, true, nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return r.unlisted(nil, 1)
 		}
 	}
-	if repo.Root == "" || (repo.GitDir != "" && repo.CommonDir != "") {
-		return false, false, nil
-	}
-	out, code, runErr := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--is-shallow-repository"})
-	if runErr != nil {
-		if isFatalError(ctx, runErr) {
-			return false, false, runErr
-		}
-		return false, true, nil
-	}
-	if code != 0 {
-		return false, true, nil
-	}
-	return strings.TrimSpace(string(out)) == "true", false, nil
+	return nil
 }
 
 // boundedBuffer enforces a hard byte cap during command acquisition and cancels
@@ -516,7 +458,7 @@ func runHermeticGit(maxOutput int64) CommandRunner {
 			Timeout: defaultCommandTimeout,
 			// Room for messages, so the reader's own bound decides.
 			MaxOutput:   maxOutput + 64<<10,
-			ExtraConfig: []string{"color.ui=false", "core.quotePath=false"},
+			ExtraConfig: []string{"color.ui=false", "core.quotePath=false", gitstate.StatusRenameLimit},
 		}
 		_, code, err := gitexec.RunTo(ctx, dir, args, opts, dst)
 		return code, err
