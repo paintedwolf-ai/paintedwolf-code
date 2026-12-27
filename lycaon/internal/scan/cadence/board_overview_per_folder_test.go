@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/board"
-	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/scan/toolapi"
+	repotest "github.com/lycaon/lycaon/internal/testsetup/repoinfo"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -77,316 +77,319 @@ func releaseBusyScanner(t *testing.T, f *passFixture, busy *api.CodeScan) {
 }
 
 func TestTwoFolderPassBoardOverviewReceiptAndRecordsAgree(t *testing.T) {
+	t.Run("b_finishes_while_a_waiting_then_a_finishes", testTwoFolderBFinishesWhileAWaiting)
+	t.Run("a_finishes_while_b_waiting_then_b_finishes", testTwoFolderAFinishesWhileBWaiting)
+	t.Run("one_folder_failed", testTwoFolderOneFailed)
+	t.Run("one_folder_without_scanner", testTwoFolderOneWithoutScanner)
+	t.Run("two_complete_passes_compare_by_folder_and_scanner", testTwoFolderCompareByFolderAndScanner)
+}
+
+func testTwoFolderBFinishesWhileAWaiting(t *testing.T) {
 	const sast = "lycaon-sast"
-
-	t.Run("b_finishes_while_a_waiting_then_a_finishes", func(t *testing.T) {
-		f := newPassFixture(t, map[string][]string{
-			"root-a": {sast},
-			"root-b": {sast},
-		})
-		busyA := claimBusyScanner(t, f, "root-a", sast)
-		pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
-			scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
-		testutil.FailErr(t, "RequestFull", err)
-
-		// Complete B's scan while A is still occupied by busyA.
-		claimedB, err := f.store.Runs.ClaimNext(t.Context())
-		testutil.FailErr(t, "claim B", err)
-		if claimedB.CanonicalPath != f.paths["root-b"] {
-			t.Fatalf("claimed %s, want root-b %s", claimedB.CanonicalPath, f.paths["root-b"])
-		}
-		_, err = f.store.Runs.MarkComplete(t.Context(), claimedB, &scanoutput.Result{})
-		testutil.FailErr(t, "complete B", err)
-
-		// While A has not started:
-		if assessmentIsComplete(t, f.store, pass.ID) {
-			t.Fatal("security_assessments.is_complete = true while root-a has not started")
-		}
-		view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView while A waiting", err)
-		if view.CurrentID == pass.ID {
-			t.Fatalf("board promoted unfinished pass %s to CurrentID while root-a is waiting", pass.ID)
-		}
-		if view.LatestAttemptID != pass.ID {
-			t.Fatalf("LatestAttemptID = %q, want %q", view.LatestAttemptID, pass.ID)
-		}
-		if view.LatestSummary == nil || view.LatestSummary.Status == api.CodeScanStatusComplete || view.LatestSummary.CompletedAt != nil || view.LatestSummary.CoverageStatus != "" {
-			t.Fatalf("unfinished pass summary looks finished: %+v", view.LatestSummary)
-		}
-		overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
-		testutil.FailErr(t, "SecurityOverview(root-a) while A waiting", err)
-		if overviewA.Running == nil || overviewA.LastFull != nil {
-			t.Fatalf("overview while A waiting = running:%v lastFull:%v, want running non-nil and lastFull nil", overviewA.Running, overviewA.LastFull)
-		}
-		if got := scannerStateByID(t, overviewA, sast).LastFullAt; got != nil {
-			t.Fatalf("overview(root-a) LastFullAt = %v, want nil (took root-b completion time)", got)
-		}
-		receipt := readPassReceipt(t, f.store, pass.ID)
-		if receipt.Status != api.CodeScanStatusPending {
-			t.Fatalf("receipt status while A waiting = %s, want pending", receipt.Status)
-		}
-		for _, row := range f.totals(t, pass.ID, "root-a") {
-			if row.ScopeComplete != 0 {
-				t.Fatalf("records root-a ScopeComplete = %d while waiting, want 0", row.ScopeComplete)
-			}
-		}
-
-		// Now release busyA and finish A's pass scan.
-		releaseBusyScanner(t, f, busyA)
-		for range 8 {
-			completeCadenceScans(t, f.svc, f.store)
-			f.svc.Tick(t.Context())
-		}
-
-		if !assessmentIsComplete(t, f.store, pass.ID) {
-			t.Fatal("security_assessments.is_complete = false after both roots completed")
-		}
-		view, err = f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView after both complete", err)
-		if view.CurrentID != pass.ID || view.CurrentSummary == nil || view.CurrentSummary.Status != api.CodeScanStatusComplete || view.CurrentSummary.CoverageStatus != api.ScanCoverageComplete {
-			t.Fatalf("board after both complete = current:%q summary:%+v", view.CurrentID, view.CurrentSummary)
-		}
-		overviewA, err = f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
-		testutil.FailErr(t, "SecurityOverview(root-a) after both complete", err)
-		if overviewA.Running != nil || overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoverageComplete {
-			t.Fatalf("overview after both complete = running:%v lastFull:%+v", overviewA.Running, overviewA.LastFull)
-		}
-		if got := scannerStateByID(t, overviewA, sast).LastFullAt; got == nil {
-			t.Fatal("overview(root-a) LastFullAt = nil after root-a completed")
-		}
-		receipt = readPassReceipt(t, f.store, pass.ID)
-		if receipt.Status != api.CodeScanStatusComplete || receipt.CoverageStatus != api.ScanCoverageComplete {
-			t.Fatalf("receipt after both complete = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
-		}
-		for _, rootKey := range []string{"root-a", "root-b"} {
-			for _, row := range f.totals(t, pass.ID, rootKey) {
-				if row.ScopeComplete != 1 {
-					t.Fatalf("records %s ScopeComplete = %d after completion, want 1", rootKey, row.ScopeComplete)
-				}
-			}
-		}
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
 	})
+	busyA := claimBusyScanner(t, f, "root-a", sast)
+	pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull", err)
 
-	t.Run("a_finishes_while_b_waiting_then_b_finishes", func(t *testing.T) {
-		f := newPassFixture(t, map[string][]string{
-			"root-a": {sast},
-			"root-b": {sast},
-		})
-		busyB := claimBusyScanner(t, f, "root-b", sast)
-		pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
-			scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
-		testutil.FailErr(t, "RequestFull", err)
+	// Complete B's scan while A is still occupied by busyA.
+	claimedB, err := f.store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim B", err)
+	if claimedB.CanonicalPath != f.paths["root-b"] {
+		t.Fatalf("claimed %s, want root-b %s", claimedB.CanonicalPath, f.paths["root-b"])
+	}
+	_, err = f.store.Runs.MarkComplete(t.Context(), claimedB, &scanoutput.Result{})
+	testutil.FailErr(t, "complete B", err)
 
-		// Complete A's scan while B is still occupied by busyB.
-		claimedA, err := f.store.Runs.ClaimNext(t.Context())
-		testutil.FailErr(t, "claim A", err)
-		if claimedA.CanonicalPath != f.paths["root-a"] {
-			t.Fatalf("claimed %s, want root-a %s", claimedA.CanonicalPath, f.paths["root-a"])
+	if assessmentIsComplete(t, f.store, pass.ID) {
+		t.Fatal("security_assessments.is_complete = true while root-a has not started")
+	}
+	view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView while A waiting", err)
+	if view.CurrentID == pass.ID {
+		t.Fatalf("board promoted unfinished pass %s to CurrentID while root-a is waiting", pass.ID)
+	}
+	if view.LatestAttemptID != pass.ID {
+		t.Fatalf("LatestAttemptID = %q, want %q", view.LatestAttemptID, pass.ID)
+	}
+	if view.LatestSummary == nil || view.LatestSummary.Status == api.CodeScanStatusComplete || view.LatestSummary.CompletedAt != nil || view.LatestSummary.CoverageStatus != "" {
+		t.Fatalf("unfinished pass summary looks finished: %+v", view.LatestSummary)
+	}
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
+	testutil.FailErr(t, "SecurityOverview(root-a) while A waiting", err)
+	if overviewA.Running == nil || overviewA.LastFull != nil {
+		t.Fatalf("overview while A waiting = running:%v lastFull:%v, want running non-nil and lastFull nil", overviewA.Running, overviewA.LastFull)
+	}
+	if got := scannerStateByID(t, overviewA, sast).LastFullAt; got != nil {
+		t.Fatalf("overview(root-a) LastFullAt = %v, want nil (took root-b completion time)", got)
+	}
+	receipt := readPassReceipt(t, f.store, pass.ID)
+	if receipt.Status != api.CodeScanStatusPending {
+		t.Fatalf("receipt status while A waiting = %s, want pending", receipt.Status)
+	}
+	for _, row := range f.totals(t, pass.ID, "root-a") {
+		if row.ScopeComplete != 0 {
+			t.Fatalf("records root-a ScopeComplete = %d while waiting, want 0", row.ScopeComplete)
 		}
-		_, err = f.store.Runs.MarkComplete(t.Context(), claimedA, &scanoutput.Result{})
-		testutil.FailErr(t, "complete A", err)
+	}
 
-		// While B has not started:
-		if assessmentIsComplete(t, f.store, pass.ID) {
-			t.Fatal("security_assessments.is_complete = true while root-b has not started")
-		}
-		view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView while B waiting", err)
-		if view.CurrentID == pass.ID {
-			t.Fatalf("board promoted unfinished pass %s to CurrentID while root-b is waiting", pass.ID)
-		}
-		if view.LatestAttemptID != pass.ID {
-			t.Fatalf("LatestAttemptID = %q, want %q", view.LatestAttemptID, pass.ID)
-		}
-		if view.LatestSummary == nil || view.LatestSummary.Status == api.CodeScanStatusComplete || view.LatestSummary.CompletedAt != nil || view.LatestSummary.CoverageStatus != "" {
-			t.Fatalf("unfinished pass summary looks finished while B waiting: %+v", view.LatestSummary)
-		}
-		overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
-		testutil.FailErr(t, "SecurityOverview(root-a) while B waiting", err)
-		if overviewA.Running == nil || overviewA.LastFull != nil {
-			t.Fatalf("overview while B waiting = running:%v lastFull:%v", overviewA.Running, overviewA.LastFull)
-		}
-		receipt := readPassReceipt(t, f.store, pass.ID)
-		if receipt.Status != api.CodeScanStatusPending {
-			t.Fatalf("receipt status while B waiting = %s, want pending", receipt.Status)
-		}
-		for _, row := range f.totals(t, pass.ID, "root-b") {
-			if row.ScopeComplete != 0 {
-				t.Fatalf("records root-b ScopeComplete = %d while waiting, want 0", row.ScopeComplete)
+	releaseBusyScanner(t, f, busyA)
+	for range 8 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(t.Context())
+	}
+
+	if !assessmentIsComplete(t, f.store, pass.ID) {
+		t.Fatal("security_assessments.is_complete = false after both roots completed")
+	}
+	view, err = f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView after both complete", err)
+	if view.CurrentID != pass.ID || view.CurrentSummary == nil || view.CurrentSummary.Status != api.CodeScanStatusComplete || view.CurrentSummary.CoverageStatus != api.ScanCoverageComplete {
+		t.Fatalf("board after both complete = current:%q summary:%+v", view.CurrentID, view.CurrentSummary)
+	}
+	overviewA, err = f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
+	testutil.FailErr(t, "SecurityOverview(root-a) after both complete", err)
+	if overviewA.Running != nil || overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoverageComplete {
+		t.Fatalf("overview after both complete = running:%v lastFull:%+v", overviewA.Running, overviewA.LastFull)
+	}
+	if got := scannerStateByID(t, overviewA, sast).LastFullAt; got == nil {
+		t.Fatal("overview(root-a) LastFullAt = nil after root-a completed")
+	}
+	receipt = readPassReceipt(t, f.store, pass.ID)
+	if receipt.Status != api.CodeScanStatusComplete || receipt.CoverageStatus != api.ScanCoverageComplete {
+		t.Fatalf("receipt after both complete = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
+	}
+	for _, rootKey := range []string{"root-a", "root-b"} {
+		for _, row := range f.totals(t, pass.ID, rootKey) {
+			if row.ScopeComplete != 1 {
+				t.Fatalf("records %s ScopeComplete = %d after completion, want 1", rootKey, row.ScopeComplete)
 			}
 		}
+	}
+}
 
-		// Now release busyB and finish B's pass scan.
-		releaseBusyScanner(t, f, busyB)
-		for range 8 {
-			completeCadenceScans(t, f.svc, f.store)
-			f.svc.Tick(t.Context())
-		}
-
-		if !assessmentIsComplete(t, f.store, pass.ID) {
-			t.Fatal("security_assessments.is_complete = false after B finished")
-		}
-		view, err = f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView after B finished", err)
-		if view.CurrentID != pass.ID || view.CurrentSummary == nil || view.CurrentSummary.Status != api.CodeScanStatusComplete || view.CurrentSummary.CoverageStatus != api.ScanCoverageComplete {
-			t.Fatalf("board after B finished = current:%q summary:%+v", view.CurrentID, view.CurrentSummary)
-		}
-		receipt = readPassReceipt(t, f.store, pass.ID)
-		if receipt.Status != api.CodeScanStatusComplete || receipt.CoverageStatus != api.ScanCoverageComplete {
-			t.Fatalf("receipt after B finished = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
-		}
+func testTwoFolderAFinishesWhileBWaiting(t *testing.T) {
+	const sast = "lycaon-sast"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
 	})
+	busyB := claimBusyScanner(t, f, "root-b", sast)
+	pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull", err)
 
-	t.Run("one_folder_failed", func(t *testing.T) {
-		f := newPassFixture(t, map[string][]string{
-			"root-a": {sast},
-			"root-b": {sast},
-		})
-		pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
-			scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
-		testutil.FailErr(t, "RequestFull", err)
+	claimedA, err := f.store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim A", err)
+	if claimedA.CanonicalPath != f.paths["root-a"] {
+		t.Fatalf("claimed %s, want root-a %s", claimedA.CanonicalPath, f.paths["root-a"])
+	}
+	_, err = f.store.Runs.MarkComplete(t.Context(), claimedA, &scanoutput.Result{})
+	testutil.FailErr(t, "complete A", err)
 
-		for range 2 {
-			claimed, err := f.store.Runs.ClaimNext(t.Context())
-			testutil.FailErr(t, "claim scan", err)
-			if claimed.CanonicalPath == f.paths["root-a"] {
-				_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{})
-				testutil.FailErr(t, "complete A", err)
-			} else {
-				_, err = f.store.Runs.FinalizeFailure(t.Context(), claimed, api.CodeScanStatusFailed, "SCAN_ENGINE_FAILED", "engine failed")
-				testutil.FailErr(t, "fail B", err)
-			}
+	if assessmentIsComplete(t, f.store, pass.ID) {
+		t.Fatal("security_assessments.is_complete = true while root-b has not started")
+	}
+	view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView while B waiting", err)
+	if view.CurrentID == pass.ID {
+		t.Fatalf("board promoted unfinished pass %s to CurrentID while root-b is waiting", pass.ID)
+	}
+	if view.LatestAttemptID != pass.ID {
+		t.Fatalf("LatestAttemptID = %q, want %q", view.LatestAttemptID, pass.ID)
+	}
+	if view.LatestSummary == nil || view.LatestSummary.Status == api.CodeScanStatusComplete || view.LatestSummary.CompletedAt != nil || view.LatestSummary.CoverageStatus != "" {
+		t.Fatalf("unfinished pass summary looks finished while B waiting: %+v", view.LatestSummary)
+	}
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
+	testutil.FailErr(t, "SecurityOverview(root-a) while B waiting", err)
+	if overviewA.Running == nil || overviewA.LastFull != nil {
+		t.Fatalf("overview while B waiting = running:%v lastFull:%v", overviewA.Running, overviewA.LastFull)
+	}
+	receipt := readPassReceipt(t, f.store, pass.ID)
+	if receipt.Status != api.CodeScanStatusPending {
+		t.Fatalf("receipt status while B waiting = %s, want pending", receipt.Status)
+	}
+	for _, row := range f.totals(t, pass.ID, "root-b") {
+		if row.ScopeComplete != 0 {
+			t.Fatalf("records root-b ScopeComplete = %d while waiting, want 0", row.ScopeComplete)
 		}
+	}
 
-		if assessmentIsComplete(t, f.store, pass.ID) {
-			t.Fatal("security_assessments.is_complete = true when root-b failed")
-		}
-		view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView with failed B", err)
-		if view.CurrentID == pass.ID {
-			t.Fatalf("board promoted failed pass %s to CurrentID", pass.ID)
-		}
-		if view.LatestSummary == nil || view.LatestSummary.Status != api.CodeScanStatusFailed || view.LatestSummary.CoverageStatus != api.ScanCoveragePartial {
-			t.Fatalf("failed pass summary = %+v, want status=failed coverage=partial", view.LatestSummary)
-		}
-		overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
-		testutil.FailErr(t, "SecurityOverview(root-a) with failed B", err)
-		if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
-			t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
-		}
-		receipt := readPassReceipt(t, f.store, pass.ID)
-		if receipt.Status != api.CodeScanStatusFailed || receipt.CoverageStatus != api.ScanCoveragePartial {
-			t.Fatalf("receipt with failed B = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
-		}
-		for _, row := range f.totals(t, pass.ID, "root-b") {
-			if row.ScopeComplete != 0 {
-				t.Fatalf("records root-b ScopeComplete = %d after failure, want 0", row.ScopeComplete)
-			}
-		}
+	releaseBusyScanner(t, f, busyB)
+	for range 8 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(t.Context())
+	}
+
+	if !assessmentIsComplete(t, f.store, pass.ID) {
+		t.Fatal("security_assessments.is_complete = false after B finished")
+	}
+	view, err = f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView after B finished", err)
+	if view.CurrentID != pass.ID || view.CurrentSummary == nil || view.CurrentSummary.Status != api.CodeScanStatusComplete || view.CurrentSummary.CoverageStatus != api.ScanCoverageComplete {
+		t.Fatalf("board after B finished = current:%q summary:%+v", view.CurrentID, view.CurrentSummary)
+	}
+	receipt = readPassReceipt(t, f.store, pass.ID)
+	if receipt.Status != api.CodeScanStatusComplete || receipt.CoverageStatus != api.ScanCoverageComplete {
+		t.Fatalf("receipt after B finished = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
+	}
+}
+
+func testTwoFolderOneFailed(t *testing.T) {
+	const sast = "lycaon-sast"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
 	})
+	pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull", err)
 
-	t.Run("one_folder_without_scanner", func(t *testing.T) {
-		const secrets = "lycaon-secrets"
-		f := newPassFixture(t, map[string][]string{
-			"root-a": {sast, secrets},
-			"root-b": {sast},
-		})
-		pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], nil, api.ScanTriggerManual,
-			scanbase.FullScanContext{
-				ProjectID:           passProject,
-				AdditionalRootPaths: []string{f.paths["root-b"]},
-				Categories:          []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecret},
-			})
-		testutil.FailErr(t, "RequestFull", err)
-		for range 8 {
-			completeCadenceScans(t, f.svc, f.store)
-			f.svc.Tick(t.Context())
+	for range 2 {
+		claimed, err := f.store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim scan", err)
+		if claimed.CanonicalPath == f.paths["root-a"] {
+			_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{})
+			testutil.FailErr(t, "complete A", err)
+		} else {
+			_, err = f.store.Runs.FinalizeFailure(t.Context(), claimed, api.CodeScanStatusFailed, "SCAN_ENGINE_FAILED", "engine failed")
+			testutil.FailErr(t, "fail B", err)
 		}
+	}
 
-		if assessmentIsComplete(t, f.store, pass.ID) {
-			t.Fatal("security_assessments.is_complete = true when root-b lacks a secrets scanner")
+	if assessmentIsComplete(t, f.store, pass.ID) {
+		t.Fatal("security_assessments.is_complete = true when root-b failed")
+	}
+	view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView with failed B", err)
+	if view.CurrentID == pass.ID {
+		t.Fatalf("board promoted failed pass %s to CurrentID", pass.ID)
+	}
+	if view.LatestSummary == nil || view.LatestSummary.Status != api.CodeScanStatusFailed || view.LatestSummary.CoverageStatus != api.ScanCoveragePartial {
+		t.Fatalf("failed pass summary = %+v, want status=failed coverage=partial", view.LatestSummary)
+	}
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
+	testutil.FailErr(t, "SecurityOverview(root-a) with failed B", err)
+	if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
+		t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
+	}
+	receipt := readPassReceipt(t, f.store, pass.ID)
+	if receipt.Status != api.CodeScanStatusFailed || receipt.CoverageStatus != api.ScanCoveragePartial {
+		t.Fatalf("receipt with failed B = status:%s coverage:%s", receipt.Status, receipt.CoverageStatus)
+	}
+	for _, row := range f.totals(t, pass.ID, "root-b") {
+		if row.ScopeComplete != 0 {
+			t.Fatalf("records root-b ScopeComplete = %d after failure, want 0", row.ScopeComplete)
 		}
-		view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView with uncovered root-b", err)
-		if view.CurrentID == pass.ID {
-			t.Fatalf("board promoted partially covered pass %s to CurrentID", pass.ID)
-		}
-		if view.LatestSummary == nil || view.LatestSummary.CoverageStatus != api.ScanCoveragePartial {
-			t.Fatalf("partially covered pass summary = %+v, want coverage=partial", view.LatestSummary)
-		}
-		overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
-		testutil.FailErr(t, "SecurityOverview(root-a)", err)
-		if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
-			t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
-		}
-		receipt := readPassReceipt(t, f.store, pass.ID)
-		if receipt.CoverageStatus != api.ScanCoveragePartial || len(receipt.UncoveredRoots) != 1 {
-			t.Fatalf("receipt = coverage:%s uncovered:%+v, want partial + 1 uncovered root", receipt.CoverageStatus, receipt.UncoveredRoots)
-		}
-		for _, row := range f.totals(t, pass.ID, "root-b") {
-			if row.ScopeComplete != 0 {
-				t.Fatalf("records root-b ScopeComplete = %d with missing category, want 0", row.ScopeComplete)
-			}
-		}
+	}
+}
+
+func testTwoFolderOneWithoutScanner(t *testing.T) {
+	const sast, secrets = "lycaon-sast", "lycaon-secrets"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast, secrets},
+		"root-b": {sast},
 	})
-
-	t.Run("two_complete_passes_compare_by_folder_and_scanner", func(t *testing.T) {
-		f := newPassFixture(t, map[string][]string{
-			"root-a": {sast},
-			"root-b": {sast},
+	pass, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], nil, api.ScanTriggerManual,
+		scanbase.FullScanContext{
+			ProjectID:           passProject,
+			AdditionalRootPaths: []string{f.paths["root-b"]},
+			Categories:          []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecret},
 		})
-		pass1, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
-			scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
-		testutil.FailErr(t, "RequestFull pass1", err)
-		for range 2 {
-			claimed, err := f.store.Runs.ClaimNext(t.Context())
-			testutil.FailErr(t, "claim pass1", err)
-			var res scanoutput.Result
-			if claimed.CanonicalPath == f.paths["root-a"] {
-				res.Findings = []api.SecurityFinding{findingstest.Finding("rule-a", api.FindingLevelHigh, "a1", "a.go", 10)}
-				res.FindingsCount = 1
-			}
-			_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &res)
-			testutil.FailErr(t, "complete pass1", err)
-		}
+	testutil.FailErr(t, "RequestFull", err)
+	for range 8 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(t.Context())
+	}
 
-		// Change a file in each folder so pass2 captures fresh snapshots and runs new scans.
-		for _, rootKey := range []string{"root-a", "root-b"} {
-			testutil.FailErr(t, "update "+rootKey, os.WriteFile(filepath.Join(f.paths[rootKey], "main.go"), []byte("package main\n// pass2\n"), 0o600))
+	if assessmentIsComplete(t, f.store, pass.ID) {
+		t.Fatal("security_assessments.is_complete = true when root-b lacks a secrets scanner")
+	}
+	view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView with uncovered root-b", err)
+	if view.CurrentID == pass.ID {
+		t.Fatalf("board promoted partially covered pass %s to CurrentID", pass.ID)
+	}
+	if view.LatestSummary == nil || view.LatestSummary.CoverageStatus != api.ScanCoveragePartial {
+		t.Fatalf("partially covered pass summary = %+v, want coverage=partial", view.LatestSummary)
+	}
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil)
+	testutil.FailErr(t, "SecurityOverview(root-a)", err)
+	if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
+		t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
+	}
+	receipt := readPassReceipt(t, f.store, pass.ID)
+	if receipt.CoverageStatus != api.ScanCoveragePartial || len(receipt.UncoveredRoots) != 1 {
+		t.Fatalf("receipt = coverage:%s uncovered:%+v, want partial + 1 uncovered root", receipt.CoverageStatus, receipt.UncoveredRoots)
+	}
+	for _, row := range f.totals(t, pass.ID, "root-b") {
+		if row.ScopeComplete != 0 {
+			t.Fatalf("records root-b ScopeComplete = %d with missing category, want 0", row.ScopeComplete)
 		}
-		pass2, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
-			scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
-		testutil.FailErr(t, "RequestFull pass2", err)
-		for range 2 {
-			claimed, err := f.store.Runs.ClaimNext(t.Context())
-			testutil.FailErr(t, "claim pass2", err)
-			var res scanoutput.Result
-			if claimed.CanonicalPath == f.paths["root-b"] {
-				res.Findings = []api.SecurityFinding{findingstest.Finding("rule-b", api.FindingLevelHigh, "b1", "b.go", 20)}
-				res.FindingsCount = 1
-			}
-			_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &res)
-			testutil.FailErr(t, "complete pass2", err)
-		}
+	}
+}
 
-		view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
-		testutil.FailErr(t, "AssessmentView after pass2", err)
-		if view.CurrentID != pass2.ID || view.PreviousID != pass1.ID {
-			t.Fatalf("view = current:%q previous:%q, want %q / %q", view.CurrentID, view.PreviousID, pass2.ID, pass1.ID)
-		}
-		coord := scanbase.NewCoordinator(f.store, nil, nil)
-		builder := &board.SnapshotBuilder{
-			Repo:        repotest.NewProvider(t),
-			Scans:       coord,
-			ScanCompare: coord,
-		}
-		snap, err := builder.Build(t.Context(), passProject, f.paths["root-a"], "sess-1", api.BoardDetailLevelCompact, nil)
-		testutil.FailErr(t, "board.Build", err)
-		if snap.Scans == nil || snap.Scans.Compare == nil {
-			t.Fatalf("board Scans.Compare = nil (scans=%+v), want per-(folder,scanner) comparison", snap.Scans)
-		}
-		if snap.Scans.Compare.NewCount != 1 || snap.Scans.Compare.ResolvedCount != 1 {
-			t.Fatalf("board Compare = %+v, want new=1 resolved=1 across both folders", snap.Scans.Compare)
-		}
+func testTwoFolderCompareByFolderAndScanner(t *testing.T) {
+	const sast = "lycaon-sast"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
 	})
+	pass1, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull pass1", err)
+	for range 2 {
+		claimed, err := f.store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim pass1", err)
+		var res scanoutput.Result
+		if claimed.CanonicalPath == f.paths["root-a"] {
+			res.Findings = []api.SecurityFinding{findingstest.Finding("rule-a", api.FindingLevelHigh, "a1", "a.go", 10)}
+			res.FindingsCount = 1
+		}
+		_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &res)
+		testutil.FailErr(t, "complete pass1", err)
+	}
+
+	// Change a file in each folder so pass2 captures fresh snapshots and runs new scans.
+	for _, rootKey := range []string{"root-a", "root-b"} {
+		testutil.FailErr(t, "update "+rootKey, os.WriteFile(filepath.Join(f.paths[rootKey], "main.go"), []byte("package main\n// pass2\n"), 0o600))
+	}
+	pass2, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull pass2", err)
+	for range 2 {
+		claimed, err := f.store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim pass2", err)
+		var res scanoutput.Result
+		if claimed.CanonicalPath == f.paths["root-b"] {
+			res.Findings = []api.SecurityFinding{findingstest.Finding("rule-b", api.FindingLevelHigh, "b1", "b.go", 20)}
+			res.FindingsCount = 1
+		}
+		_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &res)
+		testutil.FailErr(t, "complete pass2", err)
+	}
+
+	view, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView after pass2", err)
+	if view.CurrentID != pass2.ID || view.PreviousID != pass1.ID {
+		t.Fatalf("view = current:%q previous:%q, want %q / %q", view.CurrentID, view.PreviousID, pass2.ID, pass1.ID)
+	}
+	coord := scanbase.NewCoordinator(f.store, nil, nil)
+	builder := &board.SnapshotBuilder{
+		Repo:        repotest.NewProvider(t),
+		Scans:       coord,
+		ScanCompare: coord,
+	}
+	snap, err := builder.Build(t.Context(), passProject, f.paths["root-a"], "sess-1", api.BoardDetailLevelCompact, nil)
+	testutil.FailErr(t, "board.Build", err)
+	if snap.Scans == nil || snap.Scans.Compare == nil {
+		t.Fatalf("board Scans.Compare = nil (scans=%+v), want per-(folder,scanner) comparison", snap.Scans)
+	}
+	if snap.Scans.Compare.NewCount != 1 || snap.Scans.Compare.ResolvedCount != 1 {
+		t.Fatalf("board Compare = %+v, want new=1 resolved=1 across both folders", snap.Scans.Compare)
+	}
 }
