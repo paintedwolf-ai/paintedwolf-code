@@ -82,11 +82,18 @@ type RoundJob struct {
 // transaction that records the round.
 type JobInsert func(ctx context.Context, tx *sql.Tx) error
 
+// JobTxHooks inserts the round's worker job row and stages its outbox event
+// inside the workerrecords transaction that records the round.
+type JobTxHooks struct {
+	Insert   JobInsert
+	Announce JobInsert
+}
+
 // Enqueuer prepares and admits a round's job on the worker's child session,
 // then runs write with the prepared job id, execution target, and transactional
-// insert callback, returning the stored worker task (whether freshly written or
-// observed as an existing receipt when write was skipped).
-type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, insert JobInsert) error) (api.WorkerTask, error)
+// hooks, returning the stored worker task (whether freshly written or observed
+// as an existing receipt when write was skipped).
+type Enqueuer func(ctx context.Context, job RoundJob, write func(ctx context.Context, jobID, executionTarget string, hooks JobTxHooks) error) (api.WorkerTask, error)
 
 // AgentLane reports whether an agent writes, and whether it is known.
 type AgentLane func(agentType string) (write, ok bool)
@@ -228,7 +235,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		receipt Receipt
 		wrote   bool
 	)
-	stored, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, insert JobInsert) error {
+	if _, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope}, func(ctx context.Context, jobID, target string, hooks JobTxHooks) error {
 		res, err := s.Reader.Records.StartWorkerRound(ctx, workerrecords.StartWorkerRequest{
 			Actor:            actor,
 			RoundOp:          op,
@@ -237,7 +244,8 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 				JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
 				ReviewSubject: subject, AccountResultID: accountResultID,
 			},
-			InsertJob: insert,
+			InsertJob:   hooks.Insert,
+			AnnounceJob: hooks.Announce,
 		})
 		if err != nil {
 			return err
@@ -245,30 +253,18 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		receipt = s.startedReceipt(actor.SessionID, snap, *res.RoundStart)
 		wrote = true
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return Receipt{}, err
 	}
 	if !wrote {
-		if prior, ok, rErr := s.replay(ctx, actor, op, snap); rErr == nil && ok {
-			return prior, nil
+		prior, ok, err := s.replay(ctx, actor, op, snap)
+		if err != nil {
+			return Receipt{}, err
 		}
-		workerName := stored.WorkerName
-		if workerName == "" {
-			workerName = snap.Worker.Name
+		if !ok {
+			return Receipt{}, workerrecords.ErrOperationConflict
 		}
-		agentType := stored.AgentType
-		if agentType == "" {
-			agentType = w.AgentType
-		}
-		childSessionID := stored.ChildSessionID
-		if childSessionID == "" {
-			childSessionID = w.ChildSessionID
-		}
-		return Receipt{
-			Worker: workerName, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working,
-			Round: int64(stored.Round), JobID: stored.ID, ChildSessionID: childSessionID, AgentType: agentType,
-		}, nil
+		return prior, nil
 	}
 	return receipt, nil
 }

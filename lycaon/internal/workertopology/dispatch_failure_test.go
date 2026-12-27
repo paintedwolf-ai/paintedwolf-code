@@ -3,13 +3,18 @@ package workertopology_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/worker/jobstate"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -127,5 +132,85 @@ func TestDispatchUnitSameCallRetryAfterWriteFailureLeavesOneClaimableRound(t *te
 				t.Fatalf("%s: claimed job = %s, want %s", tc.name, claimed.ID, task.ID)
 			}
 		})
+	}
+}
+
+type failingTopologyOutbox struct {
+	base     jobstate.JobEventOutbox
+	failNext atomic.Bool
+	notifies atomic.Int32
+}
+
+func (o *failingTopologyOutbox) EnqueueTx(ctx context.Context, tx *sql.Tx, topic api.EventTopic, key events.PublishKey, data any) error {
+	if o.failNext.Load() {
+		return errors.New("simulated topology outbox failure")
+	}
+	return o.base.EnqueueTx(ctx, tx, topic, key, data)
+}
+
+func (o *failingTopologyOutbox) Notify() {
+	o.notifies.Add(1)
+	o.base.Notify()
+}
+
+func TestDispatchUnitStagesOutboxEventBeforeClaimAndRollsBackOnStagingFailure(t *testing.T) {
+	ctx := t.Context()
+	f := newCanceledRun(t, 2)
+	outbox := &failingTopologyOutbox{base: eventoutbox.New(f.sqlDB, nil)}
+	f.sql.SetEventOutbox(outbox)
+
+	readWorkerEvents := func() []api.WorkerEvent {
+		t.Helper()
+		rows, err := f.sqlDB.QueryContext(ctx, `SELECT data_json FROM event_outbox WHERE topic = 'worker' ORDER BY id`)
+		testutil.FailErr(t, "query worker outbox events", err)
+		defer func() { _ = rows.Close() }()
+		var evs []api.WorkerEvent
+		for rows.Next() {
+			var raw string
+			testutil.FailErr(t, "scan data_json", rows.Scan(&raw))
+			var ev api.WorkerEvent
+			testutil.FailErr(t, "unmarshal worker event", json.Unmarshal([]byte(raw), &ev))
+			evs = append(evs, ev)
+		}
+		testutil.FailErr(t, "iterate worker outbox events", rows.Err())
+		return evs
+	}
+
+	// 1. DispatchUnit stages the worker event BEFORE any claim and notifies on commit.
+	unit, err := f.rt.DispatchUnit(ctx, f.batch.ID, f.units[0].ID)
+	testutil.FailErr(t, "dispatch unit 0", err)
+	if outbox.notifies.Load() == 0 {
+		t.Fatal("outbox Notify was not called after DispatchUnit commit")
+	}
+	evs := readWorkerEvents()
+	if len(evs) != 1 {
+		t.Fatalf("worker outbox events after DispatchUnit = %d, want 1", len(evs))
+	}
+	if evs[0].WorkerID != unit.JobID || evs[0].WorkerRecordID != f.units[0].WorkerID || evs[0].Round != 1 || evs[0].Status != api.WorkerStatusPending {
+		t.Fatalf("DispatchUnit outbox event = %+v, want pending round 1 for job %s worker %s", evs[0], unit.JobID, f.units[0].WorkerID)
+	}
+
+	// 2. Replaying DispatchUnit must NOT stage an extra outbox event.
+	replayed, err := f.rt.DispatchUnit(ctx, f.batch.ID, f.units[0].ID)
+	testutil.FailErr(t, "replay DispatchUnit", err)
+	if replayed.JobID != unit.JobID {
+		t.Fatalf("replayed job = %s, want %s", replayed.JobID, unit.JobID)
+	}
+	if got := len(readWorkerEvents()); got != 1 {
+		t.Fatalf("worker outbox events after DispatchUnit replay = %d, want 1", got)
+	}
+
+	// 3. Outbox staging failure rolls back the entire DispatchUnit transaction.
+	outbox.failNext.Store(true)
+	_, err = f.rt.DispatchUnit(ctx, f.batch.ID, f.units[1].ID)
+	outbox.failNext.Store(false)
+	if err == nil {
+		t.Fatal("DispatchUnit succeeded despite outbox staging failure")
+	}
+	var jobCount, roundCount int
+	testutil.FailErr(t, "count worker jobs", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_jobs`).Scan(&jobCount))
+	testutil.FailErr(t, "count worker rounds", f.sqlDB.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_rounds`).Scan(&roundCount))
+	if jobCount != 1 || roundCount != 1 {
+		t.Fatalf("after failed DispatchUnit outbox staging: jobs=%d rounds=%d, want 1 and 1", jobCount, roundCount)
 	}
 }
