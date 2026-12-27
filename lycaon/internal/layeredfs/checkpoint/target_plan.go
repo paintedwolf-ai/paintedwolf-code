@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/confine"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
@@ -54,9 +56,11 @@ func FindSharedTargets(roots map[string]string, changes []PlannedChange) ([]Shar
 // project has. Two names are one place when the folders they go through take them for one. A target's
 // own last component is never followed, so a change to a link names the link.
 type targetPlan struct {
-	tree    *promotionTargets
-	names   *targetNames
-	rootIDs map[string]string
+	plane     confine.ControlPlane
+	locations map[string]string
+	tree      *promotionTargets
+	names     *targetNames
+	rootIDs   map[string]string
 	// outer is where a root lies in the nearest root around it, and inner is the way back.
 	outer map[string]layeredfs.QualifiedPath
 	inner places[string]
@@ -83,6 +87,7 @@ type currentFolder struct {
 // newTargetPlan names each root by the first ID that names its folder.
 func newTargetPlan(tree *promotionTargets) *targetPlan {
 	plan := &targetPlan{
+		plane: confine.CurrentControlPlane(), locations: map[string]string{},
 		tree: tree, names: newTargetNames(tree), rootIDs: map[string]string{}, outer: map[string]layeredfs.QualifiedPath{}, inner: places[string]{},
 		current: map[layeredfs.QualifiedPath]currentFolder{}, at: places[int]{}, removed: places[int]{},
 	}
@@ -102,8 +107,9 @@ func newTargetPlan(tree *promotionTargets) *targetPlan {
 	}
 	for _, id := range slices.Sorted(maps.Keys(tree.roots)) {
 		location := tree.roots[id]
-		if resolved, err := filepath.EvalSymlinks(location); err == nil {
+		if resolved, ok := fspath.CanonicalExistingPath(location); ok {
 			location = resolved
+			plan.locations[id] = resolved
 		}
 		if known, seen := at(location); seen {
 			plan.rootIDs[id] = known
@@ -371,7 +377,17 @@ func (p *targetPlan) locate(path layeredfs.QualifiedPath) (layeredfs.QualifiedPa
 		ahead = append(strings.Split(link, string(filepath.Separator)), ahead...)
 	}
 	target, err := p.spelled(layeredfs.QualifiedPath{RootID: rootID, Rel: filepath.Join(folder.Rel, filepath.Base(path.Rel))})
-	return p.innermost(target), err
+	if err != nil {
+		return path, err
+	}
+	target = p.innermost(target)
+	// Folder links and changes earlier in this plan determine the actual
+	// destination. A final link is itself the entry being replaced.
+	root, ok := p.locations[target.RootID]
+	if !ok || p.plane.Meets(filepath.Join(root, target.Rel)) {
+		return path, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, pathKey(path))
+	}
+	return target, nil
 }
 
 // innermost names a path by the innermost root around it. A root's own folder belongs to the root

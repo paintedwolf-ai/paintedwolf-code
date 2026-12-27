@@ -253,6 +253,8 @@ func ensurePrivateDirNodeLocked(c *Core, qpath QualifiedPath, attr EntryAttr) *p
 	c.state.noteNode(nid)
 	c.state.setPrivatePath(qpath, nid)
 	if attr.Layer != LayerPrivate {
+		node.flags.physicalCopyUp = true
+		node.initial = nodeInitialState{mode: attr.Mode, mtime: attr.ModTime, xattrs: cloneXattrs(attr.Xattrs), originPath: &qpath}
 		recordOriginLocked(c, node, attr.NodeID)
 	}
 	return node
