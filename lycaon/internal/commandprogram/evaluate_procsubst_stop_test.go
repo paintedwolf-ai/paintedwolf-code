@@ -57,6 +57,12 @@ func (d *procSubstTestDispatch) handle(ctx context.Context, req OperationRequest
 	return res, err, true
 }
 
+type testExecutorClosure struct{ err error }
+
+func (e testExecutorClosure) Error() string                   { return e.err.Error() }
+func (e testExecutorClosure) Unwrap() error                   { return e.err }
+func (e testExecutorClosure) ExpectedConsumerClosure() bool   { return true }
+
 func openFirstProcSubst(req OperationRequest) (io.ReadCloser, error) {
 	if len(req.Argv) < 2 {
 		return nil, fmt.Errorf("missing process substitution argument")
@@ -243,7 +249,7 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 				<-holding
 				<-outerClosed
 				if _, err := io.WriteString(streams.Output, "more\n"); err != nil {
-					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: err}
 				}
 				return completedOutcome(0), nil
 			},
@@ -353,7 +359,7 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 				<-holding
 				<-readerDone
 				if _, err := io.WriteString(streams.Output, "more\n"); err != nil {
-					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, testExecutorClosure{err: err}
 				}
 				return completedOutcome(0), nil
 			},

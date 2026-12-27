@@ -234,7 +234,7 @@ func (g *frame) stage(ctx context.Context, s commandsurface.Statement) stageResu
 	var redirects []*descriptorScope
 	g.pipelineRedirects = &redirects
 	_, err := g.statement(ctx, s)
-	if errors.Is(err, ErrConsumerClosed) && g.producerPipe != nil && g.producerPipe.Completion().Termination == StreamConsumerClosed {
+	if consumerClosedStream(g.producerPipe, err) {
 		err = nil
 	}
 	if trapErr := runExitTrap(ctx, g, err); trapErr != nil && err == nil {
