@@ -83,10 +83,12 @@ func exerciseScope(t *testing.T, kind string, stop int, outcome string) int {
 		}
 		return nil
 	}}
-	tx, err := BeginTransaction(cfg)
-	testutil.FailErr(t, "begin", err)
-	defer tx.targets.releaseRoots()
+	var tx *Transaction
+	var err error
 	apply := func() {
+		tx, err = BeginTransaction(cfg)
+		testutil.FailErr(t, "begin", err)
+		defer tx.targets.releaseRoots()
 		testutil.FailErr(t, "apply", tx.ApplyChanges(t.Context(), map[string]string{"primary": root}, changes))
 	}
 	if stop > 0 {
