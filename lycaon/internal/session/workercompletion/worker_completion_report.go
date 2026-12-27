@@ -363,7 +363,7 @@ func compileEvidenceObligations(proof WorkerCompletionProof) []EvidenceObligatio
 		return []EvidenceObligation{obligation}
 	}
 	failed := false
-	for _, receipt := range currentValidationReceipts(proof) {
+	for _, receipt := range proof.CurrentValidationReceipts() {
 		if receipt.Tool != toolcontract.ToolCompleteLeg && receipt.Verdict != api.SourceVerdictPassed {
 			failed = true
 			continue

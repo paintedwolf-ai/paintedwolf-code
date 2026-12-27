@@ -26,7 +26,8 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 	return latest, byCall
 }
 
-func currentValidationReceipts(proof WorkerCompletionProof) []WorkerInvocationReceipt {
+// CurrentValidationReceipts returns the latest eligible checks of this exact source.
+func (proof WorkerCompletionProof) CurrentValidationReceipts() []WorkerInvocationReceipt {
 	if proof.SourceRevision == "" || proof.SourceRootDigest == "" {
 		return nil
 	}
@@ -44,7 +45,7 @@ func currentValidationReceipts(proof WorkerCompletionProof) []WorkerInvocationRe
 // WithObservationFreshness verifies the current result of each selected check.
 // A stale result still supersedes prior attempts. Keep all retained receipts intact.
 func (proof WorkerCompletionProof) WithObservationFreshness(fresh func(string) bool) WorkerCompletionProof {
-	for _, receipt := range currentValidationReceipts(proof) {
+	for _, receipt := range proof.CurrentValidationReceipts() {
 		if receipt.Verdict == api.SourceVerdictPassed &&
 			(receipt.CheckID == "" || !fresh(receipt.CheckID)) {
 			proof.Verification = &verification.Assessment{
