@@ -153,3 +153,32 @@ func TestInventoryCountsFilesNotFolders(t *testing.T) {
 		t.Fatalf("inventory = present %v, %d bytes; want present, 5 bytes", present, bytes)
 	}
 }
+
+func TestReclaimKeepsTheExactFolderHeld(t *testing.T) {
+	f := scratch.New(t.TempDir())
+	const name = "abcdefghij"
+	dirs, err := f.Ensure(name)
+	testutil.FailErr(t, "create live folders", err)
+	testutil.FailErr(t, "create live database", f.CreateDatabase(name))
+	paths := []string{dirs.Scratch, dirs.Output, dirs.Database}
+	for _, dir := range paths {
+		testutil.FailErr(t, "write live file", os.WriteFile(filepath.Join(dir, "live"), []byte(name), 0o600))
+		testutil.FailErr(t, "create unowned neighbor", os.Mkdir(filepath.Join(filepath.Dir(dir), " "+name), 0o700))
+	}
+	hold := func(id string) (func(), bool) {
+		if id == name {
+			return nil, false
+		}
+		return func() {}, true
+	}
+	for _, area := range []scratch.Area{scratch.WorkFiles, scratch.Investigations} {
+		if _, err := f.Reclaim(t.Context(), area, hold); err != nil && !errors.Is(err, scratch.ErrInvalidSessionID) {
+			t.Fatalf("reclaim: %v", err)
+		}
+	}
+	for _, dir := range paths {
+		if b, err := os.ReadFile(filepath.Join(dir, "live")); err != nil || string(b) != name {
+			t.Errorf("lost held file under %s: %q %v", dir, b, err)
+		}
+	}
+}
