@@ -73,7 +73,7 @@ func TestXargsParallelAdmissionAndDelivery(t *testing.T) {
 				if tc.refused {
 					b.second, b.cause = stop, denied
 				}
-				h.nested = b
+				request.Nested = b
 				builtin := h.owners.Builtins(h.ports())["xargs"]
 				reader, writer := io.Pipe()
 				var stderr bytes.Buffer
