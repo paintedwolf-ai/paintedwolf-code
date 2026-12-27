@@ -201,11 +201,13 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 // noteIncomplete tells the program that its cursor read an incomplete record
 // source, and counts each such cursor once whether or not the program looks.
 func (s *workspaceSession) noteIncomplete(reply *workspaceReply, c *shell.Cursor) {
-	if c == nil || !c.Incomplete() {
+	if c == nil {
 		return
 	}
-	reply.Incomplete = true
-	if s.partialCursor != c {
+	if reply.page.data == nil {
+		reply.Incomplete = c.Incomplete()
+	}
+	if reply.Incomplete && s.partialCursor != c {
 		s.partialCursor = c
 		s.usage.Partial++
 	}
@@ -352,12 +354,18 @@ func (s *workspaceSession) replyLimit() int {
 func (s *workspaceSession) fetch(count int) (workspaceReply, *shell.Cursor, error) {
 	c := s.cursor
 	var out workspaceReply
+	limit := s.replyLimit()
+	warning, err := (workspaceReply{Incomplete: true}).pageEnd()
+	if err != nil {
+		return out, c.Cursor, err
+	}
 	for out.page.count < count {
 		row, err := c.nextRow()
 		if err != nil {
 			return out, c.Cursor, err
 		}
-		fits, err := out.page.add(row, c.Incomplete(), s.replyLimit())
+		out.Incomplete = c.Incomplete()
+		fits, err := out.addRow(row, limit)
 		if err != nil {
 			return out, c.Cursor, err
 		}
@@ -371,8 +379,13 @@ func (s *workspaceSession) fetch(count int) (workspaceReply, *shell.Cursor, erro
 			}
 			break
 		}
-		if row == nil {
+		if out.Done {
 			s.cursor = nil
+			break
+		}
+		// Do not advance if we could not tell the guest about a gap
+		// discovered on that step. The accepted row still fits as is.
+		if len(out.page.data)+len(warning) > limit {
 			break
 		}
 	}

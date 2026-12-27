@@ -47,37 +47,45 @@ type workspaceReply struct {
 	page workspacePage
 }
 
-// A page accepts whole encoded rows. Keep the closing fields separate so
-// that even the last row may fill the page exactly. In that case the guest
-// learns it reached the end on its next fetch.
+// Only the rows are buffered. A step that reaches the end or spills a row
+// to the next page can still change what we know about this page.
 type workspacePage struct {
-	data, end []byte
-	count     int
+	data  []byte
+	count int
 }
 
-func (p *workspacePage) add(row []byte, incomplete bool, limit int) (bool, error) {
+func (r workspaceReply) pageEnd() ([]byte, error) {
+	if !r.Done && !r.Incomplete {
+		return []byte("]}"), nil
+	}
+	meta, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	// Close the array and append the remaining object fields.
+	return append([]byte("],"), meta[1:]...), nil
+}
+
+func (r *workspaceReply) addRow(row []byte, limit int) (bool, error) {
+	p := &r.page
 	if p.data == nil {
 		p.data = []byte(`{"rows":[`)
 	}
-	end := []byte("]}")
-	if row == nil || incomplete {
-		meta, err := json.Marshal(workspaceReply{Done: row == nil, Incomplete: incomplete})
-		if err != nil {
-			return false, err
-		}
-		// Close the array and append the remaining object fields.
-		end = append([]byte("],"), meta[1:]...)
+	r.Done = row == nil
+	end, err := r.pageEnd()
+	if err != nil {
+		return false, err
 	}
 	separator := ""
 	if p.count > 0 && row != nil {
 		separator = ","
 	}
 	if len(p.data)+len(separator)+len(row)+len(end) > limit {
+		r.Done = false // The guest can fetch the end marker separately.
 		return false, nil
 	}
 	p.data = append(p.data, separator...)
 	p.data = append(p.data, row...)
-	p.end = end
 	if row != nil {
 		p.count++
 	}
@@ -86,10 +94,11 @@ func (p *workspacePage) add(row []byte, incomplete bool, limit int) (bool, error
 
 func (r workspaceReply) encode(limit int) ([]byte, bool) {
 	if r.page.data != nil {
-		if r.page.end == nil { // Even an empty page could not admit the first item.
+		if r.page.count == 0 && !r.Done {
 			return nil, false
 		}
-		return append(r.page.data, r.page.end...), true
+		end, err := r.pageEnd()
+		return append(r.page.data, end...), err == nil
 	}
 	data, err := json.Marshal(r)
 	return data, err == nil && len(data) <= limit
