@@ -79,4 +79,24 @@ describe("MoveToProjectDialog", () => {
       composer.remove();
     }
   });
+
+  it("preserves a trailing space in the picked destination folder", async () => {
+    const onSubmit = vi.fn();
+    const onPickFolder = vi.fn().mockResolvedValue("/code/work ");
+    const { getByTestId } = render(() => (
+      <MoveToProjectDialog
+        open
+        onPickFolder={onPickFolder}
+        onSubmit={onSubmit}
+        onClose={vi.fn()}
+      />
+    ));
+
+    fireEvent.click(getByTestId("move-project-choose"));
+    await waitFor(() =>
+      expect((getByTestId("move-project-submit") as HTMLButtonElement).disabled).toBe(false),
+    );
+    fireEvent.click(getByTestId("move-project-submit"));
+    expect(onSubmit).toHaveBeenCalledWith({ rootPath: "/code/work ", initGit: true });
+  });
 });

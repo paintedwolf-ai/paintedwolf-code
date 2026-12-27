@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { CloneRepoDialog } from "./CloneRepoDialog.tsx";
 
 describe("CloneRepoDialog", () => {
-  it("requires a URL and selected folder, then submits trimmed values", async () => {
+  it("requires a URL and selected folder, trims the URL, and keeps the picked folder exact", async () => {
     const onPickParent = vi.fn<() => Promise<string | null>>()
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(" /projects ");
@@ -30,7 +30,7 @@ describe("CloneRepoDialog", () => {
     fireEvent.click(submit);
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
       url: "https://example.com/repo.git",
-      parentDir: "/projects",
+      parentDir: " /projects ",
     });
   });
 
@@ -56,5 +56,25 @@ describe("CloneRepoDialog", () => {
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(backdrop);
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("preserves a trailing space in the picked parent folder", async () => {
+    const onPickParent = vi.fn<() => Promise<string | null>>().mockResolvedValueOnce("/projects/work ");
+    const onSubmit = vi.fn();
+    render(() => (
+      <CloneRepoDialog open onPickParent={onPickParent} onSubmit={onSubmit} onClose={vi.fn()} />
+    ));
+
+    flush(() => fireEvent.input(screen.getByLabelText("Repository URL"), {
+      target: { value: " https://example.com/repo.git " },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose…" }));
+    const submit = screen.getByTestId<HTMLButtonElement>("clone-repo-submit");
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith({
+      url: "https://example.com/repo.git",
+      parentDir: "/projects/work ",
+    });
   });
 });
