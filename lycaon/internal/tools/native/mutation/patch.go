@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/patchapply"
-	"github.com/lycaon/lycaon/internal/tools/projectpaths"
 )
 
 // patchSection is one file section bound to its targets and computed result.
@@ -78,11 +77,6 @@ func runPatch(inv *invocation) error {
 		}
 		section, err := inv.bindPatchSection(file, dir, operands, strip, stripSet)
 		if err != nil {
-			var failure *projectpaths.UtilityError
-			if errors.As(err, &failure) {
-				inv.fail(failure.Operand, failure.Message)
-				return nil
-			}
 			return err
 		}
 		sections = append(sections, section)

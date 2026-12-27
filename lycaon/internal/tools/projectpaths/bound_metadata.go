@@ -215,6 +215,12 @@ func (p BoundPath) Stat(follow bool) (fseffect.EntryStat, error) {
 	return st, err
 }
 
+// Lookup distinguishes a missing entry from a failed attempt to inspect it.
+// Use the existing binding when a write destination has already been admitted.
+func (p BoundPath) Lookup(follow bool) (fseffect.EntryStat, bool, error) {
+	return p.stat(follow, true)
+}
+
 func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	if settingsoverlay.IsRecoveryRelPath(p.Resolved.ScopeRel) || settingsoverlay.HasRecoverySegment(p.Resolved.Abs) || settingsoverlay.IsRecoveryOnlyDir(p.Resolved.Abs) {
 		if lookup {
@@ -243,7 +249,7 @@ func (p BoundPath) stat(follow, lookup bool) (fseffect.EntryStat, bool, error) {
 	}
 	st, err := root.Stat(p.exactRelative, follow, admit)
 	if err != nil {
-		if lookup && !reached && missingComponent(err) {
+		if lookup && !reached && errors.Is(err, fs.ErrNotExist) {
 			return fseffect.EntryStat{}, false, nil
 		}
 		return fseffect.EntryStat{}, false, PathOperationError(p.Resolved.DisplayPath, err)

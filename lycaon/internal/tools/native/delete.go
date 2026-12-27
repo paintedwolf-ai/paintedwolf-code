@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/fseffect"
@@ -43,11 +44,12 @@ type DeleteTool struct {
 // as one reviewed, recoverable operation. A tree exceeding the history
 // owner's recovery byte quota requires explicit permanent-removal review. Force skips operands that do not exist.
 type DeleteInput struct {
-	Memory    *toolcontract.ProgramMemory `json:"-"`
-	Paths     []string
-	FilesOnly bool
-	Recursive bool
-	Force     bool
+	Memory          *toolcontract.ProgramMemory `json:"-"`
+	Paths           []string
+	FilesOnly       bool
+	DirectoriesOnly bool
+	Recursive       bool
+	Force           bool
 }
 
 // DeleteResult lists removed entries in removal order, including the entries
@@ -88,6 +90,9 @@ func (t *DeleteTool) Delete(ctx context.Context, in DeleteInput, tctx tools.Tool
 				return result, &toolrejection.ToolReject{Code: policycode.DeleteNotFound, Data: map[string]any{"path": relSlash}}
 			}
 			return result, fmt.Errorf("delete %s: %w", path, err)
+		}
+		if in.DirectoriesOnly && !info.IsDir() {
+			return result, syscall.ENOTDIR
 		}
 		if info.IsDir() {
 			if in.FilesOnly {
