@@ -8,6 +8,7 @@ import (
 	"github.com/lycaon/lycaon/internal/packboard"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -67,7 +68,7 @@ func BuildBoardView(snapshot *api.BoardSnapshot, sessionID string, level api.Boa
 		view.ActiveWorkflowRun = snap.ActiveWorkflowRun
 	}
 	if level == api.BoardDetailLevelForensic && len(tasks) > 0 {
-		forensic := append([]api.WorkerTask(nil), tasks...)
+		forensic := workerresults.PublicTasks(tasks)
 		for i := range forensic {
 			forensic[i].WorkspaceRoot = "" // pack_board omits the absolute branch root
 		}

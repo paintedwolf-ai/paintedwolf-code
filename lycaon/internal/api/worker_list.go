@@ -79,7 +79,7 @@ func (s *Workers) handleListWorkers(w http.ResponseWriter, r *http.Request) {
 		s.responses.InternalError(w, r, err)
 		return
 	}
-	httpio.WriteJSON(w, http.StatusOK, wire.WorkerListResponse{Workers: page.Workers, NextCursor: page.NextCursor})
+	httpio.WriteJSON(w, http.StatusOK, wire.WorkerListResponse{Workers: workerresults.PublicTasks(page.Workers), NextCursor: page.NextCursor})
 }
 
 func (s *Workers) handleWorkerHistory(w http.ResponseWriter, r *http.Request) {
@@ -299,7 +299,7 @@ func (s *Workers) projectHistoryRound(ctx context.Context, actor workerrecords.A
 	if s.tasks != nil {
 		if task, ok := s.tasks.Get(r.JobID); ok && task != nil {
 			out.Status = task.Status
-			out.Result = task.Result
+			out.Result = workerresults.PublicResult(task.Result)
 			out.Failure = task.Failure
 			if strings.TrimSpace(task.ParentSessionID) != "" {
 				parentSessionID = task.ParentSessionID

@@ -198,6 +198,7 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		if status == wire.WorkerStatusComplete {
 			res = &wire.WorkerResult{
 				Status:           "complete",
+				ChangeReport:     &wire.WorkerChangeReport{ChangedPaths: []string{"retry.go"}, SourceRevision: "revision", SourceRootDigest: "root"},
 				CompletionReport: &wire.WorkerCompletionReport{LegStatus: "complete"},
 			}
 		}
@@ -278,6 +279,32 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 	})
 	testutil.FailErr(t, "append worker message", err)
 
+	checkReport := func(result *wire.WorkerResult) {
+		t.Helper()
+		if result == nil || result.ChangeReport == nil {
+			t.Fatal("missing worker report")
+		}
+		r := result.ChangeReport
+		if len(r.ChangedPaths) != 1 || r.ChangedPaths[0] != "retry.go" || r.SourceRevision != "" || r.SourceRootDigest != "" {
+			t.Fatalf("public worker report = %+v", r)
+		}
+	}
+	req := newAuthedRequest(http.MethodGet, "/v1/workers?project_id="+env.projectID+"&session_id="+env.sessionID, nil)
+	list := httptest.NewRecorder()
+	env.srv.ServeHTTP(list, req)
+	var jobs wire.WorkerListResponse
+	testutil.FailErr(t, "decode worker list", json.Unmarshal(list.Body.Bytes(), &jobs))
+	found := false
+	for _, job := range jobs.Workers {
+		if job.ID == job1 {
+			checkReport(job.Result)
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("worker %s missing from response %d", job1, list.Code)
+	}
+
 	for _, target := range []string{job1, created.WorkerID, env.childID} {
 		rec, page := env.getHistory(t, url.Values{
 			"project_id": {env.projectID},
@@ -289,6 +316,12 @@ func TestGetWorkerHistoryProjectsRoundsMessagesAndPreservesUnread(t *testing.T) 
 		}
 		if page.WorkerID != created.WorkerID || page.Name != "scout" || len(page.Rounds) != 3 || len(page.Messages) != 5 {
 			t.Fatalf("target %s history = %+v", target, page)
+		}
+		checkReport(page.Rounds[0].Result)
+		stored, ok := env.tasks.Get(job1)
+		if !ok || stored.Result == nil || stored.Result.ChangeReport == nil ||
+			stored.Result.ChangeReport.SourceRevision != "revision" || stored.Result.ChangeReport.SourceRootDigest != "root" {
+			t.Fatal("worker verification identity missing from storage")
 		}
 		// Each round carries the brief it was admitted with; the record carries the standing one.
 		if page.Brief != "Fix retry backoff and its zero-duration floor" ||

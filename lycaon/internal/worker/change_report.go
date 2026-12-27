@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workerops"
@@ -72,13 +72,12 @@ func (deps ChangeReportDeps) messages(ctx context.Context, sessionID string) []a
 // BuildChangeReport compiles a worker's host-observed changes.
 func BuildChangeReport(ctx context.Context, task api.WorkerTask, deps ChangeReportDeps) api.WorkerChangeReport {
 	childMessages := deps.messages(ctx, task.ChildSessionID)
-	revision, rootDigest := invocation.SourceRevisionForRoot(task.WorkspaceRoot)
 	entries, inspectErr := session.InspectOverlayChangedEntries(ctx, &task, nil, "")
 	proof, summaryErr := workercompletion.BuildWorkerCompletionProofWithEntries(
 		childMessages,
 		entries,
 		taskSuggestedPaths(&task),
-		workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest},
+		workercompletion.SourceRevision{},
 	)
 	if summaryErr != nil {
 		inspectErr = summaryErr
@@ -156,12 +155,9 @@ func RegisterWorkerCancelTool(reg *tools.DefaultRegistry, deps CancelToolDeps) e
 			if !out.Status.IsTerminal() {
 				outcome = api.ActionResultOutcomeCancellationRequested
 			}
-			// Settlement hashes belong to the host's verification record.
-			out.Report.SourceRevision, out.Report.SourceRootDigest = "", ""
-			if out.Result.ChangeReport != nil {
-				out.Result.ChangeReport = &out.Report
-			}
-			result["status"], result["change_report"], result["result"] = out.Status, out.Report, out.Result
+			result["status"] = out.Status
+			result["change_report"] = workerresults.PublicReport(out.Report)
+			result["result"] = workerresults.PublicResult(&out.Result)
 			return nil
 		}
 		stop, err := deps.Workers.Stop(ctx, coordinatorActor(tctx), op, name, reason, cancel)
