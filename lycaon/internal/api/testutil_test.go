@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -156,15 +155,11 @@ func stopBackgroundOnCleanup(t *testing.T, srv *Server) {
 		http.DefaultClient.CloseIdleConnections()
 		srv.StopBackground(t.Context())
 		drainBackground(t, srv)
-		if _, released := sourcesReleased.LoadOrStore(srv, struct{}{}); !released {
+		srv.ReleaseSourcesOnce(func() {
 			releaseProjectSources(t, srv)
-		}
+		})
 	})
 }
-
-// sourcesReleased lets only a server's first teardown release its sources,
-// while every registry it was given is still open.
-var sourcesReleased sync.Map
 
 // releaseProjectSources releases the process-wide source watches and catalog
 // trees as project deletion does; left bound, they write under removed TempDirs

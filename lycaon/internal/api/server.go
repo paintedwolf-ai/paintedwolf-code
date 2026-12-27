@@ -88,7 +88,8 @@ type Server struct {
 	apiToken       string
 	rateLimits     *rateLimitState
 	recovery       *recoveryState
-	restorePending atomic.Bool
+	restorePending  atomic.Bool
+	sourcesReleased atomic.Bool
 	Search         searchadmin.Handler
 	sessionStore   sessionstore.SessionRepository
 	peopleStore    *peoplestore.Store
