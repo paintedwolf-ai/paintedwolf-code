@@ -44,6 +44,9 @@ x-paintedwolf-reasons:
     execution:
       cause: A statement failed while it ran.
       fix: Report the failed step and any confirmed effects.
+    uncommitted_transaction:
+      cause: The input ended with an open transaction. SQLite rolled back its unsaved changes.
+      fix: End the transaction with `COMMIT` to save its changes or `ROLLBACK` to discard them.
     busy:
       cause: Another operation was using the database.
       fix: "{% if not paintedwolf.database_commits %}Run it again when that operation finishes.{% endif %}"
@@ -97,6 +100,19 @@ x-paintedwolf-scenarios:
       database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
       program_effects_final: true
       program_completed_effects: 0
+      program_uncertain_effects: 0
+  - id: uncommitted-transaction
+    vars:
+      tool: command
+      database_reason: uncommitted_transaction
+      database_line: 3
+      database_text: '`INSERT INTO notes VALUES (2)`'
+      database_commits: 1
+      database_generation: 4
+      database_resume_line: 2
+      database_resume_text: '`BEGIN`'
+      program_effects_final: true
+      program_completed_effects: 1
       program_uncertain_effects: 0
   - id: after-completed-effects
     vars:
