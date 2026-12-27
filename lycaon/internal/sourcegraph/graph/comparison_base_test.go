@@ -66,12 +66,17 @@ func TestCompareClassifiesBaseErrorsAndDoesNotCacheFailures(t *testing.T) {
 		h.baseFn = func(_ context.Context) (View, error) {
 			return newWorkingBase(h.id), nil
 		}
-		snap, err := src.Load(t.Context(), []string{"changes"})
+		snap, err := src.Load(t.Context(), []string{"changes", "comparison"})
 		if err != nil {
 			t.Fatalf("retry Load(changes): %v", err)
 		}
-		if got := comparisonReasons(snap.Tables["diagnostics"]); len(got) != 0 {
-			t.Fatalf("retry diagnostics = %v, want none", got)
+		for _, reason := range comparisonReasons(snap.Tables["diagnostics"]) {
+			if slices.Contains([]string{"history_unavailable", "history_withheld", "resource_limit", "history_read_failed"}, reason) {
+				t.Fatalf("retry diagnostics still reported base failure %q: %v", reason, snap.Tables["diagnostics"])
+			}
+		}
+		if len(snap.Tables["comparison"]) != 1 || snap.Tables["comparison"][0][0] != "base-snap" {
+			t.Fatalf("retry comparison = %v, want base-snap row", snap.Tables["comparison"])
 		}
 		if len(snap.Tables["changes"]) != 1 || snap.Tables["changes"][0][1] != "modified" || snap.Tables["changes"][0][2] != "a.f" {
 			t.Fatalf("retry changes = %v, want single modified a.f", snap.Tables["changes"])
