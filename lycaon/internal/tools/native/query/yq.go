@@ -153,37 +153,27 @@ func yqOption(inv *invocation, key, fallback string) string {
 // Explicit path syntax is a file identity before path authority is checked;
 // otherwise yq's existing regular-file rule distinguishes a bare filename
 // from an expression. Null input takes the first operand as an expression.
-func yqImplicitFile(ctx context.Context, paths *projectpaths.ProgramPaths, argv commandprogram.BoundArgv, field commandprogram.Field) bool {
+func yqImplicitFile(ctx context.Context, paths *projectpaths.ProgramPaths, argv commandprogram.BoundArgv, field commandprogram.Field) (bool, error) {
 	if _, nullInput := argv.Last("-n"); nullInput {
-		return false
+		return false, nil
 	}
 	operand := field.Value
 	if projectpaths.MissingDatabaseNamespace(field) || projectpaths.DatabaseAddress(paths, operand) {
-		return true
+		return true, nil
 	}
 	if filepath.IsAbs(operand) || strings.HasPrefix(operand, "./") || strings.HasPrefix(operand, "../") || operand == "@scratch" || strings.HasPrefix(operand, "@scratch/") {
-		return true
+		return true, nil
 	}
-	return regularYqFile(ctx, paths, operand)
-}
-
-// regularYqFile is yq's maybeFile for an unmarked first operand. It runs
-// before admission, so only a name inside the attached roots is inspected; one
-// that resolves beyond them is a file for admission to review, never statted.
-func regularYqFile(ctx context.Context, paths *projectpaths.ProgramPaths, operand string) bool {
-	bound, err := paths.Bind(ctx, operand, false)
+	stat, found, err := paths.LookupOperand(ctx, operand)
 	if err != nil {
+		if _, edit := argv.Last("-i"); edit {
+			return false, err
+		}
+		// Read-only queries send outside paths to admission for review.
 		reject := toolrejection.AsToolReject(err)
-		return reject != nil && reject.Code == policycode.SurveyPathEscape
+		return reject != nil && reject.Code == policycode.SurveyPathEscape, nil
 	}
-	if bound.Null {
-		return false
-	}
-	if bound.Resolved.External {
-		return true
-	}
-	stat, err := bound.Stat(true)
-	return err == nil && stat.Mode.IsRegular()
+	return found && stat.Mode.IsRegular(), nil
 }
 
 // fail reports an ordinary yq error; typed refusals and interruption stop

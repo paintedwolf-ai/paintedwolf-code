@@ -226,9 +226,8 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			tool, _ := queryOwners.Operation(name)
 			owners.Natives[name] = command.NativeOperation{Tool: tool, SelectMode: func(_ context.Context, argv commandprogram.Fields) (string, bool) {
 				return queryOwners.SelectMode(argv)
-			}, Prepare: func(_ context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
-				//nolint:contextcheck // Query target preparation uses the bound ProgramPaths frame context.
-				prepared, err := queryOwners.Prepare(query.Program{Paths: frame}, request)
+			}, Prepare: func(ctx context.Context, frame *projectpaths.ProgramPaths, _ commandprogram.Dispatch, request commandprogram.OperationRequest) (command.NativePrepared, error) {
+				prepared, err := queryOwners.Prepare(ctx, query.Program{Paths: frame}, request)
 				if err != nil {
 					return command.NativePrepared{}, err
 				}
