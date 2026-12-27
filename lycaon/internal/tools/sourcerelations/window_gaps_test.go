@@ -166,7 +166,7 @@ func TestAllFourHistoryTablesReportCommandStartedDuringRead(t *testing.T) {
 }
 
 func TestWindowGapsCountsFailureInEitherObservation(t *testing.T) {
-	store, _, _, tctx := newLedgerFixture(t)
+	_, _, _, tctx := newLedgerFixture(t)
 	ctx := t.Context()
 
 	cases := []struct {
