@@ -13,6 +13,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -20,12 +21,14 @@ import (
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/verification"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
@@ -426,17 +429,24 @@ func (f *layeredWorkerFixture) verifyRetainedAfterRestart(t *testing.T, got *api
 
 func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 	for _, tc := range []struct {
-		end   api.WorkerStatus
-		fault string
+		end    api.WorkerStatus
+		fault  string
+		checks string
 	}{
-		{api.WorkerStatusComplete, ""},
-		{api.WorkerStatusFailed, ""},
-		{api.WorkerStatusCanceled, ""},
-		{api.WorkerStatusFailed, "save"},
-		{api.WorkerStatusCanceled, "save"},
-		{api.WorkerStatusFailed, "inspection"},
+		{api.WorkerStatusComplete, "", "none"},
+		{api.WorkerStatusComplete, "", "invocation"},
+		{api.WorkerStatusComplete, "", "ledger"},
+		{api.WorkerStatusComplete, "", "other job"},
+		{api.WorkerStatusComplete, "", "late"},
+		{api.WorkerStatusComplete, "", "duplicate"},
+		{api.WorkerStatusComplete, "", "unreadable"},
+		{api.WorkerStatusFailed, "", "invocation"},
+		{api.WorkerStatusCanceled, "", "invocation"},
+		{api.WorkerStatusFailed, "save", "invocation"},
+		{api.WorkerStatusCanceled, "save", "invocation"},
+		{api.WorkerStatusFailed, "inspection", "invocation"},
 	} {
-		t.Run(string(tc.end)+"/"+tc.fault, func(t *testing.T) {
+		t.Run(string(tc.end)+"/"+tc.checks+"/"+tc.fault, func(t *testing.T) {
 			ctx := t.Context()
 			selector := platform.NewSelector(platform.Config{})
 			selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
@@ -450,7 +460,11 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 			host.Workers.Summaries.SetTasks(f.queue.reads)
 			host.Workers.Results.SetWorkers(f.queue.reads)
+			host.Verification.SetDataDir(t.TempDir())
+			host.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+			surveys := 0
 			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+				surveys++
 				if tc.fault != "" {
 					return "incomplete", ""
 				}
@@ -458,6 +472,43 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			})
 			f.queue.Branches.SetSettledRevision(host.Verification.SettledRevision)
 			task := f.claimForDelivery(t, repos)
+			child, err := repos.Sessions.Get(ctx, task.ChildSessionID)
+			testutil.FailErr(t, "load child", err)
+			record := func() {
+				host.Verification.RecordSourceRunTerminal(ctx, child, task.ParentSessionID, verification.ProducerVerify, tools.SourceRunCapture{
+					CheckID: "check", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictPassed,
+					SourceRevision: "settled", SourceRootDigest: "root",
+				}, time.Now())
+			}
+			invoke := func(id string) {
+				testutil.FailErr(t, "record invocation", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
+					ID: id, WorkerID: task.ID, Role: api.MessageRoleTool,
+					ToolResult: &api.ToolResult{ToolCallID: id, Invocation: &api.InvocationReceipt{
+						ID: id, ToolCallID: id, Tool: "verify", Status: api.InvocationStatusCompleted,
+						SourceRevision: "settled", SourceRootDigest: "root", SourceVerdict: api.SourceVerdictPassed,
+					}},
+				}))
+			}
+			wantIDs := []string{"first"}
+			switch tc.checks {
+			case "none", "other job":
+				wantIDs = nil
+				if tc.checks == "other job" {
+					record()
+				}
+			case "ledger", "duplicate":
+				testutil.FailErr(t, "record launch", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
+					ID: "launch", WorkerID: task.ID, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "verify"}},
+				}))
+				record()
+				wantIDs = []string{"source-run:check"}
+			case "unreadable":
+				invoke("first")
+				testutil.FailErr(t, "block evidence", os.WriteFile(filepath.Join(host.Verification.EvidenceRootFor(child), inspector.DefaultEvidenceDir), nil, 0o600))
+				wantIDs = nil
+			default:
+				invoke("first")
+			}
 			root := task.WorkspaceRoot
 			testutil.FailErr(t, "delete scoped file", os.Remove(filepath.Join(root, "main.go")))
 			testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "gone.go"), filepath.Join(root, "after.go")))
@@ -489,8 +540,23 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			}
 			report := got.Result.ChangeReport
 			revision, digest := "", ""
-			if tc.fault == "" && tc.end != api.WorkerStatusCanceled {
+			wantSurveys := 0
+			if len(wantIDs) != 0 && tc.end != api.WorkerStatusCanceled && tc.fault != "inspection" {
+				wantSurveys = 1
+			}
+			if tc.fault == "" && wantSurveys == 1 {
 				revision, digest = "settled", "root"
+			} else {
+				wantIDs = nil
+			}
+			if surveys != wantSurveys || !slices.Equal(report.SettledCheckIds, wantIDs) {
+				t.Errorf("surveys=%d receipts=%v, want %d and %v", surveys, report.SettledCheckIds, wantSurveys, wantIDs)
+			}
+			switch tc.checks {
+			case "late":
+				invoke("delayed")
+			case "duplicate":
+				record()
 			}
 			if report.SourceRevision != revision || report.SourceRootDigest != digest {
 				t.Errorf("settled identity: %+v", report)
@@ -530,6 +596,16 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 				env, parsed := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
 				if !parsed || env.Proof.WorkspaceDirty != report.WorkspaceDirty || !reflect.DeepEqual(env.Proof.Changed, report.Changed) {
 					t.Fatalf("parent proof %+v, committed %+v", env.Proof, report)
+				}
+				if tc.end == api.WorkerStatusComplete {
+					want := workercompletion.EvidenceStatusUnmet
+					if tc.checks == "invocation" || tc.checks == "ledger" {
+						want = workercompletion.EvidenceStatusSatisfied
+					}
+					obligations := env.Report.EvidenceObligations
+					if len(obligations) != 1 || obligations[0].Status != want {
+						t.Fatalf("parent validation = %+v, want %s", obligations, want)
+					}
 				}
 				return
 			}
