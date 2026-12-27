@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // MaxPageMessages and MaxHistoryPageBytes bound message pages by count and bytes.
@@ -41,12 +42,15 @@ func messageFromRow(m db.WorkerMessages) Message {
 }
 
 // MessageSpec is a message's content. Sender, recipient and originating
-// round come from the caller's identity and the worker's state.
+// round come from the caller's identity and the worker's state. Goal, when set
+// by the coordinator, updates the worker's standing brief in the same
+// transaction so a refused message never mutates the charter.
 type MessageSpec struct {
 	Body        string `json:"body,omitempty"`
 	ArtifactRef string `json:"artifact_ref,omitempty"`
 	ReplyToSeq  int64  `json:"reply_to_seq,omitempty"`
 	NeedsReply  bool   `json:"needs_reply,omitempty"`
+	Goal        string `json:"goal,omitempty"`
 }
 
 // MessageReceipt names a stored message.
@@ -62,6 +66,7 @@ type MessageReceipt struct {
 // from its unsettled round.
 func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID string, spec MessageSpec) (MessageReceipt, error) {
 	spec.ArtifactRef = strings.TrimSpace(spec.ArtifactRef)
+	spec.Goal = strings.TrimSpace(spec.Goal)
 	if strings.TrimSpace(spec.Body) == "" && spec.ArtifactRef == "" {
 		return MessageReceipt{}, ErrInvalidMessage
 	}
@@ -96,6 +101,11 @@ func (s *Store) AppendMessage(ctx context.Context, actor Actor, op Op, workerID 
 			}
 		}
 		now := s.stamp()
+		if spec.Goal != "" {
+			if _, err := setCharterRow(ctx, q, now, actor, w.ID, api.WorkerTaskCharter{Goal: spec.Goal}); err != nil {
+				return MessageReceipt{}, err
+			}
+		}
 		seq, err := q.AllocateWorkerMessageSeq(ctx, db.AllocateWorkerMessageSeqParams{UpdatedAt: now, ID: w.ID})
 		if err != nil {
 			return MessageReceipt{}, err
