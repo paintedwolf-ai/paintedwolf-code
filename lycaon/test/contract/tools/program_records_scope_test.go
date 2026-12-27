@@ -39,15 +39,20 @@ func TestProgramFilesRespectBothProfiles(t *testing.T) {
 			current = pair.live
 			root := f.Seed.Dir
 			contractcheck.FailErr(t, "prepare script", os.WriteFile(filepath.Join(root, "unit"), []byte("value=one\n"), 0o600))
-			for _, source := range []string{"source ./unit", "read value < unit", "echo updated > destination", "[[ -f unit ]]", "for name in un*; do value=$name; done"} {
+			for _, source := range []string{"source ./unit", "read value < unit", "echo updated > destination", "[[ -f unit ]]", "for name in un*; do value=$name; done", "external -- /usr/bin/printf admitted"} {
 				tc := gitProgramContext(root)
 				tc.Identity.Agent = open.ID
+				reader := "person"
+				if pair.pinned.CommandScope == narrow.CommandScope {
+					tc.Identity.WorkerJobID = "job"
+					reader = "coordinator"
+				}
 				raw, err := f.InvokeToolContext(t, ctx, "command", map[string]any{"command": source}, tc)
 				contractcheck.FailErr(t, source, err)
 				var out command.ProgramOutcome
 				contractcheck.FailErr(t, "command result", json.Unmarshal([]byte(raw), &out))
 				if pair.pinned.CommandScope == narrow.CommandScope || pair.live.CommandScope == narrow.CommandScope {
-					if out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsNotAvailable.String() {
+					if out.Refusal == nil || out.Refusal.Code != policycode.CommandRecordsNotAvailable.String() || out.Refusal.Details["records_reader"] != reader {
 						t.Errorf("%s: state=%s stop=%s refusal=%+v", source, out.State, out.StopCode, out.Refusal)
 					}
 				} else if out.State != "completed" || out.Status != 0 {
@@ -55,5 +60,36 @@ func TestProgramFilesRespectBothProfiles(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestProgramFilesFollowChildDirectory(t *testing.T) {
+	f := toolfixture.NewProgramFixture(t)
+	root := f.Seed.Dir
+	contractcheck.FailErr(t, "create subfolder", os.Mkdir(filepath.Join(root, "sub"), 0o700))
+	for dir, value := range map[string]string{root: "outer", filepath.Join(root, "sub"): "inner"} {
+		contractcheck.FailErr(t, "write script", os.WriteFile(filepath.Join(dir, "unit"), []byte("printf '"+value+"\\n'\n"), 0o600))
+		contractcheck.FailErr(t, "write match", os.WriteFile(filepath.Join(dir, value+".txt"), []byte(value), 0o600))
+	}
+	tc := gitProgramContext(root)
+	tc.Identity.Agent = "implement"
+	for _, read := range []struct{ name, action, child, parent string }{
+		{"source", "source ./unit", "inner", "outer"},
+		{"wildcard", `printf '%s\n' *.txt`, "inner.txt", "outer.txt"},
+	} {
+		for _, frame := range []struct{ name, program string }{
+			{"subshell", "(cd sub && " + read.action + ")"},
+			{"pipeline", "{ cd sub && " + read.action + "; } | cat"},
+			{"substitution", `printf '%s\n' "$(cd sub && ` + read.action + `)"`},
+		} {
+			t.Run(read.name+"/"+frame.name, func(t *testing.T) {
+				source := frame.program + "; " + read.action
+				out, err := f.Invoke(t, source, tc)
+				contractcheck.FailErr(t, source, err)
+				if out.State != "completed" || out.Status != 0 || out.Stdout != read.child+"\n"+read.parent+"\n" {
+					t.Fatalf("%s: stdout=%q stderr=%q stop=%s refusal=%+v", source, out.Stdout, out.Stderr, out.StopCode, out.Refusal)
+				}
+			})
+		}
 	}
 }
