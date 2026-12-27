@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/policycode"
@@ -129,7 +130,9 @@ func TestRefusedCommandWithAnUnrecordedResult(t *testing.T) {
 	_, err = f.Invoke(t, `cat "$db/`+workspace.RecordsName+`" || echo unexpected > later`, tc)
 	var missing *commandprogram.ResultNotRecorded
 	reject := toolrejection.AsToolReject(err)
-	if !errors.As(err, &missing) || reject == nil || reject.Code != policycode.CommandDatabaseOperandProtected {
+	feedback, ok := guidance.RefusalFromError(err)
+	if !errors.As(err, &missing) || reject == nil || reject.Code != policycode.CommandDatabaseOperandProtected ||
+		reject.Data["command_refusal_unrecorded"] != true || !ok || feedback.Code() != reject.Code || feedback.Body == "" {
 		t.Fatalf("refused command lost its reason or receipt failure: reject=%+v missing=%+v err=%v", reject, missing, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "later")); !errors.Is(err, os.ErrNotExist) {
