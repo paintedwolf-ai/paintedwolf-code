@@ -1077,3 +1077,92 @@ func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
 		})
 	}
 }
+
+func TestRetiredTreeStoreRefusesNewUseAndEvictionWhileDraining(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("suspend_draining_refuses_index_and_summary_admission", func(t *testing.T) {
+		catalog := treeTestCatalog(t)
+		dir := t.TempDir()
+		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "main.go"), []byte("package p\n"), 0o600))
+		root := Root{ID: "root-retiring", Path: dir}
+
+		rIdx := readyIndex(t, catalog, root)
+		testutil.FailErr(t, "close index reader", rIdx.Close())
+		rSum := readySummary(t, catalog, root, TreeScope{Key: "all"})
+		testutil.FailErr(t, "close summary reader", rSum.Close())
+
+		idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
+		testutil.FailErr(t, "index store", err)
+		releaseWriter, err := idxStore.writer.Lock(ctx)
+		testutil.FailErr(t, "lock tree writer", err)
+		released := false
+		defer func() {
+			if !released {
+				releaseWriter()
+			}
+		}()
+
+		suspendDone := make(chan struct{})
+		go func() {
+			defer close(suspendDone)
+			catalog.Trees.SuspendProjectStores("project")
+		}()
+
+		for {
+			idxStore.core().mu.Lock()
+			retired := idxStore.core().retired
+			idxStore.core().mu.Unlock()
+			if retired {
+				break
+			}
+			if ctx.Err() != nil {
+				t.Fatal("timed out waiting for retirement")
+			}
+			runtime.Gosched()
+		}
+
+		if _, _, err := catalog.Trees.OpenIndex(ctx, "project", root, 0); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("OpenIndex while retiring = %v, want pagedview.ErrExpired", err)
+		}
+		if _, err := catalog.Trees.summaryStoreFor(ctx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("summaryStoreFor while retiring = %v, want pagedview.ErrExpired", err)
+		}
+
+		released = true
+		releaseWriter()
+		<-suspendDone
+	})
+
+	t.Run("lru_eviction_does_not_drop_fenced_retired_store", func(t *testing.T) {
+		catalog := treeTestCatalog(t)
+		catalog.Trees.limit = 1
+		dir1, dir2 := t.TempDir(), t.TempDir()
+		testutil.FailErr(t, "write dir1", os.WriteFile(filepath.Join(dir1, "a.go"), []byte("package a\n"), 0o600))
+		testutil.FailErr(t, "write dir2", os.WriteFile(filepath.Join(dir2, "b.go"), []byte("package b\n"), 0o600))
+		root1 := Root{ID: "r1", Path: dir1}
+		root2 := Root{ID: "r2", Path: dir2}
+
+		r1 := readyIndex(t, catalog, root1)
+		testutil.FailErr(t, "close r1", r1.Close())
+		store1, err := catalog.Trees.indexStore(ctx, "project", root1)
+		testutil.FailErr(t, "store1", err)
+		file1 := store1.core().file
+
+		// Fence root1 so its retired store stays registered for ReleaseTreeRoot.
+		resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dir1})
+		testutil.FailErr(t, "fence root1", err)
+
+		// Opening an unrelated root triggers LRU eviction (limit=1); it must
+		// not drop the fenced retired store before ReleaseTreeRoot runs.
+		r2 := readyIndex(t, catalog, root2)
+		testutil.FailErr(t, "close r2", r2.Close())
+
+		testutil.FailErr(t, "release root1", catalog.Trees.ReleaseTreeRoot(ctx, dir1))
+		resume()
+
+		if _, statErr := os.Stat(file1); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected fenced retired file %s to be deleted by ReleaseTreeRoot, stat err=%v", file1, statErr)
+		}
+	})
+}

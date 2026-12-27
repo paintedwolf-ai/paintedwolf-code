@@ -220,6 +220,12 @@ func (c *TreeStores) admitIndexStoreLocked(ctx context.Context, projectID string
 		c.trees = make(map[string]projectionStore)
 	}
 	if found, ok := c.trees[key].(*indexStore); ok && found != nil {
+		found.mu.Lock()
+		retired := found.retired
+		found.mu.Unlock()
+		if retired {
+			return nil, storeAdmission{}, pagedview.ErrExpired
+		}
 		found.lastUsed = time.Now()
 		return found, storeAdmission{}, nil
 	}

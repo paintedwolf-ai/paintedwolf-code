@@ -408,6 +408,12 @@ func (c *TreeStores) summaryStore(ctx context.Context, projectID string, root Ro
 			c.trees = make(map[string]projectionStore)
 		}
 		if found, ok := c.trees[key].(*summaryStore); ok && found != nil {
+			found.mu.Lock()
+			retired := found.retired
+			found.mu.Unlock()
+			if retired {
+				return nil, storeAdmission{}, pagedview.ErrExpired
+			}
 			found.lastUsed = time.Now()
 			return found, storeAdmission{}, nil
 		}
