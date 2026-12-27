@@ -512,7 +512,7 @@ func recoverStoredWorkerSummary(t *testing.T, result api.WorkerResult, wantBudge
 	wf := workflow.NewManager(persistence.New(db), st, nil, nil)
 	mgr.Workers.Results.SetProofs(wf.Fanout)
 	mgr.Workers.Results.SetWorkflowSource(wf.Policy)
-	mgr.SetWorkerQueue(reads, q, nil, q.Branches)
+	mgr.SetWorkerQueue(reads, q, q.Branches)
 	current := &currentWorkerSettings{}
 	mgr.Verification.SetVerifyConfig(current)
 	mgr.Limits.SetModelSources(current, nil)
