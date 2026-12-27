@@ -3,6 +3,7 @@ package toolhost
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 	"github.com/lycaon/lycaon/internal/programtest"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/tools"
 )
@@ -327,4 +329,95 @@ func TestPatchInputKeepsDatabaseAddressUnderDirectory(t *testing.T) {
 			t.Fatalf("%s changed local target to %q", script, got)
 		}
 	}
+}
+
+func TestUncertainTargetLeavesFilesAlone(t *testing.T) {
+	for _, command := range []string{"cp", "cp -n", "mv", "mv -n", "ln -sf", "git mv -f", "rmdir", "patch", "yq -i"} {
+		for _, tc := range []struct{ name, target string }{
+			{"refused", ".paintedwolf/recovery"},
+			{"hidden", ".paintedwolf"},
+			{"unreadable", "." + strings.Repeat("x", 300)},
+			{"loop", ".loop"},
+			{"managed", "@db/project.db"},
+		} {
+			t.Run(command+"/"+tc.name, func(t *testing.T) {
+				checkUnchangedTarget(t, command, tc.target)
+			})
+		}
+	}
+	for _, command := range []string{"cp", "mv", "ln -sf", "git mv -f", "rmdir"} {
+		t.Run(command+"/file as directory", func(t *testing.T) {
+			checkUnchangedTarget(t, command, "dest/")
+		})
+	}
+	t.Run("rmdir/link as directory", func(t *testing.T) {
+		checkUnchangedTarget(t, "rmdir", "alias/")
+	})
+}
+
+func checkUnchangedTarget(t *testing.T, command, target string) {
+	t.Helper()
+	f, _, _, _ := recordsFixture(t, []string{"project"})
+	for name, data := range map[string]string{"source": "new\n", "dest": "old\n", "input.yaml": "answer: 42\nother: keep\n"} {
+		testutil.FailErr(t, "write "+name, os.WriteFile(filepath.Join(f.Dir, name), []byte(data), 0o600))
+	}
+	if command == "git mv -f" {
+		gittest.InitCommit(t, f.Dir, "Initial files")
+	}
+	testutil.FailErr(t, "create recovery directory", os.MkdirAll(filepath.Join(f.Dir, ".paintedwolf", "recovery"), 0o700))
+	testutil.FailErr(t, "create directory", os.Mkdir(filepath.Join(f.Dir, "folder"), 0o700))
+	testutil.FailErr(t, "link to directory", os.Symlink("folder", filepath.Join(f.Dir, "alias")))
+	testutil.FailErr(t, "create loop", os.Symlink(".loop", filepath.Join(f.Dir, ".loop")))
+	script := command + " source " + target
+	switch command {
+	case "rmdir":
+		script = command + " " + target
+	case "patch":
+		path := target + "/dest"
+		script = "patch <<'END'\n--- " + path + "\n+++ " + path + "\n@@ -1 +1 @@\n-old\n+new\nEND\n"
+	case "yq -i":
+		script = command + " " + target + " input.yaml"
+	}
+	before := targetEntries(t, f.Dir)
+	out := callComposedProgram(t, f, script)
+	after := targetEntries(t, f.Dir)
+	if !maps.Equal(before, after) || out.Status == 0 || out.CompletedEffects != 0 {
+		t.Fatalf("before=%q after=%q status=%d effects=%d stderr=%q refusal=%+v", before, after, out.Status, out.CompletedEffects, out.Stderr, out.Refusal)
+	}
+}
+
+func targetEntries(t *testing.T, root string) map[string]string {
+	t.Helper()
+	entries := map[string]string{}
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
+		}
+		switch {
+		case rel == ".git":
+			entries[rel] = gittest.Run(t, root, "ls-files", "--stage")
+			return filepath.SkipDir
+		case d.IsDir():
+			entries[rel] = "directory"
+		case d.Type()&os.ModeSymlink != 0:
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			entries[rel] = "link " + link
+		default:
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			entries[rel] = "file " + string(data)
+		}
+		return nil
+	})
+	testutil.FailErr(t, "inspect entries", err)
+	return entries
 }
