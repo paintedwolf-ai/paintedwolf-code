@@ -36,6 +36,7 @@ import (
 // disposable database.
 type routesFixture struct {
 	router     chi.Router
+	server     *hostapi.Server
 	handler    workflowadmin.Handler
 	lifecycle  *sessionadmin.Lifecycle
 	sessions   *store.Repositories
@@ -70,7 +71,7 @@ func newRoutesFixture(t *testing.T, orchestrator orchestration.Orchestrator) *ro
 	})
 	h := server.Admin.Workflow
 	return &routesFixture{
-		router: workflowRouter(h), handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
+		router: workflowRouter(h), server: server, handler: h, lifecycle: server.Admin.SessionAdmin.Lifecycle, sessions: sessions, runs: deps.Workflow.WorkflowRuns,
 		blueprints: deps.Workflow.Blueprints, project: p, workDir: workDir,
 	}
 }

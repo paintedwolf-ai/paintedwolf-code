@@ -495,7 +495,7 @@ func runGatedWorkflowSubtest(t *testing.T) {
 	stale := api.WorkerTask{
 		ID: uuid.NewString(), ProjectID: sess.ProjectID, ParentSessionID: sess.ID, WorkspacePath: dir,
 		WorkflowRunID: run.ID, WorkflowPhase: "work", WorkflowWorkID: "review/code-reviewer",
-		AgentType: "code-reviewer", Prompt: "stale", Brief: "stale", SourceToolCallID: uuid.NewString(),
+		AgentType: "code-reviewer", Prompt: "stale", Brief: "stale", SourceCall: api.WorkerSourceCall{ID: uuid.NewString()},
 	}
 	prepErr := h.Workers.Queue.PrepareEnqueue(ctx, sess.ProjectID, &stale)
 	if rej := toolrejection.AsToolReject(prepErr); rej == nil || rej.Data["reason"] != "workflow_phase_changed" {
