@@ -2,6 +2,7 @@ package workercompletion
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -169,7 +170,7 @@ func EvaluateWorkerSummary(ctx context.Context, in WorkerSummaryEvalInput) (Work
 		proof := artifactUndetermined
 		if in.WorkspaceChanges == nil || in.WorkspaceChanges.Err == nil {
 			proof = childHadImplementerArtifact(ctx, in.ProjectDir, in.BaseRevision, in.ChildMessages, in.WorkspaceCheck, in.WorkspaceChanges)
-		} else if in.WorkspaceChanges.Err != ErrNoSettledObservation {
+		} else if !errors.Is(in.WorkspaceChanges.Err, ErrNoSettledObservation) {
 			return WorkerSummaryEvalResult{}, fmt.Errorf("inspect worker changes: %w", in.WorkspaceChanges.Err)
 		}
 		if !audit.recordImplementerArtifactCheck(proof) {
