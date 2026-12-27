@@ -78,7 +78,7 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	var seenPaths []string
 	c := &workercontext.CompositeWorkerContext{
 		Records:  records,
-		Tasks:    contextTaskLookup{task: &api.WorkerTask{ID: "job-1", ChildSessionID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer"}},
+		Tasks:    contextTaskLookup{task: &api.WorkerTask{ID: "job-1", ChildSessionID: "child-1", ParentSessionID: "parent-1", AgentType: "implementer", WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}},
 		Runs:     phaseResolverStub{phase: "execute"},
 		Topology: func(string) string { return "parallel" },
 		AgentsMDChain: func(_ context.Context, _, _ string, paths []string) (api.Message, error) {
@@ -101,6 +101,63 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 	}
 	if !reflect.DeepEqual(seenPaths, []string{"internal/api.go"}) || got.ReviewHandle != "res-1" || got.ReviewWorker != "api-builder" || got.AgentsMDMessage.Content != "scoped policy" {
 		t.Fatalf("paths=%v review=(%q,%q) policy=%q", seenPaths, got.ReviewWorker, got.ReviewHandle, got.AgentsMDMessage.Content)
+	}
+}
+
+func TestCompositeWorkerContextWorkspaceKindMatrix(t *testing.T) {
+	cases := []struct {
+		name          string
+		task          *api.WorkerTask
+		wantKind      api.WorkerWorkspaceKind
+		wantIsolation bool
+	}{
+		{
+			name:          "project reader",
+			task:          &api.WorkerTask{ID: "j-proj", ChildSessionID: "c1", ParentSessionID: "p1", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindProject},
+			wantKind:      api.WorkerWorkspaceKindProject,
+			wantIsolation: false,
+		},
+		{
+			name:          "write own folder",
+			task:          &api.WorkerTask{ID: "j-write", ChildSessionID: "c1", ParentSessionID: "p1", AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
+			wantKind:      api.WorkerWorkspaceKindOwnFolder,
+			wantIsolation: true,
+		},
+		{
+			name:          "isolated read-only own folder",
+			task:          &api.WorkerTask{ID: "j-iso-read", ChildSessionID: "c1", ParentSessionID: "p1", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
+			wantKind:      api.WorkerWorkspaceKindOwnFolder,
+			wantIsolation: true,
+		},
+		{
+			name:          "reviewed state",
+			task:          &api.WorkerTask{ID: "j-rev", ChildSessionID: "c1", ParentSessionID: "p1", AgentType: "reviewer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, ReviewOf: "res-1", WorkspaceKind: api.WorkerWorkspaceKindReviewedState},
+			wantKind:      api.WorkerWorkspaceKindReviewedState,
+			wantIsolation: false,
+		},
+		{
+			name:          "unreadable task",
+			task:          &api.WorkerTask{ID: "j-bad", ChildSessionID: "c1", ParentSessionID: "p1", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
+			wantKind:      api.WorkerWorkspaceKindUnreadable,
+			wantIsolation: false,
+		},
+		{
+			name:          "missing task",
+			task:          nil,
+			wantKind:      api.WorkerWorkspaceKindUnreadable,
+			wantIsolation: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &workercontext.CompositeWorkerContext{Tasks: contextTaskLookup{task: tc.task}}
+			sess := &api.Session{ID: "c1", ParentSessionID: "p1", AgentType: "explorer"}
+			got, err := c.BuildWorkerPromptContext(t.Context(), sess.ID, sess)
+			testutil.FailErr(t, "BuildWorkerPromptContext", err)
+			if got.WorkspaceKind != tc.wantKind || got.RequiresIsolation != tc.wantIsolation {
+				t.Fatalf("got kind=%q isolation=%v, want kind=%q isolation=%v", got.WorkspaceKind, got.RequiresIsolation, tc.wantKind, tc.wantIsolation)
+			}
+		})
 	}
 }
 

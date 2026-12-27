@@ -246,7 +246,7 @@ func (b *BranchService) adoptExistingWorkerWorkspace(ctx context.Context, task *
 }
 
 func (b *BranchService) withWorkspacePreparation(ctx context.Context, task *api.WorkerTask) (context.Context, func()) {
-	if task == nil || !task.EffectiveScope().IsWrite() {
+	if workerrecords.WorkspaceKindOf(task) != api.WorkerWorkspaceKindOwnFolder {
 		return ctx, func() {}
 	}
 	var reportMu sync.Mutex

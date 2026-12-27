@@ -233,6 +233,19 @@ func startAtomicTask(
 	if err := workerops.StartHeldJob(ctx, deps.Queue, task.ID, nil); err != nil {
 		return task, created, runstate.RefuseToolCall("task", err)
 	}
+	if deps.TaskReceipt != nil && strings.TrimSpace(tctx.Identity.ToolCallID) != "" {
+		stored, rErr := deps.TaskReceipt(ctx, tctx.Identity.SessionID, tctx.Identity.ToolCallID)
+		if rErr != nil {
+			return task, created, runstate.RefuseToolCall("task", rErr)
+		}
+		if stored != nil {
+			return *stored, created, nil
+		}
+	}
+	if subject != nil {
+		task.ReviewOf = subject.ResultID
+	}
+	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{Task: &task}).Kind
 	return task, created, nil
 }
 

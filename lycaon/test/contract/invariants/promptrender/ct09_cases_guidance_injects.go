@@ -605,7 +605,12 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 	knobs := []casegen.Knob{
 		repKnob([]string{casegen.AnyFact}, len(reps), func(i int) string { return reps[i].ws.ID }),
 		indexKnob("review", []string{"review_handle"}, []string{"none", "result"}),
-		indexKnob("isolation", []string{"requires_isolation"}, []string{"isolated", "shared"}),
+		{Name: "workspace_kind", Facts: []string{"workspace_kind", "requires_isolation"}, Values: []any{
+			string(api.WorkerWorkspaceKindProject),
+			string(api.WorkerWorkspaceKindOwnFolder),
+			string(api.WorkerWorkspaceKindReviewedState),
+			string(api.WorkerWorkspaceKindUnreadable),
+		}},
 		indexKnob("holds", []string{"reserved_paths_unread"}, []string{"read", "unread"}),
 		{Name: "view", Facts: []string{"view_kind"}, Values: []any{"materialized", "mounted"}},
 	}
@@ -613,9 +618,11 @@ func workerLegCases(_ context.Context, e *guidanceCaseEnv) ([]guidanceCase, erro
 		unit: "guidance/worker-leg", recipient: interactions.RecipientWorker, knobs: knobs,
 		render: func(ctx context.Context, e *guidanceCaseEnv, set casegen.Setting) (guidanceRender, error) {
 			wr := reps[knobValue[int](knobs, set, "rep")]
+			kind := api.WorkerWorkspaceKind(knobValue[string](knobs, set, "workspace_kind"))
 			lc := inject.WorkerLegContext{
 				LegID: "leg-1", AgentType: wr.ws.AgentID, WorkflowID: "implement", PhaseID: "execute",
-				RequiresIsolation: knobValue[int](knobs, set, "isolation") == 0,
+				WorkspaceKind:     kind,
+				RequiresIsolation: kind == api.WorkerWorkspaceKindOwnFolder,
 				LegTools:          wr.auth.Offered, ViewKind: knobValue[string](knobs, set, "view"),
 				ReservedPathsUnread: knobValue[int](knobs, set, "holds") == 1,
 			}

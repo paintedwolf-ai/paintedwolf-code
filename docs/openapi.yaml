@@ -18600,6 +18600,11 @@ components:
         context_usage:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkerContextUsage'
+        workspace_kind:
+          $ref: '#/components/schemas/WorkerWorkspaceKind'
+        scope:
+          x-go-pointer: true
+          $ref: '#/components/schemas/TaskScope'
         workspace_preparation:
           x-go-pointer: true
           $ref: '#/components/schemas/WorkspacePreparation'
