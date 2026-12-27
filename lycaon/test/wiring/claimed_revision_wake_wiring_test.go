@@ -51,6 +51,7 @@ func setupClaimedRevisionFlow(t *testing.T, projectName string) (*Harness, *enab
 
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "claimed-rev-flow", Version: "1.0.0", Name: "Claimed Revision Flow",
+		Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "go"},
 		Phases:   []string{"start", "mid", "final", "done"},
 		Controls: workflowdef.ManifestControls{},
 		PhaseDefs: []workflowdef.PhaseDef{
