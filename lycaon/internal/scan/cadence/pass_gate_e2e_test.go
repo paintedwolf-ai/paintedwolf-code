@@ -194,7 +194,7 @@ func TestWorkflowGateNeedsEveryFrozenRoot(t *testing.T) {
 	f := newSettledPassFixture(t)
 	_, err := f.database.ExecContext(t.Context(),
 		`UPDATE security_full_passes SET required_roots_json = ? WHERE id = ?`,
-		`[{"root_id":"root-app","incarnation":"inc-1"},{"root_id":"root-lib","incarnation":"inc-2"}]`, f.passID,
+		`[{"root_id":"root-app","incarnation":"inc-1","scanners":["lycaon-sast"]},{"root_id":"root-lib","incarnation":"inc-2","scanners":["lycaon-sast"]}]`, f.passID,
 	)
 	testutil.FailErr(t, "freeze two roots", err)
 	if got := f.status(t, "sess-a"); got.Status != api.ObligationStatusFailed {

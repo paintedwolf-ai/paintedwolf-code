@@ -5016,6 +5016,7 @@ CREATE TABLE IF NOT EXISTS scan_series (
     last_covered_snapshot_id TEXT NOT NULL DEFAULT '',
     last_covered_execution_fingerprint TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
+    owes_from_order INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (canonical_path, scanner_id)
 ) STRICT, WITHOUT ROWID;
 

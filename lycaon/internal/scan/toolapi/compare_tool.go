@@ -27,6 +27,22 @@ func FormatCompareReject(err error, formatter *guidance.StaticRejectFormatter) e
 	return toolrejection.FormatDecisionReject(reject.Code, reject.Data, formatter)
 }
 
+func sessionProjectDirs(tctx tools.ToolContext) []string {
+	dirs := make([]string, 0, len(tctx.Source.Roots))
+	for _, root := range tctx.Source.Roots {
+		if root.Outside || strings.TrimSpace(root.Path) == "" {
+			continue
+		}
+		dirs = append(dirs, root.Path)
+	}
+	if len(dirs) == 0 {
+		if active := strings.TrimSpace(tctx.ActiveRootPath()); active != "" {
+			dirs = append(dirs, active)
+		}
+	}
+	return dirs
+}
+
 func runScanCompare(
 	ctx context.Context,
 	args map[string]any,
@@ -34,8 +50,8 @@ func runScanCompare(
 	coord scanbase.ScanCoordinator,
 	rejectFmt *guidance.StaticRejectFormatter,
 ) (string, error) {
-	projectDir := strings.TrimSpace(tctx.ActiveRootPath())
-	if projectDir == "" {
+	projectDirs := sessionProjectDirs(tctx)
+	if len(projectDirs) == 0 {
 		return "", fmt.Errorf("session has no project_dir")
 	}
 	oldScanID := strings.TrimSpace(drilldownStringArg(args, "old_scan_id"))
@@ -43,19 +59,25 @@ func runScanCompare(
 	if newScanID == "" {
 		return "", fmt.Errorf("new_scan_id is required")
 	}
-	resolvedNew, err := scanbase.ResolveProjectScanID(ctx, coord, projectDir, newScanID)
+	resolvedNew, err := scanbase.ResolveProjectScanID(ctx, coord, projectDirs, newScanID)
 	if err != nil {
+		if errors.Is(err, scanbase.ErrAmbiguousScanID) {
+			return "", fmt.Errorf("new_scan_id: %w", err)
+		}
 		return "", err
 	}
 	if resolvedNew == "" {
 		return "", FormatCompareReject(&scanbase.CompareReject{Code: policycode.ScanCompareNewNotFound}, rejectFmt)
 	}
-	if err := assertScanInSessionProject(ctx, coord, projectDir, resolvedNew, policycode.ScanCompareNewNotFound); err != nil {
+	if err := assertScanInSessionProject(ctx, coord, projectDirs, resolvedNew, policycode.ScanCompareNewNotFound); err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
 	if oldScanID != "" {
-		resolvedOldExplicit, err := scanbase.ResolveProjectScanID(ctx, coord, projectDir, oldScanID)
+		resolvedOldExplicit, err := scanbase.ResolveProjectScanID(ctx, coord, projectDirs, oldScanID)
 		if err != nil {
+			if errors.Is(err, scanbase.ErrAmbiguousScanID) {
+				return "", fmt.Errorf("old_scan_id: %w", err)
+			}
 			return "", err
 		}
 		if resolvedOldExplicit == "" {
@@ -67,7 +89,7 @@ func runScanCompare(
 	if err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
-	if err := assertScanInSessionProject(ctx, coord, projectDir, resolvedOld, policycode.ScanCompareOldNotFound); err != nil {
+	if err := assertScanInSessionProject(ctx, coord, projectDirs, resolvedOld, policycode.ScanCompareOldNotFound); err != nil {
 		return "", FormatCompareReject(err, rejectFmt)
 	}
 	resp, err := coord.Compare(ctx, resolvedOld, resolvedNew)
@@ -82,10 +104,14 @@ func runScanCompare(
 	return marshalDrilldownJSON(resp)
 }
 
-func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordinator, sessionDir string, scanID string, notFoundCode policycode.Code) error {
-	canonical, err := scanbase.CanonicalPath(sessionDir)
-	if err != nil {
-		return err
+func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordinator, projectDirs []string, scanID string, notFoundCode policycode.Code) error {
+	allowed := make(map[string]struct{}, len(projectDirs))
+	for _, dir := range projectDirs {
+		canonical, err := scanbase.CanonicalPath(dir)
+		if err != nil {
+			return err
+		}
+		allowed[canonical] = struct{}{}
 	}
 	rec, err := coord.Get(ctx, scanID)
 	if err != nil {
@@ -94,7 +120,7 @@ func assertScanInSessionProject(ctx context.Context, coord scanbase.ScanCoordina
 	if rec == nil {
 		return &scanbase.CompareReject{Code: notFoundCode}
 	}
-	if rec.CanonicalPath != canonical {
+	if _, ok := allowed[rec.CanonicalPath]; !ok {
 		return &scanbase.CompareReject{Code: policycode.ScanCompareProjectMismatch}
 	}
 	return nil

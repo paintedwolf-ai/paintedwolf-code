@@ -1656,6 +1656,7 @@ type ScanSeries struct {
 	LastCoveredSnapshotID           string `json:"last_covered_snapshot_id"`
 	LastCoveredExecutionFingerprint string `json:"last_covered_execution_fingerprint"`
 	UpdatedAt                       string `json:"updated_at"`
+	OwesFromOrder                   int64  `json:"owes_from_order"`
 }
 
 type ScanSummaries struct {

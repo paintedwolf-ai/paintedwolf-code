@@ -35,10 +35,9 @@ func CoverageUsable(status api.ScanCoverageStatus) bool {
 	}
 }
 
-// AnswerPassRoot is the only place that decides whether a pass covered a root.
-// wanted is the pass's scanners for the root; scans are the pass's scans of it,
-// newest first, and the newest scan of each scanner decides.
-func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassRootAnswer, error) {
+// answerPassRoot evaluates whether a pass's scans satisfy wanted scanners.
+// scans are the pass's scans of the root, newest first.
+func answerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassRootAnswer, error) {
 	revision, err := scanfindings.InventoryRevision(scans)
 	if err != nil {
 		return PassRootAnswer{}, err
@@ -54,6 +53,20 @@ func AnswerPassRoot(passID string, wanted []string, scans []api.CodeScan) (PassR
 	out.Complete = out.ResultsAvailable &&
 		!slices.ContainsFunc(results, func(s api.CodeScan) bool { return s.CoverageStatus != api.ScanCoverageComplete })
 	return out, nil
+}
+
+// AnswerRequiredRoot is the only exported coverage answer for one frozen root
+// of a pass. A root missing a category that another folder covered is never
+// complete.
+func AnswerRequiredRoot(passID string, root RequiredRoot, scans []api.CodeScan) (PassRootAnswer, error) {
+	answer, err := answerPassRoot(passID, root.WantedScanners(), scans)
+	if err != nil {
+		return PassRootAnswer{}, err
+	}
+	if len(root.MissingCategories) > 0 {
+		answer.Complete = false
+	}
+	return answer, nil
 }
 
 // MissingPassResults lists the wanted scanners that owe the pass a result for a
@@ -156,7 +169,7 @@ func PassTargets(primaryPath string, passScanners []string, requiredRoots []Requ
 		if path == "" && len(requiredRoots) == 1 {
 			path = primaryPath
 		}
-		for _, scannerID := range r.WantedScanners(passScanners) {
+		for _, scannerID := range r.WantedScanners() {
 			out = append(out, FullPassTarget{CanonicalPath: path, ScannerID: scannerID})
 		}
 	}
@@ -164,11 +177,26 @@ func PassTargets(primaryPath string, passScanners []string, requiredRoots []Requ
 }
 
 // WantedScanners are the scanners a pass owes this root.
-func (r RequiredRoot) WantedScanners(passScanners []string) []string {
-	if len(r.Scanners) > 0 {
-		return r.Scanners
+func (r RequiredRoot) WantedScanners() []string {
+	return r.Scanners
+}
+
+func normalizeScanCategories(in []api.ScanCategory) []api.ScanCategory {
+	if len(in) == 0 {
+		return nil
 	}
-	return passScanners
+	out := make([]api.ScanCategory, 0, len(in))
+	seen := make(map[api.ScanCategory]bool, len(in))
+	for _, c := range in {
+		c = api.ScanCategory(strings.TrimSpace(string(c)))
+		if c == "" || seen[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // WantedScanners are the scanners the pass owes rootID.
@@ -177,7 +205,7 @@ func (p PassRecord) WantedScanners(rootID string) []string {
 	if i < 0 {
 		return nil
 	}
-	return p.RequiredRoots[i].WantedScanners(p.Scanners)
+	return p.RequiredRoots[i].WantedScanners()
 }
 
 const sessionProofAudienceSuffix = ":workflow"

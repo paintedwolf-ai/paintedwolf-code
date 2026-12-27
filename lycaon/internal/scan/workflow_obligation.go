@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	scancatalog "github.com/lycaon/lycaon/internal/scan/catalog"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -23,6 +22,7 @@ type WorkflowRunScanLister interface {
 // per-root proofs its gate is checked against.
 type WorkflowPassReader interface {
 	FullPassesForWorkflowRun(ctx context.Context, workflowRunID string) ([]FullPass, error)
+	RequiredRootsForPass(ctx context.Context, passID string) ([]RequiredRoot, bool, error)
 	PassRecord(ctx context.Context, passID string) (*PassRecord, error)
 	ListPassRootProofs(ctx context.Context, passID string) ([]PassRootProof, error)
 	PassScans(ctx context.Context, passID string) ([]api.CodeScan, error)
@@ -49,7 +49,7 @@ type WorkflowObligation struct {
 
 // FindingHistoryReader counts what a project's deltas introduced.
 type FindingHistoryReader interface {
-	IntroducedSince(ctx context.Context, canonicalPath string, since time.Time, minLevel api.FindingLevel) (int, error)
+	IntroducedSince(ctx context.Context, canonicalPaths []string, since time.Time, minLevel api.FindingLevel) (int, error)
 }
 
 type obligationParams struct {
@@ -114,15 +114,8 @@ func (o *WorkflowObligation) OnPhaseEnter(ctx context.Context, run *api.Workflow
 			return fmt.Errorf("read project roots: %w", err)
 		}
 	}
-	scanners := ListSelectedScanners(ctx, o.Triggers.Registry, projectDir, parsed.Categories...)
-	if len(scanners) == 0 {
-		return fmt.Errorf("%w %v", scancatalog.ErrNoScannerForCategories, parsed.Categories)
-	}
-	ids := make([]string, 0, len(scanners))
-	for _, meta := range scanners {
-		ids = append(ids, meta.ID)
-	}
-	_, err = o.Full.RequestFull(ctx, projectDir, ids, api.ScanTriggerPhaseEnter, bind)
+	bind.Categories = parsed.Categories
+	_, err = o.Full.RequestFull(ctx, projectDir, nil, api.ScanTriggerPhaseEnter, bind)
 	return err
 }
 
@@ -175,7 +168,7 @@ func (o *WorkflowObligation) Status(ctx context.Context, workflowRunID, phase st
 		}
 	}
 	if parsed.Gate == obligationGateNoNew {
-		return o.noNewStatus(ctx, workflowRunID, out)
+		return o.noNewStatus(ctx, workflowRunID, parsed.Full, out)
 	}
 	return out, nil
 }
@@ -280,6 +273,19 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 			errMsg = fmt.Sprintf("scanner(s) %s did not start", strings.Join(missingScanners, ", "))
 		}
 	}
+	if len(passes) > 0 {
+		for _, root := range passes[0].RequiredRoots {
+			if len(root.MissingCategories) == 0 {
+				continue
+			}
+			if gate != obligationGateResultsAvailable || len(root.Scanners) == 0 {
+				failed = true
+				if errMsg == "" {
+					errMsg = fmt.Sprintf("root %s has no selected scanner for %s", root.RootID, scanCategoryLabel(root.MissingCategories))
+				}
+			}
+		}
+	}
 	detail := map[string]any{
 		"findings_count": findings,
 		"scans_total":    len(scans),
@@ -288,7 +294,7 @@ func (o *WorkflowObligation) fullStatus(ctx context.Context, workflowRunID, gate
 		"per_scan":       perScan,
 	}
 	if len(passes) > 0 && passes[0].Finished() {
-		detail["coverage_status"] = passCoverage(passes[0].Members)
+		detail["coverage_status"] = passes[0].Coverage()
 	}
 	switch {
 	case terminal < len(scans) || len(waitingScanners) > 0:
@@ -420,7 +426,7 @@ func (o *WorkflowObligation) verifyPassGateOnCompletion(ctx context.Context, wor
 		expectedRevisions := make(map[string]string, len(passRec.RequiredRoots))
 		for _, req := range passRec.RequiredRoots {
 			if rootScans := scansByRoot[req.RootID]; len(rootScans) > 0 {
-				answer, err := AnswerPassRoot(passID, passRec.WantedScanners(req.RootID), rootScans)
+				answer, err := AnswerRequiredRoot(passID, req, rootScans)
 				if err != nil {
 					return err
 				}
@@ -480,9 +486,56 @@ func WorkflowEvidenceDigest(ledger WorkflowRunScanLister) func(ctx context.Conte
 	}
 }
 
+// runFolders returns the canonical folders this workflow run answers for.
+// Full runs use the frozen folders of their newest pass (RequiredRootsForPass);
+// non-full runs ask the project's scanned folders (ProjectRoots), the same set
+// automatic delta scans cover.
+func (o *WorkflowObligation) runFolders(ctx context.Context, workflowRunID string, run *api.WorkflowRun, full bool) ([]string, error) {
+	if full && o.Passes != nil {
+		passes, err := o.Passes.FullPassesForWorkflowRun(ctx, strings.TrimSpace(workflowRunID))
+		if err != nil {
+			return nil, err
+		}
+		if len(passes) > 0 {
+			frozen, hasFrozen, err := o.Passes.RequiredRootsForPass(ctx, passes[0].ID)
+			if err != nil {
+				return nil, err
+			}
+			if hasFrozen {
+				paths := make([]string, 0, len(frozen))
+				for _, root := range frozen {
+					paths = append(paths, root.CanonicalPath)
+				}
+				return uniqueNonEmptyPaths(paths), nil
+			}
+			if canonical := strings.TrimSpace(passes[0].CanonicalPath); canonical != "" {
+				return []string{canonical}, nil
+			}
+		}
+	}
+	if o.ProjectRoots != nil && strings.TrimSpace(run.ProjectID) != "" {
+		raw, err := o.ProjectRoots(ctx, run.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		return canonicalUniquePaths(raw)
+	}
+	if o.Projects == nil {
+		return nil, nil
+	}
+	projectDir, err := o.Projects(ctx, run.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(projectDir) == "" {
+		return nil, nil
+	}
+	return canonicalUniquePaths([]string{projectDir})
+}
+
 // noNewStatus checks findings introduced since the workflow run began.
-func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID string, out api.WorkflowRunObligation) (api.WorkflowRunObligation, error) {
-	if o.Runs == nil || o.Projects == nil || o.History == nil {
+func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID string, full bool, out api.WorkflowRunObligation) (api.WorkflowRunObligation, error) {
+	if o.Runs == nil || o.History == nil {
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
@@ -494,19 +547,20 @@ func (o *WorkflowObligation) noNewStatus(ctx context.Context, workflowRunID stri
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
-	projectDir, err := o.Projects(ctx, run.ProjectID)
+	folders, err := o.runFolders(ctx, workflowRunID, run, full)
+	if errors.Is(err, ErrCorruptPassRoots) {
+		out.Status = api.ObligationStatusFailed
+		out.Error = err.Error()
+		return out, nil
+	}
 	if err != nil {
 		return out, err
 	}
-	if strings.TrimSpace(projectDir) == "" {
+	if len(folders) == 0 {
 		out.Status = api.ObligationStatusEmpty
 		return out, nil
 	}
-	canonical, err := CanonicalPath(projectDir)
-	if err != nil {
-		return out, err
-	}
-	introduced, err := o.History.IntroducedSince(ctx, canonical, run.CreatedAt, api.FindingLevelHigh)
+	introduced, err := o.History.IntroducedSince(ctx, folders, run.CreatedAt, api.FindingLevelHigh)
 	if err != nil {
 		return out, err
 	}

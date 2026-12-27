@@ -167,7 +167,8 @@ func (p *Provider) readScanTotalsForPass(ctx context.Context, scope RootScope, c
 		return nil, nil, err
 	}
 	incomplete = append(incomplete, scanGaps(scope.RootID, withheld, scans, owed)...)
-	covered, err := scanbase.AnswerPassRoot(passID, passes[i].WantedScanners(scope.RootID), scans)
+	root, _ := passes[i].RequiredRoot(scope.RootID)
+	covered, err := scanbase.AnswerRequiredRoot(passID, root, scans)
 	if err != nil {
 		return nil, nil, err
 	}
