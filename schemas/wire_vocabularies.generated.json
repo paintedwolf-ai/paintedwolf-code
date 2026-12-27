@@ -1368,6 +1368,7 @@
         "admission",
         "incomplete_selection",
         "execution",
+        "uncommitted_transaction",
         "uncertain",
         "unreadable",
         "busy",
@@ -1403,7 +1404,8 @@
           "reviews_full",
           "review_denied",
           "admission",
-          "incomplete_selection"
+          "incomplete_selection",
+          "uncommitted_transaction"
         ],
         "state_unverified": [
           "recovery",
@@ -1423,6 +1425,7 @@
           "admission",
           "incomplete_selection",
           "execution",
+          "uncommitted_transaction",
           "busy",
           "source_changed",
           "interrupted",
