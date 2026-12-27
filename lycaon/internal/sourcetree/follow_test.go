@@ -151,17 +151,18 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 	entries = append(entries, IntentEntry{Address: Address{Root: root.ID, Path: "c-over"}, Disclosure: Disclosure{Open: true}})
 	testutil.FailErr(t, "open folders", view.Disclose(t.Context(), nil, entries...))
 	shown := captureForTest(t, view)
-	if _, ext := shown.Revision(); ext.Rows != 400 {
-		t.Fatalf("initial tree rows = %d, want 400", ext.Rows)
-	}
+	locB, _, err := shown.Locate(t.Context(), Address{Root: root.ID, Path: "b-000"})
+	testutil.FailErr(t, "locate b-000", err)
+	locC, _, err := shown.Locate(t.Context(), Address{Root: root.ID, Path: "c-over"})
+	testutil.FailErr(t, "locate c-over", err)
 
-	// Rows 0..199: "." plus a-000..a-198 (200 folders); 312 + 200 = 512.
-	testutil.FailErr(t, "follow group A", view.Follow(t.Context(), "pane", shown, 0, 200))
+	// Group A: "." plus a-000..a-198 (200 folders); 312 + 200 = 512.
+	testutil.FailErr(t, "follow group A", view.Follow(t.Context(), "pane", shown, 0, locB.Index))
 
 	// Write a file in b-198 after capture and swap the pane to group B
 	// ("." ancestor plus b-000..b-198 = 200 folders).
 	testutil.FailErr(t, "write before swap", os.WriteFile(filepath.Join(root.Path, "b-198", "before"), nil, 0o600))
-	testutil.FailErr(t, "follow group B", view.Follow(t.Context(), "pane", shown, 200, 399))
+	testutil.FailErr(t, "follow group B", view.Follow(t.Context(), "pane", shown, locB.Index, locC.Index))
 
 	hasRow := func(want string) bool {
 		p, err := view.Capture(t.Context())
@@ -191,7 +192,8 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 	}
 	shownOver := captureForTest(t, view)
 	testutil.FailErr(t, "write in overflow folder", os.WriteFile(filepath.Join(overDir, "once"), nil, 0o600))
-	_, extentOver := shownOver.Revision()
-	testutil.FailErr(t, "follow over limit", view.Follow(t.Context(), "pane", shownOver, extentOver.Rows-1, extentOver.Rows))
+	locOver, _, err := shownOver.Locate(t.Context(), Address{Root: root.ID, Path: "c-over"})
+	testutil.FailErr(t, "locate c-over", err)
+	testutil.FailErr(t, "follow over limit", view.Follow(t.Context(), "pane", shownOver, locOver.Index, locOver.Index+1))
 	testutil.WaitFor(t, "overflow folder is read once", func() bool { return hasRow("c-over/once") })
 }
