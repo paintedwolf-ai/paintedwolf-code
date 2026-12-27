@@ -472,6 +472,9 @@ func validateManifestEntries(manifest Manifest, expectedPaths, expectedDirs []st
 			return &InvalidError{Detail: "worker layout metadata must be a regular file"}
 		}
 	}
+	if err := validateNoPathPrefixConflicts(seen); err != nil {
+		return err
+	}
 	if _, ok := seen[storeRelPath]; !ok {
 		return &InvalidError{Detail: "manifest does not contain store.db"}
 	}

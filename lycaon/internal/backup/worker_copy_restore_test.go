@@ -406,3 +406,96 @@ func TestUpgradeRecoveryPreservesLeftoverFolderWithDamagedLayout(t *testing.T) {
 		t.Fatalf("CaptureUpgradeRecovery with damaged job layout err = %v, want ErrInvalid", err)
 	}
 }
+
+func TestDirectRecoveryCopyPreservesWorkerLinks(t *testing.T) {
+	ctx := t.Context()
+	project := t.TempDir()
+	testutil.FailErr(t, "write target", os.WriteFile(filepath.Join(project, "a.txt"), []byte("base\n"), 0o644))
+	testutil.FailErr(t, "mkdir sub", os.MkdirAll(filepath.Join(project, "sub"), 0o755))
+	testutil.FailErr(t, "mkdir venv", os.MkdirAll(filepath.Join(project, ".venv", "bin"), 0o755))
+	testutil.FailErr(t, "rel link", os.Symlink("../a.txt", filepath.Join(project, "sub", "rel_in")))
+	testutil.FailErr(t, "outside abs link", os.Symlink("/usr/bin/python3", filepath.Join(project, ".venv", "bin", "python")))
+	testutil.FailErr(t, "outside rel link", os.Symlink("../../../../outside-target", filepath.Join(project, "sub", "rel_out")))
+	testutil.FailErr(t, "dangling link", os.Symlink("nowhere.txt", filepath.Join(project, "dangling")))
+
+	database := testdbfixture.Open(t, "store.db")
+	state := testbaseline.DataDir(t, database)
+	dbPath := filepath.Join(state, "store.db")
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, project)
+	t.Cleanup(func() {
+		_, err := workerplacement.Purge(context.WithoutCancel(ctx), state)
+		testutil.FailErr(t, "remove placement", err)
+	})
+
+	branches := enginepaths.WorkerBranchesRootUnder(state)
+	fs := workspace.Filesystem{CloneFile: func(string, string) (bool, error) { return false, nil }}
+	m := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), fs)
+	b, err := m.CreateWorkerWorkspace(ctx, project, "job")
+	testutil.FailErr(t, "prepare copied worker", err)
+	rel, ok, err := workerplacement.LogicalFromPhysical(state, b.Root)
+	if !ok || err != nil {
+		t.Fatalf("resolve worker %s: %v", b.Root, err)
+	}
+	_, err = database.ExecContext(ctx, `INSERT INTO worker_jobs(id,project_id,agent_type,prompt,brief,workspace_relpath,created_at)
+		VALUES('job',?,'implementer','work','work',?,'2026-01-01T00:00:00Z')`, testdbseed.DefaultProjectID, rel)
+	testutil.FailErr(t, "bind worker", err)
+
+	// Add an inside absolute link pointing into the worker's own working tree.
+	absInsideTarget := filepath.Join(b.Root, "a.txt")
+	testutil.FailErr(t, "inside abs link", os.Symlink(absInsideTarget, filepath.Join(b.Root, "sub", "abs_in")))
+
+	wantLinks := map[string]string{
+		"sub/abs_in":       "../a.txt",
+		"sub/rel_in":       "../a.txt",
+		".venv/bin/python": "/usr/bin/python3",
+		"sub/rel_out":      "../../../../outside-target",
+		"dangling":         "nowhere.txt",
+	}
+
+	opts := backup.CreateOpts{ConfigDir: state, DBPath: dbPath, SQLDB: database, AppVersion: "1.0.0", SchemaUserVersion: db.SchemaVersion}
+
+	// Take a direct pre-upgrade recovery copy without any ordinary backup before it.
+	plan, err := db.PlanUpgrade(ctx, database)
+	testutil.FailErr(t, "plan upgrade", err)
+	testutil.FailErr(t, "direct recovery capture", backup.CaptureUpgradeRecovery(ctx, opts, plan, "1.0.1"))
+
+	// Stage the direct recovery copy before mutating or closing the live store.
+	_, err = backup.StageLatestUpgradeRecovery(ctx, backup.StageOpts{ConfigDir: state, DBPath: dbPath, SQLDB: database, SchemaVersion: db.SchemaVersion})
+	testutil.FailErr(t, "stage direct recovery", err)
+
+	// Also take an ordinary backup to verify outside links do not stop it either.
+	archive := filepath.Join(t.TempDir(), "backup.zip")
+	_, err = backup.Create(ctx, opts, archive)
+	testutil.FailErr(t, "ordinary backup", err)
+
+	// Restore from the direct recovery copy and compare every link.
+	for name := range wantLinks {
+		testutil.FailErr(t, "remove live "+name, os.Remove(filepath.Join(b.Root, filepath.FromSlash(name))))
+	}
+	testutil.FailErr(t, "close db", database.Close())
+	testutil.FailErr(t, "apply direct recovery", backup.ApplyPending(ctx, state))
+
+	restoredTree := filepath.Join(state, filepath.FromSlash(rel))
+	for name, want := range wantLinks {
+		got, err := os.Readlink(filepath.Join(restoredTree, filepath.FromSlash(name)))
+		testutil.FailErr(t, "readlink recovery "+name, err)
+		if got != want {
+			t.Errorf("recovery restored %s -> %q, want %q", name, got, want)
+		}
+	}
+
+	// Restore from the ordinary backup into a fresh directory and compare every link.
+	fresh := t.TempDir()
+	_, err = backup.Stage(ctx, backup.StageOpts{ConfigDir: fresh, ArchivePath: archive, SchemaVersion: db.SchemaVersion})
+	testutil.FailErr(t, "stage ordinary backup", err)
+	testutil.FailErr(t, "apply ordinary backup", backup.ApplyPending(ctx, fresh))
+
+	freshTree := filepath.Join(fresh, filepath.FromSlash(rel))
+	for name, want := range wantLinks {
+		got, err := os.Readlink(filepath.Join(freshTree, filepath.FromSlash(name)))
+		testutil.FailErr(t, "readlink archive "+name, err)
+		if got != want {
+			t.Errorf("archive restored %s -> %q, want %q", name, got, want)
+		}
+	}
+}
