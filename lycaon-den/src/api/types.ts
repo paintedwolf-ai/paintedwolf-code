@@ -14002,6 +14002,8 @@ export interface components {
             source_revision?: string;
             /** @description Root identity for the settled source revision. */
             source_root_digest?: string;
+            /** @description Host receipt IDs available for comparison when the worker settled. */
+            settled_check_ids?: string[];
             mutation_tools?: string[];
             survey_tools?: string[];
             receipt_count?: number;
