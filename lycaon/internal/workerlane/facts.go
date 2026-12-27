@@ -117,11 +117,11 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 			return "", nil
 		case ChangeRejected:
 		case ChangeNone, ChangeShelved:
-			id, _, err := r.ResultBase()
+			source, err := r.ResultBase()
 			if err != nil {
 				return "", fmt.Errorf("%w: %s: %w", ErrHandleStale, r.ResultID, err)
 			}
-			return id, nil
+			return source.CheckpointID, nil
 		default:
 			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
 		}
