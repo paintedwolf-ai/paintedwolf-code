@@ -114,8 +114,8 @@ func TestWorkerMutationSeparatesRefusalFromUncertainPublication(t *testing.T) {
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{WorkerJobID: "worker"},
 		Source: tools.InvocationSource{
-			Roots: []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}},
 			WorkerBranchRoot: branch, WorkerCoord: spy,
+			Roots: []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}},
 		},
 	}
 	path := filepath.Join(branch, "item")
@@ -161,8 +161,8 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	tc := tools.ToolContext{
 		Identity: tools.InvocationIdentity{WorkerJobID: "worker"},
 		Source: tools.InvocationSource{
-			Roots: []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}},
 			WorkerBranchRoot: branch, WorkerCoord: spy,
+			Roots: []projectroot.RootRef{{ID: "root", Path: branch, IsPrimary: true}},
 		},
 	}
 	target := func(rel string) mutationTarget {
