@@ -51,7 +51,7 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	if s.Reconcile == nil {
 		return
 	}
-	if scope == fileSelection && out.SiblingsUnread != nil {
+	if scope == fileSelection {
 		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
 	if rows := promotionstate.NormalizePromotePathStatusRows(jobs.PathStatus); len(rows) > 0 {

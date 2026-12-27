@@ -221,9 +221,6 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	} else {
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
-	if scope == fileSelection && s.Reconcile != nil && !sameReviewedTargets(s.reviews.get(jobID), assessment.checkpointPreview) {
-		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
-	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
 	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)

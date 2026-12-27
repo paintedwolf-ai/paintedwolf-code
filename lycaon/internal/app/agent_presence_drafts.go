@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -17,15 +18,21 @@ import (
 
 // presenceDrafts compares the result promotion would land with the text the person sees.
 type presenceDrafts struct {
-	tasks     func(jobID string) (*api.WorkerTask, bool)
+	readTask  func(context.Context, string) (*api.WorkerTask, bool, error)
 	projects  *project.SQLRegistry
 	documents *editordoc.Service
 }
 
 func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpresence.DraftFile, error) {
-	task, ok := d.tasks(jobID)
-	if !ok || task == nil || d.projects == nil {
-		return nil, nil
+	if d.readTask == nil {
+		return nil, errors.New("worker task reader unavailable")
+	}
+	task, ok, err := d.readTask(ctx, jobID)
+	if err != nil || !ok {
+		return nil, err
+	}
+	if task == nil || d.projects == nil {
+		return nil, errors.New("worker draft project unavailable")
 	}
 	p, err := d.projects.Get(ctx, task.ProjectID)
 	if err != nil {
