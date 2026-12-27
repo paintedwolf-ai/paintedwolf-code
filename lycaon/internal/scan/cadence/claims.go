@@ -45,9 +45,9 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 	}
 	now := nowUTC(b.c)
 	planner := seriesPlanner(b)
-	candidates := make([]*scanbase.SeriesRow, 0, len(rows))
-	owed := make(map[string]int)
-	free := make(map[string]int)
+	byScanner := make(map[string]*scanbase.SeriesRow, len(rows))
+	freeByScanner := make(map[string]*scanbase.SeriesRow, len(rows))
+	var deltaCandidates []*scanbase.SeriesRow
 	for i := range rows {
 		row := &rows[i]
 		if _, ok := selectedIDs[row.ScannerID]; !ok {
@@ -70,10 +70,8 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 				return nil, err
 			}
 		}
-		if row.DesiredPassID != "" {
-			owed[row.DesiredPassID]++
-		}
-		if row.DispatchToken != "" || row.DueAt.IsZero() || row.DueAt.After(now) {
+		byScanner[row.ScannerID] = row
+		if row.DispatchToken != "" {
 			continue
 		}
 		if active, found := openByScanner[row.ScannerID]; found {
@@ -86,19 +84,101 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			}
 			continue
 		}
-		if row.DesiredPassID != "" {
-			free[row.DesiredPassID]++
+		if row.DueAt.IsZero() || !row.DueAt.After(now) {
+			freeByScanner[row.ScannerID] = row
+			if !row.DueAt.IsZero() {
+				deltaCandidates = append(deltaCandidates, row)
+			}
 		}
-		candidates = append(candidates, row)
 	}
-	claimed := make([]scanbase.SeriesRow, 0, len(candidates))
-	for _, row := range candidates {
-		if row.DesiredPassID != "" && free[row.DesiredPassID] < owed[row.DesiredPassID] {
+	var owedPasses []scanbase.OwedFullPass
+	if b.c.fullPasses != nil {
+		if owedPasses, err = b.c.fullPasses.OwedPassesForPath(ctx, canonical); err != nil {
+			return nil, err
+		}
+	}
+	owedByScanner := make(map[string][]scanbase.OwedFullPass)
+	for _, pass := range owedPasses {
+		for _, id := range pass.Scanners {
+			if _, ok := byScanner[id]; ok {
+				owedByScanner[id] = append(owedByScanner[id], pass)
+			}
+		}
+	}
+	claimed := make([]scanbase.SeriesRow, 0, len(freeByScanner))
+	claimedScanners := make(map[string]bool)
+	reservedScanners := make(map[string]bool)
+	for _, pass := range owedPasses {
+		passRows := make([]*scanbase.SeriesRow, 0, len(pass.Scanners))
+		ready := true
+		for _, id := range pass.Scanners {
+			row, ok := byScanner[id]
+			if !ok {
+				continue
+			}
+			passRows = append(passRows, row)
+			if freeByScanner[id] == nil || claimedScanners[id] || reservedScanners[id] {
+				ready = false
+			}
+		}
+		if len(passRows) == 0 {
+			continue
+		}
+		if !ready {
+			for _, row := range passRows {
+				reservedScanners[row.ScannerID] = true
+			}
+			continue
+		}
+		for _, row := range passRows {
+			row.DispatchToken = uuid.NewString()
+			row.ClaimHeartbeatAt = now
+			row.DispatchPassID = pass.ID
+			row.DispatchPaths = nil
+			row.DispatchTrigger = pass.Trigger
+			if next, hasNext := nextOwedPass(owedByScanner[row.ScannerID], pass.ID); hasNext {
+				row.DesiredPassID = next.ID
+				row.DesiredPaths = nil
+				row.DesiredTrigger = next.Trigger
+				row.DirtySinceAt = now
+			} else {
+				row.DesiredPassID = ""
+				row.DesiredPaths = nil
+				row.DesiredTrigger = ""
+				row.DirtySinceAt = time.Time{}
+			}
+			row.DueAt = time.Time{}
+			row.MaxDueAt = time.Time{}
+			row.UpdatedAt = now
+			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+				return claimed, err
+			}
+			claimed = append(claimed, *row)
+			claimedScanners[row.ScannerID] = true
+		}
+	}
+	for id, row := range byScanner {
+		if claimedScanners[id] || row.DispatchToken != "" {
+			continue
+		}
+		if queue := owedByScanner[id]; len(queue) > 0 && row.DesiredPassID != queue[0].ID {
+			row.DesiredPassID = queue[0].ID
+			row.DesiredPaths = nil
+			row.DesiredTrigger = strongerTrigger(row.DesiredTrigger, queue[0].Trigger)
+			planner.arm(row, now, 0)
+			row.UpdatedAt = now
+			if err := b.c.series.UpsertSeries(ctx, *row); err != nil {
+				return claimed, err
+			}
+		}
+	}
+	for _, row := range deltaCandidates {
+		if claimedScanners[row.ScannerID] || reservedScanners[row.ScannerID] || row.DesiredPassID != "" {
 			continue
 		}
 		row.DispatchToken = uuid.NewString()
 		row.ClaimHeartbeatAt = now
-		row.DispatchPassID = row.DesiredPassID
+		row.DispatchPassID = ""
 		row.DispatchPaths = append([]string(nil), row.DesiredPaths...)
 		row.DispatchTrigger = row.DesiredTrigger
 		row.DesiredPassID = ""
@@ -114,6 +194,15 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		claimed = append(claimed, *row)
 	}
 	return claimed, nil
+}
+
+func nextOwedPass(queue []scanbase.OwedFullPass, currentID string) (scanbase.OwedFullPass, bool) {
+	for _, p := range queue {
+		if p.ID != currentID {
+			return p, true
+		}
+	}
+	return scanbase.OwedFullPass{}, false
 }
 
 func (b claimBook) heartbeatClaims(ctx context.Context, claimed []scanbase.SeriesRow) func() {
@@ -156,9 +245,10 @@ func releaseClaim(row *scanbase.SeriesRow) {
 	row.DispatchTrigger = ""
 }
 
-// holdDispatchedDesire restores released claim work unless superseded by a newer pass.
+// holdDispatchedDesire restores released claim work; a dispatched pass is older
+// than any waiting pass held behind it.
 func holdDispatchedDesire(row *scanbase.SeriesRow) {
-	if row.DesiredPassID == "" {
+	if row.DispatchPassID != "" {
 		row.DesiredPassID = row.DispatchPassID
 	}
 	if row.DesiredPassID == "" {
