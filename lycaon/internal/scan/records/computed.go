@@ -61,8 +61,15 @@ func (p *Provider) visibleScan(ctx context.Context, visible scanfindings.Invento
 		return nil, false, err
 	}
 	if rec.DetailPrunedAt != "" {
-		if rec, err = p.Coordinator.Summary(ctx, scanID); err != nil || rec == nil {
-			return nil, false, err
+		if rec.FindingsCount == 0 && len(rec.FindingsByLevel) == 0 {
+			summary, sErr := p.Coordinator.Summary(ctx, scanID)
+			if sErr != nil {
+				return nil, false, sErr
+			}
+			if summary != nil {
+				rec.FindingsCount = summary.FindingsCount
+				rec.FindingsByLevel = summary.FindingsByLevel
+			}
 		}
 		if countsUnchecked(*rec) {
 			rec.CoverageStatus = ""

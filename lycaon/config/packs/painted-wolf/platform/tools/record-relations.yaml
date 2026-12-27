@@ -604,7 +604,7 @@ relations:
     persistable: true
     completeness: retained_body
     requires:
-      - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
+      - { column: scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
@@ -629,7 +629,7 @@ relations:
     persistable: true
     completeness: retained_body
     requires:
-      - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: started_at } }
+      - { column: pass_id, from: { relation: scan_runs, column: pass_id, order: created_at } }
     fields:
       - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
@@ -649,7 +649,7 @@ relations:
     persistable: true
     completeness: retained_body
     requires:
-      - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: started_at } }
+      - { column: new_scan_id, from: { relation: scan_runs, column: scan_id, order: created_at } }
     fields:
       - { field: scan.Comparison.new_findings, column: change_kind }
       - { field: scan.Comparison.resolved_findings, column: change_kind }

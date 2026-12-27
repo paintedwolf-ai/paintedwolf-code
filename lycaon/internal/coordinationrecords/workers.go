@@ -41,7 +41,7 @@ func AttentionRank(state string) *int64 {
 
 func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
-		return nil, nil, nil
+		return nil, d.gap(recordrelations.ReasonWithheld, true), nil
 	}
 	sessionID := d.effectiveRootSession()
 	boardWorkers, err := d.Workers.BoardWorkers(ctx, sessionID)
@@ -200,7 +200,7 @@ func workerReportHasUntrustedText(row recordrelations.WorkerReportsRow) bool {
 func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerPathsRow, []recordrelations.Incomplete, error) {
 	workerID := strings.TrimSpace(d.WorkerID)
 	if d.IsWorker && workerID == "" {
-		return nil, nil, nil
+		return nil, d.gap(recordrelations.ReasonWithheld, true), nil
 	}
 	tasks, err := d.Workers.WorkerTasks(ctx, d.effectiveRootSession())
 	if err != nil {

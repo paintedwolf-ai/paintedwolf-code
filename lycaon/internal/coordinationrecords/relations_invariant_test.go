@@ -223,9 +223,12 @@ func TestJointReviewAuthorityAndStructuredRootProjection(t *testing.T) {
 	for _, tc := range missingCases {
 		r := &recordrelations.Readers{}
 		Bind(r, tc.deps)
-		got, _, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
+		got, gaps, err := r.ReviewSubjects(t.Context(), recordrelations.Request{})
 		if err != nil || len(got) != 0 {
 			t.Fatalf("%s: worker with incomplete identity saw %d review_subjects, want 0 (err=%v)", tc.name, len(got), err)
+		}
+		if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld || gaps[0].Count != 1 {
+			t.Fatalf("%s: worker with incomplete identity gaps = %+v, want single withheld gap with count 1", tc.name, gaps)
 		}
 	}
 }
@@ -327,21 +330,28 @@ func TestPushedEqualityNeverWidensWorkerReach(t *testing.T) {
 	}
 
 	// Missing WorkerID on worker must fail closed across all own-only worker relations,
-	// while retaining intentional shared grants (path_reservations).
+	// reporting withheld on relations whose completeness allows it and keeping delivery_only
+	// relations without a gap, while retaining intentional shared grants (path_reservations).
 	src.reservations = []api.BoardReservationEntry{{Path: "shared/lock.go", JobID: "job-01", LegLabel: "leg-1"}}
 	anon := &recordrelations.Readers{}
-	Bind(anon, Deps{SessionID: "child-anon", RootSessionID: "sess-1", IsWorker: true, Workers: src})
-	if anonRows, _, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 {
-		t.Fatalf("worker with missing WorkerID saw %d workers rows, want 0 (err=%v)", len(anonRows), err)
+	Bind(anon, Deps{SessionID: "child-anon", RootSessionID: "sess-1", IsWorker: true, Workers: src, Overlays: &stubOverlaySource{}})
+	if anonRows, gaps, err := anon.Workers(t.Context(), recordrelations.Request{}); err != nil || len(anonRows) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld || gaps[0].Count != 1 {
+		t.Fatalf("worker with missing WorkerID saw %d workers rows (gaps=%+v), want 0 with withheld (err=%v)", len(anonRows), gaps, err)
 	}
-	if anonRounds, _, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 {
-		t.Fatalf("worker with missing WorkerID saw %d worker_rounds rows, want 0 (err=%v)", len(anonRounds), err)
+	if anonRounds, gaps, err := anon.WorkerRounds(t.Context(), recordrelations.Request{}); err != nil || len(anonRounds) != 0 || len(gaps) != 0 {
+		t.Fatalf("worker with missing WorkerID saw %d worker_rounds rows (gaps=%+v), want 0 without gap (err=%v)", len(anonRounds), gaps, err)
 	}
-	if anonReports, _, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 {
-		t.Fatalf("worker with missing WorkerID saw %d worker_reports rows, want 0 (err=%v)", len(anonReports), err)
+	if anonReports, gaps, err := anon.WorkerReports(t.Context(), recordrelations.Request{}); err != nil || len(anonReports) != 0 || len(gaps) != 0 {
+		t.Fatalf("worker with missing WorkerID saw %d worker_reports rows (gaps=%+v), want 0 without gap (err=%v)", len(anonReports), gaps, err)
 	}
-	if anonPaths, _, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 {
-		t.Fatalf("worker with missing WorkerID saw %d worker_paths rows, want 0 (err=%v)", len(anonPaths), err)
+	if anonPaths, gaps, err := anon.WorkerPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonPaths) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld || gaps[0].Count != 1 {
+		t.Fatalf("worker with missing WorkerID saw %d worker_paths rows (gaps=%+v), want 0 with withheld (err=%v)", len(anonPaths), gaps, err)
+	}
+	if anonOverlays, gaps, err := anon.OverlayPaths(t.Context(), recordrelations.Request{}); err != nil || len(anonOverlays) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld || gaps[0].Count != 1 {
+		t.Fatalf("worker with missing WorkerID saw %d overlay_paths rows (gaps=%+v), want 0 with withheld (err=%v)", len(anonOverlays), gaps, err)
+	}
+	if wfRows, gaps, err := anon.Workflows(t.Context(), recordrelations.Request{}); err != nil || len(wfRows) != 0 || len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld || gaps[0].Count != 1 {
+		t.Fatalf("worker querying workflows saw %d rows (gaps=%+v), want 0 with withheld (err=%v)", len(wfRows), gaps, err)
 	}
 	if anonRes, _, err := anon.PathReservations(t.Context(), recordrelations.Request{}); err != nil || len(anonRes) == 0 {
 		t.Fatalf("worker with missing WorkerID saw %d path_reservations rows, want shared reservations retained (err=%v)", len(anonRes), err)

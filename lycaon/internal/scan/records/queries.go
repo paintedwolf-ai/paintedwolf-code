@@ -196,9 +196,10 @@ func (p *Provider) readScanRuns(ctx context.Context, scope RootScope, cache *sta
 		}
 		targets, deleted := visible.PathsReadable(s.TargetPaths), visible.PathsReadable(s.DeletedPaths)
 		hidden = hidden || req.Reads("target_paths") && len(targets) < len(s.TargetPaths) || req.Reads("deleted_paths") && len(deleted) < len(s.DeletedPaths)
-		startedAt := s.CreatedAt.UTC().Format(time.RFC3339)
+		var startedAt *string
 		if s.StartedAt != nil && !s.StartedAt.IsZero() {
-			startedAt = s.StartedAt.UTC().Format(time.RFC3339)
+			v := s.StartedAt.UTC().Format(time.RFC3339)
+			startedAt = &v
 		}
 		var completedAt *string
 		if s.CompletedAt != nil && !s.CompletedAt.IsZero() {
@@ -431,7 +432,7 @@ func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible sc
 		return nil, nil, err
 	}
 	for i, s := range scans {
-		if !detailPruned(s) {
+		if !detailPruned(s) || s.FindingsCount > 0 || len(s.FindingsByLevel) > 0 {
 			continue
 		}
 		summary, err := p.Coordinator.Summary(ctx, s.ID)
@@ -440,6 +441,7 @@ func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible sc
 		}
 		if summary != nil {
 			scans[i].FindingsCount = summary.FindingsCount
+			scans[i].FindingsByLevel = summary.FindingsByLevel
 		}
 	}
 	scans, withheld := visible.Scans(scans)

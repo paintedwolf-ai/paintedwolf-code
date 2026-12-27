@@ -596,6 +596,7 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 	key := readCacheKey(t.alias, t.rel.object.Name, req)
 	rows, ok := t.m.reads[key]
 	if !ok {
+		var cov []recordrelations.CoverageEntry
 		switch t.rel.catalog.Name {
 		case recordrelations.Coverage:
 			raw := t.m.coverageRows()
@@ -605,7 +606,6 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		default:
 			t.m.recordRead(t.alias, t.rel.catalog.Name)
-			var cov []recordrelations.CoverageEntry
 			var err error
 			t.m.Calls++
 			rows, cov, err = t.m.readers[t.alias].ReadRows(ctx, t.rel.catalog.Name, req)
@@ -621,7 +621,13 @@ func (c *cursor) filter(idxNum int, idxStr string, vals []vtab.Value) error {
 			}
 		}
 		if reach := t.m.reach[t.alias]; reach != nil {
-			rows = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
+			var filterCov []recordrelations.CoverageEntry
+			rows, filterCov = reach.FilterReadRows(t.rel.catalog.Name, rows, scopeVal)
+			if len(filterCov) > 0 && !slices.ContainsFunc(cov, func(e recordrelations.CoverageEntry) bool {
+				return e.Relation == t.rel.catalog.Name && e.Reason == recordrelations.ReasonWithheld
+			}) {
+				t.m.recordCoverage(t.alias, filterCov)
+			}
 		}
 		if err := t.m.hold(ctx, t.alias, rows); err != nil {
 			return err
