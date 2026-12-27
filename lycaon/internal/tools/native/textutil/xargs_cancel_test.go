@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
+	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/tools/native/nativeutility"
@@ -36,6 +37,7 @@ func (r *heldXargsInput) Close() error { r.closeOnce.Do(func() { close(r.closed)
 type heldXargsChildren struct {
 	input                        *heldXargsInput
 	parallel                     int
+	independent                  bool
 	secondStarted, secondStopped chan struct{}
 }
 
@@ -44,7 +46,10 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 		close(r.secondStarted)
 		<-ctx.Done()
 		close(r.secondStopped)
-		return toolcontract.ProducerResult{Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+		if r.independent {
+			return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: policycode.WritePathDenied, EffectCertainty: toolcontract.EffectNone}, errors.New("independent refusal")
+		}
+		return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, StopCode: policycode.ToolOwnerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
 	}
 	<-r.input.blocked
 	if r.parallel > 1 {
@@ -58,15 +63,24 @@ func (r *heldXargsChildren) RunNested(ctx context.Context, _ commandprogram.Oper
 }
 
 func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
-	for _, parallel := range []int{1, 2} {
-		t.Run(map[int]string{1: "serial", 2: "parallel"}[parallel], func(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		parallel int
+		denied   bool
+	}{
+		{"serial", 1, false},
+		{"interrupted sibling", 2, false},
+		{"independent refusal", 2, true},
+	} {
+		parallel := tc.parallel
+		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			text := "one\n"
 			if parallel == 2 {
 				text += "two\n"
 			}
 			input := &heldXargsInput{first: strings.NewReader(text), blocked: make(chan struct{}), closed: make(chan struct{})}
-			children := &heldXargsChildren{input: input, parallel: parallel, secondStarted: make(chan struct{}), secondStopped: make(chan struct{})}
+			children := &heldXargsChildren{independent: tc.denied, input: input, parallel: parallel, secondStarted: make(chan struct{}), secondStopped: make(chan struct{})}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			inv := &invocation{ctx: ctx, owners: h.owners, ports: h.ports(), request: commandprogram.OperationRequest{Argv: commandprogram.Fields{{Value: "xargs"}}}, streams: commandprogram.Streams{Input: input, Error: io.Discard}}
@@ -83,6 +97,13 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			go func() { done <- (xargsRun{inv: inv}).execute(parser, plan) }()
 			if err := testutil.Receive(t, "the early-closed consumer ends execution", done); !errors.Is(err, commandprogram.ErrConsumerClosed) {
 				t.Fatalf("early close: %v", err)
+			}
+			if tc.denied {
+				if inv.stoppedBatch == nil || inv.stoppedBatch.StopCode != policycode.WritePathDenied {
+					t.Fatalf("independent refusal lost: %+v", inv.stoppedBatch)
+				}
+			} else if inv.stoppedBatch != nil {
+				t.Fatalf("cleanup changed the pipeline result: %+v", inv.stoppedBatch)
 			}
 			select {
 			case <-input.closed:
