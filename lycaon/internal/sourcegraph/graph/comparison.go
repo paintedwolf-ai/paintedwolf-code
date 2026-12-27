@@ -95,6 +95,9 @@ func classifyBaseError(ctx context.Context, out rows, err error) (bool, error) {
 	case errors.Is(err, ErrNoHistory):
 		comparisonDiagnostic(out, "history_unavailable")
 		return true, nil
+	case errors.Is(err, ErrHistoryOutsideFolder):
+		comparisonDiagnostic(out, "history_outside_folder")
+		return true, nil
 	case errors.Is(err, ErrLimit):
 		comparisonDiagnostic(out, "resource_limit")
 		return false, nil

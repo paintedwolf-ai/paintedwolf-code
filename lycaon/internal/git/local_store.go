@@ -35,7 +35,7 @@ func openStore(path string) (localStore, error) {
 		return localStore{}, errLocalTree
 	}
 	if !info.IsDir() {
-		return localStore{}, errLocalTree
+		return localStore{}, ErrLocalHistoryOutsideFolder
 	}
 	dir, err := parent.OpenRoot(dot)
 	if err != nil {

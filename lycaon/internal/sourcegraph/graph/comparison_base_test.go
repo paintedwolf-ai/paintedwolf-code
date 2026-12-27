@@ -83,26 +83,35 @@ func TestCompareClassifiesBaseErrorsAndDoesNotCacheFailures(t *testing.T) {
 		}
 	}
 
-	t.Run("no_earlier_state", func(t *testing.T) {
-		calls := 0
-		src, _ := newPair(func(_ context.Context, _ Identity) (View, error) {
-			calls++
-			return nil, ErrNoHistory
+	for _, tc := range []struct {
+		name       string
+		baseErr    error
+		wantReason string
+	}{
+		{name: "no_earlier_state", baseErr: ErrNoHistory, wantReason: "history_unavailable"},
+		{name: "history_outside_folder", baseErr: ErrHistoryOutsideFolder, wantReason: "history_outside_folder"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			src, _ := newPair(func(_ context.Context, _ Identity) (View, error) {
+				calls++
+				return nil, tc.baseErr
+			})
+			snap, err := src.Load(t.Context(), []string{"changes"})
+			if err != nil {
+				t.Fatalf("Load(changes): %v", err)
+			}
+			if got := comparisonReasons(snap.Tables["diagnostics"]); !slices.Equal(got, []string{tc.wantReason}) {
+				t.Fatalf("diagnostics = %v, want [%s]", got, tc.wantReason)
+			}
+			if _, err := src.Load(t.Context(), []string{"changes"}); err != nil {
+				t.Fatalf("second Load(changes): %v", err)
+			}
+			if calls != 1 {
+				t.Fatalf("Base calls = %d, want 1 (confirmed %s may be cached)", calls, tc.wantReason)
+			}
 		})
-		snap, err := src.Load(t.Context(), []string{"changes"})
-		if err != nil {
-			t.Fatalf("Load(changes): %v", err)
-		}
-		if got := comparisonReasons(snap.Tables["diagnostics"]); !slices.Equal(got, []string{"history_unavailable"}) {
-			t.Fatalf("diagnostics = %v, want [history_unavailable]", got)
-		}
-		if _, err := src.Load(t.Context(), []string{"changes"}); err != nil {
-			t.Fatalf("second Load(changes): %v", err)
-		}
-		if calls != 1 {
-			t.Fatalf("Base calls = %d, want 1 (confirmed no-history may be cached)", calls)
-		}
-	})
+	}
 
 	for _, tc := range []struct {
 		name    string
