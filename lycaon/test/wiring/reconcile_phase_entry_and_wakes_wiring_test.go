@@ -1179,7 +1179,7 @@ func testReplayWakeSelfReenter(t *testing.T) {
 				CompleteWhen:       "gates_satisfied",
 				Gates:              []string{"plan_stub_valid"},
 				OnEnter:            workflowdef.PhaseOnEnter{PromptCoordinator: true},
-				OnReenter:          workflowdef.PhaseOnReenter{InjectKick: "worker.task.finished", ReenterLeg: "reenter-leg:{session_id}"},
+				OnReenter:          workflowdef.PhaseOnReenter{ReenterLeg: "reenter-leg:{session_id}"},
 			},
 			{ID: "done", ActivityLabel: "Done", Terminal: true},
 		},
@@ -1199,8 +1199,8 @@ func testReplayWakeSelfReenter(t *testing.T) {
 	testutil.FailErr(t, "self-reenter TryAutoAdvance", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
-	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil || wakes[0].Anchor != string(anchor.WorkerTaskFinished) {
-		t.Fatalf("self-reenter wakes = %+v, want 1 worker.task.finished reentry wake without PhaseEntryPrompt", wakes)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil || wakes[0].Anchor != string(anchor.LegFinished) {
+		t.Fatalf("self-reenter wakes = %+v, want 1 leg.finished reentry wake without PhaseEntryPrompt", wakes)
 	}
 	// Clear gate so ReconcileRun checks the same revision without re-advancing.
 	empty := ""
