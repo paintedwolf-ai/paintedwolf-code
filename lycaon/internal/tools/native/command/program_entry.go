@@ -64,8 +64,8 @@ type ProgramRuntime struct {
 	Provenance ProgramProvenance
 	// SourceObserver confirms delivered source windows into the evidence ledger.
 	SourceObserver invocation.ProgramSourceObserver
-	// Builtins supplies host utilities for one invocation; nested runs their command operands.
-	Builtins func(tools.ToolContext, commandprogram.NestedCommand, NativeBindings) map[string]commandprogram.OperationDispatcher
+	// Builtins supplies host utilities for one invocation.
+	Builtins func(tools.ToolContext, NativeBindings) map[string]commandprogram.OperationDispatcher
 	// Owners composes one program's host owner set from its root directory frame.
 	Owners func(tools.ToolContext, *projectpaths.ProgramPaths, *toolcontract.ProgramMemory, tooloutput.SpillAdmission) (ProgramOwners, error)
 	// Ports reads host listeners and their holders for lsof.
@@ -529,18 +529,18 @@ func (r *ProgramRuntime) bindProgramSurface(ctx context.Context, run *programRun
 		"markdown-it": markdownItNativeOperation(run.commands["markdown-it"], run.pythonRunner),
 	}
 	dispatcher := newProgramDispatcher(run, builtins, natives, paths, owners)
-	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], dispatcher, r.clock())
-	natives["nohup"] = nohupOperation(run.commands["nohup"], dispatcher)
+	builtins["timeout"] = timeoutBuiltin(run.commands["timeout"], r.clock())
+	natives["nohup"] = nohupOperation(run.commands["nohup"])
 	maps.Copy(natives, owners.Natives)
 	if r.Builtins != nil {
-		for name, builtin := range r.Builtins(tc, dispatcher, dispatcher) {
+		for name, builtin := range r.Builtins(tc, dispatcher) {
 			if _, taken := builtins[name]; !taken {
 				builtins[name] = builtin
 			}
 		}
 	}
 	if owners.Builtins != nil {
-		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{ToolContext: tc, Memory: memory, ProgramID: run.root.Identity.ProgramID, Nested: dispatcher, Admission: r.sessionResources(tc.Identity.SessionID)})
+		utilities, releaseUtilities, err := owners.Builtins(BuiltinPorts{ToolContext: tc, Memory: memory, ProgramID: run.root.Identity.ProgramID, Bindings: dispatcher, Admission: r.sessionResources(tc.Identity.SessionID)})
 		releaseSurface = releaseUtilities
 		if err != nil {
 			return nil, nil, err

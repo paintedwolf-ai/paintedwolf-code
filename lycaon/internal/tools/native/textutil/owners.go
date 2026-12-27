@@ -109,14 +109,12 @@ func (o *Owners) Commands() []string {
 
 // Ports are one program's resources for these utilities. Memory is the
 // program's aggregate working memory; Spills holds sort runs, which are
-// reserved against Admission before any byte is written; Nested runs each
-// xargs batch as its own child.
+// reserved against Admission before any byte is written.
 type Ports struct {
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
 	Spills      SpillStorage
 	Admission   tooloutput.SpillAdmission
-	Nested      commandprogram.NestedCommand
 	// Publication is the program's redirect owner (mutation.Publication); sed
 	// -i files and uniq OUTPUT stage and publish through it.
 	Publication commandprogram.OutputPublication

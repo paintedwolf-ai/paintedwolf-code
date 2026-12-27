@@ -135,14 +135,10 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			Builtins: func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Nested: ports.Nested, Publication: builtinPub, Spills: spills}
+				text := textutil.Ports{ToolContext: ports.ToolContext, Memory: ports.Memory, Admission: ports.Admission, Publication: builtinPub, Spills: spills}
 				release := func() { _ = baseSpills.Close() }
 				builtins := textOwners.Builtins(text)
-				var bound hostenv.NativeBindings
-				if b, ok := ports.Nested.(hostenv.NativeBindings); ok {
-					bound = b
-				}
-				for name, builtin := range hostenvOwners.Builtins(ports.ToolContext, ports.Nested, bound) {
+				for name, builtin := range hostenvOwners.Builtins(ports.ToolContext, ports.Bindings) {
 					if _, taken := builtins[name]; !taken {
 						builtins[name] = builtin
 					}

@@ -84,7 +84,7 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			inv := &invocation{ctx: ctx, owners: h.owners, ports: h.ports(), request: commandprogram.OperationRequest{Argv: commandprogram.Fields{{Value: "xargs"}}}, streams: commandprogram.Streams{Input: input, Error: io.Discard}}
-			inv.ports.Nested = children
+			inv.request.Nested = children
 			budget, err := commandprogram.NewByteBudget("fixture", 1024)
 			testutil.FailErr(t, "open actual output endpoint", err)
 			output, err := commandprogram.NewBytePipe(ctx, budget, nil)

@@ -45,6 +45,7 @@ func preparedPolicyTargets(tc tools.ToolContext, cwd projectpaths.Resolved, effe
 func (d *ProgramDispatcher) bindReachedDirectory(request commandprogram.OperationRequest) (commandprogram.OperationRequest, error) {
 	cwd := d.paths.Cwd()
 	request.Invocation.Scope.Directory = cwd.Abs
+	request.Nested = d
 	if request.Invocation.Scope.Kind == toolcontract.ProjectOperationScope && !cwd.External && cwd.Root.ID != "" {
 		rootID := reachedRootID(d.run.tc, cwd)
 		branch, err := d.run.tc.SourceBranch(rootID)
