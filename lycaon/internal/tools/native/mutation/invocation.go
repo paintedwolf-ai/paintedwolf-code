@@ -231,7 +231,7 @@ func (inv *invocation) outcome(err error) (toolcontract.ProducerResult, error) {
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: reject.Code, EffectCertainty: certainty}, err
 	}
 	var pathErr *projectpaths.PathError
-	if errors.As(err, &pathErr) || errors.Is(err, fseffect.ErrDestinationExists) {
+	if errors.As(err, &pathErr) {
 		err = wrapPathError(inv.name(), err)
 		_, _ = fmt.Fprintf(inv.stderr, "%s: %s [%s]\n", inv.name(), pathErr.Error(), pathErr.Code)
 		return toolcontract.ProducerResult{Status: 2, Terminal: toolcontract.ProducerRefused, StopCode: pathErr.Code, EffectCertainty: certainty}, err

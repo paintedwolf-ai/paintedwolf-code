@@ -126,10 +126,10 @@ func applyAgentFileAdmitted(ctx context.Context, tctx tools.ToolContext, target 
 			return checkAgentMutationPolicies(ctx, tctx, mutation)
 		},
 	}
-	_, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
+	result, err := publishReplacement(ctx, tctx, target.Abs, func() (fseffect.Result, error) {
 		return fseffect.Replace(request)
 	}, func() { delivery.Commit(ctx) })
-	return finishAgentMutation(ctx, tctx, mutation, journal, err)
+	return finishAgentMutation(ctx, tctx, mutation, journal, &result.Publication, err)
 }
 
 // newFileMode is a request's creation mode; zero leaves the ordinary mode.
@@ -382,7 +382,7 @@ func discardAgentEntry(ctx context.Context, tctx tools.ToolContext, target mutat
 	if mutation.Recursive {
 		identity, idErr := fspath.EntryIdentity(target.Abs)
 		if idErr != nil {
-			_ = finishAgentMutation(ctx, tctx, mutation, journal, idErr)
+			_ = finishAgentMutation(ctx, tctx, mutation, journal, nil, idErr)
 			return idErr
 		}
 		return applyPreparedAgentMutation(ctx, tctx, mutation, journal, func() (writeOutcome, error) {
@@ -719,7 +719,7 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 		completions[i].Attempted = true
 		result, err := stream.publish(ctx, tc)
 		completions[i].Result = result
-		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, err)
+		completions[i].Err = finishAgentMutation(ctx, tc, stream.mutation, stream.journal, &result.Publication, err)
 		if completions[i].Err != nil {
 			return completions, completions[i].Err
 		}
@@ -730,5 +730,5 @@ func publishIndividualStreams(ctx context.Context, tc tools.ToolContext, streams
 // Commit publishes and settles one attributed stream.
 func (s *agentStreamStage) Commit(ctx context.Context, tc tools.ToolContext) (fseffect.Result, error) {
 	result, err := s.publish(ctx, tc)
-	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, err)
+	return result, finishAgentMutation(ctx, tc, s.mutation, s.journal, &result.Publication, err)
 }

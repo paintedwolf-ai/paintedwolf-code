@@ -184,7 +184,7 @@ func (s *Service) applyFile(ctx context.Context, o *Operation, index int, revers
 		return err
 	}
 	applyErr := transition(f, before, after)
-	return errors.Join(applyErr, pending.Finish(ctx, applyErr))
+	return errors.Join(applyErr, pending.Finish(ctx, nil, applyErr))
 }
 
 func (o *Operation) Verify() error {

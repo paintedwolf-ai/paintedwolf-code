@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourceeffect"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -178,8 +179,8 @@ func (j failedCopySettlement) PrepareEffect(ctx context.Context, plan sourceeffe
 	}
 	return failedCopyPending{pending}, nil
 }
-func (p failedCopyPending) Finish(ctx context.Context, err error) error {
-	return errors.Join(p.Pending.Finish(ctx, err), errors.New("settlement failure"))
+func (p failedCopyPending) Finish(ctx context.Context, publication *fseffect.PublicationState, err error) error {
+	return errors.Join(p.Pending.Finish(ctx, publication, err), errors.New("settlement failure"))
 }
 
 func TestCopyScalarPreservesCommittedEffectOnSettlementFailure(t *testing.T) {
@@ -296,6 +297,9 @@ func TestNoClobberPreservesArrivalsAfterPreparation(t *testing.T) {
 					arrival = info
 				}}
 				r := h.run("", command, "-n", "source", "destination")
+				if command == "cp" && (!errors.Is(r.err, fseffect.ErrDestinationExists) || r.result.Status == 0 || r.result.EffectCertainty != toolcontract.EffectNone) {
+					t.Errorf("exclusive create result=%+v err=%v", r.result, r.err)
+				}
 				current, err := os.Stat(h.path("destination"))
 				testutil.FailErr(t, "inspect destination", err)
 				if arrival == nil || !os.SameFile(current, arrival) || h.read("destination") != content || h.read("source") != "same" || r.result.EffectCertainty == toolcontract.EffectCompleted {
