@@ -106,7 +106,7 @@ func (e *Engine) deltaFromLiveChanges(
 	}
 	// A move has a source only when that name is absent in the same snapshot.
 	for _, ch := range changes {
-		if ch.Deleted && ch.LogicalChange {
+		if ch.Deleted && ch.LogicalChange && !sandbox.OmitWorkerPath(ch.Path.Rel) {
 			out.deleted[ch.Path] = struct{}{}
 		}
 	}

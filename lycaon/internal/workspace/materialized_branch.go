@@ -25,24 +25,19 @@ import (
 // BranchUsesCheckpoints reports that a branch's result is captured by checkpoint, so its claim records
 // no baseline: a mounted view from its journal, a materialized one from its stat manifest. A branch
 // selected by this rule says so in its metadata; one from an earlier format keeps its baseline.
-func BranchUsesCheckpoints(branchRoot string) bool {
+func BranchUsesCheckpoints(branchRoot string) (bool, error) {
 	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
 	if err != nil {
-		return false
+		return false, err
 	}
 	state := meta.folderState()
-	return state == folderMounted || state == folderMaterialized &&
-		(meta.SelectionReason != "" || adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)))
-}
-
-// materializedBranchLostItsView reports a materialized branch with no manifest to capture through,
-// as a restored backup leaves one: its metadata comes back without its base.
-func materializedBranchLostItsView(branchRoot string) bool {
-	if adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot)) {
-		return true
+	if !state.finished() {
+		return false, ErrBranchRetained
 	}
-	meta, err := LoadJobMeta(enginepaths.MetaDirForBranchRoot(branchRoot))
-	return err == nil && meta.RequiresCopyBase()
+	if state == folderMounted || meta.RequiresCopyBase() {
+		return true, nil
+	}
+	return adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(branchRoot))
 }
 
 func branchTargetDirs(branchRoot string, grants []adapter.RootGrant) (map[string]string, error) {
@@ -291,7 +286,15 @@ func (m *Manager) offerMaterializedBranchesForRecovery(ctx context.Context) erro
 		return err
 	}
 	for _, tree := range trees {
-		if tree.Presence != TreePresent || !adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root)) {
+		if tree.Presence != TreePresent {
+			continue
+		}
+		present, err := adapter.HasStatManifest(enginepaths.StatManifestForBranchRoot(tree.Root))
+		if err != nil {
+			slog.WarnContext(ctx, "materialized branch manifest unreadable", "job_id", tree.JobID, "err", err)
+			continue
+		}
+		if !present {
 			continue
 		}
 		clean := filepath.Clean(tree.Root)

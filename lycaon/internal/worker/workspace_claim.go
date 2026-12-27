@@ -177,7 +177,11 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 	}
 	// A view captured by checkpoint keeps nothing here: hashing the tree is what claiming must not do.
 	baselinePath := ""
-	if !workspace.BranchUsesCheckpoints(binding.Root) {
+	checkpoints, err := workspace.BranchUsesCheckpoints(binding.Root)
+	if err != nil {
+		return fmt.Errorf("%w: read worker folder: %w", ErrWorkerBranchClaimFailed, err)
+	}
+	if !checkpoints {
 		if !owned {
 			roots, err := workspace.BranchRootRefs(binding.Root)
 			if err != nil {
@@ -190,7 +194,6 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			}
 			snap = loadedSnap
 		}
-		var err error
 		baselinePath, err = baselines.CaptureWithSnapshot(ctx, task.ID, workspacebaseline.Branch(layout.Roots, binding.Root), snap)
 		if err != nil {
 			return fmt.Errorf("%w: snapshot workspace: %w", ErrWorkerBranchClaimFailed, err)
