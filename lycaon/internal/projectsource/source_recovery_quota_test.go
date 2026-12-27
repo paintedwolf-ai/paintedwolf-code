@@ -239,7 +239,9 @@ func TestRestoredMoveSurvivesHistoryAndJournalRetention(t *testing.T) {
 				file := filepath.Join(p.Roots[0].Path, "item")
 				testutil.FailErr(t, "reuse consumed slot", os.Link(file, slot))
 				testutil.FailErr(t, "leave only the new link", os.Remove(file))
+				s.History.SetRecoveryQuotaBytes(1)
 				testutil.FailErr(t, "reclaim after history loss", reclaim())
+				testutil.FailErr(t, "recover after committed restore", s.Recover(t.Context()))
 				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
 				if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
 					t.Fatalf("unconsumed expired copy was not retired: %v", err)
@@ -262,7 +264,7 @@ func runJournalRetention(t *testing.T, s *SourceMutationService) {
 
 func TestUnsettledRestoreKeepsMove(t *testing.T) {
 	for _, memory := range []bool{false, true} {
-		for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied, SourceMutationDiverged, SourceMutationFailed} {
+		for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied} {
 			t.Run(fmt.Sprintf("memory=%t/%s", memory, status), func(t *testing.T) {
 				s, p, reclaim := movedQuotaFixture(t, memory)
 				id, slot := moveQuotaFile(t, s, p, "item")
@@ -286,9 +288,6 @@ func TestUnsettledRestoreKeepsMove(t *testing.T) {
 					t.Fatal("restore interrupted outside the effect boundary")
 				}
 				row.Status = status
-				if status == SourceMutationDiverged {
-					row.Plan.Disposal = ""
-				}
 				testutil.FailErr(t, "record interruption", s.Journal.update(t.Context(), row))
 				file := filepath.Join(p.Roots[0].Path, "item")
 				testutil.FailErr(t, "create a new link to the restored entry", os.Link(file, slot))
@@ -302,16 +301,9 @@ func TestUnsettledRestoreKeepsMove(t *testing.T) {
 					runJournalRetention(t, s)
 					recoveryMoveRecord(t, s, undo)
 				}
-				if status.IsInFlight() {
-					testutil.FailErr(t, "settle interrupted restore", s.Recover(t.Context()))
-					if got := recoveryMoveRecord(t, s, undo).Status; got != SourceMutationCommitted {
-						t.Fatalf("recovered restore status=%s", got)
-					}
-				} else if memory {
-					delete(s.History.history, id)
-				} else {
-					_, err := s.History.db.ExecContext(t.Context(), "DELETE FROM source_history_entries WHERE id=?", id)
-					testutil.FailErr(t, "expire history entry", err)
+				testutil.FailErr(t, "settle interrupted restore", s.Recover(t.Context()))
+				if got := recoveryMoveRecord(t, s, undo).Status; got != SourceMutationCommitted {
+					t.Fatalf("recovered restore status=%s", got)
 				}
 				testutil.FailErr(t, "leave only the new link", os.Remove(file))
 				testutil.FailErr(t, "reclaim after retention", reclaim())
