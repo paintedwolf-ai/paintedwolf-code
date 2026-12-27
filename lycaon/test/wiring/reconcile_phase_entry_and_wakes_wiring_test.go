@@ -599,7 +599,8 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				}
 				if wantPhase != "" {
 					if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != wantPhase {
-						t.Fatalf("%s wake PhaseEntryPrompt = %+v, want run=%s phase=%s", trigger, wakes[0].PhaseEntryPrompt, run.ID, wantPhase)
+						cur, _ := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+						t.Fatalf("%s wake PhaseEntryPrompt = %+v (wake=%+v cur=%+v), want run=%s phase=%s", trigger, wakes[0].PhaseEntryPrompt, wakes[0], cur, run.ID, wantPhase)
 					}
 				}
 
