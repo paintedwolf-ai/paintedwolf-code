@@ -676,12 +676,7 @@ func terminalOutcomeContext(ctx context.Context) (context.Context, context.Cance
 }
 
 func (p *LocalWorkerPoller) publishCommittedOutcome(ctx context.Context, jobID string) {
-	task, ok := p.Tasks.Get(jobID)
-	if !ok || task == nil {
-		workerPollerLog.Warn("committed worker outcome missing", "job_id", jobID)
-		return
-	}
-	if err := p.deliverOutcome(ctx, *task); err != nil {
+	if err := p.deliverOutcome(ctx, jobID); err != nil {
 		workerPollerLog.Warn("worker terminal outcome failed", "job_id", jobID, "error", err)
 	}
 }

@@ -52,7 +52,7 @@ func TestConcurrentOutcomesSettleParentCycle(t *testing.T) {
 	failures := make(chan error, len(tasks))
 	start := make(chan struct{})
 	for _, task := range tasks {
-		group.Go(func() { <-start; failures <- poller.deliverOutcome(ctx, task) })
+		group.Go(func() { <-start; failures <- poller.deliverOutcome(ctx, task.ID) })
 	}
 	close(start)
 	group.Wait()

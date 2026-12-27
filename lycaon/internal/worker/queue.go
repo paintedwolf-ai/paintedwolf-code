@@ -81,6 +81,7 @@ type WorkerTasks interface {
 	AttemptsSpent(ctx context.Context, jobID string) (spent int, reported bool, err error)
 	GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool)
 	ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error)
+	ReadPendingOutcome(ctx context.Context, jobID string) (*api.WorkerTask, bool, error)
 }
 
 var _ WorkerTasks = (*TaskReads)(nil)

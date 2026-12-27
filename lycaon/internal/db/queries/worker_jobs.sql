@@ -491,6 +491,27 @@ WHERE project_id = sqlc.arg(project_id)
   )
 ORDER BY completed_at, created_at, id;
 
+-- name: GetPendingWorkerOutcome :one
+SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
+       execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+       agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
+       error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
+       overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+FROM worker_jobs
+WHERE id = ?
+  AND (
+    status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    ) OR (status = 'held' AND hold_reason = 'decision')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_outcome_deliveries delivery
+    WHERE delivery.worker_job_id = worker_jobs.id
+  );
+
 -- name: ListPendingWorkerOverlayIDsByParent :many
 SELECT id FROM worker_jobs
 WHERE project_id = sqlc.arg(project_id)

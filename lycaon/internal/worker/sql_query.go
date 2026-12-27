@@ -122,6 +122,21 @@ func (s *SQLStore) readTask(ctx context.Context, id string) (*api.WorkerTask, bo
 	return task, true, nil
 }
 
+func (s *SQLStore) readPendingOutcome(ctx context.Context, id string) (*api.WorkerTask, bool, error) {
+	row, err := s.queries.GetPendingWorkerOutcome(ctx, id)
+	if db.IsNoRows(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	task, err := s.jobs.FromRow(ctx, s.db, row)
+	if err != nil {
+		return nil, false, err
+	}
+	return task, true, nil
+}
+
 // GetLatestByChildSessionID returns the newest run for a child session.
 func (s *SQLStore) GetLatestByChildSessionID(ctx context.Context, childSessionID string) (*api.WorkerTask, bool) {
 	childSessionID = strings.TrimSpace(childSessionID)

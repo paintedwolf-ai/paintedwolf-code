@@ -112,6 +112,15 @@ func (r *TaskReads) ReadTask(ctx context.Context, jobID string) (*api.WorkerTask
 	return r.store.readTask(ctx, jobID)
 }
 
+// ReadPendingOutcome loads the job's current unacknowledged outcome. Only a
+// job with no pending outcome returns false with no error; a failed read
+// returns its error.
+func (r *TaskReads) ReadPendingOutcome(ctx context.Context, jobID string) (*api.WorkerTask, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, sqlQueueGetTimeout)
+	defer cancel()
+	return r.store.readPendingOutcome(ctx, jobID)
+}
+
 func (r *TaskReads) AttemptsSpent(ctx context.Context, jobID string) (int, bool, error) {
 	report, acceptedAt, err := latestAcceptedReport(ctx, r.store.queries, jobID)
 	if err != nil {

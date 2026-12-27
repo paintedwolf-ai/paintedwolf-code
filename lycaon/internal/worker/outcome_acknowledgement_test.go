@@ -9,6 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lycaon/lycaon/internal/eventoutbox"
+	"github.com/lycaon/lycaon/internal/events"
+	sessiondecisions "github.com/lycaon/lycaon/internal/session/decisions"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerstate"
@@ -61,11 +66,11 @@ func TestCanceledOutcomeRetainsItsResultAcrossDeliveryRetry(t *testing.T) {
 			}
 			recorder := &cancellationOutcomeRecorder{}
 			poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-			if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+			if err := poller.deliverOutcome(t.Context(), task.ID); !errors.Is(err, queue.ackError) {
 				t.Fatalf("delivery error=%v", err)
 			}
 			queue.ackError = nil
-			testutil.FailErr(t, "retry canceled outcome", poller.deliverOutcome(t.Context(), *task))
+			testutil.FailErr(t, "retry canceled outcome", poller.deliverOutcome(t.Context(), task.ID))
 			if recorder.failures != 0 || len(recorder.results) != 2 {
 				t.Fatalf("results=%d failures=%d", len(recorder.results), recorder.failures)
 			}
@@ -120,20 +125,16 @@ func TestParentReleaseFollowsCommittedOutcomeAcknowledgement(t *testing.T) {
 	if !completed {
 		t.Fatal("worker completion lost its claim")
 	}
-	task, ok := queue.reads.Get(id)
-	if !ok {
-		t.Fatal("completed worker missing")
-	}
 	recorder := &acknowledgementRecorder{tasks: queue.reads}
 	poller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), recorder)
-	if err := poller.deliverOutcome(t.Context(), *task); !errors.Is(err, queue.ackError) {
+	if err := poller.deliverOutcome(t.Context(), id); !errors.Is(err, queue.ackError) {
 		t.Fatalf("delivery error = %v, want acknowledgement failure", err)
 	}
 	if recorder.released != 0 {
 		t.Fatal("parent released before acknowledgement committed")
 	}
 	queue.ackError = nil
-	testutil.FailErr(t, "retry acknowledgement", poller.deliverOutcome(t.Context(), *task))
+	testutil.FailErr(t, "retry acknowledgement", poller.deliverOutcome(t.Context(), id))
 	testutil.FailErr(t, "read outcomes at release", recorder.readError)
 	if recorder.released != 1 || recorder.pending != 0 {
 		t.Fatalf("parent release: calls=%d pending outcomes=%d", recorder.released, recorder.pending)
@@ -152,7 +153,7 @@ func TestHeldJobIsReportedOnlyWhileItWaitsForADecision(t *testing.T) {
 			ExecutionTarget: api.ExecutionTargetLocal, Status: api.WorkerStatusHeld, HoldReason: string(reason), Result: &api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)},
 		}
 		testutil.FailErr(t, "insert held job", queue.store.InsertTask(t.Context(), task))
-		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task))
+		testutil.FailErr(t, "deliver", poller.deliverOutcome(t.Context(), task.ID))
 		if len(recorder.results) != want {
 			t.Errorf("held for %s: reported %d times, want %d", reason, len(recorder.results), want)
 		}
@@ -236,5 +237,162 @@ func TestPendingCompletionDeliversOnceUnderTheDeclaredRule(t *testing.T) {
 				t.Fatalf("change report %+v, want %+v", got.ChangeReport, want.ChangeReport)
 			}
 		})
+	}
+}
+
+type listingHookTasks struct {
+	WorkerTasks
+	afterList func()
+}
+
+func (l *listingHookTasks) ListPendingOutcomes(ctx context.Context) ([]api.WorkerTask, error) {
+	items, err := l.WorkerTasks.ListPendingOutcomes(ctx)
+	if err == nil && l.afterList != nil {
+		fn := l.afterList
+		l.afterList = nil
+		fn()
+	}
+	return items, err
+}
+
+func TestDeliverPendingOutcomesSkipsAlreadyAcknowledgedJob(t *testing.T) {
+	ctx := t.Context()
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
+	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	won, err := queue.Complete(ctx, claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+	testutil.FailErr(t, "complete worker", err)
+	if !won {
+		t.Fatal("worker completion lost its claim")
+	}
+
+	sessions := &proofCountSessions{shouldNudge: true}
+	inner := &outcomeCountRecorder{}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions, Inner: inner}
+	otherPoller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), bridge)
+	hooked := &listingHookTasks{
+		WorkerTasks: queue.reads,
+		afterList: func() {
+			otherPoller.publishCommittedOutcome(ctx, id)
+		},
+	}
+	poller := NewLocalWorkerPoller(queue, hooked, panicExecutor{}, DefaultWorkersConfig(), bridge)
+	testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(ctx))
+	if got := inner.completeCalls.Load(); got != 1 {
+		t.Fatalf("complete deliveries = %d, want 1", got)
+	}
+	if len(sessions.armedJobs) != 1 {
+		t.Fatalf("ProgressClosure.Arm calls = %v, want 1", sessions.armedJobs)
+	}
+}
+
+func TestDeliverPendingOutcomesSkipsStaleRoundAfterNewRoundStarts(t *testing.T) {
+	ctx := t.Context()
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertSession(t, database, "parent-1", testdbseed.DefaultProjectID)
+	testdbseed.InsertSession(t, database, "child-1", testdbseed.DefaultProjectID)
+	messages := sessionstore.NewSQL(database)
+	outbox := eventoutbox.New(database, nil)
+	messages.SetEventOutbox(outbox, &events.Publisher{})
+	queue := NewSQLServices(database, 1).Queue
+	queue.SetEventOutbox(outbox)
+
+	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+		ParentSessionID: "parent-1", ChildSessionID: "child-1", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim round 1", err)
+	testutil.FailErr(t, "set child session", queue.SetChildSessionID(ctx, id, "child-1"))
+	decisions := sessiondecisions.NewSQL(database)
+	testutil.FailErr(t, "put decision", decisions.Put(ctx, api.WorkerDecisionRequest{
+		ChildSessionID: "child-1", WorkerID: id, Question: "Proceed?", Options: []string{"Yes", "No"},
+	}))
+	decision, ok, err := decisions.Get(ctx, "child-1")
+	testutil.FailErr(t, "get decision", err)
+	if !ok {
+		t.Fatal("decision missing after put")
+	}
+	won, err := queue.Complete(ctx, claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusNeedsDecision)})
+	testutil.FailErr(t, "complete round 1 with decision", err)
+	if !won {
+		t.Fatal("round 1 completion lost its claim")
+	}
+
+	sessions := &proofCountSessions{shouldNudge: true}
+	inner := &outcomeCountRecorder{}
+	bridge := &SessionOutcomeBridge{Workers: sessions, Loop: sessions, Results: sessions, State: sessions, Closure: sessions, Inner: inner}
+	otherPoller := NewLocalWorkerPoller(queue, queue.reads, panicExecutor{}, DefaultWorkersConfig(), bridge)
+	resolver := NewSQLDecisionResolver(messages, queue)
+
+	var hookErr error
+	hooked := &listingHookTasks{
+		WorkerTasks: queue.reads,
+		afterList: func() {
+			otherPoller.publishCommittedOutcome(ctx, id)
+			if err := resolver.Resolve(ctx, decision, api.Message{Role: api.MessageRoleUser, Content: "Decision: Yes"}); err != nil {
+				hookErr = err
+				return
+			}
+			if _, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal}); err != nil {
+				hookErr = err
+			}
+		},
+	}
+	poller := NewLocalWorkerPoller(queue, hooked, panicExecutor{}, DefaultWorkersConfig(), bridge)
+	testutil.FailErr(t, "deliver pending outcomes", poller.deliverPendingOutcomes(ctx))
+	testutil.FailErr(t, "start round 2 after list", hookErr)
+	if got := inner.completeCalls.Load(); got != 1 {
+		t.Fatalf("complete deliveries = %d, want 1", got)
+	}
+	if len(sessions.armedJobs) != 0 {
+		t.Fatalf("ProgressClosure.Arm calls = %v, want none", sessions.armedJobs)
+	}
+	var delivered int
+	testutil.FailErr(t, "count outcome deliveries", database.QueryRowContext(ctx, `SELECT COUNT(*) FROM worker_outcome_deliveries WHERE worker_job_id = ?`, id).Scan(&delivered))
+	if delivered != 0 {
+		t.Fatalf("worker_outcome_deliveries rows = %d, want 0 for active new round", delivered)
+	}
+}
+
+type failingPendingOutcomeTasks struct {
+	WorkerTasks
+	readErr error
+}
+
+func (f *failingPendingOutcomeTasks) ReadPendingOutcome(context.Context, string) (*api.WorkerTask, bool, error) {
+	return nil, false, f.readErr
+}
+
+func TestDeliverOutcomeReturnsErrorOnFailedPendingRead(t *testing.T) {
+	ctx := t.Context()
+	queue := newTestQueue(t, 1, testdbseed.DefaultProjectID, "parent-1")
+	id, err := queue.EnqueueWithProjectID(ctx, testdbseed.DefaultProjectID, api.WorkerTask{
+		AgentType: "implementer", Prompt: "fixture", Brief: "fixture",
+		ParentSessionID: "parent-1", ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal,
+	})
+	testutil.FailErr(t, "enqueue worker", err)
+	claimed, err := queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim worker", err)
+	won, err := queue.Complete(ctx, claimed, api.WorkerResult{Status: string(api.WorkerSummaryStatusComplete)})
+	testutil.FailErr(t, "complete worker", err)
+	if !won {
+		t.Fatal("worker completion lost its claim")
+	}
+
+	readErr := errors.New("pending outcome read failed")
+	recorder := &cancellationOutcomeRecorder{}
+	poller := NewLocalWorkerPoller(queue, &failingPendingOutcomeTasks{WorkerTasks: queue.reads, readErr: readErr}, panicExecutor{}, DefaultWorkersConfig(), recorder)
+	if err := poller.deliverOutcome(ctx, id); !errors.Is(err, readErr) {
+		t.Fatalf("deliverOutcome error = %v, want %v", err, readErr)
+	}
+	if len(recorder.results) != 0 {
+		t.Fatalf("deliveries = %d, want 0 after failed read", len(recorder.results))
 	}
 }

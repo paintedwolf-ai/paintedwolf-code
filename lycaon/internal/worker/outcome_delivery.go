@@ -9,7 +9,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -183,7 +182,7 @@ func (p *LocalWorkerPoller) deliverPendingOutcomes(ctx context.Context) error {
 	}
 	var failures []error
 	for i := range tasks {
-		if err := p.deliverOutcome(ctx, tasks[i]); err != nil {
+		if err := p.deliverOutcome(ctx, tasks[i].ID); err != nil {
 			failures = append(failures, err)
 		}
 	}
@@ -205,21 +204,30 @@ func committedResult(stored *api.WorkerResult) api.WorkerResult {
 }
 
 // deliverOutcome projects and acknowledges a committed outcome.
-func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerTask) error {
+func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, jobID string) error {
+	if p.Tasks == nil {
+		return errors.New("worker task store required")
+	}
+	if p.Outcomes == nil {
+		return errors.New("outcome recorder required")
+	}
 	// A peer must observe earlier delivery acknowledgements before evaluating the cycle.
-	key := task.ParentSessionID
-	if key == "" {
-		key = task.ID
+	key, found, err := p.outcomeLockKey(ctx, jobID)
+	if err != nil {
+		return fmt.Errorf("read worker outcome lock key for %s: %w", jobID, err)
+	}
+	if !found {
+		return nil
 	}
 	lock := p.outcomeLocks.Acquire(key)
 	lock.Lock()
 	defer lock.Unlock()
 
-	if p.Outcomes == nil {
-		return errors.New("outcome recorder required")
+	task, pending, err := p.Tasks.ReadPendingOutcome(ctx, jobID)
+	if err != nil {
+		return fmt.Errorf("read pending outcome for %s: %w", jobID, err)
 	}
-	if task.Status == api.WorkerStatusHeld && task.HoldReason != string(workerstate.HeldForDecision) {
-		// Its question was answered after the job was listed: it has work left and no outcome.
+	if !pending || task == nil {
 		return nil
 	}
 	switch task.Status {
@@ -248,6 +256,17 @@ func (p *LocalWorkerPoller) deliverOutcome(ctx context.Context, task api.WorkerT
 	if err := p.Queue.MarkOutcomeDelivered(ctx, task.ID); err != nil {
 		return fmt.Errorf("acknowledge outcome for %s: %w", task.ID, err)
 	}
-	p.Outcomes.OnOutcomeDelivered(ctx, task)
+	p.Outcomes.OnOutcomeDelivered(ctx, *task)
 	return nil
+}
+
+func (p *LocalWorkerPoller) outcomeLockKey(ctx context.Context, jobID string) (string, bool, error) {
+	task, found, err := p.Tasks.ReadTask(ctx, jobID)
+	if err != nil || !found || task == nil {
+		return "", false, err
+	}
+	if task.ParentSessionID != "" {
+		return task.ParentSessionID, true, nil
+	}
+	return jobID, true, nil
 }

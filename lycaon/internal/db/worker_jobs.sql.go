@@ -427,6 +427,85 @@ func (q *Queries) GetLatestWorkerJobByChildSession(ctx context.Context, childSes
 	return i, err
 }
 
+const getPendingWorkerOutcome = `-- name: GetPendingWorkerOutcome :one
+SELECT id, project_id, workspace_root_id, workspace_path, workspace_key, delegation_id, leg_id, parent_session_id, source_tool_call_id, source_args_digest, child_session_id, workflow_run_id, workflow_phase, workflow_work_id,
+       execution_target, runner_id, claimed_by, claim_token, attempt, heartbeat_at, lease_expires_at,
+       agent_type, status, spawn_reason, prompt, brief, files_json, scope_json, result_json,
+       error, failure_json, created_at, started_at, completed_at, workspace_baseline_id, workspace_overlay_id, workspace_relpath, merge_status,
+       overlay_id, max_tool_loops, budget_request_json, tool_loops_used, tool_calls_used,
+       cancel_requested_at, merge_claim_token, merge_heartbeat_at, merge_lease_expires_at, hold_reason, isolated_workspace
+FROM worker_jobs
+WHERE id = ?
+  AND (
+    status IN (
+        -- codegen:WorkerStatus.terminal:start
+        'complete', 'failed', 'canceled'
+        -- codegen:WorkerStatus.terminal:end
+    ) OR (status = 'held' AND hold_reason = 'decision')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM worker_outcome_deliveries delivery
+    WHERE delivery.worker_job_id = worker_jobs.id
+  )
+`
+
+func (q *Queries) GetPendingWorkerOutcome(ctx context.Context, id string) (WorkerJobs, error) {
+	row := q.db.QueryRowContext(ctx, getPendingWorkerOutcome, id)
+	var i WorkerJobs
+	err := row.Scan(
+		&i.ID,
+		&i.ProjectID,
+		&i.WorkspaceRootID,
+		&i.WorkspacePath,
+		&i.WorkspaceKey,
+		&i.DelegationID,
+		&i.LegID,
+		&i.ParentSessionID,
+		&i.SourceToolCallID,
+		&i.SourceArgsDigest,
+		&i.ChildSessionID,
+		&i.WorkflowRunID,
+		&i.WorkflowPhase,
+		&i.WorkflowWorkID,
+		&i.ExecutionTarget,
+		&i.RunnerID,
+		&i.ClaimedBy,
+		&i.ClaimToken,
+		&i.Attempt,
+		&i.HeartbeatAt,
+		&i.LeaseExpiresAt,
+		&i.AgentType,
+		&i.Status,
+		&i.SpawnReason,
+		&i.Prompt,
+		&i.Brief,
+		&i.FilesJson,
+		&i.ScopeJson,
+		&i.ResultJson,
+		&i.Error,
+		&i.FailureJson,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.CompletedAt,
+		&i.WorkspaceBaselineID,
+		&i.WorkspaceOverlayID,
+		&i.WorkspaceRelpath,
+		&i.MergeStatus,
+		&i.OverlayID,
+		&i.MaxToolLoops,
+		&i.BudgetRequestJson,
+		&i.ToolLoopsUsed,
+		&i.ToolCallsUsed,
+		&i.CancelRequestedAt,
+		&i.MergeClaimToken,
+		&i.MergeHeartbeatAt,
+		&i.MergeLeaseExpiresAt,
+		&i.HoldReason,
+		&i.IsolatedWorkspace,
+	)
+	return i, err
+}
+
 const getWorkerAttemptResultID = `-- name: GetWorkerAttemptResultID :one
 SELECT worker_results.id
 FROM worker_results
