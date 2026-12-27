@@ -562,3 +562,74 @@ func TestRepeatedSaveFinishesPendingCancelWithConflict(t *testing.T) {
 		t.Fatalf("installed idea.txt = %q err=%v", got, readErr)
 	}
 }
+
+func TestPromoteAttachAndRetryPreserveTrailingSpaceFolder(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	srv, reg := contractfixture.NewProjectOverlayTestServer(t)
+
+	parent := t.TempDir()
+	plain := filepath.Join(parent, "work")
+	spaced := filepath.Join(parent, "work ")
+	testutil.FailErr(t, "mkdir plain", os.MkdirAll(plain, 0o700))
+	testutil.FailErr(t, "mkdir spaced", os.MkdirAll(spaced, 0o700))
+
+	wantPlain, err := filepath.EvalSymlinks(plain)
+	testutil.FailErr(t, "eval plain", err)
+	wantSpaced, err := filepath.EvalSymlinks(spaced)
+	testutil.FailErr(t, "eval spaced", err)
+
+	// Queue a save to the trailing-space folder so retry conflict and resume are exercised.
+	p, err := reg.Create(t.Context(), project.CreateParams{Draft: true})
+	testutil.FailErr(t, "create draft project", err)
+	testutil.FailErr(t, "seed draft file", os.WriteFile(filepath.Join(p.Roots[0].Path, "notes.md"), []byte("exact folder"), 0o644))
+
+	engine := project.NewPromotionEngine(reg, nil)
+	promo, err := engine.Create(t.Context(), p.ID, spaced, false)
+	testutil.FailErr(t, "queue promotion to trailing-space folder", err)
+	if promo.DestinationPath != wantSpaced {
+		t.Fatalf("queued destination = %q, want %q", promo.DestinationPath, wantSpaced)
+	}
+
+	// Retrying the queued save with the sibling folder without a trailing space must conflict.
+	if code := requestPromotion(t.Context(), srv, p.ID, plain); code != http.StatusConflict {
+		t.Fatalf("retry with sibling folder status = %d, want 409 Conflict", code)
+	}
+
+	// Retrying with the exact trailing-space folder completes the save into that folder.
+	if code := requestPromotion(t.Context(), srv, p.ID, spaced); code != http.StatusCreated {
+		t.Fatalf("retry with exact trailing-space folder status = %d, want 201 Created", code)
+	}
+	saved := readProject(t, srv, p.ID)
+	if saved.IsDraft || len(saved.Roots) != 1 || saved.Roots[0].Path != wantSpaced {
+		t.Fatalf("saved project = draft:%t roots:%+v, want saved into %q", saved.IsDraft, saved.Roots, wantSpaced)
+	}
+	if data, readErr := os.ReadFile(filepath.Join(wantSpaced, "notes.md")); readErr != nil || string(data) != "exact folder" {
+		t.Fatalf("saved notes.md in %q = %q err=%v", wantSpaced, data, readErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(wantPlain, "notes.md")); !os.IsNotExist(statErr) {
+		t.Fatalf("sibling folder %q unexpectedly received notes.md (err=%v)", wantPlain, statErr)
+	}
+
+	// Attaching the sibling folder without a trailing space succeeds as a second distinct root.
+	body, err := json.Marshal(map[string]any{"path": plain})
+	testutil.FailErr(t, "marshal attach root", err)
+	attachReq := contractfixture.NewAuthedRequest(http.MethodPost, "/v1/projects/"+p.ID+"/roots", strings.NewReader(string(body)))
+	attachReq.Header.Set("Content-Type", "application/json")
+	attachW := httptest.NewRecorder()
+	srv.ServeHTTP(attachW, attachReq)
+	if attachW.Code != http.StatusCreated {
+		t.Fatalf("attach sibling root status = %d body = %s", attachW.Code, attachW.Body.String())
+	}
+	afterAttach := readProject(t, srv, p.ID)
+	if len(afterAttach.Roots) != 2 {
+		t.Fatalf("roots after attach = %+v, want 2 distinct roots", afterAttach.Roots)
+	}
+	gotPaths := map[string]bool{}
+	for _, r := range afterAttach.Roots {
+		gotPaths[r.Path] = true
+	}
+	if !gotPaths[wantSpaced] || !gotPaths[wantPlain] {
+		t.Fatalf("attached root paths = %v, want both %q and %q", gotPaths, wantSpaced, wantPlain)
+	}
+}

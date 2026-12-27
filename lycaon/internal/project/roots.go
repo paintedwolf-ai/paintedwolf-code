@@ -63,10 +63,10 @@ func RootPaths(p *Project) []string {
 	out := make([]string, 0, len(roots))
 	seen := make(map[string]struct{}, len(roots))
 	for _, r := range roots {
-		path := strings.TrimSpace(r.Path)
-		if path == "" {
+		if strings.TrimSpace(r.Path) == "" {
 			continue
 		}
+		path := r.Path
 		if _, ok := seen[path]; ok {
 			continue
 		}
@@ -109,8 +109,7 @@ func primaryFirst(roots []Root) []Root {
 
 // IsSingleRootForPath reports whether resolved is p's only attached root.
 func IsSingleRootForPath(p *Project, resolved string) bool {
-	resolved = strings.TrimSpace(resolved)
-	if p == nil || p.IsDraft || resolved == "" || len(p.Roots) != 1 {
+	if p == nil || p.IsDraft || strings.TrimSpace(resolved) == "" || len(p.Roots) != 1 {
 		return false
 	}
 	return p.Roots[0].Kind != RootKindDraft && p.Roots[0].Path == resolved
@@ -119,8 +118,7 @@ func IsSingleRootForPath(p *Project, resolved string) bool {
 // FindAllByRootPath returns projects containing resolved as a root, with single-root
 // projects before multi-root projects and registry order preserved within each group.
 func FindAllByRootPath(list []Project, resolved string) []Project {
-	resolved = strings.TrimSpace(resolved)
-	if resolved == "" {
+	if strings.TrimSpace(resolved) == "" {
 		return nil
 	}
 	var single, multi []Project
@@ -157,8 +155,7 @@ func rootRefFrom(r Root) projectroot.RootRef {
 
 // ResolveExistingDir returns the absolute path when path exists and is a directory.
 func ResolveExistingDir(path string) (string, error) {
-	path = strings.TrimSpace(path)
-	if path == "" {
+	if strings.TrimSpace(path) == "" {
 		return "", ErrInvalidPath
 	}
 
