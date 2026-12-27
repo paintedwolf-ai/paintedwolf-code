@@ -693,11 +693,12 @@ def selects_package(pattern, package):
 
 def normalize_package_pattern(pattern):
     """Normalize a Go import path, ./relative package pattern, or .go file path to ./relative form."""
-    module = module_path()
-    if pattern == module:
-        return "./"
-    if pattern.startswith(module + "/"):
-        pattern = "./" + pattern[len(module) + 1:]
+    if not pattern.startswith("./") and pattern != ".":
+        module = module_path()
+        if pattern == module:
+            return "./"
+        if pattern.startswith(module + "/"):
+            pattern = "./" + pattern[len(module) + 1:]
     if pattern.endswith(".go"):
         parent = Path(pattern).parent.as_posix().lstrip("./")
         return "./" + parent if parent and parent != "." else "./"
