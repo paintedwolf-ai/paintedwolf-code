@@ -152,10 +152,14 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 				name = suffix
 			}
 			if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
-				*deferred = pythonExternal{target: externalName{imp.module, name}}
+				*deferred = pythonExternal{
+					target:       externalName{imp.module, name},
+					relativeBase: imp.relativeBase,
+					packageOnly:  imp.packageOnly,
+				}
 				return nil, "import_binding"
 			}
-			if d.unit.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.unit.file.Lang, imp.module}]) {
+			if d.unit.file.Lang == "python" && (!imp.complete || len(imp.origins) > 1) {
 				return nil, "ambiguous_import"
 			}
 			if has("javascript typescript", d.unit.file.Lang) {

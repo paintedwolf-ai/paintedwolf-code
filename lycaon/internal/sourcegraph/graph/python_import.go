@@ -47,15 +47,77 @@ func (u *unit) pythonModule() pythonModule {
 
 type pythonExternal struct {
 	target          externalName
+	relativeBase    string
+	packageOnly     bool
 	child, relative bool
+}
+
+// resolveRelativePythonImport resolves a Python relative import (such as
+// ".core", ".", or "...core") starting from filePath inside module. It returns
+// the repo-relative base path, whether only __init__.py at that path is
+// eligible (true when no submodule name follows the dots), and the logical
+// dotted module name. Returns empty strings if the import leaves its top-level
+// package.
+func resolveRelativePythonImport(filePath, module, raw string) (basePath string, packageOnly bool, logicalModule string) {
+	if !strings.HasPrefix(raw, ".") {
+		return "", false, raw
+	}
+	pkg := module
+	if path.Base(filePath) != "__init__.py" {
+		pkg = ""
+		if i := strings.LastIndex(module, "."); i >= 0 {
+			pkg = module[:i]
+		}
+	}
+	rest := strings.TrimLeft(raw, ".")
+	up := len(raw) - len(rest) - 1
+	parts := strings.Split(pkg, ".")
+	if pkg == "" || up >= len(parts) {
+		// A relative import cannot leave its top-level package.
+		return "", false, ""
+	}
+	dir := path.Dir(filePath)
+	if dir == "." || dir == "/" {
+		return "", false, ""
+	}
+	for range up {
+		dir = path.Dir(dir)
+		if dir == "." || dir == "/" {
+			return "", false, ""
+		}
+	}
+	logical := strings.Trim(strings.Join(parts[:len(parts)-up], ".")+"."+rest, ".")
+	if rest == "" {
+		return dir, true, logical
+	}
+	return dir + "/" + strings.ReplaceAll(rest, ".", "/"), false, logical
+}
+
+// pythonModulePaths returns the exact repo paths that can define a Python
+// module at basePath.
+func pythonModulePaths(basePath string, packageOnly bool) []string {
+	if basePath == "" {
+		return nil
+	}
+	if packageOnly {
+		return []string{basePath + "/__init__.py"}
+	}
+	return []string{basePath + ".py", basePath + "/__init__.py"}
 }
 
 // A canonical dotted name never authorizes a filesystem lookup. Both
 // paths use the current admitted inventory, rejecting namespace packages,
 // missing ancestors and file/package collisions.
-func (p pythonExternal) eligible(caller string, find func(string) pythonModule) bool {
+func (p pythonExternal) eligible(caller string, find func(string) pythonModule, findPath func(string) pythonModule) bool {
 	if !p.child {
 		return true
+	}
+	if p.relativeBase != "" && findPath != nil {
+		if relativePythonModuleState(p.relativeBase, false, findPath) == pythonUnknown {
+			return false
+		}
+		depth := strings.Count(p.target.module, ".")
+		return relativePackageChain(p.relativeBase, depth, true, findPath)
 	}
 	if find(p.target.module) == pythonUnknown {
 		return false
@@ -64,6 +126,37 @@ func (p pythonExternal) eligible(caller string, find func(string) pythonModule) 
 		return false
 	}
 	return packageChain(p.target.module, true, find)
+}
+
+func relativePythonModuleState(basePath string, packageOnly bool, findPath func(string) pythonModule) pythonModule {
+	var found pythonModule
+	count := 0
+	for _, p := range pythonModulePaths(basePath, packageOnly) {
+		if kind := findPath(p); kind != pythonUnknown {
+			found = kind
+			count++
+		}
+	}
+	if count != 1 {
+		return pythonUnknown
+	}
+	return found
+}
+
+func relativePackageChain(basePath string, depth int, requireInert bool, findPath func(string) pythonModule) bool {
+	dir := basePath
+	for range depth {
+		dir = path.Dir(dir)
+		if dir == "." || dir == "/" {
+			return false
+		}
+		kind := findPath(dir + "/__init__.py")
+		if kind != pythonInert && (requireInert || kind != pythonPackage) {
+			return false
+		}
+		requireInert = false
+	}
+	return !requireInert
 }
 
 func packageChain(module string, requireInert bool, find func(string) pythonModule) bool {
@@ -83,12 +176,22 @@ func packageChain(module string, requireInert bool, find func(string) pythonModu
 }
 
 func (a *analysis) pythonModule(module string) pythonModule {
-	k := moduleKey("python", module)
-	candidates := a.modules[k]
-	if len(candidates) != 1 || a.incomplete || a.missingModules[k] || a.writes[module] {
+	origins, complete := a.moduleOrigins("python", module)
+	if len(origins) != 1 || !complete || a.writes[module] {
 		return pythonUnknown
 	}
-	return candidates[0].py
+	return origins[0].doc.py
+}
+
+func (a *analysis) pythonModuleByPath(filePath string) pythonModule {
+	if a.incomplete || a.missingPaths[filePath] {
+		return pythonUnknown
+	}
+	d := a.byPath[filePath]
+	if d == nil || d.unit.malformed || a.writes[d.module] {
+		return pythonUnknown
+	}
+	return d.py
 }
 
 func (v *moduleView) pythonModule(module string) pythonModule {
@@ -96,6 +199,17 @@ func (v *moduleView) pythonModule(module string) pythonModule {
 		return m.py
 	}
 	return pythonUnknown
+}
+
+func (v *moduleView) pythonModuleByPath(filePath string) pythonModule {
+	if v.missingPaths[filePath] {
+		return pythonUnknown
+	}
+	m := v.byPath[filePath]
+	if m == nil || m.recovered || v.writes[m.module] {
+		return pythonUnknown
+	}
+	return m.py
 }
 
 // Look up the exported declaration separately from the proof that the
@@ -114,10 +228,20 @@ func (d *document) lookupChild(imp imported, i int, suffix string, deferred *pyt
 		*deferred = child
 		return nil, "import_binding"
 	}
-	if !child.eligible(d.module, d.analysis.pythonModule) {
+	if !child.eligible(d.module, d.analysis.pythonModule, d.analysis.pythonModuleByPath) {
 		return nil, "unproven_submodule"
 	}
-	origin := d.analysis.modules[moduleKey("python", child.target.module)][0]
+	var origins []binding
+	var complete bool
+	if child.relativeBase != "" {
+		origins, complete = d.analysis.relativePythonOrigins(child.relativeBase, false)
+	} else {
+		origins, complete = d.analysis.moduleOrigins("python", child.target.module)
+	}
+	if len(origins) != 1 || !complete {
+		return nil, "unproven_submodule"
+	}
+	origin := origins[0].doc
 	opts := origin.symbols[symbol{0, suffix}]
 	if len(opts) != 1 || !opts[0].exported() || !childFunction(origin.unit.nodes[opts[0].index], opts[0].kind) {
 		return nil, "unproven_submodule"
@@ -139,7 +263,11 @@ func (d *document) fromChild(imp imported, i int, suffix string) (pythonExternal
 		return pythonExternal{}, false
 	}
 	target := externalName{imp.module + "." + imp.name, suffix}
-	return pythonExternal{target: target, child: true, relative: rel}, true
+	childBase := ""
+	if imp.relativeBase != "" {
+		childBase = imp.relativeBase + "/" + imp.name
+	}
+	return pythonExternal{target: target, relativeBase: childBase, child: true, relative: rel}, true
 }
 
 // Cover Python targets beyond plain assignments and parameters. A receiver
