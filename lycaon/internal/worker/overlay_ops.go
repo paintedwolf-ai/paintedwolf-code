@@ -16,14 +16,8 @@ import (
 )
 
 // PromoteOverlay lands an overlay's changes.
-func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (api.WorkerMergeResult, error) {
+func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
 	ctx = gitexec.WithHostPurpose(ctx, mergeHostPurpose)
-	out, err := s.promoteOverlay(ctx, sessionID, overlayID, in)
-	s.nameOverlaps(ctx, &out)
-	return out, err
-}
-
-func (s *MergeService) promoteOverlay(ctx context.Context, sessionID, overlayID string, in api.PromoteOverlayInput) (result api.WorkerMergeResult, resultErr error) {
 	overlayID = strings.TrimSpace(overlayID)
 	sessionID = strings.TrimSpace(sessionID)
 	if s == nil || s.Queue == nil {
@@ -161,13 +155,13 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	if err := fillMergeResult(ctx, &out, assessment, promoteOutputOpts{Detail: detail}); err != nil {
 		return out, err
 	}
-	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
 	s.registerReconcilePaths(work.sessionID, assessment)
 	if work.review == nil {
 		s.reviews.replace(work.overlayID, assessment.checkpointPreview)
 	}
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
-	return out, s.rejectConflict(ctx, work.overlayID, assessment, out.SpillPath)
+	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out)
+	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
+	return out, s.rejectConflict(ctx, work.overlayID, assessment, &out)
 }
 
 func (s *MergeService) assessPromoteOverlay(
@@ -299,7 +293,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	}
 	closeCommittedPromoteTransaction(ctx, tx, work.overlayID)
 	out.OverlayPromotion = facts.overlayPromotion()
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out)
 	return out, nil
 }
 
@@ -404,7 +398,7 @@ func (s *MergeService) finalizeEmptyPromote(ctx context.Context, work promoteWor
 		return out, failPromoteTransaction(ctx, zeroTx, revertPending, err)
 	}
 	closeCommittedPromoteTransaction(ctx, zeroTx, work.overlayID)
-	s.recordPromoteOutput(work.sessionID, work.overlayID, &out)
+	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out)
 	return out, nil
 }
 

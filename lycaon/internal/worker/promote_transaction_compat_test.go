@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 	"testing"
 	"time"
@@ -172,7 +173,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 		t.Cleanup(func() { testutil.FailErr(t, "close baseline store", baselines.Close()) })
 		branches.SetBaselineStore(baselines)
 		branches.SetWorkerWorkspaceManager(earlierFormatBranches{mgr})
-		svc := &MergeService{Queue: services.Tasks, Sessions: services.Tasks, Branches: branches, Store: services.Promotions, Workspace: mgr, DataDir: state}
+		svc := &MergeService{Queue: services.Tasks, Sessions: services.Tasks, Names: records, Branches: branches, Store: services.Promotions, Workspace: mgr, DataDir: state}
 		for _, job := range []string{"waiting", "captured"} {
 			t.Run(job, func(t *testing.T) {
 				project := t.TempDir()
@@ -208,11 +209,24 @@ func TestReleasedResultPromotion(t *testing.T) {
 				if len(preview.Paths) != 1 || preview.Paths[0] != "answer.txt" {
 					t.Fatalf("preview %+v", preview)
 				}
+				wantUnread := []string{"result-shared"}
+				if job == "waiting" {
+					wantUnread = []string{"result-captured", "result-shared"}
+				}
+				checkUnread := func(out api.WorkerMergeResult) {
+					t.Helper()
+					gap := out.SiblingsUnread
+					if out.PromoteOrder != api.WorkerPromoteOrderSequential || gap == nil || gap.ListUnread || gap.More != 0 || !slices.Equal(gap.Results, wantUnread) || len(out.OverlapOverlayIDs) != 0 {
+						t.Fatalf("order %q, unread %+v, overlaps %v", out.PromoteOrder, gap, out.OverlapOverlayIDs)
+					}
+				}
+				checkUnread(preview)
 				if job == "waiting" {
 					checkInterruptedComparison(t, svc, job, root, project)
 				}
 				out, err := svc.PromoteOverlay(ctx, "coord", job, api.PromoteOverlayInput{})
 				testutil.FailErr(t, "promote", err)
+				checkUnread(out)
 				if out.Status != api.WorkerMergeStatusMerged {
 					t.Fatalf("promotion %+v", out)
 				}
@@ -242,6 +256,21 @@ func TestReleasedResultPromotion(t *testing.T) {
 					t.Fatalf("saved history = %+v", round)
 				}
 			})
+		}
+		shared, ok := services.Tasks.Get("shared")
+		if !ok || shared.MergeStatus != api.WorkerMergeStatusPending {
+			t.Fatalf("shared result lost: %+v", shared)
+		}
+		_, err := svc.RejectOverlay(ctx, "coord", shared.ID, "discard unresolved result")
+		testutil.FailErr(t, "reject shared result", err)
+		rejected, ok := services.Tasks.Get(shared.ID)
+		if !ok || rejected.MergeStatus != api.WorkerMergeStatusRejected || rejected.ResultDisposition != api.WorkerResultDisposition(workerrecords.ChangeRejected) {
+			t.Fatalf("shared result after rejection: %+v", rejected)
+		}
+		body, err := os.ReadFile(filepath.Join(shared.WorkspaceRoot, "answer.txt"))
+		testutil.FailErr(t, "read separate edits after rejection", err)
+		if string(body) != "other worker" {
+			t.Fatalf("shared folder after rejection = %q", body)
 		}
 	})
 }

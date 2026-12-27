@@ -42,7 +42,10 @@ func remainingPromoteWork(assessment PromoteAssessment, applied []string) Promot
 	for _, p := range assessment.DeletedPaths {
 		deleted[p] = struct{}{}
 	}
-	var out PromoteAssessment
+	out := PromoteAssessment{
+		OverlapJobIDs:  assessment.OverlapJobIDs,
+		unreadSiblings: assessment.unreadSiblings, listUnread: assessment.listUnread,
+	}
 	for _, p := range assessment.CleanPaths {
 		if _, ok := done[p]; !ok {
 			out.CleanPaths = append(out.CleanPaths, p)
@@ -341,25 +344,28 @@ func (l *promoteFileLock) release() {
 
 func projectConflictForSpill(c PromoteConflict) api.WorkerMergeConflict {
 	return api.WorkerMergeConflict{
-		Path:             c.Path,
-		Reason:           c.Reason,
-		Base:             c.Base,
-		Primary:          c.Primary,
-		Branch:           c.Branch,
-		Summary:          append([]string(nil), c.Summary...),
-		Hunks:            append([]api.WorkerMergeHunk(nil), c.Hunks...),
-		OverlapWorkerIDs: append([]string(nil), c.OverlapJobIDs...),
-		BranchDelta:      BranchDelta(c.Primary, c.Branch),
-		BaseDelta:        c.baseDelta(),
-		ConflictTier:     ClassifyConflictTier(c),
+		Path:         c.Path,
+		Reason:       c.Reason,
+		Base:         c.Base,
+		Primary:      c.Primary,
+		Branch:       c.Branch,
+		Summary:      append([]string(nil), c.Summary...),
+		Hunks:        append([]api.WorkerMergeHunk(nil), c.Hunks...),
+		BranchDelta:  BranchDelta(c.Primary, c.Branch),
+		BaseDelta:    c.baseDelta(),
+		ConflictTier: ClassifyConflictTier(c),
 	}
 }
 
 func buildPromoteSpillResult(out api.WorkerMergeResult, assessment PromoteAssessment) api.WorkerMergeResult {
 	spill := out
 	spill.Conflicts = nil
-	for _, c := range assessment.Conflicts {
-		spill.Conflicts = append(spill.Conflicts, projectConflictForSpill(c))
+	for i, c := range assessment.Conflicts {
+		conflict := projectConflictForSpill(c)
+		if i < len(out.Conflicts) {
+			conflict.OverlapWorkerIDs = out.Conflicts[i].OverlapWorkerIDs
+		}
+		spill.Conflicts = append(spill.Conflicts, conflict)
 	}
 	return spill
 }

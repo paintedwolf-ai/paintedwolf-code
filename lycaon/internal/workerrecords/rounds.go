@@ -86,14 +86,13 @@ func (r Round) PublishedCheckpoint(folderID string) (string, error) {
 	if err := r.checkFolderOwnership(); err != nil {
 		return "", err
 	}
-	switch {
-	case r.CheckpointID != "":
-		return r.CheckpointID, nil
-	case r.legacyFolderOwners.Valid:
-		return folderID, nil
-	default:
-		return "", fmt.Errorf("worker round %s settled without a checkpoint", r.JobID)
+	if id := r.SealedCheckpoint(); id != "" {
+		return id, nil
 	}
+	if r.legacyFolderOwners.Valid {
+		return folderID, nil
+	}
+	return "", fmt.Errorf("worker round %s settled without a checkpoint", r.JobID)
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -124,7 +123,7 @@ func resultRound(r db.ListWorkerRoundsRow) Round {
 	round := roundFromRow(db.WorkerRounds{
 		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
+		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
 	})
 	round.ResultID, round.history, round.FileResult = r.ResultID, r.History, r.FileResult != 0
 	return round
