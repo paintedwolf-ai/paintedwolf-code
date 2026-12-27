@@ -59,9 +59,7 @@ func TestInspectDamagedHistory(t *testing.T) {
 			in := Invocation{Args: []string{mainPath}, Broker: h, Budget: h}
 			ctx := t.Context()
 			s, err := openWorkspace(ctx, in, mainPath, false)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "open saved history", err)
 			_, err = s.store.c.ExecContext(ctx, damage)
 			if closeErr := s.close(ctx); err != nil || closeErr != nil {
 				t.Fatal(err, closeErr)
