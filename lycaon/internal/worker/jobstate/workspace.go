@@ -36,7 +36,8 @@ func (reader Reader) resolveWorkerWorkspace(row db.WorkerJobs, task *api.WorkerT
 		if err != nil {
 			return err
 		}
-		task.WorkerFolders = api.WorkerFolders{WorkspaceStateRoot: dataDir, WorkspaceRoot: root}
+		task.WorkspaceStateRoot = dataDir
+		task.WorkspaceRoot = root
 	}
 	return nil
 }
