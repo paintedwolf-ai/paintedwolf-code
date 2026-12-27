@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
 	"github.com/lycaon/lycaon/internal/oar"
@@ -22,14 +23,6 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/native/command"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// refusalToken is the guest's form of a delivered command refusal.
-func refusalToken(refusal *command.ProgramRefusal) string {
-	if reason, ok := refusal.Details["database_reason"].(string); ok {
-		return refusal.Code + ": " + reason
-	}
-	return refusal.Code
-}
 
 // refused runs a script that must stop with one delivered refusal.
 func (n *namespaceFixture) refused(t *testing.T, script string) command.ProgramOutcome {
@@ -55,7 +48,7 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 		"input":     "sqlite3 \"$db/django.db\" <<SQL\nATTACH '%s' AS p;\nSQL",
 		"parameter": "sqlite3 \"$db/django.db\" <<SQL\n.parameter set :peer '%s'\nATTACH :peer AS p;\nSQL",
 	}
-	const guest = "import os, sqlite3\nwith sqlite3.connect(\"$db/django.db\") as c:\n    try:\n        c.execute(%s)\n    except sqlite3.DatabaseError as e:\n        print(e)\n"
+	const guest = "import os, sqlite3\nwith sqlite3.connect(\"$db/django.db\") as c:\n    try:\n        c.execute(%s)\n    except sqlite3.DatabaseError as e:\n        print(e.host_code)\n"
 	addresses := []struct {
 		operand   string
 		unmanaged bool
@@ -84,7 +77,7 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 				if out.CompletedEffects != 0 || (out.Refusal.Details["database_reason"] == string(shell.AttachRefused)) != address.unmanaged || (out.Refusal.Code == policycode.CommandDatabaseNameUnknown.String()) == address.unmanaged {
 					t.Errorf("%s %s %s: %+v %v", mode, route, address.operand, out.Refusal, out.Refusal.Details)
 				}
-				tokens[route] = refusalToken(out.Refusal)
+				tokens[route] = out.Refusal.Code
 			}
 			calls := map[string]string{
 				"positional": fmt.Sprintf("\"ATTACH DATABASE ? AS p\", (%q,)", address.operand),
@@ -195,10 +188,11 @@ func TestDatabaseRoutesReportAFailedOpen(t *testing.T) {
 	routes := map[string]func() answer{}
 	for route, read := range map[string][2]string{"python": {"django", "SELECT count(*) FROM kept"}, "python peer": {"peer", "SELECT count(*) FROM kept"}, "python records": {"records", "SELECT 7"}} {
 		routes[route] = func() answer {
-			out, err := n.invokePython(t, map[string]any{"code": "import sqlite3\ntry:\n    with sqlite3.connect(\"$db/" + read[0] + ".db\") as c:\n        print(c.execute(\"" + read[1] + "\").fetchone()[0])\nexcept sqlite3.DatabaseError as e:\n    print(e)\n"})
+			out, err := n.invokePython(t, map[string]any{"code": "import sqlite3\ntry:\n    with sqlite3.connect(\"$db/" + read[0] + ".db\") as c:\n        print(c.execute(\"" + read[1] + "\").fetchone()[0])\nexcept sqlite3.DatabaseError as e:\n    print(e.host_code, str(e), sep=\"\\n\")\n"})
 			testutil.FailErr(t, "python", err)
 			for _, failed := range []failure{unreadable, busy} {
-				if out.Stdout == failed.code+": "+string(failed.reason)+"\n" {
+				cause := guidance.ReasonCause(failed.code, map[string]any{"database_reason": string(failed.reason)})
+				if cause != "" && out.Stdout == failed.code+"\n"+cause+"\n" {
 					return answer{out.Stdout, failed}
 				}
 			}

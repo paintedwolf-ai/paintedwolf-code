@@ -27,8 +27,8 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 		}
 	}
 	for name, damage := range map[string]func(*testing.T, string){
-		"namespace":                        execute("UPDATE namespaces SET name='other'"),
-		"generation":                       execute("UPDATE generations SET epoch=epoch+1000"),
+		"namespace":  execute("UPDATE namespaces SET name='other'"),
+		"generation": execute("UPDATE generations SET epoch=epoch+1000"),
 		"no content": func(t *testing.T, dir string) {
 			testutil.FailErr(t, "empty ledger", os.Truncate(ledger(dir), 0))
 		},
@@ -38,8 +38,14 @@ func TestContradictoryLedgerIsDamage(t *testing.T) {
 			r := roots(root("src", "src"))
 			dir := t.TempDir()
 			d := workspace.NewDirectory(dir, nil)
-			_, err := d.Capture(ctx, r, r.Scope)
+			frame, err := d.Capture(ctx, r, r.Scope)
 			testutil.FailErr(t, "capture", err)
+			in, err := operand(t, frame, frame.Entries()[0], new(owner), true)
+			testutil.FailErr(t, "open", err)
+			in.OperationID = "create"
+			in.Args = append(in.Args, "CREATE TABLE kept(n)")
+			_, err = shell.Run(ctx, in)
+			testutil.FailErr(t, "persist ledger", err)
 			testutil.FailErr(t, "close", d.Close())
 			damage(t, dir)
 			again := workspace.NewDirectory(dir, nil)
