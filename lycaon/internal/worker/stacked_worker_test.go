@@ -347,7 +347,7 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 	testutil.FailErr(t, "resolve base", err)
 	roots := make([]projectroot.RootRef, 0, 2)
 	for _, id := range []string{"p", "s"} {
-		source := filepath.Join(base, "source-"+id)
+		source := filepath.Join(t.TempDir(), "source-"+id)
 		testutil.FailErr(t, "mkdir source", os.MkdirAll(source, 0o755))
 		testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(source, "file.txt"), []byte(id+"\n"), 0o644))
 		gittest.InitCommit(t, source, "initial "+id)

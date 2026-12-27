@@ -9,10 +9,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
-	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -114,13 +111,6 @@ func createWorkerWorkspace(
 	layout, sources, keyPath, err := branchInputs(ctx, roots, activeRootID)
 	if err != nil {
 		return nil, SandboxLayout{}, err
-	}
-	plane := confine.CurrentControlPlane()
-	for _, root := range sources.Roots {
-		location, ok := fspath.CanonicalExistingPath(root.Path)
-		if !ok || plane.Contains(location) {
-			return nil, SandboxLayout{}, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, root.ID)
-		}
 	}
 	releasePrep, err := AcquireBranchPreparation(ctx, jobID)
 	if err != nil {

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -15,18 +14,17 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/session"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tooloutput"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
-	"golang.org/x/sys/unix"
 )
 
 func TestCompletionRetainsBranchUntilBaselineTopologyCanBeLoaded(t *testing.T) {
@@ -157,123 +155,6 @@ func TestSealedRoundCanLandAfterAnUnchangedRoundOnTheSameBranch(t *testing.T) {
 	assertFileHolds(t, filepath.Join(f.source, "main.go"), edit)
 }
 
-func TestWorkerReportMatchesSavedChanges(t *testing.T) {
-	const (
-		pending = api.WorkerMergeStatusPending
-		aborted = api.WorkerMergeStatusAborted
-	)
-	deleted := workspace.BranchEntry{Path: "main.go", Kind: layeredfs.EntryRegular, Deleted: true}
-	edit := workspace.BranchEntry{Path: "main.go", Kind: layeredfs.EntryRegular}
-	cases := []struct {
-		name   string
-		change func(workerFolder)
-		merge  api.WorkerMergeStatus
-		want   []workspace.BranchEntry
-	}{
-		{"attribute only", func(w workerFolder) { w.attribute("main.go", false) }, pending, []workspace.BranchEntry{edit}},
-		{"attribute with edits", func(w workerFolder) { w.attribute("main.go", false); w.write("next.go") }, pending, []workspace.BranchEntry{edit, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
-		{"attribute undone", func(w workerFolder) { w.attribute("main.go", true) }, aborted, nil},
-		{"directory touch", func(w workerFolder) { w.touch("before") }, aborted, nil},
-		{"directory attribute undone", func(w workerFolder) { w.attribute("before", true) }, aborted, nil},
-		{"placement", func(w workerFolder) { w.writeChild(enginepaths.WorkerPlacementDirPrefix + "scratch") }, aborted, nil},
-		{"touch only", func(w workerFolder) { w.touch("main.go") }, aborted, nil},
-		{"same bytes", func(w workerFolder) { w.writeBytes("main.go", []byte("package main\n")) }, aborted, nil},
-		{"ordinary hidden folder", func(w workerFolder) { w.writeChild(".lycaon-work") }, pending, []workspace.BranchEntry{{Path: ".lycaon-work", Kind: layeredfs.EntryDirectory}, {Path: ".lycaon-work/x", Kind: layeredfs.EntryRegular}}},
-		{"project output", func(w workerFolder) { w.writeChild("tool-output") }, pending, []workspace.BranchEntry{{Path: "tool-output", Kind: layeredfs.EntryDirectory}, {Path: "tool-output/x", Kind: layeredfs.EntryRegular}}},
-		{"settings", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()) }, aborted, nil},
-		{"settings beside edit", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()); w.write("main.go") }, pending, []workspace.BranchEntry{edit}},
-		{"socket left", workerFolder.socket, aborted, nil},
-		{"pipe left", func(w workerFolder) { w.pipe("events") }, aborted, nil},
-		{"pipe replaces file", func(w workerFolder) {
-			w.remove("main.go")
-			w.pipe("main.go")
-		}, pending, []workspace.BranchEntry{deleted}},
-		{"delete open file", workerFolder.deleteOpen, pending, []workspace.BranchEntry{deleted}},
-		{"create and remove", func(w workerFolder) {
-			w.write("scratch")
-			w.remove("scratch")
-		}, aborted, nil},
-		{"save by rename", func(w workerFolder) {
-			w.write("scratch")
-			w.rename("scratch", "main.go")
-		}, pending, []workspace.BranchEntry{edit}},
-		{"rename file", func(w workerFolder) {
-			w.rename("main.go", "next.go")
-		}, pending, []workspace.BranchEntry{deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
-		{"reuse source", func(w workerFolder) {
-			w.rename("main.go", "next.go")
-			w.write("main.go")
-			w.rename("main.go", "other.go")
-		}, pending, []workspace.BranchEntry{deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}, {Path: "other.go", Kind: layeredfs.EntryRegular}}},
-		{"reuse intermediate", func(w workerFolder) {
-			w.rename("main.go", "next.go")
-			w.rename("next.go", "final.go")
-			w.write("next.go")
-		}, pending, []workspace.BranchEntry{{Path: "final.go", Kind: layeredfs.EntryRegular}, deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
-		{"nested lock name", func(w workerFolder) { w.write("before/.provision.lock") }, pending, []workspace.BranchEntry{{Path: "before/.provision.lock", Kind: layeredfs.EntryRegular}}},
-		{"rename folder", func(w workerFolder) {
-			w.rename("before", "after")
-		}, pending, []workspace.BranchEntry{
-			{Path: "after", Kind: layeredfs.EntryDirectory},
-			{Path: "after/child", Kind: layeredfs.EntryRegular},
-			{Path: "before", Kind: layeredfs.EntryDirectory, Deleted: true},
-			{Path: "before/child", Kind: layeredfs.EntryRegular, Deleted: true},
-		}},
-		{"delete file", func(w workerFolder) { w.remove("main.go") }, pending, []workspace.BranchEntry{deleted}},
-		{"edit with socket", func(w workerFolder) {
-			w.write("main.go")
-			w.socket()
-		}, pending, []workspace.BranchEntry{edit}},
-	}
-	for _, folder := range []string{"mounted", "copy", "baseline"} {
-		for _, tc := range cases {
-			t.Run(folder+"/"+tc.name, func(t *testing.T) {
-				f, task, w := claimReportFolder(t, folder)
-				tc.change(w)
-				if folder == "mounted" {
-					target := map[string]string{"reuse source": "next.go", "reuse intermediate": "final.go"}[tc.name]
-					if target != "" {
-						var destinations []string
-						for _, mark := range readWorkerFileLists(t, task).worker.Files {
-							if mark.RenamedFrom == "main.go" {
-								destinations = append(destinations, mark.Path)
-							}
-						}
-						if !slices.Equal(destinations, []string{target}) {
-							t.Errorf("rename destinations %v, want only %s", destinations, target)
-						}
-					}
-				}
-				// The earlier manifest and its landing format carry no extended attributes.
-				if folder == "baseline" && tc.name == "attribute only" {
-					checkWorkerSave(t, f, task, aborted, nil)
-				} else if folder == "baseline" && tc.name == "attribute with edits" {
-					checkWorkerSave(t, f, task, pending, tc.want[1:])
-				} else {
-					checkWorkerSave(t, f, task, tc.merge, tc.want)
-				}
-			})
-		}
-	}
-}
-
-func (w workerFolder) attribute(rel string, remove bool) {
-	const key = "user.seed"
-	value := []byte("changed")
-	if w.view != nil {
-		testutil.FailErr(w.t, "set attribute", w.view.Core.SetXattr(w.path(rel), key, value, false))
-		if remove {
-			testutil.FailErr(w.t, "remove attribute", w.view.Core.RemoveXattr(w.path(rel), key, false))
-		}
-		return
-	}
-	name := filepath.Join(w.root, rel)
-	testutil.FailErr(w.t, "set attribute", unix.Lsetxattr(name, key, value, 0))
-	if remove {
-		testutil.FailErr(w.t, "remove attribute", unix.Lremovexattr(name, key))
-	}
-}
-
 func (w workerFolder) touch(rel string) {
 	stamp := time.Unix(1234567, 0)
 	if w.view != nil {
@@ -352,15 +233,6 @@ func (w workerFolder) socket() {
 	testutil.FailErr(w.t, "bind socket", err)
 	listener.SetUnlinkOnClose(false)
 	testutil.FailErr(w.t, "leave socket", listener.Close())
-}
-
-func (w workerFolder) pipe(name string) {
-	if w.view != nil {
-		_, err := w.view.Core.Mknod(w.path(name), os.ModeNamedPipe|0o600)
-		testutil.FailErr(w.t, "create pipe", err)
-		return
-	}
-	testutil.FailErr(w.t, "create pipe", syscall.Mkfifo(filepath.Join(w.root, name), 0o600))
 }
 
 func (w workerFolder) write(name string) {
@@ -546,5 +418,37 @@ func (live workerFileLists) compare(t *testing.T, rootID string, saved []workspa
 		return mark.RootID == rootID && mark.Path == path
 	}) {
 		t.Errorf("worker tree %+v, saved files %+v", live.worker, files)
+	}
+}
+
+func TestProjectOutputFoldersLand(t *testing.T) {
+	for _, folder := range []string{"copy", "mounted", "baseline"} {
+		for _, dir := range []string{tooloutput.PromoteSpillDir, tooloutput.ToolOutputSpillDir, tooloutput.AttachmentSpillDir} {
+			for _, edit := range []string{"alone", "beside edit"} {
+				t.Run(folder+"/"+dir+"/"+edit, func(t *testing.T) {
+					f, task, w := claimReportFolder(t, folder)
+					w.writeChild(dir)
+					if edit == "beside edit" {
+						w.write("main.go")
+					}
+					won, err := f.queue.Complete(t.Context(), task, api.WorkerResult{Status: "complete"})
+					if err != nil || !won {
+						t.Fatalf("complete worker: won=%v err=%v", won, err)
+					}
+					svc := newMergeServiceForFixture(t, f)
+					landed, err := svc.PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+					testutil.FailErr(t, "land project output", err)
+					if landed.Status != api.WorkerMergeStatusMerged {
+						t.Fatalf("landing: %+v", landed)
+					}
+					assertFileHolds(t, filepath.Join(f.source, dir, "x"), "package changed\n")
+					want := "package main\n"
+					if edit == "beside edit" {
+						want = "package changed\n"
+					}
+					assertFileHolds(t, filepath.Join(f.source, "main.go"), want)
+				})
+			}
+		}
 	}
 }

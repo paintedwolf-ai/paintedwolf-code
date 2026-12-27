@@ -50,7 +50,7 @@ func TestSmallMountedLifecyclePreservesSourceConflict(t *testing.T) {
 // Process restart does not establish power-loss durability.
 func runWorkerLifecycleAcrossProcessRestart(t *testing.T, mounted, sourceConflict bool) {
 	t.Helper()
-	runWorkerLifecycleOnSource(t, mounted, sourceConflict, func(root string) string { return filepath.Join(root, "source") })
+	runWorkerLifecycleOnSource(t, mounted, sourceConflict, func(string) string { return filepath.Join(t.TempDir(), "source") })
 }
 
 // runWorkerLifecycleOnSource runs the lifecycle phases as helper processes of

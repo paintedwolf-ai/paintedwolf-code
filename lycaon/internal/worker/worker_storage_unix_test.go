@@ -1,0 +1,395 @@
+//go:build darwin || linux
+
+package worker
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/lycaon/lycaon/internal/backup"
+	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/sourceledger"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
+	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/testvolume"
+	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/pkg/api"
+	"golang.org/x/sys/unix"
+)
+
+// A claim on a second volume stores only its logical address, survives the
+// volume going away and returning, and travels in a backup to another device.
+func TestPlacedWorkerSurvivesEjectAndRelocatesThroughBackup(t *testing.T) {
+	volume, ran := testvolume.New(t, testvolume.Movable)
+	if ran {
+		return
+	}
+	ctx := t.Context()
+	project := volume.Dir(t, "project")
+	testutil.FailErr(t, "seed source", os.WriteFile(filepath.Join(project, "main.go"), []byte("package before\n"), 0o600))
+	database := testdbfixture.Open(t, "store.db")
+	testdbseed.InsertProjectRootWithID(t, database, testdbseed.DefaultProjectID, "root-id", project)
+	dataDir := testbaseline.DataDir(t, database)
+	queue := NewSQLServices(database, 1).Queue
+	queue.Branches.SetBaselineStore(sourceledger.New(database, filepath.Join(dataDir, "source-content"), sourceledger.Timing{}).Baselines)
+	queue.Branches.SetWorkerWorkspaceManager(workspace.NewManager(enginepaths.WorkerBranchesRootUnder(dataDir), platform.NewSelector(platform.Config{}), workspace.Filesystem{CloneFile: testvolume.CopyAsClone}))
+	id, err := queue.Enqueue(ctx, api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: project, WorkspaceRootID: "root-id", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"."}}, AgentType: "implementer", Prompt: "edit", Brief: "edit"})
+	testutil.FailErr(t, "enqueue", err)
+	_, err = queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim", err)
+	task, err := queue.Branches.ClaimWorkerBranch(ctx, id)
+	testutil.FailErr(t, "claim branch", err)
+	root := task.WorkspaceRoot
+	if !strings.HasPrefix(root, volume.Root+string(filepath.Separator)) {
+		t.Fatalf("branch is not on the source's volume: %s", root)
+	}
+	testutil.FailErr(t, "worker edit", os.WriteFile(filepath.Join(root, "main.go"), []byte("package unfinished\n"), 0o600))
+
+	var stored string
+	testutil.FailErr(t, "read stored address", database.QueryRowContext(ctx, `SELECT workspace_relpath FROM worker_jobs WHERE id=?`, id).Scan(&stored))
+	if !filepath.IsLocal(stored) || !strings.HasPrefix(stored, enginepaths.WorkerBranchesDirName+"/") {
+		t.Fatalf("the store holds a volume path: %s", stored)
+	}
+	read, ok := queue.reads.Get(id)
+	if !ok || read.WorkspaceRoot != root {
+		t.Fatalf("resolved root = %+v", read)
+	}
+
+	volume.Eject(t)
+	read, ok = queue.reads.Get(id)
+	if !ok || read.WorkspaceRoot != root {
+		t.Fatalf("resolved root while ejected = %+v", read)
+	}
+	if _, _, _, err := queue.Branches.EnsureWorkerBranch(ctx, id); !errors.Is(err, ErrWorkerBranchUnavailable) {
+		t.Fatalf("ensure while ejected = %v", err)
+	}
+	testutil.FailErr(t, "upgrade readiness with an absent volume", backup.ValidateLiveReferences(ctx, database, dataDir))
+	createOpts := backup.CreateOpts{ConfigDir: dataDir, DBPath: filepath.Join(dataDir, "store.db"), SQLDB: database, AppVersion: "test", SchemaUserVersion: db.SchemaVersion}
+	if _, err := backup.Create(ctx, createOpts, filepath.Join(t.TempDir(), "absent.zip")); !errors.Is(err, backup.ErrCaptureIncomplete) {
+		t.Fatalf("backup with an absent unsealed tree = %v", err)
+	}
+
+	volume.Remount(t)
+	_, lease, _, err := queue.Branches.EnsureWorkerBranch(ctx, id)
+	testutil.FailErr(t, "ensure after remount", err)
+	body, err := os.ReadFile(filepath.Join(lease.Root, "main.go"))
+	lease.Release()
+	testutil.FailErr(t, "read after remount", err)
+	if string(body) != "package unfinished\n" {
+		t.Fatalf("edit after remount = %q", body)
+	}
+
+	relocatedServices, _ := relocateWorkerInstallation(t, database, id)
+	relocated := relocatedServices.Queue
+	moved, ok := relocated.reads.Get(id)
+	if !ok || strings.HasPrefix(moved.WorkspaceRoot, volume.Root) {
+		t.Fatalf("restored root = %+v", moved)
+	}
+	body, err = os.ReadFile(filepath.Join(moved.WorkspaceRoot, "main.go"))
+	testutil.FailErr(t, "read restored edit", err)
+	if string(body) != "package unfinished\n" {
+		t.Fatalf("restored edit = %q", body)
+	}
+	if _, err := workspace.LoadBranchLayout(moved.WorkspaceRoot); err != nil {
+		t.Fatalf("restored layout: %v", err)
+	}
+}
+
+func TestWorkerReportMatchesSavedChanges(t *testing.T) {
+	const (
+		pending = api.WorkerMergeStatusPending
+		aborted = api.WorkerMergeStatusAborted
+	)
+	deleted := workspace.BranchEntry{Path: "main.go", Kind: layeredfs.EntryRegular, Deleted: true}
+	edit := workspace.BranchEntry{Path: "main.go", Kind: layeredfs.EntryRegular}
+	cases := []struct {
+		name   string
+		change func(workerFolder)
+		merge  api.WorkerMergeStatus
+		want   []workspace.BranchEntry
+	}{
+		{"attribute only", func(w workerFolder) { w.attribute("main.go", false) }, pending, []workspace.BranchEntry{edit}},
+		{"attribute with edits", func(w workerFolder) { w.attribute("main.go", false); w.write("next.go") }, pending, []workspace.BranchEntry{edit, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
+		{"attribute undone", func(w workerFolder) { w.attribute("main.go", true) }, aborted, nil},
+		{"directory touch", func(w workerFolder) { w.touch("before") }, aborted, nil},
+		{"directory attribute undone", func(w workerFolder) { w.attribute("before", true) }, aborted, nil},
+		{"placement", func(w workerFolder) { w.writeChild(enginepaths.WorkerPlacementDirPrefix + "scratch") }, aborted, nil},
+		{"touch only", func(w workerFolder) { w.touch("main.go") }, aborted, nil},
+		{"same bytes", func(w workerFolder) { w.writeBytes("main.go", []byte("package main\n")) }, aborted, nil},
+		{"ordinary hidden folder", func(w workerFolder) { w.writeChild(".lycaon-work") }, pending, []workspace.BranchEntry{{Path: ".lycaon-work", Kind: layeredfs.EntryDirectory}, {Path: ".lycaon-work/x", Kind: layeredfs.EntryRegular}}},
+		{"project output", func(w workerFolder) { w.writeChild("tool-output") }, pending, []workspace.BranchEntry{{Path: "tool-output", Kind: layeredfs.EntryDirectory}, {Path: "tool-output/x", Kind: layeredfs.EntryRegular}}},
+		{"settings", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()) }, aborted, nil},
+		{"settings beside edit", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()); w.write("main.go") }, pending, []workspace.BranchEntry{edit}},
+		{"socket left", workerFolder.socket, aborted, nil},
+		{"pipe left", func(w workerFolder) { w.pipe("events") }, aborted, nil},
+		{"pipe replaces file", func(w workerFolder) {
+			w.remove("main.go")
+			w.pipe("main.go")
+		}, pending, []workspace.BranchEntry{deleted}},
+		{"delete open file", workerFolder.deleteOpen, pending, []workspace.BranchEntry{deleted}},
+		{"create and remove", func(w workerFolder) {
+			w.write("scratch")
+			w.remove("scratch")
+		}, aborted, nil},
+		{"save by rename", func(w workerFolder) {
+			w.write("scratch")
+			w.rename("scratch", "main.go")
+		}, pending, []workspace.BranchEntry{edit}},
+		{"rename file", func(w workerFolder) {
+			w.rename("main.go", "next.go")
+		}, pending, []workspace.BranchEntry{deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
+		{"reuse source", func(w workerFolder) {
+			w.rename("main.go", "next.go")
+			w.write("main.go")
+			w.rename("main.go", "other.go")
+		}, pending, []workspace.BranchEntry{deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}, {Path: "other.go", Kind: layeredfs.EntryRegular}}},
+		{"reuse intermediate", func(w workerFolder) {
+			w.rename("main.go", "next.go")
+			w.rename("next.go", "final.go")
+			w.write("next.go")
+		}, pending, []workspace.BranchEntry{{Path: "final.go", Kind: layeredfs.EntryRegular}, deleted, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
+		{"nested lock name", func(w workerFolder) { w.write("before/.provision.lock") }, pending, []workspace.BranchEntry{{Path: "before/.provision.lock", Kind: layeredfs.EntryRegular}}},
+		{"rename folder", func(w workerFolder) {
+			w.rename("before", "after")
+		}, pending, []workspace.BranchEntry{
+			{Path: "after", Kind: layeredfs.EntryDirectory},
+			{Path: "after/child", Kind: layeredfs.EntryRegular},
+			{Path: "before", Kind: layeredfs.EntryDirectory, Deleted: true},
+			{Path: "before/child", Kind: layeredfs.EntryRegular, Deleted: true},
+		}},
+		{"delete file", func(w workerFolder) { w.remove("main.go") }, pending, []workspace.BranchEntry{deleted}},
+		{"edit with socket", func(w workerFolder) {
+			w.write("main.go")
+			w.socket()
+		}, pending, []workspace.BranchEntry{edit}},
+	}
+	for _, folder := range []string{"mounted", "copy", "baseline"} {
+		for _, tc := range cases {
+			t.Run(folder+"/"+tc.name, func(t *testing.T) {
+				f, task, w := claimReportFolder(t, folder)
+				tc.change(w)
+				if folder == "mounted" {
+					target := map[string]string{"reuse source": "next.go", "reuse intermediate": "final.go"}[tc.name]
+					if target != "" {
+						var destinations []string
+						for _, mark := range readWorkerFileLists(t, task).worker.Files {
+							if mark.RenamedFrom == "main.go" {
+								destinations = append(destinations, mark.Path)
+							}
+						}
+						if !slices.Equal(destinations, []string{target}) {
+							t.Errorf("rename destinations %v, want only %s", destinations, target)
+						}
+					}
+				}
+				// The earlier manifest and its landing format carry no extended attributes.
+				if folder == "baseline" && tc.name == "attribute only" {
+					checkWorkerSave(t, f, task, aborted, nil)
+				} else if folder == "baseline" && tc.name == "attribute with edits" {
+					checkWorkerSave(t, f, task, pending, tc.want[1:])
+				} else {
+					checkWorkerSave(t, f, task, tc.merge, tc.want)
+				}
+			})
+		}
+	}
+}
+
+func (w workerFolder) attribute(rel string, remove bool) {
+	const key = "user.seed"
+	value := []byte("changed")
+	if w.view != nil {
+		testutil.FailErr(w.t, "set attribute", w.view.Core.SetXattr(w.path(rel), key, value, false))
+		if remove {
+			testutil.FailErr(w.t, "remove attribute", w.view.Core.RemoveXattr(w.path(rel), key, false))
+		}
+		return
+	}
+	name := filepath.Join(w.root, rel)
+	testutil.FailErr(w.t, "set attribute", unix.Lsetxattr(name, key, value, 0))
+	if remove {
+		testutil.FailErr(w.t, "remove attribute", unix.Lremovexattr(name, key))
+	}
+}
+
+func (w workerFolder) pipe(name string) {
+	if w.view != nil {
+		_, err := w.view.Core.Mknod(w.path(name), os.ModeNamedPipe|0o600)
+		testutil.FailErr(w.t, "create pipe", err)
+		return
+	}
+	testutil.FailErr(w.t, "create pipe", syscall.Mkfifo(filepath.Join(w.root, name), 0o600))
+}
+
+func TestLandWorkerMetadata(t *testing.T) {
+	for _, kind := range []string{"file", "directory"} {
+		for _, scenario := range []string{"remove only", "remove one", "other attribute", "attribute conflict", "project mode", "project attribute", "new", "replacement", "mode conflict"} {
+			t.Run(kind+"/"+scenario, func(t *testing.T) { landWorkerMetadata(t, kind, scenario) })
+		}
+	}
+	t.Run("hard links", func(t *testing.T) { landWorkerMetadata(t, "file", "hard links") })
+}
+
+func landWorkerMetadata(t *testing.T, kind, scenario string) {
+	const name = "item"
+	const key = "user.seed"
+	const second = "user.second"
+	directory := kind == "directory"
+	source := t.TempDir()
+	target := filepath.Join(source, name)
+	set := func(k, v string) { testutil.FailErr(t, "project attribute", unix.Lsetxattr(target, k, []byte(v), 0)) }
+	if scenario != "new" {
+		if directory != (scenario == "replacement") {
+			testutil.FailErr(t, "seed directory", os.Mkdir(target, 0755))
+		} else {
+			testutil.FailErr(t, "seed file", os.WriteFile(target, []byte("base"), 0644))
+		}
+		set(key, "base")
+		if scenario == "remove one" {
+			set(second, "kept")
+		}
+	}
+	f := layeredWorkerAt(t, fixtureMountedSelector(), source, workspace.Filesystem{})
+	task := f.claim(t)
+	w := workerFolder{t: t, root: task.WorkspaceRoot, view: requireMountedView(t, f.selector, task.WorkspaceRoot)}
+	core, qp := w.view.Core, w.path(name)
+	mode := os.FileMode(0644)
+	if directory {
+		mode = 0755
+	}
+	want := "worker"
+	var extra string
+	done := f.completeWithChange(t, task, func() {
+		switch scenario {
+		case "remove only", "remove one":
+			testutil.FailErr(t, "remove attribute", core.RemoveXattr(qp, key, false))
+			want = ""
+			if scenario == "remove one" {
+				extra = "kept"
+			}
+		case "project attribute", "project mode", "mode conflict":
+			if directory && scenario == "project mode" {
+				testutil.FailErr(t, "worker attribute", core.SetXattr(qp, key, []byte(want), false))
+				break
+			}
+			want = "base"
+			if directory || scenario == "mode conflict" {
+				mode = 0700
+				_, err := core.SetAttr(qp, layeredfs.SetAttrRequest{Mode: &mode})
+				testutil.FailErr(t, "worker mode", err)
+			} else {
+				w.write(name)
+			}
+		case "replacement", "new":
+			if scenario == "replacement" {
+				err := core.Rename(qp, w.path("prior"))
+				testutil.FailErr(t, "move earlier entry", err)
+			}
+			if directory {
+				_, err := core.Mkdir(qp, mode)
+				testutil.FailErr(t, "create directory", err)
+			} else {
+				w.write(name)
+			}
+			testutil.FailErr(t, "attribute on new entry", core.SetXattr(qp, key, []byte(want), false))
+		default:
+			testutil.FailErr(t, "worker attribute", core.SetXattr(qp, key, []byte(want), false))
+			if scenario == "hard links" {
+				_, err := core.Link(qp, w.path("sibling"))
+				testutil.FailErr(t, "worker link", err)
+			}
+		}
+	})
+	if done.Result == nil || done.Result.ChangeReport == nil || !slices.Contains(done.Result.ChangeReport.ChangedPaths, name) {
+		t.Fatalf("missing worker change: %+v", done.Result)
+	}
+	_, manifest, published, err := session.OpenTaskCheckpointStore(t.Context(), done, "")
+	testutil.FailErr(t, "read publication", err)
+	saved := false
+	for _, entry := range manifest.Entries {
+		if entry.Path == qp {
+			saved = true
+			value, ok := entry.Final.Xattrs[key]
+			if string(value) != want || ok != (want != "") {
+				t.Fatalf("saved attributes: %v", entry.Final.Xattrs)
+			}
+		}
+	}
+	if !published || !saved {
+		t.Fatalf("missing publication of %s", name)
+	}
+	switch scenario {
+	case "other attribute", "hard links":
+		extra = "person"
+		set(second, extra)
+	case "attribute conflict":
+		set(key, "person")
+	case "project attribute":
+		want = "person"
+		set(key, want)
+	case "project mode", "mode conflict":
+		mode = 0600
+		if directory {
+			mode = 0750
+		}
+		testutil.FailErr(t, "change project mode", os.Chmod(target, mode))
+	}
+	result, err := newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	if scenario == "attribute conflict" || scenario == "mode conflict" {
+		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
+		if scenario == "attribute conflict" {
+			want = "person"
+		}
+	} else {
+		testutil.FailErr(t, "land", err)
+		if result.Status != api.WorkerMergeStatusMerged {
+			t.Fatalf("expected landing, got %+v", result)
+		}
+	}
+	info, err := os.Stat(target)
+	testutil.FailErr(t, "landed entry", err)
+	if info.IsDir() != directory || info.Mode().Perm() != mode {
+		t.Fatalf("landed mode=%v want directory=%v permissions=%v", info.Mode(), directory, mode)
+	}
+	for k, value := range map[string]string{key: want, second: extra} {
+		if value == "" {
+			size, err := unix.Llistxattr(target, nil)
+			testutil.FailErr(t, "attribute names size", err)
+			names := make([]byte, size)
+			n, err := unix.Llistxattr(target, names)
+			testutil.FailErr(t, "list attributes", err)
+			for _, present := range bytes.Split(names[:n], []byte{0}) {
+				if string(present) == k {
+					t.Fatalf("unexpected attribute %s", k)
+				}
+			}
+			continue
+		}
+		buf := make([]byte, 64)
+		n, err := unix.Lgetxattr(target, k, buf)
+		if err != nil || string(buf[:n]) != value {
+			t.Fatalf("attribute %q: bytes=%q err=%v want=%q", k, buf, err, value)
+		}
+	}
+	if scenario == "hard links" {
+		other, err := os.Stat(filepath.Join(source, "sibling"))
+		testutil.FailErr(t, "read sibling", err)
+		if !os.SameFile(info, other) {
+			t.Fatal("landing split a worker link")
+		}
+	}
+}
