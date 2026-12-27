@@ -13,7 +13,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
-	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -129,10 +128,7 @@ func TestRecoverySlotsReportBrokenPlanAndClearProvenEntry(t *testing.T) {
 	for _, column := range []string{"plan_json", "undo_plan_json", "redo_plan_json"} {
 		t.Run(column, func(t *testing.T) {
 			s, p, reclaim := movedQuotaFixture(t, false)
-			root := t.TempDir()
-			otherID := "00000000-0000-4000-8000-000000000002"
-			rootID := testdbseed.InsertProjectRoot(t, s.Journal.db, otherID, root)
-			other := &Project{ID: otherID, Roots: []Root{{ID: rootID, ProjectID: otherID, Path: root, IsPrimary: true}}}
+			other := independentRecoveryProject(t, s)
 			held := seedRecoverySlot(t, s, p, "held", SourceMutationCommitted, true)
 			good := seedRecoverySlot(t, s, other, "good", SourceMutationCommitted, true)
 			damagedID, damaged := moveQuotaFile(t, s, p, "damaged")
