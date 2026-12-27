@@ -23,7 +23,7 @@ func (m *Summaries) LiveProof(ctx context.Context, task *api.WorkerTask, message
 		proof.WorkspaceDirty = true
 	}
 	proof, observation := m.validationProof(ctx, task, messages, projectDir, proof, err)
-	if task != nil && len(entries) > 0 && len(proof.CheckIDs()) > 0 {
+	if _, canCompare := proof.CheckIDs(); task != nil && len(entries) > 0 && canCompare {
 		proof.SourceRevision, proof.SourceRootDigest = m.verification.Revision(ctx, task.WorkspaceRoot)
 	}
 	return proof, observation
