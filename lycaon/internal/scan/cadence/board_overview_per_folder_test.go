@@ -121,7 +121,7 @@ func testTwoFolderBFinishesWhileAWaiting(t *testing.T) {
 	if view.LatestSummary == nil || view.LatestSummary.Status == api.CodeScanStatusComplete || view.LatestSummary.CompletedAt != nil || view.LatestSummary.CoverageStatus != "" {
 		t.Fatalf("unfinished pass summary looks finished: %+v", view.LatestSummary)
 	}
-	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-a) while A waiting", err)
 	if overviewA.Running == nil || overviewA.LastFull != nil {
 		t.Fatalf("overview while A waiting = running:%v lastFull:%v, want running non-nil and lastFull nil", overviewA.Running, overviewA.LastFull)
@@ -153,7 +153,7 @@ func testTwoFolderBFinishesWhileAWaiting(t *testing.T) {
 	if view.CurrentID != pass.ID || view.CurrentSummary == nil || view.CurrentSummary.Status != api.CodeScanStatusComplete || view.CurrentSummary.CoverageStatus != api.ScanCoverageComplete {
 		t.Fatalf("board after both complete = current:%q summary:%+v", view.CurrentID, view.CurrentSummary)
 	}
-	overviewA, err = f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewA, err = f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-a) after both complete", err)
 	if overviewA.Running != nil || overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoverageComplete {
 		t.Fatalf("overview after both complete = running:%v lastFull:%+v", overviewA.Running, overviewA.LastFull)
@@ -207,7 +207,7 @@ func testTwoFolderAFinishesWhileBWaiting(t *testing.T) {
 	if view.LatestSummary == nil || view.LatestSummary.Status == api.CodeScanStatusComplete || view.LatestSummary.CompletedAt != nil || view.LatestSummary.CoverageStatus != "" {
 		t.Fatalf("unfinished pass summary looks finished while B waiting: %+v", view.LatestSummary)
 	}
-	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-a) while B waiting", err)
 	if overviewA.Running == nil || overviewA.LastFull != nil {
 		t.Fatalf("overview while B waiting = running:%v lastFull:%v", overviewA.Running, overviewA.LastFull)
@@ -275,7 +275,7 @@ func testTwoFolderOneFailed(t *testing.T) {
 	if view.LatestSummary == nil || view.LatestSummary.Status != api.CodeScanStatusFailed || view.LatestSummary.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("failed pass summary = %+v, want status=failed coverage=partial", view.LatestSummary)
 	}
-	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-a) with failed B", err)
 	if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
@@ -320,7 +320,7 @@ func testTwoFolderOneWithoutScanner(t *testing.T) {
 	if view.LatestSummary == nil || view.LatestSummary.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("partially covered pass summary = %+v, want coverage=partial", view.LatestSummary)
 	}
-	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-a)", err)
 	if overviewA.LastFull == nil || overviewA.LastFull.CoverageStatus != api.ScanCoveragePartial {
 		t.Fatalf("overview LastFull = %+v, want coverage=partial", overviewA.LastFull)
@@ -497,14 +497,14 @@ func TestOverviewOfBothFoldersAfterJointPassAndSingleFolderProject(t *testing.T)
 	}
 
 	// Overview of folder A in Project 1 must see passAB as LastFull with complete coverage.
-	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-a in proj-1)", err)
 	if overviewA.LastFull == nil || overviewA.LastFull.AssessmentID != passAB.ID || overviewA.Coverage != api.ScanCoverageComplete {
 		t.Fatalf("overview(root-a in proj-1) = lastFull:%+v coverage:%s, want passAB %q complete", overviewA.LastFull, overviewA.Coverage, passAB.ID)
 	}
 
 	// Overview of folder B in Project 1 must see passAB as LastFull with complete coverage.
-	overviewB, err := f.svc.SecurityOverview(t.Context(), f.paths["root-b"], nil, f.paths["root-a"], f.paths["root-b"])
+	overviewB, err := f.svc.SecurityOverview(t.Context(), f.paths["root-b"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
 	testutil.FailErr(t, "SecurityOverview(root-b)", err)
 	if overviewB.LastFull == nil || overviewB.LastFull.AssessmentID != passAB.ID {
 		t.Fatalf("overview(root-b) LastFull = %+v, want passAB %q", overviewB.LastFull, passAB.ID)
@@ -517,7 +517,7 @@ func TestOverviewOfBothFoldersAfterJointPassAndSingleFolderProject(t *testing.T)
 	}
 
 	// Overview of folder A in Project 2 (which has only A) must exclude passAB and show passA.
-	overviewAOnly, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, f.paths["root-a"])
+	overviewAOnly, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"]})
 	testutil.FailErr(t, "SecurityOverview(root-a only)", err)
 	if overviewAOnly.LastFull == nil || overviewAOnly.LastFull.AssessmentID != passA.ID {
 		t.Fatalf("overview(proj-a-only) LastFull = %+v, want passA %q (must exclude passAB %q)", overviewAOnly.LastFull, passA.ID, passAB.ID)
@@ -562,5 +562,76 @@ func TestScanTotalsForPassReportsNotCompletedWhenFolderLacksScanner(t *testing.T
 	}
 	if !foundGap {
 		t.Fatalf("ScanTotalsForPass(root-b) incomplete = %+v, want ReasonNotCompleted count=1 for root-b", incomplete)
+	}
+}
+
+func TestOverviewOfAWhenFolderBIsMissingOnDisk(t *testing.T) {
+	const sast = "lycaon-sast"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
+	})
+	passAB, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull passAB", err)
+	for range 8 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(t.Context())
+	}
+
+	// Disconnect / remove folder B from disk; overview of A must still succeed.
+	testutil.FailErr(t, "remove root-b", os.RemoveAll(f.paths["root-b"]))
+	overviewA, err := f.svc.SecurityOverview(t.Context(), f.paths["root-a"], nil, []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "SecurityOverview(root-a) with root-b gone", err)
+	if overviewA.LastFull == nil || overviewA.LastFull.AssessmentID != passAB.ID {
+		t.Fatalf("overview(root-a) with root-b gone = %+v, want passAB %q", overviewA.LastFull, passAB.ID)
+	}
+}
+
+func TestBoardAndOverviewAgreeOverSamePasses(t *testing.T) {
+	const sast = "lycaon-sast"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
+	})
+	passA, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: "proj-a-only"})
+	testutil.FailErr(t, "RequestFull passA", err)
+	completeCadenceScans(t, f.svc, f.store)
+
+	for _, rootKey := range []string{"root-a", "root-b"} {
+		testutil.FailErr(t, "update "+rootKey, os.WriteFile(filepath.Join(f.paths[rootKey], "main.go"), []byte("package main\n// joint-table\n"), 0o600))
+	}
+	passAB, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull passAB", err)
+	for range 8 {
+		completeCadenceScans(t, f.svc, f.store)
+		f.svc.Tick(t.Context())
+	}
+
+	cases := []struct {
+		name         string
+		folder       string
+		projectPaths []string
+		wantPassID   string
+	}{
+		{name: "proj_ab_root_a", folder: f.paths["root-a"], projectPaths: []string{f.paths["root-a"], f.paths["root-b"]}, wantPassID: passAB.ID},
+		{name: "proj_ab_root_b", folder: f.paths["root-b"], projectPaths: []string{f.paths["root-a"], f.paths["root-b"]}, wantPassID: passAB.ID},
+		{name: "proj_a_only", folder: f.paths["root-a"], projectPaths: []string{f.paths["root-a"]}, wantPassID: passA.ID},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			view, err := f.store.Findings.AssessmentView(t.Context(), tc.projectPaths)
+			testutil.FailErr(t, "AssessmentView", err)
+			overview, err := f.svc.SecurityOverview(t.Context(), tc.folder, nil, tc.projectPaths)
+			testutil.FailErr(t, "SecurityOverview", err)
+			if view.CurrentID != tc.wantPassID {
+				t.Fatalf("board CurrentID = %q, want %q", view.CurrentID, tc.wantPassID)
+			}
+			if overview.LastFull == nil || overview.LastFull.AssessmentID != tc.wantPassID {
+				t.Fatalf("overview LastFull = %+v, want %q", overview.LastFull, tc.wantPassID)
+			}
+		})
 	}
 }

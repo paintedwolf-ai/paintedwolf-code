@@ -16,3 +16,16 @@ CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
     recorded_at TEXT NOT NULL,
     PRIMARY KEY (pass_id, root_id, audience)
 ) STRICT, WITHOUT ROWID;
+
+CREATE VIEW IF NOT EXISTS security_full_pass_folders AS
+SELECT p.id AS pass_id, p.canonical_path AS canonical_path
+FROM security_full_passes AS p
+WHERE p.required_roots_json = '[]'
+UNION ALL
+SELECT p.id AS pass_id,
+       CAST(json_extract(rr.value, '$.canonical_path') AS TEXT) AS canonical_path
+FROM security_full_passes AS p,
+     json_each(CASE WHEN json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array' THEN p.required_roots_json ELSE '[]' END) AS rr
+WHERE p.required_roots_json != '[]'
+  AND rr.type = 'object'
+  AND CAST(COALESCE(json_extract(rr.value, '$.canonical_path'), '') AS TEXT) != '';

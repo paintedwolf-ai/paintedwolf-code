@@ -52,7 +52,7 @@ type ScanPackToolResult struct {
 	UncoveredRoots  []ScanPackUncoveredRoot   `json:"uncovered_roots,omitempty"`
 	FindingsCount   int                       `json:"findings_count,omitempty"`
 	Error           string                    `json:"error,omitempty"`
-	GuidancePreview []api.ScanGuidanceSummary `json:"guidance_preview,omitempty"`
+	GuidancePreview []ScanPackGuidance      `json:"guidance_preview,omitempty"`
 	FindingsStored  int                       `json:"findings_stored,omitempty"`
 	Findings        []ScanPackFinding         `json:"findings,omitempty"`
 	Message         string                    `json:"message,omitempty"`
@@ -171,12 +171,12 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 				return "", err
 			}
 			merged := flattenFolderFindings(folders)
-			guidance := packFolderGuidance(folders, merged)
 			out.FindingsStored = len(merged)
-			out.GuidancePreview = previewPackGuidance(guidance, 12)
 			if options.full {
 				out.Findings = merged
-				out.GuidancePreview = guidance
+				out.GuidancePreview = previewGuidanceByRoot(folders, 0)
+			} else {
+				out.GuidancePreview = previewGuidanceByRoot(folders, 12)
 			}
 		}
 		out.Message = finishedPassCompleteMessage(out, len(out.ScanIDs))
@@ -382,12 +382,12 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 			return ScanPackToolResult{}, err
 		}
 		merged := flattenFolderFindings(folders)
-		guidance := packFolderGuidance(folders, merged)
 		out.FindingsStored = len(merged)
-		out.GuidancePreview = previewPackGuidance(guidance, 12)
 		if options.full {
 			out.Findings = merged
-			out.GuidancePreview = guidance
+			out.GuidancePreview = previewGuidanceByRoot(folders, 0)
+		} else {
+			out.GuidancePreview = previewGuidanceByRoot(folders, 12)
 		}
 	}
 	switch {
