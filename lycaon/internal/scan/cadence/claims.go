@@ -106,7 +106,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 			}
 		}
 	}
-	if err := b.releaseCorruptPassRowsLocked(ctx, planner, canonical, now, corruptPassIDs, byScanner, owedByScanner); err != nil {
+	if err := b.releaseUnowedPassRowsLocked(ctx, planner, canonical, now, corruptPassIDs, byScanner, owedByScanner); err != nil {
 		return nil, err
 	}
 	claimed, claimedScanners, reservedScanners, err := b.claimOwedPassesLocked(ctx, now, healthyPasses, byScanner, freeByScanner, owedByScanner)
@@ -129,7 +129,7 @@ func (b claimBook) claimDueSeries(ctx context.Context, canonical string) ([]scan
 		}
 	}
 	for _, row := range deltaCandidates {
-		if claimedScanners[row.ScannerID] || reservedScanners[row.ScannerID] || row.DesiredPassID != "" {
+		if claimedScanners[row.ScannerID] || reservedScanners[row.ScannerID] || row.DesiredPassID != "" || row.DueAt.IsZero() {
 			continue
 		}
 		row.DispatchToken = uuid.NewString()
@@ -165,7 +165,10 @@ func splitCorruptOwedPasses(owedPasses []scanbase.OwedFullPass) (map[string]erro
 	return corrupt, healthy
 }
 
-func (b claimBook) releaseCorruptPassRowsLocked(
+// releaseUnowedPassRowsLocked lets any unclaimed series row release a
+// DesiredPassID that owes this scanner nothing here (done, missing, or
+// corrupt), advancing to the next owed pass, remaining paths, or no demand.
+func (b claimBook) releaseUnowedPassRowsLocked(
 	ctx context.Context,
 	planner seriesPlanner,
 	canonical string,
@@ -174,19 +177,17 @@ func (b claimBook) releaseCorruptPassRowsLocked(
 	byScanner map[string]*scanbase.SeriesRow,
 	owedByScanner map[string][]scanbase.OwedFullPass,
 ) error {
-	if len(corruptPassIDs) == 0 {
-		return nil
-	}
 	for id, row := range byScanner {
-		if row.DispatchToken != "" {
+		if row.DispatchToken != "" || row.DesiredPassID == "" {
 			continue
 		}
-		corruptErr, isCorrupt := corruptPassIDs[row.DesiredPassID]
-		if !isCorrupt {
+		if scannerOwesPass(owedByScanner[id], row.DesiredPassID) {
 			continue
 		}
-		slog.WarnContext(ctx, "releasing series from corrupt scan pass", "component", "scan_cadence",
-			"path", canonical, "scanner_id", id, "pass_id", row.DesiredPassID, "error", corruptErr)
+		if corruptErr, isCorrupt := corruptPassIDs[row.DesiredPassID]; isCorrupt {
+			slog.WarnContext(ctx, "releasing series from corrupt scan pass", "component", "scan_cadence",
+				"path", canonical, "scanner_id", id, "pass_id", row.DesiredPassID, "error", corruptErr)
+		}
 		row.DesiredPassID = ""
 		if queue := owedByScanner[id]; len(queue) > 0 {
 			row.DesiredPassID = queue[0].ID
@@ -205,6 +206,15 @@ func (b claimBook) releaseCorruptPassRowsLocked(
 		}
 	}
 	return nil
+}
+
+func scannerOwesPass(queue []scanbase.OwedFullPass, passID string) bool {
+	for _, p := range queue {
+		if p.ID == passID {
+			return true
+		}
+	}
+	return false
 }
 
 func (b claimBook) claimOwedPassesLocked(

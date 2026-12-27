@@ -181,8 +181,8 @@ func TestFullPassOwedForSessionCountsOnlyThePassesTheSessionRequested(t *testing
 			t.Fatalf("pass owed to %s = %t, want %t", session, owed, want)
 		}
 	}
-	if owed, err := store.FullPasses.FullPassOwed(t.Context(), canonical); err != nil || !owed {
-		t.Fatalf("root pass owed = %t, %v; the root still owes it", owed, err)
+	if owed, err := store.FullPasses.OwedPassesForPath(t.Context(), canonical); err != nil || len(owed) == 0 {
+		t.Fatalf("root pass owed = %+v, %v; the root still owes it", owed, err)
 	}
 
 	series.DesiredPassID, series.DesiredTrigger = "", ""
