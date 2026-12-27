@@ -162,6 +162,9 @@ func ExecuteFailureCode(err error) string {
 	if errors.Is(err, workspace.ErrWorkspaceStorageExhausted) {
 		return "worker_workspace_disk_full"
 	}
+	if _, unsaved := errors.AsType[*UnsavedChangesError](err); unsaved {
+		return "worker_workspace_unavailable"
+	}
 	var unreadable *workspace.BranchUnreadableError
 	if _, missing := errors.AsType[*workspace.MissingRepositoryError](err); missing || errors.As(err, &unreadable) || errors.Is(err, ErrWorkerBranchClaimFailed) || errors.Is(err, workerworkspace.ErrTaskUnavailable) {
 		return "worker_workspace_unavailable"

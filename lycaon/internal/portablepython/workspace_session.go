@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"maps"
 	"path"
@@ -30,7 +29,7 @@ type workspaceSession struct {
 	reader                 *shell.Reader
 	copyState              *shell.CopyState
 	connectionID, cursorID string
-	cursor                 *shell.Cursor
+	cursor                 *workspaceCursor
 	usage                  WorkspaceUsage
 	partialCursor          *shell.Cursor
 }
@@ -98,6 +97,9 @@ func workspaceID() string {
 func (s *workspaceSession) closeReader() error {
 	if s.reader == nil {
 		return nil
+	}
+	if s.cursor != nil {
+		s.cursor.takePending()
 	}
 	err := s.reader.Close()
 	s.settle(err)
@@ -173,14 +175,14 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		reply = workspaceReply{Error: reason, Code: code}
 		guard = nil
 	}
-	data, err := json.Marshal(reply)
-	if err != nil || len(data) > workspaceResponse || len(data) > workspaceTotal-s.usage.Bytes {
+	data, fits := reply.encode(s.replyLimit())
+	if !fits {
 		s.usage.Refused++
 		_ = s.closeReader()
 		return []byte(`{"error":"limit"}`), nil, true
 	}
 	s.observer.RecordOutcome(s.ctx, "workspace", pythonruntime.OperationOutcome{
-		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data)/1024+len(reply.Rows)),
+		Succeeded: reply.Error == "", BytesTransferred: int64(len(data)), HostWorkCharged: 1 + uint64(len(data))/1024 + uint64(reply.page.count),
 	})
 	if !s.alive() {
 		s.failed = true
@@ -191,6 +193,7 @@ func (s *workspaceSession) exchange(b []byte) ([]byte, *shell.Cursor, bool) {
 		_ = s.closeReader()
 		return nil, nil, false
 	}
+	s.usage.Rows += int(reply.page.count)
 	s.usage.Bytes += len(data)
 	return data, guard, isError
 }
@@ -284,7 +287,7 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 			return out, c, closeErr
 		}
 		s.cursorID = workspaceID()
-		s.cursor = c
+		s.cursor = &workspaceCursor{Cursor: c}
 		out.Cursor = s.cursorID
 		out.Columns = c.Columns
 		return out, c, nil
@@ -295,43 +298,92 @@ func (s *workspaceSession) handle(q workspaceRequestFrame) (workspaceReply, *she
 	}
 	switch q.Action {
 	case "close_cursor":
+		c.takePending()
 		s.cursor = nil
 		closeErr := c.Close()
-		return out, c, closeErr
+		return out, c.Cursor, closeErr
 	case "fetch":
-		if q.Count < 1 || q.Count > 32 {
-			return out, nil, errWorkspace
+		reply, guard, err := s.fetch(q.Count)
+		if err != nil {
+			_ = c.Close()
+			s.cursor = nil
 		}
-		size := 0
-		for len(out.Rows) < q.Count && size < workspaceResponse/8 {
-			row, err := c.Next()
-			if err != nil || row == nil {
-				s.cursor = nil
-				out.Done = true
-				return out, c, err
-			}
-			values := make([]wireValue, len(row))
-			for i, v := range row {
-				enc, err := workspaceValue(v)
-				if err != nil {
-					_ = c.Close()
-					s.cursor = nil
-					return out, nil, err
-				}
-				values[i] = enc
-				size += len(enc.Data)*6 + 32
-				if size > workspaceResponse {
-					_ = c.Close()
-					s.cursor = nil
-					return out, nil, errWorkspace
-				}
-			}
-			out.Rows = append(out.Rows, values)
-			s.usage.Rows++
-		}
-		return out, c, nil
+		return reply, guard, err
 	}
 	return out, nil, errWorkspace
+}
+
+// The reader has already advanced past any row held for the next fetch.
+// Its bytes outlive the device request, so hold their reservation with the
+// cursor until the next fetch, cursor close or connection teardown.
+type workspaceCursor struct {
+	*shell.Cursor
+	pending []byte
+	release func()
+}
+
+func (c *workspaceCursor) takePending() []byte {
+	row := c.pending
+	if row != nil {
+		c.release()
+		c.pending, c.release = nil, nil
+	}
+	return row
+}
+
+func (c *workspaceCursor) nextRow() ([]byte, error) {
+	if held := c.takePending(); held != nil {
+		return held, nil
+	}
+	values, err := c.Next()
+	if err != nil || values == nil {
+		return nil, err
+	}
+	return encodeWorkspaceRow(values)
+}
+
+func (s *workspaceSession) replyLimit() int {
+	return min(workspaceResponse, workspaceTotal-s.usage.Bytes)
+}
+
+func (s *workspaceSession) fetch(count uint8) (workspaceReply, *shell.Cursor, error) {
+	c := s.cursor
+	var out workspaceReply
+	limit := s.replyLimit()
+	warning, err := (workspaceReply{Incomplete: true}).pageEnd()
+	if err != nil {
+		return out, c.Cursor, err
+	}
+	for out.page.count < count {
+		row, err := c.nextRow()
+		if err != nil {
+			return out, c.Cursor, err
+		}
+		fits, err := out.addRow(row, c.Incomplete(), limit)
+		if err != nil {
+			return out, c.Cursor, err
+		}
+		if !fits {
+			if out.page.count > 0 && row != nil {
+				release, err := s.access.Budget.Reserve(s.ctx, "", int64(cap(row)))
+				if err != nil {
+					return out, c.Cursor, err
+				}
+				c.pending, c.release = row, release
+			}
+			break
+		}
+		if out.Done {
+			s.cursor = nil
+			break
+		}
+		// Do not advance if we could not tell the guest about a gap
+		// discovered on that step. The accepted row still fits as is.
+		if len(out.page.data)+len(warning) > limit {
+			break
+		}
+	}
+	return out, c.Cursor, nil
 }
 
 // WorkspaceAvailable reports importer support. The caller separately verifies

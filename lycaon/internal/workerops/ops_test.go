@@ -672,3 +672,56 @@ func TestInstructCancelsTheJobOfARefusedRound(t *testing.T) {
 		t.Fatalf("released %v and canceled %v, want only job-2 canceled", f.released, f.canceled)
 	}
 }
+
+// Instructing a running worker with a new goal must update the charter and
+// append the message in one transaction: if appending the message fails, the
+// charter must remain unchanged.
+func TestInstructRunningWorkerRefusedMessageRollsBackCharter(t *testing.T) {
+	f := newFixture(t)
+	_, err := f.records.SetCharter(t.Context(), f.coord, op("initial-brief"), f.workerID, api.WorkerTaskCharter{Goal: "original goal"})
+	testutil.FailErr(t, "set initial charter", err)
+
+	// Start round 1 so the worker is actively working.
+	_, err = f.instruct(t, "start-1", workerops.Instruction{
+		Worker: "surveyor", Instructions: "round 1",
+	}, f.enqueue("job-1"))
+	testutil.FailErr(t, "start round 1", err)
+
+	// Refuse any message insert so AppendMessage fails after charter update would have run.
+	_, err = f.db.ExecContext(t.Context(), `
+		CREATE TRIGGER refuse_worker_message BEFORE INSERT ON worker_messages
+		BEGIN
+			SELECT RAISE(ABORT, 'message refused');
+		END;
+	`)
+	testutil.FailErr(t, "install message trigger", err)
+
+	_, err = f.instruct(t, "instruct-running-refused", workerops.Instruction{
+		Worker: "surveyor", Instructions: "change course", Goal: "mutated goal",
+	}, f.enqueue("unused-job"))
+	if err == nil {
+		t.Fatal("expected running-worker instruction to fail when message insert is refused")
+	}
+
+	reloaded, err := f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "reload worker after refused message", err)
+	if reloaded.Charter.Goal != "original goal" {
+		t.Fatalf("charter goal = %q after refused message, want %q", reloaded.Charter.Goal, "original goal")
+	}
+
+	// Dropping the trigger lets a subsequent instruction atomically update both.
+	_, err = f.db.ExecContext(t.Context(), `DROP TRIGGER refuse_worker_message`)
+	testutil.FailErr(t, "drop message trigger", err)
+	receipt, err := f.instruct(t, "instruct-running-ok", workerops.Instruction{
+		Worker: "surveyor", Instructions: "change course", Goal: "updated goal",
+	}, f.enqueue("unused-job"))
+	testutil.FailErr(t, "instruct running worker after trigger removed", err)
+	if receipt.Outcome != api.WorkerInstructOutcomeQueued || receipt.InstructionSeq == 0 {
+		t.Fatalf("receipt = %+v, want queued with non-zero seq", receipt)
+	}
+	reloaded, err = f.records.Worker(t.Context(), f.coord, f.workerID)
+	testutil.FailErr(t, "reload worker after ok instruction", err)
+	if reloaded.Charter.Goal != "updated goal" {
+		t.Fatalf("charter goal = %q after accepted instruction, want %q", reloaded.Charter.Goal, "updated goal")
+	}
+}

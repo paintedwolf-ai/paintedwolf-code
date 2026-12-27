@@ -156,7 +156,6 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 		return nil
 	}
 	result := hostCancellationResult(settleCtx, task, reason, s.reports())
-	report := *result.ChangeReport
 	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
 		return err
 	}
@@ -167,7 +166,7 @@ func (s *RunStopService) cancelTask(ctx context.Context, task api.WorkerTask, re
 			AgentType:      task.AgentType,
 			ChildSessionID: task.ChildSessionID,
 			Reason:         reason,
-			Report:         report,
+			Report:         *result.ChangeReport,
 			Result:         result,
 		})
 	}
