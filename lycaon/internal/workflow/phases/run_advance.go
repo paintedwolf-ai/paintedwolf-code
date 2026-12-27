@@ -244,8 +244,14 @@ func (m *Service) finishPhaseEntry(
 		} else {
 			// Publish every committed phase transition and wake through the shared wake place.
 			if m.Settlement != nil {
-				if err := m.Settlement.WakePhase(ctx, run, prevPhase); err != nil && enterErr == nil {
-					enterErr = err
+				var wakeErr error
+				if opts.AfterApprovalCancel {
+					wakeErr = m.Settlement.WakePhaseAfterApproval(ctx, run, prevPhase)
+				} else {
+					wakeErr = m.Settlement.WakePhase(ctx, run, prevPhase)
+				}
+				if wakeErr != nil && enterErr == nil {
+					enterErr = wakeErr
 				}
 				m.Publication.PublishPhaseAdvancedEvent(ctx, run, prevPhase)
 			} else {
@@ -315,6 +321,11 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 		}
 	}
 	return run, nil
+}
+
+// ConvergeEnteredPhases advances through already-settled obligation phases.
+func (m *Service) ConvergeEnteredPhases(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, opts AdvanceOptions) (*api.WorkflowRun, error) {
+	return m.convergeEnteredPhases(ctx, run, manifest, opts)
 }
 
 // convergeEnteredPhases advances through already-settled obligation phases.

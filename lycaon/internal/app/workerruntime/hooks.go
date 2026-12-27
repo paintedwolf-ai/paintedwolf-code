@@ -246,7 +246,7 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 		if def, ok := manifest.PhaseByID(active.CurrentPhase); ok && def.OnEnter.PromptCoordinator {
 			env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, Revision: active.Revision}
 		}
-		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, env)
+		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, env, req.AfterApprovalCancel)
 		return workflow.WakeOutcomeWoken, nil
 	}
 	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, active.SessionID, "")

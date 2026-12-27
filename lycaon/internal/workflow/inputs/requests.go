@@ -2,6 +2,7 @@ package inputs
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/lycaon/lycaon/config"
@@ -172,6 +173,13 @@ func (m *Requests) activateResolvedRequestPhase(ctx context.Context, run *api.Wo
 		if reconciled != nil {
 			activated = reconciled
 		}
+	case api.WorkflowRunStatusPaused,
+		api.WorkflowRunStatusComplete,
+		api.WorkflowRunStatusFailed,
+		api.WorkflowRunStatusCanceled,
+		api.WorkflowRunStatusInterrupted:
+	default:
+		return activated, fmt.Errorf("unexpected workflow run status %q", activated.Status)
 	}
 	return activated, nil
 }
