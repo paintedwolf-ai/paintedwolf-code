@@ -242,8 +242,11 @@ func TestWorkerMergeStatusBoundaryReadsAndWrites(t *testing.T) {
 
 	consumerRow, err := db.New(database).GetWorkerJob(ctx, consumerID)
 	testutil.FailErr(t, "get consumer row", err)
-	if _, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow); err == nil {
-		t.Fatal("FromRow accepted unknown persisted merge_status on prerequisite; expected error")
+	waiting, err := (jobstate.Reader{}).FromRow(ctx, database, consumerRow)
+	testutil.FailErr(t, "read waiting job", err)
+	if waiting.Failure == nil || waiting.Failure.Message == "" || len(waiting.Dependencies) != 1 ||
+		waiting.Dependencies[0].WorkerID != producerID || waiting.Dependencies[0].State != api.WorkerDependencyStateBlocked {
+		t.Fatalf("missing refusal for unknown prerequisite merge status: %+v", waiting)
 	}
 }
 
