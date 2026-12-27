@@ -65,15 +65,15 @@ func TestBackgroundFailureLeavesStatementAndBodyUnstartedOnce(t *testing.T) {
 		{
 			name:   "simple statement",
 			source: "echo one & echo after",
-			want:   []string{"echo one &", "echo after"},
+			want:   []string{"echo one", "echo after"},
 		},
 		{
 			name:   "compound body",
 			source: "{ echo one; echo two; } & echo after",
-			want:   []string{"{", "echo one", "echo two", "echo after"},
+			want:   []string{"{ echo one; echo two; }", "echo one", "echo two", "echo after"},
 		},
 	}
-	exits := []string{"beginRecorded", "isolate", "StartJob"}
+	exits := []string{"beginRecorded", "isolate", "StartJob_stopped", "StartJob_limit"}
 	for _, exitKind := range exits {
 		for _, prog := range programs {
 			t.Run(exitKind+"/"+prog.name, func(t *testing.T) {
@@ -96,11 +96,17 @@ func TestBackgroundFailureLeavesStatementAndBodyUnstartedOnce(t *testing.T) {
 							return nil
 						},
 					}
-				case "StartJob":
+				case "StartJob_stopped":
 					f.ports.Executions = units
 					f.ports.Supervision = &failingJobs{
 						fakeJobs: f.jobs,
-						startErr: errors.New("admission closed"),
+						startErr: context.Canceled,
+					}
+				case "StartJob_limit":
+					f.ports.Executions = units
+					f.ports.Supervision = &failingJobs{
+						fakeJobs: f.jobs,
+						startErr: &ProgramLimitError{Limit: "jobs", Observed: 1},
 					}
 				}
 				out, err := f.run(t, ctx, prog.source)
