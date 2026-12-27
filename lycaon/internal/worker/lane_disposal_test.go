@@ -352,11 +352,9 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 
 func TestCancellationWithoutSpaceForInspectionDiscardsEarlierPaths(t *testing.T) {
 	f := newLayeredWorkerFixture(t, nil)
-	recovery := openFixtureRecovery(t, f.branches)
-	f.manager.WithRecovery(recovery)
 	task := f.claim(t)
 	testutil.FailErr(t, "edit worker file", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
-	if !recovery.ReleaseSpaceReserve() {
+	if !f.recovery.ReleaseSpaceReserve() {
 		t.Fatal("could not release the cancellation reserve")
 	}
 	result := api.WorkerResult{Status: "canceled", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"earlier.go"}, ReceiptCount: 2}}
@@ -465,8 +463,6 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			}
 			selector.Confinement = nil
 			f := newLayeredWorkerFixture(t, selector)
-			recovery := openFixtureRecovery(t, f.branches)
-			f.manager.WithRecovery(recovery)
 			repos := store.NewSQL(f.db)
 			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 			host.Workers.Summaries.SetTasks(f.queue.reads)
@@ -577,7 +573,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			if tc.fault == "inspection" {
 				testutil.FailErr(t, "hide branch record", os.Rename(meta, meta+".offline"))
 			} else if tc.fault == "save" {
-				dir := recovery.CheckpointStore().RootDir()
+				dir := f.recovery.CheckpointStore().RootDir()
 				testutil.FailErr(t, "disconnect checkpoint store", os.Rename(dir, dir+".offline"))
 				testutil.FailErr(t, "block checkpoint store", os.WriteFile(dir, nil, 0o600))
 			}
