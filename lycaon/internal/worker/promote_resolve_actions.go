@@ -78,7 +78,7 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	}
 	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
 	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
-		if store != nil {
+		if store != nil || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
 			return promoteMutation{}, false, nil
 		}
 		identity, err := promote.locateIdentity(task, path)
@@ -229,16 +229,25 @@ func resolveHunkBytes(
 	live *liveLanding,
 ) ([]byte, error) {
 	shownHash, hasShown := shownHashes[path]
-	if !hasShown || !originalExists || shownHash != sha256HexBytes(original) {
+	if hasShown && (!originalExists || shownHash != sha256HexBytes(original)) {
+		return nil, errHunkConflictReopen
+	}
+	if !originalExists {
 		return nil, errHunkConflictReopen
 	}
 	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 	if err != nil {
+		if hasShown {
+			return nil, errHunkConflictReopen
+		}
 		return nil, err
 	}
 	ranges, err := validateHunkRanges(splitLinesPreserveTerm(doc.Text()), path, hunks)
 	if err != nil {
 		return nil, err
+	}
+	if !hasShown {
+		return nil, errHunkConflictReopen
 	}
 	var baseText, workerText string
 	if store == nil {

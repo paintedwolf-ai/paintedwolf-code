@@ -868,7 +868,8 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 					testutil.FailErr(t, "remove child", os.Remove(filepath.Join(w.root, dropPath)))
 					testutil.FailErr(t, "create pipe", syscall.Mkfifo(filepath.Join(w.root, dropPath), 0o600))
 				case "folder":
-					dropPath = "drop-dir"
+					dropPath = "before/child"
+					testutil.FailErr(t, "remove child", os.Remove(filepath.Join(w.root, dropPath)))
 					testutil.FailErr(t, "mkdir", os.Mkdir(filepath.Join(w.root, dropPath), 0o755))
 					testutil.FailErr(t, "seed child", os.WriteFile(filepath.Join(w.root, dropPath, "nested.txt"), []byte("x\n"), 0o644))
 				case "oversized":

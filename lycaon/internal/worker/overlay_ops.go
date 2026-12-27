@@ -204,6 +204,9 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 		}
 	}
 	if len(assessment.Conflicts) > 0 {
+		if scope == fileSelection && len(resolutionByPath) > 0 {
+			filterUnchosenAssessment(&assessment, resolutionByPath)
+		}
 		out, err := s.refusePromoteConflicts(ctx, work, in.Detail, assessment, scope)
 		return promotePlans{}, nil, out, err
 	}
@@ -238,6 +241,41 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 		bound:    assessment.bound,
 	}
 	return out, unionPromotePaths(cleanApplied, appliedValidated), api.WorkerMergeResult{}, nil
+}
+
+func filterUnchosenAssessment(a *PromoteAssessment, chosen map[string]api.WorkerPromoteResolution) {
+	keep := func(path string) bool {
+		_, ok := chosen[path]
+		return !ok
+	}
+	var clean []string
+	for _, p := range a.CleanPaths {
+		if keep(p) {
+			clean = append(clean, p)
+		}
+	}
+	a.CleanPaths = clean
+	var deleted []string
+	for _, p := range a.DeletedPaths {
+		if keep(p) {
+			deleted = append(deleted, p)
+		}
+	}
+	a.DeletedPaths = deleted
+	var merged []PromoteMergeResult
+	for _, mr := range a.MergeResults {
+		if keep(mr.Path) {
+			merged = append(merged, mr)
+		}
+	}
+	a.MergeResults = merged
+	var orders []PromotePathOrder
+	for _, o := range a.PathOrders {
+		if keep(o.Path) {
+			orders = append(orders, o)
+		}
+	}
+	a.PathOrders = orders
 }
 
 // refusePromoteConflicts reports an assessment whose conflicts stop the promotion.
