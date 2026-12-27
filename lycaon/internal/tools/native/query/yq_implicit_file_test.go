@@ -36,3 +36,23 @@ func TestYqImplicitFileDecisionStaysInsideAuthority(t *testing.T) {
 		}
 	}
 }
+
+func TestYqInPlaceKeepsNextFileAfterFailedLookup(t *testing.T) {
+	const original = "answer: 42\nother: keep\n"
+	for _, tc := range []struct{ name, operand string }{
+		{"concealed", ".paintedwolf"},
+		{"unreadable", "." + strings.Repeat("a", 300)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, map[string]string{"input.yaml": original, ".paintedwolf/recovery/entry": "held"})
+			r := h.exec("", "yq", "-i", tc.operand, "input.yaml")
+			if got := h.disk("input.yaml"); got != original || r.result.Status == 0 || r.result.PublicationEligible || len(h.pins.pins[r.execution]) != 0 {
+				t.Fatalf("next file=%q result=%+v err=%v", got, r.result, r.err)
+			}
+			h.exec("", "yq", "-i", ".answer", "input.yaml").expect(t, "missing file is an expression", "", 0)
+			if got := h.disk("input.yaml"); got != "42\n" {
+				t.Fatalf("ordinary expression left %q", got)
+			}
+		})
+	}
+}
