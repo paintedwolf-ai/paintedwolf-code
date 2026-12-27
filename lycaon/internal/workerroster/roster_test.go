@@ -75,12 +75,22 @@ func (f *fixture) worker(t *testing.T, name, agent string) string {
 	return w.WorkerID
 }
 
+func (f *fixture) workerScope(t *testing.T, workerID string) *api.TaskScope {
+	t.Helper()
+	var mode string
+	testutil.FailErr(t, "read worker scope_mode", f.db.QueryRowContext(t.Context(), `SELECT scope_mode FROM workers WHERE id = ?`, workerID).Scan(&mode))
+	if mode == workerrecords.ScopeWrite {
+		return &api.TaskScope{Mode: api.TaskScopeModeWrite}
+	}
+	return &api.TaskScope{Mode: api.TaskScopeModeRead}
+}
+
 func (f *fixture) admit(t *testing.T, workerID, jobID string, status api.WorkerStatus) {
 	t.Helper()
 	_, err := f.db.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
 		VALUES (?, ?, 'coord', (SELECT child_session_id FROM workers WHERE id = ?), 'implementer', ?, 'p', 'b', ?)`, jobID, testdbseed.DefaultProjectID, workerID, string(status), now())
 	testutil.FailErr(t, "insert job", err)
-	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: status, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}}
+	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: status, Scope: f.workerScope(t, workerID)}
 	_, err = f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-" + jobID}, workerID, workerrecords.RoundSpec{JobID: jobID, ExecutionTarget: "local"})
 	testutil.FailErr(t, "admit", err)
 }
@@ -104,7 +114,7 @@ func (f *fixture) settle(t *testing.T, workerID, jobID, checkpoint string, chang
 		testutil.FailErr(t, "summarize", err)
 		summary = &s
 	}
-	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, Result: &api.WorkerResult{
+	f.jobs[jobID] = &api.WorkerTask{ID: jobID, ParentSessionID: "coord", Status: api.WorkerStatusComplete, Scope: f.workerScope(t, workerID), Result: &api.WorkerResult{
 		CompletionReport: &api.WorkerCompletionReport{LegStatus: "complete"},
 		ChangeReport:     &api.WorkerChangeReport{ChangedPaths: changed, Changed: summary},
 	}}
