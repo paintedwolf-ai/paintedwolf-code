@@ -8,7 +8,7 @@
 {% endif %}{% if failed_leaves %}- failed_leaves: {% for leaf in failed_leaves %}`{{ leaf }}`{% if not forloop.Last %}, {% endif %}{% endfor %}
 {% endif %}
 {% if review_handle %}- reviewing: result `{{ review_handle }}`{% if review_worker %} from worker `{{ review_worker }}`{% endif %}
-{% elif not requires_isolation %}- read scope: full project (touch paths are hints, not limits)
+{% elif workspace_kind == "project" %}- read scope: full project (touch paths are hints, not limits)
 {% endif %}{% if review_handle %}
 ## Review subject
 Your workspace is a read-only view of that result: its changes over the source they started from. It stays this result whatever the worker who made it does next. Your file tools read it and refuse writes; a command cannot change the result. Report what you find with cited paths and lines; the coordinator decides what happens to the result.
