@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	"github.com/lycaon/lycaon/pkg/api"
+	"github.com/lycaon/lycaon/pkg/literaljson"
 )
 
 // AssessmentView distinguishes the newest attempt from the newest complete,
@@ -31,16 +32,31 @@ type assessmentRow struct {
 	required []string
 }
 
-// AssessmentView returns assessment aggregates newest first across paths.
+// AssessmentView returns assessment aggregates newest first across paths
+// from one read snapshot.
 func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []string) (AssessmentView, error) {
 	paths := uniqueNonEmpty(canonicalPaths)
 	if len(paths) == 0 {
 		return AssessmentView{}, nil
 	}
+	allowedJSON, err := literaljson.Marshal(paths)
+	if err != nil {
+		return AssessmentView{}, err
+	}
+	tx, err := db.BeginReadSnapshot(ctx, s.tx.db)
+	if err != nil {
+		return AssessmentView{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	qtx := s.tx.queries.WithTx(tx)
+
 	var rows []db.BoardAssessmentCandidatesRow
 	seenAssessments := make(map[string]struct{})
 	for _, path := range paths {
-		part, err := s.tx.queries.BoardAssessmentCandidates(ctx, path)
+		part, err := qtx.BoardAssessmentCandidates(ctx, db.BoardAssessmentCandidatesParams{
+			CanonicalPath:    path,
+			AllowedPathsJson: string(allowedJSON),
+		})
 		if err != nil {
 			return AssessmentView{}, err
 		}
@@ -71,7 +87,7 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 	if len(assessmentIDs) == 0 {
 		return AssessmentView{}, nil
 	}
-	bindings, err := s.tx.queries.ListAssessmentScanBindings(ctx, assessmentIDs)
+	bindings, err := qtx.ListAssessmentScanBindings(ctx, assessmentIDs)
 	if err != nil {
 		return AssessmentView{}, err
 	}
@@ -84,7 +100,7 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 		seenScanIDs[binding.ScanID] = struct{}{}
 		scanIDs = append(scanIDs, binding.ScanID)
 	}
-	allScans, err := s.metadata(ctx, scanIDs)
+	allScans, err := metadataWith(ctx, qtx, scanIDs)
 	if err != nil {
 		return AssessmentView{}, err
 	}
@@ -105,7 +121,7 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 	var currentPass, latestPass *FullPass
 	for _, assessment := range assessments {
 		members := byAssessment[assessment.id]
-		complete, pass, err := assessmentEstablishesAuthority(ctx, s.tx.db, s.tx.queries, s.tx.series, assessment.id, assessment.required, members)
+		complete, pass, err := assessmentEstablishesAuthority(ctx, tx, qtx, s.tx.series, assessment.id, assessment.required, members)
 		if err != nil {
 			return AssessmentView{}, err
 		}
@@ -126,10 +142,10 @@ func (s *FindingStore) AssessmentView(ctx context.Context, canonicalPaths []stri
 			break
 		}
 	}
-	if view.CurrentSummary, err = s.assessmentSummary(ctx, view.CurrentID, view.Current, currentPass); err != nil {
+	if view.CurrentSummary, err = assessmentSummaryWith(ctx, qtx, view.CurrentID, view.Current, currentPass); err != nil {
 		return AssessmentView{}, err
 	}
-	if view.LatestSummary, err = s.assessmentSummary(ctx, view.LatestAttemptID, view.LatestAttempt, latestPass); err != nil {
+	if view.LatestSummary, err = assessmentSummaryWith(ctx, qtx, view.LatestAttemptID, view.LatestAttempt, latestPass); err != nil {
 		return AssessmentView{}, err
 	}
 	return view, nil

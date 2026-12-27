@@ -166,12 +166,12 @@ func mergeFindingRollups(parts []findingRollup) findingRollup {
 	return out
 }
 
-func (s *FindingStore) assessmentSummary(ctx context.Context, id string, scans []api.CodeScan, pass *FullPass) (*api.BoardScanSummary, error) {
+func assessmentSummaryWith(ctx context.Context, q *db.Queries, id string, scans []api.CodeScan, pass *FullPass) (*api.BoardScanSummary, error) {
 	summary := BuildAssessmentSummary(id, scans)
 	if summary == nil {
 		return nil, nil
 	}
-	row, err := s.tx.queries.GetAssessmentRollup(ctx, id)
+	row, err := q.GetAssessmentRollup(ctx, id)
 	if err != nil {
 		return nil, err
 	}

@@ -10,11 +10,27 @@ import (
 
 // refreshBoardComparisons publishes comparisons alongside the assessment change.
 func refreshBoardComparisons(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, scanID string) error {
-	rows, err := q.ScanMetadata(ctx, []string{scanID})
-	if err != nil || len(rows) == 0 {
+	paths, err := q.ScanAssessmentCanonicalPaths(ctx, scanID)
+	if err != nil {
 		return err
 	}
-	assessments, err := q.BoardAssessmentCandidates(ctx, rows[0].CanonicalPath)
+	if len(paths) == 0 {
+		rows, err := q.ScanMetadata(ctx, []string{scanID})
+		if err != nil || len(rows) == 0 {
+			return err
+		}
+		paths = []string{rows[0].CanonicalPath}
+	}
+	for _, canonicalPath := range paths {
+		if err := refreshBoardComparisonsForPath(ctx, runner, q, series, canonicalPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func refreshBoardComparisonsForPath(ctx context.Context, runner db.DBTX, q *db.Queries, series *SeriesStore, canonicalPath string) error {
+	assessments, err := q.ComparisonAssessmentCandidates(ctx, canonicalPath)
 	if err != nil {
 		return err
 	}

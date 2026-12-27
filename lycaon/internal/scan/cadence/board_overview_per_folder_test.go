@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/board"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
 	"github.com/lycaon/lycaon/internal/scan/findings/findingstest"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
@@ -384,12 +385,86 @@ func testTwoFolderCompareByFolderAndScanner(t *testing.T) {
 		Scans:       coord,
 		ScanCompare: coord,
 	}
-	snap, err := builder.Build(t.Context(), passProject, f.paths["root-a"], "sess-1", api.BoardDetailLevelCompact, nil)
+	roots := []projectroot.RootRef{
+		{ID: "root-a", Path: f.paths["root-a"], IsPrimary: true},
+		{ID: "root-b", Path: f.paths["root-b"]},
+	}
+	snap, err := builder.Build(t.Context(), passProject, f.paths["root-a"], "sess-1", api.BoardDetailLevelCompact, roots)
 	testutil.FailErr(t, "board.Build", err)
 	if snap.Scans == nil || snap.Scans.Compare == nil {
 		t.Fatalf("board Scans.Compare = nil (scans=%+v), want per-(folder,scanner) comparison", snap.Scans)
 	}
 	if snap.Scans.Compare.NewCount != 1 || snap.Scans.Compare.ResolvedCount != 1 {
 		t.Fatalf("board Compare = %+v, want new=1 resolved=1 across both folders", snap.Scans.Compare)
+	}
+}
+
+func TestBoardExcludesPassCoveringFolderOutsideProject(t *testing.T) {
+	const sast = "lycaon-sast"
+	f := newPassFixture(t, map[string][]string{
+		"root-a": {sast},
+		"root-b": {sast},
+	})
+
+	// Project 2 (folder A alone) runs an older pass over A with 1 finding in a_only.go.
+	passA, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: "proj-a-only"})
+	testutil.FailErr(t, "RequestFull passA", err)
+	claimedA, err := f.store.Runs.ClaimNext(t.Context())
+	testutil.FailErr(t, "claim passA", err)
+	_, err = f.store.Runs.MarkComplete(t.Context(), claimedA, &scanoutput.Result{
+		Findings:      []api.SecurityFinding{findingstest.Finding("rule-a-only", api.FindingLevelHigh, "a only", "a_only.go", 7)},
+		FindingsCount: 1,
+	})
+	testutil.FailErr(t, "complete passA", err)
+
+	// Project 1 (folders A and B) runs a newer pass over A+B with 2 findings in B (b_secret.go) and 0 in A.
+	for _, rootKey := range []string{"root-a", "root-b"} {
+		testutil.FailErr(t, "update "+rootKey, os.WriteFile(filepath.Join(f.paths[rootKey], "main.go"), []byte("package main\n// passAB\n"), 0o600))
+	}
+	passAB, err := f.svc.RequestFull(t.Context(), f.paths["root-a"], []string{sast}, api.ScanTriggerManual,
+		scanbase.FullScanContext{ProjectID: passProject, AdditionalRootPaths: []string{f.paths["root-b"]}})
+	testutil.FailErr(t, "RequestFull passAB", err)
+	for range 2 {
+		claimed, err := f.store.Runs.ClaimNext(t.Context())
+		testutil.FailErr(t, "claim passAB", err)
+		var res scanoutput.Result
+		if claimed.CanonicalPath == f.paths["root-b"] {
+			res.Findings = []api.SecurityFinding{
+				findingstest.Finding("rule-b-1", api.FindingLevelCritical, "b secret 1", "b_secret.go", 11),
+				findingstest.Finding("rule-b-2", api.FindingLevelHigh, "b secret 2", "b_secret.go", 22),
+			}
+			res.FindingsCount = 2
+		}
+		_, err = f.store.Runs.MarkComplete(t.Context(), claimed, &res)
+		testutil.FailErr(t, "complete passAB", err)
+	}
+
+	// Project 2's board (only folder A) must exclude passAB, never count or name B,
+	// and still show its own older passA result.
+	viewA, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"]})
+	testutil.FailErr(t, "AssessmentView(A)", err)
+	if viewA.LatestAttemptID != passA.ID || viewA.CurrentID != passA.ID {
+		t.Fatalf("board(A) = latest:%q current:%q, want passA %q (must exclude passAB %q)", viewA.LatestAttemptID, viewA.CurrentID, passA.ID, passAB.ID)
+	}
+	if viewA.CurrentSummary == nil || viewA.CurrentSummary.FindingsCount != 1 {
+		t.Fatalf("board(A) summary = %+v, want FindingsCount=1 from passA", viewA.CurrentSummary)
+	}
+	for _, loc := range viewA.CurrentSummary.TopLocations {
+		if loc.URI == "b_secret.go" {
+			t.Fatalf("board(A) TopLocations leaked folder B location: %+v", viewA.CurrentSummary.TopLocations)
+		}
+	}
+	for _, s := range viewA.Current {
+		if s.CanonicalPath == f.paths["root-b"] {
+			t.Fatalf("board(A) Current scans leaked folder B scan: %+v", s)
+		}
+	}
+
+	// Project 1's board (folders A and B) still sees passAB as current.
+	viewAB, err := f.store.Findings.AssessmentView(t.Context(), []string{f.paths["root-a"], f.paths["root-b"]})
+	testutil.FailErr(t, "AssessmentView(A,B)", err)
+	if viewAB.CurrentID != passAB.ID || viewAB.CurrentSummary == nil || viewAB.CurrentSummary.FindingsCount != 2 {
+		t.Fatalf("board(A,B) = current:%q summary:%+v, want passAB %q with FindingsCount=2", viewAB.CurrentID, viewAB.CurrentSummary, passAB.ID)
 	}
 }
