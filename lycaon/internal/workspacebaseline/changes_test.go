@@ -63,11 +63,6 @@ func TestChangeSetNamesEachKindInPathOrder(t *testing.T) {
 	if fmt.Sprint(changes) != fmt.Sprint(want) {
 		t.Fatalf("changes = %+v, want %+v", changes, want)
 	}
-	paths, err := reader.Changes(t.Context(), singleRoots(), branch)
-	testutil.FailErr(t, "changes", err)
-	if len(paths) != len(want) || paths[1] != "edit.txt" {
-		t.Fatalf("paths = %v", paths)
-	}
 }
 
 func TestChangeSetStopsOnACanceledContext(t *testing.T) {

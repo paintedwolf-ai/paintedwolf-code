@@ -97,14 +97,9 @@ func (t *Tracker) workerEvent(ctx context.Context, ev api.WorkerEvent) {
 	}
 	switch ev.MergeStatus {
 	case api.WorkerMergeStatusPending:
-		if ev.Status != api.WorkerStatusComplete || t.drafts == nil {
-			return
+		if ev.Status == api.WorkerStatusComplete {
+			t.completeDrafts(ctx, chat, job)
 		}
-		files, err := t.drafts.ReadyFiles(ctx, job)
-		if err != nil {
-			return
-		}
-		t.workerReady(ctx, chat, job, files)
 	case api.WorkerMergeStatusApplying, api.WorkerMergeStatusRebasing:
 		t.workerLanding(ctx, chat, job)
 	case api.WorkerMergeStatusMerged, api.WorkerMergeStatusRejected, api.WorkerMergeStatusAborted, api.WorkerMergeStatusOrphaned:
@@ -156,15 +151,37 @@ func (t *Tracker) RestoreReadyDrafts(ctx context.Context, jobs []ReadyJob) {
 	}
 	ctx = context.WithoutCancel(ctx)
 	t.enqueue(func() {
-		if t.drafts == nil {
+		for _, job := range jobs {
+			t.completeDrafts(ctx, job.ChatSessionID, job.JobID)
+		}
+	})
+}
+
+func (t *Tracker) completeDrafts(ctx context.Context, chat, job string) {
+	if t.drafts != nil {
+		if files, err := t.drafts.ReadyFiles(ctx, job); err == nil {
+			t.workerReady(ctx, chat, job, files)
 			return
 		}
-		for _, job := range jobs {
-			files, err := t.drafts.ReadyFiles(ctx, job.JobID)
-			if err != nil {
-				continue
+	}
+	// Completion is known even when the changed files and their line marks are not.
+	ref, ok := t.chat(ctx, chat)
+	if !ok || job == "" {
+		return
+	}
+	t.mutate(ctx, ref, func(c *chatPresence) bool {
+		changed := false
+		for i, draft := range c.drafts {
+			if draft.WorkerID == job {
+				c.drafts[i] = api.AgentWorkerDraft{
+					WorkerID: job, RootID: draft.RootID, Path: draft.Path,
+					State: api.AgentWorkerDraftStateReady, Extent: api.AgentPresenceExtentWholeFile,
+					Ranges:     []api.AgentTextRange{},
+					DocumentID: "", Epoch: 0, Insertions: nil, Deletions: nil,
+				}
+				changed = true
 			}
-			t.workerReady(ctx, job.ChatSessionID, job.JobID, files)
 		}
+		return changed
 	})
 }

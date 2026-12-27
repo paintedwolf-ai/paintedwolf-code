@@ -28,8 +28,14 @@ func openStore(path string) (localStore, error) {
 	defer func() { _ = parent.Close() }()
 	dot := gitrepo.WorktreeEntry(".")
 	info, err := parent.Lstat(dot)
-	if err != nil || !info.IsDir() {
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return localStore{}, ErrNoLocalHistory
+		}
 		return localStore{}, errLocalTree
+	}
+	if !info.IsDir() {
+		return localStore{}, ErrLocalHistoryOutsideFolder
 	}
 	dir, err := parent.OpenRoot(dot)
 	if err != nil {

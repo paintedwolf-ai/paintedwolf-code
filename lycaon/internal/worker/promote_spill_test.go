@@ -1271,6 +1271,11 @@ func parsePromotePathsManifest(raw string) ([]worker.PromotePathManifestRow, err
 }
 
 func TestOverlayProjectionRefusesUndeclaredEntryKinds(t *testing.T) {
+	legacy := api.WorkerMergeResult{ResultHandle: "overlay-1", Mode: "preview", Paths: []string{"a"}, CleanPaths: []string{"a"}}
+	proj, err := worker.ProjectOverlayToolResult(legacy)
+	if err != nil || proj.StatusCounts[api.WorkerPromotePathOutcomeClean] != 1 || len(proj.FileStatusCounts)+len(proj.DirStatusCounts) != 0 || proj.Changed != nil {
+		t.Fatalf("path-only result lost its outcome or acquired a kind: %+v, %v", proj, err)
+	}
 	for _, kind := range []string{"", "socket"} {
 		out := api.WorkerMergeResult{ResultHandle: "overlay-1", Mode: "preview", Paths: []string{"a", "b"}}
 		appendChangedEntry(&out, "a", workercompletion.ChangedEntryKindFile)

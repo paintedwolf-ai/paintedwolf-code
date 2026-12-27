@@ -36,22 +36,10 @@ type Change struct {
 	ScopeRel string
 	Path     string
 	Kind     ChangeKind
+	FileType os.FileMode // Mode type bits, from the baseline for a deletion.
 }
 
-// Changes compares metadata without loading the complete manifest into memory.
-func (r *Reader) Changes(ctx context.Context, roots []projectroot.RootRef, branch string) ([]string, error) {
-	changes, err := r.ChangeSet(ctx, roots, branch)
-	if err != nil {
-		return nil, err
-	}
-	paths := make([]string, 0, len(changes))
-	for _, change := range changes {
-		paths = append(paths, change.Path)
-	}
-	return paths, nil
-}
-
-// ChangeSet is Changes with each path's kind, sorted by display path.
+// ChangeSet compares each entry with its baseline and sorts changes by display path.
 func (r *Reader) ChangeSet(ctx context.Context, roots []projectroot.RootRef, branch string) ([]Change, error) {
 	var changes []Change
 	err := r.eachChange(ctx, roots, branch, func(change Change) error {
@@ -91,12 +79,12 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 		if err != nil {
 			return err
 		}
-		kind, err := statChange(abs, entry.File)
+		kind, mode, err := statChange(abs, entry.File)
 		if err != nil {
 			return err
 		}
 		if kind != "" {
-			if err := visit(Change{RootID: entry.RootID, ScopeRel: entry.ScopeRel, Path: projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel), Kind: kind}); err != nil {
+			if err := visit(Change{RootID: entry.RootID, ScopeRel: entry.ScopeRel, Path: projectroot.BaselineDisplayPath(roots, entry.RootID, entry.ScopeRel), Kind: kind, FileType: mode.Type()}); err != nil {
 				return err
 			}
 		}
@@ -111,28 +99,28 @@ func (r *Reader) eachChange(ctx context.Context, roots []projectroot.RootRef, br
 			return err
 		}
 		if !exists {
-			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated})
+			return visit(Change{RootID: file.RootID, ScopeRel: file.ScopeRel, Path: file.Path, Kind: ChangeCreated, FileType: file.Info.Mode().Type()})
 		}
 		return nil
 	})
 }
 
 // statChange compares one baseline entry with the tree by metadata alone.
-func statChange(abs string, before File) (ChangeKind, error) {
+func statChange(abs string, before File) (ChangeKind, os.FileMode, error) {
 	after, err := os.Lstat(abs)
 	if PathGone(err) {
-		return ChangeDeleted, nil
+		return ChangeDeleted, os.FileMode(before.Mode), nil
 	}
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if after.IsDir() {
-		return ChangeDeleted, nil
+		return ChangeDeleted, os.FileMode(before.Mode), nil
 	}
 	if after.Size() != before.Size || after.ModTime().UnixNano() != before.MtimeNano {
-		return ChangeModified, nil
+		return ChangeModified, after.Mode(), nil
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // PathGone includes a parent that became a file, which reports ENOTDIR.
@@ -166,7 +154,7 @@ func (r *Reader) ComparePath(ctx context.Context, roots []projectroot.RootRef, b
 		return PathComparison{}, err
 	}
 	if inBaseline {
-		out.Kind, err = statChange(abs, before)
+		out.Kind, _, err = statChange(abs, before)
 		if err != nil {
 			return PathComparison{}, err
 		}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -288,13 +287,12 @@ func (e *PromotionEngine) stageGitInit(ctx context.Context, promotion *Promotion
 	return nil
 }
 
-func isStageTempEntry(entry fseffect.TreeEntry, plannedDirs map[string]bool, tempName string, initGit bool) bool {
+func isStageTempEntry(entry fseffect.TreeEntry, expectedTempFile, tempName string, initGit bool) bool {
 	if tempName == "" {
 		return false
 	}
-	if entry.Kind == "file" && path.Base(entry.Rel) == tempName {
-		parent := path.Dir(entry.Rel)
-		return parent == "." || plannedDirs[parent]
+	if expectedTempFile != "" && entry.Kind == "file" && entry.Rel == expectedTempFile {
+		return true
 	}
 	if !initGit {
 		return false

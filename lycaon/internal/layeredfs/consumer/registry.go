@@ -135,18 +135,17 @@ func (e *Engine) MountedRootSpecs() []layeredfs.RootSpec {
 	return out
 }
 
-// DivergencePaths includes both sides of a rename.
-func (e *Engine) DivergencePaths(ctx context.Context) ([]layeredfs.QualifiedPath, error) {
+// DivergenceChanges preserves the journal's rename source when it is known.
+func (e *Engine) DivergenceChanges(ctx context.Context) ([]layeredfs.PathChange, error) {
 	sum, err := e.ComputeDivergence(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	paths := make([]layeredfs.QualifiedPath, 0, len(sum.Entries))
+	changes := make([]layeredfs.PathChange, 0, len(sum.Entries))
 	for _, d := range sum.Entries {
-		if d.PreviousPath != nil {
-			paths = append(paths, *d.PreviousPath)
-		}
-		paths = append(paths, d.Path)
+		changes = append(changes, layeredfs.PathChange{
+			Path: d.Path, PreviousPath: d.PreviousPath, Kind: d.EntryKind, Deleted: d.Kind == DivergenceDeleted,
+		})
 	}
-	return paths, nil
+	return changes, nil
 }

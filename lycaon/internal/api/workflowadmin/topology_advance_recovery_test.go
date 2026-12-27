@@ -3,7 +3,6 @@ package workflowadmin_test
 import (
 	"context"
 	"errors"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -490,9 +489,11 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	firstQuiescent := make(chan struct{})
 	var quiescentOnce sync.Once
 	var (
-		mu          sync.Mutex
-		runCount    int
-		triageCalls int
+		mu                  sync.Mutex
+		runCount            int
+		triageCalls         int
+		activeTriage        int
+		maxConcurrentTriage int
 	)
 	inner := f.handler.Topology.Orchestrator
 	// Wrap inner so hunt runs normally (and fails advance once), while triage blocks on releaseSecond.
@@ -509,7 +510,16 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 			mu.Lock()
 			triageCalls++
 			tc := triageCalls
+			activeTriage++
+			if activeTriage > maxConcurrentTriage {
+				maxConcurrentTriage = activeTriage
+			}
 			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				activeTriage--
+				mu.Unlock()
+			}()
 			if tc == 1 {
 				defer close(secondDone)
 				close(secondStarted)
@@ -581,7 +591,6 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	testutil.FailErr(t, "reload triage run", err)
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, current)
 	// While the second pipeline still holds its mark, no third goroutine may start concurrently.
-	runtime.Gosched()
 	mu.Lock()
 	gotWhileHeld := triageCalls
 	mu.Unlock()
@@ -593,6 +602,13 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	case <-secondDone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for second pipeline to complete")
+	}
+	testutil.FailErr(t, "wait for background work", f.server.WaitForBackground(ctx))
+	mu.Lock()
+	gotMaxConcurrent := maxConcurrentTriage
+	mu.Unlock()
+	if gotMaxConcurrent != 1 {
+		t.Fatalf("max concurrent triage pipeline invocations = %d, want 1", gotMaxConcurrent)
 	}
 }
 

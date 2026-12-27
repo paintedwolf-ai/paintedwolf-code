@@ -77,7 +77,7 @@ func TestCancellationFencesOutcomesBeforeRuntimeJoin(t *testing.T) {
 	q.SetRunningCancel(callback)
 	result := &api.WorkerResult{Status: "canceled", Summary: "Stopped by the user"}
 	testutil.FailErr(t, "cancel worker", q.Cancel(t.Context(), id, result))
-	testutil.FailErr(t, "repeat cancellation settlement", q.FinishCanceled(t.Context(), id, &api.WorkerResult{Status: "canceled", Summary: "Duplicate settlement"}))
+	testutil.FailErr(t, "repeat cancellation settlement", q.FinishCanceled(t.Context(), id, "", &api.WorkerResult{Status: "canceled", Summary: "Duplicate settlement"}))
 	got, _ := q.reads.Get(id)
 	if got.Status != api.WorkerStatusCanceled || got.Attempt != 1 || got.Error != "" || got.Failure != nil || got.Result.Summary != result.Summary {
 		t.Fatalf("canceled worker: %+v", got)
@@ -168,7 +168,7 @@ func TestSessionStopFencesWorkerAdmissionAndSettlement(t *testing.T) {
 	}
 	won, err := q.RequestClaimCancellation(t.Context(), task)
 	testutil.FailErr(t, "settle stopped worker", err)
-	testutil.FailErr(t, "finish stopped worker", q.FinishCanceled(t.Context(), task.ID, nil))
+	testutil.FailErr(t, "finish stopped worker", q.FinishCanceled(t.Context(), task.ID, "", nil))
 	if !won {
 		t.Fatal("stop blocked cancellation")
 	}

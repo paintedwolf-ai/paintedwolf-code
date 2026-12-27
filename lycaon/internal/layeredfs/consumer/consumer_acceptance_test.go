@@ -101,6 +101,30 @@ func TestPrivateCreateDeleteRenameAndDirectoryReplacementConsistency(t *testing.
 		t.Fatalf("NewEngine: %v", err)
 	}
 
+	temp := layeredfs.QualifiedPath{RootID: "code", Rel: "pkg/api/temp-link"}
+	if _, err := core.Symlink("new.go", temp); err != nil {
+		t.Fatalf("create temporary link: %v", err)
+	}
+	if err := core.Unlink(temp, false); err != nil {
+		t.Fatalf("unlink temporary link: %v", err)
+	}
+	changes, err := eng.DivergenceChanges(ctx)
+	if err != nil {
+		t.Fatalf("inspect changes: %v", err)
+	}
+	byPath := make(map[string]layeredfs.PathChange)
+	for _, ch := range changes {
+		byPath[ch.Path.Rel] = ch
+	}
+	if link := byPath[temp.Rel]; !link.Deleted || link.Kind != layeredfs.EntrySymlink {
+		t.Fatalf("deleted link lost its kind: %+v", link)
+	}
+	old := byPath["pkg/api/old_name.go"]
+	moved := byPath["pkg/api/renamed.go"]
+	if !old.Deleted || old.Kind != layeredfs.EntryRegular || moved.PreviousPath == nil || *moved.PreviousPath != old.Path || moved.Deleted || moved.Kind != layeredfs.EntryRegular {
+		t.Fatalf("rename observations: %+v -> %+v", old, moved)
+	}
+
 	orient, err := eng.BuildOrientationInventory(ctx, []string{"code"})
 	if err != nil {
 		t.Fatalf("BuildOrientationInventory: %v", err)

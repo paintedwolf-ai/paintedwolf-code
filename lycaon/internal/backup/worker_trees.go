@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
@@ -121,14 +122,11 @@ func (s branchCapture) selectUnsealed(ctx context.Context, files map[string]arch
 }
 
 func branchTreeRoot(rel string) string {
-	if rel != filepath.ToSlash(filepath.Clean(rel)) || strings.Contains(rel, "\\") {
-		return ""
-	}
 	parts := strings.Split(rel, "/")
 	if len(parts) < 3 || parts[0] != enginepaths.WorkerBranchesDirName || !workerMetadataPath(strings.Join(parts[:2], "/"), true) {
 		return ""
 	}
-	if parts[2] == "" || parts[2] == "." || parts[2] == ".." || enginepaths.IsJobMetaDirName(parts[2]) {
+	if parts[2] == "" || parts[2] == "." || parts[2] == ".." || !utf8.ValidString(parts[2]) || strings.Contains(parts[2], "\\") || enginepaths.IsJobMetaDirName(parts[2]) {
 		return ""
 	}
 	return strings.Join(parts[:3], "/")
@@ -315,6 +313,9 @@ func validateBranchTreeList(trees []string) error {
 }
 
 func restorableArchivePath(rel string, trees []string) bool {
+	if _, ok := storableArchivePath(rel); !ok {
+		return false
+	}
 	if RestorableRelPath(rel) {
 		return true
 	}

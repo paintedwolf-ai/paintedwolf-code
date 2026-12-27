@@ -310,6 +310,18 @@ func (a *EagerCopyAdapter) reopenCopy(req ReopenRequest, header statManifestHead
 
 // ChangedPaths lists what differs from the exact base now, reading only files whose stat differs.
 func (a *EagerCopyAdapter) ChangedPaths(ctx context.Context, viewID string) ([]layeredfs.QualifiedPath, CaptureStats, error) {
+	entries, stats, err := a.ChangedEntries(ctx, viewID)
+	if err != nil {
+		return nil, stats, err
+	}
+	paths := make([]layeredfs.QualifiedPath, len(entries))
+	for i, entry := range entries {
+		paths[i] = entry.Path
+	}
+	return paths, stats, nil
+}
+
+func (a *EagerCopyAdapter) ChangedEntries(ctx context.Context, viewID string) ([]layeredfs.PathChange, CaptureStats, error) {
 	st, ok := lookupEagerViewState(viewID)
 	if !ok {
 		return nil, CaptureStats{}, &AdapterError{AdapterID: AdapterEagerCopy, Op: "changed_paths", ReasonCode: ReasonViewNotFound, Diagnostic: viewID}
@@ -319,9 +331,9 @@ func (a *EagerCopyAdapter) ChangedPaths(ctx context.Context, viewID string) ([]l
 	if err := st.checkAdmission("changed_paths"); err != nil {
 		return nil, CaptureStats{}, err
 	}
-	paths, err := st.capture.changedPaths(ctx, st.view.Roots)
+	entries, err := st.capture.changedEntries(ctx, st.view.Roots)
 	st.view.Core.ParkBacking()
-	return paths, st.capture.stats, err
+	return entries, st.capture.stats, err
 }
 
 // IsDirectoryBase reports that the view's manifest names path as a directory.

@@ -6237,7 +6237,7 @@ type LocalDataBucketStatus struct {
 	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
-	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+	// Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
 	UnavailableEntries int64 `json:"unavailable_entries,omitempty"`
 }
 
@@ -13311,10 +13311,16 @@ type WorkerChangeReport struct {
 	ChangedPaths   []string            `json:"changed_paths,omitempty"`
 	Changed        *ChangedPathSummary `json:"changed,omitempty"`
 	WorkspaceDirty bool                `json:"workspace_dirty,omitempty"`
-	MutationTools  []string            `json:"mutation_tools,omitempty"`
-	SurveyTools    []string            `json:"survey_tools,omitempty"`
-	ReceiptCount   int                 `json:"receipt_count,omitempty"`
-	DiffStat       []WorkerDiffStat    `json:"diff_stat,omitempty"`
+	// Source content identity at settlement, present only with source_root_digest.
+	SourceRevision string `json:"source_revision,omitempty"`
+	// Root identity for the settled source revision.
+	SourceRootDigest string `json:"source_root_digest,omitempty"`
+	// Host receipt IDs available for comparison when the worker settled.
+	SettledCheckIds []string         `json:"settled_check_ids,omitempty"`
+	MutationTools   []string         `json:"mutation_tools,omitempty"`
+	SurveyTools     []string         `json:"survey_tools,omitempty"`
+	ReceiptCount    int              `json:"receipt_count,omitempty"`
+	DiffStat        []WorkerDiffStat `json:"diff_stat,omitempty"`
 }
 
 // WorkerCompletionFinding
@@ -13545,8 +13551,10 @@ type WorkerHistoryRound struct {
 	ResultHandle        string                  `json:"result_handle,omitempty"`
 	ResultDisposition   WorkerResultDisposition `json:"result_disposition,omitempty"`
 	ShelveReason        string                  `json:"shelve_reason,omitempty"`
-	CheckpointID        string                  `json:"checkpoint_id,omitempty"`
-	ReviewOf            string                  `json:"review_of,omitempty"`
+	// Whether the round changed files. Absent when the result or its change history is unknown.
+	Changed      *bool  `json:"changed,omitempty"`
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	ReviewOf     string `json:"review_of,omitempty"`
 	// The worker's standing brief when this round was admitted, after any change the admission made. Absent when none was recorded.
 	Brief         string             `json:"brief,omitempty"`
 	Result        *WorkerResult      `json:"result,omitempty"`
@@ -13672,6 +13680,16 @@ type WorkerResult struct {
 type WorkerResultBriefingTarget struct {
 	// Settled worker round result handle.
 	ResultHandle string `json:"result_handle"`
+}
+
+// WorkerSiblingsUnread Pending results whose changes or handles could not be read for ordering.
+type WorkerSiblingsUnread struct {
+	// Known result handles with incomplete information.
+	Results []string `json:"results,omitempty"`
+	// Number left unnamed, including results whose handles could not be read.
+	Omitted int `json:"omitted,omitempty"`
+	// True when the pending list itself was unavailable. No count is given.
+	ListUnread bool `json:"list_unread,omitempty"`
 }
 
 // WorkerSummaryMeta

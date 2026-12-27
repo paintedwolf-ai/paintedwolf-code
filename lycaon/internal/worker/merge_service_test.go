@@ -144,7 +144,7 @@ func workspaceBaselinePath(t *testing.T, dir string) string {
 	return raw
 }
 
-// verifiedOverlayService holds one finished worker whose passing receipt matches its current source.
+// verifiedOverlayService holds one finished worker with a recorded check and a live tracker.
 func verifiedOverlayService(t *testing.T, workspaces *workerworkspace.Service) *worker.MergeService {
 	t.Helper()
 	dir := t.TempDir()
@@ -168,17 +168,31 @@ func verifiedOverlayService(t *testing.T, workspaces *workerworkspace.Service) *
 		Status:                api.WorkerStatusComplete,
 	}
 	testbaseline.RecordBranch(t, "root", task.WorkspacePath, task.WorkspaceRoot)
+	task.Result = &api.WorkerResult{ChangeReport: &api.WorkerChangeReport{
+		SourceRevision: revision, SourceRootDigest: rootDigest, SettledCheckIds: []string{"receipt-1"},
+	}}
+	if workspaces != nil {
+		t.Cleanup(workspaces.Close)
+		if _, ok := workspaces.BindVerificationReceipt(task.ID, task.ChildSessionID, dir, branch, "check", revision, []string{"root"}); !ok {
+			t.Fatal("missing verification binding")
+		}
+	}
 	svc := &worker.MergeService{
 		Queue: &mergeQueueStub{task: task}, Branches: &mergeQueueStub{task: task},
 		Reject: mergeRejectFmt(t),
-		Reports: worker.ChangeReportDeps{
-			Messages: func(context.Context, string) ([]api.Message, error) {
+		Evidence: worker.SourceEvidenceContext{
+			Workspaces: workspaces,
+			SourceRuns: func(context.Context, string) ([]workercompletion.WorkerInvocationReceipt, error) { return nil, nil },
+			JobMessages: func(_ context.Context, child, job string) ([]api.Message, error) {
+				if child != task.ChildSessionID || job != task.ID {
+					t.Fatalf("loaded proof from %s/%s", child, job)
+				}
 				return []api.Message{{
 					Role: api.MessageRoleTool,
 					ToolResult: &api.ToolResult{
 						Content: `{"outcome":"passed"}`,
 						Invocation: &api.InvocationReceipt{
-							ID: "receipt-1", Tool: "verify", Status: api.InvocationStatusCompleted,
+							ID: "receipt-1", ToolCallID: "check", Tool: "verify", Status: api.InvocationStatusCompleted,
 							SourceRevision: revision, SourceRootDigest: rootDigest,
 							SourceVerdict: api.SourceVerdictPassed,
 						},
@@ -187,18 +201,17 @@ func verifiedOverlayService(t *testing.T, workspaces *workerworkspace.Service) *
 			},
 		},
 	}
-	svc.Evidence = worker.SourceEvidenceContext{
-		Workspaces: workspaces,
-		SourceRevision: func(context.Context, *api.WorkerTask) workercompletion.SourceRevision {
-			return workercompletion.SourceRevision{Revision: revision, RootDigest: rootDigest}
-		},
-	}
 	return svc
 }
 
-func TestPreviewForSessionListsPaths(t *testing.T) {
+func TestPreviewForSessionDoesNotCertifyEditedLiveFiles(t *testing.T) {
 	ctx := context.Background()
 	svc := verifiedOverlayService(t, workerworkspace.New(nil, nil, nil))
+	task, ok := svc.Queue.Get("job-1")
+	if !ok {
+		t.Fatal("missing preview job")
+	}
+	testutil.FailErr(t, "edit after verification", os.WriteFile(filepath.Join(task.WorkspaceRoot, "a.go"), []byte("package changed\n"), 0o644))
 	out, err := svc.PreviewForSession(ctx, "parent-1", "job-1", "hunks", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	if out.Status != api.WorkerMergeStatusPending {
@@ -207,7 +220,7 @@ func TestPreviewForSessionListsPaths(t *testing.T) {
 	if len(out.Paths) == 0 {
 		t.Fatal("expected paths from change report or scope")
 	}
-	if out.SourceEvidence == nil || out.SourceEvidence.Status != "satisfied" {
+	if out.SourceEvidence == nil || out.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet || out.SourceEvidence.SourceRevision != "" || out.SourceEvidence.SourceRootDigest != "" {
 		t.Fatalf("preview evidence=%+v", out.SourceEvidence)
 	}
 }

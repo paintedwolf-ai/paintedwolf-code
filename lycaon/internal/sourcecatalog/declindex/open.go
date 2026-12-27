@@ -24,6 +24,10 @@ type rootFileOpener struct {
 	// before Open in openRegularInRoot. Returning a non-nil error simulates a
 	// transient open failure without mutating the target file on disk.
 	beforeOpen func(fsPath string) error
+
+	// beforeOpenDir is a test-only hook invoked right before opening a directory
+	// in openDirectoryInRoot.
+	beforeOpenDir func(dirRel string) error
 }
 
 // newRootFileOpener creates an opener anchored to osRoot. Callers must invoke
@@ -43,6 +47,17 @@ func (o *rootFileOpener) Close() error {
 		return nil
 	}
 	return o.closeRootFD()
+}
+
+// openDirectoryInRoot opens dirRel relative to osRoot as a directory without
+// following symlinks or blocking on named pipes.
+func openDirectoryInRoot(osRoot *os.Root, opener *rootFileOpener, dirRel string) (*os.File, error) {
+	if opener != nil && opener.beforeOpenDir != nil {
+		if err := opener.beforeOpenDir(dirRel); err != nil {
+			return nil, err
+		}
+	}
+	return OpenNoFollowDirectory(osRoot, dirRel)
 }
 
 // openRegularInRoot opens fsPath relative to osRoot via opener when available,

@@ -349,13 +349,11 @@ func (r *Runtime) SessionVerdictCatalog(ctx context.Context, sessionID string) m
 	return nil
 }
 
-// roundCriteriaOutcomes evaluates a delivering round against its worker's
-// typed criteria and returns the encoded outcomes the result records. When
-// the evidence cannot be read the result settles without outcomes, and
-// closeout evaluates the criteria again and reports what it cannot read.
+// A missing check remains unknown. If evaluating other criteria fails,
+// closeout retries the evaluation against the delivered result.
 func (r *Runtime) roundCriteriaOutcomes(ctx context.Context, task *wire.WorkerTask, projectDir string, jobComplete bool, summary string, changes worker.RoundChanges, report *wire.WorkerChangeReport) string {
-	outcomes, err := r.Plan.EvaluateRoundDelivery(ctx, task.ParentSessionID, task.ID, workerplan.DeliveryInput{
-		ChildSessionID: task.ChildSessionID, ProjectDir: projectDir, JobComplete: jobComplete,
+	outcomes, err := r.Plan.EvaluateRoundDelivery(ctx, workerplan.DeliveryInput{
+		Job: task, ProjectDir: projectDir, JobComplete: jobComplete,
 		Summary: summary, ModifiedPaths: changes.Paths, SurveyError: changes.Err, ChangeReport: report,
 	})
 	if err != nil {

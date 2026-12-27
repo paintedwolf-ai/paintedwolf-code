@@ -30,6 +30,9 @@ import (
 //go:embed sqlite_workspace.py
 var sqliteWorkspace []byte
 
+// WorkspaceFetchLimit bounds one SQLite fetch in the host and its bundled client.
+const WorkspaceFetchLimit = 32
+
 const sqliteModulePath = "python3.12/" + DatabaseModule + "/dbapi2.py"
 const sqliteModuleDigest = "7c5c8d98df1f2c50c4062a3be2c0f0499190c179fa4fc281507a1ef763a98f28"
 
@@ -71,8 +74,8 @@ func assembleSQLite(image *verifiedImage, pin *BundledImageSpec, words []byte) [
 	if err != nil || hex.EncodeToString(sum[:]) != sqliteModuleDigest {
 		return nil
 	}
-	namespace := "\n_namespace = " + strconv.Quote(enginepaths.DatabaseVariablePattern) + "\n"
-	return slices.Concat(src, words, []byte(namespace), sqliteWorkspace)
+	protocol := fmt.Sprintf("\n_namespace = %s\n_fetch_limit = %d\n", strconv.Quote(enginepaths.DatabaseVariablePattern), WorkspaceFetchLimit)
+	return slices.Concat(src, words, []byte(protocol), sqliteWorkspace)
 }
 
 type sqliteStdlib struct {

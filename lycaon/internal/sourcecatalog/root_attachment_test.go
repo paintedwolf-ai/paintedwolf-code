@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -112,4 +113,53 @@ func TestRetiringBindingLetsSharedProjectRunDuringWriterDrain(t *testing.T) {
 	pin.Release()
 	finishWriter()
 	testutil.FailErr(t, "finish writer drain", <-done)
+}
+
+func TestRootReleaseJoinsIndexBeforeRetiringDeclarations(t *testing.T) {
+	catalog, root := indexFixture(t)
+	writeDeclFile(t, root.Path, "a.go", "DECL function Held\n")
+	t.Cleanup(repochange.SetAttachments(func(context.Context, string) (bool, error) { return true, nil }))
+	trees := catalog.Trees
+	trees.SetDeclarationExtractor(&stubDeclExtractor{version: "test-v1"})
+	store, err := trees.indexStore(t.Context(), "p", root)
+	testutil.FailErr(t, "open tree", err)
+
+	// Hold final publication between coverage notification and warmAttached.
+	published, proceed := make(chan struct{}), make(chan struct{})
+	resume := sync.OnceFunc(func() { close(proceed) })
+	defer resume()
+	store.mu.Lock()
+	store.diagBeforeAdmit = sync.OnceFunc(func() { close(published); <-proceed })
+	store.mu.Unlock()
+	reader := waitIndex(t, catalog, root)
+	testutil.FailErr(t, "close reader", reader.Close())
+	testutil.AwaitClosed(t, "tree publication", published)
+
+	manager := trees.declManager()
+	started, stopped := make(chan struct{}), make(chan struct{})
+	manager.Warm(t.Context(), rootKey("p", root), "p", root.ID, root.Path, nil, func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+	})
+	testutil.AwaitClosed(t, "declarations in flight", started)
+	joining := &structuralWaitingContext{Context: t.Context(), waiting: make(chan struct{})}
+	retired := make(chan error, 1)
+	go func() { retired <- trees.ReleaseTreeRoot(joining, root.Path) }()
+	testutil.AwaitClosed(t, "retirement joining the tree walk", joining.waiting)
+	select {
+	case <-stopped:
+		t.Error("declarations retired while the tree could still request a warm")
+	default:
+	}
+	resume()
+	testutil.FailErr(t, "release tree", <-retired)
+	select {
+	case <-stopped:
+	default:
+		t.Error("declaration warm survived root retirement")
+	}
+	if files := manager.OpenFiles(); len(files) != 0 {
+		t.Errorf("late warm reopened declaration stores: %v", files)
+	}
 }

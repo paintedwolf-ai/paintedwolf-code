@@ -11,7 +11,7 @@ import (
 
 // Differences compares the live or disconnected working state to a publication.
 // Reverting a published change is itself a difference.
-func (m Manifest) Differences(changes []layeredfs.ChangeEntry) ([]layeredfs.QualifiedPath, error) {
+func (m Manifest) Differences(changes []layeredfs.ChangeEntry) ([]layeredfs.PathChange, error) {
 	saved := make(map[layeredfs.QualifiedPath]ManifestEntry, len(m.Entries))
 	for _, e := range m.Entries {
 		if _, exists := saved[e.Path]; exists {
@@ -19,17 +19,28 @@ func (m Manifest) Differences(changes []layeredfs.ChangeEntry) ([]layeredfs.Qual
 		}
 		saved[e.Path] = e
 	}
-	var out []layeredfs.QualifiedPath
+	var out []layeredfs.PathChange
 	for _, ch := range changes {
 		e, ok := saved[ch.Path]
 		if !ok || ch.Deleted != e.Deleted || ch.Kind != e.Kind || ch.DirectoryReplaced != e.DirectoryReplaced ||
 			!ch.Deleted && !sameFinal(ch.Final, e.Final) {
-			out = append(out, ch.Path)
+			base := ch.Base.Kind
+			if ok && !e.Deleted {
+				base = e.Kind
+			}
+			out = append(out, layeredfs.PathChange{
+				Path: ch.Path, Kind: layeredfs.ObservedKind(ch.Kind, base, ch.Deleted), Deleted: ch.Deleted,
+			})
 		}
 		delete(saved, ch.Path)
 	}
-	for path := range saved {
-		out = append(out, path)
+	// Reverting an addition removes the published entry. Reverting a
+	// modification or deletion restores the original kind.
+	for path, e := range saved {
+		deleted := e.Base.Kind == layeredfs.EntryAbsent
+		out = append(out, layeredfs.PathChange{
+			Path: path, Kind: layeredfs.ObservedKind(e.Base.Kind, e.Kind, deleted), Deleted: deleted,
+		})
 	}
 	return out, nil
 }
