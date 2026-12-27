@@ -94,7 +94,11 @@ func TestDispatchAndSettleErrorPaths(t *testing.T) {
 	})
 
 	t.Run("claim_unexpected_job", func(t *testing.T) {
-		q := &stubQueue{claimNext: func(context.Context, worker.ClaimRequest) (*api.WorkerTask, error) { return &api.WorkerTask{ID: "other"}, nil }}
+		q := &stubQueue{
+			claimNext: func(context.Context, worker.ClaimRequest) (*api.WorkerTask, error) {
+				return &api.WorkerTask{ID: "other"}, nil
+			},
+		}
 		if _, err := DispatchAndSettle(ctx, topo, q, tasks, "b1", "u1", api.WorkerResult{}); err == nil {
 			t.Fatal("expected error for unexpected claimed job")
 		}

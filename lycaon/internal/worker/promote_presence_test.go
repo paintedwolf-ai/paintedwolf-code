@@ -21,15 +21,15 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 	)
 
 	cases := []struct {
-		name           string
-		inBase         bool
-		base           string
-		inProject      bool
-		project        string
-		inWorker       bool
-		worker         string
-		want           outcome
-		wantMerged     string
+		name       string
+		inBase     bool
+		base       string
+		inProject  bool
+		project    string
+		inWorker   bool
+		worker     string
+		want       outcome
+		wantMerged string
 	}{
 		// (false, false, false): absent everywhere
 		{name: "absent_everywhere", inBase: false, inProject: false, inWorker: false, want: outNoop},

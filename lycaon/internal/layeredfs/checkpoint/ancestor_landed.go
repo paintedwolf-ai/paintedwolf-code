@@ -291,6 +291,7 @@ func diffParentEntry(e ManifestEntry) parentEntryDiff {
 		} else {
 			diff.permChanged = e.Base.Mode != 0 && e.Final.Mode != 0 && e.Base.Mode.Perm() != e.Final.Mode.Perm()
 		}
+	case layeredfs.EntryAbsent, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 	}
 	for name := range e.Base.Xattrs {
 		if !sameAttribute(e.Base.Xattrs, e.Final.Xattrs, name) {
@@ -303,10 +304,6 @@ func diffParentEntry(e ManifestEntry) parentEntryDiff {
 		}
 	}
 	return diff
-}
-
-func entryBaseEqualsFinal(e ManifestEntry) bool {
-	return diffParentEntry(e).empty()
 }
 
 // targetMatchesChangedBase compares only the fields that the parent changed between base and final.
