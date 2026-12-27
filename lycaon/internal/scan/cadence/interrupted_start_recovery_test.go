@@ -121,12 +121,14 @@ func TestInterruptedStartRecoversAcrossEveryStepFolderAndMode(t *testing.T) {
 					}
 
 					// Step 3/4: enqueue scans according to the break step.
-					if step == stepFirstEnqueued {
+					switch step {
+					case stepFirstEnqueued:
 						enqueueInterruptedStartRow(t, f, claims, targetPath, pass1.ID, assessment, gen, cohorts[0].rows[0], true)
-					} else if step == stepBoundBeforeFinishDispatch {
+					case stepBoundBeforeFinishDispatch:
 						for _, row := range cohorts[0].rows {
 							enqueueInterruptedStartRow(t, f, claims, targetPath, pass1.ID, assessment, gen, row, false)
 						}
+					case stepSnapshotBound, stepMarkedStarted:
 					}
 
 					// Break off now by either cancel or expired claim after restart.
