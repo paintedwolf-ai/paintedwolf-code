@@ -352,10 +352,10 @@ func TestFilterReadRowsWithheldEveryRelationByRole(t *testing.T) {
 	reviewerMissingJob.Topology.WorkerJobID = ""
 
 	roles := []struct {
-		name            string
-		reach           recordrelations.Reach
-		ownRow          func(recordrelations.Relation) recordrelations.ReadRow
-		wholeWithheld   map[recordrelations.Name]bool
+		name          string
+		reach         recordrelations.Reach
+		ownRow        func(recordrelations.Relation) recordrelations.ReadRow
+		wholeWithheld map[recordrelations.Name]bool
 	}{
 		{
 			name:  "coordinator",
