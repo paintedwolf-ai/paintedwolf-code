@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/errornode"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -365,14 +366,17 @@ func (s *Walk) JobPathFirstWriteOrder(ctx context.Context, projectID, jobID stri
 func (s *Walk) JobVersionForPath(
 	ctx context.Context,
 	projectID, jobID, rootID, path string,
-) (string, string, error) {
+) (JobVersion, bool, error) {
 	row, err := s.queries.LatestJobSourceVersionForPath(ctx, db.LatestJobSourceVersionForPathParams{
 		ProjectID: projectID, JobID: jobID, RootID: rootID, Path: path,
 	})
-	if err != nil {
-		return "", "", err
+	if errornode.Same(err, sql.ErrNoRows) {
+		return JobVersion{}, false, nil
 	}
-	return row.FileID, row.AfterVersionID, nil
+	if err != nil {
+		return JobVersion{}, false, err
+	}
+	return JobVersion{FileID: row.FileID, VersionID: row.AfterVersionID}, true, nil
 }
 
 const MaxSessionAuthoredFiles = 2000

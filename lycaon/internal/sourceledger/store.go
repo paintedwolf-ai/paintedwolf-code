@@ -185,9 +185,14 @@ type PromoteRecorder interface {
 	BatchRecorder
 }
 
+// JobVersion identifies the worker revision from which a landing derives.
+type JobVersion struct {
+	FileID, VersionID string
+}
+
 type JobHistory interface {
 	JobPathFirstWriteOrder(context.Context, string, string) ([]string, error)
-	JobVersionForPath(context.Context, string, string, string, string) (string, string, error)
+	JobVersionForPath(context.Context, string, string, string, string) (JobVersion, bool, error)
 }
 
 type AuthorshipReader interface {

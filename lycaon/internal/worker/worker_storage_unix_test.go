@@ -469,8 +469,8 @@ func (h *landingHistory) Prepare(ctx context.Context, records []sourceledger.Rec
 func (h *landingHistory) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
 	return nil, h.orderErr
 }
-func (h *landingHistory) JobVersionForPath(context.Context, string, string, string, string) (string, string, error) {
-	return "", "", h.versionErr
+func (h *landingHistory) JobVersionForPath(context.Context, string, string, string, string) (sourceledger.JobVersion, bool, error) {
+	return sourceledger.JobVersion{}, false, h.versionErr
 }
 
 func TestLandingHistory(t *testing.T) {

@@ -88,8 +88,8 @@ func (s *promoteLedgerStub) RecordBatch(ctx context.Context, inputs []sourceledg
 	return nil
 }
 
-func (s *promoteLedgerStub) JobVersionForPath(context.Context, string, string, string, string) (string, string, error) {
-	return "", "", nil
+func (s *promoteLedgerStub) JobVersionForPath(context.Context, string, string, string, string) (sourceledger.JobVersion, bool, error) {
+	return sourceledger.JobVersion{}, false, nil
 }
 func (s *promoteLedgerStub) JobPathFirstWriteOrder(context.Context, string, string) ([]string, error) {
 	return append([]string(nil), s.firstWrite...), nil
