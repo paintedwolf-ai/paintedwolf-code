@@ -90,6 +90,7 @@ func recoveryEvictions(entries []*sourceHistoryEntry, measured map[string]int64,
 
 type recoveryPass struct {
 	held       map[string]bool
+	absent     map[string]bool
 	unsettled  map[string]bool
 	reclaiming map[string]bool
 	err        error
