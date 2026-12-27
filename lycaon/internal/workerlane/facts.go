@@ -117,10 +117,11 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 			return "", nil
 		case ChangeRejected:
 		case ChangeNone, ChangeShelved:
-			if id := r.SealedCheckpoint(); id != "" {
-				return id, nil
+			id, _, err := r.ResultBase()
+			if err != nil {
+				return "", fmt.Errorf("%w: %s: %w", ErrHandleStale, r.ResultID, err)
 			}
-			return "", fmt.Errorf("%w: no sealed base for %s", ErrHandleStale, r.ResultID)
+			return id, nil
 		default:
 			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
 		}

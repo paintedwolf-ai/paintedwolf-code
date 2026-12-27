@@ -427,6 +427,7 @@ var (
 	ResultHandleUnknown                         = Code{"RESULT_HANDLE_UNKNOWN", api.ToolResultUiVisibilityBenign}
 	ReviewOfNoChanges                           = Code{"REVIEW_OF_NO_CHANGES", api.ToolResultUiVisibilityBenign}
 	ReviewOfNotAdmitted                         = Code{"REVIEW_OF_NOT_ADMITTED", api.ToolResultUiVisibilityBenign}
+	ReviewSourceUnavailable                     = Code{"REVIEW_SOURCE_UNAVAILABLE", api.ToolResultUiVisibilityBenign}
 	ReviewVerdictMissingBeforeCloseout          = Code{"REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT", api.ToolResultUiVisibilityBenign}
 	RootNotAttached                             = Code{"ROOT_NOT_ATTACHED", api.ToolResultUiVisibilityBenign}
 	SandboxApprovalUnavailable                  = Code{"SANDBOX_APPROVAL_UNAVAILABLE", api.ToolResultUiVisibilityBenign}

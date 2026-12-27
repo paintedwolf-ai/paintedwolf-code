@@ -382,6 +382,8 @@ func reviewReject(handle string, err error) error {
 	switch {
 	case errors.Is(err, workerrecords.ErrResultNotFound):
 		return &toolrejection.ToolReject{Code: policycode.ResultHandleUnknown, Data: map[string]any{"tool": "task", "overlay_id": handle}}
+	case errors.Is(err, workerrecords.ErrSourceUnavailable):
+		return &toolrejection.ToolReject{Code: policycode.ReviewSourceUnavailable, Data: map[string]any{"tool": "task", "overlay_id": handle}}
 	case errors.Is(err, workerops.ErrReviewNoChanges):
 		return &toolrejection.ToolReject{Code: policycode.ReviewOfNoChanges, Data: map[string]any{"tool": "task", "overlay_id": handle}}
 	case errors.As(err, &settled):

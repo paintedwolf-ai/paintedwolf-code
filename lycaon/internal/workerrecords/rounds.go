@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -115,6 +116,21 @@ func (r Round) Changed() *bool {
 // SealedCheckpoint identifies an immutable publication for review or stacking.
 // A folder retained from an earlier version does not establish one.
 func (r Round) SealedCheckpoint() string { return r.CheckpointID }
+
+// ErrSourceUnavailable means a round cannot supply a fixed copy for another worker.
+var ErrSourceUnavailable = errors.New("worker result has no sealed source")
+
+// ResultBase returns the sealed source for a reviewer or stacked worker.
+// Only a recorded negative allows a stacked worker to use the prepared base.
+func (r Round) ResultBase() (id string, changed bool, err error) {
+	if id := r.SealedCheckpoint(); id != "" {
+		return id, true, nil
+	}
+	if changed := r.Changed(); changed != nil && !*changed {
+		return "", false, nil
+	}
+	return "", false, ErrSourceUnavailable
+}
 
 func resultRound(r db.ListWorkerRoundsRow) Round {
 	round := roundFromRow(db.WorkerRounds{
