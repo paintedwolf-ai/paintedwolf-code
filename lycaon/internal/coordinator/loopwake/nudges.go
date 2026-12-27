@@ -477,12 +477,6 @@ func (l *Nudges) deferPromptWake(ctx context.Context, sessionID string, pending 
 	// The busy owner may have released before this enqueue.
 	l.schedulePendingDrain(context.WithoutCancel(ctx), sessionID, true)
 }
-// SchedulePendingDrain schedules an asynchronous drain of any ready pending
-// wakes for sessionID without running the next turn synchronously on the
-// caller's goroutine.
-func (l *Nudges) SchedulePendingDrain(ctx context.Context, sessionID string) {
-	l.schedulePendingDrain(ctx, sessionID, true)
-}
 
 func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, postTurn bool) {
 	if _, draining := l.pendingDrain.Load(sessionID); draining {

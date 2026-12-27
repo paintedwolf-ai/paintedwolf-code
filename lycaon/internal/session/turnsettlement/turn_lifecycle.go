@@ -563,7 +563,7 @@ func (m *Service) Drain(ctx context.Context, sessionID string) error {
 	m.runtime.DrainLoopPending(hostCtx, sessionID)
 	err := m.SettlePending(hostCtx, sessionID)
 	if err == nil && m.runtime.CoordinatorLoop().Nudges.HasReadyWorkflowRelease(sessionID) {
-		m.runtime.CoordinatorLoop().Nudges.SchedulePendingDrain(hostCtx, sessionID)
+		m.runtime.DrainLoopPending(hostCtx, sessionID)
 	}
 	return err
 }
