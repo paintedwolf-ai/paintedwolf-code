@@ -1,13 +1,8 @@
 package worker
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,27 +10,26 @@ import (
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/fileedit"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
 	"github.com/lycaon/lycaon/internal/sourcefeed"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/textfile"
-	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // promoteTarget is one candidate path's project-root state before an overlay lands.
 type promoteTarget struct {
-	rootID    string
-	relPath   string
-	abs       string
-	existed   bool
-	before    []byte
-	beforeSHA string
+	rootID  string
+	relPath string
+	abs     string
 }
 
-// snapshotPromoteTargets captures promotion pre-images in attached roots.
-func (s *MergeService) snapshotPromoteTargets(
+// promotionTargets binds baseline spellings to their attached roots before
+// reserving open documents. The transaction supplies both file images.
+func promotionTargets(
 	task *api.WorkerTask,
 	roots []projectroot.RootRef,
 	paths []string,
@@ -52,23 +46,10 @@ func (s *MergeService) snapshotPromoteTargets(
 		// structured identity instead of re-resolving against the active root.
 		root, scopeRel, ok := projectroot.ParseBaselinePath(roots, p)
 		if !ok || scopeRel == "" || scopeRel == "." {
-			continue
+			return nil, fmt.Errorf("unknown promotion target %q", p)
 		}
 		abs := filepath.Join(root.Path, filepath.FromSlash(scopeRel))
 		t := promoteTarget{rootID: root.ID, relPath: scopeRel, abs: abs}
-		info, statErr := os.Stat(abs)
-		switch {
-		case statErr == nil && !info.IsDir():
-			t.existed = true
-			before, beforeSHA, readErr := readForLedger(abs)
-			if readErr != nil {
-				return nil, fmt.Errorf("read promotion pre-image %s: %w", t.relPath, readErr)
-			}
-			t.before = before
-			t.beforeSHA = beforeSHA
-		case statErr != nil && !workspacebaseline.PathGone(statErr):
-			return nil, fmt.Errorf("stat promotion target %s: %w", t.relPath, statErr)
-		}
 		out[p] = t
 	}
 	return out, nil
@@ -168,6 +149,7 @@ func (s *MergeService) promotedSourceFacts(
 	targets map[string]promoteTarget,
 	applied []string,
 	documents *promotedDocuments,
+	landed map[string]checkpoint.LandedChange,
 ) (promotionSourceFacts, error) {
 	if task == nil || len(applied) == 0 || len(targets) == 0 {
 		return promotionSourceFacts{documents: documents}, nil
@@ -191,36 +173,36 @@ func (s *MergeService) promotedSourceFacts(
 		if !ok || target.abs == "" {
 			continue
 		}
-		after, afterSHA, err := readForLedger(target.abs)
-		if err == nil && target.existed && afterSHA == target.beforeSHA && (target.before == nil || after == nil || bytes.Equal(after, target.before)) {
+		change, written := landed[target.abs]
+		if !written {
 			continue
 		}
-		if os.IsNotExist(err) && !target.existed {
+		before, after := historyContent(change.Before), historyContent(change.After)
+		if before.kind == after.kind && before.sha == after.sha {
 			continue
 		}
-		if err != nil && !os.IsNotExist(err) {
-			return promotionSourceFacts{}, fmt.Errorf("read promoted source %s: %w", target.relPath, err)
-		}
+		kind := after.kind
 		op := api.SourceChangeOpWrite
 		switch {
-		case err == nil && !target.existed:
+		case before.kind == "":
 			op = api.SourceChangeOpCreate
-		case os.IsNotExist(err):
+		case after.kind == "":
 			op = api.SourceChangeOpDelete
-			after, afterSHA = nil, ""
+			kind = before.kind
 		}
+		link := before.kind == sourceledger.EntryKindLink || after.kind == sourceledger.EntryKindLink
 		record := sourceledger.RecordInput{
-			RecordLocation: sourceledger.RecordLocation{RootID: target.rootID, Path: target.relPath, EntryKind: sourceledger.EntryKindFile},
+			RecordLocation: sourceledger.RecordLocation{RootID: target.rootID, Path: target.relPath, EntryKind: kind},
 			ProjectID:      projectID,
 			Op:             op, Origin: api.SourceChangeOriginAgent,
 			SessionID: sessionID, JobID: task.ID, ToolCallID: toolCallID,
 			ToolName: "promote_overlay",
 			Turn:     userTurn, OperationID: txID,
 			Cause:        sourceledger.CauseOverlayPromote,
-			BeforeSHA256: target.beforeSHA, AfterSHA256: afterSHA,
-			Before: target.before, After: after,
-			BeforeSize: int64(len(target.before)), AfterSize: int64(len(after))}
-		if documents != nil {
+			BeforeSHA256: before.sha, AfterSHA256: after.sha,
+			Before: before.body, After: after.body,
+			BeforeSize: before.size, AfterSize: after.size}
+		if documents != nil && !link {
 			documents.syncs = append(documents.syncs, editordoc.PromotedDocumentSync{
 				RootID: target.rootID, Path: target.relPath,
 				SessionID: sessionID, JobID: task.ID, Turn: userTurn,
@@ -243,8 +225,10 @@ func (s *MergeService) promotedSourceFacts(
 			}
 			facts.records = append(facts.records, record)
 		}
-		if snapshot := promotedFileSnapshot(target, after, afterSHA, op); snapshot != nil {
-			facts.recordFile(*snapshot)
+		if !link {
+			if snapshot := promotedFileSnapshot(record); snapshot != nil {
+				facts.recordFile(*snapshot)
+			}
 		}
 		facts.changes = append(facts.changes, promotedChange(record, workspaceID, target.abs))
 	}
@@ -263,25 +247,44 @@ func promotedChange(record sourceledger.RecordInput, workspaceID, abs string) so
 }
 
 // Text snapshots require retained, decodable bytes.
-func promotedFileSnapshot(target promoteTarget, after []byte, afterSHA string, op api.SourceChangeOp) *api.FileEditSnapshot {
-	if (target.existed && target.before == nil) || (afterSHA != "" && after == nil) {
+func promotedFileSnapshot(record sourceledger.RecordInput) *api.FileEditSnapshot {
+	if record.BeforeSHA256 != "" && record.Before == nil || record.AfterSHA256 != "" && record.After == nil {
 		return nil
 	}
 	limits := textfile.LimitsForRaw(sourceblob.MaxRevisionContentBytes)
-	beforeDoc, _, beforeErr := textfile.Open(target.before, limits)
-	afterDoc, _, afterErr := textfile.Open(after, limits)
+	beforeDoc, _, beforeErr := textfile.Open(record.Before, limits)
+	afterDoc, _, afterErr := textfile.Open(record.After, limits)
 	if beforeErr != nil || afterErr != nil {
 		return nil
 	}
-	snapshot := &api.FileEditSnapshot{
-		RootID: target.rootID, Path: target.relPath, After: afterDoc.Text(),
-		Deleted: op == api.SourceChangeOpDelete,
-	}
-	if target.existed {
+	snapshot := &api.FileEditSnapshot{RootID: record.RootID, Path: record.Path, After: afterDoc.Text(), Deleted: record.Op == api.SourceChangeOpDelete}
+	if record.BeforeSHA256 != "" {
 		before := beforeDoc.Text()
 		snapshot.Before = &before
 	}
 	return snapshot
+}
+
+type promotionContent struct {
+	kind, sha string
+	body      []byte
+	size      int64
+}
+
+func historyContent(entry checkpoint.LandedEntry) promotionContent {
+	switch entry.Kind {
+	case layeredfs.EntrySymlink:
+		body, sha, size := sourceledger.LinkContent(entry.LinkTarget)
+		return promotionContent{kind: sourceledger.EntryKindLink, body: body, sha: sha, size: size}
+	case layeredfs.EntryRegular:
+		body := entry.Body
+		if entry.Size > sourceblob.MaxRevisionContentBytes {
+			body = nil
+		}
+		return promotionContent{kind: sourceledger.EntryKindFile, body: body, sha: entry.SHA256, size: entry.Size}
+	default:
+		return promotionContent{}
+	}
 }
 
 // orderAppliedByFirstWrite preserves worker write order.
@@ -335,36 +338,4 @@ func orderAppliedByFirstWrite(
 		out = append(out, p)
 	}
 	return out, nil
-}
-
-// readForLedger hashes large files without retaining their content.
-func readForLedger(abs string) (content []byte, sha string, err error) {
-	info, err := os.Stat(abs)
-	if err != nil {
-		if workspacebaseline.PathGone(err) {
-			return nil, "", os.ErrNotExist
-		}
-		return nil, "", err
-	}
-	if info.IsDir() {
-		return nil, "", os.ErrNotExist
-	}
-	if info.Size() <= sourceblob.MaxRevisionContentBytes {
-		b, readErr := os.ReadFile(abs)
-		if readErr != nil {
-			return nil, "", readErr
-		}
-		sum := sha256.Sum256(b)
-		return b, hex.EncodeToString(sum[:]), nil
-	}
-	f, err := os.Open(abs)
-	if err != nil {
-		return nil, "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return nil, "", err
-	}
-	return nil, hex.EncodeToString(h.Sum(nil)), nil
 }

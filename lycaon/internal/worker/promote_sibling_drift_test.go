@@ -215,7 +215,7 @@ func TestLandingRechecksUnsettledWorkerPaths(t *testing.T) {
 				in := api.PromoteOverlayInput{}
 				plans, applied, _, err := svc.preparePromoteOverlayPlans(ctx, work, in)
 				testutil.FailErr(t, "plan", err)
-				work.targets, err = svc.snapshotPromoteTargets(work.task, work.roots, work.paths)
+				work.targets, err = promotionTargets(work.task, work.roots, work.paths)
 				testutil.FailErr(t, "capture", err)
 				w.write("late")
 				if _, err := svc.applyPromoteOverlayPlans(ctx, work, in, plans, applied); err == nil {

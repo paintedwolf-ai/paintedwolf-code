@@ -51,7 +51,7 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 	if err != nil {
 		return conflictOut, err
 	}
-	targets, err := s.snapshotPromoteTargets(work.task, work.roots, work.paths)
+	targets, err := promotionTargets(work.task, work.roots, work.paths)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -252,9 +252,9 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	facts := promotionSourceFacts{documents: documents}
 	tx, err := beginPromoteTransactionWith(s.hostDataDirFor(work.task), work.overlayID, direct, checkpoint.TransactionConfig{
 		AuthorizedRootGitDirs: authorizedPromoteGitDirs(work.task, work.roots),
-		ReadLanded: func() error {
+		ReadLanded: func(landed map[string]checkpoint.LandedChange) error {
 			var readErr error
-			facts, readErr = s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents)
+			facts, readErr = s.promotedSourceFacts(claimCtx, work.sessionID, in.ToolCallID, sourceworkspace.ID(work.task.ProjectID, work.roots), in.UserTurn, work.task, work.targets, applied, documents, landed)
 			return readErr
 		},
 	})

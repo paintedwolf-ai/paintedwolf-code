@@ -59,7 +59,7 @@ type TransactionConfig struct {
 	AuthorizedGitDirs     []string
 	AuthorizedRootGitDirs map[string]AuthorizedGitDir
 	// ReadLanded observes the written contents before the final permissions can block reads.
-	ReadLanded func() error
+	ReadLanded func(map[string]LandedChange) error
 	Reached    func(step TransactionStep, path string) error
 	RetainLink func(fseffect.HardLinkRequest) error
 }
@@ -68,6 +68,7 @@ type TransactionConfig struct {
 // happens, a failed promotion restores the original target before it returns, and a crash leaves a
 // record that recovery rolls back. Nothing waits on a retry to complete a partial promotion.
 type Transaction struct {
+	requested     map[layeredfs.QualifiedPath]string
 	cfg           TransactionConfig
 	dir           string
 	targets       *promotionTargets
@@ -127,6 +128,7 @@ type targetImage struct {
 	HardLinkSource *layeredfs.QualifiedPath `json:"hard_link_source,omitempty"`
 	HardLinkGroup  string                   `json:"hard_link_group,omitempty"`
 	RetainedSlot   string                   `json:"retained_slot,omitempty"`
+	body           []byte
 	identity       string
 	links          uint64
 }
@@ -295,7 +297,11 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 			return err
 		}
 		if idx, ok := txn.index[change.Path]; ok {
-			change.Mode = txn.journal.Targets[idx].After.workingMode()
+			after := txn.journal.Targets[idx].After
+			change.Mode = after.workingMode()
+			if change.Action == ActionWriteRegular || change.Action == ActionReplaceDirWithRegular {
+				change.MergedBytes = after.body
+			}
 		}
 		if err := txn.targets.applyPlannedChange(change); err != nil {
 			return err
@@ -312,10 +318,8 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	if err := context.Cause(ctx); err != nil {
 		return err
 	}
-	if txn.cfg.ReadLanded != nil {
-		if err := txn.cfg.ReadLanded(); err != nil {
-			return err
-		}
+	if err := txn.observeLanding(); err != nil {
+		return err
 	}
 	return txn.finishPermissions()
 }
@@ -499,6 +503,11 @@ func (txn *Transaction) canonicalChanges(changes []PlannedChange) ([]PlannedChan
 	}
 	for _, path := range respelled {
 		txn.respelled[path] = true
+	}
+	txn.requested = make(map[layeredfs.QualifiedPath]string, len(plan.placed))
+	for _, placement := range plan.placed {
+		asked := placement.asked
+		txn.requested[placement.change.Path] = filepath.Join(txn.targets.roots[asked.RootID], asked.Rel)
 	}
 	return placed, plan.names, nil
 }

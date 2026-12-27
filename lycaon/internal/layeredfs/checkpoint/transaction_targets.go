@@ -343,7 +343,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 				return err
 			}
 		}
-		next = targetImage{Kind: layeredfs.EntryRegular, Mode: ch.Mode.Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
+		next = targetImage{Kind: layeredfs.EntryRegular, body: body, Mode: ch.Mode.Perm(), SHA256: sha256Hex(body), Size: int64(len(body)), Xattrs: cloneXattrs(ch.Xattrs)}
 	case ActionSymlink:
 		next = targetImage{Kind: layeredfs.EntrySymlink, LinkTarget: ch.LinkTarget}
 	case ActionHardLink:
