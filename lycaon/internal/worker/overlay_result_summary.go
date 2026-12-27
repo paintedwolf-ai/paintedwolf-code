@@ -32,8 +32,7 @@ const (
 )
 
 // OverlayToolResult is the bounded model-facing projection of preview_overlay
-// and promote_overlay results. The in-memory api.WorkerMergeResult and Den API
-// response are unchanged.
+// and promote_overlay results.
 type OverlayToolResult struct {
 	ResultHandle              string                               `json:"result_handle"`
 	Mode                      string                               `json:"mode"`
@@ -41,6 +40,7 @@ type OverlayToolResult struct {
 	StatusCounts              map[api.WorkerPromotePathOutcome]int `json:"status_counts,omitempty"`
 	FileStatusCounts          map[api.WorkerPromotePathOutcome]int `json:"file_status_counts,omitempty"`
 	DirStatusCounts           map[api.WorkerPromotePathOutcome]int `json:"dir_status_counts,omitempty"`
+	SiblingsUnread            *api.WorkerSiblingsUnread            `json:"siblings_unread,omitempty"`
 	PromoteOrder              api.WorkerPromoteOrderKind           `json:"promote_order,omitempty"`
 	PromoteAfter              []string                             `json:"promote_after,omitempty"`
 	PromoteAfterOmitted       int                                  `json:"promote_after_omitted,omitempty"`
@@ -151,6 +151,13 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		ConflictDigestOmitted:    len(digestCandidates),
 		ReadyResolutions:         nil,
 		ReadyResolutionsOmitted:  len(readyCandidates),
+	}
+
+	if out.SiblingsUnread != nil {
+		unread := *out.SiblingsUnread
+		results, omitted := capHandleList(unread.Results)
+		unread.Results, unread.More = results, unread.More+omitted
+		proj.SiblingsUnread = &unread
 	}
 
 	applySpillRefs := func(cand OverlayToolResult) OverlayToolResult {
@@ -387,24 +394,7 @@ func refitOverlayToolResult(proj OverlayToolResult) OverlayToolResult {
 			proj.Changed = cp
 		}
 	}
-	for len(proj.OverlapOverlayIDs) > 0 && !fits(proj) {
-		proj.OverlapOverlayIDs = proj.OverlapOverlayIDs[:len(proj.OverlapOverlayIDs)-1]
-		proj.OverlapOverlayIDsOmitted++
-	}
-	for len(proj.BlockedBy) > 0 && !fits(proj) {
-		proj.BlockedBy = proj.BlockedBy[:len(proj.BlockedBy)-1]
-		proj.BlockedByOmitted++
-	}
-	for len(proj.PromoteAfter) > 0 && !fits(proj) {
-		proj.PromoteAfter = proj.PromoteAfter[:len(proj.PromoteAfter)-1]
-		proj.PromoteAfterOmitted++
-	}
-	if proj.SourceEvidence != nil && !fits(proj) {
-		for len(proj.SourceEvidence.EvidenceRefs) > 0 && !fits(proj) {
-			proj.SourceEvidence.EvidenceRefs = proj.SourceEvidence.EvidenceRefs[:len(proj.SourceEvidence.EvidenceRefs)-1]
-			proj.SourceEvidenceRefsOmitted++
-		}
-	}
+	proj = shrinkPriority1ToFit(proj, func(p OverlayToolResult) OverlayToolResult { return p })
 	for len(proj.Error) > 64 && !fits(proj) {
 		proj.Error = runeclamp.Clamp(proj.Error, len(proj.Error)/2)
 	}
@@ -428,6 +418,12 @@ func shrinkPriority1ToFit(proj OverlayToolResult, applySpill func(OverlayToolRes
 	}
 	if fits(proj) {
 		return proj
+	}
+	if unread := proj.SiblingsUnread; unread != nil {
+		for len(unread.Results) > 0 && !fits(proj) {
+			unread.Results = unread.Results[:len(unread.Results)-1]
+			unread.More++
+		}
 	}
 	for len(proj.OverlapOverlayIDs) > 0 && !fits(proj) {
 		proj.OverlapOverlayIDs = proj.OverlapOverlayIDs[:len(proj.OverlapOverlayIDs)-1]
