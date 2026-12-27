@@ -176,109 +176,120 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 				SettleBudget: time.Millisecond,
 			})
 
-			switch relation {
-			case "source_lines":
-				rows, gaps, err := readers.SourceLines(ctx, recordrelations.Request{})
-				testutil.FailErr(t, "SourceLines", err)
-				if len(gaps) != 0 {
-					t.Fatalf("SourceLines gaps = %+v, want none", gaps)
-				}
-				if !fired.Load() {
-					t.Fatal("concurrent update hook did not fire")
-				}
-				if len(rows) != 2 {
-					t.Fatalf("SourceLines rows = %+v, want 2 v1 rows (one per file)", rows)
-				}
-				for _, r := range rows {
-					if r.Actor != string(sourceledger.ActorUser) || r.StartLine != 1 || r.EndLine != 1 {
-						t.Fatalf("SourceLines mixed state row = %+v, want consistent v1 user line 1..1", r)
-					}
-				}
-				afterRows, _, err := readers.SourceLines(ctx, recordrelations.Request{})
-				testutil.FailErr(t, "SourceLines after update", err)
-				if len(afterRows) != 4 {
-					t.Fatalf("SourceLines after update = %d rows, want 4", len(afterRows))
-				}
-
-			case "source_files":
-				rows, gaps, err := readers.SourceFiles(ctx, recordrelations.Request{})
-				testutil.FailErr(t, "SourceFiles", err)
-				if len(gaps) != 0 {
-					t.Fatalf("SourceFiles gaps = %+v, want none", gaps)
-				}
-				if !fired.Load() {
-					t.Fatal("concurrent update hook did not fire")
-				}
-				if len(rows) != 2 {
-					t.Fatalf("SourceFiles rows = %+v, want 2 files", rows)
-				}
-				for _, r := range rows {
-					if r.ChangeCount != 1 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorUser) {
-						t.Fatalf("SourceFiles mixed state row = %+v, want consistent v1 count=1 actor=user", r)
-					}
-				}
-				afterRows, _, err := readers.SourceFiles(ctx, recordrelations.Request{})
-				testutil.FailErr(t, "SourceFiles after update", err)
-				for _, r := range afterRows {
-					if r.ChangeCount != 2 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorYou) {
-						t.Fatalf("SourceFiles after update row = %+v, want count=2 actor=you", r)
-					}
-				}
-
-			case "source_changes":
-				rows, gaps, err := readers.SourceChanges(ctx, recordrelations.Request{})
-				testutil.FailErr(t, "SourceChanges", err)
-				if len(gaps) != 0 {
-					t.Fatalf("SourceChanges gaps = %+v, want none", gaps)
-				}
-				if !fired.Load() {
-					t.Fatal("concurrent update hook did not fire")
-				}
-				if len(rows) != 2 {
-					t.Fatalf("SourceChanges rows = %d, want 2 v1 effects", len(rows))
-				}
-				for _, r := range rows {
-					if r.Actor != string(sourceledger.ActorUser) {
-						t.Fatalf("SourceChanges mixed state row = %+v, want user", r)
-					}
-				}
-				afterRows, _, err := readers.SourceChanges(ctx, recordrelations.Request{})
-				testutil.FailErr(t, "SourceChanges after update", err)
-				if len(afterRows) != 4 {
-					t.Fatalf("SourceChanges after update = %d, want 4", len(afterRows))
-				}
-
-			case "source_diff":
-				rows, gaps, err := readers.SourceDiff(ctx, recordrelations.Request{
-					Equal: map[string]any{
-						"path":            "a.txt",
-						"base_version_id": sourcerelations.VersionSelectorBaseline,
-						"head_version_id": sourcerelations.VersionSelectorHead,
-					},
-				})
-				testutil.FailErr(t, "SourceDiff", err)
-				if len(gaps) != 0 {
-					t.Fatalf("SourceDiff gaps = %+v, want none", gaps)
-				}
-				if !fired.Load() {
-					t.Fatal("concurrent update hook did not fire")
-				}
-				if len(rows) != 1 || rows[0].Text != "a-v1" || rows[0].Actor == nil || *rows[0].Actor != string(sourceledger.ActorUser) {
-					t.Fatalf("SourceDiff rows = %+v, want single v1 user line", rows)
-				}
-				afterRows, _, err := readers.SourceDiff(ctx, recordrelations.Request{
-					Equal: map[string]any{
-						"path":            "a.txt",
-						"base_version_id": sourcerelations.VersionSelectorBaseline,
-						"head_version_id": sourcerelations.VersionSelectorHead,
-					},
-				})
-				testutil.FailErr(t, "SourceDiff after update", err)
-				if len(afterRows) != 2 || afterRows[1].Text != "a-v2" {
-					t.Fatalf("SourceDiff after update = %+v, want 2 lines ending with a-v2", afterRows)
-				}
-			}
+			assertRelationConsistentState(t, ctx, readers, relation, &fired)
 		})
+	}
+}
+
+func assertRelationConsistentState(
+	t *testing.T,
+	ctx context.Context,
+	readers *recordrelations.Readers,
+	relation string,
+	fired *atomic.Bool,
+) {
+	t.Helper()
+	switch relation {
+	case "source_lines":
+		rows, gaps, err := readers.SourceLines(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "SourceLines", err)
+		if len(gaps) != 0 {
+			t.Fatalf("SourceLines gaps = %+v, want none", gaps)
+		}
+		if !fired.Load() {
+			t.Fatal("concurrent update hook did not fire")
+		}
+		if len(rows) != 2 {
+			t.Fatalf("SourceLines rows = %+v, want 2 v1 rows (one per file)", rows)
+		}
+		for _, r := range rows {
+			if r.Actor != string(sourceledger.ActorUser) || r.StartLine != 1 || r.EndLine != 1 {
+				t.Fatalf("SourceLines mixed state row = %+v, want consistent v1 user line 1..1", r)
+			}
+		}
+		afterRows, _, err := readers.SourceLines(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "SourceLines after update", err)
+		if len(afterRows) != 4 {
+			t.Fatalf("SourceLines after update = %d rows, want 4", len(afterRows))
+		}
+
+	case "source_files":
+		rows, gaps, err := readers.SourceFiles(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "SourceFiles", err)
+		if len(gaps) != 0 {
+			t.Fatalf("SourceFiles gaps = %+v, want none", gaps)
+		}
+		if !fired.Load() {
+			t.Fatal("concurrent update hook did not fire")
+		}
+		if len(rows) != 2 {
+			t.Fatalf("SourceFiles rows = %+v, want 2 files", rows)
+		}
+		for _, r := range rows {
+			if r.ChangeCount != 1 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorUser) {
+				t.Fatalf("SourceFiles mixed state row = %+v, want consistent v1 count=1 actor=user", r)
+			}
+		}
+		afterRows, _, err := readers.SourceFiles(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "SourceFiles after update", err)
+		for _, r := range afterRows {
+			if r.ChangeCount != 2 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorYou) {
+				t.Fatalf("SourceFiles after update row = %+v, want count=2 actor=you", r)
+			}
+		}
+
+	case "source_changes":
+		rows, gaps, err := readers.SourceChanges(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "SourceChanges", err)
+		if len(gaps) != 0 {
+			t.Fatalf("SourceChanges gaps = %+v, want none", gaps)
+		}
+		if !fired.Load() {
+			t.Fatal("concurrent update hook did not fire")
+		}
+		if len(rows) != 2 {
+			t.Fatalf("SourceChanges rows = %d, want 2 v1 effects", len(rows))
+		}
+		for _, r := range rows {
+			if r.Actor != string(sourceledger.ActorUser) {
+				t.Fatalf("SourceChanges mixed state row = %+v, want user", r)
+			}
+		}
+		afterRows, _, err := readers.SourceChanges(ctx, recordrelations.Request{})
+		testutil.FailErr(t, "SourceChanges after update", err)
+		if len(afterRows) != 4 {
+			t.Fatalf("SourceChanges after update = %d, want 4", len(afterRows))
+		}
+
+	case "source_diff":
+		rows, gaps, err := readers.SourceDiff(ctx, recordrelations.Request{
+			Equal: map[string]any{
+				"path":            "a.txt",
+				"base_version_id": sourcerelations.VersionSelectorBaseline,
+				"head_version_id": sourcerelations.VersionSelectorHead,
+			},
+		})
+		testutil.FailErr(t, "SourceDiff", err)
+		if len(gaps) != 0 {
+			t.Fatalf("SourceDiff gaps = %+v, want none", gaps)
+		}
+		if !fired.Load() {
+			t.Fatal("concurrent update hook did not fire")
+		}
+		if len(rows) != 1 || rows[0].Text != "a-v1" || rows[0].Actor == nil || *rows[0].Actor != string(sourceledger.ActorUser) {
+			t.Fatalf("SourceDiff rows = %+v, want single v1 user line", rows)
+		}
+		afterRows, _, err := readers.SourceDiff(ctx, recordrelations.Request{
+			Equal: map[string]any{
+				"path":            "a.txt",
+				"base_version_id": sourcerelations.VersionSelectorBaseline,
+				"head_version_id": sourcerelations.VersionSelectorHead,
+			},
+		})
+		testutil.FailErr(t, "SourceDiff after update", err)
+		if len(afterRows) != 2 || afterRows[1].Text != "a-v2" {
+			t.Fatalf("SourceDiff after update = %+v, want 2 lines ending with a-v2", afterRows)
+		}
 	}
 }
 
