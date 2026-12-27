@@ -261,9 +261,8 @@ type Prepared struct {
 	// execution records the pinned file inputs.
 	execution          string
 	saveWorktreeDrafts func(context.Context) error
-	// request and nested let git bisect run dispatch its check as a child.
+	// The request carries the directory frame for git bisect run.
 	request commandprogram.OperationRequest
-	nested  commandprogram.NestedCommand
 }
 
 // Prepare binds a reached Git command through the catalog grammar and its
