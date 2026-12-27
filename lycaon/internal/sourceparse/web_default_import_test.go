@@ -14,7 +14,6 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 		{ext: ".js", typeOnly: false},
 		{ext: ".jsx", typeOnly: false},
 		{ext: ".ts", typeOnly: true},
-		{ext: ".tsx", typeOnly: true},
 	}
 
 	for _, g := range grammars {

@@ -261,6 +261,10 @@ func (d *document) defaultExports() []binding {
 		if decl <= 0 || d.unit.next[decl] != 0 {
 			return nil
 		}
+		declKind := d.unit.nodes[decl].Kind
+		if (declKind != "function_declaration" && declKind != "class_declaration") || d.unit.field(decl, "name") <= 0 {
+			return nil
+		}
 		b, ok := d.definitions[decl]
 		if !ok || b.name == "" || (b.kind != "function" && b.kind != "class") {
 			return nil
