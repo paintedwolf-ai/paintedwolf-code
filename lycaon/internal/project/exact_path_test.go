@@ -114,7 +114,7 @@ func TestAttachAndLookupRefuseWhitespaceFolderAndCompareExact(t *testing.T) {
 	// Exact comparison helpers still distinguish work from work  without trimming.
 	spacedProject := Project{
 		ID:    "proj-spaced",
-		Roots: []Root{{ID: "r1", Path: wantSpaced, Kind: RootKindProject, IsPrimary: true}},
+		Roots: []Root{{ID: "r1", Path: wantSpaced, Kind: RootKindAttached, IsPrimary: true}},
 	}
 	if paths := RootPaths(&spacedProject); len(paths) != 1 || paths[0] != wantSpaced {
 		t.Fatalf("RootPaths = %q, want [%q]", paths, wantSpaced)

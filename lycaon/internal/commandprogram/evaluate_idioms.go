@@ -295,6 +295,9 @@ func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
 		if err != nil {
 			return err
 		}
+		if f.state.latch.Contained() {
+			return ErrConsumerClosed
+		}
 		return &AdmissionStoppedError{Stop: stop}
 	}
 	return err
