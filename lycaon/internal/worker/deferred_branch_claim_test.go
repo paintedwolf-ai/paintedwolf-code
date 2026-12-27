@@ -206,7 +206,7 @@ func TestUnreadableWorkspaceKindFailsCompletion(t *testing.T) {
 		if err != nil {
 			t.Fatalf("EnqueueWithProjectID: %v", err)
 		}
-		if _, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '{bad' WHERE id = ?`, id); err != nil {
+		if _, err := q.store.db.ExecContext(t.Context(), `UPDATE worker_jobs SET scope_json = '[]' WHERE id = ?`, id); err != nil {
 			t.Fatalf("corrupt scope_json: %v", err)
 		}
 		task, ok := q.store.getTask(t.Context(), id)
