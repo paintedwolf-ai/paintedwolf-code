@@ -63,7 +63,7 @@ func (d presenceDrafts) ReadyFiles(ctx context.Context, jobID string) ([]agentpr
 // false for a branch file whose bytes still match the primary file, which
 // promotion would not change.
 func (d presenceDrafts) changedLines(ctx context.Context, task *api.WorkerTask, promote worker.PromoteRoots, rootID, scopeRel string, file *agentpresence.DraftFile) bool {
-	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(task, rootID, scopeRel)
+	primaryBytes, branchBytes, branchPresent, err := promote.ReadPairBytesAt(ctx, task, rootID, scopeRel)
 	if err == nil && branchPresent && primaryBytes != nil && bytes.Equal(primaryBytes, branchBytes) {
 		return false
 	}

@@ -72,12 +72,12 @@ func TestReadPairBytesAtResolvesStructuredIdentity(t *testing.T) {
 	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branchRoot}, WorkspaceRootID: "secondary-id"}
 	promote := PromoteRoots{Roots: roots, BranchRoot: branchRoot, ActiveRootID: "secondary-id"}
 
-	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(task, "secondary-id", "notes.md")
+	primaryBytes, branchBytes, present, err := promote.ReadPairBytesAt(t.Context(), task, "secondary-id", "notes.md")
 	testutil.FailErr(t, "ReadPairBytesAt docs", err)
 	if !present || string(primaryBytes) != "docs primary\n" || string(branchBytes) != "docs branch\n" {
 		t.Fatalf("docs pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
 	}
-	primaryBytes, branchBytes, present, err = promote.ReadPairBytesAt(task, "primary-id", "notes.md")
+	primaryBytes, branchBytes, present, err = promote.ReadPairBytesAt(t.Context(), task, "primary-id", "notes.md")
 	testutil.FailErr(t, "ReadPairBytesAt primary", err)
 	if present || string(primaryBytes) != "primary\n" || len(branchBytes) != 0 {
 		t.Fatalf("primary pair = (%q, %q, %v)", primaryBytes, branchBytes, present)

@@ -3,7 +3,6 @@ package worker
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -36,8 +35,7 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 		return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 	}
 	rel = projectroot.BaselineDisplayPath(promote.Roots, identity.RootID, identity.ScopeRel)
-	primaryAbs, branchAbs := identity.Primary, identity.Branch
-	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(primaryAbs)
+	primaryBytes, primaryExists, primaryMode, err := readOptionalPromoteFile(identity.Primary)
 	if err != nil {
 		return promotePathVerdict{
 			isConflict: true,
@@ -48,13 +46,12 @@ func assessPromotePath3Way(ctx context.Context, promote PromoteRoots, task *api.
 	defer func() {
 		out.primary = promotePrimarySnapshot{content: primaryBytes, exists: primaryExists, mode: primaryMode}
 	}()
-	branchAvailable := session.OverlayWorkspaceAvailable(task)
+	branchAvailable := task.WorkspaceOverlayPath != "" || session.OverlayWorkspaceAvailable(task)
 	var branchBytes []byte
-	branchPresent := false
+	var branchPresent bool
 	if branchAvailable {
-		branchBytes, err = readPromoteFile(branchAbs)
-		branchPresent = err == nil
-		if err != nil && !os.IsNotExist(err) {
+		branchBytes, branchPresent, err = promote.resultBytes(ctx, task, identity)
+		if err != nil {
 			return promotePathVerdict{isConflict: true, conflict: PromoteConflict{Path: rel, Reason: promoteReasonUnreadable}}
 		}
 	}

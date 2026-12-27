@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -35,7 +37,7 @@ func PromoteRootsForTask(task *api.WorkerTask, roots []projectroot.RootRef) Prom
 }
 
 // ReadPairBytes loads exact primary and branch bytes for a qualified promote path.
-func (p PromoteRoots) ReadPairBytes(task *api.WorkerTask, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
+func (p PromoteRoots) ReadPairBytes(ctx context.Context, task *api.WorkerTask, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
 	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" {
 		return nil, nil, false, nil
@@ -44,12 +46,12 @@ func (p PromoteRoots) ReadPairBytes(task *api.WorkerTask, qualifiedPath string) 
 	if err != nil {
 		return nil, nil, false, err
 	}
-	return p.ReadPairBytesAt(task, id.RootID, id.ScopeRel)
+	return p.ReadPairBytesAt(ctx, task, id.RootID, id.ScopeRel)
 }
 
 // ReadPairBytesAt loads exact primary and branch bytes for a structured root
 // identity without re-resolving display strings.
-func (p PromoteRoots) ReadPairBytesAt(task *api.WorkerTask, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
+func (p PromoteRoots) ReadPairBytesAt(ctx context.Context, task *api.WorkerTask, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
 	id, err := p.identityAt(task, rootID, scopeRel)
 	if err != nil {
 		return nil, nil, false, err
@@ -58,16 +60,43 @@ func (p PromoteRoots) ReadPairBytesAt(task *api.WorkerTask, rootID, scopeRel str
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, false, err
 	}
-	branchData, branchErr := readPromoteFile(id.Branch)
-	switch {
-	case branchErr == nil:
-		branchPresent = true
-	case os.IsNotExist(branchErr):
-		branchPresent = false
-	default:
-		return nil, nil, false, branchErr
+	branchData, present, err := p.resultBytes(ctx, task, id)
+	return primaryData, branchData, present, err
+}
+
+// A capture records changes only. A missing entry is not a deletion.
+func (p PromoteRoots) resultBytes(ctx context.Context, task *api.WorkerTask, id promoteIdentity) ([]byte, bool, error) {
+	if task.WorkspaceOverlayPath == "" {
+		data, err := readPromoteFile(id.Branch)
+		if os.IsNotExist(err) {
+			return nil, false, nil
+		}
+		return data, err == nil, err
 	}
-	return primaryData, branchData, branchPresent, nil
+	blobs := workspacebaseline.ContentStore(task.WorkspaceOverlayPath)
+	overlay, err := workspacebaseline.Open(ctx, task.WorkspaceOverlayPath, blobs)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = overlay.Close() }()
+	file, found, err := overlay.LookupIdentity(ctx, p.Roots, id.RootID, id.ScopeRel)
+	if err != nil {
+		return nil, false, err
+	}
+	if !found {
+		return nil, false, fmt.Errorf("path %q absent from worker capture", id.ScopeRel)
+	}
+	if file.Deleted {
+		return nil, false, nil
+	}
+	if file.Opaque || file.SHA256 == "" {
+		return nil, false, fmt.Errorf("no captured regular file for %q", id.ScopeRel)
+	}
+	var body bytes.Buffer
+	if err := blobs.CopySHA(ctx, file.SHA256, &body); err != nil {
+		return nil, false, err
+	}
+	return body.Bytes(), true, nil
 }
 
 // promoteIdentity is the structured location of one promote path: the root it

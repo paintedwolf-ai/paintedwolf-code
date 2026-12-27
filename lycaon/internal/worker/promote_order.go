@@ -94,13 +94,13 @@ func computePathPromoteOrder(
 	}
 	for _, id := range siblingIDs {
 		other := siblings[id]
-		if other == nil || other.WorkspaceOverlayPath != "" || other.WorkspaceBaselinePath == "" {
+		if other == nil || other.WorkspaceBaselinePath == "" {
 			return tierAPathOrder(rel, siblingIDs)
 		}
 	}
 
 	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	_, branchRaw, branchPresent, err := promote.ReadPairBytes(task, rel)
+	_, branchRaw, branchPresent, err := promote.ReadPairBytes(ctx, task, rel)
 	if err != nil || !branchPresent {
 		return tierAPathOrder(rel, siblingIDs)
 	}
@@ -139,14 +139,14 @@ func computePathPromoteOrder(
 		}
 	}
 	blockedBy = idset.UnionSorted(nil, blockedBy)
+	if inconclusive {
+		return tierAPathOrder(rel, siblingIDs)
+	}
 	if len(blockedBy) > 0 {
 		out.Order = api.WorkerPromoteOrderCleanIfFirst
 		out.BlockedBy = blockedBy
 		out.PromoteOrderNote = "clean vs current primary; promote before the results in blocked_by or re-preview after they land"
 		return out
-	}
-	if inconclusive {
-		return tierAPathOrder(rel, siblingIDs)
 	}
 	out.PromoteOrderNote = "clean vs current primary; sibling order does not change outcome"
 	return out
@@ -173,20 +173,23 @@ func simulateCleanAfter(
 ) PromotePathOrder {
 	out := PromotePathOrder{Path: rel, Order: api.WorkerPromoteOrderIndependent}
 	promote := PromoteRootsForTask(task, svc.taskRootRefs(ctx, task))
-	primaryRaw, _, branchPresent, err := promote.ReadPairBytes(task, rel)
+	primaryRaw, _, branchPresent, err := promote.ReadPairBytes(ctx, task, rel)
 	if err != nil || !branchPresent {
-		return out
+		return tierAPathOrder(rel, siblingIDs)
 	}
 	primaryText, ok := openPromoteText(primaryRaw)
 	if !ok {
-		return out
+		return tierAPathOrder(rel, siblingIDs)
 	}
 	simulated := primaryText.content
 	var promoteAfter []string
 	for _, sibID := range siblingIDs {
 		sibTask := siblings[sibID]
 		sibVerdict, ok := siblingVerdictForPath(ctx, svc, sibTask, rel)
-		if !ok || sibVerdict.noop || sibVerdict.isConflict {
+		if !ok || sibVerdict.isConflict && sibVerdict.conflict.Reason == promoteReasonUnreadable {
+			return tierAPathOrder(rel, siblingIDs)
+		}
+		if sibVerdict.noop || sibVerdict.isConflict {
 			continue
 		}
 		simulated = sibVerdict.merged
@@ -217,7 +220,7 @@ func enrichAssessmentPromoteOrders(
 		return err
 	}
 	var baseline *workspacebaseline.Reader
-	if assessment.checkpointID == "" {
+	if task.WorkspaceBaselinePath != "" {
 		baseline, err = workspacebaseline.Open(ctx, task.WorkspaceBaselinePath, workspacebaseline.ContentStore(task.WorkspaceBaselinePath))
 		if err != nil {
 			return err
@@ -234,7 +237,7 @@ func enrichAssessmentPromoteOrders(
 		if conflict != nil {
 			conflict.OverlapJobIDs = ids
 		}
-		// Only a live baseline has a working tree that can be simulated.
+		// Three-way ordering requires the original baseline as well as both results.
 		order := tierAPathOrder(rel, ids)
 		if baseline != nil {
 			var verdict promotePathVerdict
