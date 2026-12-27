@@ -30223,6 +30223,10 @@ components:
           $ref: '#/components/schemas/WorkerResultDisposition'
         shelve_reason:
           type: string
+        changed:
+          type: boolean
+          x-go-pointer: true
+          description: Whether the round changed files. Absent when the result or its change history is unknown.
         checkpoint_id:
           type: string
           pattern: ^\S*$
