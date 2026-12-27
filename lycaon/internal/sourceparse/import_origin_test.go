@@ -5,18 +5,18 @@ import (
 	"testing"
 )
 
-func TestImportOriginsAndRelativeResolutionTable(t *testing.T) {
-	type layoutCase struct {
-		name           string
-		files          workspace
-		callerPath     string
-		wantImportRow  string
-		wantImportEdge int
-		wantCalls      int
-		wantImportGap  bool
-	}
+type importOriginLayoutCase struct {
+	name           string
+	files          workspace
+	callerPath     string
+	wantImportRow  string
+	wantImportEdge int
+	wantCalls      int
+	wantImportGap  bool
+}
 
-	cases := []layoutCase{
+func importOriginLayoutCases() []importOriginLayoutCase {
+	return []importOriginLayoutCase{
 		{
 			name: "other_file_left_out_python",
 			files: workspace{
@@ -137,8 +137,10 @@ func TestImportOriginsAndRelativeResolutionTable(t *testing.T) {
 			wantImportGap:  true,
 		},
 	}
+}
 
-	for _, tc := range cases {
+func TestImportOriginsAndRelativeResolutionTable(t *testing.T) {
+	for _, tc := range importOriginLayoutCases() {
 		for _, n := range []int{8, 32} {
 			t.Run(fmt.Sprintf("%s/%d", tc.name, n), func(t *testing.T) {
 				w := workspace{}
