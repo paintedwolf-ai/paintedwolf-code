@@ -193,7 +193,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
-	mergePaths, err := s.resolvePreviewMergePaths(ctx, jobID, task, paths, checkpointID)
+	mergePaths, scope, err := s.resolvePreviewMergePaths(ctx, jobID, task, paths, checkpointID)
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -221,31 +221,34 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	} else {
 		s.attachSourceEvidence(ctx, task, &out, entries)
 	}
+	if scope == fileSelection && s.Reconcile != nil && !sameReviewedTargets(s.reviews.get(jobID), assessment.checkpointPreview) {
+		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
+	}
 	s.reviews.replace(jobID, assessment.checkpointPreview)
-	s.recordPromoteOutput(ctx, sessionID, jobID, &out)
+	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil
 }
 
-func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, paths []string, checkpointID string) ([]string, error) {
+func (s *MergeService) resolvePreviewMergePaths(ctx context.Context, jobID string, task *api.WorkerTask, paths []string, checkpointID string) ([]string, promoteScope, error) {
 	roots := s.taskRootRefs(ctx, task)
 	changed, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
 	if err != nil {
-		return nil, err
+		return nil, fileSelection, err
 	}
 	mergePaths := changed
 	if len(paths) > 0 {
 		validated, err := validatePromotePaths(task, roots, changed, unionPromotePaths(paths))
 		if err != nil {
-			return nil, err
+			return nil, fileSelection, err
 		}
 		mergePaths = validated
 	}
 	if len(mergePaths) == 0 {
 		sample, _ := BoundRejectPathList(changed)
-		return nil, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
+		return nil, fileSelection, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": jobID, "remaining_overlay_paths": sample})
 	}
-	return mergePaths, nil
+	return mergePaths, scopeOfPaths(changed, mergePaths), nil
 }
 
 func (s *MergeService) overlayMessages(ctx context.Context, task *api.WorkerTask) []api.Message {

@@ -71,7 +71,7 @@ func TestMergeResultNamesOverlapsByHandle(t *testing.T) {
 		PathStatus:    []api.WorkerPromotePathStatus{{Path: "shared", PromoteOrder: api.WorkerPromoteOrderCleanIfFirst, BlockedBy: []string{"broken"}}},
 		Rebased:       []api.OverlayRebaseOutcome{{OverlayID: "job-1", Status: api.WorkerMergeStatusRebasing}},
 	}
-	s.recordPromoteOutput(t.Context(), "parent", "chosen", &out)
+	s.recordPromoteOutput(t.Context(), "parent", "chosen", &out, wholeResult)
 	if !slices.Equal(out.OverlapOverlayIDs, []string{"result-1"}) {
 		t.Fatalf("overlaps = %v", out.OverlapOverlayIDs)
 	}
@@ -182,7 +182,7 @@ func TestMergeResultRequiresCompatiblePathOrders(t *testing.T) {
 				assessment.OverlapJobIDs = append(assessment.OverlapJobIDs, "two")
 			}
 			testutil.FailErr(t, "prepare merge result", fillMergeResult(t.Context(), &result, assessment, promoteOutputOpts{}))
-			settlePromoteOrder(&result)
+			settlePromoteOrder(&result, wholeResult)
 			if result.PromoteOrder != api.WorkerPromoteOrderSequential || len(result.PromoteAfter)+len(result.BlockedBy) != 0 {
 				t.Fatalf("orders %+v gave %+v", orders, result)
 			}

@@ -36,12 +36,12 @@ func (s *MergeService) registerReconcilePaths(sessionID string, assessment Promo
 	}
 }
 
-func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID string, out *api.WorkerMergeResult) {
+func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID string, out *api.WorkerMergeResult, scope promoteScope) {
 	if s == nil || out == nil {
 		return
 	}
 	handles := s.resolveOverlaps(ctx, out)
-	settlePromoteOrder(out)
+	settlePromoteOrder(out, scope)
 	// The plan addresses jobs. The tool and its spill address settled results.
 	jobs := *out
 	handles.nameOverlaps(out)
@@ -51,10 +51,15 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	if s.Reconcile == nil {
 		return
 	}
+	if scope == fileSelection && out.SiblingsUnread != nil {
+		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
+	}
 	if rows := promotionstate.NormalizePromotePathStatusRows(jobs.PathStatus); len(rows) > 0 {
 		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows)
 	}
-	s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, &jobs)
+	if scope == wholeResult {
+		s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, &jobs)
+	}
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
