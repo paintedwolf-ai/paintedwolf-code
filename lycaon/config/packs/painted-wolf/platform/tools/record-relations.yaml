@@ -609,6 +609,7 @@ relations:
       - { field: api.CodeScan.findings_count, column: finding_count }
       - { field: api.CodeScan.findings_by_level, column: severity }
       - { field: toolapi.ScanPackPerScan.scanner_id, column: scanner }
+      - { field: toolapi.ScanPackPerScan.root_id, drop: related }
       - { field: toolapi.ScanPackPerScan.categories, drop: related }
       - { field: toolapi.ScanPackPerScan.status, column: state }
       - { field: toolapi.ScanPackPerScan.findings_count, column: finding_count }
@@ -634,6 +635,8 @@ relations:
       - { field: toolapi.ScanPackToolResult.scan_ids, column: scan_id }
       - { field: toolapi.ScanPackToolResult.per_scan, column: scanner }
       - { field: toolapi.ScanPackToolResult.status, drop: derived }
+      - { field: toolapi.ScanPackToolResult.coverage_status, drop: derived }
+      - { field: toolapi.ScanPackToolResult.uncovered_roots, drop: related }
       - { field: toolapi.ScanPackToolResult.findings_count, column: finding_count }
       - { field: toolapi.ScanPackToolResult.guidance_preview, drop: prose }
       - { field: toolapi.ScanPackToolResult.findings_stored, drop: derived }

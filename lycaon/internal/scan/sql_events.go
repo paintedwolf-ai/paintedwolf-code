@@ -26,10 +26,10 @@ type scanEventOutbox interface {
 // The innermost attached root determines the event's project.
 func (s *transactions) emitScanTx(ctx context.Context, tx *sql.Tx, id string) error {
 	qtx := s.queries.WithTx(tx)
-	if err := refreshAssessmentRollups(ctx, qtx, id); err != nil {
+	if err := refreshAssessmentRollups(ctx, tx, qtx, s.series, id); err != nil {
 		return err
 	}
-	if err := refreshBoardComparisons(ctx, qtx, id); err != nil {
+	if err := refreshBoardComparisons(ctx, tx, qtx, s.series, id); err != nil {
 		return err
 	}
 	row, err := qtx.GetCodeScan(ctx, id)
