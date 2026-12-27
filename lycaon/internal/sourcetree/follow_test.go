@@ -146,6 +146,9 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 		testutil.FailErr(t, "mkdir b", os.Mkdir(filepath.Join(root.Path, name), 0o700))
 		testutil.FailErr(t, "open b", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: name}, Disclosure: Disclosure{Open: true}}))
 	}
+	overDir := filepath.Join(root.Path, "c-over")
+	testutil.FailErr(t, "mkdir c-over", os.Mkdir(overDir, 0o700))
+	testutil.FailErr(t, "open c-over", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: "c-over"}, Disclosure: Disclosure{Open: true}}))
 	shown := captureForTest(t, view)
 
 	// Rows 0..199: "." plus a-000..a-198 (200 folders); 312 + 200 = 512.
@@ -186,13 +189,10 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 		testutil.FailErr(t, "mkdir extra holder", os.Mkdir(dir, 0o700))
 		holderPaths = append(holderPaths, dir)
 	}
-	testutil.FailErr(t, "unfollow pane before refill", func() error { view.Unfollow("pane"); return nil }())
+	view.Unfollow("pane")
 	if res := holder.Follow(holderPaths); len(res.Missed) != 0 {
 		t.Fatalf("refill holder missed: %v", res.Missed)
 	}
-	overDir := filepath.Join(root.Path, "c-over")
-	testutil.FailErr(t, "mkdir c-over", os.Mkdir(overDir, 0o700))
-	testutil.FailErr(t, "open c-over", view.Disclose(t.Context(), nil, IntentEntry{Address: Address{Root: root.ID, Path: "c-over"}, Disclosure: Disclosure{Open: true}}))
 	shownOver := captureForTest(t, view)
 	testutil.FailErr(t, "write in overflow folder", os.WriteFile(filepath.Join(overDir, "once"), nil, 0o600))
 	_, extentOver := shownOver.Revision()
