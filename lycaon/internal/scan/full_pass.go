@@ -250,6 +250,7 @@ func (s *FullPassStore) MemberObligations(ctx context.Context, passID, canonical
 			out = append(out, FullPassMemberObligation{
 				PassID:        row.PassID,
 				CanonicalPath: row.CanonicalPath,
+				ScannerID:     row.ScannerID,
 				Trigger:       api.ScanTrigger(row.Trigger),
 				State:         FullPassObligationCorrupt,
 				CorruptErr:    corruptErr,
@@ -321,7 +322,7 @@ func (s *FullPassStore) OwedPassesForPath(ctx context.Context, canonicalPath str
 			PutBack:    ob.State == FullPassObligationPutBack,
 			CorruptErr: ob.CorruptErr,
 		}
-		if ob.ScannerID != "" {
+		if ob.CorruptErr == nil && ob.ScannerID != "" {
 			entry.Scanners = []string{ob.ScannerID}
 		}
 		out = append(out, entry)
