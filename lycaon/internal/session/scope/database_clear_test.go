@@ -41,6 +41,13 @@ func (s *clearTestStore) GetWorktreeBinding(context.Context, string) (*store.Wor
 	return nil, false, nil
 }
 
+func (s *clearTestStore) ResolveEffectiveMode(_ context.Context, id string) (store.RootAuthority, error) {
+	if id != s.sess.ID {
+		return store.RootAuthority{}, store.ErrSessionNotFound
+	}
+	return store.RootAuthority{RootSessionID: s.sess.ID, Mode: s.sess.Mode}, nil
+}
+
 func (s *clearTestStore) WorkAreas(_ context.Context, rootID string) ([]scratch.WorkArea, error) {
 	if rootID != "" && rootID != s.sess.ID {
 		return nil, nil
