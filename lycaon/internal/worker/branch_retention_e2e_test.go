@@ -541,8 +541,6 @@ func TestUnfinishedMaterializedWorkerGitAndEditsSurviveRelocatedArchiveWithTrunk
 	restoredGit, err := workspace.OpenPrivateGit(manager.BranchBase())
 	testutil.FailErr(t, "open restored private Git", err)
 	restored.Branches.SetWorkerWorkspaceManager(manager.WithPrivateGit(restoredGit))
-	coordinator := openFixtureRecovery(t, manager.BranchBase())
-	manager.WithRecovery(coordinator)
 	_, err = manager.RecoverWorkerViews(ctx)
 	testutil.FailErr(t, "startup recovery with original host and trunk absent", err)
 
@@ -590,6 +588,7 @@ func openEngineRecovery(t *testing.T, stateRoot string, privateGit *privategit.M
 	testutil.FailErr(t, "open checkpoint store", err)
 	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
 		RootDir: filepath.Join(root, "state"), CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
+		ProcessCtrl: recovery.RecordedProcessController{},
 	})
 	testutil.FailErr(t, "open coordinator", err)
 	return coordinator
