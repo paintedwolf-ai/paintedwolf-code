@@ -75,7 +75,7 @@ func (m *Loop) Build() loopwake.LoopDeps {
 				}
 			}
 			slog.InfoContext(ctx, "workflow wake requesting a turn", "session_id", wake.SessionID, "wake", wake.Wake, "inform", wake.Inform)
-			if wake.WorkflowRelease {
+			if wake.AfterApprovalCancel {
 				return m.Submissions.WorkflowReleaseWake(ctx, wake.SessionID)
 			}
 			return m.Submissions.LoopWake(ctx, wake.SessionID)

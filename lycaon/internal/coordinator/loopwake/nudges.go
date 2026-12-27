@@ -77,8 +77,12 @@ func (l *Nudges) ResumeWorkflow(ctx context.Context, sessionID string, inform an
 
 // WakeWorkflowPhase wakes the coordinator for a newly entered workflow phase
 // with its typed phase-entry envelope and workflow-release semantics.
-func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID string, env anchor.Envelope) {
-	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{wake: anchor.PhaseAdvanced, env: env}, true)
+func (l *Nudges) WakeWorkflowPhase(ctx context.Context, sessionID string, env anchor.Envelope, afterApprovalCancel bool) {
+	_ = l.nudgeNow(context.WithoutCancel(ctx), sessionID, pendingLoopWake{
+		wake:                anchor.PhaseAdvanced,
+		env:                 env,
+		afterApprovalCancel: afterApprovalCancel,
+	}, true)
 }
 
 // RunWatchWake records a watch's existing admission path without queuing a second turn.
@@ -228,7 +232,7 @@ func (l *Nudges) deliverNudge(ctx context.Context, sessionID string, pending pen
 	if wake == anchor.WorkerTaskFinished && l.Deliveries.retainBatchCompletion(sessionID, pending) {
 		return
 	}
-	blocked := !pending.workflowRelease && l.Turns.hostTurnBlocked(ctx, sessionID)
+	blocked := !pending.afterApprovalCancel && l.Turns.hostTurnBlocked(ctx, sessionID)
 	// A wake about a running worker is actionable while its job runs.
 	perJobWake := strings.TrimSpace(completingJobID) != "" || anchor.AboutRunningWorker(wake)
 	if !perJobWake {
@@ -512,7 +516,7 @@ func (l *Nudges) schedulePendingDrain(ctx context.Context, sessionID string, pos
 		l.drainPending(ctx, sessionID, postTurn)
 	})
 }
-// HasReadyWorkflowRelease reports whether a workflow-release wake sits ready at
+// HasReadyWorkflowRelease reports whether a post-approval wake sits ready at
 // the head of sessionID's pending queue.
 func (l *Nudges) HasReadyWorkflowRelease(sessionID string) bool {
 	if l == nil {
@@ -523,7 +527,7 @@ func (l *Nudges) HasReadyWorkflowRelease(sessionID string) bool {
 		return false
 	}
 	next, ready := value.(*sessionNudgeQueue).peek()
-	return ready && next.workflowRelease
+	return ready && next.afterApprovalCancel
 }
 
 func (l *Nudges) HasPendingLoopWakes(sessionID string) bool {

@@ -34,7 +34,7 @@ type Journal struct {
 	Commands    CommandReceipts
 	Vars        ScaffoldReader
 	Directories ProjectDirectories
-	Reconcile   func(context.Context, string) (*api.WorkflowRun, error)
+	Reconcile   func(context.Context, string, string) (*api.WorkflowRun, error)
 }
 
 // CancelCommandPayload is the shared receipt payload for single-run and tree cancellations.
@@ -158,7 +158,7 @@ func (m *Journal) ReplayAndReconcile(
 	if m.Reconcile == nil || replayed == nil {
 		return replayed, true, nil
 	}
-	reconciled, recErr := m.Reconcile(FollowUpContext(ctx), replayed.ID)
+	reconciled, recErr := m.Reconcile(FollowUpContext(ctx), replayed.ID, kind)
 	if recErr != nil {
 		return replayed, true, recErr
 	}

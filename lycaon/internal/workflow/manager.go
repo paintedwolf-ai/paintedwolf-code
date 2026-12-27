@@ -116,7 +116,7 @@ func NewManager(store *runstate.Repository, sessions *sessionstore.Repositories,
 	manager.Recovery.Requests = manager.Requests
 	manager.Recovery.Approvals = manager.Approvals
 	manager.Children = &Children{Runs: store.Runs, Starts: store.Starts, Sessions: sessions.Sessions, Resolver: &manager.Resolver, Vars: vars, Journal: journal, Blueprints: manager.Blueprints, Approvals: manager.Approvals, Phases: manager.Phases, Entries: entries, Publication: manager.Publication, Cleanup: cleanup, Requests: manager.Requests}
-	journal.Reconcile = manager.Children.ReconcileRun
+	journal.Reconcile = manager.Children.ReconcileCommandReplay
 	manager.Approvals.Settlement = manager.Children
 	manager.Starts.Settlement = manager.Children
 	manager.Requests.Settlement = manager.Children

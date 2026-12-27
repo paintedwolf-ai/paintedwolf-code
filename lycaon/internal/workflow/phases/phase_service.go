@@ -27,15 +27,17 @@ type PhaseFeedback interface {
 // AdvanceOptions scopes single-call reconciliation behavior without placing
 // per-call flags into context.Context where background work could inherit them.
 type AdvanceOptions struct {
-	InReconcile       bool
-	SuppressWake      bool
-	ActivatingInitial bool
+	InReconcile         bool
+	SuppressWake        bool
+	ActivatingInitial   bool
+	AfterApprovalCancel bool
 }
 
 type PhaseSettlement interface {
 	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
 	ReconcileInitial(context.Context, string) (*api.WorkflowRun, error)
 	WakePhase(context.Context, *api.WorkflowRun, string) error
+	WakePhaseAfterApproval(context.Context, *api.WorkflowRun, string) error
 }
 
 // Phases owns phase progression, gate admission, and committed entry effects.

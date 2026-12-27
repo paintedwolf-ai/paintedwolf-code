@@ -26,7 +26,7 @@ type Approvals struct {
 	Getter                  workflowblueprintfiles.Getter
 	Registry                *conditions.ConditionRegistry
 	Phases            *workflowphases.Service
-	Settlement        workflowphases.PhaseSettlement
+	Settlement        *Children
 	CancelSessionTurn func(sessionID string)
 }
 
@@ -60,7 +60,7 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	if matched {
 		actionoutcome.MarkReplay(ctx)
 		if m.Settlement != nil && (!target.Status.IsTerminal() || workflowdef.RunHasParent(target)) {
-			reconciled, recErr := m.Settlement.ReconcileRun(runstate.FollowUpContext(ctx), target.ID)
+			reconciled, recErr := m.Settlement.ReconcileAfterApproval(runstate.FollowUpContext(ctx), target.ID)
 			if recErr != nil {
 				return target, recErr
 			}
@@ -170,7 +170,7 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 		m.CancelSessionTurn(run.SessionID)
 	}
 	if m.Settlement != nil {
-		return m.Settlement.ReconcileRun(followUpCtx, runID)
+		return m.Settlement.ReconcileAfterApproval(followUpCtx, runID)
 	}
 	return m.Phases.TryAutoAdvance(followUpCtx, runID)
 }

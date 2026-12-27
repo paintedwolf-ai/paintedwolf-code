@@ -41,14 +41,14 @@ func (pending pendingLoopWake) actionableInput(sessionID string) HostWakeActiona
 	return HostWakeActionableInput{
 		SessionID: sessionID, RaisedAt: pending.raisedAt, Wake: pending.wake, Inform: pending.inform,
 		CompletingJobID: pending.completingJobID, Env: pending.env, PostTurnDrain: pending.postTurnDrain,
-		WorkflowRelease: pending.workflowRelease,
+		AfterApprovalCancel: pending.afterApprovalCancel,
 	}
 }
 
 // WorkflowBackstop reports whether this wake retries workflow state without an independent external fact.
 // Subscribed wait results use a separate delivery path.
 func (in HostWakeActionableInput) WorkflowBackstop() bool {
-	if in.WorkflowRelease || in.CompletingJobID != "" || in.Env.HasWorkerDecision() {
+	if in.AfterApprovalCancel || in.CompletingJobID != "" || in.Env.HasWorkerDecision() {
 		return false
 	}
 	return (in.Wake == anchor.WaitTimerFired && (in.Inform == "" || in.Inform == anchor.WaitTimerFired)) ||

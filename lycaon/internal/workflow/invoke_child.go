@@ -46,9 +46,10 @@ const (
 // PhaseWorkRequest describes a single-call request to ensure phase work and
 // optionally wake the coordinator.
 type PhaseWorkRequest struct {
-	PreviousPhase     string
-	NudgeCoordinator  bool
-	ActivatingInitial bool
+	PreviousPhase       string
+	NudgeCoordinator    bool
+	ActivatingInitial   bool
+	AfterApprovalCancel bool
 }
 
 // RequestPhaseRecovery resumes a resolved start request whose initial phase was
@@ -114,10 +115,12 @@ func (g *runRevisionGate) forget(runID string) {
 }
 
 type reconcileOptions struct {
-	wakeUnchanged     bool
-	suppressWake      bool
-	activatingInitial bool
-	announcedChildID  string
+	wakeUnchanged       bool
+	suppressWake        bool
+	activatingInitial   bool
+	enteredPhaseOnly    bool
+	afterApprovalCancel bool
+	announcedChildID    string
 }
 
 type reconcileRunError struct {
@@ -390,6 +393,21 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true})
 }
 
+// ReconcileAfterApproval reconciles a run right after human approval canceled
+// the pre-approval turn, allowing the entered phase wake to run past the
+// interrupted-turn guard.
+func (m *Children) ReconcileAfterApproval(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true, afterApprovalCancel: true})
+}
+
+// ReconcileCommandReplay catches up follow-up work for a replayed command.
+// Phase-entry commands (advance, transition) converge entered obligation phases
+// without auto-advancing non-obligation phases beyond what the initial command did.
+func (m *Children) ReconcileCommandReplay(ctx context.Context, runID, kind string) (*api.WorkflowRun, error) {
+	enteredOnly := kind == runstate.AdvanceCommandKind || kind == "transition"
+	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true, enteredPhaseOnly: enteredOnly})
+}
+
 // ReconcileInitial converges a newly started run without emitting coordinator
 // wakes; ActivateInitial emits the single initial wake when requested.
 func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.WorkflowRun, error) {
@@ -400,6 +418,16 @@ func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.Wor
 // It records the wake only when the coordinator was woken or held for a known
 // reason; read failures return an error and leave the revision unclaimed.
 func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, previousPhase string) error {
+	return m.wakePhase(ctx, run, previousPhase, false)
+}
+
+// WakePhaseAfterApproval wakes the coordinator for run after human approval
+// canceled the pre-approval turn.
+func (m *Children) WakePhaseAfterApproval(ctx context.Context, run *api.WorkflowRun, previousPhase string) error {
+	return m.wakePhase(ctx, run, previousPhase, true)
+}
+
+func (m *Children) wakePhase(ctx context.Context, run *api.WorkflowRun, previousPhase string, afterApprovalCancel bool) error {
 	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return nil
 	}
@@ -409,8 +437,9 @@ func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, previous
 	hostCtx := runstate.FollowUpContext(ctx)
 	if m.EnsurePhaseWork != nil {
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			PreviousPhase:    previousPhase,
-			NudgeCoordinator: true,
+			PreviousPhase:       previousPhase,
+			NudgeCoordinator:    true,
+			AfterApprovalCancel: afterApprovalCancel,
 		})
 		if err != nil || outcome == WakeOutcomeError {
 			m.woken.unclaim(run.ID, run.Revision)
@@ -594,11 +623,14 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 			}
 		}
 	}
+	var manifest workflowdef.Manifest
+	hasManifest := false
 	if m.Resolver != nil {
-		manifest, err := m.Resolver.ForRun(hostCtx, run)
+		resolved, err := m.Resolver.ForRun(hostCtx, run)
 		if err != nil {
 			return false, nil, err
 		}
+		manifest, hasManifest = resolved, true
 		if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok && workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
 			if _, err := m.invokeChild(hostCtx, run.ID, *def.InvokeWorkflow, &def, opts.activatingInitial); err != nil {
 				return false, nil, err
@@ -607,11 +639,23 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.Phases != nil {
-		advanced, err := m.Phases.TryAutoAdvanceWithOptions(hostCtx, run.ID, workflowphases.AdvanceOptions{
-			InReconcile:       true,
-			SuppressWake:      opts.suppressWake,
-			ActivatingInitial: opts.activatingInitial,
-		})
+		advOpts := workflowphases.AdvanceOptions{
+			InReconcile:         true,
+			SuppressWake:        opts.suppressWake,
+			ActivatingInitial:   opts.activatingInitial,
+			AfterApprovalCancel: opts.afterApprovalCancel,
+		}
+		var (
+			advanced *api.WorkflowRun
+			err      error
+		)
+		if opts.enteredPhaseOnly {
+			if hasManifest {
+				advanced, err = m.Phases.ConvergeEnteredPhases(hostCtx, run, manifest, advOpts)
+			}
+		} else {
+			advanced, err = m.Phases.TryAutoAdvanceWithOptions(hostCtx, run.ID, advOpts)
+		}
 		if err != nil {
 			return false, nil, err
 		}
@@ -629,9 +673,10 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 		allowNudge := !opts.suppressWake && mayWake && m.woken.claim(run.ID, run.Revision)
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			PreviousPhase:     prevPhase,
-			NudgeCoordinator:  allowNudge,
-			ActivatingInitial: opts.activatingInitial,
+			PreviousPhase:       prevPhase,
+			NudgeCoordinator:    allowNudge,
+			ActivatingInitial:   opts.activatingInitial,
+			AfterApprovalCancel: opts.afterApprovalCancel,
 		})
 		if err != nil || outcome == WakeOutcomeError {
 			if allowNudge {

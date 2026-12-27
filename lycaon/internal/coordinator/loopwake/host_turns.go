@@ -54,7 +54,7 @@ func (l *HostTurns) runPromptSync(ctx context.Context, sessionID string, pending
 	ticket, finishClaim := pending.ticket.Attempt()
 	pending.ticket = ticket
 	defer finishClaim()
-	if !pending.workflowRelease && l.hostTurnBlocked(ctx, sessionID) {
+	if !pending.afterApprovalCancel && l.hostTurnBlocked(ctx, sessionID) {
 		l.Nudges.enqueuePending(sessionID, pending)
 		return false
 	}
