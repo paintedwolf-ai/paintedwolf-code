@@ -94,7 +94,7 @@ type BuiltinPorts struct {
 	ToolContext tools.ToolContext
 	Memory      *toolcontract.ProgramMemory
 	ProgramID   string
-	Nested      commandprogram.NestedCommand
+	Bindings    NativeBindings
 	Admission   tooloutput.SpillAdmission
 }
 

@@ -205,6 +205,8 @@ type StreamPreparation interface {
 }
 
 type OperationRequest struct {
+	// Nested starts utility operands in the directory frame handling this call.
+	Nested            NestedCommand
 	StreamPreparation StreamPreparation
 	Wait              *ExecutionWait
 	Invocation        toolcontract.OperationInvocation

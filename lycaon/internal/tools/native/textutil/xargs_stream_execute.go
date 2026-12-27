@@ -128,7 +128,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 				inputErr, next = item.err, nil
 				continue
 			}
-			if x.inv.ports.Nested == nil {
+			if x.inv.request.Nested == nil {
 				if item.release != nil {
 					item.release()
 				}
@@ -152,7 +152,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 					streams.Output, streams.Error = run.out, run.err
 				}
 				x.trace(streams.Error, run.argv)
-				result, err := x.inv.ports.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams.WithActivity(childActivity))
+				result, err := x.inv.request.Nested.RunNested(childCtx, parent, run.argv, x.environment(), streams.WithActivity(childActivity))
 				run.outcome = completedBatch(childCtx, result, err)
 				handoff.childDone(run.done, run.outcome.stopsAdmission())
 			}()

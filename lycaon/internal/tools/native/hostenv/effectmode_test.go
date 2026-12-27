@@ -12,7 +12,7 @@ import (
 
 func TestBuiltinEffectModeRetainsEnvInspectionAndDispatch(t *testing.T) {
 	h := newHarness(t, defaultHost())
-	builtin := h.owners.Builtins(h.tc, nil, nil)["env"]
+	builtin := h.owners.Builtins(h.tc, nil)["env"]
 	modeOwner, ok := builtin.(interface {
 		EffectMode(context.Context, commandprogram.OperationRequest) string
 	})
