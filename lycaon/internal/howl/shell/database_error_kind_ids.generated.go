@@ -17,25 +17,11 @@ const (
 	// UnknownName is an operand that names no database in the caller's view.
 	UnknownName   ErrorKind = "unknown_name"
 	AttachRefused ErrorKind = "attach_refused"
-	// Missing is a receipt or checkpoint that is not there. Only the archive and
-	// copy requests ask for one.
-	Missing ErrorKind = "missing"
 	// Recovery is saved data that contradicts its own records.
-	Recovery ErrorKind = "recovery"
-	Stale    ErrorKind = "stale"
-	// ReviewRequired is a change that waits for a person's decision.
-	ReviewRequired ErrorKind = "review_required"
-	// ReviewsFull is a change without room for its review until a person decides
-	// an earlier one.
-	ReviewsFull ErrorKind = "reviews_full"
-	// ReviewDenied is a change this invocation may not make, with nothing for a
-	// person to decide.
-	ReviewDenied ErrorKind = "review_denied"
-	Admission    ErrorKind = "admission"
-	// IncompleteSelection is an edit request that does not select one change from
-	// one complete reading of one database's source.
-	IncompleteSelection ErrorKind = "incomplete_selection"
-	Execution           ErrorKind = "execution"
+	Recovery  ErrorKind = "recovery"
+	Stale     ErrorKind = "stale"
+	Admission ErrorKind = "admission"
+	Execution ErrorKind = "execution"
 	// Uncertain is a commit that may or may not have been saved.
 	Uncertain  ErrorKind = "uncertain"
 	Unreadable ErrorKind = "unreadable"
@@ -45,8 +31,7 @@ const (
 	SourceChanged  ErrorKind = "source_changed"
 	Interrupted    ErrorKind = "interrupted"
 	BudgetExceeded ErrorKind = "budget_exceeded"
-	// AlreadyPublished is an operation that already has a receipt. Every command
-	// delivery is a new operation, so only a copy between chats meets it.
+	// AlreadyPublished is an operation that already has a receipt.
 	AlreadyPublished ErrorKind = "already_published"
 	// RecordsReadOnly is a write to a record relation or into the records
 	// database.
@@ -70,14 +55,9 @@ var allErrorKindValues = []ErrorKind{
 	UnknownObject,
 	UnknownName,
 	AttachRefused,
-	Missing,
 	Recovery,
 	Stale,
-	ReviewRequired,
-	ReviewsFull,
-	ReviewDenied,
 	Admission,
-	IncompleteSelection,
 	Execution,
 	Uncertain,
 	Unreadable,
@@ -118,7 +98,7 @@ func ErrorKindRecoverySafeValues() []ErrorKind {
 // about the request or the caller, not about the state of the saved data.
 func (v ErrorKind) IsRequest() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Stale, Admission:
 		return true
 	}
 	return false
@@ -126,7 +106,7 @@ func (v ErrorKind) IsRequest() bool {
 
 // ErrorKindRequestValues returns the request group in vocab order.
 func ErrorKindRequestValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Missing, Stale, ReviewsFull, ReviewDenied, Admission, IncompleteSelection}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, UnknownName, AttachRefused, Stale, Admission}
 }
 
 // IsStateUnverified reports whether the value is in the state_unverified
@@ -150,7 +130,7 @@ func ErrorKindStateUnverifiedValues() []ErrorKind {
 // known.
 func (v ErrorKind) IsStopped() bool {
 	switch v {
-	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewsFull, ReviewDenied, Admission, IncompleteSelection, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded:
+	case ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded:
 		return true
 	}
 	return false
@@ -158,7 +138,7 @@ func (v ErrorKind) IsStopped() bool {
 
 // ErrorKindStoppedValues returns the stopped group in vocab order.
 func ErrorKindStoppedValues() []ErrorKind {
-	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, ReviewRequired, ReviewsFull, ReviewDenied, Admission, IncompleteSelection, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded}
+	return []ErrorKind{ReadOnly, Unsupported, Syntax, UnknownObject, AttachRefused, Admission, Execution, Busy, SourceChanged, Interrupted, BudgetExceeded}
 }
 
 // IsUndecided reports whether the value is in the undecided group: The host
