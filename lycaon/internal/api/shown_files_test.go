@@ -307,3 +307,69 @@ func TestOverlappingProjectsBothHearShownFileChanges(t *testing.T) {
 	waitText(pParent.ID, parentDoc.ID, "both-hear-version-four-final")
 	waitText(pChild.ID, childDoc.ID, "both-hear-version-four-final")
 }
+
+func TestOpenFileNoticesRenamedParentAndAncestorFoldersWithoutFileEvents(t *testing.T) {
+	database := testdbfixture.Open(t, "editor.db")
+	var documents *editordoc.Service
+	srv := newTestServer(t, func(d *Dependencies) {
+		ledger := sourceledger.New(database, t.TempDir(), sourceledger.Timing{})
+		documents = editordoc.New(editordoctest.NewStore(database), ledger, ledger.History, d.Core.Projects, documentcore.New)
+		d.Source.EditorDocuments = documents
+		d.Source.ProjectViews = viewstate.New(nil)
+	})
+	root := t.TempDir()
+	repochangetest.ControlStream(t, root, repochange.SettleUnproven)
+	p, err := projecttest.CreateWithRoot(t.Context(), srv.Sources.Workspace.ProjectRegistry, root)
+	testutil.FailErr(t, "create project", err)
+	testdbseed.InsertProjectRootWithID(t, database, p.ID, p.Roots[0].ID, root)
+
+	ancestorDir := filepath.Join(root, "a")
+	parentDir := filepath.Join(ancestorDir, "b")
+	testutil.FailErr(t, "mkdir nested", os.MkdirAll(parentDir, 0o750))
+	filePath := filepath.Join(parentDir, "deep.txt")
+	testutil.FailErr(t, "write deep.txt", os.WriteFile(filePath, []byte("initial"), 0o600))
+
+	srv.Sources.Watch.EnsureSourceWatch(t.Context(), p.ID)
+	t.Cleanup(func() { sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+	doc, err := documents.Open(t.Context(), p, "a/b/deep.txt", p.Roots[0].ID, "", "window", nil)
+	testutil.FailErr(t, "open deep.txt", err)
+	testutil.FailErr(t, "change before report", os.WriteFile(filePath, []byte("armed"), 0o600))
+	personID := uuid.NewString()
+	testutil.FailErr(t, "report open file", srv.Sources.Editor.ProjectViews.Replace(p.ID, personID,
+		wire.ReplaceProjectViewRequest{ClientID: "window", Editor: &wire.ViewReportEditor{DocumentID: doc.ID}}))
+	srv.Sources.Editor.OnViewReplaced(t.Context())
+
+	shows := func(what string, matches func(*editordoc.Document) bool) {
+		t.Helper()
+		testutil.WaitFor(t, "the open file shows "+what, func() bool {
+			current, readErr := documents.CurrentSnapshot(t.Context(), p.ID, doc.ID)
+			testutil.FailErr(t, "read document", readErr)
+			return matches(current)
+		})
+	}
+	text := func(want string) func(*editordoc.Document) bool {
+		return func(d *editordoc.Document) bool { return !d.Absent && d.Draft == want }
+	}
+	shows("armed content", text("armed"))
+
+	// Rename the direct parent folder while the ordinary watcher is silent.
+	movedParent := filepath.Join(ancestorDir, "b-moved")
+	testutil.FailErr(t, "rename parent folder", os.Rename(parentDir, movedParent))
+	shows("absent after parent rename", func(d *editordoc.Document) bool { return d.Absent })
+
+	// Restore the parent folder and update the file.
+	testutil.FailErr(t, "restore parent folder", os.Rename(movedParent, parentDir))
+	testutil.FailErr(t, "write after parent restore", os.WriteFile(filePath, []byte("after-parent-restore"), 0o600))
+	shows("restored after parent rename", text("after-parent-restore"))
+
+	// Rename a higher ancestor folder while the ordinary watcher is silent.
+	movedAncestor := filepath.Join(root, "a-moved")
+	testutil.FailErr(t, "rename ancestor folder", os.Rename(ancestorDir, movedAncestor))
+	shows("absent after ancestor rename", func(d *editordoc.Document) bool { return d.Absent })
+
+	// Restore the ancestor folder and update the file.
+	testutil.FailErr(t, "restore ancestor folder", os.Rename(movedAncestor, ancestorDir))
+	testutil.FailErr(t, "write after ancestor restore", os.WriteFile(filePath, []byte("after-ancestor-restore"), 0o600))
+	shows("restored after ancestor rename", text("after-ancestor-restore"))
+}

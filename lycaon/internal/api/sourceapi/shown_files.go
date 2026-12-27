@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/api/taskgroup"
@@ -131,12 +132,13 @@ func (s *shownFiles) syncFollowing(ctx context.Context) {
 	s.follow(ctx, prev)
 }
 
-// follow requires s.following. Each file is followed before it is reported, so
-// whoever reads it then has not missed a later change. The folder announces
-// another file that takes the name. One kernel watch serves every project root
-// showing the same path; a newly shown root/path address is reported once even
-// when Arm fails (for example, when already deleted), while renewals of an
-// address already in prev are not re-reported.
+// follow requires s.following. Each file and every folder between its project
+// root and the file is followed before it is reported, so whoever reads it then
+// has not missed a later change. Ancestor folders announce a file replacement
+// or a renamed folder anywhere between root and file. One kernel watch serves
+// every project root showing the same path; a newly shown root/path address is
+// reported once even when Arm fails (for example, when already deleted), while
+// renewals of an address already in prev are not re-reported.
 func (s *shownFiles) follow(ctx context.Context, prev map[string]map[shownFile]struct{}) {
 	if ctx.Err() != nil {
 		return
@@ -145,18 +147,46 @@ func (s *shownFiles) follow(ctx context.Context, prev map[string]map[shownFile]s
 	changed := maps.Clone(s.changed)
 	clear(s.changed)
 	s.mu.Unlock()
+	armedDirs := make(map[string]struct{})
 	for path, targets := range s.files {
-		_, _ = s.set.Arm(filepath.Dir(path))
 		added, _ := s.set.Arm(path)
-		_, heard := changed[path]
+		_, pathHeard := changed[path]
 		prevTargets := prev[path]
 		for file := range targets {
-			if _, wasShown := prevTargets[file]; added || heard || !wasShown {
+			dirHeard := false
+			for _, dir := range ancestorDirs(file.root, path) {
+				if _, armed := armedDirs[dir]; !armed {
+					_, _ = s.set.Arm(dir)
+					armedDirs[dir] = struct{}{}
+				}
+				if _, ok := changed[dir]; ok {
+					dirHeard = true
+				}
+			}
+			if _, wasShown := prevTargets[file]; added || pathHeard || dirHeard || !wasShown {
 				s.notify(ctx, file.root, file.rel)
 			}
 		}
 	}
 	s.set.Keep()
+}
+
+// ancestorDirs returns every folder from filePath's parent up to root, inclusive.
+func ancestorDirs(root, filePath string) []string {
+	cleanRoot := filepath.Clean(root)
+	dir := filepath.Dir(filepath.Clean(filePath))
+	rel, err := filepath.Rel(cleanRoot, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return []string{dir}
+	}
+	var dirs []string
+	for {
+		dirs = append(dirs, dir)
+		if dir == cleanRoot {
+			return dirs
+		}
+		dir = filepath.Dir(dir)
+	}
 }
 
 func (s *shownFiles) onScreen(ctx context.Context) map[string]map[shownFile]struct{} {
