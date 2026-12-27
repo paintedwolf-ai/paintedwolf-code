@@ -1,6 +1,7 @@
 package workerrecords
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/lycaon/lycaon/pkg/api"
@@ -51,15 +52,8 @@ func JobWorkPlace(in JobWorkPlaceInput) WorkPlace {
 // treating a nil task, empty value, or unknown value as
 // api.WorkerWorkspaceKindUnreadable.
 func WorkspaceKindOf(task *api.WorkerTask) api.WorkerWorkspaceKind {
-	if task == nil {
+	if task == nil || !slices.Contains(api.AllWorkerWorkspaceKindValues(), task.WorkspaceKind) {
 		return api.WorkerWorkspaceKindUnreadable
 	}
-	switch task.WorkspaceKind {
-	case api.WorkerWorkspaceKindProject,
-		api.WorkerWorkspaceKindOwnFolder,
-		api.WorkerWorkspaceKindReviewedState:
-		return task.WorkspaceKind
-	default:
-		return api.WorkerWorkspaceKindUnreadable
-	}
+	return task.WorkspaceKind
 }

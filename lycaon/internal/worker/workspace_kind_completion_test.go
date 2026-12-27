@@ -38,10 +38,10 @@ func TestUnreadableWorkspaceKindFailsCompletion(t *testing.T) {
 	t.Run("corrupt_scope_from_row", func(t *testing.T) {
 		id, err := q.EnqueueWithProjectID(t.Context(), "proj-unreadable-complete", api.WorkerTask{
 			ParentSessionID: "sess-unreadable-complete",
-			AgentType:       "implementer",
+			AgentType:       "explorer",
 			Prompt:          "work",
 			Brief:           "work",
-			Scope:           &api.TaskScope{Mode: api.TaskScopeModeWrite},
+			Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
 		})
 		if err != nil {
 			t.Fatalf("EnqueueWithProjectID: %v", err)
