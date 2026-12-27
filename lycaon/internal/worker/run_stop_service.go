@@ -302,6 +302,7 @@ func (r *SQLDecisionResolver) resolve(ctx context.Context, expected api.WorkerDe
 	r.queue.store.notify()
 	r.queue.PublishEnqueued(ctx, jobID)
 	r.queue.NotifyRunnable()
+	r.queue.notifyHeldByPause(ctx, jobID)
 	if r.onResolved != nil {
 		r.onResolved(ctx, expected)
 	}

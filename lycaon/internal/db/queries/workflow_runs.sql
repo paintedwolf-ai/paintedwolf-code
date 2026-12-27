@@ -123,6 +123,14 @@ FROM workflow_runs
 WHERE status = 'paused_on_child'
 ORDER BY created_at, id;
 
+-- name: ListPausedHoldingWorkersWorkflowRuns :many
+SELECT id, session_id, project_id, workflow_id, workflow_version, attach_policy, status, parent_run_id, revision, current_phase, project_dir, vars_json,
+       blueprint_path, pause_reason, failure_json, start_message_id, end_message_id,
+       created_at, updated_at, paused_at, completed_at, review_revision, holds_workers
+FROM workflow_runs
+WHERE status = 'paused' AND holds_workers = 1
+ORDER BY created_at, id;
+
 -- name: WorkflowRunPageWatermark :one
 SELECT CAST(COALESCE(MAX(ordinal), 0) AS INTEGER) AS watermark_ordinal
 FROM workflow_run_page_ordinals;

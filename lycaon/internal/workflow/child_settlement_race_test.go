@@ -733,8 +733,11 @@ func TestReconcileRunFailingWorkStartHoldsRunAndRecoversWithSingleNudge(t *testi
 }
 
 type recordingWorkerStop struct {
-	mu       sync.Mutex
-	canceled []string
+	mu               sync.Mutex
+	canceled         []string
+	heldReports      []string
+	failNextHoldRead bool
+	holdReadErr      error
 }
 
 func (r *recordingWorkerStop) CancelWorkersByRunID(_ context.Context, runID, _ string) error {
@@ -748,12 +751,129 @@ func (r *recordingWorkerStop) SettleWorkerCancellationsByRunID(context.Context, 
 	return nil
 }
 
-func (r *recordingWorkerStop) ReportWorkersHeldByPause(context.Context, string, string) error {
+func (r *recordingWorkerStop) ReportWorkersHeldByPause(_ context.Context, runID, occurrenceID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.failNextHoldRead {
+		r.failNextHoldRead = false
+		return r.holdReadErr
+	}
+	r.heldReports = append(r.heldReports, runID+":"+occurrenceID)
 	return nil
 }
 
 func (r *recordingWorkerStop) WithdrawPlannedWorkersByRunID(context.Context, string) error {
 	return nil
+}
+
+func TestReconcilePausedRunReportsHeldWorkersAcrossFailureStartupLateHoldAndResume(t *testing.T) {
+	manifest := workflowdef.Manifest{
+		ID:       "parent-pause-hold-report",
+		Version:  "1.0.0",
+		Name:     "Parent Pause Hold Report",
+		Phases:   []string{"work", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", CompleteWhen: "var_truthy:done_flag", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+
+	t.Run("read_fails_once_then_retry_pause_reports", func(t *testing.T) {
+		ctx := t.Context()
+		f := newChildBindingFixture(t, manifest)
+		workerStop := &recordingWorkerStop{failNextHoldRead: true, holdReadErr: errors.New("transient worker read error")}
+		f.mgr.Controls.Cleanup.Workers = workerStop
+
+		run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "pause read fail",
+		})
+		testutil.FailErr(t, "start run", err)
+		paused, err := f.mgr.Controls.Pause(ctx, run.ID, "operator pause")
+		testutil.FailErr(t, "first Pause", err)
+		if paused.Status != api.WorkflowRunStatusPaused {
+			t.Fatalf("status = %q, want paused", paused.Status)
+		}
+		if len(workerStop.heldReports) != 0 {
+			t.Fatalf("heldReports after failed read = %v, want empty", workerStop.heldReports)
+		}
+
+		// Calling Pause again (already paused) or ReconcileRun finishes the report.
+		_, err = f.mgr.Controls.Pause(ctx, run.ID, "operator pause")
+		testutil.FailErr(t, "retry Pause", err)
+		if len(workerStop.heldReports) != 1 {
+			t.Fatalf("heldReports after retry Pause = %v, want 1", workerStop.heldReports)
+		}
+	})
+
+	t.Run("app_ends_after_pause_commit_then_startup_reports", func(t *testing.T) {
+		ctx := t.Context()
+		f := newChildBindingFixture(t, manifest)
+		run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "pause crash",
+		})
+		testutil.FailErr(t, "start run", err)
+
+		// Pause without Workers wired (simulates crash right after pause commit).
+		_, err = f.mgr.Controls.Pause(ctx, run.ID, "operator pause")
+		testutil.FailErr(t, "Pause before crash", err)
+
+		// Startup wires Workers and calls RecoverOpenRuns.
+		workerStop := &recordingWorkerStop{}
+		f.mgr.Controls.Cleanup.Workers = workerStop
+		testutil.FailErr(t, "RecoverOpenRuns after pause", f.mgr.Children.RecoverOpenRuns(ctx))
+		if len(workerStop.heldReports) != 1 {
+			t.Fatalf("heldReports after RecoverOpenRuns = %v, want 1", workerStop.heldReports)
+		}
+	})
+
+	t.Run("running_worker_held_later_reconciles_paused_run", func(t *testing.T) {
+		ctx := t.Context()
+		f := newChildBindingFixture(t, manifest)
+		workerStop := &recordingWorkerStop{}
+		f.mgr.Controls.Cleanup.Workers = workerStop
+
+		run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "late worker hold",
+		})
+		testutil.FailErr(t, "start run", err)
+		_, err = f.mgr.Controls.Pause(ctx, run.ID, "operator pause")
+		testutil.FailErr(t, "Pause", err)
+		if len(workerStop.heldReports) != 1 {
+			t.Fatalf("initial heldReports = %v, want 1", workerStop.heldReports)
+		}
+
+		// When a running worker later returns to pending and is held by the pause trigger,
+		// ReconcileRun is invoked again with the same occurrence ID.
+		_, err = f.mgr.Children.ReconcileRun(ctx, run.ID)
+		testutil.FailErr(t, "late ReconcileRun on paused run", err)
+		if len(workerStop.heldReports) != 2 || workerStop.heldReports[0] != workerStop.heldReports[1] {
+			t.Fatalf("heldReports = %v, want same occurrence ID on late hold", workerStop.heldReports)
+		}
+	})
+
+	t.Run("resume_before_report_skips_paused_hold_report", func(t *testing.T) {
+		ctx := t.Context()
+		f := newChildBindingFixture(t, manifest)
+		run, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "resume before report",
+		})
+		testutil.FailErr(t, "start run", err)
+		_, err = f.mgr.Controls.Pause(ctx, run.ID, "operator pause")
+		testutil.FailErr(t, "Pause", err)
+
+		workerStop := &recordingWorkerStop{}
+		f.mgr.Controls.Cleanup.Workers = workerStop
+		_, err = f.mgr.Controls.Resume(ctx, run.ID)
+		testutil.FailErr(t, "Resume before report", err)
+
+		// Late ReconcileRun after Resume must see status=running under lock and write no paused report.
+		_, err = f.mgr.Children.ReconcileRun(ctx, run.ID)
+		testutil.FailErr(t, "ReconcileRun after Resume", err)
+		if len(workerStop.heldReports) != 0 {
+			t.Fatalf("heldReports after Resume = %v, want none", workerStop.heldReports)
+		}
+	})
 }
 
 func TestCancelParentPausedOnChildCancelsChildAndWorkersTogether(t *testing.T) {

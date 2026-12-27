@@ -10,6 +10,7 @@ import (
 	"github.com/lycaon/lycaon/internal/events"
 	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/worker/jobstate"
+	"github.com/lycaon/lycaon/internal/worker/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,6 +40,7 @@ type SQLQueue struct {
 	failureCatalog    ExecuteFailureRenderer
 	criteriaEvaluator CriteriaEvaluator
 	onRoundSettled    func(context.Context, string)
+	onJobHeldByPause  func(context.Context, string)
 	store             *SQLStore
 	reads             *TaskReads
 	mu                sync.Mutex
@@ -59,6 +61,34 @@ func (q *SQLQueue) SetSessionAdmission(admit func(ctx context.Context, sessionID
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.sessionAdmission = admit
+}
+
+// SetOnJobHeldByPause registers a callback invoked when a job returning to
+// pending is immediately held by a paused workflow run.
+func (q *SQLQueue) SetOnJobHeldByPause(fn func(ctx context.Context, workflowRunID string)) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.onJobHeldByPause = fn
+}
+
+func (q *SQLQueue) notifyHeldByPause(ctx context.Context, jobID string) {
+	if q == nil || q.reads == nil || strings.TrimSpace(jobID) == "" {
+		return
+	}
+	q.mu.Lock()
+	fn := q.onJobHeldByPause
+	q.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	hostCtx := context.WithoutCancel(ctx)
+	task, ok, err := q.reads.ReadTask(hostCtx, jobID)
+	if err != nil || !ok || task == nil {
+		return
+	}
+	if task.Status == api.WorkerStatusHeld && task.HoldReason == string(workerstate.HeldByPause) && strings.TrimSpace(task.WorkflowRunID) != "" {
+		fn(hostCtx, strings.TrimSpace(task.WorkflowRunID))
+	}
 }
 
 // WithTaskAdmission guards worker admission against session stop.

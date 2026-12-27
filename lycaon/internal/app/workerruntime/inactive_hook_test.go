@@ -6,9 +6,14 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/app/sessions"
 	"github.com/lycaon/lycaon/internal/app/workflows"
+	"github.com/lycaon/lycaon/internal/session"
+	sessionstore "github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/persistence"
@@ -31,8 +36,10 @@ func TestOnWorkflowPhaseEnterReturnsRunReadError(t *testing.T) {
 	store := persistence.New(db)
 	readErr := errors.New("workflow run read failed")
 	store.Runs = failingGetRunsRepo{RunsRepository: store.Runs, err: readErr}
+	sessionHost := session.NewHost(sessionstore.NewSQL(db), session.Models{Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 	r := &Runtime{}
 	r.SetDependencies(Dependencies{
+		Sessions:  &sessions.Runtime{Manager: sessionHost},
 		Workflows: &workflows.Runtime{Manager: &workflow.RunManager{Store: store}},
 		StartOrchestratedTopology: func(context.Context, string, *api.WorkflowRun) error {
 			t.Fatal("StartOrchestratedTopology must not run when Runs.Get fails")
