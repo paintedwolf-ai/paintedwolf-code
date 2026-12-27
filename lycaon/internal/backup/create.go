@@ -137,7 +137,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 	if err := branches.verifyCopyRecords(opts.ConfigDir, files); err != nil {
 		return Manifest{}, err
 	}
-	if err := validateArchiveReferences(ctx, snapshot, files, captureEveryTree); err != nil {
+	if err := validateArchiveReferences(ctx, snapshot, files, branches.names(), captureEveryTree); err != nil {
 		return Manifest{}, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 	}
 
@@ -354,7 +354,7 @@ func archiveLinkTarget(rel, path string) (string, error) {
 	if err != nil || !filepath.IsAbs(target) || filepath.Clean(target) != target {
 		return target, err
 	}
-	tree := branchTreeRoot(rel)
+	tree := retainedTreeRoot(rel)
 	if tree == "" {
 		return target, nil
 	}
