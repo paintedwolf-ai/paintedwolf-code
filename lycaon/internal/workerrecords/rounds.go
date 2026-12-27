@@ -120,16 +120,24 @@ func (r Round) SealedCheckpoint() string { return r.CheckpointID }
 // ErrSourceUnavailable means a round cannot supply a fixed copy for another worker.
 var ErrSourceUnavailable = errors.New("worker result has no sealed source")
 
+// ResultSource is a known starting point for another worker.
+type ResultSource struct {
+	CheckpointID string
+}
+
+// Changed distinguishes a sealed change from the unchanged base.
+func (s ResultSource) Changed() bool { return s.CheckpointID != "" }
+
 // ResultBase returns the sealed source for a reviewer or stacked worker.
 // Only a recorded negative allows a stacked worker to use the prepared base.
-func (r Round) ResultBase() (id string, changed bool, err error) {
+func (r Round) ResultBase() (ResultSource, error) {
 	if id := r.SealedCheckpoint(); id != "" {
-		return id, true, nil
+		return ResultSource{CheckpointID: id}, nil
 	}
 	if changed := r.Changed(); changed != nil && !*changed {
-		return "", false, nil
+		return ResultSource{}, nil
 	}
-	return "", false, ErrSourceUnavailable
+	return ResultSource{}, ErrSourceUnavailable
 }
 
 func resultRound(r db.ListWorkerRoundsRow) Round {

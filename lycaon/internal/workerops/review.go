@@ -47,14 +47,14 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 		case workerrecords.ChangeLanded, workerrecords.ChangeRejected:
 			return workerrecords.ReviewSubject{}, &ReviewSettledError{Worker: w.Name, Change: change}
 		}
-		id, changed, err := r.ResultBase()
+		source, err := r.ResultBase()
 		if err != nil {
 			return workerrecords.ReviewSubject{}, err
 		}
-		if !changed {
+		if !source.Changed() {
 			return workerrecords.ReviewSubject{}, ErrReviewNoChanges
 		}
-		return workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, CheckpointID: id}, nil
+		return workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, CheckpointID: source.CheckpointID}, nil
 	}
 	return workerrecords.ReviewSubject{}, workerrecords.ErrRoundNotFound
 }
