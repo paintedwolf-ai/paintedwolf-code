@@ -263,26 +263,26 @@ func (c *TreeStores) ClearTreeStores(ctx context.Context, clearStorage func() er
 	defer c.closeGate(gate)
 	cleanupCtx := context.WithoutCancel(ctx)
 	c.mu.Lock()
+	retired := make([]projectionStore, 0, len(c.trees))
 	for _, store := range c.trees {
 		store.core().mu.Lock()
 		store.core().retired = true
 		store.core().retireGate = gate
 		store.core().mu.Unlock()
+		retired = append(retired, store)
 	}
 	c.mu.Unlock()
 	if err := c.Drain(ctx); err != nil {
 		// Retirement is irreversible. Finish joining canceled writers before
 		// admitting a replacement store, while preserving the caller's error.
 		_ = c.Drain(cleanupCtx)
-		releaseWriters := c.lockTreeWriters(cleanupCtx)
+		joinRetiredWriters(cleanupCtx, retired)
 		c.mu.Lock()
 		c.trees = nil
 		c.mu.Unlock()
-		releaseWriters()
 		return err
 	}
-	releaseWriters := c.lockTreeWriters(cleanupCtx)
-	defer releaseWriters()
+	joinRetiredWriters(cleanupCtx, retired)
 	c.mu.Lock()
 	c.trees = nil
 	c.mu.Unlock()
@@ -309,7 +309,7 @@ func (c *TreeStores) ReleaseTreeRoot(ctx context.Context, rootPath string) error
 	if err := c.lockGate(ctx, gate); err != nil {
 		return err
 	}
-	retirement := c.beginRootRetirement("", rootPath, true, false)
+	retirement := c.beginRootRetirement("", rootPath, true, false, false)
 	c.treeLifecycle.Unlock()
 	defer c.closeGate(gate)
 	return retirement.finish(ctx)
@@ -325,7 +325,7 @@ type retiredTreeEntry struct {
 // forgetting it yet. Registered stores remain visible as open until finish
 // completes draining writers, readers, and warm-ups; when keepRegistered is
 // true (under a fence), forgetting is deferred until the fence ends.
-func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles, keepRegistered bool) rootRetirement {
+func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles, keepRegistered, skipFenced bool) rootRetirement {
 	var pending []<-chan struct{}
 	var files []string
 	var retiredStores []projectionStore
@@ -339,7 +339,8 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 	for key, store := range c.trees {
 		core := store.core()
 		if (rootPath != "" && filepath.Clean(core.root.Path) != rootPath) ||
-			(projectID != "" && core.projectID != projectID) {
+			(projectID != "" && core.projectID != projectID) ||
+			(skipFenced && c.isRootFenced(core.projectID, core.root.Path)) {
 			continue
 		}
 		core.mu.Lock()
@@ -405,7 +406,7 @@ func (c *TreeStores) beginRootRetirement(projectID, rootPath string, deleteFiles
 		closes:      closes,
 		forgetTrees: forgetTrees,
 		retireDecls: func() error {
-			return c.declManager().RetireBinding(projectID, rootPath, deleteFiles, keepRegistered)
+			return c.declManager().RetireBinding(projectID, rootPath, deleteFiles, keepRegistered, skipFenced)
 		},
 	}
 }
@@ -440,7 +441,7 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	}
 	// Retirement cannot be rolled back. Preserve context values while joining
 	// writers even when the initiating request has been canceled.
-	releaseWriters := lockProjectionWriters(context.WithoutCancel(ctx), r.stores)
+	joinRetiredWriters(context.WithoutCancel(ctx), r.stores)
 	var errs []error
 	if cancelErr != nil {
 		errs = append(errs, cancelErr)
@@ -451,7 +452,6 @@ func (r rootRetirement) finish(ctx context.Context) error {
 			}
 		}
 	}
-	releaseWriters()
 	if r.forgetTrees != nil {
 		r.forgetTrees()
 	}
@@ -463,18 +463,10 @@ func (r rootRetirement) finish(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-func (c *TreeStores) lockTreeWriters(ctx context.Context) func() {
-	c.mu.Lock()
-	stores := make([]projectionStore, 0, len(c.trees))
-	for _, store := range c.trees {
-		stores = append(stores, store)
-	}
-	c.mu.Unlock()
-	return lockProjectionWriters(ctx, stores)
-}
-
-func lockProjectionWriters(ctx context.Context, stores []projectionStore) func() {
-	var releases []func()
+// joinRetiredWriters waits for any active writer on each retired store in turn
+// and releases it before moving to the next store, because retired stores admit
+// no new write.
+func joinRetiredWriters(ctx context.Context, stores []projectionStore) {
 	for _, store := range stores {
 		index, ok := store.(*indexStore)
 		if !ok {
@@ -482,12 +474,7 @@ func lockProjectionWriters(ctx context.Context, stores []projectionStore) func()
 		}
 		release, err := index.writer.Lock(ctx)
 		if err == nil {
-			releases = append(releases, release)
-		}
-	}
-	return func() {
-		for i := len(releases) - 1; i >= 0; i-- {
-			releases[i]()
+			release()
 		}
 	}
 }
@@ -528,7 +515,7 @@ func (c *TreeStores) SuspendProjectStores(ctx context.Context, projectID string)
 		return
 	}
 	c.treeLifecycle.Lock()
-	retirement := c.beginRootRetirement(projectID, "", false, false)
+	retirement := c.beginRootRetirement(projectID, "", false, false, true)
 	c.treeLifecycle.Unlock()
 	_ = retirement.finish(context.WithoutCancel(ctx))
 }

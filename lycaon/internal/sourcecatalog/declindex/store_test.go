@@ -117,7 +117,7 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 
 	retireDone := make(chan struct{})
 	go func() {
-		testutil.FailErr(t, "retire root binding", mgr.RetireBinding("", rootDir, true, false))
+		testutil.FailErr(t, "retire root binding", mgr.RetireBinding("", rootDir, true, false, false))
 		close(retireDone)
 	}()
 
@@ -185,7 +185,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	suspendDone := make(chan struct{})
 	go func() {
-		_ = mgr.RetireBinding("p1", "", false, false)
+		_ = mgr.RetireBinding("p1", "", false, false, false)
 		close(suspendDone)
 	}()
 	testutil.WaitFor(t, "suspend waiting on lease2", func() bool {
@@ -200,7 +200,7 @@ func TestStoreSuspendToReleaseUnlinkEscalation(t *testing.T) {
 
 	releaseDone := make(chan struct{})
 	go func() {
-		testutil.FailErr(t, "release root during suspend", mgr.RetireBinding("", rootDir, true, false))
+		testutil.FailErr(t, "release root during suspend", mgr.RetireBinding("", rootDir, true, false, false))
 		close(releaseDone)
 	}()
 	testutil.WaitFor(t, "release escalated retireUnlink", func() bool {
