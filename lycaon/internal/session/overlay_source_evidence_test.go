@@ -492,7 +492,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 
 	// Perform a worker write on dirty_upper.py so it is pinned in LayerPrivate.
 	testutil.FailErr(t, "BeforeWorkerWrite", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "dirty_upper.py"))
-	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "dirty_upper.py")
+	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "dirty_upper.py"})
 
 	// Record passing verification evidence on the host's Verification service.
 	verifyMsg := currentVerifyPassedMessage(overlay)
@@ -591,7 +591,7 @@ func TestHostEndToEndWorkerWorkspaceObservationVerificationAndNextTurnNotice(t *
 	// A genuine private overwrite pins the new dependency in the worker view.
 	testutil.FailErr(t, "before private dependency write", mgr.Workers.Workspaces.BeforeWorkerWrite(workerCtx, tctx, "pkg/dep.py"))
 	testutil.FailErr(t, "write private dependency", os.WriteFile(filepath.Join(overlay, "pkg", "dep.py"), []byte("dep = 3\n"), 0o644))
-	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, "pkg/dep.py")
+	mgr.Workers.Workspaces.AfterWorkerWrite(workerCtx, tctx, tools.WorkerFileObservationFacts{RelPath: "pkg/dep.py"})
 	repochange.Notify(workerCtx, repochange.Event{
 		ProjectDir: overlay, Kind: repochange.WorktreeChanged,
 		Paths: []string{"pkg/dep.py"}, Source: repochange.SourceMutation,
@@ -854,8 +854,7 @@ func TestWorkerReadAndWriteStructuredFactsWithoutSecondReadAndUnknownEvidence(t 
 		t.Fatalf("expected observation to bind exact read-time facts without re-reading disk, got %+v", obs)
 	}
 
-	// RecordUpperWriteWithFacts binds exact write-time SHA256 and Size without re-reading disk,
-	// and a subsequent RecordUpperWrite without facts preserves that digest.
+	// RecordUpperWriteWithFacts binds exact write-time facts without re-reading disk.
 	svc.RecordUpperWriteWithFacts("job-facts", "sess-facts", dir, "", nil, tools.WorkerFileObservationFacts{
 		RootID:   "primary",
 		RelPath:  "written.py",
@@ -865,11 +864,17 @@ func TestWorkerReadAndWriteStructuredFactsWithoutSecondReadAndUnknownEvidence(t 
 		Layer:    "private",
 		Complete: true,
 	})
-	svc.RecordUpperWrite("job-facts", "sess-facts", dir, "", nil, "written.py")
 	tr := svc.TrackerFor("job-facts")
 	writeObs, ok := tr.LatestObservationForPath(layeredfs.QualifiedPath{RootID: "primary", Rel: "written.py"})
 	if !ok || writeObs.SHA256 != "sha-exact-from-write-commit" || writeObs.Size != 21 || writeObs.Layer != layeredfs.LayerPrivate {
 		t.Fatalf("expected upper write observation to preserve exact write-time facts, got %+v (ok=%v)", writeObs, ok)
+	}
+
+	// A later removal has no digest. The old bytes cannot describe this commit.
+	svc.RecordUpperWriteWithFacts("job-facts", "sess-facts", dir, "", nil, tools.WorkerFileObservationFacts{RootID: "primary", RelPath: "written.py"})
+	removed, ok := tr.LatestObservationForPath(layeredfs.QualifiedPath{RootID: "primary", Rel: "written.py"})
+	if !ok || removed.SHA256 != "" || !removed.Uncertain || removed.Layer != layeredfs.LayerPrivate {
+		t.Fatalf("removal kept stale evidence: %+v (ok=%v)", removed, ok)
 	}
 
 	// When digest facts are unavailable (Complete: false), explicit unknown/partial
