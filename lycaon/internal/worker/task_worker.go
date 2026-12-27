@@ -28,7 +28,7 @@ func replayTaskCall(ctx context.Context, deps TaskToolDeps, tctx tools.ToolConte
 	if err != nil || prior == nil {
 		return "", false, err
 	}
-	if err := compareTaskReceipt(prior, api.WorkerTask{SourceToolCallID: tctx.Identity.ToolCallID, SourceArgsDigest: sourceDigest}); err != nil {
+	if err := compareTaskReceipt(prior, api.WorkerTask{SourceCall: api.WorkerSourceCall{ID: tctx.Identity.ToolCallID, ArgsDigest: sourceDigest}}); err != nil {
 		return "", true, err
 	}
 	scope := project.ScopeFromToolContext(tctx.Identity.ProjectID, tctx.Source.ActiveRootID, tctx.Source.Roots, tctx.ActiveRootPath())

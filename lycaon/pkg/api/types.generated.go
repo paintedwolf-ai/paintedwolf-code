@@ -6237,7 +6237,7 @@ type LocalDataBucketStatus struct {
 	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
-	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+	// Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
 	UnavailableEntries int64 `json:"unavailable_entries,omitempty"`
 }
 

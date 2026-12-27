@@ -393,16 +393,7 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 				if b.boards == nil || b.boards.Findings == nil {
 					return false, nil
 				}
-				stored, err := b.boards.Findings.List(ctx, sessionID, 0)
-				if err != nil {
-					return false, err
-				}
-				for _, finding := range stored {
-					if findings.RefNamesPath(finding.Ref, path) {
-						return true, nil
-					}
-				}
-				return false, nil
+				return findings.SessionNamesPath(ctx, b.boards.Findings, sessionID, path)
 			},
 			DocumentRevision: func(ctx context.Context, projectID, rootID, path string) (int64, bool, error) {
 				p, err := b.storage.Projects.Get(ctx, projectID)
