@@ -2,6 +2,7 @@ package commandprogram
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -9,6 +10,46 @@ import (
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
+
+type procSubstTestDispatch struct {
+	Dispatch
+	handlers map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error)
+}
+
+func (d *procSubstTestDispatch) Fork() Dispatch {
+	return &procSubstTestDispatch{Dispatch: d.Dispatch.Fork(), handlers: d.handlers}
+}
+
+func (d *procSubstTestDispatch) Invoke(ctx context.Context, req OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+	if len(req.Fields) > 0 {
+		if h, ok := d.handlers[req.Fields[0].Value]; ok {
+			if req.StreamPreparation != nil {
+				var err error
+				streams, err = req.StreamPreparation.PrepareStreams(ctx)
+				if err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+				}
+			}
+			return h(ctx, req, streams)
+		}
+	}
+	return d.Dispatch.Invoke(ctx, req, streams)
+}
+
+func openFirstProcSubst(req OperationRequest) (io.ReadCloser, error) {
+	if len(req.Fields) < 2 {
+		return nil, fmt.Errorf("missing process substitution argument")
+	}
+	sub := req.Fields[1].ProcessSubstitution()
+	if sub == nil {
+		return nil, fmt.Errorf("argument is not a process substitution")
+	}
+	rc, ok := sub.OpenReader()
+	if !ok {
+		return nil, fmt.Errorf("process substitution reader unavailable")
+	}
+	return rc, nil
+}
 
 func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 	t.Parallel()
@@ -21,22 +62,25 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 
 		holding := make(chan struct{})
 		consumerDone := make(chan struct{})
-		f.dispatch.handlers["readfirst"] = func(ctx context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
-			rc, err := req.ProcessSubstitutions[0].OpenRead()
-			if err != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-			}
-			buf := make([]byte, 6)
-			_, _ = io.ReadFull(rc, buf)
-			_ = rc.Close()
-			close(consumerDone)
-			return completedOutcome(0), nil
+		handlers := map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
+			"readfirst": func(_ context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+				rc, err := openFirstProcSubst(req)
+				if err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+				}
+				buf := make([]byte, 6)
+				_, _ = io.ReadFull(rc, buf)
+				_ = rc.Close()
+				close(consumerDone)
+				return completedOutcome(0), nil
+			},
+			"hold": func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+				close(holding)
+				<-ctx.Done()
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+			},
 		}
-		f.dispatch.handlers["hold"] = func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
-			close(holding)
-			<-ctx.Done()
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
-		}
+		f.ports.Dispatch = &procSubstTestDispatch{Dispatch: f.ports.Dispatch, handlers: handlers}
 
 		go func() {
 			<-holding
@@ -67,23 +111,26 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 
 		holding := make(chan struct{})
 		reading := make(chan struct{})
-		f.dispatch.handlers["readfirst"] = func(ctx context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
-			rc, err := req.ProcessSubstitutions[0].OpenRead()
-			if err != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-			}
-			buf := make([]byte, 6)
-			_, _ = io.ReadFull(rc, buf)
-			close(reading)
-			<-ctx.Done()
-			_ = rc.Close()
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+		handlers := map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
+			"readfirst": func(ctx context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+				rc, err := openFirstProcSubst(req)
+				if err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+				}
+				buf := make([]byte, 6)
+				_, _ = io.ReadFull(rc, buf)
+				close(reading)
+				<-ctx.Done()
+				_ = rc.Close()
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+			},
+			"hold": func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+				close(holding)
+				<-ctx.Done()
+				return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
+			},
 		}
-		f.dispatch.handlers["hold"] = func(ctx context.Context, _ OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
-			close(holding)
-			<-ctx.Done()
-			return toolcontract.ProducerResult{Status: 130, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, ctx.Err()
-		}
+		f.ports.Dispatch = &procSubstTestDispatch{Dispatch: f.ports.Dispatch, handlers: handlers}
 
 		go func() {
 			<-holding
@@ -110,25 +157,28 @@ func TestProcessSubstitutionStopAndCloseOrders(t *testing.T) {
 		t.Parallel()
 		f := newEvalFixture(t)
 		closed := make(chan struct{})
-		f.dispatch.handlers["readfirst"] = func(_ context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
-			rc, err := req.ProcessSubstitutions[0].OpenRead()
-			if err != nil {
-				return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
-			}
-			buf := make([]byte, 6)
-			_, _ = io.ReadFull(rc, buf)
-			_ = rc.Close()
-			close(closed)
-			return completedOutcome(0), nil
+		handlers := map[string]func(context.Context, OperationRequest, Streams) (toolcontract.ProducerResult, error){
+			"readfirst": func(_ context.Context, req OperationRequest, _ Streams) (toolcontract.ProducerResult, error) {
+				rc, err := openFirstProcSubst(req)
+				if err != nil {
+					return toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed}, err
+				}
+				buf := make([]byte, 6)
+				_, _ = io.ReadFull(rc, buf)
+				_ = rc.Close()
+				close(closed)
+				return completedOutcome(0), nil
+			},
+			"writeclosed": func(_ context.Context, _ OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
+				<-closed
+				_, err := io.WriteString(streams.Output, "more\n")
+				if err != nil {
+					return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
+				}
+				return completedOutcome(0), nil
+			},
 		}
-		f.dispatch.handlers["writeclosed"] = func(_ context.Context, _ OperationRequest, streams Streams) (toolcontract.ProducerResult, error) {
-			<-closed
-			_, err := io.WriteString(streams.Output, "more\n")
-			if err != nil {
-				return toolcontract.ProducerResult{Status: 141, Terminal: toolcontract.ProducerInterrupted, EffectCertainty: toolcontract.EffectNone}, err
-			}
-			return completedOutcome(0), nil
-		}
+		f.ports.Dispatch = &procSubstTestDispatch{Dispatch: f.ports.Dispatch, handlers: handlers}
 
 		source := "readfirst <(echo first; writeclosed; echo second); echo after"
 		out, err := f.run(t, t.Context(), source)
