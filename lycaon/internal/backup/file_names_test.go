@@ -2,6 +2,7 @@ package backup_test
 
 import (
 	"archive/zip"
+	"bytes"
 	"errors"
 	"io/fs"
 	"maps"
@@ -178,34 +179,78 @@ func TestRestoreRefusesEscapingAndUnstorableArchivePaths(t *testing.T) {
 		}
 	}
 
-	for _, entryName := range []string{
-		"../escape.txt",
-		"worker-branches/" + placedKey + "/job/../../escape.txt",
-		"/abs/escape.txt",
-		"drafts/p/bad\xffname.txt",
-	} {
-		t.Run(entryName, func(t *testing.T) {
-			t.Parallel()
-			archive := filepath.Join(t.TempDir(), "bad.zip")
-			f, err := os.Create(archive)
-			testutil.FailErr(t, "create zip", err)
-			zw := zip.NewWriter(f)
-			w, err := zw.Create(entryName)
-			testutil.FailErr(t, "create zip entry", err)
-			_, err = w.Write([]byte("payload"))
-			testutil.FailErr(t, "write zip entry", err)
-			testutil.FailErr(t, "close zip writer", zw.Close())
-			testutil.FailErr(t, "close zip file", f.Close())
+	_, tree, opts := newLocalUnsealedJob(t)
+	const prefix = "worker-branches/" + placedKey + "/job/"
+	const original = prefix + "payload.txt"
+	testutil.FailErr(t, "write payload", os.WriteFile(filepath.Join(tree, "payload.txt"), []byte("saved"), 0o600))
+	raw, _, err := createTestArchive(t, t.Context(), opts)
+	testutil.FailErr(t, "create backup", err)
 
-			_, stageErr := backup.Stage(t.Context(), backup.StageOpts{
-				ConfigDir:     t.TempDir(),
-				ArchivePath:   archive,
-				SchemaVersion: db.SchemaVersion,
+	for _, tc := range []struct {
+		name, path string
+		valid      bool
+	}{
+		{"renamed", prefix + "renamed.txt", true},
+		{"replacement character", prefix + "bad\ufffdname.txt", true},
+		{"parent", "../escape.txt", false},
+		{"worker traversal", prefix + "../../escape.txt", false},
+		{"absolute", "/abs/escape.txt", false},
+		{"invalid encoding", prefix + "bad\xffname.txt", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			archive := renameTestEntry(t, raw, original, tc.path)
+			root := t.TempDir()
+			_, err := backup.Stage(t.Context(), backup.StageOpts{
+				ConfigDir: root, ArchivePath: writeTempArchive(t, archive), SchemaVersion: db.SchemaVersion,
 			})
+			if tc.valid {
+				testutil.FailErr(t, "stage renamed file", err)
+				testutil.FailErr(t, "restore renamed file", backup.ApplyPending(t.Context(), root))
+				got := snapshotTreeFiles(t, filepath.Join(enginepaths.WorkerBranchesRootUnder(root), placedKey, "job"))
+				if !maps.Equal(got, map[string]string{filepath.Base(tc.path): "saved"}) {
+					t.Fatalf("restored tree: %v", got)
+				}
+				return
+			}
 			var invalid *backup.InvalidError
-			if !errors.As(stageErr, &invalid) {
-				t.Fatalf("Stage(%q) err = %v, want *backup.InvalidError", entryName, stageErr)
+			if !errors.As(err, &invalid) {
+				t.Fatalf("Stage(%q) err = %v, want *backup.InvalidError", tc.path, err)
+			}
+			if _, err := os.Stat(backup.PendingMarkerPath(root)); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("unexpected pending restore: %v", err)
 			}
 		})
 	}
+}
+
+func renameTestEntry(t *testing.T, raw []byte, from, to string) []byte {
+	t.Helper()
+	// JSON replaces invalid UTF-8 with U+FFFD. The otherwise identical
+	// replacement-character control must restore, while the raw name must fail.
+	updated := rewriteTestManifest(t, raw, func(m *backup.Manifest) {
+		for i := range m.Files {
+			if m.Files[i].RelPath == from {
+				m.Files[i].RelPath = to
+				return
+			}
+		}
+		t.Fatalf("no manifest record for %q", from)
+	})
+	zr, err := zip.NewReader(bytes.NewReader(updated), int64(len(updated)))
+	testutil.FailErr(t, "open archive", err)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	changed := 0
+	for _, entry := range zr.File {
+		if entry.Name == from {
+			entry.Name = to
+			changed++
+		}
+		testutil.FailErr(t, "copy entry", zw.Copy(entry))
+	}
+	testutil.FailErr(t, "close archive", zw.Close())
+	if changed != 1 {
+		t.Fatalf("renamed %d payloads", changed)
+	}
+	return buf.Bytes()
 }
