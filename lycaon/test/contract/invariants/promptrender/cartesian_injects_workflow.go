@@ -485,6 +485,11 @@ func workerLegContexts(offered []string) []inject.WorkerLegContext {
 			ViewKind:       "materialized",
 		},
 		{
+			WorkspaceKind:     api.WorkerWorkspaceKindOwnFolder,
+			RequiresIsolation: true,
+			ViewKind:          "mounted",
+		},
+		{
 			WorkspaceKind:       api.WorkerWorkspaceKindReviewedState,
 			RequiresIsolation:   false,
 			ReservedPathsUnread: true,
