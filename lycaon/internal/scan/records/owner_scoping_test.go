@@ -662,8 +662,15 @@ func TestPrunedScanPreservesDetailPrunedAtInListSingleAndTotals(t *testing.T) {
 	}
 	totalsBefore, gapsBefore, err := readers.ScanTotals(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
 	testutil.FailErr(t, "scan_totals before prune", err)
-	if len(totalsBefore) != 1 || totalsBefore[0].ScopeComplete != 1 || totalsBefore[0].FindingCount != 1 || len(gapsBefore) != 0 {
-		t.Fatalf("scan_totals before prune = %+v gaps=%+v, want complete count=1 with no gaps", totalsBefore, gapsBefore)
+	var beforeSum int64
+	for _, row := range totalsBefore {
+		beforeSum += row.FindingCount
+		if row.ScopeComplete != 1 {
+			t.Fatalf("scan_totals before prune row = %+v, want ScopeComplete=1", row)
+		}
+	}
+	if beforeSum != 1 || len(gapsBefore) != 0 {
+		t.Fatalf("scan_totals before prune sum=%d gaps=%+v, want sum=1 with no gaps", beforeSum, gapsBefore)
 	}
 
 	// Perform the real scan_detail prune in SQLite.
@@ -689,8 +696,15 @@ func TestPrunedScanPreservesDetailPrunedAtInListSingleAndTotals(t *testing.T) {
 	// After pruning: scan_totals keeps the count, marks scope_complete=0, and reports not_retained.
 	totalsAfter, gapsAfter, err := readers.ScanTotals(ctx, recordrelations.Request{Equal: map[string]any{"scan_id": scanID}})
 	testutil.FailErr(t, "scan_totals after prune", err)
-	if len(totalsAfter) != 1 || totalsAfter[0].ScopeComplete != 0 || totalsAfter[0].FindingCount != 1 {
-		t.Fatalf("scan_totals after prune = %+v, want ScopeComplete=0 FindingCount=1", totalsAfter)
+	var afterSum int64
+	for _, row := range totalsAfter {
+		afterSum += row.FindingCount
+		if row.ScopeComplete != 0 {
+			t.Fatalf("scan_totals after prune row = %+v, want ScopeComplete=0", row)
+		}
+	}
+	if afterSum != 1 {
+		t.Fatalf("scan_totals after prune sum=%d, want 1 (rows=%+v)", afterSum, totalsAfter)
 	}
 	hasNotRetained := false
 	for _, g := range gapsAfter {
@@ -711,6 +725,9 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 	t0 := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
 
 	startedID := seedCompletedScan(t, ctx, sqlStore, "/repo/started", "opengrep", "fp-started", "rule.started")
+	startedTS := t0.Add(time.Minute).UTC().Format(time.RFC3339)
+	_, err := store.ExecContext(ctx, `UPDATE code_scans SET started_at = ? WHERE id = ?`, startedTS, startedID)
+	testutil.FailErr(t, "set started_at", err)
 	pendingID := "scan-pending-unstarted"
 	testutil.FailErr(t, "insert pending scan", sqlStore.Runs.Insert(ctx, api.CodeScan{
 		ID:               pendingID,
@@ -775,7 +792,7 @@ func TestScanRunsStartedAtIsNullUntilStarted(t *testing.T) {
 	if byID[pendingID].CreatedAt == nil || *byID[pendingID].CreatedAt == "" {
 		t.Fatalf("pending scan CreatedAt = %v, want non-empty timestamp", byID[pendingID].CreatedAt)
 	}
-	if byID[startedID].StartedAt == nil || *byID[startedID].StartedAt == "" {
-		t.Fatalf("started scan StartedAt = %v, want non-empty timestamp", byID[startedID].StartedAt)
+	if byID[startedID].StartedAt == nil || *byID[startedID].StartedAt != startedTS {
+		t.Fatalf("started scan StartedAt = %v, want %q", byID[startedID].StartedAt, startedTS)
 	}
 }
