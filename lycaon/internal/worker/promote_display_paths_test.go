@@ -29,7 +29,7 @@ func TestPromotePreservesEscapedPrimaryRootNames(t *testing.T) {
 	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceRootID: "p"}
 	promote := PromoteRootsForTask(task, roots)
 	for _, tc := range []struct{ path, primary, branch string }{{"./@library/file.txt", "primary literal", "literal branch"}, {"@library/file.txt", "secondary", "secondary branch"}} {
-		current, modified, present, err := promote.ReadPairBytes(task, tc.path)
+		current, modified, present, err := promote.ReadPairBytes(t.Context(), task, tc.path)
 		testutil.FailErr(t, "read rooted pair", err)
 		if !present || string(current) != tc.primary || string(modified) != tc.branch {
 			t.Fatalf("%s = %q/%q, present=%v", tc.path, current, modified, present)
@@ -56,7 +56,7 @@ func TestPromoteRejectsPathsOutsideRoot(t *testing.T) {
 	task := &api.WorkerTask{WorkspacePath: t.TempDir(), WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()}}
 	promote := PromoteRootsForTask(task, nil)
 	for _, path := range []string{"../outside", filepath.Join(t.TempDir(), "outside"), "bad\x00name"} {
-		if _, _, _, err := promote.ReadPairBytes(task, path); err == nil {
+		if _, _, _, err := promote.ReadPairBytes(t.Context(), task, path); err == nil {
 			t.Fatalf("accepted %q", path)
 		}
 	}
@@ -67,7 +67,7 @@ func TestPromoteRejectsUnknownSingleRootIdentity(t *testing.T) {
 	task := &api.WorkerTask{WorkspacePath: primary, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branch}, WorkspaceRootID: "primary"}
 	promote := PromoteRootsForTask(task, []projectroot.RootRef{{ID: "primary", Path: primary, IsPrimary: true}})
 	for _, id := range []string{"", "other"} {
-		if _, _, _, err := promote.ReadPairBytesAt(task, id, "file.txt"); err == nil {
+		if _, _, _, err := promote.ReadPairBytesAt(t.Context(), task, id, "file.txt"); err == nil {
 			t.Fatalf("accepted unknown root %q", id)
 		}
 	}
