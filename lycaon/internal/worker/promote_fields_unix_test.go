@@ -106,9 +106,7 @@ func BenchmarkLiveTextLanding(b *testing.B) {
 	base := body("a")
 	manifest := testbaseline.FromFiles(b, "primary", map[string]testbaseline.File{"item": {Content: string(base)}})
 	reader, err := workspacebaseline.Open(b.Context(), manifest, workspacebaseline.ContentStore(manifest))
-	if err != nil {
-		b.Fatal(err)
-	}
+	testutil.FailErr(b, "open baseline", err)
 	defer func() { _ = reader.Close() }()
 	for _, kind := range []string{"few", "all"} {
 		b.Run(kind, func(b *testing.B) {

@@ -28,7 +28,9 @@ type promoteMutation struct {
 	targetExists   bool
 	// notFile means that a side is a folder or a link, which only a checkpoint can land.
 	notFile bool
-	live    *liveLanding
+	// noop records an observed live path that neither writes nor deletes in the project.
+	noop bool
+	live *liveLanding
 }
 
 var errHunkConflictReopen = errors.New("section resolution left conflict open or project changed")
@@ -76,7 +78,18 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 	}
 	action := api.WorkerPromoteResolutionAction(strings.TrimSpace(string(res.Action)))
 	if action == api.WorkerPromoteResolutionActionDrop || action == api.WorkerPromoteResolutionActionKeepOurs {
-		return promoteMutation{}, false, nil
+		if store != nil {
+			return promoteMutation{}, false, nil
+		}
+		identity, err := promote.locateIdentity(task, path)
+		if err != nil {
+			return promoteMutation{}, false, err
+		}
+		live, err := observeLiveEntry(promote, task, identity)
+		if err != nil {
+			return promoteMutation{}, false, err
+		}
+		return promoteMutation{path: path, rootID: identity.RootID, noop: true, live: live}, true, nil
 	}
 	identity, err := promote.locateIdentity(task, path)
 	if err != nil {
@@ -140,8 +153,10 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 			plan.targetExists = false
 		} else {
 			plan.target, err = store.ReadBlob(entry.Final.SHA256)
-			if err == nil && project.exists && entry.Kind == layeredfs.EntryRegular && entry.Base.Kind == layeredfs.EntryRegular && len(entry.CandidateBases) == 0 && entry.Base.SHA256 != "" {
-				if baseBytes, bErr := store.ReadBlob(entry.Base.SHA256); bErr == nil {
+			if err == nil && project.exists && entry.Kind == layeredfs.EntryRegular && !entry.DirectoryReplaced && entry.Base.Kind == layeredfs.EntryRegular && len(entry.CandidateBases) == 0 && entry.Base.SHA256 != "" {
+				var baseBytes []byte
+				baseBytes, err = store.ReadBlob(entry.Base.SHA256)
+				if err == nil {
 					if merged, clean := checkpoint.ThreeWayMergeLines(baseBytes, original, plan.target); clean {
 						plan.target = merged
 					}
@@ -167,6 +182,9 @@ func preparePromoteResolution(ctx context.Context, promote PromoteRoots, task *a
 func checkpointChoices(paths []string, byPath map[string]api.WorkerPromoteResolution, plans []promoteMutation) map[string]checkpoint.ConflictResolution {
 	written := make(map[string]promoteMutation, len(plans))
 	for _, plan := range plans {
+		if plan.noop {
+			continue
+		}
 		written[plan.path] = plan
 	}
 	choices := make(map[string]checkpoint.ConflictResolution, len(paths))
@@ -210,8 +228,9 @@ func resolveHunkBytes(
 	baseline *workspacebaseline.Reader,
 	live *liveLanding,
 ) ([]byte, error) {
-	if !originalExists {
-		return nil, fmt.Errorf("hunk resolution for %q requires an existing primary file", path)
+	shownHash, hasShown := shownHashes[path]
+	if !hasShown || !originalExists || shownHash != sha256HexBytes(original) {
+		return nil, errHunkConflictReopen
 	}
 	doc, _, err := textfile.Open(original, resolvedTextLimits(original))
 	if err != nil {
@@ -220,10 +239,6 @@ func resolveHunkBytes(
 	ranges, err := validateHunkRanges(splitLinesPreserveTerm(doc.Text()), path, hunks)
 	if err != nil {
 		return nil, err
-	}
-	shownHash, hasShown := shownHashes[path]
-	if !hasShown || shownHash != sha256HexBytes(original) {
-		return nil, errHunkConflictReopen
 	}
 	var baseText, workerText string
 	if store == nil {
@@ -243,7 +258,7 @@ func resolveHunkBytes(
 		}
 		workerText = wDoc.Text()
 	} else {
-		if entry.Deleted || entry.Kind != layeredfs.EntryRegular || entry.Final.SHA256 == "" {
+		if entry.Deleted || entry.DirectoryReplaced || entry.Kind != layeredfs.EntryRegular || entry.Final.SHA256 == "" || len(entry.CandidateBases) != 0 {
 			return nil, errHunkConflictReopen
 		}
 		wRaw, err := store.ReadBlob(entry.Final.SHA256)
@@ -318,28 +333,12 @@ func resolvedTextLimits(original []byte) textfile.Limits {
 	return textfile.LimitsForRaw(int64(len(original)) + promoteConflictMaxFileBytes)
 }
 
-func applyHunkResolutionsToBytes(base, data, worker []byte, path string, hunks []api.WorkerPromoteHunkResolution) ([]byte, error) {
-	doc, _, err := textfile.Open(data, resolvedTextLimits(data))
-	if err != nil {
-		return nil, err
-	}
-	ranges, err := validateHunkRanges(splitLinesPreserveTerm(doc.Text()), path, hunks)
-	if err != nil {
-		return nil, err
-	}
-	merged, _, clean, err := checkpoint.ResolveLineRanges(base, []byte(doc.Text()), worker, ranges)
-	if err != nil {
-		return nil, err
-	}
-	if !clean {
-		return nil, errHunkConflictReopen
-	}
-	return textfile.EncodeBounded(string(merged), doc.Encoding(), resolvedTextLimits(data))
-}
-
 func promoteMutationPaths(plans []promoteMutation) []string {
 	paths := make([]string, 0, len(plans))
 	for _, plan := range plans {
+		if plan.noop {
+			continue
+		}
 		paths = append(paths, plan.path)
 	}
 	return paths
@@ -348,6 +347,9 @@ func promoteMutationPaths(plans []promoteMutation) []string {
 func promoteMutationIdentities(plans []promoteMutation) []tools.PrimaryMutation {
 	identities := make([]tools.PrimaryMutation, 0, len(plans))
 	for _, plan := range plans {
+		if plan.noop {
+			continue
+		}
 		identities = append(identities, tools.PrimaryMutation{RootID: plan.rootID, RelPath: plan.path})
 	}
 	return identities
