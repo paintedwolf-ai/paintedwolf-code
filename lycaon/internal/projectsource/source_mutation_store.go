@@ -229,13 +229,14 @@ func (p sourceMutationPlan) observationPaths() []pendingMutationPath {
 	return paths
 }
 
-// CommittedSourceResult reads the authoritative filesystem journal after recovery.
-func (s *SourceMutationJournal) CommittedSourceResult(ctx context.Context, id string) (json.RawMessage, bool, error) {
+// SourceResult returns the journal status and response. An empty status
+// with no error means the operation has no journal entry.
+func (s *SourceMutationJournal) SourceResult(ctx context.Context, id string) (SourceMutationStatus, json.RawMessage, error) {
 	row, found, err := s.load(ctx, id)
 	if err != nil || !found {
-		return nil, false, err
+		return "", nil, err
 	}
-	return row.Response, row.Status == SourceMutationCommitted, nil
+	return row.Status, row.Response, nil
 }
 
 //go:embed in_flight_mutation_i_ds.sql

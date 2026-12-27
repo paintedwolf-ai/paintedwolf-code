@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -103,8 +104,23 @@ func (s *SourceMutationService) recoverOne(ctx context.Context, row *sourceMutat
 		}
 		return s.settlement.commit(ctx, current)
 	}
-	_, err = s.resume(ctx, current)
-	return err
+	if _, err = s.resume(ctx, current); err == nil {
+		return nil
+	}
+	// A failed operation may have settled, but resume can also fail to
+	// persist that decision. Only the journal distinguishes the two.
+	stored, found, readErr := s.Journal.load(ctx, row.ID)
+	if readErr != nil {
+		return errors.Join(err, readErr)
+	}
+	if !found {
+		return errors.Join(err, fmt.Errorf("source mutation %s missing after recovery", row.ID))
+	}
+	if stored.Status.IsInFlight() {
+		return err
+	}
+	slog.WarnContext(ctx, "source mutation settled during recovery", "operation_id", stored.ID, "status", stored.Status, "err", err)
+	return nil
 }
 
 func (row *sourceMutationRow) startedRecoveryMove() bool {
