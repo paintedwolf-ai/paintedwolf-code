@@ -10,6 +10,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/projectsource"
+	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/sourcecatalog"
 	"github.com/lycaon/lycaon/internal/symbolsearch"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -24,7 +25,10 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 	for i := range symbolsearch.OutlineFileCap*2 + 3 {
 		files[fmt.Sprintf("f%03d.go", i)] = "package p\nfunc Target() {}\n"
 	}
-	p := f.addProject(t, "bounded", "source", files)
+	p := f.attachProject(t, "bounded", "source", files)
+	// A completed file listing alone cannot prove that declarations are reusable.
+	repochangetest.Watch(t, p.Roots[0].Path)
+	settleProject(t, p)
 	// Keep the query on the resumable outlining path so background declaration
 	// index warming in the process catalog cannot race handler-owned progress.
 	body := jsonBody(t, map[string]any{"query": "kind:symbol Target", "origin_project_id": p.ID, "budget": "complete", "limit": 500, "include_dependencies": true})
@@ -56,13 +60,21 @@ func TestSearchProgressSurvivesHTTPAndBelongsToHandler(t *testing.T) {
 
 	// Once the shared declaration inventory is warm, a query within its scope
 	// is complete in one request on a handler that holds no progress.
-	_, err := sourcecatalog.Process().Trees.EnumerateDeclarations(t.Context(), sourcecatalog.DeclarationQuery{
+	query := sourcecatalog.DeclarationQuery{
 		ProjectID: p.ID,
 		Root:      sourcecatalog.Root{ID: p.Roots[0].ID, Path: p.Roots[0].Path},
 		Scope:     sourcecatalog.FileScope{Audience: sourcecatalog.HumanAudience, IncludeHidden: true},
 		Extractor: projectsource.DefaultDeclarationExtractor(),
-	})
+	}
+	trees := sourcecatalog.Process().Trees
+	scan, err := trees.EnumerateDeclarations(t.Context(), query)
 	testutil.FailErr(t, "warm shared declaration inventory", err)
+	query.WarmOnly, query.Name = true, "Target"
+	warm, err := trees.EnumerateDeclarations(t.Context(), query)
+	testutil.FailErr(t, "read warm declarations", err)
+	if scan.Incomplete || warm.Incomplete || len(warm.Rows) != len(files) {
+		t.Fatalf("shared inventory: scan=%v warm=%v rows=%d want=%d", scan.IncompleteReasons, warm.IncompleteReasons, len(warm.Rows), len(files))
+	}
 	warmFresh := New(&httpio.Responder{}, Dependencies{Database: f.database, Projects: f.projects})
 	warmServer := httptest.NewServer(f.mount(warmFresh))
 	defer warmServer.Close()
