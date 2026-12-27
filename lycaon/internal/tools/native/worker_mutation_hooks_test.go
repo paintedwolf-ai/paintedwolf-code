@@ -195,7 +195,7 @@ func TestWorkerPublicationTracksParentsAndPendingWrites(t *testing.T) {
 	if !errors.Is(err, refusal) {
 		t.Fatalf("expected refusal, got %v", err)
 	}
-		if _, err := os.Stat(filepath.Join(branch, "other", "sub")); err != nil {
+	if _, err := os.Stat(filepath.Join(branch, "other", "sub")); err != nil {
 		t.Fatalf("expected implicit parent before refusal: %v", err)
 	}
 	check()
