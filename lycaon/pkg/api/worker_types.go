@@ -256,7 +256,9 @@ type WorkerMergeResult struct {
 	Applied      []string                  `json:"applied,omitempty"`
 	PathStatus   []WorkerPromotePathStatus `json:"path_status,omitempty"`
 	// OverlapJobIDs are the sibling jobs whose pending changes share paths.
-	OverlapJobIDs []string `json:"-"`
+	OverlapJobIDs       []string              `json:"-"`
+	UnreadSiblingJobIDs []string              `json:"-"`
+	SiblingsUnread      *WorkerSiblingsUnread `json:"siblings_unread,omitempty"`
 	// OverlapOverlayIDs are the result handles of those siblings.
 	OverlapOverlayIDs []string                      `json:"overlap_overlay_ids,omitempty"`
 	PromoteOrder      WorkerPromoteOrderKind        `json:"promote_order,omitempty"`

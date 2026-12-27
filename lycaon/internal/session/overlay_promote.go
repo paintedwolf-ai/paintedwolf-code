@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 	"sync"
@@ -36,11 +35,15 @@ func CheckpointStoreDirForTask(task *api.WorkerTask) string {
 type taskPublication struct {
 	meta      workspace.JobMeta
 	id, start string
+	capture   bool
 }
 
 func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublication, error) {
-	if task == nil || task.WorkspaceRoot == "" || strings.TrimSpace(task.WorkspaceOverlayPath) != "" {
+	if task == nil || task.WorkspaceRoot == "" {
 		return taskPublication{}, nil
+	}
+	if task.WorkspaceOverlayPath != "" {
+		return selectPublication(task, workerrecords.Round{}, false)
 	}
 	roundCheckpointsMu.RLock()
 	read := roundCheckpoints
@@ -58,16 +61,23 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 			return taskPublication{start: start}, err
 		}
 	}
+	return selectPublication(task, round, found)
+}
+
+func selectPublication(task *api.WorkerTask, round workerrecords.Round, found bool) (taskPublication, error) {
+	if task.WorkspaceOverlayPath != "" {
+		return taskPublication{id: workspace.SealedCheckpointID(task.WorkspaceOverlayPath), capture: true}, nil
+	}
 	meta, err := workspace.ReadBranchMeta(task.WorkspaceStateRoot, task.WorkspaceRoot)
 	id := meta.LastPublishedCheckpointID
 	if err != nil {
 		return taskPublication{}, err
 	}
 	if found {
-		if id == "" && round.CheckpointID != "" {
+		if id == "" && round.SealedCheckpoint() != "" {
 			return taskPublication{}, fmt.Errorf("worker round %s has no folder publication", task.ID)
 		}
-		if id != "" {
+		if id != "" || round.FileResult {
 			id, err = round.PublishedCheckpoint(id)
 		}
 	}
@@ -88,45 +98,41 @@ func SetRoundCheckpoints(fn func(context.Context, string) (workerrecords.Round, 
 
 // OpenTaskCheckpointStore loads the selected checkpoint or the current branch checkpoint.
 func OpenTaskCheckpointStore(ctx context.Context, task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
-	store, manifest, _, found, err := openTaskPublication(ctx, task, checkpointID)
-	return store, manifest, found, err
+	selected, err := selectTaskResult(ctx, task, checkpointID)
+	if err != nil {
+		return nil, checkpoint.Manifest{}, true, err
+	}
+	return selected.open(task, checkpointID)
 }
 
-func openTaskPublication(ctx context.Context, task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, string, bool, error) {
+func selectTaskResult(ctx context.Context, task *api.WorkerTask, checkpointID string) (taskPublication, error) {
 	selected, err := taskBranchCheckpoint(ctx, task)
-	if err != nil {
-		if checkpointID != "" && errors.Is(err, os.ErrNotExist) {
-			err = errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, err)
-		}
-		return nil, checkpoint.Manifest{}, "", true, err
+	if checkpointID != "" && errors.Is(err, os.ErrNotExist) {
+		err = errors.Join(checkpoint.ErrStalePreviewCheckpointChanged, err)
 	}
+	return selected, err
+}
+
+func (selected taskPublication) open(task *api.WorkerTask, checkpointID string) (*checkpoint.Store, checkpoint.Manifest, bool, error) {
 	if checkpointID == "" {
 		if selected.id == "" {
-			return nil, checkpoint.Manifest{}, selected.start, false, nil
+			return nil, checkpoint.Manifest{}, false, nil
 		}
 		checkpointID = selected.id
-	} else if selected.id == "" {
-		return nil, checkpoint.Manifest{}, "", false, checkpoint.ErrStalePreviewCheckpointChanged
+	} else if selected.id == "" || selected.capture && checkpointID != selected.id {
+		return nil, checkpoint.Manifest{}, false, checkpoint.ErrStalePreviewCheckpointChanged
 	}
 	store, manifest, err := selected.meta.OpenPublication(task.WorkspaceStateRoot, checkpointID)
+	if err == nil && selected.capture && (manifest.TaskID != task.ID || manifest.ProjectID != task.ProjectID) {
+		err = checkpoint.ErrInvalidManifest
+	}
 	if checkpointID == selected.id {
 		err = observeResult(task, err)
 	}
 	if err != nil {
-		return nil, checkpoint.Manifest{}, "", true, err
+		return nil, checkpoint.Manifest{}, true, err
 	}
-	return store, manifest, "", true, nil
-}
-
-// OverlayWorkspaceChangedPaths returns overlay changes since the leg started.
-func OverlayWorkspaceChangedPaths(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) []string {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	paths, err := InspectOverlayChanges(ctx, task, roots, checkpointID)
-	if err != nil {
-		slog.WarnContext(ctx, "workspace baseline changes unavailable", "error", err)
-	}
-	return paths
+	return store, manifest, true, nil
 }
 
 // InspectOverlayChanges returns overlay changes and any baseline or checkpoint read error.
@@ -136,29 +142,12 @@ func InspectOverlayChanges(ctx context.Context, task *api.WorkerTask, roots []pr
 }
 
 func inspectWorkerResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef, checkpointID string) (workspace.BranchChanges, *checkpoint.Manifest, error) {
-	if err := ctx.Err(); err != nil {
-		return workspace.BranchChanges{}, nil, err
-	}
-	if task == nil || task.WorkspaceRoot == "" {
-		return workspace.BranchChanges{}, nil, errors.New("worker overlay unavailable")
-	}
-	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath, Roots: roots}
-	_, manifest, start, published, err := openTaskPublication(ctx, task, checkpointID)
-	evidence.StartCheckpointID = start
+	result, err := OpenWorkerResult(ctx, task, roots, checkpointID)
 	if err != nil {
 		return workspace.BranchChanges{}, nil, err
 	}
-	if published {
-		evidence.Checkpoint = &manifest
-	} else if !OverlayWorkspaceAvailable(task) {
-		return workspace.BranchChanges{}, nil, errors.New("worker overlay unavailable")
-	}
-	changes, err := workspace.InspectBranch(ctx, task.WorkspaceRoot, workspace.ReviewBranch, evidence)
-	if err != nil {
-		return workspace.BranchChanges{}, nil, err
-	}
-	changes.Paths = FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths)
-	return changes, evidence.Checkpoint, nil
+	changes, err := result.Changes(ctx)
+	return changes, result.evidence.Checkpoint, err
 }
 
 // OverlayTree compares a running worker's branch with its base for its own tools, over the paths

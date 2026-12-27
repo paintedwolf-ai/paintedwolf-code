@@ -31,7 +31,7 @@ func refusal(snap Snapshot, op workerstate.Operation) *Refusal {
 	r := &Refusal{Worker: snap.Worker.Name, Op: op, View: snap.View, WorkflowWorkID: snap.Worker.WorkflowWorkID}
 	for i := len(snap.Rounds) - 1; i >= 0; i-- {
 		round := snap.Rounds[i]
-		if round.ResultID == "" || round.CheckpointID == "" {
+		if round.ResultID == "" || !round.FileResult {
 			continue
 		}
 		if r.ChangedResult == "" {
@@ -334,10 +334,10 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 		changed := false
 		for _, r := range snap.Rounds {
 			if r.ResultID == ref.ResultID {
-				changed = r.CheckpointID != ""
+				changed = r.FileResult
 				break
 			}
-			if r.ResultID != "" && r.CheckpointID != "" && snap.Dispositions[r.ResultID].ChangeState == "" {
+			if r.ResultID != "" && r.FileResult && snap.Dispositions[r.ResultID].ChangeState == "" {
 				carried = append(carried, r)
 			}
 		}
@@ -562,7 +562,7 @@ func (s *Service) Review(ctx context.Context, actor workerrecords.Actor, resultI
 	subject := workerrecords.ReviewSubject{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID}
 	for _, r := range snap.Rounds {
 		if r.ResultID == ref.ResultID {
-			subject.CheckpointID = r.CheckpointID
+			subject.CheckpointID = r.SealedCheckpoint()
 		}
 	}
 	if subject.CheckpointID == "" {

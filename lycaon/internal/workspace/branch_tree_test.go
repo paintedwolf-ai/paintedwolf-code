@@ -76,9 +76,9 @@ func TestBranchTreeAnswersFromTheViewOnEveryProvider(t *testing.T) {
 			changes, ok, err := workspace.BranchTreeChanges(t.Context(), state, binding.Root, roots)
 			testutil.FailErr(t, "changes", err)
 			want := []workspacebaseline.Change{
-				{Path: "edit.txt", Kind: workspacebaseline.ChangeModified},
-				{Path: "gone.txt", Kind: workspacebaseline.ChangeDeleted},
-				{Path: "new.txt", Kind: workspacebaseline.ChangeCreated},
+				{RootID: "primary", ScopeRel: "edit.txt", Path: "edit.txt", Kind: workspacebaseline.ChangeModified},
+				{RootID: "primary", ScopeRel: "gone.txt", Path: "gone.txt", Kind: workspacebaseline.ChangeDeleted},
+				{RootID: "primary", ScopeRel: "new.txt", Path: "new.txt", Kind: workspacebaseline.ChangeCreated},
 			}
 			if !ok || !slices.Equal(changes, want) {
 				t.Fatalf("changes = %+v ok=%v, want %+v", changes, ok, want)
@@ -130,8 +130,8 @@ func TestBranchTreeDistinguishesPrimaryFolderFromRootLabel(t *testing.T) {
 	got, ok, err := workspace.BranchTreeChanges(t.Context(), state, binding.Root, roots)
 	testutil.FailErr(t, "read changes", err)
 	want := []workspacebaseline.Change{
-		{Path: "./@docs/a", Kind: workspacebaseline.ChangeCreated},
-		{Path: "@docs/a", Kind: workspacebaseline.ChangeDeleted},
+		{RootID: "p", ScopeRel: "@docs/a", Path: "./@docs/a", Kind: workspacebaseline.ChangeCreated},
+		{RootID: "s", ScopeRel: "a", Path: "@docs/a", Kind: workspacebaseline.ChangeDeleted},
 	}
 	if !ok || !slices.Equal(got, want) {
 		t.Fatalf("changes = %+v ok=%v, want %+v", got, ok, want)

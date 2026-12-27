@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/textfile"
@@ -41,11 +42,13 @@ func TestPromoteRootsMapsNonPrimaryRoot(t *testing.T) {
 	task := &api.WorkerTask{
 		ProjectID:       testdbseed.DefaultProjectID,
 		WorkspacePath:   primary,
-		WorkerFolders:   api.WorkerFolders{WorkspaceRoot: branchRoot},
+		WorkerFolders:   testbaseline.Folders(t, branchRoot),
 		WorkspaceRootID: "p",
 	}
-	promote := worker.PromoteRootsForTask(task, roots)
-	primaryBytes, branchBytes, present, err := promote.ReadPairBytes(task, "@b/"+rel)
+	testbaseline.RecordRoots(t, task.WorkspaceRoot, roots)
+	promote, err := worker.OpenPromoteResult(t.Context(), task, roots)
+	testutil.FailErr(t, "open worker result", err)
+	primaryBytes, branchBytes, present, err := promote.ReadPairBytes(t.Context(), "@b/"+rel)
 	testutil.FailErr(t, "ReadPair", err)
 	if !present || string(primaryBytes) != "primary\n" || string(branchBytes) != "branch\n" {
 		t.Fatalf("pair = (%q, %q, %v)", primaryBytes, branchBytes, present)
