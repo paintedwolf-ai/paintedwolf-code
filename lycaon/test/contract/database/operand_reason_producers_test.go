@@ -66,7 +66,8 @@ func TestEveryOperandReasonHasARealProducer(t *testing.T) {
 	for _, reason := range projectpaths.AllOperandReasonValues() {
 		t.Run(string(reason), func(t *testing.T) {
 			if refuse := operandReasonPaths[reason]; refuse != nil {
-				if err := refuse(t); !projectpaths.RefusedFor(err, reason) {
+				err := refuse(t)
+				if refusal, ok := errors.AsType[*projectpaths.PathError](err); !ok || refusal.Reason != reason {
 					t.Fatalf("refused with %v", err)
 				}
 				return
