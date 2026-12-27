@@ -45,7 +45,7 @@ func TestScanRunsStoredCountsThroughAppScope(t *testing.T) {
 			ID: id, AssessmentID: assessID, CanonicalPath: canonicalPath,
 			SourceSnapshotID: "snap-" + id, ScannerID: scanner,
 			Categories: []api.ScanCategory{api.ScanCategorySAST, api.ScanCategorySecurity},
-			Status: api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
+			Status:     api.CodeScanStatusPending, Trigger: api.ScanTriggerManual,
 			TargetKind: target, TargetPaths: targetPaths,
 			ExecutionManifest: &api.ScanExecutionManifest{
 				SchemaVersion: "v1", ScannerID: scanner, Engine: "test", Driver: "test",
