@@ -287,6 +287,11 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, err
 	}
 	switch headState {
+	case revParseFound:
+		if !isCanonicalHex(tip) {
+			view.unreadable = true
+			return view, nil
+		}
 	case revParseUnreadable:
 		view.unreadable = true
 		return view, nil
@@ -318,11 +323,6 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 		return view, nil
 	}
 
-	if !isCanonicalHex(tip) {
-		view.unreadable = true
-		return view, nil
-	}
-
 	headRef, symState, symErr := r.symbolicRefHead(ctx, repo.Root)
 	if symErr != nil {
 		return view, symErr
@@ -340,20 +340,20 @@ func (r *Reader) readView(ctx context.Context, state gitstate.RepoState, repo gi
 	return view, nil
 }
 
-// isReachableFrom checks whether canonical SHA is reachable from tipSHA in the
-// actor's view so filtered SHA lookups preserve exact parity with a full scan.
+// An ancestor is its own merge base with the tip. Comparing the returned
+// commit ID also excludes tags that Git would silently peel to an ancestor.
 func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA string) (reachable bool, unreadable bool, err error) {
 	if sha == tipSHA {
 		return true, false, nil
 	}
-	mbState, runErr := r.mergeBaseIsAncestor(ctx, repoRoot, sha, tipSHA)
+	base, mbState, runErr := r.mergeBase(ctx, repoRoot, sha, tipSHA)
 	if runErr != nil {
 		return false, false, runErr
 	}
 	switch mbState {
-	case mergeBaseAncestor:
-		return true, false, nil
-	case mergeBaseNotAncestor:
+	case mergeBaseFound:
+		return base == sha, false, nil
+	case mergeBaseMissing:
 		return false, false, nil
 	case mergeBaseUnknownObject:
 		// Exit 128 can mean either that sha is absent or that Git could not
@@ -372,62 +372,24 @@ func (r *Reader) isReachableFrom(ctx context.Context, repoRoot, sha, tipSHA stri
 	}
 }
 
-func (r *Reader) shallowGaps(ctx context.Context, state gitstate.RepoState, repo gitrepo.Repo) ([]recordrelations.Incomplete, error) {
+func (r *Reader) shallowGaps(state gitstate.RepoState, repo gitrepo.Repo) []recordrelations.Incomplete {
 	if state == gitstate.RepoUnreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
+		return r.unlisted(nil, 1)
 	}
-	shallow, unreadable, err := r.isShallowRepo(ctx, repo)
-	if err != nil {
-		return nil, err
-	}
-	if unreadable {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonLedgerUnavailable,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
-	}
-	if shallow {
-		return []recordrelations.Incomplete{{
-			Reason:  recordrelations.ReasonShallowHistory,
-			Subject: r.cfg.RootID,
-			Count:   1,
-		}}, nil
-	}
-	return nil, nil
-}
-
-func (r *Reader) isShallowRepo(ctx context.Context, repo gitrepo.Repo) (shallow bool, unreadable bool, err error) {
 	for _, dir := range []string{repo.GitDir, repo.CommonDir} {
-		if dir == "" {
-			continue
+		_, err := os.Stat(filepath.Join(dir, "shallow"))
+		if err == nil {
+			return []recordrelations.Incomplete{{
+				Reason:  recordrelations.ReasonShallowHistory,
+				Subject: r.cfg.RootID,
+				Count:   1,
+			}}
 		}
-		_, statErr := os.Stat(filepath.Join(dir, "shallow"))
-		if statErr == nil {
-			return true, false, nil
-		}
-		if !errors.Is(statErr, os.ErrNotExist) {
-			return false, true, nil
+		if !errors.Is(err, os.ErrNotExist) {
+			return r.unlisted(nil, 1)
 		}
 	}
-	if repo.Root == "" || (repo.GitDir != "" && repo.CommonDir != "") {
-		return false, false, nil
-	}
-	out, code, runErr := r.runBounded(ctx, repo.Root, []string{"rev-parse", "--is-shallow-repository"})
-	if runErr != nil {
-		if isFatalError(ctx, runErr) {
-			return false, false, runErr
-		}
-		return false, true, nil
-	}
-	if code != 0 {
-		return false, true, nil
-	}
-	return strings.TrimSpace(string(out)) == "true", false, nil
+	return nil
 }
 
 // boundedBuffer enforces a hard byte cap during command acquisition and cancels
@@ -496,7 +458,7 @@ func runHermeticGit(maxOutput int64) CommandRunner {
 			Timeout: defaultCommandTimeout,
 			// Room for messages, so the reader's own bound decides.
 			MaxOutput:   maxOutput + 64<<10,
-			ExtraConfig: []string{"color.ui=false", "core.quotePath=false"},
+			ExtraConfig: []string{"color.ui=false", "core.quotePath=false", gitstate.StatusRenameLimit},
 		}
 		_, code, err := gitexec.RunTo(ctx, dir, args, opts, dst)
 		return code, err
