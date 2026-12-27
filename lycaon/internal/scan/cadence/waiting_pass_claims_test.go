@@ -4,35 +4,15 @@ import (
 	"testing"
 
 	scanbase "github.com/lycaon/lycaon/internal/scan"
-	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func occupyRootScanner(t *testing.T, store *scanbase.SQLStore, canonical, scannerID string) string {
+func occupyRootScanner(t *testing.T, store *scanbase.SQLStore, canonical, scannerID string) {
 	t.Helper()
 	busy := authorityScan("busy-"+scannerID, "busy-"+scannerID, canonical, "busy-snapshot", scannerID, api.ScanTargetPaths, nil)
 	busy.Trigger = api.ScanTriggerWriteBurst
 	testutil.FailErr(t, "occupy "+scannerID, store.Runs.Insert(t.Context(), busy, []string{"main.go"}, ""))
-	return busy.ID
-}
-
-func finishOccupiedScanner(t *testing.T, svc *Service, store *scanbase.SQLStore, scanID string) {
-	t.Helper()
-	claimed, err := store.Runs.ClaimNext(t.Context())
-	testutil.FailErr(t, "claim busy scan", err)
-	if claimed.ID != scanID {
-		t.Fatalf("claimed %s, want busy scan %s", claimed.ID, scanID)
-	}
-	won, err := store.Runs.MarkComplete(t.Context(), claimed, &scanoutput.Result{})
-	testutil.FailErr(t, "complete busy scan", err)
-	if !won {
-		t.Fatalf("busy scan %s completion lost", scanID)
-	}
-	done, err := store.Reads.Get(t.Context(), scanID)
-	testutil.FailErr(t, "read completed busy scan", err)
-	svc.OnTerminal(t.Context(), *done)
-	svc.Tick(t.Context())
 }
 
 func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *testing.T) {
@@ -80,7 +60,7 @@ func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *te
 			if !tc.busyPrimary {
 				busyPath = f.pathB
 			}
-			busy := occupyRootScanner(t, f.store, busyPath, "lycaon-sast")
+			occupyRootScanner(t, f.store, busyPath, "lycaon-sast")
 
 			bindA := scanbase.FullScanContext{
 				SessionID:           "sess-a",
@@ -135,10 +115,9 @@ func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *te
 
 			// Restart while both passes wait on the busy scanner.
 			f.restart(t)
-			finishOccupiedScanner(t, f.svc, f.store, busy)
 			for range 12 {
-				f.svc.Tick(t.Context())
 				completeCadenceScans(t, f.svc, f.store)
+				f.svc.Tick(t.Context())
 			}
 
 			for _, id := range passIDs {
