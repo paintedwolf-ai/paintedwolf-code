@@ -70,7 +70,6 @@ describe("session-tabs Workers badge chip and accessible name", () => {
         sessionId: "gc-1",
         kind: "tool_approval",
         status: "pending",
-        issuedAt: "2026-12-01T00:01:00Z",
         tool_approval: toolApprovalFixture({ command: "git status" }),
       },
       {
@@ -78,7 +77,6 @@ describe("session-tabs Workers badge chip and accessible name", () => {
         sessionId: "other-gc",
         kind: "tool_approval",
         status: "pending",
-        issuedAt: "2026-12-01T00:02:00Z",
         tool_approval: toolApprovalFixture({ command: "git diff" }),
       },
     ]);

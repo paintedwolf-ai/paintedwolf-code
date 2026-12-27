@@ -158,7 +158,6 @@ describe("ActivityGroupCard approvals section", () => {
         sessionId: "s-multi-cp",
         kind: "tool_approval" as const,
         status: "pending" as const,
-        issuedAt: "2026-11-23T00:00:02Z",
         tool_approval: {
           ...toolApprovalFixture({ command: "write deploy.sh" }),
           tool_call_id: "c-pend",
