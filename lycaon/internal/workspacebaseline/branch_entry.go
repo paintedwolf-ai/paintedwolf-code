@@ -56,22 +56,7 @@ func (t *branchTree) lookup(abs string) (branchEntry, error) {
 }
 
 func (e branchEntry) open() (*os.File, error) {
-	if e.info == nil || !e.info.Mode().IsRegular() {
-		return nil, os.ErrInvalid
-	}
-	f, err := fseffect.OpenReadChild(e.parent, e.name)
-	if err != nil {
-		return nil, err
-	}
-	info, err := f.Stat()
-	if err == nil && (!info.Mode().IsRegular() || !os.SameFile(e.info, info)) {
-		err = fseffect.ErrPredicateChanged
-	}
-	if err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
+	return fseffect.OpenRegularChild(e.parent, e.name, e.info)
 }
 
 // BranchEntryInfo returns nil for a name outside the current branch tree.

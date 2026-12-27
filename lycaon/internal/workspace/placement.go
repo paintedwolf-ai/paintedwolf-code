@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
@@ -320,11 +319,13 @@ func firstRegularFile(ctx context.Context, root, stateRoot string) (string, erro
 			excluded = rel
 		}
 	}
-	tree, err := fseffect.OpenReadRoot(root)
+	tree, err := os.OpenRoot(root)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tree.Close() }()
+	parents := fspath.ParentChain{Root: tree}
+	defer parents.Close()
 	sample, _, err := adapter.FirstRegularFile(ctx, root, func(path string, d fs.DirEntry) (bool, error) {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -333,30 +334,35 @@ func firstRegularFile(ctx context.Context, root, stateRoot string) (string, erro
 		if d.IsDir() {
 			return rel != excluded, nil
 		}
-		return readableSample(tree, rel)
+		return readableSample(&parents, rel)
 	})
 	return sample, err
 }
 
-func readableSample(tree *fseffect.ReadRoot, rel string) (bool, error) {
-	var file *os.File
-	var err error
-	if runtime.GOOS == "windows" {
-		file, err = tree.OpenExact(rel)
-	} else {
-		file, _, err = tree.OpenCanonicalFile(rel)
+func readableSample(tree *fspath.ParentChain, rel string) (bool, error) {
+	dir, err := tree.Parent(rel, false)
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
+		return false, nil
 	}
+	if err != nil || dir == nil {
+		return false, err
+	}
+	name := filepath.Base(rel)
+	info, err := dir.Lstat(name)
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return false, err
+	}
+	file, err := fseffect.OpenRegularChild(dir, name, info)
 	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	info, err := file.Stat()
-	if err = errors.Join(err, file.Close()); err != nil {
-		return false, err
-	}
-	return info.Mode().IsRegular(), nil
+	return true, file.Close()
 }
 
 // hiddenEnginePaths is engine storage a broad root can contain: the state folder and every
