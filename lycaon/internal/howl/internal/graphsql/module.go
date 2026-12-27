@@ -76,7 +76,15 @@ func (m *Module) Begin(ctx context.Context) {
 	m.scans = make(map[tableKey]*scan)
 	m.work = Work{}
 }
-func (m *Module) End() { m.statement = nil; m.scans = nil }
+func (m *Module) End() {
+	m.statement = nil
+	m.scans = nil
+	for _, root := range m.aliases {
+		if root.cache.snapshot.Ephemeral {
+			root.clear()
+		}
+	}
+}
 
 // Load validates an entire relation before publishing even its first row.
 // A source can include extra evidence in the returned snapshot. SQL can

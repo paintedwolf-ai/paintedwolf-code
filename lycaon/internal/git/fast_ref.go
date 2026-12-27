@@ -135,8 +135,11 @@ func ReadAheadBehind(projectDir string) (AheadBehind, error) {
 	upstreamRef := "refs/remotes/" + upstream.remote + "/" + short
 	upSHA, err := resolveRef(repo, upstreamRef)
 	if err != nil {
-		// An unfetched upstream has no tip to compare.
-		return AheadBehind{Upstream: upstreamRef, Exact: true}, nil //nolint:nilerr // no upstream tip to compare against
+		if errors.Is(err, ErrRefNotFound) {
+			// An unfetched upstream has no tip to compare.
+			return AheadBehind{Upstream: upstreamRef, Exact: true}, nil
+		}
+		return AheadBehind{}, err
 	}
 	out := AheadBehind{Upstream: upstreamRef}
 	if localSHA == upSHA {
@@ -215,11 +218,53 @@ func resolveRefDepth(repo gitrepo.Repo, ref string, depth int) (string, error) {
 		if isObjectName(val) {
 			return val, nil
 		}
+		return "", fmt.Errorf("invalid loose ref %q", ref)
 	}
 	if perWorktree {
 		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
 	}
 	return resolvePackedRef(repo.CommonDir, ref)
+}
+
+// resolveRefIn resolves a ref inside an already-opened .git root without
+// reopening by path or following metadata outside that directory.
+func resolveRefIn(root *os.Root, ref string, depth int) (string, error) {
+	if depth > maxSymrefDepth {
+		return "", fmt.Errorf("symref depth limit exceeded resolving %q", ref)
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", fmt.Errorf("empty ref")
+	}
+	rel, err := validRefRel(ref)
+	if err != nil {
+		return "", err
+	}
+	val, found, err := readLooseRefIn(root, rel, ref)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		if target, ok := headSymref(val); ok {
+			return resolveRefIn(root, target, depth+1)
+		}
+		if isObjectName(val) {
+			return val, nil
+		}
+		return "", fmt.Errorf("invalid loose ref %q", ref)
+	}
+	if isPerWorktreeRef(ref) {
+		return "", fmt.Errorf("%w: %s", ErrRefNotFound, ref)
+	}
+	return resolvePackedRefIn(root, ref)
+}
+
+func validRefRel(ref string) (string, error) {
+	cleanRel := filepath.Clean(filepath.FromSlash(ref))
+	if cleanRel == "." || cleanRel == "" || filepath.IsAbs(cleanRel) || cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(os.PathSeparator)) {
+		return "", fmt.Errorf("invalid ref path %q", ref)
+	}
+	return cleanRel, nil
 }
 
 func readLooseRef(home, rel, ref string) (string, bool, error) {
@@ -228,6 +273,10 @@ func readLooseRef(home, rel, ref string) (string, bool, error) {
 		return "", false, err
 	}
 	defer func() { _ = root.Close() }()
+	return readLooseRefIn(root, rel, ref)
+}
+
+func readLooseRefIn(root *os.Root, rel, ref string) (string, bool, error) {
 	linfo, err := root.Lstat(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
@@ -239,6 +288,9 @@ func readLooseRef(home, rel, ref string) (string, bool, error) {
 		return "", false, fmt.Errorf("ref %q is a symlink", ref)
 	}
 	if linfo.IsDir() {
+		if rel == "HEAD" {
+			return "", false, fmt.Errorf("ref %q is a directory", ref)
+		}
 		return "", false, nil
 	}
 	if !linfo.Mode().IsRegular() {
@@ -291,6 +343,10 @@ func scanPackedRefs(commonDir string, visit func(line string) bool) (bool, error
 		return false, err
 	}
 	defer func() { _ = root.Close() }()
+	return scanPackedRefsIn(root, visit)
+}
+
+func scanPackedRefsIn(root *os.Root, visit func(line string) bool) (bool, error) {
 	linfo, err := root.Lstat("packed-refs")
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
@@ -357,8 +413,17 @@ func packedRefsHave(commonDir, prefix string) (bool, error) {
 
 // resolvePackedRef reads the shared packed-refs file, which only the common directory has.
 func resolvePackedRef(commonDir, ref string) (string, error) {
+	root, err := os.OpenRoot(commonDir)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", ref, err)
+	}
+	defer func() { _ = root.Close() }()
+	return resolvePackedRefIn(root, ref)
+}
+
+func resolvePackedRefIn(root *os.Root, ref string) (string, error) {
 	var found string
-	exists, err := scanPackedRefs(commonDir, func(line string) bool {
+	exists, err := scanPackedRefsIn(root, func(line string) bool {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "^") {
 			return false

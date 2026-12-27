@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	stdpath "path"
 	"slices"
 	"strings"
@@ -59,7 +60,6 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	var files []File
 	var partial bool
 	var pk pythonPackages
-	var packageUncertain bool
 	if narrow && !s.loaded {
 		var err error
 		files, err = view.FilesAt(ctx, path)
@@ -71,11 +71,11 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 			return relation.Snapshot{}, ErrRevoked
 		}
 		if len(files) == 1 {
-			pk, packageUncertain, err = enclosingPythonPackages(ctx, view, files[0])
+			pk, err = s.resolvePythonPackages(ctx, files)
 			if err != nil {
 				return relation.Snapshot{}, err
 			}
-			partial = partial || packageUncertain
+			partial = partial || pk.uncertain(files[0])
 		} else {
 			pk = pythonPackages{}
 		}
@@ -88,7 +88,6 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	}
 	subset := NewSourceWithBudget(s.cache, overlay{View: s.view, files: files, partial: partial}, s.parser, s.transient)
 	subset.packages = pk
-	subset.packageUncertain = packageUncertain
 	s.releases = append(s.releases, func() { _ = subset.Close() })
 	result, err := subset.Load(ctx, tables)
 	if err != nil {
@@ -104,36 +103,29 @@ func (s *Source) LoadPath(ctx context.Context, tables []string, path string) (re
 	return result, nil
 }
 
-// enclosingPythonPackages checks at most the ancestor directories of f for
-// __init__.py markers when the full inventory has not been loaded. If any
-// parent marker cannot be read (ErrInventoryPartial), uncertain is true so
-// callers report an incomplete result instead of guessing another module name.
-func enclosingPythonPackages(ctx context.Context, view PathInventory, f File) (pythonPackages, bool, error) {
-	pk := packagesOf([]File{f})
-	if f.Lang != "python" {
-		return pk, false, nil
+// resolvePythonPackages asks the view for the __init__.py marker state of
+// every enclosing directory of the Python files in files.
+func (s *Source) resolvePythonPackages(ctx context.Context, files []File) (pythonPackages, error) {
+	dirs := map[string]struct{}{}
+	for _, f := range files {
+		if f.Lang != "python" {
+			continue
+		}
+		for dir := stdpath.Dir(f.Path); dir != "." && dir != "/"; dir = stdpath.Dir(dir) {
+			dirs[dir] = struct{}{}
+		}
 	}
-	dir := stdpath.Dir(f.Path)
-	if stdpath.Base(f.Path) == "__init__.py" {
-		dir = stdpath.Dir(dir)
-	}
-	var uncertain bool
-	for ; dir != "." && dir != "/"; dir = stdpath.Dir(dir) {
-		marker := dir + "/__init__.py"
-		found, err := view.FilesAt(ctx, marker)
+	pk := pythonPackages{}
+	for _, dir := range slices.Sorted(maps.Keys(dirs)) {
+		if prev, seen := s.packages[dir]; seen && prev != PackageMarkerUnknown {
+			pk[dir] = prev
+			continue
+		}
+		state, err := s.view.PythonPackageMarker(ctx, dir)
 		if err != nil {
-			if errors.Is(err, ErrInventoryPartial) {
-				uncertain = true
-				continue
-			}
-			return nil, false, err
+			return nil, err
 		}
-		if len(found) > 1 || (len(found) == 1 && found[0].Path != marker) {
-			return nil, false, ErrRevoked
-		}
-		if len(found) == 1 && found[0].Lang == "python" {
-			pk[dir] = true
-		}
+		pk[dir] = state
 	}
-	return pk, uncertain, nil
+	return pk, nil
 }

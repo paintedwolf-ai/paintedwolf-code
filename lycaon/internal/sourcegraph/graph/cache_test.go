@@ -43,6 +43,12 @@ func (l *lease) Validate(context.Context) error {
 	}
 	return nil
 }
+func (l *lease) PythonPackageMarker(_ context.Context, dir string) (PackageMarker, error) {
+	if _, ok := l.data[dir+"/__init__.py"]; ok {
+		return PackageMarkerPresent, nil
+	}
+	return PackageMarkerAbsent, nil
+}
 
 type countedParser struct {
 	gate             chan struct{}

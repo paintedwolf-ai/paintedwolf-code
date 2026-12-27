@@ -32,7 +32,6 @@ type Source struct {
 	releases                    []func()
 	inventory                   []File
 	packages                    pythonPackages
-	packageUncertain            bool
 	partial                     bool
 	loaded                      bool
 	closed                      bool
@@ -112,7 +111,6 @@ func (s *Source) Close() error {
 	s.base = nil
 	s.inventory = nil
 	s.packages = nil
-	s.packageUncertain = false
 	s.requirements = GoRequirements{}
 	s.rollback(0)
 	return nil
@@ -235,6 +233,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 				rows[k] = v
 			}
 		}
+		ephemeral := false
 		if history {
 			comparison := s.comparison
 			if comparison == nil {
@@ -245,6 +244,8 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 				}
 				if cache {
 					s.comparison = comparison
+				} else {
+					ephemeral = true
 				}
 			}
 			if s.base != nil {
@@ -260,6 +261,12 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 				}
 			}
 		}
+		if err := s.valid(ctx); err != nil {
+			return relation.Snapshot{}, err
+		}
+		snap := s.snapshot(rows, inventory || body, history)
+		snap.Ephemeral = ephemeral
+		return snap, nil
 	} else {
 		a := newAnalysis(rows, want)
 		if inventory {
@@ -362,7 +369,11 @@ func (s *Source) list(ctx context.Context) error {
 		}
 	}
 	if s.packages == nil {
-		s.packages = packagesOf(s.inventory)
+		pk, err := s.resolvePythonPackages(ctx, s.inventory)
+		if err != nil {
+			return err
+		}
+		s.packages = pk
 	}
 	digest, err := s.digest(ctx)
 	if err != nil {

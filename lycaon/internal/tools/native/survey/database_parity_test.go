@@ -25,6 +25,12 @@ type memorySource struct {
 
 func (v memorySource) Identity() graph.Identity           { return v.id }
 func (v memorySource) Validate(ctx context.Context) error { return ctx.Err() }
+func (v memorySource) PythonPackageMarker(_ context.Context, dir string) (graph.PackageMarker, error) {
+	if _, ok := v.content[dir+"/__init__.py"]; ok {
+		return graph.PackageMarkerPresent, nil
+	}
+	return graph.PackageMarkerAbsent, nil
+}
 func (v memorySource) Files(ctx context.Context) ([]graph.File, error) {
 	var files []graph.File
 	for path, text := range v.content {

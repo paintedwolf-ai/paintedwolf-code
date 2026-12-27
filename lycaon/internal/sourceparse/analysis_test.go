@@ -29,6 +29,12 @@ func (w workspace) Read(_ context.Context, f graph.File) ([]byte, error) {
 	return []byte(w[f.Path]), nil
 }
 func (w workspace) Validate(context.Context) error { return nil }
+func (w workspace) PythonPackageMarker(_ context.Context, dir string) (graph.PackageMarker, error) {
+	if _, ok := w[dir+"/__init__.py"]; ok {
+		return graph.PackageMarkerPresent, nil
+	}
+	return graph.PackageMarkerAbsent, nil
+}
 
 // countParses counts every parse run under the returned context.
 func countParses(ctx context.Context) (context.Context, *tsparsetest.Counter) {

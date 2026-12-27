@@ -100,17 +100,22 @@ func dotted(f File, p string) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
-// pythonPackages holds the inventory directories that contain __init__.py.
-type pythonPackages map[string]bool
+// pythonPackages records the observed __init__.py marker state for each
+// ancestor directory consulted for Python files.
+type pythonPackages map[string]PackageMarker
 
-func packagesOf(files []File) pythonPackages {
-	pk := pythonPackages{}
-	for _, f := range files {
-		if f.Lang == "python" && path.Base(f.Path) == "__init__.py" {
-			pk[path.Dir(f.Path)] = true
+// uncertain reports whether any enclosing directory of f has an unknown
+// __init__.py marker state.
+func (pk pythonPackages) uncertain(f File) bool {
+	if f.Lang != "python" {
+		return false
+	}
+	for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if pk[dir] == PackageMarkerUnknown {
+			return true
 		}
 	}
-	return pk
+	return false
 }
 
 // moduleNames lists the names a file is importable under, the name it is
@@ -125,7 +130,7 @@ func (pk pythonPackages) moduleNames(f File) []string {
 	}
 	top := ""
 	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if pk[dir] {
+		if pk[dir] == PackageMarkerPresent {
 			top = dir
 		}
 	}
