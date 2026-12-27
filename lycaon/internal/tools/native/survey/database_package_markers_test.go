@@ -526,11 +526,11 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 		if got := qualifiedFunctionNames(snap.Tables["definitions"], "pkgs/p0000/a.py"); !slices.Equal(got, []string{"p0000.a.f"}) {
 			t.Fatalf("p0000 definitions = %v, want [p0000.a.f]", got)
 		}
-		// One walk for collectScan, one walk for verifyListings, plus 3 ancestor
-		// marker lookups in resolvePythonPackages (pkgs, pkgs/p0000, pkgs/p0001);
-		// zero verifyMarkers checks across the 2,000 packages.
-		if want := 2*packageCount + 3; markerChecks != want {
-			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + 3 resolvePythonPackages)", markerChecks, want)
+		// One walk for collectScan (2000), one walk for verifyListings (2000),
+		// plus in-memory scope checks in resolvePythonPackages (2001); zero
+		// verifyMarkers checks across the 2,000 packages.
+		if want := 3*packageCount + 1; markerChecks != want {
+			t.Fatalf("markerChecks = %d, want %d (collectScan + verifyListings + resolvePythonPackages)", markerChecks, want)
 		}
 		if want := 2 * (packageCount + 1); dirVisits != want {
 			t.Fatalf("dirVisits = %d, want %d (collectScan + verifyListings only)", dirVisits, want)
