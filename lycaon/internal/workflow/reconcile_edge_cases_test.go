@@ -43,12 +43,14 @@ func TestFireTransitionStartsChildBeforePublishAndDespiteEnterHookError(t *testi
 	}
 	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
 
-	var publishedStatus api.WorkflowRunStatus
-	f.mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, runID, _, _ string) {
-		got, err := f.wfStore.Runs.Get(ctx, runID)
-		if err == nil && got != nil {
-			publishedStatus = got.Status
-		}
+	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "parent-fire-child", WorkflowVersion: "1.0.0", Request: "fire",
+	})
+	testutil.FailErr(t, "start parent", err)
+
+	var announcedRunning bool
+	f.mgr.Publication.OnPhaseAutoAdvanced = func(_ context.Context, _, _, _, _ string) {
+		announcedRunning = true
 	}
 	hookErr := errors.New("phase enter hook failed")
 	f.mgr.Phases.PhaseEnterHook = func(_ context.Context, rc *workflowphases.RunContext, _ workflowdef.PhaseDef) error {
@@ -58,17 +60,12 @@ func TestFireTransitionStartsChildBeforePublishAndDespiteEnterHookError(t *testi
 		return nil
 	}
 
-	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
-		WorkflowID: "parent-fire-child", WorkflowVersion: "1.0.0", Request: "fire",
-	})
-	testutil.FailErr(t, "start parent", err)
-
 	_, err = f.mgr.Phases.FireTransition(ctx, parent.ID, "go_execute", workflowdef.TransitionActorCoordinator)
 	if !errors.Is(err, hookErr) {
 		t.Fatalf("FireTransition err = %v, want %v", err, hookErr)
 	}
-	if publishedStatus != api.WorkflowRunStatusPausedOnChild {
-		t.Fatalf("parent status when phase advance published = %q, want paused_on_child", publishedStatus)
+	if announcedRunning {
+		t.Fatal("OnPhaseAutoAdvanced fired for parent before child start paused it")
 	}
 	child, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
 	testutil.FailErr(t, "get child", err)
@@ -140,7 +137,7 @@ func TestReconcilePausedOnChildMissingBindingOrChildHoldsRun(t *testing.T) {
 		testutil.FailErr(t, "start parent", err)
 
 		// Clear child_run.id while parent remains paused_on_child.
-		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET scaffold_vars = '{}' WHERE id = ?`, parent.ID)
+		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET vars_json = '{}' WHERE id = ?`, parent.ID)
 		testutil.FailErr(t, "clear scaffold vars", err)
 
 		if _, err := f.mgr.Children.ReconcileRun(ctx, parent.ID); err == nil {
@@ -162,7 +159,7 @@ func TestReconcilePausedOnChildMissingBindingOrChildHoldsRun(t *testing.T) {
 		})
 		testutil.FailErr(t, "start parent", err)
 
-		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET scaffold_vars = '{"child_run":{"id":"no-such-child"}}' WHERE id = ?`, parent.ID)
+		_, err = f.db.ExecContext(ctx, `UPDATE workflow_runs SET vars_json = '{"child_run":{"id":"no-such-child"}}' WHERE id = ?`, parent.ID)
 		testutil.FailErr(t, "point at missing child", err)
 
 		if _, err := f.mgr.Children.ReconcileRun(ctx, parent.ID); !errors.Is(err, runstate.ErrNotFound) {

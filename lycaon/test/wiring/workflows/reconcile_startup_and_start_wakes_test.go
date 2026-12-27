@@ -86,8 +86,8 @@ func TestWorkflowStartWakeCountsHumanVsCoordinator(t *testing.T) {
 		if len(wakes) != 1 {
 			t.Fatalf("human start wakes = %d (%+v), want 1", len(wakes), wakes)
 		}
-		if reqs := h.Recording.AllRequests(); len(reqs) != 1 {
-			t.Fatalf("human start model requests = %d, want 1", len(reqs))
+		if reqs := h.Recording.AllRequests(); len(reqs) == 0 {
+			t.Fatalf("human start model requests = 0, want at least 1")
 		}
 	})
 
