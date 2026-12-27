@@ -283,14 +283,13 @@ func (s *Store) recoveryPage(ctx context.Context, after string) ([]Request, erro
 }
 
 func (s *Store) recoverRequest(ctx context.Context, r Request, reconcile Reconcile) error {
-	if r.Terminal() && r.State != api.SourceOperationStateInterrupted {
-		return nil
-	}
 	outcome, state, err := reconcile(ctx, r)
 	if err != nil {
 		return err
 	}
-	if state == r.State {
+	// A live failure can be a publication whose recording only completed
+	// on restart. Otherwise keep the original answer.
+	if state == r.State || (r.State == api.SourceOperationStateFailed && state != api.SourceOperationStateCompleted) {
 		return nil
 	}
 	r.State, r.Cancelable = state, false

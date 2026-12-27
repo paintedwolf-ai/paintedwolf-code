@@ -180,7 +180,10 @@ func TestFileOperationRecoveryPagesUnsettledReceipts(t *testing.T) {
 	request.CreatedAt, request.UpdatedAt = time.Now().UTC(), time.Now().UTC()
 	request.CompletedAt = new(request.UpdatedAt)
 	for i := 0; i < 205; i++ {
-		request.ID, request.State = fmt.Sprintf("operation-%03d", i), api.SourceOperationStateInterrupted
+		request.ID, request.State = fmt.Sprintf("operation-%03d", i), api.SourceOperationStateFailed
+		if i%4 >= 2 {
+			request.State = api.SourceOperationStateInterrupted
+		}
 		testutil.FailErr(t, "persist unsettled receipt", store.Insert(t.Context(), request))
 	}
 	seen := make(map[string]bool)
