@@ -140,33 +140,41 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					}
 				})
 			}
+		})
+	}
+}
 
-			for _, ws := range []struct {
-				name      string
-				decl      string
-				isDefault bool
-			}{
-				{name: "two_spaces", decl: "export  default function greet() { return 1; }\n", isDefault: true},
-				{name: "newline", decl: "export default\nfunction greet() { return 1; }\n", isDefault: true},
-				{name: "comment_after_default", decl: "export default/* comment */ function greet() { return 1; }\n", isDefault: true},
-				{name: "comment_between_keywords", decl: "export /* comment */ default function greet() { return 1; }\n", isDefault: true},
-				{name: "comment_word_default_on_named", decl: "export /* default */ function greet() { return 1; }\n", isDefault: false},
-			} {
-				t.Run("default_export_syntax_"+ws.name, func(t *testing.T) {
+func TestWebDefaultExportSyntaxAcrossGrammars(t *testing.T) {
+	cases := []struct {
+		name      string
+		decl      string
+		isDefault bool
+	}{
+		{name: "two_spaces", decl: "export  default function greet() { return 1; }\n", isDefault: true},
+		{name: "newline", decl: "export default\nfunction greet() { return 1; }\n", isDefault: true},
+		{name: "comment_after_default", decl: "export default/* comment */ function greet() { return 1; }\n", isDefault: true},
+		{name: "comment_between_keywords", decl: "export /* comment */ default function greet() { return 1; }\n", isDefault: true},
+		{name: "comment_word_default_on_named", decl: "export /* default */ function greet() { return 1; }\n", isDefault: false},
+	}
+
+	for _, ext := range []string{".js", ".jsx", ".ts"} {
+		t.Run(strings.TrimPrefix(ext, "."), func(t *testing.T) {
+			for _, tc := range cases {
+				t.Run(tc.name, func(t *testing.T) {
 					w := workspace{
-						"mod" + g.ext:   ws.decl,
-						"def" + g.ext:   "import React from './mod';\nexport function run() { return React(); }\n",
-						"named" + g.ext: "import { greet } from './mod';\nexport function run() { return greet(); }\n",
+						"mod" + ext:   tc.decl,
+						"def" + ext:   "import React from './mod';\nexport function run() { return React(); }\n",
+						"named" + ext: "import { greet } from './mod';\nexport function run() { return greet(); }\n",
 					}
 					c := managed(t, w)
 					wantDef, wantNamed := "def.run|mod.greet\n", ""
-					if !ws.isDefault {
+					if !tc.isDefault {
 						wantDef, wantNamed = "", "named.run|mod.greet\n"
 					}
-					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='def"+g.ext+"'"); got != wantDef {
+					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='def"+ext+"'"); got != wantDef {
 						t.Errorf("default import calls = %q, want %q", got, wantDef)
 					}
-					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='named"+g.ext+"'"); got != wantNamed {
+					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='named"+ext+"'"); got != wantNamed {
 						t.Errorf("named import calls = %q, want %q", got, wantNamed)
 					}
 				})
