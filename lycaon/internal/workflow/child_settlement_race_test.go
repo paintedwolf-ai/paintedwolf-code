@@ -731,3 +731,82 @@ func TestReconcileRunFailingWorkStartHoldsRunAndRecoversWithSingleNudge(t *testi
 		t.Fatalf("nudges after repeated reconcile/resume = %d, want 1", nudges)
 	}
 }
+
+type recordingWorkerStop struct {
+	mu       sync.Mutex
+	canceled []string
+}
+
+func (r *recordingWorkerStop) CancelWorkersByRunID(_ context.Context, runID, _ string) error {
+	r.mu.Lock()
+	r.canceled = append(r.canceled, runID)
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *recordingWorkerStop) SettleWorkerCancellationsByRunID(context.Context, string, string) error {
+	return nil
+}
+
+func (r *recordingWorkerStop) ReportWorkersHeldByPause(context.Context, string, string) error {
+	return nil
+}
+
+func (r *recordingWorkerStop) WithdrawPlannedWorkersByRunID(context.Context, string) error {
+	return nil
+}
+
+func TestCancelParentPausedOnChildCancelsChildAndWorkersTogether(t *testing.T) {
+	ctx := t.Context()
+	parentManifest := workflowdef.Manifest{
+		ID:       "parent-cancel-tree",
+		Version:  "1.0.0",
+		Name:     "Parent Cancel Tree",
+		Phases:   []string{"execute", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "execute",
+				ActivityLabel: "Execute",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"))
+	workerStop := &recordingWorkerStop{}
+	f.mgr.Controls.Cleanup.Workers = workerStop
+
+	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "parent-cancel-tree", WorkflowVersion: "1.0.0", Request: "cancel tree",
+	})
+	testutil.FailErr(t, "start parent", err)
+	child, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "get child", err)
+	if child == nil || child.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("expected running child, got %+v", child)
+	}
+
+	canceledParent, err := f.mgr.Controls.Cancel(ctx, parent.ID, "operator cancel")
+	testutil.FailErr(t, "Cancel parent paused_on_child", err)
+	if canceledParent.Status != api.WorkflowRunStatusCanceled {
+		t.Fatalf("parent status = %q, want canceled", canceledParent.Status)
+	}
+	gotChild, err := f.wfStore.Runs.Get(ctx, child.ID)
+	testutil.FailErr(t, "reload child after parent cancel", err)
+	if gotChild.Status != api.WorkflowRunStatusCanceled {
+		t.Fatalf("child status = %q, want canceled together with parent", gotChild.Status)
+	}
+	workerStop.mu.Lock()
+	canceledWorkers := append([]string(nil), workerStop.canceled...)
+	workerStop.mu.Unlock()
+	if !slices.Contains(canceledWorkers, child.ID) {
+		t.Fatalf("worker cancellations = %v, want child %q included", canceledWorkers, child.ID)
+	}
+}

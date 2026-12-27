@@ -104,17 +104,8 @@ func (m *Commands) stopActiveRun(ctx context.Context, sessionID, reason string) 
 		return active, stopGoesOn, err
 	}
 
-	posture := m.BaselinePosture(ctx, root, api.SessionPostureSpec)
-	teardowns, err := m.Cleanup.ForSession(ctx, sessionID, reason)
-	if err != nil {
+	if _, err := m.cancelTree(ctx, root, reason); err != nil {
 		return root, stopGoesOn, err
-	}
-	runs, err := m.Trees.CancelActiveTree(ctx, root, reason, posture, teardowns)
-	if err != nil {
-		return root, stopGoesOn, err
-	}
-	for i := range runs {
-		m.AfterCanceled(ctx, &runs[i], reason)
 	}
 	return root, stopNeedsAmbient, nil
 }
