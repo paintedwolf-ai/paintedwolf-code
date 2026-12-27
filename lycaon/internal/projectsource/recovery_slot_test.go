@@ -168,3 +168,49 @@ func TestRecoveryFromEarlierDatabaseLeavesLaterMovesInPlace(t *testing.T) {
 		t.Errorf("later move lost: %q %v", data, err)
 	}
 }
+
+func TestRecoveryVerifiesRecordedMove(t *testing.T) {
+	for _, status := range []SourceMutationStatus{SourceMutationPrepared, SourceMutationFileApplied} {
+		for _, change := range []string{"path", "identity", "replacement", "returned"} {
+			t.Run(string(status)+"/"+change, func(t *testing.T) {
+				s, p, root, _ := sourceMutationFixture(t)
+				const id = "recorded"
+				slot := seedRecoverySlot(t, s, p, id, status, true)
+				row, ok, err := s.Journal.load(t.Context(), id)
+				testutil.FailErr(t, "read pending move", err)
+				if !ok {
+					t.Fatal("missing pending move")
+				}
+				switch change {
+				case "path":
+					row.Plan.NativeTrash.Receipt.Path = slot + ".other"
+				case "identity":
+					row.Plan.NativeTrash.Receipt.Identity = "wrong"
+				case "replacement":
+					testutil.FailErr(t, "hold original", os.Rename(slot, slot+".held"))
+					testutil.FailErr(t, "replace move", os.WriteFile(slot, []byte("another"), 0o600))
+				case "returned":
+					testutil.FailErr(t, "return original", os.Rename(slot, filepath.Join(root, id)))
+				}
+				want := row.Plan.NativeTrash.Receipt
+				testutil.FailErr(t, "record pending move", s.Journal.update(t.Context(), row))
+				if err := s.Recover(t.Context()); err != nil && !errors.Is(err, ErrSourceMutationDiverged) {
+					t.Fatalf("unexpected recovery failure: %v", err)
+				}
+				row, ok, err = s.Journal.load(t.Context(), id)
+				testutil.FailErr(t, "load recovery outcome", err)
+				if !ok || row.Status != SourceMutationDiverged || row.Plan.NativeTrash == nil || row.Plan.NativeTrash.Receipt != want {
+					t.Fatalf("incorrect move settlement: %+v", row)
+				}
+				state, err := s.History.State(t.Context(), p.ID)
+				testutil.FailErr(t, "read history", err)
+				if state.Undo != nil {
+					t.Fatalf("invented undo: %+v", state.Undo)
+				}
+				if change == "returned" {
+					assertSourceHistoryFile(t, root, id, id)
+				}
+			})
+		}
+	}
+}

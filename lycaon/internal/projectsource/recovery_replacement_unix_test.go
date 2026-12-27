@@ -94,3 +94,63 @@ func TestRecoveryRefusesMovedReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryAfterUnreadableMove(t *testing.T) {
+	for _, endpoint := range []string{"source", "slot"} {
+		t.Run(endpoint, func(t *testing.T) {
+			s, p, root, _ := sourceMutationFixture(t)
+			parent := filepath.Join(root, "sub")
+			testutil.FailErr(t, "create parent", os.Mkdir(parent, 0o700))
+			testutil.FailErr(t, "create source", os.WriteFile(filepath.Join(parent, "file"), []byte("original"), 0o600))
+			removal := agentRemoval(t, p, "sub/file", "")
+			removal.Record.OperationID = "pending-move"
+			var slot string
+			moves := 0
+			s.Effects.relocate = func(from, to fseffect.Location, expected string) error {
+				moves++
+				if moves != 1 {
+					t.Fatal("repeated the rename")
+				}
+				testutil.FailErr(t, "perform move", fseffect.RelocateGuarded(from, to, expected))
+				slot = filepath.Join(to.Root, to.Rel)
+				if endpoint == "slot" {
+					parent = to.Root
+				}
+				testutil.FailErr(t, "hold endpoint", os.Rename(parent, parent+".held"))
+				return os.Symlink(parent, parent)
+			}
+			checkPending := func(err error) {
+				t.Helper()
+				if !errors.Is(err, unix.ELOOP) || errors.Is(err, ErrSourceMutationDiverged) {
+					t.Fatalf("unreadable %s classified as %v", endpoint, err)
+				}
+				row, ok, err := s.Journal.load(t.Context(), removal.Record.OperationID)
+				testutil.FailErr(t, "read pending move", err)
+				if !ok || row.Status != SourceMutationPrepared || row.Plan.NativeTrash == nil {
+					t.Fatalf("lost pending move: %+v", row)
+				}
+				receipt := row.Plan.NativeTrash.Receipt
+				if endpoint == "source" && (receipt.Path != slot || receipt.Identity != row.Plan.DeleteIdentity || !receipt.ValidForHost()) {
+					t.Fatalf("lost proven receipt: %+v", receipt)
+				}
+				if endpoint == "slot" && receipt.Path != "" {
+					t.Fatalf("invented receipt: %+v", receipt)
+				}
+			}
+			for range 2 {
+				_, err := s.RemoveEntry(t.Context(), removal)
+				checkPending(err)
+			}
+			checkPending(s.Recover(t.Context()))
+			testutil.FailErr(t, "remove loop", os.Remove(parent))
+			testutil.FailErr(t, "restore endpoint", os.Rename(parent+".held", parent))
+			testutil.FailErr(t, "recover published move", s.Recover(t.Context()))
+			if moves != 1 {
+				t.Fatalf("rename count = %d", moves)
+			}
+			s.Effects.relocate = fseffect.RelocateGuarded
+			undoHistoryHead(t, s, p, removal.Record.OperationID)
+			assertSourceHistoryFile(t, root, "sub/file", "original")
+		})
+	}
+}
