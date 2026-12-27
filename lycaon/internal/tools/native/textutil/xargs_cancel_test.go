@@ -19,20 +19,27 @@ import (
 )
 
 type heldXargsInput struct {
-	first                *strings.Reader
-	blocked, closed      chan struct{}
-	blockOnce, closeOnce sync.Once
+	first                  *strings.Reader
+	blocked, canceled      chan struct{}
+	closed                 bool
+	blockOnce, cancelOnce  sync.Once
 }
 
 func (r *heldXargsInput) Read(p []byte) (int, error) {
+	return r.ReadContext(context.Background(), p)
+}
+
+func (r *heldXargsInput) ReadContext(ctx context.Context, p []byte) (int, error) {
 	if r.first.Len() > 0 {
 		return r.first.Read(p)
 	}
 	r.blockOnce.Do(func() { close(r.blocked) })
-	<-r.closed
-	return 0, io.ErrClosedPipe
+	<-ctx.Done()
+	r.cancelOnce.Do(func() { close(r.canceled) })
+	return 0, ctx.Err()
 }
-func (r *heldXargsInput) Close() error { r.closeOnce.Do(func() { close(r.closed) }); return nil }
+
+func (r *heldXargsInput) Close() error { r.closed = true; return nil }
 
 type heldXargsChildren struct {
 	input                        *heldXargsInput
@@ -79,7 +86,7 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			if parallel == 2 {
 				text += "two\n"
 			}
-			input := &heldXargsInput{first: strings.NewReader(text), blocked: make(chan struct{}), closed: make(chan struct{})}
+			input := &heldXargsInput{first: strings.NewReader(text), blocked: make(chan struct{}), canceled: make(chan struct{})}
 			children := &heldXargsChildren{independent: tc.denied, input: input, parallel: parallel, secondStarted: make(chan struct{}), secondStopped: make(chan struct{})}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -122,9 +129,12 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 				t.Fatalf("cleanup changed the pipeline result: %+v", inv.stoppedBatch)
 			}
 			select {
-			case <-input.closed:
+			case <-input.canceled:
 			default:
-				t.Fatal("input was not closed")
+				t.Fatal("blocked parser read was not canceled")
+			}
+			if input.closed {
+				t.Fatal("xargs closed its borrowed input")
 			}
 			if parallel == 2 {
 				select {
