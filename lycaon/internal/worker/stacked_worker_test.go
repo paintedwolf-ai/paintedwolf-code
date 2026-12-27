@@ -429,3 +429,38 @@ func TestNonPrimaryRootRefsReachPromotionAndRollBack(t *testing.T) {
 		t.Fatalf("rollback left refs in the secondary root: %q", refs)
 	}
 }
+
+func TestRefusedLandingKeepsEarlierFileAcrossRestrictedFolder(t *testing.T) {
+	src := t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(src, "a"), []byte("original"), 0644))
+	testutil.FailErr(t, "seed folder", os.Mkdir(filepath.Join(src, "z"), 0755))
+	f := layeredWorkerAt(t, fixtureMountedSelector(), src, workspace.Filesystem{})
+	task := f.claim(t)
+	v := requireMountedView(t, f.selector, task.WorkspaceRoot)
+	q := func(rel string) layeredfs.QualifiedPath {
+		return layeredfs.QualifiedPath{RootID: v.PrimaryRootID, Rel: rel}
+	}
+	f.completeWithChange(t, task, func() {
+		testutil.FailErr(t, "remove earlier file", v.Core.Unlink(q("a"), false))
+		writeThroughClaimedView(t, f.selector, task, "z/child", "new")
+		mode := os.FileMode(0644)
+		_, err := v.Core.SetAttr(q("z"), layeredfs.SetAttrRequest{Mode: &mode})
+		testutil.FailErr(t, "restrict folder", err)
+	})
+	_, err := f.db.ExecContext(t.Context(), `CREATE TRIGGER refuse_landing BEFORE UPDATE OF merge_status ON worker_jobs WHEN NEW.merge_status = 'merged' BEGIN SELECT RAISE(ABORT, 'refused by the test'); END`)
+	testutil.FailErr(t, "refuse commit", err)
+	_, err = newMergeServiceForFixture(t, f).PromoteOverlay(t.Context(), "", task.ID, api.PromoteOverlayInput{})
+	if err == nil {
+		t.Fatal("unexpected commit")
+	}
+	t.Logf("refusal: %v", err)
+	assertFileHolds(t, filepath.Join(src, "a"), "original")
+	info, err := os.Stat(filepath.Join(src, "z"))
+	testutil.FailErr(t, "folder", err)
+	if info.Mode().Perm() != 0755 {
+		t.Fatalf("folder mode %v", info.Mode())
+	}
+	if _, err := os.Lstat(filepath.Join(src, "z", "child")); !os.IsNotExist(err) {
+		t.Fatalf("child: %v", err)
+	}
+}
