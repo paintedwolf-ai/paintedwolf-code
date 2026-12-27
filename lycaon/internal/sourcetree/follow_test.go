@@ -10,6 +10,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/pagedview"
 	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/repochange"
 	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
@@ -156,12 +157,20 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 	testutil.FailErr(t, "follow group B", view.Follow(t.Context(), "pane", shown, 200, 399))
 
 	hasRow := func(want string) bool {
-		frame, err := frameForTest(t, view, t.Context(), FrameRequest{Limit: 500})
-		testutil.FailErr(t, "read tree", err)
-		for _, row := range frame.Rows {
-			if row.Address.Path == want {
-				return true
+		p := captureForTest(t, view)
+		_, ext := p.Revision()
+		for offset := int64(0); offset < ext.Rows; {
+			frame, err := p.Frame(t.Context(), FrameRequest{Offset: offset, Limit: int(min(ext.Rows-offset, pagedview.MaxRows))})
+			testutil.FailErr(t, "read tree", err)
+			for _, row := range frame.Rows {
+				if row.Address.Path == want {
+					return true
+				}
 			}
+			if len(frame.Rows) == 0 {
+				break
+			}
+			offset += int64(len(frame.Rows))
 		}
 		return false
 	}
