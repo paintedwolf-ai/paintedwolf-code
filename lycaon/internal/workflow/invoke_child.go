@@ -404,7 +404,7 @@ func (m *Children) ReconcileAfterApproval(ctx context.Context, runID string) (*a
 // Phase-entry commands (advance, transition) converge entered obligation phases
 // without auto-advancing non-obligation phases beyond what the initial command did.
 func (m *Children) ReconcileCommandReplay(ctx context.Context, runID, kind string) (*api.WorkflowRun, error) {
-	enteredOnly := kind == runstate.AdvanceCommandKind || kind == "transition"
+	enteredOnly := kind == runstate.AdvanceCommandKind || kind == runstate.FireTransitionCommandKind
 	return m.reconcileRun(ctx, runID, reconcileOptions{wakeUnchanged: true, enteredPhaseOnly: enteredOnly})
 }
 
