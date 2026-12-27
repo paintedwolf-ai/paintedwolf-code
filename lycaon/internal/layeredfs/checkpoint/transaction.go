@@ -93,6 +93,7 @@ type transactionJournal struct {
 	GitDirs      map[string]gitDirIdentity `json:"git_dirs,omitempty"`
 	Checkpoint   *journalCheckpoint        `json:"checkpoint,omitempty"`
 	Records      []string                  `json:"records,omitempty"`
+	PriorRecords map[string]string         `json:"prior_records,omitempty"`
 	PendingSlots []string                  `json:"pending_slots,omitempty"`
 	Targets      []targetUndo              `json:"targets,omitempty"`
 	Refs         []refUndo                 `json:"refs,omitempty"`
@@ -354,13 +355,16 @@ func (target targetUndo) holds(current targetImage) bool {
 }
 
 // JoinRecords names durable files this promotion writes, before they are written, so rollback
-// removes them with the effects they describe.
+// removes new records or restores pre-existing records with the effects they describe.
 func (txn *Transaction) JoinRecords(paths ...string) error {
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
 			return fmt.Errorf("%w: record path %q", ErrInvalidManifest, path)
 		}
 		if !slices.Contains(txn.journal.Records, path) {
+			if err := backupExistingRecord(txn.dir, &txn.journal, path); err != nil {
+				return err
+			}
 			txn.journal.Records = append(txn.journal.Records, path)
 		}
 	}
@@ -405,14 +409,71 @@ func (txn *Transaction) rollback(ctx context.Context) error {
 		return err
 	}
 	for _, record := range journal.Records {
-		if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err := syncDirIfPresent(filepath.Dir(record)); err != nil {
+		if err := restoreOrRemoveRecord(txn.dir, journal.PriorRecords, record); err != nil {
 			return err
 		}
 	}
 	return txn.closeRecord()
+}
+
+func backupExistingRecord(txnDir string, journal *transactionJournal, path string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if journal.PriorRecords == nil {
+		journal.PriorRecords = make(map[string]string)
+	}
+	slot := fmt.Sprintf("record-backup-%06d", len(journal.PriorRecords))
+	if err := os.WriteFile(filepath.Join(txnDir, slot), raw, 0o600); err != nil {
+		return err
+	}
+	if err := syncDirIfPresent(txnDir); err != nil {
+		return err
+	}
+	journal.PriorRecords[path] = slot
+	return nil
+}
+
+func restoreOrRemoveRecord(txnDir string, prior map[string]string, record string) error {
+	dir := filepath.Dir(record)
+	if slot, existed := prior[record]; existed {
+		raw, err := os.ReadFile(filepath.Join(txnDir, slot))
+		if err != nil {
+			return err
+		}
+		tmp, err := os.CreateTemp(dir, ".restore-record-*")
+		if err != nil {
+			return err
+		}
+		tmpName := tmp.Name()
+		if _, err := tmp.Write(raw); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			return err
+		}
+		if err := tmp.Sync(); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+			return err
+		}
+		if err := tmp.Close(); err != nil {
+			_ = os.Remove(tmpName)
+			return err
+		}
+		if err := os.Rename(tmpName, record); err != nil {
+			_ = os.Remove(tmpName)
+			return err
+		}
+		return syncDirIfPresent(dir)
+	}
+	if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return syncDirIfPresent(dir)
 }
 
 // closeRecord drops the journal first: slots without a journal are inert, while a journal without

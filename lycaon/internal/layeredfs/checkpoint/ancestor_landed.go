@@ -15,12 +15,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
-// AncestorStillLanded checks whether a recorded ancestor checkpoint still stands on target.
-func (pr *Promoter) AncestorStillLanded(anc Manifest) (bool, map[string]TargetObservation, error) {
-	stillLanded, _, observations, err := pr.AncestorLandingState(anc, nil)
-	return stillLanded, observations, err
-}
-
 // AncestorLandingState checks whether a recorded ancestor checkpoint still stands on target,
 // returning which non-dropped entries have been taken back to their base. Entries in dropped were
 // left out by choice during landing and are never counted as undone. Every observed entry and

@@ -41,7 +41,7 @@ func TestAncestorStillLandedComparesOnlyParentChangedFields(t *testing.T) {
 				},
 			}},
 		}
-		stillLanded, _, err := promoter.AncestorStillLanded(anc)
+		stillLanded, _, _, err := promoter.AncestorLandingState(anc, nil)
 		testutil.FailErr(t, "ancestor still landed", err)
 		if stillLanded {
 			t.Fatal("expected sealed parent with content back at base and unrelated xattr to count as taken back")
@@ -70,7 +70,7 @@ func TestAncestorStillLandedComparesOnlyParentChangedFields(t *testing.T) {
 				},
 			}},
 		}
-		stillLanded, _, err := promoter.AncestorStillLanded(anc)
+		stillLanded, _, _, err := promoter.AncestorLandingState(anc, nil)
 		testutil.FailErr(t, "ancestor still landed", err)
 		if stillLanded {
 			t.Fatal("expected parent whose content is back at base to count as taken back even when person changed permissions")
@@ -102,7 +102,7 @@ func TestAncestorStillLandedComparesOnlyParentChangedFields(t *testing.T) {
 				},
 			}},
 		}
-		stillLanded, _, err := promoter.AncestorStillLanded(anc)
+		stillLanded, _, _, err := promoter.AncestorLandingState(anc, nil)
 		testutil.FailErr(t, "ancestor still landed", err)
 		if stillLanded {
 			t.Fatal("expected parent that changed only one xattr to count as taken back when that xattr matches base despite another xattr")

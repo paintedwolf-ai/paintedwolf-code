@@ -37,46 +37,38 @@ func (c *Coordinator) LoadLandingReceipt(checkpointID string) (LandingReceipt, b
 	return loadLandingReceipt(c, checkpointID)
 }
 
-// CheckpointLanded reports whether checkpointID has a durable landing receipt or applied promotion
-// record. Either record being unreadable returns an error so nothing lands on uncertain state.
-func (c *Coordinator) CheckpointLanded(checkpointID string) (bool, error) {
-	landed, _, err := c.loadCheckpointLandingOutcome(checkpointID)
-	return landed, err
-}
-
-func (c *Coordinator) loadCheckpointLandingOutcome(checkpointID string) (bool, map[layeredfs.QualifiedPath]bool, error) {
+func (c *Coordinator) loadCheckpointLandingOutcome(checkpointID string) (bool, map[layeredfs.QualifiedPath]bool, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.cfg.CheckpointStore == nil {
-		return false, nil, fmt.Errorf("recovery: checkpoint store is required")
+		return false, nil, false, fmt.Errorf("recovery: checkpoint store is required")
 	}
 	receipt, hasReceipt, rErr := loadLandingReceiptFromDir(c.landingsDir, checkpointID)
 	if rErr != nil {
-		return false, nil, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
+		return false, nil, false, fmt.Errorf("read landing receipt for %s: %w", checkpointID, rErr)
 	}
 	promRec, hasProm, pErr := c.cfg.CheckpointStore.LoadPromotionRecord("tx-" + checkpointID)
 	if pErr != nil {
-		return false, nil, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
+		return false, nil, false, fmt.Errorf("read promotion record for %s: %w", checkpointID, pErr)
 	}
 	hasPromApplied := hasProm && promRec.State == checkpoint.PromotionStateApplied
 	if !hasReceipt && !hasPromApplied {
-		return false, nil, nil
+		return false, nil, false, nil
 	}
 	var droppedList []layeredfs.QualifiedPath
-	switch {
-	case hasPromApplied && (!hasReceipt || !receipt.LandedAt.After(promRec.UpdatedAt)):
-		droppedList = promRec.DroppedPaths
-	case hasReceipt:
+	if hasReceipt && (!hasPromApplied || receipt.IncludesDirectLanding) {
 		droppedList = receipt.DroppedPaths
+	} else {
+		droppedList = promRec.DroppedPaths
 	}
 	if len(droppedList) == 0 {
-		return true, nil, nil
+		return true, nil, hasPromApplied, nil
 	}
 	dropped := make(map[layeredfs.QualifiedPath]bool, len(droppedList))
 	for _, p := range droppedList {
 		dropped[p] = true
 	}
-	return true, dropped, nil
+	return true, dropped, hasPromApplied, nil
 }
 
 func loadLandingReceipt(c *Coordinator, checkpointID string) (LandingReceipt, bool, error) {
