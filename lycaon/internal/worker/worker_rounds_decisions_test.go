@@ -1292,8 +1292,14 @@ func TestReviewStartBrokenOffAtEveryStepAccountsAtomicallyAndRestartsTwice(t *te
 
 type openWorkflowChecker struct{}
 
-func (openWorkflowChecker) AssertRunnable(context.Context, string) error        { return nil }
+func (openWorkflowChecker) AssertRunnable(context.Context, string) error            { return nil }
 func (openWorkflowChecker) AssertWorkerTask(context.Context, *api.WorkerTask) error { return nil }
+
+type activeRunStub struct{ run *api.WorkflowRun }
+
+func (s activeRunStub) ActiveBySession(context.Context, string) (*api.WorkflowRun, error) {
+	return s.run, nil
+}
 
 // TestWorkflowWorkerReplacementRefusedOrBrokenLeavesExactBeforeOrAfter proves
 // that superseding an earlier workflow worker happens inside StartWorkerRound's
@@ -1438,7 +1444,9 @@ func TestPlannedWorkerStartRefusedOrBrokenLeavesCharterAndStateExact(t *testing.
 	})
 	testutil.FailErr(t, "create planned worker", err)
 
-	plan := plantest.New(t, plantest.Deps(f.records))
+	planDeps := plantest.Deps(f.records)
+	planDeps.ActiveRuns = activeRunStub{run: &api.WorkflowRun{ID: "run-planned", CurrentPhase: "implement"}}
+	plan := plantest.New(t, planDeps)
 	wfReg := tools.NewDefaultRegistry()
 	testutil.FailErr(t, "register planned task", RegisterTaskTool(wfReg, TaskToolDeps{
 		Queue:         f.queue,
