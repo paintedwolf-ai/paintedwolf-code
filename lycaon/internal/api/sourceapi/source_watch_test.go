@@ -188,7 +188,9 @@ func TestScheduleSourceWatchDuringCanceledStopStartsOnceStopEnds(t *testing.T) {
 				<-release
 				return sourcecatalog.Snapshot{}, ctx.Err()
 			}
-			close(secondBound)
+			if n == 2 {
+				close(secondBound)
+			}
 			return sourcecatalog.Snapshot{}, nil
 		}
 	})
