@@ -9,9 +9,11 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/coordinator/anchor"
+	"github.com/lycaon/lycaon/internal/llm/modelcall"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/testutil/llmtest"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -371,7 +373,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		h.Sessions.Manager.Limits.SetProvider(limits)
 		ctx := h.OwnerCtx(t, context.Background())
 		dir := h.ProjectDir(t, "approval-cancel-pre-turn")
-		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Title: "Approval cancel test", Posture: api.SessionPostureBuild}, dir)
 		testutil.FailErr(t, "create session", err)
 
 		h.RegisterManifest(workflowdef.Manifest{
@@ -419,7 +421,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		}()
 		waitCtx, cancelWait := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancelWait()
-		_, err = h.Recording.AwaitRequest(waitCtx, 0)
+		_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 0)
 		testutil.FailErr(t, "await pre-approval turn request", err)
 
 		current, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
@@ -444,7 +446,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 		case <-waitCtx.Done():
 			t.Fatal("pre-approval turn was not canceled by ApprovePlan")
 		}
-		_, err = h.Recording.AwaitRequest(waitCtx, 1)
+		_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
 		if err != nil {
 			wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 			t.Fatalf("await post-approval execute request: %v (wakes=%+v)", err, wakes)
@@ -1047,7 +1049,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	h.Sessions.Manager.Limits.SetProvider(limits)
 	ctx := h.OwnerCtx(t, context.Background())
 	dir := h.ProjectDir(t, "replay-wake-approval")
-	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Title: "Replay approval test", Posture: api.SessionPostureBuild}, dir)
 	testutil.FailErr(t, "create session", err)
 
 	h.RegisterManifest(workflowdef.Manifest{
@@ -1095,7 +1097,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	}()
 	waitCtx, cancelWait := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancelWait()
-	_, err = h.Recording.AwaitRequest(waitCtx, 0)
+	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 0)
 	testutil.FailErr(t, "await pre-approval request", err)
 
 	run, err = h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
@@ -1124,7 +1126,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	// Repeat ApprovePlan recovers with the committed PhaseEntryPrompt AND AfterApprovalCancel.
 	approved, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest)
 	testutil.FailErr(t, "repeat ApprovePlan", err)
-	_, err = h.Recording.AwaitRequest(waitCtx, 1)
+	_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
 	if err != nil {
 		t.Fatalf("post-approval turn did not start on replay: %v (wakes=%+v)", err, wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore))
 	}
@@ -1264,6 +1266,23 @@ func testReplayWakeResume(t *testing.T) {
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
 		t.Fatalf("wakes after second repeat Resume = %d, want 1", len(after))
+	}
+}
+
+func awaitCoordinatorRequest(ctx context.Context, rec *llmtest.RecordingClient, index int) (modelcall.CompletionRequest, error) {
+	seen := 0
+	for i := 0; ; i++ {
+		req, err := rec.AwaitRequest(ctx, i)
+		if err != nil {
+			return modelcall.CompletionRequest{}, err
+		}
+		if req.Debug == nil {
+			continue
+		}
+		if seen == index {
+			return req, nil
+		}
+		seen++
 	}
 }
 
