@@ -17,8 +17,8 @@ type stubOverlaySource struct {
 	entries []OverlayPathEntry
 }
 
-func (s *stubOverlaySource) OverlayPaths(_ context.Context, _ string) ([]OverlayPathEntry, error) {
-	return s.entries, nil
+func (s *stubOverlaySource) OverlayPaths(context.Context, string, string, string) ([]OverlayPathEntry, []recordrelations.Incomplete, error) {
+	return s.entries, nil, nil
 }
 
 // TestOverlapsPerRoot proves overlay_paths resolves each path's own selected

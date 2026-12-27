@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -75,14 +74,11 @@ func (s *History) queryAttributionSnapshot(
 	rootID, path, wantVersionID string,
 ) (AttributionResult, bool, error) {
 	empty := AttributionResult{Intervals: []AttributionInterval{}}
-	if s.sqlDB == nil {
-		return empty, false, fmt.Errorf("ledger not configured")
-	}
-	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
+	tx, done, err := s.readSnapshot(ctx)
 	if err != nil {
 		return empty, false, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer done()
 	q := s.queries.WithTx(tx)
 	comp := s.comparisons
 	if comp != nil {
@@ -127,10 +123,6 @@ func (s *History) queryAttributionSnapshot(
 	}
 	if !headFound {
 		return empty, false, nil
-	}
-
-	if s.readSnapshotHook != nil {
-		s.readSnapshotHook("after_head")
 	}
 
 	out := AttributionResult{

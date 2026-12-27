@@ -478,8 +478,8 @@ type testOverlayGapSource struct {
 	entries []OverlayPathEntry
 }
 
-func (s testOverlayGapSource) OverlayPaths(_ context.Context, _ string) ([]OverlayPathEntry, error) {
-	return s.entries, nil
+func (s testOverlayGapSource) OverlayPaths(_ context.Context, _, _, _ string) ([]OverlayPathEntry, []recordrelations.Incomplete, error) {
+	return s.entries, nil, nil
 }
 
 func derefStr(p *string) string {

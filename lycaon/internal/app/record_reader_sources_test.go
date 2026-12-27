@@ -19,8 +19,6 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/howl/shell"
-	"github.com/lycaon/lycaon/internal/layeredfs"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/reviewcoverage"
@@ -41,24 +39,9 @@ import (
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	workflowreview "github.com/lycaon/lycaon/internal/workflow/review"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-type stubCheckpointLoader struct {
-	manifests map[string]checkpoint.Manifest
-	errs      map[string]error
-}
-
-func (s stubCheckpointLoader) LoadManifest(checkpointID string) (checkpoint.Manifest, error) {
-	if err, ok := s.errs[checkpointID]; ok {
-		return checkpoint.Manifest{}, err
-	}
-	m, ok := s.manifests[checkpointID]
-	if !ok {
-		return checkpoint.Manifest{}, checkpoint.ErrCheckpointNotFound
-	}
-	return m, nil
-}
 
 const recordsSeedTime = "2026-12-22T00:00:00Z"
 
@@ -102,9 +85,9 @@ func (p *workerPair) admitRound(t *testing.T, workerID, jobID string) {
 // without. The first worker's checkpoint is readable and the second's is not.
 type overlayFixture struct {
 	*workerPair
-	sqlDB       *db.Store
-	tasks       *worker.TaskReads
-	checkpoints stubCheckpointLoader
+	sqlDB  *db.Store
+	tasks  *worker.TaskReads
+	opened []string
 }
 
 func newOverlayFixture(t *testing.T) *overlayFixture {
@@ -137,36 +120,31 @@ func newOverlayFixture(t *testing.T) *overlayFixture {
 	}
 	f.tasks = worker.NewSQLServices(sqlDB, 2).Tasks
 
-	entry := func(rootID, rel string, base layeredfs.EntryKind, deleted bool) checkpoint.ManifestEntry {
-		return checkpoint.ManifestEntry{
-			Path: layeredfs.QualifiedPath{RootID: rootID, Rel: rel}, Kind: layeredfs.EntryRegular,
-			Deleted: deleted, Base: layeredfs.BaseCapture{Kind: base},
-		}
-	}
-	f.checkpoints = stubCheckpointLoader{
-		manifests: map[string]checkpoint.Manifest{"ckpt-1": {
-			CheckpointID: "ckpt-1",
-			Entries: []checkpoint.ManifestEntry{
-				entry("root-vis", "main.go", layeredfs.EntryAbsent, false),
-				entry("root-vis", " main.go", layeredfs.EntryRegular, false),
-				entry("root-vis", " ", layeredfs.EntryRegular, true),
-				entry("root-hid", "main.go", layeredfs.EntryAbsent, false),
-			},
-		}},
-		errs: map[string]error{"ckpt-missing": errors.New("corrupt manifest")},
-	}
 	return f
+}
+
+func (f *overlayFixture) readPaths(_ context.Context, task *api.WorkerTask, round workerrecords.Round) ([]workspacebaseline.Change, error) {
+	f.opened = append(f.opened, task.ID)
+	if round.SealedCheckpoint() != "ckpt-1" {
+		return nil, errors.New("corrupt manifest")
+	}
+	return []workspacebaseline.Change{
+		{RootID: "root-vis", ScopeRel: "main.go", Kind: workspacebaseline.ChangeCreated},
+		{RootID: "root-vis", ScopeRel: " main.go", Kind: workspacebaseline.ChangeModified},
+		{RootID: "root-vis", ScopeRel: " ", Kind: workspacebaseline.ChangeDeleted},
+		{RootID: "root-hid", ScopeRel: "main.go", Kind: workspacebaseline.ChangeCreated},
+	}, nil
 }
 
 // overlayPaths reads overlay_paths for a merge plan, as the first worker or as
 // the coordinator, with only root-vis visible.
-func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, plan ...api.OverlayMergePlanEntry) ([]recordrelations.OverlayPathsRow, error) {
+func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, req recordrelations.Request, plan ...api.OverlayMergePlanEntry) ([]recordrelations.OverlayPathsRow, []recordrelations.Incomplete, error) {
 	t.Helper()
 	source := appOverlaySource{
-		projectID:   testdbseed.DefaultProjectID,
-		tasks:       f.tasks,
-		records:     f.records,
-		checkpoints: f.checkpoints,
+		projectID: testdbseed.DefaultProjectID,
+		tasks:     f.tasks,
+		records:   f.records,
+		paths:     f.readPaths,
 		mergePlan: func(context.Context, string, []api.WorkerTask) (*api.OverlayMergePlan, error) {
 			return &api.OverlayMergePlan{PendingCount: len(plan), Entries: plan}, nil
 		},
@@ -180,28 +158,38 @@ func (f *overlayFixture) overlayPaths(t *testing.T, asWorker bool, plan ...api.O
 	deps.Overlays = source
 	readers := &recordrelations.Readers{}
 	coordinationrecords.Bind(readers, deps)
-	rows, _, err := readers.OverlayPaths(t.Context(), recordrelations.Request{})
-	return rows, err
+	return readers.OverlayPaths(t.Context(), req)
 }
 
-func TestOverlayPathsFailWhenAReadableOverlayHasNoData(t *testing.T) {
-	f := newOverlayFixture(t)
-	readable := api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", ChangedPaths: []string{"main.go"}}
+func TestOverlayPathsKeepReadableRowsAndNameOnlyRequestedGaps(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		asWorker  bool
-		missing   api.OverlayMergePlanEntry
-		wantStage string
+		missing string
+		worker  bool
 	}{
-		{"coordinator without a manifest", false, api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}}, "manifest"},
-		{"coordinator without a result", false, api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}}, "result"},
-		{"worker without its own result", true, api.OverlayMergePlanEntry{OverlayID: "res-1-missing", Worker: "builder-a", ChangedPaths: []string{"own-lost.go"}}, "result"},
+		{"res-2", false},
+		{"res-2-missing", false},
+		{"res-1-missing", true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := f.overlayPaths(t, tc.asWorker, readable, tc.missing)
-			var unavail *coordinationrecords.OverlayDataUnavailableError
-			if !errors.As(err, &unavail) || unavail.OverlayID != tc.missing.OverlayID || unavail.Stage != tc.wantStage {
-				t.Fatalf("err = %v, want OverlayDataUnavailableError(%s, %s)", err, tc.missing.OverlayID, tc.wantStage)
+		t.Run(tc.missing, func(t *testing.T) {
+			f := newOverlayFixture(t)
+			plan := []api.OverlayMergePlanEntry{{OverlayID: tc.missing}, {OverlayID: "res-1"}}
+			rows, gaps, err := f.overlayPaths(t, tc.worker, recordrelations.Request{}, plan...)
+			testutil.FailErr(t, "read partial overlays", err)
+			want := recordrelations.Incomplete{Reason: recordrelations.ReasonUnreadable, Subject: tc.missing, Count: 1}
+			if len(rows) != 3 || !slices.Contains(gaps, want) {
+				t.Fatalf("rows %v, gaps %v, want three rows and %v", rows, gaps, want)
+			}
+			f.opened = nil
+			req := recordrelations.Request{Equal: map[string]any{"overlay_id": "res-1"}}
+			selected, gaps, err := f.overlayPaths(t, tc.worker, req, plan...)
+			testutil.FailErr(t, "read selected overlay", err)
+			if !slices.Equal(selected, rows) || !slices.Equal(f.opened, []string{"job-1"}) {
+				t.Fatalf("filtered rows %v, opened %v", selected, f.opened)
+			}
+			for _, gap := range gaps {
+				if gap.Reason != recordrelations.ReasonWithheld {
+					t.Fatalf("unexpected gap %v", gap)
+				}
 			}
 		})
 	}
@@ -220,13 +208,16 @@ func TestWorkerOverlayPathsCoverOnlyItsOwnVisibleChanges(t *testing.T) {
 		{"stale preview", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, err := f.overlayPaths(t, true,
+			rows, gaps, err := f.overlayPaths(t, true, recordrelations.Request{},
 				api.OverlayMergePlanEntry{OverlayID: "res-1", Worker: "wrong-display-name", PreviewStale: tc.stale, ChangedPaths: []string{"main.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-2", Worker: "builder-b", ChangedPaths: []string{"phantom.go"}},
 				api.OverlayMergePlanEntry{OverlayID: "res-2-missing", Worker: "builder-b", ChangedPaths: []string{"lost.go"}},
 			)
 			if err != nil {
 				t.Fatalf("worker OverlayPaths failed due to denied peer: %v", err)
+			}
+			if len(gaps) != 1 || gaps[0].Reason != recordrelations.ReasonWithheld {
+				t.Fatalf("worker gaps = %v", gaps)
 			}
 			if len(rows) != 3 {
 				t.Fatalf("got %d overlay_paths rows, want 3: %+v", len(rows), rows)
@@ -715,11 +706,11 @@ func TestOverlayPathsPropagatesPromotionMergePlanReadError(t *testing.T) {
 		promo.SetLatestResults(roster.LatestResults)
 
 		source := appOverlaySource{
-			projectID:   testdbseed.DefaultProjectID,
-			tasks:       f.tasks,
-			records:     f.records,
-			checkpoints: f.checkpoints,
-			mergePlan:   promo.MergePlan(),
+			projectID: testdbseed.DefaultProjectID,
+			tasks:     f.tasks,
+			records:   f.records,
+			paths:     f.readPaths,
+			mergePlan: promo.MergePlan(),
 		}
 		deps := coordinationrecords.Deps{
 			SessionID:    "sess-coord",

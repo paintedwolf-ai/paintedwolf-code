@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
-	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -103,7 +102,7 @@ type OverlayPathEntry struct {
 
 // OverlaySource supplies root-resolved overlay paths from the overlay owner.
 type OverlaySource interface {
-	OverlayPaths(ctx context.Context, sessionID string) ([]OverlayPathEntry, error)
+	OverlayPaths(ctx context.Context, sessionID, overlayID, workerID string) ([]OverlayPathEntry, []recordrelations.Incomplete, error)
 }
 
 // OverlayDataUnavailableError reports that an authorized overlay's durable
@@ -202,7 +201,6 @@ type Deps struct {
 	Reviews           ReviewSource
 	Costs             CostSource
 	WorkflowResolver  *workflowcatalog.Resolver
-	WorkflowDrafts    workflowdrafts.Store
 	WorkflowTemplates workflowcomposition.TemplateCatalog
 	WorkflowRuns      WorkflowRunSource
 	Secrets           SecretListSource
@@ -237,7 +235,7 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Costs = deps.readCosts
 		target.CostPricing = deps.readCostPricing
 	}
-	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
+	if deps.WorkflowResolver != nil || deps.WorkflowTemplates != nil {
 		target.Workflows = deps.readWorkflows
 	}
 	if deps.WorkflowRuns != nil {

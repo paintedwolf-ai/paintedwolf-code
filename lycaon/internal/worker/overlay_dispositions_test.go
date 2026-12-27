@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/invocation"
+	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/overlayplan"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -777,10 +779,18 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 
 		t1, _ := f.svcs.Queue.reads.Get("overlay-ov-1")
 		t2, _ := f.svcs.Queue.reads.Get("overlay-ov-2")
+		// The folders now agree, but saving either capture would conflict with the other.
+		if t1.WorkspaceOverlayPath == "" || t2.WorkspaceOverlayPath == "" {
+			t.Fatal("both pending workers need a sealed result")
+		}
+		testutil.FailErr(t, "edit after capture", os.WriteFile(filepath.Join(t2.WorkspaceRoot, "shared.go"), []byte("package p\nconst Shared = \"from-1\"\n"), 0o600))
 		p1, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-1", "summary", nil)
 		testutil.FailErr(t, "preview ov-1", err)
 		p2, err := f.merge.PreviewForSession(ctx, f.parent, "overlay-ov-2", "summary", nil)
 		testutil.FailErr(t, "preview ov-2", err)
+		if p2.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p2.BlockedBy) != 1 || p2.BlockedBy[0] != "r-ov-1" {
+			t.Fatalf("second capture order = %q, blocked by %v", p2.PromoteOrder, p2.BlockedBy)
+		}
 		if p1.PromoteOrder != api.WorkerPromoteOrderCleanIfFirst || len(p1.BlockedBy) != 1 || p1.BlockedBy[0] != "r-ov-2" {
 			t.Fatalf("ov-1 preview order = (%q, blocked_by=%v), want clean_if_first blocked_by [r-ov-2]", p1.PromoteOrder, p1.BlockedBy)
 		}
@@ -813,6 +823,18 @@ func TestMultiWorkerOverlayMergePlanAndSequencedPromotion(t *testing.T) {
 		afterFirstHash := overlayHashTree(t, f.primary)
 
 		// Step 2: Second overlay conflicts — never silently overwrites first overlay's bytes.
+		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
+		if !errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+			t.Fatalf("second save with stale preview: %v", err)
+		}
+		if got := overlayHashTree(t, f.primary); got != afterFirstHash {
+			t.Fatalf("stale preview altered primary tree: %s != %s", got, afterFirstHash)
+		}
+		fresh, err := f.merge.PreviewForSession(ctx, f.parent, secondJob, "summary", nil)
+		testutil.FailErr(t, "refresh second preview", err)
+		if len(fresh.Conflicts) != 1 || fresh.Conflicts[0].Path != "shared.go" {
+			t.Fatalf("refreshed conflicts = %+v", fresh.Conflicts)
+		}
 		_, err = f.merge.PromoteOverlay(ctx, f.parent, secondJob, api.PromoteOverlayInput{})
 		overlayRequireRejectCode(t, err, policycode.OverlayPromoteConflict.String())
 		if got := overlayHashTree(t, f.primary); got != afterFirstHash {

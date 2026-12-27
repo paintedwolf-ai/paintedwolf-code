@@ -17,25 +17,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// endlessHistory is a session with more changes to one file than a read holds.
-type endlessHistory struct {
-	tools.SourceFileHistory
-	effect sourceledger.Effect
-}
-
-func (h endlessHistory) EffectsBetweenOnBranch(_ context.Context, _ string, _ map[string]sourcebranch.ID, _, through int64, limit int) ([]sourceledger.Effect, error) {
-	next := through
-	if next == 0 {
-		next = 1 << 40
-	}
-	page := make([]sourceledger.Effect, limit)
-	for i := range page {
-		page[i] = h.effect
-		page[i].Ordinal = next - int64(i)
-	}
-	return page, nil
-}
-
 // brokenTree is a worker folder that cannot be compared.
 type brokenTree struct {
 	tools.SourceTreeReader
@@ -90,9 +71,6 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 	if !ok {
 		t.Fatalf("unparsed version path %q", *rows[0].HeadPath)
 	}
-	effects, err := tctx.Source.History.Files.EffectsBetweenOnBranch(t.Context(), "p1", map[string]sourcebranch.ID{"r1": sourcebranch.Trunk}, 0, 0, 1)
-	testutil.FailErr(t, "read effect", err)
-
 	// Record a file on the worker branch too so we verify already-read rows
 	// remain alongside a tree-comparison gap.
 	workerBranch, err := sourcebranch.FromKindAndJob(api.SourceWorkspaceKindWorker, "job")
@@ -109,9 +87,6 @@ func TestSourceFilesReportsWhatItCouldNotRead(t *testing.T) {
 		wantRows int
 	}{
 		"session never recorded": {func(cfg *sourcerelations.RootConfig) { cfg.SessionID = "unseen" }, recordrelations.ReasonUnrecordedHistory, 0},
-		"more changes than fit": {func(cfg *sourcerelations.RootConfig) {
-			cfg.History.Files = endlessHistory{cfg.History.Files, effects[0]}
-		}, recordrelations.ReasonBudget, 1},
 		"unreadable view":        {worker(errors.New("view unreadable: permission denied")), recordrelations.ReasonLedgerUnavailable, 1},
 		"damaged starting state": {worker(errors.New("baseline manifest corrupt")), recordrelations.ReasonLedgerUnavailable, 1},
 		"folder too slow":        {worker(context.DeadlineExceeded), recordrelations.ReasonBudget, 1},

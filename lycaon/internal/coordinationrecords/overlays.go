@@ -15,13 +15,13 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		// Fail closed: missing worker identity never broadens overlay reach.
 		return nil, nil, nil
 	}
-	entries, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession())
-	if err != nil {
-		return nil, nil, err
-	}
 	filterOverlay, _ := req.Equal["overlay_id"].(string)
 	filterWorker, _ := req.Equal["worker_id"].(string)
 	filterRoot, _ := req.Equal["root_id"].(string)
+	entries, gaps, err := d.Overlays.OverlayPaths(ctx, d.effectiveRootSession(), filterOverlay, filterWorker)
+	if err != nil {
+		return nil, nil, err
+	}
 	type key struct{ overlayID, rootID, path string }
 	seen := map[key]bool{}
 	var out []recordrelations.OverlayPathsRow
@@ -81,7 +81,7 @@ func (d Deps) readOverlayPaths(ctx context.Context, req recordrelations.Request)
 		}
 		return out[i].Path < out[j].Path
 	})
-	gaps := d.gap(recordrelations.ReasonWithheld, hidden)
+	gaps = append(gaps, d.gap(recordrelations.ReasonWithheld, hidden)...)
 	gaps = append(gaps, d.gap(recordrelations.ReasonUnreadable, unreadable)...)
 	return out, gaps, nil
 }

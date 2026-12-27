@@ -11358,7 +11358,7 @@ export interface components {
         /**
          * @description How a clean overlay path relates to pending sibling overlays on shared
          *     files. independent — 3-way clean; sibling order does not change outcome.
-         *     sequential — shares paths with siblings; promote one at a time and re-preview.
+         *     sequential — promote one at a time and re-preview when changes overlap or advice is incomplete.
          *     clean_if_first — clean now but conflicts if listed siblings land first.
          *     clean_after — not clean now; becomes clean after listed siblings promote.
          * @enum {string}
@@ -11447,6 +11447,8 @@ export interface components {
             clean_paths?: string[];
             applied?: string[];
             path_status?: components["schemas"]["WorkerPromotePathStatus"][];
+            /** @description Present when ordering advice is incomplete. Promote sequentially. */
+            siblings_unread?: components["schemas"]["WorkerSiblingsUnread"];
             overlap_overlay_ids?: string[];
             promote_order?: components["schemas"]["WorkerPromoteOrderKind"];
             /** @description Handles of results that must land before these changes are clean. */
@@ -11616,6 +11618,8 @@ export interface components {
             result_handle?: string;
             result_disposition?: components["schemas"]["WorkerResultDisposition"];
             shelve_reason?: string;
+            /** @description Whether the round changed files. Absent when the result or its change history is unknown. */
+            changed?: boolean;
             checkpoint_id?: string;
             /** Format: uuid */
             review_of?: string;
@@ -18484,7 +18488,7 @@ export interface components {
             bytes?: number;
             /**
              * Format: int64
-             * @description Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+             * @description Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
              */
             unavailable_entries?: number;
         };
@@ -20636,6 +20640,15 @@ export interface components {
                 path: string;
                 why?: string;
             }[];
+        };
+        /** @description Pending results whose changes or handles could not be read for ordering. */
+        WorkerSiblingsUnread: {
+            /** @description Known result handles with incomplete information. */
+            results?: string[];
+            /** @description Number left unnamed, including results whose handles could not be read. */
+            omitted?: number;
+            /** @description True when the pending list itself was unavailable. No count is given. */
+            list_unread?: boolean;
         };
     };
     responses: {
@@ -36748,3 +36761,4 @@ export type EventEnvelopeWatchUpdated = components["schemas"]["EventEnvelopeWatc
 export type EventEnvelopeWatchRunUpdated = components["schemas"]["EventEnvelopeWatchRunUpdated"];
 export type SummarizeCoverage = components["schemas"]["SummarizeCoverage"];
 export type SummarizePack = components["schemas"]["SummarizePack"];
+export type WorkerSiblingsUnread = components["schemas"]["WorkerSiblingsUnread"];

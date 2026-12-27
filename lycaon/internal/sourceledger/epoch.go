@@ -122,14 +122,11 @@ func ensureProjectEpochQuery(ctx context.Context, q *db.Queries, cache *TxBatchC
 // QueryRootEffects reads the project's (epoch, ordinal) revision and ordered
 // source_effects for one root and branch within a single read snapshot.
 func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (RootEffectsSnapshot, error) {
-	if s == nil || s.sqlDB == nil {
-		return RootEffectsSnapshot{}, fmt.Errorf("ledger not configured")
-	}
-	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
+	tx, done, err := s.readSnapshot(ctx)
 	if err != nil {
 		return RootEffectsSnapshot{}, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer done()
 
 	var snap RootEffectsSnapshot
 	err = tx.QueryRowContext(ctx, `SELECT source_history_epoch, source_history_ordinal FROM projects WHERE id = ?`, q.ProjectID).
@@ -139,9 +136,6 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 	}
 	if err != nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("read source history snapshot revision: %w", err)
-	}
-	if s.readSnapshotHook != nil {
-		s.readSnapshotHook("after_revision")
 	}
 	if snap.Effects, err = rootEffectsTx(ctx, tx, q, snap.Epoch); err != nil {
 		return RootEffectsSnapshot{}, err
@@ -256,14 +250,11 @@ func (s *History) IsVersionVisibleOnBranch(
 	baselinePath, branchRoot string,
 	roots []projectroot.RootRef,
 ) (bool, error) {
-	if s == nil || s.sqlDB == nil {
-		return false, fmt.Errorf("ledger not configured")
-	}
-	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
+	tx, done, err := s.readSnapshot(ctx)
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer done()
 
 	var vProject, vFile, vBranch, vRoot, vPath string
 	err = tx.QueryRowContext(ctx, `

@@ -2452,6 +2452,12 @@
       "emit": "guard:task",
       "summary": "That result changed nothing, so there is nothing to review."
     },
+    "REVIEW_SOURCE_UNAVAILABLE": {
+      "branch_instruction": "For a fresh review, give the worker another round if available or assign the work to a new worker.",
+      "category": "recoverable",
+      "emit": "guard:task",
+      "summary": "Result `{{ paintedwolf.overlay_id }}` has no sealed copy for a reviewer."
+    },
     "REVIEW_VERDICT_MISSING_BEFORE_CLOSEOUT": {
       "branch_instruction": "If the required review cannot be completed, report the specific blocker through the available decision channel rather than fabricating a terminal verdict.",
       "category": "recoverable",
