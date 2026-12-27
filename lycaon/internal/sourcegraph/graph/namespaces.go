@@ -81,21 +81,56 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) []binding {
-	if module == "" {
-		return nil
+type pathState uint8
+
+const (
+	pathAbsent pathState = iota
+	pathUnusable
+	pathUsable
+)
+
+// resolvePathOrigins selects candidate origins across paths using a single
+// three-state path lookup. Any pathUnusable candidate marks the result
+// incomplete so a malformed, recovered, or omitted file never looks absent.
+func resolvePathOrigins[T any](paths []string, incomplete bool, lookup func(string) (T, pathState)) ([]T, bool) {
+	if len(paths) == 0 {
+		return nil, !incomplete
 	}
-	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
-		return d.analysis.packages[namespace{d.unit.file.Lang, module}]
-	}
-	if d.unit.file.Lang == "rust" {
-		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
-			return mods
+	var matched []T
+	complete := !incomplete
+	for _, p := range paths {
+		v, state := lookup(p)
+		switch state {
+		case pathAbsent:
+		case pathUnusable:
+			complete = false
+		case pathUsable:
+			matched = append(matched, v)
 		}
 	}
-	docs := d.analysis.modules[moduleKey(d.unit.file.Lang, module)]
+	return matched, complete
+}
+
+func (a *analysis) lookupPath(p string) (*document, pathState) {
+	if a.missingPaths[p] {
+		return nil, pathUnusable
+	}
+	d, ok := a.byPath[p]
+	if !ok {
+		return nil, pathAbsent
+	}
+	if d == nil || d.unit.malformed {
+		return nil, pathUnusable
+	}
+	return d, pathUsable
+}
+
+// moduleOrigins returns the read documents defining module for lang and
+// whether those documents are all that could define it.
+func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
+	k := moduleKey(lang, module)
 	var origins []binding
-	for _, candidate := range docs {
+	for _, candidate := range a.modules[k] {
 		if candidate.unit.malformed {
 			continue
 		}
@@ -104,7 +139,64 @@ func (d *document) importOrigins(module string) []binding {
 			break
 		}
 	}
-	return origins
+	return origins, !a.incomplete && !a.missingModules[k]
+}
+
+// goPackageOrigins returns the read Go documents in dir (slash-separated, or
+// "." for the repo root) and whether no omitted or malformed Go file could
+// also belong to dir.
+func (a *analysis) goPackageOrigins(dir string) ([]binding, bool) {
+	var origins []binding
+	for _, candidate := range a.goDirs[dir] {
+		if candidate.unit.malformed {
+			continue
+		}
+		origins = append(origins, candidate.definitions[0])
+		if len(origins) > MaxCandidates {
+			break
+		}
+	}
+	return origins, !a.incomplete && !a.missingGoDirs[dir]
+}
+
+// pathOrigins resolves an import strictly by its candidate repo paths through
+// the shared three-state path lookup.
+func (a *analysis) pathOrigins(paths []string) ([]binding, bool) {
+	docs, complete := resolvePathOrigins(paths, a.incomplete, a.lookupPath)
+	var origins []binding
+	for _, doc := range docs {
+		origins = append(origins, doc.definitions[0])
+	}
+	return origins, complete
+}
+
+// importOrigins is the single place answering which files define an imported
+// module and whether that set is complete. When paths is non-nil, lookup is
+// strictly path-based (for Go, paths[0] is the slash-separated directory; for
+// other languages, paths are exact candidate file paths, with an empty non-nil
+// slice representing an unresolvable bare specifier).
+func (d *document) importOrigins(module string, paths []string) ([]binding, bool) {
+	if paths != nil {
+		if d.unit.file.Lang == "go" {
+			if len(paths) != 1 || paths[0] == "" {
+				return nil, !d.analysis.incomplete
+			}
+			return d.analysis.goPackageOrigins(paths[0])
+		}
+		return d.analysis.pathOrigins(paths)
+	}
+	if module == "" {
+		return nil, true
+	}
+	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
+		return d.analysis.packages[namespace{d.unit.file.Lang, module}], !d.analysis.incomplete && !d.analysis.missingLangs[d.unit.file.Lang]
+	}
+	if d.unit.file.Lang == "rust" {
+		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
+			return mods, true
+		}
+	}
+	return d.analysis.moduleOrigins(d.unit.file.Lang, module)
 }
 
 func (d *document) languageImport(i int) bool {
@@ -126,15 +218,14 @@ func (d *document) languageImport(i int) bool {
 			d.gap(i, "imports", "unsupported_import")
 			return true
 		}
-		target := d.unit.name(children[0])
-		module := strings.ReplaceAll(path.Join(path.Dir(d.unit.file.Path), strings.TrimSuffix(target, ".dart")), "/", ".")
+		candidates, module := resolveDartImportPaths(d.unit.file.Path, d.unit.name(children[0]))
 		switch c := children[1]; {
 		case d.unit.nodes[c].Kind == "identifier":
-			d.bind(i, module, "", d.unit.name(c))
+			d.bindWithPaths(i, module, candidates, "", false, "", d.unit.name(c))
 		case d.unit.nodes[c].Kind == "combinator" && strings.HasPrefix(d.unit.raw(c), "show"):
 			// show names the only members the import binds.
 			for _, n := range d.unit.children(c) {
-				d.bind(n, module, d.unit.name(n), d.unit.name(n))
+				d.bindWithPaths(n, module, candidates, "", false, d.unit.name(n), d.unit.name(n))
 			}
 		default:
 			d.gap(i, "imports", "unsupported_import")
@@ -172,6 +263,22 @@ func (d *document) languageImport(i int) bool {
 		return false
 	}
 	return true
+}
+
+func resolveDartImportPaths(filePath, target string) (candidates []string, displayModule string) {
+	if strings.Contains(target, ":") {
+		return []string{}, target
+	}
+	cleaned := path.Clean(path.Join(path.Dir(filePath), target))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return []string{}, ""
+	}
+	if strings.HasSuffix(cleaned, ".dart") {
+		candidates = []string{cleaned}
+	} else {
+		candidates = []string{cleaned + ".dart"}
+	}
+	return candidates, strings.ReplaceAll(strings.TrimSuffix(cleaned, ".dart"), "/", ".")
 }
 
 func (d *document) static(b binding) bool {

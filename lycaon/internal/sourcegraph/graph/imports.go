@@ -10,7 +10,10 @@ import (
 type imported struct {
 	node         int
 	invalid      bool
+	complete     bool
 	module, name string
+	relativeBase string
+	packageOnly  bool
 	origins      []binding
 }
 
@@ -25,12 +28,18 @@ func (d *document) loadImport(i int) {
 			d.gap(i, "imports", "unsupported_import")
 			return
 		}
+		rawModule := d.unit.name(module)
+		relativeBase, packageOnly, resolvedModule := resolveRelativePythonImport(d.unit.file.Path, d.module, rawModule)
+		var paths []string
+		if relativeBase != "" {
+			paths = pythonModulePaths(relativeBase, packageOnly)
+		}
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			if j == module {
 				continue
 			}
 			name, alias := d.importName(j)
-			d.bind(j, d.relative(d.unit.name(module)), name, alias)
+			d.bindWithPaths(j, resolvedModule, paths, relativeBase, packageOnly, name, alias)
 		}
 	case "export_statement":
 		if has("javascript typescript", d.unit.file.Lang) {
@@ -51,7 +60,11 @@ func (d *document) loadImport(i int) {
 		if alias == "" {
 			alias = path.Base(m)
 		}
-		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
+		goDir := ""
+		if m != "" {
+			goDir = path.Clean(m)
+		}
+		d.bindWithPaths(i, strings.ReplaceAll(m, "/", "."), []string{goDir}, "", false, "", alias)
 	case "use_declaration":
 		j := d.unit.field(i, "argument")
 		if j < 0 {
@@ -96,19 +109,50 @@ func (d *document) loadImport(i int) {
 	}
 }
 
+// resolveWebImportPaths resolves a JavaScript/TypeScript import specifier.
+// Relative specifiers resolve strictly by path from filePath's directory using
+// the web file extensions; folder specifiers (., ./, .., trailing /, /., /..)
+// check only that folder's index.* files so they never match a sibling file;
+// bare specifiers return an empty non-nil candidate list so they stay
+// unresolved with a gap instead of matching local files.
+func resolveWebImportPaths(filePath, specifier string) (candidates []string, displayModule string) {
+	if specifier == "" {
+		return []string{}, ""
+	}
+	isRelative := specifier == "." || specifier == ".." || strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../")
+	if !isRelative {
+		return []string{}, strings.ReplaceAll(specifier, "/", ".")
+	}
+	isFolder := specifier == "." || specifier == ".." || strings.HasSuffix(specifier, "/") || strings.HasSuffix(specifier, "/.") || strings.HasSuffix(specifier, "/..")
+	cleaned := path.Clean(path.Join(path.Dir(filePath), specifier))
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return []string{}, ""
+	}
+	if isFolder {
+		base := path.Join(cleaned, "index")
+		displayModule = "index"
+		if cleaned != "." {
+			displayModule = strings.ReplaceAll(cleaned, "/", ".")
+		}
+		return []string{base + ".js", base + ".jsx", base + ".ts", base + ".tsx"}, displayModule
+	}
+	if cleaned == "." {
+		return []string{}, ""
+	}
+	base := cleaned
+	if ext := path.Ext(base); has(".js .ts .tsx .jsx", ext) {
+		base = strings.TrimSuffix(base, ext)
+	}
+	candidates = []string{base + ".js", base + ".jsx", base + ".ts", base + ".tsx"}
+	return candidates, strings.ReplaceAll(base, "/", ".")
+}
+
 func (d *document) webImport(i int) {
 	source := d.unit.field(i, "source")
 	if source < 0 {
 		return
 	}
-	name := d.unit.name(source)
-	if strings.HasPrefix(name, ".") {
-		name = path.Clean(path.Join(path.Dir(d.unit.file.Path), name))
-		if ext := path.Ext(name); has(".js .ts .tsx .jsx", ext) {
-			name = strings.TrimSuffix(name, ext)
-		}
-	}
-	name = strings.ReplaceAll(name, "/", ".")
+	candidates, name := resolveWebImportPaths(d.unit.file.Path, d.unit.name(source))
 	typeOnly := strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export type ") || strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "import type ")
 	for j := i + 1; j < len(d.unit.nodes) && d.unit.nodes[j].Start < d.unit.nodes[i].End; j++ {
 		var symbol, alias string
@@ -119,6 +163,12 @@ func (d *document) webImport(i int) {
 			// The module itself is bound; a member call resolves through
 			// the module's own exports.
 			alias = d.namespaceAlias(j)
+		case "identifier":
+			parent := d.unit.nodes[j].Parent
+			if parent < 0 || d.unit.nodes[parent].Kind != "import_clause" {
+				continue
+			}
+			symbol, alias = "default", d.unit.name(j)
 		default:
 			continue
 		}
@@ -126,7 +176,7 @@ func (d *document) webImport(i int) {
 			d.mask(j, alias)
 			continue
 		}
-		d.bind(j, name, symbol, alias)
+		d.bindWithPaths(j, name, candidates, "", false, symbol, alias)
 	}
 }
 
@@ -151,32 +201,16 @@ func (d *document) importName(j int) (string, string) {
 	return name, alias
 }
 
-func (d *document) relative(m string) string {
-	if !strings.HasPrefix(m, ".") {
-		return m
-	}
-	pkg := d.module
-	if path.Base(d.unit.file.Path) != "__init__.py" {
-		pkg = ""
-		if i := strings.LastIndex(d.module, "."); i >= 0 {
-			pkg = d.module[:i]
-		}
-	}
-	rest := strings.TrimLeft(m, ".")
-	up := len(m) - len(rest) - 1
-	parts := strings.Split(pkg, ".")
-	if pkg == "" || up >= len(parts) {
-		// A relative import cannot leave its top-level package.
-		return ""
-	}
-	return strings.Trim(strings.Join(parts[:len(parts)-up], ".")+"."+rest, ".")
+func (d *document) bind(i int, module, name, alias string) {
+	d.bindWithPaths(i, module, nil, "", false, name, alias)
 }
 
-func (d *document) bind(i int, module, name, alias string) {
-	matched := d.importOrigins(module)
+func (d *document) bindWithPaths(i int, module string, paths []string, relativeBase string, packageOnly bool, name, alias string) {
+	matched, complete := d.importOrigins(module, paths)
 	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
 	if invalid {
 		matched = nil
+		complete = false
 	}
 	key := symbol{d.owner[i], alias}
 	table := d.imports
@@ -189,19 +223,21 @@ func (d *document) bind(i int, module, name, alias string) {
 	if _, ok := table[key]; ok {
 		invalid = true
 		matched = nil
+		complete = false
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, invalid, module, name, matched}
+	table[key] = imported{i, invalid, complete, module, name, relativeBase, packageOnly, matched}
 	var target any
 	resolution := "unresolved"
-	if len(matched) == 1 {
+	switch {
+	case len(matched) == 1 && complete:
 		resolution = "resolved"
 		target = matched[0].doc.unit.file.Path
 		d.analysis.emit("edges", d.ids[i], matched[0].id(), relation.EdgeImports, "proven", d.ids[i])
-	} else if len(matched) > 1 {
+	case len(matched) > 1 || (len(matched) == 1 && !complete):
 		resolution = "ambiguous"
 		d.gap(i, "imports", "ambiguous_import")
-	} else {
+	default:
 		d.gap(i, "imports", "unresolved_import")
 	}
 	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
@@ -220,10 +256,13 @@ func (d *document) mask(i int, name string) {
 // the same module, or a competing local declaration.
 func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 	for range MaxCandidates {
-		if len(imp.origins) != 1 || a.missingModules[namespace{"javascript", imp.module}] || a.missingModules[namespace{"typescript", imp.module}] {
+		if len(imp.origins) != 1 || !imp.complete {
 			return nil, "ambiguous_module"
 		}
 		origin := imp.origins[0]
+		if name == "default" {
+			return defaultExports(origin.doc.unit, origin.doc.definitions), "import_binding"
+		}
 		key := symbol{origin.index, name}
 		direct := origin.doc.symbols[key]
 		forwarding, ok := origin.doc.reexports[key]
@@ -245,4 +284,42 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 		imp, name = forwarding, forwarding.name
 	}
 	return nil, "reexport_limit"
+}
+
+// webExportStatement inspects a JS/TS export_statement node from its parsed
+// syntax tree, returning its exported declaration or value node (or 0) and
+// whether the statement carries a direct `default` keyword token.
+func (u *unit) webExportStatement(i int) (decl int, isDefault bool) {
+	if i <= 0 || u.nodes[i].Kind != "export_statement" {
+		return 0, false
+	}
+	decl = u.field(i, "declaration", "value")
+	if decl <= 0 {
+		return 0, false
+	}
+	return decl, u.nodes[i].DefaultExport
+}
+
+// defaultExports returns the named function or class declarations directly
+// exported by top-level `export default` statements in u. Any non-declaration
+// default export (such as an anonymous function or expression) yields nil so
+// callers stay unresolved with a gap.
+func defaultExports(u *unit, defs map[int]binding) []binding {
+	var out []binding
+	for i := u.first[0]; i != 0; i = u.next[i] {
+		decl, isDefault := u.webExportStatement(i)
+		if !isDefault {
+			continue
+		}
+		declKind := u.nodes[decl].Kind
+		if (declKind != "function_declaration" && declKind != "class_declaration") || u.field(decl, "name") <= 0 {
+			return nil
+		}
+		b, ok := defs[decl]
+		if !ok || b.name == "" || (b.kind != "function" && b.kind != "class") {
+			return nil
+		}
+		out = append(out, b)
+	}
+	return out
 }

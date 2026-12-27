@@ -134,7 +134,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if d.analysis.incomplete || d.analysis.missingModules[namespace{"go", d.module}] {
+			if _, complete := d.analysis.goPackageOrigins(path.Dir(d.unit.file.Path)); !complete {
 				return nil, "incomplete_package"
 			}
 			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]
@@ -152,14 +152,18 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 				name = suffix
 			}
 			if deferred != nil && !imp.invalid && d.unit.file.Lang == "python" {
-				*deferred = pythonExternal{target: externalName{imp.module, name}}
+				*deferred = pythonExternal{
+					target:       externalName{imp.module, name},
+					relativeBase: imp.relativeBase,
+					packageOnly:  imp.packageOnly,
+				}
 				return nil, "import_binding"
-			}
-			if d.unit.file.Lang == "python" && (d.analysis.incomplete || len(imp.origins) > 1 || d.analysis.missingModules[namespace{d.unit.file.Lang, imp.module}]) {
-				return nil, "ambiguous_import"
 			}
 			if has("javascript typescript", d.unit.file.Lang) {
 				return d.analysis.webOrigin(imp, name)
+			}
+			if d.unit.file.Lang == "python" && (!imp.complete || len(imp.origins) > 1) {
+				return nil, "ambiguous_import"
 			}
 			var found []binding
 			for _, origin := range imp.origins {
@@ -172,6 +176,9 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 						return found, "candidate_overflow"
 					}
 				}
+			}
+			if len(found) == 1 && !imp.complete {
+				return nil, "ambiguous_import"
 			}
 			return found, "import_binding"
 		}

@@ -253,8 +253,10 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		pinModule:     moduleDraft.Absent,
 		moduleBlocked: v.module.blocked,
 	}
+	selectedPython := selected != "" && path.Ext(selected) == ".py"
 	res.walkErr = v.walkSources(ctx, func(e sourcecatalog.Entry) sourcecatalog.WalkStep {
-		if selected != "" && e.Path != selected && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
+		ancestorInit := selectedPython && path.Base(e.Path) == "__init__.py" && strings.HasPrefix(selected, path.Dir(e.Path)+"/")
+		if selected != "" && e.Path != selected && !ancestorInit && (!e.IsDir || !strings.HasPrefix(selected, e.Path+"/")) {
 			return sourcecatalog.WalkSkip
 		}
 		if selected == "" {
@@ -282,6 +284,9 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		if path.Base(e.Path) == "__init__.py" {
 			if dir := path.Dir(e.Path); dir != "." {
 				res.markers[dir] = graph.PackageMarkerPresent
+			}
+			if selected != "" && e.Path != selected {
+				return sourcecatalog.WalkContinue
 			}
 		}
 		if selected == "" && e.Path == "go.mod" {
@@ -320,6 +325,22 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 	})
 	if res.revoked {
 		return res
+	}
+	if selectedPython {
+		for dir := path.Dir(selected); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if res.markers[dir] == graph.PackageMarkerPresent {
+				continue
+			}
+			marker := dir + "/__init__.py"
+			switch {
+			case v.Scope.Filter != nil && !v.Scope.Filter(marker, false):
+				res.markers[dir] = graph.PackageMarkerUnknown
+			case v.draftsAtPin[marker].ID != "":
+				res.markers[dir] = graph.PackageMarkerPresent
+			case res.walkErr == nil:
+				res.markers[dir] = graph.PackageMarkerAbsent
+			}
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
 		state := drafts[name]

@@ -3,6 +3,7 @@ package graph
 import (
 	"cmp"
 	"maps"
+	"path"
 	"slices"
 )
 
@@ -21,7 +22,11 @@ type analysis struct {
 	writes         pythonMutations
 	requirements   GoRequirements
 	goFunctions    map[goFunction][]binding
+	goDirs         map[string][]*document
 	missingModules map[namespace]bool
+	missingPaths   map[string]bool
+	missingLangs   map[string]bool
+	missingGoDirs  map[string]bool
 	incomplete     bool
 	packages       map[namespace][]binding
 	omissions      []omission
@@ -29,6 +34,7 @@ type analysis struct {
 	rows           rows
 	counts         map[scope]tally
 	docs           []*document
+	byPath         map[string]*document
 	modules        map[namespace][]*document
 	moduleIndex    moduleIndex
 }
@@ -36,7 +42,14 @@ type analysis struct {
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
+	return &analysis{
+		request: request,
+		rows:    r,
+		counts:  map[scope]tally{},
+		byPath:  map[string]*document{},
+		goDirs:  map[string][]*document{},
+		modules: map[namespace][]*document{},
+	}
 }
 
 func (a *analysis) files(files []File, partial bool, mi moduleIndex) {
@@ -63,8 +76,26 @@ func (a *analysis) exclude(f File) {
 	if a.missingModules == nil {
 		a.missingModules = map[namespace]bool{}
 	}
+	if a.missingPaths == nil {
+		a.missingPaths = map[string]bool{}
+	}
+	if a.missingLangs == nil {
+		a.missingLangs = map[string]bool{}
+	}
+	if a.missingGoDirs == nil {
+		a.missingGoDirs = map[string]bool{}
+	}
+	if f.Path != "" {
+		a.missingPaths[f.Path] = true
+		if f.Lang == "go" {
+			a.missingGoDirs[path.Dir(f.Path)] = true
+		}
+	}
+	if f.Lang != "" {
+		a.missingLangs[f.Lang] = true
+	}
 	for _, name := range a.moduleIndex.omittedModuleNames(f) {
-		a.missingModules[namespace{f.Lang, name}] = true
+		a.missingModules[moduleKey(f.Lang, name)] = true
 	}
 }
 
@@ -72,6 +103,10 @@ func (a *analysis) omit(f File, reason string) {
 	if f.Path != "" {
 		a.exclude(f)
 	}
+	a.recordOmission(f, reason)
+}
+
+func (a *analysis) recordOmission(f File, reason string) {
 	a.omissions = append(a.omissions, omission{f, reason})
 	for _, r := range semantic {
 		a.gap(f, r, reason, "parse", nil, nil, nil)

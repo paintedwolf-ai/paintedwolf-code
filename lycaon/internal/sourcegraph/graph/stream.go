@@ -89,6 +89,11 @@ func (s *Source) includeModule(ctx context.Context, v *moduleView, e *entry) err
 	s.releases = append(s.releases, func() { s.cache.unpin(e) })
 	v.visited += m.sites + len(m.defs)
 	v.docs = append(v.docs, m)
+	if m.recovered {
+		v.byPath[m.file.Path] = nil
+	} else {
+		v.byPath[m.file.Path] = m
+	}
 	names := v.moduleIndex.knownModuleNames(m.file)
 	for _, name := range names {
 		if _, exists := v.modules[name]; exists || m.recovered {

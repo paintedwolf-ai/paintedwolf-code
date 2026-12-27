@@ -580,3 +580,35 @@ func TestPackageMarkerVerificationCostOnLargeProject(t *testing.T) {
 		}
 	})
 }
+
+func TestSingleFileScanConfirmsAncestorMarkersWithBytes(t *testing.T) {
+	defaultLimits := toolcontract.ProgramMemoryLimits{Working: 64 << 20, State: 64 << 20}
+	root := t.TempDir()
+	testutil.FailErr(t, "mkdir", os.MkdirAll(filepath.Join(root, "src", "pkg"), 0700))
+	initPath := filepath.Join(root, "src", "pkg", "__init__.py")
+	testutil.FailErr(t, "write init", os.WriteFile(initPath, []byte(""), 0600))
+	testutil.FailErr(t, "write core", os.WriteFile(filepath.Join(root, "src", "pkg", "core.py"), []byte("def f(): return 1\n"), 0600))
+
+	tc := testfixture.Context(root)
+	tc.Identity.ProjectID = "p"
+	v, _ := scopedSourceWithOptions(t, root, tc, testfixture.Boundary(t), defaultLimits)
+
+	files, err := v.FilesAt(t.Context(), "src/pkg/core.py")
+	testutil.FailErr(t, "FilesAt", err)
+	if len(files) != 1 || files[0].Path != "src/pkg/core.py" {
+		t.Fatalf("FilesAt = %+v, want [src/pkg/core.py]", files)
+	}
+	// Remove the marker after FilesAt confirmed the file and its ancestor markers.
+	testutil.FailErr(t, "remove init after FilesAt", os.Remove(initPath))
+
+	gotPkg, err := v.PythonPackageMarker(t.Context(), "src/pkg")
+	testutil.FailErr(t, "PythonPackageMarker src/pkg", err)
+	if gotPkg != graph.PackageMarkerPresent {
+		t.Fatalf("src/pkg marker = %v, want PackageMarkerPresent from confirmed scan", gotPkg)
+	}
+	gotSrc, err := v.PythonPackageMarker(t.Context(), "src")
+	testutil.FailErr(t, "PythonPackageMarker src", err)
+	if gotSrc != graph.PackageMarkerAbsent {
+		t.Fatalf("src marker = %v, want PackageMarkerAbsent from confirmed scan", gotSrc)
+	}
+}
