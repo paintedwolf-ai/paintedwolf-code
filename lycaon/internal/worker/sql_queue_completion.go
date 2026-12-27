@@ -103,7 +103,8 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			failure.Message = strings.TrimSpace(failure.Message + "\n\n" + notice)
 		}
 	}
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", nil)
+	report := kept.changes.report(nil, kept.checkpointID != "")
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
 	if err != nil {
 		return false, err

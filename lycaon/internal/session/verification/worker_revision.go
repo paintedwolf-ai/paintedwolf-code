@@ -2,6 +2,7 @@ package verification
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -16,27 +17,36 @@ func (m *Service) WorkerRevision(ctx context.Context, task *api.WorkerTask) work
 	return workercompletion.SourceRevision{Revision: revision, RootDigest: root}
 }
 
+// WorkerJobChecks joins both sources of terminal results without surveying
+// the folder. Delivery and closeout can only compare them to the saved pair.
+func (m *Service) WorkerJobChecks(ctx context.Context, task *api.WorkerTask) (workercompletion.WorkerCompletionProof, error) {
+	var empty workercompletion.WorkerCompletionProof
+	if task.ChildSessionID == "" || task.ID == "" || m.transcript == nil {
+		return empty, errors.New("worker check history unavailable")
+	}
+	messages, err := m.transcript.GetWorkerJobMessages(ctx, task.ChildSessionID, task.ID)
+	if err != nil {
+		return empty, err
+	}
+	runs, err := m.WorkerSourceRuns(ctx, task.ChildSessionID)
+	if err != nil {
+		return empty, err
+	}
+	proof := workercompletion.BuildWorkerCompletionProof(messages, workercompletion.SourceRevision{})
+	command := m.SourceVerifyCommand(ctx, task.WorkspacePath)
+	proof.DeclaredCommand = &command
+	return proof.WithJobSourceRuns(task.ID, messages, runs), nil
+}
+
 // SettledWorkerChecks runs under the worker settlement lock. Reading the
 // records first avoids surveying the folder when nothing can be compared.
 func (m *Service) SettledWorkerChecks(ctx context.Context, task *api.WorkerTask) (workercompletion.SourceRevision, []string) {
 	var empty workercompletion.SourceRevision
-	if task.ChildSessionID == "" || m.transcript == nil {
-		return empty, nil
-	}
-	messages, err := m.transcript.GetWorkerJobMessages(ctx, task.ChildSessionID, task.ID)
-	if err != nil {
-		slog.WarnContext(ctx, "worker transcript unavailable at settlement", "job_id", task.ID, "error", err)
-		return empty, nil
-	}
-	runs, err := m.WorkerSourceRuns(ctx, task.ChildSessionID)
+	proof, err := m.WorkerJobChecks(ctx, task)
 	if err != nil {
 		slog.WarnContext(ctx, "worker checks unavailable at settlement", "job_id", task.ID, "error", err)
 		return empty, nil
 	}
-	proof := workercompletion.BuildWorkerCompletionProof(messages, empty)
-	command := m.SourceVerifyCommand(ctx, task.WorkspacePath)
-	proof.DeclaredCommand = &command
-	proof = proof.WithJobSourceRuns(task.ID, messages, runs)
 	ids, canCompare := proof.CheckIDs()
 	if !canCompare || ctx.Err() != nil {
 		return empty, nil

@@ -75,8 +75,10 @@ type fakeSourceRuns struct {
 	err  error
 }
 
-func (s *fakeSourceRuns) WorkerSourceRuns(_ context.Context, child string) ([]workercompletion.WorkerInvocationReceipt, error) {
-	return s.runs[child], s.err
+func (s *fakeSourceRuns) WorkerJobChecks(_ context.Context, job *api.WorkerTask) (workercompletion.WorkerCompletionProof, error) {
+	declared := ""
+	proof := workercompletion.WorkerCompletionProof{DeclaredCommand: &declared}
+	return proof.WithJobSourceRuns(job.ID, nil, s.runs[job.ChildSessionID]), s.err
 }
 
 type fakeJobs map[string]*api.WorkerTask
@@ -112,7 +114,7 @@ type planEnv struct {
 func (e *planEnv) deps() workerplan.Deps {
 	return workerplan.Deps{
 		Records: e.records, Plans: e.plans, Approvals: e.approvals, WorkflowReady: e.ready,
-		Runs: e.runs, ActiveRuns: e.runs, HeadSHA: e.head, GitDiff: e.diff, SourceRuns: e.source,
+		Runs: e.runs, ActiveRuns: e.runs, HeadSHA: e.head, GitDiff: e.diff, Checks: e.source,
 		Jobs: e.jobs, Security: e.security,
 		HostDataDir: func(context.Context, string) (string, error) { return "/host", nil },
 	}
