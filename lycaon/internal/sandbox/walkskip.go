@@ -53,3 +53,17 @@ func pathHasDirSegment(relSlash, dirName string) bool {
 		strings.HasPrefix(relSlash, dirName+"/") ||
 		strings.Contains(relSlash, "/"+dirName+"/")
 }
+
+// OmitWorkerPath keeps Git, project policy and worker placement out of worker results.
+func OmitWorkerPath(rel string) bool {
+	rel = enginepaths.NormalizeRepoRel(rel)
+	if rel == "" || rel == "." {
+		return true
+	}
+	for part := range strings.SplitSeq(rel, "/") {
+		if ShouldSkipDirBaseName(part) {
+			return true
+		}
+	}
+	return false
+}

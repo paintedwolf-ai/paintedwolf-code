@@ -202,6 +202,9 @@ func listXattrFD(fd int) (map[string][]byte, error) {
 			continue
 		}
 		attr := string(raw)
+		if SystemXattr(attr) {
+			continue
+		}
 		val, ok, gErr := readOneXattrFD(fd, attr)
 		if gErr != nil {
 			return nil, gErr

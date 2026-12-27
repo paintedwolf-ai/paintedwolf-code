@@ -17,3 +17,12 @@ func persistedJournal(t *testing.T, backingDir string) JournalSnapshot {
 	testutil.FailErr(t, "parse persisted journal", err)
 	return snap
 }
+
+// JournalOperations returns a copy of all recorded structured journal operations in sequence order.
+func (c *Core) JournalOperations() []JournalOperation {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]JournalOperation, len(c.state.journal))
+	copy(out, c.state.journal)
+	return out
+}

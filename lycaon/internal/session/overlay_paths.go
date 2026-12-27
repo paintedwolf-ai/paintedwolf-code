@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/session/promotionstate"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // FilterOverlayPromoteCandidatePathsForRoots drops engine-internal paths across roots.
@@ -30,7 +30,7 @@ func FilterOverlayPromoteCandidatePathsForRoots(roots []projectroot.RootRef, pat
 		if rel == "" || rel == "." {
 			continue
 		}
-		if promotionstate.OmitOverlayPromotePath(rel) {
+		if sandbox.OmitWorkerPath(rel) {
 			continue
 		}
 		out = append(out, p)

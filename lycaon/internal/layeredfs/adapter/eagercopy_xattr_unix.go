@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"syscall"
 
+	"github.com/lycaon/lycaon/internal/layeredfs"
 	"golang.org/x/sys/unix"
 )
 
@@ -44,6 +45,9 @@ func readPathXattrs(p string) (map[string][]byte, error) {
 			continue
 		}
 		name := string(rawName)
+		if layeredfs.SystemXattr(name) {
+			continue
+		}
 		val, ok, gErr := readSinglePathXattr(p, name)
 		if gErr != nil {
 			return nil, gErr

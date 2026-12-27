@@ -18,6 +18,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer/consumertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func seedSourceTree(t *testing.T, rootDir string, files map[string]string) []consumer.SourceIndexEntry {
@@ -291,8 +292,8 @@ func TestStructuralAccessBoundaryPreventsBackingShortcutAndAllowsBoundedTraversa
 	if _, err := eng.ResolveMountedPath(layeredfs.QualifiedPath{RootID: "code", Rel: "../escape"}); !errors.Is(err, consumer.ErrPathEscape) {
 		t.Fatalf("expected ErrPathEscape for escaping relative path, got %v", err)
 	}
-	if !consumer.IsInternalStoragePath(".lycaon-work/upper") || consumer.IsInternalStoragePath(".gitignore") {
-		t.Fatalf("unexpected IsInternalStoragePath classification")
+	if sandbox.OmitWorkerPath(".lycaon-work/upper") || sandbox.OmitWorkerPath(".gitignore") {
+		t.Fatalf("unexpected sandbox.OmitWorkerPath classification")
 	}
 
 	bounded, err := eng.SearchWorkspace(ctx, consumer.SearchRequest{

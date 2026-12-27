@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/fspath"
 	"io"
 	"io/fs"
 	"os"
@@ -15,8 +14,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/observation"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 // LookupPath resolves a named path directly through the worker mount even when the source index
@@ -342,7 +343,7 @@ func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string
 			}
 			dirRel := queue[0]
 			queue = queue[1:]
-			if IsInternalStoragePath(dirRel) {
+			if sandbox.OmitWorkerPath(dirRel) {
 				continue
 			}
 			res.Accounting.DirsVisited++
@@ -355,7 +356,7 @@ func (e *Engine) traverseDeclaredSearchScope(ctx context.Context, roots []string
 					res.Canceled, res.IncompleteScope = true, true
 					return err
 				}
-				if IsInternalStoragePath(child.Path.Rel) {
+				if sandbox.OmitWorkerPath(child.Path.Rel) {
 					continue
 				}
 				if child.Kind == layeredfs.EntryDirectory {

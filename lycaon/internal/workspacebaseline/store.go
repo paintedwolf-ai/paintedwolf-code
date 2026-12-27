@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"github.com/lycaon/lycaon/internal/timelayout"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sourceblob"
+	"github.com/lycaon/lycaon/internal/timelayout"
 )
 
 type Store struct {
@@ -157,13 +157,9 @@ func (s *Store) CaptureOverlay(ctx context.Context, jobID, baselinePath string, 
 			Reason:   fmt.Sprintf("%d changed files exceeds limit of %d", len(changed), DefaultMaxOverlayFiles),
 		}
 	}
-	identities := make([]overlayChange, len(changed))
-	for i, change := range changed {
-		identities[i] = overlayChange{rootID: change.RootID, scopeRel: change.ScopeRel, display: change.Path}
-	}
 	out := OverlayCapture{}
 	out.Path, err = s.seal(ctx, jobID, func(ctx context.Context, w *manifestWriter) error {
-		return s.captureOverlayFiles(ctx, w, roots, branch, identities, &out)
+		return s.captureOverlayFiles(ctx, w, roots, branch, changed, &out)
 	})
 	if err != nil {
 		return OverlayCapture{}, err
@@ -194,16 +190,21 @@ type captureItem struct {
 	err      error
 }
 
-func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, branch, rootID, scopeRel, display string) captureItem {
+func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef, branch string, change Change) captureItem {
+	rootID, scopeRel, display := change.RootID, change.ScopeRel, change.Path
 	abs, err := BranchPathAt(roots, branch, rootID, scopeRel)
 	if err != nil {
 		return captureItem{err: err}
 	}
 	info, err := os.Lstat(abs)
-	if err != nil && !os.IsNotExist(err) {
+	present, err := overlayContent(info, err)
+	if err != nil {
 		return captureItem{err: err}
 	}
-	if err != nil || info.IsDir() {
+	if present == (change.Kind == ChangeDeleted) || (present && info.Mode().Type() != change.FileType) {
+		return captureItem{err: fmt.Errorf("file type changed during capture: %s", display)}
+	}
+	if change.Kind == ChangeDeleted {
 		return captureItem{
 			rootID:   rootID,
 			scopeRel: scopeRel,
@@ -227,9 +228,6 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 		f.LinkTarget = target
 		return captureItem{rootID: rootID, scopeRel: scopeRel, display: display, file: f}
 	}
-	if !mode.IsRegular() {
-		return captureItem{rootID: rootID, scopeRel: scopeRel, display: display, file: f}
-	}
 	captured, err := s.blobs.PutFile(ctx, abs)
 	if err != nil {
 		return captureItem{err: fmt.Errorf("capture baseline %s: %w", display, err)}
@@ -246,19 +244,12 @@ func (s *Store) captureOneFile(ctx context.Context, roots []projectroot.RootRef,
 	}
 }
 
-// overlayChange is one changed path with its structured identity.
-type overlayChange struct {
-	rootID   string
-	scopeRel string
-	display  string
-}
-
 func (s *Store) captureOverlayFiles(
 	ctx context.Context,
 	w *manifestWriter,
 	roots []projectroot.RootRef,
 	branch string,
-	changed []overlayChange,
+	changed []Change,
 	out *OverlayCapture,
 ) error {
 	if len(changed) == 0 {
@@ -279,7 +270,7 @@ func (s *Store) captureOverlayFiles(
 	workCtx, cancelWorkers := context.WithCancel(ctx)
 	defer cancelWorkers()
 
-	workChan := make(chan overlayChange, len(changed))
+	workChan := make(chan Change, len(changed))
 	for _, p := range changed {
 		workChan <- p
 	}
@@ -295,7 +286,7 @@ func (s *Store) captureOverlayFiles(
 				if workCtx.Err() != nil {
 					return
 				}
-				item := s.captureOneFile(workCtx, roots, branch, change.rootID, change.scopeRel, change.display)
+				item := s.captureOneFile(workCtx, roots, branch, change)
 				select {
 				case resChan <- item:
 				case <-workCtx.Done():

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/sandbox"
 )
 
 func (p *Publisher) captureAndStageManifest(
@@ -25,7 +26,7 @@ func (p *Publisher) captureAndStageManifest(
 	// A repository a worker created in its view is private nodes in Core. .git is never promoted as files.
 	changes := make([]layeredfs.ChangeEntry, 0, len(enumerated))
 	for _, ce := range enumerated {
-		if !layeredfs.IsGitMetadataPath(ce.Path.Rel) {
+		if !sandbox.OmitWorkerPath(ce.Path.Rel) {
 			changes = append(changes, ce)
 		}
 	}
