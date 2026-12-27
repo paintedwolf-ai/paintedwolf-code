@@ -81,21 +81,15 @@ func (a *analysis) namespaces() {
 	}
 }
 
-func (d *document) importOrigins(module string) []binding {
+// moduleOrigins returns the read documents defining module for lang and
+// whether those documents are all that could define it.
+func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
 	if module == "" {
-		return nil
+		return nil, true
 	}
-	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
-		return d.analysis.packages[namespace{d.unit.file.Lang, module}]
-	}
-	if d.unit.file.Lang == "rust" {
-		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
-			return mods
-		}
-	}
-	docs := d.analysis.modules[moduleKey(d.unit.file.Lang, module)]
+	k := moduleKey(lang, module)
 	var origins []binding
-	for _, candidate := range docs {
+	for _, candidate := range a.modules[k] {
 		if candidate.unit.malformed {
 			continue
 		}
@@ -104,7 +98,48 @@ func (d *document) importOrigins(module string) []binding {
 			break
 		}
 	}
-	return origins
+	return origins, !a.incomplete && !a.missingModules[k]
+}
+
+// relativePythonOrigins resolves a relative Python module strictly by its
+// candidate repo paths, returning matched origins and whether no omitted file
+// or partial inventory could also satisfy those paths.
+func (a *analysis) relativePythonOrigins(basePath string, packageOnly bool) ([]binding, bool) {
+	paths := pythonModulePaths(basePath, packageOnly)
+	if len(paths) == 0 {
+		return nil, true
+	}
+	var origins []binding
+	complete := !a.incomplete
+	for _, p := range paths {
+		if a.missingPaths[p] {
+			complete = false
+		}
+		if candidate := a.byPath[p]; candidate != nil && !candidate.unit.malformed {
+			origins = append(origins, candidate.definitions[0])
+		}
+	}
+	return origins, complete
+}
+
+// importOrigins is the single place answering which files define an imported
+// module and whether that set is complete.
+func (d *document) importOrigins(module, relativeBase string, packageOnly bool) ([]binding, bool) {
+	if relativeBase != "" && d.unit.file.Lang == "python" {
+		return d.analysis.relativePythonOrigins(relativeBase, packageOnly)
+	}
+	if module == "" {
+		return nil, true
+	}
+	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
+		return d.analysis.packages[namespace{d.unit.file.Lang, module}], !d.analysis.incomplete && !d.analysis.missingModules[moduleKey(d.unit.file.Lang, module)]
+	}
+	if d.unit.file.Lang == "rust" {
+		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
+			return mods, true
+		}
+	}
+	return d.analysis.moduleOrigins(d.unit.file.Lang, module)
 }
 
 func (d *document) languageImport(i int) bool {

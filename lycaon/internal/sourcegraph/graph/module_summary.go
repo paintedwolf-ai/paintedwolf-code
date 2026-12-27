@@ -48,7 +48,7 @@ func (m *moduleSummary) bytes() int64 {
 		n += int64(len(d.name) + len(d.qualified) + len(d.kind))
 	}
 	for _, c := range m.calls {
-		n += int64(len(c.external.target.module) + len(c.external.target.name))
+		n += int64(len(c.external.target.module) + len(c.external.target.name) + len(c.external.relativeBase))
 	}
 	return n
 }
@@ -97,6 +97,7 @@ func summarize(ctx context.Context, u *unit, mi moduleIndex) (*moduleSummary, er
 		if site.external.target.module != "" && site.external.target.name != "" {
 			site.external.target.module = strings.Clone(site.external.target.module)
 			site.external.target.name = strings.Clone(site.external.target.name)
+			site.external.relativeBase = strings.Clone(site.external.relativeBase)
 		} else if len(options) == 1 && options[0].kind == "function" && options[0].doc == d {
 			site.target = slots[options[0].index]
 		} else {

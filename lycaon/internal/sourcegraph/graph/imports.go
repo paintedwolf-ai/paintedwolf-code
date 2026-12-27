@@ -10,7 +10,10 @@ import (
 type imported struct {
 	node         int
 	invalid      bool
+	complete     bool
 	module, name string
+	relativeBase string
+	packageOnly  bool
 	origins      []binding
 }
 
@@ -25,12 +28,14 @@ func (d *document) loadImport(i int) {
 			d.gap(i, "imports", "unsupported_import")
 			return
 		}
+		rawModule := d.unit.name(module)
+		relativeBase, packageOnly, resolvedModule := resolveRelativePythonImport(d.unit.file.Path, d.module, rawModule)
 		for j := d.unit.first[i]; j != 0; j = d.unit.next[j] {
 			if j == module {
 				continue
 			}
 			name, alias := d.importName(j)
-			d.bind(j, d.relative(d.unit.name(module)), name, alias)
+			d.bindRelative(j, resolvedModule, relativeBase, packageOnly, name, alias)
 		}
 	case "export_statement":
 		if has("javascript typescript", d.unit.file.Lang) {
@@ -151,32 +156,16 @@ func (d *document) importName(j int) (string, string) {
 	return name, alias
 }
 
-func (d *document) relative(m string) string {
-	if !strings.HasPrefix(m, ".") {
-		return m
-	}
-	pkg := d.module
-	if path.Base(d.unit.file.Path) != "__init__.py" {
-		pkg = ""
-		if i := strings.LastIndex(d.module, "."); i >= 0 {
-			pkg = d.module[:i]
-		}
-	}
-	rest := strings.TrimLeft(m, ".")
-	up := len(m) - len(rest) - 1
-	parts := strings.Split(pkg, ".")
-	if pkg == "" || up >= len(parts) {
-		// A relative import cannot leave its top-level package.
-		return ""
-	}
-	return strings.Trim(strings.Join(parts[:len(parts)-up], ".")+"."+rest, ".")
+func (d *document) bind(i int, module, name, alias string) {
+	d.bindRelative(i, module, "", false, name, alias)
 }
 
-func (d *document) bind(i int, module, name, alias string) {
-	matched := d.importOrigins(module)
+func (d *document) bindRelative(i int, module, relativeBase string, packageOnly bool, name, alias string) {
+	matched, complete := d.importOrigins(module, relativeBase, packageOnly)
 	invalid := module == "" || alias == "" || alias == "*" || len(matched) > MaxCandidates
 	if invalid {
 		matched = nil
+		complete = false
 	}
 	key := symbol{d.owner[i], alias}
 	table := d.imports
@@ -189,19 +178,21 @@ func (d *document) bind(i int, module, name, alias string) {
 	if _, ok := table[key]; ok {
 		invalid = true
 		matched = nil
+		complete = false
 		d.gap(i, "imports", "duplicate_binding")
 	}
-	table[key] = imported{i, invalid, module, name, matched}
+	table[key] = imported{i, invalid, complete, module, name, relativeBase, packageOnly, matched}
 	var target any
 	resolution := "unresolved"
-	if len(matched) == 1 {
+	switch {
+	case len(matched) == 1 && complete:
 		resolution = "resolved"
 		target = matched[0].doc.unit.file.Path
 		d.analysis.emit("edges", d.ids[i], matched[0].id(), relation.EdgeImports, "proven", d.ids[i])
-	} else if len(matched) > 1 {
+	case len(matched) > 1 || (len(matched) == 1 && !complete):
 		resolution = "ambiguous"
 		d.gap(i, "imports", "ambiguous_import")
-	} else {
+	default:
 		d.gap(i, "imports", "unresolved_import")
 	}
 	d.analysis.emit("imports", d.ids[i], d.unit.file.Path, int64(d.unit.nodes[i].Line), module, nullable(alias), target, resolution)
@@ -220,7 +211,7 @@ func (d *document) mask(i int, name string) {
 // the same module, or a competing local declaration.
 func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 	for range MaxCandidates {
-		if len(imp.origins) != 1 || a.missingModules[namespace{"javascript", imp.module}] || a.missingModules[namespace{"typescript", imp.module}] {
+		if len(imp.origins) != 1 || !imp.complete {
 			return nil, "ambiguous_module"
 		}
 		origin := imp.origins[0]

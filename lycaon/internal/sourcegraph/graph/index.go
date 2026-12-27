@@ -204,6 +204,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
+	a.byPath[u.file.Path] = d
 	names := a.moduleIndex.knownModuleNames(u.file)
 	d.module = names[0]
 	for _, name := range names {

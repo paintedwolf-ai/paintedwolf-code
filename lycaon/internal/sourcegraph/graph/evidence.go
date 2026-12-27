@@ -22,6 +22,7 @@ type analysis struct {
 	requirements   GoRequirements
 	goFunctions    map[goFunction][]binding
 	missingModules map[namespace]bool
+	missingPaths   map[string]bool
 	incomplete     bool
 	packages       map[namespace][]binding
 	omissions      []omission
@@ -29,6 +30,7 @@ type analysis struct {
 	rows           rows
 	counts         map[scope]tally
 	docs           []*document
+	byPath         map[string]*document
 	modules        map[namespace][]*document
 	moduleIndex    moduleIndex
 }
@@ -36,7 +38,13 @@ type analysis struct {
 func newAnalysis(r rows, request demand) *analysis {
 	r["coverage"] = nil
 	r["diagnostics"] = nil
-	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
+	return &analysis{
+		request: request,
+		rows:    r,
+		counts:  map[scope]tally{},
+		byPath:  map[string]*document{},
+		modules: map[namespace][]*document{},
+	}
 }
 
 func (a *analysis) files(files []File, partial bool, mi moduleIndex) {
@@ -63,8 +71,14 @@ func (a *analysis) exclude(f File) {
 	if a.missingModules == nil {
 		a.missingModules = map[namespace]bool{}
 	}
+	if a.missingPaths == nil {
+		a.missingPaths = map[string]bool{}
+	}
+	if f.Path != "" {
+		a.missingPaths[f.Path] = true
+	}
 	for _, name := range a.moduleIndex.omittedModuleNames(f) {
-		a.missingModules[namespace{f.Lang, name}] = true
+		a.missingModules[moduleKey(f.Lang, name)] = true
 	}
 }
 

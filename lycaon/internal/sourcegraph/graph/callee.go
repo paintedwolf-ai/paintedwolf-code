@@ -9,16 +9,18 @@ import (
 var _ relation.CalleeSource = (*Source)(nil)
 
 type moduleView struct {
-	writes      pythonMutations
-	byTarget    rows
-	projections map[string]rows
-	other       []File
-	docs        []*moduleSummary
-	exports     map[externalName]*namedPoint
-	modules     map[string]*moduleSummary
-	omissions   []omission
-	visited     int
-	moduleIndex moduleIndex
+	writes       pythonMutations
+	byTarget     rows
+	projections  map[string]rows
+	other        []File
+	docs         []*moduleSummary
+	byPath       map[string]*moduleSummary
+	missingPaths map[string]bool
+	exports      map[externalName]*namedPoint
+	modules      map[string]*moduleSummary
+	omissions    []omission
+	visited      int
+	moduleIndex  moduleIndex
 }
 
 func (s *Source) moduleInventory(ctx context.Context) error {
@@ -34,11 +36,21 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, moduleIndex: s.modules}
+	v := &moduleView{
+		projections:  map[string]rows{},
+		byPath:       map[string]*moduleSummary{},
+		missingPaths: map[string]bool{},
+		exports:      map[externalName]*namedPoint{},
+		modules:      map[string]*moduleSummary{},
+		moduleIndex:  s.modules,
+	}
 	if err := s.streamModules(ctx, v); err != nil {
 		return err
 	}
 	for _, gap := range v.omissions {
+		if gap.file.Path != "" {
+			v.missingPaths[gap.file.Path] = true
+		}
 		for _, name := range v.moduleIndex.omittedModuleNames(gap.file) {
 			v.modules[name] = nil
 		}
@@ -163,14 +175,9 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			targetPrefix := prefix
 			if site.target >= 0 {
 				target = &m.defs[site.target]
-			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && site.external.eligible(m.module, s.compact.pythonModule) {
-				target = s.compact.exports[site.external.target]
-				if site.external.child && target != nil && !childFunction(target.node, target.kind) {
-					target = nil
-				}
-				if target != nil {
-					targetPrefix = filePrefix(root, other.file)
-				}
+			} else if other, resolved := s.compact.resolveExternal(m, site.external, s.partial); resolved != nil {
+				target = resolved
+				targetPrefix = filePrefix(root, other.file)
 			}
 			if target == nil || target.kind != "function" {
 				unresolved++
@@ -230,4 +237,50 @@ func (s *Source) filter(ctx context.Context, ready rows, name string) (relation.
 		return relation.Snapshot{}, err
 	}
 	return s.snapshot(ready, true, false), nil
+}
+
+func (v *moduleView) resolveExternal(caller *moduleSummary, ext pythonExternal, partial bool) (*moduleSummary, *namedPoint) {
+	if partial || !ext.eligible(caller.module, v.pythonModule, v.pythonModuleByPath) {
+		return nil, nil
+	}
+	if ext.relativeBase != "" {
+		var other *moduleSummary
+		for _, p := range pythonModulePaths(ext.relativeBase, ext.packageOnly) {
+			if v.missingPaths[p] {
+				return nil, nil
+			}
+			if candidate := v.byPath[p]; candidate != nil && !candidate.recovered {
+				if other != nil {
+					return nil, nil
+				}
+				other = candidate
+			}
+		}
+		if other == nil {
+			return nil, nil
+		}
+		var target *namedPoint
+		for i := range other.defs {
+			d := &other.defs[i]
+			if d.top && d.name == ext.target.name {
+				if target != nil {
+					return nil, nil
+				}
+				target = d
+			}
+		}
+		if ext.child && target != nil && !childFunction(target.node, target.kind) {
+			return nil, nil
+		}
+		return other, target
+	}
+	other := v.modules[ext.target.module]
+	if other == nil {
+		return nil, nil
+	}
+	target := v.exports[ext.target]
+	if ext.child && target != nil && !childFunction(target.node, target.kind) {
+		return nil, nil
+	}
+	return other, target
 }
