@@ -74,7 +74,10 @@ func (clearTestSource) Reserve(context.Context, string, int64) (func(), error) {
 }
 
 func (clearTestSource) Load(context.Context, []string) (relation.Snapshot, error) {
-	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
+	return relation.Snapshot{
+		ID:     "pinned",
+		Tables: map[string][][]any{"snapshot": {{int64(1), "pinned", "root", nil, int64(0)}}},
+	}, nil
 }
 
 type clearTestEnv struct {
@@ -171,7 +174,7 @@ func TestReclaimKeepsDatabaseCreatedBetweenListAndClaim(t *testing.T) {
 	kept, err := e.folders.Reclaim(t.Context(), func(id string) (func(), bool) {
 		if id == e.sess.ID && !createdDuringHold {
 			createdDuringHold = true
-			_, sqlErr := e.runSQL("create-between", `CREATE TABLE notes(body TEXT); INSERT INTO notes VALUES ('first');`)
+			_, sqlErr := e.runSQL("create-between", `BEGIN; CREATE TABLE notes AS SELECT 'first' AS body; COMMIT;`)
 			testutil.FailErr(t, "create database between list and claim", sqlErr)
 		}
 		return func() {}, true
@@ -187,8 +190,10 @@ func TestReclaimKeepsDatabaseCreatedBetweenListAndClaim(t *testing.T) {
 		t.Fatalf("new database folder lost: %v", err)
 	}
 
-	got, err := e.runSQL("read-and-write", `INSERT INTO notes VALUES ('second'); SELECT body FROM notes ORDER BY rowid;`)
-	testutil.FailErr(t, "subsequent command reads and writes new database", err)
+	_, err = e.runSQL("write-after", `INSERT INTO notes(body) VALUES ('second');`)
+	testutil.FailErr(t, "subsequent command writes new database", err)
+	got, err := e.runSQL("read-after", `SELECT body FROM notes ORDER BY body;`)
+	testutil.FailErr(t, "subsequent command reads new database", err)
 	if got != "first\nsecond" {
 		t.Fatalf("notes = %q, want %q", got, "first\nsecond")
 	}
@@ -198,7 +203,7 @@ func TestReclaimFinishesHalfRemovedDatabaseOnRetry(t *testing.T) {
 	e := newClearTestEnv(t)
 	dirs, err := e.folders.Ensure(e.name)
 	testutil.FailErr(t, "ensure scratch", err)
-	_, err = e.runSQL("seed", `CREATE TABLE notes(body TEXT); INSERT INTO notes VALUES ('old');`)
+	_, err = e.runSQL("seed", `BEGIN; CREATE TABLE notes AS SELECT 'old' AS body; COMMIT;`)
 	testutil.FailErr(t, "seed database", err)
 
 	locked := filepath.Join(dirs.Database, "locked")
@@ -225,8 +230,10 @@ func TestReclaimFinishesHalfRemovedDatabaseOnRetry(t *testing.T) {
 		t.Fatalf("database folder survived retry: %v", err)
 	}
 
-	got, err := e.runSQL("fresh", `CREATE TABLE notes(body TEXT); INSERT INTO notes VALUES ('fresh'); SELECT body FROM notes;`)
-	testutil.FailErr(t, "command after retry", err)
+	_, err = e.runSQL("fresh-write", `BEGIN; CREATE TABLE notes AS SELECT 'fresh' AS body; COMMIT;`)
+	testutil.FailErr(t, "write after retry", err)
+	got, err := e.runSQL("fresh-read", `SELECT body FROM notes;`)
+	testutil.FailErr(t, "read after retry", err)
 	if got != "fresh" {
 		t.Fatalf("fresh notes = %q, want %q", got, "fresh")
 	}
@@ -236,7 +243,7 @@ func TestReclaimRetriesFailedNamespaceReleaseWithoutFolder(t *testing.T) {
 	e := newClearTestEnv(t)
 	dirs, err := e.folders.Ensure(e.name)
 	testutil.FailErr(t, "ensure scratch", err)
-	_, err = e.runSQL("seed", `CREATE TABLE notes(body TEXT); INSERT INTO notes VALUES ('old');`)
+	_, err = e.runSQL("seed", `BEGIN; CREATE TABLE notes AS SELECT 'old' AS body; COMMIT;`)
 	testutil.FailErr(t, "seed database", err)
 
 	// Record durable namespace history in store_meta so ReleaseDatabaseNamespace
@@ -268,8 +275,10 @@ func TestReclaimRetriesFailedNamespaceReleaseWithoutFolder(t *testing.T) {
 		t.Fatalf("kept after release retry = %v, want empty", kept)
 	}
 
-	got, err := e.runSQL("unblocked", `CREATE TABLE notes(body TEXT); INSERT INTO notes VALUES ('unblocked'); SELECT body FROM notes;`)
-	testutil.FailErr(t, "command after unblocked release", err)
+	_, err = e.runSQL("unblocked-write", `BEGIN; CREATE TABLE notes AS SELECT 'unblocked' AS body; COMMIT;`)
+	testutil.FailErr(t, "write after unblocked release", err)
+	got, err := e.runSQL("unblocked-read", `SELECT body FROM notes;`)
+	testutil.FailErr(t, "read after unblocked release", err)
 	if got != "unblocked" {
 		t.Fatalf("notes = %q, want %q", got, "unblocked")
 	}
