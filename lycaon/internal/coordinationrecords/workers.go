@@ -36,6 +36,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 	}
 	filterID, _ := req.Equal["worker_id"].(string)
 	out := make([]recordrelations.WorkersRow, 0, len(boardWorkers))
+	top := d.topology()
+	hidden := false
 	unreadable := false
 	for _, bw := range boardWorkers {
 		wid := strings.TrimSpace(bw.WorkerID)
@@ -50,7 +52,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if filterID != "" && wid != filterID {
 			continue
 		}
-		if d.IsWorker && wid != d.WorkerID {
+		if !top.CanSeeCoordinationRow(recordrelations.Workers, wid, "") {
+			hidden = true
 			continue
 		}
 		rec := recByID[wid]
@@ -94,7 +97,8 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].WorkerId < out[j].WorkerId })
-	return out, d.gap(recordrelations.ReasonUnreadable, unreadable), nil
+	gaps := append(d.gap(recordrelations.ReasonWithheld, hidden), d.gap(recordrelations.ReasonUnreadable, unreadable)...)
+	return out, gaps, nil
 }
 
 func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkerReportsRow, []recordrelations.Incomplete, error) {
@@ -108,11 +112,13 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 	}
 	filterTaskID, _ := req.Equal["task_id"].(string)
 	var out []recordrelations.WorkerReportsRow
+	top := d.topology()
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+		if !top.CanSeeCoordinationRow(recordrelations.WorkerPaths, task.WorkerRecordID, "") {
+			hidden = true
 			continue
 		}
 		if task.Result == nil && task.Failure == nil && task.Error == "" {
@@ -221,11 +227,13 @@ func (d Deps) readWorkerPaths(ctx context.Context, req recordrelations.Request) 
 			addRow(taskID, rootID, rel, kind)
 		}
 	}
+	top := d.topology()
 	for _, task := range tasks {
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if d.IsWorker && strings.TrimSpace(task.WorkerRecordID) != workerID {
+		if !top.CanSeeCoordinationRow(recordrelations.WorkerPaths, task.WorkerRecordID, "") {
+			hidden = true
 			continue
 		}
 		rootID := strings.TrimSpace(task.WorkspaceRootID)

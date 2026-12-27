@@ -111,10 +111,13 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 			}
 			continue
 		}
-		if !d.reviewSubjectPermitted(s) {
+		if filterAssign != "" && s.AssignmentID != filterAssign {
 			continue
 		}
-		if filterAssign != "" && s.AssignmentID != filterAssign {
+		if !d.reviewSubjectPermitted(s) {
+			if d.IsWorker {
+				hidden = true
+			}
 			continue
 		}
 		authFacts := d.projectAuthorizedFacts(s.Facts)
@@ -149,9 +152,9 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 		}
 		return true
 	}
-	// Worker projection requires the complete (worker, active run, assignment, job)
-	// relationship; missing or mismatched identities fail closed.
-	if strings.TrimSpace(d.WorkerID) == "" {
+	// Worker projection requires the caller's topology permission plus matching
+	// active run and worker job identities; missing or mismatched identities fail closed.
+	if !d.topology().CanSeeCoordinationRow(recordrelations.ReviewSubjects, d.WorkerID, assignID) {
 		return false
 	}
 	activeRun := strings.TrimSpace(d.ActiveRunID)
@@ -160,10 +163,7 @@ func (d Deps) reviewSubjectPermitted(s ReviewSubjectRecord) bool {
 	}
 	workerJob := strings.TrimSpace(d.WorkerJobID)
 	subjectJob := strings.TrimSpace(s.JobID)
-	if workerJob == "" || subjectJob == "" || subjectJob != workerJob {
-		return false
-	}
-	return d.ReviewAssignments[assignID]
+	return workerJob != "" && subjectJob != "" && subjectJob == workerJob
 }
 
 // reviewPathInReach reports whether a bound path is in a folder in reach. A path

@@ -93,9 +93,6 @@ func (m *Service) Enrich(ctx context.Context, sess *api.Session, tctx tools.Tool
 			if aid := strings.TrimSpace(binding.ID); aid != "" {
 				tctx.Host.ReviewAssignments = map[string]bool{aid: true}
 			}
-			if rid := strings.TrimSpace(binding.RunID); rid != "" {
-				tctx.Host.ActiveRunID = rid
-			}
 		}
 	}
 	// Ordinary read rounds use the project. A reviewer reads the sealed subject.
