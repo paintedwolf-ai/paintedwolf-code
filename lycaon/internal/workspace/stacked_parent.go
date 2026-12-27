@@ -112,7 +112,6 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 		}
 		if mode.IsDir() {
 			entry.Base.Mode = 0
-			entry.DirectoryReplaced = !change.Final.Deleted && !fs.FileMode(change.Final.Mode).IsDir()
 		}
 		entry.Base.LinkTarget = change.Base.LinkTarget
 		if entry.Base.Kind == layeredfs.EntryRegular {
@@ -134,6 +133,7 @@ func sealedManifestEntry(store *checkpoint.Store, change workspacebaseline.Overl
 	}
 	mode := fs.FileMode(change.Final.Mode)
 	entry.Kind = layeredfs.KindFromMode(mode)
+	entry.DirectoryReplaced = layeredfs.ReplacesDirectory(entry.Base.Kind, entry.Kind)
 	if entry.Kind == "" || entry.Kind.IsSpecial() {
 		return entry, fmt.Errorf("unsupported sealed mode %v at %q", mode, change.Rel)
 	}

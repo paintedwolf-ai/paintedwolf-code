@@ -36,3 +36,9 @@ func KindFromMode(mode fs.FileMode) EntryKind {
 		return ""
 	}
 }
+
+// ReplacesDirectory reports a change between a directory and another
+// existing kind. Creation and deletion have their own journal entries.
+func ReplacesDirectory(before, after EntryKind) bool {
+	return before != EntryAbsent && after != EntryAbsent && (before == EntryDirectory) != (after == EntryDirectory)
+}

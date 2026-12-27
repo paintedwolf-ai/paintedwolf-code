@@ -126,8 +126,7 @@ func mergeEntryIntoStackedMap(
 	merged := e
 	merged.Base = rootBase
 	merged.DirectoryReplaced = prev.DirectoryReplaced || e.DirectoryReplaced ||
-		(rootBase.Kind == layeredfs.EntryDirectory && !e.Deleted && e.Kind != layeredfs.EntryDirectory) ||
-		(rootBase.Kind != layeredfs.EntryAbsent && rootBase.Kind != layeredfs.EntryDirectory && e.Kind == layeredfs.EntryDirectory)
+		(!e.Deleted && layeredfs.ReplacesDirectory(rootBase.Kind, e.Kind))
 	merged.CandidateBases = append(append([]layeredfs.BaseCapture(nil), prev.CandidateBases...), e.CandidateBases...)
 	effectiveByPath[e.Path] = merged
 }

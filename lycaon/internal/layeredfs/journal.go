@@ -198,8 +198,6 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 					return hlPaths[i].Rel < hlPaths[j].Rel
 				})
 			}
-			dirReplaced := (base.Kind == EntryDirectory && node.kind != EntryDirectory) ||
-				(base.Kind != EntryAbsent && base.Kind != EntryDirectory && node.kind == EntryDirectory)
 			var origin QualifiedPath
 			if node.initial.originPath != nil && len(node.paths) == 1 {
 				origin = *node.initial.originPath
@@ -214,7 +212,7 @@ func buildChangeEntryLocked(c *Core, qp QualifiedPath, logicalOnly bool) (Change
 				LogicalChange:     isLogical,
 				ContentChanged:    contentChanged,
 				MetadataChanged:   metaChanged,
-				DirectoryReplaced: dirReplaced,
+				DirectoryReplaced: ReplacesDirectory(base.Kind, node.kind),
 				Final: ChangeFinalAttr{
 					Mode:          node.mode,
 					Size:          node.size,
