@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -100,32 +101,94 @@ func dotted(f File, p string) string {
 	return strings.ReplaceAll(name, "/", ".")
 }
 
-// pythonPackages holds the inventory directories that contain __init__.py.
-type pythonPackages map[string]bool
-
-func packagesOf(files []File) pythonPackages {
-	pk := pythonPackages{}
-	for _, f := range files {
-		if f.Lang == "python" && path.Base(f.Path) == "__init__.py" {
-			pk[path.Dir(f.Path)] = true
-		}
-	}
-	return pk
+// moduleIndex partitions a source's files once into those whose module name is
+// known and those left out because an enclosing Python package marker is
+// unknown. Module names are computed only for known files.
+type moduleIndex struct {
+	known     []File
+	uncertain []File
+	names     map[string][]string
 }
 
-// moduleNames lists the names a file is importable under, the name it is
-// imported under first. A Python module beneath a regular package is named
+func partitionModules(files []File, pk pythonPackages) moduleIndex {
+	out := moduleIndex{
+		names: make(map[string][]string, len(files)),
+	}
+	for _, f := range files {
+		if f.Lang == "python" && pk.uncertain(f) {
+			out.uncertain = append(out.uncertain, f)
+			continue
+		}
+		out.known = append(out.known, f)
+		out.names[f.Path] = pk.computeModuleNames(f)
+	}
+	return out
+}
+
+func (m moduleIndex) knownModuleNames(f File) []string {
+	return m.names[f.Path]
+}
+
+// omittedModuleNames returns every module name f could define, so excluding or
+// omitting f prevents false uniqueness for its language without tainting
+// unrelated modules or other languages.
+func (m moduleIndex) omittedModuleNames(f File) []string {
+	if names, ok := m.names[f.Path]; ok {
+		return names
+	}
+	return possibleModuleNames(f)
+}
+
+func possibleModuleNames(f File) []string {
+	whole := moduleName(f)
+	if f.Lang != "python" {
+		return []string{whole}
+	}
+	names := []string{whole}
+	for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		root := path.Dir(dir)
+		if root == "." || root == "/" {
+			continue
+		}
+		name := dotted(f, strings.TrimPrefix(f.Path, root+"/"))
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// pythonPackages records the observed __init__.py marker state for each
+// ancestor directory consulted for Python files.
+type pythonPackages map[string]PackageMarker
+
+// uncertain reports whether any enclosing directory of f has an unknown
+// __init__.py marker state.
+func (pk pythonPackages) uncertain(f File) bool {
+	if f.Lang != "python" {
+		return false
+	}
+	for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		if pk[dir] == PackageMarkerUnknown {
+			return true
+		}
+	}
+	return false
+}
+
+// computeModuleNames lists the names a file is importable under, the name it
+// is imported under first. A Python module beneath a regular package is named
 // from the parent of its highest enclosing package, its import root;
-// directories without __init__.py below that package are namespace
-// portions. The path from the attached root stays importable.
-func (pk pythonPackages) moduleNames(f File) []string {
+// directories without __init__.py below that package are namespace portions.
+// The path from the attached root stays importable.
+func (pk pythonPackages) computeModuleNames(f File) []string {
 	whole := moduleName(f)
 	if f.Lang != "python" {
 		return []string{whole}
 	}
 	top := ""
 	for dir := path.Dir(f.Path); dir != "."; dir = path.Dir(dir) {
-		if pk[dir] {
+		if pk[dir] == PackageMarkerPresent {
 			top = dir
 		}
 	}
@@ -141,7 +204,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	d := &document{py: u.pythonModule(), unit: u, analysis: a, provider: providers[u.file.Lang], ids: make([]string, n), owner: make([]int, n),
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
-	names := a.pythonPackages.moduleNames(u.file)
+	names := a.moduleIndex.knownModuleNames(u.file)
 	d.module = names[0]
 	for _, name := range names {
 		key := moduleKey(u.file.Lang, name)

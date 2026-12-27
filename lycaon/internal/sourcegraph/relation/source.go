@@ -21,6 +21,10 @@ type Snapshot struct {
 	ContentDigest string
 	ID            string
 	Tables        map[string][][]any
+	// Ephemeral marks a snapshot whose result comes from a failed attempt
+	// (such as a failed history read or temporary limit) and must not be
+	// reused across statements.
+	Ephemeral bool
 }
 
 // SchemaVersion identifies the shared graph and SQL contract.

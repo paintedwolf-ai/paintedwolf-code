@@ -68,6 +68,9 @@ func (v databaseCohortView) Files(context.Context) ([]graph.File, error) {
 }
 func (v databaseCohortView) Read(context.Context, graph.File) ([]byte, error) { return v.src, nil }
 func (v databaseCohortView) Validate(ctx context.Context) error               { return ctx.Err() }
+func (v databaseCohortView) PythonPackageMarker(context.Context, string) (graph.PackageMarker, error) {
+	return graph.PackageMarkerAbsent, nil
+}
 
 // A cold command, tag lookup and CT navigation capture must all consume one
 // live tree. Vary the first acquirer; sharing definitions alone isn't enough.

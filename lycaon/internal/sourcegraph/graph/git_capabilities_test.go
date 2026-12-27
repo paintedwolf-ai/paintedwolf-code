@@ -17,6 +17,9 @@ type gitCapTestView struct {
 func (v *gitCapTestView) Identity() Identity                    { return v.id }
 func (v *gitCapTestView) Validate(context.Context) error        { return nil }
 func (v *gitCapTestView) Files(context.Context) ([]File, error) { return nil, nil }
+func (v *gitCapTestView) PythonPackageMarker(context.Context, string) (PackageMarker, error) {
+	return PackageMarkerAbsent, nil
+}
 func (v *gitCapTestView) ValidateCapture(context.Context, File) error {
 	return nil
 }
