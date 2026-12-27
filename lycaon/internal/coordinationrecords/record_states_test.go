@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/coordinationrecords"
+	"github.com/lycaon/lycaon/internal/extpacks"
 	"github.com/lycaon/lycaon/internal/findings"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -13,6 +14,7 @@ import (
 	"github.com/lycaon/lycaon/internal/secretcap"
 	"github.com/lycaon/lycaon/internal/testutil/recordtest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -84,7 +86,10 @@ func TestCoordinationRecordsSayWhatTheyLack(t *testing.T) {
 			Reviews: reviewSubjects{subjects: []coordinationrecords.ReviewSubjectRecord{{
 				AssignmentID: "as-1", RunID: "run-1", Facts: []coordinationrecords.ReviewSubjectFact{{ID: "f1", Kind: "file", ReviewPath: coordinationrecords.ReviewPath{RootID: rootID, Path: "a.go"}}},
 			}}},
-			WorkflowDrafts: sessionDrafts{records: drafts},
+			WorkflowResolver: &workflowcatalog.Resolver{
+				SessionStore: sessionDrafts{records: drafts},
+				CatalogFor:   func(context.Context, string, string) *extpacks.EffectiveCatalog { return &extpacks.EffectiveCatalog{} },
+			},
 		})
 		return readers
 	}
@@ -300,7 +305,12 @@ func TestEveryCoordinationRelationTellsUnreadFromEmpty(t *testing.T) {
 		sources, readers := emptySources{err: err}, &recordrelations.Readers{}
 		coordinationrecords.Bind(readers, coordinationrecords.Deps{
 			SessionID: "s1", Workers: sources, Overlays: sources, Findings: sources, Costs: sources, Reviews: emptyReviews{err},
-			WorkflowRuns: emptyRuns{err}, WorkflowDrafts: emptyDrafts{err: err}, Secrets: emptySecrets{err},
+			WorkflowRuns: emptyRuns{err},
+			WorkflowResolver: &workflowcatalog.Resolver{
+				SessionStore: emptyDrafts{err: err},
+				CatalogFor:   func(context.Context, string, string) *extpacks.EffectiveCatalog { return &extpacks.EffectiveCatalog{} },
+			},
+			Secrets: emptySecrets{err},
 		})
 		return readers
 	})
