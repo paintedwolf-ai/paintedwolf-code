@@ -89,9 +89,6 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if found && existing.State == PromotionStateApplied {
 		return &existing, nil
 	}
-	if err := pr.RevalidatePreviewTargets(req.Preview); err != nil {
-		return nil, err
-	}
 	if err := txn.addRoots(pr.cfg.TargetRoots); err != nil {
 		return nil, err
 	}
@@ -126,7 +123,10 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if err := txn.JoinRecords(records...); err != nil {
 		return nil, err
 	}
-	if err := txn.mutateTargets(ctx, changes, req.FaultInjector); err != nil {
+	verify := func() error {
+		return txn.verifyRecordedPreview(pr, req.Preview)
+	}
+	if err := txn.mutateTargets(ctx, changes, verify, req.FaultInjector); err != nil {
 		return nil, err
 	}
 	if err := txn.reach(StepFilesApplied, ""); err != nil {
@@ -154,6 +154,36 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 		return nil, err
 	}
 	return &rec, nil
+}
+
+func (txn *Transaction) verifyRecordedPreview(pr *Promoter, preview *PromotionPreview) error {
+	for _, target := range txn.journal.Targets {
+		if obs, ok := preview.TargetObservations[pathKey(target.Path)]; ok && !obs.ExactName {
+			if !sameTargetImageAndObservation(target.Before, obs) {
+				return fmt.Errorf("%w: path %s:%s changed before apply", ErrStalePreviewTargetChanged, obs.Path.RootID, obs.Path.Rel)
+			}
+		}
+	}
+	return pr.RevalidatePreviewTargets(preview)
+}
+
+func sameTargetImageAndObservation(img targetImage, obs TargetObservation) bool {
+	if img.Kind != obs.Kind || !sameAttributes(img.Xattrs, obs.Xattrs) {
+		return false
+	}
+	switch obs.Kind {
+	case layeredfs.EntryAbsent:
+		return true
+	case layeredfs.EntryRegular:
+		return img.SHA256 == obs.SHA256 && img.Size == obs.Size && img.Mode.Perm() == obs.Mode.Perm()
+	case layeredfs.EntrySymlink:
+		return img.LinkTarget == obs.LinkTarget
+	case layeredfs.EntryDirectory:
+		return img.Mode.Perm() == obs.Mode.Perm()
+	case layeredfs.EntryFIFO, layeredfs.EntrySocket:
+		return false
+	}
+	return false
 }
 
 // RevalidatePreviewTargets checks the bound target facts still hold.

@@ -32,6 +32,7 @@ type TransactionStep string
 const (
 	StepPermissionsChanged TransactionStep = "permissions-changed"
 	StepPrepared           TransactionStep = "prepared"
+	StepRecordingTargets   TransactionStep = "recording-targets"
 	StepOriginalRetained   TransactionStep = "original-retained"
 	StepApplying           TransactionStep = "applying"
 	StepTargetMutated      TransactionStep = "target-mutated"
@@ -243,14 +244,19 @@ func syncDirIfPresent(dir string) error {
 
 // ApplyChanges applies exact changes the caller already decided, under this transaction's undo.
 func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
-	err := txn.applyChanges(ctx, roots, changes)
+	return txn.ApplyChangesVerified(ctx, roots, changes, nil)
+}
+
+// ApplyChangesVerified records all target originals, runs verify before the first write, and applies changes.
+func (txn *Transaction) ApplyChangesVerified(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
+	err := txn.applyChanges(ctx, roots, changes, verify)
 	if err != nil {
 		return errors.Join(err, txn.rollback(context.WithoutCancel(ctx)))
 	}
 	return nil
 }
 
-func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange) error {
+func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
 	if txn.closed {
 		return errors.New("checkpoint: promotion transaction is closed")
 	}
@@ -267,11 +273,17 @@ func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]strin
 	if err := txn.addTargets(changes, names); err != nil {
 		return err
 	}
-	return txn.mutateTargets(ctx, changes, nil)
+	return txn.mutateTargets(ctx, changes, verify, nil)
 }
 
-// mutateTargets makes the journal durable as applying, then mutates each target once.
-func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChange, fault func(ApplyFaultStage) error) error {
+// mutateTargets verifies recorded originals against the review before marking the journal applying,
+// then mutates each target once.
+func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChange, verify func() error, fault func(ApplyFaultStage) error) error {
+	if verify != nil {
+		if err := verify(); err != nil {
+			return err
+		}
+	}
 	txn.journal.Phase = transactionPhaseApplying
 	if err := txn.saveJournal(txn.journal); err != nil {
 		return err
