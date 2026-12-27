@@ -31,21 +31,9 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		return nil, gaps, nil
 	}
 
-	var pathFilter string
-	hasPathFilter := false
-	if pv, ok := req.Equal["path"]; ok {
-		s, isStr := pv.(string)
-		if !isStr {
-			return nil, gaps, nil
-		}
-		if _, kind := r.toRepoPath(s, subPrefix); kind != repoPathVisible {
-			if kind == repoPathUnnameable {
-				gaps = r.unlisted(gaps, 1)
-			}
-			return nil, gaps, nil
-		}
-		pathFilter = s
-		hasPathFilter = true
+	projection, missing := r.changePaths(req, subPrefix)
+	if projection == nil {
+		return nil, r.unlisted(gaps, missing), nil
 	}
 
 	// Never restrict git status by destination pathspec before rename detection:
@@ -93,11 +81,12 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	byPath := make(map[string]recordrelations.GitStatusRow)
 	var skipped int64
 	for _, entry := range entries {
-		mapped, idxStatus, wtStatus, emit, unlisted := r.projectStatusEntry(entry, subPrefix, pathFilter, hasPathFilter)
-		skipped += unlisted
-		if !emit {
+		change := projection.project(entry.path, entry.oldPath, entry.indexStatus == "R" || entry.worktreeStatus == "R")
+		skipped += change.unnameable
+		if change.path == "" {
 			continue
 		}
+		mapped := change.path
 		existing, exists := byPath[mapped]
 		if !exists && len(byPath) >= r.cfg.MaxStatusEntries {
 			return nil, nil, ErrWorkBudget
@@ -109,9 +98,13 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		row := recordrelations.GitStatusRow{
 			RootId:         r.cfg.RootID,
 			Path:           mapped,
-			IndexStatus:    idxStatus,
-			WorktreeStatus: wtStatus,
+			IndexStatus:    entry.indexStatus,
+			WorktreeStatus: entry.worktreeStatus,
 			HasEditorDraft: hasDraft,
+		}
+		if change.deletion {
+			row.IndexStatus = deletionStatus(entry.indexStatus)
+			row.WorktreeStatus = deletionStatus(entry.worktreeStatus)
 		}
 		if exists {
 			row.IndexStatus = mergeStatusField(existing.IndexStatus, row.IndexStatus)
@@ -121,7 +114,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	}
 
 	for draftPath := range drafts {
-		if hasPathFilter && draftPath != pathFilter {
+		if !projection.matches(draftPath) {
 			continue
 		}
 		if r.cfg.PathVisible != nil && !r.cfg.PathVisible(draftPath) {
@@ -163,58 +156,11 @@ type porcelainStatusEntry struct {
 	oldPath        string
 }
 
-func (r *Reader) projectStatusEntry(entry porcelainStatusEntry, subPrefix, pathFilter string, hasPathFilter bool) (string, string, string, bool, int64) {
-	dstPath, dstKind := r.mapRepoPath(entry.path, subPrefix)
-	hasOld := entry.oldPath != ""
-	var srcPath string
-	var srcKind repoPathKind
-	if hasOld {
-		srcPath, srcKind = r.mapRepoPath(entry.oldPath, subPrefix)
+func deletionStatus(status string) string {
+	if status == "R" {
+		return "D"
 	}
-
-	if dstKind == repoPathVisible {
-		if hasPathFilter && dstPath != pathFilter {
-			return "", "", "", false, 0
-		}
-		var unlisted int64
-		if hasOld && srcKind == repoPathUnnameable {
-			unlisted++
-		}
-		return dstPath, entry.indexStatus, entry.worktreeStatus, true, unlisted
-	}
-
-	if hasOld && srcKind == repoPathVisible {
-		if hasPathFilter && srcPath != pathFilter {
-			return "", "", "", false, 0
-		}
-		var unlisted int64
-		if dstKind == repoPathUnnameable {
-			unlisted++
-		}
-		idx, wt := "", ""
-		if entry.indexStatus == "R" {
-			idx = "D"
-		}
-		if entry.worktreeStatus == "R" {
-			wt = "D"
-		}
-		if idx == "" && wt == "" {
-			return "", "", "", false, unlisted
-		}
-		return srcPath, idx, wt, true, unlisted
-	}
-
-	if hasPathFilter {
-		return "", "", "", false, 0
-	}
-	var unlisted int64
-	if dstKind == repoPathUnnameable {
-		unlisted++
-	}
-	if hasOld && srcKind == repoPathUnnameable {
-		unlisted++
-	}
-	return "", "", "", false, unlisted
+	return ""
 }
 
 func parsePorcelainStatusZ(raw []byte) ([]porcelainStatusEntry, bool) {
