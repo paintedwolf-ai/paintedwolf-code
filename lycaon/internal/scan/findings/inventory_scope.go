@@ -114,8 +114,13 @@ type ScanCounts struct {
 }
 
 func storedFindingTotal(scan api.CodeScan) (total int, hasSet bool) {
-	hasSet = scan.Status == api.CodeScanStatusComplete || scan.FindingSetID != ""
-	if !hasSet {
+	if scan.FindingSetID != "" {
+		if len(scan.Findings) > 0 {
+			return len(scan.Findings), true
+		}
+		return scan.FindingsStored, true
+	}
+	if scan.Status != api.CodeScanStatusComplete {
 		return 0, false
 	}
 	if len(scan.Findings) > 0 {
