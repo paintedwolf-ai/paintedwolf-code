@@ -508,7 +508,7 @@ func TestSessionScopeRefusalFollowsDeclaredScope(t *testing.T) {
 }
 
 func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
-	for _, terminal := range []toolcontract.ProducerTerminal{toolcontract.ProducerFailed, toolcontract.ProducerRefused} {
+	for _, terminal := range []toolcontract.ProducerTerminal{toolcontract.ProducerCompleted, toolcontract.ProducerFailed, toolcontract.ProducerRefused} {
 		t.Run(string(terminal), func(t *testing.T) {
 			parent, tc := frameFixture(t)
 			classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
@@ -527,19 +527,28 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			testutil.FailErr(t, "bind read", err)
 			store := progresstest.New(t, parent.SessionID)
 			progresstest.SeedRows(t, store, parent.SessionID, progress.RowSpec{Label: "Inspect"})
-			producer := toolcontract.ProducerResult{Terminal: terminal, Status: 2, StopCode: policycode.CommandOperandInvalid, EffectCertainty: toolcontract.EffectNone}
+			producer := toolcontract.ProducerResult{Terminal: terminal, EffectCertainty: toolcontract.EffectNone}
+			var failure error
+			if terminal == toolcontract.ProducerCompleted {
+				producer.Complete, producer.PublicationEligible = true, true
+			} else {
+				producer.Status, producer.StopCode = 2, policycode.CommandOperandInvalid
+				failure = &toolrejection.ToolReject{Code: producer.StopCode}
+			}
 			effect := NativeEffect{Operation: bound, Stage: toolcontract.ExecutionStage{ExecutionID: "child", OperationID: "read", Argv: []string{"cat", "input"}}, Arguments: map[string]any{"path": "input"}}
 			effect.PrepareReviewed = func(context.Context, map[string]any, tools.ToolContext) (PreparedNativeEffect, error) {
 				return PreparedNativeEffect{Operation: bound, InvokeOwner: func(ctx context.Context, actual tools.ToolContext, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
 					raise := egressRaise{cmd: tools.CommandEgressIdentity(actual, "command", "cat input")}
 					executor.Network.settleEgressDecision(ctx, raise, false, &hitl.CheckpointResponse{Status: hitl.DecisionStatusRejected})
-					return producer, &toolrejection.ToolReject{Code: producer.StopCode}
+					return producer, failure
 				}}, nil
 			}
-			observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error { return nil })
+			observer := nativeStartFunc(func(context.Context, toolcontract.BoundOperation, string, toolcontract.ReviewedOperationInputs) error {
+				return nil
+			})
 			got, cause := executor.InvokeNative(t.Context(), frame, surface, stageMemory(t, 64<<20), nativeProgressFixture{store}, observer, effect, tc)
 			reject := toolrejection.AsToolReject(cause)
-			if got.Producer != producer || !got.OwnerInvoked || got.OutputPublishable || got.HostStopCode != policycode.ApprovalDenied.String() || reject == nil || reject.Code != policycode.ApprovalDenied {
+			if got.Producer != producer || !got.OwnerInvoked || got.OutputPublishable || got.HostStop.Code() != policycode.ApprovalDenied || reject == nil || reject.Code != policycode.ApprovalDenied {
 				t.Fatalf("lost host decision or changed producer: %+v, %v", got, cause)
 			}
 		})

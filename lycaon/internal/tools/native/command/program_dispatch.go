@@ -424,12 +424,12 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	if d.run.externalHidden && request.Argv[0].Value == external {
 		reject := toolrejection.RejectInvalidArguments(policycode.CommandExternalHidden, map[string]any{"command": external, "program": argv[0], "source_start_byte": request.Invocation.Span.StartByte, "source_end_byte": request.Invocation.Span.EndByte, "source_line": request.Invocation.Span.Line, "source_column": request.Invocation.Span.Column})
 		result := refusedResult(policycode.CommandExternalHidden)
-		refusal := d.noteStatementStop(bound, result, tracker, reject)
+		refusal := d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject)
 		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
 	}
 	if reject := desktopCaptureRefusal(argv[0], line); reject != nil {
 		result := refusedResult(policycode.DesktopCaptureDisallowed)
-		refusal := d.noteStatementStop(bound, result, tracker, reject)
+		refusal := d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, tracker, reject)
 		return result, joinSettle(refusal, d.settle(ctx, child, result, false, ""))
 	}
 	effect := toolexecution.NativeEffect{
@@ -459,8 +459,8 @@ func (d *ProgramDispatcher) invokeExternal(ctx context.Context, request commandp
 	}
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	launched, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	runErr = d.noteStatementStop(bound, launched.Producer, tracker, runErr)
-	return launched.Producer, joinSettle(runErr, d.settle(ctx, child, launched.Producer, launched.OwnerInvoked || marker.OwnerStartRecorded, launched.HostStopCode))
+	runErr = d.noteStatementStop(bound, launched, tracker, runErr)
+	return launched.Producer, joinSettle(runErr, d.settle(ctx, child, launched.Producer, launched.OwnerInvoked || marker.OwnerStartRecorded, launched.HostStop.Code().String()))
 }
 
 // refuseUnimplemented runs a catalogued name with no host owner here as its
@@ -695,8 +695,8 @@ func (d *ProgramDispatcher) invokeNative(ctx context.Context, spec toolcontract.
 	defer child.release()
 	marker := &invocation.ProgramAdmissionRecorder{Recorder: d.run.recorder, Inputs: d.run.capture}
 	native, runErr := d.run.executor.InvokeNative(ctx, d.run.frame, d.run.surface, d.run.memory, d.run.progress, marker, effect, d.run.tc)
-	runErr = d.noteStatementStop(bound, native.Producer, tracker, runErr)
-	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStopCode, Conflict: revisionConflict(runErr)}))
+	runErr = d.noteStatementStop(bound, native, tracker, runErr)
+	return native.Producer, joinSettle(runErr, d.settleWith(ctx, child, toolcontract.ProgramChildSettlement{Result: native.Producer, OwnerInvoked: native.OwnerInvoked || marker.OwnerStartRecorded, HostStopCode: native.HostStop.Code().String(), Conflict: revisionConflict(runErr)}))
 }
 
 func (d *ProgramDispatcher) refuseArgv(ctx context.Context, spec toolcontract.CommandSpecification, request commandprogram.OperationRequest, cause error, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {

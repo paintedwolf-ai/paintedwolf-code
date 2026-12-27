@@ -139,7 +139,7 @@ func TestExternalSocketStopFollowsProcessOutput(t *testing.T) {
 		testutil.FailErr(t, "write process output", err)
 		reject := capabilityrequest.SocketResolveReject(&confine.SocketResolveError{Code: confine.SocketResolveChanged, Path: "service.sock"})
 		result := toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, StopCode: reject.Code, EffectCertainty: toolcontract.EffectAttempted}
-		cause := d.noteStatementStop(bound, result, stderr, reject)
+		cause := d.noteStatementStop(bound, toolexecution.NativeInvocationResult{Producer: result}, stderr, reject)
 		line, ok := strings.CutPrefix(output.String(), warning)
 		if !ok || strings.Count(line, "\n") != 1 || !strings.Contains(line, reject.Code.String()) {
 			t.Fatalf("process output %q and socket stop became %q", warning, output.String())
@@ -167,12 +167,12 @@ func TestHostStopKeepsChildAndReasonAfterOutput(t *testing.T) {
 			testutil.FailErr(t, "write child warning", err)
 			code := policycode.ApprovalDenied
 			host := guidance.NewRefusal(code, "checkpoint decision").WithCause(&toolrejection.ToolReject{Code: code})
-			result := toolexecution.NativeInvocationResult{Producer: producer, OwnerInvoked: true, HostStopCode: code.String()}
+			result := toolexecution.NativeInvocationResult{Producer: producer, OwnerInvoked: true, HostStop: host}
 			var other error
 			if !producer.StopCode.IsZero() {
 				other = &toolrejection.ToolReject{Code: producer.StopCode}
 			}
-			cause := d.noteStatementStop(bound, result.Producer, stderr, errors.Join(other, host))
+			cause := d.noteStatementStop(bound, result, stderr, errors.Join(other, host))
 			first := d.firstRejection()
 			if first == nil || first.operation.Invocation() != bound.Invocation() || !errors.Is(cause, host) {
 				t.Fatalf("host denial lost its child: %+v, %v", first, cause)
