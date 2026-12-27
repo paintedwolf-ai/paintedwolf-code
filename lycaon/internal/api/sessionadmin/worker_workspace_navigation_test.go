@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/api/httpio"
 	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/api/workersource"
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/people"
 	"github.com/lycaon/lycaon/internal/project"
@@ -198,6 +199,29 @@ func TestWorkerWorkspaceRestoreErrorPathsAndDTO(t *testing.T) {
 	})
 }
 
+func seedReviewerRoundForNavTest(t *testing.T, sqlDB db.Handle, records *workerrecords.Store, projID, workerName, jobID string, subject *workerrecords.ReviewSubject) {
+	t.Helper()
+	now := timelayout.Format(time.Now().UTC())
+	coord := workerrecords.Actor{SessionID: "s1", Role: workerrecords.RoleCoordinator, PrincipalID: "s1"}
+	childID := "child-" + jobID
+	_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
+		VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 's1', 'reviewer', ?, ?, ?, 's1', NULL)`, childID, projID, now, now, now)
+	testutil.FailErr(t, "insert child session", err)
+	w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-" + jobID}, workerrecords.WorkerSpec{
+		Name: workerName, AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Charter: wire.WorkerTaskCharter{Goal: "review"}, ChildSessionID: childID,
+	})
+	testutil.FailErr(t, "create reviewer worker", err)
+	_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
+		VALUES (?, ?, 's1', ?, 'reviewer', 'running', 'p', 'b', ?)`, jobID, projID, childID, now)
+	testutil.FailErr(t, "insert reviewer job", err)
+	rawSubject, err := json.Marshal(subject)
+	testutil.FailErr(t, "marshal review subject", err)
+	_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
+		JobID: jobID, ExecutionTarget: "local", ReviewSubject: rawSubject,
+	})
+	testutil.FailErr(t, "admit reviewer round", err)
+}
+
 func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 	proj := &project.Project{
 		ID: "proj-1",
@@ -220,36 +244,14 @@ func TestResolveNavigationJobBranchesAndHelpers(t *testing.T) {
 	sqlDB := testdbfixture.Open(t, "nav.db")
 	testdbseed.InsertProject(t, sqlDB, proj.ID)
 	testdbseed.InsertSession(t, sqlDB, "s1", proj.ID)
-	now := timelayout.Format(time.Now().UTC())
 	records := workerrecords.New(sqlDB)
-	coord := workerrecords.Actor{SessionID: "s1", Role: workerrecords.RoleCoordinator, PrincipalID: "s1"}
-	insertReviewRound := func(workerName, jobID string, subject *workerrecords.ReviewSubject) {
-		t.Helper()
-		childID := "child-" + jobID
-		_, err := sqlDB.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, owner_person_id, posture, status, parent_session_id, agent_type, created_at, activity_at, updated_at, root_session_id, mode)
-			VALUES (?, ?, (SELECT id FROM people WHERE role = 'owner'), 'build', 'idle', 's1', 'reviewer', ?, ?, ?, 's1', NULL)`, childID, proj.ID, now, now, now)
-		testutil.FailErr(t, "insert child session", err)
-		w, err := records.CreateWorker(t.Context(), coord, workerrecords.Op{ID: "w-" + jobID}, workerrecords.WorkerSpec{
-			Name: workerName, AgentType: "reviewer", ScopeMode: workerrecords.ScopeRead, Charter: wire.WorkerTaskCharter{Goal: "review"}, ChildSessionID: childID,
-		})
-		testutil.FailErr(t, "create reviewer worker", err)
-		_, err = sqlDB.ExecContext(t.Context(), `INSERT INTO worker_jobs (id, project_id, parent_session_id, child_session_id, agent_type, status, prompt, brief, created_at)
-			VALUES (?, ?, 's1', ?, 'reviewer', 'running', 'p', 'b', ?)`, jobID, proj.ID, childID, now)
-		testutil.FailErr(t, "insert reviewer job", err)
-		rawSubject, err := json.Marshal(subject)
-		testutil.FailErr(t, "marshal review subject", err)
-		_, err = records.AdmitRound(t.Context(), coord, workerrecords.Op{ID: "r-" + jobID}, w.WorkerID, workerrecords.RoundSpec{
-			JobID: jobID, ExecutionTarget: "local", ReviewSubject: rawSubject,
-		})
-		testutil.FailErr(t, "admit reviewer round", err)
-	}
-	insertReviewRound("rev-ok", "reviewer-ok", &workerrecords.ReviewSubject{
+	seedReviewerRoundForNavTest(t, sqlDB, records, proj.ID, "rev-ok", "reviewer-ok", &workerrecords.ReviewSubject{
 		ResultID: "res-subject-42", WorkerID: "w-sub", JobID: "subject-with-cp", CheckpointID: "cp-subject-42",
 	})
-	insertReviewRound("rev-missing", "reviewer-missing-subject", &workerrecords.ReviewSubject{
+	seedReviewerRoundForNavTest(t, sqlDB, records, proj.ID, "rev-missing", "reviewer-missing-subject", &workerrecords.ReviewSubject{
 		ResultID: "res-missing", WorkerID: "w-missing", JobID: "does-not-exist", CheckpointID: "cp-missing",
 	})
-	insertReviewRound("rev-no-cp", "reviewer-no-cp", &workerrecords.ReviewSubject{
+	seedReviewerRoundForNavTest(t, sqlDB, records, proj.ID, "rev-no-cp", "reviewer-no-cp", &workerrecords.ReviewSubject{
 		ResultID: "res-nocp", WorkerID: "w-nocp", JobID: "subject-no-cp", CheckpointID: "cp-temp",
 	})
 	_, err := sqlDB.ExecContext(t.Context(), `UPDATE worker_rounds SET review_subject_json = '{"result_id":"res-nocp","worker_id":"w-nocp","job_id":"subject-no-cp","checkpoint_id":""}' WHERE job_id = 'reviewer-no-cp'`)
