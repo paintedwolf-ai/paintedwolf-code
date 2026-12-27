@@ -73,7 +73,7 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	if len(txn.journal.Targets) > 0 {
 		return nil, errAppliedTwice
 	}
-	if req.Preview == nil || len(req.Preview.Conflicts) > 0 {
+	if req.Preview == nil {
 		return nil, ErrUnresolvedConflict
 	}
 	m, err := pr.cfg.Store.LoadManifest(req.Preview.CheckpointID)
@@ -90,6 +90,9 @@ func (txn *Transaction) applyCheckpoint(ctx context.Context, pr *Promoter, req A
 	}
 	if found && existing.State == PromotionStateApplied {
 		return &existing, nil
+	}
+	if len(req.Preview.Conflicts) > 0 {
+		return nil, ErrUnresolvedConflict
 	}
 	if err := txn.addRoots(pr.cfg.TargetRoots); err != nil {
 		return nil, err

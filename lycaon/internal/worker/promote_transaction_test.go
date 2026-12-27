@@ -420,10 +420,10 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 	)
 
 	cases := []struct {
-		name        string
-		inBase      bool
-		base        string
-		baseMode    os.FileMode
+		name           string
+		inBase         bool
+		base           string
+		baseMode       os.FileMode
 		inProject      bool
 		project        string
 		projectMode    os.FileMode
@@ -432,8 +432,8 @@ func TestAssessFileContentPresenceBeforeText(t *testing.T) {
 		worker         string
 		workerMode     os.FileMode
 		workerModeSet  bool
-		want        outcome
-		wantMerged  string
+		want           outcome
+		wantMerged     string
 	}{
 		{name: "absent_everywhere", inBase: false, inProject: false, inWorker: false, want: outNoop},
 		{name: "new_worker_empty", inBase: false, inProject: false, inWorker: true, worker: "", want: outMerge, wantMerged: ""},

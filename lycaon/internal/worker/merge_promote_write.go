@@ -595,6 +595,9 @@ func applyTaskCheckpoint(ctx context.Context, tx *promoteTransaction, task *api.
 	if bound.stacked == nil {
 		return session.ApplyTaskCheckpoint(ctx, tx.txn, task, roots, bound.preview)
 	}
+	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, bound.preview); err != nil {
+		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
+	}
 	targetRoots, _, err := session.TargetRootsForTaskCheckpoint(task, roots, bound.manifest)
 	if err != nil {
 		return errors.Join(err, tx.txn.Rollback(context.WithoutCancel(ctx)))
