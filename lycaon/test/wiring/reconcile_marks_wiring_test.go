@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -56,7 +57,7 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = h.Recording.AwaitRequest(waitCtx, 0)
+	req, err := h.Recording.AwaitRequest(waitCtx, 0)
 	if err != nil {
 		wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
 		t.Fatalf("await coordinator model request at expand: %v (wakes=%+v)", err, wakes)
@@ -67,8 +68,13 @@ func TestBugbashHumanStartWakesCoordinatorAtExpand(t *testing.T) {
 	if len(wakes) != 1 {
 		t.Fatalf("bugbash expand wakes = %d (%+v), want 1", len(wakes), wakes)
 	}
-	if wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "expand" {
-		t.Fatalf("bugbash expand wake PhaseEntryPrompt = %+v, want run=%s phase=expand", wakes[0].PhaseEntryPrompt, run.ID)
+	if wakes[0].Anchor != string(anchor.PhaseAdvanced) || wakes[0].State != api.WakeStateDelivered || !req.Debug.HostTurn {
+		t.Fatalf("bugbash expand wake = %+v (hostTurn=%v), want delivered phase_advanced host turn", wakes[0], req.Debug.HostTurn)
+	}
+	gotRun, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload bugbash run", err)
+	if gotRun.CurrentPhase != "expand" {
+		t.Fatalf("bugbash phase = %q, want expand", gotRun.CurrentPhase)
 	}
 }
 

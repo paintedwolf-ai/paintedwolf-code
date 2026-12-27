@@ -59,8 +59,8 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	}
 	if matched {
 		actionoutcome.MarkReplay(ctx)
-		if m.Settlement != nil {
-			reconciled, recErr := m.Settlement.ReconcileRun(ctx, target.ID)
+		if m.Settlement != nil && (!target.Status.IsTerminal() || workflowdef.RunHasParent(target)) {
+			reconciled, recErr := m.Settlement.ReconcileRun(runstate.FollowUpContext(ctx), target.ID)
 			if recErr != nil {
 				return target, recErr
 			}
@@ -165,13 +165,14 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, 
 	}
 	unlockVars()
 	varsUnlocked = true
+	followUpCtx := runstate.FollowUpContext(ctx)
 	if m.CancelSessionTurn != nil {
 		m.CancelSessionTurn(run.SessionID)
 	}
 	if m.Settlement != nil {
-		return m.Settlement.ReconcileRun(ctx, runID)
+		return m.Settlement.ReconcileRun(followUpCtx, runID)
 	}
-	return m.Phases.TryAutoAdvance(runstate.WithoutExpectedRevision(ctx), runID)
+	return m.Phases.TryAutoAdvance(followUpCtx, runID)
 }
 
 func (m *Approvals) InheritedMatches(

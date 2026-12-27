@@ -158,7 +158,7 @@ func (m *Journal) ReplayAndReconcile(
 	if m.Reconcile == nil || replayed == nil {
 		return replayed, true, nil
 	}
-	reconciled, recErr := m.Reconcile(ctx, replayed.ID)
+	reconciled, recErr := m.Reconcile(FollowUpContext(ctx), replayed.ID)
 	if recErr != nil {
 		return replayed, true, recErr
 	}
@@ -264,6 +264,35 @@ type expectedRevisionContextKey struct{}
 
 type approvalChannelContextKey struct{}
 
+type askRoundContextKey struct{}
+
+// WithAskRound marks a command context as originating from an Ask-mode turn.
+func WithAskRound(ctx context.Context, ask bool) context.Context {
+	if !ask {
+		return ctx
+	}
+	return context.WithValue(ctx, askRoundContextKey{}, true)
+}
+
+// InAskRound reports whether the command context originated from an Ask-mode turn.
+func InAskRound(ctx context.Context) bool {
+	ask, _ := ctx.Value(askRoundContextKey{}).(bool)
+	return ask
+}
+
+// FollowUpContext builds a post-commit context with request cancellation and
+// per-commit command values (expected revision, operation ID, command metadata,
+// and ask-round flag) stripped so follow-up commits and background work never
+// inherit them.
+func FollowUpContext(ctx context.Context) context.Context {
+	ctx = context.WithoutCancel(ctx)
+	ctx = context.WithValue(ctx, expectedRevisionContextKey{}, int64(0))
+	ctx = context.WithValue(ctx, workflowCommandOperationKey{}, "")
+	ctx = context.WithValue(ctx, workflowCommandContextKey{}, CommandMeta{})
+	ctx = context.WithValue(ctx, askRoundContextKey{}, false)
+	return ctx
+}
+
 // WithExpectedRevision binds a human-reviewed run revision to one command.
 func WithExpectedRevision(ctx context.Context, revision int64) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, revision)
@@ -276,12 +305,6 @@ func WithApprovalChannel(ctx context.Context, channel string) context.Context {
 
 func WithoutExpectedRevision(ctx context.Context) context.Context {
 	return context.WithValue(ctx, expectedRevisionContextKey{}, int64(0))
-}
-
-// WithoutCommandOperationID clears any caller-supplied command operation ID so
-// host-context follow-up commits derive their own per-revision operation IDs.
-func WithoutCommandOperationID(ctx context.Context) context.Context {
-	return context.WithValue(ctx, workflowCommandOperationKey{}, "")
 }
 
 // ExpectedRevision is the run revision the command acted on, zero when unbound.

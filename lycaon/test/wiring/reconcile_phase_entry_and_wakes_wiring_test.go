@@ -10,6 +10,8 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
+	"github.com/lycaon/lycaon/internal/toolcontract"
+	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -354,7 +356,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "approval-wake-flow", Version: "1.0.0", Name: "Approval Wake Flow",
-			Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/plans/approval-wake.md"},
+			Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/blueprints/approval-wake.md"},
 			Phases:    []string{"approve", "execute", "done"},
 			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 			PhaseDefs: []workflowdef.PhaseDef{
@@ -463,7 +465,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 				var startGates []string
 				if trigger == "auto_advance" {
 					startAdvancePolicy = api.AdvanceWhenGateMetAuto
-					startGates = []string{"hitl_consulted"}
+					startGates = []string{"plan_stub_valid"}
 				}
 				h.RegisterManifest(workflowdef.Manifest{
 					ID: "wake-flow", Version: "1.0.0", Name: "Wake Flow",
@@ -526,7 +528,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					testutil.FailErr(t, "StartHuman", err)
 					vars, vErr := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)
 					testutil.FailErr(t, "read vars", vErr)
-					vars = runstate.StampHitlConsulted(vars, "start")
+					vars = runstate.SatisfyGateInVars(vars, "plan_stub_valid")
 					testutil.FailErr(t, "satisfy gate", h.Workflows.Manager.Store.State.CommitState(ctx, run, dir, vars))
 					h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 					wakesBefore = len(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
@@ -687,11 +689,185 @@ type failOnceObligationRuns struct {
 	err  error
 }
 
-func (r *failOnceObligationRuns) ActiveStateBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, map[string]any, error) {
+func (r *failOnceObligationRuns) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
 	if r.fail.Swap(false) {
-		return nil, nil, r.err
+		return nil, r.err
 	}
-	return r.RunsRepository.ActiveStateBySession(ctx, sessionID)
+	return r.RunsRepository.ActiveBySession(ctx, sessionID)
+}
+
+type failingOrchestrator struct {
+	err error
+}
+
+func (f failingOrchestrator) Run(context.Context, orchestration.RunRequest) (*orchestration.RunResult, error) {
+	return nil, f.err
+}
+
+// TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence
+// verifies that moving into a worker phase via workflow_advance,
+// workflow_transition, or a person's transition strips per-commit command
+// values (operation_id, expected_revision) before starting background workers
+// or converging multi-step phases, so workers finishing advance the run,
+// workers failing fail the run, and multi-step convergence succeeds.
+func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *testing.T) {
+	modes := []struct {
+		name string
+	}{
+		{name: "tool_advance"},
+		{name: "tool_transition"},
+		{name: "human_transition"},
+	}
+	outcomes := []struct {
+		name string
+		fail bool
+	}{
+		{name: "workers_finish", fail: false},
+		{name: "workers_fail", fail: true},
+	}
+
+	for _, mode := range modes {
+		for _, outcome := range outcomes {
+			t.Run(mode.name+"/"+outcome.name, func(t *testing.T) {
+				h := BuildForTest(t, WithAutoCompleteLegs(), WithRecordingLLM())
+				limits := &enabledLoopLimits{}
+				limits.enabled.Store(false)
+				h.Sessions.Manager.Limits.SetProvider(limits)
+				ctx := h.OwnerCtx(t, context.Background())
+				dir := h.ProjectDir(t, "followup-"+mode.name+"-"+outcome.name)
+				sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureOrchestrate}, dir)
+				testutil.FailErr(t, "create session", err)
+
+				optionsVer := activeWorkflowVersion(t, h, "options")
+				h.RegisterManifest(workflowdef.Manifest{
+					ID: "options", Version: optionsVer, Name: "Options Tool Into Workers",
+					Request:  &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "compare"},
+					Phases:   []string{"prep", "fan_out", "done"},
+					Controls: workflowdef.ManifestControls{},
+					PhaseDefs: []workflowdef.PhaseDef{
+						{
+							ID: "prep", ActivityLabel: "Prep",
+							Transitions: []workflowdef.PhaseTransitionDef{
+								{ID: "start_workers", To: "fan_out", Actors: []string{workflowdef.TransitionActorCoordinator, workflowdef.TransitionActorHuman}},
+							},
+							Next: "fan_out",
+						},
+						{
+							ID:                 "fan_out",
+							ActivityLabel:      "Fan Out",
+							AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+							BindTopologyStage:  orchestration.TopologyBindStageFanOut,
+							CompleteWhen:       "topology_stage_complete",
+							Next:               "done",
+						},
+						{ID: "done", ActivityLabel: "Done", Terminal: true},
+					},
+				})
+
+				if outcome.fail {
+					h.Server.Admin.Workflow.Topology.Orchestrator = failingOrchestrator{err: errors.New("synthetic worker step failure")}
+				}
+
+				run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+					WorkflowID: "options", WorkflowVersion: optionsVer, Request: "compare choices",
+				})
+				testutil.FailErr(t, "StartHuman", err)
+				if run.CurrentPhase != "prep" {
+					t.Fatalf("initial phase = %q, want prep", run.CurrentPhase)
+				}
+
+				tctx := tools.Context{
+					SessionID:   sess.ID,
+					Workspace:   dir,
+					Profile:     "coordinator",
+					Authority:   toolcontract.AuthorityCoordinator,
+					ToolCallID:  "call-" + mode.name + "-" + outcome.name,
+				}
+				switch mode.name {
+				case "tool_advance":
+					_, err = h.Execution.Registry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
+					testutil.FailErr(t, "workflow_advance", err)
+				case "tool_transition":
+					_, err = h.Execution.Registry.Run(ctx, "workflow_transition", map[string]any{"transition_id": "start_workers"}, tctx)
+					testutil.FailErr(t, "workflow_transition", err)
+				case "human_transition":
+					revCtx := runstate.WithExpectedRevision(ctx, run.Revision)
+					_, err = h.Workflows.Manager.Phases.FireTransition(revCtx, run.ID, "start_workers", workflowdef.TransitionActorHuman)
+					testutil.FailErr(t, "human FireTransition", err)
+				}
+
+				if outcome.fail {
+					testutil.WaitFor(t, "run fails after worker failure", func() bool {
+						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+						return getErr == nil && got != nil && got.Status == api.WorkflowRunStatusFailed
+					})
+				} else {
+					testutil.WaitFor(t, "run advances to done after workers finish", func() bool {
+						got, getErr := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+						return getErr == nil && got != nil && got.CurrentPhase == "done" && got.Status == api.WorkflowRunStatusComplete
+					})
+				}
+			})
+		}
+	}
+
+	t.Run("tool_advance_converges_through_two_met_phases", func(t *testing.T) {
+		h := BuildForTest(t, WithRecordingLLM())
+		limits := &enabledLoopLimits{}
+		limits.enabled.Store(false)
+		h.Sessions.Manager.Limits.SetProvider(limits)
+		ctx := h.OwnerCtx(t, context.Background())
+		dir := h.ProjectDir(t, "followup-two-met-phases")
+		sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+		testutil.FailErr(t, "create session", err)
+
+		h.RegisterManifest(workflowdef.Manifest{
+			ID: "two-met-phases", Version: "1.0.0", Name: "Two Met Phases",
+			Phases:   []string{"first", "mid1", "mid2", "final"},
+			Controls: workflowdef.ManifestControls{},
+			PhaseDefs: []workflowdef.PhaseDef{
+				{ID: "first", ActivityLabel: "First", Next: "mid1"},
+				{
+					ID: "mid1", ActivityLabel: "Mid 1",
+					AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+					OnEnter:            workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{Kind: "noop"}}},
+					Next:               "mid2",
+				},
+				{
+					ID: "mid2", ActivityLabel: "Mid 2",
+					AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+					OnEnter:            workflowdef.PhaseOnEnter{Obligations: []workflowdef.ObligationDef{{Kind: "noop"}}},
+					Next:               "final",
+				},
+				{ID: "final", ActivityLabel: "Final", Next: ""},
+			},
+		})
+
+		run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+			WorkflowID: "two-met-phases", WorkflowVersion: "1.0.0", Request: "converge",
+		})
+		testutil.FailErr(t, "StartHuman", err)
+
+		tctx := tools.Context{
+			SessionID:  sess.ID,
+			Workspace:  dir,
+			Profile:    "coordinator",
+			Authority:  toolcontract.AuthorityCoordinator,
+			ToolCallID: "call-two-met-phases",
+		}
+		_, err = h.Execution.Registry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
+		testutil.FailErr(t, "workflow_advance through two met phases", err)
+
+		got, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+		testutil.FailErr(t, "reload converged run", err)
+		if got.CurrentPhase != "final" {
+			t.Fatalf("phase after two-step convergence = %q, want final", got.CurrentPhase)
+		}
+
+		// Repeat of the exact tool call still finds its receipt and succeeds.
+		_, err = h.Execution.Registry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
+		testutil.FailErr(t, "repeat workflow_advance tool call", err)
+	})
 }
 
 var _ = workflow.WakeOutcomeWoken
