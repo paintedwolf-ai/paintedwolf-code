@@ -93,15 +93,17 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
 	}))
 	testutil.FailErr(t, "bind og", sqlStore.FullPasses.BindFullPassScan(ctx, passID, "scan-og"))
+	testutil.FailErr(t, "set gitleaks owed", sqlStore.Series.UpsertSeries(ctx, scanbase.SeriesRow{
+		CanonicalPath: rootPath, ScannerID: "gitleaks", DesiredPassID: passID,
+	}))
 
 	svc := &Service{fullPasses: sqlStore.FullPasses}
 
-	// On the first snapshot read, concurrently bind gitleaks's pending scan so
-	// future snapshots see the obligation cleared. With a single snapshot,
-	// recordProofsForPassPath still sees gitleaks owed and must NOT publish a
-	// premature proof missing gitleaks.
+	// On the first snapshot read, concurrently bind gitleaks's pending scan and
+	// clear its obligation. With a single snapshot, recordProofsForPassPath still
+	// sees gitleaks owed and must NOT publish a premature proof missing gitleaks.
 	var once sync.Once
-	var bindErr error
+	var bindErr, clearErr error
 	hook.onBeginRead = func(call int) {
 		if call != 1 {
 			return
@@ -115,6 +117,9 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 					return
 				}
 				bindErr = sqlStore.FullPasses.BindFullPassScan(context.Background(), passID, "scan-gl")
+				clearErr = sqlStore.Series.UpsertSeries(context.Background(), scanbase.SeriesRow{
+					CanonicalPath: rootPath, ScannerID: "gitleaks",
+				})
 			}()
 			<-done
 		})
@@ -122,6 +127,7 @@ func TestRecordProofsForPassPathUsesOneSnapshot(t *testing.T) {
 
 	testutil.FailErr(t, "recordProofsForPassPath", svc.recordProofsForPassPath(ctx, passID, rootPath, "", false))
 	testutil.FailErr(t, "concurrent bind", bindErr)
+	testutil.FailErr(t, "concurrent clear", clearErr)
 
 	proofs, err := sqlStore.FullPasses.ListPassRootProofs(ctx, passID)
 	testutil.FailErr(t, "list proofs", err)
