@@ -19,7 +19,11 @@ import (
 
 func TestPresenceDraftUsesPublishedContents(t *testing.T) {
 	f := newDraftFixture(t, map[string][]byte{"edit.txt": []byte("original\n")}, nil)
-	task, _ := f.drafts.tasks(draftJobID)
+	task, ok, err := f.drafts.readTask(t.Context(), draftJobID)
+	testutil.FailErr(t, "read published task", err)
+	if !ok {
+		t.Fatal("published task missing")
+	}
 	store, err := checkpoint.NewStore(filepath.Join(enginepaths.WorkerRecoveryRootUnder(task.WorkspaceStateRoot), "checkpoints"))
 	testutil.FailErr(t, "open checkpoint store", err)
 	core, err := layeredfs.New(layeredfs.Config{
