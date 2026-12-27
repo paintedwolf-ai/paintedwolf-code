@@ -572,13 +572,6 @@ func (s *Store) IsRetired() bool {
 	return retired
 }
 
-func (s *Store) isRetiring() bool {
-	s.mu.Lock()
-	retiring := s.retiring
-	s.mu.Unlock()
-	return retiring
-}
-
 func (s *Store) isWarming() bool {
 	s.mu.Lock()
 	warming := s.warming
