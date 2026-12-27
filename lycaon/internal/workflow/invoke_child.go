@@ -508,11 +508,14 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		if err != nil {
 			return false, nil, err
 		}
-		if advanced != nil && (advanced.Revision != run.Revision || advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
+		if advanced != nil && (advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
 			if advanced.Status == api.WorkflowRunStatusRunning && advanced.CurrentPhase != run.CurrentPhase && !runstate.SuppressReconcileWake(hostCtx) {
 				m.woken.claim(advanced.ID, advanced.Revision)
 			}
 			return true, advanced, nil
+		}
+		if advanced != nil {
+			run = advanced
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
