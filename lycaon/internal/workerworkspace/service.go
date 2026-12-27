@@ -439,7 +439,8 @@ func (s *Service) buildLaneBinding(
 			}
 			if !matched {
 				bindingTask = latest
-				bindingTask.WorkerFolders = wire.WorkerFolders{WorkspaceStateRoot: s.dataDir, WorkspaceRoot: prepRoot}
+				bindingTask.WorkspaceStateRoot = s.dataDir
+				bindingTask.WorkspaceRoot = prepRoot
 			}
 		}
 	}

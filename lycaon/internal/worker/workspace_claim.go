@@ -232,7 +232,8 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			return err
 		}
 	} else {
-		task.WorkerFolders = api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: binding.Root}
+		task.WorkspaceStateRoot = stateRoot
+		task.WorkspaceRoot = binding.Root
 		task.WorkspaceBaselinePath = baselinePath
 	}
 	return nil

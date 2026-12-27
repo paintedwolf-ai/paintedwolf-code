@@ -44,7 +44,7 @@ func TestJobWorkPlace(t *testing.T) {
 		},
 		{
 			name: "read job with isolated workspace uses own folder",
-			in:   JobWorkPlaceInput{Task: &api.WorkerTask{Scope: readScope, IsolatedWorkspace: true}},
+			in:   JobWorkPlaceInput{Task: &api.WorkerTask{Scope: readScope, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true}}},
 			want: api.WorkerWorkspaceKindOwnFolder,
 		},
 		{

@@ -463,8 +463,8 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 			name: "isolated read-only job has its own folder",
 			job: &api.WorkerTask{
 				ID: "job-ro", ParentSessionID: "coord", Status: api.WorkerStatusRunning,
-				Scope:             &api.TaskScope{Mode: api.TaskScopeModeRead},
-				IsolatedWorkspace: true,
+				Scope:         &api.TaskScope{Mode: api.TaskScopeModeRead},
+				WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true},
 			},
 			want: api.WorkerRosterWorkspaceStateRetained,
 		},
@@ -473,7 +473,7 @@ func TestRosterWorkspaceStateDistinguishesReadOnlyIsolatedAndUnreadable(t *testi
 			job: &api.WorkerTask{
 				ID: "job-ro", ParentSessionID: "coord", Status: api.WorkerStatusRunning,
 				Scope:                &api.TaskScope{Mode: api.TaskScopeModeRead},
-				IsolatedWorkspace:    true,
+				WorkerFolders:        api.WorkerFolders{IsolatedWorkspace: true},
 				WorkspacePreparation: &api.WorkspacePreparation{Stage: "copying"},
 			},
 			want: api.WorkerRosterWorkspaceStatePreparing,
