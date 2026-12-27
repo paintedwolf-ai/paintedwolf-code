@@ -598,12 +598,14 @@ func (s *FullPassStore) passRecordFromRow(ctx context.Context, id, scannersJSON,
 // when every required root is then proven and no proof is still owed; passes
 // without frozen roots never are.
 func (s *FullPassStore) evaluatePassState(ctx context.Context, passID string, reqRoots []RequiredRoot) (string, bool, int64, error) {
-	awaits, err := s.tx.queries.FullPassAwaitsScan(ctx, passID)
+	obligations, err := s.MemberObligations(ctx, passID, "", "")
 	if err != nil {
 		return "", false, 0, err
 	}
-	if awaits != 0 {
-		return PassStateRunning, false, 0, nil
+	for _, ob := range obligations {
+		if ob.State == FullPassObligationNotStarted || ob.State == FullPassObligationPutBack {
+			return PassStateRunning, false, 0, nil
+		}
 	}
 	scans, err := s.tx.queries.ListFullPassScans(ctx, passID)
 	if err != nil {

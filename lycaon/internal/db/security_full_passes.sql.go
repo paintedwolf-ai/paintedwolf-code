@@ -43,69 +43,6 @@ func (q *Queries) BindFullPassWorkflowRun(ctx context.Context, arg BindFullPassW
 	return err
 }
 
-const fullPassAwaitsScan = `-- name: FullPassAwaitsScan :one
-SELECT CAST(EXISTS (
-  SELECT 1 FROM scan_series AS series
-  WHERE series.desired_pass_id = ?1 OR series.dispatch_pass_id = ?1
-) OR EXISTS (
-  SELECT 1 FROM security_full_passes AS p
-  JOIN scan_series AS s ON s.canonical_path = p.canonical_path
-  WHERE p.id = ?1
-    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
-    AND p.required_roots_json = '[]'
-    AND p.started_at = ''
-    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
-    AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id)
-    AND NOT EXISTS (
-      SELECT 1 FROM assessment_scan_bindings AS b
-      JOIN code_scans AS cs ON cs.id = b.scan_id
-      WHERE b.assessment_id = p.id AND cs.canonical_path = p.canonical_path
-    )
-) OR EXISTS (
-  SELECT 1 FROM security_full_passes AS p
-  CROSS JOIN json_each(p.required_roots_json) AS root
-  JOIN scan_series AS s
-    ON s.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
-  WHERE p.id = ?1
-    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
-    AND p.required_roots_json != '[]'
-    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
-    AND root.type = 'object'
-    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END, '') AS TEXT) != ''
-    AND (
-      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END != p.canonical_path
-        AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
-      OR
-      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = p.canonical_path
-        AND (p.started_at = '' OR EXISTS (
-          SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
-        )))
-    )
-    AND (
-      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 1
-        AND EXISTS (SELECT 1 FROM json_each(root.value, '$.scanners') AS sc WHERE sc.value = s.scanner_id))
-      OR
-      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 0
-        AND CASE WHEN root.type = 'object' AND json_type(root.value, '$.missing_categories') = 'array' AND json_array_length(root.value, '$.missing_categories') > 0 THEN 1 ELSE 0 END = 0
-        AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
-        AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id))
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM assessment_scan_bindings AS b
-      JOIN code_scans AS cs ON cs.id = b.scan_id
-      WHERE b.assessment_id = p.id
-        AND cs.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
-    )
-) AS INTEGER) AS awaits
-`
-
-func (q *Queries) FullPassAwaitsScan(ctx context.Context, passID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, fullPassAwaitsScan, passID)
-	var awaits int64
-	err := row.Scan(&awaits)
-	return awaits, err
-}
-
 const fullPassOwedForPath = `-- name: FullPassOwedForPath :one
 SELECT CAST(EXISTS (
   SELECT 1 FROM scan_series
@@ -119,87 +56,6 @@ func (q *Queries) FullPassOwedForPath(ctx context.Context, canonicalPath string)
 	var owed int64
 	err := row.Scan(&owed)
 	return owed, err
-}
-
-const fullPassOwedForSession = `-- name: FullPassOwedForSession :one
-SELECT CAST(EXISTS (
-  SELECT 1 FROM full_pass_session_bindings AS binding
-  JOIN scan_series AS series
-    ON series.desired_pass_id = binding.pass_id OR series.dispatch_pass_id = binding.pass_id
-  WHERE binding.session_id = ?1
-) OR EXISTS (
-  SELECT 1 FROM full_pass_session_bindings AS binding
-  JOIN security_full_passes AS p ON p.id = binding.pass_id
-  JOIN scan_series AS s ON s.canonical_path = p.canonical_path
-  WHERE binding.session_id = ?1
-    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
-    AND p.required_roots_json = '[]'
-    AND p.started_at = ''
-    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
-    AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id)
-    AND NOT EXISTS (
-      SELECT 1 FROM assessment_scan_bindings AS b
-      JOIN code_scans AS cs ON cs.id = b.scan_id
-      WHERE b.assessment_id = p.id AND cs.canonical_path = p.canonical_path
-    )
-) OR EXISTS (
-  SELECT 1 FROM full_pass_session_bindings AS binding
-  JOIN security_full_passes AS p ON p.id = binding.pass_id
-  CROSS JOIN json_each(p.required_roots_json) AS root
-  JOIN scan_series AS s
-    ON s.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
-  WHERE binding.session_id = ?1
-    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
-    AND p.required_roots_json != '[]'
-    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
-    AND root.type = 'object'
-    AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END, '') AS TEXT) != ''
-    AND (
-      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END != p.canonical_path
-        AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
-      OR
-      (CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = p.canonical_path
-        AND (p.started_at = '' OR EXISTS (
-          SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
-        )))
-    )
-    AND (
-      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 1
-        AND EXISTS (SELECT 1 FROM json_each(root.value, '$.scanners') AS sc WHERE sc.value = s.scanner_id))
-      OR
-      (CASE WHEN root.type = 'object' AND json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0 THEN 1 ELSE 0 END = 0
-        AND CASE WHEN root.type = 'object' AND json_type(root.value, '$.missing_categories') = 'array' AND json_array_length(root.value, '$.missing_categories') > 0 THEN 1 ELSE 0 END = 0
-        AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
-        AND EXISTS (SELECT 1 FROM json_each(p.scanners_json) AS sc WHERE sc.value = s.scanner_id))
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM assessment_scan_bindings AS b
-      JOIN code_scans AS cs ON cs.id = b.scan_id
-      WHERE b.assessment_id = p.id
-        AND cs.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
-    )
-) AS INTEGER) AS owed
-`
-
-func (q *Queries) FullPassOwedForSession(ctx context.Context, sessionID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, fullPassOwedForSession, sessionID)
-	var owed int64
-	err := row.Scan(&owed)
-	return owed, err
-}
-
-const fullPassPrimarySnapshotPending = `-- name: FullPassPrimarySnapshotPending :one
-SELECT CAST(EXISTS (
-  SELECT 1 FROM security_assessments
-  WHERE id = ?1 AND source_snapshot_id = ''
-) AS INTEGER) AS pending
-`
-
-func (q *Queries) FullPassPrimarySnapshotPending(ctx context.Context, passID string) (int64, error) {
-	row := q.db.QueryRowContext(ctx, fullPassPrimarySnapshotPending, passID)
-	var pending int64
-	err := row.Scan(&pending)
-	return pending, err
 }
 
 const getFullPass = `-- name: GetFullPass :one
@@ -278,6 +134,256 @@ func (q *Queries) ListFullPassIDsWithoutRoots(ctx context.Context, canonicalPath
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listFullPassMemberObligations = `-- name: ListFullPassMemberObligations :many
+WITH filter AS (
+  SELECT
+    CAST(?1 AS TEXT) AS pass_id,
+    CAST(?2 AS TEXT) AS canonical_path,
+    CAST(?3 AS TEXT) AS session_id
+),
+scoped_passes AS (
+  SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
+  FROM security_full_passes AS p
+  CROSS JOIN filter
+  WHERE (filter.pass_id = '' OR p.id = filter.pass_id)
+    AND (filter.session_id = '' OR EXISTS (
+      SELECT 1 FROM full_pass_session_bindings AS fb
+      WHERE fb.pass_id = p.id AND fb.session_id = filter.session_id
+    ))
+),
+corrupt_passes AS (
+  SELECT
+    p.id AS pass_id,
+    COALESCE(
+      (SELECT s.canonical_path FROM scan_series AS s
+       WHERE (s.desired_pass_id = p.id OR s.dispatch_pass_id = p.id)
+         AND (filter.canonical_path = '' OR s.canonical_path = filter.canonical_path)
+       LIMIT 1),
+      p.canonical_path
+    ) AS canonical_path,
+    '' AS scanner_id,
+    p.trigger,
+    p.requested_at,
+    p.start_order,
+    p.scanners_json,
+    p.required_roots_json,
+    'corrupt' AS obligation_state
+  FROM scoped_passes AS p
+  CROSS JOIN filter
+  WHERE (NOT json_valid(p.scanners_json) OR json_type(p.scanners_json) != 'array'
+         OR NOT json_valid(p.required_roots_json) OR json_type(p.required_roots_json) != 'array')
+    AND (filter.canonical_path = ''
+         OR p.canonical_path = filter.canonical_path
+         OR EXISTS (
+           SELECT 1 FROM scan_series AS s
+           WHERE s.canonical_path = filter.canonical_path
+             AND (s.desired_pass_id = p.id OR s.dispatch_pass_id = p.id)
+         ))
+),
+pass_targets AS (
+  SELECT
+    p.id AS pass_id,
+    p.canonical_path AS pass_canonical_path,
+    p.canonical_path AS canonical_path,
+    CAST(sc.value AS TEXT) AS scanner_id,
+    p.trigger,
+    p.requested_at,
+    p.started_at,
+    p.start_order,
+    p.scanners_json,
+    p.required_roots_json,
+    0 AS has_roots,
+    '' AS root_snapshot_id
+  FROM scoped_passes AS p
+  JOIN json_each(p.scanners_json) AS sc
+  WHERE p.required_roots_json = '[]'
+    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+    AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
+  UNION ALL
+  SELECT
+    p.id AS pass_id,
+    p.canonical_path AS pass_canonical_path,
+    CAST(json_extract(root.value, '$.canonical_path') AS TEXT) AS canonical_path,
+    CAST(sc.value AS TEXT) AS scanner_id,
+    p.trigger,
+    p.requested_at,
+    p.started_at,
+    p.start_order,
+    p.scanners_json,
+    p.required_roots_json,
+    1 AS has_roots,
+    CAST(COALESCE(json_extract(root.value, '$.snapshot_id'), '') AS TEXT) AS root_snapshot_id
+  FROM scoped_passes AS p
+  JOIN json_each(p.required_roots_json) AS root
+  JOIN json_each(root.value, '$.scanners') AS sc
+  WHERE p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
+    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+    AND root.type = 'object'
+    AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
+    AND json_type(root.value, '$.scanners') = 'array'
+    AND json_array_length(root.value, '$.scanners') > 0
+    AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
+  UNION ALL
+  SELECT
+    p.id AS pass_id,
+    p.canonical_path AS pass_canonical_path,
+    CAST(json_extract(root.value, '$.canonical_path') AS TEXT) AS canonical_path,
+    CAST(sc.value AS TEXT) AS scanner_id,
+    p.trigger,
+    p.requested_at,
+    p.started_at,
+    p.start_order,
+    p.scanners_json,
+    p.required_roots_json,
+    1 AS has_roots,
+    CAST(COALESCE(json_extract(root.value, '$.snapshot_id'), '') AS TEXT) AS root_snapshot_id
+  FROM scoped_passes AS p
+  JOIN json_each(p.required_roots_json) AS root
+  JOIN json_each(p.scanners_json) AS sc
+  WHERE p.required_roots_json != '[]'
+    AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
+    AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
+    AND root.type = 'object'
+    AND CAST(COALESCE(json_extract(root.value, '$.canonical_path'), '') AS TEXT) != ''
+    AND NOT (json_type(root.value, '$.scanners') = 'array' AND json_array_length(root.value, '$.scanners') > 0)
+    AND NOT (json_type(root.value, '$.missing_categories') = 'array' AND json_array_length(root.value, '$.missing_categories') > 0)
+    AND sc.type = 'text' AND CAST(sc.value AS TEXT) != ''
+),
+target_state AS (
+  SELECT
+    t.pass_id,
+    t.canonical_path,
+    t.scanner_id,
+    t.trigger,
+    t.requested_at,
+    t.start_order,
+    t.scanners_json,
+    t.required_roots_json,
+    s.scanner_id AS series_scanner_id,
+    CASE WHEN s.desired_pass_id = t.pass_id OR s.dispatch_pass_id = t.pass_id THEN 1 ELSE 0 END AS series_holds_pass,
+    CASE WHEN COALESCE(s.desired_pass_id, '') != '' OR COALESCE(s.dispatch_pass_id, '') != '' THEN 1 ELSE 0 END AS series_owes_any,
+    CASE WHEN EXISTS (
+      SELECT 1 FROM assessment_scan_bindings AS b
+      JOIN code_scans AS cs ON cs.id = b.scan_id
+      WHERE b.assessment_id = t.pass_id
+        AND cs.canonical_path = t.canonical_path
+        AND cs.scanner_id = t.scanner_id
+    ) THEN 1 ELSE 0 END AS has_scan_for_scanner,
+    CASE WHEN EXISTS (
+      SELECT 1 FROM assessment_scan_bindings AS b
+      JOIN code_scans AS cs ON cs.id = b.scan_id
+      WHERE b.assessment_id = t.pass_id
+        AND cs.canonical_path = t.canonical_path
+    )
+    OR (t.has_roots = 0 AND (
+      t.started_at != ''
+      OR EXISTS (SELECT 1 FROM security_assessments AS a WHERE a.id = t.pass_id AND a.source_snapshot_id != '')
+    ))
+    OR (t.has_roots = 1 AND t.canonical_path != t.pass_canonical_path AND t.root_snapshot_id != '')
+    OR (t.has_roots = 1 AND t.canonical_path = t.pass_canonical_path AND (
+      EXISTS (SELECT 1 FROM security_assessments AS a WHERE a.id = t.pass_id AND a.source_snapshot_id != '')
+      OR (t.started_at != '' AND NOT EXISTS (SELECT 1 FROM security_assessments AS a WHERE a.id = t.pass_id AND a.source_snapshot_id = ''))
+    ))
+    THEN 1 ELSE 0 END AS folder_started
+  FROM pass_targets AS t
+  CROSS JOIN filter
+  LEFT JOIN scan_series AS s
+    ON s.canonical_path = t.canonical_path AND s.scanner_id = t.scanner_id
+  WHERE filter.canonical_path = '' OR t.canonical_path = filter.canonical_path
+),
+evaluated AS (
+  SELECT
+    pass_id,
+    canonical_path,
+    scanner_id,
+    trigger,
+    requested_at,
+    start_order,
+    scanners_json,
+    required_roots_json,
+    CASE
+      WHEN series_scanner_id IS NULL OR has_scan_for_scanner = 1 THEN 'done'
+      WHEN folder_started = 1 AND series_holds_pass = 1 THEN 'put_back'
+      WHEN folder_started = 0 AND series_owes_any = 1 THEN 'not_started'
+      ELSE 'done'
+    END AS obligation_state
+  FROM target_state
+)
+SELECT pass_id, canonical_path, scanner_id, trigger, requested_at, start_order, scanners_json, required_roots_json, obligation_state
+FROM evaluated
+WHERE obligation_state != 'done'
+UNION ALL
+SELECT pass_id, canonical_path, scanner_id, trigger, requested_at, start_order, scanners_json, required_roots_json, obligation_state
+FROM corrupt_passes
+ORDER BY
+  CASE WHEN obligation_state = 'put_back' THEN 0 WHEN obligation_state = 'corrupt' THEN 1 ELSE 2 END ASC,
+  start_order ASC,
+  requested_at ASC,
+  pass_id ASC,
+  canonical_path ASC,
+  scanner_id ASC
+`
+
+type ListFullPassMemberObligationsParams struct {
+	PassID        string `json:"pass_id"`
+	CanonicalPath string `json:"canonical_path"`
+	SessionID     string `json:"session_id"`
+}
+
+type ListFullPassMemberObligationsRow struct {
+	PassID            string `json:"pass_id"`
+	CanonicalPath     string `json:"canonical_path"`
+	ScannerID         string `json:"scanner_id"`
+	Trigger           string `json:"trigger"`
+	RequestedAt       string `json:"requested_at"`
+	StartOrder        int64  `json:"start_order"`
+	ScannersJson      string `json:"scanners_json"`
+	RequiredRootsJson string `json:"required_roots_json"`
+	ObligationState   string `json:"obligation_state"`
+}
+
+// One answer per (pass, folder, scanner):
+//
+//	'put_back'    - folder already started, and this scanner's claim is still held on scan_series
+//	'not_started' - folder has not started yet and an available series still owes a pass
+//	'corrupt'     - stored scanners_json or required_roots_json cannot be read
+//	'done'        - scan already bound for this scanner, scanner unavailable/missing, or folder started without this scanner
+//
+// Rows with 'put_back' sort before younger 'not_started' passes.
+func (q *Queries) ListFullPassMemberObligations(ctx context.Context, arg ListFullPassMemberObligationsParams) ([]ListFullPassMemberObligationsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listFullPassMemberObligations, arg.PassID, arg.CanonicalPath, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFullPassMemberObligationsRow
+	for rows.Next() {
+		var i ListFullPassMemberObligationsRow
+		if err := rows.Scan(
+			&i.PassID,
+			&i.CanonicalPath,
+			&i.ScannerID,
+			&i.Trigger,
+			&i.RequestedAt,
+			&i.StartOrder,
+			&i.ScannersJson,
+			&i.RequiredRootsJson,
+			&i.ObligationState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -586,77 +692,6 @@ func (q *Queries) ListFullPassesInOrder(ctx context.Context, arg ListFullPassesI
 			&i.RequiredRootsJson,
 			&i.StartOrder,
 			&i.EffectiveAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listOwedFullPassesForPath = `-- name: ListOwedFullPassesForPath :many
-WITH input AS (
-  SELECT CAST(?1 AS TEXT) AS canonical_path
-)
-SELECT p.id, p.canonical_path, p.scanners_json, p.trigger, p.requested_at, p.started_at, p.required_roots_json, p.start_order
-FROM security_full_passes AS p
-CROSS JOIN input
-WHERE (
-    (p.required_roots_json = '[]'
-      AND p.canonical_path = input.canonical_path
-      AND p.started_at = '')
-    OR
-    (p.required_roots_json != '[]'
-      AND json_valid(p.required_roots_json)
-      AND json_type(p.required_roots_json) = 'array'
-      AND EXISTS (
-        SELECT 1 FROM json_each(p.required_roots_json) AS root
-        WHERE root.type = 'object'
-          AND CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END = input.canonical_path
-          AND (
-            (input.canonical_path != p.canonical_path
-              AND CAST(COALESCE(CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.snapshot_id') END, '') AS TEXT) = '')
-            OR
-            (input.canonical_path = p.canonical_path
-              AND (p.started_at = '' OR EXISTS (
-                SELECT 1 FROM security_assessments AS a WHERE a.id = p.id AND a.source_snapshot_id = ''
-              )))
-          )
-      ))
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM assessment_scan_bindings AS b
-    JOIN code_scans AS cs ON cs.id = b.scan_id
-    WHERE b.assessment_id = p.id AND cs.canonical_path = input.canonical_path
-  )
-ORDER BY p.start_order ASC, p.requested_at ASC, p.id ASC
-`
-
-// Open passes that still owe a scan on canonical_path, oldest first.
-func (q *Queries) ListOwedFullPassesForPath(ctx context.Context, canonicalPath string) ([]SecurityFullPasses, error) {
-	rows, err := q.db.QueryContext(ctx, listOwedFullPassesForPath, canonicalPath)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SecurityFullPasses
-	for rows.Next() {
-		var i SecurityFullPasses
-		if err := rows.Scan(
-			&i.ID,
-			&i.CanonicalPath,
-			&i.ScannersJson,
-			&i.Trigger,
-			&i.RequestedAt,
-			&i.StartedAt,
-			&i.RequiredRootsJson,
-			&i.StartOrder,
 		); err != nil {
 			return nil, err
 		}

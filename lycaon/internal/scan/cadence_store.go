@@ -46,11 +46,6 @@ func (row SeriesRow) WantsDispatch() bool {
 	return row.DesiredPassID != "" || len(row.DesiredPaths) > 0 || row.DesiredTrigger != ""
 }
 
-// OwesPass reports whether the series still owes passID its member scan.
-func (row SeriesRow) OwesPass(passID string) bool {
-	return passID != "" && (row.DesiredPassID == passID || row.DispatchPassID == passID)
-}
-
 func seriesFromRow(row db.ScanSeries) SeriesRow {
 	return SeriesRow{
 		CanonicalPath: row.CanonicalPath, ScannerID: row.ScannerID,
