@@ -33,9 +33,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func promotionWorkspace(t *testing.T, branches string) *workspace.Manager {
+	t.Helper()
+	git, err := workspace.OpenPrivateGit(branches)
+	testutil.FailErr(t, "open worker Git store", err)
+	return workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{}).
+		WithPrivateGit(git).WithRecovery(openEngineRecovery(t, filepath.Dir(branches), git))
+}
+
 // TestCompletedOverlaySurvivesTreeEviction runs the whole cycle: a write
 // worker completes, its overlay is sealed, retention reclaims the tree, and
-// the merge still lands because the branch is rebuilt on demand.
+// the merge still lands from the same capture without rebuilding the tree.
 func TestCompletedOverlaySurvivesTreeEviction(t *testing.T) {
 	for _, relocate := range []bool{false, true} {
 		name := "eviction"
@@ -57,7 +65,7 @@ func testCompletedOverlaySurvivesTreeEviction(t *testing.T, relocate, executable
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", project)
 
 	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
-	mgr := workspace.NewManager(branches, platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	mgr := promotionWorkspace(t, branches)
 	qServices := NewSQLServices(sqlDB, 4)
 	q := qServices.Queue
 	q.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
@@ -201,7 +209,7 @@ func relocateWorkerInstallation(t *testing.T, original db.Handle, jobID string) 
 	services := NewSQLServices(restored, 4)
 	queue := services.Queue
 	queue.Branches.SetBaselineStore(sourceledger.New(restored, filepath.Join(newRoot, "source-content"), sourceledger.Timing{}).Baselines)
-	manager := workspace.NewManager(filepath.Join(newRoot, "worker-branches"), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	manager := promotionWorkspace(t, filepath.Join(newRoot, "worker-branches"))
 	queue.Branches.SetWorkerWorkspaceManager(earlierFormatBranches{manager})
 	return services, manager
 }

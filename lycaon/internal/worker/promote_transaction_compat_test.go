@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
@@ -163,7 +162,7 @@ func TestReleasedResultPromotion(t *testing.T) {
 		records := workerrecords.New(store)
 		session.SetRoundCheckpoints(records.RoundByJob)
 		t.Cleanup(func() { session.SetRoundCheckpoints(nil) })
-		mgr := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(state), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+		mgr := promotionWorkspace(t, enginepaths.WorkerBranchesRootUnder(state))
 		t.Cleanup(mgr.CloseRecovery)
 		services := NewSQLServices(store, 1)
 		branches := services.Queue.Branches
