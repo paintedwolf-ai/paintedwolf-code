@@ -53,7 +53,10 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 		if r.SettledAt == "" {
 			return Handle{}, ErrResultUnsettled
 		}
-		h := Handle{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, Ordinal: r.Ordinal, CheckpointID: r.CheckpointID}
+		h := Handle{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, Ordinal: r.Ordinal, CheckpointID: r.SealedCheckpoint()}
+		if h.CheckpointID == "" && r.FileResult {
+			return Handle{}, fmt.Errorf("%w: no sealed publication for %s", ErrHandleStale, r.ResultID)
+		}
 		if h.CheckpointID == "" {
 			return h, nil
 		}

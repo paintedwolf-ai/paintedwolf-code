@@ -64,10 +64,10 @@ func taskBranchCheckpoint(ctx context.Context, task *api.WorkerTask) (taskPublic
 		return taskPublication{}, err
 	}
 	if found {
-		if id == "" && round.CheckpointID != "" {
+		if id == "" && round.SealedCheckpoint() != "" {
 			return taskPublication{}, fmt.Errorf("worker round %s has no folder publication", task.ID)
 		}
-		if id != "" {
+		if id != "" || round.FileResult {
 			id, err = round.PublishedCheckpoint(id)
 		}
 	}
