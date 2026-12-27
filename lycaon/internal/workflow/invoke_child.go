@@ -574,7 +574,7 @@ func (m *Children) initChildRequestVars(
 	ctx context.Context,
 	parent *api.WorkflowRun,
 	parentVars map[string]any,
-	req *workflowdef.RequestDef,
+	req *workflowdef.ManifestRequest,
 	vars map[string]any,
 ) map[string]any {
 	var inherited, source string
