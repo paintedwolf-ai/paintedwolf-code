@@ -320,3 +320,102 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		t.Fatalf("live sibling notification count = %d, want 1", notified)
 	}
 }
+
+func TestShownFilesFollowNotifiesSubtreeOnAncestorNoticeAndSkipsUnrelated(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	deepDir := filepath.Join(rootA, "a", "b")
+	otherDir := filepath.Join(rootA, "other", "sub")
+	testutil.FailErr(t, "mkdir deep", os.MkdirAll(deepDir, 0o750))
+	testutil.FailErr(t, "mkdir other", os.MkdirAll(otherDir, 0o750))
+	deepPath := filepath.Join(deepDir, "one.txt")
+	otherPath := filepath.Join(otherDir, "two.txt")
+	secondPath := filepath.Join(rootB, "x.txt")
+	testutil.FailErr(t, "write one.txt", os.WriteFile(deepPath, []byte("one"), 0o600))
+	testutil.FailErr(t, "write two.txt", os.WriteFile(otherPath, []byte("two"), 0o600))
+	testutil.FailErr(t, "write x.txt", os.WriteFile(secondPath, []byte("x"), 0o600))
+
+	projects := &stubShownProjects{
+		projects: map[string]*project.Project{
+			"pA": {ID: "pA", Roots: []project.Root{{ID: "rA", Path: rootA, IsPrimary: true}}},
+			"pB": {ID: "pB", Roots: []project.Root{{ID: "rB", Path: rootB, IsPrimary: true}}},
+		},
+		errs: map[string]error{},
+	}
+	docs := &stubShownDocs{
+		docs: map[string]*editordoc.Document{
+			"doc-deep":   {ID: "doc-deep", ProjectID: "pA", RootID: "rA", Path: "a/b/one.txt"},
+			"doc-other":  {ID: "doc-other", ProjectID: "pA", RootID: "rA", Path: "other/sub/two.txt"},
+			"doc-second": {ID: "doc-second", ProjectID: "pB", RootID: "rB", Path: "x.txt"},
+		},
+		errs: map[string]error{},
+	}
+	views := viewstate.New(nil)
+	testutil.FailErr(t, "show deep", views.Replace("pA", "u1", wire.ReplaceProjectViewRequest{
+		ClientID: "w1", Editor: &wire.ViewReportEditor{DocumentID: "doc-deep"},
+	}))
+	testutil.FailErr(t, "show other", views.Replace("pA", "u2", wire.ReplaceProjectViewRequest{
+		ClientID: "w2", Editor: &wire.ViewReportEditor{DocumentID: "doc-other"},
+	}))
+	testutil.FailErr(t, "show second", views.Replace("pB", "u3", wire.ReplaceProjectViewRequest{
+		ClientID: "w3", Editor: &wire.ViewReportEditor{DocumentID: "doc-second"},
+	}))
+
+	notified := make(map[shownFile]int)
+	sf := &shownFiles{
+		documents: docs,
+		projects:  projects,
+		views:     views,
+		changed:   make(map[string]struct{}),
+		notify: func(_ context.Context, root, rel string) {
+			notified[shownFile{root: filepath.Clean(root), rel: rel}]++
+		},
+	}
+	sf.set = pathnotice.New(func(string) {})
+	t.Cleanup(sf.set.Close)
+
+	sf.following.Lock()
+	sf.syncFollowing(t.Context())
+	sf.following.Unlock()
+	if len(notified) != 3 {
+		t.Fatalf("initial notifications = %+v, want 3", notified)
+	}
+
+	deepKey := shownFile{root: filepath.Clean(rootA), rel: "a/b/one.txt"}
+	otherKey := shownFile{root: filepath.Clean(rootA), rel: "other/sub/two.txt"}
+	secondKey := shownFile{root: filepath.Clean(rootB), rel: "x.txt"}
+
+	// Ancestor folder notice on a/ notifies only a/b/one.txt.
+	clear(notified)
+	sf.mu.Lock()
+	sf.changed[filepath.Join(rootA, "a")] = struct{}{}
+	sf.settling = true
+	sf.mu.Unlock()
+	sf.settle(t.Context())
+	if notified[deepKey] != 1 || notified[otherKey] != 0 || notified[secondKey] != 0 {
+		t.Fatalf("grandparent notice notifications = %+v, want only %+v", notified, deepKey)
+	}
+
+	// Direct parent folder notice on a/b/ notifies only a/b/one.txt.
+	clear(notified)
+	sf.mu.Lock()
+	sf.changed[deepDir] = struct{}{}
+	sf.settling = true
+	sf.mu.Unlock()
+	sf.settle(t.Context())
+	if notified[deepKey] != 1 || notified[otherKey] != 0 || notified[secondKey] != 0 {
+		t.Fatalf("parent notice notifications = %+v, want only %+v", notified, deepKey)
+	}
+
+	// Hiding w1 drops ancestor watches for a/ and a/b/ on Keep.
+	testutil.FailErr(t, "hide deep", views.Replace("pA", "u1", wire.ReplaceProjectViewRequest{ClientID: "w1"}))
+	sf.following.Lock()
+	sf.syncFollowing(t.Context())
+	sf.following.Unlock()
+	addedParent, err := sf.set.Arm(filepath.Join(rootA, "a"))
+	testutil.FailErr(t, "probe a/", err)
+	if !addedParent {
+		t.Fatal("ancestor folder watch on a/ was not dropped after hiding deep file")
+	}
+	sf.set.Keep()
+}
