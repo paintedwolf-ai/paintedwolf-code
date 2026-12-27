@@ -70,15 +70,6 @@ func (c *Service) RequestFull(ctx context.Context, projectDir string, scannerIDs
 }
 
 func (f fullPassAdmission) resolveRequiredRoots(ctx context.Context, allPaths []string, bind scanbase.FullScanContext) ([]scanbase.RequiredRoot, error) {
-	if len(bind.RequiredRoots) > 0 {
-		roots := append([]scanbase.RequiredRoot(nil), bind.RequiredRoots...)
-		for i := range roots {
-			if roots[i].ProjectID == "" {
-				roots[i].ProjectID = bind.ProjectID
-			}
-		}
-		return scanbase.ValidateRequiredRoots(roots)
-	}
 	if len(allPaths) > 1 {
 		if f.c.RootIdentity == nil {
 			return nil, fmt.Errorf("multi-root pass requires root identity resolution")
@@ -180,7 +171,7 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
 			if !passStarting(*open, series) && len(allPaths) == 1 {
 				widenedScanners := unionSorted(open.ScannerIDs(), members)
-				widenedRoots := widenRequiredRoots(openRoots, validatedRoots, canonical, widenedScanners)
+				widenedRoots := widenRequiredRoots(openRoots, widenedScanners)
 				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, widenedScanners, widenedRoots)
 				if err != nil {
 					return "", err
@@ -267,38 +258,12 @@ func rootScannerList(scanners []string) []string {
 	return out
 }
 
-func widenRequiredRoots(openRoots, reqRoots []scanbase.RequiredRoot, canonical string, widenedScanners []string) []scanbase.RequiredRoot {
+func widenRequiredRoots(openRoots []scanbase.RequiredRoot, widenedScanners []string) []scanbase.RequiredRoot {
 	if len(openRoots) == 0 {
 		return nil
 	}
-	reqByID := make(map[string]scanbase.RequiredRoot, len(reqRoots))
-	for _, r := range reqRoots {
-		reqByID[r.RootID] = r
-	}
 	out := slices.Clone(openRoots)
-	for i := range out {
-		if out[i].CanonicalPath != canonical && len(out) > 1 {
-			continue
-		}
-		out[i].Scanners = rootScannerList(unionSorted(out[i].Scanners, widenedScanners))
-		if req, ok := reqByID[out[i].RootID]; ok {
-			out[i].MissingCategories = intersectScanCategories(out[i].MissingCategories, req.MissingCategories)
-		}
-	}
-	return out
-}
-
-func intersectScanCategories(a, b []api.ScanCategory) []api.ScanCategory {
-	if len(a) == 0 || len(b) == 0 {
-		return nil
-	}
-	var out []api.ScanCategory
-	for _, c := range a {
-		if slices.Contains(b, c) {
-			out = append(out, c)
-		}
-	}
-	slices.Sort(out)
+	out[0].Scanners = rootScannerList(unionSorted(out[0].Scanners, widenedScanners))
 	return out
 }
 

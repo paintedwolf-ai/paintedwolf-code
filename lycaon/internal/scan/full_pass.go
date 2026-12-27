@@ -737,7 +737,6 @@ type FullScanContext struct {
 	WorkflowRunID       string
 	ProjectID           string
 	Categories          []api.ScanCategory
-	RequiredRoots       []RequiredRoot
 	AdditionalRootPaths []string
 }
 

@@ -241,13 +241,9 @@ func (s *FullPassStore) BindPassRootSnapshot(ctx context.Context, passID, canoni
 			}
 			return err
 		}
-		var parsed []RequiredRoot
-		if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-			return fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
-		}
-		validated, err := ValidateRequiredRoots(parsed)
+		validated, err := parseRequiredRoots(passID, raw)
 		if err != nil {
-			return fmt.Errorf("pass %s: %w", passID, err)
+			return err
 		}
 		matchedIdx := -1
 		for i, r := range validated {
@@ -291,6 +287,11 @@ func parseRequiredRoots(passID, raw string) ([]RequiredRoot, error) {
 	var parsed []RequiredRoot
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		return nil, fmt.Errorf("%w: pass %s: %w", ErrCorruptPassRoots, passID, err)
+	}
+	for _, r := range parsed {
+		if r.Scanners == nil {
+			return nil, fmt.Errorf("%w: pass %s: root %q missing scanners", ErrCorruptPassRoots, passID, r.RootID)
+		}
 	}
 	validated, err := ValidateRequiredRoots(parsed)
 	if err != nil {
