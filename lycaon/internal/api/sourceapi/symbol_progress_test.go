@@ -23,17 +23,19 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
-func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
-	e, p, leg := symbolProgressFixture(t, 1)
+func declarationsPastRetentionLimit() string {
 	var source strings.Builder
 	source.WriteString("package p\n")
-	for i := range 201 {
+	for i := range symbolsearch.MaxLimit + 1 {
 		fmt.Fprintf(&source, "func TargetExcluded%03d() {}\n", i)
 	}
-	source.WriteString("func TargetWanted() {}\n")
-	root := p.Roots[0]
-	testutil.FailErr(t, "write filtered declarations", os.WriteFile(filepath.Join(root.Path, "f000.go"), []byte(source.String()), 0600))
-	repochangetest.Publish(t, repochange.Event{ProjectDir: root.Path, Kind: repochange.WorktreeChanged, Changes: []repochange.WorktreeChange{{Path: "f000.go", Kind: repochange.WorktreeChangeContent}}})
+	source.WriteString("func TargetAllowed() {}\n")
+	return source.String()
+}
+
+func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
+	e, p, leg := symbolProgressFixture(t, 1)
+	replaceSymbolInput(t, p.Roots[0].Path, "f000.go", declarationsPastRetentionLimit())
 	leg.Flags.WholeWord = false
 	leg.Query = search.AndExpr{Exprs: []search.Node{
 		search.TextExpr{Text: "Target"},
@@ -42,7 +44,7 @@ func TestSymbolExecutorFiltersBeforeRetainingBoundedResults(t *testing.T) {
 	for attempt := range 2 {
 		result, err := e.Run(t.Context(), search.PlanLeg{Symbol: leg})
 		testutil.FailErr(t, "find admitted declaration", err)
-		if len(result.Hits) != 1 || result.Hits[0].Title != "TargetWanted" || len(result.Issues) != 0 {
+		if len(result.Hits) != 1 || result.Hits[0].Title != "TargetAllowed" || len(result.Issues) != 0 {
 			t.Fatalf("attempt %d: filtered declarations consumed retained result capacity: %+v", attempt, result)
 		}
 	}

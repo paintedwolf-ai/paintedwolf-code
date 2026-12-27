@@ -3,12 +3,10 @@ package sourceapi
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,13 +32,7 @@ func TestBoundedSymbolSemanticsMatchReferenceBeforeCapacity(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e, p, leg := symbolProgressFixture(t, 2)
-			var body strings.Builder
-			body.WriteString("package p\n")
-			for i := range 201 {
-				fmt.Fprintf(&body, "func TargetExcluded%03d() {}\n", i)
-			}
-			body.WriteString("func TargetAllowed() {}\n")
-			replaceSymbolInput(t, p.Roots[0].Path, "f000.go", body.String())
+			replaceSymbolInput(t, p.Roots[0].Path, "f000.go", declarationsPastRetentionLimit())
 			replaceSymbolInput(t, p.Roots[0].Path, "f001.go", "package p\nfunc TargetOther() {}\n")
 			leg.Query, leg.Flags.WholeWord, leg.Cap = tc.query, false, 3
 			for _, budget := range []search.SearchBudget{search.BudgetInteractive, search.BudgetComplete} {
