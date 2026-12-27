@@ -18484,7 +18484,7 @@ export interface components {
             bytes?: number;
             /**
              * Format: int64
-             * @description Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+             * @description Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
              */
             unavailable_entries?: number;
         };

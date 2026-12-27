@@ -42,33 +42,38 @@ func isIndexableFile(info os.FileInfo) bool {
 // component and resolves each segment's exact spelling from its parent
 // directory's listing so case-insensitive or Unicode-normalizing filesystems
 // never emit a caller spelling that differs from the listing.
-func resolveStartRelInRoot(osRoot *os.Root, opener *rootFileOpener, startRel string) (string, os.FileInfo, error) {
+func resolveStartRelInRoot(osRoot *os.Root, opener *rootFileOpener, startRel string) (string, os.FileInfo, bool, error) {
 	info, err := lstatInRoot(osRoot, opener, filepath.FromSlash(startRel))
 	if err != nil {
-		return "", nil, err
+		return "", nil, isPathNotInInventoryErr(err), err
 	}
 	if startRel == "." {
-		return ".", info, nil
+		return ".", info, false, nil
 	}
-	return listingSpelling(osRoot, opener, startRel), info, nil
+	spelled, err := listingSpelling(osRoot, opener, startRel)
+	if err != nil {
+		return "", nil, false, err
+	}
+	return spelled, info, false, nil
 }
 
 // listingSpelling returns startRel with each segment spelled as its parent
 // directory listing reports it, matching by exact name first and then by
-// sameRootFile identity, falling back to startRel if a parent cannot be read.
-func listingSpelling(osRoot *os.Root, opener *rootFileOpener, startRel string) string {
+// sameRootFile identity, returning an error if any parent directory cannot be
+// opened/listed or a candidate lookup fails for a reason other than absence.
+func listingSpelling(osRoot *os.Root, opener *rootFileOpener, startRel string) (string, error) {
 	parts := strings.Split(startRel, "/")
 	curDir := "."
 	resolved := make([]string, 0, len(parts))
 	for _, seg := range parts {
-		dirFile, openErr := osRoot.Open(filepath.FromSlash(curDir))
+		dirFile, openErr := openDirectoryInRoot(osRoot, opener, curDir)
 		if openErr != nil {
-			return startRel
+			return "", openErr
 		}
 		entries, readErr := dirFile.ReadDir(-1)
 		_ = dirFile.Close()
 		if readErr != nil {
-			return startRel
+			return "", readErr
 		}
 		matched := ""
 		for _, e := range entries {
@@ -84,27 +89,45 @@ func listingSpelling(osRoot *os.Root, opener *rootFileOpener, startRel string) s
 			}
 			wantInfo, statErr := lstatInRoot(osRoot, opener, filepath.FromSlash(wantRel))
 			if statErr != nil {
-				return startRel
+				return "", statErr
 			}
-			for _, e := range entries {
-				candRel := e.Name()
-				if curDir != "." {
-					candRel = path.Join(curDir, candRel)
-				}
-				candInfo, candErr := lstatInRoot(osRoot, opener, filepath.FromSlash(candRel))
-				if candErr == nil && sameRootFile(wantInfo, candInfo) {
-					matched = e.Name()
-					break
-				}
+			var matchErr error
+			matched, matchErr = matchEntryByIdentity(entries, curDir, wantInfo, func(rel string) (os.FileInfo, error) {
+				return lstatInRoot(osRoot, opener, filepath.FromSlash(rel))
+			})
+			if matchErr != nil {
+				return "", matchErr
 			}
-		}
-		if matched == "" {
-			return startRel
 		}
 		resolved = append(resolved, matched)
 		curDir = path.Join(resolved...)
 	}
-	return path.Join(resolved...)
+	return path.Join(resolved...), nil
+}
+
+func matchEntryByIdentity(
+	entries []os.DirEntry,
+	curDir string,
+	wantInfo os.FileInfo,
+	lstat func(rel string) (os.FileInfo, error),
+) (string, error) {
+	for _, e := range entries {
+		candRel := e.Name()
+		if curDir != "." {
+			candRel = path.Join(curDir, candRel)
+		}
+		candInfo, candErr := lstat(candRel)
+		if candErr != nil {
+			if errors.Is(candErr, fs.ErrNotExist) {
+				continue
+			}
+			return "", candErr
+		}
+		if sameRootFile(wantInfo, candInfo) {
+			return e.Name(), nil
+		}
+	}
+	return "", os.ErrInvalid
 }
 
 // discoverFilesFromRoot walks the held os.Root within the caller's admitted
@@ -132,9 +155,9 @@ func discoverFilesFromRoot(
 			return nil, nil, false, nil, false, startRel, nil
 		}
 	}
-	resolvedStart, info, err := resolveStartRelInRoot(osRoot, opener, startRel)
+	resolvedStart, info, notInInventory, err := resolveStartRelInRoot(osRoot, opener, startRel)
 	if err != nil {
-		if isPathNotInInventoryErr(err) {
+		if notInInventory {
 			return nil, nil, false, nil, false, startRel, nil
 		}
 		return nil, []DeclarationFileError{{Path: startRel, Error: err.Error()}}, true, []IncompleteReason{discoveryReason(err)}, false, startRel, nil
@@ -174,7 +197,7 @@ func discoverFilesFromRoot(
 		dirRel := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 
-		dirFile, openErr := osRoot.Open(filepath.FromSlash(dirRel))
+		dirFile, openErr := openDirectoryInRoot(osRoot, opener, dirRel)
 		if openErr != nil {
 			incomplete = true
 			reasons = appendUniqueReason(reasons, discoveryReason(openErr))

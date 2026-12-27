@@ -4,6 +4,7 @@ package orchestration_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,55 +13,95 @@ import (
 	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/orchestration/orchestrationtest"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/store/storetest"
 	"github.com/lycaon/lycaon/internal/settings"
-	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workertopology"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type dirWorkspaceBinder struct {
-	mu sync.Mutex
-}
-
-func (b *dirWorkspaceBinder) CreateWorkerWorkspace(_ context.Context, primaryDir, unitID string) (*workspace.Binding, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	root := filepath.Join(primaryDir, settingsoverlay.DirName(), "mock-wt", unitID)
-	if err := os.MkdirAll(root, 0o750); err != nil {
-		return nil, err
-	}
-	return &workspace.Binding{ID: unitID, Root: root}, nil
-}
-
-func (b *dirWorkspaceBinder) DestroyWorkerWorkspace(_ context.Context, binding *workspace.Binding) error {
-	if binding == nil {
-		return nil
-	}
-	return nil
-}
-
 func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	ctx := context.Background()
-	binder := &dirWorkspaceBinder{}
-	mem := orchestration.NewMemoryTopologyWorkers()
 	sessStore := storetest.New(t, testdbseed.DefaultProjectID)
+	sqlDB := sessStore.DB()
 	sessMgr := session.NewHost(sessStore, session.Models{Client: llm.NewMockProvider(nil), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
-	rec := &recordingWorkers{TopologyWorkers: mem, order: make([]string, 0, 4)}
-	reg := orchestrationtest.Registry(t)
-	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
-		Workers:    rec,
-		Agents:     reg,
-		Workspaces: binder,
-	})
-
 	sess, err := sessMgr.Chats.CreateForProject(ctx, testdbseed.DefaultProjectID, api.SessionPostureOrchestrate)
 	testutil.FailErr(t, "sessMgr.Create failed", err)
-	projectDir := testdbseed.OrchestrationWorkspace(t, sessStore.DB(), sess.ID)
+	projectDir := t.TempDir()
+	rootID := testdbseed.InsertProjectRoot(t, sqlDB, sess.ProjectID, projectDir)
+	testdbseed.BindSessionWorkspace(t, sqlDB, sess.ID, projectDir)
+	testutil.FailErr(t, "seed project file", os.WriteFile(filepath.Join(projectDir, "seed.txt"), []byte("v1"), 0o644))
+
+	services := worker.NewSQLServices(sqlDB, 4)
+	queue, tasks := services.Queue, services.Tasks
+	records := workerrecords.New(sqlDB)
+	wireIsolatedWorkspaceFixture(t, sqlDB, records, queue, tasks)
+	rt := workertopology.New(records, queue, tasks)
+
+	var claimMu sync.Mutex
+	const legs = 2
+	var live []*api.WorkerTask
+	workers := &isolatedDispatchWorkers{
+		TopologyWorkers: rt,
+		onDispatch: func(dCtx context.Context, batchID, unitID string) (*orchestration.TopologyUnit, error) {
+			// ClaimNext takes the oldest ready job, irrespective of the caller.
+			claimMu.Lock()
+			defer claimMu.Unlock()
+			unit, err := rt.DispatchUnit(dCtx, batchID, unitID)
+			if err != nil {
+				return nil, err
+			}
+			claimed, err := queue.ClaimNext(dCtx, worker.ClaimRequest{
+				ProjectID:       testdbseed.DefaultProjectID,
+				ClaimedBy:       "isolated-integration-test",
+				ExecutionTarget: api.ExecutionTargetLocal,
+			})
+			if err != nil {
+				return nil, err
+			}
+			if claimed == nil || claimed.ID != unit.JobID {
+				return nil, fmt.Errorf("isolated leg %s did not claim its job %s", unitID, unit.JobID)
+			}
+			branched, err := queue.Branches.ClaimWorkerBranch(dCtx, claimed.ID)
+			if err != nil {
+				return nil, err
+			}
+			branched.ClaimToken = claimed.ClaimToken
+			if !branched.IsolatedWorkspace || branched.WorkspaceRoot == "" || branched.WorkspaceRoot == projectDir {
+				return nil, fmt.Errorf("isolated leg %s got root %q", unitID, branched.WorkspaceRoot)
+			}
+			live = append(live, branched)
+			if len(live) < legs {
+				return unit, nil
+			}
+			if err := checkPackViews(projectDir, rootID, live); err != nil {
+				return nil, err
+			}
+			for _, leg := range live {
+				ok, err := queue.Complete(dCtx, leg, api.WorkerResult{Status: "complete", Summary: "ok"})
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					return nil, fmt.Errorf("lost claim for leg %s", leg.ID)
+				}
+			}
+			return rt.GetUnit(dCtx, batchID, unitID)
+		},
+	}
+
+	reg := orchestrationtest.Registry(t)
+	orch := orchestration.NewOrchestratorImpl(orchestration.OrchestratorDeps{
+		Workers: workers,
+		Agents:  reg,
+	})
 
 	_, err = orch.Run(ctx, orchestration.RunRequest{
 		SessionID: sess.ID,
@@ -70,7 +111,7 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 			Task:          "probe",
 			Pack: &orchestration.PackSpec{
 				ProfileID:     orchestration.ProfilePathExplorer,
-				Count:         2,
+				Count:         legs,
 				MergeStrategy: orchestration.MergeFirstValid,
 			},
 		},
@@ -78,29 +119,58 @@ func TestPackIsolatedLegsNoCrossWrite(t *testing.T) {
 	})
 	testutil.FailErr(t, "orch.Run failed", err)
 
-	batchID, ok, err := mem.BatchBySession(ctx, sess.ID)
-	testutil.FailErr(t, "BatchBySession failed", err)
-	if !ok {
-		t.Fatal("missing topology batch")
+	if len(live) != legs {
+		t.Fatalf("isolated legs = %d, want %d", len(live), legs)
 	}
-	units, err := mem.ListUnits(ctx, batchID)
-	testutil.FailErr(t, "mem.ListUnits failed", err)
-	isolated := 0
-	for _, u := range units {
-		root := u.WorkspaceRoot
-		if root == "" {
-			continue
-		}
-		isolated++
-		marker := filepath.Join(root, u.ID+".txt")
-		if err := os.WriteFile(marker, []byte("ok"), 0o644); err != nil {
-			testutil.FailErr(t, "write file", err)
-		}
-		if _, err := os.Stat(filepath.Join(projectDir, u.ID+".txt")); !os.IsNotExist(err) {
-			t.Fatalf("primary tree polluted by unit %q", u.ID)
+	for _, leg := range live {
+		if _, err := os.Stat(leg.WorkspaceRoot); !os.IsNotExist(err) {
+			t.Fatalf("isolated leg %s left folder %q after completion: %v", leg.ID, leg.WorkspaceRoot, err)
 		}
 	}
-	if isolated != 2 {
-		t.Fatalf("isolated units = %d want 2", isolated)
+}
+
+func checkPackViews(project, rootID string, legs []*api.WorkerTask) error {
+	views := make([]string, len(legs))
+	for i, leg := range legs {
+		roots, err := workspace.BranchRootRefs(leg.WorkspaceRoot)
+		if err != nil {
+			return err
+		}
+		root, err := projectroot.ActiveRoot(roots, rootID)
+		if err != nil {
+			return err
+		}
+		views[i] = root.Path
+		if views[i] == "" || views[i] == project {
+			return fmt.Errorf("leg %s lacks a private view of %s", leg.ID, rootID)
+		}
+		seed, err := os.ReadFile(filepath.Join(views[i], "seed.txt"))
+		if err != nil {
+			return fmt.Errorf("leg %s read seed: %w", leg.ID, err)
+		}
+		if string(seed) != "v1" {
+			return fmt.Errorf("leg %s read seed %q, want v1", leg.ID, seed)
+		}
 	}
+	views = append(views, project)
+	for i, leg := range legs {
+		marker := filepath.Join(views[i], "private.txt")
+		if err := os.WriteFile(marker, []byte(leg.ID), 0o600); err != nil {
+			return err
+		}
+		for j, other := range views {
+			if i == j {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(other, "private.txt")); err == nil {
+				return fmt.Errorf("leg %s marker visible in %q", leg.ID, other)
+			} else if !os.IsNotExist(err) {
+				return fmt.Errorf("leg %s check marker in %q: %w", leg.ID, other, err)
+			}
+		}
+		if err := os.Remove(marker); err != nil {
+			return err
+		}
+	}
+	return nil
 }

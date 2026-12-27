@@ -472,8 +472,8 @@ func TestOwedProofsRecoverAfterRestartWithoutNewScan(t *testing.T) {
 
 	f.completeScan(t, p2Scans[pairKey{f.pathA, "lycaon-sast"}], api.ScanCoverageComplete)
 	f.completeScan(t, p2Scans[pairKey{f.pathB, "lycaon-sast"}], api.ScanCoverageComplete)
-	// Shadow assessment_scan_bindings on this connection with a failing temp view
-	// so PassIDsForScan itself fails during OnTerminal without altering main tables.
+	// Point fullPasses at a closed database during OnTerminal so PassIDsForScan
+	// fails without altering the main database.
 	f.completeScanWithFailingPassLookup(t, lastRootBScan, api.ScanCoverageComplete)
 	if !hostFailed || !chatFailed {
 		t.Fatalf("faults injected: host=%v chat=%v, want all true", hostFailed, chatFailed)

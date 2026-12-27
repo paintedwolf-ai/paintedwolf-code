@@ -43,9 +43,11 @@ func (e *testVersionedExtractor) ExtractDeclarations(_ context.Context, _ string
 func newTestManager(t *testing.T) *Manager {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "declarations-v1")
-	return NewManager(Host{
+	mgr := NewManager(Host{
 		DirPath: func() (string, error) { return dir, nil },
 	})
+	t.Cleanup(func() { testutil.FailErr(t, "drain manager", mgr.Drain(context.Background())) })
+	return mgr
 }
 
 func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {

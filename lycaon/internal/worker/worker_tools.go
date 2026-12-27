@@ -96,8 +96,7 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 		if in.Worker == "" || in.Instructions == "" {
 			return "", fmt.Errorf("worker and instructions are required")
 		}
-		var started api.WorkerTask
-		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args, &started))
+		receipt, err := deps.Ops.Instruct(ctx, coordinatorActor(tctx), op, in, roundEnqueuer(deps, tctx, args))
 		if err != nil {
 			return "", workerToolReject(InstructWorkerTool, in.Worker, in.AgentType, err)
 		}
@@ -108,14 +107,9 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 			}
 			// The new round's completion lands on this result, as a task's does.
 			if receipt.Outcome == api.WorkerInstructOutcomeStarted && receipt.JobID != "" {
-				agentType := started.AgentType
-				if agentType == "" {
-					agentType = receipt.AgentType
-				}
-				key := workeridentity.WorkspaceKey(tctx.Identity.ProjectID, started.WorkerRecordID, receipt.JobID)
 				tctx.Effects.Out.Dispatch = &api.WorkerDispatch{
-					WorkerID: receipt.JobID, ChildSessionID: started.ChildSessionID, AgentType: agentType,
-					Label: workeridentity.DisplayLabel(receipt.Worker, agentType, key),
+					WorkerID: receipt.JobID, ChildSessionID: receipt.ChildSessionID, AgentType: receipt.AgentType,
+					Label: workeridentity.DisplayLabel(receipt.Worker, receipt.AgentType, workeridentity.WorkspaceKey(tctx.Identity.ProjectID, "", receipt.JobID)),
 				}
 			} else if receipt.Outcome != "" {
 				tctx.Effects.Out.StateCardFact(api.ActionFact{
@@ -130,10 +124,9 @@ func instructWorkerHandler(deps WorkerToolDeps) tools.ToolHandler {
 	}
 }
 
-// roundEnqueuer enqueues a new round's job on the worker's own child session
-// and records it in started. The job's prompt is the instruction, with the new
-// brief when the goal changed; the conversation carries everything else.
-func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any, started *api.WorkerTask) workerops.Enqueuer {
+// The new round reuses the worker's child session. Its prompt includes the
+// instruction and any new brief. The conversation carries the rest.
+func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]any) workerops.Enqueuer {
 	return func(ctx context.Context, job workerops.RoundJob) (string, string, error) {
 		w := job.Worker
 		agent, mode := w.AgentType, w.ScopeMode
@@ -173,25 +166,27 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 			return "", "", err
 		}
 		task := api.WorkerTask{
-			ID:               uuid.NewString(),
-			ParentSessionID:  w.SessionID,
-			ChildSessionID:   w.ChildSessionID,
-			AgentType:        agent,
-			Prompt:           prompt,
-			Brief:            charter.Goal,
-			Scope:            taskScope,
-			Files:            append([]string(nil), w.Files...),
-			WorkflowRunID:    w.WorkflowRunID,
-			WorkflowPhase:    w.WorkflowPhase,
-			WorkflowWorkID:   w.WorkflowWorkID,
-			ProjectID:        scope.ProjectID,
-			WorkspaceRootID:  scope.WorkspaceRootID,
-			WorkspacePath:    scope.WorkspacePath,
-			SpawnReason:      api.SpawnReasonHumanRequest,
-			Status:           api.WorkerStatusHeld,
-			ExecutionTarget:  DefaultExecutionTarget(deps.Workers),
-			SourceToolCallID: strings.TrimSpace(tctx.Identity.ToolCallID),
-			SourceArgsDigest: digest,
+			ID:              uuid.NewString(),
+			ParentSessionID: w.SessionID,
+			ChildSessionID:  w.ChildSessionID,
+			AgentType:       agent,
+			Prompt:          prompt,
+			Brief:           charter.Goal,
+			Scope:           taskScope,
+			Files:           append([]string(nil), w.Files...),
+			WorkflowRunID:   w.WorkflowRunID,
+			WorkflowPhase:   w.WorkflowPhase,
+			WorkflowWorkID:  w.WorkflowWorkID,
+			ProjectID:       scope.ProjectID,
+			WorkspaceRootID: scope.WorkspaceRootID,
+			WorkspacePath:   scope.WorkspacePath,
+			SpawnReason:     api.SpawnReasonHumanRequest,
+			Status:          api.WorkerStatusHeld,
+			ExecutionTarget: DefaultExecutionTarget(deps.Workers),
+			SourceCall: api.WorkerSourceCall{
+				ID:         strings.TrimSpace(tctx.Identity.ToolCallID),
+				ArgsDigest: digest,
+			},
 		}
 		if err := ApplyEnqueueDefaults(&task, scope, deps.Workers); err != nil {
 			return "", "", err
@@ -213,8 +208,6 @@ func roundEnqueuer(deps WorkerToolDeps, tctx tools.ToolContext, args map[string]
 		if err != nil {
 			return "", "", err
 		}
-		task.ID = id
-		*started = task
 		return id, string(task.ExecutionTarget), nil
 	}
 }

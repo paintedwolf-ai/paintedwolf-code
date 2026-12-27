@@ -82,10 +82,10 @@ func (q *SQLQueue) EnqueueWithTx(
 }
 
 func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*api.WorkerTask, bool, error) {
-	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceToolCallID) == "" {
+	if strings.TrimSpace(task.ParentSessionID) == "" || strings.TrimSpace(task.SourceCall.ID) == "" {
 		return nil, false, nil
 	}
-	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceToolCallID)
+	current, err := q.reads.TaskReceipt(ctx, task.ParentSessionID, task.SourceCall.ID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -93,10 +93,10 @@ func (q *SQLQueue) idempotentTask(ctx context.Context, task api.WorkerTask) (*ap
 }
 
 func compareTaskReceipt(current *api.WorkerTask, proposed api.WorkerTask) error {
-	if current != nil && current.SourceArgsDigest == proposed.SourceArgsDigest && proposed.SourceArgsDigest != "" {
+	if current != nil && current.SourceCall.ArgsDigest == proposed.SourceCall.ArgsDigest && proposed.SourceCall.ArgsDigest != "" {
 		return nil
 	}
-	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceToolCallID)
+	return fmt.Errorf("task tool call %s was already used for different arguments", proposed.SourceCall.ID)
 }
 
 // PrepareEnqueue applies queue invariants without writing.
@@ -321,13 +321,13 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 		return err
 	}
 	stopped := result
-	if _, missing := errors.AsType[*workspace.MissingRepositoryError](kept.unsaved); missing && q.failureCatalog != nil {
-		notice := q.failureCatalog.RenderExecuteFailure(kept.unsaved)
+	kept.describe(q.failureCatalog, task.WorkspaceRoot)
+	if kept.unsaved != nil {
 		stop := api.WorkerResult{Status: string(api.WorkerStatusCanceled)}
 		if result != nil {
 			stop = *result
 		}
-		stop.Summary = strings.TrimSpace(stop.Summary + "\n\n" + recoveryNotice(&notice))
+		stop = kept.report(stop)
 		stopped = &stop
 	}
 	var won bool
@@ -349,8 +349,4 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID string, result *a
 	}
 	q.changes.byID(ctx, jobID)
 	return nil
-}
-
-func recoveryNotice(failure *api.WorkerFailure) string {
-	return strings.TrimSpace(failure.Message + " " + failure.SuggestedAction)
 }

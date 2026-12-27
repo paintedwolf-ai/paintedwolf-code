@@ -87,7 +87,7 @@ func Read(ctx context.Context, ledger, sessionID string) (Evidence, error) {
 	for _, task := range tasks {
 		scope := task.EffectiveScope()
 		task.Scope = &scope
-		result.Workers = append(result.Workers, Worker{WorkerTask: task, SourceToolCallID: task.SourceToolCallID})
+		result.Workers = append(result.Workers, Worker{WorkerTask: task, SourceToolCallID: task.SourceCall.ID})
 	}
 	result.Effects, err = readEffects(ctx, database, root.ProjectID)
 	if err != nil {

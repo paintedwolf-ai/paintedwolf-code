@@ -17,7 +17,6 @@ import (
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	workflowcatalog "github.com/lycaon/lycaon/internal/workflow/catalog"
 	workflowcomposition "github.com/lycaon/lycaon/internal/workflow/composition"
-	workflowdrafts "github.com/lycaon/lycaon/internal/workflow/drafts"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -202,7 +201,6 @@ type Deps struct {
 	Reviews           ReviewSource
 	Costs             CostSource
 	WorkflowResolver  *workflowcatalog.Resolver
-	WorkflowDrafts    workflowdrafts.Store
 	WorkflowTemplates workflowcomposition.TemplateCatalog
 	WorkflowRuns      WorkflowRunSource
 	Secrets           SecretListSource
@@ -237,7 +235,7 @@ func Bind(target *recordrelations.Readers, deps Deps) {
 		target.Costs = recordrelations.CompleteReader(deps.readCosts)
 		target.CostPricing = recordrelations.CompleteReader(deps.readCostPricing)
 	}
-	if deps.WorkflowResolver != nil || deps.WorkflowDrafts != nil || deps.WorkflowTemplates != nil {
+	if deps.WorkflowResolver != nil || deps.WorkflowTemplates != nil {
 		target.Workflows = deps.readWorkflows
 	}
 	if deps.WorkflowRuns != nil {

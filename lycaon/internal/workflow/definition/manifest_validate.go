@@ -26,6 +26,9 @@ func validateManifestSchema(m Manifest) error {
 	if err := validateGatesSatisfiedPhases(m); err != nil {
 		return err
 	}
+	if err := validateTopologyStageBindings(m); err != nil {
+		return err
+	}
 	surfaces, err := surface.CompileToolPlans(1)
 	if err != nil {
 		return fmt.Errorf("workflow manifest %s: load coordinator surfaces: %w", m.ID, err)
@@ -75,6 +78,19 @@ func ValidatePhaseTargets(m Manifest) error {
 			if field == "child_next" && target == phase.ID {
 				return fmt.Errorf("workflow manifest %s: phase %q child_next must leave the phase", m.ID, phase.ID)
 			}
+		}
+	}
+	return nil
+}
+
+func validateTopologyStageBindings(m Manifest) error {
+	boundBy := make(map[string]string)
+	for _, phase := range m.PhaseDefs {
+		for _, stage := range phase.BoundStages() {
+			if prev, exists := boundBy[stage]; exists && prev != phase.ID {
+				return fmt.Errorf("workflow manifest %s: topology stage %q cannot be bound by both phase %q and phase %q", m.ID, stage, prev, phase.ID)
+			}
+			boundBy[stage] = phase.ID
 		}
 	}
 	return nil
