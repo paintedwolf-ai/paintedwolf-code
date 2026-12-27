@@ -12,6 +12,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const allocationOpenFlags = unix.O_PATH | unix.O_NOFOLLOW
+
 // EntryIdentity is stable across renames and descendant edits.
 func EntryIdentity(path string) (string, error) { return EntryIdentityAt(unix.AT_FDCWD, path) }
 
