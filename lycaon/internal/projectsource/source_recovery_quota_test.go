@@ -128,3 +128,51 @@ func TestRecoveryFollowsRedoMove(t *testing.T) {
 		}
 	}
 }
+
+// Version 1.0.2 kept the discarded contents in a manifest. Only the Redo
+// plan carried disposal, and neither direction had a native receipt.
+func TestRecoveryFrom102Discard(t *testing.T) {
+	for _, damage := range []string{"none", "missing count", "partial receipt"} {
+		t.Run(damage, func(t *testing.T) {
+			s, p, reclaim := movedQuotaFixture(t, false)
+			root := p.Roots[0].Path
+			file := filepath.Join(root, "saved")
+			testutil.FailErr(t, "write saved content", os.WriteFile(file, []byte("original"), 0o600))
+			const id = "retained"
+			removal := agentRemoval(t, p, "saved", "")
+			plan, err := s.prepareAgentRemoval(t.Context(), id, removal)
+			testutil.FailErr(t, "prepare source", err)
+			plan.sourceMutationPublication = sourceMutationPublication{}
+			plan.sourceMutationRecovery = sourceMutationRecovery{RecoveryID: id, Disposal: sourceDisposalDiscard}
+			row := &sourceMutationRow{ID: id, ProjectID: p.ID, Kind: "delete", Plan: *plan, Status: SourceMutationPrepared, memory: removal.Memory}
+			testutil.FailErr(t, "record deletion", s.Journal.insert(t.Context(), row))
+			testutil.FailErr(t, "save manifest", s.recovery.captureRecovery(t.Context(), &row.Plan, file, row.memory))
+			_, err = s.resume(t.Context(), row)
+			testutil.FailErr(t, "discard saved entry", err)
+			_, err = s.Journal.db.ExecContext(t.Context(), "UPDATE source_history_entries SET undo_plan_json=json_remove(undo_plan_json,'$.disposal') WHERE id=?", id)
+			testutil.FailErr(t, "store released undo plan", err)
+			switch damage {
+			case "missing count":
+				_, err = s.Journal.db.ExecContext(t.Context(), "UPDATE source_history_entries SET undo_plan_json=json_remove(undo_plan_json,'$.recovery_count') WHERE id=?", id)
+			case "partial receipt":
+				_, err = s.Journal.db.ExecContext(t.Context(), "UPDATE source_history_entries SET undo_plan_json=json_set(undo_plan_json,'$.native_trash',json('{}')) WHERE id=?", id)
+			}
+			testutil.FailErr(t, "prepare history case", err)
+			slot := seedRecoverySlot(t, s, p, "retired", SourceMutationCommitted, true)
+			err = reclaim()
+			if damage != "none" {
+				if err == nil {
+					t.Error("accepted incomplete history")
+				}
+				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "retired")
+				return
+			}
+			testutil.FailErr(t, "reclaim alongside released discard", err)
+			if _, err := os.Lstat(slot); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("saved manifest blocked independent retirement: %v", err)
+			}
+			undoHistoryHead(t, s, p, id)
+			assertSourceHistoryFile(t, root, "saved", "original")
+		})
+	}
+}
