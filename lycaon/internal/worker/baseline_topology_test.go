@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"net"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -169,6 +171,14 @@ func TestWorkerReportMatchesSavedChanges(t *testing.T) {
 		merge  api.WorkerMergeStatus
 		want   []workspace.BranchEntry
 	}{
+		{"attribute only", func(w workerFolder) { w.attribute(false) }, pending, []workspace.BranchEntry{edit}},
+		{"attribute with edits", func(w workerFolder) { w.attribute(false); w.write("next.go") }, pending, []workspace.BranchEntry{edit, {Path: "next.go", Kind: layeredfs.EntryRegular}}},
+		{"attribute undone", func(w workerFolder) { w.attribute(true) }, aborted, nil},
+		{"touch only", workerFolder.touch, aborted, nil},
+		{"same bytes", func(w workerFolder) { w.writeBytes("main.go", []byte("package main\n")) }, aborted, nil},
+		{"ordinary hidden folder", func(w workerFolder) { w.writeChild(".lycaon-work") }, pending, []workspace.BranchEntry{{Path: ".lycaon-work", Kind: layeredfs.EntryDirectory}, {Path: ".lycaon-work/x", Kind: layeredfs.EntryRegular}}},
+		{"settings", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()) }, aborted, nil},
+		{"settings beside edit", func(w workerFolder) { w.writeChild(settingsoverlay.DirName()); w.write("main.go") }, pending, []workspace.BranchEntry{edit}},
 		{"socket left", workerFolder.socket, aborted, nil},
 		{"pipe left", func(w workerFolder) { w.pipe("events") }, aborted, nil},
 		{"pipe replaces file", func(w workerFolder) {
@@ -237,22 +247,46 @@ func TestWorkerReportMatchesSavedChanges(t *testing.T) {
 	}
 }
 
-func TestCopiedWorkerAttributeChangeMatchesSavedChanges(t *testing.T) {
-	for _, name := range []string{"attribute only", "attribute with edits"} {
-		t.Run(name, func(t *testing.T) {
-			f, task, w := claimReportFolder(t, "copy")
-			testutil.FailErr(t, "write portable attribute", unix.Lsetxattr(filepath.Join(w.root, "main.go"), "user.seed", []byte("changed"), 0))
-			want := []workspace.BranchEntry{{Path: "main.go", Kind: layeredfs.EntryRegular}}
-			if name == "attribute with edits" {
-				w.write("next.go")
-				want = append(want, workspace.BranchEntry{Path: "next.go", Kind: layeredfs.EntryRegular})
-			}
-			checkWorkerSave(t, f, task, api.WorkerMergeStatusPending, want)
-		})
+func (w workerFolder) attribute(remove bool) {
+	const key = "user.seed"
+	value := []byte("changed")
+	if w.view != nil {
+		testutil.FailErr(w.t, "set attribute", w.view.Core.SetXattr(w.path("main.go"), key, value, false))
+		if remove {
+			testutil.FailErr(w.t, "remove attribute", w.view.Core.RemoveXattr(w.path("main.go"), key, false))
+		}
+		return
+	}
+	name := filepath.Join(w.root, "main.go")
+	testutil.FailErr(w.t, "set attribute", unix.Lsetxattr(name, key, value, 0))
+	if remove {
+		testutil.FailErr(w.t, "remove attribute", unix.Lremovexattr(name, key))
 	}
 }
 
-// The fixture drives the mounted adapter's file operations without a kernel mount.
+func (w workerFolder) touch() {
+	stamp := time.Unix(1234567, 0)
+	if w.view != nil {
+		_, err := w.view.Core.SetAttr(w.path("main.go"), layeredfs.SetAttrRequest{MTime: &stamp})
+		testutil.FailErr(w.t, "touch", err)
+		return
+	}
+	testutil.FailErr(w.t, "touch", os.Chtimes(filepath.Join(w.root, "main.go"), stamp, stamp))
+}
+
+func (w workerFolder) writeChild(dir string) {
+	var err error
+	if w.view != nil {
+		_, err = w.view.Core.Mkdir(w.path(dir), 0755)
+	} else {
+		err = os.Mkdir(filepath.Join(w.root, dir), 0755)
+	}
+	if !os.IsExist(err) {
+		testutil.FailErr(w.t, "make directory", err)
+	}
+	w.write(dir + "/x")
+}
+
 type workerFolder struct {
 	t    *testing.T
 	root string
@@ -318,7 +352,10 @@ func (w workerFolder) pipe(name string) {
 }
 
 func (w workerFolder) write(name string) {
-	body := []byte("package changed\n")
+	w.writeBytes(name, []byte("package changed\n"))
+}
+
+func (w workerFolder) writeBytes(name string, body []byte) {
 	if w.view != nil {
 		_, err := w.view.Core.WriteFile(w.path(name), body, 0o644)
 		testutil.FailErr(w.t, "write file", err)
