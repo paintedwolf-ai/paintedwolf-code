@@ -318,7 +318,7 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	rv, err := store.OpenReadView(callCtx)
+	rv, err := store.History.OpenReadView(callCtx)
 	testutil.FailErr(t, "OpenReadView", err)
 	defer func() { _ = rv.Close() }()
 
@@ -390,7 +390,7 @@ func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
 	testutil.FailErr(t, "idempotent second Close", rv.Close())
 
 	// A new ReadView sees the updated state for both files.
-	rv2, err := store.OpenReadView(callCtx)
+	rv2, err := store.History.OpenReadView(callCtx)
 	testutil.FailErr(t, "OpenReadView after write", err)
 	defer func() { _ = rv2.Close() }()
 	snap2, err := rv2.History.QueryRootEffects(callCtx, RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"})
