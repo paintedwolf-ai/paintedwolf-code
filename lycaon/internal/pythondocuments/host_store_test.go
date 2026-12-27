@@ -189,7 +189,7 @@ func (d *testMutationDoor) ApplyFile(_ context.Context, req PublishWriteRequest)
 
 func (d *testMutationDoor) RemovePath(_ context.Context, req PublishDeleteRequest) (PublishResult, error) {
 	rel := cleanRelPath(req.Target.RelPath)
-	if err := fseffect.Remove(fseffect.RemoveRequest{Location: fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)}}); err != nil {
+	if err := fseffect.Remove(fseffect.RemoveRequest{Kind: fseffect.RemoveFile, Location: fseffect.Location{Root: d.rootDir, Rel: filepath.FromSlash(rel)}}); err != nil {
 		return PublishResult{}, err
 	}
 	d.mu.Lock()

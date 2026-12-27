@@ -118,6 +118,7 @@ type agentMutation struct {
 	Recursive       bool
 	Unrecoverable   bool
 	RemovalSnapshot *sourceeffect.RemovalSnapshot
+	RemovalIdentity string
 	ReviewedFiles   []sourceeffect.ReviewedFile
 }
 
