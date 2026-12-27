@@ -7,7 +7,6 @@ export function checkpoint(): PendingCheckpoint {
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     tool_approval: toolApprovalFixture({
       command: "git push origin main",
       impact: "Push commits to the shared repository.",
@@ -35,7 +34,6 @@ export function directIPCheckpoint(declaredDestinations: string[]): PendingCheck
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     tool_approval: toolApprovalFixture({
       command: "psql -h db.example.test",
       subject: {
@@ -65,7 +63,6 @@ export function socketCheckpoint(): PendingCheckpoint {
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     tool_approval: toolApprovalFixture({
       command: "docker ps",
       subject: {
@@ -95,7 +92,6 @@ export function contentCheckpoint(): PendingCheckpoint {
     sessionId: "session-1",
     kind: "content_apply",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     content_apply: {
       tool: "edit",
       path: "notes.txt",
@@ -115,7 +111,6 @@ export function secretCheckpoint(): PendingCheckpoint {
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     tool_approval: toolApprovalFixture({
       tool: "model_request",
       stage: "pre_send",
@@ -163,7 +158,6 @@ export function unredactableSecretCheckpoint(note: string): PendingCheckpoint {
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-06T00:00:00Z",
     tool_approval: toolApprovalFixture({
       tool: "command",
       stage: "pre_send",

@@ -16,7 +16,6 @@ function tunnelCard(overrides: Partial<PendingCheckpoint> = {}): PendingCheckpoi
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: new Date(Date.now() - 6 * 60_000).toISOString(),
     tool_approval: toolApprovalFixture({
       tool: "command",
       command: "uv sync --extra dev",
@@ -78,7 +77,6 @@ describe("approval ladder slots", () => {
     expect(view.getByTestId("approval-face-meta").textContent).toBe(
       "only this exact action and arguments · when this chat is deleted",
     );
-    expect(view.getByTestId("approval-wait").textContent).toBe("Waiting 6 min");
   });
 
   it("names the grant menu button by its visible label and the menu by its purpose", () => {

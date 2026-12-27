@@ -16,7 +16,6 @@ function highRiskCheckpoint(
     sessionId: "session-1",
     kind: "tool_approval",
     status: "pending",
-    issuedAt: "2026-08-08T00:00:00Z",
     tool_approval: toolApprovalFixture({
       command: "docker ps",
       presentation: {
@@ -101,7 +100,6 @@ describe("approval card copy is not duplicated across zones", () => {
           sessionId: "session-1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-08-08T00:00:00Z",
           tool_approval: toolApprovalFixture({
             subject: {
               kind: "package_set",
@@ -145,7 +143,6 @@ describe("approval card copy is not duplicated across zones", () => {
           sessionId: "session-1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-08-08T00:00:00Z",
           tool_approval: toolApprovalFixture({
             subject: {
               kind: "package_set",
@@ -182,7 +179,6 @@ describe("approval card copy is not duplicated across zones", () => {
           sessionId: "session-1",
           kind: "tool_approval",
           status: "pending",
-          issuedAt: "2026-08-08T00:00:00Z",
           tool_approval: toolApprovalFixture({
             subject: {
               kind: "package_set",

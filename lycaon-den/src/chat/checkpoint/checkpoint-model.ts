@@ -12,7 +12,6 @@ export type PendingCheckpoint = {
   sessionId: string;
   kind: CheckpointKind;
   status: CheckpointStatus;
-  issuedAt: string;
   tool_approval?: ToolApprovalPayload;
   content_apply?: ContentApplyPayload;
 };
@@ -33,7 +32,6 @@ export function pendingFromEvent(event: CheckpointEvent): PendingCheckpoint {
     sessionId: event.session_id,
     kind: event.kind,
     status: event.status,
-    issuedAt: event.issued_at,
     tool_approval: event.tool_approval,
     content_apply: event.content_apply,
   };
