@@ -2,7 +2,6 @@ package shell
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -293,18 +292,8 @@ func (s *workspaceStore) priorCommits(ctx context.Context) ([]Commit, error) {
 		if err := rows.Scan(&c.Ordinal, &c.Generation, &c.Partial, &c.inputs); err != nil {
 			return nil, err
 		}
-		var inputs map[string]int64
-		if err := json.Unmarshal([]byte(c.inputs), &inputs); err != nil {
-			return nil, fail(Recovery, "invalid receipt inputs")
-		}
-		if gen, ok := inputs[s.leases["main"].RootID]; !ok || gen != c.Generation-1 {
-			return nil, fail(Recovery, "invalid receipt identity")
-		}
-		for id, g := range inputs {
-			if id == "" || g < -1 {
-				return nil, fail(Recovery, "invalid receipt generation")
-			}
-			deps.add(Source{Root: id, Relation: "workspace"})
+		if err := s.addReceiptInputs(deps, c); err != nil {
+			return nil, err
 		}
 		if c.Ordinal != len(prior)+1 || c.Generation <= 0 || c.Generation > s.generations["main"] || len(prior) >= MaxStatements {
 			return nil, fail(Recovery, "invalid operation receipt")
