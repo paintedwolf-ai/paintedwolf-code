@@ -95,8 +95,20 @@ func TestXargsEarlyConsumerClosesBlockedInputAndActiveChildren(t *testing.T) {
 			parser := &xargsInput{inv: inv, ctx: ctx, reader: bufio.NewReaderSize(input, 64<<10)}
 			done := make(chan error, 1)
 			go func() { done <- (xargsRun{inv: inv}).execute(parser, plan) }()
-			if err := testutil.Receive(t, "the early-closed consumer ends execution", done); !errors.Is(err, commandprogram.ErrConsumerClosed) {
-				t.Fatalf("early close: %v", err)
+			cause := testutil.Receive(t, "the early-closed consumer ends execution", done)
+			if !errors.Is(cause, commandprogram.ErrConsumerClosed) {
+				t.Fatalf("early close: %v", cause)
+			}
+			if !tc.denied {
+				stages := []commandprogram.PipelineStageOutcome{
+					{ExecutionID: "xargs", Result: toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true, Closure: commandprogram.NativeConsumerClosure(output, cause, "xargs", "head")},
+					{ExecutionID: "head", Result: toolcontract.ProducerResult{Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, RequiredInputComplete: true},
+				}
+				result, err := commandprogram.SettlePipeline("early", stages, &commandprogram.OutcomeLatch{})
+				testutil.FailErr(t, "settle early consumer", err)
+				if result.Status != 0 || !result.PublicationEligible {
+					t.Fatalf("lost consumer closure: %+v", result)
+				}
 			}
 			if tc.denied {
 				if inv.stoppedBatch == nil || inv.stoppedBatch.StopCode != policycode.WritePathDenied {

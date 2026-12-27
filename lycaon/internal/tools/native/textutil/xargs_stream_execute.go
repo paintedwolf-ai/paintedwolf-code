@@ -181,7 +181,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	}
 	x.inv.status, x.inv.stoppedBatch = outcome.status, outcome.stopped
 	if deliveryErr != nil {
-		return errors.Join(outcome.failure, deliveryErr)
+		return batchFailure(outcome.failure, deliveryErr)
 	}
 	if outcome.stopsAdmission() {
 		return outcome.failure
