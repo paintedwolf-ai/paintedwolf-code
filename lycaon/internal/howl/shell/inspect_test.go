@@ -91,6 +91,7 @@ func TestEveryAllowedNameIsListed(t *testing.T) {
 		"CREATE VIEW " + over + " AS SELECT 1 AS n",
 		"CREATE INDEX " + over + " ON short(n)",
 		"ALTER TABLE short RENAME TO " + over,
+		"ALTER TABLE main.short RENAME TO [" + over + "];",
 	} {
 		in := Invocation{Broker: h, Budget: h, OperationID: "refused", Args: []string{mainPath}}
 		in.Args = append(in.Args, text)

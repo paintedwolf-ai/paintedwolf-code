@@ -49,6 +49,39 @@ func (p *Plan) Persistent() bool {
 	return false
 }
 
+// NewObjectName returns only the object being named, never an existing
+// table also written by CREATE INDEX. SQLite reports the old name for ALTER.
+func (p *Plan) NewObjectName() string {
+	if !p.DDL {
+		return ""
+	}
+	for a := range p.actions {
+		switch a.Code {
+		case sqlite.AuthCreateTable, sqlite.AuthCreateTempTable, sqlite.AuthCreateView, sqlite.AuthCreateTempView,
+			sqlite.AuthCreateIndex, sqlite.AuthCreateTempIndex:
+			if p.Writes[Object{Fold(a.Database), Fold(a.X)}] {
+				return Fold(a.X)
+			}
+		case sqlite.AuthAlterTable:
+			return p.RenamedTable()
+		}
+	}
+	return ""
+}
+
+func (p *Plan) RenamedTable() string {
+	t := p.Tokens
+	if len(t) > 0 && t[len(t)-1] == ";" {
+		t = t[:len(t)-1]
+	}
+	n := len(t)
+	if (n == 6 || n == 8 && t[3] == ".") && Fold(t[0]) == "alter" && Fold(t[1]) == "table" &&
+		Fold(t[n-3]) == "rename" && Fold(t[n-2]) == "to" {
+		return Identifier(t[n-1])
+	}
+	return ""
+}
+
 // Calls reports whether the statement calls the named function.
 func (p *Plan) Calls(name string) bool {
 	for a := range p.actions {
