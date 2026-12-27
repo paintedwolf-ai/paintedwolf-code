@@ -52,11 +52,13 @@ func scannerStateByID(t *testing.T, overview api.SecurityOverview, scannerID str
 
 func claimBusyScanner(t *testing.T, f *passFixture, rootKey, scannerID string) *api.CodeScan {
 	t.Helper()
-	id := occupyScanner(t, f.store, f.paths[rootKey], scannerID)
+	busy := authorityScan("busy-"+rootKey+"-"+scannerID, "busy-"+rootKey+"-"+scannerID, f.paths[rootKey], "busy-snapshot", scannerID, api.ScanTargetPaths, nil)
+	busy.Trigger = api.ScanTriggerWriteBurst
+	testutil.FailErr(t, "occupy "+scannerID, f.store.Runs.Insert(t.Context(), busy, []string{"main.go"}, ""))
 	claimed, err := f.store.Runs.ClaimNext(t.Context())
-	testutil.FailErr(t, "claim busy "+id, err)
-	if claimed.ID != id {
-		t.Fatalf("claimed %s, want busy %s", claimed.ID, id)
+	testutil.FailErr(t, "claim busy "+busy.ID, err)
+	if claimed.ID != busy.ID {
+		t.Fatalf("claimed %s, want busy %s", claimed.ID, busy.ID)
 	}
 	return claimed
 }
