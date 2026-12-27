@@ -252,7 +252,7 @@ class _Cursor(_Resource):
         self._check()
         while self._id and not self._received:
             try:
-                reply = _request("fetch", connection=self.connection._id, cursor=self._id, count=min(32, count))
+                reply = _request("fetch", connection=self.connection._id, cursor=self._id, count=min(_fetch_limit, count))
             except Exception:
                 self._closed, self._id = True, None
                 raise
@@ -284,6 +284,6 @@ class _Cursor(_Resource):
 
     def fetchall(self):
         out = []
-        while self._receive(32):
+        while self._receive(_fetch_limit):
             out.append(self._take())
         return out

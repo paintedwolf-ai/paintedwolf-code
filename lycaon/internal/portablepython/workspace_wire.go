@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 const (
@@ -29,7 +30,7 @@ type workspaceRequestFrame struct {
 	SQL        string               `json:"sql"`
 	Values     []wireValue          `json:"values"`
 	Named      map[string]wireValue `json:"named"`
-	Count      int                  `json:"count"`
+	Count      uint8                `json:"count"`
 	Operation  string               `json:"operation"`
 }
 type workspaceReply struct {
@@ -183,7 +184,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		}
 		switch k {
 		case "count":
-			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > 32 {
+			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > pythonruntime.WorkspaceFetchLimit {
 				return errWorkspace
 			}
 			return nil

@@ -195,10 +195,10 @@ func TestWorkspaceSessionProtocol(t *testing.T) {
 	if _, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: "forged", Count: 1}); err == nil {
 		t.Fatal("fetched a forged cursor")
 	}
-	if _, err := call(workspaceRequestFrame{Action: "fetch", Connection: conn, Cursor: opened.Cursor, Count: 33}); err == nil {
+	if refused := workspaceFetch(t, s, pythonruntime.WorkspaceFetchLimit+1); refused.Error == "" || len(refused.Rows) != 0 {
 		t.Fatal("fetched past the page bound")
 	}
-	page := workspaceFetch(t, s, 32)
+	page := workspaceFetch(t, s, pythonruntime.WorkspaceFetchLimit)
 	want := [][]wireValue{{{"i", "7"}, {"s", "a"}, {"n", ""}, {"f", "2.5"}, {"b", "AP8="}}}
 	if !page.Done || len(page.Rows) != 1 || !slices.Equal(page.Rows[0], want[0]) || s.cursor != nil {
 		t.Fatalf("page = %+v", page)
@@ -333,7 +333,7 @@ func TestWorkspaceFetchPages(t *testing.T) {
 	}
 	t.Run("mixed blobs", func(t *testing.T) {
 		s, _ := open(t, "VALUES (zeroblob(15000)), (zeroblob(120000))")
-		page := workspaceFetch(t, s, 32)
+		page := workspaceFetch(t, s, pythonruntime.WorkspaceFetchLimit)
 		if !page.Done || len(page.Rows) != 2 || s.usage.Rows != 2 {
 			t.Fatalf("rows=%d error=%q usage=%+v", len(page.Rows), page.Error, s.usage)
 		}
