@@ -27,24 +27,8 @@ func (s *Store) RecordBatch(ctx context.Context, inputs []RecordInput) error {
 		return err
 	}
 	defer prepared.Close()
-	s.recordMu.Lock()
-	tx, err := s.sqlDB.BeginTx(ctx, nil)
-	if err != nil {
-		s.recordMu.Unlock()
+	if err := s.commitRecording(ctx, prepared); err != nil {
 		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := prepared.CommitTx(ctx, tx); err != nil {
-		s.recordMu.Unlock()
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		s.recordMu.Unlock()
-		return err
-	}
-	s.recordMu.Unlock()
-	if s.afterCommitHook != nil {
-		s.afterCommitHook()
 	}
 	prepared.Close()
 	// Leased or slow-to-reclaim blobs remain queued for a later pass.
@@ -52,6 +36,22 @@ func (s *Store) RecordBatch(ctx context.Context, inputs []RecordInput) error {
 	_, _ = s.Retention.reclaimBlobBatch(bg)
 	cancel()
 	return nil
+}
+
+// Serialize only the transaction. Releasing the content lease and reclaiming
+// unreferenced blobs can proceed after the new revision is visible.
+func (s *Store) commitRecording(ctx context.Context, prepared PreparedRecording) error {
+	s.recordMu.Lock()
+	defer s.recordMu.Unlock()
+	tx, err := s.sqlDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := prepared.CommitTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) recordBatchTx(ctx context.Context, q *db.Queries, inputs []preparedRecord) error {

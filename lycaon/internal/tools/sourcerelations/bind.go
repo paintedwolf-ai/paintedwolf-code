@@ -149,19 +149,34 @@ func ParseVersionPath(outputRel string) (VersionRef, bool) {
 	return ref, kind == VersionPathValid
 }
 
-// readWithWindowGaps settles finished commands, runs read, lists open windows
-// on both sides of the read, optionally finalizes rows with the post-read open
-// windows, and attaches any settling/incomplete window gaps.
+func (b *rootBinder) withHistory(h tools.SourceHistory) *rootBinder {
+	cp := *b
+	cp.cfg.History = h
+	return &cp
+}
+
+// readWithWindowGaps settles finished commands, opens one ledger read view for
+// read, lists open windows on both sides of the read, optionally finalizes rows
+// with the post-read open windows, and attaches any settling/incomplete window gaps.
 func readWithWindowGaps[T any](
 	ctx context.Context,
 	b *rootBinder,
-	read func() ([]T, []recordrelations.Incomplete, error),
+	read func(view *rootBinder) ([]T, []recordrelations.Incomplete, error),
 	finalize func(rows []T, open map[string]bool),
 ) ([]T, []recordrelations.Incomplete, error) {
 	before := b.settle(ctx)
-	rows, gaps, err := read()
+	hist, closeView, err := b.cfg.History.OpenReadView(ctx)
 	if err != nil {
 		return nil, nil, err
+	}
+	defer func() { _ = closeView() }()
+	rows, gaps, readErr := read(b.withHistory(hist))
+	closeErr := closeView()
+	if readErr != nil {
+		return nil, nil, readErr
+	}
+	if closeErr != nil {
+		return nil, nil, closeErr
 	}
 	open, winGaps := b.windowGaps(before)
 	if finalize != nil {
@@ -190,15 +205,19 @@ func (b *rootBinder) openWindows() []sourceledger.SessionWindow {
 
 // windowGaps reports commands whose changes may be missing from a read. It
 // lists windows on both sides of the read, because one can settle during it.
+// If either observation marks a command incomplete, it is reported as unrecorded.
 func (b *rootBinder) windowGaps(before []sourceledger.SessionWindow) (map[string]bool, []recordrelations.Incomplete) {
 	open := map[string]bool{}
-	var settling, failed int64
+	incomplete := map[string]bool{}
 	for _, w := range slices.Concat(before, b.openWindows()) {
-		if open[w.ID] {
-			continue
-		}
 		open[w.ID] = true
 		if w.Incomplete {
+			incomplete[w.ID] = true
+		}
+	}
+	var settling, failed int64
+	for id := range open {
+		if incomplete[id] {
 			failed++
 		} else {
 			settling++

@@ -366,7 +366,7 @@ func TestListWorkersFamilyScopeAndRoundWorkerSummary(t *testing.T) {
 	for _, task := range []wire.WorkerTask{
 		{
 			ID: job1, ProjectID: env.projectID, ParentSessionID: env.sessionID, ChildSessionID: env.childID,
-			SourceToolCallID: "call-r1", AgentType: "implementer", Status: wire.WorkerStatusComplete,
+			SourceCall: wire.WorkerSourceCall{ID: "call-r1"}, AgentType: "implementer", Status: wire.WorkerStatusComplete,
 			Prompt: "round 1", Brief: "Audit imports", ExecutionTarget: wire.ExecutionTargetLocal, CreatedAt: base,
 		},
 		{

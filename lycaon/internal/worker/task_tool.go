@@ -47,8 +47,8 @@ type TaskToolDeps struct {
 	HeadSHA workerplan.HeadSHAReader
 }
 
-// ReviewBinder names a review's subject and accounts for it once the
-// reviewer's round is admitted.
+// ReviewBinder resolves a review's subject and signals progress after
+// StartWorkerRound commits the accounting.
 type ReviewBinder interface {
 	Review(ctx context.Context, actor workerrecords.Actor, resultID string) (workerrecords.ReviewSubject, error)
 	NoteReviewAccounted(sessionID, jobID string)
@@ -163,7 +163,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 		if err := ApplyEnqueueDefaults(&task, projScope, deps.Workers); err != nil {
 			return "", err
 		}
-		task.SourceToolCallID = strings.TrimSpace(tctx.Identity.ToolCallID)
+		task.SourceCall.ID = strings.TrimSpace(tctx.Identity.ToolCallID)
 		if deps.BindWorkflowTask != nil {
 			if err := deps.BindWorkflowTask(ctx, tctx, identity.WorkflowWorkID, &task); err != nil {
 				return "", err
@@ -179,7 +179,7 @@ func RegisterTaskTool(reg *tools.DefaultRegistry, deps TaskToolDeps) error {
 			task.Prompt += "\n\nOrientation: this scope is a git checkout (linked worktree or submodule) without VCS access in this workspace; history or branch work belongs to a read-scoped leg or the coordinator."
 		}
 
-		task.SourceArgsDigest = sourceDigest
+		task.SourceCall.ArgsDigest = sourceDigest
 		startedTask, created, err := startAtomicTask(ctx, deps, tctx, task, name, brief, plannedWorker, subject)
 		if err != nil {
 			return "", err

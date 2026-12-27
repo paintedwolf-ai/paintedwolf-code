@@ -24,16 +24,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-// sessionFloor places the session's start in a history that records no turns.
-type sessionFloor struct {
-	tools.SourceFileHistory
-	ordinal int64
-}
-
-func (f *sessionFloor) SessionActivityFloor(context.Context, string, string) (int64, bool, error) {
-	return f.ordinal, true, nil
-}
-
 type openWindows []sourceledger.SessionWindow
 
 func (w openWindows) OpenSessionWindows(string, string) []sourceledger.SessionWindow { return w }
@@ -45,7 +35,6 @@ type sourceHistory struct {
 	db     db.Handle
 	blobs  string
 	root   projectroot.RootRef
-	floor  *sessionFloor
 	clock  time.Time
 	allows func(string) bool
 }
@@ -61,7 +50,6 @@ func newSourceHistory(t *testing.T) *sourceHistory {
 	}
 	h.exec(`INSERT INTO projects (id, name, last_opened_at, created_at) VALUES ('p1', 'demo', ?1, ?1)`, h.clock.Format(time.RFC3339))
 	h.exec(`INSERT INTO project_roots (id, project_id, path, label, is_primary, added_at) VALUES ('r1', 'p1', ?1, 'app', 1, ?2)`, h.root.Path, h.clock.Format(time.RFC3339))
-	h.floor = &sessionFloor{SourceFileHistory: h.store.History}
 	return h
 }
 
@@ -106,14 +94,17 @@ func (h *sourceHistory) recordOutside(path, before, after string) {
 
 func (h *sourceHistory) startSession() {
 	h.t.Helper()
-	testutil.FailErr(h.t, "newest change", h.db.QueryRowContext(h.t.Context(), "SELECT MAX(ordinal) FROM source_effects").Scan(&h.floor.ordinal))
+	_, err := h.store.Checkpoints.CreateStructuralCheckpoint(h.t.Context(), sourceledger.StructuralCheckpointInput{
+		ProjectID: "p1", Kind: sourceledger.CheckpointTurn, Label: "Turn start", SessionID: "s1", Turn: 1,
+	})
+	testutil.FailErr(h.t, "start session checkpoint", err)
 }
 
 func (h *sourceHistory) readers(windows ...sourceledger.SessionWindow) *recordrelations.Readers {
 	readers := &recordrelations.Readers{}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
 		ProjectID: "p1", SessionID: "s1", Root: h.root, AllRoots: []projectroot.RootRef{h.root}, Branch: sourcebranch.Trunk,
-		History: tools.SourceHistory{Files: h.floor, Comparison: h.store.Comparisons, Git: h.store.Git, Windows: openWindows(windows)},
+		History: tools.SourceHistory{Files: h.store.History, Comparison: h.store.Comparisons, Git: h.store.Git, Windows: openWindows(windows)},
 		Readable: func(context.Context) (func(string) bool, error) {
 			return h.allows, nil
 		},

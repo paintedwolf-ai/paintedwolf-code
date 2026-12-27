@@ -88,7 +88,7 @@ How released files are kept readable is in [Compatibility](compatibility.md#chat
 
 Storage limits apply to each database and to the chat as a whole. Statements and calls also have time, memory and output limits. A change that exceeds a limit rolls back while earlier commits stand.
 
-A read that cannot cover everything still returns the rows it proved, and says it is incomplete: `sqlite3` exits with status 3, and Python raises `sqlite3.PartialResultError`. A missing row then proves nothing; `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
+When a read is incomplete, `sqlite3` exits with status 3. In Python, incomplete source analysis raises `sqlite3.PartialResultError`. If a record source may be missing rows, Python returns the rows it found, sets `cursor.incomplete` and issues `sqlite3.PartialResultWarning`. A missing row then proves nothing. `coverage` and `diagnostics` name the gaps, and reading one directory with `path LIKE 'dir/%'` needs less analysis. A table saved from an incomplete read stays marked partial.
 
 ## Invariants
 
