@@ -51,6 +51,7 @@ SELECT CAST(EXISTS (
   SELECT 1 FROM security_full_passes AS p
   JOIN scan_series AS s ON s.canonical_path = p.canonical_path
   WHERE p.id = ?1
+    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
     AND p.required_roots_json = '[]'
     AND p.started_at = ''
     AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
@@ -66,6 +67,7 @@ SELECT CAST(EXISTS (
   JOIN scan_series AS s
     ON s.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
   WHERE p.id = ?1
+    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
     AND p.required_roots_json != '[]'
     AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
     AND root.type = 'object'
@@ -130,6 +132,7 @@ SELECT CAST(EXISTS (
   JOIN security_full_passes AS p ON p.id = binding.pass_id
   JOIN scan_series AS s ON s.canonical_path = p.canonical_path
   WHERE binding.session_id = ?1
+    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
     AND p.required_roots_json = '[]'
     AND p.started_at = ''
     AND json_valid(p.scanners_json) AND json_type(p.scanners_json) = 'array'
@@ -146,6 +149,7 @@ SELECT CAST(EXISTS (
   JOIN scan_series AS s
     ON s.canonical_path = CASE WHEN root.type = 'object' THEN json_extract(root.value, '$.canonical_path') END
   WHERE binding.session_id = ?1
+    AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
     AND p.required_roots_json != '[]'
     AND json_valid(p.required_roots_json) AND json_type(p.required_roots_json) = 'array'
     AND root.type = 'object'
