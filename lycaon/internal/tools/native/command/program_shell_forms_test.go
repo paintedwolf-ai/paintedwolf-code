@@ -13,6 +13,7 @@ import (
 	"github.com/lycaon/lycaon/internal/git"
 	"github.com/lycaon/lycaon/internal/hostos"
 	"github.com/lycaon/lycaon/internal/programtest"
+	gittestsetup "github.com/lycaon/lycaon/internal/testsetup/git"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/gittest"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -162,6 +163,7 @@ func nestedOutputFixture(t *testing.T, bisect bool) *programtest.Fixture {
 	t.Helper()
 	var options programtest.Options
 	if bisect {
+		gittestsetup.Enable()
 		owners, err := gitcmd.NewOwners(git.NewManager())
 		testutil.FailErr(t, "prepare bisect", err)
 		owners.Launch = func(context.Context, tools.ToolContext, string, string, []confine.HostService) (exec.LaunchPlan, func(context.Context, tools.AgentLaunchOutcome), error) {
