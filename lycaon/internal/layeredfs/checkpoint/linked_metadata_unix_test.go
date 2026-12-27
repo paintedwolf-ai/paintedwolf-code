@@ -17,7 +17,7 @@ import (
 func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 	const original = "before\n2\n3\n4\nbefore\n"
 	const written = "worker\n2\n3\n4\nbefore\n"
-	for _, field := range []string{"permissions", "attribute", "absent", "content"} {
+	for _, field := range []string{"permissions", "attribute", "absent", "content", "common"} {
 		for _, other := range []string{"a", "z"} {
 			t.Run(field+"/"+other, func(t *testing.T) {
 				root := seedProject(t, map[string]string{"item": original, other: original})
@@ -31,7 +31,7 @@ func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 				testutil.FailErr(t, "join names", err)
 				testutil.FailErr(t, "worker attribute", core.SetXattr(inPrimary("item"), "user.worker", []byte("new"), false))
 				wantBody := original
-				if field == "content" {
+				if field == "content" || field == "common" {
 					wantBody = written
 					_, err = core.WriteFile(inPrimary("item"), []byte(written), 0640)
 					testutil.FailErr(t, "worker edit", err)
@@ -44,7 +44,13 @@ func TestHardLinkChoiceKeepsIndependentFields(t *testing.T) {
 						testutil.FailErr(t, "project attribute", unix.Lsetxattr(name, "user.project", []byte("keep"), 0))
 					}
 					switch field {
-					case "permissions":
+					case "permissions", "common":
+						if field == "common" {
+							wantBody = "worker\n2\n3\n4\nproject\n"
+							for _, name := range []string{first, second} {
+								testutil.FailErr(t, "same project edit", os.WriteFile(name, []byte("before\n2\n3\n4\nproject\n"), 0600))
+							}
+						}
 						mode = 0640
 						testutil.FailErr(t, "original mode", os.Chmod(first, 0640))
 					case "attribute", "absent":
