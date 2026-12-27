@@ -198,6 +198,7 @@ func TestRestoreRefusesEscapingAndUnstorableArchivePaths(t *testing.T) {
 		{"invalid encoding", prefix + "bad\xffname.txt", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			archive := renameTestEntry(t, raw, original, tc.path)
 			root := t.TempDir()
 			_, err := backup.Stage(t.Context(), backup.StageOpts{
