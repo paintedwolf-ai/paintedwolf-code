@@ -16,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/guidance"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/howl/workspace"
+	"github.com/lycaon/lycaon/internal/invocation"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -134,6 +135,18 @@ func TestDatabaseRefusedAddressKeepsTheCommittedPrefix(t *testing.T) {
 			t.Fatalf("%s: prefix %+v %v after generation %v", address, out, facts, generation)
 		}
 		generation = reached
+		for route, read := range map[string]func(context.Context, string, string) (api.CommandProgramReceipt, error){
+			"live":   n.f.Recorder.LiveActivitySummary,
+			"reload": invocation.NewSQLRecorder(n.f.Database).ActivitySummary,
+		} {
+			program, err := read(n.ctx, n.f.Session, out.ProgramID)
+			testutil.FailErr(t, route, err)
+			if program.State != api.CommandProgramStateFailed || program.StopCode != out.Refusal.Code ||
+				len(program.Activities) != 1 || program.Activities[0].State != api.CommandActivityStateFailed ||
+				program.Activities[0].CompletedEffects != 1 {
+				t.Errorf("%s: stopped after saving: %+v", route, program)
+			}
+		}
 		if feedback := out.Refusal.Feedback; !strings.Contains(feedback, fmt.Sprint(int64(reached))) || !strings.Contains(feedback, workspace.QuotedOperand("db", "django.db")) {
 			t.Errorf("%s: generation %v or listed names missing from %q", address, reached, feedback)
 		}
