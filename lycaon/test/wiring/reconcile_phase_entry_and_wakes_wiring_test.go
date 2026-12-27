@@ -506,14 +506,14 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 					ID: "wake-flow", Version: "1.0.0", Name: "Wake Flow",
 					Blueprint: wakeFlowBlueprint,
 					Phases:    []string{"start", "next_phase", "wait_child", "after_child", "done"},
-					Controls: workflowdef.ManifestControls{},
+					Controls:  workflowdef.ManifestControls{},
 					PhaseDefs: []workflowdef.PhaseDef{
 						{
 							ID: "start", ActivityLabel: "Start",
 							AdvanceWhenGateMet: startAdvancePolicy,
-							CompleteWhen:  "gates_satisfied",
-							Gates:         startGates,
-							OnEnter:       workflowdef.PhaseOnEnter{PromptCoordinator: true},
+							CompleteWhen:       "gates_satisfied",
+							Gates:              startGates,
+							OnEnter:            workflowdef.PhaseOnEnter{PromptCoordinator: true},
 							Transitions: []workflowdef.PhaseTransitionDef{
 								{ID: "to_next", To: "next_phase", Actors: []string{workflowdef.TransitionActorHuman}},
 								{ID: "to_child", To: "wait_child", Actors: []string{workflowdef.TransitionActorHuman}},
@@ -528,11 +528,11 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 						{
 							ID: "wait_child", ActivityLabel: "Wait Child",
 							AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
-							InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{WorkflowID: "wake-child", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
-							InvokeTrigger:  workflowdef.InvokeTriggerPhaseEnter,
-							CompleteWhen:   "gates_satisfied",
-							Gates:          []string{"child_run_complete"},
-							Next:           "after_child",
+							InvokeWorkflow:     &workflowdef.InvokeWorkflowSpec{WorkflowID: "wake-child", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone},
+							InvokeTrigger:      workflowdef.InvokeTriggerPhaseEnter,
+							CompleteWhen:       "gates_satisfied",
+							Gates:              []string{"child_run_complete"},
+							Next:               "after_child",
 						},
 						{
 							ID: "after_child", ActivityLabel: "After Child",
