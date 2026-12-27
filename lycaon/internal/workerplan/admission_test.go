@@ -196,7 +196,7 @@ func TestClosingAWorkerSomebodyJustClosedIsDone(t *testing.T) {
 				},
 				InsertJob: func(ctx context.Context, tx *sql.Tx) error {
 					_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, session_id, project_id, child_session_id, agent_type, status, task, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, 'implementer', 'held', 'next', 'next', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-						"job-w1-next", env.coord.SessionID, env.projectID, "child-w1-next")
+						"job-w1-next", env.coord.SessionID, testdbseed.DefaultProjectID, "child-w1-next")
 					return err
 				},
 			})
@@ -265,7 +265,7 @@ func TestSupersedingClosesOnlyTheSettledWorkerOfThatWork(t *testing.T) {
 			},
 			InsertJob: func(ctx context.Context, tx *sql.Tx) error {
 				_, err := tx.ExecContext(ctx, `INSERT INTO worker_jobs (id, session_id, project_id, child_session_id, agent_type, status, task, prompt, created_at, updated_at) VALUES (?, ?, ?, ?, 'implementer', 'held', 'next', 'next', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`,
-					jobID, env.coord.SessionID, env.projectID, childID)
+					jobID, env.coord.SessionID, testdbseed.DefaultProjectID, childID)
 				return err
 			},
 		})
