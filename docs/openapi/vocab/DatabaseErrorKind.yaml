@@ -53,6 +53,9 @@ values:
     groups: [stopped, request]
   - id: execution
     groups: [stopped]
+  - id: uncommitted_transaction
+    comment: is a transaction left with unsaved changes when the input ended.
+    groups: [stopped, request]
   - id: uncertain
     comment: is a commit that may or may not have been saved.
     groups: [state_unverified]
