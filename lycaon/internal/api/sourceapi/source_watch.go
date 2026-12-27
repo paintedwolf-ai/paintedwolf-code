@@ -58,7 +58,7 @@ func (s *Watch) ScheduleSourceWatch(parent context.Context, projectID string) {
 			s.sourceWatchMu.Unlock()
 			appliedGeneration, exists := s.ensureSourceWatchForSeq(ctx, projectID, seq, true)
 			s.sourceWatchMu.Lock()
-			settled := !exists || (job.requestedGeneration <= appliedGeneration && job.stopSeq == seq)
+			settled := job.stopSeq == seq && (!exists || job.requestedGeneration <= appliedGeneration)
 			if settled {
 				delete(s.sourceWatchJobs, projectID)
 			}

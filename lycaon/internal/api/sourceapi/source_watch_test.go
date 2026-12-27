@@ -230,3 +230,39 @@ func TestScheduleSourceWatchDuringCanceledStopStartsOnceStopEnds(t *testing.T) {
 		t.Fatal("remembered watch start did not bind project watch")
 	}
 }
+
+func TestScheduleSourceWatchCoalescesNewStartAfterSupersededAttempt(t *testing.T) {
+	server := newSourceHandlerFixture(t)
+	root := t.TempDir()
+	p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
+	testutil.FailErr(t, "create project", err)
+
+	reg := &pausingRegistry{
+		Registry: server.Watch.ProjectRegistry,
+		pauseOn:  2, // Pause inside the first ScheduleSourceWatch goroutine's EnsureSourceWatch.
+		entered:  make(chan struct{}),
+		release:  make(chan struct{}),
+	}
+	server.Watch.ProjectRegistry = reg
+
+	// Start #1 pauses before binding.
+	server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+	select {
+	case <-reg.entered:
+	case <-t.Context().Done():
+		t.Fatal("first ScheduleSourceWatch did not enter")
+	}
+
+	// StopProjectWatch supersedes start #1; start #2 then coalesces onto the
+	// still-active job with the newer stop sequence.
+	testutil.FailErr(t, "stop project watch", server.Watch.StopProjectWatch(t.Context(), p.ID))
+	server.Watch.ScheduleSourceWatch(t.Context(), p.ID)
+
+	// Release #1: its superseded attempt returns exists=false, but the job must
+	// loop for #2's newer stop sequence and bind the project watch.
+	close(reg.release)
+	server.Views.background.Wait(t.Context())
+	if server.Watch.ensureWorkspaceWatch(t.Context(), p) {
+		t.Fatal("coalesced ScheduleSourceWatch after StopProjectWatch was dropped without binding")
+	}
+}

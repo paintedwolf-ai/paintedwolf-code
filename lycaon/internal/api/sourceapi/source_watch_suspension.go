@@ -136,7 +136,8 @@ func (s *Watch) RebindProjectWatch(ctx context.Context, p *project.Project) erro
 		return sourcefeed.StopProjectWatch(ctx, p.ID)
 	}
 	s.retainProjectWatchCoverageRoots(p.ID, p.Roots)
-	if s.suspendedWatches[p.ID] > 0 {
+	ctrl := s.projectWatchControlLocked(p.ID)
+	if s.suspendedWatches[p.ID] > 0 || ctrl.stopping > 0 || len(ctrl.draining) > 0 {
 		return nil
 	}
 	current, err := s.ProjectRegistry.Get(ctx, p.ID)

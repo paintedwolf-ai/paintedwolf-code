@@ -86,6 +86,11 @@ func (o *WatchLifetime) trackRetiring(c *changeConverger) {
 		return
 	}
 	o.mu.Lock()
+	for existing := range o.retiring {
+		if !existing.busy() {
+			delete(o.retiring, existing)
+		}
+	}
 	if o.retiring == nil {
 		o.retiring = make(map[*changeConverger]struct{})
 	}
