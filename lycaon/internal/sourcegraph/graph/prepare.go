@@ -88,16 +88,23 @@ func (a *analysis) answers(want demand, prefix string) bool {
 	return true
 }
 
-func (s *Source) cold(ctx context.Context, a *analysis) error {
+// scopeInventory applies the inventory and folder prefix to a once, excluding
+// every file outside a.prefix and returning the known files inside scope. Both
+// cold and extend call it so excluded files are always recorded identically.
+func (s *Source) scopeInventory(a *analysis, emitUncertain bool) []File {
 	if a.prefix == "" {
-		for _, f := range s.modules.uncertain {
-			a.omit(f, "inventory_partial")
+		if emitUncertain {
+			for _, f := range s.modules.uncertain {
+				a.omit(f, "inventory_partial")
+			}
 		}
-		return s.coldFiles(ctx, a, s.modules.known)
+		return s.modules.known
 	}
 	for _, f := range s.modules.uncertain {
 		if relation.MatchesPrefix(f.Path, a.prefix) {
-			a.omit(f, "inventory_partial")
+			if emitUncertain {
+				a.omit(f, "inventory_partial")
+			}
 		} else {
 			a.exclude(f)
 		}
@@ -110,7 +117,11 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 			a.exclude(f)
 		}
 	}
-	return s.coldFiles(ctx, a, scoped)
+	return scoped
+}
+
+func (s *Source) cold(ctx context.Context, a *analysis) error {
+	return s.coldFiles(ctx, a, s.scopeInventory(a, true))
 }
 
 const authorityChunk = 64
@@ -202,9 +213,14 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 }
 
 func (s *Source) extend(ctx context.Context, a, prior *analysis) error {
+	s.scopeInventory(a, false)
 	for _, gap := range prior.omissions {
 		if gap.file.Path != "" {
-			a.omit(gap.file, gap.reason)
+			if gap.reason == "visibility_recovery" {
+				a.recordOmission(gap.file, gap.reason)
+			} else {
+				a.omit(gap.file, gap.reason)
+			}
 		}
 	}
 	for _, d := range prior.docs {
