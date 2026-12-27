@@ -44,7 +44,7 @@ func TestProgramFilesRespectBothProfiles(t *testing.T) {
 				tc.Identity.Agent = open.ID
 				reader := "person"
 				if pair.pinned.CommandScope == narrow.CommandScope {
-					tc.Identity.WorkerJobID = "job"
+					tc.Identity.ParentSessionID = "parent"
 					reader = "coordinator"
 				}
 				raw, err := f.InvokeToolContext(t, ctx, "command", map[string]any{"command": source}, tc)
