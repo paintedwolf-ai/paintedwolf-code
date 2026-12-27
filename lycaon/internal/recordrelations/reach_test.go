@@ -100,13 +100,19 @@ func TestReachRulesAndWidening(t *testing.T) {
 		makeObs("h2", "sess-w2", "worker-2", "leg-2", "root-a"),
 		makeObs("h3", "sess-w1", "worker-1", "leg-1", "root-hidden"),
 	}
-	gotWorker := worker.FilterReadRows(recordrelations.Observations, rows, "")
+	gotWorker, covWorker := worker.FilterReadRows(recordrelations.Observations, rows, "")
 	if len(gotWorker) != 1 || gotWorker[0].Values[0] != "h1" {
 		t.Fatalf("worker filtered observations = %v, want only h1", gotWorker)
 	}
-	gotWide := rootSess.FilterReadRows(recordrelations.Observations, rows, "project")
+	if len(covWorker) != 1 || covWorker[0].Reason != recordrelations.ReasonWithheld || covWorker[0].Count != 1 {
+		t.Fatalf("worker dropped rows coverage = %+v, want single withheld entry with count 1", covWorker)
+	}
+	gotWide, covWide := rootSess.FilterReadRows(recordrelations.Observations, rows, "project")
 	if len(gotWide) != 2 || gotWide[0].Values[0] != "h1" || gotWide[1].Values[0] != "h2" {
 		t.Fatalf("root widened observations = %v, want h1 and h2 (root-hidden excluded)", gotWide)
+	}
+	if len(covWide) != 1 || covWide[0].Reason != recordrelations.ReasonWithheld || covWide[0].Count != 1 {
+		t.Fatalf("root widened dropped root-hidden coverage = %+v, want single withheld entry with count 1", covWide)
 	}
 }
 
@@ -131,8 +137,21 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 
 	// Empty-ID worker fails closed (never skips comparisons).
 	emptyWorker := recordrelations.Reach{Kinds: recordrelations.AllKinds(), Topology: recordrelations.Topology{IsWorker: true}}
-	if got := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 {
-		t.Fatalf("empty-ID worker admitted %d rows, want 0", len(got))
+	if got, cov := emptyWorker.FilterReadRows(recordrelations.Observations, rows, ""); len(got) != 0 || len(cov) != 1 || cov[0].Reason != recordrelations.ReasonWithheld {
+		t.Fatalf("empty-ID worker admitted %d rows (cov=%+v), want 0 with withheld", len(got), cov)
+	}
+	// Relation-level withholding reports withheld even with zero rows and never leaks existence.
+	for _, rel := range []recordrelations.Name{recordrelations.Workflows, recordrelations.Workers, recordrelations.WorkerPaths, recordrelations.OverlayPaths, recordrelations.ReviewSubjects} {
+		_, cov := emptyWorker.FilterReadRows(rel, nil, "")
+		if len(cov) != 1 || cov[0].Reason != recordrelations.ReasonWithheld || cov[0].Count != 1 || cov[0].Relation != rel {
+			t.Fatalf("empty-ID worker on %s with 0 rows: cov=%+v, want single withheld entry", rel, cov)
+		}
+	}
+	// delivery_only relations stay without withheld coverage even when rows are dropped.
+	rrMeta, _ := recordrelations.Lookup(string(recordrelations.ReviewRuns))
+	rrRow := make([]any, len(rrMeta.Columns))
+	if got, cov := emptyWorker.FilterReadRows(recordrelations.ReviewRuns, []recordrelations.ReadRow{{Values: rrRow}}, ""); len(got) != 0 || len(cov) != 0 {
+		t.Fatalf("delivery_only review_runs filtered = %d rows, cov=%+v, want 0 rows and no coverage", len(got), cov)
 	}
 
 	// Root session sees only its own session and declared child lineage, never
@@ -156,21 +175,21 @@ func TestStrictTopologyFailClosedAndAsk(t *testing.T) {
 			},
 		},
 	}
-	gotRoot := root.FilterReadRows(recordrelations.Observations, rows, "")
+	gotRoot, _ := root.FilterReadRows(recordrelations.Observations, rows, "")
 	if len(gotRoot) != 3 || gotRoot[0].Values[0] != "h-root" || gotRoot[1].Values[0] != "h-child" || gotRoot[2].Values[0] != "h-child-b" {
 		t.Fatalf("root filtered = %v, want [h-root h-child h-child-b] (swapped siblings and mismatched pairs must be excluded)", gotRoot)
 	}
 	// Explicit root observations widening preserves all rows.
-	if widened := root.FilterReadRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) {
-		t.Fatalf("root widened filtered = %d rows, want %d", len(widened), len(rows))
+	if widened, cov := root.FilterReadRows(recordrelations.Observations, rows, "project"); len(widened) != len(rows) || len(cov) != 0 {
+		t.Fatalf("root widened filtered = %d rows (cov=%+v), want %d with no coverage", len(widened), cov, len(rows))
 	}
 	// Shared findings remain visible whichever worker wrote them.
 	sfMeta, _ := recordrelations.Lookup(string(recordrelations.SharedFindings))
 	sfRow := make([]any, len(sfMeta.Columns))
 	sfRow[slices.Index(sfMeta.Columns, "finding_id")] = "f-1"
 	sfRow[slices.Index(sfMeta.Columns, "agent")] = "w-other"
-	if gotSF := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, ""); len(gotSF) != 1 {
-		t.Fatalf("shared_findings filtered = %d, want 1", len(gotSF))
+	if gotSF, cov := root.FilterReadRows(recordrelations.SharedFindings, []recordrelations.ReadRow{{Values: sfRow}}, ""); len(gotSF) != 1 || len(cov) != 0 {
+		t.Fatalf("shared_findings filtered = %d (cov=%+v), want 1 with no coverage", len(gotSF), cov)
 	}
 
 	// Ask rule enforces strict one-decision-per-call semantics:

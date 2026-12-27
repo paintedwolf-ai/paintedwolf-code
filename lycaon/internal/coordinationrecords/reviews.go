@@ -93,7 +93,7 @@ func (d Deps) readReviewSubjects(ctx context.Context, req recordrelations.Reques
 		// Fail closed: worker review projection requires complete worker, job,
 		// active-run, and assignment identities; missing any identity never broadens scope.
 		if strings.TrimSpace(d.WorkerID) == "" || strings.TrimSpace(d.WorkerJobID) == "" || strings.TrimSpace(d.ActiveRunID) == "" || len(d.ReviewAssignments) == 0 {
-			return nil, nil, nil
+			return nil, d.gap(recordrelations.ReasonWithheld, true), nil
 		}
 	}
 	items, err := d.Reviews.Subjects(ctx, d.effectiveRootSession())

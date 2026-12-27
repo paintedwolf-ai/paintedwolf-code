@@ -237,7 +237,8 @@ func (b *rootBinder) pathGap(ctx context.Context, relPath string) ([]recordrelat
 }
 
 // treeGap reports a worker folder that could not be compared with its start.
-// A cancelled statement fails instead.
+// A cancelled statement fails instead; deadline exceeded reports budget; any
+// other read or starting-state failure reports ledger_unavailable on subject.
 func treeGap(ctx context.Context, err error, subject string) ([]recordrelations.Incomplete, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -245,7 +246,7 @@ func treeGap(ctx context.Context, err error, subject string) ([]recordrelations.
 	if errors.Is(err, context.DeadlineExceeded) {
 		return []recordrelations.Incomplete{{Reason: recordrelations.ReasonBudget, Subject: subject, Count: 1}}, nil
 	}
-	return []recordrelations.Incomplete{unrecorded(subject)}, nil
+	return []recordrelations.Incomplete{{Reason: recordrelations.ReasonLedgerUnavailable, Subject: subject, Count: 1}}, nil
 }
 
 func (b *rootBinder) sessionFloor(ctx context.Context) (int64, bool, error) {
