@@ -35603,7 +35603,6 @@ components:
         - key_material
         - control_plane_read
         - control_plane_write
-        - records
     PackageIdentityStatus:
       type: string
       description: Registry identity the host resolved for a package target.

@@ -13793,7 +13793,7 @@ export interface components {
          * @description What one reviewed target of an approval subject is.
          * @enum {string}
          */
-        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write" | "records";
+        ApprovalTargetKind: "action" | "action_set" | "tool" | "host_resource" | "package" | "socket" | "destination" | "direct_ip" | "secret" | "secret_recipient" | "process_inventory" | "process" | "process_control" | "credential_store" | "host_execution" | "local_port" | "local_listen" | "loopback_connect" | "path" | "read_path" | "write_root" | "credential_file" | "key_material" | "control_plane_read" | "control_plane_write";
         /**
          * @description Registry identity the host resolved for a package target.
          * @enum {string}
