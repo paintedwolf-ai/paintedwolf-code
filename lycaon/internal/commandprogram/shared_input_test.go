@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -61,9 +62,6 @@ func TestSharedInputPreservesMappingsBeforeAndDropsAfterMaterialize(t *testing.T
 	}
 	if in.PipeIdentity() != nil {
 		t.Fatalf("PipeIdentity() after materialize = %v, want nil", in.PipeIdentity())
-	}
-	if in.InputReady() {
-		t.Fatal("materialized OS pipe reported InputReady() = true")
 	}
 	mappings, err := in.SettledSourceMappings(t.Context())
 	testutil.FailErr(t, "settled mappings after materialize", err)
@@ -141,6 +139,23 @@ func TestSharedInputReadContextCancelAndSilentProducerClose(t *testing.T) {
 	}
 }
 
+type observedCancelContext struct {
+	context.Context
+	mu         sync.Mutex
+	calls      int
+	registered chan struct{}
+}
+
+func (c *observedCancelContext) Done() <-chan struct{} {
+	c.mu.Lock()
+	c.calls++
+	if c.calls == 2 {
+		close(c.registered)
+	}
+	c.mu.Unlock()
+	return c.Context.Done()
+}
+
 func TestSharedInputCancelBlockedReadAfterExternalInheritance(t *testing.T) {
 	budget, err := NewByteBudget("stream_bytes", 1<<20)
 	testutil.FailErr(t, "create budget", err)
@@ -181,10 +196,11 @@ func TestSharedInputCancelBlockedReadAfterExternalInheritance(t *testing.T) {
 	}
 
 	// Step 3: a second native ReadContext blocks while the producer is silent;
-	// canceling only that read's context must interrupt it without closing the
-	// source or losing subsequent bytes.
-	readCtx, cancelRead := context.WithCancel(t.Context())
+	// synchronize on actual cancellation registration in waitFDReadable, then
+	// cancel only that read's context without closing the source or losing bytes.
+	baseCtx, cancelRead := context.WithCancel(t.Context())
 	defer cancelRead()
+	readCtx := &observedCancelContext{Context: baseCtx, registered: make(chan struct{})}
 	readErrCh := make(chan error, 1)
 	go func() {
 		var b [1]byte
@@ -192,10 +208,7 @@ func TestSharedInputCancelBlockedReadAfterExternalInheritance(t *testing.T) {
 		readErrCh <- rerr
 	}()
 
-	// Let the blocked read enter the kernel by running a quick external no-op
-	// child as a synchronized barrier (no clock sleep), then cancel readCtx.
-	barrier := exec.CommandContext(t.Context(), "sh", "-c", "exit 0")
-	testutil.FailErr(t, "run barrier process", barrier.Run())
+	<-readCtx.registered
 	cancelRead()
 
 	if rerr := <-readErrCh; !errors.Is(rerr, context.Canceled) {
@@ -210,6 +223,96 @@ func TestSharedInputCancelBlockedReadAfterExternalInheritance(t *testing.T) {
 		t.Fatalf("remaining bytes = %q, want %q", string(rest), "second\n")
 	}
 	testutil.FailErr(t, "producer completion", <-producerDone)
+}
+
+func TestSharedInputReadinessAfterExternalInheritance(t *testing.T) {
+	budget, err := NewByteBudget("stream_bytes", 1<<20)
+	testutil.FailErr(t, "create budget", err)
+	pipe, err := NewBytePipe(t.Context(), budget, nil)
+	testutil.FailErr(t, "create pipe", err)
+	in := newSharedInput(pipe.ConsumerEnd(), pipe.CloseConsumer)
+	defer func() { _ = in.closeScope() }()
+
+	allowWrite := make(chan struct{})
+	wroteBytes := make(chan struct{})
+	allowClose := make(chan struct{})
+	producerDone := make(chan error, 1)
+	go func() {
+		<-allowWrite
+		if _, werr := pipe.Write([]byte("xy")); werr != nil {
+			producerDone <- werr
+			return
+		}
+		close(wroteBytes)
+		<-allowClose
+		producerDone <- pipe.CloseProducer(nil)
+	}()
+
+	f, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize os file", err)
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "exit 0")
+	cmd.Stdin = f
+	testutil.FailErr(t, "run external command", cmd.Run())
+
+	// 1. Silent open producer: not ready.
+	if in.InputReady() {
+		t.Fatal("silent open producer reported InputReady() = true")
+	}
+
+	// 2. Bytes buffered in the OS pipe: ready without consuming any bytes.
+	close(allowWrite)
+	<-wroteBytes
+	testutil.WaitFor(t, "OS pipe becomes readable after write", in.InputReady)
+	var got [2]byte
+	_, err = io.ReadFull(in, got[:])
+	testutil.FailErr(t, "read buffered bytes intact", err)
+	if string(got[:]) != "xy" {
+		t.Fatalf("read %q, want %q", string(got[:]), "xy")
+	}
+	if in.InputReady() {
+		t.Fatal("drained open pipe reported InputReady() = true")
+	}
+
+	// 3. Closed producer (EOF): ready (matching pipeConsumer).
+	close(allowClose)
+	testutil.FailErr(t, "producer close", <-producerDone)
+	testutil.WaitFor(t, "OS pipe reports ready at EOF", in.InputReady)
+	var b [1]byte
+	if n, rerr := in.Read(b[:]); n != 0 || !errors.Is(rerr, io.EOF) {
+		t.Fatalf("read at EOF = (%d, %v), want (0, io.EOF)", n, rerr)
+	}
+}
+
+type failingSourceReader struct {
+	prefix *strings.Reader
+	err    error
+}
+
+func (r *failingSourceReader) Read(p []byte) (int, error) {
+	if r.prefix.Len() > 0 {
+		return r.prefix.Read(p)
+	}
+	return 0, r.err
+}
+
+func TestSharedInputPropagatesNonEOFSourceErrorAfterMaterialize(t *testing.T) {
+	boom := errors.New("disk read failed")
+	in := newSharedInput(&failingSourceReader{prefix: strings.NewReader("ok\n"), err: boom}, nil)
+	defer func() { _ = in.closeScope() }()
+
+	f, err := in.MaterializeOSFile()
+	testutil.FailErr(t, "materialize failing source", err)
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", "exit 0")
+	cmd.Stdin = f
+	testutil.FailErr(t, "run external command", cmd.Run())
+
+	data, err := io.ReadAll(in)
+	if string(data) != "ok\n" {
+		t.Fatalf("prefix bytes = %q, want %q", string(data), "ok\n")
+	}
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
+	}
 }
 
 func TestSharedInputWithActivityAndNonMappedSource(t *testing.T) {
