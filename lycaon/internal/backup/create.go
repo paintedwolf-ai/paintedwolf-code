@@ -170,7 +170,7 @@ func Create(ctx context.Context, opts CreateOpts, destPath string) (Manifest, er
 		return manifest.Files[i].RelPath < manifest.Files[j].RelPath
 	})
 
-	digest, err := writeArchive(ctx, destPath, manifest, files)
+	digest, err := writeArchive(ctx, opts.ConfigDir, destPath, manifest, files)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -238,12 +238,12 @@ func collectDurableDir(ctx context.Context, configDir, relDir string, files map[
 	return nil
 }
 
-func writeArchive(ctx context.Context, destPath string, manifest Manifest, files map[string]archiveSource) (string, error) {
+func writeArchive(ctx context.Context, root, destPath string, manifest Manifest, files map[string]archiveSource) (string, error) {
 	reader, writer := io.Pipe()
 	digest := sha256.New()
 	streamDone := make(chan error, 1)
 	go func() {
-		err := streamArchive(ctx, writer, manifest, files)
+		err := streamArchive(ctx, root, writer, manifest, files)
 		_ = writer.CloseWithError(err)
 		streamDone <- err
 	}()
@@ -277,7 +277,7 @@ func writeArchive(ctx context.Context, destPath string, manifest Manifest, files
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func streamArchive(ctx context.Context, dest io.Writer, manifest Manifest, files map[string]archiveSource) error {
+func streamArchive(ctx context.Context, root string, dest io.Writer, manifest Manifest, files map[string]archiveSource) error {
 	manifestRaw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		return err
@@ -295,7 +295,7 @@ func streamArchive(ctx context.Context, dest io.Writer, manifest Manifest, files
 			err = ctxErr
 			break
 		}
-		err = writeZipSource(ctx, zw, fe, files[fe.RelPath])
+		err = writeZipSource(ctx, root, zw, fe, files[fe.RelPath])
 	}
 	if closeErr := zw.Close(); err == nil {
 		err = closeErr
@@ -312,14 +312,14 @@ func writeZipBytes(zw *zip.Writer, name string, data []byte) error {
 	return err
 }
 
-func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source archiveSource) error {
+func writeZipSource(ctx context.Context, root string, zw *zip.Writer, fe FileEntry, source archiveSource) error {
 	dest, err := zw.Create(fe.RelPath)
 	if err != nil {
 		return err
 	}
 	h := sha256.New()
 	if source.kind == fileKindSymlink {
-		target, readErr := archiveLinkTarget(fe.RelPath, source.path)
+		target, readErr := storedLinkTarget(root, fe.RelPath, source.path)
 		if readErr != nil {
 			return fmt.Errorf("%w: read %s: %w", ErrCaptureIncomplete, fe.RelPath, readErr)
 		}
@@ -347,34 +347,10 @@ func writeZipSource(ctx context.Context, zw *zip.Writer, fe FileEntry, source ar
 	return nil
 }
 
-// Make absolute links within a retained checkout relocatable. An unclean
-// path could cross an alias before a parent step, changing its meaning.
-func archiveLinkTarget(rel, path string) (string, error) {
-	target, err := os.Readlink(path)
-	if err != nil || !filepath.IsAbs(target) || filepath.Clean(target) != target {
-		return target, err
-	}
-	tree := retainedTreeRoot(rel)
-	if tree == "" {
-		return target, nil
-	}
-	root := path
-	for range strings.Count(rel[len(tree):], "/") {
-		root = filepath.Dir(root)
-	}
-	if !pathWithinRoot(root, target) {
-		return target, nil
-	}
-	return filepath.Rel(filepath.Dir(path), target)
-}
-
 func archiveDigest(ctx context.Context, root, rel string, source archiveSource) (string, int64, error) {
 	if source.kind == fileKindSymlink {
-		target, err := archiveLinkTarget(rel, source.path)
+		target, err := storedLinkTarget(root, rel, source.path)
 		if err != nil {
-			return "", 0, err
-		}
-		if err := validateSymlinkTarget(root, rel, []byte(target)); err != nil {
 			return "", 0, err
 		}
 		return sha256Hex([]byte(target)), int64(len(target)), nil

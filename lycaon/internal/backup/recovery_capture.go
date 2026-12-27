@@ -117,7 +117,7 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 			return Manifest{}, usage, fmt.Errorf("%w: %w", ErrCaptureIncomplete, err)
 		}
 		if rel != storeRelPath && file.path != dest {
-			shared, err := copySnapshotSource(ctx, file, dest)
+			shared, err := copySnapshotSource(ctx, opts.ConfigDir, rel, file, dest)
 			if err != nil {
 				return Manifest{}, usage, err
 			}
