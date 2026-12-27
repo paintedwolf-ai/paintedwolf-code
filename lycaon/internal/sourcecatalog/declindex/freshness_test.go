@@ -2,6 +2,7 @@ package declindex
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -604,5 +605,151 @@ func TestBoundaryIdentityCachesAndIsolatesCoverage(t *testing.T) {
 	if broad.Incomplete || len(broad.Rows) != 2 || broad.FilesScanned != 0 {
 		t.Fatalf("broad read = incomplete:%v rows:%+v scanned:%d, want 2 rows scanned=0",
 			broad.Incomplete, broad.Rows, broad.FilesScanned)
+	}
+}
+
+func TestDirtyAndVerifiedPathMapsStayBoundedAcrossEphemeralFiles(t *testing.T) {
+	ctx := t.Context()
+	rootDir, dbDir := t.TempDir(), t.TempDir()
+	keepNames := []string{"keep0.go", "keep1.go", "keep2.go"}
+	for i, name := range keepNames {
+		testutil.FailErr(t, "seed permanent file", os.WriteFile(filepath.Join(rootDir, name), []byte(fmt.Sprintf("DECL function Keep%d\n", i)), 0o600))
+	}
+	testutil.FailErr(t, "seed sub dir", os.MkdirAll(filepath.Join(rootDir, "sub"), 0o700))
+	testutil.FailErr(t, "seed sub file", os.WriteFile(filepath.Join(rootDir, "sub", "in.go"), []byte("DECL function SubIn\n"), 0o600))
+
+	mgr := NewManager(Host{DirPath: func() (string, error) { return dbDir, nil }})
+	fullQ := Query{
+		ProjectID: "p", RootID: "r", RootPath: rootDir,
+		Scope:     Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor: stubWatchExtractor{},
+	}
+	res, err := mgr.Enumerate(ctx, "k", fullQ)
+	testutil.FailErr(t, "initial enumerate", err)
+	if res.Incomplete || len(res.Rows) != 4 {
+		t.Fatalf("initial enumerate = incomplete:%v rows:%d, want 4", res.Incomplete, len(res.Rows))
+	}
+	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	testutil.FailErr(t, "store", err)
+
+	// 1. Many rounds of short-lived files (both never-indexed and indexed-then-deleted).
+	for round := range 40 {
+		unindexed := fmt.Sprintf("ephemeral_unindexed_%02d.go", round)
+		indexed := fmt.Sprintf("ephemeral_indexed_%02d.go", round)
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{unindexed}, true })
+
+		indexedPath := filepath.Join(rootDir, indexed)
+		testutil.FailErr(t, "write ephemeral indexed", os.WriteFile(indexedPath, []byte("DECL function Temp\n"), 0o600))
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{indexed}, true })
+		_, err = mgr.Enumerate(ctx, "k", fullQ)
+		testutil.FailErr(t, "enumerate with ephemeral", err)
+
+		testutil.FailErr(t, "remove ephemeral indexed", os.Remove(indexedPath))
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{indexed}, true })
+	}
+	res, err = mgr.Enumerate(ctx, "k", fullQ)
+	testutil.FailErr(t, "final whole-folder enumerate", err)
+	if res.Incomplete || len(res.Rows) != 4 {
+		t.Fatalf("final enumerate = incomplete:%v rows:%d, want 4", res.Incomplete, len(res.Rows))
+	}
+	store.mu.Lock()
+	dirtyCount, verifiedCount := len(store.dirtyPathSeq), len(store.verifiedPathSeq)
+	store.mu.Unlock()
+	if dirtyCount != 0 {
+		t.Fatalf("dirtyPathSeq kept %d stale entries after whole-folder scan, want 0", dirtyCount)
+	}
+	if verifiedCount != 4 {
+		t.Fatalf("verifiedPathSeq kept %d entries after ephemeral deletions, want 4 (only live files)", verifiedCount)
+	}
+
+	// 2. Partial-folder look settles nothing for absent paths.
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"partial_ghost.go"}, true })
+	partialQ := fullQ
+	partialQ.SubtreePrefix = "sub"
+	_, err = mgr.Enumerate(ctx, "k", partialQ)
+	testutil.FailErr(t, "partial enumerate", err)
+	store.mu.Lock()
+	_, partialKept := store.dirtyPathSeq["partial_ghost.go"]
+	store.mu.Unlock()
+	if !partialKept {
+		t.Fatal("partial-folder look settled an absent dirty path")
+	}
+
+	// 3. Unreadable directory settles nothing for paths beneath it.
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		blocked := filepath.Join(rootDir, "blocked")
+		testutil.FailErr(t, "mkdir blocked", os.MkdirAll(blocked, 0o700))
+		testutil.FailErr(t, "chmod blocked", os.Chmod(blocked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(blocked, 0o700) })
+		mgr.Invalidate(func(string) ([]string, bool) { return []string{"blocked/unreadable.go"}, true })
+		_, err = mgr.Enumerate(ctx, "k", fullQ)
+		testutil.FailErr(t, "enumerate with unreadable dir", err)
+		store.mu.Lock()
+		_, blockedKept := store.dirtyPathSeq["blocked/unreadable.go"]
+		_, partialSettled := store.dirtyPathSeq["partial_ghost.go"]
+		store.mu.Unlock()
+		if !blockedKept {
+			t.Fatal("unreadable directory path was settled despite discovery error")
+		}
+		if partialSettled {
+			t.Fatal("absent readable path partial_ghost.go was not settled by whole-folder scan")
+		}
+		testutil.FailErr(t, "restore blocked", os.Chmod(blocked, 0o700))
+		testutil.FailErr(t, "remove blocked", os.Remove(blocked))
+	}
+
+	// 4. A change arriving during a whole-folder look (seq > startSeq) is NOT settled.
+	testutil.FailErr(t, "modify keep0", os.WriteFile(filepath.Join(rootDir, "keep0.go"), []byte("DECL function Keep0V2\n"), 0o600))
+	mgr.Invalidate(func(string) ([]string, bool) { return []string{"keep0.go"}, true })
+	injected := false
+	mgr.beforeOpen = func(string) error {
+		if !injected {
+			injected = true
+			mgr.Invalidate(func(string) ([]string, bool) { return []string{"arrived_during_scan.go"}, true })
+		}
+		return nil
+	}
+	_, err = mgr.Enumerate(ctx, "k", fullQ)
+	mgr.beforeOpen = nil
+	testutil.FailErr(t, "enumerate with concurrent invalidation", err)
+	if !injected {
+		t.Fatal("beforeOpen hook did not run during scan")
+	}
+	store.mu.Lock()
+	_, newerKept := store.dirtyPathSeq["arrived_during_scan.go"]
+	store.mu.Unlock()
+	if !newerKept {
+		t.Fatal("invalidation arriving during whole-folder scan was wrongly settled")
+	}
+}
+
+func TestCoveredLookupSkipsDirtyMapSnapshot(t *testing.T) {
+	ctx := t.Context()
+	rootDir, dbDir := t.TempDir(), t.TempDir()
+	testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(rootDir, "a.go"), []byte("DECL function Alpha\n"), 0o600))
+	mgr := NewManager(Host{DirPath: func() (string, error) { return dbDir, nil }})
+	q := Query{
+		ProjectID: "p", RootID: "r", RootPath: rootDir,
+		Scope:      Scope{HumanAudience: true, IncludeHidden: true},
+		Extractor:  stubWatchExtractor{},
+		WatchState: func(context.Context) WatchProof { return WatchProof{Valid: true, Generation: 1} },
+	}
+	res, err := mgr.Enumerate(ctx, "k", q)
+	testutil.FailErr(t, "warm enumerate", err)
+	if res.Incomplete || len(res.Rows) != 1 {
+		t.Fatalf("warm enumerate = incomplete:%v rows:%d", res.Incomplete, len(res.Rows))
+	}
+	store, err := mgr.StoreFor(ctx, "k", "p", "r", rootDir)
+	testutil.FailErr(t, "store", err)
+	before := store.dirtySnapshots.Load()
+	for range 5 {
+		res, err = mgr.Enumerate(ctx, "k", q)
+		testutil.FailErr(t, "covered enumerate", err)
+		if res.Incomplete || len(res.Rows) != 1 || res.TreeWalks != 0 {
+			t.Fatalf("covered enumerate = incomplete:%v rows:%d walks:%d", res.Incomplete, len(res.Rows), res.TreeWalks)
+		}
+	}
+	if got := store.dirtySnapshots.Load(); got != before {
+		t.Fatalf("covered lookups copied dirty maps %d times, want 0", got-before)
 	}
 }

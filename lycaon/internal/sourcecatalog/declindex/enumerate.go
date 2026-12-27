@@ -153,9 +153,9 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	}
 	defer releaseDB()
 
-	// Snapshot invalidation sequence WITHOUT consuming it; consumption occurs
-	// only after successful publication of the affected paths/scope.
-	dirty := store.snapshotDirty()
+	// Record only the scalar invalidation sequence before opening a clean index;
+	// copy the dirty/verified maps only if coverage does not answer this lookup.
+	seqBeforeOpen := store.currentInvalidationSeq()
 
 	// Check pinned catalog coverage first to avoid whole-tree rediscovery on warm lookups.
 	var (
@@ -187,6 +187,14 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 			IncompleteReasons: []IncompleteReason{reason},
 			ParserVersion:     parserVersion,
 		}, nil
+	}
+
+	// Snapshot invalidation state WITHOUT consuming it; consumption occurs
+	// only after successful publication of the affected paths/scope.
+	dirty := store.snapshotDirty()
+	settleSeq := dirty.seq
+	if catalogClean && seqBeforeOpen < settleSeq {
+		settleSeq = seqBeforeOpen
 	}
 
 	// Discover the broad authoritative file set (HumanAudience, IncludeHidden=true)
@@ -260,7 +268,7 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 	priorDiscoveryIncomplete := discoveryIncomplete
 	revision, filesScanned, reused, prePublishErrors, discoveryIncomplete, incompleteReasons, err := m.reconcileStore(
 		ctx, db, store, osRoot, opener, req, extractor, parserVersion, meta.revision,
-		dirty, restrictedCaller, subtree, resolvedSubtree,
+		dirty, settleSeq, restrictedCaller, subtree, resolvedSubtree,
 		broadFiles, broadSet, admittedSet, draftPaths,
 		discoveryErrors, discoveryIncomplete, incompleteReasons,
 	)
@@ -274,6 +282,16 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 			Incomplete:        true,
 			IncompleteReasons: incompleteReasons,
 		}, err
+	}
+
+	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(prePublishErrors))
+	allDiscErrors = append(allDiscErrors, discoveryErrors...)
+	allDiscErrors = append(allDiscErrors, prePublishErrors...)
+
+	wholeFolder := subtree == "." && resolvedSubtree == "." && (catalogClean || (!restrictedCaller && !skippedByAdmits))
+	if wholeFolder && (!priorDiscoveryIncomplete || len(discoveryErrors) > 0) &&
+		!store.IsRetired() && !m.isRootFenced(req.ProjectID, store.rootPath) {
+		store.settleAbsentPaths(broadSet, allDiscErrors, settleSeq)
 	}
 
 	if proof.valid() && !priorDiscoveryIncomplete &&
@@ -292,16 +310,13 @@ func (m *Manager) enumerateStore(ctx context.Context, store *Store, req Query, e
 				}
 			}
 			store.recordCoverage(coverageSnapshot{
-				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: dirty.seq,
+				proof: proof, parserVersion: parserVersion, revision: revision, verifiedSeq: settleSeq,
 				verifiedScope: req.Scope.Mask(),
 				owedReads:     owedReads,
 			})
 		}
 	}
 
-	allDiscErrors := make([]DeclarationFileError, 0, len(discoveryErrors)+len(prePublishErrors))
-	allDiscErrors = append(allDiscErrors, discoveryErrors...)
-	allDiscErrors = append(allDiscErrors, prePublishErrors...)
 	res, err := finalizeResult(
 		ctx, db, store, req, extractor, parserVersion, revision, len(broadFiles),
 		resolvedSubtree, drafts, draftPaths, admittedSet, allDiscErrors,
@@ -322,6 +337,7 @@ func (m *Manager) reconcileStore(
 	parserVersion string,
 	revision uint64,
 	dirty dirtySnapshot,
+	settleSeq uint64,
 	restrictedCaller bool,
 	subtree string,
 	resolvedSubtree string,
@@ -352,7 +368,7 @@ func (m *Manager) reconcileStore(
 			return revision, 0, 0, nil, discoveryIncomplete, incompleteReasons, tErr
 		}
 		revision = rev
-		store.markPathsCleaned(published, dirty.seq)
+		store.markPathsDeleted(published, settleSeq)
 		for _, p := range published {
 			delete(existing, p)
 		}
@@ -365,7 +381,7 @@ func (m *Manager) reconcileStore(
 	var prePublishErrors []DeclarationFileError
 	if len(stale) > 0 {
 		scanned, rev, pubErrs, pubReasons, scanErr := scanBatches(
-			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, dirty.seq, len(existing) == 0,
+			ctx, m, store, osRoot, opener, db, parserVersion, scanGen, settleSeq, len(existing) == 0,
 			req.Boundary.Path, req.Scope, req.Admits, req.AdmitsDir, extractor, stale, batchSize, maxBytes, req.BackgroundWarm,
 		)
 		filesScanned = scanned

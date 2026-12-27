@@ -463,7 +463,8 @@ type Store struct {
 
 	// genSeq issues strictly monotonic write generations so an older scan
 	// finishing last can never overwrite rows published by a newer scan.
-	genSeq atomic.Uint64
+	genSeq         atomic.Uint64
+	dirtySnapshots atomic.Int64
 
 	mu              sync.Mutex
 	retired         bool
@@ -566,9 +567,17 @@ func (d dirtySnapshot) verifiedSeq(rel string) uint64 {
 	return d.verifiedPathSeq[rel]
 }
 
+func (s *Store) currentInvalidationSeq() uint64 {
+	s.mu.Lock()
+	seq := s.invalidationSeq
+	s.mu.Unlock()
+	return seq
+}
+
 // snapshotDirty reads the current invalidation state WITHOUT consuming it.
 // Consumption happens only after a successful commit for the verified paths/scope.
 func (s *Store) snapshotDirty() dirtySnapshot {
+	s.dirtySnapshots.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var copyMap map[string]uint64
@@ -626,6 +635,55 @@ func (s *Store) markPathsCleaned(paths []string, verifiedSeq uint64) {
 		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
 			delete(s.dirtyPathSeq, p)
 		}
+	}
+}
+
+// markPathsDeleted drops verifiedPathSeq entries for deleted files and prunes
+// dirtyPathSeq entries satisfied by verifiedSeq.
+func (s *Store) markPathsDeleted(paths []string, verifiedSeq uint64) {
+	if len(paths) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range paths {
+		delete(s.verifiedPathSeq, p)
+		if cur, ok := s.dirtyPathSeq[p]; ok && cur <= verifiedSeq {
+			delete(s.dirtyPathSeq, p)
+		}
+	}
+}
+
+// settleAbsentPaths prunes dirtyPathSeq and verifiedPathSeq entries for paths
+// absent from a complete whole-folder scan up to verifiedSeq, preserving newer
+// invalidations (> verifiedSeq) and unsettled/unreadable paths.
+func (s *Store) settleAbsentPaths(present map[string]struct{}, unsettled []DeclarationFileError, verifiedSeq uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for p, seq := range s.dirtyPathSeq {
+		if seq > verifiedSeq {
+			continue
+		}
+		if _, found := present[p]; found {
+			continue
+		}
+		if pathUnsettled(p, unsettled) {
+			continue
+		}
+		delete(s.dirtyPathSeq, p)
+		delete(s.verifiedPathSeq, p)
+	}
+	for p := range s.verifiedPathSeq {
+		if _, found := present[p]; found {
+			continue
+		}
+		if pathUnsettled(p, unsettled) {
+			continue
+		}
+		if cur, ok := s.dirtyPathSeq[p]; ok && cur > verifiedSeq {
+			continue
+		}
+		delete(s.verifiedPathSeq, p)
 	}
 }
 
