@@ -193,7 +193,15 @@ func (q jobLister) ReadTask(_ context.Context, id string) (*api.WorkerTask, bool
 	return task, found, nil
 }
 
-func (jobLister) Get(string) (*api.WorkerTask, bool) { return nil, false }
+func (j jobLister) Get(id string) (*api.WorkerTask, bool) {
+	for _, task := range j.tasks {
+		if task.ID == id {
+			return &task, true
+		}
+	}
+	return nil, false
+}
+
 func TestCloseoutEvidenceListsDispatchedLegsSinceTheIntent(t *testing.T) {
 	st := storetest.New(t, "project-1")
 	mgr := NewHost(st, Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)

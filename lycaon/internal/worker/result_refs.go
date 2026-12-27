@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lycaon/lycaon/pkg/api"
-
+	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/pkg/api"
 )
 
 // JobNamer names the worker and result a job belongs to.
@@ -62,24 +62,65 @@ func overlayHandles(ctx context.Context, refs JobNamer, jobIDs []string) []strin
 	return out
 }
 
-// nameOverlaps names the sibling and stacked results a merge result refers to by
-// their handles. Rows are copied first: the promotion cache keeps their jobs.
-func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeResult) {
-	if s == nil || out == nil {
-		return
-	}
-	out.OverlapOverlayIDs = overlayHandles(ctx, s.Names, out.OverlapJobIDs)
-	out.PromoteAfter = overlayHandles(ctx, s.Names, out.PromoteAfter)
-	out.BlockedBy = overlayHandles(ctx, s.Names, out.BlockedBy)
-	out.PathStatus = slices.Clone(out.PathStatus)
-	for i := range out.PathStatus {
-		out.PathStatus[i].PromoteAfter = overlayHandles(ctx, s.Names, out.PathStatus[i].PromoteAfter)
-		out.PathStatus[i].BlockedBy = overlayHandles(ctx, s.Names, out.PathStatus[i].BlockedBy)
-	}
-	out.Rebased = slices.Clone(out.Rebased)
-	for i := range out.Rebased {
-		if handles := overlayHandles(ctx, s.Names, []string{out.Rebased[i].OverlayID}); len(handles) == 1 {
-			out.Rebased[i].OverlayID = handles[0]
+// A job may appear on many paths and in several lists. Resolve its handle
+// once so every projection reports the same missing evidence.
+type resultHandles map[string]string
+
+func (h resultHandles) named(ids []string) []string {
+	var results []string
+	for _, id := range ids {
+		if handle := h[id]; handle != "" {
+			results = append(results, handle)
 		}
 	}
+	return results
+}
+
+func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMergeResult) resultHandles {
+	var children []string
+	for _, child := range out.Rebased {
+		children = append(children, child.OverlayID)
+	}
+	ids := idset.UnionSorted(out.OverlapJobIDs, out.UnreadSiblingJobIDs, children)
+	handles := make(resultHandles, len(ids))
+	for _, id := range ids {
+		if s.Names != nil {
+			names, ok, err := s.Names.NamesByJob(ctx, id)
+			if err == nil && ok {
+				handles[id] = names.Handle
+			}
+		}
+		if handles[id] == "" {
+			out.UnreadSiblingJobIDs = append(out.UnreadSiblingJobIDs, id)
+		}
+	}
+	if len(out.UnreadSiblingJobIDs) > 0 && out.SiblingsUnread == nil {
+		unread := idset.UnionSorted(nil, out.UnreadSiblingJobIDs)
+		results := handles.named(unread)
+		out.SiblingsUnread = &api.WorkerSiblingsUnread{Results: results, Omitted: len(unread) - len(results)}
+	}
+	return handles
+}
+
+func (handles resultHandles) nameOverlaps(out *api.WorkerMergeResult) {
+	out.OverlapOverlayIDs = handles.named(out.OverlapJobIDs)
+	out.PromoteAfter = handles.named(out.PromoteAfter)
+	out.BlockedBy = handles.named(out.BlockedBy)
+	out.PathStatus = slices.Clone(out.PathStatus)
+	for i := range out.PathStatus {
+		row := &out.PathStatus[i]
+		row.PromoteAfter = handles.named(row.PromoteAfter)
+		row.BlockedBy = handles.named(row.BlockedBy)
+	}
+	for i := range out.Conflicts {
+		out.Conflicts[i].OverlapWorkerIDs = handles.named(out.Conflicts[i].OverlapWorkerIDs)
+	}
+	var rebased []api.OverlayRebaseOutcome
+	for _, child := range out.Rebased {
+		if handle := handles[child.OverlayID]; handle != "" {
+			child.OverlayID = handle
+			rebased = append(rebased, child)
+		}
+	}
+	out.Rebased = rebased
 }

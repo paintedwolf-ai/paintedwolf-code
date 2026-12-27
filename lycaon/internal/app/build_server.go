@@ -351,13 +351,11 @@ func wireSourceEditing(b *serveBuilder, deps *api.Dependencies) error {
 		return err
 	}
 	b.events.Agents.SetAnchors(presenceAnchors{service: editorDocuments})
-	b.events.Agents.SetDrafts(presenceDrafts{projects: b.storage.Projects, documents: editorDocuments,
-		tasks: func(jobID string) (*wire.WorkerTask, bool) {
-			if b.workerRuntime == nil || b.workerRuntime.Tasks == nil {
-				return nil, false
-			}
-			return b.workerRuntime.Tasks.Get(jobID)
-		}})
+	drafts := presenceDrafts{projects: b.storage.Projects, documents: editorDocuments}
+	if b.workerRuntime != nil && b.workerRuntime.Tasks != nil {
+		drafts.readTask = b.workerRuntime.Tasks.ReadTask
+	}
+	b.events.Agents.SetDrafts(drafts)
 	if err := b.registerRecovery(bootrecovery.Entry{
 		// Presence starts empty; drafts awaiting promotion outlive it.
 		Name: "agent-presence-worker-drafts", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,

@@ -64,11 +64,10 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 	if err != nil {
 		return Facts{}, err
 	}
-	// Rounds without changes leave the lane as it was, so the latest round
-	// with a checkpoint decides it.
+	// The last file result governs the lane, including pending work from an upgrade.
 	last := -1
 	for i := len(rounds) - 1; i >= 0; i-- {
-		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].CheckpointID != "" {
+		if rounds[i].SettledAt != "" && rounds[i].ResultID != "" && rounds[i].FileResult {
 			last = i
 			break
 		}
@@ -110,7 +109,7 @@ func (s *Service) FactsFor(ctx context.Context, state LaneState, checkpoints Che
 func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, base string) (string, error) {
 	for i := len(earlier) - 1; i >= 0; i-- {
 		r := earlier[i]
-		if r.CheckpointID == "" {
+		if !r.FileResult {
 			continue
 		}
 		switch ChangeState(changes[r.ResultID]) {
@@ -118,7 +117,10 @@ func checkpointBefore(earlier []workerrecords.Round, changes map[string]string, 
 			return "", nil
 		case ChangeRejected:
 		case ChangeNone, ChangeShelved:
-			return r.CheckpointID, nil
+			if id := r.SealedCheckpoint(); id != "" {
+				return id, nil
+			}
+			return "", fmt.Errorf("%w: no sealed base for %s", ErrHandleStale, r.ResultID)
 		default:
 			return "", fmt.Errorf("unknown change disposition %q", changes[r.ResultID])
 		}

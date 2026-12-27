@@ -33,7 +33,10 @@ type Round struct {
 	CreatedAt           string `json:"created_at"`
 	SettledAt           string `json:"settled_at,omitempty"`
 	// CheckpointID is what the round published; a result handle resolves to it.
-	CheckpointID       string `json:"checkpoint_id,omitempty"`
+	CheckpointID string `json:"checkpoint_id,omitempty"`
+	changed      sql.NullBool
+	// FileResult includes earlier work waiting for a decision even when its history is unknown.
+	FileResult         bool `json:"-"`
 	legacyFolderOwners sql.NullInt64
 	startCheckpointID  sql.NullString
 	// ResultID is the round's immutable result once its job settled.
@@ -83,14 +86,13 @@ func (r Round) PublishedCheckpoint(folderID string) (string, error) {
 	if err := r.checkFolderOwnership(); err != nil {
 		return "", err
 	}
-	switch {
-	case r.CheckpointID != "":
-		return r.CheckpointID, nil
-	case r.legacyFolderOwners.Valid:
-		return folderID, nil
-	default:
-		return "", fmt.Errorf("worker round %s settled without a checkpoint", r.JobID)
+	if id := r.SealedCheckpoint(); id != "" {
+		return id, nil
 	}
+	if r.legacyFolderOwners.Valid {
+		return folderID, nil
+	}
+	return "", fmt.Errorf("worker round %s settled without a checkpoint", r.JobID)
 }
 
 func roundFromRow(r db.WorkerRounds) Round {
@@ -100,6 +102,28 @@ func roundFromRow(r db.WorkerRounds) Round {
 		ExecutionTarget: r.ExecutionTarget, ReviewSubject: r.ReviewSubjectJson,
 		CreatedAt: r.CreatedAt, SettledAt: r.SettledAt.String, CheckpointID: r.CheckpointID.String, legacyFolderOwners: r.LegacyFolderOwners, startCheckpointID: r.StartCheckpointID, Brief: r.Brief,
 	}
+}
+
+// Changed reports what was recorded, independently of a pending decision.
+func (r Round) Changed() *bool {
+	if !r.changed.Valid {
+		return nil
+	}
+	return &r.changed.Bool
+}
+
+// SealedCheckpoint identifies an immutable publication for review or stacking.
+// A folder retained from an earlier version does not establish one.
+func (r Round) SealedCheckpoint() string { return r.CheckpointID }
+
+func resultRound(r db.ListWorkerRoundsRow) Round {
+	round := roundFromRow(db.WorkerRounds{
+		WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
+		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
+		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
+	})
+	round.ResultID, round.changed, round.FileResult = r.ResultID, r.Changed, r.FileResult
+	return round
 }
 
 // RoundSpec admits a round on a job. The instruction range names the
@@ -309,12 +333,7 @@ func listRounds(ctx context.Context, q *db.Queries, workerID string) ([]Round, e
 	}
 	out := make([]Round, 0, len(rows))
 	for _, r := range rows {
-		round := roundFromRow(db.WorkerRounds{
-			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
-			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
-		})
-		round.ResultID = r.ResultID
+		round := resultRound(r)
 		out = append(out, round)
 	}
 	return out, nil
@@ -467,14 +486,14 @@ func (s *Store) StartRound(ctx context.Context, actor Actor, op Op, workerID str
 // RoundByJob finds the round a job runs, for the host paths that run and
 // settle jobs. ok is false for a job that runs no worker round.
 func (s *Store) RoundByJob(ctx context.Context, jobID string) (Round, bool, error) {
-	r, err := s.q.GetWorkerRoundByJob(ctx, strings.TrimSpace(jobID))
+	r, err := s.q.ReadWorkerRoundByJob(ctx, strings.TrimSpace(jobID))
 	if db.IsNoRows(err) {
 		return Round{}, false, nil
 	}
 	if err != nil {
 		return Round{}, false, err
 	}
-	return roundFromRow(r), true, nil
+	return resultRound(db.ListWorkerRoundsRow(r)), true, nil
 }
 
 // LatestRoundJob is the job of the latest round of the worker that ran jobID,
@@ -540,12 +559,7 @@ func (s *Store) RoundsBefore(ctx context.Context, actor Actor, workerID string, 
 	}
 	out := make([]Round, 0, len(rows))
 	for _, r := range rows {
-		round := roundFromRow(db.WorkerRounds{
-			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
-			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
-		})
-		round.ResultID = r.ResultID
+		round := resultRound(db.ListWorkerRoundsRow(r))
 		out = append(out, round)
 	}
 	return out, nil
@@ -576,7 +590,7 @@ func latestSettledResult(ctx context.Context, q *db.Queries, workerID string) (R
 		InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
 		OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
 	})
-	round.ResultID = r.ResultID
+	round.ResultID, round.changed, round.FileResult = r.ResultID, r.Changed, r.FileResult
 	disp := Disposition{ResultID: r.ResultID, WorkerID: r.WorkerID, ChangeState: r.ChangeState, AccountedAt: r.AccountedAt}
 	if r.ChangeState == ChangeShelved {
 		dRow, err := q.GetWorkerResultDisposition(ctx, r.ResultID)
@@ -635,12 +649,7 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}
 	if len(latestRows) > 0 {
 		r := latestRows[0]
-		round := roundFromRow(db.WorkerRounds{
-			WorkerID: r.WorkerID, Ordinal: r.Ordinal, JobID: r.JobID, InstructionFirstSeq: r.InstructionFirstSeq,
-			InstructionLastSeq: r.InstructionLastSeq, ExecutionTarget: r.ExecutionTarget, ReviewSubjectJson: r.ReviewSubjectJson,
-			OperationID: r.OperationID, CreatedAt: r.CreatedAt, SettledAt: r.SettledAt, CheckpointID: r.CheckpointID, LegacyFolderOwners: r.LegacyFolderOwners, StartCheckpointID: r.StartCheckpointID, Brief: r.Brief,
-		})
-		round.ResultID = r.ResultID
+		round := resultRound(db.ListWorkerRoundsRow(r))
 		out.LatestRound = &round
 	}
 	if resRound, resDisp, ok, err := latestSettledResult(ctx, s.q, w.ID); err != nil {
@@ -654,7 +663,8 @@ func (s *Store) ReadStateSummary(ctx context.Context, actor Actor, workerID stri
 	}); err == nil {
 		out.LatestChangedSettled = &Round{
 			WorkerID: w.ID, Ordinal: changed.Ordinal, JobID: changed.JobID,
-			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: "present",
+			ResultID: changed.ResultID, SettledAt: changed.SettledAt, CheckpointID: changed.CheckpointID.String,
+			legacyFolderOwners: changed.LegacyFolderOwners, changed: changed.Changed, FileResult: changed.FileResult,
 		}
 		out.LatestChangedDisp = Disposition{ResultID: changed.ResultID, WorkerID: w.ID, ChangeState: changed.ChangeState}
 	} else if !db.IsNoRows(err) {

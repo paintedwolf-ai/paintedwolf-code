@@ -76,7 +76,17 @@ func DataDir(t testing.TB, database db.DBTX) string {
 // RecordBranch writes the topology that inspection reloads after capture.
 func RecordBranch(t testing.TB, rootID, project, branch string) {
 	t.Helper()
-	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: []workspace.JobMetaRoot{{ID: rootID, Label: "root", Path: project, IsPrimary: true}}}))
+	RecordRoots(t, branch, []projectroot.RootRef{{ID: rootID, Label: "root", Path: project, IsPrimary: true}})
+}
+
+// RecordRoots records the topology of a completed worker folder.
+func RecordRoots(t testing.TB, branch string, roots []projectroot.RootRef) {
+	t.Helper()
+	var meta []workspace.JobMetaRoot
+	for _, root := range roots {
+		meta = append(meta, workspace.JobMetaRoot{ID: root.ID, Label: root.Label, Path: root.Path, IsPrimary: root.IsPrimary})
+	}
+	testutil.FailErr(t, "record branch topology", workspace.WriteJobMeta(enginepaths.MetaDirForBranchRoot(branch), workspace.JobMeta{SnapshotComplete: true, Roots: meta}))
 }
 
 // SettledPreparation represents an interrupted start after runtime recovery.

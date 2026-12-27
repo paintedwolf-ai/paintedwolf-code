@@ -144,7 +144,7 @@ func dedupeSortedStrings(in []string) []string {
 	return compact
 }
 
-// ClearPromotePathStatus drops cached path status when a job fully merges or aborts.
+// ClearPromotePathStatus drops path advice and the whole preview before a partial update or on settlement.
 func (m *Service) ClearPromotePathStatus(sessionID, jobID string) {
 	if m == nil {
 		return

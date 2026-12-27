@@ -78,7 +78,7 @@ func (s Snapshot) LatestChanged() (workerrecords.Round, bool) {
 		return *s.LatestChangedSettled, true
 	}
 	for i := len(s.Rounds) - 1; i >= 0; i-- {
-		if s.Rounds[i].SettledAt != "" && s.Rounds[i].CheckpointID != "" && s.Rounds[i].ResultID != "" {
+		if s.Rounds[i].SettledAt != "" && s.Rounds[i].FileResult && s.Rounds[i].ResultID != "" {
 			return s.Rounds[i], true
 		}
 	}
@@ -120,7 +120,7 @@ func (r Reader) Read(ctx context.Context, actor workerrecords.Actor, w workerrec
 		if api.WorkerTaskLegStatus(job) == string(api.CompletionLegStatusComplete) && d.AccountedAt == "" {
 			f.UnaccountedComplete = true
 		}
-		if round.CheckpointID != "" {
+		if round.FileResult {
 			switch d.ChangeState {
 			case "":
 				f.OpenChanges = true
