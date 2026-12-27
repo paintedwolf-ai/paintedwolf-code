@@ -553,7 +553,15 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			default:
 				invoke("first")
 			}
+			var checkErr error
+			f.queue.SetRoundDeliveryHooks(func(_ context.Context, _ *api.WorkerTask, _ string, _ bool, _ string, changes RoundChanges, _ *api.WorkerChangeReport) string {
+				checkErr = changes.CheckErr
+				return ""
+			}, nil)
 			got := f.settleEditedRound(t, task, tc.end, tc.fault)
+			if (checkErr != nil) != (tc.checks == "unreadable") {
+				t.Fatalf("check history error at delivery = %v", checkErr)
+			}
 			report := got.Result.ChangeReport
 			revision, digest := "", ""
 			wantSurveys := 0

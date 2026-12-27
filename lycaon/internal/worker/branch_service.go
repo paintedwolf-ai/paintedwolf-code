@@ -22,7 +22,7 @@ type BranchService struct {
 	projects        ProjectStore
 	baselines       *workspacebaseline.Store
 	lanes           *WorkerLanes
-	settledChecks   func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string)
+	settledChecks   func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string, error)
 }
 
 func (b *BranchService) decorateTask(task *api.WorkerTask) {
@@ -39,7 +39,7 @@ func (b *BranchService) rootRefs(ctx context.Context, task *api.WorkerTask) []pr
 }
 
 // SetSettledChecks binds the verification reader used before releasing the branch.
-func (b *BranchService) SetSettledChecks(read func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string)) {
+func (b *BranchService) SetSettledChecks(read func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string, error)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.settledChecks = read

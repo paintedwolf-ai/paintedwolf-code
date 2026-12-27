@@ -20,6 +20,7 @@ import (
 type RoundChanges struct {
 	Paths    []string
 	Err      error
+	CheckErr error
 	observed bool
 	changed  *api.ChangedPathSummary
 	source   workercompletion.SourceRevision
@@ -68,7 +69,7 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, 
 		read := b.settledChecks
 		b.mu.Unlock()
 		if read != nil {
-			result.source, result.checkIDs = read(ctx, task)
+			result.source, result.checkIDs, result.CheckErr = read(ctx, task)
 		}
 	}
 	return result
