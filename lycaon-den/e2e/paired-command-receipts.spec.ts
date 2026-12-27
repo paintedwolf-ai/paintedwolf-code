@@ -99,6 +99,15 @@ for (const scenario of ["read", "save", "stopped", "file"] as const) {
           await finish("Saved the title.");
         }
         await start(prompts[scenario]);
+        let progress: string | undefined;
+        if (scenario === "file") {
+          await driver.loadTools("update_progress");
+          const raw = await driver.completed(await driver.invoke("update_progress", {
+            replace: [{ label: "Write the saved title to reading-list.txt" }],
+          }));
+          [progress] = (JSON.parse(raw) as { added_item_ids: string[] }).added_item_ids;
+          expect(progress).toBeTruthy();
+        }
         const id = await driver.invoke("command", { command: commands[scenario] });
         const result = async () => {
           const body = await apiJson<{ messages: Message[] }>(request, "GET", `/v1/sessions/${session}/messages`);
@@ -111,7 +120,14 @@ for (const scenario of ["read", "save", "stopped", "file"] as const) {
         if (!receipt || receipt.status_code === undefined) throw new Error("Missing settled command receipt for " + label);
         writeFileSync(path.join(dir, label + "-receipt.json"), JSON.stringify(receipt, null, 2));
         const live = await capture(page, dir, label + "-live", id);
-        await finish(scenario === "stopped" ? "The check failed." : "The command finished.", turn);
+        if (progress && receipt.status_code === 0) {
+          await driver.completed(await driver.invoke("update_progress", {
+            update: [{ id: progress, state: "done" }],
+          }));
+          await finish("The command finished.");
+        } else {
+          await finish(scenario === "stopped" ? "The check failed." : "The command finished.", turn);
+        }
         await page.reload();
         await waitHarnessConnected(page);
         if (await settledChatSessionId(page) !== session) await openSessionRow(page, session);
