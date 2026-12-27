@@ -23,6 +23,7 @@ type analysis struct {
 	goFunctions    map[goFunction][]binding
 	missingModules map[namespace]bool
 	missingPaths   map[string]bool
+	missingLangs   map[string]bool
 	incomplete     bool
 	packages       map[namespace][]binding
 	omissions      []omission
@@ -74,8 +75,14 @@ func (a *analysis) exclude(f File) {
 	if a.missingPaths == nil {
 		a.missingPaths = map[string]bool{}
 	}
+	if a.missingLangs == nil {
+		a.missingLangs = map[string]bool{}
+	}
 	if f.Path != "" {
 		a.missingPaths[f.Path] = true
+	}
+	if f.Lang != "" {
+		a.missingLangs[f.Lang] = true
 	}
 	for _, name := range a.moduleIndex.omittedModuleNames(f) {
 		a.missingModules[moduleKey(f.Lang, name)] = true

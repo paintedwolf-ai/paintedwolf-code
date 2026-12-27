@@ -134,7 +134,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if d.analysis.incomplete || d.analysis.missingModules[namespace{"go", d.module}] {
+			if _, complete := d.analysis.moduleOrigins("go", d.module); !complete {
 				return nil, "incomplete_package"
 			}
 			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]
@@ -159,11 +159,11 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 				}
 				return nil, "import_binding"
 			}
-			if d.unit.file.Lang == "python" && (!imp.complete || len(imp.origins) > 1) {
-				return nil, "ambiguous_import"
-			}
 			if has("javascript typescript", d.unit.file.Lang) {
 				return d.analysis.webOrigin(imp, name)
+			}
+			if !imp.complete || (d.unit.file.Lang == "python" && len(imp.origins) > 1) {
+				return nil, "ambiguous_import"
 			}
 			var found []binding
 			for _, origin := range imp.origins {
