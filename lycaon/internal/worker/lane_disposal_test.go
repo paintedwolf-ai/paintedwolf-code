@@ -183,6 +183,16 @@ func (recoveryRenderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	return api.WorkerFailure{Message: missing.Folder}
 }
 
+func newSettlementFixture(t *testing.T) *layeredWorkerFixture {
+	t.Helper()
+	selector := platform.NewSelector(platform.Config{})
+	selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
+		return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
+	}
+	selector.Confinement = nil
+	return newLayeredWorkerFixture(t, selector)
+}
+
 func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	for _, end := range []api.WorkerStatus{api.WorkerStatusFailed, api.WorkerStatusCanceled, api.WorkerStatusComplete} {
 		faults := []string{"none", "save", "round", "both", "missing", "changed"}
@@ -192,12 +202,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 		for _, fault := range faults {
 			t.Run(string(end)+"/"+fault, func(t *testing.T) {
 				ctx := t.Context()
-				selector := platform.NewSelector(platform.Config{})
-				selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
-					return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
-				}
-				selector.Confinement = nil
-				f := newLayeredWorkerFixture(t, selector)
+				f := newSettlementFixture(t)
 				task := f.claim(t)
 				q := f.queue
 				q.SetFailureRenderer(recoveryRenderer{})
@@ -461,12 +466,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 	} {
 		t.Run(string(tc.end)+"/"+tc.checks+"/"+tc.fault, func(t *testing.T) {
 			ctx := t.Context()
-			selector := platform.NewSelector(platform.Config{})
-			selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
-				return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
-			}
-			selector.Confinement = nil
-			f := newLayeredWorkerFixture(t, selector)
+			f := newSettlementFixture(t)
 			repos := store.NewSQL(f.db)
 			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
 			host.Workers.Summaries.SetTasks(f.queue.reads)
