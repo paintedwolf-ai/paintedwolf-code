@@ -307,6 +307,7 @@ func (m *Children) invokeChild(
 			enterErr = m.Phases.PhaseEnterHook(ctx, &workflowphases.RunContext{
 				SessionID:       childRun.SessionID,
 				RunID:           childRun.ID,
+				Revision:        childRun.Revision,
 				WorkflowID:      childRun.WorkflowID,
 				WorkflowVersion: childRun.WorkflowVersion,
 				Phase:           childRun.CurrentPhase,

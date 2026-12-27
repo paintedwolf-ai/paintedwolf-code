@@ -51,6 +51,7 @@ func (m *Service) ActivateInitial(ctx context.Context, run *api.WorkflowRun, man
 			if err := m.PhaseEnterHook(ctx, &RunContext{
 				SessionID:       run.SessionID,
 				RunID:           run.ID,
+				Revision:        run.Revision,
 				WorkflowID:      run.WorkflowID,
 				WorkflowVersion: run.WorkflowVersion,
 				Phase:           run.CurrentPhase,

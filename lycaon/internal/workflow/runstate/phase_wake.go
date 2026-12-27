@@ -88,3 +88,17 @@ func PhaseWakeFromVars(vars map[string]any, run *api.WorkflowRun) PhaseWakeRecor
 		PreviousPhase: phase,
 	}
 }
+
+// CarryPhaseWakeRevision preserves a committed phase-entry wake record when
+// phase-entry bookkeeping updates vars in the same phase before delivery.
+func CarryPhaseWakeRevision(vars map[string]any, run *api.WorkflowRun) map[string]any {
+	if run == nil {
+		return vars
+	}
+	rec := PhaseWakeFromVars(vars, run)
+	if rec.Revision != run.Revision || rec.Kind == "" || strings.TrimSpace(rec.Phase) != strings.TrimSpace(run.CurrentPhase) {
+		return vars
+	}
+	rec.Revision = run.Revision + 1
+	return StampPhaseWake(vars, rec)
+}

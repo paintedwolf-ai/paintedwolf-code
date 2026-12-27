@@ -106,9 +106,18 @@ func (m *Obligations) stampObligationFailed(ctx context.Context, run *api.Workfl
 		"status": api.ObligationStatusFailed,
 		"error":  strings.TrimSpace(cause.Error()),
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, _ *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
-		return runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary), true, nil
+	expectedRev := run.Revision
+	updated, err := m.Vars.Stamp(ctx, run.ID, func(_ context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if expectedRev > 0 && current.Revision != expectedRev {
+			return vars, false, nil
+		}
+		vars = runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+kind, summary)
+		vars = runstate.CarryPhaseWakeRevision(vars, current)
+		return vars, true, nil
 	})
+	if err == nil && updated != nil && (expectedRev == 0 || updated.Revision == expectedRev+1) {
+		*run = *updated
+	}
 	return err
 }
 
@@ -117,14 +126,18 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 	if m == nil || run == nil || !def.HasOnEnterObligations() {
 		return nil
 	}
-	_, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, run *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+	expectedRev := run.Revision
+	updated, err := m.Vars.Stamp(ctx, run.ID, func(ctx context.Context, current *api.WorkflowRun, vars map[string]any) (map[string]any, bool, error) {
+		if expectedRev > 0 && current.Revision != expectedRev {
+			return vars, false, nil
+		}
 		changed := false
 		for _, ob := range def.OnEnter.Obligations {
 			kind := m.Kinds[ob.Kind]
 			if kind == nil {
 				continue
 			}
-			status, err := kind.Status(ctx, run.ID, def.ID)
+			status, err := kind.Status(ctx, current.ID, def.ID)
 			if err != nil {
 				return nil, false, err
 			}
@@ -136,8 +149,14 @@ func (m *Obligations) stampObligationVars(ctx context.Context, run *api.Workflow
 			vars = runstate.SetHostVar(vars, runstate.ObligationsVarKey+"."+ob.Kind, summary)
 			changed = true
 		}
+		if changed {
+			vars = runstate.CarryPhaseWakeRevision(vars, current)
+		}
 		return vars, changed, nil
 	})
+	if err == nil && updated != nil && (expectedRev == 0 || updated.Revision == expectedRev+1) {
+		*run = *updated
+	}
 	return err
 }
 
