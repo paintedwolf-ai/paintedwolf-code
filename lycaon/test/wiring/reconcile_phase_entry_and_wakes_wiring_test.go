@@ -725,11 +725,22 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 
 type failOnceObligationRuns struct {
 	runstate.RunsRepository
-	fail *atomic.Bool
-	err  error
+	fail  *atomic.Bool
+	phase string
+	err   error
 }
 
 func (r *failOnceObligationRuns) ActiveBySession(ctx context.Context, sessionID string) (*api.WorkflowRun, error) {
+	if r.phase != "" {
+		run, err := r.RunsRepository.ActiveBySession(ctx, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if run != nil && run.CurrentPhase == r.phase && r.fail.Swap(false) {
+			return nil, r.err
+		}
+		return run, nil
+	}
 	if r.fail.Swap(false) {
 		return nil, r.err
 	}
@@ -940,7 +951,7 @@ func testReplayWakeFireTransition(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, phase: "review", err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
@@ -999,7 +1010,7 @@ func testReplayWakeAdvance(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, phase: "next_phase", err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
@@ -1086,7 +1097,7 @@ func testReplayWakeApprovalAndStop(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, phase: "execute", err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	if _, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest); !errors.Is(err, readErr) {
@@ -1151,12 +1162,13 @@ func testReplayWakeSelfReenter(t *testing.T) {
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "replay-reenter-flow", Version: "1.0.0", Name: "Replay Reenter Flow",
 		Phases:   []string{"work", "done"},
-		Controls: workflowdef.ManifestControls{},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
 				ID: "work", ActivityLabel: "Work", Next: "work",
-				OnEnter:   workflowdef.PhaseOnEnter{PromptCoordinator: true},
-				OnReenter: workflowdef.PhaseOnReenter{InjectKick: "worker.task.finished", ReenterLeg: "reenter-leg:{session_id}"},
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetAuto,
+				OnEnter:            workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				OnReenter:          workflowdef.PhaseOnReenter{InjectKick: "worker.task.finished", ReenterLeg: "reenter-leg:{session_id}"},
 			},
 			{ID: "done", ActivityLabel: "Done", Terminal: true},
 		},
@@ -1169,19 +1181,19 @@ func testReplayWakeSelfReenter(t *testing.T) {
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
-	cmdCtx := runstate.WithExpectedRevision(ctx, run.Revision)
-	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
-	testutil.FailErr(t, "self-reenter Advance", err)
+	reentered, err := h.Workflows.Manager.Phases.TryAutoAdvance(ctx, run.ID)
+	testutil.FailErr(t, "self-reenter TryAutoAdvance", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
 	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil || wakes[0].Anchor != string(anchor.WorkerTaskFinished) {
 		t.Fatalf("self-reenter wakes = %+v, want 1 worker.task.finished reentry wake without PhaseEntryPrompt", wakes)
 	}
-	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
-	testutil.FailErr(t, "repeat self-reenter Advance", err)
+	// Recovery/reconcile at the same revision must emit 0 additional wakes.
+	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, reentered.ID)
+	testutil.FailErr(t, "reconcile after self-reenter", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
-		t.Fatalf("wakes after repeat self-reenter = %d, want 1", len(after))
+		t.Fatalf("wakes after reconcile self-reenter = %d, want 1", len(after))
 	}
 }
 
@@ -1215,7 +1227,7 @@ func testReplayWakeResume(t *testing.T) {
 	readErr := errors.New("obligation read failed")
 	var failOnce atomic.Bool
 	failOnce.Store(true)
-	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+	h.Workflows.Manager.Obligations.Runs = &failOnceObligationRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, phase: "work", err: readErr}
 
 	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
 	limits.enabled.Store(true)
