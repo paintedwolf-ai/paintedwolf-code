@@ -556,7 +556,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 	reschedule := true
 	defer func() {
 		l.pendingDrain.Delete(sessionID)
-		if reschedule {
+		if reschedule || !l.HasPendingLoopWakes(sessionID) {
 			l.schedulePendingDrain(ctx, sessionID, postTurnDrain)
 		}
 	}()
@@ -578,7 +578,7 @@ func (l *Nudges) drainPending(ctx context.Context, sessionID string, postTurnDra
 		}
 		pending.postTurnDrain = pending.postTurnDrain || postTurnDrain
 		if !l.Turns.runPromptSync(ctx, sessionID, pending) {
-			reschedule = !l.HasPendingLoopWakes(sessionID)
+			reschedule = false
 			return
 		}
 	}
