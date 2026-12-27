@@ -70,15 +70,19 @@ func (b *BranchService) ClaimWorkerBranch(ctx context.Context, jobID string) (*a
 	} else if pending {
 		return nil, ErrWorkerPrerequisitesPending
 	}
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return nil, ErrWorkerBranchClaimFailed
+	}
+	if kind == api.WorkerWorkspaceKindProject {
+		return task, nil
+	}
 	b.mu.Lock()
 	lanes := b.lanes
 	b.mu.Unlock()
 	round, err := lanes.laneRound(ctx, task)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrWorkerBranchClaimFailed, err)
-	}
-	if !needsOwnWorkspaceView(task, round) {
-		return task, nil
 	}
 	if strings.TrimSpace(task.WorkspaceRoot) != "" {
 		return task, nil
@@ -105,32 +109,12 @@ func (b *BranchService) CheckFolder(ctx context.Context, root string) error {
 	return ws.CheckFolder(ctx, root)
 }
 
-// ReviewsWorker reports a read job that reviews a sealed result: it runs in
-// a view of that result, prepared like a lane.
-func (b *BranchService) ReviewsWorker(ctx context.Context, task *api.WorkerTask) (bool, error) {
-	b.mu.Lock()
-	lanes := b.lanes
-	b.mu.Unlock()
-	round, err := lanes.laneRound(ctx, task)
-	return round != nil && !task.EffectiveScope().IsWrite(), err
-}
-
-// ownsMutableWorkspace reports whether task may leave files of its own behind
-// in a job-owned folder: write-scope jobs or read-only jobs admitted with
-// isolated_workspace.
-func ownsMutableWorkspace(task *api.WorkerTask) bool {
-	return task != nil && (task.EffectiveScope().IsWrite() || task.IsolatedWorkspace)
-}
-
-// needsOwnWorkspaceView reports whether task runs in its own workspace view:
-// jobs that may leave files of their own behind, or jobs with a lane round
-// (such as reviewers).
-func needsOwnWorkspaceView(task *api.WorkerTask, round *workerrecords.Round) bool {
-	return ownsMutableWorkspace(task) || (task != nil && round != nil)
-}
-
 func (b *BranchService) provisionWorkerBranch(ctx context.Context, task *api.WorkerTask, lanes *WorkerLanes, round *workerrecords.Round) error {
-	if !needsOwnWorkspaceView(task, round) {
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return ErrWorkerBranchClaimFailed
+	}
+	if kind == api.WorkerWorkspaceKindProject {
 		return nil
 	}
 	b.mu.Lock()
@@ -233,7 +217,8 @@ func (b *BranchService) bindWorkerBranch(ctx context.Context, task *api.WorkerTa
 			return err
 		}
 	} else {
-		task.WorkerFolders = api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: binding.Root}
+		task.WorkspaceStateRoot = stateRoot
+		task.WorkspaceRoot = binding.Root
 		task.WorkspaceBaselinePath = baselinePath
 	}
 	return nil

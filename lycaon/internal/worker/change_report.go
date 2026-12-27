@@ -37,7 +37,7 @@ func hostCancellationResult(ctx context.Context, task api.WorkerTask, deps Chang
 	// A mutable folder is inspected under the settlement lock. Until that
 	// happens only the receipts are known.
 	var report api.WorkerChangeReport
-	if needsRoundInspection(&task) {
+	if inspect, err := needsRoundInspection(&task); err != nil || inspect {
 		proof := workercompletion.BuildWorkerCompletionProof(deps.messages(ctx, task.ChildSessionID), workercompletion.SourceRevision{})
 		report = api.WorkerChangeReport{
 			MutationTools: proof.MutationTools, SurveyTools: proof.SurveyTools,

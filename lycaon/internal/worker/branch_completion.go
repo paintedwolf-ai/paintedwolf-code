@@ -27,8 +27,12 @@ type RoundChanges struct {
 }
 
 func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, verify bool) RoundChanges {
+	kind, err := roundWorkspaceKind(task)
+	if err != nil {
+		return RoundChanges{Err: err}
+	}
 	root := strings.TrimSpace(task.WorkspaceRoot)
-	if root == "" || !ownsMutableWorkspace(task) {
+	if root == "" || kind != api.WorkerWorkspaceKindOwnFolder {
 		return RoundChanges{}
 	}
 	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath}
@@ -84,8 +88,12 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if err != nil {
 		return branchCompletion{}, err
 	}
+	kind, err := roundWorkspaceKind(task)
+	if err != nil {
+		return branchCompletion{}, err
+	}
 	changes := b.inspectRound(ctx, task, jobComplete)
-	if !ownsMutableWorkspace(task) || !jobComplete {
+	if kind != api.WorkerWorkspaceKindOwnFolder || !jobComplete {
 		return branchCompletion{task: task, changes: changes}, nil
 	}
 	if changes.Err != nil {
@@ -174,15 +182,35 @@ func projectDisconnected(root string) bool {
 	return false
 }
 
-func needsRoundInspection(task *api.WorkerTask) bool {
-	return ownsMutableWorkspace(task) && strings.TrimSpace(task.WorkspaceRoot) != "" && strings.TrimSpace(task.WorkspaceOverlayPath) == ""
+func roundWorkspaceKind(task *api.WorkerTask) (api.WorkerWorkspaceKind, error) {
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return kind, fmt.Errorf("worker %s: workspace kind is unreadable", task.ID)
+	}
+	return kind, nil
+}
+
+func needsRoundInspection(task *api.WorkerTask) (bool, error) {
+	kind, err := roundWorkspaceKind(task)
+	if err != nil {
+		return false, err
+	}
+	return kind == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(task.WorkspaceRoot) != "" && strings.TrimSpace(task.WorkspaceOverlayPath) == "", nil
+}
+
+func holdUnreadableRound(err error) keptChanges {
+	return keptChanges{changes: RoundChanges{Err: err}, unsaved: err, held: true}
 }
 
 func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask, verify bool) keptChanges {
+	inspect, err := needsRoundInspection(task)
+	if err != nil {
+		return holdUnreadableRound(err)
+	}
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}
 	}
-	if needsRoundInspection(task) {
+	if inspect {
 		changes := b.inspectRound(ctx, task, verify)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)

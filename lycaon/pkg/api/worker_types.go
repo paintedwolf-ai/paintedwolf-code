@@ -317,11 +317,12 @@ type WorkerSourceCall struct {
 	ArgsDigest string `json:"-"`
 }
 
-// WorkerFolders pairs the physical branch with the installation that owns
-// its records. A branch on a second disk cannot identify that installation.
+// WorkerFolders pairs the physical branch with the installation that holds
+// its records and whether an isolated folder was requested at admission.
 type WorkerFolders struct {
 	WorkspaceStateRoot string `json:"-"`
 	WorkspaceRoot      string `json:"-"`
+	IsolatedWorkspace  bool   `json:"-"`
 }
 
 type WorkerTask struct {
@@ -343,6 +344,7 @@ type WorkerTask struct {
 	ProjectID         string                  `json:"project_id,omitempty"`
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
+	WorkspaceKind     WorkerWorkspaceKind     `json:"workspace_kind,omitempty"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`
@@ -353,11 +355,10 @@ type WorkerTask struct {
 	AgentType         string                  `json:"agent_type"`
 	Status            WorkerStatus            `json:"status"`
 	// HoldReason is a workerstate.HoldReason.
-	HoldReason        string          `json:"-"`
-	IsolatedWorkspace bool            `json:"-"`
-	ExecutionTarget   ExecutionTarget `json:"execution_target,omitempty"`
-	RunnerID          string          `json:"runner_id,omitempty"`
-	ClaimedBy         string          `json:"claimed_by,omitempty"`
+	HoldReason      string          `json:"-"`
+	ExecutionTarget ExecutionTarget `json:"execution_target,omitempty"`
+	RunnerID        string          `json:"runner_id,omitempty"`
+	ClaimedBy       string          `json:"claimed_by,omitempty"`
 	// Claim metadata binds updates to one durable attempt.
 	ClaimToken     string      `json:"-"`
 	Attempt        int         `json:"-"`

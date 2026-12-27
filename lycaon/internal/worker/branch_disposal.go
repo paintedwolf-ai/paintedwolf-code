@@ -101,6 +101,13 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	if holders == 0 {
 		return false, fmt.Errorf("worker folder %s has no owner", ref.Folder)
 	}
+	var task *api.WorkerTask
+	if row.ID != "" {
+		task, err = s.jobs.FromRow(ctx, s.db, row)
+		if err != nil {
+			return false, err
+		}
+	}
 	empty := row.ID != "" && !disposedResult(api.WorkerMergeStatus(row.MergeStatus.String))
 	var reviewCheckpoint string
 	if empty {
@@ -112,24 +119,23 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 			// A review reads its sealed subject (no write survey). An isolated
 			// read-only job has no merge status and is released only after a
 			// lossless clean-round survey confirms no files changed.
-			var scope api.TaskScope
-			if err := db.UnmarshalJSON(row.ScopeJson, &scope); err != nil {
-				return false, err
-			}
-			subject, review, err := round.Subject()
-			if err != nil {
-				return false, err
-			}
-			if scope.Mode != api.TaskScopeModeRead || (!review && row.IsolatedWorkspace == 0) {
-				return false, workspace.ErrBranchRetained
-			}
-			if review {
+			switch workerrecords.WorkspaceKindOf(task) {
+			case api.WorkerWorkspaceKindReviewedState:
+				subject, review, err := round.Subject()
+				if err != nil || !review {
+					return false, workspace.ErrBranchRetained
+				}
 				reviewCheckpoint = subject.CheckpointID
-			} else {
+			case api.WorkerWorkspaceKindOwnFolder:
+				if task.EffectiveScope().IsWrite() {
+					return false, workspace.ErrBranchRetained
+				}
 				ok, err := cleanRound(row, false)
 				if err != nil || !ok {
 					return false, errors.Join(workspace.ErrBranchRetained, err)
 				}
+			default:
+				return false, workspace.ErrBranchRetained
 			}
 		}
 		if holders > 1 || found {
@@ -149,12 +155,8 @@ func (s *SQLStore) releaseFolder(ctx context.Context, manager WorkerWorkspaceMan
 	if err != nil {
 		return false, err
 	}
-	task := &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}}
-	if row.ID != "" {
-		task, err = s.jobs.FromRow(ctx, s.db, row)
-		if err != nil {
-			return false, err
-		}
+	if task == nil {
+		task = &api.WorkerTask{WorkerFolders: api.WorkerFolders{WorkspaceStateRoot: stateRoot, WorkspaceRoot: ref.Folder}}
 	}
 	if manager == nil {
 		return false, &workspace.SettlementError{Err: errors.New("worker workspace manager unavailable")}

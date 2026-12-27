@@ -86,10 +86,6 @@ func (preparedWorker) ClaimWorkerBranch(context.Context, string) (*api.WorkerTas
 	return nil, errors.New("unexpected second claim")
 }
 
-func (preparedWorker) ReviewsWorker(context.Context, *api.WorkerTask) (bool, error) {
-	return false, errors.New("unexpected review lookup")
-}
-
 func preparedWorkerService(t *testing.T, manager *workspace.Manager) *workerworkspace.Service {
 	t.Helper()
 	service := workerworkspace.New(nil, nil, newBranchWorkspace)
