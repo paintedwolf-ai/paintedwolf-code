@@ -42,12 +42,12 @@ func TestSetChangeAtomicAccounting(t *testing.T) {
 		f.insertResult(t, "result-1", "job-1")
 		f.settle(t, "job-1", "cp-1")
 
-		// Reuse an existing non-account operation ID ("create" was used by workerWithRound)
+		// Reuse an existing non-account operation ID ("create-fixer" was used by workerWithRound)
 		// to trigger ErrOperationConflict inside accountResultInTx and verify rollback.
 		_, err := f.store.SetChange(t.Context(), f.coord, op("shelve-conflict"), "result-1", workerrecords.Change{
 			State:              workerrecords.ChangeShelved,
 			ShelveReason:       "later",
-			AccountOperationID: "w-fixer",
+			AccountOperationID: "create-fixer",
 		})
 		wantErr(t, "conflicting account op", err, workerrecords.ErrOperationConflict)
 	})

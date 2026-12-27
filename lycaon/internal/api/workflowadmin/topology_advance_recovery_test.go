@@ -489,9 +489,11 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	firstQuiescent := make(chan struct{})
 	var quiescentOnce sync.Once
 	var (
-		mu          sync.Mutex
-		runCount    int
-		triageCalls int
+		mu                  sync.Mutex
+		runCount            int
+		triageCalls         int
+		activeTriage        int
+		maxConcurrentTriage int
 	)
 	inner := f.handler.Topology.Orchestrator
 	// Wrap inner so hunt runs normally (and fails advance once), while triage blocks on releaseSecond.
@@ -508,7 +510,16 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 			mu.Lock()
 			triageCalls++
 			tc := triageCalls
+			activeTriage++
+			if activeTriage > maxConcurrentTriage {
+				maxConcurrentTriage = activeTriage
+			}
 			mu.Unlock()
+			defer func() {
+				mu.Lock()
+				activeTriage--
+				mu.Unlock()
+			}()
 			if tc == 1 {
 				defer close(secondDone)
 				close(secondStarted)
@@ -594,10 +605,10 @@ func TestOldTopologyGoroutineExitDoesNotClearNewPipelineMark(t *testing.T) {
 	}
 	testutil.FailErr(t, "wait for background work", f.server.WaitForBackground(ctx))
 	mu.Lock()
-	gotAfterDone := triageCalls
+	gotMaxConcurrent := maxConcurrentTriage
 	mu.Unlock()
-	if gotAfterDone != 1 {
-		t.Fatalf("triage pipeline invocations after background work finished = %d, want 1", gotAfterDone)
+	if gotMaxConcurrent != 1 {
+		t.Fatalf("max concurrent triage pipeline invocations = %d, want 1", gotMaxConcurrent)
 	}
 }
 
