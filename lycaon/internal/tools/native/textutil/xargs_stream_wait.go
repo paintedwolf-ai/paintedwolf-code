@@ -13,7 +13,7 @@ type xargsHandoff struct {
 	mu                               sync.Mutex
 	activity                         *commandprogram.ExecutionWait
 	next                             chan xargsNext
-	space                            chan struct{}
+	space, stopped                   chan struct{}
 	closed                           bool
 	waitingInput                     bool
 	waitingChild                     <-chan struct{}
@@ -21,7 +21,7 @@ type xargsHandoff struct {
 }
 
 func newXargsHandoff(activity *commandprogram.ExecutionWait) *xargsHandoff {
-	return &xargsHandoff{activity: activity, next: make(chan xargsNext, 1), space: make(chan struct{}, 1)}
+	return &xargsHandoff{activity: activity, next: make(chan xargsNext, 1), space: make(chan struct{}, 1), stopped: make(chan struct{})}
 }
 func clearXargsWait(unblock *func()) {
 	if *unblock != nil {
@@ -68,18 +68,39 @@ func (h *xargsHandoff) parsed() {
 	h.closed = true
 	close(h.next)
 }
-func (h *xargsHandoff) received() {
+
+// Receiving queued input and admitting it are separate. A completed child
+// can close admission even when the dispatcher selected the queued item.
+func (h *xargsHandoff) admit() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.stopping() {
+		return false
+	}
 	clearXargsWait(&h.parserUnblock)
 	select {
 	case h.space <- struct{}{}:
 	default:
 	}
+	return true
 }
-func (h *xargsHandoff) childDone(done chan struct{}) {
+func (h *xargsHandoff) stopping() bool {
+	select {
+	case <-h.stopped:
+		return true
+	default:
+		return false
+	}
+}
+func (h *xargsHandoff) childDone(done chan struct{}, stop bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if stop && !h.stopping() {
+		close(h.stopped)
+		if h.waitingInput {
+			clearXargsWait(&h.dispatcherUnblock)
+		}
+	}
 	close(done)
 	if h.waitingChild == done {
 		clearXargsWait(&h.dispatcherUnblock)
@@ -88,7 +109,7 @@ func (h *xargsHandoff) childDone(done chan struct{}) {
 func (h *xargsHandoff) block(ctx context.Context, incoming <-chan xargsNext, done <-chan struct{}) (func(), error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if incoming != nil && (len(h.next) > 0 || h.closed) {
+	if incoming != nil && (len(h.next) > 0 || h.closed || h.stopping()) {
 		return func() {}, nil
 	}
 	select {
