@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
@@ -71,16 +70,8 @@ func (b *BranchService) roundSource(ctx context.Context, root string) workercomp
 	if read == nil {
 		return workercompletion.SourceRevision{}
 	}
-	// A watcher without an ordering barrier requires a confirming survey.
-	// Leave the rest of the terminal deadline for saving the worker's data.
-	budget := workerOutcomeDeliveryLimit / 4
-	if deadline, ok := ctx.Deadline(); ok {
-		budget = min(budget, time.Until(deadline)/4)
-	}
-	probe, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-	revision, digest := read(probe, root)
-	if probe.Err() != nil || revision == "" || digest == "" {
+	revision, digest := read(ctx, root)
+	if ctx.Err() != nil || revision == "" || digest == "" {
 		return workercompletion.SourceRevision{}
 	}
 	return workercompletion.SourceRevision{Revision: revision, RootDigest: digest}
