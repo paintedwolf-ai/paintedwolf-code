@@ -47,6 +47,13 @@ func (r *Renderer) RenderExecuteFailure(err error) api.WorkerFailure {
 	if errors.As(err, &unreadable) {
 		context = map[string]any{"reason": "unreadable", "folder": unreadable.Root}
 	}
+	if retained, ok := errors.AsType[*worker.UnsavedChangesError](err); ok {
+		reason := "save_failed"
+		if retained.Inspection {
+			reason = "inspection_failed"
+		}
+		context = map[string]any{"reason": reason, "folder": retained.Folder}
+	}
 	copy := r.catalog.RenderWire(code, context)
 	out.Title = copy.Title
 	out.Message = copy.Message

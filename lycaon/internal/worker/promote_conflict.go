@@ -68,6 +68,8 @@ type promotePrimarySnapshot struct {
 
 // PromoteAssessment classifies every path as clean or conflicting.
 type PromoteAssessment struct {
+	unreadSiblings    []string
+	listUnread        bool
 	Conflicts         []PromoteConflict `json:"conflicts,omitempty"`
 	CleanPaths        []string          `json:"clean_paths,omitempty"`
 	DeletedPaths      []string          `json:"deleted_paths,omitempty"`
@@ -228,14 +230,12 @@ func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment
 	}
 	out.ReadyResolutions = ready
 	out.OverlapJobIDs = allOverlapJobIDs(assessment)
+	out.UnreadSiblingJobIDs = assessment.unreadSiblings
+	if assessment.listUnread {
+		out.SiblingsUnread = &api.WorkerSiblingsUnread{ListUnread: true}
+	}
 	if len(assessment.Conflicts) > 0 {
 		out.ConflictDigest = buildConflictDigest(assessment.Conflicts)
-	}
-	order, promoteAfter, blockedBy, _ := aggregateOverlayPromoteOrder(assessment.PathOrders)
-	if order != api.WorkerPromoteOrderIndependent || len(promoteAfter) > 0 || len(blockedBy) > 0 {
-		out.PromoteOrder = order
-		out.PromoteAfter = promoteAfter
-		out.BlockedBy = blockedBy
 	}
 	return nil
 }

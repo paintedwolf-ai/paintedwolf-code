@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lycaon/lycaon/internal/idset"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
@@ -37,20 +36,30 @@ func (s *MergeService) registerReconcilePaths(sessionID string, assessment Promo
 	}
 }
 
-func (s *MergeService) recordPromoteOutput(sessionID, jobID string, out *api.WorkerMergeResult) {
+func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID string, out *api.WorkerMergeResult, scope promoteScope) {
 	if s == nil || out == nil {
 		return
 	}
+	handles := s.resolveOverlaps(ctx, out)
+	settlePromoteOrder(out, scope)
+	// The plan addresses jobs. The tool and its spill address settled results.
+	jobs := *out
+	handles.nameOverlaps(out)
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.reviews.replace(jobID, nil)
 	}
 	if s.Reconcile == nil {
 		return
 	}
-	if rows := promotionstate.NormalizePromotePathStatusRows(out.PathStatus); len(rows) > 0 {
+	if scope == fileSelection {
+		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
+	}
+	if rows := promotionstate.NormalizePromotePathStatusRows(jobs.PathStatus); len(rows) > 0 {
 		s.Reconcile.RecordPromotePathStatus(sessionID, jobID, rows)
 	}
-	s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, out)
+	if scope == wholeResult {
+		s.Reconcile.RecordOverlayPreviewSummary(sessionID, jobID, &jobs)
+	}
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.Reconcile.ClearPromotePathStatus(sessionID, jobID)
 	}
@@ -137,7 +146,7 @@ func notifyMergeWorktreeChanged(ctx context.Context, task *api.WorkerTask, roots
 	}
 }
 
-func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessment PromoteAssessment, spillPath string) error {
+func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessment PromoteAssessment, out *api.WorkerMergeResult) error {
 	conflictPaths := make([]string, 0, len(assessment.Conflicts))
 	for _, c := range assessment.Conflicts {
 		conflictPaths = append(conflictPaths, c.Path)
@@ -154,10 +163,10 @@ func (s *MergeService) rejectConflict(ctx context.Context, jobID string, assessm
 		data["shared_file_paths"], data["shared_file_paths_omitted"] = shared, sharedOmitted
 	}
 	data["content_conflict_count"] = len(assessment.Conflicts) - len(sharedPaths)
-	if spillPath = strings.TrimSpace(spillPath); spillPath != "" {
+	if spillPath := strings.TrimSpace(out.SpillPath); spillPath != "" {
 		data["spill_path"] = spillPath
 	}
-	if overlap := overlayHandles(ctx, s.Names, allOverlapJobIDs(assessment)); len(overlap) > 0 {
+	if overlap := out.OverlapOverlayIDs; len(overlap) > 0 {
 		capped, _ := capHandleList(overlap)
 		data["overlap_overlay_ids"] = capped
 	}
@@ -180,7 +189,10 @@ type promoteFinishInput struct {
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	fullPaths := s.jobPromotePaths(ctx, in.task, in.checkpointID)
+	fullPaths, err := session.InspectOverlayChanges(ctx, in.task, s.taskRootRefs(ctx, in.task), in.checkpointID)
+	if err != nil {
+		return err
+	}
 	fullAssessment, err := s.assessMerge(ctx, in.sessionID, in.task, fullPaths, in.checkpointID, nil)
 	if err != nil {
 		return err
@@ -327,10 +339,6 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			primary = readPromotePrimary(promote, task, rel)
 		}
 		pc := convertCheckpointConflict(store, primary, conf, rel)
-		if svc != nil {
-			pc.OverlapJobIDs = svc.overlapJobsForPath(ctx, sessionID, rel, task.ID)
-			out.OverlapJobIDs = idset.UnionSorted(out.OverlapJobIDs, pc.OverlapJobIDs)
-		}
 		out.Conflicts = append(out.Conflicts, pc)
 	}
 	for _, rel := range mergePaths {
@@ -339,7 +347,10 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 			out.CleanPaths = append(out.CleanPaths, rel)
 		}
 	}
-	enrichAssessmentPromoteOrders(ctx, svc, sessionID, task, &out)
+	result := &PromoteResult{PromoteRoots: promote, WorkerResult: session.CheckpointResult(task, roots, store, manifest), task: task}
+	if err := enrichAssessmentPromoteOrders(ctx, svc, sessionID, result, &out); err != nil {
+		return PromoteAssessment{}, true, err
+	}
 	return out, true, nil
 }
 
@@ -353,14 +364,27 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		out.Reason = api.WorkerPromoteReasonSharedTarget
 	}
 	var unread, tooLarge []string
+	var opaque bool
+	var encoding string
 	text := func(side string, body []byte, read bool) string {
 		switch {
 		case !read:
 			unread = append(unread, side)
 		case len(body) > promoteConflictMaxFileBytes:
 			tooLarge = append(tooLarge, side)
+		default:
+			value, ok := openPromoteText(body)
+			if !ok {
+				opaque = true
+				return ""
+			}
+			if encoding != "" && encoding != value.encoding && !shared {
+				out.Reason = api.WorkerPromoteReasonEncodingChanged
+			}
+			encoding = value.encoding
+			return value.content
 		}
-		return string(body)
+		return ""
 	}
 	stored := func(side, sha string) string {
 		body, err := store.ReadBlob(sha)
@@ -390,11 +414,14 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 	if len(tooLarge) > 0 {
 		out.Summary = append(out.Summary, "too large to show: "+strings.Join(tooLarge, ", "))
 	}
-	if len(unread)+len(tooLarge) > 0 {
+	if opaque && !shared && len(unread) == 0 {
+		out.Reason = api.WorkerPromoteReasonArtifact
+	}
+	if opaque || len(unread)+len(tooLarge) > 0 {
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
-	out.comparable = project && worker && !out.baseUnknown && !shared
+	out.comparable = project && worker && !out.baseUnknown && out.Reason == api.WorkerPromoteReasonThreeWayUnresolved
 	return out
 }
 

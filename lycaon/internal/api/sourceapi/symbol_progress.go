@@ -50,13 +50,12 @@ func (e *symbolProgressEntry) reset(stamp string, discovery projectsource.Declar
 // revalidateRetainedMatches re-observes retained match files through the
 // root-confined projectsource reader under ctx and byteLimit, enforcing the
 // byte budget BEFORE reading at the source owner. Changed files are surgically
-// dropped and re-queued; over-budget or timed-out files are classified as
-// deferred (dropped without prepending to pending so later candidates are never
-// starved) and reported via deferredCount for explicit scoped gap reporting.
-func (e *symbolProgressEntry) revalidateRetainedMatches(ctx context.Context, p *project.Project, byteLimit int64) (revalidatedFiles int, rereadBytes int64, deferredCount int) {
+// dropped and re-queued; over-budget or timed-out files are dropped via
+// DropDeferredFiles, which records the budget gap in progress in the same step.
+func (e *symbolProgressEntry) revalidateRetainedMatches(ctx context.Context, p *project.Project, byteLimit int64) (revalidatedFiles int, rereadBytes int64) {
 	digests := e.state.RetainedFileDigests()
 	if len(digests) == 0 {
-		return 0, 0, 0
+		return 0, 0
 	}
 	keys := make([]projectsource.DeclarationFileKey, 0, len(digests))
 	for key := range digests {
@@ -117,9 +116,9 @@ func (e *symbolProgressEntry) revalidateRetainedMatches(ctx context.Context, p *
 		e.state.DropAndRequeueFiles(changed)
 	}
 	if len(deferred) > 0 {
-		e.state.DropDeferredFiles(deferred)
+		e.state.DropDeferredFiles(deferred, int(byteLimit))
 	}
-	return revalidatedFiles, rereadBytes, len(deferred)
+	return revalidatedFiles, rereadBytes
 }
 
 type symbolSourceStamp struct {

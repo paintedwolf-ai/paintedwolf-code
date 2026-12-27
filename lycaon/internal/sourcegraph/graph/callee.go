@@ -34,7 +34,7 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 	if err := s.charge(ctx, int64(1024*len(s.inventory))); err != nil {
 		return err
 	}
-	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, packages: packagesOf(s.inventory)}
+	v := &moduleView{projections: map[string]rows{}, exports: map[externalName]*namedPoint{}, modules: map[string]*moduleSummary{}, packages: s.packages}
 	if err := s.streamModules(ctx, v); err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	for table := range requested {
 		a.rows[table] = nil
 	}
-	a.files(s.inventory, s.partial)
+	a.files(s.inventory, s.partial, s.packages)
 	for _, gap := range s.compact.omissions {
 		a.omit(gap.file, gap.reason)
 	}

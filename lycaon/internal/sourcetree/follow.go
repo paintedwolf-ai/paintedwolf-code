@@ -22,8 +22,9 @@ type shownFolder struct {
 }
 
 // Follow keeps the folders whose entries rows start to end show up to date until
-// the pane shows other rows or Unfollow is called. Worker folders are left out:
-// the worker's own changes announce themselves.
+// the pane shows other rows, Unfollow is called, or the view closes (outlasting
+// the 30s ViewportInterests window because a stationary pane sends no requests).
+// Worker folders are left out: the worker's own changes announce themselves.
 func (v *View) Follow(ctx context.Context, pane string, shown *Presentation, start, end int64) error {
 	addresses, err := shown.openFolders(ctx, start, end)
 	if err != nil {

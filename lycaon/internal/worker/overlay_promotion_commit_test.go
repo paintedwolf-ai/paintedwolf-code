@@ -22,7 +22,6 @@ import (
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/guidance"
-	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/oar"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/promptresult"
@@ -38,7 +37,6 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/testpath"
 	"github.com/lycaon/lycaon/internal/toolrejection"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -172,18 +170,19 @@ func (f *overlaySQLFixture) reopen(t *testing.T) {
 func (f *overlaySQLFixture) connect(t *testing.T) {
 	t.Helper()
 	f.svcs = NewSQLServices(f.sqlDB, 8)
-	manager := workspace.NewManager(enginepaths.WorkerBranchesRootUnder(f.dataDir), platform.NewSelector(platform.Config{}), workspace.Filesystem{})
+	manager := promotionWorkspace(t, enginepaths.WorkerBranchesRootUnder(f.dataDir))
 	t.Cleanup(manager.CloseRecovery)
 	f.svcs.Queue.Branches.SetWorkerWorkspaceManager(manager)
 	f.svcs.Queue.Branches.SetBaselineStore(
 		workspacebaseline.New(f.sqlDB, sourceblob.New(filepath.Join(f.dataDir, "source-content")), filepath.Join(f.dataDir, "worker-baselines")),
 	)
 	f.merge = &MergeService{
-		Queue:    f.svcs.Queue.reads,
-		Branches: f.svcs.Queue.Branches,
-		Store:    f.svcs.Promotions,
-		Reject:   overlayRejectFormatter(t),
-		DataDir:  f.dataDir,
+		Workspace: manager,
+		Queue:     f.svcs.Queue.reads,
+		Branches:  f.svcs.Queue.Branches,
+		Store:     f.svcs.Promotions,
+		Reject:    overlayRejectFormatter(t),
+		DataDir:   f.dataDir,
 	}
 }
 

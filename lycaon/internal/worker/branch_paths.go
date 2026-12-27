@@ -2,6 +2,7 @@ package worker
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/fssync"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/sandbox"
+	"github.com/lycaon/lycaon/internal/session"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -34,23 +36,38 @@ func PromoteRootsForTask(task *api.WorkerTask, roots []projectroot.RootRef) Prom
 	}
 }
 
+// PromoteResult binds the chosen publication to its project locations.
+type PromoteResult struct {
+	PromoteRoots
+	*session.WorkerResult
+	task *api.WorkerTask
+}
+
+func OpenPromoteResult(ctx context.Context, task *api.WorkerTask, roots []projectroot.RootRef) (*PromoteResult, error) {
+	result, err := session.OpenWorkerResult(ctx, task, roots, "")
+	if err != nil {
+		return nil, err
+	}
+	return &PromoteResult{PromoteRoots: PromoteRootsForTask(task, roots), WorkerResult: result, task: task}, nil
+}
+
 // ReadPairBytes loads exact primary and branch bytes for a qualified promote path.
-func (p PromoteRoots) ReadPairBytes(task *api.WorkerTask, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
+func (p *PromoteResult) ReadPairBytes(ctx context.Context, qualifiedPath string) (primary, branch []byte, branchPresent bool, err error) {
 	qualifiedPath = filepath.ToSlash(qualifiedPath)
 	if qualifiedPath == "" {
 		return nil, nil, false, nil
 	}
-	id, err := p.locateIdentity(task, qualifiedPath)
+	id, err := p.locateIdentity(p.task, qualifiedPath)
 	if err != nil {
 		return nil, nil, false, err
 	}
-	return p.ReadPairBytesAt(task, id.RootID, id.ScopeRel)
+	return p.ReadPairBytesAt(ctx, id.RootID, id.ScopeRel)
 }
 
 // ReadPairBytesAt loads exact primary and branch bytes for a structured root
 // identity without re-resolving display strings.
-func (p PromoteRoots) ReadPairBytesAt(task *api.WorkerTask, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
-	id, err := p.identityAt(task, rootID, scopeRel)
+func (p *PromoteResult) ReadPairBytesAt(ctx context.Context, rootID, scopeRel string) (primary, branch []byte, branchPresent bool, err error) {
+	id, err := p.identityAt(p.task, rootID, scopeRel)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -58,16 +75,19 @@ func (p PromoteRoots) ReadPairBytesAt(task *api.WorkerTask, rootID, scopeRel str
 	if err != nil && !os.IsNotExist(err) {
 		return nil, nil, false, err
 	}
-	branchData, branchErr := readPromoteFile(id.Branch)
-	switch {
-	case branchErr == nil:
-		branchPresent = true
-	case os.IsNotExist(branchErr):
-		branchPresent = false
-	default:
-		return nil, nil, false, branchErr
+	branchData, present, err := p.resultBytes(ctx, id)
+	return primaryData, branchData, present, err
+}
+
+func (p *PromoteResult) resultBytes(ctx context.Context, id promoteIdentity) ([]byte, bool, error) {
+	if !p.Live() {
+		return p.PublishedBytes(ctx, id.RootID, id.ScopeRel)
 	}
-	return primaryData, branchData, branchPresent, nil
+	data, err := readPromoteFile(id.Branch)
+	if os.IsNotExist(err) {
+		return nil, false, nil
+	}
+	return data, err == nil, err
 }
 
 // promoteIdentity is the structured location of one promote path: the root it

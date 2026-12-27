@@ -421,10 +421,22 @@ func (s *MergeService) holdBranch(ctx context.Context, task *api.WorkerTask) (*B
 	if s.Branches == nil {
 		return nil, fmt.Errorf("worker branch access unavailable")
 	}
-	if task.WorkspaceRoot != "" && task.WorkspaceOverlayPath == "" {
+	if task.WorkspaceRoot != "" {
 		release, err := workspace.HoldBranchAddress(ctx, s.DataDir, task.WorkspaceRoot)
 		if err != nil {
 			return nil, err
+		}
+		if task.WorkspaceOverlayPath != "" {
+			roots, err := workspace.LoadBranchRoots(task.WorkspaceRoot)
+			if err == nil {
+				_, err = publishCapture(ctx, task, roots, func(_ context.Context, id string) (*api.WorkerTask, bool) {
+					return s.Queue.Get(id)
+				}, s.Workspace)
+			}
+			if err != nil {
+				release()
+				return nil, err
+			}
 		}
 		_, _, published, err := session.OpenTaskCheckpointStore(ctx, task, "")
 		if err != nil {

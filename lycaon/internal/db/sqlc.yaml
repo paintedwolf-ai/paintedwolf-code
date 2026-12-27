@@ -40,3 +40,7 @@ sql:
             go_type: "int64"
           - column: "source_branch_heads.observed_ts"
             go_type: "string"
+          - column: "worker_round_changes.changed"
+            go_type: "database/sql.NullBool"
+          - column: "worker_round_changes.file_result"
+            go_type: "bool"

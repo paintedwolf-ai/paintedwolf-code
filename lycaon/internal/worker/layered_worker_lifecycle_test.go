@@ -26,7 +26,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/viewconfine"
-	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
 	"github.com/lycaon/lycaon/internal/layeredfs/consumer"
 	"github.com/lycaon/lycaon/internal/layeredfs/privategit"
@@ -73,6 +72,7 @@ type layeredWorkerFixture struct {
 	queue      *SQLQueue
 	promotions *PromotionStore
 	manager    *workspace.Manager
+	recovery   *recovery.Coordinator
 	selector   *adapter.Selector
 	source     string
 	branches   string
@@ -93,20 +93,23 @@ func layeredWorkerAt(t *testing.T, selector *adapter.Selector, source string, fi
 	testutil.FailErr(t, "write removable source", os.WriteFile(filepath.Join(source, "gone.go"), []byte("package gone\n"), 0o644))
 	sqlDB := testdbfixture.Open(t, "store.db")
 	testdbseed.InsertProjectRootWithID(t, sqlDB, testdbseed.DefaultProjectID, "root-id", source)
-	branches := filepath.Join(testbaseline.DataDir(t, sqlDB), "worker-branches")
+	stateRoot := testbaseline.DataDir(t, sqlDB)
+	branches := enginepaths.WorkerBranchesRootUnder(stateRoot)
 	privateGit, err := workspace.OpenPrivateGit(branches)
 	testutil.FailErr(t, "open private Git", err)
 	if selector == nil {
 		selector = platform.NewSelector(platform.Config{})
 	}
-	manager := workspace.NewManager(branches, selector, filesystem).WithPrivateGit(privateGit)
+	coordinator := openEngineRecovery(t, stateRoot, privateGit)
+	manager := workspace.NewManager(branches, selector, filesystem).WithPrivateGit(privateGit).WithRecovery(coordinator)
+	t.Cleanup(manager.CloseRecovery)
 	_, err = manager.RecoverWorkerViews(t.Context())
 	testutil.FailErr(t, "discover worker views before claiming", err)
 	services := NewSQLServices(sqlDB, 4)
 	queue := services.Queue
-	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(testbaseline.DataDir(t, sqlDB), "source-content"), sourceledger.Timing{}).Baselines)
+	queue.Branches.SetBaselineStore(sourceledger.New(sqlDB, filepath.Join(stateRoot, "source-content"), sourceledger.Timing{}).Baselines)
 	queue.Branches.SetWorkerWorkspaceManager(manager)
-	return &layeredWorkerFixture{db: sqlDB, queue: queue, promotions: services.Promotions, manager: manager, selector: selector, source: source, branches: branches}
+	return &layeredWorkerFixture{db: sqlDB, queue: queue, promotions: services.Promotions, manager: manager, recovery: coordinator, selector: selector, source: source, branches: branches}
 }
 
 // claim runs the ordinary production path: enqueue, ClaimNext, ClaimWorkerBranch.
@@ -155,7 +158,7 @@ func TestOrdinaryWorkerClaimRegistersAndSettlesItsConsumerEngine(t *testing.T) {
 	if !ok || engine == nil {
 		t.Fatalf("claim registered no consumer engine for %s", task.WorkspaceRoot)
 	}
-	claimFile := filepath.Join(fixture.branches, ".adapter", "recovery", "retention", "claim-view-"+task.ID+".json")
+	claimFile := filepath.Join(enginepaths.WorkerRecoveryRootUnder(task.WorkspaceStateRoot), "state", "retention", "claim-view-"+task.ID+".json")
 	if _, err := os.Stat(claimFile); err != nil {
 		t.Fatalf("claim registered no durable retention: %v", err)
 	}
@@ -504,20 +507,6 @@ func assertWorkerProcessIsDenied(t *testing.T, root, source string, view *adapte
 	}
 }
 
-func openFixtureRecovery(t *testing.T, branches string) *recovery.Coordinator {
-	t.Helper()
-	privateGit, err := workspace.OpenPrivateGit(branches)
-	testutil.FailErr(t, "open private Git", err)
-	root := filepath.Join(branches, ".adapter", "recovery")
-	store, err := checkpoint.NewStore(filepath.Join(root, "checkpoints"))
-	testutil.FailErr(t, "open checkpoint store", err)
-	coordinator, err := recovery.NewCoordinator(recovery.CoordinatorConfig{
-		RootDir: root, CheckpointStore: store, GitStore: privateGit.Store(), GitManager: privateGit,
-	})
-	testutil.FailErr(t, "open coordinator", err)
-	return coordinator
-}
-
 func fixtureMountedSelector() *adapter.Selector {
 	mounted := adaptertest.NewMounted(adaptertest.MountedConfig{
 		AdapterID: adapter.AdapterFUSELinux,
@@ -569,7 +558,7 @@ func TestCompletionPublishesEachWorkerIntoTheRecoveryStoreAndDestroyDropsItsRete
 		}
 	}
 
-	coordinator := openFixtureRecovery(t, fixture.branches)
+	coordinator := fixture.recovery
 	for task, want := range map[*api.WorkerTask]string{first: "first.go", second: "second.go"} {
 		completed, ok := fixture.queue.reads.Get(task.ID)
 		if !ok || completed.MergeStatus != api.WorkerMergeStatusPending {
@@ -625,7 +614,7 @@ func TestDestroySettlesARecordedWriterByItsIdentity(t *testing.T) {
 	t.Cleanup(func() { _ = writer.Process.Kill() })
 
 	testutil.FailErr(t, "record writer", workspace.BranchProcessRecorder(task.WorkspaceRoot)(writer.Process.Pid))
-	coordinator := openFixtureRecovery(t, fixture.branches)
+	coordinator := fixture.recovery
 	identity, ok, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
 	if !ok || len(identity.RecordedProcesses) != 1 || identity.RecordedProcesses[0].PID != writer.Process.Pid {
@@ -652,7 +641,7 @@ func TestRecordingARepeatedWriterDropsTheOnesThatEnded(t *testing.T) {
 		testutil.FailErr(t, "record", record(ended.Process.Pid))
 		testutil.FailErr(t, "wait", ended.Wait())
 	}
-	identity, _, err := openFixtureRecovery(t, fixture.branches).LoadMountIdentity(task.ID, task.ID)
+	identity, _, err := fixture.recovery.LoadMountIdentity(task.ID, task.ID)
 	testutil.FailErr(t, "load identity", err)
 	if len(identity.RecordedProcesses) > 1 {
 		t.Fatalf("ended writers accumulate: %+v", identity.RecordedProcesses)
@@ -667,7 +656,7 @@ func TestEngineLaunchesInAViewAreRecordedLikeCommands(t *testing.T) {
 		_ = fixture.manager.DestroyWorkerWorkspace(t.Context(), &workspace.Binding{ID: task.ID, Root: task.WorkspaceRoot})
 	})
 	view := requireMountedView(t, fixture.selector, task.WorkspaceRoot)
-	coordinator := openFixtureRecovery(t, fixture.branches)
+	coordinator := fixture.recovery
 	recorded := func() []adapter.ProcessIdentity {
 		identity, found, err := coordinator.LoadMountIdentity(task.ID, task.ID)
 		testutil.FailErr(t, "load identity", err)

@@ -57,9 +57,10 @@ func TestOverlayChangedPathsAndDivergenceFromPublishedCheckpoint(t *testing.T) {
 	if !session.OverlayAwaitingPromote(t.Context(), task) {
 		t.Fatal("expected OverlayAwaitingPromote true for published checkpoint")
 	}
-	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, nil, "")
+	changed, inspectErr := session.InspectOverlayChanges(t.Context(), task, nil, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
 	if len(changed) != 2 || changed[0] != "checkpointed.go" || changed[1] != "deleted.go" {
-		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [checkpointed.go deleted.go]", changed)
+		t.Fatalf("InspectOverlayChanges = %v, want [checkpointed.go deleted.go]", changed)
 	}
 }
 
@@ -205,9 +206,10 @@ func TestMultiRootCheckpointQualificationAndLanding(t *testing.T) {
 
 	scope := api.TaskScope{Mode: api.TaskScopeModeWrite}
 	task := &api.WorkerTask{ID: "job-multi-cp", ProjectID: testdbseed.DefaultProjectID, WorkspacePath: primary, WorkerFolders: folders, WorkspaceRootID: "primary", Scope: &scope}
-	changed := session.OverlayWorkspaceChangedPaths(t.Context(), task, roots, "")
+	changed, inspectErr := session.InspectOverlayChanges(t.Context(), task, roots, "")
+	testutil.FailErr(t, "inspect changes", inspectErr)
 	if len(changed) != 1 || changed[0] != "@docs/mod.txt" {
-		t.Fatalf("OverlayWorkspaceChangedPaths = %v, want [@docs/mod.txt]", changed)
+		t.Fatalf("InspectOverlayChanges = %v, want [@docs/mod.txt]", changed)
 	}
 	if restored, err := session.InspectOverlayChanges(t.Context(), task, nil, ""); err != nil || !reflect.DeepEqual(restored, changed) {
 		t.Fatalf("changes from restored layout = %v, %v", restored, err)
