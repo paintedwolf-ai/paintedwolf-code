@@ -259,7 +259,7 @@ func TestRemovalPreservesPostReviewReplacement(t *testing.T) {
 			for _, arrived := range kinds {
 				if reviewed != arrived {
 					t.Run(branch+"/"+reviewed+"_to_"+arrived, func(t *testing.T) {
-						checkRemovalReplacement(t, branch, reviewed, arrived)
+						checkRemovalReplacement(t, branch, reviewed, arrived, false)
 					})
 				}
 			}
@@ -267,7 +267,15 @@ func TestRemovalPreservesPostReviewReplacement(t *testing.T) {
 	}
 }
 
-func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string) {
+func TestRecursiveRemovalKeepsAReplacementTreeOrLeaf(t *testing.T) {
+	for _, branch := range []string{"project", "worker"} {
+		for _, arrived := range []string{"directory", "file", "link"} {
+			t.Run(branch+"/"+arrived, func(t *testing.T) { checkRemovalReplacement(t, branch, "directory", arrived, true) })
+		}
+	}
+}
+
+func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string, recursive bool) {
 	f := newBranchScopeFixture(t)
 	tc := f.tc
 	if branch == "worker" {
@@ -301,6 +309,7 @@ func checkRemovalReplacement(t *testing.T, branch, reviewed, arrived string) {
 	}
 	mutation := agentMutation{Memory: memory, Op: wire.SourceChangeOpDelete, AbsPath: path,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
+	mutation.Recursive = recursive
 	testutil.FailErr(t, "measure removal", measureAgentRemoval(ctx, tc, target, &mutation, "selected"))
 	if _, ok := recoverableRemoval(tc, mutation); ok != (branch == "project") || mutation.RemovalSnapshot != nil {
 		t.Fatalf("unexpected removal path recoverable=%t snapshot=%v", ok, mutation.RemovalSnapshot)

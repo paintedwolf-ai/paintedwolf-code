@@ -3,6 +3,8 @@ package native
 import (
 	"context"
 	"fmt"
+	"github.com/lycaon/lycaon/internal/fspath"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/guidance"
@@ -14,7 +16,41 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+func (m agentMutation) removalKind() fseffect.RemovalKind {
+	switch {
+	case m.IsDir:
+		return fseffect.RemoveFolder
+	case m.IsLink:
+		return fseffect.RemoveLink
+	default:
+		return fseffect.RemoveFile
+	}
+}
+
+// Capture the directory before review. A later identity cannot authorize a replacement tree.
+func selectedFolder(abs string) (string, error) {
+	id, err := fspath.EntryIdentity(abs)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", errMutationSnapshotMoved
+	}
+	return id, nil
+}
+
 func measureAgentRemoval(ctx context.Context, tc tools.ToolContext, target mutationTarget, mutation *agentMutation, display string) error {
+	if mutation.IsDir && mutation.RemovalIdentity == "" {
+		id, err := selectedFolder(target.Abs)
+		if err != nil {
+			return err
+		}
+		mutation.RemovalIdentity = id
+	}
 	if _, ok := recoverableRemoval(tc, *mutation); !ok {
 		return nil
 	}
@@ -23,8 +59,9 @@ func measureAgentRemoval(ctx context.Context, tc tools.ToolContext, target mutat
 		return err
 	}
 	if canMoveAside {
-		mutation.RemovalSnapshot = nil
-		mutation.Unrecoverable = false
+		if mutation.RemovalSnapshot != nil || mutation.Unrecoverable {
+			return projectsource.ErrSourceMutationDiverged
+		}
 		return nil
 	}
 	snapshot, err := tc.Source.SourceMutations.InspectRemoval(ctx, target.Location, mutation.Memory)
