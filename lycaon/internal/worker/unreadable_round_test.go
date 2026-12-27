@@ -2,16 +2,15 @@ package worker
 
 import (
 	"errors"
-	"github.com/lycaon/lycaon/internal/session/workerworkspace"
-	"github.com/lycaon/lycaon/internal/workerrecords"
 	"os"
-
-	"github.com/lycaon/lycaon/internal/testdbseed"
-	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/workspace"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
+	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -74,6 +73,9 @@ func testDamagedRound(t *testing.T, damage string) {
 					if report.ReceiptCount != 3 {
 						t.Errorf("receipt count: %d", report.ReceiptCount)
 					}
+				}
+				if released, err := q.store.releaseBranch(t.Context(), task.ID, true, f.manager); released || !errors.Is(err, workspace.ErrBranchRetained) {
+					t.Fatalf("release damaged job: %v %v", released, err)
 				}
 				_, err := os.Stat(task.WorkspaceRoot)
 				testutil.FailErr(t, "retained workspace", err)
