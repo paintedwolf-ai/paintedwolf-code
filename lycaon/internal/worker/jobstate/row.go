@@ -53,11 +53,16 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if r.SpawnReason.Valid {
 		task.SpawnReason = api.SpawnReason(r.SpawnReason.String)
 	}
+	unreadable := false
 	_ = db.UnmarshalJSON(r.FilesJson, &task.Files)
 	var scope api.TaskScope
-	if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil && r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
-		n := scope.Normalized()
-		task.Scope = &n
+	if r.ScopeJson.Valid && r.ScopeJson.String != "" && r.ScopeJson.String != "null" {
+		if err := db.UnmarshalJSON(r.ScopeJson, &scope); err == nil {
+			n := scope.Normalized()
+			task.Scope = &n
+		} else {
+			unreadable = true
+		}
 	}
 	_ = db.UnmarshalJSON(r.ResultJson, &task.Result)
 	var failure api.WorkerFailure
@@ -84,9 +89,16 @@ func (reader Reader) fromRow(ctx context.Context, database db.DBTX, r db.WorkerJ
 	if err := loadWorkerPrerequisites(ctx, database, &task); err != nil {
 		return nil, err
 	}
-	if err := loadWorkerRoundWire(ctx, database, &task, claiming); err != nil {
+	round, prep, roundUnreadable, err := loadWorkerRoundWire(ctx, database, &task, claiming)
+	if err != nil {
 		return nil, err
 	}
+	task.WorkspaceKind = workerrecords.JobWorkPlace(workerrecords.JobWorkPlaceInput{
+		Task:        &task,
+		Round:       round,
+		Preparation: prep,
+		Unreadable:  unreadable || roundUnreadable,
+	}).Kind
 	task.Label = workeridentity.DisplayLabel(task.WorkerName, task.AgentType, workeridentity.WorkspaceKey(task.ProjectID, task.WorkerRecordID, task.ID))
 	task.CreatedAt, err = db.ParseTime(r.CreatedAt)
 	if err != nil {
@@ -127,14 +139,23 @@ func loadWorkerPrerequisites(ctx context.Context, database db.DBTX, task *api.Wo
 	return nil
 }
 
-func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) error {
+func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.WorkerTask, claiming bool) (*workerrecords.Round, *workerrecords.Preparation, bool, error) {
 	q := db.New(database)
+	var loadedRound *workerrecords.Round
+	var loadedPrep *workerrecords.Preparation
+	unreadable := false
 	round, err := q.GetWorkerRoundWireByJob(ctx, task.ID)
 	switch {
 	case err == nil:
 		task.WorkerRecordID = round.WorkerRecordID
 		task.WorkerName = round.WorkerName
 		task.Round = int(round.Ordinal)
+		loadedRound = &workerrecords.Round{
+			WorkerID:      round.WorkerRecordID,
+			Ordinal:       round.Ordinal,
+			JobID:         task.ID,
+			ReviewSubject: round.ReviewSubjectJson,
+		}
 		if round.SettledAt != "" && round.ResultID != "" {
 			task.ResultHandle = round.ResultID
 			task.ResultDisposition = api.WorkerResultDisposition(workerrecords.ResultDisposition(round.ChangeState, round.CheckpointID.String, round.AccountedAt))
@@ -143,18 +164,33 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		subject, review, err := workerrecords.DecodeReviewSubject(task.ID, round.ReviewSubjectJson)
 		if err != nil {
 			if claiming {
-				return err
+				return nil, nil, true, err
 			}
+			unreadable = true
 			task.Failure = ReviewFailure(task.Failure, task.Error, err)
 			task.Error = task.Failure.Message
 		} else if review {
 			task.ReviewOf = subject.ResultID
 		}
+		prep, prepErr := q.GetLatestWorkerWorkspacePreparation(ctx, round.WorkerRecordID)
+		switch {
+		case prepErr == nil:
+			loadedPrep = &workerrecords.Preparation{
+				SourceResultID:    prep.SourceResultID,
+				PreparationRef:    prep.PreparationRef,
+				BindingGeneration: prep.BindingGeneration,
+			}
+		case !db.IsNoRows(prepErr):
+			if claiming {
+				return nil, nil, true, prepErr
+			}
+			unreadable = true
+		}
 	case !db.IsNoRows(err):
-		return err
+		return nil, nil, true, err
 	}
 	if task.Status != api.WorkerStatusWaiting {
-		return nil
+		return loadedRound, loadedPrep, unreadable, nil
 	}
 	lease, err := q.GetArmedWorkerWaitLease(ctx, db.NullString(task.ID))
 	switch {
@@ -162,9 +198,9 @@ func loadWorkerRoundWire(ctx context.Context, database db.DBTX, task *api.Worker
 		task.ParkedReason = lease.Reason
 		task.ParkedUntilAt = lease.DeadlineAt
 	case !db.IsNoRows(err):
-		return err
+		return nil, nil, true, err
 	}
-	return nil
+	return loadedRound, loadedPrep, unreadable, nil
 }
 
 // ReviewFailure keeps any earlier execution failure alongside the unreadable assignment.

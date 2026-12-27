@@ -341,6 +341,7 @@ type WorkerTask struct {
 	ProjectID         string                  `json:"project_id,omitempty"`
 	WorkspaceRootID   string                  `json:"workspace_root_id,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path,omitempty"`
+	WorkspaceKind     WorkerWorkspaceKind     `json:"workspace_kind,omitempty"`
 	DelegationID      string                  `json:"delegation_id,omitempty"`
 	LegID             string                  `json:"leg_id,omitempty"`
 	ParentSessionID   string                  `json:"parent_session_id,omitempty"`

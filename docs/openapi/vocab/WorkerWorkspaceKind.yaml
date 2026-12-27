@@ -1,0 +1,9 @@
+# WorkerWorkspaceKind — where a worker job works.
+name: WorkerWorkspaceKind
+description: Where a worker job works.
+go_const_prefix: WorkerWorkspaceKind
+values:
+  - id: project
+  - id: own_folder
+  - id: reviewed_state
+  - id: unreadable

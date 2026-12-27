@@ -639,6 +639,9 @@ components:
           format: uuid
         workspace_path:
           type: string
+        workspace_kind:
+          $ref: ./worker-workspace-kind.generated.yaml#/components/schemas/WorkerWorkspaceKind
+          description: Where this job works.
         merge_status:
           $ref: worker.yaml#/components/schemas/WorkerMergeStatus
           description: Lifecycle of this write overlay; every transition is an explicit event
