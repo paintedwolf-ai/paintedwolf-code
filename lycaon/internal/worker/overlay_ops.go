@@ -285,9 +285,11 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		SpillHostDir:   s.hostDataDirFor(work.task),
 		SuggestedPaths: taskSuggestedPaths(work.task),
 	}
-	if entries, entriesErr := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID); entriesErr == nil {
-		attachOverlayChangedEntries(&out, entries, work.paths)
+	entries, err := session.InspectOverlayChangedEntries(claimCtx, work.task, work.roots, work.checkpointID)
+	if err != nil {
+		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
+	attachOverlayChangedEntries(&out, entries, work.paths)
 	finishIn := promoteFinishInput{sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
@@ -358,9 +360,14 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 		lease.Release()
 		return promoteWork{}, err
 	}
+	paths, err := session.InspectOverlayChanges(ctx, task, roots, checkpointID)
+	if err != nil {
+		lease.Release()
+		return promoteWork{}, err
+	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: s.jobPromotePaths(ctx, task, checkpointID), lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, paths: paths, lease: lease,
 	}, nil
 }
 

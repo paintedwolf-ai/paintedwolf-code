@@ -167,9 +167,9 @@ func TestCountsForSessionRefreshesWorkerAndBatchFactsWithoutReadingOverlays(t *t
 	batchFacts := liveCountsBatch{"phase": batch.PhaseDispatch, "seq": 5}
 	state := workeroutcomes.NewState(workeroutcomes.StatePorts{
 		Workers: ledger, Workflows: batchFacts,
-		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) []string {
+		OverlayChanges: func(context.Context, *api.WorkerTask, []projectroot.RootRef) ([]string, error) {
 			t.Fatal("lightweight counts read overlay contents")
-			return nil
+			return nil, nil
 		},
 	})
 	delivered := []string{"result-one"}
