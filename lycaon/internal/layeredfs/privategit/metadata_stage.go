@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/gitrepo"
+	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
 type capturedMetadata struct {
@@ -72,23 +73,12 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 		mu.Unlock()
 	}
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		if !gitNames["HEAD"] && requirement == allowIncomplete {
-			head = "ref: refs/heads/main"
-			setDigest("HEAD", "absent")
-			setErr(stageRoot.WriteFile("HEAD", []byte(head+"\n"), 0o644))
-			return
-		}
-		headBytes, _, hErr := readBoundedRegularFromRoot(gitRoot, "HEAD", gitrepo.MaxRefBytes)
-		if hErr != nil {
-			setErr(metadataReadError("HEAD", hErr))
-			return
-		}
-		head = strings.TrimSpace(string(headBytes))
-		setDigest("HEAD", sha256HexBytes(headBytes))
-		setErr(stageRoot.WriteFile("HEAD", headBytes, 0o644))
+		var captureErr error
+		head, hasLock, captureErr = stageHeadAndRefs(gitRoot, commonRoot, stageRoot, gitNames["HEAD"], commonNames, requirement, hooks, setDigest)
+		setErr(captureErr)
 	}()
 	go func() {
 		defer wg.Done()
@@ -120,16 +110,6 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 		}
 		setErr(stageRoot.WriteFile("config", sanitized, 0o644))
 	}()
-	go func() {
-		defer wg.Done()
-		locked, rErr := stageRefsAndPackedRefs(commonRoot, stageRoot, commonNames, requirement, hooks, setDigest)
-		if locked {
-			mu.Lock()
-			hasLock = true
-			mu.Unlock()
-		}
-		setErr(rErr)
-	}()
 	if commonNames["logs"] || (commonRoot != gitRoot && gitNames["logs"]) {
 		wg.Add(1)
 		go func() {
@@ -157,6 +137,61 @@ func stageMetadata(gitRoot, commonRoot, stageRoot *os.Root, config WorktreeKind,
 		return capturedMetadata{}, false, firstErr
 	}
 	return capturedMetadata{head: head, digests: digests}, hasLock, nil
+}
+
+// HEAD precedes the loose and packed refs. A switch can leave us on
+// the earlier branch. Only a missing tip needs a second look at HEAD.
+func stageHeadAndRefs(gitRoot, commonRoot, stageRoot *os.Root, hasHead bool, listed map[string]bool, requirement metadataRequirement, hooks indexCaptureHooks, setDigest func(string, string)) (string, bool, error) {
+	synthetic := !hasHead && requirement == allowIncomplete
+	raw := []byte("ref: refs/heads/main\n")
+	if !synthetic {
+		var err error
+		raw, _, err = readBoundedRegularFromRoot(gitRoot, "HEAD", gitrepo.MaxRefBytes)
+		if err != nil {
+			return "", false, metadataReadError("HEAD", err)
+		}
+	}
+	for attempt := 0; attempt < defaultCaptureAttempts; attempt++ {
+		head := strings.TrimSpace(string(raw))
+		if synthetic {
+			setDigest("HEAD", "absent")
+		} else {
+			setDigest("HEAD", sha256HexBytes(raw))
+		}
+		if err := stageRoot.WriteFile("HEAD", raw, 0644); err != nil {
+			return "", false, err
+		}
+		locked, err := stageRefsAndPackedRefs(commonRoot, stageRoot, listed, requirement, hooks, setDigest)
+		if err != nil || locked || requirement != allowIncomplete || synthetic {
+			return head, locked, err
+		}
+		staged, err := (&openedRepo{root: stageRoot}).head()
+		if err != nil || staged.oid != "" {
+			return head, false, err
+		}
+		next, _, err := readBoundedRegularFromRoot(gitRoot, "HEAD", gitrepo.MaxRefBytes)
+		if err != nil {
+			return "", false, metadataReadError("HEAD", err)
+		}
+		if strings.TrimSpace(string(next)) == head {
+			return head, false, nil
+		}
+		if err := stageRoot.RemoveAll("refs"); err != nil {
+			return "", false, err
+		}
+		if err := stageRoot.Remove("packed-refs"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", false, err
+		}
+		for _, dir := range gitrepo.PrivateMetadataDirs() {
+			if dir == "refs" || strings.HasPrefix(filepath.ToSlash(dir), "refs/") {
+				if err := stageRoot.MkdirAll(dir, 0755); err != nil {
+					return "", false, err
+				}
+			}
+		}
+		raw = next
+	}
+	return "", false, layeredfs.ErrGitPending
 }
 
 func stageRefsAndPackedRefs(

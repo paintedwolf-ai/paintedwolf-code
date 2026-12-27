@@ -273,12 +273,14 @@ func retainNewPrivateObjects(ctx context.Context, mgr *Manager, view *managedVie
 	return nil
 }
 
+const defaultCaptureAttempts = 4
+
 // captureSourceMetadata copies the source repository's metadata into stageGitDir until one copy is
 // coherent, and reports how many attempts that took.
 func captureSourceMetadata(ctx context.Context, mgr *Manager, layout sourceRepoLayout, stageGitDir string, config WorktreeKind, requirement metadataRequirement) (int, error) {
 	maxRetries := mgr.cfg.MaxCaptureRetries
 	if maxRetries <= 0 {
-		maxRetries = 4
+		maxRetries = defaultCaptureAttempts
 	}
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		_ = os.RemoveAll(stageGitDir)
