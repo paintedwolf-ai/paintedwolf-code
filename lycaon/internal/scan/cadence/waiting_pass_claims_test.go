@@ -17,11 +17,13 @@ func occupyRootScanner(t *testing.T, store *scanbase.SQLStore, canonical, scanne
 
 func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *testing.T) {
 	cases := []struct {
-		name        string
-		busyPrimary bool
-		first       []string
-		second      []string
-		expectJoin  bool
+		name           string
+		secondDirName  string
+		secondScanners []string
+		busyPrimary    bool
+		first          []string
+		second         []string
+		expectJoin     bool
 	}{
 		{
 			name:        "primary busy narrower then wider",
@@ -34,6 +36,14 @@ func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *te
 			busyPrimary: false,
 			first:       []string{"lycaon-sast"},
 			second:      []string{"lycaon-sast", "lycaon-secrets"},
+		},
+		{
+			name:           "secondary folder with json-escaped name keeps both passes",
+			secondDirName:  `R&D "x"`,
+			secondScanners: []string{"lycaon-sast", "lycaon-secrets"},
+			busyPrimary:    false,
+			first:          []string{"lycaon-sast", "lycaon-secrets"},
+			second:         nil,
 		},
 		{
 			name:        "primary busy overlapping passes in reverse order",
@@ -51,10 +61,14 @@ func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *te
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newTwoFolderFixture(t)
+			f := newTwoFolderFixtureWithSecondName(t, tc.secondDirName)
+			secondScanners := tc.secondScanners
+			if len(secondScanners) == 0 {
+				secondScanners = []string{"lycaon-sca", "lycaon-sast", "lycaon-secrets"}
+			}
 			f.registry.byPath = map[string][]string{
 				f.pathA: {"lycaon-sca", "lycaon-sast", "lycaon-secrets"},
-				f.pathB: {"lycaon-sca", "lycaon-sast", "lycaon-secrets"},
+				f.pathB: secondScanners,
 			}
 			busyPath := f.pathA
 			if !tc.busyPrimary {
@@ -73,6 +87,7 @@ func TestWaitingPassesOverTwoFoldersKeepClaimsInBothOrdersAndAcrossRestart(t *te
 				WorkflowRunID:       "wf-b",
 				ProjectID:           "proj-two",
 				AdditionalRootPaths: []string{f.dirB},
+				Categories:          []api.ScanCategory{api.ScanCategorySecurity},
 			}
 
 			first, err := f.svc.RequestFull(t.Context(), f.dirA, tc.first, api.ScanTriggerPhaseEnter, bindA)
