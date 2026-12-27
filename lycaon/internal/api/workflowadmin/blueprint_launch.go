@@ -9,6 +9,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
 	"github.com/lycaon/lycaon/internal/api/httpio"
+	"github.com/lycaon/lycaon/internal/api/requestscope"
 	"github.com/lycaon/lycaon/internal/blueprint"
 	"github.com/lycaon/lycaon/internal/project"
 	workflowblueprints "github.com/lycaon/lycaon/internal/workflow/blueprints"
@@ -17,10 +18,11 @@ import (
 )
 
 func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.Request) {
-	projectID, path, ok := s.blueprintAddress(w, r)
+	p, path, ok := s.blueprintAddress(w, r)
 	if !ok {
 		return
 	}
+	projectID := p.ID
 	var req wire.BlueprintApproveRequest
 	if err := httpio.DecodeJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -28,10 +30,7 @@ func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.
 	}
 
 	rm := s.Workflows
-	projectPath := ""
-	if p, err := s.Projects.Get(r.Context(), projectID); err == nil {
-		projectPath = project.PrimaryRootPath(p)
-	}
+	projectPath := project.PrimaryRootPath(p)
 	ctx, action := actionoutcome.CaptureOperation(r.Context(), wire.ContinuationActionPlanApproval, projectID, path, strings.TrimSpace(req.WorkflowRunID), strconv.FormatInt(req.ExpectedRevision, 10), strings.TrimSpace(req.ContentDigest))
 	run, err := rm.Approvals.ApprovePlan(ctx, projectID, path, projectPath, req.WorkflowRunID, req.ExpectedRevision, req.ContentDigest)
 	if err != nil {
@@ -76,10 +75,11 @@ func (s *BlueprintRoutes) HandleApproveBlueprint(w http.ResponseWriter, r *http.
 
 func (s *BlueprintRoutes) HandleLaunchBlueprint(w http.ResponseWriter, r *http.Request) {
 	rm := s.Workflows
-	projectID, path, ok := s.blueprintAddress(w, r)
+	proj, path, ok := s.blueprintAddress(w, r)
 	if !ok {
 		return
 	}
+	projectID := proj.ID
 	var req wire.LaunchBlueprintRequest
 	if _, err := httpio.DecodeOptionalJSON(w, r, &req); err != nil {
 		s.responses.DecodeError(w, r, err)
@@ -97,13 +97,8 @@ func (s *BlueprintRoutes) HandleLaunchBlueprint(w http.ResponseWriter, r *http.R
 	sourceContent := source.Content
 	sourcePath := source.Path
 
-	p, err := s.Projects.Get(r.Context(), source.ProjectID)
-	if err != nil {
-		if errors.Is(err, project.ErrNotFound) {
-			s.responses.Fail(w, wire.ApiErrorCodeProjectNotFound, "project not found")
-			return
-		}
-		s.responses.InternalError(w, r, err)
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, source.ProjectID)
+	if !ok {
 		return
 	}
 	projectDir := project.PrimaryRootPath(p)

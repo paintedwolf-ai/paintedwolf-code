@@ -86,14 +86,12 @@ func (s *Grants) HandleCreateApprovalGrant(w http.ResponseWriter, r *http.Reques
 	}
 
 	projectID := strings.TrimSpace(req.ProjectID)
-	var projectDir string
-	if projectID != "" && s.Projects != nil {
-		if p, perr := s.Projects.Get(r.Context(), projectID); perr == nil && p != nil {
-			projectDir = strings.TrimSpace(project.PrimaryRootPath(p))
-		}
-	}
 	if req.Scope == wire.ApprovalGrantScopeProject && projectID == "" {
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "project scope requires project_id")
+		return
+	}
+	projectDir, ok := s.grantProjectDir(w, r, projectID)
+	if !ok {
 		return
 	}
 	now := time.Now().UTC()
@@ -182,11 +180,9 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 		s.responses.Fail(w, wire.ApiErrorCodeInvalidRequest, "project scope requires project_id")
 		return
 	}
-	var projectDir string
-	if projectID != "" && s.Projects != nil {
-		if p, perr := s.Projects.Get(r.Context(), projectID); perr == nil && p != nil {
-			projectDir = strings.TrimSpace(project.PrimaryRootPath(p))
-		}
+	projectDir, ok := s.grantProjectDir(w, r, projectID)
+	if !ok {
+		return
 	}
 	now := time.Now().UTC()
 	lifetime, expiresWhen, title := hitl.ProjectLeaseDuration, hitl.ExpiresIn7DaysOrRevoked, hitl.TitleAllowForThisProject
@@ -228,6 +224,17 @@ func (s *Grants) createHostGrant(w http.ResponseWriter, r *http.Request, req wir
 		return
 	}
 	httpio.WriteJSON(w, http.StatusCreated, mapped[0])
+}
+
+func (s *Grants) grantProjectDir(w http.ResponseWriter, r *http.Request, projectID string) (string, bool) {
+	if projectID == "" || s.Projects == nil {
+		return "", true
+	}
+	p, ok := requestscope.ProjectByID(s.Projects, s.responses, w, r, projectID)
+	if !ok {
+		return "", false
+	}
+	return strings.TrimSpace(project.PrimaryRootPath(p)), true
 }
 
 func (s *Grants) writeSocketResolveError(w http.ResponseWriter, err error) {
