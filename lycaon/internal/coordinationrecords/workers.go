@@ -117,8 +117,7 @@ func (d Deps) readWorkerReports(ctx context.Context, req recordrelations.Request
 		if filterTaskID != "" && task.ID != filterTaskID {
 			continue
 		}
-		if !top.CanSeeCoordinationRow(recordrelations.WorkerPaths, task.WorkerRecordID, "") {
-			hidden = true
+		if !top.CanSeeCoordinationRow(recordrelations.WorkerReports, task.WorkerRecordID, "") {
 			continue
 		}
 		if task.Result == nil && task.Failure == nil && task.Error == "" {
