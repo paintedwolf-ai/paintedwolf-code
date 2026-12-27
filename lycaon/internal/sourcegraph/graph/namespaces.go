@@ -132,7 +132,7 @@ func (d *document) importOrigins(module, relativeBase string, packageOnly bool) 
 		return nil, true
 	}
 	if has("java c_sharp kotlin scala php elixir clojure", d.unit.file.Lang) {
-		return d.analysis.packages[namespace{d.unit.file.Lang, module}], !d.analysis.incomplete && !d.analysis.missingModules[moduleKey(d.unit.file.Lang, module)]
+		return d.analysis.packages[namespace{d.unit.file.Lang, module}], !d.analysis.incomplete && !d.analysis.missingLangs[d.unit.file.Lang]
 	}
 	if d.unit.file.Lang == "rust" {
 		if mods := d.symbols[symbol{0, module}]; len(mods) == 1 && d.unit.nodes[mods[0].index].Kind == "mod_item" {
