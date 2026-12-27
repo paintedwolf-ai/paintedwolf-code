@@ -428,10 +428,7 @@ func backupExistingRecord(txnDir string, journal *transactionJournal, path strin
 		journal.PriorRecords = make(map[string]string)
 	}
 	slot := fmt.Sprintf("record-backup-%06d", len(journal.PriorRecords))
-	if err := os.WriteFile(filepath.Join(txnDir, slot), raw, 0o600); err != nil {
-		return err
-	}
-	if err := syncDirIfPresent(txnDir); err != nil {
+	if err := writeAtomicJSONOrText(txnDir, slot, raw, 0o600); err != nil {
 		return err
 	}
 	journal.PriorRecords[path] = slot
@@ -445,30 +442,7 @@ func restoreOrRemoveRecord(txnDir string, prior map[string]string, record string
 		if err != nil {
 			return err
 		}
-		tmp, err := os.CreateTemp(dir, ".restore-record-*")
-		if err != nil {
-			return err
-		}
-		tmpName := tmp.Name()
-		if _, err := tmp.Write(raw); err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
-			return err
-		}
-		if err := tmp.Sync(); err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
-			return err
-		}
-		if err := tmp.Close(); err != nil {
-			_ = os.Remove(tmpName)
-			return err
-		}
-		if err := os.Rename(tmpName, record); err != nil {
-			_ = os.Remove(tmpName)
-			return err
-		}
-		return syncDirIfPresent(dir)
+		return writeAtomicJSONOrText(dir, filepath.Base(record), raw, 0o600)
 	}
 	if err := os.Remove(record); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
