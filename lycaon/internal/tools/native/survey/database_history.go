@@ -137,10 +137,10 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 		if _, dup := b.base.files[name]; dup || len(files) >= graph.MaxFiles {
 			return graph.ErrLimit
 		}
-		text, _, err := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
-		if err != nil || len(text) > graph.MaxFileBytes {
+		text, _, decodeErr := textfile.Decode(raw, textfile.LimitsForRaw(graph.MaxFileBytes))
+		if decodeErr != nil || len(text) > graph.MaxFileBytes {
 			partial = true
-			return nil
+			return nil //nolint:nilerr // skip oversized or undecodable blob and keep walking
 		}
 		release, err := v.Memory.ReserveProgramState(ctx, int64(len(text)))
 		if err != nil {
@@ -178,7 +178,7 @@ func (b *historyView) PythonPackageMarker(ctx context.Context, dir string) (grap
 		return graph.PackageMarkerUnknown, nil
 	}
 	if b.live.Boundary.AssertReadScope(ctx, b.live.Root.Path, marker, b.live.Tools.ProfileID()) != nil {
-		return graph.PackageMarkerUnknown, nil
+		return graph.PackageMarkerUnknown, nil //nolint:nilerr // withheld marker reports unknown state
 	}
 	if state, ok := b.markers[dir]; ok {
 		return state, nil
