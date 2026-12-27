@@ -137,8 +137,6 @@ export function ShellHeader(p: {
   chip?: string;
   chipTestid?: string;
   path?: string;
-  /** How long the card has waited; empty under a minute. */
-  wait?: string;
 }) {
   return (
     <div class="den-approval-card-title">
@@ -162,16 +160,6 @@ export function ShellHeader(p: {
             <HighRiskIcon />
             <span>{APPROVALS_COPY.card.highRisk.label}</span>
           </span>
-        </Show>
-        <Show when={p.wait} keyed>
-          {(age) => (
-            <span
-              class="den-approval-card-chip den-approval-card-chip--wait"
-              data-testid="approval-wait"
-            >
-              {APPROVALS_COPY.card.waiting(age)}
-            </span>
-          )}
         </Show>
         <Show when={p.reasonChip}>
           {(name) => (
