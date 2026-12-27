@@ -53,11 +53,12 @@ func (s *Service) Handle(ctx context.Context, checkpoints Checkpoints, actor wor
 		if r.SettledAt == "" {
 			return Handle{}, ErrResultUnsettled
 		}
-		h := Handle{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, Ordinal: r.Ordinal, CheckpointID: r.SealedCheckpoint()}
-		if h.CheckpointID == "" && r.FileResult {
-			return Handle{}, fmt.Errorf("%w: no sealed publication for %s", ErrHandleStale, r.ResultID)
+		id, changed, err := r.ResultBase()
+		if err != nil {
+			return Handle{}, fmt.Errorf("%w: %s: %w", ErrHandleStale, r.ResultID, err)
 		}
-		if h.CheckpointID == "" {
+		h := Handle{ResultID: ref.ResultID, WorkerID: ref.WorkerID, JobID: ref.JobID, Ordinal: r.Ordinal, CheckpointID: id}
+		if !changed {
 			return h, nil
 		}
 		if _, err := checkpoints.VerifyCheckpointReconstructible(ctx, h.CheckpointID); err != nil {

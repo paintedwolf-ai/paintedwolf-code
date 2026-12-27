@@ -72,7 +72,7 @@ func TestReviewAndStackingSources(t *testing.T) {
 					if !errors.As(review, &settled) || settled.Change != name {
 						t.Fatalf("settled review=%v", review)
 					}
-				} else if review == nil || errors.Is(review, workerops.ErrReviewNoChanges) || errors.As(review, &settled) {
+				} else if !errors.Is(review, workerrecords.ErrSourceUnavailable) {
 					t.Fatalf("unknown review source=%v", review)
 				}
 			}
