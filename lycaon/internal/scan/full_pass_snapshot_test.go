@@ -90,7 +90,7 @@ func (c *pauseConn) ExecContext(ctx context.Context, query string, args []driver
 func (c *pauseConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
 	bt, ok := c.Conn.(driver.ConnBeginTx)
 	if !ok {
-		return c.Conn.Begin()
+		return nil, driver.ErrSkip
 	}
 	return bt.BeginTx(ctx, opts)
 }
