@@ -31,18 +31,11 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type entryRequirement uint8
-
-const (
-	_ entryRequirement = iota
-	directoryEntry
-	absentEntry
-)
-
 type mutationTarget struct {
-	Abs         string
-	Location    fseffect.Location
-	requirement entryRequirement
+	Abs       string
+	Location  fseffect.Location
+	selected  os.FileInfo
+	noReplace bool
 }
 
 func resolvedMutationTarget(resolved projectpaths.Resolved) mutationTarget {
@@ -323,11 +316,14 @@ func removeAgentPathObserved(ctx context.Context, tctx tools.ToolContext, target
 	if before.release != nil {
 		defer before.release()
 	}
-	if target.requirement == directoryEntry && !before.isDir {
-		return syscall.ENOTDIR
-	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: target.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: before.size, IsDir: before.isDir, IsLink: before.isLink}
+	if target.selected != nil && (!before.exists || !mutation.removalKind().Matches(target.selected.Mode())) {
+		if target.selected.IsDir() {
+			return syscall.ENOTDIR
+		}
+		return errMutationSnapshotMoved
+	}
 	if err := measureAgentRemoval(ctx, tctx, target, &mutation, target.Location.Rel); err != nil {
 		return err
 	}
@@ -440,7 +436,7 @@ func mkdirAgentPath(ctx context.Context, tctx tools.ToolContext, target mutation
 	return created, effectErr
 }
 
-func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, displacedBytes int64, memory *toolcontract.ProgramMemory, reviewDisplacedPolicy func() ([]sourceeffect.ReviewedFile, error)) error {
+func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to mutationTarget, summary deleteTreeSummary, memory *toolcontract.ProgramMemory) error {
 	identity, err := fspath.EntryIdentity(from.Abs)
 	if err != nil {
 		return err
@@ -459,19 +455,15 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.release != nil {
 		defer before.release()
 	}
-	if to.requirement == absentEntry && before.exists {
+	if to.noReplace && before.exists {
 		return fseffect.ErrDestinationExists
 	}
 	beforeSize := before.size
-	var displacedFolder string
-	if before.isDir && after.isDir {
-		displacedFolder, err = selectedFolder(to.Abs)
-		if err != nil {
-			return err
-		}
+	if (before.isDir && after.isDir) != (summary.identity != "") {
+		return errMutationSnapshotMoved
 	}
-	if before.isDir && displacedBytes > 0 {
-		beforeSize = displacedBytes
+	if before.isDir {
+		beforeSize = summary.bytes
 	}
 	mutation := agentMutation{Memory: memory, Op: api.SourceChangeOpRename, AbsPath: to.Abs, FromAbsPath: from.Abs,
 		Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize,
@@ -484,14 +476,12 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 	if before.exists && before.isDir == after.isDir {
 		// Preserve the replaced entry when native recovery is available.
 		displaced := agentMutation{Memory: memory, Op: api.SourceChangeOpDelete, AbsPath: to.Abs,
-			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, IsLink: before.isLink, RemovalIdentity: displacedFolder, Recursive: before.isDir}
-		if reviewDisplacedPolicy != nil {
-			reviewed, err := reviewDisplacedPolicy()
-			if err != nil {
-				return err
-			}
-			displaced.ReviewedFiles = reviewed
+			Before: before.content, BeforeSHA256: before.sha256, BeforeSize: beforeSize, IsDir: before.isDir, IsLink: before.isLink, RemovalIdentity: summary.identity, Recursive: before.isDir}
+		reviewed, err := summary.review(ctx, tctx, memory)
+		if err != nil {
+			return err
 		}
+		displaced.ReviewedFiles = reviewed
 		if _, ok := recoverableRemoval(tctx, displaced); ok {
 			if err := measureAgentRemoval(ctx, tctx, to, &displaced, to.Location.Rel); err != nil {
 				return err
@@ -512,7 +502,7 @@ func renameAgentEntry(ctx context.Context, tctx tools.ToolContext, from, to muta
 				return err
 			}
 			if err := applyWorkerEffect(ctx, tctx, displaced, func() (writeOutcome, error) {
-				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, displacedFolder))
+				return entryOutcome(fseffect.RemoveTreeGuarded(to.Location, summary.identity))
 			}); err != nil {
 				return err
 			}
