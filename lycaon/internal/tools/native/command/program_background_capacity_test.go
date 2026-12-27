@@ -26,7 +26,7 @@ func TestRefusedBackgroundJobStopsProgramWithRealRegistry(t *testing.T) {
 	_, err := registry.StartProgram(t.Context(), bgprocess.ProgramJobSpec{
 		SessionID:     f.Session,
 		RootSessionID: f.Session,
-		ProjectID:     f.Project,
+		ProjectID:     "project",
 		CommandLine:   "existing-job",
 		OriginTool:    "command",
 		ToolCallID:    "prior-call",
