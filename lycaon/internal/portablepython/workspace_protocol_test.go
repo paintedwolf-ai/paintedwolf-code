@@ -299,3 +299,88 @@ func TestWorkspaceNamesTheStatementLimit(t *testing.T) {
 		})
 	}
 }
+
+type fetchedRows struct {
+	Rows  [][]wireValue
+	Done  bool
+	Error string
+}
+
+func workspaceFetch(t *testing.T, s *workspaceSession, count int) fetchedRows {
+	t.Helper()
+	request, err := json.Marshal(map[string]any{"action": "fetch", "connection": s.connectionID, "cursor": s.cursorID, "count": count})
+	testutil.FailErr(t, "encode fetch", err)
+	before := s.usage.Bytes
+	data, guard, refused := s.exchange(request)
+	var page fetchedRows
+	testutil.FailErr(t, "decode page", json.Unmarshal(data, &page))
+	if len(data) > workspaceResponse || !refused && (guard == nil || len(data) != s.usage.Bytes-before) {
+		t.Fatalf("sent %d bytes, charged %d, guarded=%t", len(data), s.usage.Bytes-before, guard != nil)
+	}
+	return page
+}
+
+func TestWorkspaceFetchPages(t *testing.T) {
+	open := func(t *testing.T, sql string) (*workspaceSession, *deviceProbe) {
+		t.Helper()
+		d, p := newDeviceProbe(t)
+		s := d.session
+		_, _, err := s.handle(workspaceRequestFrame{Action: "connect", Root: "@db/src.db"})
+		testutil.FailErr(t, "connect", err)
+		_, _, err = s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: sql})
+		testutil.FailErr(t, "execute", err)
+		return s, p
+	}
+	t.Run("mixed blobs", func(t *testing.T) {
+		s, _ := open(t, "VALUES (zeroblob(15000)), (zeroblob(120000))")
+		page := workspaceFetch(t, s, 32)
+		if !page.Done || len(page.Rows) != 2 || s.usage.Rows != 2 {
+			t.Fatalf("rows=%d error=%q usage=%+v", len(page.Rows), page.Error, s.usage)
+		}
+	})
+
+	// Each row fits alone. Escaping the ampersands takes their combined
+	// size over a page, so the second row must survive until the next fetch.
+	const escaped = "SELECT 1, replace(hex(zeroblob(50000)), '0', '&') UNION ALL SELECT 2, replace(hex(zeroblob(50000)), '0', '&')"
+	for _, finish := range []string{"fetch", "close", "revoke"} {
+		t.Run(finish, func(t *testing.T) {
+			s, p := open(t, escaped)
+			first := workspaceFetch(t, s, 2)
+			if first.Done || len(first.Rows) != 1 || first.Rows[0][0].Data != "1" || s.usage.Rows != 1 {
+				t.Fatalf("first rows=%d error=%q usage=%+v", len(first.Rows), first.Error, s.usage)
+			}
+			switch finish {
+			case "revoke":
+				p.invalid.Store(true)
+				if page := workspaceFetch(t, s, 2); page.Error == "" || len(page.Rows) != 0 || s.reader != nil {
+					t.Fatalf("revoked rows=%d error=%q", len(page.Rows), page.Error)
+				}
+				return
+			case "close":
+				_, _, err := s.handle(workspaceRequestFrame{Action: "close_cursor", Connection: s.connectionID, Cursor: s.cursorID})
+				testutil.FailErr(t, "close with pending row", err)
+				_, _, err = s.handle(workspaceRequestFrame{Action: "execute", Connection: s.connectionID, SQL: "SELECT 3"})
+				testutil.FailErr(t, "replace cursor", err)
+			}
+			last := workspaceFetch(t, s, 2)
+			want := []wireValue{{"i", "2"}, {"s", strings.Repeat("&", 100000)}}
+			if finish == "close" {
+				want = []wireValue{{"i", "3"}}
+			}
+			if !last.Done || len(last.Rows) != 1 || !slices.Equal(last.Rows[0], want) || s.usage.Rows != 2 {
+				t.Fatalf("last rows=%d error=%q usage=%+v", len(last.Rows), last.Error, s.usage)
+			}
+		})
+	}
+	t.Run("remaining allowance", func(t *testing.T) {
+		s, _ := open(t, "VALUES(7),(8)")
+		s.usage.Bytes = workspaceTotal - len(`{"rows":[[{"t":"i","v":"7"}]]}`)
+		first := workspaceFetch(t, s, 2)
+		if len(first.Rows) != 1 || first.Rows[0][0].Data != "7" || s.usage.Bytes != workspaceTotal {
+			t.Fatalf("exact fit: %+v usage=%+v", first, s.usage)
+		}
+		if page := workspaceFetch(t, s, 1); page.Error != "limit" || s.reader != nil || s.usage.Rows != 1 {
+			t.Fatalf("over limit: %+v usage=%+v", page, s.usage)
+		}
+	})
+}
