@@ -15,7 +15,7 @@ what: 'Result `{{ paintedwolf.overlay_id }}` has no sealed copy for a reviewer.'
 cause: The worker folder alone cannot show exactly what that round delivered.
 why: A reviewer needs a fixed copy of the changes.
 fix: '{{ paintedwolf.next_steps }}'
-instead: Give the worker a new round if you need a reviewable result.
+instead: For a fresh review, give the worker another round if available or assign the work to a new worker.
 x-paintedwolf-scenarios:
   - id: upgraded
     vars:
