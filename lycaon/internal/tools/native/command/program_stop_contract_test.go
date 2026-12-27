@@ -577,7 +577,7 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	if forked != released {
 		t.Fatalf("isolated frame leak: forked=%d released=%d", forked, released)
 	}
-	snap, err := registry.Output.ReadCommandOutput(t.Context(), "sess-bg-stop", handle, 0)
+	snap, err := registry.Output.ReadOutput(t.Context(), "sess-bg-stop", handle, 0)
 	testutil.FailErr(t, "read stopped job output", err)
 	if snap.Unstarted.Count == 0 || snap.Unstarted.First != "sleep 1" {
 		t.Fatalf("unstarted statements = %+v, want First=%q Count>=1", snap.Unstarted, "sleep 1")
