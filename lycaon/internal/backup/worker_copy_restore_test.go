@@ -352,6 +352,7 @@ func TestUpgradeRecoveryPreservesLeftoverFolderWithDamagedLayout(t *testing.T) {
 	ctx := t.Context()
 	database := testdbfixture.Open(t, "store.db")
 	state := testbaseline.DataDir(t, database)
+	testdbseed.InsertProjectRoot(t, database, testdbseed.DefaultProjectID, t.TempDir())
 	dbPath := filepath.Join(state, "store.db")
 
 	rel := enginepaths.WorkerBranchesDirName + "/0123456789abcdef/orphan"
