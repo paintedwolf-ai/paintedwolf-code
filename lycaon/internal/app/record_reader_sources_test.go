@@ -865,6 +865,8 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 		WorkflowVersion: manifest.Version,
 		CurrentPhase:    "implement",
 	}
+	sqlDB := testdbfixture.Open(t, "review-summary.db")
+	repo := runstate.NewRepository(sqlDB)
 	runRepo := &mutableWorkflowRunRepo{run: implementRun}
 	workerTasks := func(context.Context, string) ([]api.WorkerTask, error) { return nil, nil }
 	cov := &workflowreview.Coverage{
@@ -874,8 +876,10 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 	}
 	assigns := &workflowreview.Assignments{
 		Runs:        runRepo,
+		Records:     repo.Assignments,
 		Resolver:    resolver,
 		Coverage:    cov,
+		Verdicts:    &workflowreview.Verdicts{Runs: runRepo, Resolver: resolver},
 		WorkerTasks: workerTasks,
 	}
 	cov.Assignments = assigns
