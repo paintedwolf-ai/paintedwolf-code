@@ -14,10 +14,6 @@ func openDirectoryFile(root *os.Root, name string) (*os.File, error) {
 	return declindex.OpenDirectory(root, name)
 }
 
-func openStructuralScanDirectoryFile(root *os.Root, name string) (*os.File, error) {
-	return declindex.OpenNoFollowDirectory(root, name)
-}
-
 func structuralScanDirectoryCacheSupported() bool { return false }
 
 func openStructuralScanCacheRootFile(*os.Root) (*os.File, error) {

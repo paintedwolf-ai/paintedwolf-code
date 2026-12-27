@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"golang.org/x/sys/unix"
 )
 
@@ -19,10 +18,6 @@ func openDirectoryFile(root *os.Root, name string) (*os.File, error) {
 		return nil, os.ErrInvalid
 	}
 	return file, err
-}
-
-func openStructuralScanDirectoryFile(root *os.Root, name string) (*os.File, error) {
-	return declindex.OpenNoFollowDirectory(root, name)
 }
 
 func structuralScanDirectoryCacheSupported() bool { return true }
