@@ -43,7 +43,7 @@ type shownFiles struct {
 	set        *pathnotice.Set
 	notify     func(ctx context.Context, root, rel string)
 
-	// following is held while files are followed, never while mu is.
+	// When both locks are needed, acquire following before mu.
 	following sync.Mutex
 	files     map[string]map[shownFile]struct{}
 	byDoc     map[shownDocKey]shownEntry
