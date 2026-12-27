@@ -37,7 +37,11 @@ func seedMultirootFullPassForNoNewGate(t *testing.T, store *SQLStore, runID, ses
 	for i, root := range roots {
 		scanID := "scan-" + root.RootID
 		snapID := "snap-" + root.RootID
-		sc := authorityScan(scanID, "assessment-"+root.RootID, root.CanonicalPath, snapID, "sast", api.ScanTargetFull, nil)
+		assessmentID := passID
+		if i > 0 {
+			assessmentID = "assessment-" + root.RootID
+		}
+		sc := authorityScan(scanID, assessmentID, root.CanonicalPath, snapID, "sast", api.ScanTargetFull, nil)
 		sc.WorkflowRunID = runID
 		sc.SessionID = sessionID
 		testutil.FailErr(t, "insert scan "+root.RootID, store.Runs.Insert(ctx, sc, nil, ""))
