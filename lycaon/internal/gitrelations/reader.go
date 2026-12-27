@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/gitexec"
 	"github.com/lycaon/lycaon/internal/gitrepo"
@@ -157,35 +158,44 @@ func (r *Reader) matchesRootFilter(req recordrelations.Request) bool {
 	return true
 }
 
-func (r *Reader) mapRepoPath(repoPath, subPrefix string) (string, bool) {
-	clean := filepath.ToSlash(strings.TrimPrefix(repoPath, "./"))
+type repoPathKind uint8
+
+const (
+	repoPathVisible repoPathKind = iota
+	repoPathOutside
+	repoPathHidden
+	repoPathUnnameable
+)
+
+func (r *Reader) mapRepoPath(repoPath, subPrefix string) (string, repoPathKind) {
+	clean := strings.TrimPrefix(repoPath, "./")
 	if subPrefix != "" {
 		prefix := subPrefix + "/"
 		if !strings.HasPrefix(clean, prefix) {
-			return "", false
+			return "", repoPathOutside
 		}
 		clean = strings.TrimPrefix(clean, prefix)
 	}
-	if clean == "" || clean == "." || !fs.ValidPath(clean) || strings.Contains(clean, "\\") {
-		return "", false
+	if clean == "" || clean == "." || !utf8.ValidString(clean) || !fs.ValidPath(clean) || strings.Contains(clean, "\\") {
+		return "", repoPathUnnameable
 	}
 	if r.cfg.PathVisible != nil && !r.cfg.PathVisible(clean) {
-		return "", false
+		return "", repoPathHidden
 	}
-	return clean, true
+	return clean, repoPathVisible
 }
 
-func (r *Reader) toRepoPath(relPath, subPrefix string) (string, bool) {
-	if relPath == "" || relPath == "." || !fs.ValidPath(relPath) || strings.Contains(relPath, "\\") {
-		return "", false
+func (r *Reader) toRepoPath(relPath, subPrefix string) (string, repoPathKind) {
+	if relPath == "" || relPath == "." || !utf8.ValidString(relPath) || !fs.ValidPath(relPath) || strings.Contains(relPath, "\\") {
+		return "", repoPathUnnameable
 	}
 	if r.cfg.PathVisible != nil && !r.cfg.PathVisible(relPath) {
-		return "", false
+		return "", repoPathHidden
 	}
 	if subPrefix != "" {
-		return subPrefix + "/" + relPath, true
+		return subPrefix + "/" + relPath, repoPathVisible
 	}
-	return relPath, true
+	return relPath, repoPathVisible
 }
 
 // scoped gives a read made outside a statement a scope of its own.
@@ -237,10 +247,6 @@ func (r *Reader) unlisted(gaps []recordrelations.Incomplete, count int64) []reco
 	return append(gaps, recordrelations.Incomplete{
 		Reason: recordrelations.ReasonLedgerUnavailable, Subject: r.cfg.RootID, Count: count,
 	})
-}
-
-func unnameable(repoPath, subPrefix string) bool {
-	return strings.Contains(repoPath, "\\") && (subPrefix == "" || strings.HasPrefix(repoPath, subPrefix+"/"))
 }
 
 type actorView struct {
