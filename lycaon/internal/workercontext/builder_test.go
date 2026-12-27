@@ -106,10 +106,10 @@ func checkWorkerRecordContext(t *testing.T, workID string) {
 
 func TestCompositeWorkerContextWorkspaceKindMatrix(t *testing.T) {
 	cases := []struct {
-		name              string
-		task              *api.WorkerTask
-		wantKind          api.WorkerWorkspaceKind
-		wantIsolation     bool
+		name          string
+		task          *api.WorkerTask
+		wantKind      api.WorkerWorkspaceKind
+		wantIsolation bool
 	}{
 		{
 			name:          "project reader",
