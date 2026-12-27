@@ -132,13 +132,22 @@ func loadPendingRestore(configDir string) (*pendingRestore, error) {
 		appliedSet[rel] = struct{}{}
 	}
 
+	requiredDirs, err := requiredRetainedDirs(marker.RetainedBranchTrees, func(rel string) (string, bool) {
+		p, ok := stagedFiles[rel]
+		return p, ok
+	})
+	if err != nil {
+		return nil, err
+	}
+
 	restore := &pendingRestore{
-		markerPath:  markerPath,
-		marker:      marker,
-		pendingSet:  pendingSet,
-		stagedFiles: stagedFiles,
-		applied:     applied,
-		appliedSet:  appliedSet,
+		markerPath:   markerPath,
+		marker:       marker,
+		pendingSet:   pendingSet,
+		stagedFiles:  stagedFiles,
+		requiredDirs: requiredDirs,
+		applied:      applied,
+		appliedSet:   appliedSet,
 	}
 	if err := restore.loadProgress(); err != nil {
 		return nil, err
