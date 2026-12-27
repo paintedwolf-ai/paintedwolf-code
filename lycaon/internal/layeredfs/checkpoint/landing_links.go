@@ -1,6 +1,10 @@
 package checkpoint
 
-import "github.com/lycaon/lycaon/internal/layeredfs"
+import (
+	"maps"
+
+	"github.com/lycaon/lycaon/internal/layeredfs"
+)
 
 // Each name has been checked against its own base and the project. Only
 // existing files and explicit edits contribute a result to the shared inode.
@@ -64,13 +68,49 @@ func (l *landingPreview) linkResult(names []int) (PlannedChange, bool) {
 		if origin.Base.Kind == layeredfs.EntryAbsent && at.current.Kind == layeredfs.EntryRegular && resolution.Choice != ResolutionApplyWorker {
 			ch.Mode, ch.Xattrs = at.current.Mode, at.current.Xattrs
 		}
-		if found && !sameOutcome(result, ch) {
-			differ = true
+		if !found {
+			result, found = ch, true
+			result.Xattrs = maps.Clone(ch.Xattrs)
+			continue
 		}
-		result, found = ch, true
+		if !sameOutcome(result, ch) {
+			differ = true
+			if worker {
+				mergeLinkFields(&result, ch, at.entry.Final)
+			}
+		}
 	}
-	if differ && worker {
-		return keptChange(l.evaluated[result.Path].entry), true
+	return result, !differ || worker
+}
+
+// Explicit worker choices resolve only the disagreements. Once a field
+// differs its value stays at the worker's value for the rest of the group.
+func mergeLinkFields(result *PlannedChange, next PlannedChange, worker layeredfs.ChangeFinalAttr) {
+	if result.contentSHA256() != next.contentSHA256() {
+		result.MergedBytes = nil
+		result.MergedSHA256 = worker.SHA256
 	}
-	return result, !differ
+	if result.Mode.Perm() != next.Mode.Perm() {
+		result.Mode = worker.Mode
+	}
+	resolve := func(name string) {
+		if sameAttribute(result.Xattrs, next.Xattrs, name) {
+			return
+		}
+		value, ok := worker.Xattrs[name]
+		if !ok {
+			delete(result.Xattrs, name)
+			return
+		}
+		if result.Xattrs == nil {
+			result.Xattrs = make(map[string][]byte)
+		}
+		result.Xattrs[name] = value
+	}
+	for name := range result.Xattrs {
+		resolve(name)
+	}
+	for name := range next.Xattrs {
+		resolve(name)
+	}
 }
