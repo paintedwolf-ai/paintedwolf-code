@@ -40,7 +40,7 @@ func TestWorkerReportsReflectStoredReportEvaluatedFlagThroughSQL(t *testing.T) {
 				Result: &api.WorkerResult{
 					ReportEvaluated: true,
 					CompletionReport: &api.WorkerCompletionReport{
-						LegStatus: api.CompletionLegStatusFailed,
+						LegStatus: api.CompletionLegStatusBlocked,
 						Brief:     "evaluated report text",
 					},
 				},
