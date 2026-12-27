@@ -94,6 +94,17 @@ export function preferredCommandProgram(canonical: CommandProgramReceipt | null 
   return (observed.activity_revision ?? 0) >= (canonical.activity_revision ?? 0) ? observed : canonical;
 }
 
+// Progress lacks the result links. It bridges an active call, then only a
+// later revision can supersede a settled result or prevent its receipt read.
+function currentProgress(session: string | undefined, part: ToolPartView) {
+  const live = liveCommandProgram(session, part.toolCallId);
+  const saved = part.commandProgram;
+  if (!live || !saved) return live;
+  if (saved.id !== live.id) return undefined;
+  const delta = (live.activity_revision ?? 0) - (saved.activity_revision ?? 0);
+  return delta > 0 || (delta === 0 && commandProgramActive(saved)) ? live : undefined;
+}
+
 async function loadSnapshotBatch(
   session: string,
   client: LycaonClient,
@@ -124,7 +135,7 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
     for (const entry of entries()) {
       if (entry.kind !== "tool") continue;
       const program = entry.part.commandProgram;
-      if (!program || liveCommandProgram(session, entry.part.toolCallId)) continue;
+      if (!program || currentProgress(session, entry.part)) continue;
       if (!commandProgramActive(program) && program.activities?.some(fact => fact.steps !== undefined)) continue;
       if (cache?.settled.get(summaryCacheKey(session, program.id, program.activity_revision))) continue;
       const previous = byId.get(program.id);
@@ -150,7 +161,7 @@ export function useCommandActivitySnapshots(entries: () => readonly ActivitySpan
   });
   return (part: ToolPartView): CommandProgramReceipt | undefined => {
     const session = sessionId();
-    const live = liveCommandProgram(session, part.toolCallId);
+    const live = currentProgress(session, part);
     if (live) return live;
     const program = part.commandProgram;
     if (!program) return undefined;
