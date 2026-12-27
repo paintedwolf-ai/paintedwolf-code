@@ -86,10 +86,10 @@ func snapshotTreeFiles(t *testing.T, dir string) map[string]string {
 }
 
 func TestBackupAndRestorePreserveBackslashNamesInLocalAndPlacedTrees(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("backslash is a path separator on Windows")
 	}
-	t.Parallel()
 
 	seedNames := func(t *testing.T, tree string) {
 		t.Helper()
