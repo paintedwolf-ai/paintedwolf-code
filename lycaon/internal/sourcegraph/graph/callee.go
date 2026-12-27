@@ -129,7 +129,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 	for table := range requested {
 		a.rows[table] = nil
 	}
-	a.files(s.inventory, s.partial)
+	a.files(s.inventory, s.partial, s.packages)
 	for _, gap := range s.compact.omissions {
 		a.omit(gap.file, gap.reason)
 	}
