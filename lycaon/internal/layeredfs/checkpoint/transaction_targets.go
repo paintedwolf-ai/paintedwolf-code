@@ -55,7 +55,7 @@ func (txn *Transaction) captureTarget(path layeredfs.QualifiedPath) (targetImage
 		return targetImage{}, ErrStalePreviewTargetChanged
 	}
 	image := targetImage{Mode: held.Mode().Perm()}
-	image.Xattrs, err = readFileXattrs(file)
+	image.Xattrs, err = layeredfs.FileXattrs(file)
 	if err != nil {
 		return image, err
 	}
@@ -313,11 +313,7 @@ func (txn *Transaction) planTarget(images map[layeredfs.QualifiedPath]targetImag
 		next.Kind = layeredfs.EntryDirectory
 		next.Size = 0
 		next.Mode = pickMode(ch.Mode, 0755).Perm()
-		next.Xattrs = maps.Clone(next.Xattrs)
-		if next.Xattrs == nil {
-			next.Xattrs = map[string][]byte{}
-		}
-		maps.Copy(next.Xattrs, ch.Xattrs)
+		next.Xattrs = cloneXattrs(ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
 		body := ch.MergedBytes
 		if body == nil && ch.MergedSHA256 != "" {

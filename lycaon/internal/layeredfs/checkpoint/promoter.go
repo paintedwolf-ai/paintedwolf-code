@@ -15,6 +15,7 @@ import (
 
 // TargetObservation captures the live integration target state for a path at Preview time.
 type TargetObservation struct {
+	Xattrs          map[string][]byte       `json:"-"`
 	Path            layeredfs.QualifiedPath `json:"path"`
 	Kind            layeredfs.EntryKind     `json:"kind"`
 	Mode            fs.FileMode             `json:"mode,omitempty"`

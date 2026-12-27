@@ -50,9 +50,10 @@ func (tree *promotionTargets) makeTargetDirectory(root *targetRoot, path layered
 			return err
 		}
 		defer func() { _ = file.Close() }()
-		// Existing directories retain unmodified attributes and children.
-		if info.Mode().Perm()&0o200 == 0 && len(attrs) > 0 {
-			_ = file.Chmod(info.Mode().Perm() | 0o200)
+		if info.Mode().Perm()&0o200 == 0 {
+			if err := file.Chmod(info.Mode().Perm() | 0o200); err != nil {
+				return err
+			}
 		}
 		if err := applyFileXattrs(file, attrs); err != nil {
 			return err

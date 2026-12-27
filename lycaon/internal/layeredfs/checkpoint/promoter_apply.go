@@ -175,7 +175,7 @@ func (pr *Promoter) RevalidatePreviewTargets(preview *PromotionPreview) error {
 }
 
 func sameTargetObservation(a, b TargetObservation) bool {
-	if a.Kind != b.Kind {
+	if a.Kind != b.Kind || !sameAttributes(a.Xattrs, b.Xattrs) {
 		return false
 	}
 	switch a.Kind {

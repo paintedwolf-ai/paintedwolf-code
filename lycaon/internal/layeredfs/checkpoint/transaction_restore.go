@@ -129,7 +129,7 @@ func (txn *Transaction) captureRetainedTarget(slot string) (targetImage, error) 
 	if err != nil {
 		return targetImage{}, err
 	}
-	attrs, err := readFileXattrs(file)
+	attrs, err := layeredfs.FileXattrs(file)
 	if err != nil {
 		return targetImage{}, err
 	}
@@ -378,7 +378,7 @@ func restoreTargetFileMetadata(root *targetRoot, rel string, mode os.FileMode, x
 	if info, sErr := file.Stat(); sErr == nil && info.Mode().Perm()&0o200 == 0 {
 		_ = file.Chmod(info.Mode().Perm() | 0o200)
 	}
-	if err := restoreFileXattrs(file, xattrs); err != nil {
+	if err := applyFileXattrs(file, xattrs); err != nil {
 		return err
 	}
 	if mode != 0 {

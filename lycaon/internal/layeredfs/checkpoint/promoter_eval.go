@@ -6,6 +6,8 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
 
+const overlapMessage = "overlapping changes between source and worker"
+
 // respelledEntries pairs each entry with the deletion of the same place under another spelling, by
 // the entry's path, and names those deletions. Together they are a rename that only a volume that
 // takes the spellings for one name sees.
@@ -215,7 +217,7 @@ func (pr *Promoter) evaluateDirectory(
 	if cur.Kind != layeredfs.EntryDirectory {
 		return PlannedChange{}, newConflict(entry, cur, ConflictDirectoryReplaced, "target is not a directory"), false, nil
 	}
-	if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || len(entry.Final.Xattrs) > 0 {
+	if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
 		return PlannedChange{
 			Path:   entry.Path,
 			Action: ActionMkdir,
@@ -273,7 +275,7 @@ func (pr *Promoter) evaluateRegular(
 	if entry.Base.Kind == layeredfs.EntryAbsent {
 		if cur.Kind != layeredfs.EntryAbsent {
 			if cur.Kind == layeredfs.EntryRegular && cur.SHA256 == entry.Final.SHA256 {
-				if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || len(entry.Final.Xattrs) > 0 {
+				if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
 					return PlannedChange{
 						Path:          entry.Path,
 						Action:        ActionWriteRegular,
@@ -341,7 +343,7 @@ func (pr *Promoter) evaluateRegular(
 	}
 	mergedBytes, ok := ThreeWayMergeLines(baseBytes, targetBytes, workerBytes)
 	if !ok {
-		return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, "overlapping changes between source and worker"), false, nil
+		return PlannedChange{}, newConflict(entry, cur, ConflictContentOverlap, overlapMessage), false, nil
 	}
 	if entry.Final.HardLinkGroup != "" {
 		groupPrimary[entry.Final.HardLinkGroup] = entry.Path

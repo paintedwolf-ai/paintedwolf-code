@@ -276,7 +276,7 @@ func landSpellingCase(t *testing.T, folder func(*testing.T, string) string, fold
 			if test.attributed {
 				file, err := os.Open(filepath.Join(primary, rel))
 				testutil.FailErr(t, "open landed "+rel, err)
-				attributes, err := readFileXattrs(file)
+				attributes, err := layeredfs.FileXattrs(file)
 				_ = file.Close()
 				if err != nil || string(attributes[spellingAttribute]) != "kept" {
 					t.Errorf("%s landed with attributes %q, %v", rel, attributes, err)
