@@ -43,16 +43,6 @@ type Round struct {
 	Brief string `json:"brief,omitempty"`
 }
 
-// Changed reports whether the round produced workspace changes once it has a
-// result. When no result exists yet (for example while running or suspended),
-// known is false so callers distinguish "not known yet" from "changed nothing".
-func (r Round) Changed() (changed bool, known bool) {
-	if r.ResultID == "" {
-		return false, false
-	}
-	return r.CheckpointID != "", true
-}
-
 // CheckBranchRelease blocks removal while a round is unsettled or the
 // migration could not attribute a shared folder to its single owner.
 func CheckBranchRelease(ctx context.Context, q *db.Queries, jobID string) error {

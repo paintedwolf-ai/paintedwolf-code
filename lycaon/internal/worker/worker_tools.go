@@ -308,8 +308,10 @@ func workerHistoryHandler(deps WorkerToolDeps) tools.ToolHandler {
 		}
 		rounds := make([]workerHistoryRound, 0, len(page.Rounds))
 		for _, r := range page.Rounds {
-			row := workerHistoryRound{Round: r.Ordinal, Settled: r.SettledAt != "", OverlayID: r.ResultID}
-			if changed, known := r.Changed(); known {
+			row := workerHistoryRound{Round: r.Ordinal, Settled: r.SettledAt != ""}
+			if r.ResultID != "" {
+				changed := r.CheckpointID != ""
+				row.OverlayID = r.ResultID
 				row.Changed = &changed
 			}
 			rounds = append(rounds, row)
