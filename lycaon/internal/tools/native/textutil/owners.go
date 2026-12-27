@@ -358,9 +358,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 		return nativeutility.Settle(err, 0, false), err
 	}
 	if p.Argv.Help {
-		if streams.Input != nil {
-			_ = streams.Input.Close()
-		}
 		return commandprogram.WriteCatalogHelp(p.spec, streams.Output)
 	}
 	inv := newInvocation(ctx, p, ports, streams)
@@ -372,9 +369,6 @@ func (p Prepared) InvokeOwner(ctx context.Context, ports Ports, streams commandp
 		err = ctx.Err()
 	}
 	inv.close()
-	if streams.Input != nil {
-		_ = streams.Input.Close()
-	}
 	if inv.stoppedBatch != nil {
 		return *inv.stoppedBatch, err
 	}

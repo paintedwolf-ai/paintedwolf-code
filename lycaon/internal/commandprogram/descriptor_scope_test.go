@@ -42,24 +42,28 @@ func (o *closeCheckingInputOwner) OpenInput(_ context.Context, destination Input
 
 type stdinClosingDispatch struct {
 	Dispatch
+	sawCloser bool
 }
 
-func (d stdinClosingDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
-	res, err := d.Dispatch.Invoke(ctx, request, streams)
-	if streams.Input != nil {
-		_ = streams.Input.Close()
+func (d *stdinClosingDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
+	if _, ok := streams.Input.(io.Closer); ok {
+		d.sawCloser = true
 	}
-	return res, err
+	return d.Dispatch.Invoke(ctx, request, streams)
 }
 
 func TestRedirectedLoopInputSurvivesChildClosingStdin(t *testing.T) {
 	f := newEvalFixture(t)
 	in := &closeCheckingInput{reader: strings.NewReader("one\ntwo\nthree\n")}
 	f.log.bindings.Input = &closeCheckingInputOwner{inputs: map[string]*closeCheckingInput{"lines.txt": in}}
-	f.ports.Dispatch = stdinClosingDispatch{Dispatch: f.ports.Dispatch}
+	dispatch := &stdinClosingDispatch{Dispatch: f.ports.Dispatch}
+	f.ports.Dispatch = dispatch
 	out, err := f.run(t, t.Context(), "while read -r line; do echo \"$line\"; done < lines.txt")
 	if err != nil || out.Stop != nil || out.Status != 0 {
 		t.Fatalf("out=%+v error=%v", out, err)
+	}
+	if dispatch.sawCloser {
+		t.Fatal("borrowed redirected input exposed io.Closer to child command")
 	}
 	if got := f.stdout.String(); got != "one\ntwo\nthree\n" {
 		t.Fatalf("stdout=%q, want %q", got, "one\ntwo\nthree\n")

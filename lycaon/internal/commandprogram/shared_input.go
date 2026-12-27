@@ -1,0 +1,227 @@
+package commandprogram
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/lycaon/lycaon/internal/toolcontract"
+)
+
+// OSFileInput is a scope-held input that can materialize a shared OS pipe read
+// descriptor for external processes launched within that scope.
+type OSFileInput interface {
+	MaterializeOSFile() (*os.File, error)
+}
+
+// sharedInput holds an input opened by a scope (pipeline stage, redirect,
+// here-document, or process substitution). Callers inside the scope borrow it
+// as an io.Reader and never close it; only the opening scope calls closeScope.
+// When the first external process in the scope requests an OS descriptor via
+// MaterializeOSFile, the scope promotes the input to one OS pipe fed by one
+// copier goroutine so every subsequent reader in the scope shares the same
+// kernel read offset.
+type sharedInput struct {
+	mu       sync.Mutex
+	src      io.Reader
+	closeSrc func() error
+	osRead   *os.File
+	cancel   context.CancelFunc
+	closed   bool
+}
+
+func newSharedInput(src io.Reader, closeSrc func() error) *sharedInput {
+	if src == nil {
+		src = NullInput()
+	}
+	return &sharedInput{src: src, closeSrc: closeSrc}
+}
+
+func (s *sharedInput) Read(p []byte) (int, error) {
+	return s.read(context.Background(), p, nil)
+}
+
+func (s *sharedInput) ReadContext(ctx context.Context, p []byte) (int, error) {
+	return s.read(ctx, p, nil)
+}
+
+func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (int, error) {
+	s.mu.Lock()
+	osRead := s.osRead
+	closed := s.closed
+	src := s.src
+	s.mu.Unlock()
+	if osRead != nil {
+		return readOSFileContext(ctx, osRead, p)
+	}
+	if closed {
+		return 0, io.EOF
+	}
+	if wait != nil {
+		if pc, ok := src.(pipeConsumer); ok {
+			pc.wait = wait
+			src = pc
+		}
+	}
+	return readContext(ctx, src, p)
+}
+
+func (s *sharedInput) InputReady() bool {
+	s.mu.Lock()
+	osRead := s.osRead
+	src := s.src
+	s.mu.Unlock()
+	if osRead != nil {
+		return false
+	}
+	return inputReady(src)
+}
+
+// SettledSourceMappings delegates to the underlying pipe until the input is
+// promoted to an OS pipe, after which no mappings are reported.
+func (s *sharedInput) SettledSourceMappings(ctx context.Context) ([]toolcontract.StreamSourceMapping, error) {
+	s.mu.Lock()
+	materialized := s.osRead != nil
+	src := s.src
+	s.mu.Unlock()
+	if materialized {
+		return nil, nil
+	}
+	mapped, ok := src.(MappedInput)
+	if !ok {
+		return nil, nil
+	}
+	return mapped.SettledSourceMappings(ctx)
+}
+
+// PipeIdentity delegates to the underlying pipe until the input is promoted to
+// an OS pipe.
+func (s *sharedInput) PipeIdentity() any {
+	s.mu.Lock()
+	materialized := s.osRead != nil
+	src := s.src
+	s.mu.Unlock()
+	if materialized {
+		return nil
+	}
+	if p, ok := src.(StreamPipeIdentity); ok {
+		return p.PipeIdentity()
+	}
+	return nil
+}
+
+// MaterializeOSFile returns the shared OS pipe read end for this scope,
+// starting a single scope-bound copier on first call.
+func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, os.ErrClosed
+	}
+	if s.osRead != nil {
+		return s.osRead, nil
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	copyCtx, cancel := context.WithCancel(context.Background())
+	s.osRead = r
+	s.cancel = cancel
+	src := s.src
+	go func() {
+		defer func() { _ = w.Close() }()
+		var buf [32 << 10]byte
+		for {
+			n, rerr := readContext(copyCtx, src, buf[:])
+			if n > 0 {
+				if _, werr := writeAll(w, buf[:n]); werr != nil {
+					return
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+	return r, nil
+}
+
+// closeScope ends the scope's input: cancels any copier, closes the OS pipe
+// read end (waking any blocked write with EPIPE), and closes the underlying
+// source. It never waits on a silent producer.
+func (s *sharedInput) closeScope() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	osRead := s.osRead
+	cancel := s.cancel
+	closeSrc := s.closeSrc
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	var err error
+	if osRead != nil {
+		err = errors.Join(err, osRead.Close())
+	}
+	if closeSrc != nil {
+		err = errors.Join(err, closeSrc())
+	}
+	return err
+}
+
+type activitySharedInput struct {
+	*sharedInput
+	wait *ExecutionWait
+}
+
+func (a activitySharedInput) Read(p []byte) (int, error) {
+	return a.sharedInput.read(context.Background(), p, a.wait)
+}
+
+func (a activitySharedInput) ReadContext(ctx context.Context, p []byte) (int, error) {
+	return a.sharedInput.read(ctx, p, a.wait)
+}
+
+func readOSFileContext(ctx context.Context, f *os.File, b []byte) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if ctx.Done() != nil {
+		deadlineDone := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			_ = f.SetReadDeadline(time.Now())
+			close(deadlineDone)
+		})
+		defer func() {
+			if !stop() {
+				<-deadlineDone
+				_ = f.SetReadDeadline(time.Time{})
+			}
+		}()
+	}
+	n, err := f.Read(b)
+	if err != nil && ctx.Err() != nil {
+		return n, ctx.Err()
+	}
+	return n, err
+}
+
+func writeAll(w io.Writer, data []byte) (int, error) {
+	total := 0
+	for total < len(data) {
+		n, err := w.Write(data[total:])
+		total += n
+		if err != nil {
+			return total, err
+		}
+	}
+	return total, nil
+}

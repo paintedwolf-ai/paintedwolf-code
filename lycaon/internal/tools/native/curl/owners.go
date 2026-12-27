@@ -202,9 +202,6 @@ func loopbackPorts(raw string, dial []outboundhttp.ResolveMapping) []uint16 {
 func (p Prepared) InvokeOwner(ctx context.Context, tc tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 	inv := newInvocation(ctx, p, tc, streams)
 	err := inv.run()
-	if streams.Input != nil {
-		_ = streams.Input.Close()
-	}
 	res, settleErr := inv.settle(err)
 	if p.transfer != nil {
 		*p.transfer = inv.transfer

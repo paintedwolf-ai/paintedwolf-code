@@ -56,7 +56,7 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	handoff := newXargsHandoff(x.inv.request.Wait)
 	next := handoff.next
 	parserActivity, finishParser := x.inv.request.Wait.Fork()
-	input.reader.Reset(x.inv.streams.WithActivity(parserActivity).Input)
+	input.reader.Reset(contextReader{ctx: parserCtx, r: x.inv.streams.WithActivity(parserActivity).Input})
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go func() {
@@ -69,7 +69,6 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 	defer func() {
 		stopParser()
 		cancelChildren(errBatchDeliveryStopped)
-		_ = x.inv.streams.Input.Close()
 		workers.Wait()
 		for item := range handoff.next {
 			if item.release != nil {
@@ -111,7 +110,6 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 			unblock()
 			next = nil
 			stopParser()
-			_ = x.inv.streams.Input.Close()
 		case item, open := <-incoming:
 			unblock()
 			if !open {
@@ -198,4 +196,21 @@ func (x xargsRun) execute(input *xargsInput, plan xargsPlan) error {
 		return outcome.failure
 	}
 	return inputErr
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	if rc, ok := c.r.(interface {
+		ReadContext(context.Context, []byte) (int, error)
+	}); ok {
+		return rc.ReadContext(c.ctx, p)
+	}
+	return c.r.Read(p)
 }
