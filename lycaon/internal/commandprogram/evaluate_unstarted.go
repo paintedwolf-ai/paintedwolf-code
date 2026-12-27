@@ -154,6 +154,12 @@ func (s *StatementStarts) handOver(place statementPlace) {
 	s.handed[place] = true
 }
 
+func (s *StatementStarts) wasHandedOver(place statementPlace) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.handed[place]
+}
+
 // operationStreams are the descriptors of one statement's operation.
 type operationStreams struct {
 	descriptorFrame

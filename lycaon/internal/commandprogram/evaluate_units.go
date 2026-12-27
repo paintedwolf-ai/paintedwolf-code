@@ -204,6 +204,7 @@ func (f *frame) background(ctx context.Context, s commandsurface.Statement) erro
 		release()
 		return f.settle(ctx, run, ownerResult(err), err)
 	}
+	f.starts.handOver(statementPlace{f.parent.SourceUnitID, s.Span})
 	run.record.JobHandle = started.Handle
 	f.state.lastJob, f.state.hasJob = started.ID, true
 	f.e.mu.Lock()
