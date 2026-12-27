@@ -87,8 +87,8 @@ export function WorkerRoundEntryActions(props: Props) {
   const usesProjectFiles = () => workspaceKind() === WORKER_WORKSPACE_KIND.PROJECT;
 
   // Only write workers with their own folder have a Files entry to reveal;
-  // isolated read-only jobs, reviewers, and unreadable jobs leave out both
-  // the line and the button.
+  // isolated read-only jobs, reviewers, and unreadable jobs omit both the line
+  // and the button.
   const hasFilesWorkspace = () =>
     workspaceKind() === WORKER_WORKSPACE_KIND.OWN_FOLDER &&
     props.worker.scope?.mode === TASK_SCOPE_MODE.WRITE;

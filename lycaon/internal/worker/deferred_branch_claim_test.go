@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/adaptertest"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
 	"github.com/lycaon/lycaon/internal/layeredfs/claim"
+	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/sourceledger"
@@ -254,6 +256,97 @@ func TestUnreadableWorkspaceKindKeepsChangesUnsavedAndHeld(t *testing.T) {
 			}
 			if !kept.held {
 				t.Fatalf("keepChanges(%q).held = false, want true", tc.kind)
+			}
+		})
+	}
+}
+
+func TestReadTaskCarriesRunningPreparationForOwnFolderJobs(t *testing.T) {
+	q := newTestQueue(t, 2, "proj-prep", "sess-prep")
+	id, err := q.EnqueueWithProjectID(t.Context(), "proj-prep", api.WorkerTask{
+		ParentSessionID: "sess-prep",
+		AgentType:       "explorer",
+		Prompt:          "inspect",
+		Brief:           "inspect",
+		Scope:           &api.TaskScope{Mode: api.TaskScopeModeRead},
+		WorkerFolders:   api.WorkerFolders{IsolatedWorkspace: true},
+	})
+	testutil.FailErr(t, "enqueue isolated reader", err)
+	task, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "initial ReadTask", err)
+	if !ok || task == nil || task.WorkspaceKind != api.WorkerWorkspaceKindOwnFolder {
+		t.Fatalf("initial ReadTask = (%+v, %v), want own_folder", task, ok)
+	}
+	baseCtx := t.Context()
+	prepCtx, stop := q.Branches.withWorkspacePreparation(baseCtx, task)
+	defer stop()
+	if prepCtx == baseCtx {
+		t.Fatal("withWorkspacePreparation did not attach reporter for isolated read-only job")
+	}
+	projectTask := &api.WorkerTask{ID: "j-proj", WorkspaceKind: api.WorkerWorkspaceKindProject}
+	projCtx, stopProj := q.Branches.withWorkspacePreparation(baseCtx, projectTask)
+	defer stopProj()
+	if projCtx != baseCtx {
+		t.Fatal("withWorkspacePreparation attached reporter for project-reading job")
+	}
+	q.Branches.mu.Lock()
+	q.Branches.preparations[id] = &api.WorkspacePreparation{Strategy: api.WorkspaceProvisionStrategy("copy"), Stage: "copying", Files: 3, Bytes: 120}
+	q.Branches.mu.Unlock()
+
+	live, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "ReadTask during preparation", err)
+	if !ok || live == nil || live.WorkspacePreparation == nil || live.WorkspacePreparation.Stage != "copying" {
+		t.Fatalf("ReadTask during preparation = %+v, want stage=copying", live)
+	}
+	stop()
+	after, ok, err := q.reads.ReadTask(t.Context(), id)
+	testutil.FailErr(t, "ReadTask after stop", err)
+	if !ok || after == nil || after.WorkspacePreparation != nil {
+		t.Fatalf("ReadTask after stop still had preparation: %+v", after)
+	}
+}
+
+func TestTaskEnqueueOutputWorkspaceKindMatrix(t *testing.T) {
+	scope := project.ProjectScope{ProjectID: "proj-1", WorkspacePath: t.TempDir()}
+	cases := []struct {
+		name string
+		task api.WorkerTask
+		want string
+	}{
+		{
+			name: "project",
+			task: api.WorkerTask{ID: "j1", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindProject},
+			want: "primary",
+		},
+		{
+			name: "write own folder",
+			task: api.WorkerTask{ID: "j2", AgentType: "implementer", Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
+			want: "private_snapshot",
+		},
+		{
+			name: "isolated read-only own folder",
+			task: api.WorkerTask{ID: "j3", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkerFolders: api.WorkerFolders{IsolatedWorkspace: true}, WorkspaceKind: api.WorkerWorkspaceKindOwnFolder},
+			want: "private_snapshot",
+		},
+		{
+			name: "reviewed state",
+			task: api.WorkerTask{ID: "j4", AgentType: "reviewer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, ReviewOf: "res-1", WorkspaceKind: api.WorkerWorkspaceKindReviewedState},
+			want: "reviewed_state",
+		},
+		{
+			name: "unreadable",
+			task: api.WorkerTask{ID: "j5", AgentType: "explorer", Scope: &api.TaskScope{Mode: api.TaskScopeModeRead}, WorkspaceKind: api.WorkerWorkspaceKindUnreadable},
+			want: "unreadable",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := taskEnqueueOutput(tools.ToolContext{}, scope, tc.task, "worker-1")
+			testutil.FailErr(t, "taskEnqueueOutput", err)
+			var receipt map[string]any
+			testutil.FailErr(t, "unmarshal receipt", json.Unmarshal([]byte(raw), &receipt))
+			if receipt["workspace_kind"] != tc.want {
+				t.Fatalf("workspace_kind = %v, want %q", receipt["workspace_kind"], tc.want)
 			}
 		})
 	}
