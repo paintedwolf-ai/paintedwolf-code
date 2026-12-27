@@ -850,7 +850,7 @@ func TestAppReviewSourceRunsRequiresSummary(t *testing.T) {
 		Phases:  []string{"implement", "review"},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{ID: "implement", Next: "review"},
-			{ID: "review", Terminal: true, ReviewLoop: &workflowdef.ReviewLoopDef{DefaultAgents: []string{"reviewer"}}},
+			{ID: "review", Terminal: true, ReviewLoop: &workflowdef.ReviewLoopDef{RequiredAgents: []string{"reviewer"}}},
 		},
 	}
 	resolver := &workflowcatalog.Resolver{
