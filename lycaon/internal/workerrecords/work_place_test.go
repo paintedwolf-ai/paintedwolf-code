@@ -53,13 +53,8 @@ func TestJobWorkPlace(t *testing.T) {
 			want: api.WorkerWorkspaceKindOwnFolder,
 		},
 		{
-			name: "job with preparation ref uses own folder",
-			in:   JobWorkPlaceInput{Task: &api.WorkerTask{Scope: readScope}, Preparation: &Preparation{PreparationRef: "/tmp/branch"}},
-			want: api.WorkerWorkspaceKindOwnFolder,
-		},
-		{
-			name: "reviewer round uses reviewed state even with preparation",
-			in:   JobWorkPlaceInput{Task: &api.WorkerTask{Scope: readScope}, Round: reviewRound, Preparation: &Preparation{PreparationRef: "/tmp/rev"}},
+			name: "reviewer round uses reviewed state",
+			in:   JobWorkPlaceInput{Task: &api.WorkerTask{Scope: readScope}, Round: reviewRound},
 			want: api.WorkerWorkspaceKindReviewedState,
 		},
 		{
@@ -74,6 +69,29 @@ func TestJobWorkPlace(t *testing.T) {
 			got := JobWorkPlace(tc.in)
 			if got.Kind != tc.want {
 				t.Fatalf("JobWorkPlace() = %q, want %q", got.Kind, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkspaceKindOf(t *testing.T) {
+	cases := []struct {
+		name string
+		task *api.WorkerTask
+		want api.WorkerWorkspaceKind
+	}{
+		{name: "nil task", task: nil, want: api.WorkerWorkspaceKindUnreadable},
+		{name: "empty kind", task: &api.WorkerTask{}, want: api.WorkerWorkspaceKindUnreadable},
+		{name: "unknown kind", task: &api.WorkerTask{WorkspaceKind: "bogus"}, want: api.WorkerWorkspaceKindUnreadable},
+		{name: "unreadable", task: &api.WorkerTask{WorkspaceKind: api.WorkerWorkspaceKindUnreadable}, want: api.WorkerWorkspaceKindUnreadable},
+		{name: "project", task: &api.WorkerTask{WorkspaceKind: api.WorkerWorkspaceKindProject}, want: api.WorkerWorkspaceKindProject},
+		{name: "own folder", task: &api.WorkerTask{WorkspaceKind: api.WorkerWorkspaceKindOwnFolder}, want: api.WorkerWorkspaceKindOwnFolder},
+		{name: "reviewed state", task: &api.WorkerTask{WorkspaceKind: api.WorkerWorkspaceKindReviewedState}, want: api.WorkerWorkspaceKindReviewedState},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WorkspaceKindOf(tc.task); got != tc.want {
+				t.Fatalf("WorkspaceKindOf() = %q, want %q", got, tc.want)
 			}
 		})
 	}

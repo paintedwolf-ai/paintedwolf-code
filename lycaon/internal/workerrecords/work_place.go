@@ -13,20 +13,18 @@ type WorkPlace struct {
 	Kind api.WorkerWorkspaceKind
 }
 
-// JobWorkPlaceInput carries the stored job, its round, and its latest
-// preparation for determining where the job works.
+// JobWorkPlaceInput carries the stored job and its round for determining where
+// the job works.
 type JobWorkPlaceInput struct {
-	Task        *api.WorkerTask
-	Round       *Round
-	Preparation *Preparation
-	// Unreadable marks that the job, round, or preparation could not be read
-	// cleanly.
+	Task  *api.WorkerTask
+	Round *Round
+	// Unreadable marks that the job or round could not be read cleanly.
 	Unreadable bool
 }
 
 // JobWorkPlace is the single host answer to where a job works, derived from
-// the stored job, its round, and its preparation. An unreadable input always
-// returns api.WorkerWorkspaceKindUnreadable, never api.WorkerWorkspaceKindProject.
+// the stored job and its round. An unreadable input always returns
+// api.WorkerWorkspaceKindUnreadable, never api.WorkerWorkspaceKindProject.
 func JobWorkPlace(in JobWorkPlaceInput) WorkPlace {
 	if in.Unreadable || in.Task == nil || in.Task.WorkspaceKind == api.WorkerWorkspaceKindUnreadable {
 		return WorkPlace{Kind: api.WorkerWorkspaceKindUnreadable}
@@ -43,10 +41,25 @@ func JobWorkPlace(in JobWorkPlaceInput) WorkPlace {
 	if strings.TrimSpace(in.Task.ReviewOf) != "" {
 		return WorkPlace{Kind: api.WorkerWorkspaceKindReviewedState}
 	}
-	if in.Task.EffectiveScope().IsWrite() ||
-		in.Task.IsolatedWorkspace ||
-		(in.Preparation != nil && strings.TrimSpace(in.Preparation.PreparationRef) != "") {
+	if in.Task.EffectiveScope().IsWrite() || in.Task.IsolatedWorkspace {
 		return WorkPlace{Kind: api.WorkerWorkspaceKindOwnFolder}
 	}
 	return WorkPlace{Kind: api.WorkerWorkspaceKindProject}
+}
+
+// WorkspaceKindOf returns the workspace kind already resolved on task,
+// treating a nil task, empty value, or unknown value as
+// api.WorkerWorkspaceKindUnreadable.
+func WorkspaceKindOf(task *api.WorkerTask) api.WorkerWorkspaceKind {
+	if task == nil {
+		return api.WorkerWorkspaceKindUnreadable
+	}
+	switch task.WorkspaceKind {
+	case api.WorkerWorkspaceKindProject,
+		api.WorkerWorkspaceKindOwnFolder,
+		api.WorkerWorkspaceKindReviewedState:
+		return task.WorkspaceKind
+	default:
+		return api.WorkerWorkspaceKindUnreadable
+	}
 }

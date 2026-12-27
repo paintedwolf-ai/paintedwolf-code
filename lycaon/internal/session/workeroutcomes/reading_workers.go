@@ -100,7 +100,7 @@ func buildRecordWorkerReading(
 			wr.job = latestJob
 			wr.JobStatus = latestJob.Status
 			wr.ScopeMode = latestJob.EffectiveScope().Mode
-			wr.Isolated = latestJob.EffectiveScope().IsWrite() && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
+			wr.Isolated = workerrecords.WorkspaceKindOf(latestJob) == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(latestJob.WorkspaceRoot) != ""
 			wr.OutcomeStatus = outcomeStatusFromJob(*latestJob)
 		}
 	}
@@ -237,7 +237,7 @@ func buildJobWorkerReading(
 		ChildSessionID: task.ChildSessionID,
 		AgentType:      task.AgentType,
 		ScopeMode:      task.EffectiveScope().Mode,
-		Isolated:       task.EffectiveScope().IsWrite() && strings.TrimSpace(task.WorkspaceRoot) != "",
+		Isolated:       workerrecords.WorkspaceKindOf(&task) == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(task.WorkspaceRoot) != "",
 		Role:           workerstate.RoleUnbound,
 		JobStatus:      task.Status,
 		OutcomeStatus:  outcomeStatusFromJob(task),

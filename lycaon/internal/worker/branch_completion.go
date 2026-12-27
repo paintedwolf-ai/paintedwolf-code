@@ -21,7 +21,14 @@ type RoundChanges struct {
 
 func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask) RoundChanges {
 	root := strings.TrimSpace(task.WorkspaceRoot)
-	if root == "" || !ownsMutableWorkspace(task) {
+	if root == "" {
+		return RoundChanges{}
+	}
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return RoundChanges{Err: fmt.Errorf("worker %s: workspace kind is unreadable", task.ID)}
+	}
+	if kind != api.WorkerWorkspaceKindOwnFolder {
 		return RoundChanges{}
 	}
 	evidence := workspace.BranchEvidence{StateRoot: task.WorkspaceStateRoot, Baseline: task.WorkspaceBaselinePath}
@@ -53,8 +60,12 @@ func (b *BranchService) prepareCompletion(ctx context.Context, claimed *api.Work
 	if err != nil {
 		return branchCompletion{}, err
 	}
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		return branchCompletion{}, fmt.Errorf("worker %s: workspace kind is unreadable", task.ID)
+	}
 	changes := b.inspectRound(ctx, task)
-	if !ownsMutableWorkspace(task) || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
+	if kind != api.WorkerWorkspaceKindOwnFolder || api.WorkerSummaryStatus(strings.TrimSpace(result.Status)) == api.WorkerSummaryStatusNeedsDecision {
 		return branchCompletion{task: task, changes: changes}, nil
 	}
 	if changes.Err != nil {
@@ -158,7 +169,13 @@ func (b *BranchService) keepChanges(ctx context.Context, task *api.WorkerTask) k
 	if strings.TrimSpace(task.WorkspaceRoot) == "" {
 		return keptChanges{}
 	}
-	if ownsMutableWorkspace(task) && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
+	kind := workerrecords.WorkspaceKindOf(task)
+	if kind == api.WorkerWorkspaceKindUnreadable {
+		err := fmt.Errorf("worker %s: workspace kind is unreadable", task.ID)
+		workerWorkspaceLog.Warn("keeping workspace with unreadable kind", "job_id", task.ID, "error", err)
+		return keptChanges{unsaved: err, held: true}
+	}
+	if kind == api.WorkerWorkspaceKindOwnFolder && strings.TrimSpace(task.WorkspaceOverlayPath) == "" {
 		changes := b.inspectRound(ctx, task)
 		if changes.Err != nil {
 			workerWorkspaceLog.Warn("keeping unverified branch", "job_id", task.ID, "error", changes.Err)
