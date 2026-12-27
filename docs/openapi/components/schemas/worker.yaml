@@ -1055,7 +1055,7 @@ components:
           description: Known result handles with incomplete information.
           items:
             type: string
-        more:
+        omitted:
           type: integer
           minimum: 0
           description: Number left unnamed, including results whose handles could not be read.
