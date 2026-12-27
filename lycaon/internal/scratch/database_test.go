@@ -34,6 +34,7 @@ func TestDatabaseStateIsPrivateAndReclaimedWithSession(t *testing.T) {
 	if !present || size != int64(n) {
 		t.Fatal(present, size)
 	}
+	f.BindNames(sessionNames{sessions: map[string]string{"investigation": "id"}})
 	kept, err := f.Reclaim(t.Context(), func(string) (func(), bool) { return nil, false })
 	testutil.FailErr(t, "preserve active", err)
 	if len(kept) != 1 || kept[0] != "investigation" {

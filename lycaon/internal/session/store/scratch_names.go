@@ -21,3 +21,7 @@ func (s *sqlSessions) SessionFor(ctx context.Context, name string) (string, bool
 	}
 	return id, err == nil, err
 }
+
+func (s *sqlSessions) ListSessionWorkAreaNames(ctx context.Context) ([]string, error) {
+	return s.core.queries.ListSessionWorkAreaNames(ctx)
+}

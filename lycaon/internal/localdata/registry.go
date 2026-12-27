@@ -326,11 +326,7 @@ func (r *Registry) ClearOne(ctx context.Context, id string) error {
 		if r.reclaimSession != nil {
 			return r.reclaimSession(ctx)
 		}
-		// Without an engine no session is in use, so every folder is clearable.
-		return errors.Join(
-			clearDirContents(r.baseDir, enginepaths.ScratchRootUnder(r.baseDir)),
-			clearDirContents(r.baseDir, filepath.Join(r.baseDir, enginepaths.SessionDatabaseDirName)),
-		)
+		return scratch.New(r.baseDir).ClearOffline(ctx)
 	default:
 		return fmt.Errorf("unknown local-data bucket %q", id)
 	}
