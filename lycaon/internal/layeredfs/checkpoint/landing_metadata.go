@@ -3,6 +3,7 @@ package checkpoint
 import (
 	"bytes"
 	"maps"
+	"os"
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 )
@@ -14,16 +15,8 @@ func landingMetadata(entry ManifestEntry, base layeredfs.BaseCapture, cur Target
 	if entry.Deleted || (entry.Kind != layeredfs.EntryRegular && entry.Kind != layeredfs.EntryDirectory) || base.Kind != entry.Kind || cur.Kind != entry.Kind {
 		return final, false
 	}
-	conflict := false
-	switch {
-	case final.Mode.Perm() == base.Mode.Perm():
-		final.Mode = final.Mode&^0777 | cur.Mode.Perm()
-	case cur.Mode.Perm() != base.Mode.Perm() && cur.Mode.Perm() != final.Mode.Perm():
-		conflict = true
-		if choice == ResolutionManualBytes {
-			final.Mode = cur.Mode
-		}
-	}
+	var conflict bool
+	final.Mode, conflict = LandingMode(base.Mode, final.Mode, cur.Mode, choice)
 	attrs := make(map[string][]byte, len(cur.Xattrs))
 	maps.Copy(attrs, cur.Xattrs)
 	for name := range base.Xattrs {
@@ -61,4 +54,16 @@ func sameAttribute(a, b map[string][]byte, name string) bool {
 
 func sameAttributes(a, b map[string][]byte) bool {
 	return maps.EqualFunc(a, b, bytes.Equal)
+}
+
+// LandingMode merges permission edits on three entries of the same kind.
+func LandingMode(base, worker, project os.FileMode, choice ResolutionChoice) (os.FileMode, bool) {
+	if worker.Perm() == base.Perm() {
+		return worker&^0777 | project.Perm(), false
+	}
+	overlap := project.Perm() != base.Perm() && project.Perm() != worker.Perm()
+	if overlap && choice == ResolutionManualBytes {
+		return project, true
+	}
+	return worker, overlap
 }

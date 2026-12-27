@@ -148,8 +148,9 @@ func readPromotePrimary(promote PromoteRoots, task *api.WorkerTask, path string)
 	if err != nil {
 		return promotePrimarySnapshot{unread: true}
 	}
-	content, exists, mode, err := readOptionalPromoteFile(identity.Primary)
-	return promotePrimarySnapshot{content: content, exists: exists, mode: mode, unread: err != nil}
+	snapshot, err := promote.observeProject(task, identity)
+	snapshot.unread = err != nil
+	return snapshot
 }
 
 // sharedTargetConflicts asks the promotion transaction which of these changes it would refuse.

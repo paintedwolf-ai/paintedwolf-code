@@ -59,9 +59,11 @@ type PromoteMergeResult struct {
 }
 
 type promotePrimarySnapshot struct {
-	content []byte
-	exists  bool
-	mode    os.FileMode
+	attrs      map[string][]byte
+	id, parent string
+	content    []byte
+	exists     bool
+	mode       os.FileMode
 	// unread means the file could not be read, so the other fields say nothing.
 	unread bool
 }
@@ -79,6 +81,7 @@ type PromoteAssessment struct {
 	checkpointID      string
 	checkpointPreview *checkpoint.PromotionPreview
 	primary           map[string]promotePrimarySnapshot
+	live              map[string]*liveLanding
 }
 
 func expandOverlayPromoteFiles(promote PromoteRoots, roots []string) ([]string, error) {
@@ -202,17 +205,6 @@ func expandOverlayPromoteFilesMultiRoot(promote PromoteRoots, roots []string) ([
 	}
 	sort.Strings(files)
 	return files, nil
-}
-
-func readPromoteFile(path string) ([]byte, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if info.IsDir() {
-		return nil, os.ErrNotExist
-	}
-	return os.ReadFile(path)
 }
 
 func fillMergeResult(ctx context.Context, out *api.WorkerMergeResult, assessment PromoteAssessment, opts promoteOutputOpts) error {
