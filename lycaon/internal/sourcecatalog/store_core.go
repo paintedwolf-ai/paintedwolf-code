@@ -76,7 +76,7 @@ type storeCore struct {
 	// retireGate closes after an unfenced retirement forgets the store.
 	retireGate *treeGate
 	cancel     context.CancelFunc
-	done    chan struct{}
+	done       chan struct{}
 	// readable closes on the first published generation or when reconciliation ends.
 	// It is nil once a generation exists.
 	readable chan struct{}

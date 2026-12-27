@@ -157,7 +157,7 @@ func TestSuspendProjectStoresRetiresInMemoryProjection(t *testing.T) {
 		t.Fatal("expected cached tree store")
 	}
 
-	c.Trees.SuspendProjectStores("project")
+	c.Trees.SuspendProjectStores(t.Context(), "project")
 
 	c.Trees.mu.Lock()
 	afterCount := len(c.Trees.trees)
@@ -260,7 +260,7 @@ func TestTreeStoreLocksAreHeldOverNoFilesystemCall(t *testing.T) {
 	release, err := c.Trees.HoldRoot(t.Context(), project, roots[3])
 	testutil.FailErr(t, "hold root", err)
 	release()
-	c.Trees.SuspendProjectStores(project)
+	c.Trees.SuspendProjectStores(t.Context(), project)
 	_ = readyIndex(t, c, roots[1]).Close()
 	resume, err := c.Trees.FenceBindings(t.Context(), project, []string{roots[1].Path})
 	testutil.FailErr(t, "fence binding", err)

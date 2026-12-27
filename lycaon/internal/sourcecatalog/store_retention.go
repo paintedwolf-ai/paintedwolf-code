@@ -519,7 +519,7 @@ func (s *storeCore) touchLocked(now time.Time) func() {
 
 // SuspendProjectStores retires in-memory projection and declaration stores for
 // a parked project while keeping the persisted SQLite files intact on disk.
-func (c *TreeStores) SuspendProjectStores(projectID string) {
+func (c *TreeStores) SuspendProjectStores(ctx context.Context, projectID string) {
 	if c == nil {
 		return
 	}
@@ -530,7 +530,7 @@ func (c *TreeStores) SuspendProjectStores(projectID string) {
 	c.treeLifecycle.Lock()
 	retirement := c.beginRootRetirement(projectID, "", false, false)
 	c.treeLifecycle.Unlock()
-	_ = retirement.finish(context.Background())
+	_ = retirement.finish(context.WithoutCancel(ctx))
 }
 
 // evictTreeStores runs under the map lock; the returned close releases the

@@ -41,16 +41,17 @@ func (c *TreeStores) watchNewIndexRoot(ctx context.Context, projectID string, ro
 		if existing != nil {
 			return nil
 		}
-		gate := &treeGate{root: root.watchRoot()}
-		if err := c.lockGate(ctx, gate); err != nil {
-			return err
-		}
-		fenced = c.fenced[rootBinding{projectID, root.Path}] > 0
-		c.treeLifecycle.Unlock()
-		defer c.closeGate(gate)
-		if fenced {
-			return pagedview.ErrExpired
-		}
-		return c.watch(ctx, gate.root)
+		break
 	}
+	gate := &treeGate{root: root.watchRoot()}
+	if err := c.lockGate(ctx, gate); err != nil {
+		return err
+	}
+	fenced := c.fenced[rootBinding{projectID, root.Path}] > 0
+	c.treeLifecycle.Unlock()
+	defer c.closeGate(gate)
+	if fenced {
+		return pagedview.ErrExpired
+	}
+	return c.watch(ctx, gate.root)
 }
