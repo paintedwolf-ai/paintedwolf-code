@@ -410,8 +410,7 @@ func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.Work
 	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(child.ID, child.Revision) {
 		m.OnRunCompleted(hostCtx, child)
 	}
-	_, settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
-	return settled, err
+	return m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
 }
 
 func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any) (bool, *api.WorkflowRun, error) {
@@ -425,7 +424,7 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(child.ID, child.Revision) {
 					m.OnRunCompleted(hostCtx, child)
 				}
-				_, settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
+				settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
 				return settled, nil, err
 			}
 		}
@@ -469,21 +468,21 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 func (m *Children) settleParentForChild(
 	ctx context.Context,
 	parentID, childID, childStatus, resumeAction, resumeDetail string,
-) (*api.WorkflowRun, bool, error) {
+) (bool, error) {
 	if m == nil || strings.TrimSpace(parentID) == "" || strings.TrimSpace(childID) == "" {
-		return nil, false, nil
+		return false, nil
 	}
 	status := strings.TrimSpace(childStatus)
 	unlockVars := m.Vars.Lock(parentID)
 	parent, settled, publish, err := m.settleParentForChildLocked(ctx, parentID, childID, status, resumeAction, resumeDetail)
 	unlockVars()
 	if err != nil {
-		return nil, false, err
+		return false, err
 	}
 	if publish {
 		m.Publication.PublishSession(ctx, parent)
 	}
-	return parent, settled, nil
+	return settled, nil
 }
 
 func (m *Children) settleParentForChildLocked(
