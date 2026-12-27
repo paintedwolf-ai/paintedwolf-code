@@ -220,8 +220,8 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 				afterRows, _, err := readers.SourceFiles(ctx, recordrelations.Request{})
 				testutil.FailErr(t, "SourceFiles after update", err)
 				for _, r := range afterRows {
-					if r.ChangeCount != 2 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorAgent) {
-						t.Fatalf("SourceFiles after update row = %+v, want count=2 actor=agent", r)
+					if r.ChangeCount != 2 || r.LastActor == nil || *r.LastActor != string(sourceledger.ActorSelf) {
+						t.Fatalf("SourceFiles after update row = %+v, want count=2 actor=self", r)
 					}
 				}
 
