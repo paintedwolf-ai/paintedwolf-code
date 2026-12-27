@@ -115,11 +115,9 @@ func TestStoreLifecycleParserSwitchAndDetachDrain(t *testing.T) {
 	_, _, releaseReader, err := store.acquireDB(ctx, "v2")
 	testutil.FailErr(t, "acquire foreground reader lease", err)
 
-	canceledCtx, cancel := context.WithCancel(ctx)
-	cancel()
 	retireDone := make(chan struct{})
 	go func() {
-		testutil.FailErr(t, "release root with canceled context", mgr.RetireBinding("", rootDir, true, false))
+		testutil.FailErr(t, "retire root binding", mgr.RetireBinding("", rootDir, true, false))
 		close(retireDone)
 	}()
 
