@@ -440,7 +440,7 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 	f.publish.mark(result.PublicationEligible)
 	f.state.pipeStatus = []int{result.Status}
 	f.state.vars.SetPipeStatus(f.state.pipeStatus)
-	cause := f.interruptionCause(ctx, result, err)
+	cause := interruptionCause(ctx, f.producerPipe, result, err)
 	recordErr := f.state.control.RecordWithCause(child.inv.Identity.ExecutionID, result, true, false, cause)
 	if stop, stopped := f.state.latch.Stop(); stopped {
 		if stop.ExecutionID == child.inv.Identity.ExecutionID && err != nil {
@@ -454,21 +454,21 @@ func (f *frame) settle(ctx context.Context, child *childRun, result toolcontract
 	return recordErr
 }
 
-func (f *frame) interruptionCause(ctx context.Context, result toolcontract.ProducerResult, err error) InterruptionCause {
-	if result.Terminal != toolcontract.ProducerInterrupted || f.producerPipe == nil {
+func interruptionCause(ctx context.Context, producerPipe *BytePipe, result toolcontract.ProducerResult, err error) InterruptionCause {
+	if result.Terminal != toolcontract.ProducerInterrupted || producerPipe == nil {
 		return InterruptProgramStopped
 	}
 	if errors.Is(context.Cause(ctx), ErrConsumerClosed) {
 		return InterruptConsumerClosed
 	}
-	if ctx.Err() == nil && f.consumerClosedStream(err) {
+	if ctx.Err() == nil && consumerClosedStream(producerPipe, err) {
 		return InterruptConsumerClosed
 	}
 	return InterruptProgramStopped
 }
 
-func (f *frame) consumerClosedStream(err error) bool {
-	if f.producerPipe != nil && f.producerPipe.Completion().Termination == StreamConsumerClosed && errors.Is(err, ErrConsumerClosed) {
+func consumerClosedStream(producerPipe *BytePipe, err error) bool {
+	if producerPipe != nil && producerPipe.Completion().Termination == StreamConsumerClosed && errors.Is(err, ErrConsumerClosed) {
 		return true
 	}
 	var executor ExecutorClosure
