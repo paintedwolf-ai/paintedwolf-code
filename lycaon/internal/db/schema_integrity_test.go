@@ -504,4 +504,25 @@ func TestBoardAssessmentCandidatesUsesCanonicalPathIndex(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("project_folder_full_passes", func(t *testing.T) {
+		rows, err := database.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+projectFolderFullPasses, `["/repo/a","/repo/b"]`, "/repo/b", 16)
+		testutil.FailErr(t, "EXPLAIN QUERY PLAN project_folder_full_passes", err)
+		defer func() { _ = rows.Close() }()
+		var details []string
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			testutil.FailErr(t, "scan plan row", rows.Scan(&id, &parent, &notused, &detail))
+			details = append(details, detail)
+		}
+		testutil.FailErr(t, "plan rows err", rows.Err())
+		plan := strings.Join(details, "\n")
+		if strings.Contains(plan, "SCAN p") || strings.Contains(plan, "SCAN security_full_passes") {
+			t.Fatalf("project_folder_full_passes performed a full table scan on security_full_passes:\n%s", plan)
+		}
+		if !strings.Contains(plan, "idx_security_full_passes_path (canonical_path=?)") {
+			t.Fatalf("project_folder_full_passes did not search idx_security_full_passes_path:\n%s", plan)
+		}
+	})
 }

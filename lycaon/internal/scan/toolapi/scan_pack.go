@@ -166,11 +166,12 @@ func (v ResultViews) FullPassReceipt(ctx context.Context, pass scanbase.FullPass
 			if err != nil {
 				return "", err
 			}
-			folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, hydrated, rootIDs)
+			folders, err := aggregateScanPackByRoot(ctx, v.Reads, hydrated, rootIDs)
 			if err != nil {
 				return "", err
 			}
 			merged := flattenFolderFindings(folders)
+			guidance := packFolderGuidance(folders, merged)
 			out.FindingsStored = len(merged)
 			out.GuidancePreview = previewPackGuidance(guidance, 12)
 			if options.full {
@@ -376,11 +377,12 @@ func (v ResultViews) scanPackResult(ctx context.Context, scanIDs []string, optio
 		Error:         errMsg,
 	}
 	if !anyRunning && !anyFailed && len(records) == len(scanIDs) {
-		folders, guidance, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
+		folders, err := aggregateScanPackByRoot(ctx, v.Reads, records, rootIDs)
 		if err != nil {
 			return ScanPackToolResult{}, err
 		}
 		merged := flattenFolderFindings(folders)
+		guidance := packFolderGuidance(folders, merged)
 		out.FindingsStored = len(merged)
 		out.GuidancePreview = previewPackGuidance(guidance, 12)
 		if options.full {

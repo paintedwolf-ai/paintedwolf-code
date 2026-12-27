@@ -273,7 +273,7 @@ func TestMultiRootPassProgressAndOverviewFollowEveryFolderAndOrder(t *testing.T)
 				f.completeScan(t, scans[key], api.ScanCoverageComplete)
 				cur, err := f.store.FullPasses.FullPass(t.Context(), pass.ID)
 				testutil.FailErr(t, "read pass", err)
-				overview, err := f.svc.SecurityOverview(t.Context(), f.dirA, nil)
+				overview, err := f.svc.SecurityOverview(t.Context(), f.dirA, nil, f.dirA, f.dirB)
 				testutil.FailErr(t, "overview", err)
 
 				if step < len(orders[i].seq)-1 {
@@ -330,7 +330,7 @@ func TestMultiRootPassFailedSecondaryFolderReflectedInPassOverviewAndGates(t *te
 			if cov := cur.Wire().CoverageStatus; cov != api.ScanCoveragePartial {
 				t.Fatalf("pass coverage = %q, want partial when a secondary scanner failed", cov)
 			}
-			overview, err := f.svc.SecurityOverview(t.Context(), f.dirA, nil)
+			overview, err := f.svc.SecurityOverview(t.Context(), f.dirA, nil, f.dirA, f.dirB)
 			testutil.FailErr(t, "overview", err)
 			if overview.LastFull == nil || overview.LastFull.CoverageStatus != api.ScanCoveragePartial || overview.Coverage != api.ScanCoveragePartial {
 				t.Fatalf("overview coverage=%q last=%+v, want partial", overview.Coverage, overview.LastFull)
@@ -397,7 +397,7 @@ func TestStoredPassResultsAvailableGateAcceptsPartialAndChecksProofs(t *testing.
 		}
 
 		// Overview and pass wire still report partial coverage.
-		overview, err := f.svc.SecurityOverview(t.Context(), f.dirA, nil)
+		overview, err := f.svc.SecurityOverview(t.Context(), f.dirA, nil, f.dirA, f.dirB)
 		testutil.FailErr(t, "overview", err)
 		if overview.LastFull == nil || overview.LastFull.CoverageStatus != api.ScanCoveragePartial {
 			t.Fatalf("overview last=%+v, want partial", overview.LastFull)
