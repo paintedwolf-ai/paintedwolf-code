@@ -277,7 +277,7 @@ func listAllSandboxEntries(stateRoot, branchRoot, primaryDir string) (sandboxLis
 	var out sandboxListing
 	key := enginepaths.ProjectKey(primaryDir)
 	err = visitBranchBases(volumes, branchRoot, func(base branchBase) error {
-		project, err := workerplacement.OpenDirectory(base.root, key)
+		project, err := fspath.OpenDirectory(base.root, key, nil)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}

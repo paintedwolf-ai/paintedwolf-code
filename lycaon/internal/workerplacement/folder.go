@@ -145,7 +145,7 @@ func reserve(ctx context.Context, req Request, path string, kind Kind) (Decision
 		if err := root.Mkdir(enginepaths.WorkerBranchesDirName, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return errors.Join(errReservation, err)
 		}
-		base, err := OpenDirectory(root, enginepaths.WorkerBranchesDirName)
+		base, err := fspath.OpenDirectory(root, enginepaths.WorkerBranchesDirName, nil)
 		if err != nil {
 			return errors.Join(errReservation, err)
 		}

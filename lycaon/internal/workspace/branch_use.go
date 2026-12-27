@@ -11,9 +11,9 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/filelock"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/workcount"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 const branchUseLockSuffix = ".use.lock"
@@ -36,7 +36,7 @@ func TouchBranchUse(stateRoot, branchRoot string) {
 	if err := project.Mkdir(name, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return
 	}
-	meta, err := workerplacement.OpenDirectory(project, name)
+	meta, err := fspath.OpenDirectory(project, name, nil)
 	if err != nil {
 		return
 	}

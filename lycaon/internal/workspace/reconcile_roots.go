@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
@@ -94,7 +95,7 @@ func detachedBranchCandidates(ctx context.Context, base branchBase, live map[str
 		if _, ok := live[entry.Name()]; ok {
 			continue
 		}
-		project, err := workerplacement.OpenDirectory(base.root, entry.Name())
+		project, err := fspath.OpenDirectory(base.root, entry.Name(), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +150,7 @@ func reconcileDetachedBranchBucket(
 	retainedJobs map[string]struct{},
 	loadRetainedJobs func(context.Context) (map[string]struct{}, error),
 ) (bool, error) {
-	project, err := workerplacement.OpenDirectory(base.root, bucket.key)
+	project, err := fspath.OpenDirectory(base.root, bucket.key, nil)
 	if err != nil {
 		return false, err
 	}

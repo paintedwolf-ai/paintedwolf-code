@@ -11,6 +11,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fseffect"
+	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/workerplacement"
@@ -240,7 +241,7 @@ func normalizeLoadedJobMeta(meta *JobMeta) error {
 }
 
 func updateProjectMeta(project *os.Root, jobID string, update func(*JobMeta)) error {
-	dir, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
+	dir, err := fspath.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix, nil)
 	if err != nil {
 		return err
 	}

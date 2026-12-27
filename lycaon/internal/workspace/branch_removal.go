@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 )
 
 // The caller holds exclusive use and provision. Only the change in what
@@ -35,7 +34,7 @@ func removeVerifiedTree(stateRoot string, project *os.Root, tree verifiedTree, s
 	} else if tree.identity != "" && !evict {
 		return ErrBranchRetained
 	}
-	meta, err := workerplacement.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix)
+	meta, err := fspath.OpenDirectory(project, jobID+enginepaths.JobMetaDirSuffix, nil)
 	if errors.Is(err, os.ErrNotExist) && !evict {
 		return removeEmptySkeleton(stateRoot, project, tree, storage, nil)
 	}
@@ -171,7 +170,7 @@ func stageWorkerRemoval(stateRoot string, project, dir *os.Root, tree verifiedTr
 }
 
 func finishTreeRemoval(meta *os.Root) error {
-	removing, err := workerplacement.OpenDirectory(meta, enginepaths.WorkerRemoving.Name())
+	removing, err := fspath.OpenDirectory(meta, enginepaths.WorkerRemoving.Name(), nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

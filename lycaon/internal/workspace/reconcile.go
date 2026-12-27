@@ -200,7 +200,7 @@ func refuseMountedProject(project *os.Root, jobID string) error {
 	if mounted {
 		return fmt.Errorf("%w: %s", ErrBranchMounted, root)
 	}
-	job, err := workerplacement.OpenDirectory(project, jobID)
+	job, err := fspath.OpenDirectory(project, jobID, nil)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
