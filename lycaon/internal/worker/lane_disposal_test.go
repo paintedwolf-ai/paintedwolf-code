@@ -174,8 +174,6 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 				selector.Confinement = nil
 				f := newLayeredWorkerFixture(t, selector)
-				recovery := openFixtureRecovery(t, f.branches)
-				f.manager.WithRecovery(recovery)
 				task := f.claim(t)
 				q := f.queue
 				saveFails := fault == "save" || fault == "both"
@@ -186,7 +184,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					testutil.FailErr(t, "edit worker file", os.WriteFile(path, []byte(want), 0o644))
 				}
 				if saveFails {
-					store := recovery.CheckpointStore().RootDir()
+					store := f.recovery.CheckpointStore().RootDir()
 					testutil.FailErr(t, "move checkpoint store", os.Rename(store, store+".offline"))
 					testutil.FailErr(t, "block checkpoint storage", os.WriteFile(store, nil, 0o600))
 				}
@@ -249,7 +247,7 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					if !ok || storeDir == "" || id == "" {
 						t.Fatalf("pending job has no checkpoint: %+v", got)
 					}
-					manifest, err := recovery.CheckpointStore().LoadManifest(id)
+					manifest, err := f.recovery.CheckpointStore().LoadManifest(id)
 					testutil.FailErr(t, "open committed checkpoint", err)
 					if len(manifest.Entries) == 0 {
 						t.Fatal("checkpoint omits the worker edit")
