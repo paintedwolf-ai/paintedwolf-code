@@ -130,12 +130,9 @@ func TestDirectoryRemovalRefusesAFileAtRecapture(t *testing.T) {
 	path := filepath.Join(dir, "selected")
 	testutil.FailErr(t, "seed directory", os.Mkdir(path, 0o700))
 	target := testMutationTarget(path)
-	var err error
-	target.selected, err = os.Lstat(path)
-	testutil.FailErr(t, "observe selected directory", err)
 	testutil.FailErr(t, "move directory", os.Rename(path, filepath.Join(dir, "moved")))
 	testutil.FailErr(t, "write replacement", os.WriteFile(path, []byte("keep"), 0o600))
-	err = removeAgentPath(t.Context(), nativefixture.Context(dir), target, programDoorMemory(t))
+	err := removeAgentPath(t.Context(), nativefixture.Context(dir), target, fseffect.RemoveFolder, "", programDoorMemory(t), nil)
 	if !errors.Is(err, syscall.ENOTDIR) {
 		t.Fatalf("removal error = %v", err)
 	}
@@ -160,7 +157,7 @@ func TestDeleteRecordsPreImageAndRenameRecordsTip(t *testing.T) {
 
 	deleted := filepath.Join(dir, "deleted.txt")
 	testutil.FailErr(t, "seed deletion", os.WriteFile(deleted, []byte("gone\n"), 0o644))
-	testutil.FailErr(t, "delete", removeAgentPath(t.Context(), tctx, testMutationTarget(deleted), programDoorMemory(t)))
+	testutil.FailErr(t, "delete", removeAgentPath(t.Context(), tctx, testMutationTarget(deleted), fseffect.RemoveFile, "", programDoorMemory(t), nil))
 	deletedChanges, err := st.Walk.QueryWalk(t.Context(), "p1",
 		sourceledger.Baseline{Kind: sourceledger.BaselineSession, SessionID: "s1"},
 		10, 0, sourceledger.CommitLens{})
@@ -381,12 +378,9 @@ func TestRecaptureKeepsDirectoryInPlaceOfSelectedFile(t *testing.T) {
 	f := newBranchScopeFixture(t)
 	target := testMutationTarget(filepath.Join(f.dir, "selected"))
 	testutil.FailErr(t, "seed selected file", os.WriteFile(target.Abs, []byte("a"), 0600))
-	var err error
-	target.selected, err = os.Lstat(target.Abs)
-	testutil.FailErr(t, "select file", err)
 	testutil.FailErr(t, "set selected file aside", os.Rename(target.Abs, target.Abs+".saved"))
 	testutil.FailErr(t, "replace file with folder", os.Mkdir(target.Abs, 0700))
-	if err := removeAgentPath(t.Context(), f.workerContext(), target, programDoorMemory(t)); err == nil {
+	if err := removeAgentPath(t.Context(), f.workerContext(), target, fseffect.RemoveFile, "", programDoorMemory(t), nil); err == nil {
 		t.Fatal("removed replacement")
 	}
 	if info, err := os.Lstat(target.Abs); err != nil || !info.IsDir() {

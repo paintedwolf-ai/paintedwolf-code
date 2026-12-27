@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/tools"
@@ -25,10 +26,10 @@ func TestPreparedMutationClassesRefuseStalePolicyWithoutEffects(t *testing.T) {
 			return err
 		},
 		"file remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), nil)
+			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "source.txt")), fseffect.RemoveFile, "", nil, nil)
 		},
 		"link remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
-			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "alias")), nil)
+			return removeAgentPath(ctx, tc, testMutationTarget(filepath.Join(root, "alias")), fseffect.RemoveLink, "", nil, nil)
 		},
 		"directory remove": func(ctx context.Context, tc tools.ToolContext, root string) error {
 			return removeAgentTree(ctx, tc, testMutationTarget(filepath.Join(root, "tree")), "tree", inspectedTree(t, filepath.Join(root, "tree")), nil)
