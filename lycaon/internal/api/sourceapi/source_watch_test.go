@@ -2,6 +2,9 @@ package sourceapi
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -254,6 +257,141 @@ func TestHeldWorkspaceInventoryDoesNotReopenStoppedOrSuspendedWatch(t *testing.T
 		}
 		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
 			t.Fatal("new start after resume did not bind root watch")
+		}
+	})
+}
+
+type blockingObserveInventory struct {
+	countingInventory
+	onObserve func(ctx context.Context)
+	once      sync.Once
+}
+
+func (b *blockingObserveInventory) ObservePaths(ctx context.Context, _ string, _ []sourceledger.RootSpec, _ []sourceledger.PathRef) (int, error) {
+	b.once.Do(func() {
+		if b.onObserve != nil {
+			b.onObserve(ctx)
+		}
+	})
+	return 0, nil
+}
+
+func TestStopProjectWatchSealsCallbackInventoryAndRetainsDrainingGroupOnCancel(t *testing.T) {
+	t.Run("held_change_callback_cannot_schedule_inventory_during_stop", func(t *testing.T) {
+		entered, release := make(chan struct{}), make(chan struct{})
+		var watchRef *Watch
+		var projRef *project.Project
+		inv := &blockingObserveInventory{
+			onObserve: func(ctx context.Context) {
+				close(entered)
+				<-release
+				watchRef.observeWorkspaceChanges(ctx, projRef, sourcefeed.ExternalBatch{Resync: true})
+			},
+		}
+		server := newSourceHandlerFixture(t, func(d *Deps) {
+			d.WatchNeedsSeed = func(string) bool { return false }
+			d.SourceInventory = inv
+		})
+		watchRef = server.Watch
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+		projRef = p
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) {
+			t.Fatal("initial watch binding failed")
+		}
+		testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
+
+		// Trigger a real change callback and hold it inside ObservePaths.
+		testutil.FailErr(t, "write watched file", os.WriteFile(filepath.Join(root, "trigger.txt"), []byte("hello"), 0o600))
+		testutil.AwaitClosed(t, "change callback entered ObservePaths", entered)
+
+		stopErrCh := make(chan error, 1)
+		go func() {
+			stopErrCh <- server.Watch.StopProjectWatch(t.Context(), p.ID)
+		}()
+
+		// Wait until StopProjectWatch has removed the watch from repochange
+		// (meaning it is now draining the held callback).
+		testutil.WaitFor(t, "root watch closed while callback is draining", func() bool {
+			return !repochange.Coverage(root).Watching
+		})
+		close(release)
+		testutil.FailErr(t, "stop project watch", <-stopErrCh)
+
+		testutil.FailErr(t, "wait watch work after stop", server.Watch.Wait(t.Context()))
+		if server.Watch.Busy() {
+			t.Fatal("watch work still busy after StopProjectWatch")
+		}
+		if repochange.Coverage(root).Watching {
+			t.Fatal("held change callback reopened root watch during StopProjectWatch")
+		}
+		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
+			t.Fatal("new start after StopProjectWatch did not watch folder again")
+		}
+	})
+
+	t.Run("canceled_stop_keeps_draining_group_for_next_stop", func(t *testing.T) {
+		server := newSourceHandlerFixture(t, func(d *Deps) { d.WatchNeedsSeed = func(string) bool { return false } })
+		root := t.TempDir()
+		p, err := projecttest.CreateWithRoot(t.Context(), server.Watch.ProjectRegistry, root)
+		testutil.FailErr(t, "create project", err)
+		t.Cleanup(func() { _ = sourcefeed.StopProjectWatch(context.Background(), p.ID) })
+
+		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) {
+			t.Fatal("initial watch binding failed")
+		}
+		testutil.FailErr(t, "wait initial watch work", server.Watch.Wait(t.Context()))
+
+		reg := &blockingProjectRegistry{
+			Registry:  server.Watch.ProjectRegistry,
+			entered:   make(chan struct{}),
+			cancelled: make(chan struct{}),
+			release:   make(chan struct{}),
+		}
+		server.Watch.ProjectRegistry = reg
+		reg.armed.Store(true)
+
+		server.Watch.observeWorkspaceChanges(t.Context(), p, sourcefeed.ExternalBatch{Resync: true})
+		testutil.AwaitClosed(t, "inventory held before WarmNavigation", reg.entered)
+
+		cancelCtx, cancel := context.WithCancel(t.Context())
+		firstStopErrCh := make(chan error, 1)
+		go func() {
+			firstStopErrCh <- server.Watch.StopProjectWatch(cancelCtx, p.ID)
+		}()
+		testutil.AwaitClosed(t, "first stop canceled held inventory", reg.cancelled)
+		cancel()
+		if err := <-firstStopErrCh; !errors.Is(err, context.Canceled) {
+			close(reg.release)
+			t.Fatalf("canceled StopProjectWatch = %v, want context.Canceled", err)
+		}
+
+		// While the canceled stop's work is still draining, a new start must
+		// not run beside it, and a second stop must wait until it ends.
+		if server.Watch.ensureWorkspaceWatch(t.Context(), p) {
+			close(reg.release)
+			t.Fatal("new start bound watch while prior stop was still draining")
+		}
+		secondStopErrCh := make(chan error, 1)
+		go func() {
+			secondStopErrCh <- server.Watch.StopProjectWatch(t.Context(), p.ID)
+		}()
+		select {
+		case err := <-secondStopErrCh:
+			close(reg.release)
+			t.Fatalf("second StopProjectWatch returned before draining work ended (err=%v)", err)
+		default:
+		}
+		close(reg.release)
+		testutil.FailErr(t, "second stop project watch", <-secondStopErrCh)
+		if repochange.Coverage(root).Watching {
+			t.Fatal("root watch remained open after second StopProjectWatch")
+		}
+		if !server.Watch.ensureWorkspaceWatch(t.Context(), p) || !repochange.Coverage(root).Watching {
+			t.Fatal("new start after second StopProjectWatch did not watch folder again")
 		}
 	})
 }

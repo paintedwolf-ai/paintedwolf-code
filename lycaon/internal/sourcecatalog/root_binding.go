@@ -30,7 +30,7 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 	c.fencedMu.Unlock()
 	var drains []rootRetirement
 	for key := range keys {
-		drains = append(drains, c.beginRootRetirement(key.project, key.path, false, true))
+		drains = append(drains, c.beginRootRetirement(key.project, key.path, false, true, false))
 	}
 	c.treeLifecycle.Unlock()
 	release := sync.OnceFunc(func() {
