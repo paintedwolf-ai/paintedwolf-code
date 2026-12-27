@@ -5,9 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/lycaon/lycaon/internal/evidence"
 	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/session/transcript"
 	"github.com/lycaon/lycaon/internal/testdbseed"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
@@ -39,7 +41,8 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	reads := &workerCheckReads{history: []api.Message{{Role: api.MessageRoleTool, ToolResult: result}}}
 	m := New(reads, reads, nil, transcript.New(nil, reads, nil, nil, nil))
 	m.SetDataDir(t.TempDir())
-	m.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+	ledger := inspector.NewJSONLStore(inspector.DefaultEvidenceDir)
+	m.SetEvidenceStore(ledger)
 	surveys := 0
 	m.SetRevisionSource(func(context.Context, string) (string, string) {
 		surveys++
@@ -70,4 +73,15 @@ func TestSettledChecksRequireReadableRecordsAndComparableChecks(t *testing.T) {
 	if surveys != 1 || len(ids) != 1 || ids[0] != invocation.ID || source.Revision != "revision" || source.RootDigest != "digest" {
 		t.Fatalf("failed check surveyed %d times, returned %+v and %v", surveys, source, ids)
 	}
+	child, err := reads.Get(t.Context(), task.ChildSessionID)
+	testutil.FailErr(t, "load child", err)
+	testutil.FailErr(t, "record malformed job association", ledger.Append(t.Context(), m.EvidenceRootFor(child), evidence.Record{
+		RunID: "parent", GateType: string(evidence.GateTypeVerify), Slot: VerifySlot, GateVerdict: api.SourceVerdictPassed,
+		Artifacts: map[string]any{
+			"producer": ProducerVerify, "session_id": child.ID, "check_id": "call", "worker_job_id": 42,
+			"source_revision": "revision", "source_root_digest": "digest",
+		},
+	}))
+	surveys = 0
+	unavailable("invalid job must not fall back to a matching launch")
 }
