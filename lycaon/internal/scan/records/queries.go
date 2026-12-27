@@ -507,11 +507,7 @@ func groupsByState(scan api.CodeScan) []stateGroup {
 		seen[g.ID] = true
 		out = append(out, stateGroup{FindingGroup: g, state: "open"})
 	}
-	states := map[string]string{}
-	for _, f := range dismissed {
-		id := scanfindings.FindingGroupID(f)
-		states[id] = max(states[id], string(f.Properties.Lycaon.Disposition))
-	}
+	states := scanfindings.GroupDispositionStates(dismissed)
 	for _, g := range scanfindings.GroupFindings(dismissed, 10) {
 		if !seen[g.ID] {
 			out = append(out, stateGroup{FindingGroup: g, state: states[g.ID]})

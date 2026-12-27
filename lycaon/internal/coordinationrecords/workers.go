@@ -8,36 +8,10 @@ import (
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/workerrecords"
+	"github.com/lycaon/lycaon/internal/workerroster"
+	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// AttentionRank maps a worker state onto the board's attention rank:
-// 0 asking, 1 recovering, 2 failed, 3 delivered, 4 working, 5 waiting,
-// 6 planned, 7 idle; nil when closed or unknown.
-func AttentionRank(state string) *int64 {
-	switch strings.TrimSpace(state) {
-	case "asking":
-		return int64Ptr(0)
-	case "recovering":
-		return int64Ptr(1)
-	case "failed":
-		return int64Ptr(2)
-	case "delivered":
-		return int64Ptr(3)
-	case "working":
-		return int64Ptr(4)
-	case "waiting":
-		return int64Ptr(5)
-	case "planned":
-		return int64Ptr(6)
-	case "idle":
-		return int64Ptr(7)
-	case "closed":
-		return nil
-	default:
-		return nil
-	}
-}
 
 func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]recordrelations.WorkersRow, []recordrelations.Incomplete, error) {
 	if d.IsWorker && strings.TrimSpace(d.WorkerID) == "" {
@@ -92,6 +66,10 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 		if about == "" {
 			about = strings.TrimSpace(rec.Charter.Goal)
 		}
+		var attentionRank *int64
+		if rank, ok := workerroster.AttentionRank(workerstate.State(strings.TrimSpace(string(bw.State)))); ok {
+			attentionRank = int64Ptr(int64(rank))
+		}
 		row := recordrelations.WorkersRow{
 			WorkerId:       wid,
 			Name:           bw.Name,
@@ -107,7 +85,7 @@ func (d Deps) readWorkers(ctx context.Context, req recordrelations.Request) ([]r
 			ChildSessionId: strPtr(bw.ChildSessionID),
 			BlueprintPath:  strPtr(strings.TrimSpace(rec.BlueprintPath)),
 			UnreadMessages: int64(bw.UnreadMessageCount),
-			AttentionRank:  AttentionRank(string(bw.State)),
+			AttentionRank:  attentionRank,
 			StartedAt:      strPtr(rec.CreatedAt),
 			UpdatedAt:      strPtr(bw.UpdatedAt),
 			EndedAt:        endedAt,
