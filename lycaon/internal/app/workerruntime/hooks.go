@@ -36,10 +36,14 @@ func (r *Runtime) OnWorkflowPhaseEnter(ctx context.Context, rc *workflowphases.R
 	}
 	// Evaluate topology gates against the entering phase.
 	if !rc.IsRunStart() && (strings.TrimSpace(def.BindTopologyStage) != "" || len(def.BindParallelGroup) > 0) {
-		if run, err := r.deps.Workflows.Manager.Store.Runs.Get(ctx, rc.RunID); err == nil && run != nil {
+		run, err := r.deps.Workflows.Manager.Store.Runs.Get(ctx, rc.RunID)
+		if err != nil {
+			return err
+		}
+		if run != nil && r.deps.StartOrchestratedTopology != nil {
 			run.CurrentPhase = rc.Phase
-			if r.deps.StartOrchestratedTopology != nil {
-				r.deps.StartOrchestratedTopology(ctx, rc.SessionID, run)
+			if err := r.deps.StartOrchestratedTopology(ctx, rc.SessionID, run); err != nil {
+				return err
 			}
 		}
 	}
@@ -161,7 +165,10 @@ func (r *Runtime) OnWorkflowPhaseAutoAdvanced(ctx context.Context, sessionID, ru
 	ctx = context.WithoutCancel(ctx)
 	starting := strings.TrimSpace(previousPhase) == "" && strings.TrimSpace(newPhase) != ""
 	if starting && r.deps.StartOrchestratedTopology != nil {
-		r.deps.StartOrchestratedTopology(ctx, sessionID, run)
+		if err := r.deps.StartOrchestratedTopology(ctx, sessionID, run); err != nil {
+			recordInactiveRun(ctx, sessionID, err)
+			return
+		}
 	}
 	if previousPhase != newPhase && r.parkWorkflowObligation(ctx, sessionID, starting) {
 		return
@@ -202,21 +209,31 @@ func (r *Runtime) OnWorkflowRunCompleted(ctx context.Context, run *wire.Workflow
 	}
 }
 
-// OnWorkflowRunResumed resumes active workflow runs.
-func (r *Runtime) OnWorkflowRunResumed(ctx context.Context, run *wire.WorkflowRun) {
+// EnsureWorkflowPhaseActive ensures a running workflow phase has its topology
+// running and, when allowed, nudges the coordinator once.
+func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.WorkflowRun, nudgeCoordinator bool) error {
 	ctx = context.WithoutCancel(ctx)
 	active, err := r.deps.Workflows.Manager.Store.Runs.ActiveBySession(ctx, run.SessionID)
-	if err != nil || active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning {
-		recordInactiveRun(ctx, run.SessionID, err)
-		return
+	if err != nil {
+		return err
+	}
+	if active == nil || active.ID != run.ID || active.Status != wire.WorkflowRunStatusRunning {
+		recordInactiveRun(ctx, run.SessionID, nil)
+		return nil
 	}
 	if r.deps.StartOrchestratedTopology != nil {
-		r.deps.StartOrchestratedTopology(ctx, run.SessionID, active)
+		if err := r.deps.StartOrchestratedTopology(ctx, run.SessionID, active); err != nil {
+			return err
+		}
+	}
+	if !nudgeCoordinator {
+		return nil
 	}
 	if r.parkWorkflowObligation(ctx, run.SessionID, false) {
-		return
+		return nil
 	}
 	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, run.SessionID, "")
+	return nil
 }
 
 // OnWorkflowHumanApprovalAdvanced nudges the loop after human approval.

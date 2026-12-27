@@ -47,8 +47,8 @@ func TestPauseBetweenPipelineStepsPreservesPauseAndResumesOnce(t *testing.T) {
 		})
 		return nil
 	}
-	wfMgr.Controls.OnRunResumed = func(resumeCtx context.Context, resumed *wire.WorkflowRun) {
-		f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
+		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
 	}
 
 	run, err := wfMgr.Starts.StartHuman(ctx, sess.ID, wire.StartWorkflowRunRequest{
@@ -154,8 +154,8 @@ func TestPauseWhilePipelineWaitsForPhasePreservesPauseAndResumes(t *testing.T) {
 		f.handler.Topology.StartOrchestratedTopologyForRun(enterCtx, rc.SessionID, current)
 		return nil
 	}
-	wfMgr.Controls.OnRunResumed = func(resumeCtx context.Context, resumed *wire.WorkflowRun) {
-		f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
+		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
 	}
 
 	f.handler.Topology.StartOrchestratedTopologyForRun(ctx, sess.ID, run)
@@ -215,8 +215,8 @@ func TestResumeBetweenPauseErrorAndMarkReleaseContinuesPipeline(t *testing.T) {
 		})
 		return nil
 	}
-	wfMgr.Controls.OnRunResumed = func(resumeCtx context.Context, resumed *wire.WorkflowRun) {
-		f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
+		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
 	}
 
 	inner := f.handler.Topology.Orchestrator
@@ -314,7 +314,10 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 	}
 
 	// Simulate engine restart: boot recovery runs while paused and must leave the run paused.
-	testutil.FailErr(t, "RecoverOrchestratedTopologies while paused", f.handler.Topology.RecoverOrchestratedTopologies(ctx))
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
+		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	}
+	testutil.FailErr(t, "RecoverOpenRuns while paused", wfMgr.Children.RecoverOpenRuns(ctx))
 	pausedRun, err := wfMgr.Store.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "Get paused run after boot recovery", err)
 	if pausedRun.Status != wire.WorkflowRunStatusPaused {
@@ -325,8 +328,8 @@ func TestEngineRestartWhilePausedThenResumeContinuesPipeline(t *testing.T) {
 	}
 
 	// Now wire OnRunResumed on the restarted runtime and resume.
-	wfMgr.Controls.OnRunResumed = func(resumeCtx context.Context, resumed *wire.WorkflowRun) {
-		f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
+	wfMgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, resumed *wire.WorkflowRun, _ bool) error {
+		return f.handler.Topology.StartOrchestratedTopologyForRun(resumeCtx, resumed.SessionID, resumed)
 	}
 	resumed, err := wfMgr.Controls.Resume(ctx, run.ID)
 	testutil.FailErr(t, "Resume after restart", err)

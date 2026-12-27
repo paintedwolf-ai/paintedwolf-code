@@ -213,8 +213,8 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	if runstate.RunHasBlueprint(run) {
 		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 	}
-	if run.Status == api.WorkflowRunStatusComplete {
-		if err := m.Settlement.ReconcileTerminalRun(ctx, run); err != nil {
+	if run.Status == api.WorkflowRunStatusComplete && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+		if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
 			return &before, err
 		}
 	}
@@ -348,14 +348,11 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
 	check, refused := evaluation.Refusal()
 	if refused && check.Kind != CheckEntry {
-		if check.Reason == ReasonGateUnmet {
+		if check.Reason == ReasonGateUnmet && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
 			if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok &&
 				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
 				unlockVars()
-				if err := m.Settlement.InvokeOnPhaseEnter(ctx, run, def); err != nil {
-					return run, err
-				}
-				return run, nil
+				return m.Settlement.ReconcileRun(ctx, run.ID)
 			}
 		}
 		return m.holdAutoAdvance(ctx, run, check)

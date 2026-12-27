@@ -54,7 +54,7 @@ func advancePlanToExecutePendingChild(
 	run, err = advancePlanToApprovePhase(ctx, mgr, run)
 	testutil.FailErr(t, "advance plan to approve", err)
 	failStarts.remaining.Store(1)
-	if _, err := mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run.ID, dir); err == nil {
+	if _, err := syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run.ID, dir); err == nil {
 		t.Fatal("expected SyncHumanApproval to surface transient StartChild failure")
 	}
 	got, err := mgr.Store.Runs.Get(ctx, run.ID)
@@ -98,7 +98,7 @@ func TestServeRecoveryHoldsEditedPlanRunWhileHealthyRunContinuesAndReapproves(t 
 	recovery := bootrecovery.New()
 	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{
 		Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-		Run: mgr.Children.RecoverTerminalChildren,
+		Run: mgr.Children.RecoverOpenRuns,
 	}))
 	report, err := recovery.Run(ctx, bootrecovery.PhaseServe)
 	testutil.FailErr(t, "serve recovery must not fail startup for one broken run", err)
@@ -130,7 +130,7 @@ func TestServeRecoveryHoldsEditedPlanRunWhileHealthyRunContinuesAndReapproves(t 
 
 	// After a new approval of the edited blueprint, run1 stays paused until
 	// explicitly resumed; Resume then advances and starts its child.
-	_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run1.ID, dir)
+	_, err = syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run1.ID, dir)
 	testutil.FailErr(t, "re-approve run1 blueprint", err)
 	got1Approved, err := wfStore.Runs.Get(ctx, run1.ID)
 	testutil.FailErr(t, "get run1 after re-approval", err)
@@ -180,7 +180,7 @@ func TestApprovalPreservesUserPause(t *testing.T) {
 	_, err = mgr.Controls.Pause(ctx, run.ID, "user paused before approving")
 	testutil.FailErr(t, "user pause", err)
 
-	_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), run.ID, dir)
+	_, err = syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, run.ID, dir)
 	testutil.FailErr(t, "approve while user-paused", err)
 	got, err := wfStore.Runs.Get(ctx, run.ID)
 	testutil.FailErr(t, "get run after approval", err)
@@ -218,7 +218,7 @@ func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *te
 		seedValidPlanContent(t, blueprintMgr, parent.BlueprintPath)
 		parent, err = advancePlanToApprovePhase(ctx, mgr, parent)
 		testutil.FailErr(t, "advance parent to approve", err)
-		_, err = mgr.Approvals.SyncHumanApproval(workflowCaller(t, sessStore), parent.ID, dir)
+		_, err = syncHumanApprovalForTest(workflowCaller(t, sessStore), mgr, parent.ID, dir)
 		testutil.FailErr(t, "approve parent", err)
 		child, err := wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
 		testutil.FailErr(t, "get child", err)
@@ -240,7 +240,7 @@ func TestServeRecoveryHoldsBrokenEndedChildParentWhileHealthyParentResumes(t *te
 	recovery := bootrecovery.New()
 	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{
 		Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-		Run: mgr.Children.RecoverTerminalChildren,
+		Run: mgr.Children.RecoverOpenRuns,
 	}))
 	report, err := recovery.Run(ctx, bootrecovery.PhaseServe)
 	testutil.FailErr(t, "serve recovery must not fail startup for broken parent1", err)
@@ -357,7 +357,7 @@ func TestRecoveryHoldPreservesSavedVarsWhenVarsReadFails(t *testing.T) {
 	recovery := bootrecovery.New()
 	testutil.FailErr(t, "register workflow-child-terminals", recovery.Register(bootrecovery.Entry{
 		Name: "workflow-child-terminals", Kind: bootrecovery.KindReconcile, Phase: bootrecovery.PhaseServe,
-		Run: mgr.Children.RecoverTerminalChildren,
+		Run: mgr.Children.RecoverOpenRuns,
 	}))
 	report, err := recovery.Run(ctx, bootrecovery.PhaseServe)
 	testutil.FailErr(t, "serve recovery must not fail startup", err)

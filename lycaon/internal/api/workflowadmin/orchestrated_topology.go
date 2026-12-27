@@ -15,31 +15,40 @@ import (
 	wire "github.com/lycaon/lycaon/pkg/api"
 )
 
-func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionID string, run *wire.WorkflowRun) {
+func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionID string, run *wire.WorkflowRun) error {
 	if s == nil || s.Orchestrator == nil || s.Requests == nil || run == nil {
-		return
+		return nil
 	}
 	// Workflow bytes come from the resolved catalog.
 	catalog, err := extpacks.CatalogForConsumers()
 	if err != nil {
-		return
+		return fmt.Errorf("load workflow catalog for topology: %w", err)
 	}
 	manifest, err := orchestration.LoadWorkflowManifest(catalog, run.WorkflowID, run.WorkflowVersion)
-	if err != nil || strings.TrimSpace(manifest.TopologyID) == "" {
-		return
+	if err != nil {
+		return fmt.Errorf("load workflow manifest %s@%s for topology: %w", run.WorkflowID, run.WorkflowVersion, err)
+	}
+	if strings.TrimSpace(manifest.TopologyID) == "" {
+		return nil
 	}
 	// Start only after the bound phase becomes active.
 	if !manifest.BoundPhases[strings.TrimSpace(run.CurrentPhase)] {
-		return
+		return nil
 	}
 	ready, err := s.Requests.TopologyRequestReady(ctx, run.ID)
-	if err != nil || !ready {
-		return
+	if err != nil {
+		return fmt.Errorf("check topology request readiness for run %s: %w", run.ID, err)
+	}
+	if !ready {
+		return nil
 	}
 
 	sess, err := s.SessionStore.Get(ctx, sessionID)
-	if err != nil || sess == nil {
-		return
+	if err != nil {
+		return fmt.Errorf("load session %s for topology: %w", sessionID, err)
+	}
+	if sess == nil {
+		return fmt.Errorf("session %s not found for topology", sessionID)
 	}
 	s.activeMu.Lock()
 	if s.activeRuns == nil {
@@ -52,7 +61,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 		existing.projectID = sess.ProjectID
 		existing.projectDir = sess.WorkspacePath
 		s.activeMu.Unlock()
-		return
+		return nil
 	}
 	entry := &activeTopologyRun{
 		sessionID:  sessionID,
@@ -139,6 +148,7 @@ func (s *Topology) StartOrchestratedTopologyForRun(ctx context.Context, sessionI
 			return
 		}
 	})
+	return nil
 }
 
 func (s *Topology) handleTopologyRoundOutcome(
@@ -215,19 +225,4 @@ func (s *Topology) breakTopologySleep(ctx context.Context, sessionID, reason str
 		return
 	}
 	s.Sessions.Coordinator.Runtime.CoordinatorLoop().Waits.BreakSleep(ctx, sessionID, reason, false)
-}
-
-// RecoverOrchestratedTopologies restarts settlement for durable running runs.
-func (s *Topology) RecoverOrchestratedTopologies(ctx context.Context) error {
-	if s.Orchestrator == nil {
-		return nil
-	}
-	runs, err := s.Runs.Runs.ListRunning(ctx)
-	if err != nil {
-		return fmt.Errorf("list running workflow topologies: %w", err)
-	}
-	for i := range runs {
-		s.StartOrchestratedTopologyForRun(ctx, runs[i].SessionID, &runs[i])
-	}
-	return nil
 }

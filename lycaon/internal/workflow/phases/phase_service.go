@@ -24,8 +24,7 @@ type PhaseFeedback interface {
 	NotifyPending(context.Context, string, map[string]any)
 }
 type PhaseSettlement interface {
-	InvokeOnPhaseEnter(context.Context, *api.WorkflowRun, workflowdef.PhaseDef) error
-	ReconcileTerminalRun(context.Context, *api.WorkflowRun) error
+	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
 }
 
 // Phases owns phase progression, gate admission, and committed entry effects.

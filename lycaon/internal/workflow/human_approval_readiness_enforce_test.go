@@ -37,7 +37,7 @@ func TestSyncHumanApprovalRejectsWhenNotReady(t *testing.T) {
 	run.CurrentPhase = "approve"
 	testutil.FailErr(t, "CommitState", mgr.Store.State.CommitState(ctx, run, projectDir, vars))
 
-	synced, err := mgr.Approvals.SyncHumanApproval(ctx, run.ID, projectDir)
+	synced, err := syncHumanApprovalForTest(ctx, mgr, run.ID, projectDir)
 	if !errors.Is(err, runstate.ErrHumanApprovalNotReady) {
 		t.Fatalf("SyncHumanApproval err = %v want runstate.ErrHumanApprovalNotReady", err)
 	}

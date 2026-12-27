@@ -159,7 +159,7 @@ func TestBugbashWorkflowEndToEnd(t *testing.T) {
 	if run.CurrentPhase != "approve" {
 		t.Fatalf("phase = %q want approve", run.CurrentPhase)
 	}
-	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir)
+	run, err = h.Workflows.Manager.Approvals.SyncHumanApproval(ctx, run.ID, dir, workflowdef.HashBlueprintContent(conditionstest.PlanStub))
 	testutil.FailErr(t, "SyncHumanApproval approve", err)
 
 	child, err := h.Workflows.Manager.Store.Runs.ActiveBySession(ctx, sess.ID)
@@ -173,7 +173,8 @@ func TestBugbashWorkflowEndToEnd(t *testing.T) {
 	now := time.Now().UTC()
 	child.Status, child.CompletedAt, child.UpdatedAt = api.WorkflowRunStatusComplete, &now, now
 	testutil.FailErr(t, "complete implementation child", h.Workflows.Manager.Store.State.Update(ctx, child))
-	testutil.FailErr(t, "resume bugbash after implementation", h.Workflows.Manager.Children.ReconcileTerminalRun(ctx, child))
+	_, err = h.Workflows.Manager.Children.ReconcileRun(ctx, child.ID)
+	testutil.FailErr(t, "resume bugbash after implementation", err)
 	WaitWorkflowPhase(t, ctx, h.Workflows.Manager, run.ID, "closeout")
 
 	vars, err := h.Workflows.Manager.Store.Runs.GetScaffoldVars(ctx, run.ID)

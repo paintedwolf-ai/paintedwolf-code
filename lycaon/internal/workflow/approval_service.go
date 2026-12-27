@@ -26,6 +26,7 @@ type Approvals struct {
 	Getter                  workflowblueprintfiles.Getter
 	Registry                *conditions.ConditionRegistry
 	Phases                  *workflowphases.Service
+	Settlement              workflowphases.PhaseSettlement
 	OnHumanApprovalAdvanced HumanApprovalAdvancedHook
 }
 
@@ -72,7 +73,7 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	}
 	previousPhase, previousStatus := active.CurrentPhase, active.Status
 	ctx = runstate.WithApprovalChannel(runstate.WithExpectedRevision(ctx, expectedRevision), runstate.ApprovalChannelAPI)
-	run, err := m.SyncHumanApproval(ctx, active.ID, projectDir)
+	run, err := m.SyncHumanApproval(ctx, active.ID, projectDir, expectedDigest)
 	if err != nil || run == nil {
 		return run, err
 	}
@@ -83,9 +84,12 @@ func (m *Approvals) ApprovePlan(ctx context.Context, projectID, blueprintPath, p
 	return run, nil
 }
 
-func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir string) (*api.WorkflowRun, error) {
+func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir, expectedDigest string) (*api.WorkflowRun, error) {
 	if m == nil || strings.TrimSpace(runID) == "" {
 		return nil, nil
+	}
+	if strings.TrimSpace(expectedDigest) == "" {
+		return nil, runstate.ErrBlueprintApprovalConflict
 	}
 	run, err := m.Runs.Get(ctx, runID)
 	if err != nil {
@@ -107,9 +111,9 @@ func (m *Approvals) SyncHumanApproval(ctx context.Context, runID, projectDir str
 		if !found {
 			return run, nil
 		}
-		return m.recordHumanApproval(ctx, runID, projectDir, approvalPhase)
+		return m.recordHumanApproval(ctx, runID, projectDir, expectedDigest, approvalPhase)
 	}
-	return m.recordHumanApproval(ctx, runID, projectDir, def)
+	return m.recordHumanApproval(ctx, runID, projectDir, expectedDigest, def)
 }
 
 func approvalPhaseForInheritedBlueprint(manifest workflowdef.Manifest) (workflowdef.PhaseDef, bool) {
@@ -121,7 +125,7 @@ func approvalPhaseForInheritedBlueprint(manifest workflowdef.Manifest) (workflow
 	return workflowdef.PhaseDef{}, false
 }
 
-func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir string, phase workflowdef.PhaseDef) (*api.WorkflowRun, error) {
+func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir, expectedDigest string, phase workflowdef.PhaseDef) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.Lock(runID)
 	varsUnlocked := false
 	defer func() {
@@ -148,6 +152,9 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 		return run, runstate.ErrHumanApprovalNotReady
 	}
 	approvalDigest := workflowdef.HashBlueprintContent(approval.Content)
+	if approvalDigest != strings.TrimSpace(expectedDigest) {
+		return nil, runstate.ErrBlueprintApprovalConflict
+	}
 	vars = recordApprovalInVars(vars, approvalDigest)
 	channel := runstate.ApprovalChannel(ctx)
 	if strings.TrimSpace(channel) == "" {
@@ -158,6 +165,9 @@ func (m *Approvals) recordHumanApproval(ctx context.Context, runID, projectDir s
 	}
 	unlockVars()
 	varsUnlocked = true
+	if m.Settlement != nil {
+		return m.Settlement.ReconcileRun(ctx, runID)
+	}
 	return m.Phases.TryAutoAdvance(runstate.WithoutExpectedRevision(ctx), runID)
 }
 

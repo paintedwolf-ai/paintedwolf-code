@@ -61,7 +61,12 @@ func TestResumeReconcilesTopologyCompletedWhilePaused(t *testing.T) {
 				}
 				wakes, resumedWakes := 0, 0
 				mgr.Publication.OnPhaseAutoAdvanced = func(context.Context, string, string, string, string) { wakes++ }
-				mgr.Controls.OnRunResumed = func(context.Context, *api.WorkflowRun) { resumedWakes++ }
+				mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, nudge bool) error {
+					if nudge {
+						resumedWakes++
+					}
+					return nil
+				}
 				commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
 				resumed, err := mgr.Controls.Resume(commandCtx, run.ID)
 				testutil.FailErr(t, "resume completed phase", err)
@@ -95,13 +100,16 @@ func TestResumeRetainsUnfinishedPhaseWithoutReenteringIt(t *testing.T) {
 		entries++
 		return nil
 	}
-	mgr.Controls.OnRunResumed = func(ctx context.Context, resumed *api.WorkflowRun) {
-		wakes++
+	mgr.Children.EnsurePhaseWork = func(ctx context.Context, resumed *api.WorkflowRun, nudge bool) error {
+		if nudge {
+			wakes++
+		}
 		held, holdErr := mgr.Obligations.HostObligationHeld(ctx, resumed.SessionID)
 		testutil.FailErr(t, "read resumed host hold", holdErr)
 		if !held {
 			t.Fatal("unfinished topology lost its hold")
 		}
+		return nil
 	}
 	commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
 	resumed, err := mgr.Controls.Resume(commandCtx, run.ID)
@@ -127,7 +135,7 @@ func (c *cancelOnPublishSession) PublishSession(ctx context.Context, run *api.Wo
 }
 
 type failOnceVarsReader struct {
-	workflowlifecycle.RunReader
+	runstate.RunsRepository
 	failed bool
 	err    error
 }
@@ -137,7 +145,7 @@ func (f *failOnceVarsReader) GetScaffoldVars(ctx context.Context, workflowRunID 
 		f.failed = true
 		return nil, f.err
 	}
-	return f.RunReader.GetScaffoldVars(ctx, workflowRunID)
+	return f.RunsRepository.GetScaffoldVars(ctx, workflowRunID)
 }
 
 func TestResumeFinishesWithHostContextWhenRequestCanceledAfterCommit(t *testing.T) {
@@ -159,9 +167,12 @@ func TestResumeFinishesWithHostContextWhenRequestCanceledAfterCommit(t *testing.
 
 	wakes := 0
 	var wakeCtxErr error
-	mgr.Controls.OnRunResumed = func(resumeCtx context.Context, _ *api.WorkflowRun) {
-		wakes++
-		wakeCtxErr = resumeCtx.Err()
+	mgr.Children.EnsurePhaseWork = func(resumeCtx context.Context, _ *api.WorkflowRun, nudge bool) error {
+		if nudge {
+			wakes++
+			wakeCtxErr = resumeCtx.Err()
+		}
+		return nil
 	}
 
 	resumed, err := mgr.Controls.Resume(reqCtx, run.ID)
@@ -199,13 +210,18 @@ func TestResumeRecoversAfterPostCommitReadFailureWithoutDoubleNudge(t *testing.T
 			testutil.FailErr(t, "pause run", err)
 
 			transientErr := errors.New("transient vars read failed")
-			mgr.Controls.Runs = &failOnceVarsReader{
-				RunReader: mgr.Controls.Runs,
-				err:       transientErr,
+			mgr.Children.Runs = &failOnceVarsReader{
+				RunsRepository: mgr.Children.Runs,
+				err:            transientErr,
 			}
 
 			wakes := 0
-			mgr.Controls.OnRunResumed = func(context.Context, *api.WorkflowRun) { wakes++ }
+			mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, nudge bool) error {
+				if nudge {
+					wakes++
+				}
+				return nil
+			}
 
 			commandCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
 			if _, err := mgr.Controls.Resume(commandCtx, run.ID); !errors.Is(err, transientErr) {

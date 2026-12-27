@@ -248,7 +248,7 @@ func TestFailedInvokeChildPublishesAndRecoversOnRetryAndRestart(t *testing.T) {
 	if _, err := mgr2.Phases.TryAutoAdvance(ctx, run2.ID); err == nil {
 		t.Fatal("expected run2 TryAutoAdvance to return InvokeChild error")
 	}
-	testutil.FailErr(t, "RecoverTerminalChildren", mgr2.Children.RecoverTerminalChildren(ctx))
+	testutil.FailErr(t, "RecoverOpenRuns", mgr2.Children.RecoverOpenRuns(ctx))
 	recovered, err := mgr2.Store.Runs.Get(ctx, run2.ID)
 	testutil.FailErr(t, "Get recovered run2", err)
 	if recovered.Status != api.WorkflowRunStatusPausedOnChild {

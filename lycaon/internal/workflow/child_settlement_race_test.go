@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -114,7 +115,8 @@ func TestDelayedChildASettlementDoesNotDisturbPhaseBChild(t *testing.T) {
 				go func() {
 					close(delayedEntered)
 					<-releaseDelayed
-					delayedDone <- f.mgr.Children.ReconcileTerminalRun(ctx, staleChildA)
+					_, err := f.mgr.Children.ReconcileRun(ctx, staleChildA.ID)
+					delayedDone <- err
 				}()
 				<-delayedEntered
 			})
@@ -133,15 +135,13 @@ func TestDelayedChildASettlementDoesNotDisturbPhaseBChild(t *testing.T) {
 		t.Fatalf("expected distinct phase_b child run, got %+v", childB)
 	}
 
-	// Release the delayed ReconcileTerminalRun(childA) while parent waits on child B.
+	// Release the delayed ReconcileRun(childA) while parent waits on child B.
 	close(releaseDelayed)
-	testutil.FailErr(t, "delayed ReconcileTerminalRun(childA)", <-delayedDone)
+	testutil.FailErr(t, "delayed ReconcileRun(childA)", <-delayedDone)
 
-	// Also invoke ResumeParentAfterChildExit for stale child A while parent waits on child B.
-	staleChildA, err := f.wfStore.Runs.Get(ctx, childA.ID)
-	testutil.FailErr(t, "reload child A", err)
-	_, err = f.mgr.Children.ResumeParentAfterChildExit(ctx, staleChildA, string(api.WorkflowRunStatusCanceled))
-	testutil.FailErr(t, "stale ResumeParentAfterChildExit(childA)", err)
+	// Reconciling parent directly while child B runs must also leave parent paused on child B.
+	_, err = f.mgr.Children.ReconcileRun(ctx, parent.ID)
+	testutil.FailErr(t, "ReconcileRun(parent) while child B runs", err)
 
 	// Parent must remain paused_on_child in phase_b bound to child B.
 	gotParent, err := f.wfStore.Runs.Get(ctx, parent.ID)
@@ -161,7 +161,7 @@ func TestDelayedChildASettlementDoesNotDisturbPhaseBChild(t *testing.T) {
 		t.Fatalf("child count = %d, want 2", count)
 	}
 
-	// Child A's own completion must still have been announced by the delayed reconcile.
+	// Child A's own completion was announced once (idempotent on replay).
 	mu.Lock()
 	childAAnnouncements := 0
 	for _, id := range completedIDs {
@@ -170,8 +170,8 @@ func TestDelayedChildASettlementDoesNotDisturbPhaseBChild(t *testing.T) {
 		}
 	}
 	mu.Unlock()
-	if childAAnnouncements < 2 {
-		t.Fatalf("child A OnRunCompleted count = %d, want >= 2 (initial + delayed reconcile)", childAAnnouncements)
+	if childAAnnouncements != 1 {
+		t.Fatalf("child A OnRunCompleted count = %d, want 1", childAAnnouncements)
 	}
 
 	// Completing child B finishes the parent cleanly.
@@ -591,4 +591,143 @@ func TestChildLifecyclePlainCases(t *testing.T) {
 			t.Fatalf("completed announcements = %v, want child %q", completed, child.ID)
 		}
 	})
+}
+
+func TestChildBFailsThenChildALateSuccessDoesNotCountForB(t *testing.T) {
+	ctx := t.Context()
+	parentManifest := workflowdef.Manifest{
+		ID:       "parent-ab-fail-b-late-a",
+		Version:  "1.0.0",
+		Name:     "Parent AB Fail B Late A",
+		Phases:   []string{"phase_a", "phase_b", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID:            "phase_a",
+				ActivityLabel: "Phase A",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-x", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "phase_b",
+			},
+			{
+				ID:            "phase_b",
+				ActivityLabel: "Phase B",
+				InvokeWorkflow: &workflowdef.InvokeWorkflowSpec{
+					WorkflowID: "child-y", Version: "1.0.0", Blueprint: workflowdef.ChildBlueprintNone,
+				},
+				InvokeTrigger: workflowdef.InvokeTriggerPhaseEnter,
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"child_run_complete"},
+				Next:          "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	f := newChildBindingFixture(t, parentManifest, simpleChildManifest("child-x"), simpleChildManifest("child-y"))
+
+	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "parent-ab-fail-b-late-a", WorkflowVersion: "1.0.0", Request: "fail b late a",
+	})
+	testutil.FailErr(t, "start parent", err)
+
+	childA, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "get child A", err)
+	_, err = f.mgr.Phases.Advance(ctx, childA.ID)
+	testutil.FailErr(t, "complete child A", err)
+
+	childB, err := f.wfStore.Runs.LatestChildByParentRunID(ctx, parent.ID)
+	testutil.FailErr(t, "get child B", err)
+	if childB == nil || childB.ID == childA.ID {
+		t.Fatalf("expected child B in phase_b, got %+v", childB)
+	}
+
+	// Child B fails -> parent returns to running in phase_b bound to child B with failed status.
+	_, err = f.mgr.Controls.Fail(ctx, childB.ID, api.WorkflowFailure{Code: "boom", Message: "child B failed"})
+	testutil.FailErr(t, "fail child B", err)
+
+	// Late settlement for child A arrives; it must not overwrite child B's failed status or advance parent.
+	_, err = f.mgr.Children.ReconcileRun(ctx, childA.ID)
+	testutil.FailErr(t, "late ReconcileRun(childA)", err)
+
+	gotParent, err := f.wfStore.Runs.Get(ctx, parent.ID)
+	testutil.FailErr(t, "reload parent", err)
+	if gotParent.CurrentPhase != "phase_b" || gotParent.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("parent = (%q, %q), want (phase_b, running)", gotParent.CurrentPhase, gotParent.Status)
+	}
+	vars, err := f.wfStore.Runs.GetScaffoldVars(ctx, parent.ID)
+	testutil.FailErr(t, "get parent vars", err)
+	if bound := ChildRunIDFromVars(vars); bound != childB.ID {
+		t.Fatalf("child_run.id = %q, want %q", bound, childB.ID)
+	}
+	if status, _ := runstate.DotPathString(vars, "child_run.status"); status != string(api.WorkflowRunStatusFailed) {
+		t.Fatalf("child_run.status = %q, want failed", status)
+	}
+}
+
+func TestReconcileRunFailingWorkStartHoldsRunAndRecoversWithSingleNudge(t *testing.T) {
+	ctx := t.Context()
+	manifest := workflowdef.Manifest{
+		ID:       "parent-work-start-hold",
+		Version:  "1.0.0",
+		Name:     "Parent Work Start Hold",
+		Phases:   []string{"work", "done"},
+		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", CompleteWhen: "var_truthy:done_flag", Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	}
+	f := newChildBindingFixture(t, manifest)
+
+	parent, err := f.mgr.Starts.StartHuman(ctx, f.sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: manifest.ID, WorkflowVersion: manifest.Version, Request: "work start hold",
+	})
+	testutil.FailErr(t, "start parent", err)
+
+	// Simulate app startup where EnsurePhaseWork (e.g. topology start read) fails once.
+	var failWork atomic.Bool
+	failWork.Store(true)
+	nudges := 0
+	f.mgr.Children.EnsurePhaseWork = func(_ context.Context, _ *api.WorkflowRun, nudge bool) error {
+		if failWork.Swap(false) {
+			return errors.New("transient topology read failure")
+		}
+		if nudge {
+			nudges++
+		}
+		return nil
+	}
+
+	testutil.FailErr(t, "RecoverOpenRuns holds run on work-start failure", f.mgr.Children.RecoverOpenRuns(ctx))
+	held, err := f.wfStore.Runs.Get(ctx, parent.ID)
+	testutil.FailErr(t, "reload held run", err)
+	if held.Status != api.WorkflowRunStatusPaused || held.PauseReason != PauseReasonRecoveryHeld {
+		t.Fatalf("held run = (%q, %q), want (paused, %q)", held.Status, held.PauseReason, PauseReasonRecoveryHeld)
+	}
+	if nudges != 0 {
+		t.Fatalf("nudges after failed work start = %d, want 0", nudges)
+	}
+
+	// Resuming after the transient failure resolves wakes the coordinator exactly once.
+	resumed, err := f.mgr.Controls.Resume(ctx, parent.ID)
+	testutil.FailErr(t, "Resume held run", err)
+	if resumed.Status != api.WorkflowRunStatusRunning {
+		t.Fatalf("resumed status = %q, want running", resumed.Status)
+	}
+	if nudges != 1 {
+		t.Fatalf("nudges after resume = %d, want 1", nudges)
+	}
+
+	// Calling ReconcileRun or Resume again does not nudge a second time.
+	_, err = f.mgr.Children.ReconcileRun(ctx, parent.ID)
+	testutil.FailErr(t, "second ReconcileRun", err)
+	_, err = f.mgr.Controls.Resume(ctx, parent.ID)
+	testutil.FailErr(t, "second Resume", err)
+	if nudges != 1 {
+		t.Fatalf("nudges after repeated reconcile/resume = %d, want 1", nudges)
+	}
 }

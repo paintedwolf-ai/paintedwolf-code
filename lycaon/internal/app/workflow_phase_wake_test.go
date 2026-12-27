@@ -68,11 +68,12 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	sessionMgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 	workersRt := workerruntime.New(sqlDB, nil, worker.WorkersConfig{})
 	starts := 0
-	workersRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}, StartOrchestratedTopology: func(c context.Context, id string, started *api.WorkflowRun) {
+	workersRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}, StartOrchestratedTopology: func(c context.Context, id string, started *api.WorkflowRun) error {
 		if c.Err() != nil || id != sess.ID || started.ID != run.ID {
 			t.Fatalf("initial topology start crossed run identity: %s, %+v, %v", id, started, c.Err())
 		}
 		starts++
+		return nil
 	}})
 	finishExecution := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()
@@ -85,14 +86,14 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 		t.Fatalf("initial phase topology starts=%d", starts)
 	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
-	workersRt.OnWorkflowRunResumed(ctx, run)
+	testutil.FailErr(t, "ensure active run", workersRt.EnsureWorkflowPhaseActive(ctx, run, true))
 	if got, ok := nudges.Pending(sess.ID); !ok || got != anchor.PhaseAdvanced {
 		t.Fatalf("resumed run wake=%s,%v", got, ok)
 	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 	stale := *run
 	stale.ID = "stale-run"
-	workersRt.OnWorkflowRunResumed(ctx, &stale)
+	testutil.FailErr(t, "ensure stale run", workersRt.EnsureWorkflowPhaseActive(ctx, &stale, true))
 	if got, ok := nudges.Pending(sess.ID); ok {
 		t.Fatalf("stale run resumed active coordinator: %s", got)
 	}
@@ -259,11 +260,12 @@ func TestPhaseHandoffCarriesDurableEvidenceAndResetsPreviousRunProgress(t *testi
 	host.Coordinator.Guidance.Bind(kicks, bus)
 	runtime := workerruntime.New(database, nil, worker.WorkersConfig{})
 	topologyCalls := 0
-	runtime.SetDependencies(workerruntime.Dependencies{Sessions: &sessions.Runtime{Manager: host}, Workflows: &workflows.Runtime{Manager: manager}, Progress: func() progress.Store { return progressStore }, StartOrchestratedTopology: func(_ context.Context, id string, snapshot *api.WorkflowRun) {
+	runtime.SetDependencies(workerruntime.Dependencies{Sessions: &sessions.Runtime{Manager: host}, Workflows: &workflows.Runtime{Manager: manager}, Progress: func() progress.Store { return progressStore }, StartOrchestratedTopology: func(_ context.Context, id string, snapshot *api.WorkflowRun) error {
 		topologyCalls++
 		if id != "chat" || snapshot.ID != run.ID || snapshot.CurrentPhase != "claims" {
 			t.Fatalf("topology handoff used wrong run:%q,%+v", id, snapshot)
 		}
+		return nil
 	}})
 	previous, err := progressStore.Snapshot(ctx, "chat")
 	testutil.FailErr(t, "read previous run progress", err)

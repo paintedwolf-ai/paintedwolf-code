@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -43,7 +44,38 @@ type Children struct {
 	Publication       *publication.Runs
 	ReviewSpawnFilter func(context.Context, string, string, []string) []string
 	OnRunCompleted    func(context.Context, *api.WorkflowRun)
+	EnsurePhaseWork   func(ctx context.Context, run *api.WorkflowRun, nudgeCoordinator bool) error
 	ScreenRequest     func(context.Context, string, string) string
+	woken             runRevisionGate
+	completed         runRevisionGate
+}
+
+const maxReconcileSteps = 16
+
+type runRevisionGate struct {
+	mu  sync.Mutex
+	rev map[string]int64
+}
+
+func (g *runRevisionGate) claim(runID string, rev int64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rev == nil {
+		g.rev = make(map[string]int64)
+	}
+	if prev, ok := g.rev[runID]; ok && prev == rev {
+		return false
+	}
+	g.rev[runID] = rev
+	return true
+}
+
+func (g *runRevisionGate) unclaim(runID string, rev int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.rev != nil && g.rev[runID] == rev {
+		delete(g.rev, runID)
+	}
 }
 
 // InvokeChild starts a child workflow run for parentRunID and pauses the parent
@@ -217,8 +249,10 @@ func (m *Children) invokeChild(
 	}
 	m.Publication.Publish(ctx, sess, childRun)
 	if terminalSink {
-		if err := m.ReconcileTerminalRun(ctx, childRun); err != nil {
-			return nil, err
+		if phaseEnterDef == nil {
+			if _, err := m.ReconcileRun(ctx, childRun.ID); err != nil {
+				return nil, err
+			}
 		}
 		return childRun, nil
 	}
@@ -266,83 +300,153 @@ func (m *Children) resolveChildBlueprint(
 	}
 }
 
-func (m *Children) InvokeOnPhaseEnter(ctx context.Context, parent *api.WorkflowRun, def workflowdef.PhaseDef) error {
-	if m == nil || parent == nil || def.InvokeWorkflow == nil {
-		return nil
+// ReconcileRun reads the stored state of runID under its lock and performs
+// any missing follow-up work under the host context: settling a terminal
+// child the run waits for, starting a pending phase-entry child, advancing
+// through satisfied gates, and ensuring the active phase has work running.
+func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+	if m == nil || m.Runs == nil || strings.TrimSpace(runID) == "" {
+		return nil, nil
 	}
-	trigger := def.InvokeTrigger
-	if trigger == "" {
-		trigger = workflowdef.InvokeTriggerPhaseEnter
+	hostCtx := context.WithoutCancel(runstate.WithoutExpectedRevision(ctx))
+	runID = strings.TrimSpace(runID)
+	var last *api.WorkflowRun
+	for range maxReconcileSteps {
+		run, vars, err := m.readParentForChildStart(hostCtx, runID)
+		if err != nil {
+			return nil, err
+		}
+		last = run
+		if run == nil || run.Status == api.WorkflowRunStatusPaused {
+			return run, nil
+		}
+		if run.Status.IsTerminal() {
+			if run.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(run.ID, run.Revision) {
+				m.OnRunCompleted(hostCtx, run)
+			}
+			if run.ParentRunID != nil && strings.TrimSpace(*run.ParentRunID) != "" {
+				if _, err := m.ReconcileRun(hostCtx, strings.TrimSpace(*run.ParentRunID)); err != nil {
+					return run, err
+				}
+			}
+			return run, nil
+		}
+		switch run.Status {
+		case api.WorkflowRunStatusPausedOnChild:
+			progressed, err := m.reconcilePausedOnChild(hostCtx, run, vars)
+			if err != nil {
+				return nil, err
+			}
+			if progressed {
+				continue
+			}
+			return run, nil
+		case api.WorkflowRunStatusRunning:
+			progressed, next, err := m.reconcileRunning(hostCtx, run, vars)
+			if err != nil {
+				return nil, err
+			}
+			if progressed {
+				if next != nil {
+					last = next
+				}
+				continue
+			}
+			if next != nil {
+				return next, nil
+			}
+			return run, nil
+		default:
+			return run, nil
+		}
 	}
-	if trigger != workflowdef.InvokeTriggerPhaseEnter {
-		return nil
-	}
-	_, invokeErr := m.invokeChild(ctx, parent.ID, *def.InvokeWorkflow, &def)
-	reloaded, reloadErr := m.Runs.Get(ctx, parent.ID)
-	if reloadErr == nil && reloaded != nil {
-		parent.Status = reloaded.Status
-		parent.UpdatedAt = reloaded.UpdatedAt
-	}
-	if invokeErr != nil {
-		return invokeErr
-	}
-	if reloadErr != nil {
-		return reloadErr
-	}
-	return nil
+	return last, nil
 }
 
-// ReconcileTerminalRun resumes any parent and announces committed completion.
-func (m *Children) ReconcileTerminalRun(ctx context.Context, child *api.WorkflowRun) error {
-	if m == nil || child == nil {
-		return nil
+func (m *Children) reconcilePausedOnChild(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any) (bool, error) {
+	childID := ChildRunIDFromVars(vars)
+	if childID == "" {
+		return false, nil
 	}
-	defer func() {
-		if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil {
-			m.OnRunCompleted(context.WithoutCancel(ctx), child)
+	child, err := m.Runs.Get(hostCtx, childID)
+	if errors.Is(err, runstate.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if child == nil || !child.Status.IsTerminal() {
+		return false, nil
+	}
+	if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(child.ID, child.Revision) {
+		m.OnRunCompleted(hostCtx, child)
+	}
+	_, settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "resume_after_child", "child terminal")
+	return settled, err
+}
+
+func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRun, vars map[string]any) (bool, *api.WorkflowRun, error) {
+	if childID := ChildRunIDFromVars(vars); childID != "" {
+		if existing, _ := runstate.DotPathString(vars, "child_run.status"); strings.TrimSpace(existing) == "" {
+			child, err := m.Runs.Get(hostCtx, childID)
+			if err != nil && !errors.Is(err, runstate.ErrNotFound) {
+				return false, nil, err
+			}
+			if child != nil && child.Status.IsTerminal() {
+				if child.Status == api.WorkflowRunStatusComplete && m.OnRunCompleted != nil && m.completed.claim(child.ID, child.Revision) {
+					m.OnRunCompleted(hostCtx, child)
+				}
+				_, settled, err := m.settleParentForChild(hostCtx, run.ID, child.ID, string(child.Status), "reconcile_child_status", "child terminal")
+				return settled, nil, err
+			}
 		}
-	}()
-	parent, matched, err := m.settleParentForChild(ctx, child, string(child.Status), "resume_after_child", "child terminal")
-	if err != nil || !matched || parent == nil {
-		return err
 	}
-	if child.Status == api.WorkflowRunStatusComplete {
-		for i := 0; i < 3; i++ {
-			parent, err = m.Runs.Get(ctx, parent.ID)
-			if err != nil {
-				return err
+	if m.Resolver != nil {
+		manifest, err := m.Resolver.ForRun(hostCtx, run)
+		if err != nil {
+			return false, nil, err
+		}
+		if def, ok := manifest.PhaseForRun(run, run.CurrentPhase); ok && workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
+			if _, err := m.invokeChild(hostCtx, run.ID, *def.InvokeWorkflow, &def); err != nil {
+				return false, nil, err
 			}
-			if parent.Status.IsTerminal() {
-				return nil
-			}
-			if _, err := m.Phases.TryAutoAdvance(ctx, parent.ID); err != nil {
-				return err
-			}
+			return true, nil, nil
 		}
 	}
-	return nil
+	if m.Phases != nil {
+		advanced, err := m.Phases.TryAutoAdvance(runstate.WithReconcileStep(hostCtx), run.ID)
+		if err != nil {
+			return false, nil, err
+		}
+		if advanced != nil && (advanced.Revision != run.Revision || advanced.CurrentPhase != run.CurrentPhase || advanced.Status != run.Status) {
+			if advanced.Status == api.WorkflowRunStatusRunning && advanced.CurrentPhase != run.CurrentPhase {
+				m.woken.claim(advanced.ID, advanced.Revision)
+			}
+			return true, advanced, nil
+		}
+	}
+	if m.EnsurePhaseWork != nil {
+		allowNudge := m.woken.claim(run.ID, run.Revision)
+		if err := m.EnsurePhaseWork(hostCtx, run, allowNudge); err != nil {
+			if allowNudge {
+				m.woken.unclaim(run.ID, run.Revision)
+			}
+			return false, nil, err
+		}
+	}
+	return false, run, nil
 }
 
 func (m *Children) settleParentForChild(
 	ctx context.Context,
-	child *api.WorkflowRun,
-	childStatus string,
-	resumeAction string,
-	resumeDetail string,
+	parentID, childID, childStatus, resumeAction, resumeDetail string,
 ) (*api.WorkflowRun, bool, error) {
-	if m == nil || child == nil || child.ParentRunID == nil {
-		return nil, false, nil
-	}
-	parentID := strings.TrimSpace(*child.ParentRunID)
-	if parentID == "" {
+	if m == nil || strings.TrimSpace(parentID) == "" || strings.TrimSpace(childID) == "" {
 		return nil, false, nil
 	}
 	status := strings.TrimSpace(childStatus)
-	if status == "" {
-		status = string(child.Status)
-	}
 	unlockVars := m.Vars.Lock(parentID)
-	parent, matched, publish, err := m.settleParentForChildLocked(ctx, parentID, child.ID, status, resumeAction, resumeDetail)
+	parent, settled, publish, err := m.settleParentForChildLocked(ctx, parentID, childID, status, resumeAction, resumeDetail)
 	unlockVars()
 	if err != nil {
 		return nil, false, err
@@ -350,7 +454,7 @@ func (m *Children) settleParentForChild(
 	if publish {
 		m.Publication.PublishSession(ctx, parent)
 	}
-	return parent, matched, nil
+	return parent, settled, nil
 }
 
 func (m *Children) settleParentForChildLocked(
@@ -390,84 +494,40 @@ func (m *Children) settleParentForChildLocked(
 			}
 			return parent, true, true, nil
 		}
-		return parent, true, false, nil
+		return parent, false, false, nil
 	default:
 		return parent, false, false, nil
 	}
 }
 
-// RecoverTerminalChildren closes the commit window between a child becoming
-// terminal and the corresponding paused parent being resumed, and retries any
-// phase-entry child workflow invocation whose initial start failed. Failures
-// belonging to one run hold that run with its reason so other runs and startup
-// continue.
-func (m *Children) RecoverTerminalChildren(ctx context.Context) error {
-	parents, err := m.Runs.ListPausedOnChild(ctx)
+// RecoverOpenRuns reconciles every open workflow run at startup, holding any
+// run whose stored state cannot be read or resumed so startup continues.
+func (m *Children) RecoverOpenRuns(ctx context.Context) error {
+	if m == nil || m.Runs == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	reconcileList := func(runs []api.WorkflowRun) {
+		for i := range runs {
+			if _, dup := seen[runs[i].ID]; dup {
+				continue
+			}
+			seen[runs[i].ID] = struct{}{}
+			if _, err := m.ReconcileRun(ctx, runs[i].ID); err != nil {
+				m.holdUnrecoverableRun(ctx, &runs[i], err)
+			}
+		}
+	}
+	paused, err := m.Runs.ListPausedOnChild(ctx)
 	if err != nil {
 		return err
 	}
-	for i := range parents {
-		vars, varsErr := m.Runs.GetScaffoldVars(ctx, parents[i].ID)
-		if varsErr != nil {
-			m.holdUnrecoverableRun(ctx, &parents[i], varsErr)
-			continue
-		}
-		childID := ChildRunIDFromVars(vars)
-		if childID == "" {
-			continue
-		}
-		child, childErr := m.Runs.Get(ctx, childID)
-		if errors.Is(childErr, runstate.ErrNotFound) {
-			child, childErr = nil, nil
-		}
-		if childErr != nil {
-			m.holdUnrecoverableRun(ctx, &parents[i], childErr)
-			continue
-		}
-		if child == nil || !child.Status.IsTerminal() {
-			continue
-		}
-		if handleErr := m.ReconcileTerminalRun(ctx, child); handleErr != nil {
-			m.holdUnrecoverableRun(ctx, &parents[i], handleErr)
-			continue
-		}
-	}
-	return m.recoverPendingPhaseChildInvocations(ctx)
-}
-
-func (m *Children) recoverPendingPhaseChildInvocations(ctx context.Context) error {
-	if m.Resolver == nil {
-		return nil
-	}
+	reconcileList(paused)
 	running, err := m.Runs.ListRunning(ctx)
 	if err != nil {
 		return err
 	}
-	for i := range running {
-		if running[i].ParentRunID != nil && strings.TrimSpace(*running[i].ParentRunID) != "" {
-			continue
-		}
-		manifest, manifestErr := m.Resolver.ForRun(ctx, &running[i])
-		if manifestErr != nil {
-			m.holdUnrecoverableRun(ctx, &running[i], manifestErr)
-			continue
-		}
-		def, ok := manifest.PhaseForRun(&running[i], running[i].CurrentPhase)
-		if !ok {
-			continue
-		}
-		vars, varsErr := m.Runs.GetScaffoldVars(ctx, running[i].ID)
-		if varsErr != nil {
-			m.holdUnrecoverableRun(ctx, &running[i], varsErr)
-			continue
-		}
-		if !workflowphases.NeedsPhaseEnterChildInvoke(def, vars) {
-			continue
-		}
-		if invokeErr := m.InvokeOnPhaseEnter(ctx, &running[i], def); invokeErr != nil {
-			m.holdUnrecoverableRun(ctx, &running[i], invokeErr)
-		}
-	}
+	reconcileList(running)
 	return nil
 }
 
@@ -498,9 +558,4 @@ func (m *Children) holdUnrecoverableRun(ctx context.Context, run *api.WorkflowRu
 		return
 	}
 	m.Publication.PublishSession(ctx, current)
-}
-
-func (m *Children) ResumeParentAfterChildExit(ctx context.Context, child *api.WorkflowRun, childStatus string) (*api.WorkflowRun, error) {
-	parent, _, err := m.settleParentForChild(ctx, child, childStatus, "resume_after_child_exit", "child exit")
-	return parent, err
 }

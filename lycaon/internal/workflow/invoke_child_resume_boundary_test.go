@@ -29,8 +29,8 @@ func TestResumeParentAfterChildExitEmitsResumedBoundary(t *testing.T) {
 	}
 	testutil.FailErr(t, "create child", mgr.Store.State.CreateState(ctx, child, "", nil))
 
-	gotParent, err := mgr.Children.ResumeParentAfterChildExit(ctx, child, string(child.Status))
-	testutil.FailErr(t, "resumeParentAfterChildExit", err)
+	gotParent, err := mgr.Children.ReconcileRun(ctx, parent.ID)
+	testutil.FailErr(t, "ReconcileRun", err)
 	if gotParent == nil || gotParent.Status != api.WorkflowRunStatusRunning {
 		t.Fatalf("parent status = %v want running", gotParent)
 	}

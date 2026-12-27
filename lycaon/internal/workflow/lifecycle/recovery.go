@@ -136,5 +136,9 @@ func (m *Recovery) interruptRun(ctx context.Context, run *api.WorkflowRun) error
 		return err
 	}
 	m.Cleanup.Converge(ctx)
-	return m.Settlement.ReconcileTerminalRun(ctx, run)
+	if m.Settlement != nil {
+		_, err := m.Settlement.ReconcileRun(ctx, run.ID)
+		return err
+	}
+	return nil
 }

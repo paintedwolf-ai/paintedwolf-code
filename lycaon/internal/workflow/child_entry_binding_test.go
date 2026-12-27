@@ -467,7 +467,7 @@ func TestUpgrade102BackfillsPausedChildIDAndPreventsDuplicateChildAfterHoldResum
 
 	origRuns := mgr.Children.Runs
 	mgr.Children.Runs = &failOnceGetRun{RunsRepository: origRuns, targetID: "legacy-child-1", err: errors.New("transient read failure")}
-	testutil.FailErr(t, "RecoverTerminalChildren with failing child read", mgr.Children.RecoverTerminalChildren(ctx))
+	testutil.FailErr(t, "RecoverOpenRuns with failing child read", mgr.Children.RecoverOpenRuns(ctx))
 	mgr.Children.Runs = origRuns
 
 	held, err := wfStore.Runs.Get(ctx, "legacy-parent-1")
