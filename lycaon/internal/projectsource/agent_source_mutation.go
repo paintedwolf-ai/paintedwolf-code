@@ -147,7 +147,7 @@ func (s *SourceMutationService) prepareAgentEffectOpt(ctx context.Context, effec
 }
 
 // Finish records the effect's result even if its request was canceled.
-func (m *agentSourceMutation) Finish(ctx context.Context, effectErr error) error {
+func (m *agentSourceMutation) Finish(ctx context.Context, publication *fseffect.PublicationState, effectErr error) error {
 	if m.release != nil {
 		defer m.release()
 		defer func() { m.release = nil }()
@@ -156,13 +156,16 @@ func (m *agentSourceMutation) Finish(ctx context.Context, effectErr error) error
 	if m.row.Status == SourceMutationCommitted {
 		return effectErr
 	}
-	if effectErr != nil {
-		// A competing create can publish identical bytes. Only an uncertain
-		// publication needs evidence from the destination.
-		if errors.Is(effectErr, fseffect.ErrDestinationExists) || observeAgentEffect(m.row.Plan.AgentEffect) != nil {
-			m.row.Status, m.row.Error = SourceMutationDiverged, effectErr.Error()
-			return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
+	if publication != nil && !publication.Committed() {
+		if effectErr == nil {
+			effectErr = errors.New("file publication did not commit")
 		}
+		m.row.Status, m.row.Error = SourceMutationFailed, effectErr.Error()
+		return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
+	}
+	if publication == nil && effectErr != nil && observeAgentEffect(m.row.Plan.AgentEffect) != nil {
+		m.row.Status, m.row.Error = SourceMutationDiverged, effectErr.Error()
+		return errors.Join(effectErr, m.service.Journal.update(ctx, m.row))
 	}
 	m.row.Status, m.row.Error = SourceMutationFileApplied, ""
 	if err := m.service.Journal.update(ctx, m.row); err != nil {

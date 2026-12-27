@@ -82,7 +82,9 @@ type Removal struct {
 // Pending records completion of a prepared file effect.
 type Pending interface {
 	ID() string
-	Finish(context.Context, error) error
+	// Pass the observed publication state when the operation reports one.
+	// A nil state leaves operations without a commit result to observation.
+	Finish(context.Context, *fseffect.PublicationState, error) error
 }
 
 // Plan contains the postcondition and attribution used to recover an effect
