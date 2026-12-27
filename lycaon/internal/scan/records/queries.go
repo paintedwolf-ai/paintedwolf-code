@@ -431,19 +431,6 @@ func (p *Provider) visibleScans(ctx context.Context, scope RootScope, visible sc
 	if err != nil {
 		return nil, nil, err
 	}
-	for i, s := range scans {
-		if !detailPruned(s) || s.FindingsCount > 0 || len(s.FindingsByLevel) > 0 {
-			continue
-		}
-		summary, err := p.Coordinator.Summary(ctx, s.ID)
-		if err != nil {
-			return nil, nil, err
-		}
-		if summary != nil {
-			scans[i].FindingsCount = summary.FindingsCount
-			scans[i].FindingsByLevel = summary.FindingsByLevel
-		}
-	}
 	scans, withheld := visible.Scans(scans)
 	return scans, append(incomplete, detailGaps(scope.RootID, withheld, scans)...), nil
 }
