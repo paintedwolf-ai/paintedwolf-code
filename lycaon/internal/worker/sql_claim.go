@@ -66,8 +66,8 @@ func (s *SQLStore) ClaimNext(ctx context.Context, req ClaimRequest, maxRunning i
 		if errors.Is(err, ErrNoPendingJobs) {
 			continue
 		}
-		if errors.Is(err, workerrecords.ErrReviewSubjectUnreadable) {
-			workerWorkspaceLog.Warn("worker review cannot start", "job_id", next.ID, "error", err)
+		if errors.Is(err, workerrecords.ErrReviewSubjectUnreadable) || errors.Is(err, workerrecords.ErrInvalidScope) {
+			workerWorkspaceLog.Warn("worker assignment cannot start", "job_id", next.ID, "error", err)
 			refused = errors.Join(refused, err)
 			unreadable = append(unreadable, next.ID)
 			raw, err := json.Marshal(unreadable)

@@ -173,7 +173,7 @@ func validateSpec(spec WorkerSpec) error {
 		return ErrInvalidName
 	case spec.AgentType == "":
 		return ErrInvalidAgent
-	case spec.ScopeMode != ScopeRead && spec.ScopeMode != ScopeWrite:
+	case !api.TaskScopeMode(spec.ScopeMode).Valid():
 		return ErrInvalidScope
 	case spec.LegID != "" && spec.DelegationID == "":
 		return ErrBindingInvalid

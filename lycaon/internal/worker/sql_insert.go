@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerstate"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -24,6 +25,9 @@ func (e *ReviewAssignmentActiveError) Error() string {
 
 // InsertTask inserts a worker job row.
 func (s *SQLStore) InsertTask(ctx context.Context, task api.WorkerTask) error {
+	if !task.EffectiveScope().Mode.Valid() {
+		return workerrecords.ErrInvalidScope
+	}
 	if task.ID == "" {
 		task.ID = uuid.NewString()
 	}
