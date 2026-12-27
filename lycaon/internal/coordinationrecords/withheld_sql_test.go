@@ -127,14 +127,14 @@ func buildWithheldSQLSources(includeHiddenRoot bool) (Deps, *stubWorkerSource, *
 		},
 	}
 	base := Deps{
-		SessionID:        "sess-coord",
-		RootSessionID:    "sess-coord",
-		ActiveRunID:      "run-1",
-		Roots:            []projectroot.RootRef{{ID: "root-vis", IsPrimary: true}, {ID: "root-hidden", Label: "secret"}},
-		VisibleRoots:     map[string]bool{"root-vis": true},
-		Workers:          wSrc,
-		Overlays:         ovSrc,
-		Reviews:          revSrc,
+		SessionID:     "sess-coord",
+		RootSessionID: "sess-coord",
+		ActiveRunID:   "run-1",
+		Roots:         []projectroot.RootRef{{ID: "root-vis", IsPrimary: true}, {ID: "root-hidden", Label: "secret"}},
+		VisibleRoots:  map[string]bool{"root-vis": true},
+		Workers:       wSrc,
+		Overlays:      ovSrc,
+		Reviews:       revSrc,
 		WorkflowTemplates: workflowcomposition.TemplateCatalog{
 			"wf-1": {ID: "wf-1", Description: "Build"},
 		},
