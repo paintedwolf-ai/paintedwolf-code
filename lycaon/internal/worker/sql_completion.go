@@ -170,8 +170,10 @@ func (s *SQLStore) FailJob(ctx context.Context, claimed *api.WorkerTask, errMsg 
 			return false, err
 		}
 	}
-	if hasParent != 0 || kept.unsaved != nil {
-		resultJSON, err = db.MarshalJSON(kept.report(partial))
+	partial.ChangeReport = kept.changes.report(partial.ChangeReport, kept.checkpointID != "")
+	kept.addRecoveryNotice(&partial)
+	if hasParent != 0 || partial.ChangeReport != nil {
+		resultJSON, err = db.MarshalJSON(partial)
 		if err != nil {
 			return false, err
 		}

@@ -84,8 +84,8 @@ func (c *Coordinator) inspectWorkingStorage(ctx context.Context, j WorkerLifecyc
 				deleted[change.Path] = true
 			}
 		}
-		for _, path := range delta {
-			if !deleted[path] {
+		for _, entry := range delta {
+			if !deleted[entry.Path] {
 				return result, nil
 			}
 		}

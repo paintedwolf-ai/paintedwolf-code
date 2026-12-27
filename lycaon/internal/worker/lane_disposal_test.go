@@ -1,9 +1,12 @@
 package worker
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,14 +14,28 @@ import (
 
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/inspector"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter/platform"
+	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
+	"github.com/lycaon/lycaon/internal/llm"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/session"
+	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/session/verification"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
+	"github.com/lycaon/lycaon/internal/session/workercontext"
+	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
+	"github.com/lycaon/lycaon/internal/tools"
+	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -212,6 +229,14 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 				}
 				status := end
 				stopped := api.WorkerResult{Status: string(api.WorkerStatusCanceled), Summary: task.ID}
+				if end == api.WorkerStatusCanceled {
+					stopped.ChangeReport = &api.WorkerChangeReport{
+						ChangedPaths:   []string{"earlier.go"},
+						Changed:        &api.ChangedPathSummary{Files: 1, Sample: []string{"earlier.go"}},
+						ReceiptCount:   3,
+						WorkspaceDirty: true,
+					}
+				}
 				switch end {
 				case api.WorkerStatusPending, api.WorkerStatusRunning, api.WorkerStatusWaiting, api.WorkerStatusHeld:
 					t.Fatalf("nonterminal outcome %s", end)
@@ -258,21 +283,16 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					t.Fatalf("settled job = %+v, err=%v", got, err)
 				}
 				if fault == "changed" {
-					storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
-					if !ok || storeDir == "" || id == "" {
-						t.Fatalf("pending job has no checkpoint: %+v", got)
-					}
-					manifest, err := f.recovery.CheckpointStore().LoadManifest(id)
-					testutil.FailErr(t, "open committed checkpoint", err)
-					if len(manifest.Entries) == 0 {
-						t.Fatal("checkpoint omits the worker edit")
-					}
+					verifyPublishedChanges(t, f.recovery, got, &stopped)
 				}
 				if inspectFails || saveFails || fault == "missing" {
 					verify := func(result *api.WorkerResult) {
 						t.Helper()
 						if result == nil || result.ChangeReport == nil || !result.ChangeReport.WorkspaceDirty {
 							t.Fatalf("unpublished change report = %+v", result)
+						}
+						if inspectFails && (len(result.ChangeReport.ChangedPaths) != 0 || result.ChangeReport.Changed != nil) {
+							t.Fatalf("unverified round reported paths: %+v", result.ChangeReport)
 						}
 						if saveFails {
 							if !slices.Contains(result.ChangeReport.ChangedPaths, "main.go") || !strings.Contains(result.Summary, "worker_workspace_unavailable") {
@@ -289,6 +309,12 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 					f.verifyRetainedAfterRestart(t, got, end, fault, verify)
 				}
 				if end == api.WorkerStatusCanceled {
+					if fault == "none" {
+						report := stopped.ChangeReport
+						if report == nil || report.WorkspaceDirty || len(report.ChangedPaths) != 0 || report.Changed != nil || report.ReceiptCount != 3 {
+							t.Fatalf("unchanged round = %+v", report)
+						}
+					}
 					wantSummary := task.ID
 					if saveFails || inspectFails {
 						wantSummary += "\n\nworker_workspace_unavailable"
@@ -324,6 +350,60 @@ func TestSettlementKeepsUnpublishedWorkAndUnreadableLanes(t *testing.T) {
 	}
 }
 
+func TestCancellationWithoutSpaceForInspectionDiscardsEarlierPaths(t *testing.T) {
+	f := newLayeredWorkerFixture(t, nil)
+	recovery := openFixtureRecovery(t, f.branches)
+	f.manager.WithRecovery(recovery)
+	task := f.claim(t)
+	testutil.FailErr(t, "edit worker file", os.WriteFile(filepath.Join(task.WorkspaceRoot, "main.go"), []byte("package changed\n"), 0o644))
+	if !recovery.ReleaseSpaceReserve() {
+		t.Fatal("could not release the cancellation reserve")
+	}
+	result := api.WorkerResult{Status: "canceled", ChangeReport: &api.WorkerChangeReport{ChangedPaths: []string{"earlier.go"}, ReceiptCount: 2}}
+	testutil.FailErr(t, "cancel without optional inspection", f.queue.Cancel(t.Context(), task.ID, &result))
+	got, ok := f.queue.reads.Get(task.ID)
+	if !ok || got.Status != api.WorkerStatusCanceled || got.Result == nil || got.MergeStatus == api.WorkerMergeStatusPending {
+		t.Fatalf("uninspected cancellation = %+v", got)
+	}
+	for _, report := range []*api.WorkerChangeReport{result.ChangeReport, got.Result.ChangeReport} {
+		if report == nil || !report.WorkspaceDirty || len(report.ChangedPaths) != 0 || report.Changed != nil || report.ReceiptCount != 2 {
+			t.Fatalf("uninspected changes = %+v", report)
+		}
+	}
+}
+
+func verifyPublishedChanges(t *testing.T, recovery *recovery.Coordinator, got *api.WorkerTask, stopped *api.WorkerResult) {
+	t.Helper()
+	verifySavedRound(t, got.Result)
+	if got.Status == api.WorkerStatusCanceled {
+		verifySavedRound(t, stopped)
+		if stopped.ChangeReport.ReceiptCount != 3 || got.Result.ChangeReport.ReceiptCount != 3 {
+			t.Fatal("lost the canceled worker's receipts")
+		}
+	}
+	storeDir, id, ok := workspace.BranchCheckpoint(got.WorkspaceRoot)
+	if !ok || storeDir == "" || id == "" {
+		t.Fatalf("pending job has no checkpoint: %+v", got)
+	}
+	manifest, err := recovery.CheckpointStore().LoadManifest(id)
+	testutil.FailErr(t, "open committed checkpoint", err)
+	if len(manifest.Entries) == 0 {
+		t.Fatal("checkpoint omits the worker edit")
+	}
+}
+
+func verifySavedRound(t *testing.T, result *api.WorkerResult) {
+	t.Helper()
+	if result == nil || result.ChangeReport == nil {
+		t.Fatalf("saved round lost its change report: %+v", result)
+	}
+	report := result.ChangeReport
+	if report.WorkspaceDirty || !slices.Equal(report.ChangedPaths, []string{"main.go"}) ||
+		report.Changed == nil || !slices.Equal(report.Changed.Sample, report.ChangedPaths) {
+		t.Fatalf("saved round change report = %+v", report)
+	}
+}
+
 func (f *layeredWorkerFixture) verifyRetainedAfterRestart(t *testing.T, got *api.WorkerTask, end api.WorkerStatus, fault string, verify func(*api.WorkerResult)) {
 	t.Helper()
 	dbPath := filepath.Join(f.db.DataDir(), "store.db")
@@ -347,5 +427,333 @@ func (f *layeredWorkerFixture) verifyRetainedAfterRestart(t *testing.T, got *api
 	}
 	if end == api.WorkerStatusFailed && !strings.HasPrefix(again.Error, "interrupted\n\n") {
 		t.Fatalf("lost original failure: %q", again.Error)
+	}
+}
+
+func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
+	for _, tc := range []struct {
+		end    api.WorkerStatus
+		fault  string
+		checks string
+	}{
+		{api.WorkerStatusComplete, "", "unchanged without check"},
+		{api.WorkerStatusComplete, "", "unchanged with check"},
+		{api.WorkerStatusComplete, "", "none"},
+		{api.WorkerStatusComplete, "", "invocation"},
+		{api.WorkerStatusComplete, "", "ledger"},
+		{api.WorkerStatusComplete, "", "ledger without transcript"},
+		{api.WorkerStatusComplete, "", "conflicting job"},
+		{api.WorkerStatusComplete, "", "delayed terminal"},
+		{api.WorkerStatusComplete, "", "inexact before settlement"},
+		{api.WorkerStatusComplete, "", "inexact after settlement"},
+		{api.WorkerStatusComplete, "", "retry after inexact"},
+		{api.WorkerStatusComplete, "", "other job"},
+		{api.WorkerStatusComplete, "", "late"},
+		{api.WorkerStatusComplete, "", "duplicate"},
+		{api.WorkerStatusComplete, "", "unreadable"},
+		{api.WorkerStatusFailed, "", "invocation"},
+		{api.WorkerStatusCanceled, "", "invocation"},
+		{api.WorkerStatusFailed, "save", "invocation"},
+		{api.WorkerStatusCanceled, "save", "invocation"},
+		{api.WorkerStatusFailed, "inspection", "invocation"},
+	} {
+		t.Run(string(tc.end)+"/"+tc.checks+"/"+tc.fault, func(t *testing.T) {
+			ctx := t.Context()
+			selector := platform.NewSelector(platform.Config{})
+			selector.BudgetFor = func(class adapter.BudgetClass) adapter.BudgetFact {
+				return adapter.BudgetFact{Class: class, Limit: 1 << 20, EntryCost: 1}
+			}
+			selector.Confinement = nil
+			f := newLayeredWorkerFixture(t, selector)
+			recovery := openFixtureRecovery(t, f.branches)
+			f.manager.WithRecovery(recovery)
+			repos := store.NewSQL(f.db)
+			host := session.NewHost(repos, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Limits: settings.DefaultSessionLimits()}, toolstest.NewRegistry())
+			host.Workers.Summaries.SetTasks(f.queue.reads)
+			host.Workers.Results.SetWorkers(f.queue.reads)
+			host.Verification.SetDataDir(t.TempDir())
+			host.Verification.SetEvidenceStore(inspector.NewJSONLStore(inspector.DefaultEvidenceDir))
+			surveys := 0
+			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+				surveys++
+				if tc.fault != "" {
+					return "incomplete", ""
+				}
+				return "settled", "root"
+			})
+			f.queue.Branches.SetSettledChecks(host.Verification.SettledWorkerChecks)
+			task := f.claimForDelivery(t, repos)
+			child, err := repos.Sessions.Get(ctx, task.ChildSessionID)
+			testutil.FailErr(t, "load child", err)
+			record := func(job string) {
+				host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, job), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+					CheckID: "check", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictPassed,
+					SourceRevision: "settled", SourceRootDigest: "root",
+				})
+			}
+			inexact := func() {
+				host.Verification.RecordSourceRunEvidence(workercontext.WithJob(ctx, task.ID), child.ID, child, verification.ProducerVerify, tools.SourceRunCapture{
+					CheckID: "mixed", Command: "check", IsCheck: true, Cwd: ".", Verdict: api.SourceVerdictUnverifiable,
+				})
+			}
+			invoke := func(id string) {
+				testutil.FailErr(t, "record invocation", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
+					ID: id, WorkerID: task.ID, Role: api.MessageRoleTool,
+					ToolResult: &api.ToolResult{ToolCallID: id, Invocation: &api.InvocationReceipt{
+						ID: id, ToolCallID: id, Tool: "verify", Status: api.InvocationStatusCompleted,
+						SourceRevision: "settled", SourceRootDigest: "root", SourceVerdict: api.SourceVerdictPassed,
+					}},
+				}))
+			}
+			wantIDs := []string{"first"}
+			switch tc.checks {
+			case "unchanged with check", "unchanged without check":
+				checked := tc.checks == "unchanged with check"
+				wantSurveys := 0
+				if checked {
+					record(task.ID)
+					wantSurveys = 1
+				}
+				f.settleForDelivery(t, task, tc.end)
+				got, ok := f.queue.reads.Get(task.ID)
+				if !ok || got.Result == nil || got.Result.ChangeReport == nil {
+					t.Fatalf("missing settlement: %+v", got)
+				}
+				report := got.Result.ChangeReport
+				if report.WorkspaceDirty || report.Changed != nil || len(report.ChangedPaths) != 0 || len(report.DiffStat) != 0 {
+					t.Fatalf("unchanged result retained edits: %+v", report)
+				}
+				deps := plantest.Deps(workerrecords.New(f.db))
+				deps.Checks = host.Verification
+				out, err := plantest.New(t, deps).EvaluateCriteria(ctx, workerplan.DeliveryInput{
+					Worker: workerrecords.Worker{Criteria: []string{"test:pass:check"}},
+					Job:    got, JobComplete: true, ChangeReport: report,
+				})
+				testutil.FailErr(t, "evaluate unchanged delivery", err)
+				if len(out) != 1 || out[0].Passed != checked || surveys != wantSurveys || len(report.SettledCheckIds) != wantSurveys {
+					t.Fatalf("checks: %+v, surveys=%d, report=%+v", out, surveys, report)
+				}
+				return
+			case "none", "other job":
+				wantIDs = nil
+				if tc.checks == "other job" {
+					record("previous")
+				}
+			case "inexact before settlement":
+				record(task.ID)
+				inexact()
+				wantIDs = []string{"source-run:check", "source-run:mixed"}
+			case "retry after inexact":
+				inexact()
+				record(task.ID)
+				wantIDs = []string{"source-run:mixed", "source-run:check"}
+			case "ledger without transcript", "inexact after settlement":
+				record(task.ID)
+				wantIDs = []string{"source-run:check"}
+			case "conflicting job":
+				invoke("check")
+				record("previous")
+				wantIDs = nil
+			case "ledger", "duplicate":
+				testutil.FailErr(t, "record launch", repos.Transcript.AppendMessages(ctx, child.ID, api.Message{
+					ID: "launch", WorkerID: task.ID, Role: api.MessageRoleAssistant, ToolCalls: []api.ToolCall{{ID: "check", Name: "verify"}},
+				}))
+				record("")
+				wantIDs = []string{"source-run:check"}
+			case "unreadable":
+				invoke("first")
+				testutil.FailErr(t, "block evidence", os.WriteFile(filepath.Join(host.Verification.EvidenceRootFor(child), inspector.DefaultEvidenceDir), nil, 0o600))
+				wantIDs = nil
+			default:
+				invoke("first")
+			}
+			root := task.WorkspaceRoot
+			testutil.FailErr(t, "delete scoped file", os.Remove(filepath.Join(root, "main.go")))
+			testutil.FailErr(t, "rename file", os.Rename(filepath.Join(root, "gone.go"), filepath.Join(root, "after.go")))
+			testutil.FailErr(t, "make folder", os.Mkdir(filepath.Join(root, "empty"), 0o755))
+			testutil.FailErr(t, "add symlink", os.Symlink("after.go", filepath.Join(root, "link")))
+			verifyInspectedKinds(t, task, "")
+			meta := filepath.Join(enginepaths.MetaDirForBranchRoot(root), enginepaths.WorkerRecord.Name())
+			if tc.fault == "inspection" {
+				testutil.FailErr(t, "hide branch record", os.Rename(meta, meta+".offline"))
+			} else if tc.fault == "save" {
+				dir := recovery.CheckpointStore().RootDir()
+				testutil.FailErr(t, "disconnect checkpoint store", os.Rename(dir, dir+".offline"))
+				testutil.FailErr(t, "block checkpoint store", os.WriteFile(dir, nil, 0o600))
+			}
+			f.settleForDelivery(t, task, tc.end)
+			if tc.fault == "inspection" {
+				testutil.FailErr(t, "restore branch record", os.Rename(meta+".offline", meta))
+			}
+			got, ok := f.queue.reads.Get(task.ID)
+			if !ok || got.Result == nil || got.Result.ChangeReport == nil {
+				t.Fatalf("missing settlement: %+v", got)
+			}
+			if tc.fault == "" {
+				_, id, ok := workspace.BranchCheckpoint(root)
+				if !ok || id == "" {
+					t.Fatal("worker did not publish its changes")
+				}
+				verifyInspectedKinds(t, got, id)
+			}
+			report := got.Result.ChangeReport
+			revision, digest := "", ""
+			wantSurveys := 0
+			if len(wantIDs) != 0 && tc.end != api.WorkerStatusCanceled && tc.fault != "inspection" {
+				wantSurveys = 1
+			}
+			if tc.fault == "" && wantSurveys == 1 {
+				revision, digest = "settled", "root"
+			} else {
+				wantIDs = nil
+			}
+			if surveys != wantSurveys || !slices.Equal(report.SettledCheckIds, wantIDs) {
+				t.Errorf("surveys=%d receipts=%v, want %d and %v", surveys, report.SettledCheckIds, wantSurveys, wantIDs)
+			}
+			switch tc.checks {
+			case "late":
+				invoke("delayed")
+			case "inexact after settlement":
+				inexact()
+			case "duplicate", "delayed terminal":
+				record(task.ID)
+			}
+			if report.SourceRevision != revision || report.SourceRootDigest != digest {
+				t.Errorf("settled identity: %+v", report)
+			}
+			if report.WorkspaceDirty != (tc.fault != "") || len(report.DiffStat) != 0 {
+				t.Errorf("saved state or stale diff: %+v", report)
+			}
+			if tc.fault == "inspection" {
+				if report.Changed != nil || len(report.ChangedPaths) != 0 {
+					t.Errorf("unreadable inspection supplied evidence: %+v", report)
+				}
+			} else {
+				checkObservedTotals(t, report.Changed)
+			}
+			testutil.FailErr(t, "later edit", os.WriteFile(filepath.Join(root, "later.go"), []byte("package later\n"), 0o600))
+			host.Verification.SetRevisionSource(func(context.Context, string) (string, string) {
+				t.Error("delivery requested the revision of a later round")
+				return "later", "other"
+			})
+			input, ok := host.Workers.Results.TaskByID(task.ID)
+			if !ok {
+				t.Fatal("missing delivery input")
+			}
+			if tc.end == api.WorkerStatusFailed {
+				err := host.Workers.Results.ProjectFailure(ctx, input, errors.New(got.Error))
+				testutil.FailErr(t, "project failed worker", err)
+			} else {
+				_, err := host.Workers.Results.ProjectResult(ctx, input, *got.Result)
+				testutil.FailErr(t, "project worker", err)
+			}
+			msgs, err := repos.Transcript.GetMessages(ctx, got.ParentSessionID)
+			testutil.FailErr(t, "read parent", err)
+			for _, msg := range msgs {
+				if msg.WorkerSummary == nil || msg.WorkerSummary.WorkerID != task.ID {
+					continue
+				}
+				env, parsed := workercompletion.ParseWorkerCompletionEnvelope(msg.WorkerSummary.Envelope)
+				if !parsed || env.Proof.WorkspaceDirty != report.WorkspaceDirty || !reflect.DeepEqual(env.Proof.Changed, report.Changed) {
+					t.Fatalf("parent proof %+v, committed %+v", env.Proof, report)
+				}
+				if tc.end == api.WorkerStatusComplete {
+					want := workercompletion.EvidenceStatusUnmet
+					switch tc.checks {
+					case "invocation", "ledger", "ledger without transcript", "retry after inexact":
+						want = workercompletion.EvidenceStatusSatisfied
+					}
+					// The assistant-report parser discards host-only obligations.
+					doc, ok := workercompletionxml.Unmarshal(msg.WorkerSummary.Envelope)
+					if !ok {
+						t.Fatal("invalid delivered envelope")
+					}
+					var delivered workercompletion.WorkerCompletionReport
+					testutil.FailErr(t, "decode delivered report", json.Unmarshal([]byte(doc.ReportJSON), &delivered))
+					obligations := delivered.EvidenceObligations
+					if len(obligations) != 1 || obligations[0].Status != want {
+						t.Fatalf("parent validation = %+v, want %s", obligations, want)
+					}
+				}
+				return
+			}
+			t.Fatal("no parent envelope")
+		})
+	}
+}
+
+func (f *layeredWorkerFixture) claimForDelivery(t *testing.T, repos *store.Repositories) *api.WorkerTask {
+	t.Helper()
+	ctx := t.Context()
+	parent, err := repos.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
+	testutil.FailErr(t, "create parent", err)
+	child, err := repos.Sessions.CreateChild(ctx, parent, api.SpawnChildRequest{AgentType: "implementer"})
+	testutil.FailErr(t, "create child", err)
+	id, err := f.queue.Enqueue(ctx, api.WorkerTask{
+		ProjectID: testdbseed.DefaultProjectID, WorkspacePath: f.source, WorkspaceRootID: "root-id",
+		ParentSessionID: parent.ID, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite, Paths: []string{"main.go"}},
+		AgentType: "implementer", Prompt: "Update main.go", Brief: "Update main.go",
+	})
+	testutil.FailErr(t, "enqueue", err)
+	claim, err := f.queue.ClaimNext(ctx, ClaimRequest{ProjectID: testdbseed.DefaultProjectID, ClaimedBy: "test", ExecutionTarget: api.ExecutionTargetLocal})
+	testutil.FailErr(t, "claim", err)
+	testutil.FailErr(t, "bind child", f.queue.SetChildSessionID(ctx, id, child.ID))
+	task, err := f.queue.Branches.ClaimWorkerBranch(ctx, id)
+	testutil.FailErr(t, "claim branch", err)
+	task.ClaimToken = claim.ClaimToken
+	return task
+}
+
+func (f *layeredWorkerFixture) settleForDelivery(t *testing.T, task *api.WorkerTask, end api.WorkerStatus) {
+	t.Helper()
+	ctx := t.Context()
+	f.queue.SetFailureRenderer(recoveryRenderer{})
+	paths := []string{"after.go", "empty", "gone.go", "link", "main.go"}
+	earlier := &api.WorkerChangeReport{ChangedPaths: paths, Changed: &api.ChangedPathSummary{Files: len(paths)}, DiffStat: []api.WorkerDiffStat{{Path: "main.go", Insertions: 3}}}
+	var won bool
+	var err error
+	switch end {
+	case api.WorkerStatusComplete:
+		won, err = f.queue.Complete(ctx, task, api.WorkerResult{Status: "complete", Summary: "Updated sources", ReportEvaluated: true, ChangeReport: earlier})
+	case api.WorkerStatusCanceled:
+		result := api.WorkerResult{Status: "canceled", ChangeReport: earlier}
+		testutil.FailErr(t, "cancel", f.queue.Cancel(ctx, task.ID, &result))
+		checkObservedTotals(t, result.ChangeReport.Changed)
+		return
+	case api.WorkerStatusFailed:
+		won, err = f.queue.Fail(ctx, task, errors.New("interrupted"))
+	default:
+		t.Fatalf("unexpected ending: %s", end)
+	}
+	if err != nil || !won {
+		t.Fatalf("settlement: won=%v err=%v", won, err)
+	}
+}
+
+func checkObservedTotals(t *testing.T, changed *api.ChangedPathSummary) {
+	t.Helper()
+	if changed == nil || changed.Files != 4 || changed.Deleted != 2 || changed.Directories != 1 || len(changed.Sample) != 5 || changed.Sample[0] != "main.go" {
+		t.Errorf("settled summary: %+v", changed)
+	}
+}
+
+func verifyInspectedKinds(t *testing.T, task *api.WorkerTask, id string) {
+	t.Helper()
+	entries, err := session.InspectOverlayChangedEntries(t.Context(), task, nil, id)
+	testutil.FailErr(t, "inspect changes", err)
+	want := map[string]workercompletion.ChangedEntryKind{
+		"after.go": workercompletion.ChangedEntryKindFile,
+		"empty":    workercompletion.ChangedEntryKindDirectory,
+		"gone.go":  workercompletion.ChangedEntryKindFile,
+		"link":     workercompletion.ChangedEntryKindSymlink,
+		"main.go":  workercompletion.ChangedEntryKindFile,
+	}
+	if len(entries) != len(want) {
+		t.Errorf("inspected entries: %+v", entries)
+	}
+	for _, entry := range entries {
+		if want[entry.Path] != entry.Kind || entry.Deleted != (entry.Path == "main.go" || entry.Path == "gone.go") {
+			t.Errorf("inspected entry: %+v", entry)
+		}
 	}
 }

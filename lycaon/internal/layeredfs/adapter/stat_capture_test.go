@@ -394,12 +394,13 @@ func TestCapturedPathsRecheckedAfterWalk(t *testing.T) {
 			file := layeredfs.QualifiedPath{RootID: root.RootID, Rel: "dir/f00.txt"}
 			visited := map[layeredfs.QualifiedPath]struct{}{{RootID: root.RootID, Rel: "dir"}: {}}
 			changed, err := state.capture.capturedDifferences(ctx, root, visited)
+			want := layeredfs.PathChange{Path: file, Kind: layeredfs.EntryRegular, Deleted: scenario != "recreated"}
 			if scenario == "inaccessible" || scenario == "previously removed" {
 				if !errors.Is(err, os.ErrPermission) || len(changed) != 0 {
 					t.Fatalf("unreadable paths: %v, error %v", changed, err)
 				}
-			} else if err != nil || len(changed) != 1 || changed[0] != file {
-				t.Fatalf("changes %v, error %v, want only %v", changed, err, file)
+			} else if err != nil || len(changed) != 1 || changed[0] != want {
+				t.Fatalf("changes %v, error %v, want only %v", changed, err, want)
 			}
 		})
 	}

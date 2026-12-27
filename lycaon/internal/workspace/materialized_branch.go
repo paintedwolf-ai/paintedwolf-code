@@ -558,7 +558,7 @@ func reopenForRead(ctx context.Context, stateRoot, branchRoot, manifest string, 
 	})
 }
 
-func materializedDivergencePaths(ctx context.Context, stateRoot, branchRoot string, use BranchUse, storage *recovery.WorkingProof) (_ []layeredfs.QualifiedPath, _ bool, err error) {
+func materializedChanges(ctx context.Context, stateRoot, branchRoot string, use BranchUse, storage *recovery.WorkingProof) (_ []layeredfs.PathChange, _ bool, err error) {
 	view, ok, err := materializedViewOf(ctx, stateRoot, branchRoot, storage)
 	if !ok || err != nil {
 		return nil, ok, err
@@ -574,7 +574,7 @@ func materializedDivergencePaths(ctx context.Context, stateRoot, branchRoot stri
 			return nil, true, err
 		}
 	}
-	changed, _, err := adapter.NewEagerCopyAdapter().ChangedPaths(ctx, view.ViewID)
+	changed, _, err := adapter.NewEagerCopyAdapter().ChangedEntries(ctx, view.ViewID)
 	if err != nil {
 		return nil, true, err
 	}

@@ -256,6 +256,17 @@ components:
           $ref: worker.yaml#/components/schemas/ChangedPathSummary
         workspace_dirty:
           type: boolean
+        source_revision:
+          type: string
+          description: Source content identity at settlement, present only with source_root_digest.
+        source_root_digest:
+          type: string
+          description: Root identity for the settled source revision.
+        settled_check_ids:
+          type: array
+          items:
+            type: string
+          description: Host receipt IDs available for comparison when the worker settled.
         mutation_tools:
           type: array
           items:

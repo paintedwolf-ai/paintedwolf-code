@@ -72,23 +72,30 @@ func (r *WorkerResult) Live() bool {
 }
 
 func (r *WorkerResult) Changes(ctx context.Context) (workspace.BranchChanges, error) {
+	var changes workspace.BranchChanges
+	var err error
 	if r.capture {
-		changes, err := capturedResultPaths(ctx, r.task)
-		if err != nil {
-			return workspace.BranchChanges{}, err
+		files, readErr := capturedResultPaths(ctx, r.task)
+		if readErr != nil {
+			return workspace.BranchChanges{}, readErr
 		}
-		roots := r.evidence.Roots
-		var paths []string
-		for _, change := range changes {
-			paths = append(paths, projectroot.BaselineDisplayPath(roots, change.RootID, change.ScopeRel))
+		for i := range files {
+			files[i].Path = projectroot.BaselineDisplayPath(r.evidence.Roots, files[i].RootID, files[i].ScopeRel)
 		}
-		return workspace.BranchChanges{Roots: roots, Paths: FilterOverlayPromoteCandidatePathsForRoots(roots, paths)}, nil
+		changes, err = workspace.BaselineChanges(r.evidence.Roots, files)
+	} else {
+		changes, err = workspace.InspectBranch(ctx, r.task.WorkspaceRoot, workspace.ReviewBranch, r.evidence)
 	}
-	changes, err := workspace.InspectBranch(ctx, r.task.WorkspaceRoot, workspace.ReviewBranch, r.evidence)
 	if err != nil {
 		return workspace.BranchChanges{}, err
 	}
-	changes.Paths = FilterOverlayPromoteCandidatePathsForRoots(changes.Roots, changes.Paths)
+	entries := changes.Entries[:0]
+	for _, entry := range changes.Entries {
+		if overlayTreeAdmits(changes.Roots, entry.Path) {
+			entries = append(entries, entry)
+		}
+	}
+	changes.Entries = entries
 	return changes, nil
 }
 

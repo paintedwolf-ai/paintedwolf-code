@@ -99,8 +99,8 @@ func TestMaterializedStackedWorkerStartsFromItsParentsSealedResult(t *testing.T)
 	start, err := workspace.RoundStart(t.Context(), child.WorkspaceStateRoot, child.WorkspaceRoot)
 	testutil.FailErr(t, "bind child", err)
 	changes, err := workspace.InspectBranch(t.Context(), child.WorkspaceRoot, workspace.SettleBranch, workspace.BranchEvidence{StateRoot: child.WorkspaceStateRoot, StartCheckpointID: start})
-	if err != nil || len(changes.Paths) != 0 {
-		t.Fatalf("counted the parent as child work: %v, %v", changes.Paths, err)
+	if err != nil || len(changes.Paths()) != 0 {
+		t.Fatalf("counted the parent as child work: %v, %v", changes.Paths(), err)
 	}
 	assertFileHolds(t, filepath.Join(child.WorkspaceRoot, "main.go"), "package parent\n")
 	if _, err := os.Lstat(filepath.Join(child.WorkspaceRoot, "gone.go")); !errors.Is(err, fs.ErrNotExist) {

@@ -229,8 +229,8 @@ func (s *CancelService) cancelImmediate(ctx context.Context, task *api.WorkerTas
 	if task.Status.IsTerminal() && task.Status != api.WorkerStatusCanceled {
 		return api.WorkerCancelResult{}, s.reject(ctx, policycode.WorkerCancelTerminal, map[string]any{"job_id": jobID, "status": string(task.Status)})
 	}
-	result := hostCancellationResult(settleCtx, *task, reason, s.reports())
-	if err := s.Queue.FinishCanceled(settleCtx, jobID, &result); err != nil {
+	result := hostCancellationResult(settleCtx, *task, s.reports())
+	if err := s.Queue.FinishCanceled(settleCtx, jobID, reason, &result); err != nil {
 		return api.WorkerCancelResult{}, err
 	}
 	if s.OnJobRetired != nil {

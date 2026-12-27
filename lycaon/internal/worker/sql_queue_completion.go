@@ -28,14 +28,19 @@ func (q *SQLQueue) completeAdmitted(ctx context.Context, claimed *api.WorkerTask
 	if _, declared := result.DeclaredStatus(); !declared {
 		result = undeclaredStatusResult(result)
 	}
-	prepared, err := q.Branches.prepareCompletion(ctx, claimed, &result)
+	jobComplete := result.Status != string(api.WorkerSummaryStatusNeedsDecision)
+	prepared, err := q.Branches.prepareCompletion(ctx, claimed, jobComplete)
 	if err != nil {
 		return false, err
 	}
 	task, mergeStatus, teardown := prepared.task, prepared.mergeStatus, prepared.teardown
 	overlayPath, checkpointID := prepared.overlayPath, prepared.checkpointID
+	if jobComplete {
+		saved := checkpointID != "" || overlayPath != "" || task.WorkspaceOverlayPath != ""
+		result.ChangeReport = prepared.changes.report(result.ChangeReport, saved)
+	}
 	jobID := claimed.ID
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, result.Status != string(api.WorkerSummaryStatusNeedsDecision), result.Summary, result.ChangeReport)
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, prepared.changes, jobComplete, result.Summary, result.ChangeReport)
 	completion, err := q.store.CompleteJob(ctx, jobID, result, claimed.ClaimToken, mergeStatus, overlayPath, checkpointID, criteriaJSON)
 	if err != nil || !completion.Committed || completion.Suspended {
 		q.Branches.discardOverlay(ctx, overlayPath)
@@ -86,7 +91,7 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 	kept := keptChanges{changes: RoundChanges{Err: runErr}, unsaved: runErr}
 	_, missing := errors.AsType[*workspace.MissingRepositoryError](runErr)
 	if !missing {
-		kept = q.Branches.keepChanges(ctx, task)
+		kept = q.Branches.keepChanges(ctx, task, true)
 	}
 	kept.describe(q.failureCatalog, task.WorkspaceRoot)
 	msg, failure, _ := executionFailure(q.failureCatalog, runErr)
@@ -98,7 +103,8 @@ func (q *SQLQueue) failAdmitted(ctx context.Context, claimed *api.WorkerTask, ru
 			failure.Message = strings.TrimSpace(failure.Message + "\n\n" + notice)
 		}
 	}
-	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", nil)
+	report := kept.changes.report(nil, kept.checkpointID != "")
+	criteriaJSON := q.evaluateRoundCriteria(ctx, task, kept.changes, false, "", report)
 	won, err := q.store.FailJob(ctx, claimed, msg, failure, kept, criteriaJSON)
 	if err != nil {
 		return false, err

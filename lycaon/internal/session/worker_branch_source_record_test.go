@@ -332,7 +332,7 @@ func TestWorkerValidationEvidenceUnavailablePreservesDelivery(t *testing.T) {
 		if missing {
 			task.WorkspaceRoot = filepath.Join(root, "gone")
 		}
-		proof, observed := mgr.Workers.Summaries.Proof(t.Context(), task, nil, "")
+		proof, observed := mgr.Workers.Summaries.LiveProof(t.Context(), task, nil, "")
 		if (observed.Err != nil) != missing || !proof.WorkspaceDirty || (proof.Changed == nil) != missing {
 			t.Fatalf("workspace missing=%t: proof=%+v inspection=%+v", missing, proof, observed)
 		}

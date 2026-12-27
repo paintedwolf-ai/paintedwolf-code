@@ -68,6 +68,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 	r.Incarnations = branchgen.New()
 	r.Workspace = workspace.NewManager(r.BranchRoot, workspace.HostSelector(), workspace.Filesystem{}).WithPrivateGit(deps.Execution.PrivateGit).WithRecovery(coordinator).WithIncarnations(r.Incarnations)
 	r.Queue.Branches.SetWorkerWorkspaceManager(r.Workspace)
+	r.Queue.Branches.SetSettledChecks(deps.Sessions.Manager.Verification.SettledWorkerChecks)
 	r.Queue.Branches.SetBaselineStore(deps.Storage.SourceLedger.Baselines)
 	r.Queue.Branches.SetProjectStore(deps.Storage.Projects)
 
@@ -116,7 +117,7 @@ func (r *Runtime) BuildWorkers(ctx context.Context, deps Dependencies) error {
 		ActiveRuns:    deps.Workflows.Store.Runs,
 		HeadSHA:       deps.Git,
 		GitDiff:       workerplan.NewGitDiffAdapter(deps.Git),
-		SourceRuns:    deps.Sessions.Manager.Verification,
+		Checks:        deps.Sessions.Manager.Verification,
 		Jobs:          r.Tasks,
 		Security:      deps.Scanning.Closeout,
 		HostDataDir: func(_ context.Context, projectID string) (string, error) {
