@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lycaon/lycaon/internal/howl/relation"
 	"github.com/lycaon/lycaon/internal/howl/shell"
 	"github.com/lycaon/lycaon/internal/project"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/scratch"
 	"github.com/lycaon/lycaon/internal/session/store"
+	"github.com/lycaon/lycaon/internal/sourcegraph/relation"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -69,9 +69,12 @@ func (s *clearTestStore) SessionFor(_ context.Context, name string) (string, boo
 
 type clearTestSource struct{}
 
-func (clearTestSource) Reserve(context.Context, int64) (func(), error) { return func() {}, nil }
-func (clearTestSource) Rows(context.Context, string) (relation.Rows, error) {
-	return nil, nil
+func (clearTestSource) Reserve(context.Context, string, int64) (func(), error) {
+	return func() {}, nil
+}
+
+func (clearTestSource) Load(context.Context, []string) (relation.Snapshot, error) {
+	return relation.Snapshot{ID: "pinned", Tables: map[string][][]any{}}, nil
 }
 
 type clearTestEnv struct {
