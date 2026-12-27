@@ -329,7 +329,7 @@ func runArithmeticCommand(ctx context.Context, f *frame, s commandsurface.Statem
 	var value int64
 	prevented, err := f.expanding(s.SyntaxLocation, func(g *frame) error {
 		var evalErr error
-		value, evalErr = g.e.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
+		value, evalErr = g.state.expander.EvaluateArithmeticCommand(ctx, g.scope(), c)
 		return evalErr
 	})
 	if prevented || err != nil {
@@ -385,13 +385,13 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			}
 			a.array, a.items = true, make([]scalarAssignment, len(fields))
 			for i, field := range fields {
-				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.e.expander.missingFolder(field)}
+				a.items[i] = scalarAssignment{value: field.Value, missingFolder: f.state.expander.missingFolder(field)}
 			}
 			out = append(out, a)
 			continue
 		}
 		if item.Index != nil {
-			index, err := f.e.expander.EvaluateArithmeticNode(ctx, f.scope(), item.Index, item.Span)
+			index, err := f.state.expander.EvaluateArithmeticNode(ctx, f.scope(), item.Index, item.Span)
 			if err != nil {
 				var expErr *ExpansionError
 				if errors.As(err, &expErr) && expErr.Code.String() == policycode.SecretValueOpaque.String() {
@@ -401,12 +401,12 @@ func expandAssignmentList(ctx context.Context, f *frame, items []commandsurface.
 			}
 			a.index, a.hasIndex = index, true
 		}
-		field, err := f.e.expander.ExpandScalarField(ctx, f.scope(), item.Value)
+		field, err := f.state.expander.ExpandScalarField(ctx, f.scope(), item.Value)
 		if err != nil {
 			return nil, err
 		}
 		a.value, a.unset = field.Value, field.UnsetExpansions()
-		a.missingFolder = f.e.expander.missingFolder(field)
+		a.missingFolder = f.state.expander.missingFolder(field)
 		out = append(out, a)
 	}
 	return out, nil

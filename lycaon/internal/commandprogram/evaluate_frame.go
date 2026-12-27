@@ -25,6 +25,7 @@ type frameState struct {
 	latch     *OutcomeLatch
 	control   *StatusControl
 	dispatch  Dispatch
+	expander  *WordExpander
 	lastJob   string
 	hasJob    bool
 	// last is the most recent settled execution in this state; a pipeline
@@ -129,6 +130,10 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	expander, err := NewWordExpander(ExpanderPorts{Substitutions: e, Files: e.ports.Dispatch.Files().Globs, Memory: e.ports.Memory})
+	if err != nil {
+		return nil, nil, err
+	}
 	vars, err := NewVariables(ctx, e.ports.Memory, e.programName, e.ports.Environment, nil)
 	if err != nil {
 		return nil, nil, err
@@ -154,7 +159,7 @@ func (e *evaluation) rootFrame(ctx context.Context) (*frame, func(), error) {
 	} else if e.ports.SecretBindingLoader != nil {
 		vars.SetSecretBindingLoader(e.ports.SecretBindingLoader)
 	}
-	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, limits: &childLimits{}}
+	state := &frameState{vars: vars, functions: map[string]declaredFunction{}, latch: latch, control: control, dispatch: e.ports.Dispatch, expander: expander, limits: &childLimits{}}
 	f := &frame{e: e, state: state, parent: e.ports.Invocation, starts: newStatementStarts(e.ports.Invocation.SourceUnitID, toolcontract.SourceSpan{}), unit: e.programName, io: descriptorFrame{streams: e.ports.Streams.withDefaults()}, publish: newEligibility()}
 	if dir, ok := e.ports.Dispatch.(DirectoryFrame); ok {
 		state.directory = dir.Directory()
@@ -207,8 +212,10 @@ func (f *frame) isolate(ctx context.Context, latch *OutcomeLatch) (*frame, func(
 	for name, decl := range f.state.functions {
 		functions[name] = decl
 	}
+	expander := *f.state.expander
+	expander.files = dispatch.Files().Globs
 	g := *f
-	g.state = &frameState{vars: vars, functions: functions, latch: latch, control: control, dispatch: dispatch, lastJob: f.state.lastJob, hasJob: f.state.hasJob, pipeStatus: append([]int(nil), f.state.pipeStatus...), options: f.state.options, directory: f.state.directory, limits: f.state.limits.clone()}
+	g.state = &frameState{vars: vars, functions: functions, latch: latch, control: control, dispatch: dispatch, expander: &expander, lastJob: f.state.lastJob, hasJob: f.state.hasJob, pipeStatus: append([]int(nil), f.state.pipeStatus...), options: f.state.options, directory: f.state.directory, limits: f.state.limits.clone()}
 	g.publish, g.prefix, g.substs, g.procSubst, g.producerPipe, g.pipelineRedirects = newEligibility(), nil, nil, nil, nil, nil
 	return &g, func() { releaseDispatch(); vars.Close() }, nil
 }

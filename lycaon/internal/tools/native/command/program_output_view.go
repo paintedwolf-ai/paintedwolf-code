@@ -120,14 +120,7 @@ func (p *programPublication) wrapInput(in commandprogram.InputRedirection, paths
 	if in == nil || p == nil || p.run == nil {
 		return in
 	}
-	input := &trackedInputRedirection{inner: in, paths: paths, run: p.run}
-	if source, ok := in.(commandprogram.SourceCapture); ok {
-		return struct {
-			commandprogram.InputRedirection
-			commandprogram.SourceCapture
-		}{input, scopedSource{source, paths, p.run}}
-	}
-	return input
+	return &trackedInputRedirection{inner: in, paths: paths, run: p.run}
 }
 
 type scopedSource struct {

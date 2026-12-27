@@ -55,7 +55,7 @@ func (d stdinClosingDispatch) Invoke(ctx context.Context, request OperationReque
 func TestRedirectedLoopInputSurvivesChildClosingStdin(t *testing.T) {
 	f := newEvalFixture(t)
 	in := &closeCheckingInput{reader: strings.NewReader("one\ntwo\nthree\n")}
-	f.ports.Input = &closeCheckingInputOwner{inputs: map[string]*closeCheckingInput{"lines.txt": in}}
+	f.log.bindings.Input = &closeCheckingInputOwner{inputs: map[string]*closeCheckingInput{"lines.txt": in}}
 	f.ports.Dispatch = stdinClosingDispatch{Dispatch: f.ports.Dispatch}
 	out, err := f.run(t, t.Context(), "while read -r line; do echo \"$line\"; done < lines.txt")
 	if err != nil || out.Stop != nil || out.Status != 0 {

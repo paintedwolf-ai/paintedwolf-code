@@ -113,3 +113,39 @@ func StartAnotherWay() {}
 		})
 	}
 }
+
+func TestCommandFilePorts(t *testing.T) {
+	t.Parallel()
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "command-files-belong-to-the-directory-frame")
+	const file = "internal/commandprogram/ports.go"
+	const declarations = `package commandprogram
+type Glob interface{ ListDir(string) []string }
+type Source interface{ Capture(string) error }
+type FileIO struct{ Scripts Source }
+type FrameFiles struct{ FileIO; Globs Glob }
+type Dispatch interface{ Files() FrameFiles }
+type Alias = Glob
+type Wrapper struct{ Source }
+type Unrelated interface{ Capture(int) error }
+type EvaluationPorts struct {
+	Dispatch Dispatch
+	Other Unrelated
+`
+	for _, tc := range []struct {
+		field string
+		want  invariantstest.Outcome
+		n     int
+	}{
+		{"", invariantstest.Passes, 0},
+		{"Root Alias", invariantstest.Violates, 1},
+		{"Root *Wrapper", invariantstest.Violates, 1},
+		{"Root FrameFiles", invariantstest.Violates, 1},
+	} {
+		files := map[string]string{"lycaon/" + file: declarations + tc.field + "\n}\n"}
+		result := invariants.Evaluate(invariantstest.Fixture(t, files), rule)
+		invariantstest.Expect(t, result, tc.want, tc.n)
+		if tc.want == invariantstest.Violates {
+			invariantstest.ExpectSite(t, result.Violations, file, 13, "EvaluationPorts.Root")
+		}
+	}
+}

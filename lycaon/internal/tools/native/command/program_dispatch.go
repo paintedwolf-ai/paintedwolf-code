@@ -77,18 +77,16 @@ type NativePrepared struct {
 	LaunchesConfined bool
 }
 
-// ProgramOwners is one program's host owner set. Publication and Input serve
-// redirections.
+// BindFileIO captures one directory for source and redirection operations.
+type BindFileIO func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) commandprogram.FileIO
+
+// ProgramOwners binds operations for one program.
 type ProgramOwners struct {
 	PublishDocument func(context.Context, tools.ToolContext, *toolcontract.ProgramMemory, tools.EditorDocumentPublication) (tools.EditorDocumentApplied, error)
 	Natives         map[string]NativeOperation
-	Publication     func(tools.CommandOutputAdmission) commandprogram.OutputPublication
-	Input           commandprogram.InputRedirection
-	Sources         commandprogram.SourceCapture
-	// Redirections binds redirect owners to a directory frame after cd.
-	Redirections  func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
-	Builtins      func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
-	DeclareLaunch func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
+	BindFileIO      BindFileIO
+	Builtins        func(BuiltinPorts) (builtins map[string]commandprogram.OperationDispatcher, release func(), err error)
+	DeclareLaunch   func(ctx context.Context, tc tools.ToolContext, executionID, cwd string, argv []string) error
 }
 
 // BuiltinPorts are one program's resources for in-process utility owners.
@@ -97,7 +95,6 @@ type BuiltinPorts struct {
 	Memory      *toolcontract.ProgramMemory
 	ProgramID   string
 	Nested      commandprogram.NestedCommand
-	Publication commandprogram.OutputPublication
 	Admission   tooloutput.SpillAdmission
 }
 
@@ -113,8 +110,7 @@ type ProgramDispatcher struct {
 	effects  *childEffects
 	// publication is the program's document and redirected output writer.
 	publication *programPublication
-	// redirections binds redirect owners to this frame's directory.
-	redirections func(*projectpaths.ProgramPaths, tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication)
+	bindFileIO  BindFileIO
 	// paths is this directory frame; cd moves it and Fork copies it.
 	paths         *projectpaths.ProgramPaths
 	shared        *dispatchShared

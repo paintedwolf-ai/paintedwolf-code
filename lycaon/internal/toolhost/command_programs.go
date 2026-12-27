@@ -132,11 +132,6 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 			PublishDocument: mutationOwners.Operations.Write.PublishAccepted,
 			DeclareLaunch:   mutationOwners.DeclareLaunchInputs,
 			Natives:         map[string]command.NativeOperation{},
-			Publication: func(admit tools.CommandOutputAdmission) commandprogram.OutputPublication {
-				return &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-			},
-			Input:   &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
-			Sources: &mutation.Publication{Owners: mutationOwners, Program: program, Tools: tc, ReviewRead: t.reviewRead},
 			Builtins: func(ports command.BuiltinPorts) (map[string]commandprogram.OperationDispatcher, func(), error) {
 				builtinTC := ports.ToolContext
 				builtinPub := &mutation.Publication{Owners: mutationOwners, Program: program, Tools: builtinTC, Admission: directProgramOutputAdmission(&builtinTC), ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
@@ -154,9 +149,9 @@ func (t programOwnerTools) compose(recorder *invocation.SQLRecorder) (func(tools
 				}
 				return builtins, release, nil
 			},
-			Redirections: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) (commandprogram.InputRedirection, commandprogram.OutputPublication) {
+			BindFileIO: func(frame *projectpaths.ProgramPaths, admit tools.CommandOutputAdmission) commandprogram.FileIO {
 				publication := &mutation.Publication{Owners: mutationOwners, Program: mutation.Program{Paths: frame}, Tools: frame.ToolContext(), Admission: admit, ReviewRoot: t.reviewRoot, ReviewRead: t.reviewRead}
-				return publication, publication
+				return commandprogram.FileIO{Input: publication, Publication: publication, Sources: publication}
 			},
 		}
 		// Every sqlite3 of one command shares it: what one read, none may save.

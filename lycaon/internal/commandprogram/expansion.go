@@ -22,6 +22,12 @@ type WordExpander struct {
 	memory        *toolcontract.ProgramMemory
 	limits        expansionLimits
 
+	*expansionAccounting
+}
+
+// Every directory frame draws from the same program limits, including
+// concurrent pipeline stages with independent wildcard views.
+type expansionAccounting struct {
 	mu          sync.Mutex
 	live        int64
 	globMu      sync.Mutex
@@ -51,7 +57,7 @@ func NewWordExpander(ports ExpanderPorts) (*WordExpander, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &WordExpander{substitutions: ports.Substitutions, files: ports.Files, memory: ports.Memory, limits: limits}, nil
+	return &WordExpander{substitutions: ports.Substitutions, files: ports.Files, memory: ports.Memory, limits: limits, expansionAccounting: &expansionAccounting{}}, nil
 }
 
 func (e *WordExpander) ExpandFields(ctx context.Context, scope ExpansionScope, word commandsurface.DeferredWord) (Fields, error) {

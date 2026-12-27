@@ -25,6 +25,11 @@ import (
 // fail as the only other producers, so publication is exercised end to end.
 type programDispatch struct{ h *harness }
 
+func (d programDispatch) Files() commandprogram.FrameFiles {
+	pub := d.h.publication()
+	return commandprogram.FrameFiles{Globs: noGlobs{}, FileIO: commandprogram.FileIO{Input: pub, Publication: pub, Sources: pub}}
+}
+
 func (d programDispatch) Fork(context.Context) (commandprogram.Dispatch, func(), error) {
 	return d, func() {}, nil
 }
@@ -84,9 +89,8 @@ func (h *harness) evaluateTo(program string, stdout io.Writer) (commandprogram.P
 	testutil.FailErr(h.t, "memory limits", err)
 	memory, err := toolcontract.NewProgramMemory(limits)
 	testutil.FailErr(h.t, "memory", err)
-	publication := h.publication()
 	return commandprogram.Evaluate(h.t.Context(), parsed.View(h.t), commandprogram.EvaluationPorts{Invocation: h.invocation(), Dispatch: programDispatch{h}, Binder: commandprogram.CatalogBinder{},
-		Files: noGlobs{}, Publication: publication, Input: publication, Memory: memory, Streams: commandprogram.Streams{Output: stdout, Error: io.Discard}})
+		Memory: memory, Streams: commandprogram.Streams{Output: stdout, Error: io.Discard}})
 }
 
 type noGlobs struct{}

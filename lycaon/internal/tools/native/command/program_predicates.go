@@ -39,8 +39,3 @@ func (p framePredicates) TestPath(ctx context.Context, _ toolcontract.OperationI
 	}
 	return bound.TestPath(operator)
 }
-
-// PredicateFiles binds file predicates to this frame's current directory.
-func (d *ProgramDispatcher) PredicateFiles() commandprogram.PredicateFiles {
-	return framePredicates{paths: d.paths, run: d.run}
-}
