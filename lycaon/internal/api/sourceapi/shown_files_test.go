@@ -12,8 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/pathnotice"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/repochange"
-	"github.com/lycaon/lycaon/internal/repochange/repochangetest"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -201,7 +199,6 @@ func TestShownFilesOnScreenKeepsAllOverlappingProjectAddresses(t *testing.T) {
 }
 
 func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
-	repochangetest.Acquire(t)
 	rootDir := t.TempDir()
 	filePath := filepath.Join(rootDir, "one.txt")
 	testutil.FailErr(t, "write one.txt", os.WriteFile(filePath, []byte("initial"), 0o600))
@@ -237,22 +234,17 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		clockMu.Unlock()
 	}
 
-	var notifiedMu sync.Mutex
 	var notified int
-	unbind := repochange.RegisterObserver(func(_ context.Context, ev repochange.Event) {
-		if filepath.Clean(ev.ProjectDir) == filepath.Clean(rootDir) && ev.Kind == repochange.WorktreeChanged {
-			notifiedMu.Lock()
-			notified++
-			notifiedMu.Unlock()
-		}
-	})
-	t.Cleanup(unbind)
-
 	sf := &shownFiles{
 		documents: docs,
 		projects:  projects,
 		views:     views,
 		changed:   make(map[string]struct{}),
+		notify: func(_ context.Context, root, rel string) {
+			if filepath.Clean(root) == filepath.Clean(rootDir) && rel == "one.txt" {
+				notified++
+			}
+		},
 	}
 	sf.set = pathnotice.New(func(string) {})
 	t.Cleanup(sf.set.Close)
@@ -262,19 +254,12 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		ClientID: "win-1", Editor: &wire.ViewReportEditor{DocumentID: docID},
 	}))
 	sf.following.Lock()
-	prev := sf.files
-	sf.files = sf.onScreen(t.Context())
-	sf.follow(t.Context(), prev)
+	sf.syncFollowing(t.Context())
 	sf.following.Unlock()
-
-	testutil.WaitFor(t, "initial notification delivered", func() bool {
-		notifiedMu.Lock()
-		defer notifiedMu.Unlock()
-		return notified > 0
-	})
-	notifiedMu.Lock()
+	if notified != 1 {
+		t.Fatalf("initial notification count = %d, want 1", notified)
+	}
 	notified = 0
-	notifiedMu.Unlock()
 
 	advance(viewstate.TTL + time.Second)
 	testutil.FailErr(t, "modify one.txt after expiry", os.WriteFile(filePath, []byte("after-expiry"), 0o600))
@@ -293,11 +278,8 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		t.Fatal("kernel watch on expired window's file was not dropped")
 	}
 	sf.set.Keep()
-	notifiedMu.Lock()
-	gotNotified := notified
-	notifiedMu.Unlock()
-	if gotNotified != 0 {
-		t.Fatalf("expired window announced %d changes, want 0", gotNotified)
+	if notified != 0 {
+		t.Fatalf("expired window announced %d changes, want 0", notified)
 	}
 
 	// Part 2: two windows show one.txt; win-1 expires while win-2 stays live.
@@ -308,9 +290,7 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		ClientID: "win-2", Editor: &wire.ViewReportEditor{DocumentID: docID},
 	}))
 	sf.following.Lock()
-	prev = sf.files
-	sf.files = sf.onScreen(t.Context())
-	sf.follow(t.Context(), prev)
+	sf.syncFollowing(t.Context())
 	sf.following.Unlock()
 
 	advance(viewstate.TTL / 2)
@@ -318,10 +298,7 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		ClientID: "win-2", Editor: &wire.ViewReportEditor{DocumentID: docID},
 	}))
 	advance(viewstate.TTL/2 + time.Second)
-
-	notifiedMu.Lock()
 	notified = 0
-	notifiedMu.Unlock()
 
 	testutil.FailErr(t, "modify one.txt with live win-2", os.WriteFile(filePath, []byte("with-live-sibling"), 0o600))
 	sf.mu.Lock()
@@ -339,9 +316,7 @@ func TestShownFilesSettleDropsExpiredWindowAndKeepsLiveSibling(t *testing.T) {
 		t.Fatal("kernel watch was dropped despite live sibling window")
 	}
 	sf.set.Keep()
-	testutil.WaitFor(t, "live sibling receives change notification", func() bool {
-		notifiedMu.Lock()
-		defer notifiedMu.Unlock()
-		return notified > 0
-	})
+	if notified != 1 {
+		t.Fatalf("live sibling notification count = %d, want 1", notified)
+	}
 }
