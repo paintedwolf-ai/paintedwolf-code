@@ -163,6 +163,9 @@ func (s *MergeService) prepareCheckpointPromotePlans(
 	}
 	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
+		if errors.Is(err, errCheckpointStoreRead) {
+			return promotePlans{}, nil, api.WorkerMergeResult{}, err
+		}
 		if errors.Is(err, errHunkConflictReopen) {
 			fresh, assessErr := s.assessMerge(ctx, work.sessionID, work.task, work.paths, work.checkpointID, nil)
 			if assessErr != nil {
@@ -345,6 +348,9 @@ func (s *MergeService) buildValidatedPromotePlans(
 	}
 	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
+		if errors.Is(err, errCheckpointStoreRead) {
+			return promotePlans{}, nil, api.WorkerMergeResult{}, err
+		}
 		if errors.Is(err, errHunkConflictReopen) {
 			return promotePlans{}, nil, api.WorkerMergeResult{}, err
 		}

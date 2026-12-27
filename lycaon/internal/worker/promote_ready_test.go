@@ -97,7 +97,9 @@ func TestApplyPromoteResolutionDropKeepsPrimary(t *testing.T) {
 	abs := filepath.Join(dir, filepath.FromSlash(rel))
 	testutil.FailErr(t, "mkdir cache", os.MkdirAll(filepath.Dir(abs), 0o755))
 	testutil.FailErr(t, "write pyc", os.WriteFile(abs, []byte{0, 1}, 0o600))
-	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkerFolders: api.WorkerFolders{WorkspaceRoot: filepath.Join(dir, ".overlay")}}
+	branchDir := filepath.Join(dir, ".overlay")
+	testutil.FailErr(t, "mkdir branch", os.MkdirAll(branchDir, 0o755))
+	task := &api.WorkerTask{ProjectID: testdbseed.DefaultProjectID, WorkspacePath: dir, WorkerFolders: api.WorkerFolders{WorkspaceRoot: branchDir}}
 	err := applyTestPromoteResolution(task, nil, api.WorkerPromoteResolution{
 		Path:   rel,
 		Action: api.WorkerPromoteResolutionActionDrop,
