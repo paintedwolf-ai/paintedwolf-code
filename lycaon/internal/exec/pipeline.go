@@ -534,12 +534,12 @@ func runPipeline(ctx context.Context, stages []Stage, opts ExecOpts, waitDelay t
 	}
 	defer cancel()
 
-	stdinReader, err := openStdin(opts.Stdin)
+	stdinReader, closeStdin, err := openStdin(opts.Stdin)
 	if err != nil {
 		return nil, err
 	}
-	if stdinReader != nil {
-		defer func() { _ = stdinReader.Close() }()
+	if closeStdin != nil {
+		defer closeStdin()
 	}
 
 	redirect, err := openRedirectFiles(opts.Redirect)

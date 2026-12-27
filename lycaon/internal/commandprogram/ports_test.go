@@ -40,7 +40,7 @@ func TestBytePipeConsumerEndClosesAsConsumerStop(t *testing.T) {
 	testutil.FailErr(t, "create byte budget", err)
 	pipe, err := NewBytePipe(t.Context(), budget, nil)
 	testutil.FailErr(t, "create byte pipe", err)
-	streams := Streams{Input: pipe.ConsumerEnd()}
+	consumer := pipe.ConsumerEnd()
 	written := make(chan error, 1)
 	go func() {
 		_, err := pipe.Write([]byte("first"))
@@ -50,10 +50,10 @@ func TestBytePipeConsumerEndClosesAsConsumerStop(t *testing.T) {
 		written <- err
 	}()
 	buffer := make([]byte, 5)
-	if _, err := io.ReadFull(streams.Input, buffer); err != nil || string(buffer) != "first" {
+	if _, err := io.ReadFull(consumer, buffer); err != nil || string(buffer) != "first" {
 		t.Fatalf("read %q %v", buffer, err)
 	}
-	if err := streams.Input.Close(); err != nil {
+	if err := consumer.Close(); err != nil {
 		testutil.FailErr(t, "close consumer input", err)
 	}
 	if err := <-written; !errors.Is(err, ErrConsumerClosed) {

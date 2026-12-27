@@ -21,7 +21,7 @@ type sequenceRun struct {
 	groups    []StageGroup
 	opts      ExecOpts
 	call      callStreams
-	stdin     io.ReadCloser
+	stdin     io.Reader
 	waitDelay time.Duration
 
 	mu        sync.Mutex
@@ -49,7 +49,7 @@ func newSequenceRun(
 	stages []Stage,
 	opts ExecOpts,
 	call callStreams,
-	stdin io.ReadCloser,
+	stdin io.Reader,
 	waitDelay time.Duration,
 ) *sequenceRun {
 	skipped := make([]bool, len(stages))

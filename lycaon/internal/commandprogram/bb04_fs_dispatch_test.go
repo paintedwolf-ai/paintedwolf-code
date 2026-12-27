@@ -178,14 +178,14 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 			args = args[2:]
 		}
 		r := streams.Input
-		closeAfter := false
+		var toClose io.Closer
 		if len(args) >= 1 {
 			f, err := os.Open(d.resolve(args[0]))
 			if err != nil {
 				return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerCompleted, Complete: true, EffectCertainty: toolcontract.EffectNone}, nil)
 			}
 			r = f
-			closeAfter = true
+			toClose = f
 		}
 		br := bufio.NewReader(r)
 		var out strings.Builder
@@ -198,10 +198,8 @@ func (d *bb04FSDispatch) Invoke(ctx context.Context, request OperationRequest, s
 				break
 			}
 		}
-		if closeAfter {
-			_ = r.Close()
-		} else {
-			_ = streams.Input.Close()
+		if toClose != nil {
+			_ = toClose.Close()
 		}
 		return Produced(writeOut(out.String()))
 	case "tr":

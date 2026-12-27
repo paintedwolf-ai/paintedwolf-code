@@ -90,7 +90,6 @@ func firstLineOperation() command.NativeOperation {
 		}
 		return command.NativePrepared{Review: bound.Review("read"), Invoke: func(_ context.Context, _ tools.ToolContext, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 			line, err := bufio.NewReader(streams.Input).ReadString('\n')
-			_ = streams.Input.Close()
 			if err == nil {
 				_, err = io.WriteString(streams.Output, line)
 			}

@@ -34,7 +34,13 @@ func (p pipeProducer) PipeIdentity() any { return p.pipe.identity }
 // The rendezvous reports only actual blocking, after checking readiness.
 func (streams Streams) WithActivity(activity *ExecutionWait) Streams {
 	for fd := range streams.readers {
-		if in, ok := streams.Reader(fd).(pipeConsumer); ok {
+		switch in := streams.Reader(fd).(type) {
+		case pipeConsumer:
+			in.wait = activity
+			streams.SetReader(fd, in)
+		case *sharedInput:
+			streams.SetReader(fd, activitySharedInput{sharedInput: in, wait: activity})
+		case activitySharedInput:
 			in.wait = activity
 			streams.SetReader(fd, in)
 		}
