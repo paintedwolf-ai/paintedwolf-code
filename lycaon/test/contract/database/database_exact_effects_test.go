@@ -102,6 +102,27 @@ func TestDatabaseAttachRefusalFollowsTheAddress(t *testing.T) {
 	}
 }
 
+func TestDatabaseStopWithoutSavedChanges(t *testing.T) {
+	n := newNamespaceFixture(t)
+	for _, tc := range []struct {
+		prefix string
+		want   api.CommandActivityState
+	}{
+		{"", api.CommandActivityStateRefused},
+		{"SELECT 1; ", api.CommandActivityStateFailed},
+		{"BEGIN; ", api.CommandActivityStateFailed},
+		{"BEGIN; CREATE TABLE rolled_back(x); ", api.CommandActivityStateFailed},
+	} {
+		out := n.refused(t, fmt.Sprintf("sqlite3 \"$db/django.db\" \"%sATTACH 'other.db' AS p\"", tc.prefix))
+		program, err := n.f.Recorder.LiveActivitySummary(n.ctx, n.f.Session, out.ProgramID)
+		testutil.FailErr(t, tc.prefix, err)
+		if len(program.Activities) != 1 || program.Activities[0].State != tc.want ||
+			program.Activities[0].CompletedEffects != 0 || program.StopCode != out.Refusal.Code {
+			t.Errorf("prefix %q: %+v", tc.prefix, program)
+		}
+	}
+}
+
 // A refused address after committed statements reports those commits, the
 // generation they reached and where to continue. The names it lists and the
 // calls it offers change nothing, so following it cannot repeat a commit.

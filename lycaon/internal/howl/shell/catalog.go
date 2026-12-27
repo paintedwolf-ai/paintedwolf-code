@@ -122,6 +122,7 @@ func (s *session) dot(ctx context.Context, line string) error {
 	if parseErr != nil {
 		return parseErr
 	}
+	s.result.Ran = true
 	switch act.cmd {
 	case ".parameter":
 		switch act.paramOp {
