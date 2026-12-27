@@ -13,7 +13,7 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-const (
+var (
 	sourceFilesPage      = 500
 	sourceFilesEffectCap = 20000
 )

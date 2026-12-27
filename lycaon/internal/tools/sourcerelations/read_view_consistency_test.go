@@ -17,69 +17,6 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-type readViewHookFiles struct {
-	tools.SourceFileHistory
-	opener        *sourceledger.History
-	onOpen        func()
-	afterList     func()
-	afterEffects  func()
-	afterRootEffs func()
-	afterResolve  func()
-}
-
-func (h *readViewHookFiles) OpenHistoryReadView(ctx context.Context, base tools.SourceHistory) (tools.SourceHistory, func() error, error) {
-	if h.onOpen != nil {
-		h.onOpen()
-	}
-	rv, err := h.opener.OpenReadView(ctx)
-	if err != nil {
-		return tools.SourceHistory{}, func() error { return nil }, err
-	}
-	wrapped := *h
-	wrapped.SourceFileHistory = rv.History
-	out := base
-	out.Files = &wrapped
-	if _, ok := base.Comparison.(*sourceledger.Comparisons); ok {
-		out.Comparison = rv.Comparisons
-	}
-	if _, ok := base.Git.(*sourceledger.Git); ok {
-		out.Git = rv.Git
-	}
-	return out, rv.Close, nil
-}
-
-func (h *readViewHookFiles) PresentFiles(ctx context.Context, projectID string, branch sourcebranch.ID, rootID string) ([]string, error) {
-	paths, err := h.SourceFileHistory.PresentFiles(ctx, projectID, branch, rootID)
-	if err == nil && h.afterList != nil {
-		h.afterList()
-	}
-	return paths, err
-}
-
-func (h *readViewHookFiles) EffectsBetweenOnBranch(ctx context.Context, projectID string, branches map[string]sourcebranch.ID, after, through int64, limit int) ([]sourceledger.Effect, error) {
-	effects, err := h.SourceFileHistory.EffectsBetweenOnBranch(ctx, projectID, branches, after, through, limit)
-	if err == nil && h.afterEffects != nil {
-		h.afterEffects()
-	}
-	return effects, err
-}
-
-func (h *readViewHookFiles) QueryRootEffects(ctx context.Context, q sourceledger.RootEffectsQuery) (sourceledger.RootEffectsSnapshot, error) {
-	snap, err := h.SourceFileHistory.QueryRootEffects(ctx, q)
-	if err == nil && h.afterRootEffs != nil {
-		h.afterRootEffs()
-	}
-	return snap, err
-}
-
-func (h *readViewHookFiles) ResolveHead(ctx context.Context, projectID string, branch sourcebranch.ID, rootID, relPath string) (sourceledger.BranchHead, error) {
-	head, err := h.SourceFileHistory.ResolveHead(ctx, projectID, branch, rootID, relPath)
-	if err == nil && h.afterResolve != nil {
-		h.afterResolve()
-	}
-	return head, err
-}
-
 func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *testing.T) {
 	for _, relation := range []string{"source_lines", "source_files", "source_changes", "source_diff"} {
 		t.Run(relation, func(t *testing.T) {
@@ -153,26 +90,18 @@ func TestAllFourRelationsReadOneConsistentStateAcrossConcurrentTwoFileChange(t *
 				}
 			}
 
-			hook := &readViewHookFiles{
-				SourceFileHistory: store.History,
-				opener:            store.History,
-				afterList:         commitTwoFileUpdate,
-				afterEffects:      commitTwoFileUpdate,
-				afterRootEffs:     commitTwoFileUpdate,
-				afterResolve:      commitTwoFileUpdate,
-			}
-			history := tctx.Source.History
-			history.Files = hook
-
 			readers := &recordrelations.Readers{}
 			sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
-				ProjectID:    "p1",
-				SessionID:    "s1",
-				Root:         tctx.Source.Roots[0],
-				AllRoots:     tctx.Source.Roots,
-				Branch:       sourcebranch.Trunk,
-				History:      history,
-				Readable:     everyPath,
+				ProjectID: "p1",
+				SessionID: "s1",
+				Root:      tctx.Source.Roots[0],
+				AllRoots:  tctx.Source.Roots,
+				Branch:    sourcebranch.Trunk,
+				History:   tctx.Source.History,
+				Readable: func(context.Context) (func(string) bool, error) {
+					commitTwoFileUpdate()
+					return func(string) bool { return true }, nil
+				},
 				SettleBudget: time.Millisecond,
 			})
 
@@ -310,7 +239,7 @@ func (w *scriptedWindows) OpenSessionWindows(string, string) []sourceledger.Sess
 }
 
 func TestReadViewOpensAfterSettleNotWhileWaiting(t *testing.T) {
-	store, _, _, tctx := newLedgerFixture(t)
+	_, _, _, tctx := newLedgerFixture(t)
 	ctx := t.Context()
 
 	settledCh := make(chan struct{})
@@ -333,25 +262,21 @@ func TestReadViewOpensAfterSettleNotWhileWaiting(t *testing.T) {
 
 	history := tctx.Source.History
 	history.Windows = win
-	history.Files = &readViewHookFiles{
-		SourceFileHistory: store.History,
-		opener:            store.History,
-		onOpen: func() {
-			if !settledDone.Load() {
-				openedBeforeSettle.Store(true)
-			}
-		},
-	}
 
 	readers := &recordrelations.Readers{}
 	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
-		ProjectID:    "p1",
-		SessionID:    "s1",
-		Root:         tctx.Source.Roots[0],
-		AllRoots:     tctx.Source.Roots,
-		Branch:       sourcebranch.Trunk,
-		History:      history,
-		Readable:     everyPath,
+		ProjectID: "p1",
+		SessionID: "s1",
+		Root:      tctx.Source.Roots[0],
+		AllRoots:  tctx.Source.Roots,
+		Branch:    sourcebranch.Trunk,
+		History:   history,
+		Readable: func(context.Context) (func(string) bool, error) {
+			if !settledDone.Load() {
+				openedBeforeSettle.Store(true)
+			}
+			return func(string) bool { return true }, nil
+		},
 		SettleBudget: time.Second,
 	})
 
@@ -436,5 +361,50 @@ func TestMaterializeVersionFileReturnsSourceBranchError(t *testing.T) {
 	_, _, hiddenErr := sourcerelations.MaterializeVersionFile(ctx, badBranchCtx, auth, outputDir, "versions/head/unknown-root/a.txt")
 	if !errors.Is(hiddenErr, os.ErrNotExist) {
 		t.Fatalf("hidden root error = %v, want os.ErrNotExist", hiddenErr)
+	}
+}
+
+type wrappedNoReadView struct {
+	tools.SourceFileHistory
+}
+
+func TestUnsupportedReadViewReturnsError(t *testing.T) {
+	store, _, outputDir, tctx := newLedgerFixture(t)
+	ctx := t.Context()
+
+	history := tctx.Source.History
+	history.Files = wrappedNoReadView{SourceFileHistory: store.History}
+
+	readers := &recordrelations.Readers{}
+	sourcerelations.BindRoot(readers, sourcerelations.RootConfig{
+		ProjectID:    "p1",
+		SessionID:    "s1",
+		Root:         tctx.Source.Roots[0],
+		AllRoots:     tctx.Source.Roots,
+		Branch:       sourcebranch.Trunk,
+		History:      history,
+		Readable:     everyPath,
+		SettleBudget: time.Millisecond,
+	})
+
+	if _, _, err := readers.SourceLines(ctx, recordrelations.Request{}); !errors.Is(err, tools.ErrReadViewUnsupported) {
+		t.Fatalf("SourceLines error = %v, want ErrReadViewUnsupported", err)
+	}
+	if _, _, err := readers.SourceFiles(ctx, recordrelations.Request{}); !errors.Is(err, tools.ErrReadViewUnsupported) {
+		t.Fatalf("SourceFiles error = %v, want ErrReadViewUnsupported", err)
+	}
+	if _, _, err := readers.SourceChanges(ctx, recordrelations.Request{}); !errors.Is(err, tools.ErrReadViewUnsupported) {
+		t.Fatalf("SourceChanges error = %v, want ErrReadViewUnsupported", err)
+	}
+	if _, _, err := readers.SourceDiff(ctx, recordrelations.Request{Equal: map[string]any{"path": "a.txt"}}); !errors.Is(err, tools.ErrReadViewUnsupported) {
+		t.Fatalf("SourceDiff error = %v, want ErrReadViewUnsupported", err)
+	}
+
+	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	authCtx := allowAll.context(tctx)
+	authCtx.Source.History = history
+	auth := sourcerelations.ResolveVersionAuthority(ctx, allowAll, authCtx)
+	if _, _, err := sourcerelations.MaterializeVersionFile(ctx, authCtx, auth, outputDir, "versions/head/app/a.txt"); !errors.Is(err, tools.ErrReadViewUnsupported) {
+		t.Fatalf("MaterializeVersionFile error = %v, want ErrReadViewUnsupported", err)
 	}
 }
