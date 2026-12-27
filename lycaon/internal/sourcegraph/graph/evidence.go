@@ -3,6 +3,7 @@ package graph
 import (
 	"cmp"
 	"maps"
+	"path"
 	"slices"
 )
 
@@ -21,9 +22,11 @@ type analysis struct {
 	writes         pythonMutations
 	requirements   GoRequirements
 	goFunctions    map[goFunction][]binding
+	goDirs         map[string][]*document
 	missingModules map[namespace]bool
 	missingPaths   map[string]bool
 	missingLangs   map[string]bool
+	missingGoDirs  map[string]bool
 	incomplete     bool
 	packages       map[namespace][]binding
 	omissions      []omission
@@ -44,6 +47,7 @@ func newAnalysis(r rows, request demand) *analysis {
 		rows:    r,
 		counts:  map[scope]tally{},
 		byPath:  map[string]*document{},
+		goDirs:  map[string][]*document{},
 		modules: map[namespace][]*document{},
 	}
 }
@@ -78,8 +82,14 @@ func (a *analysis) exclude(f File) {
 	if a.missingLangs == nil {
 		a.missingLangs = map[string]bool{}
 	}
+	if a.missingGoDirs == nil {
+		a.missingGoDirs = map[string]bool{}
+	}
 	if f.Path != "" {
 		a.missingPaths[f.Path] = true
+		if f.Lang == "go" {
+			a.missingGoDirs[path.Dir(f.Path)] = true
+		}
 	}
 	if f.Lang != "" {
 		a.missingLangs[f.Lang] = true

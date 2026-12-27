@@ -30,7 +30,8 @@ func (b binding) exported() bool {
 		return strings.HasPrefix(strings.TrimSpace(d.unit.raw(b.index)), "pub ")
 	case "typescript", "javascript":
 		parent := d.unit.nodes[b.index].Parent
-		return parent >= 0 && d.unit.nodes[parent].Kind == "export_statement" && !strings.HasPrefix(d.unit.raw(parent), "export default")
+		decl, isDefault := d.unit.webExportStatement(parent)
+		return decl == b.index && !isDefault
 	}
 	return true
 }

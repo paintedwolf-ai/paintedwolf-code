@@ -134,7 +134,7 @@ func (d *document) lookup(i int, target string, deferred *pythonExternal) ([]bin
 		}
 		local := d.symbols[k]
 		if owner == 0 && d.unit.file.Lang == "go" && !qualified && d.packageName != "" {
-			if _, complete := d.analysis.moduleOrigins("go", d.module); !complete {
+			if _, complete := d.analysis.goPackageOrigins(path.Dir(d.unit.file.Path)); !complete {
 				return nil, "incomplete_package"
 			}
 			local = d.analysis.goFunctions[goFunction{path.Dir(d.unit.file.Path), d.packageName, head}]

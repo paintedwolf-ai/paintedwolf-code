@@ -421,3 +421,96 @@ func TestWebImportSpecifiersResolveByPathOnly(t *testing.T) {
 		}
 	})
 }
+
+func TestGoRootAndSubfolderMalformedSibling(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prefix string
+	}{
+		{name: "root", prefix: ""},
+		{name: "subfolder", prefix: "sub/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := workspace{
+				tc.prefix + "good.go":   "package p\nfunc F() int { return 1 }\nfunc g() int { return F() }\n",
+				tc.prefix + "broken.go": "package p\nfunc F(\n",
+			}
+			c := managed(t, w)
+			if got := anyStatus(t, c, fmt.Sprintf("SELECT count(*) FROM calls WHERE path='%sgood.go'", tc.prefix)); got != "0\n" {
+				t.Errorf("%s calls = %q, want 0", tc.name, got)
+			}
+		})
+	}
+}
+
+func TestQueryOrderPreservesExcludedFilesInExtend(t *testing.T) {
+	w := workspace{
+		"a/A.kt": "package com.foo\nfun f() = 1\n",
+		"a/M.kt": "import com.foo.f\nfun g() = f()\n",
+		"b/B.kt": "package com.foo\nfun f() = 2\n",
+	}
+	qCalls := "SELECT count(*) FROM calls WHERE path LIKE 'a/%';"
+	qImports := "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path LIKE 'a/%';"
+	qDefs := "SELECT count(*) FROM definitions WHERE path LIKE 'a/%';"
+	qNodes := "SELECT count(*) FROM nodes WHERE path='a/A.kt';"
+
+	fresh := openSession(t, w)
+	defer fresh.close()
+	freshCalls := fresh.run(1<<40, qCalls).rows
+	freshImports := fresh.run(1<<40, qImports).rows
+
+	// Order 1: folder-scoped definitions builds s.live with prefix="a/", then
+	// a single-file nodes query populates s.paths (trimmable=false), then
+	// folder-scoped calls and imports extend s.live in place.
+	s1 := openSession(t, w)
+	defer s1.close()
+	r1 := s1.run(1<<40, qDefs, qNodes, qCalls, qImports)
+	order1Calls := r1.perStatement[2]
+	order1Imports := r1.perStatement[3]
+
+	// Order 2: folder-scoped calls first, then definitions, then nodes, then imports.
+	s2 := openSession(t, w)
+	defer s2.close()
+	r2 := s2.run(1<<40, qCalls, qDefs, qNodes, qImports)
+	order2Calls := r2.perStatement[0]
+	order2Imports := r2.perStatement[3]
+
+	if len(freshCalls) != 1 || freshCalls[0] != "0" || len(order1Calls) != 1 || order1Calls[0] != "0" || len(order2Calls) != 1 || order2Calls[0] != "0" {
+		t.Errorf("calls differed by order: fresh=%v order1=%v order2=%v (want [0])", freshCalls, order1Calls, order2Calls)
+	}
+	wantImp := "com.foo|f||ambiguous"
+	if len(freshImports) != 1 || freshImports[0] != wantImp || len(order1Imports) != 1 || order1Imports[0] != wantImp || len(order2Imports) != 1 || order2Imports[0] != wantImp {
+		t.Errorf("imports differed by order: fresh=%v order1=%v order2=%v (want [%s])", freshImports, order1Imports, order2Imports, wantImp)
+	}
+}
+
+func TestGoDirectoryWithDotDoesNotCollideWithSlash(t *testing.T) {
+	t.Run("dot_dir_alone", func(t *testing.T) {
+		w := workspace{
+			"example.b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b||unresolved\n" {
+			t.Errorf("imports = %q, want example.b|b||unresolved", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='m.go'"); got != "0\n" {
+			t.Errorf("calls = %q, want 0", got)
+		}
+	})
+
+	t.Run("dot_dir_beside_slash_dir", func(t *testing.T) {
+		w := workspace{
+			"example.b/lib.go": "package b\nfunc F() int { return 1 }\n",
+			"example/b/lib.go": "package b\nfunc F() int { return 2 }\n",
+			"m.go":             "package m\nimport b \"example/b\"\nfunc g() int { return b.F() }\n",
+		}
+		c := managed(t, w)
+		if got := anyStatus(t, c, "SELECT module, COALESCE(alias, ''), COALESCE(target_path, ''), resolution FROM imports WHERE path='m.go'"); got != "example.b|b|example/b/lib.go|resolved\n" {
+			t.Errorf("imports = %q, want example.b|b|example/b/lib.go|resolved", got)
+		}
+		if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='m.go'"); got != "1\n" {
+			t.Errorf("calls = %q, want 1", got)
+		}
+	})
+}

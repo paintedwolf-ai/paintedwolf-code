@@ -128,9 +128,6 @@ func (a *analysis) lookupPath(p string) (*document, pathState) {
 // moduleOrigins returns the read documents defining module for lang and
 // whether those documents are all that could define it.
 func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
-	if module == "" {
-		return nil, !a.incomplete
-	}
 	k := moduleKey(lang, module)
 	var origins []binding
 	for _, candidate := range a.modules[k] {
@@ -143,6 +140,23 @@ func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
 		}
 	}
 	return origins, !a.incomplete && !a.missingModules[k]
+}
+
+// goPackageOrigins returns the read Go documents in dir (slash-separated, or
+// "." for the repo root) and whether no omitted or malformed Go file could
+// also belong to dir.
+func (a *analysis) goPackageOrigins(dir string) ([]binding, bool) {
+	var origins []binding
+	for _, candidate := range a.goDirs[dir] {
+		if candidate.unit.malformed {
+			continue
+		}
+		origins = append(origins, candidate.definitions[0])
+		if len(origins) > MaxCandidates {
+			break
+		}
+	}
+	return origins, !a.incomplete && !a.missingGoDirs[dir]
 }
 
 // pathOrigins resolves an import strictly by its candidate repo paths through
@@ -158,10 +172,17 @@ func (a *analysis) pathOrigins(paths []string) ([]binding, bool) {
 
 // importOrigins is the single place answering which files define an imported
 // module and whether that set is complete. When paths is non-nil, lookup is
-// strictly path-based (an empty non-nil slice represents an unresolvable bare
-// specifier with no local candidate paths).
+// strictly path-based (for Go, paths[0] is the slash-separated directory; for
+// other languages, paths are exact candidate file paths, with an empty non-nil
+// slice representing an unresolvable bare specifier).
 func (d *document) importOrigins(module string, paths []string) ([]binding, bool) {
 	if paths != nil {
+		if d.unit.file.Lang == "go" {
+			if len(paths) != 1 || paths[0] == "" {
+				return nil, !d.analysis.incomplete
+			}
+			return d.analysis.goPackageOrigins(paths[0])
+		}
 		return d.analysis.pathOrigins(paths)
 	}
 	if module == "" {

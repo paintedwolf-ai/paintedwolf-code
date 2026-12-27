@@ -205,6 +205,10 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 		flowRemaining: n, candidateRemaining: max(n, MaxCandidates), names: map[int]string{}, definitions: map[int]binding{}, symbols: map[symbol][]binding{}, imports: map[symbol]imported{}, masks: map[symbol][]int{}, parameters: map[int][]int{}, returns: map[int][]int{}}
 	a.docs = append(a.docs, d)
 	a.byPath[u.file.Path] = d
+	if u.file.Lang == "go" {
+		dir := path.Dir(u.file.Path)
+		a.goDirs[dir] = append(a.goDirs[dir], d)
+	}
 	names := a.moduleIndex.knownModuleNames(u.file)
 	d.module = names[0]
 	for _, name := range names {

@@ -140,6 +140,28 @@ func TestWebDefaultImportsAcrossGrammars(t *testing.T) {
 					}
 				})
 			}
+
+			for _, ws := range []struct {
+				name, decl string
+			}{
+				{name: "two_spaces", decl: "export  default function greet() { return 1; }\n"},
+				{name: "newline", decl: "export\ndefault function greet() { return 1; }\n"},
+			} {
+				t.Run("default_export_whitespace_"+ws.name, func(t *testing.T) {
+					w := workspace{
+						"mod" + g.ext:   ws.decl,
+						"def" + g.ext:   "import React from './mod';\nexport function run() { return React(); }\n",
+						"named" + g.ext: "import { greet } from './mod';\nexport function run() { return greet(); }\n",
+					}
+					c := managed(t, w)
+					if got := anyStatus(t, c, "SELECT caller, callee FROM calls WHERE path='def"+g.ext+"'"); got != "def.run|mod.greet\n" {
+						t.Errorf("default import calls = %q, want def.run|mod.greet", got)
+					}
+					if got := anyStatus(t, c, "SELECT count(*) FROM calls WHERE path='named"+g.ext+"'"); got != "0\n" {
+						t.Errorf("named import of default export resolved calls = %q, want 0", got)
+					}
+				})
+			}
 		})
 	}
 }

@@ -60,7 +60,11 @@ func (d *document) loadImport(i int) {
 		if alias == "" {
 			alias = path.Base(m)
 		}
-		d.bind(i, strings.ReplaceAll(m, "/", "."), "", alias)
+		goDir := ""
+		if m != "" {
+			goDir = path.Clean(m)
+		}
+		d.bindWithPaths(i, strings.ReplaceAll(m, "/", "."), []string{goDir}, "", false, "", alias)
 	case "use_declaration":
 		j := d.unit.field(i, "argument")
 		if j < 0 {
@@ -268,6 +272,31 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 	return nil, "reexport_limit"
 }
 
+// webExportStatement inspects a JS/TS export_statement node from its syntax
+// tree, returning its sole direct declaration node (or 0) and whether the
+// statement is a default export (handling arbitrary whitespace or comments
+// between `export` and `default`).
+func (u *unit) webExportStatement(i int) (decl int, isDefault bool) {
+	if i <= 0 || u.nodes[i].Kind != "export_statement" {
+		return 0, false
+	}
+	for c := u.first[i]; c != 0; c = u.next[c] {
+		if u.nodes[c].Kind == "comment" {
+			continue
+		}
+		if decl != 0 {
+			return 0, false
+		}
+		decl = c
+	}
+	if decl <= 0 {
+		return 0, false
+	}
+	lead := strings.Fields(u.text[u.nodes[i].Start:u.nodes[decl].Start])
+	isDefault = len(lead) >= 2 && lead[0] == "export" && lead[1] == "default"
+	return decl, isDefault
+}
+
 // defaultExports returns the named function or class declarations directly
 // exported by top-level `export default` statements in u. Any non-declaration
 // default export (such as an anonymous function or expression) yields nil so
@@ -275,12 +304,9 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 func defaultExports(u *unit, defs map[int]binding) []binding {
 	var out []binding
 	for i := u.first[0]; i != 0; i = u.next[i] {
-		if u.nodes[i].Kind != "export_statement" || !strings.HasPrefix(strings.TrimSpace(u.raw(i)), "export default") {
+		decl, isDefault := u.webExportStatement(i)
+		if !isDefault {
 			continue
-		}
-		decl := u.first[i]
-		if decl <= 0 || u.next[decl] != 0 {
-			return nil
 		}
 		declKind := u.nodes[decl].Kind
 		if (declKind != "function_declaration" && declKind != "class_declaration") || u.field(decl, "name") <= 0 {
