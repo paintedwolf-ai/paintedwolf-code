@@ -96,7 +96,16 @@ func TestBoundaryHidesSessionDatabases(t *testing.T) {
 	if !strings.Contains(found, "visible.sqlite3") || strings.Contains(found, "investigation") {
 		t.Fatalf("a search of the state folder found: %s", found)
 	}
-	for _, script := range []string{`cat "$1"`, `echo changed >> "$1"`, `rm "$1"`, `mv "$2" "$2-moved"`, `ln "$1" "$3/linked"`} {
+	alias := filepath.Join(own, "database-link")
+	testutil.FailErr(t, "link private database from scratch", os.Symlink(image, alias))
+	for _, path := range []string{image, alias} {
+		for _, script := range []string{`cat "$1"`, `echo changed >> "$1"`} {
+			if code, out := confinedRun(t, self, c, "/bin/sh", "-c", script, "sh", path); code == 0 || strings.Contains(out, "private rows") {
+				t.Errorf("%s on %s: exit %d: %s", script, path, code, out)
+			}
+		}
+	}
+	for _, script := range []string{`rm "$1"`, `mv "$2" "$2-moved"`, `ln "$1" "$3/linked"`} {
 		if code, out := confinedRun(t, self, c, "/bin/sh", "-c", script, "sh", image, store, own); code == 0 || strings.Contains(out, "private rows") {
 			t.Errorf("%s: exit %d: %s", script, code, out)
 		}
