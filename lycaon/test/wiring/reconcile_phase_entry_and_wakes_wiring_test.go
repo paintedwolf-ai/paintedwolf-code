@@ -10,8 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
-	"github.com/lycaon/lycaon/internal/toolcontract"
-	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/workflow"
 	workflowdef "github.com/lycaon/lycaon/internal/workflow/definition"
 	"github.com/lycaon/lycaon/internal/workflow/runstate"
@@ -697,6 +695,7 @@ func (r *failOnceObligationRuns) ActiveBySession(ctx context.Context, sessionID 
 }
 
 type failingOrchestrator struct {
+	orchestration.Orchestrator
 	err error
 }
 
@@ -765,7 +764,10 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 				})
 
 				if outcome.fail {
-					h.Server.Admin.Workflow.Topology.Orchestrator = failingOrchestrator{err: errors.New("synthetic worker step failure")}
+					h.Server.Admin.Workflow.Topology.Orchestrator = failingOrchestrator{
+						Orchestrator: h.Server.Admin.Workflow.Topology.Orchestrator,
+						err:          errors.New("synthetic worker step failure"),
+					}
 				}
 
 				run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
@@ -776,19 +778,14 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 					t.Fatalf("initial phase = %q, want prep", run.CurrentPhase)
 				}
 
-				tctx := tools.Context{
-					SessionID:   sess.ID,
-					Workspace:   dir,
-					Profile:     "coordinator",
-					Authority:   toolcontract.AuthorityCoordinator,
-					ToolCallID:  "call-" + mode.name + "-" + outcome.name,
-				}
+				tctx := WiringToolContext(sess.ID, dir)
+				tctx.Identity.ToolCallID = "call-" + mode.name + "-" + outcome.name
 				switch mode.name {
 				case "tool_advance":
-					_, err = h.Execution.Registry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
+					_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 					testutil.FailErr(t, "workflow_advance", err)
 				case "tool_transition":
-					_, err = h.Execution.Registry.Run(ctx, "workflow_transition", map[string]any{"transition_id": "start_workers"}, tctx)
+					_, err = h.ToolRegistry.Run(ctx, "workflow_transition", map[string]any{"transition_id": "start_workers"}, tctx)
 					testutil.FailErr(t, "workflow_transition", err)
 				case "human_transition":
 					revCtx := runstate.WithExpectedRevision(ctx, run.Revision)
@@ -848,14 +845,9 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		})
 		testutil.FailErr(t, "StartHuman", err)
 
-		tctx := tools.Context{
-			SessionID:  sess.ID,
-			Workspace:  dir,
-			Profile:    "coordinator",
-			Authority:  toolcontract.AuthorityCoordinator,
-			ToolCallID: "call-two-met-phases",
-		}
-		_, err = h.Execution.Registry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
+		tctx := WiringToolContext(sess.ID, dir)
+		tctx.Identity.ToolCallID = "call-two-met-phases"
+		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 		testutil.FailErr(t, "workflow_advance through two met phases", err)
 
 		got, err := h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
@@ -865,7 +857,7 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		}
 
 		// Repeat of the exact tool call still finds its receipt and succeeds.
-		_, err = h.Execution.Registry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
+		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 		testutil.FailErr(t, "repeat workflow_advance tool call", err)
 	})
 }
