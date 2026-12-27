@@ -334,8 +334,6 @@ func hydrateScanFacts(ctx context.Context, q *db.Queries, scan *api.CodeScan) er
 	return nil
 }
 
-var afterScanRowRead func(scanID string)
-
 // hydrateStoredScan is the single place that populates a stored scan's current
 // state, facts, prune status, and finding counts (plus full findings when
 // includeFindings is true and findings are still retained). Callers pass the
@@ -344,9 +342,6 @@ var afterScanRowRead func(scanID string)
 func hydrateStoredScan(ctx context.Context, q *db.Queries, scan *api.CodeScan, includeFindings bool) (*api.CodeScan, error) {
 	if scan == nil {
 		return nil, nil
-	}
-	if afterScanRowRead != nil {
-		afterScanRowRead(scan.ID)
 	}
 	pruned, err := q.GetHistoryBodyPrunedAt(ctx, db.GetHistoryBodyPrunedAtParams{Class: "scan_detail", OwnerID: scan.ID})
 	if err != nil && !db.IsNoRows(err) {

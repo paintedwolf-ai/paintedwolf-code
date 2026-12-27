@@ -30,6 +30,24 @@ func encodeRequiredRoots(roots []scanbase.RequiredRoot) string {
 	return string(raw)
 }
 
+func passMatchesScope(pass scanbase.PassRecord, scope RootScope) bool {
+	if !pass.HasFrozenRoots {
+		return true
+	}
+	if pass.ProjectID != scope.ProjectID {
+		return false
+	}
+	if scope.RootIncarnation == "" {
+		return true
+	}
+	for _, rr := range pass.RequiredRoots {
+		if rr.RootID == scope.RootID && rr.Incarnation == scope.RootIncarnation {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]scanbase.PassRecord, error) {
 	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
 		return nil, nil
@@ -40,26 +58,26 @@ func (p *Provider) loadRootPasses(ctx context.Context, scope RootScope) ([]scanb
 	}
 	out := make([]scanbase.PassRecord, 0, len(passes))
 	for _, pass := range passes {
-		if !pass.HasFrozenRoots {
+		if passMatchesScope(pass, scope) {
 			out = append(out, pass)
-			continue
 		}
-		if pass.ProjectID != scope.ProjectID {
-			continue
+	}
+	return out, nil
+}
+
+func (p *Provider) loadRootPassesWithScans(ctx context.Context, scope RootScope) ([]scanbase.PassWithScans, error) {
+	if p.Passes == nil || scope.ProjectID == "" || scope.RootID == "" {
+		return nil, nil
+	}
+	passes, err := p.Passes.ListPassesWithScansForScope(ctx, scope.ProjectID, scope.RootID, scope.RootIncarnation, scope.CanonicalPath)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]scanbase.PassWithScans, 0, len(passes))
+	for _, item := range passes {
+		if passMatchesScope(item.Pass, scope) {
+			out = append(out, item)
 		}
-		if scope.RootIncarnation != "" {
-			matchedInc := false
-			for _, rr := range pass.RequiredRoots {
-				if rr.RootID == scope.RootID && rr.Incarnation == scope.RootIncarnation {
-					matchedInc = true
-					break
-				}
-			}
-			if !matchedInc {
-				continue
-			}
-		}
-		out = append(out, pass)
 	}
 	return out, nil
 }
@@ -153,14 +171,14 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	if p.Passes == nil || !scope.Authorized || scope.ProjectID == "" {
 		return nil, nil, nil
 	}
-	allPasses, err := p.Passes.ListPassesForProject(ctx, scope.ProjectID)
+	allPasses, err := p.Passes.ListPassesWithScansForProject(ctx, scope.ProjectID)
 	if err != nil {
 		return nil, nil, err
 	}
-	passes := slices.DeleteFunc(allPasses, func(pass scanbase.PassRecord) bool {
-		return pass.ProjectID != scope.ProjectID || len(pass.RequiredRoots) == 0
+	passes := slices.DeleteFunc(allPasses, func(item scanbase.PassWithScans) bool {
+		return item.Pass.ProjectID != scope.ProjectID || len(item.Pass.RequiredRoots) == 0
 	})
-	current := slices.IndexFunc(passes, func(pass scanbase.PassRecord) bool { return pass.Complete })
+	current := slices.IndexFunc(passes, func(item scanbase.PassWithScans) bool { return item.Pass.Complete })
 	var rows []recordrelations.ScanStatusRow
 	var unrooted, unscanned int64
 	for _, folder := range scope.Folders {
@@ -178,17 +196,14 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 	if reqString(req, "pass_id") == "" && req.Reads("open_count") {
 		gaps = append(gaps, notStartedGap(scope.ProjectID, unscanned)...)
 	}
-	for i, pass := range passes {
+	for i, item := range passes {
+		pass, scans := item.Pass, item.Scans
 		isCurrent, isLatest := boolInt64(i == current), boolInt64(i == 0)
 		if !wants(req, "pass_id", pass.PassID) || !wants(req, "current_assessment", isCurrent) || !wants(req, "latest_attempt", isLatest) {
 			if pass.ProofsOwed > 0 && (current < 0 || i < current) {
 				gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonSettling, Subject: pass.PassID, Count: pass.ProofsOwed})
 			}
 			continue
-		}
-		scans, err := p.Passes.PassScans(ctx, pass.PassID)
-		if err != nil {
-			return nil, nil, err
 		}
 		awaited, ended, err := missingResults(pass, scans)
 		if err != nil {
@@ -230,9 +245,9 @@ func (p *Provider) readScanStatus(ctx context.Context, scope SessionSummaryScope
 }
 
 // inSomePass reports whether a pass was ever to scan the folder.
-func inSomePass(folder scanfindings.InventoryScope, passes []scanbase.PassRecord) bool {
-	return slices.ContainsFunc(passes, func(pass scanbase.PassRecord) bool {
-		return slices.ContainsFunc(pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
+func inSomePass(folder scanfindings.InventoryScope, passes []scanbase.PassWithScans) bool {
+	return slices.ContainsFunc(passes, func(item scanbase.PassWithScans) bool {
+		return slices.ContainsFunc(item.Pass.RequiredRoots, func(root scanbase.RequiredRoot) bool { return root.CanonicalPath == folder.RootPath })
 	})
 }
 

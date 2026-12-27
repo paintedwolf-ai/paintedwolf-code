@@ -32,12 +32,24 @@ func Open(f api.SecurityFinding) bool {
 	return disposition != api.FindingDispositionFP && disposition != api.FindingDispositionAcceptedRisk
 }
 
+// PathScope is the compiled path visibility of one reader in one root.
+// Readable enforces path visibility (including unconditional checks such as
+// recovery folders and root bounds); Restricted reports whether the reader's
+// profile restricts readable paths, so stored counts must be narrowed from
+// retained findings rather than read from whole-scan summaries.
+type PathScope struct {
+	Readable   func(rel string) bool
+	Restricted bool
+}
+
 // InventoryScope is what one reader may see of the scans of one root.
 type InventoryScope struct {
 	// RootPath is the root's canonical path; empty means every root.
 	RootPath string
 	// Readable is the reader's path filter; nil means every path.
 	Readable func(rel string) bool
+	// Restricted reports whether the reader's profile restricts readable paths.
+	Restricted bool
 }
 
 func (s InventoryScope) PathReadable(rel string) bool {
@@ -93,8 +105,8 @@ func (s InventoryScope) locationsReadable(locations []api.SecurityFindingLocatio
 	return true
 }
 
-// Limited reports whether this scope restricts which paths a reader may see.
-func (s InventoryScope) Limited() bool { return s.Readable != nil }
+// Limited reports whether the reader's profile restricts which paths it may see.
+func (s InventoryScope) Limited() bool { return s.Restricted }
 
 // ScanCounts is what one reader may know about a scan's finding counts.
 type ScanCounts struct {

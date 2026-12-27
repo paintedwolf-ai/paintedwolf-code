@@ -11,6 +11,7 @@ import (
 	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	scanbase "github.com/lycaon/lycaon/internal/scan"
+	scanfindings "github.com/lycaon/lycaon/internal/scan/findings"
 	scanoutput "github.com/lycaon/lycaon/internal/scan/output"
 	scanrecords "github.com/lycaon/lycaon/internal/scan/records"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -479,6 +480,6 @@ func TestScanOfAPassWithUnreadableRootsReportsTheCorruption(t *testing.T) {
 	testutil.FailErr(t, "same scan once the roots are readable", f.insertScan(t, f.pathApp, "snap-app-live"))
 }
 
-func allPaths(context.Context) (func(string) bool, error) {
-	return nil, nil
+func allPaths(context.Context) (scanfindings.PathScope, error) {
+	return scanfindings.PathScope{}, nil
 }
