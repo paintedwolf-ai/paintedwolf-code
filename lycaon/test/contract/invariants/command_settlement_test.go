@@ -217,6 +217,7 @@ func normal() { recoverySlot().remove(); _ = unrelated{} }
 				"lycaon/" + file: source,
 				"lycaon/internal/fseffect/remove.go": `package fseffect
 type TreeRemoval struct{}
+func Remove(string) {}
 func (TreeRemoval) Remove(string) {}
 func RemoveTreeGuarded(string) {}
 `,

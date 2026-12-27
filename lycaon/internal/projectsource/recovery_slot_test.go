@@ -12,6 +12,7 @@ import (
 	"github.com/lycaon/lycaon/internal/desktoptrash"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
+	"github.com/lycaon/lycaon/internal/testdbfixture"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -155,9 +156,7 @@ func TestRecoveryFromEarlierDatabaseLeavesLaterMovesInPlace(t *testing.T) {
 	_, err := s.History.db.ExecContext(t.Context(), "VACUUM INTO ?", backup)
 	testutil.FailErr(t, "save earlier database", err)
 	later := seedRecoverySlot(t, s, p, "later", SourceMutationCommitted, true)
-	restored, err := db.Open(backup)
-	testutil.FailErr(t, "open earlier database", err)
-	t.Cleanup(func() { testutil.FailErr(t, "close earlier store", restored.Close()) })
+	restored := testdbfixture.OpenPath(t, backup)
 	service := NewSourceMutationService(restored, nil)
 	t.Cleanup(func() { testutil.FailErr(t, "close restored service", service.Close()) })
 	testutil.FailErr(t, "clear earlier slots", reclaimMovedAsideRecovery(t.Context(), service))
