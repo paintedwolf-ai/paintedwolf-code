@@ -3,6 +3,7 @@ package sourceledger
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/lycaon/lycaon/internal/db"
@@ -56,6 +57,13 @@ func (s *History) OpenReadView(ctx context.Context) (*ReadView, error) {
 	}
 	tx, err := db.BeginReadSnapshot(ctx, s.sqlDB)
 	if err != nil {
+		return nil, err
+	}
+	// Pin the SQLite WAL read snapshot immediately rather than waiting for the
+	// first table read on a deferred transaction.
+	var pinned int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM projects LIMIT 1`).Scan(&pinned); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		_ = tx.Rollback()
 		return nil, err
 	}
 	hist := s.withReadTx(tx)
