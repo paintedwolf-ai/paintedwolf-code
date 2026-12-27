@@ -248,33 +248,6 @@ func WithoutCommandOperationID(ctx context.Context) context.Context {
 	return context.WithValue(ctx, workflowCommandOperationKey{}, "")
 }
 
-type reconcileStepContextKey struct{}
-
-// WithReconcileStep marks a call that is already executing inside ReconcileRun.
-func WithReconcileStep(ctx context.Context) context.Context {
-	return context.WithValue(ctx, reconcileStepContextKey{}, true)
-}
-
-// InReconcileStep reports whether ctx is already inside ReconcileRun.
-func InReconcileStep(ctx context.Context) bool {
-	in, _ := ctx.Value(reconcileStepContextKey{}).(bool)
-	return in
-}
-
-type suppressReconcileWakeContextKey struct{}
-
-// WithSuppressReconcileWake suppresses coordinator wakes during initial phase
-// reconciliation so ActivateInitial emits at most one wake when requested.
-func WithSuppressReconcileWake(ctx context.Context) context.Context {
-	return context.WithValue(ctx, suppressReconcileWakeContextKey{}, true)
-}
-
-// SuppressReconcileWake reports whether coordinator wakes are suppressed.
-func SuppressReconcileWake(ctx context.Context) bool {
-	suppressed, _ := ctx.Value(suppressReconcileWakeContextKey{}).(bool)
-	return suppressed
-}
-
 // ExpectedRevision is the run revision the command acted on, zero when unbound.
 func ExpectedRevision(ctx context.Context) int64 {
 	expected, _ := ctx.Value(expectedRevisionContextKey{}).(int64)

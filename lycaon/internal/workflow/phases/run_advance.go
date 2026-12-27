@@ -37,11 +37,11 @@ func (m *Service) advance(ctx context.Context, runID, actor string) (*api.Workfl
 	if !evaluation.Met() {
 		return nil, m.refuseAdvance(ctx, run, evaluation)
 	}
-	advanced, err := m.takeAdvance(ctx, run, evaluation, false, unlockVars)
+	advanced, err := m.takeAdvance(ctx, run, evaluation, false, unlockVars, AdvanceOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return m.convergeEnteredPhases(ctx, advanced, evaluation.manifest)
+	return m.convergeEnteredPhases(ctx, advanced, evaluation.manifest, AdvanceOptions{})
 }
 
 // refuseAdvance returns the error of the first check that stopped the advance.
@@ -79,7 +79,7 @@ func stampPhaseGatesOnLeave(vars map[string]any, def workflowdef.PhaseDef) map[s
 
 // takeAdvance commits a met default transition: it enters the target phase or
 // completes the run.
-func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func()) (*api.WorkflowRun, error) {
+func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluation TransitionEvaluation, auto bool, releaseVars func(), opts AdvanceOptions) (*api.WorkflowRun, error) {
 	manifest, vars, next := evaluation.manifest, evaluation.vars, evaluation.way.target
 	before := *run
 	prevPhase := run.CurrentPhase
@@ -155,7 +155,7 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 		if runstate.RunHasBlueprint(run) {
 			_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 		}
-		entered, err := m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto)
+		entered, err := m.finishPhaseEntry(ctx, run, manifest, projectDir, prevPhase, next, vars, terminalSink, auto, false, opts)
 		if err != nil {
 			return &before, err
 		}
@@ -177,13 +177,13 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 	if runstate.RunHasBlueprint(run) {
 		_ = m.Plans.SyncTranscriptForRun(ctx, run, false)
 	}
-	if run.Status == api.WorkflowRunStatusComplete && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+	if run.Status == api.WorkflowRunStatusComplete && !opts.InReconcile && m.Settlement != nil {
 		if _, err := m.Settlement.ReconcileRun(ctx, run.ID); err != nil {
 			return &before, err
 		}
 	}
 	if auto {
-		if prevPhase != run.CurrentPhase {
+		if prevPhase != run.CurrentPhase && !opts.SuppressWake {
 			m.Publication.PublishPhaseAdvanced(ctx, run, prevPhase)
 		} else {
 			m.Publication.PublishSession(ctx, run)
@@ -200,7 +200,8 @@ func (m *Service) finishPhaseEntry(
 	manifest workflowdef.Manifest,
 	projectDir, prevPhase, next string,
 	vars map[string]any,
-	terminalSink, auto bool,
+	terminalSink, auto, chosen bool,
+	opts AdvanceOptions,
 ) (*api.WorkflowRun, error) {
 	var enterErr error
 	enteredDef, hasEnteredDef := manifest.PhaseByID(next)
@@ -214,7 +215,7 @@ func (m *Service) finishPhaseEntry(
 			Phase:           next,
 			PreviousPhase:   prevPhase,
 		}
-		sameReenter := strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != ""
+		sameReenter := !chosen && strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != ""
 		if sameReenter {
 			if m.PhaseReenterHook != nil {
 				m.PhaseReenterHook(ctx, rc, enteredDef)
@@ -224,7 +225,7 @@ func (m *Service) finishPhaseEntry(
 		}
 	}
 	pendingChildInvoke := hasEnteredDef && !terminalSink && NeedsPhaseEnterChildInvoke(enteredDef, vars)
-	if pendingChildInvoke && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+	if pendingChildInvoke && !opts.InReconcile && m.Settlement != nil {
 		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
 		if err != nil && enterErr == nil {
 			enterErr = err
@@ -233,8 +234,8 @@ func (m *Service) finishPhaseEntry(
 			run = reconciled
 		}
 	}
-	if prevPhase != run.CurrentPhase {
-		if runstate.SuppressReconcileWake(ctx) || (pendingChildInvoke && runstate.InReconcileStep(ctx)) {
+	if chosen || prevPhase != run.CurrentPhase {
+		if opts.SuppressWake || (pendingChildInvoke && opts.InReconcile) {
 			// Initial activation or ReconcileRun child invocation handles any
 			// wake; publish session state without firing a premature wake.
 			m.Publication.PublishSession(ctx, run)
@@ -251,7 +252,7 @@ func (m *Service) finishPhaseEntry(
 	if enterErr != nil {
 		return nil, enterErr
 	}
-	if terminalSink && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+	if terminalSink && !opts.InReconcile && m.Settlement != nil {
 		reconciled, err := m.Settlement.ReconcileRun(ctx, run.ID)
 		if err != nil {
 			return nil, err
@@ -287,7 +288,7 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 	}
 	for i := 0; i < maxHops; i++ {
 		prev := run.CurrentPhase
-		run, err = m.tryAutoAdvanceOne(ctx, run.ID)
+		run, err = m.tryAutoAdvanceOne(ctx, run.ID, AdvanceOptions{})
 		if err != nil {
 			return nil, err
 		}
@@ -299,7 +300,7 @@ func (m *Service) TryAutoAdvanceThroughCommittedGates(ctx context.Context, runID
 }
 
 // convergeEnteredPhases advances through already-settled obligation phases.
-func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest) (*api.WorkflowRun, error) {
+func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRun, manifest workflowdef.Manifest, opts AdvanceOptions) (*api.WorkflowRun, error) {
 	if m == nil || run == nil || run.Status.IsTerminal() {
 		return run, nil
 	}
@@ -309,7 +310,7 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 			return run, nil
 		}
 		previousPhase := run.CurrentPhase
-		nextRun, err := m.tryAutoAdvanceOne(ctx, run.ID)
+		nextRun, err := m.tryAutoAdvanceOne(ctx, run.ID, opts)
 		if err != nil {
 			if nextRun != nil {
 				return nextRun, err
@@ -326,7 +327,12 @@ func (m *Service) convergeEnteredPhases(ctx context.Context, run *api.WorkflowRu
 
 // TryAutoAdvance commits Advance when all complete_when leaves for the current phase are satisfied.
 func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.WorkflowRun, error) {
-	run, err := m.tryAutoAdvanceOne(ctx, runID)
+	return m.TryAutoAdvanceWithOptions(ctx, runID, AdvanceOptions{})
+}
+
+// TryAutoAdvanceWithOptions commits Advance with explicit single-call options.
+func (m *Service) TryAutoAdvanceWithOptions(ctx context.Context, runID string, opts AdvanceOptions) (*api.WorkflowRun, error) {
+	run, err := m.tryAutoAdvanceOne(ctx, runID, opts)
 	if err != nil || run == nil || run.Status.IsTerminal() {
 		return run, err
 	}
@@ -334,7 +340,7 @@ func (m *Service) TryAutoAdvance(ctx context.Context, runID string) (*api.Workfl
 	if err != nil {
 		return run, err
 	}
-	return m.convergeEnteredPhases(ctx, run, manifest)
+	return m.convergeEnteredPhases(ctx, run, manifest, opts)
 }
 
 func boundTopologyStagesComplete(def workflowdef.PhaseDef, vars map[string]any) bool {
@@ -370,7 +376,7 @@ func NeedsPhaseEnterChildInvoke(def workflowdef.PhaseDef, vars map[string]any) b
 	return strings.TrimSpace(status) == ""
 }
 
-func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.WorkflowRun, error) {
+func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string, opts AdvanceOptions) (*api.WorkflowRun, error) {
 	unlockVars := m.Vars.LockOnce(runID)
 	defer unlockVars()
 	run, err := m.Runs.Get(ctx, runID)
@@ -383,7 +389,7 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	evaluation := m.EvaluateTransition(ctx, run, TransitionRequest{Actor: TransitionActorHost, AskRound: inAskRound(ctx), Automatic: true})
 	check, refused := evaluation.Refusal()
 	if refused && check.Kind != CheckEntry {
-		if check.Reason == ReasonGateUnmet && !runstate.InReconcileStep(ctx) && m.Settlement != nil {
+		if check.Reason == ReasonGateUnmet && !opts.InReconcile && m.Settlement != nil {
 			if def, ok := evaluation.manifest.PhaseForRun(run, run.CurrentPhase); ok &&
 				NeedsPhaseEnterChildInvoke(def, evaluation.vars) {
 				unlockVars()
@@ -403,7 +409,7 @@ func (m *Service) tryAutoAdvanceOne(ctx context.Context, runID string) (*api.Wor
 	if refused {
 		return m.holdAutoAdvance(ctx, run, check)
 	}
-	return m.takeAdvance(ctx, run, evaluation, true, unlockVars)
+	return m.takeAdvance(ctx, run, evaluation, true, unlockVars, opts)
 }
 
 // holdAutoAdvance leaves the run where it is. Unsettled work is not an error;
