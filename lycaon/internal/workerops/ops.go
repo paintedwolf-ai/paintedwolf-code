@@ -222,6 +222,14 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
+	var accountResultID, accountOpID, accountJobID string
+	if view.Admits(workerstate.OpAccount) {
+		if result, ok := snap.LatestResult(); ok && snap.Dispositions[result.ResultID].AccountedAt == "" {
+			accountResultID = result.ResultID
+			accountOpID = op.ID + ":account"
+			accountJobID = result.JobID
+		}
+	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {
 		return Receipt{}, err
@@ -230,7 +238,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
 		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-			ReviewSubject: subject,
+			ReviewSubject: subject, AccountResultID: accountResultID, AccountOperationID: accountOpID,
 		})
 		return err
 	}); err != nil {
@@ -241,14 +249,9 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		agentType = in.AgentType
 	}
 	receipt := Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, AgentType: agentType, InstructionSeq: start.InstructionSeq}
-	if view.Admits(workerstate.OpAccount) {
-		if result, ok := snap.LatestResult(); ok && snap.Dispositions[result.ResultID].AccountedAt == "" {
-			if _, err := s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, result.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-				return Receipt{}, err
-			}
-			receipt.Accounted = result.ResultID
-			s.accounted(actor.SessionID, result.JobID)
-		}
+	if start.AccountedResultID != "" {
+		receipt.Accounted = start.AccountedResultID
+		s.accounted(actor.SessionID, accountJobID)
 	}
 	return receipt, nil
 }
@@ -279,6 +282,12 @@ func (s *Service) replay(ctx context.Context, actor workerrecords.Actor, op work
 				return Receipt{}, false, err
 			}
 			receipt.Accounted = d.ResultID
+			for _, r := range snap.Rounds {
+				if r.ResultID == d.ResultID {
+					s.accounted(actor.SessionID, r.JobID)
+					break
+				}
+			}
 		}
 		return receipt, true, nil
 	case "append_message":
@@ -352,14 +361,13 @@ func (s *Service) Shelve(ctx context.Context, actor workerrecords.Actor, op work
 }
 
 func (s *Service) shelveOne(ctx context.Context, actor workerrecords.Actor, op workerrecords.Op, resultID, jobID, reason string) (workerrecords.Disposition, error) {
-	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{State: workerrecords.ChangeShelved, ShelveReason: reason})
+	d, err := s.Reader.Records.SetChange(ctx, actor, op, resultID, workerrecords.Change{
+		State:              workerrecords.ChangeShelved,
+		ShelveReason:       reason,
+		AccountOperationID: op.ID + ":account",
+	})
 	if err != nil {
 		return workerrecords.Disposition{}, err
-	}
-	if d.AccountedAt == "" {
-		if d, err = s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, resultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
-			return workerrecords.Disposition{}, err
-		}
 	}
 	s.accounted(actor.SessionID, jobID)
 	return d, nil
