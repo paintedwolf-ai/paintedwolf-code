@@ -124,6 +124,12 @@ func (d *document) webImport(i int) {
 			// The module itself is bound; a member call resolves through
 			// the module's own exports.
 			alias = d.namespaceAlias(j)
+		case "identifier":
+			parent := d.unit.nodes[j].Parent
+			if parent < 0 || d.unit.nodes[parent].Kind != "import_clause" {
+				continue
+			}
+			symbol, alias = "default", d.unit.name(j)
 		default:
 			continue
 		}
@@ -215,6 +221,9 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 			return nil, "ambiguous_module"
 		}
 		origin := imp.origins[0]
+		if name == "default" {
+			return origin.doc.defaultExports(), "import_binding"
+		}
 		key := symbol{origin.index, name}
 		direct := origin.doc.symbols[key]
 		forwarding, ok := origin.doc.reexports[key]
@@ -236,4 +245,27 @@ func (a *analysis) webOrigin(imp imported, name string) ([]binding, string) {
 		imp, name = forwarding, forwarding.name
 	}
 	return nil, "reexport_limit"
+}
+
+// defaultExports returns the named function or class declarations directly
+// exported by top-level `export default` statements in d. Any non-declaration
+// default export (such as an anonymous function or expression) yields nil so
+// callers stay unresolved with a gap.
+func (d *document) defaultExports() []binding {
+	var out []binding
+	for i := d.unit.first[0]; i != 0; i = d.unit.next[i] {
+		if d.unit.nodes[i].Kind != "export_statement" || !strings.HasPrefix(strings.TrimSpace(d.unit.raw(i)), "export default") {
+			continue
+		}
+		decl := d.unit.first[i]
+		if decl <= 0 || d.unit.next[decl] != 0 {
+			return nil
+		}
+		b, ok := d.definitions[decl]
+		if !ok || b.name == "" || (b.kind != "function" && b.kind != "class") {
+			return nil
+		}
+		out = append(out, b)
+	}
+	return out
 }
