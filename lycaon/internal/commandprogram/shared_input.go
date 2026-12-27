@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
@@ -29,6 +28,7 @@ type sharedInput struct {
 	src      io.Reader
 	closeSrc func() error
 	osRead   *os.File
+	scopeCtx context.Context
 	cancel   context.CancelFunc
 	closed   bool
 }
@@ -51,11 +51,12 @@ func (s *sharedInput) ReadContext(ctx context.Context, p []byte) (int, error) {
 func (s *sharedInput) read(ctx context.Context, p []byte, wait *ExecutionWait) (int, error) {
 	s.mu.Lock()
 	osRead := s.osRead
+	scopeCtx := s.scopeCtx
 	closed := s.closed
 	src := s.src
 	s.mu.Unlock()
 	if osRead != nil {
-		return readOSFileContext(ctx, osRead, p)
+		return readOSFileContext(ctx, scopeCtx, osRead, p)
 	}
 	if closed {
 		return 0, io.EOF
@@ -130,6 +131,7 @@ func (s *sharedInput) MaterializeOSFile() (*os.File, error) {
 	}
 	copyCtx, cancel := context.WithCancel(context.Background())
 	s.osRead = r
+	s.scopeCtx = copyCtx
 	s.cancel = cancel
 	src := s.src
 	go func() {
@@ -200,30 +202,6 @@ func (a activitySharedInput) PipeIdentity() any { return a.shared.PipeIdentity()
 
 func (a activitySharedInput) MaterializeOSFile() (*os.File, error) {
 	return a.shared.MaterializeOSFile()
-}
-
-func readOSFileContext(ctx context.Context, f *os.File, b []byte) (int, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, err
-	}
-	if ctx.Done() != nil {
-		deadlineDone := make(chan struct{})
-		stop := context.AfterFunc(ctx, func() {
-			_ = f.SetReadDeadline(time.Now())
-			close(deadlineDone)
-		})
-		defer func() {
-			if !stop() {
-				<-deadlineDone
-				_ = f.SetReadDeadline(time.Time{})
-			}
-		}()
-	}
-	n, err := f.Read(b)
-	if err != nil && ctx.Err() != nil {
-		return n, ctx.Err()
-	}
-	return n, err
 }
 
 func writeAll(w io.Writer, data []byte) (int, error) {

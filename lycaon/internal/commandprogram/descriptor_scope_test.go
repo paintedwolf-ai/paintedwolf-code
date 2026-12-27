@@ -46,8 +46,17 @@ type stdinClosingDispatch struct {
 }
 
 func (d *stdinClosingDispatch) Invoke(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
-	if _, ok := streams.Input.(io.Closer); ok {
-		d.sawCloser = true
+	if streams.Input != nil && !IsNullInput(streams.Input) {
+		if _, ok := streams.Input.(io.Closer); ok {
+			d.sawCloser = true
+		}
+	}
+	if request.Streams != nil {
+		if prepared, err := request.Streams.PrepareStreams(ctx); err == nil && prepared.Input != nil && !IsNullInput(prepared.Input) {
+			if _, ok := prepared.Input.(io.Closer); ok {
+				d.sawCloser = true
+			}
+		}
 	}
 	return d.Dispatch.Invoke(ctx, request, streams)
 }

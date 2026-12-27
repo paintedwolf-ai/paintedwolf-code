@@ -12,6 +12,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/commandprogram"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -75,22 +76,26 @@ func TestXargsParallelAdmissionAndDelivery(t *testing.T) {
 				}
 				request.Nested = b
 				builtin := h.owners.Builtins(h.ports())["xargs"]
-				reader, writer := io.Pipe()
+				budget, err := commandprogram.NewByteBudget("stream_bytes", 1<<20)
+				testutil.FailErr(t, "create byte budget", err)
+				pipe, err := commandprogram.NewBytePipe(t.Context(), budget, nil)
+				testutil.FailErr(t, "create byte pipe", err)
 				var stderr bytes.Buffer
 				done := make(chan run, 1)
 				go func() {
-					result, err := builtin.Invoke(t.Context(), request, commandprogram.Streams{Input: reader, Output: io.Discard, Error: &stderr})
+					result, err := builtin.Invoke(t.Context(), request, commandprogram.Streams{Input: pipe.ConsumerEnd(), Output: io.Discard, Error: &stderr})
+					_ = pipe.CloseConsumer()
 					done <- run{result: result, err: err}
 				}()
 				go func() {
-					_, _ = io.WriteString(writer, "one\ntwo\nthree\n")
+					_, _ = io.WriteString(pipe, "one\ntwo\nthree\n")
 				}()
 				synctest.Wait()
 				close(b.settle)
 				synctest.Wait()
 				go func() {
-					_, _ = io.WriteString(writer, "four\n")
-					_ = writer.Close()
+					_, _ = io.WriteString(pipe, "four\n")
+					_ = pipe.CloseProducer(nil)
 				}()
 				synctest.Wait()
 				close(b.first)
