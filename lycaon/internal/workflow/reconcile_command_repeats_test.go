@@ -110,7 +110,7 @@ func TestCommandRepeatsReconcileAfterFollowUpFailure(t *testing.T) {
 		manifest := workflowdef.Manifest{
 			ID: "repeat-start", Version: "1.0.0", Name: "Repeat Start",
 			Phases:   []string{"work", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{ID: "work", ActivityLabel: "Work", Next: "done"},
 				{ID: "done", ActivityLabel: "Done", Terminal: true},
@@ -163,7 +163,7 @@ func TestCommandRepeatsReconcileAfterFollowUpFailure(t *testing.T) {
 		manifest := workflowdef.Manifest{
 			ID: "repeat-advance", Version: "1.0.0", Name: "Repeat Advance",
 			Phases:   []string{"first", "second", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{ID: "first", ActivityLabel: "First", Next: "second"},
 				{ID: "second", ActivityLabel: "Second", Next: "done"},
@@ -221,7 +221,7 @@ func TestCommandRepeatsReconcileAfterFollowUpFailure(t *testing.T) {
 		manifest := workflowdef.Manifest{
 			ID: "repeat-fire", Version: "1.0.0", Name: "Repeat Fire",
 			Phases:   []string{"first", "alt", "done"},
-			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 			PhaseDefs: []workflowdef.PhaseDef{
 				{
 					ID: "first", ActivityLabel: "First", Next: "done",
@@ -351,7 +351,7 @@ func TestCommandRepeatsReconcileAfterFollowUpFailure(t *testing.T) {
 		manifest := workflowdef.Manifest{
 			ID: "repeat-pause", Version: "1.0.0", Name: "Repeat Pause",
 			Phases:    []string{"work", "done"},
-			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 			PhaseDefs: []workflowdef.PhaseDef{{ID: "work", ActivityLabel: "Work", Next: "done"}, {ID: "done", ActivityLabel: "Done", Terminal: true}},
 		}
 		f := newChildBindingFixture(t, manifest)
@@ -385,7 +385,7 @@ func TestCommandRepeatsReconcileAfterFollowUpFailure(t *testing.T) {
 		manifest := workflowdef.Manifest{
 			ID: "repeat-resume", Version: "1.0.0", Name: "Repeat Resume",
 			Phases:    []string{"work", "done"},
-			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 			PhaseDefs: []workflowdef.PhaseDef{{ID: "work", ActivityLabel: "Work", Next: "done"}, {ID: "done", ActivityLabel: "Done", Terminal: true}},
 		}
 		f := newChildBindingFixture(t, manifest)
@@ -483,7 +483,7 @@ func simpleParentChildManifests(parentID, childID string) (workflowdef.Manifest,
 	child := workflowdef.Manifest{
 		ID: childID, Version: "1.0.0", Name: "Simple Child",
 		Phases:    []string{"work", "done"},
-		Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
 		PhaseDefs: []workflowdef.PhaseDef{{ID: "work", ActivityLabel: "Work", Next: "done"}, {ID: "done", ActivityLabel: "Done", Terminal: true}},
 	}
 	parent := workflowdef.Manifest{
