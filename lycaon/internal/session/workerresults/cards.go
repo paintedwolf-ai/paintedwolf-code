@@ -34,8 +34,7 @@ type Cards struct {
 	messages   MessageReader
 	transcript TranscriptWriter
 	tasks      TaskLookup
-	// investigations applies reviewed investigation transfers.
-	investigations InvestigationAssignments
+
 	names          workercompletion.WorkerNames
 }
 

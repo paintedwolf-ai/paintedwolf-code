@@ -151,7 +151,7 @@ func TestExecutionObservationUsesApplicationOwners(t *testing.T) {
 		}
 	}
 	q, qReads := workertest.OnDatabase(t, database, 1)
-	manager.SetWorkerQueue(qReads, q, nil, q.Branches)
+	manager.SetWorkerQueue(qReads, q, q.Branches)
 	jobID, err := q.Enqueue(t.Context(), api.WorkerTask{AgentType: "implementer", ParentSessionID: parent.ID, ProjectID: parent.ProjectID, Prompt: "work", Brief: "work", ExecutionTarget: api.ExecutionTargetLocal})
 	testutil.FailErr(t, "enqueue worker", err)
 	check(false)

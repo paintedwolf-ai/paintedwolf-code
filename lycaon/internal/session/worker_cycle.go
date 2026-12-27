@@ -10,7 +10,6 @@ import (
 	"github.com/lycaon/lycaon/internal/session/turnguards"
 	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/session/workeroutcomes"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/spawn"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -35,8 +34,8 @@ func (m *Host) SetWorkerRounds(policy spawn.RoundPolicy) {
 
 // SetWorkerQueue wires the worker job ledger for coordinator worker-cycle
 // guards: tasks answers every read, progress records worker progress on its
-// job, and investigations applies reviewed transfers.
-func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.WorkerProgressPublisher, investigations workerresults.InvestigationAssignments, branches workerworkspace.Branches) {
+// job.
+func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.WorkerProgressPublisher, branches workerworkspace.Branches) {
 	if m != nil {
 		m.Coordinator.Tools.Workers = tasks
 		m.Coordinator.Nudging.Workers = tasks
@@ -58,7 +57,6 @@ func (m *Host) SetWorkerQueue(tasks WorkerCycleTasks, progress promptsource.Work
 		}
 		m.Workspace.BindDatabaseWorkers(tasks)
 		m.Workers.Cards.SetTasks(tasks)
-		m.Workers.Cards.SetInvestigations(investigations)
 		m.Workers.Summaries.SetTasks(tasks)
 		m.Workers.Results.SetWorkers(tasks)
 		m.Workers.Workspaces.SetTasks(tasks)

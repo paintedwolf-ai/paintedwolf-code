@@ -31,7 +31,7 @@ func TestLegFinishedQueuesKickAndAutoPrompts(t *testing.T) {
 	ctx := context.Background()
 	services := worker.NewSQLServices(fix.store.DB(), 4)
 	queue, queueReads := services.Queue, services.Tasks
-	fix.mgr.SetWorkerQueue(queueReads, queue, nil, queue.Branches)
+	fix.mgr.SetWorkerQueue(queueReads, queue, queue.Branches)
 	child, err := fix.store.Sessions.CreateChild(ctx, fix.sess, wire.SpawnChildRequest{AgentType: orchestration.ProfilePathExplorer})
 	testutil.FailErr(t, "create child", err)
 	jobID, err := queue.Enqueue(ctx, wire.WorkerTask{

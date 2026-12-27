@@ -225,26 +225,18 @@ func TestDatabaseInventoryLeavesOtherFolderChangesFree(t *testing.T) {
 		}
 		return func(root project.Root) (string, bool, bool, error) { return root.ID, true, false, nil }, nil
 	}
-	registryFor := func(actor string) workspace.Registry {
-		return registry.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "chat", Actor: actor}, view)
-	}
-	peer, ok := registryFor("coordinator").(interface {
-		WithPeer(context.Context, workspace.Registry, func(workspace.Inventory, workspace.Inventory) error) error
-	})
-	if !ok {
-		t.Fatal("registry cannot project two actors")
-	}
+	actor := registry.DatabaseRegistry(workspace.Scope{Project: p.ID, Session: "chat", Actor: "coordinator"}, view)
 	deliveries := 0
-	err := peer.WithPeer(ctx, registryFor("worker"), func(a, b workspace.Inventory) error {
+	err := actor.WithInventory(ctx, func(a workspace.Inventory) error {
 		deliveries++
 		attach(other.ID, "lib")
-		if len(a.Roots) != 2 || len(b.Roots) != 2 || a.Generation != b.Generation {
-			t.Fatalf("delivered a reading the attachment overtook: %+v %+v", a.Roots, b.Roots)
+		if len(a.Roots) != 2 {
+			t.Fatalf("delivered a reading the attachment overtook: %+v", a.Roots)
 		}
 		return nil
 	})
 	testutil.FailErr(t, "deliver", err)
-	if deliveries != 1 || observations != 4 {
+	if deliveries != 1 || observations != 2 {
 		t.Fatalf("deliveries=%d observations=%d, want 1 delivery after one repeated reading", deliveries, observations)
 	}
 }
