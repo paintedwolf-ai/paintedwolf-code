@@ -71,12 +71,13 @@ func (d *fakeDiff) DiffFromRef(_ context.Context, _, _, path string) (bool, erro
 }
 
 type fakeSourceRuns struct {
-	runs map[string][]workercompletion.WorkerInvocationReceipt
-	err  error
+	runs     map[string][]workercompletion.WorkerInvocationReceipt
+	declared string
+	err      error
 }
 
 func (s *fakeSourceRuns) WorkerJobChecks(_ context.Context, job *api.WorkerTask) (workercompletion.WorkerCompletionProof, error) {
-	declared := ""
+	declared := s.declared
 	proof := workercompletion.WorkerCompletionProof{DeclaredCommand: &declared}
 	return proof.WithJobSourceRuns(job.ID, nil, s.runs[job.ChildSessionID]), s.err
 }

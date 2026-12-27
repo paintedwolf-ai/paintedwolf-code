@@ -273,3 +273,44 @@ func TestRoundCriterionReadsTheSettledTranscriptWithoutSurveyingAgain(t *testing
 		t.Fatalf("settlement, delivery and closeout made %d surveys", surveys)
 	}
 }
+
+func TestRoundCriteriaSelectEachCommandFromSettledChecks(t *testing.T) {
+	env := newPlanEnv(t)
+	project := receipt("project", "go test ./...", evidence.GateVerdictPassed)
+	project.Cwd = "."
+	target := receipt("target", "go test ./pkg", evidence.GateVerdictPassed)
+	target.Cwd, target.Tool, target.IsCheck = ".", "command", true
+	env.source.declared = project.Command
+	env.source.runs = map[string][]workercompletion.WorkerInvocationReceipt{"child": {project, target}}
+	in := workerplan.DeliveryInput{
+		Job:    &api.WorkerTask{ID: "job", ChildSessionID: "child"},
+		Worker: workerrecords.Worker{Criteria: []string{"test:pass:" + project.Command, "test:pass:" + target.Command}},
+	}
+	evaluate := func(wantTarget bool) {
+		t.Helper()
+		proof, err := env.source.WorkerJobChecks(t.Context(), in.Job)
+		testutil.FailErr(t, "load job checks", err)
+		ids, comparable := proof.CheckIDs()
+		if !comparable || len(ids) != len(env.source.runs["child"]) {
+			t.Errorf("settled checks = %v, comparable = %v", ids, comparable)
+		}
+		in.ChangeReport = &api.WorkerChangeReport{SourceRevision: "rev", SourceRootDigest: "root", SettledCheckIds: ids}
+		proof = proof.WithSettledChecks(in.ChangeReport)
+		proof.Changed = &api.ChangedPathSummary{Files: 1}
+		status, _, refs := workercompletion.SourceEvidenceView(proof)
+		if status != workercompletion.EvidenceStatusSatisfied || len(refs) != 1 || refs[0] != project.ID {
+			t.Errorf("project validation = %v, refs = %v", status, refs)
+		}
+		out, err := env.svc.EvaluateCriteria(t.Context(), in)
+		testutil.FailErr(t, "evaluate both checks", err)
+		if len(out) != 2 || !out[0].Passed || out[1].Passed != wantTarget || (!wantTarget && out[1].Detail != "run_missing") {
+			t.Errorf("criteria = %+v", out)
+		}
+	}
+	evaluate(true)
+	retry := target
+	retry.ID, retry.CheckID = "retry", "retry"
+	retry.SourceRevision, retry.SourceRootDigest, retry.Verdict = "", "", api.SourceVerdictUnverifiable
+	env.source.runs["child"] = append(env.source.runs["child"], retry)
+	evaluate(false)
+}

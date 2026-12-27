@@ -34,6 +34,8 @@ import (
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
 	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/internal/workerlane"
+	"github.com/lycaon/lycaon/internal/workerplan"
+	"github.com/lycaon/lycaon/internal/workerplan/plantest"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -436,6 +438,8 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 		fault  string
 		checks string
 	}{
+		{api.WorkerStatusComplete, "", "unchanged without check"},
+		{api.WorkerStatusComplete, "", "unchanged with check"},
 		{api.WorkerStatusComplete, "", "none"},
 		{api.WorkerStatusComplete, "", "invocation"},
 		{api.WorkerStatusComplete, "", "ledger"},
@@ -505,6 +509,33 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 			}
 			wantIDs := []string{"first"}
 			switch tc.checks {
+			case "unchanged with check", "unchanged without check":
+				checked := tc.checks == "unchanged with check"
+				wantSurveys := 0
+				if checked {
+					record(task.ID)
+					wantSurveys = 1
+				}
+				f.settleForDelivery(t, task, tc.end)
+				got, ok := f.queue.reads.Get(task.ID)
+				if !ok || got.Result == nil || got.Result.ChangeReport == nil {
+					t.Fatalf("missing settlement: %+v", got)
+				}
+				report := got.Result.ChangeReport
+				if report.WorkspaceDirty || report.Changed != nil || len(report.ChangedPaths) != 0 || len(report.DiffStat) != 0 {
+					t.Fatalf("unchanged result retained edits: %+v", report)
+				}
+				deps := plantest.Deps(workerrecords.New(f.db))
+				deps.Checks = host.Verification
+				out, err := plantest.New(t, deps).EvaluateCriteria(ctx, workerplan.DeliveryInput{
+					Worker: workerrecords.Worker{Criteria: []string{"test:pass:check"}},
+					Job:    got, JobComplete: true, ChangeReport: report,
+				})
+				testutil.FailErr(t, "evaluate unchanged delivery", err)
+				if len(out) != 1 || out[0].Passed != checked || surveys != wantSurveys || len(report.SettledCheckIds) != wantSurveys {
+					t.Fatalf("checks: %+v, surveys=%d, report=%+v", out, surveys, report)
+				}
+				return
 			case "none", "other job":
 				wantIDs = nil
 				if tc.checks == "other job" {
