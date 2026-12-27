@@ -508,8 +508,17 @@ func TestSessionScopeRefusalFollowsDeclaredScope(t *testing.T) {
 }
 
 func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
-	for _, terminal := range []toolcontract.ProducerTerminal{toolcontract.ProducerCompleted, toolcontract.ProducerFailed, toolcontract.ProducerRefused} {
-		t.Run(string(terminal), func(t *testing.T) {
+	for _, scenario := range []struct {
+		terminal toolcontract.ProducerTerminal
+		code     policycode.Code
+	}{
+		{toolcontract.ProducerCompleted, policycode.Code{}},
+		{toolcontract.ProducerFailed, policycode.CommandOperandInvalid},
+		{toolcontract.ProducerRefused, policycode.CommandOperandInvalid},
+		{toolcontract.ProducerRefused, policycode.HttpRequestHostDenied},
+	} {
+		terminal := scenario.terminal
+		t.Run(string(terminal)+scenario.code.String(), func(t *testing.T) {
 			parent, tc := frameFixture(t)
 			classes, err := toolcontract.NewCommandEffects(toolcontract.CommandReadOnly)
 			testutil.FailErr(t, "compile read profile", err)
@@ -532,7 +541,10 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			if terminal == toolcontract.ProducerCompleted {
 				producer.Complete, producer.PublicationEligible = true, true
 			} else {
-				producer.Status, producer.StopCode = 2, policycode.CommandOperandInvalid
+				producer.Status, producer.StopCode = 2, scenario.code
+				if scenario.code == policycode.HttpRequestHostDenied {
+					producer.Status = 7
+				}
 				failure = &toolrejection.ToolReject{Code: producer.StopCode}
 			}
 			effect := NativeEffect{Operation: bound, Stage: toolcontract.ExecutionStage{ExecutionID: "child", OperationID: "read", Argv: []string{"cat", "input"}}, Arguments: map[string]any{"path": "input"}}
@@ -548,6 +560,12 @@ func TestNativeCapabilityDenialSurvivesProducerStop(t *testing.T) {
 			})
 			got, cause := executor.InvokeNative(t.Context(), frame, surface, stageMemory(t, 64<<20), nativeProgressFixture{store}, observer, effect, tc)
 			reject := toolrejection.AsToolReject(cause)
+			if scenario.code == policycode.HttpRequestHostDenied {
+				if got.Outcome().Control() != producer || got.Outcome().OutputPublishable() || reject == nil || reject.Code != scenario.code {
+					t.Fatalf("lost destination refusal: %+v, %v", got, cause)
+				}
+				return
+			}
 			if got.Producer != producer || !got.OwnerInvoked || got.Outcome().OutputPublishable() || got.HostStop.Code() != policycode.ApprovalDenied || reject == nil || reject.Code != policycode.ApprovalDenied {
 				t.Fatalf("lost host decision or changed producer: %+v, %v", got, cause)
 			}
