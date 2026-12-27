@@ -215,7 +215,7 @@ func (f *Folders) sessionID(id string) (string, error) {
 		return "", errors.New("session folders have no engine state root")
 	}
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) || strings.ContainsRune(id, 0) {
-		return "", fmt.Errorf("%w: %q", ErrInvalidSessionID, sessionID)
+		return "", fmt.Errorf("%w: %q", ErrInvalidSessionID, id)
 	}
 	return id, nil
 }
