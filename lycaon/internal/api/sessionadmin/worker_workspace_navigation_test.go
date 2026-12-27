@@ -432,7 +432,7 @@ func TestResolveNavigationFourKindsSameFileContent(t *testing.T) {
 	})
 	nav := &Navigation{Tasks: svcs.Tasks, Records: records, WorkerWorkspaces: ww, sourceWorkspace: &sourceapi.Workspace{}}
 	person := people.Person{ID: sess.OwnerPersonID}
-	ref := []wire.NavigationReference{{ID: "ref-shared", ProjectID: proj.ID, Path: "shared.txt", Status: wire.NavigationPending}}
+	ref := []wire.NavigationReference{{ID: "ref-shared", ProjectID: proj.ID, RootID: proj.Roots[0].ID, Path: "shared.txt", Status: wire.NavigationPending}}
 
 	cases := []struct {
 		name           string

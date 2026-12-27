@@ -22,6 +22,7 @@ import (
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/worker"
+	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workerroster"
@@ -626,6 +627,7 @@ func TestRosterWorkspaceStateReadFailureAndReleasedIsolatedReader(t *testing.T) 
 			},
 		})
 		svcs.Queue.Branches.SetWorkerWorkspaceManager(mgr)
+		svcs.Queue.Branches.SetWorkerLanes(&worker.WorkerLanes{Lanes: workerlane.New(mgr, f.records), Records: f.records})
 		f.source.Reader.Jobs = svcs.Tasks
 
 		childID := "child-prep-real"
