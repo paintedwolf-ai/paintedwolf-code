@@ -8,44 +8,180 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/db"
+	"github.com/lycaon/lycaon/internal/progress"
+	"github.com/lycaon/lycaon/internal/session/progressclosure"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workerops"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
-func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
+type pendingChecklist struct{}
+
+func (pendingChecklist) Snapshot(context.Context, string) (progress.Snapshot, error) {
+	return progress.Snapshot{Rows: []progress.Row{{State: progress.ProgressStatePending}}}, nil
+}
+
+type refusedRelease struct {
+	*fixture
+	err error
+}
+
+func (r refusedRelease) ReleaseAdmitted(context.Context, string) error { return r.err }
+
+func TestInstructChecklistFollowsCommitWhenReleaseFails(t *testing.T) {
 	f := newFixture(t)
+	ctx := t.Context()
 	f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
-	_, err := f.records.AdmitRound(t.Context(), f.coord, workerrecords.Op{ID: "admit-1"}, f.workerID, workerrecords.RoundSpec{
+	_, err := f.records.AdmitRound(ctx, f.coord, op("admit"), f.workerID, workerrecords.RoundSpec{
 		JobID: "job-1", ExecutionTarget: "local",
 	})
-	testutil.FailErr(t, "admit round 1", err)
+	testutil.FailErr(t, "admit round", err)
 	f.settle(t, "job-1", string(api.CompletionLegStatusComplete), "")
-
-	var signaled []string
-	f.svc.Accounted = func(_ string, jobIDs []string) {
-		signaled = append(signaled, jobIDs...)
-	}
+	checklist := progressclosure.New(f.records)
+	checklist.SetNames(f.records)
+	checklist.SetProgress(pendingChecklist{})
+	checklist.Arm(ctx, f.coord.SessionID, "job-1")
+	f.svc.Accounted = checklist.Release
+	stop := errors.New("refused release")
+	f.svc.Held = refusedRelease{f, stop}
 	in := workerops.Instruction{
 		Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
 	}
-	enqueue := func(_ context.Context, _ workerops.RoundJob) (string, string, error) {
-		f.job(t, "job-2", api.WorkerStatusHeld, "")
-		return "job-2", "local", nil
+	start := func(operation workerrecords.Op, jobID string) error {
+		_, err := f.svc.Instruct(ctx, f.coord, operation, in, func(context.Context, workerops.RoundJob) (string, string, error) {
+			f.job(t, jobID, api.WorkerStatusHeld, "")
+			return jobID, "local", nil
+		})
+		return err
 	}
-	first, err := f.svc.Instruct(t.Context(), f.coord, workerrecords.Op{ID: "inst-replay"}, in, enqueue)
-	testutil.FailErr(t, "first instruct", err)
-	if first.Accounted != "result-job-1" {
-		t.Fatalf("first receipt = %+v, want Accounted=result-job-1", first)
+	rollback := errors.New("refused commit")
+	broken := op("rollback")
+	broken.Hook = func(context.Context, *sql.Tx, any) error { return rollback }
+	if err := start(broken, "abandoned"); !errors.Is(err, rollback) {
+		t.Fatalf("rolled back instruction = %v", err)
 	}
-	replayed, err := f.svc.Instruct(t.Context(), f.coord, workerrecords.Op{ID: "inst-replay"}, in, enqueue)
-	testutil.FailErr(t, "replayed instruct", err)
-	if replayed.Accounted != "result-job-1" {
-		t.Fatalf("replayed receipt = %+v, want Accounted=result-job-1", replayed)
+	if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
+		t.Fatal("rollback released the checklist")
 	}
-	if !slices.Equal(signaled, []string{"job-1", "job-1"}) {
-		t.Fatalf("signaled = %v, want [job-1 job-1]", signaled)
+	for attempt := range 2 {
+		if err := start(op("commit"), "job-2"); !errors.Is(err, stop) {
+			t.Fatalf("release %d = %v", attempt, err)
+		}
+		if _, armed := checklist.Baseline(f.coord.SessionID); armed {
+			t.Errorf("committed instruction %d left the prior result outstanding", attempt)
+		}
+		if attempt == 0 {
+			checklist.Arm(ctx, f.coord.SessionID, "job-1")
+			if _, armed := checklist.Baseline(f.coord.SessionID); !armed {
+				t.Fatal("could not reproduce an interrupted checklist delivery")
+			}
+		}
+	}
+}
+
+func TestInstructReplaySignalsAccountedProgress(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		prior   string
+		claimed string
+	}{
+		{"interrupted after commit", "", "result-job-1"},
+		{"another operation accounted first", "earlier", ""},
+		{"accounting receipt already exists", "start:account", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := t.Context()
+			f.job(t, "job-1", api.WorkerStatusComplete, string(api.CompletionLegStatusComplete))
+			_, err := f.records.AdmitRound(ctx, f.coord, op("admit-1"), f.workerID, workerrecords.RoundSpec{
+				JobID: "job-1", ExecutionTarget: "local",
+			})
+			testutil.FailErr(t, "admit round 1", err)
+			f.settle(t, "job-1", string(api.CompletionLegStatusComplete), "")
+			checklist := progressclosure.New(f.records)
+			checklist.SetNames(f.records)
+			checklist.SetProgress(pendingChecklist{})
+			checklist.Arm(ctx, f.coord.SessionID, "job-1")
+
+			in := workerops.Instruction{
+				Worker: "surveyor", Instructions: "follow up", RoundCheck: workerops.RoundCheckExact, ExpectedRound: 1,
+			}
+			enqueue := func(context.Context, workerops.RoundJob) (string, string, error) {
+				if tc.prior != "" {
+					_, err := f.records.AccountResult(ctx, f.coord, op(tc.prior), "result-job-1")
+					testutil.FailErr(t, "account between read and start", err)
+				}
+				f.job(t, "job-2", api.WorkerStatusHeld, "")
+				return "job-2", "local", nil
+			}
+			// Leave the checklist untouched until the committed instruction is replayed.
+			first, err := f.svc.Instruct(ctx, f.coord, op("start"), in, enqueue)
+			testutil.FailErr(t, "start next round", err)
+			if first.Accounted != tc.claimed {
+				t.Fatalf("first receipt = %+v, want accounted %q", first, tc.claimed)
+			}
+			if baseline, armed := checklist.Baseline(f.coord.SessionID); !armed || !slices.Equal(baseline.JobIDs, []string{"job-1"}) {
+				t.Fatalf("before replay: %+v armed=%t", baseline, armed)
+			}
+			var signaled []string
+			f.svc.Accounted = func(session string, jobIDs []string) {
+				signaled = append(signaled, jobIDs...)
+				checklist.Release(session, jobIDs)
+			}
+			for attempt := range 2 {
+				replayed, err := f.svc.Instruct(ctx, f.coord, op("start"), in, enqueue)
+				testutil.FailErr(t, "replay instruction", err)
+				_, armed := checklist.Baseline(f.coord.SessionID)
+				if replayed != first || armed != (tc.claimed == "") {
+					t.Fatalf("replay %d: %+v, first %+v, armed=%t", attempt, replayed, first, armed)
+				}
+			}
+			var want []string
+			if tc.claimed != "" {
+				want = []string{"job-1", "job-1"}
+			}
+			if !slices.Equal(signaled, want) {
+				t.Fatalf("signaled %v, want %v", signaled, want)
+			}
+		})
+	}
+}
+
+func TestReplayingInstructionsKeepsTheRecordedWorkerAndProfile(t *testing.T) {
+	f := newFixture(t)
+	addWorker(t, f, "peer", "peer-child")
+	f.round(t, "job-1", "complete", "")
+	in := workerops.Instruction{Worker: "surveyor", Instructions: "follow up"}
+	start, err := f.instruct(t, "start", in, f.enqueue("job-2"))
+	testutil.FailErr(t, "start second round", err)
+	f.jobs["job-2"].Status = api.WorkerStatusRunning
+	queued, err := f.instruct(t, "append", in, f.enqueue("unused"))
+	testutil.FailErr(t, "append instruction", err)
+	if start.ChildSessionID != "child" || start.AgentType != "repo-researcher" || queued.JobID != start.JobID {
+		t.Fatalf("start=%+v queued=%+v", start, queued)
+	}
+	f.settle(t, "job-2", "complete", "")
+	next := in
+	next.AgentType = "implementer"
+	changed, err := f.instruct(t, "change", next, f.enqueue("job-3"))
+	testutil.FailErr(t, "change profile", err)
+	if changed.AgentType != next.AgentType {
+		t.Fatalf("new profile = %+v", changed)
+	}
+	for id, want := range map[string]workerops.Receipt{"start": start, "append": queued} {
+		got, err := f.instruct(t, id, in, f.enqueue("unexpected"))
+		testutil.FailErr(t, "replay after profile change", err)
+		if got != want {
+			t.Fatalf("%s replay=%+v, original=%+v", id, got, want)
+		}
+		releases, wakes := len(f.released), len(f.woken)
+		other := in
+		other.Worker = "peer"
+		_, err = f.instruct(t, id, other, f.enqueue("wrong-worker"))
+		if !errors.Is(err, workerrecords.ErrOperationConflict) || len(f.released) != releases || len(f.woken) != wakes || len(f.enqueued) != 2 {
+			t.Fatalf("%s for peer: %v released=%v woken=%v queued=%d", id, err, f.released, f.woken, len(f.enqueued))
+		}
 	}
 }
 
