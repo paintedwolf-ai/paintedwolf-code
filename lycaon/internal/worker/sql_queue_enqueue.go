@@ -311,6 +311,10 @@ func (q *SQLQueue) finalizeCanceled(ctx context.Context, jobID, reason string, r
 		})
 		if err == nil && !inspected && task.WorkspaceRoot != "" {
 			kept.held = q.Branches.keepWorkspace(ctx, task)
+			if needsRoundInspection(task) {
+				// Mandatory retention can run without surveying this round.
+				kept.changes.Err = errors.New("worker runtime settled without inspecting the round")
+			}
 		}
 		return err
 	}
