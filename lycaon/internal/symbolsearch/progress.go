@@ -41,7 +41,9 @@ func (p *Progress) RetainedFileDigests() map[projectsource.DeclarationFileKey]st
 // DropDeferredFiles discards retained matches for files whose revalidation was
 // deferred due to the validation byte/time budget WITHOUT prepending them to
 // pending, so forward continuation through later candidates is never starved.
-func (p *Progress) DropDeferredFiles(deferred map[projectsource.DeclarationFileKey]bool) {
+// It records the budget gap in the kept progress in the same step so later
+// resumed requests cannot report the shortened list as complete.
+func (p *Progress) DropDeferredFiles(deferred map[projectsource.DeclarationFileKey]bool, byteLimit int) {
 	if p == nil || len(deferred) == 0 {
 		return
 	}
@@ -57,6 +59,21 @@ func (p *Progress) DropDeferredFiles(deferred map[projectsource.DeclarationFileK
 	for key := range deferred {
 		delete(p.fileDigests, key)
 	}
+	count := len(deferred)
+	limit := byteLimit
+	for _, gap := range p.gaps {
+		if gap.Reason == projectsource.DeclarationSymbolBudget {
+			count += gap.Count
+			if limit == 0 {
+				limit = gap.Limit
+			}
+		}
+	}
+	p.gaps = mergeDeclarationGap(p.gaps, projectsource.DeclarationGap{
+		Reason: projectsource.DeclarationSymbolBudget,
+		Count:  count,
+		Limit:  limit,
+	})
 }
 
 // DropAndRequeueFiles surgically discards retained matches for files whose
@@ -309,6 +326,9 @@ func mergeDeclarationGap(gaps []projectsource.DeclarationGap, gap projectsource.
 	for i := range gaps {
 		if gaps[i].Reason == gap.Reason {
 			gaps[i].Count = max(gaps[i].Count, gap.Count)
+			if gaps[i].Limit == 0 && gap.Limit > 0 {
+				gaps[i].Limit = gap.Limit
+			}
 			return gaps
 		}
 	}
