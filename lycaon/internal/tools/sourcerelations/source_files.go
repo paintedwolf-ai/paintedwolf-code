@@ -19,6 +19,25 @@ const (
 )
 
 func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceFilesRow, []recordrelations.Incomplete, error) {
+	var rowWindows [][]string
+	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceFilesRow, []recordrelations.Incomplete, error) {
+		return b.fileRows(ctx, req, &rowWindows)
+	}, func(rows []recordrelations.SourceFilesRow, open map[string]bool) {
+		for i := range rows {
+			if i >= len(rowWindows) {
+				break
+			}
+			for _, wid := range rowWindows[i] {
+				if open[wid] {
+					rows[i].Settled = 0
+					break
+				}
+			}
+		}
+	})
+}
+
+func (b *rootBinder) fileRows(ctx context.Context, req recordrelations.Request, rowWindows *[][]string) ([]recordrelations.SourceFilesRow, []recordrelations.Incomplete, error) {
 	pathFilter, _ := req.Equal["path"].(string)
 	floor, known, err := b.sessionFloor(ctx)
 	if err != nil {
@@ -27,23 +46,22 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 	if !known {
 		return nil, []recordrelations.Incomplete{unrecorded(b.label())}, nil
 	}
-	before := b.settle(ctx)
 	effects, full, err := b.effectsAfter(ctx, floor)
 	if err != nil {
 		return nil, nil, err
 	}
-	openWin, gaps := b.windowGaps(before)
+	var gaps []recordrelations.Incomplete
 	if !full {
 		gaps = append(gaps, recordrelations.Incomplete{Reason: recordrelations.ReasonBudget, Subject: b.label(), Count: 1})
 	}
 
 	type fileAgg struct {
-		fileID  string
-		path    string
-		newest  sourceledger.Effect
-		oldest  sourceledger.Effect
-		count   int64
-		settled bool
+		fileID    string
+		path      string
+		newest    sourceledger.Effect
+		oldest    sourceledger.Effect
+		count     int64
+		windowIDs []string
 	}
 	byFile := make(map[string]*fileAgg, len(effects))
 	byPath := make(map[string]*fileAgg, len(effects))
@@ -65,20 +83,23 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 			// A file deleted from this path and made again is one changed path.
 			if later := byPath[relPath]; later != nil {
 				later.count++
+				if eff.CommandWindowID != "" {
+					later.windowIDs = append(later.windowIDs, eff.CommandWindowID)
+				}
 				byFile[eff.FileID] = later
 				continue
 			}
-			settled := true
-			if eff.CommandWindowID != "" && openWin[eff.CommandWindowID] {
-				settled = false
+			var windowIDs []string
+			if eff.CommandWindowID != "" {
+				windowIDs = []string{eff.CommandWindowID}
 			}
 			agg = &fileAgg{
-				fileID:  eff.FileID,
-				path:    relPath,
-				newest:  eff,
-				oldest:  eff,
-				count:   1,
-				settled: settled,
+				fileID:    eff.FileID,
+				path:      relPath,
+				newest:    eff,
+				oldest:    eff,
+				count:     1,
+				windowIDs: windowIDs,
 			}
 			byFile[eff.FileID] = agg
 			byPath[relPath] = agg
@@ -88,8 +109,8 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 			if eff.FileID == agg.fileID {
 				agg.oldest = eff
 			}
-			if eff.CommandWindowID != "" && openWin[eff.CommandWindowID] {
-				agg.settled = false
+			if eff.CommandWindowID != "" {
+				agg.windowIDs = append(agg.windowIDs, eff.CommandWindowID)
 			}
 		}
 	}
@@ -118,11 +139,12 @@ func (b *rootBinder) readSourceFiles(ctx context.Context, req recordrelations.Re
 		if err != nil {
 			return nil, nil, fmt.Errorf("source_files baseline: %w", err)
 		}
-		row, err := b.buildSourceFileRow(ctx, agg.fileID, agg.path, agg.newest, baseline, readable, agg.count, agg.settled)
+		row, err := b.buildSourceFileRow(ctx, agg.fileID, agg.path, agg.newest, baseline, readable, agg.count)
 		if err != nil {
 			return nil, nil, err
 		}
 		rows = append(rows, row)
+		*rowWindows = append(*rowWindows, agg.windowIDs)
 	}
 
 	comparedTree := b.cfg.WorkspaceKind == api.SourceWorkspaceKindWorker && b.cfg.History.Tree != nil
@@ -175,7 +197,6 @@ func (b *rootBinder) buildSourceFileRow(
 	baselineVID string,
 	readable func(string) bool,
 	count int64,
-	settled bool,
 ) (recordrelations.SourceFilesRow, error) {
 	branchStr := b.cfg.Branch.String()
 	var headVID, tipState, tipSHA string
@@ -204,10 +225,6 @@ func (b *rootBinder) buildSourceFileRow(
 	if readable(baselineRel) {
 		baselinePath = b.storedVersionPath(stored, baselineVID, baselineSelector, baselineRel)
 	}
-	settledInt := int64(0)
-	if settled {
-		settledInt = 1
-	}
 	return recordrelations.SourceFilesRow{
 		RootId:            b.cfg.Root.ID,
 		Path:              relPath,
@@ -222,7 +239,7 @@ func (b *rootBinder) buildSourceFileRow(
 		LastActor:         optString(string(newest.ActorClassFor(b.cfg.SessionID))),
 		ChangeCount:       count,
 		Unrecorded:        0,
-		Settled:           settledInt,
+		Settled:           1,
 	}, nil
 }
 
