@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/testdbseed"
@@ -76,6 +77,38 @@ func TestDeletingAChatRemovesScratchForItsWholeTree(t *testing.T) {
 	root.checkRemoved(t)
 	worker.checkRemoved(t)
 	other.checkKept(t)
+}
+
+func TestReclaimScratchProtectsActiveChatAcrossFolderSpellings(t *testing.T) {
+	for _, area := range []string{"output", "database", "all"} {
+		t.Run(area, func(t *testing.T) {
+			f := newScratchFixture(t)
+			active := f.saveChatScratch(t, f.root)
+			dirs, err := f.folders.DirectoriesFor(t.Context(), f.root.ID)
+			testutil.FailErr(t, "locate work areas", err)
+			upper := filepath.Join(filepath.Dir(dirs.Output), strings.ToUpper(filepath.Base(dirs.Output)))
+			if _, err := os.Stat(upper); os.IsNotExist(err) {
+				t.Skip("case-sensitive volume")
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			for kind, path := range map[string]string{"scratch": active.scratch, "output": dirs.Output, "database": active.database} {
+				if area == "all" || area == kind {
+					alias := filepath.Join(filepath.Dir(path), strings.ToUpper(filepath.Base(path)))
+					testutil.FailErr(t, "change folder case", os.Rename(path, alias))
+				}
+			}
+			turn := f.mgr.Runner.Execution.Prompt.Acquire(f.root.ID)
+			turn.Lock()
+			err = f.mgr.Runner.Execution.ReclaimScratch(t.Context())
+			turn.Unlock()
+			testutil.FailErr(t, "reclaim while active", err)
+			active.checkKept(t)
+			if _, err := os.Stat(dirs.Output); err != nil {
+				t.Fatalf("active output missing: %v", err)
+			}
+		})
+	}
 }
 
 func TestReclaimScratchKeepsChatsWithATurnInFlight(t *testing.T) {
