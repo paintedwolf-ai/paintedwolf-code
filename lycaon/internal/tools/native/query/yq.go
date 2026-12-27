@@ -153,9 +153,13 @@ func yqOption(inv *invocation, key, fallback string) string {
 // Explicit path syntax is a file identity before path authority is checked;
 // otherwise yq's existing regular-file rule distinguishes a bare filename
 // from an expression. Null input takes the first operand as an expression.
-func yqImplicitFile(ctx context.Context, paths *projectpaths.ProgramPaths, argv commandprogram.BoundArgv, operand string) bool {
+func yqImplicitFile(ctx context.Context, paths *projectpaths.ProgramPaths, argv commandprogram.BoundArgv, field commandprogram.Field) bool {
 	if _, nullInput := argv.Last("-n"); nullInput {
 		return false
+	}
+	operand := field.Value
+	if projectpaths.MissingDatabaseNamespace(field) || projectpaths.DatabaseAddress(paths, operand) {
+		return true
 	}
 	if filepath.IsAbs(operand) || strings.HasPrefix(operand, "./") || strings.HasPrefix(operand, "../") || operand == "@scratch" || strings.HasPrefix(operand, "@scratch/") {
 		return true

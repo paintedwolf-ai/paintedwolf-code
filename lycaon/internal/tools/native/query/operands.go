@@ -72,7 +72,7 @@ func yqOperands(ctx context.Context, argv commandprogram.BoundArgv, paths *proje
 			out.evaluateAll, operands = true, operands[1:]
 		}
 	}
-	if _, explicit := argv.Last("--expression"); !explicit && len(operands) > 0 && operands[0].Value != "-" && operands[0].ProcessSubstitution() == nil && !yqImplicitFile(ctx, paths, argv, operands[0].Value) {
+	if _, explicit := argv.Last("--expression"); !explicit && len(operands) > 0 && operands[0].Value != "-" && operands[0].ProcessSubstitution() == nil && !yqImplicitFile(ctx, paths, argv, operands[0]) {
 		out.query, operands = &operands[0], operands[1:]
 	}
 	out.files = operands
