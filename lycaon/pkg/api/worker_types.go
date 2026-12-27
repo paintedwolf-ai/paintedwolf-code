@@ -311,8 +311,8 @@ const (
 
 // WorkerSourceCall identifies the originating tool call for idempotent enqueue.
 type WorkerSourceCall struct {
-	ID         string
-	ArgsDigest string
+	ID         string `json:"-"`
+	ArgsDigest string `json:"-"`
 }
 
 // WorkerFolders pairs the physical branch with the installation that owns

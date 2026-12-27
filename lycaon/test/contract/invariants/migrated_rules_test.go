@@ -166,7 +166,7 @@ func (r *RegistrySummarizer) completeUtility() { r.beginLaneCall(); defer r.endL
 			result := invariants.Evaluate(invariantstest.Fixture(t, invariantstest.With(files, map[string]string{tc.file: changed})), check)
 			invariantstest.Expect(t, result, invariantstest.Violates, 1)
 			if tc.file == review {
-				invariantstest.ExpectSite(t, result.Violations, "internal/workflow/review/review.go", 5, "ReviewEvidence.StampEvidence")
+				invariantstest.ExpectSite(t, result.Violations, "internal/workflow/review/review.go", 4, "ReviewEvidence.StampEvidence")
 			}
 		})
 	}

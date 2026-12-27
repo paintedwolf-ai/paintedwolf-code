@@ -965,7 +965,7 @@ func TestSupersededPhaseWorkerKeepsChangesDecidable(t *testing.T) {
 						t.Fatal("expected cancel_requested_at to be set on running job at phase re-entry")
 					}
 					// The stopped running round settles through cancellation with its kept checkpoint.
-					won, err := h.svcs.Queue.store.CancelJob(ctx, jobID, &api.WorkerResult{Status: "canceled"}, "chk-"+jobID)
+					won, err := h.svcs.Queue.store.CancelJob(ctx, jobID, &api.WorkerResult{Status: "canceled"}, keptChanges{checkpointID: "chk-" + jobID})
 					testutil.FailErr(t, "CancelJob", err)
 					if !won {
 						t.Fatal("CancelJob did not commit")
