@@ -56,28 +56,11 @@ type observedRoot struct {
 // WithInventory holds the project's folder lock through fn, so no folder change
 // overlaps it. fn must not wait for a user, open the graph, or write to a pipe.
 func (d *databaseRegistry) WithInventory(ctx context.Context, fn func(workspace.Inventory) error) error {
-	return d.withInventories(ctx, []*databaseRegistry{d}, func(inv []workspace.Inventory) error { return fn(inv[0]) })
-}
-
-// WithPeer projects two actors' views of one project under one hold of its lock.
-func (d *databaseRegistry) WithPeer(ctx context.Context, other workspace.Registry, fn func(workspace.Inventory, workspace.Inventory) error) error {
-	peer, ok := other.(*databaseRegistry)
-	if !ok || peer.registry != d.registry || peer.scope.Project != d.scope.Project || peer.scope.Session != d.scope.Session {
+	r := d.registry
+	if r == nil || d.view == nil {
 		return workspace.ErrUnavailable
 	}
-	return d.withInventories(ctx, []*databaseRegistry{d, peer}, func(inv []workspace.Inventory) error { return fn(inv[0], inv[1]) })
-}
-
-// withInventories reads the store and the attached folders before taking the
-// lock. A folder change that commits meanwhile makes that reading old, so it is
-// read again; fn runs once, on a reading no change has overtaken.
-func (d *databaseRegistry) withInventories(ctx context.Context, actors []*databaseRegistry, fn func([]workspace.Inventory) error) error {
-	r := d.registry
-	for _, actor := range actors {
-		if r == nil || actor.view == nil {
-			return workspace.ErrUnavailable
-		}
-	}
+	// Observe before locking. Deliver only if no change overtook the read.
 	lock := r.folders.project(d.scope.Project)
 	for {
 		changes := lock.changes.Load()
@@ -85,11 +68,9 @@ func (d *databaseRegistry) withInventories(ctx context.Context, actors []*databa
 		if err != nil {
 			return err
 		}
-		observed := make([][]observedRoot, len(actors))
-		for i, actor := range actors {
-			if observed[i], err = actor.observe(ctx, p); err != nil {
-				return err
-			}
+		observed, err := d.observe(ctx, p)
+		if err != nil {
+			return err
 		}
 		current, err := func() (bool, error) {
 			lock.Lock()
@@ -97,15 +78,11 @@ func (d *databaseRegistry) withInventories(ctx context.Context, actors []*databa
 			if lock.changes.Load() != changes {
 				return false, nil
 			}
-			inventories := make([]workspace.Inventory, len(actors))
-			for i, actor := range actors {
-				inv, err := actor.inventory(p, observed[i])
-				if err != nil {
-					return true, err
-				}
-				inventories[i] = inv
+			inv, err := d.inventory(p, observed)
+			if err != nil {
+				return true, err
 			}
-			return true, fn(inventories)
+			return true, fn(inv)
 		}()
 		if current {
 			return err

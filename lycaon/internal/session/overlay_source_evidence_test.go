@@ -97,7 +97,7 @@ func TestBuildImplementSessionStateListsLedgerPendingOverlays(t *testing.T) {
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	t.Cleanup(mgr.BeginEngineShutdown)
 	q, qReads := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
@@ -145,7 +145,7 @@ func TestCompleteWriteWorkerThenHostCycleSelectsOverlayPromote(t *testing.T) {
 	mgr := session.NewHost(sessionStore, session.Models{Client: llm.NewMockProvider(&llm.MockConfig{}), Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, toolstest.NewRegistry())
 	t.Cleanup(mgr.BeginEngineShutdown)
 	q, qReads := workertest.OnDatabase(t, database, 4)
-	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	parent, err := sessionStore.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 	testutil.FailErr(t, "create parent", err)
 
@@ -401,7 +401,7 @@ func TestWorkerProjectionRepairsMissingDispatchResponse(t *testing.T) {
 			messages := store.NewSQL(database)
 			mgr := session.NewHost(messages, session.Models{Client: nil, Provider: nil, Limits: settings.DefaultSessionLimits(), Cost: nil}, nil)
 			queue, queueReads := workertest.OnDatabase(t, database, 2)
-			mgr.SetWorkerQueue(queueReads, queue, nil, queue.Branches)
+			mgr.SetWorkerQueue(queueReads, queue, queue.Branches)
 			parent, err := messages.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, testdbseed.DefaultProjectID)
 			testutil.FailErr(t, "create parent", err)
 			jobID, err := queue.Enqueue(ctx, api.WorkerTask{
@@ -686,7 +686,7 @@ func newObservationHost(t *testing.T) (*store.Repositories, *toolstest.Registry,
 	t.Cleanup(folders.CloseRecovery)
 	q, qReads := workertest.OnDatabase(t, database, 4)
 	q.Branches.SetWorkerWorkspaceManager(folders)
-	mgr.SetWorkerQueue(qReads, q, nil, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 
 	return sessionStore, reg, mgr, q, qReads
 }

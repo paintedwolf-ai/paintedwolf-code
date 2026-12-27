@@ -347,7 +347,7 @@ func TestImplementWorkerSummaryLoopWakesWithCompletingJobStillRunning(t *testing
 	wfMgr := workflow.NewManager(wfStore, store, manifestRegistry, nil)
 	services := worker.NewSQLServices(sqlDB, 4)
 	q, qReads := services.Queue, services.Tasks
-	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
@@ -423,7 +423,7 @@ func TestImplementWorkerCompleteFiresSingleLoopWake(t *testing.T) {
 	wfMgr := workflow.NewManager(wfStore, store, manifestRegistry, nil)
 	services := worker.NewSQLServices(sqlDB, 4)
 	q, qReads := services.Queue, services.Tasks
-	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
@@ -521,7 +521,7 @@ func TestImplementWorkerSummaryLoopWakesCoordinator(t *testing.T) {
 	wfMgr := workflow.NewManager(wfStore, store, manifestRegistry, nil)
 	services := worker.NewSQLServices(sqlDB, 4)
 	q, qReads := services.Queue, services.Tasks
-	mgr.SetWorkerQueue(qReads, q, services.Investigations, q.Branches)
+	mgr.SetWorkerQueue(qReads, q, q.Branches)
 	wireImplementConvergenceHooks(t, mgr, wfMgr, qReads)
 	mgr.SetWorkflowDomains(&session.WorkflowDomains{Runs: wfMgr.Store.Runs, Policy: wfMgr.Policy, Ambient: wfMgr.Ambient, Blueprints: wfMgr.Blueprints, Batch: wfMgr.Batch, Slash: wfMgr.Slash, Requests: wfMgr.Requests, Feedback: wfMgr.Feedback, Transcript: wfMgr.Transcript, Asks: wfMgr.Asks, Fanout: wfMgr.Fanout, Phases: wfMgr.Phases, Reports: wfMgr.Reports, Recovery: wfMgr.Recovery, Cleanup: wfMgr})
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
@@ -648,7 +648,7 @@ func TestImplementWorkerSummaryPartialSkipsLoopWake(t *testing.T) {
 	mgr.SetLoopWorkflowSource(&loopwake.WorkflowDomains{Runs: wfMgr.Store.Runs, Approvals: wfMgr.Policy, Obligations: wfMgr.Obligations})
 	services := worker.NewSQLServices(sqlDB, 4)
 	queue, queueReads := services.Queue, services.Tasks
-	mgr.SetWorkerQueue(queueReads, queue, services.Investigations, queue.Branches)
+	mgr.SetWorkerQueue(queueReads, queue, queue.Branches)
 
 	ctx := context.Background()
 	dir := t.TempDir()

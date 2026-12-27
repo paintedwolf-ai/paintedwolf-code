@@ -286,7 +286,7 @@ func TestRootDependentsInFlightWorkerAndBusySession(t *testing.T) {
 		WorkspacePath:   dir,
 		AgentType:       "implementer",
 		Status:          api.WorkerStatusRunning,
-	}}}, nil, nil, nil)
+	}}}, nil, nil)
 
 	sess, err := store.Sessions.Create(ctx, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, p.ID)
 	testutil.FailErr(t, "create session", err)

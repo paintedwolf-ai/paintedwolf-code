@@ -12,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/layeredfs/recovery"
 	"github.com/lycaon/lycaon/internal/prompts"
 	"github.com/lycaon/lycaon/internal/repoinfo"
-	"github.com/lycaon/lycaon/internal/session/workerresults"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/worker"
 	"github.com/lycaon/lycaon/internal/workercontext"
@@ -26,7 +25,6 @@ import (
 type Runtime struct {
 	Queue           *worker.SQLQueue
 	Tasks           *worker.TaskReads
-	Investigations  workerresults.InvestigationAssignments
 	Promotions      *worker.PromotionStore
 	Executor        *worker.LocalWorkerExecutor
 	Cancel          *worker.CancelService
@@ -67,7 +65,6 @@ func New(database *db.Store, outbox *eventoutbox.Outbox, workersCfg worker.Worke
 	return &Runtime{
 		Queue:          queue,
 		Tasks:          services.Tasks,
-		Investigations: services.Investigations,
 		Promotions:     services.Promotions,
 		Records:        records,
 		Topology:       workertopology.New(records, queue, services.Tasks),
