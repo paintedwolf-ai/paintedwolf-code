@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/session/workerworkspace"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -19,6 +22,7 @@ type stubWorkerSource struct {
 	records      []workerrecords.Worker
 	rounds       map[string][]workerrecords.Round
 	messages     map[string][]workerrecords.Message
+	touches      *workerworkspace.TouchLedger
 	reservations []api.BoardReservationEntry
 }
 
@@ -33,6 +37,13 @@ func (s *stubWorkerSource) WorkerRecords(_ context.Context, _ string) ([]workerr
 }
 func (s *stubWorkerSource) WorkerRounds(_ context.Context, workerID string) ([]workerrecords.Round, []workerrecords.Message, error) {
 	return s.rounds[workerID], s.messages[workerID], nil
+}
+func (s *stubWorkerSource) WorkerTouchedPaths(_ context.Context, jobID string) ([]layeredfs.QualifiedPath, bool, error) {
+	if s.touches == nil {
+		return nil, true, nil
+	}
+	paths, complete := s.touches.Lookup(jobID)
+	return paths, complete, nil
 }
 func (s *stubWorkerSource) Reservations(_ context.Context, _ string) ([]api.BoardReservationEntry, error) {
 	return s.reservations, nil
@@ -212,6 +223,10 @@ func TestPackBoardFieldTableParity(t *testing.T) {
 	if roundRows[1].ReplyTo == nil || *roundRows[1].ReplyTo != "[4]" {
 		t.Fatalf("singleton reply_to = %v, want \"[4]\"", roundRows[1].ReplyTo)
 	}
+	src.messages["w-01"][0].RoundOrdinal = 2
+	if _, _, err := readers.WorkerRounds(t.Context(), recordrelations.Request{Equal: map[string]any{"worker_id": "w-01"}}); err == nil {
+		t.Fatal("an unknown round was silently dropped")
+	}
 }
 
 // TestEachWorkerOnceSQLKeysetAndAttentionOrder pages and orders workers in SQL
@@ -345,5 +360,127 @@ func TestEachWorkerOnceSQLKeysetAndAttentionOrder(t *testing.T) {
 	}
 	if duplicates == 0 && len(offsetSeen) == 45 {
 		t.Fatal("control failed: SQL OFFSET paging over mutable attention order should duplicate or skip a moved worker")
+	}
+}
+
+func TestWorkerPathsTouchedByRoundDistinguishesUnchangedClearedAndRestarted(t *testing.T) {
+	ctx := t.Context()
+	touches := workerworkspace.NewTouchLedger()
+
+	// Round 1: began fresh, read src/only_read.go (never recorded in TouchLedger),
+	// and wrote 12 files (> board display cap).
+	touches.BeginJob("job-r1")
+	for i := 0; i < 12; i++ {
+		touches.RecordTouch("job-r1", layeredfs.QualifiedPath{RootID: "root-a", Rel: fmt.Sprintf("src/r1_%02d.go", i)}, nil, "")
+	}
+
+	// Round 2 (same worker): wrote two files including one with a trailing space.
+	touches.BeginJob("job-r2")
+	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/r2_only.go"}, nil, "")
+	touches.RecordTouch("job-r2", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/trailing "}, nil, "")
+
+	// Round 3: running round with zero writes -> empty, complete (no gap).
+	touches.BeginJob("job-r3-clean")
+
+	// Round 4: cleared round -> empty, incomplete (gap).
+	touches.BeginJob("job-r4-cleared")
+	touches.RecordTouch("job-r4-cleared", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/gone.go"}, nil, "")
+	touches.ClearJob("job-r4-cleared")
+
+	// Round 5: resumed under same job ID after restart (no BeginJob in this ledger),
+	// then writes a file -> returns known write AND reports a gap.
+	touches.RecordTouch("job-r5-restarted", layeredfs.QualifiedPath{RootID: "root-a", Rel: "src/after_restart.go"}, nil, "")
+
+	src := &stubWorkerSource{
+		workers: []api.BoardWorker{
+			{WorkerID: "w-1", Name: "scout", LatestJobID: "job-r2", ReadPaths: []string{"src/only_read.go"}},
+		},
+		tasks: []api.WorkerTask{
+			{ID: "job-r1", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r2", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r3-clean", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r4-cleared", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+			{ID: "job-r5-restarted", WorkerRecordID: "w-1", WorkspaceRootID: "root-a"},
+		},
+		touches: touches,
+	}
+
+	readers := &recordrelations.Readers{}
+	Bind(readers, Deps{
+		RootSessionID: "sess-1",
+		Workers:       src,
+	})
+	rows, gaps, err := readers.WorkerPaths(ctx, recordrelations.Request{})
+	if err != nil {
+		t.Fatalf("WorkerPaths: %v", err)
+	}
+
+	byTask := map[string][]string{}
+	for _, r := range rows {
+		if r.Kind == "read" {
+			t.Fatalf("unexpected kind=read row in worker_paths: %+v", r)
+		}
+		if r.Kind == "touched" {
+			byTask[r.TaskId] = append(byTask[r.TaskId], r.Path)
+		}
+	}
+	if len(byTask["job-r1"]) != 12 {
+		t.Fatalf("job-r1 touched paths = %d (%v), want all 12 written paths", len(byTask["job-r1"]), byTask["job-r1"])
+	}
+	if len(byTask["job-r2"]) != 2 || byTask["job-r2"][0] != "src/r2_only.go" || byTask["job-r2"][1] != "src/trailing " {
+		t.Fatalf("job-r2 touched paths = %q, want [\"src/r2_only.go\" \"src/trailing \"]", byTask["job-r2"])
+	}
+	if len(byTask["job-r3-clean"]) != 0 {
+		t.Fatalf("job-r3-clean touched paths = %v, want empty", byTask["job-r3-clean"])
+	}
+	if len(byTask["job-r4-cleared"]) != 0 {
+		t.Fatalf("job-r4-cleared touched paths = %v, want empty", byTask["job-r4-cleared"])
+	}
+	if len(byTask["job-r5-restarted"]) != 1 || byTask["job-r5-restarted"][0] != "src/after_restart.go" {
+		t.Fatalf("job-r5-restarted touched paths = %v, want [src/after_restart.go]", byTask["job-r5-restarted"])
+	}
+
+	gapSubjects := map[string]recordrelations.IncompleteReason{}
+	for _, g := range gaps {
+		gapSubjects[g.Subject] = g.Reason
+	}
+	if len(gapSubjects) != 2 || gapSubjects["job-r4-cleared"] != recordrelations.ReasonNotRetained || gapSubjects["job-r5-restarted"] != recordrelations.ReasonNotRetained {
+		t.Fatalf("gaps = %+v, want not_retained gaps only for job-r4-cleared and job-r5-restarted", gaps)
+	}
+}
+
+func TestWorkerTouchedPathsKeepTheirRootsAfterLabelsChange(t *testing.T) {
+	ledger := workerworkspace.NewTouchLedger()
+	ledger.BeginJob("job")
+	roots := []projectroot.RootRef{{ID: "a", Label: "first", IsPrimary: true}, {ID: "b", Label: "old"}}
+	for _, root := range roots {
+		ledger.RecordTouch("job", layeredfs.QualifiedPath{RootID: root.ID, Rel: "same.txt"}, roots, "a")
+	}
+	roots[1].Label = "new"
+	roots = append(roots, projectroot.RootRef{ID: "c", Label: "old"})
+	src := &stubWorkerSource{touches: ledger, tasks: []api.WorkerTask{{ID: "job", WorkspaceRootID: "a"}}}
+	for _, tc := range []struct {
+		reach map[string]bool
+		want  []string
+	}{
+		{nil, []string{"a", "b"}},
+		{map[string]bool{"b": true}, []string{"b"}},
+		{map[string]bool{"c": true}, nil},
+	} {
+		d := Deps{RootSessionID: "session", Workers: src, Roots: roots, VisibleRoots: tc.reach}
+		rows, gaps, err := d.readWorkerPaths(t.Context(), recordrelations.Request{})
+		if err != nil || (len(gaps) > 0) != (tc.reach != nil) {
+			t.Fatalf("reach %v gaps %+v error %v", tc.reach, gaps, err)
+		}
+		var got []string
+		for _, row := range rows {
+			if row.Path != "same.txt" || row.RootId == nil {
+				t.Fatalf("lost identity: %+v", row)
+			}
+			got = append(got, *row.RootId)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("reach %v got %v want %v", tc.reach, got, tc.want)
+		}
 	}
 }

@@ -96,7 +96,8 @@ type Source struct {
 }
 
 // Build returns the roster for a coordinator session, bounded to MaxRows.
-// Closed workers are left out; rows needing the coordinator come first.
+// Closed workers with nothing left to decide are left out; rows needing the
+// coordinator come first.
 func (s Source) Build(ctx context.Context, sessionID string) (Roster, error) {
 	rows, err := s.rows(ctx, sessionID)
 	if err != nil {
@@ -109,8 +110,8 @@ func (s Source) Build(ctx context.Context, sessionID string) (Roster, error) {
 	return out, nil
 }
 
-// Board returns every open worker in the session for the board, in roster
-// order.
+// Board returns every worker visible on the roster (every open worker plus
+// closed workers with decidable changes) in roster order.
 func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker, error) {
 	rows, err := s.rows(ctx, sessionID)
 	if err != nil {
@@ -141,8 +142,18 @@ func (s Source) Board(ctx context.Context, sessionID string) ([]api.BoardWorker,
 	return out, nil
 }
 
-// LatestResults maps the job of each open worker's latest result to the
-// worker's name and that result's handle.
+// listedOnRoster reports whether a worker stays visible to the coordinator:
+// every open worker, plus any closed worker whose derived view still admits a
+// change decision (open or shelved changes).
+func listedOnRoster(view workerstate.View) bool {
+	if view.State != workerstate.Closed {
+		return true
+	}
+	return view.Admits(workerstate.OpPromote) || view.Admits(workerstate.OpReject) || view.Admits(workerstate.OpShelve)
+}
+
+// LatestResults maps the job of each roster-visible worker's latest result to
+// the worker's name and that result's handle.
 func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string]overlayplan.LatestResult, error) {
 	actor := workerrecords.Actor{SessionID: sessionID, Role: workerrecords.RoleCoordinator, PrincipalID: sessionID}
 	workers, err := s.Reader.Records.Workers(ctx, actor)
@@ -155,7 +166,7 @@ func (s Source) LatestResults(ctx context.Context, sessionID string) (map[string
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if !listedOnRoster(snap.View) {
 			continue
 		}
 		if round, ok := snap.LatestResult(); ok {
@@ -177,7 +188,7 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 		if err != nil {
 			return nil, err
 		}
-		if snap.View.State == workerstate.Closed {
+		if !listedOnRoster(snap.View) {
 			continue
 		}
 		row, err := s.row(ctx, actor, snap)
@@ -201,7 +212,7 @@ func (s Source) rows(ctx context.Context, sessionID string) ([]Row, error) {
 // priority orders states by how much they need the coordinator.
 func priority(s workerstate.State) int {
 	order := []workerstate.State{
-		workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered,
+		workerstate.Asking, workerstate.Recovering, workerstate.Failed, workerstate.Delivered, workerstate.Closed,
 		workerstate.Working, workerstate.Waiting, workerstate.Planned, workerstate.Idle,
 	}
 	if i := slices.Index(order, s); i >= 0 {

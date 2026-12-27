@@ -3779,10 +3779,18 @@ type DatabasePlan struct {
 	// What became of each file, when some were not saved or it is not known whether they were.
 	Outcomes []DatabaseFileOutcome `json:"outcomes,omitempty"`
 	// What this caller can do with the proposal now. The review route refuses anything else.
-	AllowedActions []string         `json:"allowed_actions"`
-	Generation     int64            `json:"generation"`
-	ParameterCount int              `json:"parameter_count"`
-	Impacts        []DatabaseImpact `json:"impacts"`
+	AllowedActions []string `json:"allowed_actions"`
+	Generation     int64    `json:"generation"`
+	ParameterCount int      `json:"parameter_count"`
+	// Chat session of the command that asked.
+	SessionID string `json:"session_id,omitempty"`
+	// Transcript message of the command that asked.
+	MessageID string `json:"message_id,omitempty"`
+	// Tool call of the command that asked.
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	// SQL statement to review when it is not visible in the command itself.
+	Statement string           `json:"statement,omitempty"`
+	Impacts   []DatabaseImpact `json:"impacts"`
 }
 
 // MarshalJSON encodes each required array or map that is nil as empty.
@@ -6229,7 +6237,7 @@ type LocalDataBucketStatus struct {
 	Rebuildable bool `json:"rebuildable"`
 	// Best-effort on-disk size; may be omitted when unknown
 	Bytes int64 `json:"bytes,omitempty"`
-	// Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+	// Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
 	UnavailableEntries int64 `json:"unavailable_entries,omitempty"`
 }
 

@@ -14,13 +14,9 @@ import (
 )
 
 func (b *rootBinder) readSourceDiff(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
-	before := b.settle(ctx)
-	rows, gaps, err := b.diffRows(ctx, req)
-	if err != nil {
-		return nil, nil, err
-	}
-	_, open := b.windowGaps(before)
-	return rows, append(gaps, open...), nil
+	return readWithWindowGaps(ctx, b, func() ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {
+		return b.diffRows(ctx, req)
+	}, nil)
 }
 
 func (b *rootBinder) diffRows(ctx context.Context, req recordrelations.Request) ([]recordrelations.SourceDiffRow, []recordrelations.Incomplete, error) {

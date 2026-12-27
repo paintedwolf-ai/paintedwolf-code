@@ -19,10 +19,7 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
+	gaps := r.shallowGaps(state, repo)
 	if state == gitstate.RepoUnreadable || r.cfg.ViewUnavailable {
 		if r.cfg.ViewUnavailable && len(gaps) == 0 {
 			gaps = append(gaps, recordrelations.Incomplete{
@@ -106,20 +103,26 @@ func (r *Reader) Status(ctx context.Context, req recordrelations.Request) ([]rec
 		if hasPathFilter && mapped != pathFilter {
 			continue
 		}
-		if _, exists := byPath[mapped]; !exists && len(byPath) >= r.cfg.MaxStatusEntries {
+		existing, exists := byPath[mapped]
+		if !exists && len(byPath) >= r.cfg.MaxStatusEntries {
 			return nil, nil, ErrWorkBudget
 		}
 		var hasDraft int64
 		if drafts[mapped] {
 			hasDraft = 1
 		}
-		byPath[mapped] = recordrelations.GitStatusRow{
+		row := recordrelations.GitStatusRow{
 			RootId:         r.cfg.RootID,
 			Path:           mapped,
 			IndexStatus:    entry.indexStatus,
 			WorktreeStatus: entry.worktreeStatus,
 			HasEditorDraft: hasDraft,
 		}
+		if exists {
+			row.IndexStatus = mergeStatusField(existing.IndexStatus, row.IndexStatus)
+			row.WorktreeStatus = mergeStatusField(existing.WorktreeStatus, row.WorktreeStatus)
+		}
+		byPath[mapped] = row
 	}
 
 	for draftPath := range drafts {
@@ -200,4 +203,21 @@ func statusChar(b byte) string {
 		return ""
 	}
 	return string(b)
+}
+
+// mergeStatusField joins two status letters for the same column when Git emits
+// paired porcelain records for one path (for example "D " followed by "??").
+func mergeStatusField(existing, incoming string) string {
+	switch {
+	case existing == "":
+		return incoming
+	case incoming == "":
+		return existing
+	case existing == "?" || existing == "!":
+		return incoming
+	case incoming == "?" || incoming == "!":
+		return existing
+	default:
+		return incoming
+	}
 }

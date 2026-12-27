@@ -236,16 +236,21 @@ func within(command commandsurface.CommandNode) []commandsurface.Statement {
 	case commandsurface.Conditional:
 		return undecided(&c)
 	case commandsurface.CaseStatement:
-		var bodies []commandsurface.Statement
-		for _, item := range c.Items {
-			bodies = append(bodies, item.Body...)
-		}
-		return bodies
+		return caseBodies(c.Items)
 	}
 	return nil
 }
 
-// undecided lists a conditional's statements from branch on.
+// caseBodies keeps arm order so each miss can drop its body from the front.
+func caseBodies(items []commandsurface.CaseItem) []commandsurface.Statement {
+	var bodies []commandsurface.Statement
+	for _, item := range items {
+		bodies = append(bodies, item.Body...)
+	}
+	return bodies
+}
+
+// undecided places each condition before its body so a false branch drops both together.
 func undecided(branch *commandsurface.Conditional) []commandsurface.Statement {
 	var out []commandsurface.Statement
 	for ; branch != nil; branch = branch.Else {

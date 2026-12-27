@@ -9732,6 +9732,20 @@ export interface components {
             /** Format: int64 */
             generation: number;
             parameter_count: number;
+            /**
+             * Format: uuid
+             * @description Chat session of the command that asked.
+             */
+            session_id?: string;
+            /**
+             * Format: uuid
+             * @description Transcript message of the command that asked.
+             */
+            message_id?: string;
+            /** @description Tool call of the command that asked. */
+            tool_call_id?: string;
+            /** @description SQL statement to review when it is not visible in the command itself. */
+            statement?: string;
             impacts: components["schemas"]["DatabaseImpact"][];
         };
         /**
@@ -18470,7 +18484,7 @@ export interface components {
             bytes?: number;
             /**
              * Format: int64
-             * @description Recorded entries on a volume that is absent right now; not in bytes, and left alone by clearing
+             * @description Recorded entries on an absent volume or whose folder cannot be measured right now; not in bytes, and left alone by clearing
              */
             unavailable_entries?: number;
         };

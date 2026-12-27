@@ -21,10 +21,7 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 	if state == gitstate.RepoAbsent {
 		return nil, nil, nil
 	}
-	gaps, err := r.shallowGaps(ctx, state, repo)
-	if err != nil {
-		return nil, nil, err
-	}
+	gaps := r.shallowGaps(state, repo)
 	if state == gitstate.RepoUnreadable {
 		return nil, gaps, nil
 	}
@@ -76,6 +73,10 @@ func (r *Reader) Refs(ctx context.Context, req recordrelations.Request) ([]recor
 			return nil, gaps, nil
 		}
 		args = append(args, nameFilter)
+	} else {
+		for _, ns := range refNamespaces {
+			args = append(args, strings.TrimSuffix(ns.prefix, "/"))
+		}
 	}
 
 	out, code, err := r.runBounded(ctx, repo.Root, args)
@@ -175,17 +176,22 @@ func parseForEachRefZ(rootID string, raw []byte, view actorView) ([]recordrelati
 	return rows, false
 }
 
+var refNamespaces = []struct {
+	prefix string
+	kind   string
+}{
+	{prefix: "refs/heads/", kind: "branch"},
+	{prefix: "refs/remotes/", kind: "remote"},
+	{prefix: "refs/tags/", kind: "tag"},
+}
+
 func refKind(name string) (string, bool) {
-	switch {
-	case strings.HasPrefix(name, "refs/heads/"):
-		return "branch", true
-	case strings.HasPrefix(name, "refs/remotes/"):
-		return "remote", true
-	case strings.HasPrefix(name, "refs/tags/"):
-		return "tag", true
-	default:
-		return "", false
+	for _, ns := range refNamespaces {
+		if strings.HasPrefix(name, ns.prefix) {
+			return ns.kind, true
+		}
 	}
+	return "", false
 }
 
 func isSafeRefPattern(name string) bool {

@@ -215,3 +215,63 @@ func TestSQLStore_RecentCursorPagesFiftyFindingsAndReadsByID(t *testing.T) {
 		t.Fatalf("get missing finding err=%v, want ErrNotFound", err)
 	}
 }
+
+func TestSQLStore_UnboundedListRecentAndSessionNamesPathBeyondOnePage(t *testing.T) {
+	store := newFindingsStore(t, "/proj")
+	const total = 250
+	for i := 1; i <= total; i++ {
+		ref := ""
+		switch i {
+		case 1:
+			ref = "oldest/early.go"
+		case total:
+			ref = "newest/late.go"
+		}
+		appendFinding(t, store, "/proj", "worker", fmt.Sprintf("finding-%03d", i), ref)
+	}
+
+	all := listFindings(t, store, "/proj", 0)
+	if len(all) != total {
+		t.Fatalf("List(0) returned %d findings, want %d", len(all), total)
+	}
+	if all[0].ID != 1 || all[0].Summary != "finding-001" || all[total-1].ID != total {
+		t.Fatalf("List(0) bounds = first %+v last %+v", all[0], all[total-1])
+	}
+
+	recentAll, cursor := recentFindings(t, store, "/proj", "", 0, 0, time.Time{})
+	if len(recentAll) != total || cursor != total {
+		t.Fatalf("Recent(limit=0) returned %d findings cursor=%d, want %d", len(recentAll), cursor, total)
+	}
+
+	newestFive := listFindings(t, store, "/proj", 5)
+	if len(newestFive) != 5 || newestFive[0].ID != total-4 || newestFive[4].ID != total {
+		t.Fatalf("List(5) = %+v", newestFive)
+	}
+
+	hasOldest, err := findings.SessionNamesPath(t.Context(), store, "/proj", "oldest/early.go")
+	testutil.FailErr(t, "check oldest path", err)
+	if !hasOldest {
+		t.Fatal("SessionNamesPath missed path on oldest finding beyond one page")
+	}
+	hasNewest, err := findings.SessionNamesPath(t.Context(), store, "/proj", "newest/late.go")
+	testutil.FailErr(t, "check newest path", err)
+	if !hasNewest {
+		t.Fatal("SessionNamesPath missed path on newest finding")
+	}
+	hasMissing, err := findings.SessionNamesPath(t.Context(), store, "/proj", "missing/file.go")
+	testutil.FailErr(t, "check missing path", err)
+	if hasMissing {
+		t.Fatal("SessionNamesPath reported match for missing path")
+	}
+
+	seq, ok := findings.ParseFindingID("/proj", findings.FormatFindingID("/proj", 1))
+	if !ok || seq != 1 {
+		t.Fatalf("ParseFindingID valid = (%d, %v), want (1, true)", seq, ok)
+	}
+	if _, ok := findings.ParseFindingID("/proj", "/other:1"); ok {
+		t.Fatal("ParseFindingID accepted mismatched session prefix")
+	}
+	if _, ok := findings.ParseFindingID("/proj", "/proj:0"); ok {
+		t.Fatal("ParseFindingID accepted non-positive sequence")
+	}
+}

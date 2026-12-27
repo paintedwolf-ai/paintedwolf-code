@@ -13,6 +13,20 @@ import (
 // TransitionActorHost advances a run without a person or coordinator asking.
 const TransitionActorHost = "host"
 
+// IsEvaluationError reports whether the refusal reason means the transition
+// could not be evaluated (rather than being held on a known unmet condition).
+func (r TransitionReason) IsEvaluationError() bool {
+	switch r {
+	case ReasonEvaluationFailed, ReasonManifestUnavailable, ReasonScaffoldUnavailable:
+		return true
+	case ReasonNotRunnable, ReasonAskPhaseRestricted, ReasonPendingInput, ReasonGateUnmet,
+		ReasonChildGateUnmet, ReasonTargetEntryUnmet, ReasonObligationHeld,
+		ReasonHumanApprovalPending, ReasonChildRunOpen, ReasonTargetNotFound:
+		return false
+	}
+	return false
+}
+
 // State is the check state the reason gives.
 func (r TransitionReason) State() CheckState {
 	switch r {

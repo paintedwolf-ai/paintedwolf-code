@@ -61,11 +61,15 @@ func buildPythonRoots(ctx context.Context, boundary *sandbox.Boundary, tc tools.
 // folder when a guest first reads it.
 func versionFileMaterializer(boundary *sandbox.Boundary, tc tools.ToolContext) func(context.Context, string) error {
 	return func(ctx context.Context, rel string) error {
-		if !strings.HasPrefix(rel, "versions/") {
+		_, cleanRel, kind := sourcerelations.ClassifyVersionPath(rel)
+		if kind == sourcerelations.VersionPathOutside {
 			return nil
 		}
+		if kind == sourcerelations.VersionPathReserved {
+			return fs.ErrNotExist
+		}
 		auth := sourcerelations.ResolveVersionAuthority(ctx, boundary, tc)
-		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, tc.Host.SessionOutputDir, rel)
+		_, _, err := sourcerelations.MaterializeVersionFile(ctx, tc, auth, tc.Host.SessionOutputDir, cleanRel)
 		var refused *toolrejection.ToolReject
 		if errors.As(err, &refused) {
 			return fmt.Errorf("%w: %w", fs.ErrPermission, err)
