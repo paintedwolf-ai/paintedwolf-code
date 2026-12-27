@@ -14,6 +14,37 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+// Read a real file on the transaction that the history query will use.
+// This lets a writer commit between reads without changing the ledger.
+type snapshotAfterHead struct {
+	db.Handle
+	after func(context.Context) error
+}
+
+func (s snapshotAfterHead) BeginReadTx(ctx context.Context) (*sql.Tx, error) {
+	tx, err := db.BeginReadSnapshot(ctx, s.Handle)
+	if err != nil {
+		return nil, err
+	}
+	_, err = db.New(tx).GetSourceBranchHeadByPath(ctx, db.GetSourceBranchHeadByPathParams{
+		ProjectID: "p1", BranchID: sourcebranch.Trunk.String(), RootID: "r1", Path: "a.txt",
+	})
+	if err == nil {
+		err = s.after(ctx)
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
+func historyAfterHead(store *Store, after func(context.Context) error) *History {
+	reader := *store.History
+	reader.sqlDB = snapshotAfterHead{Handle: store.sqlDB, after: after}
+	return &reader
+}
+
 func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.T) {
 	store, ctx := openLedger(t)
 	mustRecord(t, store, ctx, RecordInput{
@@ -22,54 +53,39 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 		Op:             api.SourceChangeOpCreate,
 		Origin:         api.SourceChangeOriginUser,
 		OperationID:    "op-1",
+		ActorLabel:     "original-author",
 		After:          []byte("line1\n"),
 	})
 
-	hookFired := false
-	writeErrCh := make(chan error, 1)
-	store.History.readSnapshotHook = func(stage string) {
-		if stage != "after_revision" || hookFired {
-			return
+	reader := historyAfterHead(store, func(ctx context.Context) error {
+		err := store.Record(ctx, RecordInput{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      "s-concurrent",
+			OperationID:    "op-2",
+			Before:         []byte("line1\n"),
+			After:          []byte("line1\nline2\n"),
+		})
+		if err == nil {
+			_, err = store.History.sqlDB.ExecContext(ctx, `UPDATE source_operations SET actor_label = 'mutated-after-snapshot' WHERE project_id = 'p1'`)
 		}
-		hookFired = true
-		go func() {
-			err := store.Record(ctx, RecordInput{
-				RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
-				ProjectID:      "p1",
-				Op:             api.SourceChangeOpWrite,
-				Origin:         api.SourceChangeOriginAgent,
-				SessionID:      "s-concurrent",
-				OperationID:    "op-2",
-				Before:         []byte("line1\n"),
-				After:          []byte("line1\nline2\n"),
-			})
-			if err == nil {
-				_, err = store.History.sqlDB.ExecContext(ctx, `UPDATE source_operations SET actor_label = 'mutated-after-snapshot' WHERE project_id = 'p1'`)
-			}
-			writeErrCh <- err
-		}()
-		if err := <-writeErrCh; err != nil {
-			t.Errorf("concurrent write while QueryRootEffects open: %v", err)
-		}
-	}
-	defer func() { store.History.readSnapshotHook = nil }()
+		return err
+	})
 
-	snap, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
+	snap, err := reader.QueryRootEffects(ctx, RootEffectsQuery{
 		ProjectID: "p1",
 		Branch:    sourcebranch.Trunk,
 		RootID:    "r1",
 	})
 	testutil.FailErr(t, "QueryRootEffects", err)
-	if !hookFired {
-		t.Fatal("readSnapshotHook never fired")
-	}
 	if len(snap.Effects) != 1 || snap.Effects[0].Op != api.SourceChangeOpCreate || snap.Effects[0].Origin != api.SourceChangeOriginUser {
 		t.Fatalf("snapshot saw effects %+v, want only the initial user create", snap.Effects)
 	}
-	for _, c := range snap.Effects[0].Contributors {
-		if c.ActorLabel == "mutated-after-snapshot" {
-			t.Fatalf("snapshot saw post-snapshot author mutation: %+v", snap.Effects[0].Contributors)
-		}
+	contributors := snap.Effects[0].Contributors
+	if len(contributors) != 1 || contributors[0].Origin != api.SourceChangeOriginUser || contributors[0].ActorLabel != "original-author" {
+		t.Fatalf("snapshot contributors = %+v, want the original user", contributors)
 	}
 
 	after, err := store.History.QueryRootEffects(ctx, RootEffectsQuery{
@@ -81,7 +97,10 @@ func TestQueryRootEffectsReadSnapshotAllowsConcurrentWriteAndHidesIt(t *testing.
 	if len(after.Effects) != 2 {
 		t.Fatalf("post-write snapshot saw %d effects, want 2", len(after.Effects))
 	}
-	if len(after.Effects[0].Contributors) == 0 || after.Effects[0].Contributors[0].ActorLabel != "mutated-after-snapshot" {
+	if snap.Ordinal < snap.Effects[0].Ordinal || snap.Ordinal >= after.Effects[1].Ordinal {
+		t.Fatalf("snapshot revision %d does not separate effects %d and %d", snap.Ordinal, snap.Effects[0].Ordinal, after.Effects[1].Ordinal)
+	}
+	if len(after.Effects[0].Contributors) != 1 || after.Effects[0].Contributors[0].ActorLabel != "mutated-after-snapshot" {
 		t.Fatalf("post-write snapshot contributors = %+v, want mutated-after-snapshot", after.Effects[0].Contributors)
 	}
 }
@@ -102,49 +121,32 @@ func TestAttributionReadSnapshotConsistentAcrossConcurrentWrite(t *testing.T) {
 			testutil.FailErr(t, "resolve v1 head", err)
 			v1VersionID := v1Head.VersionID
 
-			hookFired := false
-			store.History.readSnapshotHook = func(stage string) {
-				if stage != "after_head" || hookFired {
-					return
-				}
-				hookFired = true
-				done := make(chan error, 1)
-				go func() {
-					err := store.Record(context.Background(), RecordInput{
-						RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
-						ProjectID:      "p1",
-						Op:             api.SourceChangeOpWrite,
-						Origin:         api.SourceChangeOriginAgent,
-						SessionID:      "s-next",
-						OperationID:    "op-v2",
-						Before:         []byte("alpha\n"),
-						After:          []byte("beta\n"),
-					})
-					done <- err
-				}()
-				if err := <-done; err != nil {
-					t.Errorf("concurrent write during %s: %v", mode, err)
-				}
-			}
+			reader := historyAfterHead(store, func(ctx context.Context) error {
+				return store.Record(ctx, RecordInput{
+					RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt"},
+					ProjectID:      "p1",
+					Op:             api.SourceChangeOpWrite,
+					Origin:         api.SourceChangeOriginAgent,
+					SessionID:      "s-next",
+					OperationID:    "op-v2",
+					Before:         []byte("alpha\n"),
+					After:          []byte("beta\n"),
+				})
+			})
 
 			var (
 				res   AttributionResult
 				known bool
 			)
 			if mode == "VersionAttribution" {
-				res, known, err = store.History.VersionAttribution(ctx, "p1", v1VersionID)
+				res, known, err = reader.VersionAttribution(ctx, "p1", v1VersionID)
 				testutil.FailErr(t, "VersionAttribution", err)
 				if !known {
 					t.Fatal("VersionAttribution returned known=false while v1 was head in snapshot")
 				}
 			} else {
-				res, err = store.History.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+				res, err = reader.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
 				testutil.FailErr(t, "QueryAttribution", err)
-			}
-			store.History.readSnapshotHook = nil
-
-			if !hookFired {
-				t.Fatal("after_head hook never fired")
 			}
 			if res.VersionID != v1VersionID {
 				t.Fatalf("%s returned version %q, want %q", mode, res.VersionID, v1VersionID)
@@ -212,47 +214,70 @@ func assertSavedAgentLine(t *testing.T, res AttributionResult) {
 	t.Fatalf("missing agent attribution on line 2: %+v", res.Intervals)
 }
 
+func readerPoolSize(t *testing.T, store *Store) int {
+	t.Helper()
+	database, ok := store.sqlDB.(*db.Store)
+	if !ok {
+		t.Fatalf("expected a pooled ledger fixture, got %T", store.sqlDB)
+	}
+	size := database.Stats().Reader.MaxOpenConnections
+	if size <= 0 {
+		t.Fatalf("expected a bounded reader pool, got %d", size)
+	}
+	return size
+}
+
+func holdAllButOneReader(t *testing.T, ctx context.Context, store *Store) {
+	t.Helper()
+	for range readerPoolSize(t, store) - 1 {
+		tx, err := db.BeginReadSnapshot(ctx, store.sqlDB)
+		testutil.FailErr(t, "hold reader snapshot", err)
+		t.Cleanup(func() { _ = tx.Rollback() })
+	}
+}
+
 func TestQueryAttributionSavedTextNeverDeadlocksReaderPool(t *testing.T) {
 	store, _ := seedSavedTextAttribution(t)
-	const (
-		poolSize = 8
-		callers  = 12
-	)
+	poolSize := readerPoolSize(t, store)
+	callers := poolSize + max(1, poolSize/2)
 
-	var arrived atomic.Int32
+	var arrived atomic.Int64
 	release := make(chan struct{})
-	store.History.readSnapshotHook = func(stage string) {
-		if stage != "after_head" {
-			return
-		}
-		if arrived.Add(1) == poolSize {
+	reader := historyAfterHead(store, func(ctx context.Context) error {
+		if arrived.Add(1) == int64(poolSize) {
 			close(release)
 		}
-		<-release
-	}
-	defer func() { store.History.readSnapshotHook = nil }()
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
 
 	callCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
+	type result struct {
+		attribution AttributionResult
+		err         error
+	}
+	results := make(chan result, callers)
 	var wg sync.WaitGroup
-	errs := make(chan error, callers)
 	for range callers {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			res, err := store.History.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", "a.txt")
-			if err != nil {
-				errs <- err
-				return
-			}
-			assertSavedAgentLine(t, res)
-		}()
+		wg.Go(func() {
+			res, err := reader.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", "a.txt")
+			results <- result{res, err}
+		})
 	}
 	wg.Wait()
-	close(errs)
-	for err := range errs {
-		t.Fatalf("concurrent QueryAttribution with saved text failed: %v", err)
+	close(results)
+	for res := range results {
+		testutil.FailErr(t, "concurrent QueryAttribution with saved text", res.err)
+		assertSavedAgentLine(t, res.attribution)
+	}
+	if got := arrived.Load(); got != int64(callers) {
+		t.Fatalf("opened %d read transactions, want %d", got, callers)
 	}
 }
 
@@ -261,20 +286,115 @@ func TestQueryAttributionSavedTextWithSingleFreeConnection(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 
-	const holdCount = 7 // readerOpenConns (8) - 1
-	held := make([]*sql.Tx, 0, holdCount)
-	defer func() {
-		for _, tx := range held {
-			_ = tx.Rollback()
-		}
-	}()
-	for range holdCount {
-		tx, err := db.BeginReadSnapshot(ctx, store.sqlDB)
-		testutil.FailErr(t, "hold reader snapshot", err)
-		held = append(held, tx)
-	}
-
+	holdAllButOneReader(t, ctx, store)
 	res, err := store.History.QueryAttribution(ctx, "p1", sourcebranch.Trunk, "r1", "a.txt")
 	testutil.FailErr(t, "QueryAttribution with single free reader connection", err)
 	assertSavedAgentLine(t, res)
+}
+
+func TestReadViewConsistentSnapshotAndSingleConnection(t *testing.T) {
+	store, ctx := openLedger(t)
+	testutil.FailErr(t, "seed two files", store.RecordBatch(ctx, []RecordInput{
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    "op-seed",
+			After:          []byte("a1\n"),
+		},
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "b.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpCreate,
+			Origin:         api.SourceChangeOriginUser,
+			OperationID:    "op-seed",
+			After:          []byte("b1\n"),
+		},
+	}))
+
+	callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	holdAllButOneReader(t, callCtx, store)
+	rv, err := store.History.OpenReadView(callCtx)
+	testutil.FailErr(t, "OpenReadView", err)
+	defer func() { _ = rv.Close() }()
+
+	// Nested OpenReadView reuses the same snapshot without taking a second connection.
+	nested, err := rv.History.OpenReadView(callCtx)
+	testutil.FailErr(t, "nested OpenReadView", err)
+	testutil.FailErr(t, "close nested ReadView", nested.Close())
+
+	paths, err := rv.History.PresentFiles(callCtx, "p1", sourcebranch.Trunk, "r1")
+	testutil.FailErr(t, "PresentFiles in ReadView", err)
+	if len(paths) != 2 {
+		t.Fatalf("PresentFiles = %v, want 2 files", paths)
+	}
+
+	// Commit a two-file update while the ReadView is open.
+	testutil.FailErr(t, "concurrent two-file write", store.RecordBatch(callCtx, []RecordInput{
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "a.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      "s-next",
+			OperationID:    "op-update",
+			Before:         []byte("a1\n"),
+			After:          []byte("a1\na2\n"),
+		},
+		{
+			RecordLocation: RecordLocation{RootID: "r1", Path: "b.txt", EntryKind: EntryKindFile},
+			ProjectID:      "p1",
+			Op:             api.SourceChangeOpWrite,
+			Origin:         api.SourceChangeOriginAgent,
+			SessionID:      "s-next",
+			OperationID:    "op-update",
+			Before:         []byte("b1\n"),
+			After:          []byte("b1\nb2\n"),
+		},
+	}))
+
+	// Every read inside the open view must still observe only the pre-write state.
+	for _, rel := range []string{"a.txt", "b.txt"} {
+		attr, err := rv.History.QueryAttribution(callCtx, "p1", sourcebranch.Trunk, "r1", rel)
+		testutil.FailErr(t, "QueryAttribution "+rel, err)
+		if len(attr.Intervals) != 1 || attr.Intervals[0].Origin != api.SourceChangeOriginUser {
+			t.Fatalf("%s attribution inside ReadView = %+v, want single user interval", rel, attr.Intervals)
+		}
+		head, err := rv.History.ResolveHead(callCtx, "p1", sourcebranch.Trunk, "r1", rel)
+		testutil.FailErr(t, "ResolveHead "+rel, err)
+		vis, err := rv.History.IsVersionVisibleOnBranch(callCtx, "p1", sourcebranch.Trunk, "r1", rel, head.VersionID, "", "", nil)
+		testutil.FailErr(t, "IsVersionVisibleOnBranch "+rel, err)
+		if !vis {
+			t.Fatalf("%s version %s not visible in ReadView", rel, head.VersionID)
+		}
+		cmp, err := rv.Comparisons.CompareVersionPair(callCtx, "p1", "", head.VersionID)
+		testutil.FailErr(t, "CompareVersionPair "+rel, err)
+		if cmp.After.Content != rel[:1]+"1\n" {
+			t.Fatalf("%s content in ReadView = %q, want %q", rel, cmp.After.Content, rel[:1]+"1\n")
+		}
+	}
+	snap, err := rv.History.QueryRootEffects(callCtx, RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"})
+	testutil.FailErr(t, "QueryRootEffects in ReadView", err)
+	if len(snap.Effects) != 2 {
+		t.Fatalf("QueryRootEffects in ReadView = %d effects, want 2", len(snap.Effects))
+	}
+	if _, err := rv.Git.GitTransitionsByIDs(callCtx, []string{"missing-tr"}); err != nil {
+		t.Fatalf("GitTransitionsByIDs in ReadView: %v", err)
+	}
+
+	testutil.FailErr(t, "close ReadView", rv.Close())
+	testutil.FailErr(t, "idempotent second Close", rv.Close())
+
+	// A new ReadView sees the updated state for both files.
+	rv2, err := store.History.OpenReadView(callCtx)
+	testutil.FailErr(t, "OpenReadView after write", err)
+	defer func() { _ = rv2.Close() }()
+	snap2, err := rv2.History.QueryRootEffects(callCtx, RootEffectsQuery{ProjectID: "p1", Branch: sourcebranch.Trunk, RootID: "r1"})
+	testutil.FailErr(t, "QueryRootEffects in second ReadView", err)
+	if len(snap2.Effects) != 4 {
+		t.Fatalf("QueryRootEffects after close = %d effects, want 4", len(snap2.Effects))
+	}
 }
