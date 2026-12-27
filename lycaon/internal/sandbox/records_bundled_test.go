@@ -1,10 +1,12 @@
 package sandbox
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/recordrelations"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 )
 
@@ -18,15 +20,11 @@ func TestBundledRecordsReach(t *testing.T) {
 		t.Fatal("unreadable profile granted record access")
 	}
 	external, err := toolcontract.NewCommandEffects(toolcontract.CommandExternalExec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	testutil.FailErr(t, "build external execution effect", err)
 	for _, profile := range profiles {
 		t.Run(profile.ID, func(t *testing.T) {
 			ctx, err := b.WithToolProfileSnapshot(WithSessionID(t.Context(), "chat"), profile.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			testutil.FailErr(t, "pin bundled profile", err)
 			if _, ok := b.ProfileRecordsReach(ctx, "other", profile.ID, recordrelations.Topology{}); ok {
 				t.Fatal("profile pinned to another chat granted access")
 			}
@@ -90,15 +88,11 @@ func checkObservationRows(t *testing.T, reach recordrelations.Reach, worker bool
 		row("chat", "worker", "hidden"), row("chat", "", "hidden"), row("chat", "", "visible"),
 	}
 	got := reach.FilterReadRows(recordrelations.Observations, rows, "")
-	var sessions []string
-	for _, entry := range got {
-		sessions = append(sessions, entry.Values[slices.Index(meta.Columns, "session_id")].(string))
-	}
-	want := []string{"child", "chat"}
+	want := []recordrelations.ReadRow{rows[1], rows[6]}
 	if worker {
-		want = []string{"chat", "chat"}
+		want = []recordrelations.ReadRow{rows[2], rows[6]}
 	}
-	if !slices.Equal(sessions, want) {
-		t.Errorf("worker=%t: visible sessions %v, want %v", worker, sessions, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("worker=%t: visible observations %v, want %v", worker, got, want)
 	}
 }
