@@ -104,3 +104,42 @@ func (*SQLRecorder) SettleChild(context.Context, string, Settlement) error { ret
 		})
 	}
 }
+
+func TestCommandPublicationDecision(t *testing.T) {
+	t.Parallel()
+	const contract = `package toolcontract
+type ProducerResult struct{ PublicationEligible bool }
+type ProgramChildSettlement struct{ OutputPublishable bool; HostStopCode string }
+`
+	const source = `package commandprogram
+import tc "github.com/lycaon/lycaon/internal/toolcontract"
+type CallOutcome struct{ Producer tc.ProducerResult; Stop string }
+func (c CallOutcome) Settlement() tc.ProgramChildSettlement {
+	return tc.ProgramChildSettlement{OutputPublishable: c.Stop == "" && c.Producer.PublicationEligible, HostStopCode: c.Stop}
+}
+type frame struct{}
+type other struct{ PublicationEligible bool }
+func (frame) settle(c CallOutcome, x other) bool { return x.PublicationEligible }
+`
+	const file = "internal/commandprogram/call_outcome.go"
+	rule := invariantstest.Rule(t, forbiddencalls.Family, "command-publication-includes-host-decision")
+	for _, test := range []struct {
+		decision string
+		want     invariantstest.Outcome
+		count    int
+	}{
+		{"return x.PublicationEligible", invariantstest.Passes, 0},
+		{"p := c.Producer; return p.PublicationEligible", invariantstest.Violates, 1},
+		{"var s tc.ProgramChildSettlement; s.OutputPublishable = true; return false", invariantstest.Violates, 1},
+		{"_ = tc.ProgramChildSettlement{HostStopCode: c.Stop}; return true", invariantstest.Violates, 1},
+	} {
+		result := invariants.Evaluate(invariantstest.Fixture(t, map[string]string{
+			"lycaon/" + file: strings.Replace(source, "return x.PublicationEligible", test.decision, 1),
+			"lycaon/internal/toolcontract/receipt.go": contract,
+		}), rule)
+		invariantstest.Expect(t, result, test.want, test.count)
+		if test.count != 0 {
+			invariantstest.ExpectSite(t, result.Violations, file, 9, file+":frame.settle")
+		}
+	}
+}
