@@ -3,11 +3,47 @@ package workercompletion
 import (
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/lycaon/lycaon/internal/commandsurface"
+	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/verification"
 	"github.com/lycaon/lycaon/pkg/api"
 )
+
+func (proof WorkerCompletionProof) matchesProject(r WorkerInvocationReceipt) bool {
+	if proof.DeclaredCommand == nil || strings.TrimSpace(*proof.DeclaredCommand) == "" {
+		return false
+	}
+	return r.Cwd == "." && commandsurface.SameCommandLine(r.Command, *proof.DeclaredCommand)
+}
+
+// Pin the job's checks before choosing which obligation each one answers.
+func (proof WorkerCompletionProof) recordedCheck(r WorkerInvocationReceipt) bool {
+	if r.Status != api.InvocationStatusCompleted {
+		return false
+	}
+	if r.Tool == toolcontract.ToolCompleteLeg {
+		return proof.Verification.Valid() && proof.Verification.Method == verification.Inspection
+	}
+	return r.Verdict != "" && toolcontract.IsClass(r.Tool, toolcontract.ClassProgramExecution) &&
+		(r.IsCheck || r.Tool == toolcontract.ToolVerify || proof.matchesProject(r))
+}
+
+func (proof WorkerCompletionProof) supportsValidation(r WorkerInvocationReceipt) bool {
+	if proof.Verification.Valid() {
+		switch proof.Verification.Method {
+		case verification.Inspection:
+			return r.Tool == toolcontract.ToolCompleteLeg
+		case verification.Targeted:
+			return r.IsCheck
+		}
+	}
+	if proof.DeclaredCommand == nil {
+		return r.Tool == toolcontract.ToolVerify
+	}
+	return strings.TrimSpace(*proof.DeclaredCommand) == "" || proof.matchesProject(r)
+}
 
 // Select the last terminal attempt before comparing identities. A retry
 // without a stable revision cannot leave its predecessor current.
@@ -15,7 +51,7 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 	latest = make(map[string]int)
 	byCall = make(map[string]string)
 	for i, r := range receipts {
-		if validationReceipt(r, proof) {
+		if proof.recordedCheck(r) {
 			key := commandsurface.CheckKey(r.Command, r.Cwd)
 			latest[key] = i
 			if r.CheckID != "" {
@@ -26,8 +62,15 @@ func (proof WorkerCompletionProof) indexChecks(receipts []WorkerInvocationReceip
 	return latest, byCall
 }
 
-// CurrentValidationReceipts returns the latest eligible checks of this exact source.
-func (proof WorkerCompletionProof) CurrentValidationReceipts() []WorkerInvocationReceipt {
+// CurrentChecks returns the latest command checks of this exact source.
+// Each plan criterion names its own command independently of project validation.
+func (proof WorkerCompletionProof) CurrentChecks() []WorkerInvocationReceipt {
+	return proof.currentReceipts(func(r WorkerInvocationReceipt) bool {
+		return r.Tool != toolcontract.ToolCompleteLeg
+	})
+}
+
+func (proof WorkerCompletionProof) currentReceipts(accept func(WorkerInvocationReceipt) bool) []WorkerInvocationReceipt {
 	if proof.SourceRevision == "" || proof.SourceRootDigest == "" {
 		return nil
 	}
@@ -35,7 +78,7 @@ func (proof WorkerCompletionProof) CurrentValidationReceipts() []WorkerInvocatio
 	var current []WorkerInvocationReceipt
 	for _, i := range slices.Sorted(maps.Values(latest)) {
 		r := proof.InvocationReceipts[i]
-		if r.SourceRevision == proof.SourceRevision && r.SourceRootDigest == proof.SourceRootDigest {
+		if r.SourceRevision == proof.SourceRevision && r.SourceRootDigest == proof.SourceRootDigest && accept(r) {
 			current = append(current, r)
 		}
 	}
@@ -45,7 +88,7 @@ func (proof WorkerCompletionProof) CurrentValidationReceipts() []WorkerInvocatio
 // WithObservationFreshness verifies the current result of each selected check.
 // A stale result still supersedes prior attempts. Keep all retained receipts intact.
 func (proof WorkerCompletionProof) WithObservationFreshness(fresh func(string) bool) WorkerCompletionProof {
-	for _, receipt := range proof.CurrentValidationReceipts() {
+	for _, receipt := range proof.currentReceipts(proof.supportsValidation) {
 		if receipt.Verdict == api.SourceVerdictPassed &&
 			(receipt.CheckID == "" || !fresh(receipt.CheckID)) {
 			proof.Verification = &verification.Assessment{
@@ -149,7 +192,7 @@ func (proof WorkerCompletionProof) CheckIDs() (ids []string, canCompare bool) {
 		return nil, false
 	}
 	for _, r := range proof.InvocationReceipts {
-		if !validationReceipt(r, proof) {
+		if !proof.recordedCheck(r) {
 			continue
 		}
 		if r.ID == "" {
