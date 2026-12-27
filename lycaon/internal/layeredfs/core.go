@@ -407,12 +407,6 @@ func initRootTable(cfg Config) (*rootTable, error) {
 						cfg.LookupRaceHook(QualifiedPath{RootID: rootID, Rel: rel}, comp)
 					}
 				},
-				func(rel string) error {
-					if cfg.FaultHooks != nil && cfg.FaultHooks.LowerXattrHook != nil {
-						return cfg.FaultHooks.LowerXattrHook(QualifiedPath{RootID: rootID, Rel: rel})
-					}
-					return nil
-				},
 			)
 			if err != nil {
 				rt.close()

@@ -67,7 +67,7 @@ func (w *osLowerWalk) lstat(_ string) (LowerEntry, error) {
 	return LowerEntry{}, ErrUnsupportedOperation
 }
 
-func newOSLowerProvider(_ string, _ func(rel, comp string), _ func(rel string) error) (*osLowerProvider, error) {
+func newOSLowerProvider(_ string, _ func(rel, comp string)) (*osLowerProvider, error) {
 	return nil, ErrUnsupportedOperation
 }
 
