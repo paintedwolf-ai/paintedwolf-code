@@ -160,22 +160,14 @@ func TestFollowNearLimitSwapsFoldersAndReadsOverflowOnce(t *testing.T) {
 	testutil.FailErr(t, "follow group B", view.Follow(t.Context(), "pane", shown, 200, 399))
 
 	hasRow := func(want string) bool {
-		p := captureForTest(t, view)
-		_, ext := p.Revision()
-		for offset := int64(0); offset < ext.Rows; {
-			frame, err := p.Frame(t.Context(), FrameRequest{Offset: offset, Limit: int(min(ext.Rows-offset, pagedview.MaxRows))})
-			testutil.FailErr(t, "read tree", err)
-			for _, row := range frame.Rows {
-				if row.Address.Path == want {
-					return true
-				}
-			}
-			if len(frame.Rows) == 0 {
-				break
-			}
-			offset += int64(len(frame.Rows))
+		p, err := view.Capture(t.Context())
+		if errors.Is(err, pagedview.ErrPreparing) || errors.Is(err, pagedview.ErrRevision) {
+			return false
 		}
-		return false
+		testutil.FailErr(t, "capture presentation", err)
+		defer p.Close()
+		loc, _, err := p.Locate(t.Context(), Address{Root: root.ID, Path: want})
+		return err == nil && loc.Visible
 	}
 	testutil.WaitFor(t, "new group B folder is relisted after swap", func() bool { return hasRow("b-198/before") })
 
