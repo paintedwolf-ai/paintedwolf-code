@@ -271,7 +271,7 @@ func (s *Source) load(ctx context.Context, tables []string, prefix string) (rela
 	} else {
 		a := newAnalysis(rows, want)
 		if inventory {
-			a.files(s.inventory, s.partial, s.packages)
+			a.files(s.inventory, s.partial, s.modules)
 		}
 		a.finish()
 	}
@@ -320,7 +320,7 @@ func (s *Source) LoadLimited(ctx context.Context, tables []string) (relation.Sna
 		s.addCapabilities(ctx, rows)
 	}
 	a := newAnalysis(rows, want)
-	a.files(s.inventory, s.partial, s.packages)
+	a.files(s.inventory, s.partial, s.modules)
 	for _, rel := range semantic {
 		if want[rel] {
 			rows[rel] = nil
