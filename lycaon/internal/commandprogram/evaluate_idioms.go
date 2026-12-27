@@ -230,11 +230,12 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 	if len(entries) == 0 {
 		return nil
 	}
-	_, stopped := f.state.latch.Stop()
+	stop, stopped := f.state.latch.Stop()
 	var incomplete error
 	if stmtErr != nil || stopped {
 		incomplete = errStageIncomplete
 	}
+	cancelCause := procSubstCancelCause(ctx, stop, stopped)
 	for _, entry := range entries {
 		if entry.part.Operator == ">(" {
 			_ = entry.pipe.CloseProducer(incomplete)
@@ -242,7 +243,7 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 			_ = entry.pipe.CloseConsumer()
 		}
 		if stmtErr != nil || stopped {
-			entry.cancel(nil)
+			entry.cancel(cancelCause)
 		}
 	}
 	var firstErr error
@@ -257,6 +258,19 @@ func (s *procSubstScope) finish(ctx context.Context, f *frame, stmtErr error) er
 		}
 	}
 	return firstErr
+}
+
+func procSubstCancelCause(ctx context.Context, stop HostStop, stopped bool) error {
+	if stopped {
+		if stop.Kind == StopInterrupted && stop.Cause == InterruptConsumerClosed {
+			return ErrConsumerClosed
+		}
+		return &AdmissionStoppedError{Stop: stop}
+	}
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return ErrConsumerClosed
 }
 
 func (entry *procSubstEntry) settle(ctx context.Context, f *frame) error {
@@ -443,7 +457,11 @@ func (entry *procSubstEntry) wait(ctx context.Context, activity *ExecutionWait) 
 	unblock, err := activity.Block(ctx, WaitState{})
 	if err != nil {
 		entry.completionMu.Unlock()
-		entry.cancel(nil)
+		cancelErr := err
+		if cause := context.Cause(ctx); cause != nil && errors.Is(err, ctx.Err()) {
+			cancelErr = cause
+		}
+		entry.cancel(cancelErr)
 		<-entry.done
 		return err
 	}
