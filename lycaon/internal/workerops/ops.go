@@ -222,14 +222,6 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		}
 		return Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeQueued, State: view.State, Round: latest.Ordinal, JobID: latest.JobID, AgentType: w.AgentType, InstructionSeq: m.Seq}, nil
 	}
-	var accountResultID, accountOpID, accountJobID string
-	if view.Admits(workerstate.OpAccount) {
-		if result, ok := snap.LatestResult(); ok && snap.Dispositions[result.ResultID].AccountedAt == "" {
-			accountResultID = result.ResultID
-			accountOpID = op.ID + ":account"
-			accountJobID = result.JobID
-		}
-	}
 	jobID, target, err := enqueue(ctx, RoundJob{Worker: w, Instructions: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope})
 	if err != nil {
 		return Receipt{}, err
@@ -238,7 +230,7 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 	if err := StartHeldJob(ctx, s.Held, jobID, func() (err error) {
 		start, err = s.Reader.Records.StartRound(ctx, actor, op, w.ID, workerrecords.RoundStart{
 			JobID: jobID, ExecutionTarget: target, Instruction: in.Instructions, Goal: in.Goal, AgentType: in.AgentType, ScopeMode: scope,
-			ReviewSubject: subject, AccountResultID: accountResultID, AccountOperationID: accountOpID,
+			ReviewSubject: subject,
 		})
 		return err
 	}); err != nil {
@@ -249,9 +241,14 @@ func (s *Service) Instruct(ctx context.Context, actor workerrecords.Actor, op wo
 		agentType = in.AgentType
 	}
 	receipt := Receipt{Worker: w.Name, Outcome: api.WorkerInstructOutcomeStarted, State: workerstate.Working, Round: start.Ordinal, JobID: jobID, AgentType: agentType, InstructionSeq: start.InstructionSeq}
-	if start.AccountedResultID != "" {
-		receipt.Accounted = start.AccountedResultID
-		s.accounted(actor.SessionID, accountJobID)
+	if view.Admits(workerstate.OpAccount) {
+		if result, ok := snap.LatestResult(); ok && snap.Dispositions[result.ResultID].AccountedAt == "" {
+			if _, err := s.Reader.Records.AccountResult(ctx, actor, workerrecords.Op{ID: op.ID + ":account"}, result.ResultID); err != nil && !errors.Is(err, workerrecords.ErrAlreadyAccounted) {
+				return Receipt{}, err
+			}
+			receipt.Accounted = result.ResultID
+			s.accounted(actor.SessionID, result.JobID)
+		}
 	}
 	return receipt, nil
 }
