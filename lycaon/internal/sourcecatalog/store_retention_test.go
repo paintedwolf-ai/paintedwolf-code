@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/lycaon/lycaon/config"
 	"github.com/lycaon/lycaon/internal/pagedview"
+	"github.com/lycaon/lycaon/internal/sourcecatalog/declindex"
 	"github.com/lycaon/lycaon/internal/testutil"
 )
 
@@ -754,17 +756,19 @@ func TestWarmDeclarationsHeldDuringDetachDoesNotReRegister(t *testing.T) {
 		t.Fatal("in-flight declaration warm-up survived FenceBindings")
 	}
 
-	// A late warm-up or enumerate arriving while the fence is held must not
-	// re-register the departing binding.
-	catalog.Trees.WarmDeclarations(ctx, "project-a", root, FileScope{Audience: HumanAudience, IncludeHidden: true}, ext)
+	// While the fence is held, the retired store stays registered so a last
+	// ReleaseTreeRoot can still delete its files, while a late warm-up or
+	// enumerate for a fresh root ID must not register behind the fence.
+	lateRoot := Root{ID: "root-warm-late", Path: dir}
+	catalog.Trees.WarmDeclarations(ctx, "project-a", lateRoot, FileScope{Audience: HumanAudience, IncludeHidden: true}, ext)
 	if _, enumErr := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "project-a", Root: root,
+		ProjectID: "project-a", Root: lateRoot,
 		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
 	}); !errors.Is(enumErr, pagedview.ErrExpired) {
 		t.Fatalf("EnumerateDeclarations while fenced = %v, want pagedview.ErrExpired", enumErr)
 	}
-	if open := catalog.Trees.declManager().OpenFiles(); len(open) != 0 {
-		t.Fatalf("late warm-up registered stores behind fence: %v", open)
+	if open := catalog.Trees.declManager().OpenFiles(); len(open) != 1 {
+		t.Fatalf("OpenFiles while fenced = %d (%v), want 1 (only the retired store, not lateRoot)", len(open), open)
 	}
 
 	resume()
@@ -781,33 +785,286 @@ func TestFailedDetachLeavesDeclarationStoreUsable(t *testing.T) {
 	ext := &countingDeclExtractor{}
 	root := Root{ID: "root-fail-detach", Path: dir}
 
+	treeReader := readyIndex(t, catalog, root)
+	testutil.FailErr(t, "close initial tree reader", treeReader.Close())
+	treeStore, err := catalog.Trees.indexStore(ctx, "project", root)
+	testutil.FailErr(t, "tree store before failed detach", err)
+	treeFile := treeStore.core().file
+
 	first, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "project-a", Root: root,
+		ProjectID: "project", Root: root,
 		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
 	})
 	testutil.FailErr(t, "initial enumerate", err)
 	if len(first.Rows) != 1 || first.Rows[0].Name != "Gamma" {
 		t.Fatalf("initial rows = %+v, want [Gamma]", first.Rows)
 	}
-	store, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project-a", root), "project-a", root.ID, root.Path)
+	store, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
 	testutil.FailErr(t, "store before failed detach", err)
 	dbFile := store.File()
 
 	// Simulate a detach that fences the binding, fails before committing, and
 	// releases the fence without removing the root.
-	resume, err := catalog.Trees.FenceBindings(ctx, "project-a", []string{dir})
+	resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dir})
 	testutil.FailErr(t, "fence binding", err)
 	resume()
 
+	catalog.Trees.mu.Lock()
+	remainingTrees := len(catalog.Trees.trees)
+	catalog.Trees.mu.Unlock()
+	if remainingTrees != 0 {
+		t.Fatalf("retired tree stores not forgotten after failed detach: %d", remainingTrees)
+	}
+	if open := catalog.Trees.declManager().OpenFiles(); len(open) != 0 {
+		t.Fatalf("retired declaration stores not forgotten after failed detach: %v", open)
+	}
+	if _, statErr := os.Stat(treeFile); statErr != nil {
+		t.Fatalf("tree file deleted on failed detach: %v", statErr)
+	}
 	if _, statErr := os.Stat(dbFile); statErr != nil {
 		t.Fatalf("declaration file deleted on failed detach: %v", statErr)
 	}
+
+	reopenedTree := readyIndex(t, catalog, root)
+	testutil.FailErr(t, "close reopened tree reader", reopenedTree.Close())
 	after, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
-		ProjectID: "project-a", Root: root,
+		ProjectID: "project", Root: root,
 		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
 	})
 	testutil.FailErr(t, "enumerate after failed detach", err)
 	if len(after.Rows) != 1 || after.Rows[0].Name != "Gamma" {
 		t.Fatalf("rows after failed detach = %+v, want [Gamma]", after.Rows)
+	}
+}
+
+func TestFenceLastReleaseResumeRemovesBothTreeAndDeclarationFiles(t *testing.T) {
+	ctx := t.Context()
+	catalog := treeTestCatalog(t)
+	dir := t.TempDir()
+	testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "last.go"), []byte("DECL function Last\n"), 0o600))
+	ext := &countingDeclExtractor{}
+	root := Root{ID: "root-last", Path: dir}
+
+	reader := readyIndex(t, catalog, root)
+	testutil.FailErr(t, "close tree reader", reader.Close())
+	idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
+	testutil.FailErr(t, "tree store", err)
+	treeFile := idxStore.core().file
+	structFile := idxStore.structureFile
+
+	res, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+		ProjectID: "project", Root: root,
+		Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+	})
+	testutil.FailErr(t, "enumerate declarations", err)
+	if len(res.Rows) != 1 || res.Rows[0].Name != "Last" {
+		t.Fatalf("rows = %+v, want [Last]", res.Rows)
+	}
+	declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+	testutil.FailErr(t, "decl store", err)
+	declFile := declStore.File()
+
+	// Real detach/delete sequence: FenceBindings -> ReleaseTreeRoot -> resume.
+	resume, err := catalog.Trees.FenceBindings(ctx, "project", []string{dir})
+	testutil.FailErr(t, "fence binding", err)
+	testutil.FailErr(t, "release last root", catalog.Trees.ReleaseTreeRoot(ctx, dir))
+	resume()
+
+	for _, file := range []string{treeFile, structFile, declFile} {
+		if file == "" {
+			continue
+		}
+		if _, statErr := os.Stat(file); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("expected %s to be deleted after FenceBindings -> ReleaseTreeRoot -> resume, stat err=%v", file, statErr)
+		}
+	}
+	catalog.Trees.mu.Lock()
+	treeCount := len(catalog.Trees.trees)
+	catalog.Trees.mu.Unlock()
+	if treeCount != 0 {
+		t.Fatalf("trees remaining after last release = %d, want 0", treeCount)
+	}
+	if open := catalog.Trees.declManager().OpenFiles(); len(open) != 0 {
+		t.Fatalf("declaration OpenFiles remaining after last release = %v, want empty", open)
+	}
+}
+
+type blockingDeclExtractor struct {
+	countingDeclExtractor
+	entered chan struct{}
+	proceed chan struct{}
+	once    sync.Once
+}
+
+func (e *blockingDeclExtractor) ExtractDeclarations(ctx context.Context, relPath string, content []byte) declindex.ExtractionResult {
+	e.once.Do(func() {
+		close(e.entered)
+		<-e.proceed
+	})
+	return e.countingDeclExtractor.ExtractDeclarations(ctx, relPath, content)
+}
+
+func TestReconcileSkipsRetiringTreeFilesWhileWriterHeld(t *testing.T) {
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	for _, mode := range []string{"detach", "suspend"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			catalog := treeTestCatalog(t)
+			dir := t.TempDir()
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("package p\n"), 0o600))
+			root := Root{ID: "root-held-tree", Path: dir}
+
+			reader := readyIndex(t, catalog, root)
+			testutil.FailErr(t, "close tree reader", reader.Close())
+			idxStore, err := catalog.Trees.indexStore(ctx, "project", root)
+			testutil.FailErr(t, "index store", err)
+			treeFile := idxStore.core().file
+			testutil.FailErr(t, "age tree file", os.Chtimes(treeFile, old, old))
+
+			// Hold the tree store's write lock so retirement pauses before done.
+			releaseWriter, err := idxStore.writer.Lock(ctx)
+			testutil.FailErr(t, "lock tree writer", err)
+			released := false
+			defer func() {
+				if !released {
+					releaseWriter()
+				}
+			}()
+
+			done := make(chan func(), 1)
+			go func() {
+				if mode == "detach" {
+					resume, fenceErr := catalog.Trees.FenceBindings(ctx, "project", []string{dir})
+					if fenceErr != nil {
+						t.Errorf("FenceBindings: %v", fenceErr)
+					}
+					done <- resume
+					return
+				}
+				catalog.Trees.SuspendProjectStores("project")
+				done <- nil
+			}()
+
+			// Wait until beginRootRetirement has marked the store retired.
+			for {
+				idxStore.core().mu.Lock()
+				retired := idxStore.core().retired
+				idxStore.core().mu.Unlock()
+				if retired {
+					break
+				}
+				if ctx.Err() != nil {
+					t.Fatal("timed out waiting for tree store retirement")
+				}
+				runtime.Gosched()
+			}
+
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+			testutil.FailErr(t, "reconcile while tree writer held", err)
+			if removed != 0 {
+				t.Fatalf("ReconcileTreeStores removed %d files while tree writer was held, want 0", removed)
+			}
+			if _, statErr := os.Stat(treeFile); statErr != nil {
+				t.Fatalf("tree file %s disappeared while writer was held: %v", treeFile, statErr)
+			}
+
+			released = true
+			releaseWriter()
+			if resume := <-done; resume != nil {
+				resume()
+			}
+
+			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
+			testutil.FailErr(t, "reconcile after tree retirement finished", err)
+			if removedAfter == 0 {
+				t.Fatalf("aged tree file %s was not cleaned after retirement finished", treeFile)
+			}
+		})
+	}
+}
+
+func TestReconcileSkipsRetiringDeclarationFilesWhileWriterHeld(t *testing.T) {
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	for _, mode := range []string{"detach", "suspend"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			catalog := treeTestCatalog(t)
+			dir := t.TempDir()
+			testutil.FailErr(t, "write source", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function Held\n"), 0o600))
+			root := Root{ID: "root-held-decl", Path: dir}
+
+			// Seed the declaration DB first, then hold a second EnumerateDeclarations
+			// inside the extractor so the store's DB lease is actively held.
+			seedExt := &countingDeclExtractor{}
+			_, err := catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+				ProjectID: "project", Root: root,
+				Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: seedExt,
+			})
+			testutil.FailErr(t, "seed declarations", err)
+			declStore, err := catalog.Trees.declManager().StoreFor(ctx, rootKey("project", root), "project", root.ID, root.Path)
+			testutil.FailErr(t, "decl store", err)
+			declFile := declStore.File()
+			testutil.FailErr(t, "modify source for re-scan", os.WriteFile(filepath.Join(dir, "held.go"), []byte("DECL function HeldV2\n"), 0o600))
+			catalog.InvalidateRoot(dir, "held.go")
+			testutil.FailErr(t, "age decl file", os.Chtimes(declFile, old, old))
+
+			ext := &blockingDeclExtractor{
+				entered: make(chan struct{}),
+				proceed: make(chan struct{}),
+			}
+			enumDone := make(chan struct{})
+			go func() {
+				defer close(enumDone)
+				_, _ = catalog.Trees.EnumerateDeclarations(ctx, DeclarationQuery{
+					ProjectID: "project", Root: root,
+					Scope: FileScope{Audience: HumanAudience, IncludeHidden: true}, Extractor: ext,
+				})
+			}()
+			testutil.AwaitClosed(t, "decl scan entered extractor", ext.entered)
+
+			retireDone := make(chan func(), 1)
+			go func() {
+				if mode == "detach" {
+					resume, fenceErr := catalog.Trees.FenceBindings(ctx, "project", []string{dir})
+					if fenceErr != nil {
+						t.Errorf("FenceBindings: %v", fenceErr)
+					}
+					retireDone <- resume
+					return
+				}
+				catalog.Trees.SuspendProjectStores("project")
+				retireDone <- nil
+			}()
+
+			// Wait until RetireBinding has marked the declaration store retired.
+			for !declStore.IsRetired() {
+				if ctx.Err() != nil {
+					t.Fatal("timed out waiting for declaration store retirement")
+				}
+				runtime.Gosched()
+			}
+
+			removed, err := catalog.Trees.ReconcileTreeStores(ctx)
+			testutil.FailErr(t, "reconcile while decl lease held", err)
+			if removed != 0 {
+				t.Fatalf("ReconcileTreeStores removed %d files while declaration store was draining, want 0", removed)
+			}
+			if _, statErr := os.Stat(declFile); statErr != nil {
+				t.Fatalf("declaration file %s disappeared while draining: %v", declFile, statErr)
+			}
+
+			close(ext.proceed)
+			<-enumDone
+			if resume := <-retireDone; resume != nil {
+				resume()
+			}
+			// Re-age after DB close (WAL checkpoint on close may bump mtime).
+			testutil.FailErr(t, "re-age decl file", os.Chtimes(declFile, old, old))
+			removedAfter, err := catalog.Trees.ReconcileTreeStores(ctx)
+			testutil.FailErr(t, "reconcile after decl retirement finished", err)
+			if removedAfter != 1 {
+				t.Fatalf("aged declaration file %s was not cleaned after retirement finished: removed=%d", declFile, removedAfter)
+			}
+		})
 	}
 }

@@ -30,12 +30,23 @@ func (c *TreeStores) FenceBindings(ctx context.Context, project string, paths []
 	c.fencedMu.Unlock()
 	var drains []rootRetirement
 	for key := range keys {
-		drains = append(drains, c.beginRootRetirement(key.project, key.path, false))
+		drains = append(drains, c.beginRootRetirement(key.project, key.path, false, true))
 	}
 	c.treeLifecycle.Unlock()
 	release := sync.OnceFunc(func() {
 		c.treeLifecycle.Lock()
 		defer c.treeLifecycle.Unlock()
+		c.mu.Lock()
+		for treeKey, store := range c.trees {
+			core := store.core()
+			if keys[rootBinding{core.projectID, filepath.Clean(core.root.Path)}] && core.retired {
+				delete(c.trees, treeKey)
+			}
+		}
+		c.mu.Unlock()
+		for key := range keys {
+			c.declManager().ForgetRetired(key.project, key.path)
+		}
 		c.fencedMu.Lock()
 		for key := range keys {
 			c.fenced[key]--
