@@ -136,6 +136,7 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		StatusCounts:             statusCounts,
 		FileStatusCounts:         fileStatusCounts,
 		DirStatusCounts:          dirStatusCounts,
+		SiblingsUnread:           capUnreadSiblings(out.SiblingsUnread),
 		PromoteOrder:             out.PromoteOrder,
 		PromoteAfter:             promoteAfter,
 		PromoteAfterOmitted:      promoteAfterOmitted,
@@ -151,13 +152,6 @@ func ProjectOverlayToolResult(out api.WorkerMergeResult) (OverlayToolResult, err
 		ConflictDigestOmitted:    len(digestCandidates),
 		ReadyResolutions:         nil,
 		ReadyResolutionsOmitted:  len(readyCandidates),
-	}
-
-	if out.SiblingsUnread != nil {
-		unread := *out.SiblingsUnread
-		results, omitted := capHandleList(unread.Results)
-		unread.Results, unread.More = results, unread.More+omitted
-		proj.SiblingsUnread = &unread
 	}
 
 	applySpillRefs := func(cand OverlayToolResult) OverlayToolResult {
@@ -454,6 +448,16 @@ func capHandleList(in []string) ([]string, int) {
 		return append([]string(nil), in...), 0
 	}
 	return append([]string(nil), in[:MaxOverlayHandleList]...), len(in) - MaxOverlayHandleList
+}
+
+func capUnreadSiblings(in *api.WorkerSiblingsUnread) *api.WorkerSiblingsUnread {
+	if in == nil {
+		return nil
+	}
+	unread := *in
+	results, omitted := capHandleList(in.Results)
+	unread.Results, unread.More = results, in.More+omitted
+	return &unread
 }
 
 func cloneSourceEvidence(ev *api.WorkerSourceEvidence) *api.WorkerSourceEvidence {
