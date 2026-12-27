@@ -31,4 +31,3 @@ values:
   - id: worker_branches
     groups: [rebuildable]
   - id: session_scratch
-  - id: investigations

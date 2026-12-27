@@ -38,21 +38,9 @@ x-paintedwolf-reasons:
     attach_refused:
       cause: ATTACH accepts only another listed session database, by its address.
       fix: "Report the failed step and any confirmed effects.{% if paintedwolf.database_visible %} Session databases: {{ paintedwolf.database_visible }}{% if paintedwolf.database_visible_more %} and {{ paintedwolf.database_visible_more }} more{% endif %}.{% endif %}"
-    review_required:
-      cause: The change lacked approval. Removing or replacing saved rows requires a person to authorize one exact retry in Database reviews.
-      fix: Report that the change waits for that decision.
-    reviews_full:
-      cause: This database has no room for another change to review until a person decides an earlier one. The change was not saved.
-      fix: Tell the person which change is waiting, and that deciding an earlier one in Database reviews makes room. Do not repeat the request before that.
-    review_denied:
-      cause: Saving changes was not allowed for this invocation.
-      fix: Report the failed step and any confirmed effects.
     admission:
       cause: This session's access did not allow the requested attachment, write or metadata read.
       fix: Report the failed step and any confirmed effects.
-    incomplete_selection:
-      cause: The edit request comes from an incomplete reading of the project, from more than one database or reading, names more than one definition to rename, or names one call twice or more than 256 calls.
-      fix: Select one change from one database in one statement. The diagnostics table lists what the reading left out.
     execution:
       cause: A statement failed while it ran.
       fix: Report the failed step and any confirmed effects.
@@ -204,17 +192,6 @@ x-paintedwolf-scenarios:
     expect_contains:
       - "47"
       - '"$db/app.db"'
-  - id: review-denied
-    vars:
-      tool: command
-      database_reason: review_denied
-      database_line: 1
-      database_text: '`INSERT INTO notes SELECT * FROM lib.notes`'
-      program_effects_final: true
-      program_completed_effects: 0
-      program_uncertain_effects: 0
-    expect_contains:
-      - "Saving changes was not allowed for this invocation."
   - id: partial-without-limited-files
     vars:
       tool: command
@@ -284,15 +261,6 @@ x-paintedwolf-scenarios:
       database_limited_files: 3
       database_limited_prefix: true
       database_reason: budget_exceeded
-  - id: reviews-full
-    vars:
-      tool: command
-      database_reason: reviews_full
-      database_line: 1
-      database_text: '`INSERT INTO rename_requests SELECT snapshot_id, id, ''load'' FROM picked`'
-      program_effects_final: true
-      program_completed_effects: 0
-      program_uncertain_effects: 0
   - id: busy
     vars:
       tool: command
@@ -308,15 +276,6 @@ x-paintedwolf-scenarios:
       database_reason: source_changed
       database_line: 1
       database_text: '`SELECT caller FROM calls`'
-      program_effects_final: true
-      program_completed_effects: 0
-      program_uncertain_effects: 0
-  - id: incomplete-selection
-    vars:
-      tool: command
-      database_reason: incomplete_selection
-      database_line: 1
-      database_text: "`INSERT INTO rename_requests SELECT snapshot_id, id, 'Next' FROM snapshot, definitions`"
       program_effects_final: true
       program_completed_effects: 0
       program_uncertain_effects: 0
