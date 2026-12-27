@@ -89,8 +89,8 @@ func (s *shownFiles) settle(ctx context.Context) {
 // follow requires s.following. Each file is followed before it is reported, so
 // whoever reads it then has not missed a later change. The folder announces
 // another file that takes the name. A path entering s.files is reported once
-// even when Arm fails (for example, when already deleted), while renewals of a
-// path already in prev are not re-reported.
+// even when Arm fails (for example, when already deleted). Renewing an
+// existing watch alone does not trigger a report.
 func (s *shownFiles) follow(ctx context.Context, prev map[string]shownFile) {
 	if ctx.Err() != nil {
 		return
