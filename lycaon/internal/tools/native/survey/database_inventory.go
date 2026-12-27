@@ -191,8 +191,10 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 			}
 		}
 	}
-	if err := v.verifyMarkers(ctx, root, addedMarkers); err != nil {
-		return err
+	if !completeListing {
+		if err := v.verifyMarkers(ctx, root, addedMarkers); err != nil {
+			return err
+		}
 	}
 	if err := v.verifyAbsentPaths(ctx, root, selected, added); err != nil {
 		return err
@@ -206,11 +208,14 @@ func (v *DatabaseView) verifyRead(ctx context.Context, selected string, added ma
 }
 
 func (v *DatabaseView) verifyMarkers(ctx context.Context, root *os.Root, addedMarkers map[string]graph.PackageMarker) error {
+	cache := &dirListingCache{}
+	checked := map[string]bool{}
 	for _, pinned := range []map[string]graph.PackageMarker{v.markers, addedMarkers} {
 		for dir, state := range pinned {
-			if state == graph.PackageMarkerUnknown {
+			if state == graph.PackageMarkerUnknown || checked[dir] {
 				continue
 			}
+			checked[dir] = true
 			marker := dir + "/__init__.py"
 			if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
 				continue
@@ -221,7 +226,7 @@ func (v *DatabaseView) verifyMarkers(ctx context.Context, root *os.Root, addedMa
 				}
 				continue
 			}
-			present, err := lookupRegularFile(ctx, root, marker)
+			present, err := lookupRegularFileCached(ctx, root, marker, cache)
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -251,12 +256,13 @@ func (v *DatabaseView) verifyPinned(ctx context.Context, name string, pinned dat
 	return nil
 }
 
-// verifyListings proves that no admitted source file or module manifest has
-// joined or left a complete listing on disk. Files that left or changed are
-// caught by their own pins.
+// verifyListings proves that no admitted source file, package marker, or
+// module manifest has joined or left a complete listing on disk. Files that
+// left or changed are caught by their own pins.
 func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]databaseCapture, addedMarkers map[string]graph.PackageMarker, manifests manifestState) error {
 	joined := false
 	var seen manifestState
+	seenMarkers := map[string]bool{}
 	err := sandbox.SurveyWalk(ctx, v.Root.Path, sandbox.SurveyOptions{IncludeHidden: true}, func(item sandbox.SurveyEntry) (sandbox.SurveyAction, error) {
 		info, err := item.DirEntry.Info()
 		if err != nil {
@@ -278,9 +284,12 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 			return sandbox.SurveyContinue, nil
 		}
 		if path.Base(item.Rel) == "__init__.py" {
-			if addedMarkers[path.Dir(item.Rel)] != graph.PackageMarkerPresent {
-				joined = true
-				return sandbox.SurveyStop, nil
+			if dir := path.Dir(item.Rel); dir != "." {
+				if addedMarkers[dir] != graph.PackageMarkerPresent {
+					joined = true
+					return sandbox.SurveyStop, nil
+				}
+				seenMarkers[dir] = true
 			}
 		}
 		if item.Rel == "go.mod" {
@@ -304,6 +313,19 @@ func (v *DatabaseView) verifyListings(ctx context.Context, added map[string]data
 	}
 	if err != nil || joined || seen != manifests {
 		return graph.ErrRevoked
+	}
+	for _, pinned := range []map[string]graph.PackageMarker{v.markers, addedMarkers} {
+		for dir, state := range pinned {
+			if state == graph.PackageMarkerUnknown {
+				continue
+			}
+			if draft, ok := v.draftsAtPin[dir+"/__init__.py"]; ok && draft.ID != "" {
+				continue
+			}
+			if (state == graph.PackageMarkerPresent) != seenMarkers[dir] {
+				return graph.ErrRevoked
+			}
+		}
 	}
 	return nil
 }
@@ -354,19 +376,74 @@ func listedName(ctx context.Context, dir *os.Root, name string) (bool, error) {
 	}
 }
 
+type dirListingCache struct {
+	entries map[string]map[string]bool
+}
+
+func (c *dirListingCache) has(ctx context.Context, dir *os.Root, dirPath, name string) (bool, error) {
+	names, ok := c.entries[dirPath]
+	if !ok {
+		listed, err := listDirEntries(ctx, dir)
+		if err != nil {
+			return false, err
+		}
+		if c.entries == nil {
+			c.entries = map[string]map[string]bool{}
+		}
+		c.entries[dirPath] = listed
+		names = listed
+	}
+	return names[name], nil
+}
+
+func listDirEntries(ctx context.Context, dir *os.Root) (map[string]bool, error) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	entries := map[string]bool{}
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		names, err := f.Readdirnames(256)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, err
+		}
+		for _, name := range names {
+			entries[name] = true
+		}
+		if errors.Is(err, io.EOF) {
+			return entries, nil
+		}
+	}
+}
+
 // lookupRegularFile descends component by component under root, checking exact
 // directory entries with listedName and refusing symbolic links. It returns
 // true only when the exact path names a regular file.
 func lookupRegularFile(ctx context.Context, root *os.Root, name string) (bool, error) {
+	return lookupRegularFileCached(ctx, root, name, nil)
+}
+
+func lookupRegularFileCached(ctx context.Context, root *os.Root, name string, cache *dirListingCache) (bool, error) {
 	parts := strings.Split(name, "/")
 	dir := root
+	dirPath := "."
 	defer func() {
 		if dir != root {
 			_ = dir.Close()
 		}
 	}()
 	for i, part := range parts {
-		listed, err := listedName(ctx, dir, part)
+		var listed bool
+		var err error
+		if cache != nil {
+			listed, err = cache.has(ctx, dir, dirPath, part)
+		} else {
+			listed, err = listedName(ctx, dir, part)
+		}
 		if err != nil {
 			return false, err
 		}
@@ -391,6 +468,11 @@ func lookupRegularFile(ctx context.Context, root *os.Root, name string) (bool, e
 			_ = dir.Close()
 		}
 		dir = next
+		if dirPath == "." {
+			dirPath = part
+		} else {
+			dirPath += "/" + part
+		}
 	}
 	return false, nil
 }
@@ -399,15 +481,48 @@ func lookupRegularFile(ctx context.Context, root *os.Root, name string) (bool, e
 // directory open while it looks at the next component, so replacing an
 // ancestor cannot redirect the check, and it never follows a symbolic link.
 func verifyAbsent(ctx context.Context, root *os.Root, name string) error {
-	present, err := lookupRegularFile(ctx, root, name)
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	parts := strings.Split(name, "/")
+	dir := root
+	defer func() {
+		if dir != root {
+			_ = dir.Close()
 		}
-		return graph.ErrRevoked
-	}
-	if present {
-		return graph.ErrRevoked
+	}()
+	for i, part := range parts {
+		info, err := dir.Lstat(part)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		listed, err := listedName(ctx, dir, part)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return graph.ErrRevoked
+		}
+		if !listed {
+			return nil
+		}
+		if i == len(parts)-1 {
+			if info.Mode().IsRegular() {
+				return graph.ErrRevoked
+			}
+			return nil
+		}
+		if !info.IsDir() {
+			return nil
+		}
+		next, err := openSameDirectory(dir.OpenRoot, part, info)
+		if err != nil {
+			return graph.ErrRevoked
+		}
+		if dir != root {
+			_ = dir.Close()
+		}
+		dir = next
 	}
 	return nil
 }

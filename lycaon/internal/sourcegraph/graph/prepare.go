@@ -99,7 +99,7 @@ func (s *Source) cold(ctx context.Context, a *analysis) error {
 		if relation.MatchesPrefix(f.Path, a.prefix) {
 			a.omit(f, "inventory_partial")
 		} else {
-			a.incomplete = true
+			a.exclude(f)
 		}
 	}
 	var scoped []File

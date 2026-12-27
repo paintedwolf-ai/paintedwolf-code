@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -124,13 +125,37 @@ func partitionModules(files []File, pk pythonPackages) moduleIndex {
 	return out
 }
 
-func (m moduleIndex) moduleNames(f File) ([]string, bool) {
-	names, ok := m.names[f.Path]
-	return names, ok
-}
-
 func (m moduleIndex) knownModuleNames(f File) []string {
 	return m.names[f.Path]
+}
+
+// omittedModuleNames returns every module name f could define, so excluding or
+// omitting f prevents false uniqueness for its language without tainting
+// unrelated modules or other languages.
+func (m moduleIndex) omittedModuleNames(f File) []string {
+	if names, ok := m.names[f.Path]; ok {
+		return names
+	}
+	return possibleModuleNames(f)
+}
+
+func possibleModuleNames(f File) []string {
+	whole := moduleName(f)
+	if f.Lang != "python" {
+		return []string{whole}
+	}
+	names := []string{whole}
+	for dir := path.Dir(f.Path); dir != "." && dir != "/"; dir = path.Dir(dir) {
+		root := path.Dir(dir)
+		if root == "." || root == "/" {
+			continue
+		}
+		name := dotted(f, strings.TrimPrefix(f.Path, root+"/"))
+		if name != "" && !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // pythonPackages records the observed __init__.py marker state for each

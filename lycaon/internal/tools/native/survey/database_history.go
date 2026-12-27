@@ -125,7 +125,9 @@ func (b *historyView) Files(ctx context.Context) ([]graph.File, error) {
 			return false
 		}
 		if path.Base(name) == "__init__.py" {
-			b.markers[path.Dir(name)] = graph.PackageMarkerPresent
+			if dir := path.Dir(name); dir != "." {
+				b.markers[dir] = graph.PackageMarkerPresent
+			}
 		}
 		if v.Boundary.AssertReadScope(ctx, v.Root.Path, name, v.Tools.ProfileID()) != nil {
 			partial = true

@@ -249,10 +249,6 @@ func TestPackedRefsDamagedLinesReturnReadError(t *testing.T) {
 			build: func(sha, branch string) string { return sha + " " + branch + " extra\n" },
 		},
 		{
-			name:  "extra_field_before_match",
-			build: func(sha, branch string) string { return sha + " refs/heads/other extra\n" + sha + " " + branch + "\n" },
-		},
-		{
 			name:  "garbage_line_before_match",
 			build: func(sha, branch string) string { return "garbage\n" + sha + " " + branch + "\n" },
 		},
@@ -285,6 +281,28 @@ func TestPackedRefsDamagedLinesReturnReadError(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("extra_field_on_unrelated_branch_before_match_is_skipped", func(t *testing.T) {
+		root, branch, sha := setupRepo(t)
+		testutil.FailErr(t, "write packed-refs with unrelated extra field", os.WriteFile(
+			filepath.Join(root, ".git", "packed-refs"),
+			[]byte(sha+" refs/heads/other extra\n"+sha+" "+branch+"\n"),
+			0600,
+		))
+
+		if oid, ok, err := git.ResolveFullRef(root, branch); err != nil || !ok || oid != sha {
+			t.Fatalf("ResolveFullRef(%s) = (%q, %v, %v), want (%q, true, nil)", branch, oid, ok, err, sha)
+		}
+		if oid, err := git.ReadHeadSHA(root); err != nil || oid != sha {
+			t.Fatalf("ReadHeadSHA = (%q, %v), want (%q, nil)", oid, err, sha)
+		}
+		tree, err := git.OpenLocalTree(root, 1<<20)
+		testutil.FailErr(t, "OpenLocalTree with unrelated extra field", err)
+		defer func() { _ = tree.Close() }()
+		if tree.Revision() != sha {
+			t.Fatalf("tree.Revision() = %q, want %q", tree.Revision(), sha)
+		}
+	})
 
 	t.Run("valid_absent_branch_stays_not_found", func(t *testing.T) {
 		root, branch, sha := setupRepo(t)

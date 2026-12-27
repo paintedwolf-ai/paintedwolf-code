@@ -19,7 +19,6 @@ type moduleView struct {
 	omissions   []omission
 	visited     int
 	moduleIndex moduleIndex
-	incomplete  bool
 }
 
 func (s *Source) moduleInventory(ctx context.Context) error {
@@ -40,12 +39,7 @@ func (s *Source) moduleInventory(ctx context.Context) error {
 		return err
 	}
 	for _, gap := range v.omissions {
-		names, ok := v.moduleIndex.moduleNames(gap.file)
-		if !ok {
-			v.incomplete = true
-			continue
-		}
-		for _, name := range names {
+		for _, name := range v.moduleIndex.omittedModuleNames(gap.file) {
 			v.modules[name] = nil
 		}
 	}
@@ -169,7 +163,7 @@ func (s *Source) project(ctx context.Context, tables []string, name string) (rel
 			targetPrefix := prefix
 			if site.target >= 0 {
 				target = &m.defs[site.target]
-			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && !s.compact.incomplete && site.external.eligible(m.module, s.compact.pythonModule) {
+			} else if other := s.compact.modules[site.external.target.module]; other != nil && !s.partial && site.external.eligible(m.module, s.compact.pythonModule) {
 				target = s.compact.exports[site.external.target]
 				if site.external.child && target != nil && !childFunction(target.node, target.kind) {
 					target = nil
