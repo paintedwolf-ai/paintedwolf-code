@@ -354,6 +354,7 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 
 		h.RegisterManifest(workflowdef.Manifest{
 			ID: "approval-wake-flow", Version: "1.0.0", Name: "Approval Wake Flow",
+			Request:   &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "Ship the plan"},
 			Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/blueprints/approval-wake.md"},
 			Phases:    []string{"approve", "execute", "done"},
 			Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
