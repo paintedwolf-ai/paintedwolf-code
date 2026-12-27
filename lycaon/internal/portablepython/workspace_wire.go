@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lycaon/lycaon/internal/howl/shell"
+	"github.com/lycaon/lycaon/internal/pythonruntime"
 )
 
 const (
@@ -29,21 +30,93 @@ type workspaceRequestFrame struct {
 	SQL        string               `json:"sql"`
 	Values     []wireValue          `json:"values"`
 	Named      map[string]wireValue `json:"named"`
-	Count      int                  `json:"count"`
+	Count      uint8                `json:"count"`
 	Operation  string               `json:"operation"`
 }
 type workspaceReply struct {
-	Error      string        `json:"error,omitempty"`
-	Code       string        `json:"code,omitempty"`
-	Connection string        `json:"connection,omitempty"`
-	Cursor     string        `json:"cursor,omitempty"`
-	Columns    []string      `json:"columns,omitempty"`
-	Rows       [][]wireValue `json:"rows,omitempty"`
-	Done       bool          `json:"done,omitempty"`
+	Error      string   `json:"error,omitempty"`
+	Code       string   `json:"code,omitempty"`
+	Connection string   `json:"connection,omitempty"`
+	Cursor     string   `json:"cursor,omitempty"`
+	Columns    []string `json:"columns,omitempty"`
+	Done       bool     `json:"done,omitempty"`
 	// Incomplete marks rows that a record source could not fully cover.
 	Incomplete bool     `json:"incomplete,omitempty"`
 	Names      []string `json:"names,omitempty"`
 	Kind       string   `json:"kind,omitempty"`
+
+	page workspacePage
+}
+
+// Only the rows are buffered. A step that reaches the end or spills a row
+// to the next page can still change what we know about this page.
+type workspacePage struct {
+	data  []byte
+	count uint8
+}
+
+func (r workspaceReply) pageEnd() ([]byte, error) {
+	if !r.Done && !r.Incomplete {
+		return []byte("]}"), nil
+	}
+	meta, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	// Close the array and append the remaining object fields.
+	return append([]byte("],"), meta[1:]...), nil
+}
+
+func (r *workspaceReply) addRow(row []byte, incomplete bool, limit int) (bool, error) {
+	p := &r.page
+	if p.data == nil {
+		p.data = []byte(`{"rows":[`)
+	}
+	// Size this step without marking the reply. Only the final cursor
+	// coverage, including any spill or end step, determines its warning.
+	step := workspaceReply{Done: row == nil, Incomplete: incomplete}
+	end, err := step.pageEnd()
+	if err != nil {
+		return false, err
+	}
+	separator := ""
+	if p.count > 0 && row != nil {
+		separator = ","
+	}
+	if len(p.data)+len(separator)+len(row)+len(end) > limit {
+		return false, nil // The guest can fetch the end marker separately.
+	}
+	r.Done = step.Done
+	p.data = append(p.data, separator...)
+	p.data = append(p.data, row...)
+	if row != nil {
+		p.count++
+	}
+	return true, nil
+}
+
+func (r workspaceReply) encode(limit int) ([]byte, bool) {
+	if r.page.data != nil {
+		if r.page.count == 0 && !r.Done {
+			return nil, false
+		}
+		end, err := r.pageEnd()
+		return append(r.page.data, end...), err == nil
+	}
+	data, err := json.Marshal(r)
+	return data, err == nil && len(data) <= limit
+}
+
+func encodeWorkspaceRow(row []any) ([]byte, error) {
+	values := make([]wireValue, len(row))
+	for i, v := range row {
+		cell, err := workspaceValue(v)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = cell
+	}
+	return json.Marshal(values)
 }
 
 // Read exact keys once. The default struct decoder folds case and silently
@@ -111,7 +184,7 @@ func parseWorkspaceFrame(b []byte) (workspaceRequestFrame, error) {
 		}
 		switch k {
 		case "count":
-			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > 32 {
+			if err := d.Decode(&q.Count); err != nil || q.Count < 1 || q.Count > pythonruntime.WorkspaceFetchLimit {
 				return errWorkspace
 			}
 			return nil
