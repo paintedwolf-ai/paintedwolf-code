@@ -2,6 +2,9 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"maps"
 	"sync"
 
 	"github.com/lycaon/lycaon/internal/layeredfs/checkpoint"
@@ -9,28 +12,63 @@ import (
 	"github.com/lycaon/lycaon/pkg/api"
 )
 
+type storedPromoteReview struct {
+	preview     *checkpoint.PromotionPreview
+	shownHashes map[string]string
+}
+
 type checkpointReviews struct {
 	mu    sync.Mutex
-	byJob map[string]*checkpoint.PromotionPreview
+	byJob map[string]storedPromoteReview
 }
 
 func (r *checkpointReviews) get(jobID string) *checkpoint.PromotionPreview {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.byJob[jobID]
+	return r.byJob[jobID].preview
 }
 
-func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview) {
+func (r *checkpointReviews) shownHashes(jobID string) map[string]string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if preview == nil {
+	return maps.Clone(r.byJob[jobID].shownHashes)
+}
+
+func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionPreview, shownHashes map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if preview == nil && len(shownHashes) == 0 {
 		delete(r.byJob, jobID)
 		return
 	}
 	if r.byJob == nil {
-		r.byJob = make(map[string]*checkpoint.PromotionPreview)
+		r.byJob = make(map[string]storedPromoteReview)
 	}
-	r.byJob[jobID] = preview
+	r.byJob[jobID] = storedPromoteReview{
+		preview:     preview,
+		shownHashes: maps.Clone(shownHashes),
+	}
+}
+
+func (a PromoteAssessment) shownProjectHashes() map[string]string {
+	if len(a.primary) == 0 {
+		return nil
+	}
+	hashes := make(map[string]string, len(a.primary))
+	for path, snap := range a.primary {
+		if !snap.unread && snap.exists {
+			hashes[path] = sha256HexBytes(snap.content)
+		}
+	}
+	if len(hashes) == 0 {
+		return nil
+	}
+	return hashes
+}
+
+func sha256HexBytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 func promotionCheckpointID(ctx context.Context, task *api.WorkerTask, review *checkpoint.PromotionPreview) (string, error) {

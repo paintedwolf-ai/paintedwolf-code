@@ -68,7 +68,7 @@ func newPromoteCrashFixtureIn(t *testing.T, dataDir string) *promoteCrashFixture
 		},
 	}
 	testutil.FailErr(t, "seed worker creation", os.WriteFile(filepath.Join(task.WorkspaceRoot, "created.txt"), []byte("new-created\n"), 0644))
-	created, writes, err := preparePromoteResolution(t.Context(), f.promote, task, api.WorkerPromoteResolution{Path: "created.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}, nil, checkpoint.ManifestEntry{})
+	created, writes, err := preparePromoteResolution(t.Context(), f.promote, task, api.WorkerPromoteResolution{Path: "created.txt", Action: api.WorkerPromoteResolutionActionKeepTheirs}, nil, checkpoint.ManifestEntry{}, nil)
 	if err != nil || !writes {
 		t.Fatalf("plan creation: %v %v", writes, err)
 	}

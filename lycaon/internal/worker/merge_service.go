@@ -218,7 +218,7 @@ func (s *MergeService) previewForSession(ctx context.Context, sessionID, jobID, 
 	EnrichOverlayIntent(&out, task)
 	out.Status = api.WorkerMergeStatusPending
 	s.attachSourceEvidence(ctx, task, &out, entries, checkpointID)
-	s.reviews.replace(jobID, assessment.checkpointPreview)
+	s.reviews.replace(jobID, assessment.checkpointPreview, assessment.shownProjectHashes())
 	s.recordPromoteOutput(ctx, sessionID, jobID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, jobID, &out, assessment)
 	return out, nil

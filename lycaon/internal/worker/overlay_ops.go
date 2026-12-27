@@ -36,7 +36,7 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 		return api.WorkerMergeResult{}, fmt.Errorf("acquire promote lock: %w", err)
 	}
 	defer lock.release()
-	work, err := s.resolvePromoteWork(ctx, sessionID, overlayID)
+	work, err := s.resolvePromoteWork(ctx, sessionID, overlayID, hasHunkResolutions(in.Resolutions))
 	if err != nil {
 		return api.WorkerMergeResult{}, err
 	}
@@ -102,8 +102,7 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	if err != nil {
 		return promotePlans{}, nil, api.WorkerMergeResult{}, err
 	}
-	autoResolutions := automaticResolutions(assessment.Conflicts)
-	resolutions := unionPromoteResolutions(autoResolutions, callerResolutions)
+	resolutions := callerResolutions
 	resolutionByPath := make(map[string]api.WorkerPromoteResolution, len(resolutions))
 	for _, resolution := range resolutions {
 		if path := resolution.Path; path != "" {
@@ -119,6 +118,15 @@ func (s *MergeService) preparePromoteOverlayPlans(
 	}
 	plans, applied, out, err := s.buildValidatedPromotePlans(ctx, work, assessment, resolutions, resolutionByPath)
 	if err != nil {
+		if errors.Is(err, errHunkConflictReopen) {
+			fresh, assessErr := s.assessMerge(ctx, work.sessionID, work.task, work.paths, work.checkpointID, nil)
+			if assessErr != nil {
+				return promotePlans{}, nil, api.WorkerMergeResult{}, assessErr
+			}
+			work.review = nil
+			out, rejErr := s.refusePromoteConflicts(ctx, work, in.Detail, fresh, wholeResult)
+			return promotePlans{}, nil, out, rejErr
+		}
 		return promotePlans{}, nil, out, err
 	}
 	if work.checkpointID != "" {
@@ -153,7 +161,7 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	}
 	s.registerReconcilePaths(work.sessionID, assessment)
 	if work.review == nil {
-		s.reviews.replace(work.overlayID, assessment.checkpointPreview)
+		s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownProjectHashes())
 	}
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
@@ -200,6 +208,9 @@ func (s *MergeService) buildValidatedPromotePlans(
 	}
 	resolutionPlans, err := preparePromoteResolutions(ctx, work, validated, resolutionByPath)
 	if err != nil {
+		if errors.Is(err, errHunkConflictReopen) {
+			return promotePlans{}, nil, api.WorkerMergeResult{}, err
+		}
 		return promotePlans{}, nil, api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteResolutionsRequired, map[string]any{
 			"job_id": work.overlayID,
 			"reason": err.Error(),
@@ -297,6 +308,7 @@ type promoteWork struct {
 	task         *api.WorkerTask
 	checkpointID string
 	review       *checkpoint.PromotionPreview
+	shownHashes  map[string]string
 	roots        []projectroot.RootRef
 	entries      []workercompletion.ChangedEntry
 	paths        []string
@@ -305,7 +317,16 @@ type promoteWork struct {
 	lease *BranchLease
 }
 
-func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string) (work promoteWork, err error) {
+func hasHunkResolutions(resolutions []api.WorkerPromoteResolution) bool {
+	for _, r := range resolutions {
+		if len(r.Hunks) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overlayID string, hasHunks bool) (work promoteWork, err error) {
 	defer func() { err = s.refuseUnreadableResult(ctx, overlayID, err) }()
 	task, ok := s.Queue.Get(overlayID)
 	if !ok || task == nil {
@@ -340,9 +361,16 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	roots := s.taskRootRefs(ctx, task)
 	review := s.reviews.get(overlayID)
+	shownHashes := s.reviews.shownHashes(overlayID)
 	if err := session.RevalidateTaskCheckpointPreview(ctx, task, roots, review); err != nil {
-		lease.Release()
-		return promoteWork{}, err
+		if hasHunks && errors.Is(err, checkpoint.ErrStalePreviewTargetChanged) {
+			review = nil
+			shownHashes = nil
+			s.reviews.replace(overlayID, nil, nil)
+		} else {
+			lease.Release()
+			return promoteWork{}, err
+		}
 	}
 	checkpointID, err := promotionCheckpointID(ctx, task, review)
 	if err != nil {
@@ -356,7 +384,7 @@ func (s *MergeService) resolvePromoteWork(ctx context.Context, sessionID, overla
 	}
 	return promoteWork{
 		sessionID: sessionID, overlayID: overlayID,
-		task: task, roots: roots, checkpointID: checkpointID, review: review, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
+		task: task, roots: roots, checkpointID: checkpointID, review: review, shownHashes: shownHashes, entries: entries, paths: workercompletion.EntryPaths(entries), lease: lease,
 	}, nil
 }
 

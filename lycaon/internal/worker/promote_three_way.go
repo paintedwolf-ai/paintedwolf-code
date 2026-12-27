@@ -140,9 +140,9 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 	if primary == branch {
 		return promotePathVerdict{noop: true}
 	}
-	merged, hunks, clean := ThreeWayMerge(base, primary, branch)
+	merged, sections, clean := checkpoint.MergeLines([]byte(base), []byte(primary), []byte(branch))
 	if clean {
-		return promotePathVerdict{merged: merged}
+		return promotePathVerdict{merged: string(merged)}
 	}
 	conflict := PromoteConflict{
 		Path:    rel,
@@ -150,7 +150,7 @@ func assessPromotePathWithContent(ctx context.Context, primary, branch, rel stri
 		Base:    base,
 		Primary: primary,
 		Branch:  branch,
-		Hunks:   hunks,
+		Hunks:   conflictSectionsToHunks(sections),
 	}
 	conflict.Summary = buildConflictSummary(conflict)
 	return promotePathVerdict{isConflict: true, conflict: conflict}

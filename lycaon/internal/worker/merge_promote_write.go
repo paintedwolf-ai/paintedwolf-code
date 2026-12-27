@@ -46,7 +46,7 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	jobs := *out
 	handles.nameOverlaps(out)
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
-		s.reviews.replace(jobID, nil)
+		s.reviews.replace(jobID, nil, nil)
 	}
 	if s.Reconcile == nil {
 		return
@@ -355,6 +355,7 @@ func assessCheckpointTask(ctx context.Context, svc *MergeService, sessionID stri
 		primary, asked := out.primary[rel]
 		if !asked {
 			primary = readPromotePrimary(promote, task, rel)
+			out.primary[rel] = primary
 		}
 		pc := convertCheckpointConflict(store, primary, conf, rel)
 		out.Conflicts = append(out.Conflicts, pc)
@@ -439,7 +440,9 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
-	out.comparable = !conf.MetadataConflict && project && worker && !out.baseUnknown && out.Reason == api.WorkerPromoteReasonThreeWayUnresolved
+	if out.Reason == api.WorkerPromoteReasonThreeWayUnresolved && len(conf.Sections) > 0 {
+		out.Hunks = conflictSectionsToHunks(conf.Sections)
+	}
 	return out
 }
 

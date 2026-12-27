@@ -659,7 +659,7 @@ func TestLiveLandingRefusesChangedEntries(t *testing.T) {
 					testutil.FailErr(t, "seed file", os.WriteFile(filepath.Join(dir, "folder", "file"), []byte(dir), 0600))
 				}
 				choice := api.WorkerPromoteResolution{Path: "folder/file", Action: api.WorkerPromoteResolutionActionKeepTheirs}
-				plan, write, err := preparePromoteResolution(t.Context(), promote, task, choice, nil, checkpoint.ManifestEntry{})
+				plan, write, err := preparePromoteResolution(t.Context(), promote, task, choice, nil, checkpoint.ManifestEntry{}, nil)
 				if err != nil || !write {
 					t.Fatalf("plan: %v %v", write, err)
 				}
@@ -693,7 +693,7 @@ func TestLiveLandingRefusesChangedEntries(t *testing.T) {
 					t.Fatal("accepted a different entry")
 				}
 				if change == "parent link" || change == "leaf link" {
-					if _, _, err := preparePromoteResolution(t.Context(), promote, task, choice, nil, checkpoint.ManifestEntry{}); !errors.Is(err, errNotRegular) {
+					if _, _, err := preparePromoteResolution(t.Context(), promote, task, choice, nil, checkpoint.ManifestEntry{}, nil); !errors.Is(err, errNotRegular) {
 						t.Fatalf("followed link on fresh choice: %v", err)
 					}
 				}

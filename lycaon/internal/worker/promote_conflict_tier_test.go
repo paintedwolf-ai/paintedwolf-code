@@ -16,10 +16,11 @@ func TestClassifyConflictTierLineShiftAfterSiblingDrift(t *testing.T) {
 	base := strings.Repeat("line\n", 200)
 	primary := base + "sibling insert\n"
 	branch := base + "overlay insert\n"
-	_, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
+	_, sections, clean := checkpoint.MergeLines([]byte(base), []byte(primary), []byte(branch))
+	if clean || len(sections) == 0 {
 		t.Fatal("expected conflict")
 	}
+	hunks := conflictSectionsToHunks(sections)
 	for i := 0; i < 20; i++ {
 		hunks = append(hunks, api.WorkerMergeHunk{StartLine: i * 5, EndLine: i*5 + 2, Primary: "p", Branch: "b"})
 	}
@@ -35,10 +36,11 @@ func TestClassifyConflictTierOverlappingEditFewHunks(t *testing.T) {
 	base := "a\nb\nc\n"
 	primary := "a\nB\nC\n"
 	branch := "a\nb\nC changed\n"
-	_, hunks, clean := ThreeWayMerge(base, primary, branch)
-	if clean {
+	_, sections, clean := checkpoint.MergeLines([]byte(base), []byte(primary), []byte(branch))
+	if clean || len(sections) == 0 {
 		t.Fatal("expected conflict")
 	}
+	hunks := conflictSectionsToHunks(sections)
 	if len(hunks) > tooloutput.PromoteHighConflictHunkThreshold {
 		t.Fatalf("hunks = %d", len(hunks))
 	}
@@ -155,10 +157,8 @@ func TestConflictMenuNamesWhatItCannotShow(t *testing.T) {
 					}
 				}
 				ready, _ := readyResolutionForConflict(got)
-				// Only these edits, next to a base that was read, do not overlap.
-				merges := baseState == "read" && projectState == "read" && workerState == "read"
-				if ready.NeedsReview == merges {
-					t.Errorf("%s: needs review %v, proposes %q", state, ready.NeedsReview, ready.ProposedContent)
+				if !ready.NeedsReview || ready.ProposedContent != "" || ready.ProposedReconciled {
+					t.Errorf("%s: needs review %v, proposes %q (%v)", state, ready.NeedsReview, ready.ProposedContent, ready.ProposedReconciled)
 				}
 			}
 		}
