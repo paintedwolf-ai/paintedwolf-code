@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/lycaon/lycaon/internal/db"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 	"github.com/lycaon/lycaon/internal/testdbseed"
 	"github.com/lycaon/lycaon/internal/testutil"
@@ -194,4 +196,94 @@ func TestRecoveryRechecksUnconfirmedQuotaDecision(t *testing.T) {
 			assertSourceHistoryFile(t, p.Roots[0].Path, "saved", "saved")
 		})
 	}
+}
+
+func TestRestoredMoveSurvivesHistoryAndJournalRetention(t *testing.T) {
+	for _, memory := range []bool{false, true} {
+		for _, scenario := range []string{"current", "earlier", "missing disposal", "missing key", "missing identity"} {
+			t.Run(fmt.Sprintf("memory=%t/%s", memory, scenario), func(t *testing.T) {
+				s, p, reclaim := movedQuotaFixture(t, memory)
+				id, slot := moveQuotaFile(t, s, p, "item")
+				const undo = "restore-item"
+				_, err := s.Undo(t.Context(), undo, p, SourceHistoryMutationRequest{ExpectedEntryID: id})
+				testutil.FailErr(t, "restore item", err)
+				move := recoveryMoveRecord(t, s, id)
+				if scenario == "current" {
+					if !move.Plan.NativeTrash.Reclaimed {
+						t.Error("restore committed without retiring the move")
+					}
+				} else {
+					// Earlier restores committed without consuming the move.
+					move.Plan.NativeTrash.Reclaimed = false
+					testutil.FailErr(t, "seed earlier move", s.Journal.update(t.Context(), move))
+					restore := recoveryMoveRecord(t, s, undo)
+					switch scenario {
+					case "missing disposal":
+						restore.Plan.Disposal = ""
+					case "missing key":
+						restore.Plan.NativeTrash.RecoveryKey = ""
+					case "missing identity":
+						restore.Plan.NativeTrash.Receipt.Identity = ""
+					}
+					testutil.FailErr(t, "store earlier restore", s.Journal.update(t.Context(), restore))
+				}
+				file := filepath.Join(p.Roots[0].Path, "item")
+				testutil.FailErr(t, "reuse consumed slot", os.Link(file, slot))
+				testutil.FailErr(t, "leave only the new link", os.Remove(file))
+				_, err = s.Create(t.Context(), "drop-redo", p, SourceEntryCreateRequest{
+					RootID: p.Roots[0].ID, Path: "another", Kind: SourceEntryFile,
+				})
+				testutil.FailErr(t, "replace undone history with a new action", err)
+				redo, err := s.History.historyEntry(t.Context(), p.ID, "undone", "ASC")
+				testutil.FailErr(t, "read redo history", err)
+				if redo != nil {
+					t.Fatal("old redo still available")
+				}
+				expired := seedRecoverySlot(t, s, p, "expired", SourceMutationCommitted, true)
+				if !memory {
+					old := time.Now().UTC().Add(-2 * db.DefaultOperationJournalRetention)
+					_, err = s.Journal.db.ExecContext(t.Context(), "UPDATE source_mutations SET created_at=? WHERE id IN (?,?)", old.Format(time.RFC3339Nano), id, undo)
+					testutil.FailErr(t, "age both journal rows", err)
+					runJournalRetention(t, s)
+					_, found, err := s.Journal.load(t.Context(), undo)
+					testutil.FailErr(t, "read restore after maintenance", err)
+					if found != (scenario != "current") {
+						t.Errorf("restore retained=%t while move still eligible=%t", found, scenario != "current")
+					}
+				}
+				err = reclaim()
+				if scenario == "missing key" || scenario == "missing identity" {
+					if err == nil {
+						t.Error("damaged restore not reported")
+					}
+					assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+					assertSourceHistoryFile(t, filepath.Dir(expired), filepath.Base(expired), "expired")
+					return
+				}
+				testutil.FailErr(t, "reclaim after history loss", err)
+				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+				if _, err := os.Stat(expired); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unconsumed expired copy was not retired: %v", err)
+				}
+				if !memory {
+					runJournalRetention(t, s)
+					for _, key := range []string{id, undo} {
+						if _, found, err := s.Journal.load(t.Context(), key); err != nil || found {
+							t.Fatalf("consumed journal record %q remains: %v", key, err)
+						}
+					}
+				}
+				testutil.FailErr(t, "reclaim after consumption records expire", reclaim())
+				assertSourceHistoryFile(t, filepath.Dir(slot), filepath.Base(slot), "item")
+			})
+		}
+	}
+}
+
+func runJournalRetention(t *testing.T, s *SourceMutationService) {
+	t.Helper()
+	cfg := db.DefaultRetention()
+	cfg.Enabled = true
+	_, err := db.RunMaintenancePass(t.Context(), s.History.db, cfg, true)
+	testutil.FailErr(t, "run journal retention", err)
 }
