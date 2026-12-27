@@ -219,7 +219,7 @@ func (a *analysis) index(ctx context.Context, root string, u *unit) error {
 	}
 
 	if u.recoveredPublic {
-		a.omit(u.file, "visibility_recovery")
+		a.recordOmission(u.file, "visibility_recovery")
 	}
 	if u.malformed {
 		a.omit(u.file, "parse_recovery")

@@ -129,7 +129,7 @@ func (a *analysis) lookupPath(p string) (*document, pathState) {
 // whether those documents are all that could define it.
 func (a *analysis) moduleOrigins(lang, module string) ([]binding, bool) {
 	if module == "" {
-		return nil, true
+		return nil, !a.incomplete
 	}
 	k := moduleKey(lang, module)
 	var origins []binding
