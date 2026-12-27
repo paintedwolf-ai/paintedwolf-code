@@ -156,15 +156,25 @@ func TestNestedRequestDerivesItsOwnAuthority(t *testing.T) {
 	}
 }
 
+type nestedCommandMode interface {
+	EffectMode(context.Context, commandprogram.OperationRequest) string
+}
+
+type observedNestedCommand struct {
+	nestedCommandMode
+	jobBuiltin
+}
+
 // DuringNestedWrite observes the destination before the first nested dispatch.
 // The caller can check state access without risking recursive lock acquisition.
 func DuringNestedWrite(env commandprogram.OperationDispatcher, check func(*ProgramDispatcher, context.Context, commandprogram.OperationRequest)) commandprogram.OperationDispatcher {
-	return jobBuiltin(func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	invoke := func(ctx context.Context, request commandprogram.OperationRequest, streams commandprogram.Streams) (toolcontract.ProducerResult, error) {
 		probe := func() { check(request.Nested.(*ProgramDispatcher), ctx, request) }
 		streams.Output = nestedDestination{streams.Output, probe}
 		streams.Error = nestedDestination{streams.Error, probe}
 		return env.Invoke(ctx, request, streams)
-	})
+	}
+	return observedNestedCommand{env.(nestedCommandMode), invoke}
 }
 
 type nestedDestination struct {
