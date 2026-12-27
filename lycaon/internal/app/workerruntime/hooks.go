@@ -146,14 +146,13 @@ func (r *Runtime) OnWorkflowPhaseReenter(ctx context.Context, rc *workflowphases
 }
 
 // OnWorkflowPhaseAutoAdvanced delegates phase-advance wakes to the shared wake path.
-func (r *Runtime) OnWorkflowPhaseAutoAdvanced(ctx context.Context, sessionID, runID, previousPhase, _ string) {
+func (r *Runtime) OnWorkflowPhaseAutoAdvanced(ctx context.Context, sessionID, runID, _, _ string) {
 	run, runErr := r.deps.Workflows.Manager.Store.Runs.Get(context.WithoutCancel(ctx), runID)
 	if runErr != nil || run == nil || run.Status != wire.WorkflowRunStatusRunning {
 		recordInactiveRun(ctx, sessionID, runErr)
 		return
 	}
 	_, _ = r.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{
-		PreviousPhase:    previousPhase,
 		NudgeCoordinator: true,
 	})
 }
@@ -222,13 +221,14 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 		recordInactiveRun(ctx, active.SessionID, err)
 		return workflow.WakeOutcomeError, err
 	}
-	if req.NudgeCoordinator && req.PreviousPhase != "" {
-		if _, ok := workflowphases.ReenterLegForAdvance(manifest, req.PreviousPhase, active.CurrentPhase, active.SessionID); ok {
-			reenter.NudgeOnManifestReenter(ctx, r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, active.SessionID, manifest, req.PreviousPhase, active.CurrentPhase)
+	wake := runstate.PhaseWakeFromVars(vars, active)
+	if req.NudgeCoordinator && wake.Kind == runstate.PhaseWakeReenter {
+		if _, ok := workflowphases.ReenterLegForAdvance(manifest, wake.PreviousPhase, active.CurrentPhase, active.SessionID); ok {
+			reenter.NudgeOnManifestReenter(ctx, r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges, active.SessionID, manifest, wake.PreviousPhase, active.CurrentPhase)
 			return workflow.WakeOutcomeWoken, nil
 		}
 	}
-	if r.deps.StartOrchestratedTopology != nil && (req.PreviousPhase == "" || req.PreviousPhase == active.CurrentPhase) {
+	if r.deps.StartOrchestratedTopology != nil && (wake.PreviousPhase == "" || wake.Kind != runstate.PhaseWakeEntry || req.FromReconcile) {
 		if err := r.deps.StartOrchestratedTopology(ctx, active.SessionID, active); err != nil {
 			recordInactiveRun(ctx, active.SessionID, err)
 			return workflow.WakeOutcomeError, err
@@ -237,21 +237,24 @@ func (r *Runtime) EnsureWorkflowPhaseActive(ctx context.Context, run *wire.Workf
 	if !req.NudgeCoordinator {
 		return workflow.WakeOutcomeHeld, nil
 	}
-	starting := strings.TrimSpace(req.PreviousPhase) == "" && strings.TrimSpace(active.CurrentPhase) != ""
+	starting := wake.Kind == runstate.PhaseWakeEntry && strings.TrimSpace(wake.PreviousPhase) == ""
 	outcome, err := r.parkWorkflowObligation(ctx, active.SessionID, starting)
 	if err != nil || outcome == workflow.WakeOutcomeHeld {
 		return outcome, err
 	}
-	if req.PreviousPhase != active.CurrentPhase {
+	switch wake.Kind {
+	case runstate.PhaseWakeEntry:
 		env := anchor.Envelope{}
 		if def, ok := manifest.PhaseByID(active.CurrentPhase); ok && def.OnEnter.PromptCoordinator {
 			env.PhaseEntryPrompt = &anchor.PhaseEntryPrompt{RunID: active.ID, PhaseID: active.CurrentPhase, Revision: active.Revision}
 		}
-		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, env, req.AfterApprovalCancel)
+		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.WakeWorkflowPhase(ctx, active.SessionID, env, wake.AfterApprovalCancel && !req.BootRecovery)
+		return workflow.WakeOutcomeWoken, nil
+	case runstate.PhaseWakeReenter, runstate.PhaseWakeResume:
+		r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, active.SessionID, "")
 		return workflow.WakeOutcomeWoken, nil
 	}
-	r.deps.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Nudges.ResumeWorkflow(ctx, active.SessionID, "")
-	return workflow.WakeOutcomeWoken, nil
+	return workflow.WakeOutcomeHeld, nil
 }
 
 // OnWorkflowFeedbackPending emits a pending feedback kick.

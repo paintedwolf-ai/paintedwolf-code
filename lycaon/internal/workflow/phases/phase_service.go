@@ -36,8 +36,7 @@ type AdvanceOptions struct {
 type PhaseSettlement interface {
 	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
 	ReconcileInitial(context.Context, string) (*api.WorkflowRun, error)
-	WakePhase(context.Context, *api.WorkflowRun, string) error
-	WakePhaseAfterApproval(context.Context, *api.WorkflowRun, string) error
+	WakePhase(context.Context, *api.WorkflowRun) error
 }
 
 // Phases owns phase progression, gate admission, and committed entry effects.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/actionoutcome"
+	"github.com/lycaon/lycaon/internal/coordinator/anchor"
 	"github.com/lycaon/lycaon/internal/orchestration"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/conditionstest"
@@ -891,6 +892,350 @@ func TestFollowUpContextClearsCommandValuesForWorkersAndMultiStepConvergence(t *
 		_, err = h.ToolRegistry.Run(ctx, "workflow_advance", map[string]any{}, tctx)
 		testutil.FailErr(t, "repeat workflow_advance tool call", err)
 	})
+}
+
+func TestPhaseWakeMatchesCommittedTransitionAcrossReplayAndFailure(t *testing.T) {
+	t.Run("fire_transition_into_prompted_phase_with_reenter_leg", testReplayWakeFireTransition)
+	t.Run("advance_into_prompted_phase", testReplayWakeAdvance)
+	t.Run("approval_preserves_prompt_and_after_approval_cancel_and_later_stop_holds", testReplayWakeApprovalAndStop)
+	t.Run("self_reenter_preserves_reentry_wake", testReplayWakeSelfReenter)
+	t.Run("resume_after_pause_is_ordinary_resume", testReplayWakeResume)
+}
+
+func testReplayWakeFireTransition(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, context.Background())
+	dir := h.ProjectDir(t, "replay-wake-fire")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "replay-fire-flow", Version: "1.0.0", Name: "Replay Fire Flow",
+		Phases:   []string{"critique", "review", "done"},
+		Controls: workflowdef.ManifestControls{},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "critique", ActivityLabel: "Critique", Next: "done",
+				Transitions: []workflowdef.PhaseTransitionDef{
+					{ID: "to_review", To: "review", Actors: []string{workflowdef.TransitionActorHuman}},
+				},
+			},
+			{
+				ID: "review", ActivityLabel: "Review", Next: "done",
+				OnEnter:   workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				OnReenter: workflowdef.PhaseOnReenter{InjectKick: "worker.task.finished", ReenterLeg: "review-leg:{session_id}"},
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "replay-fire-flow", WorkflowVersion: "1.0.0", Request: "check",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	readErr := errors.New("obligation read failed")
+	var failOnce atomic.Bool
+	failOnce.Store(true)
+	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	limits.enabled.Store(true)
+	cmdCtx := runstate.WithExpectedRevision(ctx, run.Revision)
+	if _, err := h.Workflows.Manager.Phases.FireTransition(cmdCtx, run.ID, "to_review", workflowdef.TransitionActorHuman); !errors.Is(err, readErr) {
+		t.Fatalf("first FireTransition err = %v, want %v", err, readErr)
+	}
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if got := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(got) != 0 {
+		t.Fatalf("wakes after failed obligation read = %+v, want 0", got)
+	}
+
+	replayed, err := h.Workflows.Manager.Phases.FireTransition(cmdCtx, run.ID, "to_review", workflowdef.TransitionActorHuman)
+	testutil.FailErr(t, "repeat FireTransition", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.RunID != run.ID || wakes[0].PhaseEntryPrompt.PhaseID != "review" || wakes[0].PhaseEntryPrompt.Revision != replayed.Revision {
+		t.Fatalf("replay FireTransition wakes = %+v, want 1 entry wake with PhaseEntryPrompt for review rev %d", wakes, replayed.Revision)
+	}
+
+	// Repeat after success must emit 0 additional wakes.
+	_, err = h.Workflows.Manager.Phases.FireTransition(cmdCtx, run.ID, "to_review", workflowdef.TransitionActorHuman)
+	testutil.FailErr(t, "second repeat FireTransition", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
+		t.Fatalf("wakes after second repeat FireTransition = %d, want 1", len(after))
+	}
+}
+
+func testReplayWakeAdvance(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, context.Background())
+	dir := h.ProjectDir(t, "replay-wake-advance")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "replay-adv-flow", Version: "1.0.0", Name: "Replay Advance Flow",
+		Phases:   []string{"start", "next_phase", "done"},
+		Controls: workflowdef.ManifestControls{},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "start", ActivityLabel: "Start", Next: "next_phase"},
+			{ID: "next_phase", ActivityLabel: "Next", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "replay-adv-flow", WorkflowVersion: "1.0.0", Request: "go",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	readErr := errors.New("obligation read failed")
+	var failOnce atomic.Bool
+	failOnce.Store(true)
+	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	limits.enabled.Store(true)
+	cmdCtx := runstate.WithExpectedRevision(ctx, run.Revision)
+	if _, err := h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID); !errors.Is(err, readErr) {
+		t.Fatalf("first Advance err = %v, want %v", err, readErr)
+	}
+	replayed, err := h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
+	testutil.FailErr(t, "repeat Advance", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "next_phase" || wakes[0].PhaseEntryPrompt.Revision != replayed.Revision {
+		t.Fatalf("replay Advance wakes = %+v, want 1 entry wake with PhaseEntryPrompt for next_phase", wakes)
+	}
+	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
+	testutil.FailErr(t, "second repeat Advance", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
+		t.Fatalf("wakes after second repeat Advance = %d, want 1", len(after))
+	}
+}
+
+func testReplayWakeApprovalAndStop(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, context.Background())
+	dir := h.ProjectDir(t, "replay-wake-approval")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "replay-approval-flow", Version: "1.0.0", Name: "Replay Approval Flow",
+		Request:   &workflowdef.ManifestRequest{Cadence: workflowdef.RequestCadenceOnce, Default: "Ship it"},
+		Blueprint: &workflowdef.BlueprintDef{Path: ".paintedwolf/blueprints/replay-approval.md"},
+		Phases:    []string{"approve", "execute", "done"},
+		Controls:  workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceHost},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "approve", ActivityLabel: "Approve",
+				HumanApproval: &workflowdef.HumanApprovalConfig{Readiness: "plan_stub_valid"},
+				CompleteWhen:  "gates_satisfied",
+				Gates:         []string{"human_approval"},
+				Next:          "execute",
+			},
+			{
+				ID: "execute", ActivityLabel: "Execute",
+				AdvanceWhenGateMet: api.AdvanceWhenGateMetCoordinator,
+				OnEnter:            workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				Next:               "done",
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "replay-approval-flow", WorkflowVersion: "1.0.0", Request: "Ship it",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	content := conditionstest.PlanWithTasks
+	_, err = h.Workflows.Blueprints.Update(ctx, sess.ProjectID, run.BlueprintPath, &content, nil)
+	testutil.FailErr(t, "write blueprint", err)
+	bp, err := h.Workflows.Blueprints.Get(ctx, sess.ProjectID, run.BlueprintPath)
+	testutil.FailErr(t, "get blueprint", err)
+	digest := workflowdef.HashBlueprintContent(bp.Content)
+
+	// Start a pre-approval turn so approval cancels it.
+	release := h.Recording.HoldResponses()
+	defer release()
+	limits.enabled.Store(true)
+	preDone := make(chan error, 1)
+	go func() {
+		_, pErr := h.Sessions.Manager.Submissions.Prompt(ctx, sess.ID, "pre-approval")
+		preDone <- pErr
+	}()
+	waitCtx, cancelWait := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancelWait()
+	_, err = h.Recording.AwaitRequest(waitCtx, 0)
+	testutil.FailErr(t, "await pre-approval request", err)
+
+	run, err = h.Workflows.Manager.Store.Runs.Get(ctx, run.ID)
+	testutil.FailErr(t, "reload approve run", err)
+
+	readErr := errors.New("obligation read failed")
+	var failOnce atomic.Bool
+	failOnce.Store(true)
+	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	if _, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest); !errors.Is(err, readErr) {
+		t.Fatalf("first ApprovePlan err = %v, want %v", err, readErr)
+	}
+	select {
+	case preErr := <-preDone:
+		if preErr == nil {
+			t.Fatal("expected pre-approval turn to be canceled")
+		}
+	case <-waitCtx.Done():
+		t.Fatal("pre-approval turn was not canceled")
+	}
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	// Repeat ApprovePlan recovers with the committed PhaseEntryPrompt AND AfterApprovalCancel.
+	approved, err := h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest)
+	testutil.FailErr(t, "repeat ApprovePlan", err)
+	_, err = h.Recording.AwaitRequest(waitCtx, 1)
+	if err != nil {
+		t.Fatalf("post-approval turn did not start on replay: %v (wakes=%+v)", err, wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore))
+	}
+	release()
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt == nil || wakes[0].PhaseEntryPrompt.PhaseID != "execute" || wakes[0].PhaseEntryPrompt.Revision != approved.Revision {
+		t.Fatalf("replay ApprovePlan wakes = %+v, want 1 entry wake with PhaseEntryPrompt for execute", wakes)
+	}
+
+	// Repeat after success emits 0 additional wakes.
+	_, err = h.Workflows.Manager.Approvals.ApprovePlan(ctx, sess.ProjectID, run.BlueprintPath, dir, run.ID, run.Revision, digest)
+	testutil.FailErr(t, "second repeat ApprovePlan", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
+		t.Fatalf("wakes after second repeat ApprovePlan = %d, want 1", len(after))
+	}
+
+	// A later explicit stop stays effective, and Pause -> Resume does not carry AfterApprovalCancel or PhaseEntryPrompt.
+	h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Waits.MarkExplicitlyStopped(sess.ID)
+	_, err = h.Workflows.Manager.Controls.Pause(ctx, run.ID, "pause after approval")
+	testutil.FailErr(t, "Pause", err)
+	seqResume := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	_, err = h.Workflows.Manager.Controls.Resume(ctx, run.ID)
+	testutil.FailErr(t, "Resume", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	resumeWakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqResume)
+	if len(resumeWakes) != 1 || resumeWakes[0].State != api.WakeStateDropped || resumeWakes[0].Reason != api.WakeReasonUserStopped || resumeWakes[0].PhaseEntryPrompt != nil {
+		t.Fatalf("resume after stop wakes = %+v, want dropped user_stopped without PhaseEntryPrompt", resumeWakes)
+	}
+}
+
+func testReplayWakeSelfReenter(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, context.Background())
+	dir := h.ProjectDir(t, "replay-wake-reenter")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "replay-reenter-flow", Version: "1.0.0", Name: "Replay Reenter Flow",
+		Phases:   []string{"work", "done"},
+		Controls: workflowdef.ManifestControls{},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{
+				ID: "work", ActivityLabel: "Work", Next: "work",
+				OnEnter:   workflowdef.PhaseOnEnter{PromptCoordinator: true},
+				OnReenter: workflowdef.PhaseOnReenter{InjectKick: "worker.task.finished", ReenterLeg: "reenter-leg:{session_id}"},
+			},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "replay-reenter-flow", WorkflowVersion: "1.0.0", Request: "loop",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	limits.enabled.Store(true)
+	cmdCtx := runstate.WithExpectedRevision(ctx, run.Revision)
+	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
+	testutil.FailErr(t, "self-reenter Advance", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil || wakes[0].Anchor != string(anchor.WorkerTaskFinished) {
+		t.Fatalf("self-reenter wakes = %+v, want 1 worker.task.finished reentry wake without PhaseEntryPrompt", wakes)
+	}
+	_, err = h.Workflows.Manager.Phases.Advance(cmdCtx, run.ID)
+	testutil.FailErr(t, "repeat self-reenter Advance", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
+		t.Fatalf("wakes after repeat self-reenter = %d, want 1", len(after))
+	}
+}
+
+func testReplayWakeResume(t *testing.T) {
+	h := BuildForTest(t, WithRecordingLLM())
+	limits := &enabledLoopLimits{}
+	limits.enabled.Store(false)
+	h.Sessions.Manager.Limits.SetProvider(limits)
+	ctx := h.OwnerCtx(t, context.Background())
+	dir := h.ProjectDir(t, "replay-wake-resume")
+	sess, err := h.CreateHarnessSession(t, api.CreateSessionRequest{Posture: api.SessionPostureBuild}, dir)
+	testutil.FailErr(t, "create session", err)
+
+	h.RegisterManifest(workflowdef.Manifest{
+		ID: "replay-resume-flow", Version: "1.0.0", Name: "Replay Resume Flow",
+		Phases:   []string{"work", "done"},
+		Controls: workflowdef.ManifestControls{},
+		PhaseDefs: []workflowdef.PhaseDef{
+			{ID: "work", ActivityLabel: "Work", OnEnter: workflowdef.PhaseOnEnter{PromptCoordinator: true}, Next: "done"},
+			{ID: "done", ActivityLabel: "Done", Terminal: true},
+		},
+	})
+	run, err := h.Workflows.Manager.Starts.StartHuman(ctx, sess.ID, api.StartWorkflowRunRequest{
+		WorkflowID: "replay-resume-flow", WorkflowVersion: "1.0.0", Request: "go",
+	})
+	testutil.FailErr(t, "StartHuman", err)
+	paused, err := h.Workflows.Manager.Controls.Pause(ctx, run.ID, "hold")
+	testutil.FailErr(t, "Pause", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+
+	readErr := errors.New("obligation read failed")
+	var failOnce atomic.Bool
+	failOnce.Store(true)
+	h.Workflows.Manager.Obligations.Runs = &failOnceActiveRuns{RunsRepository: h.Workflows.Manager.Obligations.Runs, fail: &failOnce, err: readErr}
+
+	seqBefore := maxWakeSequence(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot())
+	limits.enabled.Store(true)
+	cmdCtx := runstate.WithExpectedRevision(ctx, paused.Revision)
+	if _, err := h.Workflows.Manager.Controls.Resume(cmdCtx, run.ID); !errors.Is(err, readErr) {
+		t.Fatalf("first Resume err = %v, want %v", err, readErr)
+	}
+	_, err = h.Workflows.Manager.Controls.Resume(cmdCtx, run.ID)
+	testutil.FailErr(t, "repeat Resume", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
+	if len(wakes) != 1 || wakes[0].PhaseEntryPrompt != nil || wakes[0].Anchor != string(anchor.PhaseAdvanced) {
+		t.Fatalf("replay Resume wakes = %+v, want 1 ordinary phase.advanced resume wake without PhaseEntryPrompt", wakes)
+	}
+	_, err = h.Workflows.Manager.Controls.Resume(cmdCtx, run.ID)
+	testutil.FailErr(t, "second repeat Resume", err)
+	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
+	if after := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore); len(after) != 1 {
+		t.Fatalf("wakes after second repeat Resume = %d, want 1", len(after))
+	}
 }
 
 var _ = workflow.WakeOutcomeWoken

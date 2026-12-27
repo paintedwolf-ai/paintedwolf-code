@@ -44,5 +44,5 @@ type RequestApprovals interface {
 
 type RequestSettlement interface {
 	ReconcileRun(context.Context, string) (*api.WorkflowRun, error)
-	WakePhase(context.Context, *api.WorkflowRun, string) error
+	WakePhase(context.Context, *api.WorkflowRun) error
 }

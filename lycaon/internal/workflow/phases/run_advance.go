@@ -144,6 +144,18 @@ func (m *Service) takeAdvance(ctx context.Context, run *api.WorkflowRun, evaluat
 			boundary := runstate.NewCommandBoundary(run, run.Revision, "completed", run.CurrentPhase, "")
 			run.EndMessageID = boundary.ID
 			messages = append(messages, boundary)
+		} else {
+			wakeKind := runstate.PhaseWakeEntry
+			if strings.TrimSpace(prevPhase) == strings.TrimSpace(next) && prevPhase != "" {
+				wakeKind = runstate.PhaseWakeReenter
+			}
+			vars = runstate.StampPhaseWake(vars, runstate.PhaseWakeRecord{
+				Revision:            run.Revision + 1,
+				Kind:                wakeKind,
+				Phase:               next,
+				PreviousPhase:       prevPhase,
+				AfterApprovalCancel: opts.AfterApprovalCancel && wakeKind == runstate.PhaseWakeEntry,
+			})
 		}
 		if err := m.Journal.CommitMessages(ctx, run, command.Kind, command.Payload, vars, messages, posture, workerMutation, nil); err != nil {
 			return &before, err
@@ -244,14 +256,8 @@ func (m *Service) finishPhaseEntry(
 		} else {
 			// Publish every committed phase transition and wake through the shared wake place.
 			if m.Settlement != nil {
-				var wakeErr error
-				if opts.AfterApprovalCancel {
-					wakeErr = m.Settlement.WakePhaseAfterApproval(ctx, run, prevPhase)
-				} else {
-					wakeErr = m.Settlement.WakePhase(ctx, run, prevPhase)
-				}
-				if wakeErr != nil && enterErr == nil {
-					enterErr = wakeErr
+				if err := m.Settlement.WakePhase(ctx, run); err != nil && enterErr == nil {
+					enterErr = err
 				}
 				m.Publication.PublishPhaseAdvancedEvent(ctx, run, prevPhase)
 			} else {
@@ -290,7 +296,7 @@ func (m *Service) invokePhaseAutoAdvancedIfConfigured(ctx context.Context, manif
 		return nil
 	}
 	if m.Settlement != nil {
-		return m.Settlement.WakePhase(ctx, run, previousPhase)
+		return m.Settlement.WakePhase(ctx, run)
 	}
 	if m.Publication.OnPhaseAutoAdvanced != nil {
 		m.Publication.OnPhaseAutoAdvanced(ctx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)

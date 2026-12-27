@@ -86,7 +86,7 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 		t.Fatalf("initial phase topology starts=%d", starts)
 	}
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
-	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{PreviousPhase: run.CurrentPhase, NudgeCoordinator: true})
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, run, workflow.PhaseWorkRequest{NudgeCoordinator: true})
 	testutil.FailErr(t, "ensure active run", err)
 	if got, ok := nudges.Pending(sess.ID); !ok || got != anchor.PhaseAdvanced {
 		t.Fatalf("resumed run wake=%s,%v", got, ok)
@@ -94,7 +94,7 @@ func TestCrossPhaseHostAdvanceQueuesCoordinatorWake(t *testing.T) {
 	nudges.ClearPending(sess.ID, api.WakeReasonTurnSettled)
 	stale := *run
 	stale.ID = "stale-run"
-	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, &stale, workflow.PhaseWorkRequest{PreviousPhase: stale.CurrentPhase, NudgeCoordinator: true})
+	_, err = workersRt.EnsureWorkflowPhaseActive(ctx, &stale, workflow.PhaseWorkRequest{NudgeCoordinator: true})
 	testutil.FailErr(t, "ensure stale run", err)
 	if got, ok := nudges.Pending(sess.ID); ok {
 		t.Fatalf("stale run resumed active coordinator: %s", got)
@@ -182,7 +182,7 @@ func TestHumanApprovalAdvanceQueuesWakeForRunningChild(t *testing.T) {
 	workersChildRt.SetDependencies(workerruntime.Dependencies{Workflows: &workflows.Runtime{Manager: wfMgr}, Sessions: &sessions.Runtime{Manager: sessionMgr}})
 	finishExecution := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Admission.BeginPromptExecution(t.Context(), sess.ID)
 	defer finishExecution()
-	_, err = workersChildRt.EnsureWorkflowPhaseActive(ctx, child, workflow.PhaseWorkRequest{PreviousPhase: "", NudgeCoordinator: true})
+	_, err = workersChildRt.EnsureWorkflowPhaseActive(ctx, child, workflow.PhaseWorkRequest{NudgeCoordinator: true})
 	testutil.FailErr(t, "ensure child phase active", err)
 
 	got, ok := sessionMgr.Coordinator.Runtime.CoordinatorLoop().Nudges.Pending(sess.ID)

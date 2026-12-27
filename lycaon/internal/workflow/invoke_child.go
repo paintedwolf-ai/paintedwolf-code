@@ -46,10 +46,10 @@ const (
 // PhaseWorkRequest describes a single-call request to ensure phase work and
 // optionally wake the coordinator.
 type PhaseWorkRequest struct {
-	PreviousPhase       string
-	NudgeCoordinator    bool
-	ActivatingInitial   bool
-	AfterApprovalCancel bool
+	NudgeCoordinator  bool
+	ActivatingInitial bool
+	FromReconcile     bool
+	BootRecovery      bool
 }
 
 // RequestPhaseRecovery resumes a resolved start request whose initial phase was
@@ -120,6 +120,7 @@ type reconcileOptions struct {
 	activatingInitial   bool
 	enteredPhaseOnly    bool
 	afterApprovalCancel bool
+	bootRecovery        bool
 	announcedChildID    string
 }
 
@@ -402,17 +403,7 @@ func (m *Children) ReconcileInitial(ctx context.Context, runID string) (*api.Wor
 // WakePhase wakes the coordinator for run at its current revision at most once.
 // It records the wake only when the coordinator was woken or held for a known
 // reason; read failures return an error and leave the revision unclaimed.
-func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun, previousPhase string) error {
-	return m.wakePhase(ctx, run, previousPhase, false)
-}
-
-// WakePhaseAfterApproval wakes the coordinator for run after human approval
-// canceled the pre-approval turn.
-func (m *Children) WakePhaseAfterApproval(ctx context.Context, run *api.WorkflowRun, previousPhase string) error {
-	return m.wakePhase(ctx, run, previousPhase, true)
-}
-
-func (m *Children) wakePhase(ctx context.Context, run *api.WorkflowRun, previousPhase string, afterApprovalCancel bool) error {
+func (m *Children) WakePhase(ctx context.Context, run *api.WorkflowRun) error {
 	if m == nil || run == nil || run.Status != api.WorkflowRunStatusRunning {
 		return nil
 	}
@@ -422,9 +413,7 @@ func (m *Children) wakePhase(ctx context.Context, run *api.WorkflowRun, previous
 	hostCtx := runstate.FollowUpContext(ctx)
 	if m.EnsurePhaseWork != nil {
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			PreviousPhase:       previousPhase,
-			NudgeCoordinator:    true,
-			AfterApprovalCancel: afterApprovalCancel,
+			NudgeCoordinator: true,
 		})
 		if err != nil || outcome == WakeOutcomeError {
 			m.woken.unclaim(run.ID, run.Revision)
@@ -436,7 +425,7 @@ func (m *Children) wakePhase(ctx context.Context, run *api.WorkflowRun, previous
 		return nil
 	}
 	if m.Publication != nil && m.Publication.OnPhaseAutoAdvanced != nil {
-		m.Publication.OnPhaseAutoAdvanced(hostCtx, run.SessionID, run.ID, previousPhase, run.CurrentPhase)
+		m.Publication.OnPhaseAutoAdvanced(hostCtx, run.SessionID, run.ID, "", run.CurrentPhase)
 		return nil
 	}
 	m.woken.unclaim(run.ID, run.Revision)
@@ -677,16 +666,12 @@ func (m *Children) reconcileRunning(hostCtx context.Context, run *api.WorkflowRu
 		}
 	}
 	if m.EnsurePhaseWork != nil && !runstate.IsAmbientRun(run) {
-		prevPhase := run.CurrentPhase
-		if run.Revision == 1 {
-			prevPhase = ""
-		}
 		allowNudge := !opts.suppressWake && mayWake && m.woken.claim(run.ID, run.Revision)
 		outcome, err := m.EnsurePhaseWork(hostCtx, run, PhaseWorkRequest{
-			PreviousPhase:       prevPhase,
-			NudgeCoordinator:    allowNudge,
-			ActivatingInitial:   opts.activatingInitial,
-			AfterApprovalCancel: opts.afterApprovalCancel,
+			NudgeCoordinator:  allowNudge,
+			ActivatingInitial: opts.activatingInitial,
+			FromReconcile:     true,
+			BootRecovery:      opts.bootRecovery,
 		})
 		if err != nil || outcome == WakeOutcomeError {
 			if allowNudge {
@@ -779,7 +764,7 @@ func (m *Children) RecoverOpenRuns(ctx context.Context) error {
 				continue
 			}
 			seen[runs[i].ID] = struct{}{}
-			if _, err := m.reconcileRun(ctx, runs[i].ID, reconcileOptions{wakeUnchanged: false}); err != nil {
+			if _, err := m.reconcileRun(ctx, runs[i].ID, reconcileOptions{wakeUnchanged: false, bootRecovery: true}); err != nil {
 				target := &runs[i]
 				var recErr *reconcileRunError
 				if errors.As(err, &recErr) && recErr.runID != "" && recErr.runID != target.ID {
