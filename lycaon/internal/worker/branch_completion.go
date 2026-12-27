@@ -117,6 +117,7 @@ type keptChanges struct {
 	changes      RoundChanges
 	checkpointID string
 	unsaved      error
+	notice       *api.WorkerFailure
 	held         bool
 }
 
