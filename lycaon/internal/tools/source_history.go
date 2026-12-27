@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lycaon/lycaon/internal/projectroot"
@@ -30,28 +31,23 @@ type SourceHistory struct {
 	Tree SourceTreeReader
 }
 
+// ErrReadViewUnsupported reports that a SourceFileHistory cannot open a
+// consistent read view.
+var ErrReadViewUnsupported = errors.New("source history does not support read views")
+
 // SourceReadViewOpener opens one consistent read view over the ledger.
 type SourceReadViewOpener interface {
 	OpenReadView(ctx context.Context) (*sourceledger.ReadView, error)
 }
 
-// SourceHistoryReadViewWrapper lets a decorator wrap a read view while keeping
-// the ledger's single underlying snapshot transaction.
-type SourceHistoryReadViewWrapper interface {
-	OpenHistoryReadView(ctx context.Context, base SourceHistory) (SourceHistory, func() error, error)
-}
-
 // OpenReadView returns a copy of h pinned to one consistent read view of the
-// ledger, together with a close function. When h.Files does not support read
-// views, it returns h unchanged with a no-op close function.
+// ledger, together with a close function. It fails if h.Files cannot open a
+// read view.
 func (h SourceHistory) OpenReadView(ctx context.Context) (SourceHistory, func() error, error) {
 	noop := func() error { return nil }
-	if wrapper, ok := h.Files.(SourceHistoryReadViewWrapper); ok {
-		return wrapper.OpenHistoryReadView(ctx, h)
-	}
 	opener, ok := h.Files.(SourceReadViewOpener)
 	if !ok {
-		return h, noop, nil
+		return SourceHistory{}, noop, ErrReadViewUnsupported
 	}
 	rv, err := opener.OpenReadView(ctx)
 	if err != nil {
