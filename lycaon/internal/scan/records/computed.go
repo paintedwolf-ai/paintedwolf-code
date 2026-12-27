@@ -225,14 +225,8 @@ func (p *Provider) unstartedPhases(ctx context.Context, scope RootScope, pass sc
 	}
 	return func(scanner string) api.FullPassMemberPhase {
 		if fullPass != nil {
-			for _, m := range fullPass.Members {
-				path := m.CanonicalPath
-				if path == "" {
-					path = fullPass.CanonicalPath
-				}
-				if path == scope.CanonicalPath && m.ScannerID == scanner && m.Phase != api.FullPassMemberStarted {
-					return m.Phase
-				}
+			if m, ok := fullPass.Member(scope.CanonicalPath, scanner); ok && m.Phase != api.FullPassMemberStarted {
+				return m.Phase
 			}
 		}
 		return fallback

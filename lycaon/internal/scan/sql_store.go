@@ -30,6 +30,7 @@ type SQLStore struct {
 type transactions struct {
 	db            db.Handle
 	queries       *db.Queries
+	series        *SeriesStore
 	outbox        scanEventOutbox
 	queueChanged  *WorkSignal
 	seriesChanged *WorkSignal
@@ -79,6 +80,7 @@ func NewSQLStore(database db.Handle) *SQLStore {
 	findings := &FindingStore{tx: tx}
 	reads.findings = findings
 	series := &SeriesStore{tx: tx, Changed: tx.seriesChanged}
+	tx.series = series
 	return &SQLStore{
 		Reads:      reads,
 		Runs:       &RunStore{tx: tx, reads: reads, Changed: tx.queueChanged},

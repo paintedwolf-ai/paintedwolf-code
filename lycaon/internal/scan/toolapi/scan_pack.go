@@ -356,25 +356,38 @@ func aggregateScanPack(ctx context.Context, store *scanbase.ReadStore, records [
 	if store == nil || len(records) == 0 {
 		return nil, nil, nil
 	}
-	canonicalPath := records[0].CanonicalPath
-	snapshotID := records[0].SourceSnapshotID
-	basePaths, err := store.LoadPaths(ctx, records[0].ID)
-	if err != nil {
-		return nil, nil, err
+	sharedAssessment := records[0] != nil && records[0].AssessmentID != ""
+	for _, record := range records[1:] {
+		if record == nil || record.AssessmentID != records[0].AssessmentID {
+			sharedAssessment = false
+			break
+		}
 	}
-	baseScope := scanPathsIdentity(basePaths)
+	type folderScope struct {
+		snapshotID string
+		pathScope  string
+	}
+	byFolder := make(map[string]folderScope)
 	var findings []api.SecurityFinding
 	var guidance []api.ScanGuidanceSummary
 	for _, record := range records {
 		if record == nil || record.Status != api.CodeScanStatusComplete {
 			return nil, nil, fmt.Errorf("scan pack contains an incomplete scan")
 		}
+		if !sharedAssessment && record.CanonicalPath != records[0].CanonicalPath {
+			return nil, nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
+		}
 		paths, err := store.LoadPaths(ctx, record.ID)
 		if err != nil {
 			return nil, nil, err
 		}
-		if record.CanonicalPath != canonicalPath || record.SourceSnapshotID != snapshotID || scanPathsIdentity(paths) != baseScope {
-			return nil, nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
+		scope := folderScope{snapshotID: record.SourceSnapshotID, pathScope: scanPathsIdentity(paths)}
+		if existing, seen := byFolder[record.CanonicalPath]; seen {
+			if existing != scope {
+				return nil, nil, fmt.Errorf("scan pack members do not share one source snapshot and path scope")
+			}
+		} else {
+			byFolder[record.CanonicalPath] = scope
 		}
 		findings = append(findings, record.Findings...)
 		guidance = append(guidance, record.Guidance...)
