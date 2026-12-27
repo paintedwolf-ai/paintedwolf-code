@@ -204,36 +204,89 @@ func TestPassAndScansReadFromOneSnapshot(t *testing.T) {
 			t.Errorf("scan_totals_for_pass opened %d read snapshots, want 1", hook.calls.Load())
 		}
 	})
+}
 
-	t.Run("join_latest_attempt_with_totals_shares_one_snapshot", func(t *testing.T) {
-		hook, readers, sqlStore, claimed := setup(t, "join")
-		var once sync.Once
-		var finErr error
-		hook.onBeginRead = func(call int) {
-			if call != 1 {
-				return
-			}
-			once.Do(func() {
-				done := make(chan struct{})
-				go func() {
-					defer close(done)
-					_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
-				}()
-				<-done
-			})
-		}
+// TestJoinLatestAttemptWithTotalsSharesOneSnapshot verifies that joining
+// scan_latest_attempt with scan_totals_for_pass in one SQL statement shares a
+// single SQLite read snapshot.
+func TestJoinLatestAttemptWithTotalsSharesOneSnapshot(t *testing.T) {
+	const (
+		rootPath  = "/repo/pass-join"
+		projectID = "proj-pass-join"
+		rootID    = "root-pass-join"
+		passID    = "pass-join"
+		scanID    = "scan-join"
+	)
+	findings := []api.SecurityFinding{
+		{
+			RuleID: "r.one", Level: api.FindingLevelHigh, Message: "first",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-1"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "pkg/a.go", StartLine: 1}},
+		},
+		{
+			RuleID: "r.two", Level: api.FindingLevelHigh, Message: "second",
+			Fingerprints: api.SecurityFindingFingerprints{Primary: "fp-2"},
+			Tool:         api.ToolDescriptor{DriverID: "opengrep"},
+			Locations:    []api.SecurityFindingLocation{{URI: "pkg/b.go", StartLine: 2}},
+		},
+	}
+	resultJSON, err := json.Marshal(map[string]any{"findings": findings})
+	testutil.FailErr(t, "marshal result", err)
+	t0 := time.Date(2026, 4, 2, 12, 30, 0, 0, time.UTC)
 
-		out, _, err := recordtest.Query(t.Context(), readers, false,
-			"SELECT p.state, t.state, t.finding_count FROM scan_latest_attempt p JOIN scan_totals_for_pass(p.pass_id) t")
-		testutil.FailErr(t, "join query", err)
-		testutil.FailErr(t, "concurrent finalize", finErr)
-		if out != "running|running|0" && out != "settled|complete|2" {
-			t.Errorf("join mixed snapshot = %q, want running|running|0 or settled|complete|2", out)
+	ctx := t.Context()
+	rawDB := testdbfixture.Open(t, "pass-snap-join.db")
+	hook := &readSnapshotHookHandle{ReadHandle: rawDB}
+	sqlStore := scanbase.NewSQLStore(hook)
+	coord := scanbase.NewCoordinator(sqlStore, nil, nil)
+
+	testutil.FailErr(t, "insert scan", sqlStore.Runs.Insert(ctx, snapshotTestScan(scanID, passID, rootPath, "opengrep", t0), nil, ""))
+	claimed, err := sqlStore.Runs.ClaimNext(ctx)
+	testutil.FailErr(t, "claim scan", err)
+	reqRoots := []scanbase.RequiredRoot{{
+		RootID: rootID, Incarnation: "inc-1", ProjectID: projectID, CanonicalPath: rootPath,
+		Scanners: []string{"opengrep"},
+	}}
+	testutil.FailErr(t, "insert pass", sqlStore.FullPasses.InsertFullPass(ctx, scanbase.FullPassDraft{
+		ID: passID, CanonicalPath: rootPath, Scanners: []string{"opengrep"},
+		Trigger: api.ScanTriggerManual, RequestedAt: t0, RequiredRoots: reqRoots, StartOrder: 1,
+	}))
+	testutil.FailErr(t, "bind scan", sqlStore.FullPasses.BindFullPassScan(ctx, passID, scanID))
+
+	prov := &scanrecords.Provider{Coordinator: coord, Passes: sqlStore.FullPasses}
+	readers := &recordrelations.Readers{}
+	prov.BindRoot(readers, scanrecords.RootScope{
+		ProjectID: projectID, RootID: rootID, RootIncarnation: "inc-1",
+		CanonicalPath: rootPath, Audience: "coord", Readable: allPaths,
+	}, "sess-join")
+
+	var once sync.Once
+	var finErr error
+	hook.onBeginRead = func(call int) {
+		if call != 1 {
+			return
 		}
-		if hook.calls.Load() != 1 {
-			t.Errorf("join opened %d read snapshots, want 1", hook.calls.Load())
-		}
-	})
+		once.Do(func() {
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_, finErr = sqlStore.Runs.FinalizeCompleteJSON(context.Background(), claimed, resultJSON, findings, nil, api.ScanCoverageComplete)
+			}()
+			<-done
+		})
+	}
+
+	out, _, err := recordtest.Query(ctx, readers, false,
+		"SELECT p.state, t.state, t.finding_count FROM scan_latest_attempt p JOIN scan_totals_for_pass(p.pass_id) t")
+	testutil.FailErr(t, "join query", err)
+	testutil.FailErr(t, "concurrent finalize", finErr)
+	if out != "running|running|0" && out != "settled|complete|2" {
+		t.Errorf("join mixed snapshot = %q, want running|running|0 or settled|complete|2", out)
+	}
+	if hook.calls.Load() != 1 {
+		t.Errorf("join opened %d read snapshots, want 1", hook.calls.Load())
+	}
 }
 
 func snapshotTestScan(id, passID, rootPath, scanner string, at time.Time) api.CodeScan {
