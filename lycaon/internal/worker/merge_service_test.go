@@ -204,9 +204,14 @@ func verifiedOverlayService(t *testing.T, workspaces *workerworkspace.Service) *
 	return svc
 }
 
-func TestPreviewForSessionListsPaths(t *testing.T) {
+func TestPreviewForSessionDoesNotCertifyEditedLiveFiles(t *testing.T) {
 	ctx := context.Background()
 	svc := verifiedOverlayService(t, workerworkspace.New(nil, nil, nil))
+	task, ok := svc.Queue.Get("job-1")
+	if !ok {
+		t.Fatal("missing preview job")
+	}
+	testutil.FailErr(t, "edit after verification", os.WriteFile(filepath.Join(task.WorkspaceRoot, "a.go"), []byte("package changed\n"), 0o644))
 	out, err := svc.PreviewForSession(ctx, "parent-1", "job-1", "hunks", nil)
 	testutil.FailErr(t, "PreviewForSession", err)
 	if out.Status != api.WorkerMergeStatusPending {
@@ -215,7 +220,7 @@ func TestPreviewForSessionListsPaths(t *testing.T) {
 	if len(out.Paths) == 0 {
 		t.Fatal("expected paths from change report or scope")
 	}
-	if out.SourceEvidence == nil || out.SourceEvidence.Status != "satisfied" {
+	if out.SourceEvidence == nil || out.SourceEvidence.Status != workercompletion.EvidenceStatusUnmet || out.SourceEvidence.SourceRevision != "" || out.SourceEvidence.SourceRootDigest != "" {
 		t.Fatalf("preview evidence=%+v", out.SourceEvidence)
 	}
 }
