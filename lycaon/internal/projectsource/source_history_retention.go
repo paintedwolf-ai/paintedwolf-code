@@ -130,10 +130,6 @@ func (s *SourceHistory) pruneSourceHistoryMemory(projectID string) {
 	}
 }
 
-func isActiveMovedAsidePlan(state string, plan sourceMutationPlan) bool {
-	return state == "applied" && plan.Disposal == sourceDisposalDiscard && plan.NativeTrash != nil && !plan.NativeTrash.Reclaiming && !plan.NativeTrash.Reclaimed
-}
-
 func syncMovedAsideTrashPlans(undo, redo *sourceMutationPlan) {
 	if undo.NativeTrash == nil || redo.NativeTrash == nil || undo.NativeTrash.Receipt != redo.NativeTrash.Receipt {
 		return
@@ -148,25 +144,25 @@ type retiredSlot struct {
 	id        string
 	projectID string
 	trash     sourceTrashRecovery
+	consumed  bool
 }
 
 // Only the journal entry that moved this item can retire its slot.
-func recoverySlot(row *sourceMutationRow, live map[string]bool) *retiredSlot {
-	plan := &row.Plan
-	if row.Status != SourceMutationCommitted || plan.Kind != "delete" || plan.Disposal != sourceDisposalDiscard || !nativeTrashReceiptRecorded(plan) || plan.NativeTrash.Reclaimed {
+func recoverySlot(row *sourceMutationRow, live map[string]bool, pass *recoveryPass) *retiredSlot {
+	if pass.held[row.ProjectID] || pass.consumed[row.ID] == copyUnverified || !validRecoveryMove(row) {
 		return nil
 	}
-	path := plan.NativeTrash.Receipt.Path
-	if !filepath.IsAbs(plan.RootPath) {
+	trash := row.Plan.NativeTrash
+	if trash.Reclaimed || live[trash.Receipt.Path] {
 		return nil
 	}
-	if path != filepath.Join(settingsoverlay.RecoveryDir(plan.RootPath), recoverySlotName(row.ID)) || live[path] {
-		return nil
-	}
-	return &retiredSlot{id: row.ID, projectID: row.ProjectID, trash: *plan.NativeTrash}
+	return &retiredSlot{id: row.ID, projectID: row.ProjectID, trash: *trash, consumed: pass.consumed[row.ID] == copyAbsent}
 }
 
 func (slot *retiredSlot) remove() (bool, error) {
+	if slot.consumed {
+		return true, nil
+	}
 	slotPath, expectedIdentity := slot.trash.Receipt.Path, slot.trash.Receipt.Identity
 	if expectedIdentity == "" || filepath.Base(filepath.Dir(slotPath)) != settingsoverlay.RecoveryDirName {
 		return false, fseffect.ErrPostcondition
@@ -227,7 +223,7 @@ func isReclaimedHistoryOperation(ctx context.Context, s *SourceMutationService, 
 }
 
 func (p *recoveryPass) loadHistory(ctx context.Context, database db.Handle) ([]*sourceHistoryEntry, error) {
-	rows, err := database.QueryContext(ctx, "SELECT seq, id, project_id, state, undo_plan_json, redo_plan_json FROM source_history_entries")
+	rows, err := database.QueryContext(ctx, "SELECT seq, id, project_id, kind, state, undo_plan_json, redo_plan_json FROM source_history_entries")
 	if err != nil {
 		return nil, err
 	}
@@ -236,15 +232,11 @@ func (p *recoveryPass) loadHistory(ctx context.Context, database db.Handle) ([]*
 	for rows.Next() {
 		var e sourceHistoryEntry
 		var undoJSON, redoJSON string
-		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.State, &undoJSON, &redoJSON); err != nil {
+		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.Kind, &e.State, &undoJSON, &redoJSON); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(undoJSON), &e.UndoPlan), json.Unmarshal([]byte(redoJSON), &e.RedoPlan)); err != nil {
 			p.hold(e.ProjectID, e.ID, err)
-			continue
-		}
-		if e.UndoPlan.Kind == "" || e.RedoPlan.Kind == "" || e.UndoPlan.ProjectID != e.ProjectID || e.RedoPlan.ProjectID != e.ProjectID {
-			p.hold(e.ProjectID, e.ID, errors.New("invalid project history plan"))
 			continue
 		}
 		entries = append(entries, &e)
@@ -262,18 +254,18 @@ func (p *recoveryPass) loadMutations(ctx context.Context, database db.Handle) ([
 	for rows.Next() {
 		var row sourceMutationRow
 		var raw string
-		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Status, &raw); err != nil {
+		if err := rows.Scan(&row.ID, &row.ProjectID, &row.Kind, &row.Status, &raw); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &row.Plan); err != nil {
 			p.hold(row.ProjectID, row.ID, err)
 			continue
 		}
-		if row.Plan.Kind != sourcePlanDelete || row.Plan.ProjectID != row.ProjectID {
+		if string(row.Plan.Kind) != row.Kind || row.Plan.ProjectID != row.ProjectID {
 			p.hold(row.ProjectID, row.ID, errors.New("invalid project mutation plan"))
 			continue
 		}
-		if row.Status == SourceMutationCommitted && row.Plan.Disposal == sourceDisposalDiscard && row.Plan.NativeTrash != nil && !row.Plan.NativeTrash.Reclaimed {
+		if row.Status == SourceMutationCommitted && row.Plan.Disposal == sourceDisposalDiscard {
 			row.Plan.Before, row.Plan.After = nil, nil
 			records = append(records, &row)
 		}
@@ -286,10 +278,7 @@ func (p *recoveryPass) reclaimDiscardedMutationSlots(ctx context.Context, databa
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if p.held[row.ProjectID] {
-			continue
-		}
-		slot := recoverySlot(row, live)
+		slot := recoverySlot(row, live, p)
 		if slot == nil {
 			continue
 		}
@@ -331,6 +320,7 @@ func reclaimMovedAsideRecovery(ctx context.Context, s *SourceMutationService) er
 	if err != nil {
 		return errors.Join(pass.err, err)
 	}
+	pass.checkHistory(entries, records)
 	live, err := pass.applyQuota(ctx, s.History, entries)
 	if err != nil {
 		return errors.Join(pass.err, err)
@@ -355,7 +345,14 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 	}
 	s.History.stateMu.Unlock()
 
+	s.Journal.stateMu.Lock()
+	var rows []*sourceMutationRow
+	for _, row := range s.Journal.memory {
+		rows = append(rows, row)
+	}
+	s.Journal.stateMu.Unlock()
 	var pass recoveryPass
+	pass.checkHistory(entries, rows)
 	liveSlotPaths, err := pass.applyQuota(ctx, s.History, entries)
 	if err != nil {
 		return errors.Join(pass.err, err)
@@ -363,16 +360,12 @@ func reclaimMemoryRecovery(ctx context.Context, s *SourceMutationService) error 
 
 	var deleteQueue []*retiredSlot
 	s.Journal.stateMu.Lock()
-	var rows []*sourceMutationRow
-	for _, row := range s.Journal.memory {
-		rows = append(rows, row)
-	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].CreatedAt.Before(rows[j].CreatedAt) })
 	for _, row := range rows {
-		if row.Status != SourceMutationCommitted {
+		if row.Status != SourceMutationCommitted || pass.held[row.ProjectID] {
 			retained[row.Plan.RecoveryID] = true
 		}
-		if slot := recoverySlot(row, liveSlotPaths); slot != nil {
+		if slot := recoverySlot(row, liveSlotPaths, &pass); slot != nil {
 			row.Plan.NativeTrash.Reclaiming = true
 			deleteQueue = append(deleteQueue, slot)
 		}

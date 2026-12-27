@@ -69,8 +69,8 @@ func measureEntryAllocation(ctx context.Context, trash *sourceTrashRecovery, mem
 func recoveryEvictions(entries []*sourceHistoryEntry, measured map[string]int64, quota int64) map[string]bool {
 	var total int64
 	for _, entry := range entries {
-		if isActiveMovedAsidePlan(entry.State, entry.UndoPlan) {
-			total = addSatInt64(total, measured[entry.ID])
+		if bytes, ok := measured[entry.ID]; ok {
+			total = addSatInt64(total, bytes)
 		} else {
 			total = addSatInt64(total, retainedRecoveryBytes(recoveryUsage(entry.UndoPlan), recoveryUsage(entry.RedoPlan)))
 		}
@@ -89,8 +89,10 @@ func recoveryEvictions(entries []*sourceHistoryEntry, measured map[string]int64,
 }
 
 type recoveryPass struct {
-	held map[string]bool
-	err  error
+	held       map[string]bool
+	consumed   map[string]consumedCopy
+	reclaiming map[string]bool
+	err        error
 }
 
 func (p *recoveryPass) hold(projectID, id string, err error) {
@@ -123,7 +125,7 @@ func (p *recoveryPass) applyQuota(ctx context.Context, history *SourceHistory, e
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if !isActiveMovedAsidePlan(entry.State, entry.UndoPlan) {
+			if !p.active(entry) {
 				continue
 			}
 			bytes, known, err := measureEntryAllocation(ctx, entry.UndoPlan.NativeTrash, memory)
@@ -138,7 +140,7 @@ func (p *recoveryPass) applyQuota(ctx context.Context, history *SourceHistory, e
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if !isActiveMovedAsidePlan(entry.State, entry.UndoPlan) {
+			if !p.active(entry) {
 				continue
 			}
 			trash := entry.UndoPlan.NativeTrash
@@ -146,7 +148,7 @@ func (p *recoveryPass) applyQuota(ctx context.Context, history *SourceHistory, e
 				live[filepath.Clean(trash.Receipt.Path)] = true
 			}
 			bytes, known := measured[entry.ID]
-			if !evict[entry.ID] && trash.SizeMeasured == known && trash.AllocatedBytes == bytes {
+			if trash.Reclaiming == evict[entry.ID] && trash.SizeMeasured == known && trash.AllocatedBytes == bytes {
 				continue
 			}
 			if history.db == nil {
