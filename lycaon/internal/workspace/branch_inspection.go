@@ -162,8 +162,8 @@ func BaselineChanges(roots []projectroot.RootRef, files []workspacebaseline.Chan
 	changes := BranchChanges{Roots: roots}
 	for _, file := range files {
 		kind := layeredfs.KindFromMode(file.FileType)
-		if kind == "" {
-			return BranchChanges{}, fmt.Errorf("unknown file type at %s", file.Path)
+		if kind == "" || kind.IsSpecial() {
+			return BranchChanges{}, fmt.Errorf("unsupported file type %v at %s", file.FileType, file.Path)
 		}
 		changes.Entries = append(changes.Entries, BranchEntry{Path: file.Path, Kind: kind, Deleted: file.Kind == workspacebaseline.ChangeDeleted})
 	}
