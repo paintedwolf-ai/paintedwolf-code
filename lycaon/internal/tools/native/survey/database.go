@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io/fs"
 	"maps"
+	"os"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -34,7 +36,9 @@ type DatabaseView struct {
 	Capture       func(context.Context, string) (string, func(), error)
 	PinnedAt      time.Time
 	files         map[string]databaseCapture
+	markers       map[string]graph.PackageMarker
 	loaded        bool
+	walkComplete  bool
 	narrow        map[string]error
 	draftsAtPin   map[string]tools.EditorDocumentState
 	blockedAtPin  bool
@@ -134,11 +138,13 @@ func (v *DatabaseView) FilesAt(ctx context.Context, name string) ([]graph.File, 
 type scanCollection struct {
 	files         []graph.File
 	added         map[string]databaseCapture
+	markers       map[string]graph.PackageMarker
 	moduleItem    databaseCapture
 	manifests     manifestState
 	pinModule     bool
 	moduleBlocked bool
 	partial       bool
+	maxFilesHit   bool
 	revoked       bool
 	walkErr       error
 }
@@ -176,6 +182,7 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 			return nil, graph.ErrRevoked
 		}
 		v.files = map[string]databaseCapture{}
+		v.markers = map[string]graph.PackageMarker{}
 		v.narrow = map[string]error{}
 		v.draftsAtPin = drafts
 		v.blockedAtPin = blocked
@@ -213,11 +220,16 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 	if complete {
 		confirmSelected = selected
 	}
-	if confirmErr := v.confirmRead(ctx, confirmSelected, res.added, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
+	if confirmErr := v.confirmRead(ctx, confirmSelected, res.added, res.markers, res.moduleItem, res.manifests, complete && selected == ""); confirmErr != nil {
 		res.closeTentative()
 		return nil, confirmErr
 	}
 	maps.Copy(v.files, res.added)
+	for dir, state := range res.markers {
+		if prev, ok := v.markers[dir]; !ok || prev == graph.PackageMarkerUnknown {
+			v.markers[dir] = state
+		}
+	}
 	v.module.blocked = res.moduleBlocked
 	if res.moduleItem.close != nil {
 		v.module.item = res.moduleItem
@@ -230,12 +242,14 @@ func (v *DatabaseView) scan(ctx context.Context, selected string) ([]graph.File,
 		}
 		return res.files, v.narrow[selected]
 	}
+	v.walkComplete = res.walkErr == nil && !res.maxFilesHit && !v.blockedAtPin
 	return v.remember(ctx, res.files, res.walkErr != nil || res.partial)
 }
 
 func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts map[string]tools.EditorDocumentState, moduleDraft tools.EditorDocumentState) scanCollection {
 	res := scanCollection{
 		added:         map[string]databaseCapture{},
+		markers:       map[string]graph.PackageMarker{},
 		pinModule:     moduleDraft.Absent,
 		moduleBlocked: v.module.blocked,
 	}
@@ -265,6 +279,11 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		if !fs.FileMode(e.Mode).IsRegular() {
 			return sourcecatalog.WalkSkip
 		}
+		if path.Base(e.Path) == "__init__.py" {
+			if dir := path.Dir(e.Path); dir != "." {
+				res.markers[dir] = graph.PackageMarkerPresent
+			}
+		}
 		if selected == "" && e.Path == "go.mod" {
 			res.manifests.goMod = true
 			res.pinModule = e.Size <= moduleLimit
@@ -275,6 +294,7 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 		}
 		if len(res.files) >= graph.MaxFiles {
 			res.partial = true
+			res.maxFilesHit = true
 			return sourcecatalog.WalkStop
 		}
 		draft := drafts[e.Path]
@@ -303,6 +323,11 @@ func (v *DatabaseView) collectScan(ctx context.Context, selected string, drafts 
 	}
 	for _, name := range slices.Sorted(maps.Keys(drafts)) {
 		state := drafts[name]
+		if path.Base(name) == "__init__.py" && state.ID != "" {
+			if dir := path.Dir(name); dir != "." {
+				res.markers[dir] = graph.PackageMarkerPresent
+			}
+		}
 		if !state.Absent || len(res.files) >= graph.MaxFiles {
 			res.partial = true
 			continue
@@ -336,6 +361,73 @@ func (v *DatabaseView) pin(ctx context.Context, name string, state tools.EditorD
 	}
 	source, err := v.capture(ctx, name, state)
 	return source, err == nil, err
+}
+
+// PythonPackageMarker reports whether dir contains an admitted __init__.py
+// marker without reading marker file contents.
+func (v *DatabaseView) PythonPackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
+	if err := ctx.Err(); err != nil {
+		return graph.PackageMarkerUnknown, err
+	}
+	if !fs.ValidPath(dir) || dir == "." || strings.ContainsAny(dir, "\\\x00") {
+		return graph.PackageMarkerUnknown, graph.ErrRevoked
+	}
+	v.ensureScope()
+	if v.markers == nil {
+		v.markers = map[string]graph.PackageMarker{}
+	}
+	marker := dir + "/__init__.py"
+	if v.Scope.Filter != nil && !v.Scope.Filter(marker, false) {
+		v.markers[dir] = graph.PackageMarkerUnknown
+		return graph.PackageMarkerUnknown, nil
+	}
+	if draft, ok := v.draftsAtPin[marker]; ok && draft.ID != "" {
+		v.markers[dir] = graph.PackageMarkerPresent
+		return graph.PackageMarkerPresent, nil
+	}
+	if state, ok := v.markers[dir]; ok {
+		return state, nil
+	}
+	if v.loaded && v.walkComplete {
+		v.markers[dir] = graph.PackageMarkerAbsent
+		return graph.PackageMarkerAbsent, nil
+	}
+	return v.probePackageMarker(ctx, dir)
+}
+
+func (v *DatabaseView) probePackageMarker(ctx context.Context, dir string) (graph.PackageMarker, error) {
+	marker := dir + "/__init__.py"
+	if !v.admitsPath(marker) {
+		v.markers[dir] = graph.PackageMarkerAbsent
+		return graph.PackageMarkerAbsent, nil
+	}
+	var root *os.Root
+	var err error
+	if v.rootIdentity != nil {
+		root, err = v.openVerifiedRoot()
+		if errors.Is(err, graph.ErrRevoked) {
+			return graph.PackageMarkerUnknown, err
+		}
+	} else {
+		root, err = os.OpenRoot(v.Root.Path)
+	}
+	if err != nil {
+		return graph.PackageMarkerUnknown, nil
+	}
+	defer func() { _ = root.Close() }()
+	present, err := lookupRegularFile(ctx, root, marker)
+	if err != nil {
+		if ctx.Err() != nil {
+			return graph.PackageMarkerUnknown, ctx.Err()
+		}
+		return graph.PackageMarkerUnknown, nil
+	}
+	if !present {
+		v.markers[dir] = graph.PackageMarkerAbsent
+		return graph.PackageMarkerAbsent, nil
+	}
+	v.markers[dir] = graph.PackageMarkerPresent
+	return graph.PackageMarkerPresent, nil
 }
 
 func (v *DatabaseView) ensureScope() {

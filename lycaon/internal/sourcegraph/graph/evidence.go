@@ -30,7 +30,7 @@ type analysis struct {
 	counts         map[scope]tally
 	docs           []*document
 	modules        map[namespace][]*document
-	pythonPackages pythonPackages
+	moduleIndex    moduleIndex
 }
 
 func newAnalysis(r rows, request demand) *analysis {
@@ -39,12 +39,12 @@ func newAnalysis(r rows, request demand) *analysis {
 	return &analysis{request: request, rows: r, counts: map[scope]tally{}, modules: map[namespace][]*document{}}
 }
 
-func (a *analysis) files(files []File, partial bool, pk pythonPackages) {
+func (a *analysis) files(files []File, partial bool, mi moduleIndex) {
 	if a.request["files"] {
 		a.rows["files"] = nil
 	}
 	a.counts[scope{"", "files"}] = tally{count: int64(len(files)), partial: partial}
-	a.pythonPackages = pk
+	a.moduleIndex = mi
 	if a.request["files"] {
 		for _, f := range files {
 			a.rows.add("files", f.Path, f.Lang, f.Digest)
@@ -63,7 +63,7 @@ func (a *analysis) exclude(f File) {
 	if a.missingModules == nil {
 		a.missingModules = map[namespace]bool{}
 	}
-	for _, name := range a.pythonPackages.moduleNames(f) {
+	for _, name := range a.moduleIndex.omittedModuleNames(f) {
 		a.missingModules[namespace{f.Lang, name}] = true
 	}
 }

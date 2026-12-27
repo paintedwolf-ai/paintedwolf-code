@@ -55,9 +55,9 @@ func (m *moduleSummary) bytes() int64 {
 
 // Reuse ordinary declaration lowering, masks, import handling and lexical
 // lookup. Only the cross-module step waits for the complete inventory.
-func summarize(ctx context.Context, u *unit, pk pythonPackages) (*moduleSummary, error) {
+func summarize(ctx context.Context, u *unit, mi moduleIndex) (*moduleSummary, error) {
 	a := newAnalysis(rows{}, demand{})
-	a.pythonPackages = pk
+	a.moduleIndex = mi
 	if err := a.index(ctx, "", u); err != nil {
 		return nil, err
 	}
@@ -116,9 +116,9 @@ func (c *Cache) dropModule(el *list.Element) {
 	e.drop()
 }
 
-func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*entry, error) {
+func (s *Source) readSummary(ctx context.Context, k key, mi moduleIndex) (*entry, error) {
 	c := s.cache
-	sk := summaryKey{k, pk.moduleNames(k.file)[0]}
+	sk := summaryKey{k, mi.knownModuleNames(k.file)[0]}
 	c.mu.Lock()
 	if c.retired[k.root] || c.closed {
 		c.mu.Unlock()
@@ -143,7 +143,7 @@ func (s *Source) readSummary(ctx context.Context, k key, pk pythonPackages) (*en
 		return nil, err
 	}
 	defer free()
-	m, err := summarize(ctx, body.data, pk)
+	m, err := summarize(ctx, body.data, mi)
 	if err != nil {
 		return nil, err
 	}

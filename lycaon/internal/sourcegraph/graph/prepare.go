@@ -41,7 +41,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	}()
 	a := newAnalysis(make(rows), missing)
 	a.prefix = prefix
-	a.files(s.inventory, s.partial, s.packages)
+	a.files(s.inventory, s.partial, s.modules)
 	for rel := range missing {
 		a.rows[rel] = nil
 	}
@@ -90,10 +90,20 @@ func (a *analysis) answers(want demand, prefix string) bool {
 
 func (s *Source) cold(ctx context.Context, a *analysis) error {
 	if a.prefix == "" {
-		return s.coldFiles(ctx, a, s.inventory)
+		for _, f := range s.modules.uncertain {
+			a.omit(f, "inventory_partial")
+		}
+		return s.coldFiles(ctx, a, s.modules.known)
+	}
+	for _, f := range s.modules.uncertain {
+		if relation.MatchesPrefix(f.Path, a.prefix) {
+			a.omit(f, "inventory_partial")
+		} else {
+			a.exclude(f)
+		}
 	}
 	var scoped []File
-	for _, f := range s.inventory {
+	for _, f := range s.modules.known {
 		if relation.MatchesPrefix(f.Path, a.prefix) {
 			scoped = append(scoped, f)
 		} else {
@@ -133,10 +143,6 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
 		}
-		if s.packageUncertain && f.Lang == "python" {
-			inputs[ord].reason = "inventory_partial"
-			continue
-		}
 		if _, ok := providers[f.Lang]; !ok {
 			inputs[ord].reason = "missing_grammar"
 			continue
@@ -169,7 +175,7 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 		var summary *declarationSummary
 		cost := a.request.estimate(u)
 		if len(a.request) == 1 && a.request["definitions"] {
-			summary = reader.declarations(e, f, a.pythonPackages.moduleNames(f)[0])
+			summary = reader.declarations(e, f, a.moduleIndex.knownModuleNames(f)[0])
 			if summary != nil {
 				cost = 4096 + int64(len(summary.items))*512
 			}

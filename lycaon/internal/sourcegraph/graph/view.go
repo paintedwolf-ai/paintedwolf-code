@@ -46,6 +46,7 @@ type View interface {
 	Files(context.Context) ([]File, error)
 	Read(context.Context, File) ([]byte, error)
 	Validate(context.Context) error
+	PythonPackageMarker(ctx context.Context, dir string) (PackageMarker, error)
 }
 
 // CapturedView can prove membership in an immutable, already authorized
@@ -81,6 +82,19 @@ func validateFile(ctx context.Context, v View, f File) error {
 type History interface {
 	Base(context.Context) (View, error)
 }
+
+// PackageMarker reports whether a directory contains a Python __init__.py marker.
+type PackageMarker uint8
+
+const (
+	// PackageMarkerUnknown means the directory was not listed or listing failed.
+	PackageMarkerUnknown PackageMarker = iota
+	// PackageMarkerAbsent means the directory was listed and has no __init__.py marker.
+	PackageMarkerAbsent
+	// PackageMarkerPresent means __init__.py was observed in the directory (even if
+	// its content is oversized or unreadable), or drafted as present.
+	PackageMarkerPresent
+)
 
 // Parser returns a bounded, owned projection of one live syntax tree. Version
 // changes on configuration or grammar changes, including path routing changes.

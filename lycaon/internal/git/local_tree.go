@@ -79,26 +79,34 @@ func OpenLocalTree(root string, maxBytes int64) (*LocalTree, error) {
 func (t *LocalTree) Close() error     { return errors.Join(t.store.Close(), t.files.root.Close()) }
 func (t *LocalTree) Revision() string { return t.head.String() }
 func (t *LocalTree) current() (plumbing.Hash, error) {
-	ref, err := t.store.Reference(plumbing.HEAD)
-	if err != nil {
-		if errors.Is(err, plumbing.ErrReferenceNotFound) {
-			return plumbing.ZeroHash, ErrNoLocalHistory
-		}
+	head, found, err := readLooseRefIn(t.files.root, "HEAD", "HEAD")
+	if err != nil || !found {
 		return plumbing.ZeroHash, errLocalTree
 	}
-	if ref.Type() == plumbing.SymbolicReference {
-		if !ref.Target().IsBranch() || ref.Target().Validate() != nil {
+	var oid string
+	if target, ok := headSymref(head); ok {
+		refName := plumbing.ReferenceName(target)
+		if !refName.IsBranch() || refName.Validate() != nil {
 			return plumbing.ZeroHash, errLocalTree
 		}
-		ref, err = t.store.Reference(ref.Target())
-		if errors.Is(err, plumbing.ErrReferenceNotFound) {
-			return plumbing.ZeroHash, ErrNoLocalHistory
+		oid, err = resolveRefIn(t.files.root, target, 0)
+		if err != nil {
+			if errors.Is(err, ErrRefNotFound) {
+				return plumbing.ZeroHash, ErrNoLocalHistory
+			}
+			return plumbing.ZeroHash, errLocalTree
 		}
+	} else {
+		oid = head
 	}
-	if err != nil || ref.Type() != plumbing.HashReference || ref.Hash().IsZero() {
+	if len(oid) != 40 || !isObjectName(oid) {
 		return plumbing.ZeroHash, errLocalTree
 	}
-	return ref.Hash(), nil
+	hash := plumbing.NewHash(oid)
+	if hash.IsZero() {
+		return plumbing.ZeroHash, errLocalTree
+	}
+	return hash, nil
 }
 func (t *LocalTree) Current() bool {
 	head, err := t.current()
@@ -107,7 +115,13 @@ func (t *LocalTree) Current() bool {
 
 func (t *LocalTree) object(id plumbing.Hash, kind plumbing.ObjectType) ([]byte, error) {
 	size, err := t.store.EncodedObjectSize(id)
-	if err != nil || size < 0 || size > t.max {
+	if err != nil || size < 0 {
+		return nil, errLocalTree
+	}
+	if size > t.max {
+		if kind == plumbing.BlobObject {
+			return nil, ErrBlobTooLarge
+		}
 		return nil, errLocalTree
 	}
 	obj, err := t.store.EncodedObject(kind, id)
@@ -135,6 +149,7 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 		oid  plumbing.Hash
 	}
 	stack := []dir{{oid: t.tree}}
+	oversized := false
 	for len(stack) > 0 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -182,6 +197,10 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 					continue
 				}
 				data, err := t.object(hash, plumbing.BlobObject)
+				if errors.Is(err, ErrBlobTooLarge) {
+					oversized = true
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -194,5 +213,11 @@ func (t *LocalTree) Walk(ctx context.Context, limit int, allow func(string, bool
 			}
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if oversized {
+		return ErrBlobTooLarge
+	}
+	return nil
 }
