@@ -200,8 +200,11 @@ type numstatEntry struct {
 // Both outputs compare the whole commit with its first parent (or the
 // empty tree). Filtering before rename detection would hide source paths.
 func commitDiffArgs(format, sha string) []string {
-	return []string{"log", "-1", "--root", "--diff-merges=first-parent", "--ignore-submodules=none",
-		"--format=", "-r", "-M", "-C", "-z", format, sha, "--"}
+	return []string{
+		"log", "-1", "--root", "--diff-merges=first-parent", "--ignore-submodules=none",
+		"--format=", "-r", "-M", "-C", "-l" + gitstate.RenameLimit, "--diff-algorithm=myers",
+		"-z", format, sha, "--",
+	}
 }
 
 func (r *Reader) diffCommitFiles(ctx context.Context, repoRoot, subPrefix, sha, pathFilter string, hasPathFilter bool) (commitDiff, bool, error) {

@@ -520,7 +520,7 @@ func runHermeticGit(maxOutput int64) CommandRunner {
 			Timeout: defaultCommandTimeout,
 			// Room for messages, so the reader's own bound decides.
 			MaxOutput:   maxOutput + 64<<10,
-			ExtraConfig: []string{"color.ui=false", "core.quotePath=false"},
+			ExtraConfig: []string{"color.ui=false", "core.quotePath=false", gitstate.StatusRenameLimit},
 		}
 		_, code, err := gitexec.RunTo(ctx, dir, args, opts, dst)
 		return code, err
