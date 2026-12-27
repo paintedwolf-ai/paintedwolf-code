@@ -437,7 +437,16 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 			t.Fatalf("phase after ApprovePlan = %q, want execute", advanced.CurrentPhase)
 		}
 
-		// Wait for the pre-approval turn to be canceled and the post-approval execute turn to reach the model.
+		// Wait for the post-approval execute turn to reach the model while responses are still held.
+		// Request 1 can only reach the model if ApprovePlan canceled request 0 and released the session lock.
+		_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
+		if err != nil {
+			wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
+			t.Fatalf("await post-approval execute request: %v (reqs=%d running=%v wakes=%+v)",
+				err, len(h.Recording.AllRequests()), h.Sessions.Manager.Runner.Execution.Running(sess.ID), wakes)
+		}
+		release()
+		// Once request 1 completes, the canceled pre-approval Prompt call finishes its synchronous post-turn drain.
 		select {
 		case preErr := <-preDone:
 			if preErr == nil {
@@ -448,12 +457,6 @@ func TestWakeTableAndApprovalCancelsPreApprovalTurn(t *testing.T) {
 			t.Fatalf("pre-approval turn was not canceled by ApprovePlan (reqs=%d running=%v wakes=%+v)",
 				len(h.Recording.AllRequests()), h.Sessions.Manager.Runner.Execution.Running(sess.ID), wakes)
 		}
-		_, err = awaitCoordinatorRequest(waitCtx, h.Recording, 1)
-		if err != nil {
-			wakes := h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot()
-			t.Fatalf("await post-approval execute request: %v (wakes=%+v)", err, wakes)
-		}
-		release()
 		h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
 		wakes := wakesSince(h.Sessions.Manager.Coordinator.Runtime.CoordinatorLoop().Outcomes.For(sess.ID).Wakes.Snapshot(), seqBefore)
