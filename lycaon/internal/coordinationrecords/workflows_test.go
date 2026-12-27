@@ -57,7 +57,7 @@ phases:
 		WorkflowResolver: &resolver,
 	})
 
-	recordtest.CheckAnswers(t, readers, false, []recordtest.Answer{
+	recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
 		{State: "composed appears once with composed source", SQL: "SELECT source || '|' || id FROM workflows WHERE id = 'chat-flow'", Rows: 1, First: "composed|chat-flow"},
 		{State: "project appears once with project source", SQL: "SELECT source || '|' || id FROM workflows WHERE id = 'project-flow'", Rows: 1, First: "project|project-flow"},
 		{State: "bundled excludes composed and project", SQL: "SELECT COUNT(*) FROM workflows WHERE source = 'bundled' AND id IN ('chat-flow', 'project-flow')", Rows: 1, First: "0"},

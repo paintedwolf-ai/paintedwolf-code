@@ -53,7 +53,7 @@ func TestSharedFindingsReadsAllPagesAndPointLookupsThroughRealSQLStore(t *testin
 		Findings:  spy,
 	})
 
-	recordtest.CheckAnswers(t, readers, false, []recordtest.Answer{
+	recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
 		{State: "count beyond one page", SQL: "SELECT COUNT(*) FROM shared_findings", Rows: 1, First: "250"},
 	})
 	if spy.listCalls == 0 {
@@ -62,7 +62,7 @@ func TestSharedFindingsReadsAllPagesAndPointLookupsThroughRealSQLStore(t *testin
 
 	spy.listCalls = 0
 	spy.getCalls = 0
-	recordtest.CheckAnswers(t, readers, false, []recordtest.Answer{
+	recordtest.CheckAnswers(t, readers, true, []recordtest.Answer{
 		{State: "oldest by seq", SQL: "SELECT summary, ref FROM shared_findings WHERE seq = 1", Rows: 1, First: "note-001|pkg/oldest.go"},
 		{State: "oldest by finding_id", SQL: fmt.Sprintf("SELECT summary, ref FROM shared_findings WHERE finding_id = '%s'", findings.FormatFindingID(sessionID, 1)), Rows: 1, First: "note-001|pkg/oldest.go"},
 		{State: "missing seq", SQL: "SELECT summary FROM shared_findings WHERE seq = 999", Rows: 0},
