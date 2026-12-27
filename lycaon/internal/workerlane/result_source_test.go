@@ -15,21 +15,25 @@ func TestReviewAndStackingSources(t *testing.T) {
 	for _, name := range []string{"unchanged", "pending", "unknown", "landed", "rejected", "missing", "sealed"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f := newRoundFixture(t)
+			f := newAdmittedFixture(t)
 			ctx := t.Context()
 			exec := func(query string) {
 				t.Helper()
 				_, err := f.db.ExecContext(ctx, query)
 				testutil.FailErr(t, "prepare result source", err)
 			}
+			if name != "unchanged" && name != "sealed" {
+				exec("INSERT INTO worker_results (id, worker_job_id, status, created_at) VALUES ('result-1','job-1','complete','2026-11-12T00:00:00Z')")
+			}
 			switch name {
 			case "missing":
 				exec("DELETE FROM worker_rounds WHERE job_id='job-1'")
 			case "unchanged":
-				exec("UPDATE worker_rounds SET checkpoint_id='' WHERE job_id='job-1'")
+				f.settleRound(t, "job-1", "result-1", "")
 			case "sealed":
+				f.settleRound(t, "job-1", "result-1", "cp-job-1")
 			default:
-				exec("UPDATE worker_rounds SET checkpoint_id=NULL, legacy_folder_owners=1 WHERE job_id='job-1'")
+				exec("UPDATE worker_rounds SET settled_at=created_at, legacy_folder_owners=1 WHERE job_id='job-1'")
 				if name != "unknown" {
 					exec("UPDATE worker_jobs SET merge_status='pending' WHERE id='job-1'")
 				}
