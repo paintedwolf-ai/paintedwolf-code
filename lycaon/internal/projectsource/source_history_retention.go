@@ -144,25 +144,21 @@ type retiredSlot struct {
 	id        string
 	projectID string
 	trash     sourceTrashRecovery
-	consumed  bool
 }
 
 // Only the journal entry that moved this item can retire its slot.
 func recoverySlot(row *sourceMutationRow, live map[string]bool, pass *recoveryPass) *retiredSlot {
-	if pass.held[row.ProjectID] || pass.consumed[row.ID] == copyUnverified || !validRecoveryMove(row) {
+	if pass.held[row.ProjectID] || pass.unsettled[row.ID] || !validRecoveryMove(row) {
 		return nil
 	}
 	trash := row.Plan.NativeTrash
-	if trash.Reclaimed || live[trash.Receipt.Path] {
+	if trash.PutBack || trash.Reclaimed || live[trash.Receipt.Path] {
 		return nil
 	}
-	return &retiredSlot{id: row.ID, projectID: row.ProjectID, trash: *trash, consumed: pass.consumed[row.ID] == copyAbsent}
+	return &retiredSlot{id: row.ID, projectID: row.ProjectID, trash: *trash}
 }
 
 func (slot *retiredSlot) remove() (bool, error) {
-	if slot.consumed {
-		return true, nil
-	}
 	slotPath, expectedIdentity := slot.trash.Receipt.Path, slot.trash.Receipt.Identity
 	if expectedIdentity == "" || filepath.Base(filepath.Dir(slotPath)) != settingsoverlay.RecoveryDirName {
 		return false, fseffect.ErrPostcondition
@@ -265,7 +261,7 @@ func (p *recoveryPass) loadMutations(ctx context.Context, database db.Handle) ([
 			p.hold(row.ProjectID, row.ID, errors.New("invalid project mutation plan"))
 			continue
 		}
-		if row.Status == SourceMutationCommitted && row.Plan.Disposal == sourceDisposalDiscard {
+		if (row.Status == SourceMutationCommitted && row.Plan.Kind == sourcePlanDelete && row.Plan.Disposal == sourceDisposalDiscard) || unsettledRestore(&row) {
 			row.Plan.Before, row.Plan.After = nil, nil
 			records = append(records, &row)
 		}

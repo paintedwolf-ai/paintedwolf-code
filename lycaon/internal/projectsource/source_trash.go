@@ -234,6 +234,7 @@ type sourceTrashRecovery struct {
 	SizeMeasured   bool                 `json:"size_measured,omitempty"`
 	Reclaiming     bool                 `json:"reclaiming,omitempty"`
 	Reclaimed      bool                 `json:"reclaimed,omitempty"`
+	PutBack        bool                 `json:"put_back,omitempty"`
 }
 
 func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutationRow) error {
@@ -289,12 +290,7 @@ func (s *SourceEffects) applyNativeTrash(ctx context.Context, row *sourceMutatio
 		return err
 	}
 	plan.DeleteStarted, plan.DeleteIdentity = true, identity
-	plan.NativeTrash.RecoveryKey = row.ID
-	plan.NativeTrash.Receipt = desktoptrash.Receipt{}
-	plan.NativeTrash.AllocatedBytes = 0
-	plan.NativeTrash.SizeMeasured = false
-	plan.NativeTrash.Reclaiming = false
-	plan.NativeTrash.Reclaimed = false
+	*plan.NativeTrash = sourceTrashRecovery{RecoveryKey: row.ID}
 	if err := s.Journal.update(ctx, row); err != nil {
 		return err
 	}

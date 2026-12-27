@@ -2,22 +2,15 @@ package projectsource
 
 import (
 	"errors"
-	"fmt"
-	"os"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
 )
 
-// A successful restore consumes a particular move. The name can be
-// reused; even a new hard link to the restored file is not ours to delete.
-type consumedCopy uint8
-
-const (
-	copyUnverified consumedCopy = iota + 1
-	copyAbsent
-)
+func unsettledRestore(row *sourceMutationRow) bool {
+	return row.Status != SourceMutationCommitted && row.Plan.EffectStarted && usesRecoveryMove(&row.Plan)
+}
 
 func validRecoveryReceipt(plan *sourceMutationPlan, key string) bool {
 	return key != "" && plan.Disposal == sourceDisposalDiscard && nativeTrashReceiptRecorded(plan) &&
@@ -27,7 +20,7 @@ func validRecoveryReceipt(plan *sourceMutationPlan, key string) bool {
 
 func validRecoveryMove(row *sourceMutationRow) bool {
 	plan := &row.Plan
-	return row.Status == SourceMutationCommitted && plan.Kind == sourcePlanDelete &&
+	return row.Status == SourceMutationCommitted && plan.Kind == sourcePlanDelete && row.Kind == string(plan.Kind) &&
 		plan.ProjectID == row.ProjectID && plan.DeleteStarted && validRecoveryReceipt(plan, row.ID) &&
 		fspath.SameEntryAcrossRestart(plan.DeleteIdentity, plan.NativeTrash.Receipt.Identity)
 }
@@ -66,22 +59,20 @@ func historyMoveMatches(e *sourceHistoryEntry, moves map[string]*sourceMutationR
 		// Retention can retire a journal record after physical reclamation.
 		return undo.NativeTrash.Reclaimed
 	}
-	return moveHistoryID(row) == e.ID && row.ProjectID == e.ProjectID &&
+	return !row.Plan.NativeTrash.PutBack && moveHistoryID(row) == e.ID && row.ProjectID == e.ProjectID &&
 		(row.ID == e.ID || row.Plan.HistoryTransition == "redo") &&
 		row.Plan.RootID == undo.RootID && row.Plan.Path == undo.Path &&
 		row.Plan.NativeTrash.Receipt == undo.NativeTrash.Receipt &&
 		row.Plan.NativeTrash.Reclaimed == undo.NativeTrash.Reclaimed
 }
 
-// Check both directions before quota selection. In particular a stale Undo
-// can still name a valid earlier journal row after another deletion.
+// A started restore can already have put the item back. Until its commit
+// decides the move, neither quota nor history expiry can release that copy.
 func (p *recoveryPass) checkHistory(entries []*sourceHistoryEntry, records []*sourceMutationRow) {
 	moves := make(map[string]*sourceMutationRow)
-	type restoredKey struct{ project, move string }
-	restored := make(map[restoredKey]bool)
 	for _, row := range records {
 		plan := &row.Plan
-		if row.Status != SourceMutationCommitted || plan.Disposal != sourceDisposalDiscard {
+		if row.Status != SourceMutationCommitted || plan.Kind != sourcePlanDelete || plan.Disposal != sourceDisposalDiscard {
 			continue
 		}
 		if plan.NativeTrash == nil {
@@ -90,21 +81,23 @@ func (p *recoveryPass) checkHistory(entries []*sourceHistoryEntry, records []*so
 			}
 			continue
 		}
-		switch plan.Kind {
-		case sourcePlanDelete:
-			if !validRecoveryMove(row) {
-				p.hold(row.ProjectID, row.ID, errors.New("incomplete recovery receipt"))
-				continue
-			}
-			moves[row.ID] = row
-		case sourcePlanRestore:
-			key := plan.NativeTrash.RecoveryKey
-			if !validRecoveryReceipt(plan, key) {
-				p.hold(row.ProjectID, row.ID, errors.New("incomplete restore receipt"))
-				continue
-			}
-			restored[restoredKey{row.ProjectID, key}] = true
+		if !validRecoveryMove(row) {
+			p.hold(row.ProjectID, row.ID, errors.New("incomplete recovery receipt"))
+			continue
 		}
+		moves[row.ID] = row
+	}
+	p.unsettled = make(map[string]bool)
+	for _, row := range records {
+		if !unsettledRestore(row) {
+			continue
+		}
+		trash := row.Plan.NativeTrash
+		if trash == nil || !matchingRecoveryMove(&row.Plan, moves[trash.RecoveryKey]) {
+			p.hold(row.ProjectID, row.ID, errors.New("unmatched unfinished restore"))
+			continue
+		}
+		p.unsettled[trash.RecoveryKey] = true
 	}
 	history := make(map[string]*sourceHistoryEntry)
 	for _, entry := range entries {
@@ -113,41 +106,27 @@ func (p *recoveryPass) checkHistory(entries []*sourceHistoryEntry, records []*so
 		}
 		history[entry.ID] = entry
 	}
-	p.consumed = make(map[string]consumedCopy)
 	p.reclaiming = make(map[string]bool)
 	for _, row := range moves {
-		if p.held[row.ProjectID] || row.Plan.NativeTrash.Reclaimed {
+		if p.held[row.ProjectID] || row.Plan.NativeTrash.Reclaimed || row.Plan.NativeTrash.PutBack {
 			continue
 		}
 		entry := history[moveHistoryID(row)]
-		wasRestored := restored[restoredKey{row.ProjectID, row.ID}]
-		if entry == nil && !wasRestored {
+		if entry == nil {
 			continue
 		}
-		if entry != nil && entry.State == "applied" && entry.UndoPlan.NativeTrash != nil && entry.UndoPlan.NativeTrash.RecoveryKey == row.ID {
-			// A crash can leave only the history projection marked. Decide
-			// the quota again until the journal confirms retirement.
-			p.reclaiming[entry.ID] = entry.UndoPlan.NativeTrash.Reclaiming && row.Plan.NativeTrash.Reclaiming
-			if wasRestored {
-				p.hold(row.ProjectID, row.ID, errors.New("undo names a consumed recovery copy"))
-			}
-			continue
-		}
-		p.consumed[row.ID] = copyUnverified
-		_, err := fspath.EntryIdentity(row.Plan.NativeTrash.Receipt.Path)
-		switch {
-		case errors.Is(err, os.ErrNotExist):
-			p.consumed[row.ID] = copyAbsent
-		case err != nil:
-			p.err = errors.Join(p.err, fmt.Errorf("inspect consumed recovery copy %s: %w", row.ID, err))
-		default:
+		if entry.State != "applied" || entry.UndoPlan.NativeTrash == nil || entry.UndoPlan.NativeTrash.RecoveryKey != row.ID {
 			p.hold(row.ProjectID, row.ID, errors.New("unaccounted recovery copy"))
+			continue
 		}
+		// A crash can leave only the history projection marked. Decide
+		// the quota again until the journal confirms retirement.
+		p.reclaiming[entry.ID] = entry.UndoPlan.NativeTrash.Reclaiming && row.Plan.NativeTrash.Reclaiming
 	}
 }
 
 func (p *recoveryPass) active(entry *sourceHistoryEntry) bool {
 	plan := &entry.UndoPlan
 	return entry.State == "applied" && plan.Disposal == sourceDisposalDiscard &&
-		plan.NativeTrash != nil && !plan.NativeTrash.Reclaimed && !p.reclaiming[entry.ID]
+		plan.NativeTrash != nil && !plan.NativeTrash.Reclaimed && !p.unsettled[plan.NativeTrash.RecoveryKey] && !p.reclaiming[entry.ID]
 }

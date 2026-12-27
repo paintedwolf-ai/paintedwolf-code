@@ -84,9 +84,7 @@ func reclaimEvictedRecovery(ctx context.Context, s *SourceMutationService) {
 	}
 }
 
-func (s *SourceHistory) commitSourceHistoryMemory(plan sourceMutationPlan, entry *sourceHistoryEntry) error {
-	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
+func (s *SourceHistory) commitSourceHistoryMemoryLocked(plan sourceMutationPlan, entry *sourceHistoryEntry) error {
 	if plan.HistoryEntryID != "" {
 		held := s.history[plan.HistoryEntryID]
 		from, to := historyTransitionStates(plan.HistoryTransition)
