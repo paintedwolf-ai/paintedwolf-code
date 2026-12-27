@@ -368,6 +368,17 @@ func (s *SourceMutationService) resume(ctx context.Context, row *sourceMutationR
 	needsVerification := !appliedNow || (row.Plan.Kind != "copy" && row.Plan.Kind != "restore")
 	if row.Status == SourceMutationFileApplied && needsVerification {
 		if err := verifySourceMutationApplied(ctx, &row.Plan, row.memory); err != nil {
+			if usesRecoveryMove(&row.Plan) {
+				// Publication already consumed the copy. A missing or replaced
+				// destination ends this attempt, but an unreadable one cannot.
+				if !errors.Is(err, ErrSourceMutationDiverged) {
+					return nil, err
+				}
+				if settleErr := s.settlement.divergePublishedRestore(ctx, row); settleErr != nil {
+					return nil, settleErr
+				}
+				return nil, ErrSourceMutationDiverged
+			}
 			if applyErr := s.Effects.applyMutation(ctx, row); applyErr != nil {
 				if isSourceDivergence(applyErr) {
 					row.Status, row.Error = SourceMutationDiverged, applyErr.Error()

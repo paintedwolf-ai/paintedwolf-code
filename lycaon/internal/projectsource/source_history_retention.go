@@ -219,7 +219,7 @@ func isReclaimedHistoryOperation(ctx context.Context, s *SourceMutationService, 
 }
 
 func (p *recoveryPass) loadHistory(ctx context.Context, database db.Handle) ([]*sourceHistoryEntry, error) {
-	rows, err := database.QueryContext(ctx, "SELECT seq, id, project_id, kind, state, undo_plan_json, redo_plan_json FROM source_history_entries")
+	rows, err := database.QueryContext(ctx, "SELECT seq, id, project_id, kind, state, availability='unavailable', undo_plan_json, redo_plan_json FROM source_history_entries")
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +228,7 @@ func (p *recoveryPass) loadHistory(ctx context.Context, database db.Handle) ([]*
 	for rows.Next() {
 		var e sourceHistoryEntry
 		var undoJSON, redoJSON string
-		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.Kind, &e.State, &undoJSON, &redoJSON); err != nil {
+		if err := rows.Scan(&e.Seq, &e.ID, &e.ProjectID, &e.Kind, &e.State, &e.Unavailable, &undoJSON, &redoJSON); err != nil {
 			return nil, err
 		}
 		if err := errors.Join(json.Unmarshal([]byte(undoJSON), &e.UndoPlan), json.Unmarshal([]byte(redoJSON), &e.RedoPlan)); err != nil {
