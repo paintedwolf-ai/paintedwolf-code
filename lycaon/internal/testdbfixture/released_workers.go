@@ -68,7 +68,7 @@ func seedReleasedWorkers(t *testing.T, path string) string {
 		exec(`INSERT INTO worker_jobs (id, project_id, parent_session_id, agent_type, status, prompt, brief, scope_json,
 			created_at, completed_at, merge_status, workspace_relpath, overlay_id)
 			VALUES (?, ?, 'coord', 'implementer', 'complete', 'prompt', 'brief', '{"mode":"write"}', ?, ?, ?, ?, ?)`,
-			job.id, project, at, at, job.merge, "worker-branches/"+job.folder, "result-"+job.id)
+			job.id, project, at, at, job.merge, "worker-branches/fixture/"+job.folder, "result-"+job.id)
 		exec(`INSERT INTO worker_results (id, worker_job_id, status, created_at)
 			VALUES (?, ?, 'complete', ?)`, "result-"+job.id, job.id, at)
 	}
