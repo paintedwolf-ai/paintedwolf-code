@@ -421,7 +421,7 @@ func convertCheckpointConflict(store *checkpoint.Store, prim promotePrimarySnaps
 		out.Base, out.Primary, out.Branch = "", "", ""
 		return out
 	}
-	out.comparable = project && worker && !out.baseUnknown && out.Reason == api.WorkerPromoteReasonThreeWayUnresolved
+	out.comparable = !conf.MetadataConflict && project && worker && !out.baseUnknown && out.Reason == api.WorkerPromoteReasonThreeWayUnresolved
 	return out
 }
 

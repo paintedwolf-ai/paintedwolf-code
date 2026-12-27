@@ -942,6 +942,7 @@ func landCases(t *testing.T, source string, cases []landingCase, name func(strin
 		}
 		after := snapshotTree(t, source)
 		if !reflect.DeepEqual(before, after) {
+			t.Logf("refused landing: %v", err)
 			for path := range before {
 				assertPathSnapshotEqual(t, path, before[path], after[path])
 			}
