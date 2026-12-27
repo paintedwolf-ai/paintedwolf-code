@@ -308,7 +308,7 @@ func (m *Children) ReconcileRun(ctx context.Context, runID string) (*api.Workflo
 	if m == nil || m.Runs == nil || strings.TrimSpace(runID) == "" {
 		return nil, nil
 	}
-	hostCtx := context.WithoutCancel(runstate.WithoutExpectedRevision(ctx))
+	hostCtx := context.WithoutCancel(runstate.WithoutCommandOperationID(runstate.WithoutExpectedRevision(ctx)))
 	runID = strings.TrimSpace(runID)
 	var last *api.WorkflowRun
 	for range maxReconcileSteps {
