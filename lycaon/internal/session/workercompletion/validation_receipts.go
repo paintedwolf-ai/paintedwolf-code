@@ -1,6 +1,8 @@
 package workercompletion
 
 import (
+	"slices"
+
 	"github.com/lycaon/lycaon/internal/commandsurface"
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/verification"
@@ -47,6 +49,65 @@ func (proof WorkerCompletionProof) WithObservationFreshness(fresh func(string) b
 			}
 			break
 		}
+	}
+	return proof
+}
+
+// WithJobSourceRuns joins terminal results to launches in this job. A child
+// session can carry results for several jobs, even on the same revision.
+func (proof WorkerCompletionProof) WithJobSourceRuns(messages []api.Message, runs []WorkerInvocationReceipt) WorkerCompletionProof {
+	if len(runs) == 0 {
+		return proof
+	}
+	calls := make(map[string]bool)
+	for _, msg := range messages {
+		for _, call := range msg.ToolCalls {
+			calls[call.ID] = true
+		}
+		if result := msg.ToolResult; result != nil {
+			calls[result.ToolCallID] = true
+			if result.Invocation != nil {
+				calls[result.Invocation.ToolCallID] = true
+			}
+		}
+	}
+	var owned []WorkerInvocationReceipt
+	seen := make(map[string]bool)
+	for _, run := range runs {
+		if run.CheckID == "" || !calls[run.CheckID] {
+			continue
+		}
+		if seen[run.CheckID] {
+			proof.Verification = &verification.Assessment{Method: verification.Blocked, Reason: "The check has multiple terminal results."}
+			return proof
+		}
+		seen[run.CheckID] = true
+		owned = append(owned, run)
+	}
+	return proof.WithSourceRuns(owned)
+}
+
+// CheckIDs identifies the receipts that can be compared to a settled version.
+func (proof WorkerCompletionProof) CheckIDs() []string {
+	if proof.Verification.Valid() && proof.Verification.Method == verification.Blocked {
+		return nil
+	}
+	var ids []string
+	for _, r := range proof.InvocationReceipts {
+		if r.ID != "" && r.SourceRevision != "" && r.SourceRootDigest != "" && validationReceipt(r, proof) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
+// WithSettledChecks requires the same checks in the same order. A later
+// result may supersede an earlier one even when their revisions match.
+func (proof WorkerCompletionProof) WithSettledChecks(report *api.WorkerChangeReport) WorkerCompletionProof {
+	proof.SourceRevision, proof.SourceRootDigest = "", ""
+	if report != nil && report.SourceRevision != "" && report.SourceRootDigest != "" &&
+		len(report.SettledCheckIds) > 0 && slices.Equal(report.SettledCheckIds, proof.CheckIDs()) {
+		proof.SourceRevision, proof.SourceRootDigest = report.SourceRevision, report.SourceRootDigest
 	}
 	return proof
 }

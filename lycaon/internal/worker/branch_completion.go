@@ -23,6 +23,7 @@ type RoundChanges struct {
 	observed bool
 	changed  *api.ChangedPathSummary
 	source   workercompletion.SourceRevision
+	checkIDs []string
 }
 
 func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, verify bool) RoundChanges {
@@ -52,29 +53,20 @@ func (b *BranchService) inspectRound(ctx context.Context, task *api.WorkerTask, 
 	if err != nil {
 		return RoundChanges{Err: err}
 	}
-	summary, err := workercompletion.SummarizeChangedEntries(entries, taskSuggestedPaths(task))
+	summary, err := workercompletion.SummarizeChangedEntries(entries, workercompletion.SuggestedPaths(task))
 	if err != nil {
 		return RoundChanges{Err: err}
 	}
 	result := RoundChanges{Paths: changes.Paths(), observed: true, changed: &summary}
 	if verify && task.ParentSessionID != "" {
-		result.source = b.roundSource(ctx, root)
+		b.mu.Lock()
+		read := b.settledChecks
+		b.mu.Unlock()
+		if read != nil {
+			result.source, result.checkIDs = read(ctx, task)
+		}
 	}
 	return result
-}
-
-func (b *BranchService) roundSource(ctx context.Context, root string) workercompletion.SourceRevision {
-	b.mu.Lock()
-	read := b.settledRevision
-	b.mu.Unlock()
-	if read == nil {
-		return workercompletion.SourceRevision{}
-	}
-	revision, digest := read(ctx, root)
-	if ctx.Err() != nil || revision == "" || digest == "" {
-		return workercompletion.SourceRevision{}
-	}
-	return workercompletion.SourceRevision{Revision: revision, RootDigest: digest}
 }
 
 type branchCompletion struct {

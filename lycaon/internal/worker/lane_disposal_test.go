@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"github.com/lycaon/lycaon/internal/timelayout"
 	"github.com/lycaon/lycaon/internal/tools"
 	"github.com/lycaon/lycaon/internal/tools/toolstest"
+	"github.com/lycaon/lycaon/internal/workercompletionxml"
 	"github.com/lycaon/lycaon/internal/workerlane"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/internal/workspace"
@@ -470,7 +472,7 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 				}
 				return "settled", "root"
 			})
-			f.queue.Branches.SetSettledRevision(host.Verification.SettledRevision)
+			f.queue.Branches.SetSettledChecks(host.Verification.SettledWorkerChecks)
 			task := f.claimForDelivery(t, repos)
 			child, err := repos.Sessions.Get(ctx, task.ChildSessionID)
 			testutil.FailErr(t, "load child", err)
@@ -602,7 +604,14 @@ func TestSettledChangesReachTheParentAfterTheFolderChanges(t *testing.T) {
 					if tc.checks == "invocation" || tc.checks == "ledger" {
 						want = workercompletion.EvidenceStatusSatisfied
 					}
-					obligations := env.Report.EvidenceObligations
+					// The assistant-report parser discards host-only obligations.
+					doc, ok := workercompletionxml.Unmarshal(msg.WorkerSummary.Envelope)
+					if !ok {
+						t.Fatal("invalid delivered envelope")
+					}
+					var delivered workercompletion.WorkerCompletionReport
+					testutil.FailErr(t, "decode delivered report", json.Unmarshal([]byte(doc.ReportJSON), &delivered))
+					obligations := delivered.EvidenceObligations
 					if len(obligations) != 1 || obligations[0].Status != want {
 						t.Fatalf("parent validation = %+v, want %s", obligations, want)
 					}

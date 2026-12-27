@@ -6,6 +6,7 @@ import (
 
 	"github.com/lycaon/lycaon/internal/keylock"
 	"github.com/lycaon/lycaon/internal/projectroot"
+	"github.com/lycaon/lycaon/internal/session/workercompletion"
 	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 )
@@ -21,7 +22,7 @@ type BranchService struct {
 	projects        ProjectStore
 	baselines       *workspacebaseline.Store
 	lanes           *WorkerLanes
-	settledRevision func(context.Context, string) (string, string)
+	settledChecks   func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string)
 }
 
 func (b *BranchService) decorateTask(task *api.WorkerTask) {
@@ -37,11 +38,11 @@ func (b *BranchService) rootRefs(ctx context.Context, task *api.WorkerTask) []pr
 	return TaskRootRefs(ctx, task, projects)
 }
 
-// SetSettledRevision supplies the same content identity used to compare checks.
-func (b *BranchService) SetSettledRevision(read func(context.Context, string) (string, string)) {
+// SetSettledChecks binds the verification reader used before releasing the branch.
+func (b *BranchService) SetSettledChecks(read func(context.Context, *api.WorkerTask) (workercompletion.SourceRevision, []string)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.settledRevision = read
+	b.settledChecks = read
 }
 
 // SetWorkerWorkspaceManager provisions write-worker branches on first use.

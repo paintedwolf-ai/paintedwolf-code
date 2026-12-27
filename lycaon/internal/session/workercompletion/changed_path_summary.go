@@ -11,6 +11,17 @@ import (
 	"github.com/lycaon/lycaon/pkg/pathglob"
 )
 
+// SuggestedPaths gives the worker scope precedence over the original file list.
+func SuggestedPaths(task *api.WorkerTask) []string {
+	if task == nil {
+		return nil
+	}
+	if paths := task.EffectiveScope().Paths; len(paths) != 0 {
+		return paths
+	}
+	return task.Files
+}
+
 // ChangedEntryKind classifies a changed path from its manifest entry, never
 // from the shape of the path string.
 type ChangedEntryKind string

@@ -41,10 +41,9 @@ type BranchEvidence struct {
 }
 
 type BranchEntry struct {
-	Path         string
-	PreviousPath string
-	Kind         layeredfs.EntryKind
-	Deleted      bool
+	Path    string
+	Kind    layeredfs.EntryKind
+	Deleted bool
 }
 
 type BranchChanges struct {
@@ -187,7 +186,6 @@ func branchChanges(roots []projectroot.RootRef, changes []layeredfs.PathChange) 
 			if err != nil {
 				return BranchChanges{}, err
 			}
-			entry.PreviousPath = previous
 			if _, seen := byPath[previous]; !seen && previous != "" {
 				byPath[previous] = BranchEntry{Path: previous, Kind: change.Kind, Deleted: true}
 			}
