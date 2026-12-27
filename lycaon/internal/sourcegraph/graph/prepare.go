@@ -41,7 +41,7 @@ func (s *Source) analyze(ctx context.Context, want demand, prefix string) error 
 	}()
 	a := newAnalysis(make(rows), missing)
 	a.prefix = prefix
-	a.files(s.inventory, s.partial)
+	a.files(s.inventory, s.partial, s.packages)
 	for rel := range missing {
 		a.rows[rel] = nil
 	}
@@ -132,6 +132,10 @@ func (s *Source) coldFiles(ctx context.Context, a *analysis, files []File) error
 	for ord, f := range files {
 		if err := s.checkpoint(ctx, ord); err != nil {
 			return err
+		}
+		if s.packageUncertain && f.Lang == "python" {
+			inputs[ord].reason = "inventory_partial"
+			continue
 		}
 		if _, ok := providers[f.Lang]; !ok {
 			inputs[ord].reason = "missing_grammar"
