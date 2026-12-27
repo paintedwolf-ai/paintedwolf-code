@@ -839,7 +839,7 @@ func TestLiveNoopAndDropObservedAcrossLanding(t *testing.T) {
 				t.Fatalf("PromoteOverlay err = %v, want substring %q", err, tc.wantErrSub)
 			}
 			assertFileHolds(t, filepath.Join(f.source, "main.go"), string(origMain))
-			gotTask, ok := f.queue.Get(task.ID)
+			gotTask, ok := f.queue.reads.Get(task.ID)
 			if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
 				t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
 			}
@@ -924,7 +924,7 @@ func TestLiveDropSpecialAndOversizedEntries(t *testing.T) {
 					t.Fatalf("PromoteOverlay err = %v, want path %q", err, dropPath)
 				}
 				assertFileHolds(t, filepath.Join(f.source, "main.go"), string(origMain))
-				gotTask, ok := f.queue.Get(task.ID)
+				gotTask, ok := f.queue.reads.Get(task.ID)
 				if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
 					t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
 				}
@@ -964,7 +964,7 @@ func TestLiveDropUnreadableEntryFailsClosedAndNamesPath(t *testing.T) {
 		t.Fatalf("PromoteOverlay err = %v, want locked/secret.txt", err)
 	}
 	assertFileHolds(t, filepath.Join(f.source, "main.go"), string(origMain))
-	gotTask, ok := f.queue.Get(task.ID)
+	gotTask, ok := f.queue.reads.Get(task.ID)
 	if !ok || gotTask.MergeStatus != api.WorkerMergeStatusPending {
 		t.Fatalf("task status = %v (ok=%v), want pending", gotTask, ok)
 	}

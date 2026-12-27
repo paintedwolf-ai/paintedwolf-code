@@ -132,7 +132,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 				return err
 			},
 		)
-		testutil.FailErr(t, "corrupt receipt", os.WriteFile(filepath.Join(fx.recoveryDir, "landings", "parent.json"), []byte("{not-json"), 0o600))
+		testutil.FailErr(t, "corrupt receipt", os.WriteFile(filepath.Join(fx.baseDir, "recovery", "landings", "parent.json"), []byte("{not-json"), 0o600))
 		_, err := fx.coord.ResolveStackedPromotionPlan(t.Context(), recovery.StackedPromotionRequest{
 			ChildCheckpointID: "child", TargetRoots: map[string]string{"primary": project}, Promoter: promoter,
 		})
@@ -176,7 +176,7 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 					},
 					func(c *layeredfs.Core) error {
 						if tc == "deletion_folder" {
-							return c.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "sub/a.txt"})
+							return c.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "sub/a.txt"}, false)
 						}
 						_, err := c.WriteFile(layeredfs.QualifiedPath{RootID: "primary", Rel: "sub/a.txt"}, []byte("parent\n"), 0o644)
 						return err
@@ -288,10 +288,10 @@ func TestStackedAncestorLandingEvidenceRules(t *testing.T) {
 				testutil.FailErr(t, "seed link", os.Symlink("old-target", filepath.Join(project, "l")))
 			},
 			func(c *layeredfs.Core) error {
-				if err := c.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "l"}); err != nil {
+				if err := c.Unlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "l"}, false); err != nil {
 					return err
 				}
-				_, err := c.Symlink(layeredfs.QualifiedPath{RootID: "primary", Rel: "l"}, "new-target")
+				_, err := c.Symlink("new-target", layeredfs.QualifiedPath{RootID: "primary", Rel: "l"})
 				return err
 			},
 			func(c *layeredfs.Core) error {
