@@ -22,6 +22,7 @@ func beginPromoteTransaction(dataDir, jobID string, plans []promoteMutation) (*p
 
 func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 	original := []byte("one\ntwo\n")
+	lines := splitLinesPreserveTerm(string(original))
 	for _, hunks := range [][]api.WorkerPromoteHunkResolution{
 		{{StartLine: 0, EndLine: 1, Content: "bad"}},
 		{{StartLine: 5, EndLine: 5, Content: "bad"}},
@@ -32,7 +33,7 @@ func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 			{StartLine: 2, EndLine: 2, Content: "overlap"},
 		},
 	} {
-		if _, err := applyHunkResolutionsToBytes(original, original, original, "a.txt", hunks); err == nil {
+		if _, err := validateHunkRanges(lines, "a.txt", hunks); err == nil {
 			t.Fatalf("hunks %+v unexpectedly accepted", hunks)
 		}
 	}
@@ -43,13 +44,15 @@ func TestApplyHunkResolutionsRejectsInvalidRangesWithoutMutation(t *testing.T) {
 
 func TestApplyHunkResolutionsUsesOriginalCoordinates(t *testing.T) {
 	original := []byte("one\ntwo\nthree\nfour\n")
-	got, err := applyHunkResolutionsToBytes(original, original, original, "a.txt", []api.WorkerPromoteHunkResolution{
+	ranges, err := validateHunkRanges(splitLinesPreserveTerm(string(original)), "a.txt", []api.WorkerPromoteHunkResolution{
 		{StartLine: 4, EndLine: 4, Content: "FOUR\nFIVE"},
 		{StartLine: 1, EndLine: 2, Content: "ONE"},
 	})
-	testutil.FailErr(t, "apply hunks", err)
-	if string(got) != "ONE\nthree\nFOUR\nFIVE\n" {
-		t.Fatalf("resolved content = %q", got)
+	testutil.FailErr(t, "validate hunk ranges", err)
+	got, _, clean, err := checkpoint.ResolveLineRanges(original, original, original, ranges)
+	testutil.FailErr(t, "resolve line ranges", err)
+	if !clean || string(got) != "ONE\nthree\nFOUR\nFIVE\n" {
+		t.Fatalf("clean=%v resolved content = %q", clean, got)
 	}
 }
 

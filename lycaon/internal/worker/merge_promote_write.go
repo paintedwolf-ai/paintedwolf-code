@@ -97,6 +97,10 @@ func prepareMergeMutations(assessment PromoteAssessment) ([]promoteMutation, err
 		}
 		result, ok := byPath[path]
 		if !ok {
+			if plan.live != nil {
+				plan.noop = true
+				plans = append(plans, plan)
+			}
 			continue
 		}
 		// A checkpoint holds the merged bytes themselves.
@@ -187,12 +191,19 @@ type promoteFinishInput struct {
 	facts         promotionSourceFacts
 	childStatuses []MergeStatusUpdate
 	siblings      PromoteAssessment
+	plans         []promoteMutation
 }
 
 func (s *MergeService) finishPromoteState(ctx context.Context, in promoteFinishInput) error {
-	fullPaths, err := session.InspectOverlayChanges(ctx, in.task, s.taskRootRefs(ctx, in.task), in.checkpointID)
+	roots := s.taskRootRefs(ctx, in.task)
+	fullPaths, err := session.InspectOverlayChanges(ctx, in.task, roots, in.checkpointID)
 	if err != nil {
 		return err
+	}
+	if in.checkpointID == "" && len(in.plans) > 0 {
+		if err := verifyPromoteWorker(ctx, PromoteRootsForTask(in.task, roots), in.task, in.plans); err != nil {
+			return err
+		}
 	}
 	settled := unionPromotePaths(in.resolved, in.dropped)
 	if len(settled) == 0 && len(fullPaths) > 0 {

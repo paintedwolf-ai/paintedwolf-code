@@ -22,6 +22,9 @@ func (assessment *PromoteAssessment) refuseSharedTargets(promote PromoteRoots, t
 	// A path that already holds the worker's result still states what its file must contain.
 	planned := make(map[string]bool, len(plans))
 	for _, plan := range plans {
+		if plan.noop {
+			continue
+		}
 		planned[plan.path] = true
 	}
 	for _, path := range assessment.CleanPaths {
@@ -155,13 +158,25 @@ func readPromotePrimary(promote PromoteRoots, task *api.WorkerTask, path string)
 
 // sharedTargetConflicts asks the promotion transaction which of these changes it would refuse.
 func sharedTargetConflicts(promote PromoteRoots, task *api.WorkerTask, plans []promoteMutation) ([]PromoteConflict, error) {
-	roots, changes, err := promoteChanges(promote, task, plans)
+	checked := make([]promoteMutation, 0, len(plans))
+	for _, plan := range plans {
+		if plan.noop {
+			if (plan.live == nil || !plan.live.entryOnly) && plan.originalExists {
+				plan.noop = false
+				plan.target, plan.targetExists = plan.original, true
+				checked = append(checked, plan)
+			}
+			continue
+		}
+		checked = append(checked, plan)
+	}
+	roots, changes, err := promoteChanges(promote, task, checked)
 	if err != nil {
 		return nil, err
 	}
 	names := make(map[layeredfs.QualifiedPath]string, len(changes))
-	planned := make(map[string]promoteMutation, len(plans))
-	for i, plan := range plans {
+	planned := make(map[string]promoteMutation, len(checked))
+	for i, plan := range checked {
 		names[changes[i].Path], planned[plan.path] = plan.path, plan
 	}
 	shared, err := checkpoint.FindSharedTargets(roots, changes)

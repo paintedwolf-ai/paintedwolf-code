@@ -161,7 +161,11 @@ func (s *MergeService) refusePromoteConflicts(ctx context.Context, work promoteW
 	}
 	s.registerReconcilePaths(work.sessionID, assessment)
 	if work.review == nil {
-		s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownProjectHashes())
+		if scope == wholeResult {
+			s.reviews.replace(work.overlayID, assessment.checkpointPreview, assessment.shownProjectHashes())
+		} else {
+			s.reviews.mergeShown(work.overlayID, assessment.checkpointPreview, assessment.shownProjectHashes())
+		}
 	}
 	s.recordPromoteOutput(ctx, work.sessionID, work.overlayID, &out, scope)
 	s.attachPromoteSpill(out.SpillHostDir, work.overlayID, &out, assessment)
@@ -275,7 +279,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 	if err := s.applyPromoteEffects(claimCtx, tx, promote, work, plans); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}
-	if len(plans.all) > 0 {
+	if len(promoteMutationPaths(plans.all)) > 0 {
 		notifyMergeWorktreeChanged(ctx, work.task, work.roots)
 	}
 	rebased, childStatuses, err := s.assessChildRebases(claimCtx, work.sessionID, work.overlayID)
@@ -292,7 +296,7 @@ func (s *MergeService) applyPromoteOverlayPlans(ctx context.Context, work promot
 		SuggestedPaths: workercompletion.SuggestedPaths(work.task),
 	}
 	attachOverlayChangedEntries(&out, work.entries, work.paths)
-	finishIn := promoteFinishInput{siblings: plans.siblings, sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
+	finishIn := promoteFinishInput{siblings: plans.siblings, sessionID: work.sessionID, task: work.task, checkpointID: work.checkpointID, jobID: work.overlayID, out: &out, resolved: applied, dropped: plans.dropped, landed: promoteMutationPaths(plans.all), plans: plans.all, detail: in.Detail, claim: claim, facts: facts, childStatuses: childStatuses}
 	if err := s.finishPromoteState(claimCtx, finishIn); err != nil {
 		return api.WorkerMergeResult{}, failPromoteTransaction(ctx, tx, revertPending, err)
 	}

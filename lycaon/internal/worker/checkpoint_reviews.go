@@ -50,6 +50,29 @@ func (r *checkpointReviews) replace(jobID string, preview *checkpoint.PromotionP
 	}
 }
 
+func (r *checkpointReviews) mergeShown(jobID string, preview *checkpoint.PromotionPreview, shownHashes map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cur := r.byJob[jobID]
+	if preview != nil {
+		cur.preview = preview
+	}
+	if len(shownHashes) > 0 {
+		if cur.shownHashes == nil {
+			cur.shownHashes = make(map[string]string, len(shownHashes))
+		}
+		maps.Copy(cur.shownHashes, shownHashes)
+	}
+	if cur.preview == nil && len(cur.shownHashes) == 0 {
+		delete(r.byJob, jobID)
+		return
+	}
+	if r.byJob == nil {
+		r.byJob = make(map[string]storedPromoteReview)
+	}
+	r.byJob[jobID] = cur
+}
+
 func (a PromoteAssessment) shownProjectHashes() map[string]string {
 	if len(a.primary) == 0 {
 		return nil
