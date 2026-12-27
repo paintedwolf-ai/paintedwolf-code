@@ -17,9 +17,7 @@ func mutationPathTargets(argv commandprogram.BoundArgv, paths *projectpaths.Prog
 	// Preserve virtual operands before -C/-d normalization, including
 	// any traversal that would clean away the virtual folder.
 	addIn := func(dir string, field commandprogram.Field, write bool) {
-		if !projectpaths.DatabaseAddress(paths, field.Value) {
-			field.Value = inDir(dir, field.Value)
-		}
+		field.Value = inDir(paths, dir, field.Value)
 		add(field, write)
 	}
 	option := func(key string, write bool) {
