@@ -1125,8 +1125,8 @@ func TestRetiredTreeStoreRefusesNewUseAndEvictionWhileDraining(t *testing.T) {
 		if _, _, err := catalog.Trees.OpenIndex(ctx, "project", root, 0); !errors.Is(err, pagedview.ErrExpired) {
 			t.Fatalf("OpenIndex while retiring = %v, want pagedview.ErrExpired", err)
 		}
-		if _, err := catalog.Trees.summaryStoreFor(ctx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, pagedview.ErrExpired) {
-			t.Fatalf("summaryStoreFor while retiring = %v, want pagedview.ErrExpired", err)
+		if _, err := catalog.Trees.summaryStore(ctx, "project", root, TreeScope{Key: "all"}); !errors.Is(err, pagedview.ErrExpired) {
+			t.Fatalf("summaryStore while retiring = %v, want pagedview.ErrExpired", err)
 		}
 
 		released = true
