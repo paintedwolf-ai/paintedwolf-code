@@ -30,11 +30,12 @@ const (
 type TransactionStep string
 
 const (
-	StepPrepared         TransactionStep = "prepared"
-	StepOriginalRetained TransactionStep = "original-retained"
-	StepApplying         TransactionStep = "applying"
-	StepTargetMutated    TransactionStep = "target-mutated"
-	StepFilesApplied     TransactionStep = "files-applied"
+	StepPermissionsChanged TransactionStep = "permissions-changed"
+	StepPrepared           TransactionStep = "prepared"
+	StepOriginalRetained   TransactionStep = "original-retained"
+	StepApplying           TransactionStep = "applying"
+	StepTargetMutated      TransactionStep = "target-mutated"
+	StepFilesApplied       TransactionStep = "files-applied"
 )
 
 // errAppliedTwice refuses a second set of changes: a transaction has one before-image and one
@@ -103,9 +104,12 @@ type journalCheckpoint struct {
 }
 
 type targetUndo struct {
-	Path   layeredfs.QualifiedPath `json:"path"`
-	Before targetImage             `json:"before"`
-	After  targetImage             `json:"after"`
+	ParentOnly bool                    `json:"parent_only,omitempty"`
+	BeforeID   string                  `json:"before_id,omitempty"`
+	AfterID    string                  `json:"after_id,omitempty"`
+	Path       layeredfs.QualifiedPath `json:"path"`
+	Before     targetImage             `json:"before"`
+	After      targetImage             `json:"after"`
 	// Prior are states between Before and After: a target that one change takes away and a later one
 	// makes again is absent in between.
 	Prior []targetImage `json:"prior,omitempty"`
@@ -276,6 +280,9 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 	if err := txn.reach(StepApplying, ""); err != nil {
 		return err
 	}
+	if err := txn.openOriginalFolders(); err != nil {
+		return err
+	}
 	txn.targets.recordPostimage = txn.recordPostimage
 	defer func() { txn.targets.recordPostimage = nil }()
 	for _, change := range changes {
@@ -284,6 +291,9 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 		}
 		if err := txn.verifyRecorded(change); err != nil {
 			return err
+		}
+		if idx, ok := txn.index[change.Path]; ok {
+			change.Mode = txn.journal.Targets[idx].After.workingMode()
 		}
 		if err := txn.targets.applyPlannedChange(change); err != nil {
 			return err
@@ -297,7 +307,10 @@ func (txn *Transaction) mutateTargets(ctx context.Context, changes []PlannedChan
 			}
 		}
 	}
-	return context.Cause(ctx)
+	if err := context.Cause(ctx); err != nil {
+		return err
+	}
+	return txn.finishPermissions()
 }
 
 // verifyRecorded refuses a target another program changed after it was recorded. A directory an
@@ -364,7 +377,7 @@ func (txn *Transaction) rollback(ctx context.Context) error {
 	if journal.Phase == transactionPhasePrepared {
 		return txn.closeRecord()
 	}
-	if err := txn.validateTargets(journal); err != nil {
+	if err := txn.openForRollback(); err != nil {
 		return err
 	}
 	journal.RollingBack = true
@@ -407,9 +420,8 @@ func (txn *Transaction) reach(step TransactionStep, path string) error {
 	return txn.cfg.Reached(step, path)
 }
 
-func (txn *Transaction) retainedDir() string   { return filepath.Join(txn.dir, "retained") }
-func (txn *Transaction) postimagesDir() string { return filepath.Join(txn.dir, "postimages") }
-func (txn *Transaction) originalsDir() string  { return filepath.Join(txn.dir, "originals") }
+func (txn *Transaction) retainedDir() string  { return filepath.Join(txn.dir, "retained") }
+func (txn *Transaction) originalsDir() string { return filepath.Join(txn.dir, "originals") }
 
 func (txn *Transaction) loadJournal() (transactionJournal, bool, error) {
 	var journal transactionJournal
@@ -421,9 +433,6 @@ func (txn *Transaction) loadJournal() (transactionJournal, bool, error) {
 		return journal, false, err
 	}
 	if err := decodeStrict(raw, &journal); err != nil {
-		return journal, true, err
-	}
-	if err := txn.foldPostimages(&journal); err != nil {
 		return journal, true, err
 	}
 	if err := txn.validateJournal(journal); err != nil {
@@ -452,7 +461,7 @@ func (txn *Transaction) saveJournal(journal transactionJournal) error {
 	if err := writeAtomicJSONOrText(txn.dir, transactionJournalName, raw, 0o600); err != nil {
 		return err
 	}
-	return os.RemoveAll(txn.postimagesDir())
+	return nil
 }
 
 func (txn *Transaction) addRoots(roots map[string]string) error {

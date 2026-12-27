@@ -19,9 +19,7 @@ func (tree *promotionTargets) applyPlannedChange(ch PlannedChange) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	return withWritableParent(root, ch.Path.Rel, func() error {
-		return tree.applyPlannedChangeInRoot(root, ch)
-	})
+	return tree.applyPlannedChangeInRoot(root, ch)
 }
 
 func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch PlannedChange) error {
@@ -42,7 +40,7 @@ func (tree *promotionTargets) applyPlannedChangeInRoot(root *targetRoot, ch Plan
 	}
 	switch ch.Action {
 	case ActionMkdir, ActionReplaceWithDirectory:
-		return tree.makeTargetDirectory(root, ch.Path, pickMode(ch.Mode, 0755).Perm(), ch.Xattrs)
+		return tree.makeTargetDirectory(root, ch.Path, ch.Mode.Perm(), ch.Xattrs)
 	case ActionWriteRegular, ActionReplaceDirWithRegular:
 		return tree.writeTargetRegular(root, ch)
 	case ActionSymlink, ActionHardLink:
@@ -96,7 +94,7 @@ func (tree *promotionTargets) writeTargetRegular(root *targetRoot, ch PlannedCha
 	}
 	temp := filepath.Join(parent, ".checkpoint-"+hex.EncodeToString(random[:]))
 	defer fseffect.HoldStagingBeside(filepath.Join(root.Name(), parent), filepath.Base(temp))()
-	mode := pickMode(ch.Mode, 0644).Perm()
+	mode := ch.Mode.Perm()
 	file, err := root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return err

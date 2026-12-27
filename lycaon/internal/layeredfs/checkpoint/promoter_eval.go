@@ -217,7 +217,7 @@ func (pr *Promoter) evaluateDirectory(
 	if cur.Kind != layeredfs.EntryDirectory {
 		return PlannedChange{}, newConflict(entry, cur, ConflictDirectoryReplaced, "target is not a directory"), false, nil
 	}
-	if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
+	if cur.Mode.Perm() != entry.Final.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
 		return PlannedChange{
 			Path:   entry.Path,
 			Action: ActionMkdir,
@@ -275,7 +275,7 @@ func (pr *Promoter) evaluateRegular(
 	if entry.Base.Kind == layeredfs.EntryAbsent {
 		if cur.Kind != layeredfs.EntryAbsent {
 			if cur.Kind == layeredfs.EntryRegular && cur.SHA256 == entry.Final.SHA256 {
-				if (entry.Final.Mode != 0 && cur.Mode.Perm() != entry.Final.Mode.Perm()) || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
+				if cur.Mode.Perm() != entry.Final.Mode.Perm() || !sameAttributes(entry.Final.Xattrs, cur.Xattrs) {
 					return PlannedChange{
 						Path:          entry.Path,
 						Action:        ActionWriteRegular,
