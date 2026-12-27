@@ -8,7 +8,6 @@ import (
 
 	"github.com/lycaon/lycaon/internal/editordoc"
 	"github.com/lycaon/lycaon/internal/project"
-	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/viewstate"
 	wire "github.com/lycaon/lycaon/pkg/api"
@@ -58,7 +57,7 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	)
 	p := &project.Project{
 		ID:    projID,
-		Roots: []projectroot.RootRef{{ID: rootID, Path: rootDir, IsPrimary: true}},
+		Roots: []project.Root{{ID: rootID, Path: rootDir, IsPrimary: true}},
 	}
 	projects := &stubShownProjects{
 		projects: map[string]*project.Project{projID: p},
@@ -78,7 +77,7 @@ func TestShownFilesOnScreenKeepsUnreadAndDropsGoneOrUnshown(t *testing.T) {
 	testutil.FailErr(t, "show doc-2 and diff", views.Replace(projID, "person-2", wire.ReplaceProjectViewRequest{
 		ClientID: "win-2",
 		Editor:   &wire.ViewReportEditor{DocumentID: docTwo},
-		Diff:     &wire.ViewReportDiff{RootID: rootID, Path: diffRel},
+		Diff:     &wire.ViewReportPath{RootID: rootID, Path: diffRel},
 	}))
 
 	sf := &shownFiles{documents: docs, projects: projects, views: views}
