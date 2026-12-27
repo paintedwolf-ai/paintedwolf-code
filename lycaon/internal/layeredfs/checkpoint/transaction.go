@@ -249,14 +249,13 @@ func (txn *Transaction) ApplyChanges(ctx context.Context, roots map[string]strin
 
 // ApplyChangesVerified records all target originals, runs verify before the first write, and applies changes.
 func (txn *Transaction) ApplyChangesVerified(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
-	err := txn.applyChanges(ctx, roots, changes, verify)
-	if err != nil {
+	if err := applyTransactionChanges(ctx, txn, roots, changes, verify); err != nil {
 		return errors.Join(err, txn.rollback(context.WithoutCancel(ctx)))
 	}
 	return nil
 }
 
-func (txn *Transaction) applyChanges(ctx context.Context, roots map[string]string, changes []PlannedChange, verify func() error) error {
+func applyTransactionChanges(ctx context.Context, txn *Transaction, roots map[string]string, changes []PlannedChange, verify func() error) error {
 	if txn.closed {
 		return errors.New("checkpoint: promotion transaction is closed")
 	}
