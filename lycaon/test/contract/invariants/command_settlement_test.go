@@ -138,7 +138,7 @@ func (frame) settle(c CallOutcome, x other) bool { return x.PublicationEligible 
 			"lycaon/internal/toolcontract/receipt.go":         contract,
 			"lycaon/internal/tools/native/command/receipt.go": `package command
 import tc "github.com/lycaon/lycaon/internal/toolcontract"
-func record(r tc.ProgramChildSettlement) bool { return r.Result.PublicationEligible }`,
+func record(r tc.ProgramChildSettlement) tc.ProgramChildSettlement { return r }`,
 		}), rule)
 		invariantstest.Expect(t, result, test.want, test.count)
 		if test.count != 0 {
