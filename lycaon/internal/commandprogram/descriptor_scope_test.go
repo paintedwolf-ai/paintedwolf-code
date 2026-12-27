@@ -146,7 +146,18 @@ type realExternalCatDispatch struct {
 	Dispatch
 }
 
-func (d realExternalCatDispatch) Launch(ctx context.Context, _ OperationRequest, streams Streams) (CallOutcome, error) {
+func (d realExternalCatDispatch) Launch(ctx context.Context, request OperationRequest, streams Streams) (CallOutcome, error) {
+	if request.StreamPreparation != nil {
+		var err error
+		streams, err = request.StreamPreparation.PrepareStreams(ctx)
+		if err != nil {
+			var failure toolcontract.ProducerFailure
+			if errors.As(err, &failure) {
+				return Produced(failure.ProducerResult(), err)
+			}
+			return Produced(toolcontract.ProducerResult{Status: 1, Terminal: toolcontract.ProducerFailed, EffectCertainty: toolcontract.EffectNone}, err)
+		}
+	}
 	stdin := streams.Input
 	if osIn, ok := streams.Input.(OSFileInput); ok {
 		file, err := osIn.MaterializeOSFile()
@@ -174,6 +185,9 @@ func TestExternalDrainOfFailingRedirectedInputDoesNotPublishOrSucceed(t *testing
 	f.ports.Dispatch = realExternalCatDispatch{Dispatch: f.ports.Dispatch}
 
 	out, err := f.run(t, t.Context(), "external -- cat < failing.txt > dest.txt")
+	if in.prefix.Len() != 0 {
+		t.Fatalf("prefix remaining = %d, want 0 (external cat must have drained the prefix)", in.prefix.Len())
+	}
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v (out=%+v)", err, boom, out)
 	}
