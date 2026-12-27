@@ -1,5 +1,6 @@
 ALTER TABLE security_full_passes ADD COLUMN required_roots_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(required_roots_json));
 ALTER TABLE security_full_passes ADD COLUMN start_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE scan_series ADD COLUMN owes_from_order INTEGER NOT NULL DEFAULT 1;
 
 CREATE TABLE IF NOT EXISTS scan_pass_root_proofs (
     pass_id TEXT NOT NULL REFERENCES security_full_passes(id) ON DELETE CASCADE,

@@ -178,7 +178,7 @@ scoped_passes AS (
     AND EXISTS (
       SELECT 1 FROM scan_series AS s
       WHERE s.canonical_path = filter.canonical_path
-        AND (s.desired_pass_id != '' OR s.dispatch_pass_id != '')
+        AND (s.desired_pass_id = p.id OR s.dispatch_pass_id = p.id OR p.start_order >= s.owes_from_order)
     )
     AND (
       (p.started_at = '' AND (
@@ -308,7 +308,10 @@ target_state AS (
     t.required_roots_json,
     s.scanner_id AS series_scanner_id,
     CASE WHEN s.desired_pass_id = t.pass_id OR s.dispatch_pass_id = t.pass_id THEN 1 ELSE 0 END AS series_holds_pass,
-    CASE WHEN COALESCE(s.desired_pass_id, '') != '' OR COALESCE(s.dispatch_pass_id, '') != '' THEN 1 ELSE 0 END AS series_owes_any,
+    CASE WHEN s.desired_pass_id = t.pass_id
+           OR s.dispatch_pass_id = t.pass_id
+           OR (s.scanner_id IS NOT NULL AND t.start_order >= s.owes_from_order)
+         THEN 1 ELSE 0 END AS series_owes_pass,
     CASE WHEN EXISTS (
       SELECT 1 FROM assessment_scan_bindings AS b
       CROSS JOIN code_scans AS cs ON cs.id = b.scan_id
@@ -351,7 +354,7 @@ evaluated AS (
     CASE
       WHEN series_scanner_id IS NULL OR has_scan_for_scanner = 1 THEN 'done'
       WHEN folder_started = 1 AND series_holds_pass = 1 THEN 'put_back'
-      WHEN folder_started = 0 AND series_owes_any = 1 THEN 'not_started'
+      WHEN folder_started = 0 AND series_owes_pass = 1 THEN 'not_started'
       ELSE 'done'
     END AS obligation_state
   FROM target_state
@@ -386,7 +389,12 @@ SET required_roots_json = sqlc.arg(required_roots_json), start_order = sqlc.arg(
 WHERE id = sqlc.arg(id);
 
 -- name: NextFullPassStartOrder :one
-SELECT CAST(COALESCE(MAX(start_order), 0) + 1 AS INTEGER) AS next_order FROM security_full_passes;
+SELECT CAST(
+  MAX(
+    COALESCE((SELECT MAX(start_order) FROM security_full_passes), 0),
+    COALESCE((SELECT MAX(owes_from_order) FROM scan_series), 0)
+  ) + 1 AS INTEGER
+) AS next_order;
 
 -- name: ListFullPassSessionsInBindingOrder :many
 SELECT session_id FROM full_pass_session_bindings

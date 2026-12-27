@@ -169,7 +169,7 @@ func (f fullPassAdmission) admitLocked(ctx context.Context, canonical string, al
 			return "", rErr
 		}
 		if rErr == nil && scanbase.RequiredRootsEqual(openRoots, validatedRoots) {
-			if !passStarting(*open, series) && len(allPaths) == 1 {
+			if !passStarting(*open, series) && len(allPaths) == 1 && canWidenPass(*open, series, members) {
 				widenedScanners := unionSorted(open.ScannerIDs(), members)
 				widenedRoots := widenRequiredRoots(openRoots, widenedScanners)
 				widened, err := f.c.fullPasses.WidenFullPass(ctx, open.ID, widenedScanners, widenedRoots)
@@ -367,6 +367,30 @@ func newestUnfinishedPass(passes []scanbase.FullPass) *scanbase.FullPass {
 		}
 	}
 	return nil
+}
+
+// canWidenPass reports whether an unstarted single-folder pass still owes or
+// already scanned every existing member and can be owed by every requested scanner.
+func canWidenPass(pass scanbase.FullPass, series []scanbase.SeriesRow, members []string) bool {
+	if slices.ContainsFunc(pass.Members, func(m scanbase.FullPassMember) bool {
+		return m.Phase == api.FullPassMemberNotStarted
+	}) {
+		return false
+	}
+	byScanner := make(map[string]scanbase.SeriesRow, len(series))
+	for _, row := range series {
+		byScanner[row.ScannerID] = row
+	}
+	for _, scannerID := range members {
+		row, ok := byScanner[scannerID]
+		if !ok {
+			return false
+		}
+		if row.DesiredPassID != "" && row.DesiredPassID != pass.ID && pass.StartOrder < row.OwesFromOrder {
+			return false
+		}
+	}
+	return true
 }
 
 // An in-flight dispatch fixes the pass's generation before its members start.
