@@ -1,7 +1,6 @@
 package toolexecution
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +12,6 @@ import (
 	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/settings/settingstest"
 	"github.com/lycaon/lycaon/internal/settingsoverlay"
@@ -21,19 +19,8 @@ import (
 	"github.com/lycaon/lycaon/internal/toolcontract"
 	"github.com/lycaon/lycaon/internal/toolrejection"
 	"github.com/lycaon/lycaon/internal/tools"
-	"github.com/lycaon/lycaon/internal/tools/recordaccess"
 	"github.com/lycaon/lycaon/pkg/api"
 )
-
-// deniedKinds keeps the record kinds that the rules denied.
-type deniedKinds struct {
-	kinds map[recordrelations.Kind]bool
-}
-
-func (d *deniedKinds) RecordsReach(_ context.Context, _, _ string, denied, _ map[recordrelations.Kind]bool, _ recordrelations.Topology) (recordrelations.Reach, bool) {
-	d.kinds = denied
-	return recordrelations.Reach{}, true
-}
 
 // Whatever an action of a call is asked for, the rules in the project's own
 // file judge it. A worker's branch has its own copy of that file, which counts
@@ -47,7 +34,7 @@ func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 	path := settingsoverlay.ProjectOverlayPath(root, settingsoverlay.BasenameApprovals)
 	testutil.FailErr(t, "make the project's settings folder", os.MkdirAll(filepath.Dir(path), 0o700))
 	testutil.FailErr(t, "write the project's rules", os.WriteFile(path, []byte(
-		"rules:\n  - category: tool\n    pattern: command\n    effect: deny\n  - category: records\n    pattern: root\n    effect: deny\n"), 0o600))
+		"rules:\n  - category: tool\n    pattern: command\n    effect: deny\n"), 0o600))
 	store, err := settings.NewApprovalStoreAt(filepath.Join(t.TempDir(), "approvals.yaml"))
 	testutil.FailErr(t, "open the device's rules", err)
 	t.Cleanup(store.Close)
@@ -56,7 +43,6 @@ func TestAProjectsOwnRulesJudgeEveryActionOfACall(t *testing.T) {
 	tc := tools.ToolContext{
 		Invocation: tools.Invocation{Contract: contract},
 		Identity:   tools.InvocationIdentity{ProjectID: "project", SessionID: "chat", ToolCallID: "call-1"},
-		Host:       tools.InvocationHost{RecordsApprovalGate: rules},
 		Source:     tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "root", Path: root, IsPrimary: true}}, ActiveRootID: "root"},
 	}
 	branch := shortTempDir(t)
@@ -82,19 +68,6 @@ func projectRulesJudge(t *testing.T, tc tools.ToolContext, root string, rules hi
 		return errors.As(err, &reject) && reject.Code == policycode.ApprovalRuleDenied
 	}
 	for name, denied := range map[string]func(*testing.T, *Executor, *invariantCheckpointMgr) bool{
-		"records": func(t *testing.T, _ *Executor, _ *invariantCheckpointMgr) bool {
-			var seen deniedKinds
-			_, err := recordaccess.Reach(t.Context(), tc, &seen)
-			testutil.FailErr(t, "decide the records", err)
-			return seen.kinds[recordrelations.RootKind]
-		},
-		"card for records": func(t *testing.T, e *Executor, cards *invariantCheckpointMgr) bool {
-			err := e.Approvals.ApproveRecordsKinds(t.Context(), tc, []recordrelations.Kind{recordrelations.RootKind}, nil)
-			if cards.req.ProposedAction == nil {
-				t.Fatalf("no card was raised: %v", err)
-			}
-			return judged(t, *cards.req.ProposedAction)
-		},
 		"card for the call": func(t *testing.T, e *Executor, cards *invariantCheckpointMgr) bool {
 			call := tc
 			_, err := e.Approvals.awaitApproval(t.Context(), "command", args, &call, &hitl.ApprovalResult{Decision: &gate.Decision{Primary: api.GateUserRule}}, confine.Request{})

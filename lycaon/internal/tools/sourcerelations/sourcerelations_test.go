@@ -10,12 +10,9 @@ import (
 	"time"
 
 	"github.com/lycaon/lycaon/internal/db"
-	"github.com/lycaon/lycaon/internal/gate"
-	"github.com/lycaon/lycaon/internal/hitl"
 	"github.com/lycaon/lycaon/internal/policycode"
 	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/recordrelations"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/sourcebranch"
 	"github.com/lycaon/lycaon/internal/sourceledger"
 	"github.com/lycaon/lycaon/internal/testdbfixture"
@@ -68,58 +65,16 @@ func everyPath(context.Context) (func(string) bool, error) {
 type staticBoundary struct {
 	reach       recordrelations.Reach
 	profileOK   bool
-	rulesOK     bool
-	denied      map[recordrelations.Kind]bool
-	asked       map[recordrelations.Kind]bool
 	deniedPaths map[string]bool
 }
 
-func (s staticBoundary) RecordsReach(_ context.Context, _, _ string, denied, asked map[recordrelations.Kind]bool, top recordrelations.Topology) (recordrelations.Reach, bool) {
+func (s staticBoundary) ProfileRecordsReach(_ context.Context, _, _ string, top recordrelations.Topology) (recordrelations.Reach, bool) {
 	if !s.profileOK {
 		return recordrelations.Reach{}, false
 	}
 	out := s.reach
-	if out.Kinds != nil {
-		copied := make(map[recordrelations.Kind]bool, len(out.Kinds))
-		for k, v := range out.Kinds {
-			copied[k] = v
-		}
-		for k, d := range denied {
-			if d {
-				delete(copied, k)
-			}
-		}
-		out.Kinds = copied
-	}
-	if len(asked) > 0 {
-		out.AskKinds = asked
-	}
 	out.Topology = top
 	return out, true
-}
-
-// context binds the approval rules the boundary's caller reads.
-func (s staticBoundary) context(tctx tools.ToolContext) tools.ToolContext {
-	if s.rulesOK {
-		tctx.Host.RecordsApprovalGate = kindGate{denied: s.denied, asked: s.asked}
-	}
-	return tctx
-}
-
-type kindGate struct {
-	settings.BypassApprovalGate
-	denied, asked map[recordrelations.Kind]bool
-}
-
-func (g kindGate) Evaluate(_ context.Context, action hitl.ProposedAction) (*hitl.ApprovalResult, error) {
-	kind := recordrelations.Kind(action.Resources.ApprovalSubject)
-	switch {
-	case g.denied[kind]:
-		return &hitl.ApprovalResult{Denied: true}, nil
-	case g.asked[kind]:
-		return &hitl.ApprovalResult{Decision: &gate.Decision{}}, nil
-	}
-	return &hitl.ApprovalResult{}, nil
 }
 
 func (s staticBoundary) AssertReadScope(_ context.Context, _, relPath, _ string) error {
@@ -255,25 +210,20 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 	f := newVersionFixture(t)
 	f.materializeEdited(t)
 	resolve := func(boundary staticBoundary) sourcerelations.VersionAuthority {
-		boundary.reach = recordrelations.Reach{Kinds: recordrelations.AllKinds()}
-		return sourcerelations.ResolveVersionAuthority(t.Context(), boundary, boundary.context(f.tctx))
+		return sourcerelations.ResolveVersionAuthority(t.Context(), boundary, f.tctx)
 	}
-	rootKind := map[recordrelations.Kind]bool{recordrelations.RootKind: true}
 	for _, tc := range []struct {
 		name      string
 		authority sourcerelations.VersionAuthority
 		// hidden refusals look like a missing file; the rest name the refusal.
-		hidden         bool
-		approvalNeeded bool
+		hidden bool
 	}{
 		{name: "no evaluator", authority: sourcerelations.ResolveVersionAuthority(t.Context(), nil, f.tctx)},
-		{name: "unresolved profile", authority: resolve(staticBoundary{rulesOK: true})},
+		{name: "unresolved profile", authority: resolve(staticBoundary{})},
 		{name: "no visible root", authority: positiveAuth(), hidden: true},
-		{name: "approval rules unavailable", authority: resolve(staticBoundary{profileOK: true})},
 		{name: "no read scope", authority: sourcerelations.VersionAuthority{Reach: positiveAuth("r1").Reach}},
-		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, deniedPaths: map[string]bool{"src/server.go": true}}), hidden: true},
-		{name: "root records denied", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, denied: rootKind})},
-		{name: "root records need approval", authority: resolve(staticBoundary{profileOK: true, rulesOK: true, asked: rootKind}), approvalNeeded: true},
+		{name: "path denied in a visible root", authority: resolve(staticBoundary{profileOK: true, deniedPaths: map[string]bool{"src/server.go": true}}), hidden: true},
+		{name: "root records withheld", authority: resolve(staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{}}})},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), f.tctx, tc.authority, f.outputDir, f.editedPath)
@@ -287,10 +237,21 @@ func TestCachedVersionStillNeedsCurrentAuthority(t *testing.T) {
 			if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 				t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE, got %v", err)
 			}
-			if tc.approvalNeeded && tr.Data["records_approval_required"] != true {
-				t.Errorf("refusal data = %v, want the missing approval named", tr.Data)
-			}
 		})
+	}
+}
+
+func TestUnavailableVersionProfileUsesSessionRole(t *testing.T) {
+	f := newVersionFixture(t)
+	for parent, reader := range map[string]string{"": "person", "parent": "coordinator"} {
+		tc := f.tctx
+		tc.Identity.ParentSessionID = parent
+		auth := sourcerelations.ResolveVersionAuthority(t.Context(), staticBoundary{}, tc)
+		_, _, err := sourcerelations.MaterializeVersionFile(t.Context(), tc, auth, f.outputDir, f.editedPath)
+		var refusal *toolrejection.ToolReject
+		if !errors.As(err, &refusal) || refusal.Code != policycode.CommandRecordsNotAvailable || refusal.Data["records_reader"] != reader {
+			t.Fatalf("parent %q: expected referral to %s, got %+v", parent, reader, refusal)
+		}
 	}
 }
 
@@ -420,16 +381,16 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 
 	// Installed-program staging + confined cleanup (never chmods symlinks or
 	// follows a replaced staging directory!).
-	allowAll := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
-	denyRoot := staticBoundary{profileOK: true, rulesOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
+	allowAll := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: recordrelations.AllKinds()}}
+	denyRoot := staticBoundary{profileOK: true, reach: recordrelations.Reach{Kinds: map[recordrelations.Kind]bool{recordrelations.SessionKind: true}}}
 
-	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, denyRoot.context(trunkTC), []string{"diff", "@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go"})
+	_, _, err = sourcerelations.StageExternalVersionArgs(ctx, denyRoot, trunkTC, []string{"diff", "@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go"})
 	var tr *toolrejection.ToolReject
 	if !errors.As(err, &tr) || tr.Code != policycode.CommandRecordsNotAvailable {
 		t.Fatalf("expected COMMAND_RECORDS_NOT_AVAILABLE on withheld external launch, got %v", err)
 	}
 
-	argv1, cleanup1, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, allowAll.context(trunkTC), []string{
+	argv1, cleanup1, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
 		"diff",
 		"@output/versions/head/app/src/shared.go",
 		"@output/versions/" + trunkPreFork.VersionID + "/app/src/shared.go",
@@ -454,7 +415,7 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 	// Attack 2: Simulate program swapping the entire staging directory itself with a
 	// symlink to an unrelated directory containing a 0444 file. Guarded cleanup MUST
 	// refuse to touch the unrelated directory's contents or modes!
-	argvSwap, cleanupSwap, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, allowAll.context(trunkTC), []string{
+	argvSwap, cleanupSwap, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
 		"cat",
 		"@output/versions/head/app/src/shared.go",
 	})
@@ -483,7 +444,7 @@ func TestVersionFilesBranchLineageAndConfinedExternalCleanup(t *testing.T) {
 	_ = os.RemoveAll(movedStage)
 
 	// Launch 2 names only head; earlier version path is absent from launch 2's staging dir.
-	argv2, cleanup2, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, allowAll.context(trunkTC), []string{
+	argv2, cleanup2, err := sourcerelations.StageExternalVersionArgs(ctx, allowAll, trunkTC, []string{
 		"cat",
 		"@output/versions/head/app/src/shared.go",
 	})

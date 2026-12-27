@@ -371,7 +371,7 @@ func bindPredicateOfferIdentity(
 	case ApprovalCategoryTool, ApprovalCategoryCommand, ApprovalCategoryMCP, ApprovalCategoryPath,
 		ApprovalCategoryHost, ApprovalCategorySocketPath, ApprovalCategorySecret, ApprovalCategorySecretRedact,
 		ApprovalCategoryActionSet, ApprovalCategoryPackageCoordinate, ApprovalCategoryLocalPort,
-		ApprovalCategoryRecords, legacyCategoryWriteRoot:
+		legacyCategoryWriteRoot:
 	}
 	return idChat, idProject, idWitness, reaskWhen
 }

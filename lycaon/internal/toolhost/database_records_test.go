@@ -32,7 +32,6 @@ import (
 	"github.com/lycaon/lycaon/internal/recordrelations"
 	"github.com/lycaon/lycaon/internal/sandbox"
 	"github.com/lycaon/lycaon/internal/secretmatch"
-	"github.com/lycaon/lycaon/internal/settings"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/testutil/bundledpython"
 	"github.com/lycaon/lycaon/internal/toolcontract"
@@ -374,7 +373,7 @@ func verifyWritableRootAndNarrowedRecords(t *testing.T, ctx context.Context, py 
 	// Host-boundary check: all visible roots + records.db are authorized in order.
 	allTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
 	}
 	f.Configure(&allTC)
 	allRoots := make([]pythondocuments.HostRootConfig, 0, len(allTC.Source.Roots))
@@ -468,7 +467,7 @@ func verifyNarrowedAndShadowedRecords(t *testing.T, ctx context.Context, f *prog
 	}
 	narrowTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
 	}
 	f.Configure(&narrowTC)
 	narrowProvider := pythonDatabases(ctx, f.Boundary, narrowTC, allRoots[:1], "python")
@@ -527,7 +526,7 @@ print("narrow-ok")
 	defer func() { _ = os.Remove(shadow) }()
 	shadowTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: frame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: frame, SessionScratchDir: t.TempDir()},
 		Source:   tools.InvocationSource{Roots: []projectroot.RootRef{{ID: "r1", Label: "root", Path: f.Dir, IsPrimary: true}}},
 	}
 	if projectpaths.WorkspaceImportAvailable(ctx, shadowTC, f.Boundary) {
@@ -585,7 +584,7 @@ func verifyTrulyRootlessRecords(t *testing.T, ctx context.Context, py *portablep
 	// ordinary manifest help.
 	rootlessHelpTC := tools.ToolContext{
 		Identity: tools.InvocationIdentity{SessionID: f.Session, Agent: "fixture"},
-		Host:     tools.InvocationHost{Databases: noRootFrame, RecordsApprovalGate: settings.NewBypassApprovalGate(), SessionScratchDir: t.TempDir()},
+		Host:     tools.InvocationHost{Databases: noRootFrame, SessionScratchDir: t.TempDir()},
 	}
 	req, _ := buildPortablePythonRequest(ctx, f.Boundary, pythonhttp.HTTPAuthority{}, nil, rootlessHelpTC, "python", true)
 	if req.Databases.Open == nil {

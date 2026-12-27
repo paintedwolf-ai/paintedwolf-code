@@ -377,7 +377,7 @@ func publishTurnReaderScalars(
 	)
 	projectFileTools := offeredProjectFileTools(offeredSet)
 	orientTools := orderedEnabledTools([]string{"list_dir"}, offeredSet)
-	if offeredSet["command"] && readerRecordKinds(profile, host)[recordrelations.CoordinationKind] {
+	if offeredSet["command"] && sandbox.ProfileRecordKinds(profile)[recordrelations.CoordinationKind] {
 		orientTools = append(orientTools, "command")
 	}
 

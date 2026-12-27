@@ -39,7 +39,7 @@ func TestBundledRecordsReach(t *testing.T) {
 				if !ok {
 					t.Fatalf("worker=%t: cannot read bundled profile", worker)
 				}
-				for _, kind := range recordrelations.Kinds() {
+				for kind := range recordrelations.AllKinds() {
 					want := profile.Records == nil || slices.Contains(profile.Records, kind)
 					if reach.AllowedKind(kind) != want {
 						t.Errorf("worker=%t: kind %s, want allowed=%t", worker, kind, want)
