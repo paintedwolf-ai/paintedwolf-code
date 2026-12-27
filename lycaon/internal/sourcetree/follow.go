@@ -2,6 +2,7 @@ package sourcetree
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 
 	"github.com/lycaon/lycaon/internal/pagedview"
@@ -58,14 +59,27 @@ func (v *View) Follow(ctx context.Context, pane string, shown *Presentation, sta
 	v.mu.Unlock()
 
 	// The rows were read before their folders were followed, so a folder that is
-	// new here is listed again.
-	var unread []Address
+	// newly followed or could not be followed at the limit is listed again once.
+	paths := make([]string, 0, len(folders))
+	byPath := make(map[string]Address, len(folders))
 	for _, folder := range folders {
-		if added, err := current.set.Arm(folder.path); err == nil && added {
-			unread = append(unread, folder.address)
+		paths = append(paths, folder.path)
+		byPath[folder.path] = folder.address
+	}
+	res := current.set.Follow(paths)
+	unread := make([]Address, 0, len(res.Added)+len(res.Missed))
+	for _, path := range res.Added {
+		if addr, ok := byPath[path]; ok {
+			unread = append(unread, addr)
 		}
 	}
-	current.set.Keep()
+	for path, missErr := range res.Missed {
+		if errors.Is(missErr, pathnotice.ErrLimit) {
+			if addr, ok := byPath[path]; ok {
+				unread = append(unread, addr)
+			}
+		}
+	}
 	v.relist(unread)
 	return nil
 }
@@ -138,12 +152,18 @@ func (v *View) refollow() {
 	v.mu.Unlock()
 	var unread []Address
 	for _, pane := range panes {
+		paths := make([]string, 0, len(pane.folders))
+		byPath := make(map[string]Address, len(pane.folders))
 		for _, folder := range pane.folders {
-			if added, err := pane.set.Arm(folder.path); err == nil && added {
-				unread = append(unread, folder.address)
+			paths = append(paths, folder.path)
+			byPath[folder.path] = folder.address
+		}
+		res := pane.set.Follow(paths)
+		for _, path := range res.Added {
+			if addr, ok := byPath[path]; ok {
+				unread = append(unread, addr)
 			}
 		}
-		pane.set.Keep()
 	}
 	v.relist(unread)
 }

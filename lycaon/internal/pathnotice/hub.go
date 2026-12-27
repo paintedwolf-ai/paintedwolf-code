@@ -14,11 +14,19 @@ var process = &hub{entries: make(map[string]*entry), byID: make(map[int]map[*ent
 
 type hub struct {
 	mu      sync.Mutex
+	limit   int
 	kernel  *kernel
 	entries map[string]*entry
 	// byID groups the entries that share a kernel registration: Linux gives
 	// two paths of one file the same one.
 	byID map[int]map[*entry]struct{}
+}
+
+func (h *hub) maxEntries() int {
+	if h.limit > 0 {
+		return h.limit
+	}
+	return maxPaths
 }
 
 type entry struct {
@@ -44,7 +52,7 @@ func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error)
 		e = nil
 	}
 	if e == nil {
-		if len(h.entries) >= maxPaths {
+		if len(h.entries) >= h.maxEntries() {
 			err = ErrLimit
 		} else {
 			e, err = h.open(path)
@@ -53,7 +61,7 @@ func (h *hub) arm(s *Set, path string, info fs.FileInfo) (added bool, err error)
 	if err == nil {
 		_, followed := e.sets[s]
 		e.sets[s] = struct{}{}
-		s.paths[path] = s.round
+		s.paths[path] = struct{}{}
 		added = !followed
 	}
 	h.mu.Unlock()
@@ -113,22 +121,41 @@ func (h *hub) stopIfIdle() {
 	}
 }
 
-func (h *hub) keep(s *Set) {
+func (h *hub) retain(s *Set, want map[string]struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.release(s, func(round uint64) bool { return round == s.round })
-	s.round++
+	h.release(s, func(path string) bool {
+		_, ok := want[path]
+		return ok
+	})
+}
+
+func (h *hub) leavePath(s *Set, path string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, ok := s.paths[path]; !ok {
+		return
+	}
+	e := h.entries[path]
+	if e == nil {
+		delete(s.paths, path)
+		return
+	}
+	h.leave(s, e)
+	if len(e.sets) == 0 {
+		h.drop(e)
+	}
 }
 
 func (h *hub) close(s *Set) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.release(s, func(uint64) bool { return false })
+	h.release(s, func(string) bool { return false })
 }
 
-func (h *hub) release(s *Set, keep func(round uint64) bool) {
-	for path, round := range s.paths {
-		if keep(round) {
+func (h *hub) release(s *Set, keep func(path string) bool) {
+	for path := range s.paths {
+		if keep(path) {
 			continue
 		}
 		e := h.entries[path]
