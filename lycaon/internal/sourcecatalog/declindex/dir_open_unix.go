@@ -18,16 +18,6 @@ func OpenNoFollowDirectory(root *os.Root, name string) (*os.File, error) {
 	if clean == "." || clean == "" {
 		return root.OpenFile(".", os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	}
-	if !strings.Contains(clean, "/") {
-		if clean == ".." {
-			return nil, os.ErrPermission
-		}
-		file, err := root.OpenFile(filepath.FromSlash(clean), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
-		if errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
-			return nil, os.ErrInvalid
-		}
-		return file, err
-	}
 	current, err := root.OpenFile(".", os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
