@@ -23,6 +23,7 @@ type PhaseApprovals interface {
 type PhaseFeedback interface {
 	NotifyPending(context.Context, string, map[string]any)
 }
+
 // AdvanceOptions scopes single-call reconciliation behavior without placing
 // per-call flags into context.Context where background work could inherit them.
 type AdvanceOptions struct {
