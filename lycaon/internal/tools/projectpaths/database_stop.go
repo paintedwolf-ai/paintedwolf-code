@@ -115,7 +115,8 @@ func DatabaseStop(reason shell.ErrorKind, err error, result shell.Result) *toolr
 	case shell.ReadOnly, shell.Unsupported, shell.Syntax, shell.UnknownObject,
 		shell.AttachRefused, shell.Missing, shell.Recovery, shell.Stale,
 		shell.ReviewRequired, shell.ReviewsFull, shell.ReviewDenied, shell.Admission,
-		shell.IncompleteSelection, shell.Execution, shell.Uncertain, shell.Unreadable,
+		shell.IncompleteSelection, shell.Execution, shell.UncommittedTransaction,
+		shell.Uncertain, shell.Unreadable,
 		shell.Busy, shell.SourceChanged, shell.Interrupted, shell.BudgetExceeded,
 		shell.AlreadyPublished:
 		// Handled by CommandDatabaseStopped or CommandDatabaseStateUnverified above.
