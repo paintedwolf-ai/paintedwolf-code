@@ -34,7 +34,7 @@ func OverlaySourceProofWithWorkspaces(
 	}
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
-	return observeWorkerChecks(workspaces, task, proof.WithSourceRuns(runs), false), nil
+	return observeWorkerChecks(workspaces, task, proof.WithSourceRuns(runs)), nil
 }
 
 // OverlaySourceProofForEntries assesses the same inspected changes as the merge preview.
@@ -54,15 +54,15 @@ func OverlaySourceProofForEntries(
 	declaredCommand = strings.TrimSpace(declaredCommand)
 	proof.DeclaredCommand = &declaredCommand
 	proof = proof.WithJobSourceRuns(task.ID, childMessages, runs)
-	if task.Result != nil && task.Result.ChangeReport != nil && !task.Result.ChangeReport.WorkspaceDirty {
+	// A tracker can invalidate a check on a trunk change, but cannot certify
+	// private edits made after the check in a mutable folder.
+	if checkpointID != "" && task.Result != nil && task.Result.ChangeReport != nil && !task.Result.ChangeReport.WorkspaceDirty {
 		proof = proof.WithSettledChecks(task.Result.ChangeReport)
 	}
-	return observeWorkerChecks(workspaces, task, proof, checkpointID == ""), nil
+	return observeWorkerChecks(workspaces, task, proof), nil
 }
 
-// A preview of a mutable folder needs a live observation binding. A sealed
-// checkpoint or a freshly measured active worker already identifies the bytes.
-func observeWorkerChecks(workspaces *workerworkspace.Service, task *api.WorkerTask, proof workercompletion.WorkerCompletionProof, requireTracker bool) workercompletion.WorkerCompletionProof {
+func observeWorkerChecks(workspaces *workerworkspace.Service, task *api.WorkerTask, proof workercompletion.WorkerCompletionProof) workercompletion.WorkerCompletionProof {
 	if workspaces != nil {
 		tracker, checkpointID := workspaces.TrackerForSession(task.ID, task.ChildSessionID, task.WorkspaceRoot, task.WorkspacePath)
 		if tracker != nil {
@@ -71,9 +71,6 @@ func observeWorkerChecks(workspaces *workerworkspace.Service, task *api.WorkerTa
 				return found && check.ReceiptID == checkID && !tracker.EvaluateReceiptFreshness(check, checkpointID).Stale
 			})
 		}
-	}
-	if requireTracker {
-		proof.SourceRevision, proof.SourceRootDigest = "", ""
 	}
 	return proof
 }

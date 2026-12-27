@@ -57,12 +57,8 @@ func (s *MergeService) PromoteOverlay(ctx context.Context, sessionID, overlayID 
 	}
 	work.targets = targets
 	if len(applied) == 0 && len(plans.dropped) == 0 {
-		changed, err := session.InspectOverlayChanges(ctx, work.task, work.roots, work.checkpointID)
-		if err != nil {
-			return api.WorkerMergeResult{}, err
-		}
-		if len(changed) > 0 {
-			sample, _ := BoundRejectPathList(changed)
+		if len(work.paths) > 0 {
+			sample, _ := BoundRejectPathList(work.paths)
 			return api.WorkerMergeResult{}, s.reject(ctx, policycode.OverlayPromoteNoPaths, map[string]any{"job_id": overlayID, "remaining_overlay_paths": sample})
 		}
 		return s.finalizeEmptyPromote(ctx, work, in.Detail)
