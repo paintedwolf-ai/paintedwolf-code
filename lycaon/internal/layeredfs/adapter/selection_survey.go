@@ -164,12 +164,18 @@ func overrunCost(overrun *BudgetOverrunError, counted MaterializeCost) Materiali
 
 // FirstRegularFile finds a regular file below root, reading directories in bounded batches, and
 // reports how many entries it read. keep, when set, decides which entries the search considers.
-func FirstRegularFile(ctx context.Context, root string, keep func(path string, d fs.DirEntry) bool) (string, int64, error) {
+func FirstRegularFile(ctx context.Context, root string, keep func(path string, d fs.DirEntry) (bool, error)) (string, int64, error) {
 	var sample string
 	var read int64
 	err := walkBounded(ctx, root, &read, func(path string, d fs.DirEntry) (bool, error) {
-		if skipsSeed(d) || (keep != nil && !keep(path, d)) {
+		if skipsSeed(d) || (!d.IsDir() && !d.Type().IsRegular()) {
 			return false, nil
+		}
+		if keep != nil {
+			ok, err := keep(path, d)
+			if err != nil || !ok {
+				return false, err
+			}
 		}
 		if d.Type().IsRegular() {
 			sample = path
@@ -177,7 +183,7 @@ func FirstRegularFile(ctx context.Context, root string, keep func(path string, d
 		}
 		return true, nil
 	})
-	if errors.Is(err, errWalkDone) || errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, errWalkDone) {
 		err = nil
 	}
 	return sample, read, err

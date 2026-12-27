@@ -4,18 +4,22 @@ package workspace
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
-
-	"github.com/lycaon/lycaon/internal/projectroot"
-	"github.com/lycaon/lycaon/internal/workerplacement"
 	"testing"
 
 	"github.com/lycaon/lycaon/internal/configdir"
 	"github.com/lycaon/lycaon/internal/enginepaths"
+	"github.com/lycaon/lycaon/internal/fileclone"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/layeredfs"
+	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
+	"github.com/lycaon/lycaon/internal/projectroot"
 	"github.com/lycaon/lycaon/internal/testutil"
+	"github.com/lycaon/lycaon/internal/workerplacement"
+	"golang.org/x/sys/unix"
 )
 
 func TestWorkerRootsSeparateDataFromDrafts(t *testing.T) {
@@ -87,11 +91,18 @@ func TestPlacementUsesEverySource(t *testing.T) {
 				} else {
 					decision, err = f.mgr.decidePlacement(t.Context(), branch, sources, sources)
 				}
+				wantErr := test.secondErr
 				want := []string{"a", "b"}
 				if test.firstEmpty {
 					want = want[1:]
+					supported, probeErr := fileclone.SupportedAt(filepath.Dir(branch))
+					testutil.FailErr(t, "check volume", probeErr)
+					if !supported {
+						want = nil
+						wantErr = nil
+					}
 				}
-				if !errors.Is(err, test.secondErr) || decision.Clonable || !slices.Equal(seen, want) {
+				if !errors.Is(err, wantErr) || decision.Clonable || !slices.Equal(seen, want) {
 					t.Errorf("rebuild %v tested %v, got %+v, %v", rebuild, seen, decision, err)
 				}
 			}
@@ -111,8 +122,57 @@ func TestRebuildAdmitsSourcesOnlyAfterFindingBranchVolume(t *testing.T) {
 		t.Fatalf("missing branch and source: %v", err)
 	}
 	testutil.FailErr(t, "bring back branch", os.MkdirAll(filepath.Dir(branch), 0700))
+	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing project on rebuild: %v", err)
+	}
+	if _, err := f.mgr.decidePlacement(t.Context(), branch, sources, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
+		t.Fatalf("missing new source: %v", err)
+	}
+	testutil.FailErr(t, "restore project", os.Mkdir(sources[0].Path, 0700))
+	_, err := f.mgr.placedBranchClonability(t.Context(), branch, sources)
+	testutil.FailErr(t, "retry with restored project", err)
 	sources[0].Path = data
 	if _, err := f.mgr.placedBranchClonability(t.Context(), branch, sources); !errors.Is(err, layeredfs.ErrInvalidRoot) {
 		t.Fatalf("private data on rebuild: %v", err)
+	}
+}
+
+func TestCloneSampleChecksKindBeforeAndAfterListing(t *testing.T) {
+	root := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "outside")
+	testutil.FailErr(t, "seed outside file", os.WriteFile(outside, []byte("outside"), 0600))
+	testutil.FailErr(t, "outside link", os.Symlink(outside, filepath.Join(root, "link")))
+	testutil.FailErr(t, "dangling link", os.Symlink("missing", filepath.Join(root, "dangling")))
+	testutil.FailErr(t, "create pipe", unix.Mkfifo(filepath.Join(root, "pipe"), 0600))
+	// Use a short relative address even when temporary paths are long.
+	t.Chdir(root)
+	socket, err := net.Listen("unix", "sock")
+	testutil.FailErr(t, "create socket", err)
+	defer func() { _ = socket.Close() }()
+	sample, _, err := adapter.FirstRegularFile(t.Context(), root, func(path string, _ os.DirEntry) (bool, error) {
+		t.Fatalf("special entry offered as candidate: %s", path)
+		return false, nil
+	})
+	if sample != "" || err != nil {
+		t.Fatalf("special entries only: %q %v", sample, err)
+	}
+	path := filepath.Join(root, "file")
+	testutil.FailErr(t, "seed candidate", os.WriteFile(path, []byte("inside"), 0600))
+	sample, err = firstRegularFile(t.Context(), root, "")
+	if sample != path || err != nil {
+		t.Fatalf("regular sample: %q %v", sample, err)
+	}
+	tree, err := fseffect.OpenReadRoot(root)
+	testutil.FailErr(t, "hold source", err)
+	defer func() { _ = tree.Close() }()
+	swapped := false
+	sample, _, err = adapter.FirstRegularFile(t.Context(), root, func(name string, _ os.DirEntry) (bool, error) {
+		testutil.FailErr(t, "remove candidate", os.Remove(name))
+		testutil.FailErr(t, "substitute pipe", unix.Mkfifo(name, 0600))
+		swapped = true
+		return readableSample(tree, filepath.Base(name))
+	})
+	if !swapped || sample != "" || err != nil {
+		t.Fatalf("swapped sample: %q %v swapped=%v", sample, err, swapped)
 	}
 }

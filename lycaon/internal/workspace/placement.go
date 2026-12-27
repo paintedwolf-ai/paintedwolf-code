@@ -8,11 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 
 	"github.com/lycaon/lycaon/internal/confine"
 	"github.com/lycaon/lycaon/internal/enginepaths"
 	"github.com/lycaon/lycaon/internal/fileclone"
+	"github.com/lycaon/lycaon/internal/fseffect"
 	"github.com/lycaon/lycaon/internal/fspath"
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/layeredfs/adapter"
@@ -56,14 +58,31 @@ func existingBranchAncestor(branchRoot string) (string, error) {
 	}
 }
 
-func (m *Manager) probeSourcesClone(ctx context.Context, sample, dir string) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
+func probeSourcesClone(ctx context.Context, sources []string, stateRoot, dir string, clone func(string, string) (bool, error)) (bool, error) {
+	folderChecked := false
+	for _, root := range sources {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		sample, err := firstRegularFile(ctx, root, stateRoot)
+		if err != nil {
+			return false, err
+		}
+		var supported bool
+		if sample != "" {
+			supported, err = fileclone.SupportedFromUsing(ctx, sample, dir, clone)
+		} else {
+			if folderChecked {
+				continue
+			}
+			supported, err = fileclone.SupportedAt(dir)
+			folderChecked = true
+		}
+		if err != nil || !supported {
+			return false, err
+		}
 	}
-	if sample == "" {
-		return fileclone.SupportedAt(dir)
-	}
-	return fileclone.SupportedFromUsing(ctx, sample, dir, m.filesystem.CloneFile)
+	return len(sources) > 0, nil
 }
 
 // placedBranchClonability re-derives a placed branch's clone answer when its view is rebuilt: the
@@ -74,26 +93,21 @@ func (m *Manager) placedBranchClonability(ctx context.Context, branchRoot string
 	if err != nil {
 		return workerplacement.Decision{}, err
 	}
-	for _, source := range sources {
-		sample, err := firstRegularFile(ctx, source.Path, m.sourceAdmit(source.Path))
-		if err != nil {
-			return workerplacement.Decision{}, err
-		}
-		clonable, err := m.probeSourcesClone(ctx, sample, parent)
-		if err != nil {
-			return workerplacement.Decision{}, err
-		}
-		if !clonable {
-			return workerplacement.Decision{}, nil
-		}
+	paths, err := workerSourcePaths(sources)
+	if err != nil {
+		return workerplacement.Decision{}, err
 	}
-	return workerplacement.Decision{Clonable: true}, nil
+	supported, err := probeSourcesClone(ctx, paths, m.stateRoot, parent, m.filesystem.CloneFile)
+	return workerplacement.Decision{Clonable: supported}, err
 }
 
 func workerSourcePaths(sources []projectroot.RootRef) ([]string, error) {
 	plane := confine.CurrentControlPlane()
 	paths := make([]string, 0, len(sources))
 	for _, source := range sources {
+		if _, err := os.Stat(source.Path); err != nil {
+			return nil, err
+		}
 		location, ok := fspath.CanonicalExistingPath(source.Path)
 		if !ok || plane.Contains(location) {
 			return nil, fmt.Errorf("%w: %s", layeredfs.ErrInvalidRoot, source.ID)
@@ -108,6 +122,9 @@ func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots
 		return workerplacement.Decision{}, fmt.Errorf("worker branch root is unavailable")
 	}
 	sourcePaths, err := workerSourcePaths(sources)
+	if errors.Is(err, fs.ErrNotExist) {
+		return workerplacement.Decision{}, fmt.Errorf("%w: %w", layeredfs.ErrInvalidRoot, err)
+	}
 	if err != nil {
 		return workerplacement.Decision{}, err
 	}
@@ -120,18 +137,7 @@ func (m *Manager) decidePlacement(ctx context.Context, logicalRoot string, roots
 		AttachedRoots: placementRoots(roots, sources),
 		SourceRoots:   sourcePaths,
 		Probe: func(ctx context.Context, dir string) (bool, error) {
-			var sample string
-			for _, source := range sources {
-				found, err := firstRegularFile(ctx, source.Path, m.sourceAdmit(source.Path))
-				if err != nil {
-					return false, err
-				}
-				if found != "" {
-					sample = found
-					break
-				}
-			}
-			return m.probeSourcesClone(ctx, sample, dir)
+			return probeSourcesClone(ctx, sourcePaths, m.stateRoot, dir, m.filesystem.CloneFile)
 		},
 	})
 }
@@ -302,53 +308,55 @@ func branchIsPlaced(stateRoot, logicalRoot string) bool {
 	return err != nil || placed
 }
 
-// sourceAdmit excludes engine storage that a broad root would otherwise copy: the
-// state folder holds the store, credentials and earlier branches.
-type sourceAdmit = func(rel, abs string, isDir bool) bool
-
-func (m *Manager) sourceAdmit(sourceRoot string) sourceAdmit {
-	excluded := map[string]struct{}{}
-	source := fspath.CanonicalPath(sourceRoot)
-	for _, path := range []string{m.stateRoot} {
-		if strings.TrimSpace(path) == "" {
-			continue
+// A broad source can contain the state folder, including earlier branches.
+func firstRegularFile(ctx context.Context, root, stateRoot string) (string, error) {
+	excluded := ""
+	if strings.TrimSpace(stateRoot) != "" {
+		rel, err := filepath.Rel(fspath.CanonicalPath(root), fspath.CanonicalPath(stateRoot))
+		if err != nil {
+			return "", err
 		}
-		rel, err := filepath.Rel(source, fspath.CanonicalPath(path))
-		if err == nil && rel != "." && filepath.IsLocal(rel) {
-			excluded[filepath.ToSlash(rel)] = struct{}{}
+		if filepath.IsLocal(rel) {
+			excluded = rel
 		}
 	}
-	return func(rel, _ string, isDir bool) bool {
-		if !isDir || len(excluded) == 0 {
-			return true
-		}
-		_, skip := excluded[rel]
-		return !skip
-	}
-}
-
-// sourceUnreadable reports a file this user cannot open.
-func sourceUnreadable(path string) bool {
-	file, err := os.Open(path)
+	tree, err := fseffect.OpenReadRoot(root)
 	if err != nil {
-		return errors.Is(err, fs.ErrPermission)
+		return "", err
 	}
-	_ = file.Close()
-	return false
-}
-
-// firstRegularFile finds a readable file to probe a clone with, reading directories in bounded
-// batches. An unreadable file says nothing about what the volume can clone.
-func firstRegularFile(ctx context.Context, root string, admit sourceAdmit) (string, error) {
-	cleanRoot := filepath.Clean(root)
-	sample, _, err := adapter.FirstRegularFile(ctx, cleanRoot, func(path string, d fs.DirEntry) bool {
-		rel, relErr := filepath.Rel(cleanRoot, path)
-		if relErr != nil || (admit != nil && !admit(filepath.ToSlash(rel), path, d.IsDir())) {
-			return false
+	defer func() { _ = tree.Close() }()
+	sample, _, err := adapter.FirstRegularFile(ctx, root, func(path string, d fs.DirEntry) (bool, error) {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return false, err
 		}
-		return d.IsDir() || !sourceUnreadable(path)
+		if d.IsDir() {
+			return rel != excluded, nil
+		}
+		return readableSample(tree, rel)
 	})
 	return sample, err
+}
+
+func readableSample(tree *fseffect.ReadRoot, rel string) (bool, error) {
+	var file *os.File
+	var err error
+	if runtime.GOOS == "windows" {
+		file, err = tree.OpenExact(rel)
+	} else {
+		file, _, err = tree.OpenCanonicalFile(rel)
+	}
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	info, err := file.Stat()
+	if err = errors.Join(err, file.Close()); err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular(), nil
 }
 
 // hiddenEnginePaths is engine storage a broad root can contain: the state folder and every
