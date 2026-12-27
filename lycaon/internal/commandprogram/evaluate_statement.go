@@ -45,7 +45,7 @@ func (f *frame) statements(ctx context.Context, list []commandsurface.Statement)
 // stage, eligible redirect scopes are deferred to the enclosing pipeline fence.
 func (f *frame) statement(ctx context.Context, s commandsurface.Statement) (sig signal, err error) {
 	if err := ctx.Err(); err != nil {
-		return signal{}, f.interrupt(err)
+		return signal{}, f.interrupt(context.Cause(ctx))
 	}
 	run, err := f.state.control.ShouldRun(StatusSequence)
 	if err != nil || !run {
