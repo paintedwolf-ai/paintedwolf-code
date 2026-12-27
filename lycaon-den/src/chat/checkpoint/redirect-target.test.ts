@@ -11,7 +11,6 @@ function checkpoint(
     sessionId: "sess-1",
     kind,
     status: "pending",
-    issuedAt: "t",
   } as PendingCheckpoint;
 }
 

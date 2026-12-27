@@ -633,7 +633,6 @@ describe("reconcileActiveScope", () => {
         sessionId: "sess-1",
         kind: "tool_approval",
         status: "pending",
-        issuedAt: "t",
       },
     ]);
 
