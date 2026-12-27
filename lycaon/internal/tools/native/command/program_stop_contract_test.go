@@ -379,15 +379,15 @@ type bgStopTestDispatch struct {
 	ranSleep atomic.Int32
 }
 
-func (d *bgStopTestDispatch) Dispatch(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-	if req.Name == "sleep" {
+func (d *bgStopTestDispatch) Invoke(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
+	if len(req.Argv) > 0 && req.Argv[0].Value == "sleep" {
 		d.ranSleep.Add(1)
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
 }
 
 func (d *bgStopTestDispatch) Launch(_ context.Context, req commandprogram.OperationRequest, _ commandprogram.Streams) (toolcontract.ProducerResult, error) {
-	if req.Name == "sleep" {
+	if len(req.Argv) > 0 && req.Argv[0].Value == "sleep" {
 		d.ranSleep.Add(1)
 	}
 	return toolcontract.ProducerResult{Status: 0, Terminal: toolcontract.ProducerCompleted, Complete: true, PublicationEligible: true, EffectCertainty: toolcontract.EffectNone}, nil
@@ -488,10 +488,14 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 	}
 	jobs.mu.Unlock()
 
-	memory := toolcontract.NewProgramMemory(0)
-	parsed, err := commandsurface.ParseAdmitted(t.Context(), memory, []byte(source), commandsurface.ParseOptions{SourceUnitID: "submitted"})
+	memory, err := toolcontract.NewProgramMemory(toolcontract.ProgramMemoryLimits{Working: 1 << 20, State: 1 << 20})
+	testutil.FailErr(t, "new program memory", err)
+	parsed, err := commandsurface.ParseAdmitted(t.Context(), memory, []byte(source), commandsurface.ParseOptions{SourceName: "submitted"})
 	testutil.FailErr(t, "parse program", err)
-	t.Cleanup(func() { parsed.Release() })
+	t.Cleanup(func() { _ = parsed.Close() })
+	lease, err := parsed.SnapshotWithMemory(t.Context(), memory)
+	testutil.FailErr(t, "snapshot program", err)
+	t.Cleanup(func() { _ = lease.Close() })
 
 	dispatch := &bgStopTestDispatch{}
 	pub := &bgStopTestPublication{dir: dir, stagedPath: stagedPath}
@@ -512,7 +516,7 @@ func TestAcceptedBackgroundJobStoppedBeforeReadyReleasesResources(t *testing.T) 
 
 	evalDone := make(chan error, 1)
 	go func() {
-		_, runErr := commandprogram.Evaluate(admitted, parsed.Snapshot(), ports)
+		_, runErr := commandprogram.Evaluate(admitted, lease.Snapshot(), ports)
 		evalDone <- runErr
 	}()
 
