@@ -52,16 +52,16 @@ func setupClaimedRevisionFlow(t *testing.T, projectName string) (*Harness, *enab
 	h.RegisterManifest(workflowdef.Manifest{
 		ID: "claimed-rev-flow", Version: "1.0.0", Name: "Claimed Revision Flow",
 		Phases:   []string{"start", "mid", "final", "done"},
-		Controls: workflowdef.ManifestControls{PhaseAdvance: workflowdef.PhaseAdvanceCoordinator},
+		Controls: workflowdef.ManifestControls{},
 		PhaseDefs: []workflowdef.PhaseDef{
 			{
-				ID: "start", ActivityLabel: "Start",
-				Transitions: []workflowdef.TransitionDef{{ID: "to_mid", To: "mid"}},
+				ID: "start", ActivityLabel: "Start", Next: "done",
+				Transitions: []workflowdef.PhaseTransitionDef{{ID: "to_mid", To: "mid", Actors: []string{workflowdef.TransitionActorHuman}}},
 			},
 			{
-				ID: "mid", ActivityLabel: "Mid",
+				ID: "mid", ActivityLabel: "Mid", Next: "done",
 				OnEnter:     workflowdef.PhaseOnEnter{PromptCoordinator: true},
-				Transitions: []workflowdef.TransitionDef{{ID: "to_final", To: "final"}},
+				Transitions: []workflowdef.PhaseTransitionDef{{ID: "to_final", To: "final", Actors: []string{workflowdef.TransitionActorHuman}}},
 			},
 			{
 				ID: "final", ActivityLabel: "Final",
@@ -113,14 +113,14 @@ func testClaimedRevisionOrder1(t *testing.T) {
 
 	midDone := make(chan error, 1)
 	go func() {
-		_, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", "enter mid")
+		_, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", workflowdef.TransitionActorHuman)
 		midDone <- err
 	}()
 	// Wait until R committed mid and paused after releasing the run lock, before WakePhase.
 	<-midPaused
 
 	// Commit R+1 (final) and let it reach WakePhase and queue its prompt while LLM responses remain held.
-	finalRun, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", "enter final")
+	finalRun, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", workflowdef.TransitionActorHuman)
 	testutil.FailErr(t, "FireTransition to_final", err)
 	if finalRun.CurrentPhase != "final" {
 		t.Fatalf("finalRun phase = %q, want final", finalRun.CurrentPhase)
@@ -189,7 +189,7 @@ func testClaimedRevisionOrder2(t *testing.T) {
 
 	midDone := make(chan error, 1)
 	go func() {
-		_, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", "enter mid")
+		_, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", workflowdef.TransitionActorHuman)
 		midDone <- err
 	}()
 	<-midClaimed
@@ -197,7 +197,7 @@ func testClaimedRevisionOrder2(t *testing.T) {
 	finalDone := make(chan *api.WorkflowRun, 1)
 	finalErr := make(chan error, 1)
 	go func() {
-		r, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", "enter final")
+		r, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", workflowdef.TransitionActorHuman)
 		finalDone <- r
 		finalErr <- err
 	}()
@@ -238,7 +238,7 @@ func testClaimedRevisionFailedReadRecovery(t *testing.T) {
 	ctx := h.OwnerCtx(t, t.Context())
 	limits.enabled.Store(true)
 
-	midRun, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", "enter mid")
+	midRun, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_mid", workflowdef.TransitionActorHuman)
 	testutil.FailErr(t, "FireTransition to_mid", err)
 	h.Sessions.Manager.Coordinator.WaitForTurns(ctx)
 
@@ -255,7 +255,7 @@ func testClaimedRevisionFailedReadRecovery(t *testing.T) {
 	reqCountBefore := countCoordinatorRequests(h.Recording.AllRequests())
 
 	// Transition to final (R+1) fails its current read after committing and claiming R+1.
-	if _, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", "enter final"); !errors.Is(err, readErr) {
+	if _, err := h.Workflows.Manager.Phases.FireTransition(ctx, run.ID, "to_final", workflowdef.TransitionActorHuman); !errors.Is(err, readErr) {
 		t.Fatalf("FireTransition to_final err = %v, want %v", err, readErr)
 	}
 	failActive.Store(false)
