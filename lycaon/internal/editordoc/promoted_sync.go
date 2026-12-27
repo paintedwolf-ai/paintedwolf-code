@@ -247,6 +247,10 @@ func (h *promotedDocumentHold) releaseSources() {
 	}
 }
 
+func documentInWorkspace(p *project.Project, d *Document) bool {
+	return checkWorkspace(p, d) == nil
+}
+
 // stagePromotedDocument prepares one held document's import under its document lock.
 func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *project.Project, held *heldPromotedDocument, req PromotedDocumentSync) (*stagedPromotedDocument, PromotedDocumentResult, error) {
 	s := f.s
@@ -259,7 +263,7 @@ func (f filesystemSynchronizer) stagePromotedDocument(ctx context.Context, p *pr
 	}
 	ref := PathRef{RootID: d.RootID, Path: d.Path}
 	read := held.read
-	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != req.Path || checkWorkspace(p, d) != nil ||
+	if ref.RootID != strings.TrimSpace(req.RootID) || ref.Path != req.Path || !documentInWorkspace(p, d) ||
 		d.Encoding != held.encoding || d.OutsideParentBinding != held.parent || d.BaseSHA256 == read.SHA256 {
 		return nil, PromotedDocumentResult{}, nil
 	}

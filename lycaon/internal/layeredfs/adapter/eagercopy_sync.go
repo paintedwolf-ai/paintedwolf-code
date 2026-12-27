@@ -486,6 +486,7 @@ func (s *statCapture) differsFromBase(ctx context.Context, v statVisit) (bool, e
 		if err == nil && base.SHA256 == "" {
 			base.SHA256, _, err = s.meter.hashFile(ctx, base.BackingFile)
 		}
+	case layeredfs.EntryAbsent, layeredfs.EntryDirectory, layeredfs.EntryFIFO, layeredfs.EntrySocket:
 	}
 	if err != nil {
 		return false, err

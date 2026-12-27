@@ -319,13 +319,11 @@ func firstRegularFile(ctx context.Context, root, stateRoot string) (string, erro
 			excluded = rel
 		}
 	}
-	tree, err := os.OpenRoot(root)
+	tree, err := fseffect.OpenReadRoot(root)
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = tree.Close() }()
-	parents := fspath.ParentChain{Root: tree}
-	defer parents.Close()
 	sample, _, err := adapter.FirstRegularFile(ctx, root, func(path string, d fs.DirEntry) (bool, error) {
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
@@ -334,29 +332,14 @@ func firstRegularFile(ctx context.Context, root, stateRoot string) (string, erro
 		if d.IsDir() {
 			return rel != excluded, nil
 		}
-		return readableSample(&parents, rel)
+		return readableSample(tree, rel)
 	})
 	return sample, err
 }
 
-func readableSample(tree *fspath.ParentChain, rel string) (bool, error) {
-	dir, err := tree.Parent(rel, false)
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil || dir == nil {
-		return false, err
-	}
-	name := filepath.Base(rel)
-	info, err := dir.Lstat(name)
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil || !info.Mode().IsRegular() {
-		return false, err
-	}
-	file, err := fseffect.OpenRegularChild(dir, name, info)
-	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) {
+func readableSample(tree *fseffect.ReadRoot, rel string) (bool, error) {
+	file, _, err := tree.OpenCanonicalFile(rel)
+	if errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, fseffect.ErrSymlink) || errors.Is(err, fseffect.ErrPredicateChanged) {
 		return false, nil
 	}
 	if err != nil {
