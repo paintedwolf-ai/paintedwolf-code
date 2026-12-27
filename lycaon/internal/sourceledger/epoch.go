@@ -137,9 +137,6 @@ func (s *History) QueryRootEffects(ctx context.Context, q RootEffectsQuery) (Roo
 	if err != nil {
 		return RootEffectsSnapshot{}, fmt.Errorf("read source history snapshot revision: %w", err)
 	}
-	if s.readSnapshotHook != nil {
-		s.readSnapshotHook("after_revision")
-	}
 	if snap.Effects, err = rootEffectsTx(ctx, tx, q, snap.Epoch); err != nil {
 		return RootEffectsSnapshot{}, err
 	}
