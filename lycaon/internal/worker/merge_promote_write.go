@@ -40,13 +40,11 @@ func (s *MergeService) recordPromoteOutput(ctx context.Context, sessionID, jobID
 	if s == nil || out == nil {
 		return
 	}
+	handles := s.resolveOverlaps(ctx, out)
+	settlePromoteOrder(out)
 	// The plan addresses jobs. The tool and its spill address settled results.
 	jobs := *out
-	s.nameOverlaps(ctx, out)
-	jobs.PromoteOrder = out.PromoteOrder
-	for i, row := range out.PathStatus {
-		jobs.PathStatus[i].PromoteOrder, jobs.PathStatus[i].PromoteOrderNote = row.PromoteOrder, row.PromoteOrderNote
-	}
+	handles.nameOverlaps(out)
 	if out.Status == api.WorkerMergeStatusMerged || out.Status == api.WorkerMergeStatusAborted {
 		s.reviews.replace(jobID, nil)
 	}

@@ -102,7 +102,10 @@ func computePathPromoteOrder(
 	if sibling.isConflict || sibling.isDelete {
 		return tierAPathOrder(rel)
 	}
-	if sibling.noop || verdict.noop {
+	if sibling.noop {
+		if verdict.isConflict {
+			return tierAPathOrder(rel)
+		}
 		return out
 	}
 	if verdict.isConflict && verdict.conflict.Reason != api.WorkerPromoteReasonThreeWayUnresolved {
@@ -217,24 +220,53 @@ func pathOrderByPath(orders []PromotePathOrder) map[string]PromotePathOrder {
 	return out
 }
 
-func aggregateOverlayPromoteOrder(orders []PromotePathOrder) (api.WorkerPromoteOrderKind, []string, []string) {
-	order := api.WorkerPromoteOrderIndependent
-	var promoteAfter, blockedBy []string
-	for _, row := range orders {
-		if row.Order == api.WorkerPromoteOrderIndependent {
+// Settle advice while dependencies still name jobs, before the plan and tool
+// take their separate projections. A path can have stronger evidence than the
+// result as a whole, but unread siblings limit both.
+func settlePromoteOrder(out *api.WorkerMergeResult) {
+	out.PromoteAfter, out.BlockedBy = nil, nil
+	if out.SiblingsUnread != nil {
+		out.PromoteOrder = api.WorkerPromoteOrderSequential
+		for i := range out.PathStatus {
+			row := &out.PathStatus[i]
+			if row.PromoteOrder != "" {
+				row.PromoteOrder, row.PromoteOrderNote = api.WorkerPromoteOrderSequential, ""
+			}
+			row.PromoteAfter, row.BlockedBy = nil, nil
+		}
+		return
+	}
+	if len(out.OverlapJobIDs) == 0 {
+		return
+	}
+	out.PromoteOrder = api.WorkerPromoteOrderSequential
+	if len(out.OverlapJobIDs) != 1 {
+		return
+	}
+	var order api.WorkerPromoteOrderKind
+	for _, row := range out.PathStatus {
+		if row.Status == api.WorkerPromotePathOutcomeConflict && row.PromoteOrder != api.WorkerPromoteOrderCleanAfter {
+			return
+		}
+		switch row.PromoteOrder {
+		case "", api.WorkerPromoteOrderIndependent:
 			continue
-		}
-		if row.Order == api.WorkerPromoteOrderSequential || order != api.WorkerPromoteOrderIndependent && order != row.Order {
-			return api.WorkerPromoteOrderSequential, nil, nil
-		}
-		order = row.Order
-		promoteAfter = idset.UnionSorted(promoteAfter, row.PromoteAfter)
-		blockedBy = idset.UnionSorted(blockedBy, row.BlockedBy)
-		if len(promoteAfter)+len(blockedBy) > 1 {
-			return api.WorkerPromoteOrderSequential, nil, nil
+		case api.WorkerPromoteOrderCleanAfter, api.WorkerPromoteOrderCleanIfFirst:
+			if order != "" && order != row.PromoteOrder {
+				return
+			}
+			order = row.PromoteOrder
+		default:
+			return
 		}
 	}
-	return order, promoteAfter, blockedBy
+	out.PromoteOrder = order
+	switch order {
+	case api.WorkerPromoteOrderCleanAfter:
+		out.PromoteAfter = out.OverlapJobIDs
+	case api.WorkerPromoteOrderCleanIfFirst:
+		out.BlockedBy = out.OverlapJobIDs
+	}
 }
 
 func applyPathOrderToStatus(row api.WorkerPromotePathStatus, order PromotePathOrder) api.WorkerPromotePathStatus {

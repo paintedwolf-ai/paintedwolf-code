@@ -76,7 +76,7 @@ func (h resultHandles) named(ids []string) []string {
 	return results
 }
 
-func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeResult) {
+func (s *MergeService) resolveOverlaps(ctx context.Context, out *api.WorkerMergeResult) resultHandles {
 	var children []string
 	for _, child := range out.Rebased {
 		children = append(children, child.OverlayID)
@@ -99,20 +99,18 @@ func (s *MergeService) nameOverlaps(ctx context.Context, out *api.WorkerMergeRes
 		results := handles.named(unread)
 		out.SiblingsUnread = &api.WorkerSiblingsUnread{Results: results, More: len(unread) - len(results)}
 	}
-	if out.SiblingsUnread != nil {
-		out.PromoteOrder = api.WorkerPromoteOrderSequential
-	}
+	return handles
+}
+
+func (handles resultHandles) nameOverlaps(out *api.WorkerMergeResult) {
 	out.OverlapOverlayIDs = handles.named(out.OverlapJobIDs)
 	out.PromoteAfter = handles.named(out.PromoteAfter)
 	out.BlockedBy = handles.named(out.BlockedBy)
 	out.PathStatus = slices.Clone(out.PathStatus)
 	for i := range out.PathStatus {
 		row := &out.PathStatus[i]
-		after, blocked := handles.named(row.PromoteAfter), handles.named(row.BlockedBy)
-		if len(after) != len(row.PromoteAfter) || len(blocked) != len(row.BlockedBy) {
-			row.PromoteOrder, row.PromoteOrderNote = api.WorkerPromoteOrderSequential, ""
-		}
-		row.PromoteAfter, row.BlockedBy = after, blocked
+		row.PromoteAfter = handles.named(row.PromoteAfter)
+		row.BlockedBy = handles.named(row.BlockedBy)
 	}
 	for i := range out.Conflicts {
 		out.Conflicts[i].OverlapWorkerIDs = handles.named(out.Conflicts[i].OverlapWorkerIDs)
