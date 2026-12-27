@@ -35,4 +35,11 @@ func TestPhaseWakeFromVarsFollowsCommittedRevisionAndFallsBackCleanly(t *testing
 	if gotInit.Kind != runstate.PhaseWakeEntry || gotInit.PreviousPhase != "" || gotInit.AfterApprovalCancel {
 		t.Fatalf("initial revision = %+v, want initial entry", gotInit)
 	}
+
+	// Phase-entry bookkeeping carries a matching wake record to the next revision.
+	carried := runstate.CarryPhaseWakeRevision(vars, run)
+	gotCarried := runstate.PhaseWakeFromVars(carried, &api.WorkflowRun{ID: "run-1", Revision: 4, CurrentPhase: "review"})
+	if gotCarried.Kind != runstate.PhaseWakeEntry || gotCarried.Revision != 4 || gotCarried.PreviousPhase != "critique" || !gotCarried.AfterApprovalCancel {
+		t.Fatalf("carried revision = %+v, want entry at revision 4", gotCarried)
+	}
 }
