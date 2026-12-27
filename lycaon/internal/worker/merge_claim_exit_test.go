@@ -28,15 +28,11 @@ func TestPromotionLeaseEndsWithWork(t *testing.T) {
 	for _, empty := range []bool{false, true} {
 		for _, exit := range []string{"failed rollback", "panic", "commit"} {
 			t.Run(fmt.Sprintf("empty %t/%s", empty, exit), func(t *testing.T) {
-				f := newLayeredWorkerFixture(t, fixtureMountedSelector())
-				task := f.claim(t)
-				f.completeWithChange(t, task, func() {
-					if !empty {
-						view := requireMountedView(t, f.selector, task.WorkspaceRoot)
-						w := workerFolder{t: t, root: task.WorkspaceRoot, view: view}
-						w.write("main.go")
-					}
-				})
+				f, task, w := claimReportFolder(t, "baseline")
+				if !empty {
+					w.write("main.go")
+				}
+				f.completeUnsealed(t, task)
 				svc := newMergeServiceForFixture(t, f)
 				dir := promoteTransactionDir(svc.hostDataDirFor(task), task.ID)
 				hook := &claimExitHook{stackedPromotionHook: &stackedPromotionHook{}, beforeCommit: func() error {

@@ -10,8 +10,10 @@ import (
 
 	"github.com/lycaon/lycaon/internal/layeredfs"
 	"github.com/lycaon/lycaon/internal/policycode"
+	"github.com/lycaon/lycaon/internal/testbaseline"
 	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/workspace"
+	"github.com/lycaon/lycaon/internal/workspacebaseline"
 	"github.com/lycaon/lycaon/pkg/api"
 	"golang.org/x/sys/unix"
 )
@@ -94,5 +96,36 @@ func TestKeepWorkerMergesIndependentText(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func BenchmarkLiveTextLanding(b *testing.B) {
+	body := func(letter string) []byte {
+		return []byte(strings.Repeat(strings.Repeat(letter, 63)+"\n", promoteConflictMaxFileBytes/64))
+	}
+	base := body("a")
+	manifest := testbaseline.FromFiles(b, "primary", map[string]testbaseline.File{"item": {Content: string(base)}})
+	reader, err := workspacebaseline.Open(b.Context(), manifest, workspacebaseline.ContentStore(manifest))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer func() { _ = reader.Close() }()
+	for _, kind := range []string{"few", "all"} {
+		b.Run(kind, func(b *testing.B) {
+			ours, theirs := body("b"), body("c")
+			if kind == "few" {
+				copy(ours[64:], base[64:])
+				copy(theirs[:len(base)-64], base[:len(base)-64])
+			}
+			project := promotePrimarySnapshot{content: ours, exists: true}
+			live := &liveLanding{project: project, worker: promotePrimarySnapshot{content: theirs, exists: true}}
+			b.ReportAllocs()
+			for b.Loop() {
+				v := assessFileContent(b.Context(), "item", reader, project, live, theirs, true)
+				if v.unread || v.conflict.Reason == api.WorkerPromoteReasonArtifact {
+					b.Fatal("did not compare text")
+				}
+			}
+		})
 	}
 }
