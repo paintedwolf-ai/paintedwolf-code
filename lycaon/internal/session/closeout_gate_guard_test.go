@@ -3,6 +3,8 @@ package session
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/lycaon/lycaon/internal/session/promptinput"
 	"github.com/lycaon/lycaon/internal/session/turnkind"
 	"github.com/lycaon/lycaon/internal/session/workflowfacts"
+	"github.com/lycaon/lycaon/internal/testbaseline"
+	"github.com/lycaon/lycaon/internal/testutil"
 	"github.com/lycaon/lycaon/internal/toolreach"
 	"github.com/lycaon/lycaon/internal/workerrecords"
 	"github.com/lycaon/lycaon/pkg/api"
@@ -131,10 +135,14 @@ func TestPendingOverlayCloseoutUsesLedgerOnEveryTurnOrigin(t *testing.T) {
 	for _, origin := range []api.MessageOrigin{api.MessageOriginUser, api.MessageOriginHost} {
 		t.Run(string(origin), func(t *testing.T) {
 			mgr, sess, _ := newSynthesisDelayManager(t)
+			project, branch := t.TempDir(), t.TempDir()
+			testbaseline.RecordBranch(t, "root", project, branch)
+			testutil.FailErr(t, "write pending file", os.WriteFile(filepath.Join(branch, "pending.txt"), []byte("pending"), 0o600))
 			mgr.SetWorkerQueue(jobLister{tasks: []api.WorkerTask{{
 				ID: "pending-worker", ParentSessionID: sess.ID, ProjectID: sess.ProjectID,
 				Status: api.WorkerStatusComplete, MergeStatus: api.WorkerMergeStatusPending,
-				WorkerFolders: api.WorkerFolders{WorkspaceRoot: t.TempDir()}, Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				WorkerFolders: testbaseline.Folders(t, branch), Scope: &api.TaskScope{Mode: api.TaskScopeModeWrite},
+				WorkspaceBaselinePath: testbaseline.Capture(t, "root", project),
 			}}}, nil, nil, nil)
 			mgr.SetJobNames(pendingJobNames{})
 			history := []api.Message{{Role: api.MessageRoleUser, Origin: origin, Content: "Continue"}}
