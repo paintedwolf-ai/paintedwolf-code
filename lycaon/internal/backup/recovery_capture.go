@@ -108,20 +108,8 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 		return Manifest{}, usage, err
 	}
 	manifest.RetainedBranchTrees = branches.names()
-	requiredDirs, err := requiredRetainedDirs(manifest.RetainedBranchTrees, func(rel string) (string, bool) {
-		src, ok := files[rel]
-		return src.path, ok && src.kind == fileKindRegular
-	})
-	if err != nil {
+	if err := prepareRecoveryRetainedDirs(destination, manifest.RetainedBranchTrees, files); err != nil {
 		return Manifest{}, usage, err
-	}
-	for _, root := range requiredDirs {
-		if err := os.MkdirAll(filepath.Join(destination, filepath.FromSlash(root)), 0o700); err != nil {
-			return Manifest{}, usage, err
-		}
-		if err := syncDirectoryTree(destination, filepath.Join(destination, filepath.FromSlash(root))); err != nil {
-			return Manifest{}, usage, err
-		}
 	}
 	for rel, file := range files {
 		dest, err := joinUnder(destination, rel)
@@ -184,4 +172,24 @@ func captureRecoveryDirectory(ctx context.Context, opts CreateOpts, destination 
 	}
 	complete = true
 	return manifest, usage, nil
+}
+
+func prepareRecoveryRetainedDirs(destination string, trees []string, files map[string]archiveSource) error {
+	requiredDirs, err := requiredRetainedDirs(trees, func(rel string) (string, bool) {
+		src, ok := files[rel]
+		return src.path, ok && src.kind == fileKindRegular
+	})
+	if err != nil {
+		return err
+	}
+	for _, root := range requiredDirs {
+		dir := filepath.Join(destination, filepath.FromSlash(root))
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		if err := syncDirectoryTree(destination, dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
